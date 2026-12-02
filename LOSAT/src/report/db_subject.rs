@@ -5241,7 +5241,7 @@ impl ParsedSubject {
     /// Another subject whose id a query holds is refused before
     /// (`common::database::refuse_id_of_a_query`), and a stopping lookup that a query may take is
     /// `common::database::stop_lookup_unsure`'s.
-    #[inline(always)]
+    #[inline]
     pub(crate) fn hidden_by_query<'s>(
         &self,
         scope: impl FnOnce() -> &'s crate::seqid::relation::QueryIndex,
@@ -6704,12 +6704,41 @@ pub enum ReportKeys {
     Pairwise(PairwiseReads),
 }
 
+/// Zero-allocation iterator over the subject keys of [`ReportKeys`].
+enum ReportKeyIter<'a> {
+    Entries(std::slice::Iter<'a, Option<usize>>),
+    Pairwise {
+        hits: std::slice::Iter<'a, Vec<usize>>,
+        current: std::slice::Iter<'a, usize>,
+    },
+}
+
+impl Iterator for ReportKeyIter<'_> {
+    type Item = usize;
+
+    #[inline]
+    fn next(&mut self) -> Option<usize> {
+        match self {
+            ReportKeyIter::Entries(iter) => iter.find_map(|&key| key),
+            ReportKeyIter::Pairwise { hits, current } => loop {
+                if let Some(&key) = current.next() {
+                    return Some(key);
+                }
+                *current = hits.next()?.iter();
+            },
+        }
+    }
+}
+
 impl ReportKeys {
     /// The subject keys of the report, each entry's (or each hit's subjects) in order.
-    fn keys(&self) -> Vec<usize> {
+    fn keys(&self) -> ReportKeyIter<'_> {
         match self {
-            ReportKeys::Entries(entries) => entries.iter().flatten().copied().collect(),
-            ReportKeys::Pairwise(reads) => reads.hits.iter().flatten().copied().collect(),
+            ReportKeys::Entries(entries) => ReportKeyIter::Entries(entries.iter()),
+            ReportKeys::Pairwise(reads) => ReportKeyIter::Pairwise {
+                hits: reads.hits.iter(),
+                current: [].iter(),
+            },
         }
     }
 }
@@ -7690,11 +7719,7 @@ impl HitLoads {
             if read.prefetch_fails {
                 let subjects = failed_prefetches.entry(read.batch).or_default();
                 // A found subject is not loaded (`CallReads::found`).
-                subjects.extend(
-                    keys.keys()
-                        .into_iter()
-                        .filter(|&key| !call.found(report, key)),
-                );
+                subjects.extend(keys.keys().filter(|&key| !call.found(report, key)));
                 subjects.extend_from_slice(call.prefetched(report));
             }
         }
@@ -7801,21 +7826,15 @@ impl HitLoads {
                 if !ended.get() {
                     // A found subject is neither loaded nor noted (`CallReads::found`): an
                     // earlier batch's answer for it is not this batch's, and a later batch's
-                    // load of it is its first (rows `db.hr2.bp.gmi3.b1.*`). Left out in place
-                    // only when the call has a found subject (one emptiness test per report on
-                    // an ordinary run).
-                    let mut read = keys.keys();
-                    if !call.found.is_empty() {
-                        read.retain(|&key| {
-                            let found = call.found(report, key);
-                            if found {
-                                found_keys.insert(key);
-                            }
-                            !found
-                        });
+                    // load of it is its first (rows `db.hr2.bp.gmi3.b1.*`).
+                    for key in keys.keys() {
+                        if call.found(report, key) {
+                            found_keys.insert(key);
+                        } else {
+                            loads.note_batch_answer(key, &loaded);
+                            loaded.insert(key);
+                        }
                     }
-                    loads.note_batch_answers(&read, &loaded);
-                    loaded.extend(read);
                 }
                 loads.end_at_arrival(&mut held_end, ended, report);
                 continue;
@@ -8046,19 +8065,16 @@ impl HitLoads {
         true
     }
 
-    /// The answers of a batch's prefetch ([`ScopeWalk::bulk`], the last that `self.prefetched`
+    /// The answer of a batch's prefetch ([`ScopeWalk::bulk`], the last that `self.prefetched`
     /// holds for the subjects of the batch's reports) that a report of that batch finds in the
-    /// scope's cache for its subjects `keys` (not those that its scope finds as a query,
-    /// [`CallReads::found`]), after the loads `loaded` of the reports before: each another
-    /// sequence (`note_shown`), or anything else (`note_own`: the subject itself, a throw, no
-    /// load).
-    fn note_batch_answers(&mut self, keys: &[usize], loaded: &std::collections::HashSet<usize>) {
-        for &key in keys {
-            match self.prefetched.get(&key).copied() {
-                Some(HitLoad::Shown(shown)) => self.note_shown(key, shown, loaded),
-                Some(_) => self.note_own(key),
-                None => {}
-            }
+    /// scope's cache for its subject `key` (not one that its scope finds as a query,
+    /// [`CallReads::found`]), after the loads `loaded` of the reports before: another sequence
+    /// (`note_shown`), or anything else (`note_own`: the subject itself, a throw, no load).
+    fn note_batch_answer(&mut self, key: usize, loaded: &std::collections::HashSet<usize>) {
+        match self.prefetched.get(&key).copied() {
+            Some(HitLoad::Shown(shown)) => self.note_shown(key, shown, loaded),
+            Some(_) => self.note_own(key),
+            None => {}
         }
     }
 
@@ -8225,7 +8241,6 @@ impl HitLoads {
                 // The reads after a report (`CallReads::after`) load one by one too.
                 for key in keys
                     .keys()
-                    .into_iter()
                     .filter(|&key| !call.found(report, key))
                     .chain(call.after(report).iter().copied())
                 {
@@ -9169,17 +9184,12 @@ fn batch_prefetch_set(
     let any_found = !call.found.is_empty();
     let mut found = std::collections::HashSet::new();
     for report in batch {
-        let keys = reports[report].1.keys();
-        if any_found {
-            for key in keys {
-                if call.found(report, key) {
-                    found.insert(key);
-                } else {
-                    shown.insert(key);
-                }
+        for key in reports[report].1.keys() {
+            if any_found && call.found(report, key) {
+                found.insert(key);
+            } else {
+                shown.insert(key);
             }
-        } else {
-            shown.extend(keys);
         }
         further.extend_from_slice(call.prefetched(report));
     }

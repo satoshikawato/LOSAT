@@ -953,54 +953,36 @@ impl BlastnDatabase {
         };
         let cuts = shared::XmlCuts::of(cuts.is_some(), &cut);
         let batch = [0..hit_lists.len()];
-        let before = LoadedBefore {
-            hits: hit_lists,
-            spans: &batch,
-            format,
-            rows,
-            cuts,
-        };
-        let note = (
-            held,
-            walk.as_ref().map(crate::report::db_subject::WalkIds::order),
+        self.taxdb.note_loaded_with(
+            start,
+            || {
+                Self::loaded_subjects(
+                    titles,
+                    LoadedBefore {
+                        hits: hit_lists,
+                        spans: &batch,
+                        format,
+                        rows,
+                        cuts,
+                    },
+                    gapped,
+                    seen,
+                )
+                .map(|(_, subject)| subject)
+            },
+            (
+                held,
+                walk.as_ref().map(crate::report::db_subject::WalkIds::order),
+            ),
         );
-        if seen.any() {
-            self.taxdb.note_loaded_with(
-                start,
-                || Self::loaded_subjects(titles, before, gapped, seen).map(|(_, subject)| subject),
-                note,
-            );
-        } else {
-            self.taxdb.note_loaded_with(
-                start,
-                || Self::loaded_subjects_all(titles, before, gapped).map(|(_, subject)| subject),
-                note,
-            );
-        }
     }
 
     /// The sequences that NCBI's BLAST database data loader loaded for the batches `before`, each
     /// with its batch's number (`shared::LoadedBefore::subjects`: the subjects of each batch's
     /// Seq-aligns where its prefetch is on, else those that the rows of the reports NCBI writes
-    /// read, `shared::BatchLoads::reported_rows`; review 3 of line DBID loadord, H2; review 6, H2).
-    fn loaded_subjects_all<'s>(
-        titles: &'s DatabaseTitles,
-        before: LoadedBefore<'s>,
-        gapped: bool,
-    ) -> impl Iterator<Item = (usize, shared::PrefetchSubject<'s>)> + 's {
-        before.subjects(
-            |hit_lists, span| hit_lists.get(span),
-            move |_, hit_lists| seq_aligns_of(hit_lists, gapped),
-            // BLASTN's prefetched set is its reported set.
-            move |_, hit_lists, loads| {
-                Self::prefetch_subjects(titles, hit_lists, gapped, loads.reported_rows())
-            },
-        )
-    }
-
-    /// [`BlastnDatabase::loaded_subjects_all`], leaving out any sequence that its batch's scope
-    /// finds as a query (`seen`, in the numbering of `before`'s hits, `FoundFrom::finds_in`: step
-    /// 0 of line RG item X7-2a-2).
+    /// read, `shared::BatchLoads::reported_rows`; review 3 of line DBID loadord, H2; review 6, H2),
+    /// leaving out any sequence that its batch's scope finds as a query (`seen`, in the numbering
+    /// of `before`'s hits, `FoundFrom::in_batch`: step 0 of line RG item X7-2a-2).
     fn loaded_subjects<'s>(
         titles: &'s DatabaseTitles,
         before: LoadedBefore<'s>,
@@ -1012,8 +994,9 @@ impl BlastnDatabase {
             move |_, hit_lists| seq_aligns_of(hit_lists, gapped),
             // BLASTN's prefetched set is its reported set.
             move |span, hit_lists, loads| {
+                let finds = seen.in_batch(span);
                 Self::prefetch_subjects(titles, hit_lists, gapped, loads.reported_rows())
-                    .filter(move |subject| !seen.finds_in(span.clone(), subject.ordinal))
+                    .filter(move |subject| !finds(subject.ordinal))
             },
         )
     }

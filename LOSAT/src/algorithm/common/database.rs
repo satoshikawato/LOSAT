@@ -10562,10 +10562,12 @@ pub(crate) struct PrefetchQueries<'a> {
     /// positive taxid throws ([`PrefetchQueries::where_reports_unchanged_by_load_throws`]).
     reports_unchanged_by_load_throws: bool,
     /// The query Bioseqs that the scopes of the run's queries find for reported subjects, and the
-    /// batch's searched queries in that view's numbering, from and to
-    /// ([`PrefetchQueries::finding`]; none: the default, and BLASTX's and TBLASTN's, whose found
-    /// subjects are refused, line RG item X7-4).
-    found: (crate::report::query_bioseq::FoundFrom<'a>, usize, usize),
+    /// batch's narrowed view of that set (`FoundFrom::narrow`; none: the default, and BLASTX's and
+    /// TBLASTN's, whose found subjects are refused, line RG item X7-4).
+    found: (
+        crate::report::query_bioseq::FoundFrom<'a>,
+        crate::report::query_bioseq::FoundFrom<'a>,
+    ),
 }
 
 impl<'a> PrefetchQueries<'a> {
@@ -10644,7 +10646,7 @@ impl<'a> PrefetchQueries<'a> {
         batch: std::ops::Range<usize>,
     ) -> Self {
         Self {
-            found: (found, batch.start, batch.end),
+            found: (found, found.narrow(batch)),
             ..self
         }
     }
@@ -10661,10 +10663,9 @@ impl<'a> PrefetchQueries<'a> {
     /// scope holds at the prefetch, not a later batch's of outfmt 5:
     /// `report::query_bioseq::note_generated_find`): its prefetch neither looks it up nor loads
     /// it. False on an ordinary run (no found subject: one test).
-    #[inline(always)]
+    #[inline]
     pub(crate) fn finds(&self, ordinal: u32) -> bool {
-        let (found, start, end) = self.found;
-        found.any() && found.finds_in(start..end, ordinal)
+        self.found.1.finds_in_batch(ordinal)
     }
 
     /// Whether a query of the batch's scope takes the place of the subject `ordinal` (parsed
@@ -10677,7 +10678,7 @@ impl<'a> PrefetchQueries<'a> {
     /// left here (no find noted, as in the programs without [`PrefetchQueries::finding`], such as
     /// BLASTX and TBLASTN) and leaves one out only after the stop is decided, where its load would
     /// write a text and its lookup neither stops nor fails (line RG item X7-2a-2).
-    #[inline(always)]
+    #[inline]
     pub(crate) fn hides(
         &self,
         ordinal: u32,
@@ -10846,12 +10847,14 @@ fn prefetched_subjects<'s>(
     subjects: impl IntoIterator<Item = PrefetchSubject<'s>>,
     queries: &PrefetchQueries<'_>,
 ) -> (Option<&'static str>, Vec<PrefetchSubject<'s>>) {
-    let mut subjects: Vec<PrefetchSubject<'s>> = subjects.into_iter().collect();
+    let subjects: Vec<PrefetchSubject<'s>> = subjects.into_iter().collect();
     let map = batch_map(db, &subjects);
     let query_scope = std::cell::OnceCell::new();
-    // Retain in place (no second Vec); `PrefetchQueries::hides` checks `finds` first.
-    subjects.retain(|subject| !queries.hides(subject.ordinal, subject.parsed, &query_scope));
-    (map, subjects)
+    let reached = subjects
+        .into_iter()
+        .filter(|subject| !queries.hides(subject.ordinal, subject.parsed, &query_scope))
+        .collect();
+    (map, reached)
 }
 
 /// Whether NCBI's prefetch of a query batch whose reported sequences are `subjects` (in any

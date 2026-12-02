@@ -502,6 +502,23 @@ fn finds_any_query_that_the_scope_gives_for_a_sequence() {
     assert!(seen.numbered_from(0).finds_in(0..2, 3));
     assert!(!seen.numbered_from(1).finds_in(0..2, 3));
     assert!(!FoundFrom::default().finds_in(0..usize::MAX, 3));
+    assert!(seen.numbered_from(0).in_batch(0..2)(3));
+    assert!(!seen.numbered_from(1).in_batch(0..2)(3));
+    assert!(!seen.numbered_from(0).in_batch(0..0)(3));
+    // Duplicate and multi-query finds for the same ordinal (`FoundQueries::One` -> `Many`).
+    seen.note_generated(0, 3);
+    assert!(seen.finds_in(0..1, 3));
+    assert!(!seen.finds_in(1..4, 3));
+    seen.note_generated(3, 3);
+    seen.note_generated(7, 3);
+    assert!(seen.finds_in(0..1, 3));
+    assert!(!seen.finds_in(1..3, 3));
+    assert!(seen.finds_in(3..4, 3));
+    assert!(!seen.finds_in(4..7, 3));
+    assert!(seen.finds_in(5..8, 3));
+    assert!(!seen.finds_in(8..10, 3));
+    assert!(seen.numbered_from(2).in_batch(1..2)(3));
+    assert!(!seen.numbered_from(2).in_batch(2..5)(3));
 }
 
 #[test]

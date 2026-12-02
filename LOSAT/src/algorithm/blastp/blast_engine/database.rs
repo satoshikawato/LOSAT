@@ -2937,7 +2937,7 @@ impl ListedTitles<'_> {
         Ok(Some(
             database
                 .db
-                .read_sequence(ordinal)
+                .x_read_sequence_pooled(ordinal)
                 .map_err(|error| shared::database_error(error, self.program))?
                 .protein(0)
                 .to_vec(),

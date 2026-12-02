@@ -1235,7 +1235,6 @@ impl<E: Encoder, P> Traced<E, P> {
         }
     }
 
-    // NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:522-530
     /// Hands on NCBI's writes of its buffer of the document that end at or before `at` (bytes from
     /// its start), where NCBI's JSON stream threw at a NaN or an infinity (`json::JsonThrow::at`,
     /// which posts no replaced byte): each by itself, as `hand_to` does; the bytes after the last
@@ -1255,7 +1254,6 @@ impl<E: Encoder, P> Traced<E, P> {
         handed
     }
 
-    // NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:522-530
     /// `hand_before_throw`'s per-piece hand-ons, adding the bytes handed on from `held` to `done`.
     fn hand_pieces_before_throw(
         &mut self,

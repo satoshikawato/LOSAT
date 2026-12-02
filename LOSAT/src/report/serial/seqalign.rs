@@ -2740,32 +2740,36 @@ where
     F: FnMut(&ReplacedChar) -> std::io::Result<()>,
     D: SeqAnnotDocument,
 {
-    use crate::report::ostream::is_undecided_report_write_failure;
-    if let Err(error) = enc.hand_before_throw(&mut *writer, at) {
-        if !is_undecided_report_write_failure(&error) {
+    let resolve = |writer: &mut dyn ReportWrite,
+                   res: std::io::Result<()>,
+                   tail_only: bool|
+     -> std::io::Result<()> {
+        let Err(error) = res else {
+            return Ok(());
+        };
+        if !crate::report::ostream::is_undecided_report_write_failure(&error) {
             return Err(error);
         }
         let (pieces, object) = document_pieces(SerialFormat::Json, document);
-        writer.resolve_object(&pieces, &object)?;
-    }
+        if tail_only {
+            let from = pieces
+                .iter()
+                .map(|piece| piece.size)
+                .sum::<usize>()
+                .min(object.len());
+            let rest = &object[from..];
+            writer.resolve_object(&[BufferPiece::new(rest.len(), 0)], rest)
+        } else {
+            writer.resolve_object(&pieces, &object)
+        }
+    };
+    let before = enc.hand_before_throw(&mut *writer, at);
+    resolve(writer, before, false)?;
     writer.site(Site::SerialThrow)?;
     let flushed = enc
         .flush_before_throw(&mut *writer, at)
         .and_then(|()| writer.ncbi_flush());
-    if let Err(error) = flushed {
-        if !is_undecided_report_write_failure(&error) {
-            return Err(error);
-        }
-        let (pieces, object) = document_pieces(SerialFormat::Json, document);
-        let from = pieces
-            .iter()
-            .map(|piece| piece.size)
-            .sum::<usize>()
-            .min(object.len());
-        let rest = &object[from..];
-        writer.resolve_object(&[BufferPiece::new(rest.len(), 0)], rest)?;
-    }
-    Ok(())
+    resolve(writer, flushed, true)
 }
 
 // NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:338-354

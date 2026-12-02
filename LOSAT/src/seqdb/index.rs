@@ -889,11 +889,18 @@ impl IndexFile {
     pub fn sequence_range(&self, oid: u32) -> Result<(u64, u64), SeqDbError> {
         match self.seqtype {
             SeqType::Protein => self.pair(Region::Sequence, oid),
-            SeqType::Nucleotide => Ok((
-                u64::from(self.word(Region::Sequence, oid)?),
-                u64::from(self.word(Region::Ambiguity, oid)?),
-            )),
+            SeqType::Nucleotide => {
+                let (start, ambiguity) = self.nucleotide_words(oid)?;
+                Ok((u64::from(start), u64::from(ambiguity)))
+            }
         }
+    }
+
+    /// The sequence offset and the ambiguity offset of nucleotide `oid` as stored (the 32-bit
+    /// words of [`IndexFile::sequence_range`]), read in NCBI's order: the sequence offset first.
+    pub(super) fn nucleotide_words(&self, oid: u32) -> Result<(u32, u32), SeqDbError> {
+        let start = self.word(Region::Sequence, oid)?;
+        Ok((start, self.word(Region::Ambiguity, oid)?))
     }
 
     // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbfile.hpp:651-662

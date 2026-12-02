@@ -1,0 +1,113 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: fa/dlmnC.fa; fa/dlmnD.fa
+Masked using: 'dust', options: 'window=64; level=20; linker=1'
+           2 sequences; 576 total letters
+
+
+
+Query= qXm
+
+Length=288
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+XX_000001.1 X protein                                                 532     6e-156
+
+
+>XX_000001.1 X protein
+Length=288
+
+ Score = 532 bits (288),  Expect = 6e-156
+ Identities = 288/288 (100%), Gaps = 0/288 (0%)
+ Strand=Plus/Plus
+
+Query  1    CGTGTTCGTCGTACCTGGCATGGTACCTCTTACGGTGAACGTCTGTTTGATGTTTGTTAC  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    CGTGTTCGTCGTACCTGGCATGGTACCTCTTACGGTGAACGTCTGTTTGATGTTTGTTAC  60
+
+Query  61   CCGCGTTACGGTTACGCTACCGATTGTTGTcagcagcagcagcagcagcagcagcagcag  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   CCGCGTTACGGTTACGCTACCGATTGTTGTCAGCAGCAGCAGCAGCAGCAGCAGCAGCAG  120
+
+Query  121  cagcagcagcagcagcagcaTATTTACGCTCGTATGCGTTGGCATACCATTCTGTCTGCT  180
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  121  CAGCAGCAGCAGCAGCAGCATATTTACGCTCGTATGCGTTGGCATACCATTCTGTCTGCT  180
+
+Query  181  GATCGTAAACAGGTTGATAAAATGATTACCCTGGCTGATTGGGAACCGGAACTGCCGGAT  240
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  181  GATCGTAAACaggttgataaaatgattaccctggctgattGGGAACCGGAACTGCCGGAT  240
+
+Query  241  GCTGCTCATCATTGTTCTCCGCCGCAGGATTGGCATAAAATGGATCTG  288
+            ||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  241  GCTGCTCATCATTGTTCTCCGCCGCAGGATTGGCATAAAATGGATCTG  288
+
+
+ Score = 267 bits (144),  Expect = 6e-76
+ Identities = 243/294 (83%), Gaps = 12/294 (4%)
+ Strand=Plus/Plus
+
+Query  1    CGTGTTCGTCGTACCTGGCATGGTACCTCTTACGGTGAACGTCTGTTTGATGTTTGTTAC  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    CGTGTTCGTCGTACCTGGCATGGTACCTCTTACGGTGAACGTCTGTTTGATGTTTGTTAC  60
+
+Query  61   CCGCGTTACGGTTACGCTACCGATTGTTGTca-gca-gcagcagcagcagcag-cag-ca  116
+            ||||||||||||||||||||||||||||||||                          ||
+Sbjct  61   CCGCGTTACGGTTACGCTACCGATTGTTGTCAGCAGCAGCAGCAGCA-GCAGCAGCAGCA  119
+
+Query  117  gcagcagcagcagcagcagca-gcaTATTTACGCTCGTATGCGTTGGCATACCATTCTGT  175
+            ||||          |       ||||||||||||||||||||||||||||||||||||||
+Sbjct  120  GCAG-CAG-CAGC-A-GCAGCAGCATATTTACGCTCGTATGCGTTGGCATACCATTCTGT  175
+
+Query  176  CTGCTGATCGTAAACAGGTTGATAAAATGATTACC-CTGGCTGATTGGGAACCGGAACTG  234
+            ||||||||||||||||||||||||||     |  | ||||||||||||||||||||||||
+Sbjct  176  CTGCTGATCGTAAACaggttgataaa-atgattaccctggctgattGGGAACCGGAACTG  234
+
+Query  235  CCGGATGCTGCTCATCATTGTTCTCCGCCGCAGGATTGGCATAAAATGGATCTG  288
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  235  CCGGATGCTGCTCATCATTGTTCTCCGCCGCAGGATTGGCATAAAATGGATCTG  288
+
+
+ Score = 89.8 bits (48),  Expect = 1e-22
+ Identities = 12/52 (23%), Gaps = 1/52 (2%)
+ Strand=Plus/Plus
+
+Query  149  CTCGTATGCGTTGGCATACCATTCTGTCTGCTGATCGTAAACAGGTTG-ATA  199
+            |                 |        | || |       |   |  | |||
+Sbjct  91   CAGCAGCAGCAGCAGCAGCAGCAGCAGCAGCAGCAGCAGCAGCAGCAGCATA  142
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 153458
+
+
+  Database: fa/dlmnC.fa
+  Masked using: 'dust', options: 'window=64; level=20; linker=1'
+    Posted date:  Nov 30, 2026  8:55 PM
+  Number of letters in database: 288
+  Number of sequences in database:  1
+
+  Database: fa/dlmnD.fa
+  Masked using: 'dust', options: 'window=64; level=20; linker=1'
+    Posted date:  Nov 30, 2026  8:55 PM
+  Number of letters in database: 288
+  Number of sequences in database:  1
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

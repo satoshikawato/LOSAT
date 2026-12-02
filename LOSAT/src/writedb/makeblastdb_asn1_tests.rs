@@ -401,8 +401,8 @@ fn all_frozen_ncbi_2_17_0_asn1_cases_match_byte_for_byte() {
         checked += 1;
     }
     assert!(
-        checked >= 143,
-        "expected >= 143 frozen cases, got {checked}"
+        checked >= 395,
+        "expected >= 395 frozen cases, got {checked}"
     );
 }
 
@@ -747,6 +747,12 @@ fn text_and_binary_asn1_produce_identical_databases() {
             fix_a.join("ptitles.asnb"),
             "prot",
         ),
+        (
+            "titles",
+            fix_a.join("titles.asn"),
+            fix_a.join("titles.asnb"),
+            "nucl",
+        ),
         ("fr", fix_a.join("fr.asn"), fix_a.join("fr.asnb"), "nucl"),
         (
             "multi",
@@ -777,6 +783,24 @@ fn text_and_binary_asn1_produce_identical_databases() {
             fix_m.join("e1.asn.zst"),
             fix_m.join("e1.asnb.zst"),
             "nucl",
+        ),
+        (
+            "d3c5_unver",
+            fix_m.join("d3c5_unver.asn"),
+            fix_m.join("d3c5_unver.asnb"),
+            "nucl",
+        ),
+        (
+            "d3c5_htgs_tech",
+            fix_m.join("d3c5_htgs_tech.asn"),
+            fix_m.join("d3c5_htgs_tech.asnb"),
+            "nucl",
+        ),
+        (
+            "d3c5_prot_feats",
+            fix_m.join("d3c5_prot_feats.asn"),
+            fix_m.join("d3c5_prot_feats.asnb"),
+            "prot",
         ),
     ];
     let env = MakedbEnv {
@@ -835,42 +859,19 @@ fn text_and_binary_asn1_produce_identical_databases() {
 }
 
 #[test]
-fn d3c4_unsupported_title_and_ub_cases_are_refused_cleanly() {
-    let (fix_a, fix_m, _, _) = asn1_fixture_paths();
+fn d3c6_autodef_and_ub_cases_are_refused_cleanly() {
+    let (_fix_a, fix_m, _, _) = asn1_fixture_paths();
     let env_default = MakedbEnv {
         skip_unverified: false,
         scan_cfastareader: true,
     };
-    let file_cases = [
-        (
-            "molinfo",
-            fix_a.join("titles.asn"),
-            "nucl",
-            env_default,
-            "MolInfo",
-        ),
-        (
-            "unver",
-            fix_m.join("unver.asn"),
-            "nucl",
-            env_default,
-            "Unverified",
-        ),
-        (
-            "protfeat",
-            fix_m.join("protfeat.asn"),
-            "prot",
-            env_default,
-            "not supported by LOSAT's makeblastdb",
-        ),
-        (
-            "llong",
-            fix_m.join("llong.asn"),
-            "nucl",
-            env_default,
-            "past the data",
-        ),
-    ];
+    let file_cases = [(
+        "llong",
+        fix_m.join("llong.asn"),
+        "nucl",
+        env_default,
+        "past the data",
+    )];
     for (label, path, dbtype, env, expected_substr) in file_cases {
         let dir = TempDir::unique(&format!("asn1-refuse-{label}"));
         let dir_str = dir_string(&dir);
@@ -904,15 +905,14 @@ fn d3c4_unsupported_title_and_ub_cases_are_refused_cleanly() {
         }
     }
 
-    // Regression: Unverified on a genbank set (not skipped by SKIP_UNVER) whose explicit title
-    // begins with "UNVERIFIED: " is still refused because NCBI strips the prefix and re-emits
-    // UNVERIFIED_ORG: from the user object.
-    let genbank_unver = br#"Seq-entry ::= set {
-  class genbank,
-  descr { user { type str "Unverified", data { { label str "Type", data str "Organism" } } } },
-  seq-set {
-    seq { id { local str "g1" }, descr { title "UNVERIFIED: ok" }, inst { repr raw, mol dna, length 4, seq-data iupacna "ACGT" } }
-  }
+    // D3c-6 boundary: untitled nucleotide sequence with AutodefOptions (not TLS, not RefSeq contig).
+    let autodef_nucl = br#"Seq-entry ::= seq {
+  id { other { accession "NZ_000001", version 1 } },
+  descr {
+    source { org { taxname "Escherichia coli" } },
+    user { type str "AutodefOptions", data {} }
+  },
+  inst { repr raw, mol dna, length 4, seq-data iupacna "ACGT" }
 }
 "#;
     let empty_delta = br#"Seq-entry ::= seq {
@@ -929,13 +929,10 @@ fn d3c4_unsupported_title_and_ub_cases_are_refused_cleanly() {
 "#;
     for (label, bytes, env, substr) in [
         (
-            "genbank_unver_prefix",
-            genbank_unver.as_slice(),
-            MakedbEnv {
-                skip_unverified: true,
-                scan_cfastareader: true,
-            },
-            "Unverified",
+            "autodef_nucl",
+            autodef_nucl.as_slice(),
+            env_default,
+            "AutoDef",
         ),
         (
             "empty_delta",
@@ -966,6 +963,259 @@ fn d3c4_unsupported_title_and_ub_cases_are_refused_cleanly() {
         ];
         let (rc, _, stderr) = run_case(&words, env, bytes);
         assert_refusal(label, rc, &stderr, substr);
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let fname = entry.unwrap().file_name().to_string_lossy().into_owned();
+            assert!(
+                !fname.ends_with(".nin")
+                    && !fname.ends_with(".nhr")
+                    && !fname.ends_with(".nsq")
+                    && !fname.ends_with(".ndb"),
+                "{label}: volume/LMDB file {fname} was left behind after refusal"
+            );
+        }
+    }
+}
+
+/// Feature-made titles that change with the Bioseq NCBI's scope finds for a location Seq-id are
+/// refused before any volume is written, with nothing on stderr before the refusal: an accession
+/// without a version that two Bioseqs in two Seq-id trees have with one version, one of them the
+/// Bioseq of the CDS; and a packed `pir` accession alone whose name match NCBI skips when
+/// another Seq-id of the entry has an accession of its prefix that is not packed, which here
+/// only an alignment annotation (whose Seq-ids LOSAT does not read) may hold; a name match that
+/// an earlier title resolves at one pick of a tie only; and a CDS label from a product whose
+/// parts carry the protein features.
+///
+/// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1438-1510,1564-1572
+/// NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882
+/// NCBI reference (598d8ae6): c++/src/objmgr/seqdesc_ci.cpp:84-96,258-283
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/feature.cpp:179-197
+#[test]
+fn d3c5_scope_order_cases_are_refused_cleanly() {
+    let pir_accession_with_align_annot = br#"Seq-entry ::= seq {
+  id { other { accession "NM_000814", version 1 }, pir { name "PIR814" }, gi 900814 },
+  descr { molinfo { biomol mRNA }, source { org { taxname "Homo sapiens" } } },
+  inst { repr raw, mol rna, length 30, seq-data iupacna "CGCACGCTTCAGAGCATGCCTCATGAGCGG" },
+  annot {
+    { data ftable {
+      { data gene { locus-tag "LTORF" }, location int { from 0, to 29, id other { accession "NM_000814", version 1 } } },
+      { data cdregion { orf TRUE }, location mix { int { from 0, to 29, strand minus, id gi 900814 }, empty pir { accession "PIR814" } } }
+    } },
+    { data align { { type global, dim 2, segs denseg { dim 2, numseg 1, ids { pir { accession "PIR8140" }, gi 900814 }, starts { 0, 0 }, lens { 10 } } } } }
+  }
+}
+"#;
+    let tie_across_trees = br#"Bioseq-set ::= {
+  seq-set {
+    seq {
+      id { other { accession "NM_000830", version 1 }, gi 900830, genbank { accession "AB000831", version 1 } },
+      descr { molinfo { biomol mRNA }, source { org { taxname "Homo sapiens" } } },
+      inst { repr raw, mol rna, length 30, seq-data iupacna "CGCACGCTTCAGAGCATGCCTCATGAGCGG" },
+      annot { { data ftable {
+        { data gene { locus-tag "LTORF" }, location int { from 0, to 29, id other { accession "NM_000830", version 1 } } },
+        { data cdregion { orf TRUE }, location mix { int { from 0, to 29, strand minus, id gi 900830 }, empty tpg { accession "AB000831" } } }
+      } } }
+    },
+    seq {
+      id { other { accession "AB000831", version 1 } },
+      descr { title "ref one" },
+      inst { repr raw, mol dna, length 4, seq-data iupacna "ACGT" }
+    }
+  }
+}
+"#;
+    for (label, bytes) in [
+        (
+            "pir_accession_with_align_annot",
+            pir_accession_with_align_annot.as_slice(),
+        ),
+        ("tie_across_trees", tie_across_trees.as_slice()),
+    ] {
+        refuse_scope_order(
+            label,
+            bytes,
+            "nucl",
+            "changes with the Bioseq NCBI's object manager",
+        );
+    }
+    // A titled `ref` X whose reference two PDB Bioseqs match alike: at one pick (a `ref` to the
+    // name-matched `prf` accession) X's descriptor iterator resolves that accession, at the other
+    // it does not; a `ref` to another `prf` accession then makes the handle that blocks the name
+    // match, so the protein's title depends on the pick (`Fixed::Maybe`). NCBI's own two picks
+    // are frozen as `t_d3c5_ref_chain_then_blocker` and `t_d3c5_ref_raw_then_blocker`.
+    // An NM title whose CDS product is a `seg` protein with a protein feature on its part: NCBI
+    // maps that feature onto the product and names the CDS after it.
+    let fix_m = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/asn1/makeblastdb/in");
+    for (label, file, dbtype, substr) in [
+        (
+            "tie_ref_chain_then_blocker",
+            "d3c5_refuse_tie_ref_chain_then_blocker.asn",
+            "prot",
+            "changes with the Bioseq NCBI's object manager",
+        ),
+        (
+            "nm_product_seg_part_prot",
+            "d3c5_refuse_nm_product_seg_part_prot.asn",
+            "nucl",
+            "CDS product whose sequence map",
+        ),
+        // Two `ref` Bioseqs that reference each other: the descriptor iterator of the titled one
+        // follows the chain forever, and NCBI's makeblastdb 2.17.0 does not end.
+        (
+            "ref_cycle",
+            "d3c5_refuse_ref_cycle.asn",
+            "prot",
+            "follows a chain of references that comes back",
+        ),
+        // A segmented set whose master has one `whole` segment that a `prf` accession alone names:
+        // NCBI 2.17.0 writes the titles (rc 0), as the handles made by the entry start leave one
+        // answer for the name match; `start_entry` does not decide it there (an over-refusal).
+        (
+            "segset_one_prf_whole_segment",
+            "d3c5_r4e_lc_v3_segset.asn",
+            "nucl",
+            "accession alone names",
+        ),
+        // A `seg` Bioseq with an interval on the `prf` accession that names the CDS's Bioseq and
+        // then one on another `prf` Seq-id: the handles made inside the protein's own title decide
+        // that name match, and NCBI 2.17.0 writes `probe protein 119 [Escherichia coli]` (rc 0);
+        // LOSAT does not order the lookups inside one title (`title_reach`), an over-refusal.
+        (
+            "seg_x_then_int_blocker",
+            "d3c5_r4d_d3a9i_seg_x_then_int_blocker.asn",
+            "prot",
+            "changes with the Bioseq NCBI's object manager",
+        ),
+    ] {
+        let bytes = std::fs::read(fix_m.join(file)).unwrap();
+        refuse_scope_order(label, &bytes, dbtype, substr);
+    }
+}
+
+/// Titles whose picks of an order tie (an order of features LOSAT does not model) differ in the
+/// text alone go on where makeblastdb does not keep the title, as in NCBI BLAST+ 2.17.0 (rc 0,
+/// no message, NCBI's `.nhr` and `.nsq`): the seg Bioseq `S` (no sequence data) over a CDS pick
+/// with a circular CDS (`FEAT_CIRCULAR`) or a gene pick with a circular gene, and the protein of
+/// a CDS on two Bioseqs whose two sources hold it alike in a nucleotide run (`FEAT_HANDLE_ORDER`).
+/// The protein run of that entry keeps the title and is refused with the tie's code
+/// (impl/fix7/tie4/gen `s_seg_circ_cds`, `s_seg_circ_gene`, `m_src_bn_cnb` of PR #1675's
+/// records).
+#[test]
+fn order_ties_of_titles_makeblastdb_does_not_keep_go_on() {
+    let seg_circ_cds = br#"Bioseq-set ::= {
+  class genbank,
+  seq-set {
+    seq { id { local str "B" }, descr { title "b", molinfo { biomol genomic } }, inst { repr raw, mol dna, length 30, seq-data iupacna "ACGTACGTACGTACGTACGTACGTACGTAC" } },
+    seq { id { local str "N" }, descr { title "n", molinfo { biomol genomic } }, inst { repr raw, mol dna, length 30, seq-data iupacna "ACGTACGTACGTACGTACGTACGTACGTAC" }, annot { { data ftable { { data cdregion { frame one }, location int { from 0, to 14, strand plus, id local str "N" } }, { data cdregion { frame one }, product whole local str "P", location mix { int { from 20, to 29, strand plus, id local str "N" }, int { from 0, to 4, strand plus, id local str "N" } } } } } } },
+    seq { id { local str "S" }, descr { molinfo { biomol genomic } }, inst { repr seg, mol dna, length 30, ext seg { int { from 0, to 29, id local str "N" } } } },
+    seq { id { local str "P" }, descr { molinfo { biomol peptide } }, inst { repr raw, mol aa, length 5, seq-data ncbieaa "MKLVA" } },
+    seq { id { local str "D" }, descr { title "after dna" }, inst { repr raw, mol dna, length 10, seq-data iupacna "ACGTACGTAC" } }
+  }
+}
+"#;
+    let seg_circ_gene = br#"Bioseq-set ::= {
+  class genbank,
+  seq-set {
+    seq { id { local str "B" }, descr { title "b", molinfo { biomol genomic } }, inst { repr raw, mol dna, length 30, seq-data iupacna "ACGTACGTACGTACGTACGTACGTACGTAC" } },
+    seq { id { local str "N" }, descr { title "n", molinfo { biomol genomic } }, inst { repr raw, mol dna, length 30, seq-data iupacna "ACGTACGTACGTACGTACGTACGTACGTAC" }, annot { { data ftable { { data gene { locus "G1" }, location int { from 0, to 29, strand plus, id local str "N" } }, { data gene { locus "G2" }, location mix { int { from 15, to 29, strand plus, id local str "N" }, int { from 0, to 14, strand plus, id local str "N" } } }, { data cdregion { frame one }, location int { from 0, to 14, strand plus, id local str "N" } } } } } },
+    seq { id { local str "S" }, descr { molinfo { biomol genomic } }, inst { repr seg, mol dna, length 30, ext seg { int { from 0, to 29, id local str "N" } } } },
+    seq { id { local str "D" }, descr { title "after dna" }, inst { repr raw, mol dna, length 10, seq-data iupacna "ACGTACGTAC" } }
+  }
+}
+"#;
+    let src_bn_cnb = br#"Bioseq-set ::= {
+  class genbank,
+  seq-set {
+    seq { id { local str "B" }, descr { title "b", molinfo { biomol genomic } }, inst { repr raw, mol dna, length 30, seq-data iupacna "ACGTACGTACGTACGTACGTACGTACGTAC" } },
+    seq { id { local str "N" }, descr { title "n", molinfo { biomol genomic } }, inst { repr raw, mol dna, length 30, seq-data iupacna "ACGTACGTACGTACGTACGTACGTACGTAC" }, annot { { data ftable { { data biosrc { org { taxname "Xb" } }, location mix { int { from 0, to 29, strand plus, id local str "B" }, int { from 0, to 29, strand plus, id local str "N" } } }, { data biosrc { org { taxname "Xa" } }, location mix { int { from 0, to 29, strand plus, id local str "N" }, int { from 0, to 29, strand plus, id local str "B" } } }, { data cdregion { frame one }, product whole local str "P", location mix { int { from 10, to 19, strand plus, id local str "N" }, int { from 0, to 4, strand plus, id local str "B" } } } } } } },
+    seq { id { local str "P" }, descr { molinfo { biomol peptide } }, inst { repr raw, mol aa, length 5, seq-data ncbieaa "MKLVA" } },
+    seq { id { local str "D" }, descr { title "after prot" }, inst { repr raw, mol aa, length 5, seq-data ncbieaa "MKLVA" } }
+  }
+}
+"#;
+    let seg_files = [
+        "bd0418d1011e2baa70432e665a6dcabd08db731c2ac85d8a81a504e6f3d408b4",
+        "5b9d57248d1848fe744b851e7f193dd6b0bb59450cce0a06f8911a5e774edbe7",
+    ];
+    let src_files = [
+        "ae1a9301ce1171f2dff849cd49c8db5227c97286e5750dab222ee033bcc58d2e",
+        "9c2a7617faaf79870e6e291f94f33c1d0d5fbb44105de8bce89279d9e609ffa1",
+    ];
+    for (label, bytes, files) in [
+        ("s_seg_circ_cds", seg_circ_cds.as_slice(), seg_files),
+        ("s_seg_circ_gene", seg_circ_gene.as_slice(), seg_files),
+        ("m_src_bn_cnb_nucl", src_bn_cnb.as_slice(), src_files),
+    ] {
+        let dir = TempDir::unique(&format!("asn1-order-tie-{label}"));
+        let out = format!("{}/db", dir_string(&dir));
+        let words: Vec<String> = [
+            "-in",
+            "-",
+            "-input_type",
+            "asn1_txt",
+            "-dbtype",
+            "nucl",
+            "-title",
+            "T",
+            "-out",
+            out.as_str(),
+        ]
+        .iter()
+        .map(|w| w.to_string())
+        .collect();
+        let env = MakedbEnv {
+            skip_unverified: false,
+            scan_cfastareader: true,
+        };
+        let (rc, _, stderr) = run_case(&words, env, bytes);
+        assert_eq!(rc, 0, "{label}: {}", String::from_utf8_lossy(&stderr));
+        assert!(
+            stderr.is_empty(),
+            "{label}: {}",
+            String::from_utf8_lossy(&stderr)
+        );
+        for (ext, want) in ["nhr", "nsq"].iter().zip(files) {
+            let got = sha256_hex(&std::fs::read(dir.join(format!("db.{ext}"))).unwrap());
+            assert_eq!(got, want, "{label}: db.{ext}");
+        }
+    }
+    refuse_scope_order(
+        "m_src_bn_cnb",
+        src_bn_cnb,
+        "prot",
+        "the pick changes with the Bioseq NCBI searches first",
+    );
+}
+
+/// Runs `makeblastdb` on `bytes` and checks that it refuses with `substr` and leaves no volume.
+fn refuse_scope_order(label: &str, bytes: &[u8], dbtype: &str, substr: &str) {
+    let env_default = MakedbEnv {
+        skip_unverified: false,
+        scan_cfastareader: true,
+    };
+    let dir = TempDir::unique(&format!("asn1-refuse-inline-{label}"));
+    let dir_str = dir_string(&dir);
+    let words = vec![
+        "-in".into(),
+        "-".into(),
+        "-input_type".into(),
+        "asn1_txt".into(),
+        "-dbtype".into(),
+        dbtype.into(),
+        "-title".into(),
+        "T".into(),
+        "-out".into(),
+        format!("{dir_str}/db"),
+    ];
+    let (rc, _, stderr) = run_case(&words, env_default, bytes);
+    assert_refusal(label, rc, &stderr, substr);
+    for entry in std::fs::read_dir(&dir).unwrap() {
+        let fname = entry.unwrap().file_name().to_string_lossy().into_owned();
+        assert!(
+            ![".nin", ".nhr", ".nsq", ".ndb", ".pin", ".phr", ".psq", ".pdb"]
+                .iter()
+                .any(|ext| fname.ends_with(ext)),
+            "{label}: volume/LMDB file {fname} was left behind after refusal"
+        );
     }
 }
 

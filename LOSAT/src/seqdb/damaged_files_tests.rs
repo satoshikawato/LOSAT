@@ -243,7 +243,8 @@ fn exercise(dir: &Path, name: &str, seqtype: SeqType, masks: bool, tally: &mut T
     tally.opened += 1;
     let _ = (db.title(), db.date(), db.total_length());
     tally.check(db.max_length());
-    let _ = (db.min_length(), db.statistics_numbers(), db.is_version5());
+    let _ = (db.min_length(), db.is_version5());
+    tally.check(db.statistics_numbers());
     tally.check(db.has_parsed_seqids());
     let ordinals = db.num_seqs().min(MAX_ORDINALS);
     for ordinal in 0..ordinals {
@@ -1311,6 +1312,83 @@ fn an_index_whose_arrays_lie_past_its_page_opens_and_refuses_them_where_read() {
                 matches!(error, SeqDbError::Unsupported { .. }),
                 "{stem}: {error:?}"
             );
+        }
+    }
+}
+
+/// The index file `index` of the volume `HEADER_FIXTURES` gives the title of at `title_at`,
+/// with `strings` strings before its count, with the header's total length (the 8 bytes after
+/// the count) written as 0.
+fn with_total_length_0(index: &Path, title_at: usize, strings: usize) {
+    let mut bytes = std::fs::read(index).unwrap();
+    let mut count_at = title_at;
+    for _ in 0..strings {
+        count_at +=
+            4 + u32::from_be_bytes(bytes[count_at..count_at + 4].try_into().unwrap()) as usize;
+    }
+    assert_ne!(bytes[count_at + 4..count_at + 12], [0; 8]);
+    bytes[count_at + 4..count_at + 12].fill(0);
+    std::fs::write(index, bytes).unwrap();
+}
+
+/// An index file whose header gives 2 or more sequences and a total length of 0 and whose offset
+/// arrays lie past its one page (line RG item T8n): NCBI reads the length of OID 0 only in the
+/// setup of a search (`BLAST_GapAlignSetUp`), so its open, `blastdbcmd -info` ("2 sequences; 0
+/// total residues"), `-list` and `blastdb_aliastool` complete (NCBI BLAST+ 2.17.0), and its
+/// searches read that length past the page (SIGSEGV, or bytes of other memory). LOSAT opens the
+/// volume without the read and its statistics refuse it where they read it
+/// (`SeqDb::statistics`, which the searches take where they open their database): every array
+/// past the page, or the header array inside it; with only the last offset past the page, the
+/// statistics read OID 0's length as NCBI's setup does.
+#[test]
+fn an_index_with_a_total_length_of_0_reads_oid_0_only_in_the_statistics() {
+    for (stem, seqtype, ext, title_at, strings) in HEADER_FIXTURES {
+        let built = SearchPath::new(&fixture_dir(), None, None);
+        let built = SeqDb::open_in(stem.as_bytes(), seqtype, &built).unwrap();
+        let count = u64::from(built.num_seqs());
+        assert!(count >= 2, "{stem}");
+        let (per_oid, first, oid_entries) = match seqtype {
+            SeqType::Protein => (2, i64::from(built.protein_length(0).unwrap()), 2),
+            SeqType::Nucleotide => (3, built.nucleotide_length(0).unwrap() as i64, 1),
+        };
+        let arrays = 4 * per_oid * (count + 1);
+        let header_array = 4 * (count + 1);
+        for (inside, oid_at) in [
+            (0, Some(4096 + header_array)),
+            (header_array, Some(4096)),
+            (arrays - 4, None),
+        ] {
+            let (dir, index, _) = index_with_arrays_at_the_page_end(
+                stem,
+                ext,
+                title_at,
+                strings,
+                inside as usize,
+                None,
+            );
+            with_total_length_0(&index, title_at, strings);
+            let case = format!("{stem} {inside}");
+            for (reader, result) in index_readers(&dir, stem, seqtype, &index) {
+                assert!(result.is_ok(), "{case} {reader}: {result:?}");
+            }
+            let search = SearchPath::new(&dir, None, None);
+            let db = SeqDb::open_in(stem.as_bytes(), seqtype, &search)
+                .unwrap_or_else(|error| panic!("{case}: {error}"));
+            assert_eq!(
+                (u64::from(db.num_seqs()), db.total_length()),
+                (count, 0),
+                "{case}"
+            );
+            assert!(db.statistics_length_is_empty(), "{case}");
+            assert!(!db.first_oid_read_fails() && !db.filtered_empty(), "{case}");
+            match oid_at {
+                Some(at) => assert_eq!(
+                    db.statistics().unwrap_err().to_string(),
+                    arrays_past_the_page(&index, oid_entries, at),
+                    "{case}"
+                ),
+                None => assert_eq!(db.statistics_numbers().unwrap(), (first, 1), "{case}"),
+            }
         }
     }
 }

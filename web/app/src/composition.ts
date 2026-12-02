@@ -4,6 +4,7 @@ import { VERIFICATION_TABLE } from 'virtual:losat-verification';
 import { engineBuildName, sha256Hex, WasmEngine, type RenewalLimits, type RuntimeEnd } from 'losat';
 import type { EngineGateway, ToolEngine } from 'losat/ports';
 import { CUSTOM_OUTPUT } from 'losat/domain';
+import { ArgvAnswers } from './application/argv-answer';
 import { Attention } from './application/attention';
 import { Availability } from './application/availability';
 import { BlastFormatterDraft } from './application/blast-formatter-draft';
@@ -99,8 +100,11 @@ export function createApp(options: AppOptions = {}): App {
     sessionFiles,
     ...(countsLocks === undefined ? {} : { countsLocks }),
   });
+  // The engine's answers of the start of an argv, asked once for every form of the page.
+  const answers = new ArgvAnswers(engine);
   const draft = new SearchDraft({
     engine,
+    answers,
     data,
     enqueueAll: (requests) => coordinator.enqueueAll(requests),
     fetcher: new BrowserAccessionFetcher(),
@@ -115,6 +119,7 @@ export function createApp(options: AppOptions = {}): App {
   });
   const toolDraft = new ToolDraft({
     engine,
+    answers,
     data,
     enqueueToolAll: (requests) => coordinator.enqueueToolAll(requests),
     isBusy: () => coordinator.isBusy(),
@@ -123,6 +128,7 @@ export function createApp(options: AppOptions = {}): App {
   });
   const maskingDraft = new MaskingDraft({
     engine,
+    answers,
     data,
     enqueueToolAll: (requests) => coordinator.enqueueToolAll(requests),
     isBusy: () => coordinator.isBusy(),
@@ -130,12 +136,14 @@ export function createApp(options: AppOptions = {}): App {
   });
   const blastFormatterDraft = new BlastFormatterDraft({
     engine,
+    answers,
     enqueueToolAll: (requests) => coordinator.enqueueToolAll(requests),
     getSessionArchiveFile: (runId, fileName) => coordinator.getOutputFile(runId, CUSTOM_OUTPUT, fileName),
     isBusy: () => coordinator.isBusy(),
   });
   const makeblastdbDraft = new MakeblastdbDraft({
     engine,
+    answers,
     enqueueToolAll: (requests) => coordinator.enqueueToolAll(requests),
     isBusy: () => coordinator.isBusy(),
   });

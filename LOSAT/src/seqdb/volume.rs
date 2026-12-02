@@ -258,9 +258,10 @@ impl Volume {
         self.lazy_file(&self.seq, "sq")
     }
 
-    /// Makes every read of the sequence file fail with `failure`, the failure of NCBI's OID
-    /// list of the database, before which a search reads no sequence, or no read fail where
-    /// the list is built (`None`; `SeqDb::fail_search_reads_with_oid_list`).
+    /// Makes every read of a sequence fail with `failure`, the failure of NCBI's OID list of the
+    /// database, before which a search reads no sequence, or no read fail where the list is
+    /// built (`None`; `SeqDb::fail_search_reads_with_oid_list`). The read of a length
+    /// (`nucleotide_length_i64`, NCBI's `GetSeqLength`) builds no list and meets no failure.
     pub(super) fn set_sequence_read_failure(
         &mut self,
         failure: Option<super::oid_list::OidListError>,
@@ -769,8 +770,10 @@ impl Volume {
         )
     }
 
-    /// EXPERIMENT (LOSAT_X_BNMAPPED): `read_block` with the bytes in a buffer of
-    /// `File::x_read_range_mapped`.
+    /// No NCBI counterpart (only where the bytes are kept): `read_block` with the bytes in a
+    /// buffer of `DbFile::x_read_range_mapped` (pooled via `X_BYTES` from `X_MAPPED_FROM` bytes
+    /// on 64-bit glibc; a new buffer otherwise). Used by `LOSAT_X_BNMAPPED` and
+    /// `SeqDb::x_read_sequence_pooled`.
     pub fn x_read_block_mapped(
         &self,
         first: u32,
@@ -1993,15 +1996,22 @@ impl Volume {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:302-323
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:404-426
+    // `GetSeqLength` finds the volume and reads the length; it builds no OID list, so a list that
+    // fails to build (an alias file's missing `OIDLIST`) does not fail it: a search's setup reads
+    // OID 0's length there, and the search fails at its first read of a sequence (line RG T8n,
+    // review B1).
     /// The exact length of nucleotide `oid` (volume-relative; `named` its OID in the database) as
     /// NCBI's `GetSeqLengthExact` computes it (`GetSeqLength`: blastdbcmd's `-outfmt %l` and
     /// `-exact_length`, the first OID's length of a search), without the overflow of its 32-bit
     /// product (`ncbi_nucleotide_length`). It copies the byte before the ambiguity offset
     /// (`end_offset - 1`) out of the file, which crashes NCBI on a file of no bytes at any offset
-    /// (`x_empty_file_crash`) and for an ambiguity offset of 0.
+    /// (`x_empty_file_crash`) and for an ambiguity offset of 0. It opens the sequence file without
+    /// the failure of the search's OID list (`set_sequence_read_failure`), which NCBI's read of a
+    /// length does not meet.
     pub fn nucleotide_length_i64(&self, oid: u32, named: u32) -> Result<i64, SeqDbError> {
         let (start, amb_start) = self.x_nucleotide_start_and_ambiguity(oid)?;
-        let file = self.seq_file()?;
+        let file = self.lazy_file(&self.seq, "sq")?;
         if file.is_empty() {
             return Err(self.x_empty_file_crash());
         }
@@ -2050,12 +2060,14 @@ impl Volume {
             .map(Some)
     }
 
-    /// The sequence offset and the ambiguity offset of nucleotide `oid` (volume-relative).
+    // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbfile.hpp:671-681
+    /// The sequence offset and the ambiguity offset of nucleotide `oid` (volume-relative), read
+    /// as NCBI's `GetSeqStartEnd` reads them ([`IndexFile::nucleotide_words`]): the sequence
+    /// offset, then the ambiguity offset, so an offset past the index file's mapping is refused
+    /// at the first one NCBI reads there.
     fn x_nucleotide_start_and_ambiguity(&self, oid: u32) -> Result<(u32, u32), SeqDbError> {
         self.check_range(oid, oid.saturating_add(1))?;
-        let amb = self.index.ambiguity_offsets(oid, oid + 1)?;
-        let seq = self.index.sequence_offsets(oid, oid + 1)?;
-        Ok((seq[0], amb[0]))
+        self.index.nucleotide_words(oid)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:312-323
@@ -2577,7 +2589,8 @@ pub(super) fn held_block_end(offsets: &[u32], first: u32, max_bytes: u64, lead: 
 enum BlockBuffer<'a> {
     /// A new buffer (`read_block`).
     New,
-    /// EXPERIMENT (LOSAT_X_BNMAPPED): `File::x_read_range_mapped`'s buffer.
+    /// `DbFile::x_read_range_mapped`'s buffer (pooled via `X_BYTES` from `X_MAPPED_FROM` bytes
+    /// on 64-bit glibc; a new buffer otherwise).
     Mapped,
     /// EXPERIMENT (LOSAT_X_BPDBKEEP, LOSAT_X_BNMAPPED): the worker's buffer
     /// (`File::x_read_range_into`).
@@ -3292,7 +3305,7 @@ impl SequenceBlock {
     /// buffer of `File::x_read_range_mapped` of 1 MiB or more; smaller ones are dropped). No NCBI
     /// counterpart: only where the bytes go.
     pub fn x_recycle(mut self) {
-        crate::utils::x_mapped::X_BYTES.give(&mut self.data);
+        self.x_give_back();
     }
 
     /// EXPERIMENT (LOSAT_X_BPDBKEEP, LOSAT_X_BNMAPPED): gives the buffer of a block of
@@ -3301,6 +3314,15 @@ impl SequenceBlock {
     /// the bytes are kept.
     pub fn x_into_kept(self, kept: &mut Vec<u8>) {
         crate::utils::x_mapped::X_BYTES.x_keep(kept, self.data);
+    }
+
+    /// No NCBI counterpart (only where the bytes are kept): gives the block's buffer to
+    /// `utils::x_mapped::X_BYTES` when its capacity is `X_MAPPED_FROM` bytes or more
+    /// (`XPool::give`; the block is left without bytes). Must only be called on a block read with
+    /// `BlockBuffer::Mapped` or `BlockBuffer::Given` (whose long buffer was mapped with
+    /// `x_mapped_capacity`), never on a cloned or `read_sequence` block.
+    fn x_give_back(&mut self) {
+        crate::utils::x_mapped::X_BYTES.give(&mut self.data);
     }
 
     /// The bytes of a block of one nucleotide cut to its 2-bit
@@ -3759,6 +3781,44 @@ impl SequenceBlock {
         buffer[0] = BLASTNA_SENTINEL;
         buffer[base_length + 1] = BLASTNA_SENTINEL;
         buffer
+    }
+}
+
+/// No NCBI counterpart (only where the bytes are kept): a [`SequenceBlock`] returned by
+/// [`super::SeqDb::x_read_sequence_pooled`] for a transient single-sequence read. On 64-bit glibc,
+/// a read of `utils::x_mapped::X_MAPPED_FROM` bytes or more uses a mapped buffer from
+/// `utils::x_mapped::X_BYTES` and returns it to the pool on drop; smaller reads (and all reads on
+/// other targets) use a normal buffer that is freed on drop. Intentionally not `Clone` so an
+/// unpadded copy cannot enter `X_BYTES`.
+#[derive(Debug)]
+pub(crate) struct XPooledBlock(SequenceBlock);
+
+impl XPooledBlock {
+    /// Wraps a block produced by `Volume::x_read_block_mapped`.
+    pub(super) fn new(block: SequenceBlock) -> Self {
+        Self(block)
+    }
+}
+
+impl std::ops::Deref for XPooledBlock {
+    type Target = SequenceBlock;
+
+    #[inline]
+    fn deref(&self) -> &SequenceBlock {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for XPooledBlock {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut SequenceBlock {
+        &mut self.0
+    }
+}
+
+impl Drop for XPooledBlock {
+    fn drop(&mut self) {
+        self.0.x_give_back();
     }
 }
 

@@ -1189,18 +1189,24 @@ fn a_throw_ends_the_run_only_at_a_row_that_reads_the_subject() {
     // The reports made apart, one call each, carry the end of the run.
     let run = RunLoads::new(nident);
     let [first, second] = reports();
-    let first = run.loads(LoadsBefore::none(), [first], subject, |_, entry| {
-        [5, 0, 7][entry]
-    });
+    let first = run.loads(
+        (LoadsBefore::none(), NO_HOLDER_LINES),
+        [first],
+        subject,
+        |_, entry| [5, 0, 7][entry],
+    );
     assert!(!run.ended());
     assert_eq!(first.load(1), HitLoad::Unread);
-    let second = run.loads(LoadsBefore::none(), [second], subject, |_, entry| {
-        [2, 4][entry]
-    });
+    let second = run.loads(
+        (LoadsBefore::none(), NO_HOLDER_LINES),
+        [second],
+        subject,
+        |_, entry| [2, 4][entry],
+    );
     assert!(run.ended());
     assert_eq!(second.load(3), HitLoad::Throws);
     let later = run.loads(
-        LoadsBefore::none(),
+        (LoadsBefore::none(), NO_HOLDER_LINES),
         [(true, vec![Some(0), Some(2)])],
         subject,
         |_, _| 9,
@@ -1210,7 +1216,12 @@ fn a_throw_ends_the_run_only_at_a_row_that_reads_the_subject() {
     // A run without a throw's answer loads every subject and never ends.
     let none = RunLoads::new(None);
     assert!(none
-        .loads(LoadsBefore::none(), reports(), subject, identities)
+        .loads(
+            (LoadsBefore::none(), NO_HOLDER_LINES),
+            reports(),
+            subject,
+            identities
+        )
         .loaded(3));
     assert!(!none.ended());
 }
@@ -1301,16 +1312,114 @@ fn the_run_reaches_no_report_after_the_one_that_ends_it() {
     // The reports made apart, one call each: a call after the end reaches none of its reports.
     let run = RunLoads::new(every(AfterThrow::EndsRun));
     let first = run.loads(
-        LoadsBefore::none(),
+        (LoadsBefore::none(), NO_HOLDER_LINES),
         [(true, vec![Some(0), Some(1)])],
         subject,
         none,
     );
     assert!(first.reaches(0) && !first.reaches(1));
-    let later = run.loads(LoadsBefore::none(), [(true, vec![Some(2)])], subject, none);
+    let later = run.loads(
+        (LoadsBefore::none(), NO_HOLDER_LINES),
+        [(true, vec![Some(2)])],
+        subject,
+        none,
+    );
     assert!(!later.reaches(0));
     // The keys renamed keep the reports reached.
     assert!(!later.renamed(Some).reaches(0));
+}
+
+// Line PS, PS15b-4 (NCBI BLAST+ 2.17.0, `PS/ps15b4/cases_ho`): psiblast's XML2 and JSON documents
+// hold each query's report until the next query's first result, after that query's prefetch, or
+// the epilog (`CallReads::held`): a `Hit` of the held report that ends the run (outfmt 13 and 14)
+// ends it there. The next batch is prefetched (`HitLoads::prefetches`), but its report is not
+// reached; a stopping batch's prefetch after the reports comes first (the held report is never
+// made: `h.b.q12.l3.it1.13`); with neither, the epilog ends the run.
+#[test]
+fn a_held_report_that_throws_ends_the_run_at_the_next_arrival() {
+    let throws = || {
+        Some(FoundInstead::Failed(LookupFailure::ncbi(
+            crate::seqdb::tax_files::NO_ACCESSION_INFO,
+        )))
+    };
+    let plain = |accession: &str| ParsedSubject::new(one_defline(vec![gb(accession, 1)])).unwrap();
+    // 0 throws; 1 and 2 are found; 3 resolves to another sequence (the record keeps only Shown).
+    let holder = DbSequence::of_unrestricted(4);
+    let holder_record = lines(vec![vec![gb("AAA00009", 1), gb("AAA00004", 1)]]).in_database(holder);
+    let own3 = sequence(vec![gb("AAA00004", 1)], 3);
+    let keys3 = own3.shown_keys(&holder_record.set, holder);
+    let parsed: Vec<ParsedSubject> = vec![
+        plain("AAA00001").found_instead(throws()),
+        plain("AAA00002"),
+        plain("AAA00003"),
+        own3.resolved(ScopeResolution {
+            found: Some(FoundInstead::Sequence(holder)),
+            gives: Some(holder),
+            gives_keys: Some(keys3),
+            gives_build: GivenBuild::Bioseq,
+            ..ScopeResolution::default()
+        }),
+    ];
+    let subject = |key: usize| parsed.get(key);
+    let none = |_: usize, _: usize| 0;
+    let report = |one_by_one: bool, batch: usize, keys: &[usize]| {
+        (
+            ReportRead {
+                one_by_one,
+                batch: Some(batch),
+                prefetch_fails: false,
+            },
+            ReportKeys::Entries(keys.iter().map(|&key| Some(key)).collect()),
+        )
+    };
+    let walk = |reports: Vec<(ReportRead, ReportKeys)>, call: &CallReads| {
+        HitLoads::of_call(
+            LoadsBefore::none(),
+            Some(RunThrow::every_row(AfterThrow::EndsRun)),
+            reports,
+            subject,
+            none,
+            (call, NO_HOLDER_LINES),
+        )
+    };
+    let held = CallReads {
+        held: true,
+        ..CallReads::default()
+    };
+    // Query 0 reads one by one and throws at its first `Hit`; query 1's batch is prefetched.
+    let reports = || vec![report(true, 0, &[0, 1]), report(false, 1, &[2])];
+    let loads = walk(reports(), &held);
+    assert_eq!(loads.load(0), HitLoad::Throws);
+    assert_eq!(loads.load(1), HitLoad::Unread);
+    assert!(loads.loaded(2), "query 1's prefetch runs");
+    assert!(loads.reaches(0) && !loads.reaches(1));
+    assert!(loads.prefetches(1) && !loads.prefetches(2));
+    // Not held (blastp): the run ends at the `Hit`, before query 1's prefetch.
+    let written = walk(reports(), &CallReads::default());
+    assert_eq!(written.load(2), HitLoad::Unread);
+    assert!(!written.reaches(1) && !written.prefetches(1));
+    // The next query reads one by one too: its `Hit`s are not loaded.
+    let loads = walk(vec![report(true, 0, &[0, 1]), report(true, 1, &[2])], &held);
+    assert_eq!(loads.load(2), HitLoad::Unread);
+    assert!(!loads.reaches(1) && loads.prefetches(1));
+    // A stopping batch after the reports: its prefetch comes first and stops the run.
+    let stop = CallReads {
+        held: true,
+        stop: Some((Some(1), vec![3])),
+        ..CallReads::default()
+    };
+    let loads = walk(vec![report(true, 0, &[0, 1])], &stop);
+    assert!(loads.prefetches(1) && loads.reaches(1));
+    assert!(matches!(
+        loads.prefetched(Some(1), 3),
+        Some(HitLoad::Shown(_))
+    ));
+    // The last report: the epilog ends the run, after the reads after the report (its PSSM).
+    let loads = walk(vec![report(true, 0, &[0, 1])], &held);
+    assert!(loads.reaches(0) && !loads.reaches(1));
+    assert!(loads.prefetches(1) && !loads.prefetches(2));
+    let written = walk(vec![report(true, 0, &[0, 1])], &CallReads::default());
+    assert!(!written.reaches(1) && !written.prefetches(1));
 }
 
 // Review 3 of line DBID pfoff-3, N2: a call of the library writes several formats with one
@@ -1531,7 +1640,7 @@ fn the_names_of_the_tables_take_only_the_loaded_subjects() {
             &spec,
             &crate::seqdb::taxdb::LazyTaxDb::new(search),
             [taxonomy],
-            "BLASTP",
+            Some("BLASTP"),
         )
         .unwrap()
     };
@@ -2532,7 +2641,7 @@ fn the_model_and_the_writer_end_the_run_at_the_same_alignment() {
         );
         let run = RunLoads::new(Some(RunThrow::every_row(after)));
         let loads = run.loads(
-            LoadsBefore::none(),
+            (LoadsBefore::none(), NO_HOLDER_LINES),
             [(true, ReportKeys::Pairwise(reads))],
             |key| parsed.get(key),
             |_, _| 0,
@@ -2805,7 +2914,7 @@ fn a_pairwise_report_loads_its_descriptions_then_its_alignments() {
     // A later call's reports read nothing after the end (`RunLoads`).
     let calls = RunLoads::new(run(AfterThrow::SkipsAlignment { html: false }));
     let first = calls.loads(
-        LoadsBefore::none(),
+        (LoadsBefore::none(), NO_HOLDER_LINES),
         [report(true, &[3, 4], every, every)],
         subject,
         none,
@@ -2813,7 +2922,7 @@ fn a_pairwise_report_loads_its_descriptions_then_its_alignments() {
     assert_eq!(first.load(3), HitLoad::Throws);
     assert!(calls.ended());
     let later = calls.loads(
-        LoadsBefore::none(),
+        (LoadsBefore::none(), NO_HOLDER_LINES),
         [report(true, &[5], every, every)],
         subject,
         none,
@@ -3777,16 +3886,26 @@ fn a_failed_lookup_is_held_by_the_loader_for_the_run_and_by_the_scope_for_its_ba
     // A walk of a run's reports one at a time (`RunLoads`) keeps both places across its calls.
     for (after, held) in [(AfterThrow::WritesRow, T), (AfterThrow::WritesHit, scope)] {
         let run = RunLoads::new(FormatThrow::Writes(RunThrow::every_row(after)));
-        let first = run.loads(LoadsBefore::none(), [report(0, &[0, 1])], subject, none);
+        let first = run.loads(
+            (LoadsBefore::none(), NO_HOLDER_LINES),
+            [report(0, &[0, 1])],
+            subject,
+            none,
+        );
         assert!(first.loaded(0) && first.loaded(1));
-        let next = run.loads(LoadsBefore::none(), [report(4, &[2, 3])], subject, none);
+        let next = run.loads(
+            (LoadsBefore::none(), NO_HOLDER_LINES),
+            [report(4, &[2, 3])],
+            subject,
+            none,
+        );
         check(
             &format!("RunLoads, next call {after:?}"),
             &[next.load(2), next.load(3)],
             &[exact, held],
         );
         let same = run.loads(
-            LoadsBefore::none(),
+            (LoadsBefore::none(), NO_HOLDER_LINES),
             [report(4, &[1]), report(4, &[3])],
             subject,
             none,
@@ -4551,18 +4670,45 @@ fn the_writers_take_the_holder_where_every_load_gives_it_by_one_line() {
 fn the_holders_bioseq_is_its_record_by_its_loaded_line() {
     let holder = DbSequence::of_unrestricted(10);
     let record = lines(vec![vec![gb("AAA00009", 1)], vec![gb("AAA00001", 1)]]).in_database(holder);
-    let shown = ParsedSubject::shown_by(&record, 1, &gb("AAA00001", 1)).unwrap();
+    let subject = lines(vec![vec![gb("AAA00001", 1)]]);
+    let shown = ParsedSubject::shown_by(&record, 1, &subject).unwrap();
     assert_eq!(shown.alignment_fasta(), b"gb|AAA00001.1|");
     assert_eq!(shown.bioseq_ids(), &[gb("AAA00001", 1)]);
     assert_eq!(shown.database_sequence(), Some(holder));
     assert_eq!(shown.set.deflines.len(), 2);
     assert!(!shown.header_utf8() && !shown.unfetchable());
-    assert!(ParsedSubject::shown_by(&record, 2, &gb("AAA00001", 1)).is_err());
+    assert!(ParsedSubject::shown_by(&record, 2, &subject).is_err());
     let bioseq =
-        crate::report::shown_bioseq::ShownBioseq::new(&record, holder, 0, &gb("AAA00001", 1))
-            .unwrap();
+        crate::report::shown_bioseq::ShownBioseq::new(&record, holder, 0, &subject).unwrap();
     assert_eq!(bioseq.ordinal(), 10);
     assert_eq!(bioseq.record.bioseq_ids(), &[gb("AAA00009", 1)]);
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/seqinfosrc_seqdb.cpp:115-117 (cited at
+// `ParsedSubject::masks_id`): review 3 of hr2dl, B1 (probe m.bp.f0: subject X `gi|9001` held by
+// Y `gi|9101` + `gi|9001`). The holder's record keeps the subject's masks under the subject's
+// own first Seq-id, also when its description line is another line's; a sequence's own record
+// keeps them under its own first Seq-id.
+#[test]
+fn a_holders_record_keeps_the_subjects_masks_id() {
+    let holder = DbSequence::of_unrestricted(10);
+    let record = lines(vec![
+        vec![ParsedSeqId::Gi(9101)],
+        vec![ParsedSeqId::Gi(9001)],
+    ])
+    .in_database(holder);
+    let subject = lines(vec![vec![ParsedSeqId::Gi(9001), gb("XX000001", 1)]]);
+    assert_eq!(record.masks_id(), Some(&ParsedSeqId::Gi(9101)));
+    assert_eq!(subject.masks_id(), Some(&ParsedSeqId::Gi(9001)));
+    let shown = ParsedSubject::shown_by(&record, 1, &subject).unwrap();
+    assert_eq!(shown.masks_id(), Some(&ParsedSeqId::Gi(9001)));
+    assert_eq!(shown.deflines()[0].ids, [ParsedSeqId::Gi(9101)]);
+    let described = shown.described_by(0).unwrap();
+    assert_eq!(described.masks_id(), Some(&ParsedSeqId::Gi(9001)));
+    assert_eq!(
+        described.described_record().masks_id(),
+        Some(&ParsedSeqId::Gi(9001))
+    );
 }
 
 // Line DBID hr-2b: a held record's description line writes the title of the line that its
@@ -4573,12 +4719,88 @@ fn a_held_record_describes_the_line_that_its_display_lookup_gives() {
     let mut record = lines(vec![vec![gb("AAA00009", 1)], vec![gb("AAA00001", 1)]]);
     record.set.deflines[1].title = Some(b"second".to_vec());
     let record = record.in_database(holder);
-    let shown = ParsedSubject::shown_by(&record, 0, &gb("AAA00001", 1)).unwrap();
+    let subject = lines(vec![vec![gb("AAA00001", 1)]]);
+    let shown = ParsedSubject::shown_by(&record, 0, &subject).unwrap();
     assert_eq!(shown.description_line(true).1.text, b"t");
     let described = shown.clone().described_by(1).unwrap();
     assert_eq!(described.description_line(true).1.text, b"second");
     assert_eq!(described.bioseq_ids(), &[gb("AAA00009", 1)]);
     assert!(shown.described_by(2).is_err());
+}
+
+// Line DBID hr2dl (probe `R/ad51/hr2dl/probe`, `-db "dlpA dlpB dlpC"`): the holder that the
+// Seq-align id's own lookup gives (`FoundInstead::Sequence`, sequence 0) is no hit of the call.
+// The description line of a pairwise report looks its title up again by the display id of the
+// holder's line that holds the id (`ref|XX_000001.1|` of line 1), which the holder's Bioseq that
+// the load gave by that line answers: NCBI 2.17.0 writes the title of line 1 (`XX_000001.1 X copy
+// in Y`), one by one and after a prefetch alike. Without the database's lines of the holder
+// (`NO_HOLDER_LINES`) LOSAT does not know that display id (`Some(None)`: the refusal of
+// `common::database`).
+#[test]
+fn a_holder_that_no_report_names_describes_the_line_of_its_display_lookup() {
+    let refseq = |accession: &str| {
+        ParsedSeqId::Other(crate::seqid::model::TextseqId {
+            accession: Some(accession.as_bytes().to_vec()),
+            version: Some(1),
+            ..Default::default()
+        })
+    };
+    let holder = DbSequence::of_unrestricted(0);
+    let mut record = lines(vec![
+        vec![ParsedSeqId::Gi(9101), refseq("YA_000001")],
+        vec![ParsedSeqId::Gi(9001), refseq("XX_000001")],
+    ]);
+    record.set.deflines[0].title = Some(b"Y protein".to_vec());
+    record.set.deflines[1].title = Some(b"X copy in Y".to_vec());
+    let record = record.in_database(holder);
+    let own = sequence(vec![ParsedSeqId::Gi(9001), refseq("XX_000001")], 2);
+    let keys = own.shown_keys(&record.set, holder);
+    let subject = own.resolved(ScopeResolution {
+        found: Some(FoundInstead::Sequence(holder)),
+        gives: Some(holder),
+        gives_keys: Some(keys),
+        gives_build: GivenBuild::Bioseq,
+        ..ScopeResolution::default()
+    });
+    assert!(subject.lookup_gives_holder(holder));
+    let parsed = |key: usize| (key == 2).then_some(&subject);
+    let lines_of = |sequence: DbSequence| {
+        (sequence == holder).then(|| std::sync::Arc::new(record.set.clone()))
+    };
+    let holders: [(HolderLines<'_>, Option<Option<Described>>); 2] = [
+        (&lines_of, Some(Some(Described::Line(1)))),
+        (NO_HOLDER_LINES, Some(None)),
+    ];
+    let run = Some(RunThrow::every_row(AfterThrow::EndsAtAlignment {
+        html: false,
+    }));
+    for one_by_one in [true, false] {
+        let keys = if one_by_one {
+            ReportKeys::Pairwise(PairwiseReads {
+                hits: vec![vec![2]],
+                described: vec![0],
+                aligned: 1,
+            })
+        } else {
+            ReportKeys::Entries(vec![Some(2)])
+        };
+        for &(lines, described) in &holders {
+            let loads = HitLoads::of_call(
+                LoadsBefore::none(),
+                run,
+                [(one_by_one, keys.clone())],
+                parsed,
+                |_, _| 0,
+                (&CallReads::default(), lines),
+            );
+            assert_eq!(
+                loads.load(2),
+                shown_at(0, ShownBy::Holder, 1),
+                "{one_by_one}"
+            );
+            assert_eq!(loads.described_line(2), described, "{one_by_one}");
+        }
+    }
 }
 
 // Line DBID hr-2b: outfmt 1 to 4 rows by Bioseq handle (`HitLoads::note_rows`): a held subject
@@ -5881,7 +6103,7 @@ fn the_walk_of_a_batch_whose_reports_load_one_by_one_tells_its_note_their_order(
             [(read, vec![Some(2)]), (read, vec![Some(3)])],
             parsed,
             |_, _| 0,
-            &CallReads::default(),
+            (&CallReads::default(), NO_HOLDER_LINES),
         );
         assert_eq!(walk.is_some(), sure, "{run:?}");
         record
@@ -5949,7 +6171,7 @@ fn a_note_takes_the_walks_answer_where_a_load_before_it_in_the_batch_registered_
         [(read(2), vec![Some(1)]), (read(2), vec![Some(7)])],
         parsed,
         |_, _| 0,
-        &CallReads::default(),
+        (&CallReads::default(), NO_HOLDER_LINES),
     );
     assert_eq!(first.load(7), shown_at(5, ShownBy::Holder, 2));
     let walk = walk.expect("the walk of one batch");

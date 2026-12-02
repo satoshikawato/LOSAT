@@ -4330,7 +4330,7 @@ fn run_batch_loop(
                     let utf8 = crate::algorithm::common::database::Utf8Read::post_of(
                         read.as_ref(),
                         &database.db,
-                        args.app().ncbi_name(),
+                        Some(args.app().ncbi_name()),
                     );
                     if let Some(posts) = &utf8 {
                         warnings[start].append(posts);
@@ -4357,7 +4357,7 @@ fn run_batch_loop(
                             let utf8 = crate::algorithm::common::database::Utf8Read::post_of(
                                 failure.utf8.as_ref(),
                                 &database.db,
-                                args.app().ncbi_name(),
+                                Some(args.app().ncbi_name()),
                             );
                             let titled = refused!(failure.title_posts(
                                 &database.db,
@@ -5138,7 +5138,7 @@ impl BatchReports<'_> {
                 .args
                 .subject_taxdb
                 .as_ref()
-                .map(|taxdb| taxdb.report_names(self.args.app().ncbi_name())),
+                .map(|taxdb| taxdb.report_names(Some(self.args.app().ncbi_name()))),
             _ => None,
         };
         let query_scopes = self.query_scopes.borrow();
@@ -5464,7 +5464,7 @@ fn search_query_batch<S: TbxScore>(
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1407-1427
     // An unreadable database is not empty: its first batch with a valid context fails
     // (`SubjectsUnreadable`, below). A database that a list left without sequences has
-    // statistics (`SeqDb::statistics_numbers`) and its queries are reported with them.
+    // statistics (`SeqDb::statistics`) and its queries are reported with them.
     if queries_raw.is_empty() || no_subjects(subjects, numbers) {
         return Ok(TblastxBatch {
             hits: Vec::new(),

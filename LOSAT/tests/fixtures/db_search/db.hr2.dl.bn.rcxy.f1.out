@@ -1,0 +1,96 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: fa/dlnAs.fa; dlnB.fa; dlnC.fa
+           3 sequences; 660 total letters
+
+
+
+Query= qXrc
+
+Length=240
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+XX_000001.1 X copy in Y                                               444     3e-129
+
+
+
+Query_1      1    CAGATCCATTTTATGCCAATCCTGCGGCGGAGAACAATGATGAGCAGCATCCGGCAGTTC  60
+XX_000001.1  240  ------------------------------------------------------------  181
+
+Query_1      61   CGGTTCCCAATCAGCCAGGGTAATCATTTTATCAACCTGTTTACGATCAGCAGACAGAAT  120
+XX_000001.1  180  ------------------------------------------------------------  121
+
+Query_1      121  GGTATGCCAACGCATACGAGCGTAAATATGACAACAATCGGTAGCGTAACCGTAACGCGG  180
+XX_000001.1  120  ------------------------------------------------------------  61
+
+Query_1      181  GTAACAAACATCAAACAGACGTTCACCGTAAGAGGTACCATGCCAGGTACGACGAACACG  240
+XX_000001.1  60   ------------------------------------------------------------  1
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 143583
+
+
+Query= qY
+
+Length=240
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+YA_000001.1 Y protein                                                 333     6e-96
+
+
+
+Query_2      1    TCTAAAACCAACTTTCCGGCTAACTCTAAACGTTACATTGTTGCTTACTTTCGTAACGGT  60
+YA_000001.1  1    ............................................................  60
+
+Query_2      61   ATGCATTGTTGGCATGATACCATGCCGGATGCTTGTACCATTGATCAGCGTGAACAGTTT  120
+YA_000001.1  61   ............................................................  120
+
+Query_2      121  GTTATGTACGTTGGTTGTGTTGGTACCGATCCGTACCAGTACTCTTCTTACCCGGTTGCT  180
+YA_000001.1  121  ............................................................  180
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 143583
+
+
+  Database: fa/dlnAs.fa
+    Posted date:  Nov 30, 2026  8:31 PM
+  Number of letters in database: 180
+  Number of sequences in database:  1
+
+  Database: dlnB.fa
+    Posted date:  Nov 30, 2026  3:00 PM
+  Number of letters in database: 240
+  Number of sequences in database:  1
+
+  Database: dlnC.fa
+    Posted date:  Nov 30, 2026  3:00 PM
+  Number of letters in database: 240
+  Number of sequences in database:  1
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

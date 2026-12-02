@@ -544,28 +544,21 @@ fn run_inner(
     let reads_ahead = held
         .as_ref()
         .filter(|_| xml_matrix.is_none() || query_scopes_of().is_some());
+    // Whether the query input had no stream position before it was copied (`reads_ahead`): NCBI's
+    // `IsIStreamEmpty` never calls such an input empty, as the copy (which has a position) would be.
+    let mut no_position = false;
     if let Some(held) = reads_ahead {
-        // A query that is not a regular file (a pipe, `<(...)`, `/dev/stdin` from a pipe, a
-        // FIFO) or `-query -` cannot be read a second time: the read before the search would
-        // take every byte (DECISIONS 22). Refused before the search.
-        // An imported strategy's queries are an unnamed regular file read through its handle.
-        let imported_queries = args
-            .import
-            .as_ref()
-            .is_some_and(|run| run.queries.is_some());
-        if (args.query.as_os_str() == "-" && !imported_queries)
-            || !query_file.metadata().is_ok_and(|m| m.is_file())
-            || !crate::blastinput::input_files::has_stream_position(&query_file)
-        {
-            // RPSTBLASTN reads such a query into an unnamed temporary file first and reads it
-            // from there (twice); BLASTX keeps DECISIONS 22's refusal. The copy is read as
-            // the stream is read (`InputFile::into_seekable_copy`).
-            let copy = args
-                .rpstblastn
-                .is_some()
-                .then(|| query_file.into_seekable_copy())
-                .flatten();
-            query_file = match copy {
+        // A query that cannot be read a second time (a pipe, `<(...)`, `/dev/stdin` from a pipe,
+        // a FIFO, `-query -` from one) is read into an unnamed temporary file first and read from
+        // there (twice), as NCBI reads it once: the read before the search would take every byte
+        // (DECISIONS 22, superseded 2026-12-01). One rule, decided by whether the open input is
+        // seekable: a regular file (a path, an imported strategy's queries, `-query -` from
+        // `< file`) is read in place at no cost. The copy is read as the stream is read
+        // (`InputFile::into_seekable_copy`); where it cannot be made (no temporary directory, no
+        // room) the run is refused before the search.
+        no_position = !crate::blastinput::input_files::has_stream_position(&query_file);
+        if no_position || !query_file.metadata().is_ok_and(|m| m.is_file()) {
+            query_file = match query_file.into_seekable_copy() {
                 Some(copy) => copy,
                 None => bail!(
                     "unsupported {} query input for -outfmt {}: use a regular file",
@@ -657,7 +650,7 @@ fn run_inner(
     // the same rule).
     let shared_standard_input =
         args.query.as_os_str() == "-" && subject_path.is_some_and(|path| path.as_os_str() == "-");
-    if !shared_standard_input && query_stream.stream_is_empty() {
+    if !shared_standard_input && !no_position && query_stream.stream_is_empty() {
         stderr.write_all(format!("Warning: [{}] Query is Empty!\n", args.app_name()).as_bytes())?;
         // NCBI returns before the formatter exists: no archive carries the message.
         if let Some(handle) = &archive {
@@ -798,6 +791,7 @@ fn run_inner(
         (Some(database), Some((longest, scan_count))) => {
             Some(super::x_db_stream::XStreamDb::with_scan_count_long(
                 database.x_seqdb(),
+                database.statistics(),
                 longest,
                 scan_count,
                 allow_long,
@@ -1087,7 +1081,7 @@ pub(super) struct ReportedAsks {
     /// headers (`HeaderReader::new`).
     one_by_one: bool,
     /// What the reports do with a subject whose lookup throws where a batch's prefetch is off
-    /// (`FormatThrow::and` of the reports, for `HitLoads::of`).
+    /// (`FormatThrow::and` of the reports, for `HitLoads::of_call`).
     throw: crate::report::db_subject::FormatThrow,
     /// Whether a report writes otherwise where every load of a subject with a positive taxid
     /// throws (not `report::db_subject::unchanged_by_load_throws`), for the batches' prefetch.
@@ -1300,7 +1294,7 @@ pub(super) fn batch_titles(
     let utf8 = Utf8Read::post_of(
         Utf8Read::of_read(&titles, |titles| titles.utf8.as_ref()),
         &database.db,
-        &database.post_prefix(),
+        database.post_prefix().as_deref(),
     );
     if let Some(posts) = &utf8 {
         posts.write(diagnostics, None)?;
@@ -1809,7 +1803,7 @@ fn failed_batch_reads(
     // The post's prefix is the running application's (`app_name`: BLASTX's own run names its
     // program, RPSTBLASTN's too).
     if let (Some(read), Some(db)) = (&failure.utf8, subjects.seqdb()) {
-        if let Some(posts) = read.post(db, options.app_name()) {
+        if let Some(posts) = read.post(db, Some(options.app_name())) {
             posts.write(diagnostics, None)?;
         }
     }

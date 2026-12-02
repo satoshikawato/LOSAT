@@ -1,0 +1,4 @@
+Bioseq-set ::= { class genbank, seq-set {
+seq { id { local str "N" }, descr { title "n", molinfo { biomol genomic } }, inst { repr raw, mol dna, length 30, seq-data iupacna "ACGTACGTACGTACGTACGTACGTACGTAC" }, annot { { data ftable { { id local id 1, data gene { locus "Ga" }, location mix { int { from 0, to 9, strand plus, id local str "N" }, feat local id 7, int { from 20, to 29, strand plus, id local str "N" } } }, { id local id 3, data gene { locus "Gb" }, location mix { int { from 0, to 9, strand plus, id local str "N" }, int { from 20, to 29, strand plus, id local str "N" } } }, { data cdregion { frame one }, product whole local str "P", location int { from 5, to 9, strand plus, id local str "N" } } } } } },
+seq { id { local str "P" }, descr { molinfo { biomol peptide } }, inst { repr raw, mol aa, length 5, seq-data ncbieaa "MKLVA" } },
+seq { id { local str "D" }, descr { title "after prot" }, inst { repr raw, mol aa, length 5, seq-data ncbieaa "MKLVA" } } } }

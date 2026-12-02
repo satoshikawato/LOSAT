@@ -66,6 +66,20 @@ fn blastdbcmd_input(
     config: &Path,
     stdin: Option<&str>,
 ) -> (Vec<u8>, Vec<u8>, i32) {
+    let output = blastdbcmd_command(words, cwd, blastdb, config, stdin)
+        .output()
+        .unwrap();
+    (output.stdout, output.stderr, output.status.code().unwrap())
+}
+
+/// The command of `blastdbcmd_input`, for a caller that sets its outputs.
+fn blastdbcmd_command(
+    words: &[&str],
+    cwd: &Path,
+    blastdb: Option<&str>,
+    config: &Path,
+    stdin: Option<&str>,
+) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
     for (name, _) in std::env::vars_os() {
         let text = name.to_string_lossy();
@@ -80,15 +94,13 @@ fn blastdbcmd_input(
         Some(name) => std::process::Stdio::from(fs::File::open(run_dir().join(name)).unwrap()),
         None => std::process::Stdio::null(),
     };
-    let output = command
+    command
         .env("NCBI_CONFIG_PATH", config)
         .stdin(input)
         .current_dir(cwd)
         .arg("blastdbcmd")
-        .args(words)
-        .output()
-        .unwrap();
-    (output.stdout, output.stderr, output.status.code().unwrap())
+        .args(words);
+    command
 }
 
 /// The frozen file `name` of `tests/blastdbcmd/expected`, with `{R}` placed.
@@ -307,6 +319,17 @@ const CASES: &[Case] = &[
     ("T538", None, false, &["-db", "../db_search/t5/pdo_none ../db_search/t5/pds", "-entry", "DUP00001.1", "-outfmt", "%o %a %t"], 0),
     ("T539", None, false, &["-db", "../db_search/t5/pda ../db_search/t5/pdo_none", "-entry_batch", "../db_search/t5/dup_batch.txt", "-outfmt", "%o %a %t"], 0),
     ("T540", None, false, &["-db", "../db_search/t5/pdo_none ../db_search/t5/pds", "-entry_batch", "../db_search/t5/dup_batch.txt", "-outfmt", "%o %a %t"], 0),
+    // Item O-4 of line RG-F3 (2026-12-01): an alias file's `SEQIDLIST` with a token NCBI's text
+    // reader drops (`../db_search/idlist/sq_ff.txt`; `j/aff/`: alias files over `idlist/g4` and
+    // `idlist/g`): NCBI's `cerr` line where the OID list is built, before the database's line of
+    // `-list` (none for `a4n`, whose `NSEQ` and `LENGTH` leave the list unbuilt), before
+    // `-tax_info`'s taxids (and its error over a version 4 database), and before `-metadata` of
+    // a version 5 database (its taxids); `-metadata` of a version 4 database reads no list.
+    ("AF01", None, true, &["-list", "j/aff", "-list_outfmt", "%f %t %n"], 0),
+    ("AF02", None, false, &["-db", "../db_search/idlist/g_sqffn", "-tax_info"], 0),
+    ("AF03", None, false, &["-db", "../db_search/idlist/g4_sqffn", "-tax_info"], 2),
+    ("AF04", None, true, &["-db", "../db_search/idlist/g_sqffn", "-metadata"], 0),
+    ("AF05", None, true, &["-db", "../db_search/idlist/g4_sqffn", "-metadata"], 0),
 ];
 
 /// The probe's cases that LOSAT refuses (one line naming LOSAT's BLASTDBCMD, exit status 1,
@@ -345,6 +368,33 @@ fn taxonomy_metadata_and_lists_are_ncbi_s_bytes() {
     }
 }
 
+/// `AF01` with its standard output and error in one file (`2>&1`): NCBI writes each alias file's
+/// `WARNING:` line where the database's open builds its OID list, after the lines of `-list`
+/// before it and before the database's own line (`cout` is flushed before `cerr` writes), none
+/// for `a4n`. Frozen `AF01.merged`: NCBI BLAST+ 2.17.0 (the official Linux x64 release) twice
+/// identical, under `unshare -rn` (line RG-F3 item O-4, agent O4-25, 2026-12-01).
+#[test]
+fn list_lines_and_alias_warnings_keep_ncbi_s_order_in_one_file() {
+    if cfg!(windows) {
+        return;
+    }
+    let (config, out) = (TestDir::new("merged_config"), TestDir::new("merged_out"));
+    let path = out.0.join("merged.txt");
+    let file = fs::File::create(&path).unwrap();
+    let words = ["-list", "j/aff", "-list_outfmt", "%f %t %n"];
+    let status = blastdbcmd_command(&words, &run_dir(), None, &config.0, None)
+        .stdout(file.try_clone().unwrap())
+        .stderr(file)
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(0), "AF01 merged: exit status");
+    assert_eq!(
+        String::from_utf8_lossy(&fs::read(&path).unwrap()),
+        String::from_utf8_lossy(&expected("AF01.merged")),
+        "AF01 merged"
+    );
+}
+
 #[test]
 fn what_ncbi_does_not_answer_is_refused() {
     let config = TestDir::new("refused");
@@ -359,6 +409,26 @@ fn what_ncbi_does_not_answer_is_refused() {
         );
         assert_eq!(code, 1, "{id} {words:?}: exit status");
     }
+}
+
+/// `-ipg` on a database without PIG files over an alias whose `SEQIDLIST` holds a token NCBI
+/// drops (`AF06`): NCBI's `WARNING:` line of the OID list's build comes first, the first line of
+/// NCBI's frozen standard error, then LOSAT's refusal of `REFUSED` (item O-4 of line RG-F3).
+#[test]
+fn the_ipg_refusal_comes_after_the_alias_line() {
+    let config = TestDir::new("refused_aff");
+    let words = ["-db", "../db_search/idlist/g_sqffn", "-ipg", "1"];
+    let (stdout, stderr, code) = blastdbcmd(&words, &run_dir(), None, &config.0);
+    let stderr = String::from_utf8_lossy(&stderr);
+    let want = String::from_utf8(expected("AF06.stderr")).unwrap();
+    let first = want.split_inclusive('\n').next().unwrap();
+    assert!(stdout.is_empty(), "AF06: stdout");
+    let refusal = stderr
+        .strip_prefix(first)
+        .unwrap_or_else(|| panic!("AF06: {stderr}"));
+    assert_eq!(refusal.lines().count(), 1, "AF06: {stderr}");
+    assert!(refusal.contains("LOSAT's BLASTDBCMD"), "AF06: {stderr}");
+    assert_eq!(code, 1, "AF06: exit status");
 }
 
 /// The entries of the probe's `db/j/lsx`: files the walk counts without opening them, a

@@ -429,7 +429,7 @@ fn an_xml_iteration_that_fails_is_posted_once_and_the_run_goes_on_to_the_epilog(
         .write(&mut ostream, &report[..20], 0, 20)
         .unwrap_err();
     assert!(is_caught_report_write_failure(&failed));
-    let post = "Error: [blastn] Failed s_BlastXMLAddIteration Q(0/1\n";
+    let post = "Error: [blastn] Cannot write a query to the XML report\n";
     assert_eq!(
         String::from_utf8(lock(&posts).clone()).unwrap(),
         post.repeat(2)

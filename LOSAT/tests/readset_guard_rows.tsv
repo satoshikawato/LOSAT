@@ -41,7 +41,7 @@ blastdbcheck-db	0	over:n5.nhd@D26,over:n5.nhi@D26,over:n5.njs@D26,over:n5.nog@D2
 aliastool-seqidlist	0	over:n5.nhd@D26,over:n5.nhi@D26,over:n5.nhr@D26,over:n5.njs@D26,over:n5.nog@D26,over:n5.nos@D26,over:n5.not@D26,over:n5.nsq@D26,over:n5.ntf@D26,over:n5.nto@D26,leak:index.alx@D41	blastdb_aliastool -db n5 -seqidlist ids5.txt -dbtype nucl -out sub
 makeblastdb-fasta	0	leak:index.alx@D41,leak:mk.nal@D41	makeblastdb -in n.fa -dbtype nucl -out mk -taxid_map nmap.txt -parse_seqids
 makeblastdb-blastdb	0	over:n5.nhd@D26,over:n5.nhi@D26,over:n5.njs@D26,over:n5.nog@D26,over:n5.nos@D26,over:n5.not@D26,over:n5.ntf@D26,over:n5.nto@D26,leak:index.alx@D41,leak:mk.nal@D41,leak:n5.nda@D41	makeblastdb -in n5 -input_type blastdb -dbtype nucl -out mk
-makeprofiledb	0	leak:in/pc.smp@WSR-R2-N1,leak:in/pe.smp@WSR-R2-N1,leak:in/pf.smp@WSR-R2-N1,leak:mp.pal@D41	makeprofiledb -in in/l_p3.lst -out mp -dbtype rps
+makeprofiledb	0	leak:in/pc.smp@D54,leak:in/pe.smp@D54,leak:in/pf.smp@D54,leak:mp.pal@D41	makeprofiledb -in in/l_p3.lst -out mp -dbtype rps
 rpsbproc	0	-	rpsbproc -i three.asn -d data -m rep -t doms
 windowmasker-counts	0	-	windowmasker -mk_counts -in n.fa -out wm2.counts
 windowmasker-fa_list	0	-	windowmasker -mk_counts -in fa.list -fa_list true -out wm2.counts

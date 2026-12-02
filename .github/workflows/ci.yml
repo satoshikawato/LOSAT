@@ -592,7 +592,7 @@ jobs:
       # is refused as -logfile, and every file refused is opened or allowed by readset_guard_allow.tsv;
       # a path it looks for and does not find, as -logfile, is refused or changes nothing in the run;
       # a row's known column lists the findings that open items own, and any other difference fails.
-      # GitHub's Ubuntu image has no strace (runner-images Ubuntu2404-Readme, 20261122.23.1).
+      # GitHub's Ubuntu 24.04 image (20261122.23.1) has /usr/bin/strace; an image without it gets it from apt.
       - name: Read-set guard (strace)
         if: steps.select.outputs.programs != 'none'
         run: |

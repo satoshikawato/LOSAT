@@ -1046,7 +1046,7 @@ impl<R: Read> FastaReader<R> {
         let (Some(scope), Some(believed)) = (&self.id_scope, &mut self.believed) else {
             return Ok(());
         };
-        let mark = (!self.believed_written.is_empty() && !believed.subject_local()).then(|| {
+        let mark = (believed.written_ids && !self.believed_written.is_empty()).then(|| {
             RecordMark::new(
                 &self.believed_written,
                 self.config.protein,

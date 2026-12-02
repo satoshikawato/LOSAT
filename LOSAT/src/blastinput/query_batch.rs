@@ -619,11 +619,47 @@ impl QueryScope {
             return Err(refusal);
         }
         // `duplicate_id` keeps the version's kind of two BLASTN queries only.
-        Ok(self.add_repeat(ids, record))
+        let mut other_form = false;
+        for id in ids {
+            other_form |= self.add_version_form(id);
+        }
+        self.note_letters(record);
+        Ok(other_form)
+    }
+
+    /// Cold branch of `add_batch_records` when `meets` is `Meets::Repeat { first: Some(first) }`.
+    #[cold]
+    #[inline(never)]
+    fn add_matching_repeat<'r>(
+        &mut self,
+        cur: &ScopeRecord<'r>,
+        ids: &[crate::seqid::ParsedSeqId],
+        record: (usize, usize),
+        first: usize,
+        earlier: &dyn Fn(usize) -> Option<ScopeRecord<'r>>,
+        id_scope: Option<&crate::seqid::id_scope::IdScope>,
+        store_marks: bool,
+        defer_marks: bool,
+        program: &str,
+        name: &str,
+    ) -> anyhow::Result<bool> {
+        match self.repeats_record(cur, record.0, first, earlier, id_scope, defer_marks) {
+            RepeatCheck::Yes => Ok(self.add_repeat(ids, record)),
+            RepeatCheck::NeedMarks => Err(CrossBatchMarksNeeded.into()),
+            RepeatCheck::No => {
+                let other_form = self.add(ids, record, program, name)?;
+                if store_marks {
+                    self.note_mark(record.0, cur.query_mark());
+                }
+                Ok(other_form)
+            }
+        }
     }
 
     /// Notes an accepted exact repeat (`repeats_record`): adds no ids to `index` (the scope keeps
     /// finding the earlier record for both), updates version forms and letters.
+    #[cold]
+    #[inline(never)]
     fn add_repeat(&mut self, ids: &[crate::seqid::ParsedSeqId], record: (usize, usize)) -> bool {
         let mut other_form = false;
         for id in ids {
@@ -634,6 +670,8 @@ impl QueryScope {
     }
 
     /// Stores `mark` for `number` on a streaming `Run` retry pass (`store_marks`).
+    #[cold]
+    #[inline(never)]
     fn note_mark(&mut self, number: usize, mark: Option<crate::seqid::id_scope::RecordMark>) {
         if let Some(mark) = mark {
             if self.marks.len() <= number {
@@ -651,6 +689,8 @@ impl QueryScope {
     /// title and length for it, which are the repeat's own: LOSAT searches and shows the repeat as
     /// read (NCBI BLAST+ 2.17.0, probe of line DBID item U1d: concatenated QIIME2 representative
     /// sequences whose md5 ids repeat with their letters, every program and format).
+    #[cold]
+    #[inline(never)]
     fn repeats_record<'r>(
         &self,
         cur: &ScopeRecord<'r>,
@@ -2081,31 +2121,30 @@ impl QueryScopes {
                 let record = (before + place, cur.length);
                 other_form = if message.is_some() {
                     scope.add_after_refusal(&believed.ids, record)
-                } else {
-                    let repeated = if let Some(Meets::Repeat { first: Some(first) }) = meets {
-                        match scope.repeats_record(
-                            &cur,
-                            record.0,
-                            first,
-                            &earlier_record,
-                            id_scope,
-                            defer_marks,
-                        ) {
-                            RepeatCheck::Yes => true,
-                            RepeatCheck::No => false,
-                            RepeatCheck::NeedMarks => return Err(CrossBatchMarksNeeded.into()),
+                } else if let Some(Meets::Repeat { first: Some(first) }) = meets {
+                    match scope.add_matching_repeat(
+                        &cur,
+                        &believed.ids,
+                        record,
+                        first,
+                        &earlier_record,
+                        id_scope,
+                        store_marks,
+                        defer_marks,
+                        self.program,
+                        self.name,
+                    ) {
+                        Ok(other_form) => other_form,
+                        Err(error) if error.is::<CrossBatchMarksNeeded>() => return Err(error),
+                        Err(error) => {
+                            message = Some(error.to_string());
+                            scope.add_after_refusal(&believed.ids, record)
                         }
-                    } else {
-                        false
-                    };
-                    let added = if repeated {
-                        Ok(scope.add_repeat(&believed.ids, record))
-                    } else {
-                        scope.add(&believed.ids, record, self.program, self.name)
-                    };
-                    match added {
+                    }
+                } else {
+                    match scope.add(&believed.ids, record, self.program, self.name) {
                         Ok(other_form) => {
-                            if store_marks && !repeated {
+                            if store_marks {
                                 scope.note_mark(record.0, cur.query_mark());
                             }
                             other_form

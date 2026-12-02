@@ -88,7 +88,7 @@ batch-driver	LOSAT/src/algorithm/blastn/blast_engine/run.rs	prolog	7	7
 batch-driver	LOSAT/src/algorithm/blastn/blast_engine/run.rs	reader	1	1	
 batch-driver	LOSAT/src/algorithm/blastn/blast_engine/run.rs	wrap	7	7	
 batch-driver	LOSAT/src/algorithm/blastn/blast_engine/x_rpt_stream.rs	loop	1	1	
-batch-driver	LOSAT/src/algorithm/blastp/blast_engine.rs	loop	4	3	PS15b-6 (deltablast -outfmt 13-16: refuse_held_xml2_reports walks batches.starts across batch boundaries before writing to detect held XML2/JSON dropped-query scope/database collisions, which the per-query batch driver does not model; c++/src/app/blast/deltablast_app.cpp:252-291)
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine.rs	loop	4	3	feature/ps-ps15b6 (deltablast -outfmt 13-16: refuse_held_xml2_reports walks batches.starts across batch boundaries before writing to detect held XML2/JSON dropped-query scope/database collisions, which the per-query batch driver does not model; c++/src/app/blast/deltablast_app.cpp:252-291)
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine.rs	prolog	7	7	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine.rs	reader	7	7	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine.rs	wrap	8	8	
@@ -404,7 +404,7 @@ scope	LOSAT/src/algorithm/blastn/blast_engine/run.rs	query_refusal	1	1
 scope	LOSAT/src/algorithm/blastn/blast_engine/run.rs	scope_walk	1	1	
 scope	LOSAT/src/algorithm/blastn/hsp.rs	lookup	1	1	
 scope	LOSAT/src/algorithm/blastn/x_tab_par.rs	lookup	1	1	
-scope	LOSAT/src/algorithm/blastp/blast_engine.rs	lookup	8	8	
+scope	LOSAT/src/algorithm/blastp/blast_engine.rs	lookup	9	8	feature/ps-ps15b6 (deltablast -outfmt 13-16: held_report_scope calls scopes.of_query(after + maker) to inspect the batch scope active when NCBI flushes a held XML2/JSON report; c++/src/algo/blast/format/blast_format.cpp:2358-2416)
 scope	LOSAT/src/algorithm/blastp/blast_engine.rs	query_refusal	2	2	
 scope	LOSAT/src/algorithm/blastp/blast_engine/database.rs	lookup	17	17	
 scope	LOSAT/src/algorithm/blastp/blast_engine/database.rs	query_refusal	6	6	
@@ -413,8 +413,8 @@ scope	LOSAT/src/algorithm/blastp/blast_engine/psi_round.rs	lookup	2	2
 scope	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	lookup	16	15	#1855 `hit_loads.reaches` in that loop: no batch after the run's end makes the RPS search's lines (NCBI rpsblast_local.cpp:250-262); it reads the answer of HitLoads and decides nothing of its own
 scope	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	query_index_new	2	2	
 scope	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	query_refusal	2	2	
-scope	LOSAT/src/algorithm/blastp/blast_engine/report_write.rs	lookup	1	1	
-scope	LOSAT/src/algorithm/blastp/tabular.rs	lookup	4	4	
+scope	LOSAT/src/algorithm/blastp/blast_engine/report_write.rs	lookup	2	1	#1841 (PS8b: write_phi_window calls of_occurrences to resolve per-occurrence PHI query Bioseqs; c++/src/algo/blast/format/blast_format.cpp:2044-2246)
+scope	LOSAT/src/algorithm/blastp/tabular.rs	lookup	6	4	#1841 (PS8b: TabularSubjects::of_occurrences and occurrences.numbered_from(0) resolve per-occurrence PHI query Bioseqs; c++/src/algo/blast/format/blast_format.cpp:2044-2246)
 scope	LOSAT/src/algorithm/blastx/blast_xml.rs	lookup	3	3	
 scope	LOSAT/src/algorithm/blastx/database.rs	lookup	12	12	
 scope	LOSAT/src/algorithm/blastx/database.rs	query_refusal	2	2	
@@ -473,10 +473,10 @@ scope	LOSAT/src/report/db_subject.rs	scope_walk	6	6
 scope	LOSAT/src/report/db_subject.rs	subject_keys	3	3	
 scope	LOSAT/src/report/pairwise.rs	lookup	7	7	
 scope	LOSAT/src/report/psiblast_round.rs	lookup	1	1	
-scope	LOSAT/src/report/query_bioseq.rs	lookup	8	8	
+scope	LOSAT/src/report/query_bioseq.rs	lookup	9	8	feature/ps-ps15b6 (deltablast -outfmt 13-16: refuse_found_dropped_query calls scope.found(&keys) to check if a later batch's scope holds a dropped query's Seq-id; c++/src/algo/blast/format/blastxml2_format.cpp:586-594)
 scope	LOSAT/src/report/query_bioseq.rs	query_index_new	1	1	
 scope	LOSAT/src/report/query_bioseq.rs	query_refusal	2	2	
-scope	LOSAT/src/report/query_bioseq.rs	subject_keys	1	1	
+scope	LOSAT/src/report/query_bioseq.rs	subject_keys	2	1	feature/ps-ps15b6 (deltablast -outfmt 13-16: refuse_found_dropped_query constructs ReportedKeys::default() for the dropped query's own scope keys; c++/src/algo/blast/format/blastxml2_format.cpp:586-594)
 scope	LOSAT/src/report/tax_report.rs	lookup	1	1	
 scope	LOSAT/src/seqid/id_scope.rs	lookup	1	1	
 scope	LOSAT/src/seqid/id_scope.rs	scope_index	1	1	

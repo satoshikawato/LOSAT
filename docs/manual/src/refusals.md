@@ -28,10 +28,10 @@ A value or setting refused after the options are read (exit status 1):
 Error: -use_sw_tback (the Smith-Waterman traceback) is not supported by LOSAT's PSIBLAST
 ```
 
-An output format the program does not write (exit status 1; here `blast_formatter -outfmt 18`):
+An output format the program does not write (exit status 1; here `tblastn -in_pssm -outfmt 11`):
 
 ```text
-Error: output format 18 is not supported by LOSAT's BLAST_FORMATTER (it writes 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16 and 20)
+Error: output format 11 with -in_pssm is not supported by LOSAT's TBLASTN (NCBI BLAST+ 2.17.0's tblastn stops with a C++ exception whose report changes from run to run)
 ```
 
 For example, NCBI BLAST+ runs `psiblast` with the Smith-Waterman traceback, and LOSAT stops with the second message above:

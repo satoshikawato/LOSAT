@@ -240,7 +240,7 @@ fn inputs_are_read_by_ncbis_reader() {
         // White space only is NCBI's `Query is Empty!`; comment lines only are not empty.
         assert_eq!(report(" \n"), Ok(Vec::new()), "{program}");
         let error = report(";comment\n").unwrap_err();
-        assert!(error.contains("Empty CBlastQueryVector"), "{error}");
+        assert!(error.contains("Empty sequence list"), "{error}");
         // A defline that is not ASCII is read as bytes.
         let named = report(&format!(">\u{3042}1\n{letters}\n")).expect("report");
         assert!(named.starts_with("\u{3042}1\t".as_bytes()), "{program}");

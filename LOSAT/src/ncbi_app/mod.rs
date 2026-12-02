@@ -262,8 +262,11 @@ impl Diag<'_> {
     }
 
     /// Writes `text`, diagnostic lines that end with their line feeds (an NCBI report made by
-    /// `crate::ncbi_exception`: `err_post_x`, `NcbiException::report_default_ex`).
+    /// `crate::ncbi_exception`: `err_post_x`, `NcbiException::report_default_ex`). NCBI's texts
+    /// that name NCBI's C++ Toolkit are written in LOSAT's words (`crate::wording::internal_names_bytes`,
+    /// `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 12).
     pub(crate) fn write_text(&mut self, text: &[u8]) {
+        let text = &*crate::wording::internal_names_bytes(text);
         // NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6695-6696
         // When `self.stdout` is set (`ToolLog::Stdout`), `-logfile` is `/dev/stdout`, a log file
         // rather than `cerr`, so it does not trigger `cerr`'s tie to `cout`.

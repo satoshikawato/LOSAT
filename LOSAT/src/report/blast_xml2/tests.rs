@@ -732,6 +732,312 @@ fn a_run_written_by_several_documents_in_turn_has_the_bytes_of_one() {
     }
 }
 
+#[test]
+fn a_writer_hands_the_sizes_of_its_buffers_on_and_writes_the_bytes_of_one() {
+    // BLASTN's report stream writes a run with a writer per batch: the sizes of the writer's
+    // buffers (its report buffer, its scratch and the call's output buffer) go to the next writer
+    // (`BufferSizes`), which allocates them at once, so that the calls grow them once.
+    let message = invalid_message();
+    let run = run(None, "");
+    for kind in [Xml2Kind::Single16, Xml2Kind::Single15] {
+        let target = Xml2Target::Database;
+        let mut first = Xml2Writer::new(kind, params(target));
+        let mut out = first.take_out();
+        first
+            .query(&run, &invalid_query(&message), &mut out, |_| Ok(()))
+            .unwrap();
+        let written = out.clone();
+        let capacity = out.capacity();
+        first.keep_out(out);
+        let sizes = first.buffer_sizes();
+        assert!(sizes.report > 0 && sizes.out >= capacity, "{kind:?}");
+        let carry = first.document_mut().take_carry();
+        let mut second = Xml2Writer::new(kind, params(target));
+        second.allocate(sizes);
+        second.document_mut().resume(carry);
+        let allocated = second.buffer_sizes();
+        assert!(allocated.report >= sizes.report, "{kind:?}");
+        let mut out = second.take_out();
+        assert!(out.is_empty() && out.capacity() >= capacity, "{kind:?}");
+        second.finish(&mut out).unwrap();
+        // The bytes of the one writer of the run.
+        let mut whole = Xml2Writer::new(kind, params(target));
+        let mut expected = Vec::new();
+        whole
+            .query(&run, &invalid_query(&message), &mut expected, |_| Ok(()))
+            .unwrap();
+        whole.finish(&mut expected).unwrap();
+        assert_eq!([written, out].concat(), expected, "{kind:?}");
+    }
+}
+
+#[test]
+fn a_refused_held_report_is_refused_where_it_is_written_and_never_where_it_is_not() {
+    // NCBI makes the held report of a `-subject` run where it writes it (the arrival of another
+    // query's result, in the same report call or a later one, or the epilog), so a report that
+    // LOSAT refuses is refused there, after the reports before it (remaining-gaps DECISIONS
+    // D-SO-6, Owner-delegated 2026-11-27).
+    let refusal = |text: &'static str| anyhow::anyhow!(text);
+    for kind in [Xml2Kind::Single15, Xml2Kind::Single16] {
+        // `{2}` arrives refused: the report held before it is written as at an arrival.
+        let mut plain = Xml2Document::new(kind, true);
+        let mut expected = Vec::new();
+        put(&mut plain, b"{1}\n", &mut expected).unwrap();
+        put(&mut plain, b"{2}\n", &mut expected).unwrap();
+        let mut doc = Xml2Document::new(kind, true);
+        let mut out = Vec::new();
+        put(&mut doc, b"{1}\n", &mut out).unwrap();
+        doc.hold_refused(&mut out, false, refusal("first")).unwrap();
+        assert_eq!(out, expected, "{kind:?}");
+        assert!(doc.held_refused(), "{kind:?}");
+        // The refusal moves with the held report to the next call, and a result that joins the
+        // refused report adds nothing (the first refusal stays).
+        let mut next = Xml2Document::new(kind, true);
+        next.resume(doc.take_carry());
+        assert!(next.held_refused() && !doc.held_refused(), "{kind:?}");
+        next.hold_refused(&mut out, true, refusal("second"))
+            .unwrap();
+        assert_eq!(out, expected, "{kind:?}");
+        // The next report's arrival returns it before any byte; so does the arrival of another
+        // refused report (the first refusal comes).
+        for arrival in ["report", "refused"] {
+            let mut doc = Xml2Document::new(kind, true);
+            doc.resume(next_carry(kind, &refusal));
+            let mut out = expected.clone();
+            let error = match arrival {
+                "report" => put(&mut doc, b"{3}\n", &mut out),
+                _ => doc.hold_refused(&mut out, false, refusal("second")),
+            }
+            .unwrap_err();
+            assert_eq!(error.to_string(), "first", "{kind:?} {arrival}");
+            assert_eq!(out, expected, "{kind:?} {arrival}");
+        }
+        // So does the epilog, and so does a stop that writes the held report.
+        for ends in ["epilog", "unwritten"] {
+            let mut doc = Xml2Document::new(kind, true);
+            let mut out = Vec::new();
+            put(&mut doc, b"{1}\n", &mut out).unwrap();
+            doc.hold_refused(&mut out, false, refusal("first")).unwrap();
+            let written = out.clone();
+            let error = match ends {
+                "epilog" => doc.epilog(&mut out),
+                _ => doc.unwritten(&mut out, false),
+            }
+            .unwrap_err();
+            assert_eq!(error.to_string(), "first", "{kind:?} {ends}");
+            assert_eq!(out, written, "{kind:?} {ends}");
+        }
+        // A refused first report writes nothing, not even the document's start (NCBI's start
+        // waits in its stream's buffer, which the crash loses), wherever it is refused.
+        for ends in ["report", "epilog", "unwritten"] {
+            let mut doc = Xml2Document::new(kind, true);
+            let mut out = Vec::new();
+            doc.hold_refused(&mut out, false, refusal("first")).unwrap();
+            assert!(out.is_empty(), "{kind:?}");
+            let error = match ends {
+                "report" => put(&mut doc, b"{2}\n", &mut out),
+                "epilog" => doc.epilog(&mut out),
+                _ => doc.unwritten(&mut out, false),
+            }
+            .unwrap_err();
+            assert_eq!(error.to_string(), "first", "{kind:?} {ends}");
+            assert!(out.is_empty(), "{kind:?} {ends}: {} bytes", out.len());
+        }
+        // Where the held report is never written (a last result that joins it, at a stop), its
+        // refusal is dropped with it.
+        let mut doc = Xml2Document::new(kind, true);
+        let mut out = Vec::new();
+        put(&mut doc, b"{1}\n", &mut out).unwrap();
+        doc.hold_refused(&mut out, false, refusal("first")).unwrap();
+        doc.unwritten(&mut out, true).unwrap();
+        assert!(!doc.held_refused(), "{kind:?}");
+        assert_eq!(out, expected, "{kind:?}");
+    }
+}
+
+#[test]
+fn a_db_report_is_refused_at_its_arrival_after_the_reports_before_it() {
+    // NCBI makes each report of a `-db` run when its result arrives, so a report that LOSAT
+    // refuses is refused there, after the reports before it (remaining-gaps DECISIONS D-SO-8,
+    // Owner-delegated 2026-11-28): the bytes before it are those of the reports before it, and a
+    // refused first report writes nothing.
+    let refusal = |text: &'static str| anyhow::anyhow!(text);
+    for kind in [Xml2Kind::Single15, Xml2Kind::Single16] {
+        let mut plain = Xml2Document::new(kind, false);
+        let mut expected = Vec::new();
+        put(&mut plain, b"{1}\n", &mut expected).unwrap();
+        let mut doc = Xml2Document::new(kind, false);
+        let mut out = Vec::new();
+        put(&mut doc, b"{1}\n", &mut out).unwrap();
+        let error = doc
+            .hold_refused(&mut out, false, refusal("first"))
+            .unwrap_err();
+        assert_eq!(error.to_string(), "first", "{kind:?}");
+        assert_eq!(out, expected, "{kind:?}");
+        let mut doc = Xml2Document::new(kind, false);
+        let mut out = Vec::new();
+        let error = doc
+            .hold_refused(&mut out, true, refusal("first"))
+            .unwrap_err();
+        assert_eq!(error.to_string(), "first", "{kind:?}");
+        assert!(out.is_empty(), "{kind:?}");
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:768-778
+#[test]
+fn a_refused_report_of_side_files_leaves_its_file_empty() {
+    // NCBI opens a report's side file before it makes the report, and crashes there on a title
+    // that LOSAT refuses: that file stays empty, the files before it are whole and the master
+    // stays empty (no epilog). NCBI BLAST+ 2.17.0 with `-subject` and `-db` alike (remaining-gaps
+    // DECISIONS D-SO-8): `o_1.xml` 3,083 bytes and `o_2.xml` empty for a refused second report,
+    // `o_1.xml` empty for a refused first one.
+    let refusal = |text: &'static str| anyhow::anyhow!(text);
+    for kind in [Xml2Kind::Files14, Xml2Kind::Files13] {
+        for delayed in [true, false] {
+            for (first_refused, ends) in [
+                (false, "epilog"),
+                (false, "report"),
+                (false, "unwritten"),
+                (true, "epilog"),
+                (true, "report"),
+            ] {
+                let what = format!("{kind:?} delayed {delayed} first {first_refused} {ends}");
+                let files = MemoryFiles::default();
+                let stored = files.files.clone();
+                let mut doc = Xml2Document::with_files(kind, delayed, files);
+                let mut out = Vec::new();
+                if !first_refused {
+                    put(&mut doc, b"{1}\n", &mut out).unwrap();
+                }
+                let refused = doc.hold_refused(&mut out, false, refusal("refused"));
+                // A `-subject` run holds the refusal where NCBI makes the report.
+                let error = if delayed {
+                    refused.unwrap();
+                    match ends {
+                        "epilog" => doc.epilog(&mut out),
+                        "report" => put(&mut doc, b"{3}\n", &mut out),
+                        _ => doc.unwritten(&mut out, false),
+                    }
+                    .unwrap_err()
+                } else {
+                    refused.unwrap_err()
+                };
+                assert_eq!(error.to_string(), "refused", "{what}");
+                assert!(out.is_empty(), "{what}: the master");
+                let expected: Vec<(u32, Vec<u8>)> = if first_refused {
+                    vec![(1, Vec::new())]
+                } else {
+                    vec![(1, b"{1}\n".to_vec()), (2, Vec::new())]
+                };
+                assert_eq!(*stored.borrow(), expected, "{what}");
+            }
+        }
+        // A side file that cannot be opened fails first, as NCBI's open does.
+        let files = MemoryFiles {
+            fail_at: Some(1),
+            ..MemoryFiles::default()
+        };
+        let mut doc = Xml2Document::with_files(kind, false, files);
+        let error = doc
+            .hold_refused(&mut Vec::new(), false, refusal("refused"))
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("Cannot open output file"),
+            "{kind:?}: {error}"
+        );
+    }
+}
+
+#[test]
+fn a_refusal_after_a_held_report_that_fails_is_held_where_ncbi_makes_it() {
+    // The held report of a `-subject` run fails where it is written (`CaughtException`, which
+    // NCBI's report function catches: the program posts it and goes on) at the arrival of a
+    // result that LOSAT refuses: the refusal is held all the same, and comes where its report
+    // would be written.
+    use crate::ncbi_exception::{NcbiException, ThrowSite};
+    let refusal = |text: &'static str| anyhow::anyhow!(text);
+    for kind in [Xml2Kind::Single15, Xml2Kind::Single16] {
+        let mut doc = Xml2Document::new(kind, true);
+        let mut out = Vec::new();
+        doc.report(&mut Vec::new(), &mut out, |_, _| {
+            Err(
+                crate::report::blast_xml::CaughtException(NcbiException::new(
+                    ThrowSite {
+                        file: "src/objects/seq/../seqalign/Dense_seg.cpp",
+                        line: 197,
+                        kind: "CSeqalignException::eInvalidAlignment",
+                        function: None,
+                    },
+                    "CDense_seg::GetSeqStart(): Row is empty",
+                ))
+                .into(),
+            )
+        })
+        .unwrap();
+        let failed = doc.hold_refused(&mut out, false, refusal("refused"));
+        assert!(
+            failed
+                .unwrap_err()
+                .is::<crate::report::blast_xml::CaughtException>(),
+            "{kind:?}"
+        );
+        assert!(doc.held_refused(), "{kind:?}");
+        let written = out.clone();
+        let error = doc.epilog(&mut out).unwrap_err();
+        assert_eq!(error.to_string(), "refused", "{kind:?}");
+        assert_eq!(out, written, "{kind:?}");
+    }
+}
+
+/// The state of a run whose second report, refused ("first"), is held after the first.
+fn next_carry(kind: Xml2Kind, refusal: &dyn Fn(&'static str) -> anyhow::Error) -> Xml2Carry {
+    let mut doc = Xml2Document::new(kind, true);
+    let mut out = Vec::new();
+    put(&mut doc, b"{1}\n", &mut out).unwrap();
+    doc.hold_refused(&mut out, false, refusal("first")).unwrap();
+    doc.take_carry()
+}
+
+#[test]
+fn a_start_not_written_comes_with_the_next_write_or_the_stop() {
+    for kind in [Xml2Kind::Single15, Xml2Kind::Single16] {
+        let prolog = framing::prolog_bytes(kind);
+        // A call that holds its report gave its start back (`start_not_written`): the next call's
+        // first report writes it, once.
+        let mut doc = Xml2Document::new(kind, true);
+        let mut held = Vec::new();
+        doc.start(&mut held);
+        assert_eq!(held, prolog, "{kind:?}");
+        put(&mut doc, b"{1}\n", &mut held).unwrap();
+        assert_eq!(held, prolog, "{kind:?}");
+        doc.start_not_written();
+        let mut next = Xml2Document::new(kind, true);
+        next.resume(doc.take_carry());
+        let mut out = Vec::new();
+        put(&mut next, b"{2}\n", &mut out).unwrap();
+        let mut plain = Xml2Document::new(kind, true);
+        let mut expected = Vec::new();
+        put(&mut plain, b"{1}\n", &mut expected).unwrap();
+        put(&mut plain, b"{2}\n", &mut expected).unwrap();
+        assert_eq!(out, expected, "{kind:?}");
+        // A run that an error stops before any call wrote the start (`Xml2Carry::start_at_stop`):
+        // NCBI's exit flushes it; nothing where it was written.
+        let mut carry = Xml2Carry::default();
+        let mut stopped = Vec::new();
+        carry.start_at_stop(kind, &mut stopped);
+        assert_eq!(stopped, prolog, "{kind:?}");
+        carry.start_at_stop(kind, &mut stopped);
+        assert_eq!(stopped, prolog, "{kind:?}");
+        let mut written = Xml2Document::new(kind, true);
+        written.start(&mut Vec::new());
+        let mut carry = written.take_carry();
+        let mut none = Vec::new();
+        carry.start_at_stop(kind, &mut none);
+        assert!(none.is_empty(), "{kind:?}");
+    }
+}
+
 fn one_hsp(hits_title: &'static [u8], target: Xml2Target, taxid: i32, kind: Xml2Kind) -> String {
     one_hsp_named(
         hits_title,

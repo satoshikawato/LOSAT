@@ -170,7 +170,7 @@ impl BlastxDatabase {
     }
 
     /// The prefix of the run's posts (`shared::TaxdbRun::prefix`): the running application's name.
-    pub(crate) fn post_prefix(&self) -> String {
+    pub(crate) fn post_prefix(&self) -> Option<String> {
         self.taxdb.prefix(self.program)
     }
 

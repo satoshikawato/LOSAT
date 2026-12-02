@@ -251,7 +251,7 @@ fn a_query_scope_keeps_the_keys_that_its_readers_read() {
             for (held, id) in [(&pir_name, &pir_accession), (&pir_accession, &pir_name)] {
                 let mut scope = holding(held, program, refused);
                 assert_eq!(
-                    scope.meets(one(id), program),
+                    scope.meets_with_keys(one(id), program, &mut Vec::new()),
                     Meets::New,
                     "{id:?} {refused}"
                 );
@@ -259,18 +259,21 @@ fn a_query_scope_keeps_the_keys_that_its_readers_read() {
             }
             let scope = holding(&pir_accession, program, refused);
             assert_eq!(
-                scope.meets(one(&pir_accession), program),
+                scope.meets_with_keys(one(&pir_accession), program, &mut Vec::new()),
                 Meets::Repeat {
                     first: Some((0, 2))
                 }
             );
             let mut scope = holding(&gb_named, program, refused);
-            assert_eq!(scope.meets(one(&gb_name), program), Meets::Other);
+            assert_eq!(
+                scope.meets_with_keys(one(&gb_name), program, &mut Vec::new()),
+                Meets::Other
+            );
             let error = scope.add(one(&gb_name), (1, 2), program, program);
             let error = error.unwrap_err().to_string();
             assert!(error.contains("with and without an accession"), "{error}");
             let mut scope = holding(&gb_named, program, refused);
-            let meets = scope.meets(one(&gb_unversioned), program);
+            let meets = scope.meets_with_keys(one(&gb_unversioned), program, &mut Vec::new());
             let added = scope.add(one(&gb_unversioned), (1, 2), program, program);
             if program == "BLASTN" {
                 assert_eq!(meets, Meets::Other);

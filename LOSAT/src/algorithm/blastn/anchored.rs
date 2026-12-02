@@ -98,6 +98,17 @@ impl ReportSequences for AnchoredSequences<'_> {
         out.extend(self.subjects.upper_letters(s_idx, start, end));
     }
 
+    /// The holder's length of a database subject whose letters are another sequence's
+    /// (`SubjectLetters::held`, line DBID hr-2): its rows read what `GetSeqString` reads of the
+    /// holder's vector (outfmt 0's `row_letters::shown_subject_row`). A subject's own letters
+    /// hold every row.
+    fn subject_size(&self, s_idx: u32) -> Option<u32> {
+        let s_idx = s_idx as usize;
+        self.subjects
+            .held(s_idx)
+            .then(|| u32::try_from(self.subjects.len(s_idx)).unwrap_or(u32::MAX))
+    }
+
     fn query_label(&self, q_idx: usize, out: &mut Vec<u8>) {
         record_label(&self.queries[q_idx], self.show_gis, out);
     }

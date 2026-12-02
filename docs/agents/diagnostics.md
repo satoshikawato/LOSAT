@@ -5398,8 +5398,14 @@ Scheduling (each value computed by one thread with the original function; order 
   observer, a file sink, or two or more formats, which the library API allows on one stream and the batch
   writes would interleave: the Web adapter; the command line and ABI v1 are streamed), `debug` (`-verbose`,
   `BLEMIR_DEBUG`, `LOSAT_DEBUG_BLASTN`, `LOSAT_DEBUG_COORDS[_START]`, the blastn trace,
-  `LOSAT_WASI_THREADS_DEBUG`: `run.rs` `x_debug_output`), `xml` (outfmt 5, 15 and 16);
-  the reasons `subject_ids`, `titles`, `joined`, `large_parsed`, `ambiguity`, `taxonomy`, `search_space`,
+  `LOSAT_WASI_THREADS_DEBUG`: `run.rs` `x_debug_output`);
+  the reasons `xml` (outfmt 5, 15 and 16, until 2026-11-27: since line RG series D, remaining-gaps DECISIONS
+  D-SO-2, BLAST XML and the XML2 and JSON documents of outfmt 5 and 13 to 16 are written batch by batch as NCBI's
+  formatter writes them, the header or start with the first report, the end and the 13/14 master file in the
+  epilog, the document's state of 13 to 16 handed from call to call (`Xml2Carry`); their refusals of a title NCBI
+  crashes on come after the output of the batches before (OWNER_DECISIONS 44 + D-SO-2, Owner-delegated; the form of Q-X2c), and the refusal of the
+  held report of a `-subject` XML2 or JSON search comes from the call that writes it, the next batch's or the
+  epilog's, or not at all where an error of NCBI's stops the run first), `subject_ids`, `titles`, `joined`, `large_parsed`, `ambiguity`, `taxonomy`, `search_space`,
   `chunk_size` (a negative `CHUNK_SIZE`, whose refusals come after the reports of the batches before
   in both paths since line RG item X-short-bat-2), `scoring` and `ungapped_cutoff` (no Karlin-Altschul
   values, matrix-only scoring with the greedy extension, and `-ungapped` or matrix-only scoring with a
@@ -5522,12 +5528,17 @@ Scheduling (each value computed by one thread with the original function; order 
   part per thread is read (the size mixer's first batches are smaller than a part), and the records after the batch
   wait for the next batches. The switch also does not act (`off=reports`) where `LOSAT_X_RPTSTREAM` keeps the reports
   after the loop for a reason the search shows before the reading (several formats or a file sink, verbose or debug
-  output, BLAST XML: `x_rpt_stream::refused_before_reading`): every record would be kept
+  output: `x_rpt_stream::refused_before_reading`; BLAST XML until 2026-11-27): every record would be kept
   for those reports, so reading twice would only cost time. A file changed between the readings so that a part no longer starts
   at a record start, ends elsewhere or has other lines is LOSAT's error at the batch that needs the part's first
   record. Without it the second reading ran on the loop's thread between the batches while the search's threads
   waited, which kept `-task megablast` out of the switch (megablast at 16 threads on the workstation, the reason
   removed: x1.10-1.15 of the time in 7 of 9 cases, NCMEM2 p1); the megablast reason went with it.
+  Since 2026-11-29 (line RG series D, item xml-stream), wherever `x_query_scan_par` does not read the file in
+  parts (one thread, a file of fewer than `LOSAT_X_QSCANPARMIN` bytes, a target without unix and the `parallel`
+  feature, a file with a `\r` or a `>?`, or a reader error), the switch reads each batch's records with the reader
+  `search_cli` made of the file when the loop takes the batch (`x_query_stream.rs` `Mode::Live`): the file is read
+  once, not first in full for its lengths and then again batch by batch (`scan_s=0.0000 scan_par=0`).
   With `LOSAT_X_STATS` and the switch, `[X_STATS] QSTREAM records= read= batches=
   kept= scan_s= scan_par= read_s= peak_window= off=` (kept: the searched records kept for a writer after their batch, 0 where
   `LOSAT_X_RPTSTREAM` writes each batch's reports; scan_s / read_s: the first

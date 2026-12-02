@@ -23,17 +23,17 @@ A value that NCBI rejects gets NCBI's error. A format that NCBI writes but a LOS
 | `10` | Comma-separated values | all nine search programs |
 | `11` | BLAST archive (ASN.1 text, ASN.1 binary or XML) | all nine search programs |
 | `12` | Seqalign, JSON | all nine search programs |
-| `13` | Multiple-file BLAST JSON (needs `-out`) | all but `psiblast` and `deltablast` |
-| `14` | Multiple-file BLAST XML2 (needs `-out`) | all but `psiblast` and `deltablast` |
-| `15` | Single-file BLAST JSON | all but `psiblast` and `deltablast` |
-| `16` | Single-file BLAST XML2 | all but `psiblast` and `deltablast` |
+| `13` | Multiple-file BLAST JSON (needs `-out`) | all but `deltablast` |
+| `14` | Multiple-file BLAST XML2 (needs `-out`) | all but `deltablast` |
+| `15` | Single-file BLAST JSON | all but `deltablast` |
+| `16` | Single-file BLAST XML2 | all but `deltablast` |
 | `17` | SAM | `blastn` only |
 | `18` | Organism report | all nine search programs |
 | `20` | Comma-separated values with header lines | all nine search programs |
 
 Some programs write fewer formats than the table shows:
 
-- `psiblast` writes `0` to `12`, `18` and `20`, with a FASTA query, `-in_pssm` or `-in_msa`. Its XML report holds one `Iteration` per round; it writes one query-anchored report, Seq-annot, JSON Seq-align set, archive or organism report per round. Formats `13` to `16` are not yet supported.
+- `psiblast` writes `0` to `16`, `18` and `20`, with a FASTA query, `-in_pssm` or `-in_msa`. Its XML report holds one `Iteration` per round, and so does each query's report in formats `13` to `16` (one `Search` per round with `-subject`); it writes one query-anchored report, Seq-annot, JSON Seq-align set, archive or organism report per round.
 - `deltablast` writes `0` to `12`, `18` and `20`, with `6`, `7`, `10` and `20` taking a custom field list. Its report shows each round, as `psiblast`'s does. Formats `13` to `16` are not yet supported.
 - `tblastn` with `-in_pssm` writes every format but `11`.
 

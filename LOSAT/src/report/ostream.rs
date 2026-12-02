@@ -836,7 +836,7 @@ impl Core {
     }
 
     /// The bytes that NCBI's buffer has written (those the device took and those pending).
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     fn ncbi_written(&self) -> u64 {
         self.landed + self.out as u64
     }

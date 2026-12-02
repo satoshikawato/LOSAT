@@ -7434,6 +7434,20 @@ impl CallReads {
     }
 }
 
+/// The subjects of one-by-one reports answered by a light read (`ScopeWalk::light`), and those
+/// loaded one by one: a key in `light` and not in `alone` is not [`HitLoads::read_alone`].
+#[derive(Default)]
+struct LightReads {
+    light: std::collections::HashSet<usize>,
+    alone: std::collections::HashSet<usize>,
+}
+
+impl LightReads {
+    fn is_light_only(&self, key: usize) -> bool {
+        self.light.contains(&key) && !self.alone.contains(&key)
+    }
+}
+
 impl HitLoads {
     /// The loads of the query reports `reports`, in the order of the reports: whether the
     /// query's batch has its prefetch off, so that its report loads each subject where it reaches
@@ -7601,8 +7615,7 @@ impl HitLoads {
         // The subjects read by their length alone in a batch without the prefetch, answered by
         // the lookup (`ScopeWalk::light`), and those that such a batch's rows loaded: the light
         // reads of the first and not the second are not `HitLoads::read_alone`.
-        let mut light_reads = std::collections::HashSet::new();
-        let mut alone_loads = std::collections::HashSet::new();
+        let mut light_reads = LightReads::default();
         // The subjects of the reports of each batch whose prefetch fails, which that prefetch may
         // have loaded before its failure (`ReportRead::prefetch_fails`), and those of them noted
         // (`failed_prefetched`): loaded for the holders and the run's record, but read only where
@@ -7828,41 +7841,23 @@ impl HitLoads {
                 }
                 // A row that reads the subject's length alone (`slen` without a field that loads
                 // its Bioseq, `RunThrow::bioseq_rows`) loads no blob (`ScopeWalk::light`).
-                let light = !bioseq_only
-                    && run.bioseq_rows != super::tabular::SubjectFetch::Every
-                    && !range.clone().any(|entry| {
-                        subjects[entry].is_some()
-                            && run.bioseq_rows.reads(identities(report, entry))
-                    });
-                let range_keys = subjects[range.clone()].iter().flatten().copied();
-                // Each subject of the `Hit` is read by its own Seq-align id (a light read changes
-                // no walk state): the copies joined in it share their Seq-ids, so their lookups
-                // give one sequence, the subject itself for one and another sequence for the
-                // others (`db.id.join.blastn.light.slen.6`). Where one of them has no light answer,
-                // the `Hit` loads its first subject as before.
-                let answers = light
-                    .then(|| {
-                        range_keys
-                            .clone()
-                            .map(|key| Some((key, walk.light(parsed(key)?)?)))
-                            .collect::<Option<Vec<_>>>()
-                    })
-                    .flatten();
-                if let Some(answers) = answers {
-                    for (key, answer) in answers {
-                        match answer {
-                            HitLoad::Shown(shown) => {
-                                loads.shown.insert(key, shown);
-                                loads.note_shown(key, shown, &loaded);
-                            }
-                            _ => loads.note_own(key),
-                        }
-                        loaded.insert(key);
+                if run.bioseq_rows != super::tabular::SubjectFetch::Every {
+                    let light = !bioseq_only
+                        && !range.clone().any(|entry| {
+                            subjects[entry].is_some()
+                                && run.bioseq_rows.reads(identities(report, entry))
+                        });
+                    if loads.note_light_hit(
+                        walk,
+                        light,
+                        &subjects[range.clone()],
+                        &parsed,
+                        &mut loaded,
+                        &mut light_reads,
+                    ) {
+                        continue;
                     }
-                    light_reads.extend(range_keys);
-                    continue;
                 }
-                alone_loads.extend(range_keys);
                 let exception = match walk.load(subject) {
                     HitLoad::Shown(shown) => {
                         loads.shown.insert(first, shown);
@@ -7932,8 +7927,7 @@ impl HitLoads {
             .partition(|key| failed_prefetched.contains(key));
         loads.prefetched_only = prefetched_only;
         loads.unread = unread;
-        let light_only = light_reads.difference(&alone_loads).copied().collect();
-        loads.note_read_alone(&reports, &light_only);
+        loads.note_read_alone(&reports, &light_reads);
         loads.loader_holds = loads
             .written
             .iter()
@@ -7946,6 +7940,49 @@ impl HitLoads {
             })
             .collect();
         loads
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2935-2961
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:312-319
+    /// Records a light read of a `Hit`'s copies (`ScopeWalk::light`: each copy by its own
+    /// Seq-align id, `db.id.join.blastn.light.slen.6`) where `light` and every copy has a light
+    /// answer; otherwise notes the copies as loaded one by one (`LightReads::alone`) and returns
+    /// `false`. Out of the generic `HitLoads::after` loop so its monomorphizations stay small.
+    #[inline(never)]
+    fn note_light_hit<'s>(
+        &mut self,
+        walk: &ScopeWalk,
+        light: bool,
+        subjects: &[Option<usize>],
+        parsed: &dyn Fn(usize) -> Option<&'s ParsedSubject>,
+        loaded: &mut std::collections::HashSet<usize>,
+        light_reads: &mut LightReads,
+    ) -> bool {
+        let range_keys = subjects.iter().flatten().copied();
+        let answers = light
+            .then(|| {
+                range_keys
+                    .clone()
+                    .map(|key| Some((key, walk.light(parsed(key)?)?)))
+                    .collect::<Option<Vec<_>>>()
+            })
+            .flatten();
+        let Some(answers) = answers else {
+            light_reads.alone.extend(range_keys);
+            return false;
+        };
+        for (key, answer) in answers {
+            match answer {
+                HitLoad::Shown(shown) => {
+                    self.shown.insert(key, shown);
+                    self.note_shown(key, shown, loaded);
+                }
+                _ => self.note_own(key),
+            }
+            loaded.insert(key);
+        }
+        light_reads.light.extend(range_keys);
+        true
     }
 
     /// The answers of a batch's prefetch ([`ScopeWalk::bulk`], the last that `self.prefetched`
@@ -7994,12 +8031,8 @@ impl HitLoads {
     /// The subjects with a written holder ([`HitLoads::written`]) that a report of `reports`
     /// whose batch's prefetch is off or failed reads by its own lookups ([`HitLoads::read_alone`]),
     /// kept for those alone, but those that such reports read only by their length, which the
-    /// lookup answered (`light_only`, `ScopeWalk::light`): the written holder is its sequence.
-    fn note_read_alone(
-        &mut self,
-        reports: &[(ReportRead, ReportKeys)],
-        light_only: &std::collections::HashSet<usize>,
-    ) {
+    /// lookup answered (`light_reads`, `ScopeWalk::light`): the written holder is its sequence.
+    fn note_read_alone(&mut self, reports: &[(ReportRead, ReportKeys)], light_reads: &LightReads) {
         if !self.written.values().any(Option::is_some) {
             return;
         }
@@ -8008,7 +8041,9 @@ impl HitLoads {
             .iter()
             .filter(|(read, _)| read.one_by_one)
             .flat_map(|(_, keys)| keys.keys())
-            .filter(|key| matches!(written.get(key), Some(Some(_))) && !light_only.contains(key))
+            .filter(|key| {
+                matches!(written.get(key), Some(Some(_))) && !light_reads.is_light_only(*key)
+            })
             .collect();
     }
 

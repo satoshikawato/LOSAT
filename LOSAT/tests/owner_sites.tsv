@@ -2,8 +2,9 @@
 # LOSAT/tests/check_owner_sites.py (CI `rust lint`; its docstring says how sites are found and what
 # is test code). No NCBI counterpart: this lists LOSAT's own source structure.
 # Columns: family, file (from the repository root), key, count (the sites allowed now, outside the
-# owners and outside test code; above 0), frozen (the count of 2026-12-01, origin/dev 784f11fa04;
-# it only falls), case (optional free text; a row may end after frozen).
+# owners and outside test code; above 0), frozen (the count of 2026-12-01, origin/dev 90bc3762c4,
+# batch-driver's 82190b2a97; it only falls, except at the flip below), case (optional free text;
+# a row may end after frozen).
 # Per family, the owner to go through and the review rule for a row that rises above frozen (its
 # case names the pull request and why, and the reviewer checks it):
 # - ncbi-env: owner LOSAT/src/blastinput/ncbi_environment.rs (LOSAT/src/utils/xdiag.rs for
@@ -23,11 +24,23 @@
 # - web-wait: owners web/app/tests/e2e/support/search.ts and web/app/tests/unit/support/wait.ts
 #   (settle-helper; none for waitForTimeout). Wait for a state, not for time (expect(...).toPass,
 #   settled(page, ...), settle/until); the case says why no state can be waited for.
+# - batch-driver: owner LOSAT/src/blastinput/batch_run.rs, the one batch driver
+#   (for reader and loop also the reader's own module, LOSAT/src/blastinput/query_batch.rs and
+#   seq_range.rs); its rows were frozen at origin/dev 82190b2a97 (#1829). Keys: wrap (a
+#   construction of ErrorAfterBatchReports, a call of a helper that makes it), reader (the
+#   query-batch reader, the planner's `.batches(n)`), prolog (a program's prolog writer), loop (a
+#   loop over the query batches). NCBI has one loop over the batches per application
+#   (check_owner_sites.py's docstring has the reference). Move the code onto the driver; until
+#   the v0.2.0 cut a fix of a v0.2.0 defect in its own program may raise its row with the case.
 # Policy, one `#policy` line per family below. reasons: a change may add a site by raising the
 # count of its row (or adding a row with frozen 0) and naming its pull request in case; a count
 # above frozen with an empty case fails. shrink-only: no count may rise above frozen, case or not.
 # Until 2026-12-04 18:00 JST (v0.2.0's cut C5) every family is reasons; after it a pull request
-# flips the families that have an owner to shrink-only.
+# flips the families that have an owner to shrink-only. That pull request runs --list on its base,
+# which gives each row the count found there, and then sets frozen to count by hand in each row of
+# the families it flips: the one time frozen rises (--list keeps a lower frozen, so that no pull
+# request can regenerate the list past the ratchet). A row raised for a pull request that has not
+# merged by then falls back to the count found, and that pull request goes through the owner.
 # A count above its row fails CI (UNEXPECTED). A count below its row (STALE) is printed with a
 # warning and does not fail: lower the row in the same change when you can. Never edit a count by
 # hand: keep these `#` lines and put the --list output below them (a row keeps its case and its
@@ -39,7 +52,104 @@
 #policy	direct-io	reasons
 #policy	db-u32	reasons
 #policy	web-wait	reasons
+#policy	batch-driver	reasons
+# Exemptions, one `#exempt` line each below the policy lines, family, file, detail, count, reason:
+# the first count sites of the family in the file whose detail is the one given (batch-driver: a
+# loop's iterated expression with its spaces collapsed, as its site shows it) are matches that
+# are not sites, reviewed with their reason; they are not counted. An exemption that takes fewer
+# sites is STALE (lower its count, or remove the line); a site beyond its count is counted.
+# batch-driver's were reviewed 2026-12-01 (#1829): every other loop under a `batches` name
+# iterates a query batch, its range or its results and stays counted until its program is on
+# the driver.
+#exempt	batch-driver	LOSAT/src/algorithm/blastp/x_seed_fused.rs	&mut batches	4	`hits.chunks_exact(X_DIAG_LANES)`: register-wide chunks of one query's seed hits in the SIMD kernels, not query batches
+#exempt	batch-driver	LOSAT/src/report/archive/mod.rs	&search.before_batches	1	the archive's parameters set before the first batch (`Vec<options::Param>`), not batches
+#exempt	batch-driver	LOSAT/src/writedb/lmdb.rs	txn_batches(self.list.len(), self.max_entry_per_txn)?	1	LMDB write transactions of makeblastdb's db writer, not query batches
+#exempt	batch-driver	LOSAT/src/writedb/lmdb.rs	txn_batches(self.taxid2offsets.len(), self.max_entry_per_txn)?	1	LMDB write transactions of makeblastdb's db writer, not query batches
 family	file	key	count	frozen	case
+batch-driver	LOSAT/src/algorithm/blastn/blast_engine/context_statistics.rs	prolog	2	2	
+batch-driver	LOSAT/src/algorithm/blastn/blast_engine/context_statistics.rs	wrap	2	2	
+batch-driver	LOSAT/src/algorithm/blastn/blast_engine/database.rs	wrap	2	2	
+batch-driver	LOSAT/src/algorithm/blastn/blast_engine/run.rs	prolog	7	7	
+batch-driver	LOSAT/src/algorithm/blastn/blast_engine/run.rs	reader	1	1	
+batch-driver	LOSAT/src/algorithm/blastn/blast_engine/run.rs	wrap	7	7	
+batch-driver	LOSAT/src/algorithm/blastn/blast_engine/x_rpt_stream.rs	loop	1	1	
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine.rs	loop	3	3	
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine.rs	prolog	7	7	
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine.rs	reader	7	7	
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine.rs	wrap	8	8	
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine/call_setup.rs	loop	1	1	
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine/call_setup.rs	reader	2	2	
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine/call_setup.rs	wrap	1	1	
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine/database.rs	loop	1	1	
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine/database.rs	wrap	2	2	
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine/phi_hooks.rs	loop	2	2	
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine/psi_round.rs	loop	1	1	
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine/psi_round.rs	prolog	4	4	
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine/redo_run.rs	loop	2	2	
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine/redo_run.rs	wrap	5	4	line PS-SW (psiblast -use_sw_tback): adds `sw_list_without_hsps`, the refusal of PD 1.143's list without HSPs
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	loop	3	3	
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	prolog	1	1	
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	wrap	2	2	
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine/report_write.rs	loop	3	2	#1709 (PS15b-4: adds `for batch in &call.batches`)
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine/rps_hooks.rs	loop	3	3	
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine/rps_hooks.rs	wrap	1	1	
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine/split_steps.rs	wrap	5	5	
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine/sw_c0.rs	loop	4	4	
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine/x_lookup_ahead.rs	reader	2	2	
+batch-driver	LOSAT/src/algorithm/blastp/kappa.rs	wrap	1	1	
+batch-driver	LOSAT/src/algorithm/blastp/x_query_blocks.rs	loop	1	1	
+batch-driver	LOSAT/src/algorithm/blastx/anchored.rs	loop	1	1	
+batch-driver	LOSAT/src/algorithm/blastx/archive.rs	loop	2	2	
+batch-driver	LOSAT/src/algorithm/blastx/args.rs	loop	1	1	
+batch-driver	LOSAT/src/algorithm/blastx/args.rs	reader	1	1	
+batch-driver	LOSAT/src/algorithm/blastx/blast_xml.rs	loop	3	3	
+batch-driver	LOSAT/src/algorithm/blastx/blast_xml.rs	reader	1	1	
+batch-driver	LOSAT/src/algorithm/blastx/database.rs	loop	8	8	
+batch-driver	LOSAT/src/algorithm/blastx/empty_rows.rs	loop	1	1	
+batch-driver	LOSAT/src/algorithm/blastx/input_source.rs	reader	2	2	
+batch-driver	LOSAT/src/algorithm/blastx/kappa.rs	wrap	3	3	
+batch-driver	LOSAT/src/algorithm/blastx/local.rs	loop	1	1	
+batch-driver	LOSAT/src/algorithm/blastx/local.rs	prolog	1	1	
+batch-driver	LOSAT/src/algorithm/blastx/local.rs	wrap	1	1	
+batch-driver	LOSAT/src/algorithm/blastx/native.rs	loop	3	3	
+batch-driver	LOSAT/src/algorithm/blastx/native.rs	prolog	1	1	
+batch-driver	LOSAT/src/algorithm/blastx/native.rs	reader	4	4	
+batch-driver	LOSAT/src/algorithm/blastx/native.rs	wrap	3	3	
+batch-driver	LOSAT/src/algorithm/blastx/report.rs	loop	3	3	
+batch-driver	LOSAT/src/algorithm/blastx/runtime.rs	loop	2	2	
+batch-driver	LOSAT/src/algorithm/blastx/runtime/kappa_batch.rs	wrap	1	1	
+batch-driver	LOSAT/src/algorithm/blastx/seed.rs	wrap	1	1	
+batch-driver	LOSAT/src/algorithm/blastx/seqalign.rs	loop	1	1	
+batch-driver	LOSAT/src/algorithm/blastx/tabular.rs	loop	2	2	
+batch-driver	LOSAT/src/algorithm/blastx/web.rs	prolog	1	1	
+batch-driver	LOSAT/src/algorithm/common/database.rs	loop	3	3	
+batch-driver	LOSAT/src/algorithm/common/database.rs	wrap	3	3	
+batch-driver	LOSAT/src/algorithm/pssm_search/gapalign.rs	wrap	1	1	
+batch-driver	LOSAT/src/algorithm/rps_search/engine.rs	loop	1	1	
+batch-driver	LOSAT/src/algorithm/rpstblastn/search.rs	loop	3	3	
+batch-driver	LOSAT/src/algorithm/rpstblastn/search.rs	reader	1	1	
+batch-driver	LOSAT/src/algorithm/tblastn/database.rs	loop	1	1	
+batch-driver	LOSAT/src/algorithm/tblastn/database.rs	wrap	1	1	
+batch-driver	LOSAT/src/algorithm/tblastn/match_redo.rs	wrap	4	4	
+batch-driver	LOSAT/src/algorithm/tblastn/search_gapped.rs	wrap	4	4	
+batch-driver	LOSAT/src/algorithm/tblastn/search_seed.rs	wrap	1	1	
+batch-driver	LOSAT/src/algorithm/tblastn/stage_d_pipeline.rs	wrap	6	6	
+batch-driver	LOSAT/src/algorithm/tblastn/stage_e_report.rs	prolog	1	1	
+batch-driver	LOSAT/src/algorithm/tblastn/tabular.rs	prolog	1	1	
+batch-driver	LOSAT/src/algorithm/tblastn/tblastn_app.rs	loop	2	2	
+batch-driver	LOSAT/src/algorithm/tblastn/tblastn_app.rs	prolog	5	5	
+batch-driver	LOSAT/src/algorithm/tblastn/tblastn_app.rs	reader	6	6	
+batch-driver	LOSAT/src/algorithm/tblastn/tblastn_app.rs	wrap	3	3	
+batch-driver	LOSAT/src/algorithm/tblastx/blast_engine/context_cutoffs.rs	wrap	2	2	
+batch-driver	LOSAT/src/algorithm/tblastx/blast_engine/run_impl.rs	loop	1	1	
+batch-driver	LOSAT/src/algorithm/tblastx/blast_engine/run_impl.rs	prolog	2	2	
+batch-driver	LOSAT/src/algorithm/tblastx/blast_engine/run_impl.rs	reader	2	2	
+batch-driver	LOSAT/src/algorithm/tblastx/blast_engine/run_impl.rs	wrap	4	4	
+batch-driver	LOSAT/src/algorithm/tblastx/blast_engine/subject_loop.rs	wrap	2	2	
+batch-driver	LOSAT/src/algorithm/tblastx/extension/query_batch.rs	wrap	1	1	
+batch-driver	LOSAT/src/algorithm/tblastx/report_stream.rs	loop	1	1	
+batch-driver	LOSAT/src/algorithm/tblastx/tabular.rs	prolog	1	1	
+batch-driver	LOSAT/src/api/batches.rs	reader	1	1	
 db-u32	LOSAT/src/algorithm/blastn/blast_engine/database.rs	as i32	1	1	
 db-u32	LOSAT/src/algorithm/blastn/blast_engine/database.rs	as u32	6	6	
 db-u32	LOSAT/src/algorithm/common/database.rs	as i32	3	3	
@@ -78,12 +188,12 @@ db-u32	LOSAT/src/seqdb/gi_mask.rs	as i32	4	4
 db-u32	LOSAT/src/seqdb/gi_mask.rs	as u32	2	2	
 db-u32	LOSAT/src/seqdb/id_list.rs	as i32	5	5	
 db-u32	LOSAT/src/seqdb/id_list.rs	as u32	1	1	
-db-u32	LOSAT/src/seqdb/index.rs	as u32	1	1	
+db-u32	LOSAT/src/seqdb/index.rs	as i32	1	1	
 db-u32	LOSAT/src/seqdb/isam.rs	as u32	7	7	
 db-u32	LOSAT/src/seqdb/isam_num.rs	as i32	2	2	
 db-u32	LOSAT/src/seqdb/isam_num.rs	as u32	4	4	
 db-u32	LOSAT/src/seqdb/lookup.rs	as i32	3	3	
-db-u32	LOSAT/src/seqdb/mod.rs	as i32	5	5	
+db-u32	LOSAT/src/seqdb/mod.rs	as i32	8	8	
 db-u32	LOSAT/src/seqdb/mod.rs	as u32	6	6	
 db-u32	LOSAT/src/seqdb/rps.rs	as i32	1	1	
 db-u32	LOSAT/src/seqdb/rps.rs	as u32	3	3	
@@ -95,9 +205,11 @@ db-u32	LOSAT/src/seqdb/tax_sqlite.rs	as i32	1	1
 db-u32	LOSAT/src/seqdb/tax_sqlite.rs	as u32	3	3	
 db-u32	LOSAT/src/seqdb/taxdb.rs	as i32	5	5	
 db-u32	LOSAT/src/seqdb/taxdb.rs	as u32	2	2	
-db-u32	LOSAT/src/seqdb/volume.rs	as i32	17	17	
+db-u32	LOSAT/src/seqdb/volume.rs	as i32	19	19	
 db-u32	LOSAT/src/seqdb/volume.rs	as u32	23	23	
 db-u32	LOSAT/src/seqmasks_io/fasta_reader.rs	as i32	1	1	
+db-u32	LOSAT/src/writedb/asn_defline.rs	as i32	2	0	#1675: NCBI Int4 Object-id.id truncation (c++/src/objmgr/seq_annot_info.cpp:1234-1241)
+db-u32	LOSAT/src/writedb/asn_defline.rs	as u32	7	0	#1675: NCBI Int4/TSeqPos 32-bit wrap and truncation in coverage, seq_loc_extreme, zero_frame, lagged_end (c++/src/objmgr/util/seq_loc_util.cpp:117-247, c++/src/objects/seqloc/Seq_interval.cpp:230-241, c++/src/objmgr/seq_map_ci.cpp:344-352)
 db-u32	LOSAT/src/writedb/asn_source.rs	as i32	1	1	
 db-u32	LOSAT/src/writedb/asn_source.rs	as u32	2	2	
 db-u32	LOSAT/src/writedb/binary_list.rs	as i32	2	2	
@@ -134,7 +246,7 @@ db-u32	LOSAT/src/writedb/writer.rs	as i32	2	2
 db-u32	LOSAT/src/writedb/writer.rs	as u32	3	3	
 direct-io	LOSAT/src/algorithm/blastp/x_query_blocks.rs	stdout	1	1	
 direct-io	LOSAT/src/algorithm/blastx/web.rs	stderr	1	1	
-direct-io	LOSAT/src/algorithm/psiblast/pssm.rs	file-create	5	5	
+direct-io	LOSAT/src/algorithm/psiblast/pssm.rs	file-create	6	6	
 direct-io	LOSAT/src/algorithm/psiblast/pssm.rs	stderr	1	1	
 direct-io	LOSAT/src/algorithm/psiblast/pssm.rs	stdout	1	1	
 direct-io	LOSAT/src/algorithm/tblastx/stage_dump.rs	file-create	1	1	
@@ -226,7 +338,7 @@ os-text	LOSAT/src/algorithm/blastn/repeat_filter.rs	to_string_lossy	2	2
 os-text	LOSAT/src/algorithm/blastx/web.rs	to_string_lossy	2	2	
 os-text	LOSAT/src/algorithm/common/database.rs	display	2	2	
 os-text	LOSAT/src/algorithm/psiblast/pssm.rs	display	4	4	
-os-text	LOSAT/src/algorithm/psiblast/rounds.rs	display	3	3	
+os-text	LOSAT/src/algorithm/psiblast/rounds.rs	display	2	2	
 os-text	LOSAT/src/algorithm/pssm_search/in_pssm.rs	display	3	3	
 os-text	LOSAT/src/algorithm/tblastx/args.rs	display	1	1	
 os-text	LOSAT/src/algorithm/tblastx/args.rs	to_string_lossy	1	1	

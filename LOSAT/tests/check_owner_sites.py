@@ -62,6 +62,68 @@ Families (key: what is counted):
   arrow function, also a generic one `<T,>(..) =>`; a value of another kind is not one). Owners of `settle-helper`:
   `web/app/tests/e2e/support/search.ts` (`settled`, for the end-to-end tests) and
   `web/app/tests/unit/support/wait.ts` (`settle` and `until`, for the unit tests).
+- `batch-driver`: the loops over the query batches, the wraps of a batch's error, and the readers
+  and prolog writers they call, outside the one batch driver (#1829 froze them). NCBI has one loop
+  over the query batches per program application: it prints the prolog, then for each batch reads
+  it, searches it and prints its reports, then prints the epilog; an exception anywhere ends the
+  loop at once, so the position in the loop decides what was written, not the kind of error. NCBI
+  reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:253-304 (`PrintProlog` :253, the loop
+  :257, `GetNextSeqBatch` :259, `PrintEpilog` :295, `CATCH_ALL` :304; the macro is
+  c++/src/app/blast/blast_app_util.hpp:167). The other applications have the same shape; blastn
+  adds the batch-size mixer, c++/src/app/blast/blastn_app.cpp:261-272. LOSAT reads, searches and
+  reports its query batches in several loops, and each marks the errors that come after the
+  reports of the earlier batches with `ErrorAfterBatchReports` (`LOSAT/src/blastinput/app.rs`).
+  The one driver that takes both over belongs in `LOSAT/src/blastinput/batch_run.rs`: nothing
+  else under `LOSAT/src` may then read the batches, write a program's prolog or wrap a batch's
+  error. The rows freeze the numbers of 2026-12-01 (origin/dev 82190b2a97), per file and key, so
+  that a new loop or a new wrap fails CI and every step that moves a program onto the driver has
+  to lower its rows; when every program is on the driver the family has no rows. Keys (a `use`
+  item is never a site):
+  - `wrap`: a construction of `ErrorAfterBatchReports`: a struct literal `ErrorAfterBatchReports {
+    ... }` (not the definition, an `impl` header, nor a pattern: a brace body that ends in `..`, or
+    that is followed by `=`, `=>`, `|` or a match guard `if`), or a path
+    `ErrorAfterBatchReports::name` of any associated function but `title_posts` (a method of an
+    existing value); and a mention of a program's helper that makes the wrap
+    (`after_batch_reports` of blastn, `batch_failure` of blastp and of tblastn,
+    `search_error_held` of blastx) other than its `fn` line. A mention as a type
+    (`downcast_ref::<ErrorAfterBatchReports>()`, a signature) is not a construction. A rename
+    (`ErrorAfterBatchReports as Other`, `type Other = ErrorAfterBatchReports;`) outside test code,
+    in any file under `LOSAT/src` (the owners' included), stops the check (exit 2): the names
+    above are how it counts.
+  - `reader`: a mention of an entry point that reads the batches, other than its `fn` line:
+    `read_query_batches`, `QueryBatches::`, `BatchCount::next_batch`, `read_batches` (blastx's
+    `QueryStream::read_batches` and the reader's own), `read_source_batches`, `QueryBatchReader`
+    (the type of the reader that blastx and rpstblastn pass to their loop), and a call
+    `.batches(n)` of the planner `QueryInput::batches` (an argument that does not start with `&`:
+    `batches(&spans)` splits a database's, a search's or one RPS volume's results, and the loops
+    over what it returns are counted as loops).
+  - `prolog`: a mention of a program's prolog writer: `write_pairwise_prologs`,
+    `write_first_batch_prologs`, `write_format_prolog`, `write_tabular_prolog`,
+    `write_tabular_prolog_warning`, `write_exception_prolog`, `write_mapped_empty_prologs`, other
+    than a `fn` line; and `report::write_prolog` under `LOSAT/src/algorithm/blastx/` (blastx's
+    writer; the same name in `report/` and `blast_formatter/` formats one prolog and is what the
+    programs call).
+  - `loop`: a mention of `next_ranged_batch` (other than its `fn` line) or of `run_query_batches`
+    (blastx's and rpstblastn's loop and its callers; the `fn` line is one too, it is the loop),
+    and every `for .. in` (the pattern may hold braces), `while let .. = ..`, `.for_each`,
+    `.try_for_each` and `.collect::<Result<..>>()` (a loop that ends at the first error) whose
+    iterated expression names `batches` (`query_batches`, `batches.starts`, `call.batches`,
+    `batches.iter()`, ...; for the iterator methods the whole chain before the call, which ends
+    at `;`, `,`, `=`, `|` or an open bracket, a group in brackets or a closure taken whole). A
+    loop is counted by what it iterates, not by whose variable it is: the producers above are
+    `reader` sites, and what they produce is named `..batches` in this code. A loop that iterates
+    something else under such a name (a database's volumes or chunks, the spans of an RPS search)
+    is reviewed and listed with its reason as an `#exempt` line of the list, its detail the
+    iterated expression with its spaces collapsed (the expression a `loop` site shows); a loop
+    that is not listed is a `loop` site.
+  Owners: `LOSAT/src/blastinput/batch_run.rs` (the driver, every key) and the reader's own module
+  `LOSAT/src/blastinput/query_batch.rs` and `LOSAT/src/blastinput/seq_range.rs` (`reader` and
+  `loop`: the module that defines the reader, which the driver calls). The matching is simple on
+  purpose and over- or under-counts at the margins (a macro that builds a name is not seen); the
+  number only has to move when someone adds a loop or a wrap, and fall when one goes. Policy
+  `reasons` until the v0.2.0 cut (2026-12-04 18:00 JST), as for the others: until then other
+  changes still fix v0.2.0 defects in their own program and may raise a row naming their pull
+  request in `case`; after it, move the code onto the one batch driver instead.
 
 How sites are found. Rust: every `.rs` under `LOSAT/src`, with comments, string literals and char
 literals blanked by check_program_edges.py's masking (keys that are string literals are read from
@@ -87,25 +149,38 @@ with `#[cfg_attr(..., path = "...")]`, stops the check (exit 2).
 
 The list. `LOSAT/tests/owner_sites.tsv` holds a header line and one row per family, file and key,
 `family<TAB>file<TAB>key<TAB>count<TAB>frozen<TAB>case`: the file from the repository root, the
-count allowed now (above 0), the count of 2026-12-01 (origin/dev 784f11fa04) and, optional, free
-text (a row may end after `frozen`). `frozen` is the number the ratchet started from and only
-falls. Its `#` header holds one policy line per family, `#policy<TAB><family><TAB>reasons` or
-`shrink-only`. Policy `reasons`: a change may add a site by raising the `count` of its row (or
-adding a row with `frozen` 0) and naming its pull request in `case` (with the NCBI reference, or
-why the site cannot go through the owner); a reviewer reads `case`. Policy `shrink-only`: no count
-may rise above `frozen`, case or not. Until 2026-12-04 18:00 JST (v0.2.0's cut C5) every family is
-`reasons`; after it a pull request flips the families that have an owner to `shrink-only`. The
-check holds no date: it compares counts and reads the policy lines.
+count allowed now (above 0), the count of 2026-12-01 (origin/dev 90bc3762c4; batch-driver's of
+origin/dev 82190b2a97) and, optional, free text (a row may end after `frozen`). `frozen` is the
+number the ratchet started from and only falls, except at the flip to `shrink-only` (below). Its
+`#` header holds one policy line per family, `#policy<TAB><family><TAB>reasons` or `shrink-only`,
+and the exemptions,
+`#exempt<TAB><family><TAB><file><TAB><detail><TAB><count><TAB><reason>`: the first `count` sites
+of the family in the file (in file order, outside the owners and test code) whose detail is
+`detail` (a batch-driver loop's iterated expression; the other families' sites have none) are
+matches that are not sites, reviewed and with their reason; they are not counted. A row's `case`
+accepts real sites above `frozen`; an exemption says that matches are not sites. A site beyond an
+exemption's count is counted. Policy `reasons`: a change may add a site by raising the `count` of
+its row (or adding a row with `frozen` 0) and naming its pull request in `case` (with the NCBI
+reference, or why the site cannot go through the owner); a reviewer reads `case`. Policy
+`shrink-only`: no count may rise above `frozen`, case or not. Until 2026-12-04 18:00 JST
+(v0.2.0's cut C5) every family is `reasons`; after it a pull request flips the families that have
+an owner to `shrink-only`. That pull request runs `--list` on its base, which gives each row the
+count found there, and then sets `frozen` to `count` by hand in each row of the families it flips:
+the one time `frozen` rises (`--list` keeps a lower `frozen`, so that no pull request can
+regenerate the list past the ratchet). A row raised for a pull request that has not merged by then
+falls back to the count found. The check holds no date: it compares counts and reads the policy
+lines.
 
 The ratchet prints one tab-separated line per finding, with every site of the row (a new site may
 be any of them: the site after the listed count in file order is not necessarily the new one):
 - UNEXPECTED (exit 1): a count above `count` (or a family, file and key not listed), or above
   `frozen` with an empty `case` or under `shrink-only`: a new site. The line names the owner to go
   through and what to do instead.
-- STALE: a count below `count`. It is printed, with a GitHub `::warning file=...::` annotation on
-  the list that names the row and the count to lower it to, and does not fail, so that a change
-  elsewhere that removes a site is never red because of this list: that change lowers its row
-  when it can. `--strict` fails on STALE too (exit 1).
+- STALE: a count below `count`, or an exemption that takes fewer sites than its count (lower it,
+  or remove the line when none is left). It is printed, with a GitHub `::warning file=...::`
+  annotation on the list that names the row or exemption and the count to lower it to, and does
+  not fail, so that a change elsewhere that removes a site is never red because of this list: that
+  change lowers its row when it can. `--strict` fails on STALE too (exit 1).
 
 Usage: python3 LOSAT/tests/check_owner_sites.py --root .
        python3 LOSAT/tests/check_owner_sites.py --root . --strict
@@ -118,7 +193,8 @@ Usage: python3 LOSAT/tests/check_owner_sites.py --root .
        then name the pull request in the `case` of each new or raised row. `--sites FILE` reads
        another list. A list that exists and is malformed exits 2.)
 Exit status: 0 clean (STALE is printed), 1 UNEXPECTED, or STALE with `--strict`, 2 a source file
-or a list could not be read or is malformed, or a `mod x;` cannot be followed.
+or a list could not be read or is malformed, a `mod x;` cannot be followed, or
+`ErrorAfterBatchReports` is renamed outside test code (`as`, or `type X = ..`).
 """
 
 from __future__ import annotations
@@ -126,38 +202,38 @@ from __future__ import annotations
 import argparse
 import bisect
 import os
-import posixpath
 import re
 import sys
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
-from typing import Callable, Iterator, Sequence
+from typing import Callable, Iterator, Mapping, Sequence
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from check_program_edges import (  # noqa: E402  (a sibling checker: one masking, one cfg(test) reader)
-    Context,
+from check_program_edges import (  # noqa: E402  (a sibling checker: one masking, one cfg(test) reader, one module walk)
     SourceFile,
-    child_file,
     match_brackets,
+    walk_modules,
 )
 
 LIST_NAME = "owner_sites.tsv"
 LIST_HEADER = ("family", "file", "key", "count", "frozen", "case")
 POLICY_MARK = "#policy"
+EXEMPT_MARK = "#exempt"
 POLICIES = ("reasons", "shrink-only")
 RUST_SRC = "LOSAT/src"
 WEB_TESTS = "web/app/tests"
 
 # The patterns start with a literal where they can: Python's `re` then skips ahead to it, where a
 # leading `\b` or look-behind is tried at every offset (20-40 times slower over 40 MB). What comes
-# before a match is checked by `name_starts` and `path_start` instead.
+# before a match is checked by `name_starts` and `path_start` instead, or by `word_matches`, which
+# checks what a leading `\b` checks (the batch-driver patterns, moved from a script that had it).
 NAME_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_$")
 LINE_RE = re.compile(r"\n")
 ELEMENT_SCAN_RE = re.compile(r"[,(\[{]")
-MOD_DECL_RE = re.compile(r"mod\s+(?:r#)?[A-Za-z_][A-Za-z0-9_]*\s*;")  # a file that has children
-USE_RE = re.compile(r"use\b")
+# Not `use<'a>`, the precise-capturing bound of `impl Trait + use<'a>`: no use item starts with `<`.
+USE_RE = re.compile(r"use\b(?!\s*<)")
 USE_TOKEN_RE = re.compile(r"::|[{},*]|(?:r#)?[A-Za-z_][A-Za-z0-9_]*")
 FN_BEFORE_RE = re.compile(r"\bfn\s+$")
 STD_BEFORE_RE = re.compile(r"(?:::\s*)?std\s*::\s*$")
@@ -165,11 +241,30 @@ SPACE_RE = re.compile(r"\s*")
 STRING_LITERAL_RE = re.compile(r'(?:[bc]?r(#*)"(.*)"\1|[bc]?"((?:[^"\\]|\\.)*)")', re.S)
 COUNT_RE = re.compile(r"[1-9][0-9]*")
 FROZEN_RE = re.compile(r"0|[1-9][0-9]*")
+SPACES_RE = re.compile(r"\s+")
+
+# What a family's finder yields per site: (offset, key, detail). The detail is what an `#exempt`
+# line names (a batch-driver loop's iterated expression), or "" when the site has none.
+Hit = tuple[int, str, str]
 
 
 def name_starts(masked: str, at: int) -> bool:
     """Whether a name starts at `at` (not the end of a longer one)."""
     return at == 0 or masked[at - 1] not in NAME_CHARS
+
+
+def word_matches(regex: re.Pattern[str], masked: str) -> Iterator[re.Match[str]]:
+    """The matches of `regex`, whose matches start with a word character, that start at a word
+    boundary: the matches of a leading `\\b` + `regex`, as `finditer` finds them (a word character
+    is `_` or what `str.isalnum` takes, as for `\\w`), without trying `\\b` at every offset."""
+    pos = 0
+    while (m := regex.search(masked, pos)) is not None:
+        at = m.start()
+        if at == 0 or not (masked[at - 1].isalnum() or masked[at - 1] == "_"):
+            yield m
+            pos = m.end()
+        else:
+            pos = at + 1  # a match that starts inside this one may start at a boundary
 
 
 def path_start(masked: str, at: int) -> int | None:
@@ -265,7 +360,9 @@ class Text:
         if self._uses is None:
             self._uses = []
             for m in USE_RE.finditer(self.masked):
-                if name_starts(self.masked, m.start()):
+                # `r#use` is a raw identifier (a name), not the keyword.
+                if (name_starts(self.masked, m.start())
+                        and self.masked[m.start() - 1:m.start()] != "#"):
                     end = self.masked.find(";", m.end())
                     self._uses.append((m.start(), len(self.masked) if end < 0 else end + 1))
         return self._uses
@@ -512,20 +609,23 @@ ENV_FUNCTIONS = ("var", "var_os", "vars", "vars_os")
 ENV_ALL = frozenset({"vars", "vars_os"})
 
 
-def ncbi_env_sites(source: Text) -> Iterator[tuple[int, str]]:
+def ncbi_env_sites(source: Text) -> Iterator[Hit]:
     for at, function, open_ in path_sites(source, ("std", "env"), ENV_FUNCTIONS):
         if function in ENV_ALL:
             key = "<all>"
         else:
             key = literal_argument(source, open_) or "<expr>"
         if not key.startswith("LOSAT_"):
-            yield at, key
+            yield at, key, ""
 
 
 OS_TEXT_RE = re.compile(r"\.\s*(display|to_string_lossy)\s*\(\s*\)")
 DEBUG_NAME_RE = re.compile(r"(?<![A-Za-z0-9])(?:verbose|debug)(?![A-Za-z0-9])", re.I)
 NEGATED_PAREN_RE = re.compile(r"!\s*\(\s*$")
-NEGATED_RE = re.compile(r"!\s*(?:[A-Za-z_][A-Za-z0-9_]*\s*(?:\(\s*\))?\s*\.\s*)*$")
+# `!`, then `name.`, `name().` or `name ( ) .` steps. The space before `(` belongs to the optional
+# call and the space before `.` to the step, so no two neighbouring repeats can take the same
+# space (CodeQL py/redos #53 on the form that put `\s*` on both sides of the optional call).
+NEGATED_RE = re.compile(r"!\s*(?:[A-Za-z_][A-Za-z0-9_]*(?:\s*\(\s*\))?\s*\.\s*)*$")
 XDIAG_RE = re.compile(r"\bxdiag\s*::")
 CONTROL_RE = re.compile(r"\b(?:if|while)\b")
 LOSAT_LITERAL_RE = re.compile(r'(?:[bc]?r#*)?"LOSAT_')
@@ -603,10 +703,10 @@ def debug_reason(source: Text, at: int) -> str | None:
     return None
 
 
-def os_text_sites(source: Text) -> Iterator[tuple[int, str]]:
+def os_text_sites(source: Text) -> Iterator[Hit]:
     for m in OS_TEXT_RE.finditer(source.masked):
         if debug_reason(source, m.start(1)) is None:
-            yield m.start(1), m.group(1)
+            yield m.start(1), m.group(1), ""
 
 
 PRINT_RE = re.compile(r"print(?:ln)?\s*!(?!=)")
@@ -615,35 +715,35 @@ FS_WRITE_RE = re.compile(r"fs\s*::\s*write\b")
 CLOSED_PIPE_RE = re.compile(r"ErrorKind\s*::\s*BrokenPipe\b|ends_like_sigpipe\b")
 
 
-def direct_io_sites(source: Text) -> Iterator[tuple[int, str]]:
+def direct_io_sites(source: Text) -> Iterator[Hit]:
     for at, function, _ in path_sites(source, ("std", "io"), ("stdout", "stderr")):
-        yield at, function
+        yield at, function, ""
     masked = source.masked
     for m in PRINT_RE.finditer(masked):
         at = path_start(masked, m.start())
         if at is not None and masked[at - 1 : at] != ".":
-            yield at, "stdout"
+            yield at, "stdout", ""
     for m in FILE_CREATE_RE.finditer(masked):
         if name_starts(masked, m.start()) and not source.in_use(m.start()):
-            yield m.start(), "file-create"
+            yield m.start(), "file-create", ""
     for m in FS_WRITE_RE.finditer(masked):
         at = path_start(masked, m.start())
         if at is not None and not source.in_use(at):
-            yield at, "file-create"
+            yield at, "file-create", ""
     for m in CLOSED_PIPE_RE.finditer(masked):
         at = m.start()
         if (name_starts(masked, at) and not source.in_use(at)
                 and not FN_BEFORE_RE.search(masked, max(0, at - 8), at)):
-            yield at, "closed-pipe"
+            yield at, "closed-pipe", ""
 
 
 AS_32_RE = re.compile(r"as\s+([ui]32)\b")
 
 
-def db_u32_sites(source: Text) -> Iterator[tuple[int, str]]:
+def db_u32_sites(source: Text) -> Iterator[Hit]:
     for m in AS_32_RE.finditer(source.masked):
         if name_starts(source.masked, m.start()):
-            yield m.start(), f"as {m.group(1)}"
+            yield m.start(), f"as {m.group(1)}", ""
 
 
 WAIT_FOR_TIMEOUT_RE = re.compile(r"\.\s*(waitForTimeout)\s*\(")
@@ -656,13 +756,13 @@ HELPER_BINDING_RE = re.compile(
 ARROW_AFTER_RE = re.compile(r"\s*(?::[^;{=]*)?=>")
 
 
-def web_wait_sites(source: Text) -> Iterator[tuple[int, str]]:
+def web_wait_sites(source: Text) -> Iterator[Hit]:
     masked = source.masked
     for m in WAIT_FOR_TIMEOUT_RE.finditer(masked):
-        yield m.start(1), "waitForTimeout"
+        yield m.start(1), "waitForTimeout", ""
     for m in HELPER_FUNCTION_RE.finditer(masked):
         if name_starts(masked, m.start()):
-            yield m.start(1), "settle-helper"
+            yield m.start(1), "settle-helper", ""
     for m in HELPER_BINDING_RE.finditer(masked):
         if not name_starts(masked, m.start()):
             continue
@@ -670,7 +770,224 @@ def web_wait_sites(source: Text) -> Iterator[tuple[int, str]]:
             close = source.pairs.get(m.end(2) - 1)
             if close is None or not ARROW_AFTER_RE.match(masked, close + 1):
                 continue
-        yield m.start(1), "settle-helper"
+        yield m.start(1), "settle-helper", ""
+
+
+BATCH_KINDS = ("wrap", "reader", "prolog", "loop")
+BLASTX_DIR = f"{RUST_SRC}/algorithm/blastx/"
+# The patterns below that start with a name are matched through `word_matches` (a leading `\b`).
+WRAP_LITERAL_RE = re.compile(r"ErrorAfterBatchReports\s*\{")
+WRAP_PATH_RE = re.compile(r"ErrorAfterBatchReports\s*::\s*([A-Za-z_][A-Za-z0-9_]*)")
+WRAP_ALIAS_RE = re.compile(r"ErrorAfterBatchReports\s+as\b")
+WRAP_TYPE_ALIAS_RE = re.compile(
+    r"type\s+\w+\s*=\s*(?:[A-Za-z_]\w*\s*::\s*)*ErrorAfterBatchReports\s*;"
+)
+WRAP_NOT_CONSTRUCTORS = frozenset({"title_posts"})
+# a path before the literal is whole `name::` segments, so a segment never takes the `::` that follows it
+HEAD_BEFORE_LITERAL_RE = re.compile(r"\b(?:struct|impl|for)\s+(?:[A-Za-z_][A-Za-z0-9_]*::)*$")
+PATTERN_AFTER_RE = re.compile(r"[\s)]*(?:=>|=(?!=)|\||if\b)")
+# `..`, then spaces, an optional `,` and spaces: the `,` belongs to the optional group with the
+# spaces after it, so no two neighbouring repeats can take the same space.
+REST_PATTERN_RE = re.compile(r"\.\.\s*(?:,\s*)?$")
+WRAP_HELPER_RE = re.compile(r"(?:after_batch_reports|batch_failure|search_error_held)\b")
+PROLOG_NAMES = (
+    "write_pairwise_prologs",
+    "write_first_batch_prologs",
+    "write_format_prolog",
+    "write_tabular_prolog",
+    "write_tabular_prolog_warning",
+    "write_exception_prolog",
+    "write_mapped_empty_prologs",
+)
+PROLOG_RE = re.compile(r"(?:" + "|".join(PROLOG_NAMES) + r")\b")
+BLASTX_PROLOG_RE = re.compile(r"report\s*::\s*write_prolog\b")
+READER_RE = re.compile(
+    r"read_query_batches\b|QueryBatches\s*::|BatchCount\s*::\s*next_batch\b"
+    r"|read_batches\b|read_source_batches\b|QueryBatchReader\b"
+)
+PLANNER_RE = re.compile(r"\.\s*batches\s*\(\s*[^&\s)]")
+LOOP_NAME_RE = re.compile(r"next_ranged_batch\b")
+LOOP_FN_RE = re.compile(r"run_query_batches\b")  # its `fn` line is the loop: counted
+FOR_RE = re.compile(r"for\b")
+WHILE_LET_RE = re.compile(r"while\s+let\b")
+FOR_EACH_RE = re.compile(r"\.\s*(?:try_)?for_each\s*\(")
+COLLECT_RESULT_RE = re.compile(r"\.\s*collect\s*::\s*<\s*(?:[A-Za-z_]\w*\s*::\s*)*Result\b")
+CHAIN_CHARS = frozenset("_.:?!&*<>'")
+ARROWS = ("=>", "->")
+WORD_CHAR_RE = re.compile(r"[A-Za-z0-9_]")
+
+
+def named_sites(source: Text, regex: re.Pattern[str], skip_fn: bool) -> Iterator[int]:
+    """The offsets of `regex`'s matches outside `use` items and, with `skip_fn`, not right after
+    `fn` (the definition)."""
+    masked = source.masked
+    for m in word_matches(regex, masked):
+        at = m.start()
+        if source.in_use(at):
+            continue
+        if skip_fn and FN_BEFORE_RE.search(masked, max(0, at - 12), at):
+            continue
+        yield at
+
+
+def wrap_sites(source: Text) -> Iterator[int]:
+    """The constructions of `ErrorAfterBatchReports`, and the mentions of the helpers that make
+    it."""
+    masked = source.masked
+    for m in word_matches(WRAP_LITERAL_RE, masked):
+        if HEAD_BEFORE_LITERAL_RE.search(masked[max(0, m.start() - 80) : m.start()]):
+            continue  # the definition, an impl header
+        close = source.pairs.get(m.end() - 1)
+        if close is None:
+            continue
+        if (REST_PATTERN_RE.search(masked[m.end() : close])
+                or PATTERN_AFTER_RE.match(masked, close + 1)):
+            continue  # a pattern
+        yield m.start()
+    for m in word_matches(WRAP_PATH_RE, masked):
+        if m.group(1) not in WRAP_NOT_CONSTRUCTORS and not source.in_use(m.start()):
+            yield m.start()
+    yield from named_sites(source, WRAP_HELPER_RE, skip_fn=True)
+
+
+def for_header(source: Text, end: int) -> tuple[int, int] | None:
+    """The iterated expression of the `for` whose keyword ends at `end`: its first and last offset,
+    or None when this `for` is not a loop (`for<'a>`, an `impl .. for Type`). The pattern may hold
+    brackets and braces (`for Batch { input } in batches {`)."""
+    masked, pairs = source.masked, source.pairs
+    n = len(masked)
+    i = end
+    while i < n and masked[i].isspace():
+        i += 1
+    if i >= n or masked[i] == "<":
+        return None
+    in_at = None
+    while i < n:
+        c = masked[i]
+        if c in "([":
+            close = pairs.get(i)
+            if close is None:
+                return None
+            i = close + 1
+            continue
+        if c == "{":
+            close = pairs.get(i)
+            if in_at is not None:
+                return in_at, i  # the loop's body
+            if close is None:
+                return None
+            i = close + 1  # a struct pattern: `in` follows it
+            j = i
+            while j < n and masked[j].isspace():
+                j += 1
+            if not (masked.startswith("in", j) and not WORD_CHAR_RE.match(masked, j + 2)):
+                return None  # an `impl .. for Type { .. }`
+            continue
+        if c in ";}":
+            return None
+        if (
+            in_at is None
+            and masked.startswith("in", i)
+            and not (i > 0 and WORD_CHAR_RE.match(masked, i - 1))
+            and not WORD_CHAR_RE.match(masked, i + 2)
+        ):
+            in_at = i + 2
+            i += 2
+            continue
+        i += 1
+    return None
+
+
+def while_let_header(source: Text, end: int) -> tuple[int, int] | None:
+    """The scrutinee of the `while let` whose keywords end at `end`: its first and last offset."""
+    masked, pairs = source.masked, source.pairs
+    eq = None
+    i = end
+    while i < len(masked):
+        c = masked[i]
+        if c in "([{":
+            close = pairs.get(i)
+            if close is None:
+                return None
+            if c == "{" and eq is not None:
+                return eq, i  # the loop's body
+            i = close + 1
+            continue
+        if c in ";}":
+            return None
+        if eq is None and c == "=" and masked[i + 1 : i + 2] not in ("=", ">") \
+                and masked[i - 1] not in "<>!=":
+            eq = i + 1
+        i += 1
+    return None
+
+
+def chain_start(source: Text, at: int) -> int:
+    """The start of the method chain that ends before the `.` at `at`: groups in brackets and
+    closures are skipped as a whole, and the chain ends at `;`, `,`, `=`, `|` or an open bracket."""
+    masked = source.masked
+    i = at
+    while i > 0:
+        c = masked[i - 1]
+        if c in ")]}":
+            open_ = source.opener(i - 1)
+            if open_ is None:
+                break
+            i = open_
+        elif c.isalnum() or c.isspace() or (c in CHAIN_CHARS and masked[i - 2 : i] not in ARROWS):
+            i -= 1
+        else:
+            break
+    return i
+
+
+def loop_sites(source: Text) -> Iterator[Hit]:
+    """The mentions of the loop functions (no detail), and the loops whose iterated expression
+    names `batches` (the detail: the expression, spaces collapsed)."""
+    masked = source.masked
+    for at in named_sites(source, LOOP_NAME_RE, skip_fn=True):
+        yield at, "loop", ""
+    for at in named_sites(source, LOOP_FN_RE, skip_fn=False):
+        yield at, "loop", ""
+    iterated: list[tuple[int, int, int]] = []  # (offset, first, last) of the iterated expression
+    for m in word_matches(FOR_RE, masked):
+        span = for_header(source, m.end())
+        if span is not None:
+            iterated.append((m.start(), *span))
+    for m in word_matches(WHILE_LET_RE, masked):
+        span = while_let_header(source, m.end())
+        if span is not None:
+            iterated.append((m.start(), *span))
+    for regex in (FOR_EACH_RE, COLLECT_RESULT_RE):
+        for m in regex.finditer(masked):
+            iterated.append((m.start(), chain_start(source, m.start()), m.start()))
+    for at, first, last in iterated:
+        if "batches" in masked[first:last]:
+            yield at, "loop", SPACES_RE.sub(" ", masked[first:last]).strip()
+
+
+def batch_sites(source: Text) -> Iterator[Hit]:
+    """The batch-driver sites (keys `wrap`, `reader`, `prolog`, `loop`). A rename of
+    `ErrorAfterBatchReports` outside test code raises ValueError: the names are how it counts."""
+    masked = source.masked
+    for alias in (*word_matches(WRAP_ALIAS_RE, masked), *word_matches(WRAP_TYPE_ALIAS_RE, masked)):
+        if not source.in_test(alias.start()):
+            raise ValueError(
+                f"{source.rel}:{source.line(alias.start())}: `ErrorAfterBatchReports` is renamed "
+                "(`as ..` or `type X = ..`), which this check cannot count: use its name"
+            )
+    for at in wrap_sites(source):
+        yield at, "wrap", ""
+    for at in named_sites(source, READER_RE, skip_fn=True):
+        yield at, "reader", ""
+    for m in PLANNER_RE.finditer(masked):
+        yield m.start(), "reader", ""
+    for at in named_sites(source, PROLOG_RE, skip_fn=True):
+        yield at, "prolog", ""
+    if source.rel.startswith(BLASTX_DIR):
+        for at in named_sites(source, BLASTX_PROLOG_RE, skip_fn=False):
+            yield at, "prolog", ""
+    yield from loop_sites(source)
 
 
 @dataclass(frozen=True)
@@ -681,7 +998,7 @@ class Family:
     owners: dict[str, tuple[str, ...]]  # owner file -> the keys it owns (empty: every key)
     keys: tuple[str, ...]  # the keys a row may name (empty: any)
     needles: tuple[str, ...]  # a file whose text has none of these has no site
-    find: Callable[[Text], Iterator[tuple[int, str]]]
+    find: Callable[[Text], Iterator[Hit]]
     owner_text: str  # for the messages
     advice: str  # what to do instead of a new site
 
@@ -776,6 +1093,26 @@ FAMILIES = (
         advice="wait for a state, not for time: expect(...).toPass, settled(page, ...) from "
                "e2e/support/search.ts, or settle/until from unit/support/wait.ts",
     ),
+    Family(
+        name="batch-driver",
+        language="rs",
+        scope=(),
+        owners={
+            # Every key, listed rather than empty so that the driver is read for a rename too.
+            "LOSAT/src/blastinput/batch_run.rs": BATCH_KINDS,
+            "LOSAT/src/blastinput/query_batch.rs": ("reader", "loop"),
+            "LOSAT/src/blastinput/seq_range.rs": ("reader", "loop"),
+        },
+        keys=BATCH_KINDS,
+        needles=("batch", "Batch", "prolog", "search_error_held"),
+        find=batch_sites,
+        owner_text="LOSAT/src/blastinput/batch_run.rs, the one batch driver; "
+                   "for reader and loop also the reader's own module, "
+                   "LOSAT/src/blastinput/query_batch.rs and LOSAT/src/blastinput/seq_range.rs",
+        advice="move the code onto the one batch driver (LOSAT/src/blastinput/batch_run.rs), "
+               "which reads the batches, writes the prolog and wraps a batch's "
+               "error for every program",
+    ),
 )
 FAMILY_BY_NAME = {family.name: family for family in FAMILIES}
 
@@ -800,47 +1137,19 @@ def files_under(root: Path, top: str, suffix: str) -> list[str]:
     return sorted(found)
 
 
-def module_tree(src_root: Path) -> tuple[dict[str, SourceFile], dict[str, Context], set[str]]:
-    """The module trees from the crate roots (`lib.rs`, `main.rs`, `bin/`), as check_program_edges.py
-    walks them: the files parsed, every file reached (its context says whether it is test code;
-    a file reached twice is test code only if every way to it is) and every `.rs` under
-    `src_root`. Only a file with a `mod x;` has children, so only those are parsed here. A `mod x;`
-    that cannot be followed raises ValueError."""
-    existing = set(files_under(src_root, "", ".rs"))
-    sources: dict[str, SourceFile] = {}
-    roots = [rel for rel in sorted(existing)
-             if rel in ("lib.rs", "main.rs") or re.fullmatch(r"bin/[^/]+\.rs|bin/[^/]+/main\.rs",
-                                                              rel)]
-    contexts = {rel: Context((), posixpath.dirname(rel), None, False) for rel in roots}
-    stack = list(reversed(roots))
-    while stack:
-        rel = stack.pop()
-        ctx = contexts[rel]
-        text = (src_root / rel).read_text(encoding="utf-8")
-        if not MOD_DECL_RE.search(text):
-            continue
-        source = sources[rel] = sources.get(rel) or SourceFile(rel, text)
-        for decl in source.mods:
-            chain = source.inline_chain(decl.at)
-            where = f"{RUST_SRC}/{rel}:{source.line(decl.at)}"
-            if decl.cfg_attr_path:
-                raise ValueError(
-                    f"{where}: `mod {decl.name};` takes its path from `cfg_attr`, which this check "
-                    "cannot follow: write one `#[cfg(...)] #[path = \"...\"] mod x;` per case"
-                )
-            child = child_file(ctx, chain, decl, existing)
-            if child is None:
-                raise ValueError(f"{where}: no file found for `mod {decl.name};`")
-            child_rel, child_ctx = child
-            child_ctx.test = ctx.test or source.whole_file_test or source.in_test(decl.at)
-            seen = contexts.get(child_rel)
-            if seen is None:
-                contexts[child_rel] = child_ctx
-                stack.append(child_rel)
-            elif seen.test and not child_ctx.test:
-                seen.test = False
-                stack.append(child_rel)
-    return sources, contexts, existing
+def crate_roots(src_root: Path) -> list[str]:
+    """The crate roots under `src_root` as Cargo finds them by default: `lib.rs`, `main.rs`,
+    `bin/*.rs` and `bin/*/main.rs`, sorted. A symlinked directory is not entered, as the walk's
+    file list (`os.walk`, links not followed) does not list the files under it."""
+    bin_dir = src_root / "bin"
+    found = [rel for rel in ("lib.rs", "main.rs") if (src_root / rel).is_file()]
+    if bin_dir.is_dir() and not bin_dir.is_symlink():
+        for entry in bin_dir.iterdir():
+            if entry.is_file() and entry.suffix == ".rs":
+                found.append(f"bin/{entry.name}")
+            elif not entry.is_symlink() and (entry / "main.rs").is_file():
+                found.append(f"bin/{entry.name}/main.rs")
+    return sorted(found)
 
 
 def rust_code(root: Path) -> Iterator[tuple[str, str, Callable[[], Text]]]:
@@ -850,7 +1159,7 @@ def rust_code(root: Path) -> Iterator[tuple[str, str, Callable[[], Text]]]:
     src_root = root / RUST_SRC
     if not (src_root / "lib.rs").is_file():
         raise ValueError(f"{src_root}: no lib.rs (is --root the repository root?)")
-    sources, contexts, existing = module_tree(src_root)
+    sources, contexts, existing = walk_modules(src_root, roots=crate_roots(src_root))
     for rel in sorted(existing):
         ctx = contexts.get(rel)
         if ctx.test if ctx is not None else is_test_file_name(rel):
@@ -879,20 +1188,27 @@ def web_tests(root: Path) -> Iterator[tuple[str, str, Callable[[], Text]]]:
 # ---- The count and the list -----------------------------------------------------------------------
 
 Key = tuple[str, str, str]  # (family, file, key)
+ExemptKey = tuple[str, str, str]  # (family, file, detail)
 
 
 @dataclass
 class Count:
-    sites: list[str] = field(default_factory=list)  # `file:line`, in file order
+    sites: list[str] = field(default_factory=list)  # `file:line` (and `detail`), in file order
 
     @property
     def n(self) -> int:
         return len(self.sites)
 
 
-def count(root: Path, families: Sequence[Family] = FAMILIES) -> dict[Key, Count]:
-    """The sites outside the owners and outside test code, per (family, file, key), sorted."""
+def count(
+    root: Path, families: Sequence[Family] = FAMILIES, exempt: Mapping[ExemptKey, int] | None = None
+) -> tuple[dict[Key, Count], dict[ExemptKey, int]]:
+    """The sites outside the owners and outside test code, per (family, file, key), sorted, and
+    how many sites each exemption took: the first `exempt[(family, file, detail)]` sites with that
+    detail, in file order, are not counted."""
+    exempt = exempt or {}
     counts: dict[Key, Count] = {}
+    used: dict[ExemptKey, int] = {}
     for language, files in (("rs", rust_code), ("ts", web_tests)):
         mine = [family for family in families if family.language == language]
         if not mine:
@@ -906,18 +1222,23 @@ def count(root: Path, families: Sequence[Family] = FAMILIES) -> dict[Key, Count]
                 if not any(needle in text for needle in family.needles):
                     continue
                 source = source or load()
-                for at, key in sorted(family.find(source)):
+                for at, key, detail in sorted(family.find(source)):
                     if (owned and key in owned) or source.in_test(at):
                         continue
+                    spare = (family.name, rel, detail)
+                    if detail and used.get(spare, 0) < exempt.get(spare, 0):
+                        used[spare] = used.get(spare, 0) + 1
+                        continue
                     found = counts.setdefault((family.name, rel, key), Count())
-                    found.sites.append(f"{rel}:{source.line(at)}")
-    return dict(sorted(counts.items()))
+                    found.sites.append(f"{rel}:{source.line(at)}"
+                                       + (f" `{detail}`" if detail else ""))
+    return dict(sorted(counts.items())), used
 
 
 @dataclass
 class Row:
     count: int  # allowed now
-    frozen: int  # of 2026-12-01; only falls
+    frozen: int  # of 2026-12-01; only falls, except at the flip to shrink-only
     case: str  # the pull request that raised the row, and why
 
 
@@ -925,12 +1246,14 @@ class Row:
 class Listed:
     rows: dict[Key, Row]
     policies: dict[str, str]  # family -> policy
+    exempt: dict[ExemptKey, int] = field(default_factory=dict)  # -> the sites it takes
 
 
 def load_listed(path: Path) -> Listed:
-    """The rows and the policy lines of the list."""
+    """The rows, the policy lines and the exemptions of the list."""
     rows: dict[Key, Row] = {}
     policies: dict[str, str] = {}
+    exempt: dict[ExemptKey, int] = {}
     header_seen = False
     for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
         where = f"{path}:{number}"
@@ -944,6 +1267,23 @@ def load_listed(path: Path) -> Listed:
             if cells[1] in policies:
                 raise ValueError(f"{where}: a second policy line for {cells[1]}")
             policies[cells[1]] = cells[2]
+            continue
+        if line.startswith(EXEMPT_MARK):
+            cells = line.split("\t")
+            if (len(cells) != 6 or cells[0] != EXEMPT_MARK or not cells[3]
+                    or cells[3] != SPACES_RE.sub(" ", cells[3]).strip()
+                    or not COUNT_RE.fullmatch(cells[4]) or not cells[5].strip()):
+                raise ValueError(f"{where}: want `{EXEMPT_MARK}<TAB>family<TAB>file<TAB>detail<TAB>"
+                                 "count<TAB>reason` with the detail's spaces collapsed, a count "
+                                 "above 0 and a reason")
+            family = FAMILY_BY_NAME.get(cells[1])
+            if family is None:
+                raise ValueError(f"{where}: exemption for unknown family `{cells[1]}`")
+            if not cells[2].endswith(f".{family.language}"):
+                raise ValueError(f"{where}: want a .{family.language} file for {cells[1]}")
+            if (cells[1], cells[2], cells[3]) in exempt:
+                raise ValueError(f"{where}: {cells[1]} {cells[2]} `{cells[3]}` is exempted twice")
+            exempt[(cells[1], cells[2], cells[3])] = int(cells[4])
             continue
         if not line.strip() or line.startswith("#"):
             continue
@@ -968,6 +1308,8 @@ def load_listed(path: Path) -> Listed:
         if family.keys and key not in family.keys:
             raise ValueError(f"{where}: unknown key `{key}` for {name} (want one of "
                              f"{', '.join(family.keys)})")
+        if not rel.endswith(f".{family.language}"):
+            raise ValueError(f"{where}: want a .{family.language} file for {name}")
         if (name, rel, key) in rows:
             raise ValueError(f"{where}: {name} {rel} {key} is listed twice")
         rows[(name, rel, key)] = Row(int(cells[3]), int(cells[4]), cells[5].strip())
@@ -976,7 +1318,7 @@ def load_listed(path: Path) -> Listed:
     missing = [name for name in FAMILY_BY_NAME if name not in policies]
     if missing:
         raise ValueError(f"{path}: no `{POLICY_MARK}` line for {', '.join(missing)}")
-    return Listed(rows, policies)
+    return Listed(rows, policies, exempt)
 
 
 def print_list(counts: dict[Key, Count], listed: Listed | None) -> None:
@@ -1017,18 +1359,20 @@ def main(argv: Sequence[str] | None = None) -> int:
     root = args.root.resolve()
     sites_path = args.sites or root / "LOSAT" / "tests" / LIST_NAME
     try:
-        counts = count(root)
+        try:
+            listed: Listed | None = load_listed(sites_path)
+        except FileNotFoundError:
+            if not args.list:
+                raise
+            listed = None  # no list yet: the first rows
+        counts, used = count(root, exempt=listed.exempt if listed else None)
         if args.list:
-            try:
-                listed: Listed | None = load_listed(sites_path)
-            except FileNotFoundError:
-                listed = None  # no list yet: the first rows
             print_list(counts, listed)
             return 0
-        listed = load_listed(sites_path)
     except (OSError, ValueError) as error:
         print(f"owner-site ratchet error: {error}", file=sys.stderr)
         return 2
+    assert listed is not None
     name = sites_path.name
     unexpected = stale = 0
     for key, found in counts.items():
@@ -1063,9 +1407,20 @@ def main(argv: Sequence[str] | None = None) -> int:
                   f"fewer sites than listed: {action} in {name} (fewer is welcome); it fails "
                   "only with --strict")
             annotate(sites_path, root, f"{' '.join(key)}: {n} of {row.count} sites left: {action}")
+    for (family_name, rel, detail), allowed in listed.exempt.items():
+        n = used.get((family_name, rel, detail), 0)
+        if n < allowed:
+            stale += 1
+            action = f"lower its count to {n}" if n else "remove the line"
+            print(f"STALE\t{family_name}\t{rel}\t{EXEMPT_MARK} `{detail}`\tfound={n} "
+                  f"listed={allowed}\t-\tfewer sites than the exemption takes: {action} in "
+                  f"{name} (fewer is welcome); it fails only with --strict")
+            annotate(sites_path, root, f"{family_name} {rel} {EXEMPT_MARK} `{detail}`: {n} of "
+                                       f"{allowed} exempted sites left: {action}")
     total = sum(found.n for found in counts.values())
     print(f"owner-site ratchet\trows={len(counts)}\tlisted={len(listed.rows)}\tsites={total}\t"
-          f"unexpected={unexpected}\tstale={stale}{' (strict)' if args.strict else ''}")
+          f"exempt={sum(used.values())}\tunexpected={unexpected}\t"
+          f"stale={stale}{' (strict)' if args.strict else ''}")
     return 1 if unexpected or (stale and args.strict) else 0
 
 

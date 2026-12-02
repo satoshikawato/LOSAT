@@ -133,6 +133,34 @@ pub fn run(words: &[&str]) -> Result<(), String> {
     Ok(())
 }
 
+/// The *start* JSON of a tool's argv (`losat_web2_start`, docs/web/abi_v2.md §4, §9; line WQA
+/// WSR-B2, 2026-12-01), the fields of a search's (`run::start_json`): the registry file of the last
+/// `-conffile` (none for a version word), whether the run is a dry run, and what it prints in place
+/// of its run (`prints`: `"help"` or `"version"` on stream 11, `losat::web_adapter::tool_prints`);
+/// the fields of a search's files are null or false, as a tool run gives its files on stream 12.
+/// `Err` for a name that is not a tool that LOSAT Web runs.
+pub fn start_json(words: &[&str]) -> Result<String, String> {
+    use losat::web_adapter::Preparsed;
+    let (_, arguments) = tool(words)?;
+    let (conffile, dryrun) = match losat::web_adapter::preparse(arguments) {
+        Preparsed::Words {
+            conffile, dryrun, ..
+        } => (conffile, dryrun),
+        Preparsed::Version(_) => (None, false),
+    };
+    let prints = losat::web_adapter::tool_prints(words[0], arguments);
+    let mut out = String::from("{\"conffile\":");
+    crate::json::optional_string(&mut out, conffile.as_deref().and_then(|name| name.to_str()));
+    // A run that prints its help ends before the end of a dry run (the reader stops first).
+    out.push_str(&format!(
+        ",\"log_file\":null,\"log_file_name\":null,\"strategy_file\":null,\"dry_run\":{},\"register_inputs\":false,\"prints\":",
+        dryrun && prints.is_none()
+    ));
+    crate::json::optional_string(&mut out, prints);
+    out.push_str(",\"database\":false,\"query_file\":null,\"out_pssm\":null,\"out_ascii_pssm\":null,\"save_each_pssm\":false}");
+    Ok(out)
+}
+
 /// Checks the words of a tool run as the command line reads them before its tool reads its input
 /// or opens a file (`losat_web2_validate` of a tool's argv, docs/web/abi_v2.md §4; line NP WW3a,
 /// D-WW3-7 and D-WW3-10; D-WW4b-3): `Err` with the command line's error (which reads the

@@ -6,7 +6,7 @@
 
 use super::html_ids::HtmlHeading;
 use super::outfmt6::{format_bitscore_ncbi, format_evalue_ncbi, format_total_bitscore_ncbi};
-use super::serial::asn_text::itoa_i64;
+use super::serial::asn_text::format_i64;
 use super::serial::seqalign::{AlignRow, RowRangeError};
 use crate::api::local_blast::{FormatProbe, HspIndex};
 use crate::common::{GapEditOp, Hit};
@@ -2464,11 +2464,15 @@ fn write_sequence_row<W: Write>(
     write_letters: impl FnOnce(&mut W) -> io::Result<()>,
 ) -> io::Result<()> {
     let empty = (j > 0 && end == prev_stop) || (j == 0 && start == 1 && end == 1);
-    let (mut start_text, mut end_text) = (itoa_i64(start), itoa_i64(end));
+    let mut start_buf = [0u8; 20];
+    let mut end_buf = [0u8; 20];
     let (start_text, end_text): (&[u8], &[u8]) = if empty {
         (b"", b"")
     } else {
-        (start_text.text(), end_text.text())
+        (
+            format_i64(start, &mut start_buf),
+            format_i64(end, &mut end_buf),
+        )
     };
     // `startLen`: the length of the start's text (the size of `NStr::IntToString` of `start`), 0 without.
     write_joined(

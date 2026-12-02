@@ -1254,7 +1254,7 @@ fn query_row_masks<R: Fn(usize) -> bool>(
     row: String,
     ends: (i32, i32),
     frame: i8,
-    query_masks: &[(i8, MaskSeek<u64>)],
+    query_masks: &[(i8, MaskSeek<u32>)],
     subject: Option<crate::report::query_anchored::LocRow<'_, R>>,
     masks: &mut crate::report::query_anchored::HspMasks,
 ) -> String {
@@ -1268,8 +1268,10 @@ fn query_row_masks<R: Fn(usize) -> bool>(
         return row;
     }
     let (first, last) = (ends.0.min(ends.1), ends.0.max(ends.1));
-    let range = (u64::from((first - 1) as u32), u64::from((last - 1) as u32));
-    let also = subject.as_ref().map(|subject| subject.seq_range);
+    let range = ((first - 1) as u32, (last - 1) as u32);
+    let also = subject
+        .as_ref()
+        .map(|subject| (subject.seq_range.0 as u32, subject.seq_range.1 as u32));
     masks.add_meeting(seek, range.0, range.1, also, |from, to| (from, to, frame));
     let letters = row.as_bytes();
     masks.set_row_met(
@@ -1278,7 +1280,7 @@ fn query_row_masks<R: Fn(usize) -> bool>(
         crate::report::query_anchored::LocRow {
             letters,
             residue: |column: usize| letters[column] != b'-',
-            seq_range: range,
+            seq_range: (u64::from(range.0), u64::from(range.1)),
             plus: frame > 0,
             width: 3,
         },
@@ -1295,7 +1297,7 @@ fn query_row_masks<R: Fn(usize) -> bool>(
 /// The masks `masks` of a query (every frame's, `anchored::query_record_masks`) by frame, each
 /// frame's in their order, arranged for the scans of the rows (`MaskSeek`): a row reads only its
 /// frame's masks (`query_row_masks`).
-fn masks_by_frame(masks: &[crate::report::query_anchored::Mask]) -> Vec<(i8, MaskSeek<u64>)> {
+fn masks_by_frame(masks: &[crate::report::query_anchored::Mask]) -> Vec<(i8, MaskSeek<u32>)> {
     let mut frames: Vec<i8> = Vec::new();
     for &(_, _, frame) in masks {
         if !frames.contains(&frame) {

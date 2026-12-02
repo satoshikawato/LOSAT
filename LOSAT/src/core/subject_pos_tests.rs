@@ -122,11 +122,11 @@ fn align_rows_hold_the_query_in_ncbis_int_and_the_subject_at_its_value() {
 // position fields from `i32`); XmlHit 96 and Segments 72 unchanged (XmlHit's length fills a
 // padding; Segments' starts grow from 4 to 8 bytes each in its `Vec`); SequenceBlock 136 -> 152
 // (`checked_length`, once per block, not per sequence); XChecked 24 -> 32 (once per search).
-// The query-anchored reports (outfmt 1-4): Segment 20 -> 32 (its subject `Option<u32>` ->
-// `Option<u64>`, one per HSP segment), Mask 12 -> 24 (`(u32, u32, i8)` -> `(u64, u64, i8)`, one
-// per mask of a section); `aln_mix::MixMatch` 48 -> 56 (query_anchored/tests.rs); per-line and
-// per-insertion entries of a row (`scrn_lefts` / `scrn_rights` 4 -> 8, `HspRow` screens 8 -> 16,
-// inserts 12 -> 16 bytes); `MixSegment` 32 and `HspRow` 40 unchanged.
+// The query-anchored reports (outfmt 1-4): Segment stays 20 (subject offsets relative to the
+// HSP's 64-bit `subject_origin`), Mask stays 12 (`(u32, u32, i8)` with an origin on the list),
+// `aln_mix::MixMatch` shrinks from 48 to 36 (query_anchored/tests.rs); per-line and
+// per-insertion entries of a row (`scrn_lefts` / `scrn_rights` 4, `HspRow` screens 8, inserts 12
+// bytes) and `Denseg::starts` (4 bytes per cell plus one `u64` origin per row) keep dev sizes.
 #[cfg(target_pointer_width = "64")]
 #[test]
 fn widened_types_have_the_measured_sizes() {
@@ -144,8 +144,8 @@ fn widened_types_have_the_measured_sizes() {
         120
     );
     assert_eq!(size_of::<crate::report::serial::seqalign::Segments>(), 72);
-    assert_eq!(size_of::<crate::report::query_anchored::Segment>(), 32);
-    assert_eq!(size_of::<crate::report::query_anchored::Mask>(), 24);
+    assert_eq!(size_of::<crate::report::query_anchored::Segment>(), 20);
+    assert_eq!(size_of::<crate::report::query_anchored::Mask>(), 12);
     assert_eq!(size_of::<crate::seqdb::volume::SequenceBlock>(), 152);
     assert_eq!(
         size_of::<crate::algorithm::common::database::XChecked>(),

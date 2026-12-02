@@ -1100,10 +1100,17 @@ fn write_dense_seg<E: Encoder>(
     enc.end_member();
     enc.member("starts", 3);
     enc.begin_list(false);
-    for (index, &start) in segments.starts.iter().enumerate() {
+    // Query starts (even indices) are NCBI's 32-bit `TSignedSeqPos`; subject starts (odd
+    // indices) use `big_int` so positions >= 2^31 are written as their values.
+    let q_off = offsets[0];
+    let s_off = offsets[1];
+    for pair in segments.starts.chunks_exact(2) {
         enc.element();
-        let offset = offsets[index % 2];
-        enc.big_int(if start >= 0 { start + offset } else { start });
+        let q = pair[0];
+        enc.int(if q >= 0 { (q + q_off) as i32 } else { q as i32 });
+        enc.element();
+        let s = pair[1];
+        enc.big_int(if s >= 0 { s + s_off } else { s });
     }
     enc.end_list();
     enc.end_member();

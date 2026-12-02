@@ -1994,13 +1994,7 @@ fn query_row_masks<R: Fn(usize) -> bool>(
         report_masks
             .iter()
             .filter(|&&(left, right)| left < right)
-            .map(|&(left, right)| {
-                (
-                    left as u64 + u64::from(q_shift),
-                    right as u64 - 1 + u64::from(q_shift),
-                    0,
-                )
-            }),
+            .map(|&(left, right)| (left as u32 + q_shift, right as u32 - 1 + q_shift, 0)),
     );
     if masks.row(0).is_none() {
         return Ok(row);

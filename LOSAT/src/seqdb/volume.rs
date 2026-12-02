@@ -111,15 +111,17 @@ pub(crate) const fn ncbi_whole_bytes(start: u32, amb: u32) -> i32 {
 /// of that limit (D4) and of its words. LOSAT's readers of the letters hold a position in 32 bits
 /// as NCBI's do (NCBI's own length wraps there, `ncbi_nucleotide_length`); every reader that
 /// keeps the limit calls this, and a reader that takes a longer sequence stops calling it.
+#[inline(always)]
 fn refuse_long_letters(
     length: u64,
     refusal: impl FnOnce(&str) -> SeqDbError,
 ) -> Result<usize, SeqDbError> {
-    match i32::try_from(length) {
-        Ok(_) => Ok(length as usize),
-        Err(_) => Err(refusal(
+    if length <= i32::MAX as u64 {
+        Ok(length as usize)
+    } else {
+        Err(refusal(
             "the sequence is longer than a signed 32-bit length",
-        )),
+        ))
     }
 }
 
@@ -3202,6 +3204,7 @@ impl AmbiguityReach {
 
 /// The bases of a stored nucleotide of `whole_bytes` whole bytes whose last byte is `last`: four
 /// a whole byte and the count in the low two bits of the last byte.
+#[inline(always)]
 fn stored_bases_of(whole_bytes: u64, last: u8) -> u64 {
     whole_bytes * 4 + u64::from(last & 3)
 }
@@ -3213,6 +3216,7 @@ fn stored_bases_of(whole_bytes: u64, last: u8) -> u64 {
 /// The bases of a stored nucleotide `packed` (`stored_bases_of` its whole bytes and last byte),
 /// 0 where it holds no byte. Where it places ambiguity entries (`ambiguity_entry`) a length of 0
 /// is NCBI's negative one: no offset lies inside the sequence, each is NCBI's `Int4`.
+#[inline(always)]
 fn stored_bases(packed: &[u8]) -> u64 {
     packed.split_last().map_or(0, |(&last, whole)| {
         stored_bases_of(whole.len() as u64, last)
@@ -3548,9 +3552,12 @@ impl SequenceBlock {
     // NCBI's `x_GetSequence` returns the data (`*buffer`) and the length from one pair of
     // offsets; a database search reads both for every sequence (`blastn` `block_subject`).
     /// `nucleotide_packed(i)` and `nucleotide_len(i)`, from one read of the block's offsets.
+    #[inline]
     pub fn nucleotide_packed_len(&self, i: usize) -> Result<(&[u8], usize), SeqDbError> {
         let packed = self.nucleotide_packed(i);
-        let length = refuse_long_letters(stored_bases(packed), |message| self.format(i, message))?;
+        let whole_bytes = packed.len() - 1;
+        let length = stored_bases_of(whole_bytes as u64, packed[whole_bytes]);
+        let length = refuse_long_letters(length, |message| self.format(i, message))?;
         Ok((packed, length))
     }
 
@@ -3594,6 +3601,9 @@ impl SequenceBlock {
         end: usize,
     ) -> Result<Vec<AmbiguityRun>, SeqDbError> {
         self.check_amb_valid(i)?;
+        if self.ambiguity_bytes(i).len() < 4 {
+            return Ok(Vec::new());
+        }
         decode_ambiguity_runs(
             &self.ambiguity_words(i),
             rebuild,
@@ -3613,6 +3623,9 @@ impl SequenceBlock {
         end: usize,
     ) -> Result<(Vec<AmbiguityRun>, Option<AmbiguityReach>), SeqDbError> {
         self.check_amb_valid(i)?;
+        if self.ambiguity_bytes(i).len() < 4 {
+            return Ok((Vec::new(), None));
+        }
         x_decode_ambiguity_runs(
             &self.ambiguity_words(i),
             RebuildDna::Na8,

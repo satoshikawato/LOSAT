@@ -203,8 +203,7 @@ pub(super) fn x_set_subject_row_masks(
                 width: 1,
             },
             query,
-            runs.iter()
-                .map(|&(from, to)| (u64::from(from as u32), u64::from(to as u32), 0)),
+            runs.iter().map(|&(from, to)| (from as u32, to as u32, 0)),
         );
         masks.lower_row(1, &mut letters);
         *row = String::from_utf8(letters).expect("ASCII alignment row");

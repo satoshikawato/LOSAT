@@ -3047,9 +3047,7 @@ pub(crate) fn set_row_masks(
                     0,
                     own,
                     subject_loc.filter(|_| pair),
-                    query
-                        .iter()
-                        .map(|&(from, to)| (u64::from(from as u32), u64::from(to as u32), 0)),
+                    query.iter().map(|&(from, to)| (from as u32, to as u32, 0)),
                 );
                 true
             }
@@ -3062,7 +3060,7 @@ pub(crate) fn set_row_masks(
                     0,
                     own,
                     query_loc.filter(|_| pair),
-                    runs.map(|&(from, to)| (u64::from(from as u32), u64::from(to as u32), 0)),
+                    runs.map(|&(from, to)| (from as u32, to as u32, 0)),
                 );
                 true
             }

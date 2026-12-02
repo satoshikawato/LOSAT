@@ -78,11 +78,7 @@ impl Sequences for Probe {
             SeqKey::Query => &self.query_masks,
             SeqKey::Subject(index) => &self.subject_masks[index as usize],
         };
-        out.extend(
-            masks
-                .iter()
-                .map(|&(from, to)| (u64::from(from), u64::from(to), 0)),
-        );
+        out.extend(masks.iter().map(|&(from, to)| (from, to, 0)));
     }
 
     fn genetic_code(&self, master: bool) -> Option<crate::algorithm::tblastx::report::DisplayCode> {

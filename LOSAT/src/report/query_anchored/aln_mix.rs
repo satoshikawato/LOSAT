@@ -60,7 +60,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{AddFlags, Denseg, Hsps, SeqKey};
+use super::{AddFlags, Denseg, Hsps, SeqKey, DENSEG_GAP};
 use crate::ncbi_exception::{NcbiException, ThrowSite};
 
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmerger.cpp:787-794 (cited at
@@ -124,7 +124,7 @@ type SeqIx = usize;
 /// An index into `Mix::segs` (a `CAlnMixSegment`).
 type SegIx = usize;
 /// A `CAlnMixStarts` iterator as the key it points to; `None` is `end()`.
-type It = Option<u64>;
+type It = Option<u32>;
 
 /// Why the merge stops.
 #[derive(Debug)]
@@ -224,8 +224,10 @@ struct MixSeq {
     ref_by: Option<SeqIx>,
     /// `m_MatchList`: the matches of other refseqs that hold this sequence.
     match_list: Vec<usize>,
-    /// `m_Starts`: the sequence's positions, each the start of a segment.
-    starts: BTreeMap<u64, SegIx>,
+    /// 64-bit base position subtracted from every key in `starts` (`0` for `SeqKey::Query`).
+    origin: u64,
+    /// `m_Starts`: the sequence's positions relative to `origin`, each the start of a segment.
+    starts: BTreeMap<u32, SegIx>,
     /// `m_Starts.current` (`Build`).
     current: It,
 }
@@ -249,6 +251,7 @@ impl MixSeq {
             extra_row: None,
             ref_by: None,
             match_list: Vec::new(),
+            origin: 0,
             starts: BTreeMap::new(),
             current: None,
         }
@@ -256,14 +259,15 @@ impl MixSeq {
 }
 
 /// `CAlnMixMatch`: one segment of an input Dense-seg (`CAlnMixMatches::Add`). (Visible to the
-/// module's tests, which measure its size.)
+/// module's tests, which measure its size.) Positions of a subject sequence are stored relative to
+/// `Mix::ds_origins[ds_idx]`; query positions are `TSeqPos` (`u32`).
 #[derive(Clone, Copy)]
 pub(super) struct MixMatch {
-    seq1: SeqIx,
-    start1: u64,
+    seq1: u32,
+    start1: u32,
     /// `m_AlnSeq2`, null for a segment of one row.
-    seq2: Option<SeqIx>,
-    start2: u64,
+    seq2: Option<u32>,
+    start2: u32,
     len: u32,
     ds_idx: u32,
     score: i32,
@@ -272,11 +276,11 @@ pub(super) struct MixMatch {
 }
 
 /// `CAlnMixSegment`: `m_StartIts` keyed as `SSeqComp` orders it, by the row's
-/// `(m_SeqIdx, m_ChildIdx)` (alnsegments.hpp:99-106), each with its row and the position its
-/// iterator points to.
+/// `(m_SeqIdx, m_ChildIdx)` (alnsegments.hpp:99-106), each with its row and the position (relative
+/// to `MixSeq::origin`) its iterator points to.
 struct MixSegment {
     len: u32,
-    start_its: BTreeMap<(i32, i32), (SeqIx, u64)>,
+    start_its: BTreeMap<(i32, i32), (SeqIx, u32)>,
 }
 
 /// The state of one `CAlnMix` (its sequences, matches and merger).
@@ -287,6 +291,8 @@ struct Mix {
     /// `m_BioseqHandles`.
     by_key: BTreeMap<SeqKey, SeqIx>,
     matches: Vec<MixMatch>,
+    /// Per-Dense-seg 64-bit subject base position, indexed by 1-based `ds_idx` (slot 0 unused).
+    ds_origins: Vec<u64>,
     segs: Vec<MixSegment>,
     /// `m_DsCnt`.
     ds_cnt: u32,
@@ -313,23 +319,23 @@ struct Mix {
 }
 
 /// The first key of `map` (`begin()`), `None` (`end()`) when it is empty.
-fn begin(map: &BTreeMap<u64, SegIx>) -> It {
+fn begin(map: &BTreeMap<u32, SegIx>) -> It {
     map.keys().next().copied()
 }
 
 /// Moves `it` on by one (`it` is not `end()`).
-fn next(map: &BTreeMap<u64, SegIx>, it: It) -> It {
+fn next(map: &BTreeMap<u32, SegIx>, it: It) -> It {
     let key = it?;
-    map.range(key + 1..).next().map(|(&key, _)| key)
+    map.range(key.checked_add(1)?..).next().map(|(&key, _)| key)
 }
 
 /// The last key of `map` (`--end()`), `None` when it is empty.
-fn last(map: &BTreeMap<u64, SegIx>) -> It {
+fn last(map: &BTreeMap<u32, SegIx>) -> It {
     map.keys().next_back().copied()
 }
 
 /// `--it` (`it` is not `begin()`): from `end()` the last key.
-fn prev(map: &BTreeMap<u64, SegIx>, it: It) -> It {
+fn prev(map: &BTreeMap<u32, SegIx>, it: It) -> It {
     match it {
         None => map.keys().next_back().copied(),
         Some(key) => map.range(..key).next_back().map(|(&key, _)| key),
@@ -337,7 +343,7 @@ fn prev(map: &BTreeMap<u64, SegIx>, it: It) -> It {
 }
 
 /// `lower_bound(key)`.
-fn lower_bound(map: &BTreeMap<u64, SegIx>, key: u64) -> It {
+fn lower_bound(map: &BTreeMap<u32, SegIx>, key: u32) -> It {
     map.range(key..).next().map(|(&key, _)| key)
 }
 
@@ -404,9 +410,40 @@ impl Mix {
     }
 
     // NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnsegments.hpp:108-115
-    fn set_start_iterator(&mut self, seg: SegIx, seq: SeqIx, at: u64) {
+    fn set_start_iterator(&mut self, seg: SegIx, seq: SeqIx, at: u32) {
         let key = (self.seqs[seq].seq_idx, self.seqs[seq].child_idx);
         self.segs[seg].start_its.insert(key, (seq, at));
+    }
+
+    /// Converts an absolute 64-bit position `abs_pos` on sequence row `seq` into its `u32` key
+    /// relative to `self.seqs[seq].origin`. Initializes `origin` on the first start of a subject
+    /// row, and rebases existing keys if a later match on the same row starts earlier.
+    fn to_seq_rel(&mut self, seq: SeqIx, abs_pos: u64) -> u32 {
+        if self.seqs[seq].key == SeqKey::Query {
+            return abs_pos as u32;
+        }
+        if self.seqs[seq].starts.is_empty() {
+            self.seqs[seq].origin = abs_pos;
+            return 0;
+        }
+        let origin = self.seqs[seq].origin;
+        if abs_pos < origin {
+            let delta = (origin - abs_pos) as u32;
+            let key = (self.seqs[seq].seq_idx, self.seqs[seq].child_idx);
+            let old_starts = std::mem::take(&mut self.seqs[seq].starts);
+            let mut new_starts = BTreeMap::new();
+            for (k, seg) in old_starts {
+                let shifted = k + delta;
+                new_starts.insert(shifted, seg);
+                if let Some(entry) = self.segs[seg].start_its.get_mut(&key) {
+                    entry.1 = shifted;
+                }
+            }
+            self.seqs[seq].starts = new_starts;
+            self.seqs[seq].origin = abs_pos;
+            return 0;
+        }
+        (abs_pos - origin) as u32
     }
 
     /// `x_IdentifyAlnMixSeq`: the sequence of `key`, added to `m_Seqs` when new.
@@ -475,7 +512,13 @@ impl Mix {
         } else {
             SeqKey::Subject(subject)
         };
+        let ds_origin = if subject_key == SeqKey::Query {
+            0
+        } else {
+            hsp.subject_origin
+        };
         self.ds_cnt += 1;
+        self.ds_origins.push(ds_origin);
         self.add_flags = flags;
         let mut ds_seq = [0; 2];
         for (row, key) in [SeqKey::Query, subject_key].into_iter().enumerate() {
@@ -505,6 +548,13 @@ impl Mix {
             ds_seq[row] = seq;
         }
         let (minus1, minus2) = (hsp.strands.query_minus, hsp.strands.subject_minus);
+        let subj_start = |rel: u32| -> u32 {
+            if subject_key == SeqKey::Query {
+                (hsp.subject_origin + u64::from(rel)) as u32
+            } else {
+                rel
+            }
+        };
         for segment in segments {
             let len = segment.len;
             match (segment.query, segment.subject) {
@@ -528,10 +578,10 @@ impl Mix {
                     self.seqs[ds_seq[0]].strand_score += signed(minus1);
                     self.seqs[ds_seq[1]].strand_score += signed(minus2);
                     self.matches.push(MixMatch {
-                        seq1: ds_seq[0],
-                        start1: u64::from(start1),
-                        seq2: Some(ds_seq[1]),
-                        start2,
+                        seq1: ds_seq[0] as u32,
+                        start1,
+                        seq2: Some(ds_seq[1] as u32),
+                        start2: subj_start(start2),
                         len,
                         ds_idx: self.ds_cnt,
                         score: len as i32,
@@ -539,8 +589,8 @@ impl Mix {
                     })
                 }
                 (Some(start1), None) => self.matches.push(MixMatch {
-                    seq1: ds_seq[0],
-                    start1: u64::from(start1),
+                    seq1: ds_seq[0] as u32,
+                    start1,
                     seq2: None,
                     start2: 0,
                     len,
@@ -549,8 +599,8 @@ impl Mix {
                     strands_differ: false,
                 }),
                 (None, Some(start1)) => self.matches.push(MixMatch {
-                    seq1: ds_seq[1],
-                    start1,
+                    seq1: ds_seq[1] as u32,
+                    start1: subj_start(start1),
                     seq2: None,
                     start2: 0,
                     len,
@@ -613,9 +663,10 @@ impl Mix {
         &mut self,
         seq1: SeqIx,
         seq2: Option<SeqIx>,
+        start1: u32,
         matched: &MixMatch,
     ) -> Result<(It, It), MixError> {
-        let (start1, len) = (matched.start1, matched.len);
+        let len = matched.len;
         let width1 = self.seqs[seq1].width;
         let mut curr_len = len;
         let mut start_i: It = None;
@@ -648,8 +699,8 @@ impl Mix {
             if start_i != lo_start_i {
                 let lo_key = lo_start_i.expect("a start before the match's");
                 let prev_seg = self.seqs[seq1].starts[&lo_key];
-                if lo_key + span(self.segs[prev_seg].len, width1) > start1 {
-                    let len1 = letters_in(start1 - lo_key, width1);
+                if u64::from(lo_key) + span(self.segs[prev_seg].len, width1) > u64::from(start1) {
+                    let len1 = letters_in(u64::from(start1 - lo_key), width1);
                     let len2 = self.segs[prev_seg].len - len1;
                     let seg = self.merge_segment(len2);
                     self.seqs[seq1].starts.insert(start1, seg);
@@ -688,14 +739,14 @@ impl Mix {
                     if prev_len > curr_len {
                         let len1 = prev_len - curr_len;
                         let seg = self.merge_segment(len1);
-                        start += span(curr_len, width1);
+                        start = (u64::from(start) + span(curr_len, width1)) as u32;
                         self.segs[prev_seg].len = curr_len;
                         self.split_rows(seq1, prev_seg, seg, curr_len, len1);
                         hi_start_i = start_i;
                     } else if curr_len == prev_len {
                         hi_start_i = start_i;
                     } else {
-                        start += span(prev_len, width1);
+                        start = (u64::from(start) + span(prev_len, width1)) as u32;
                         curr_len -= prev_len;
                         start_i = next(&self.seqs[seq1].starts, start_i);
                     }
@@ -713,8 +764,8 @@ impl Mix {
                         // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmerger.cpp:665-678
                         // (`start_i` before `start`: `MixError::NcbiWrapsLength`.)
                         Some(key) if key < start => return Err(MixError::NcbiWrapsLength),
-                        Some(key) if start + span(curr_len, width1) > key => {
-                            letters_in(key - start, width1)
+                        Some(key) if u64::from(start) + span(curr_len, width1) > u64::from(key) => {
+                            letters_in(u64::from(key - start), width1)
                         }
                         _ => {
                             // `hi_start_i` takes `start_i` and steps back by one unless it is
@@ -725,7 +776,7 @@ impl Mix {
                     };
                     self.set_start_iterator(seg, seq1, tmp_key);
                     self.segs[seg].len = seg_len;
-                    start += span(seg_len, width1);
+                    start = (u64::from(start) + span(seg_len, width1)) as u32;
                     curr_len -= seg_len;
                     let starts = &self.seqs[seq1].starts;
                     if lo_start_i == start_i && lo_start_i != begin(starts) {
@@ -744,16 +795,16 @@ impl Mix {
     /// at the old start.
     fn split_rows(&mut self, seq1: SeqIx, prev_seg: SegIx, seg: SegIx, len1: u32, len2: u32) {
         let plus1 = self.seqs[seq1].positive_strand;
-        let rows: Vec<(SeqIx, u64)> = self.segs[prev_seg].start_its.values().copied().collect();
+        let rows: Vec<(SeqIx, u32)> = self.segs[prev_seg].start_its.values().copied().collect();
         for (seq, tmp_start) in rows {
             let width = self.seqs[seq].width;
             if self.seqs[seq].positive_strand == plus1 {
-                let at = tmp_start + span(len1, width);
+                let at = (u64::from(tmp_start) + span(len1, width)) as u32;
                 self.seqs[seq].starts.insert(at, seg);
                 let after = next(&self.seqs[seq].starts, Some(tmp_start)).expect("the new start");
                 self.set_start_iterator(seg, seq, after);
             } else {
-                let at = tmp_start + span(len2, width);
+                let at = (u64::from(tmp_start) + span(len2, width)) as u32;
                 self.seqs[seq].starts.insert(at, prev_seg);
                 self.seqs[seq].starts.insert(tmp_start, seg);
                 self.set_start_iterator(seg, seq, tmp_start);
@@ -872,9 +923,9 @@ impl Mix {
                 match_list[match_list_i - 1]
             };
             let matched = self.matches[index];
-            if matched.seq1 != refseq {
+            if matched.seq1 as usize != refseq {
                 // A subject's letters alone: a candidate for that subject's pass.
-                self.seqs[matched.seq1].match_list.push(index);
+                self.seqs[matched.seq1 as usize].match_list.push(index);
                 continue;
             }
             self.merge_match(matched, first_refseq)?;
@@ -918,9 +969,15 @@ impl Mix {
     /// query's other matches, as in a tandem repeat) can leave the row's segments in a loop, which
     /// `build` then meets (`BUILD_INFINITE_LOOP`).
     fn merge_match(&mut self, matched: MixMatch, first_refseq: bool) -> Result<(), MixError> {
-        let mut seq1 = matched.seq1;
+        let ds_origin = self.ds_origins[matched.ds_idx as usize];
+        let mut seq1 = matched.seq1 as usize;
+        let abs1 = if self.seqs[seq1].key == SeqKey::Query {
+            u64::from(matched.start1)
+        } else {
+            ds_origin + u64::from(matched.start1)
+        };
         if self.seqs[seq1].width == 3 {
-            seq1 = self.set_seq_frame(seq1, matched.start1, matched.ds_idx);
+            seq1 = self.set_seq_frame(seq1, abs1, matched.ds_idx);
         }
         if !first_refseq {
             loop {
@@ -938,25 +995,28 @@ impl Mix {
                 }
             }
         }
-        let mut seq2 = matched.seq2;
+        let mut seq2 = matched.seq2.map(|s| s as usize);
+        let mut abs2 = 0u64;
         let mut fits = true;
         if let Some(mut row) = seq2 {
+            abs2 = if self.seqs[row].key == SeqKey::Query {
+                u64::from(matched.start2)
+            } else {
+                ds_origin + u64::from(matched.start2)
+            };
             self.seqs[row].ref_by = Some(self.order[0]);
             if self.seqs[row].width == 3 {
                 // `frame` is `m_Start1` where `seq` is `match->m_AlnSeq1`, else `m_Start2`, modulo 3 (alnmerger.cpp:
                 // 1272-1276, cited at `set_seq_frame`): the query's start where the second row
                 // is the first row's sequence (its own Bioseq, `Mix::add`).
-                let start = if row == seq1 {
-                    matched.start1
-                } else {
-                    matched.start2
-                };
+                let start = if row == seq1 { abs1 } else { abs2 };
                 row = self.set_seq_frame(row, start, matched.ds_idx);
             }
             fits = self.second_row_fits(row, matched.ds_idx);
             seq2 = Some(row);
         }
-        let (lo_start_i, hi_start_i) = self.place(seq1, seq2, &matched)?;
+        let rel1 = self.to_seq_rel(seq1, abs1);
+        let (lo_start_i, hi_start_i) = self.place(seq1, seq2, rel1, &matched)?;
         let Some(mut row) = seq2 else {
             return Ok(());
         };
@@ -965,7 +1025,7 @@ impl Mix {
                 None => {
                     let mut extra = MixSeq::new(self.seqs[row].key);
                     extra.width = self.seqs[row].width;
-                    extra.frame = (matched.start2 % 3) as i32;
+                    extra.frame = (abs2 % 3) as i32;
                     extra.seq_idx = self.seqs[row].seq_idx;
                     extra.child_idx = self.seqs[row].child_idx + 1;
                     extra.ds_idx = matched.ds_idx;
@@ -990,14 +1050,16 @@ impl Mix {
             };
         }
         let width2 = self.seqs[row].width;
-        let mut start = matched.start2;
-        let mut start2_i = lower_bound(&self.seqs[row].starts, matched.start2);
+        let rel2 = self.to_seq_rel(row, abs2);
+        let mut start = rel2;
+        let mut start2_i = lower_bound(&self.seqs[row].starts, rel2);
         let mut start_i = if matched.strands_differ {
             hi_start_i
         } else {
             lo_start_i
         };
-        while start < matched.start2 + span(matched.len, width2) {
+        let end2 = u64::from(rel2) + span(matched.len, width2);
+        while u64::from(start) < end2 {
             // `start_i` stays on the first row's segments of the match (their lengths add up to
             // the match's); `end()` here would be NCBI's dereference of `end()`.
             let seg = self.seqs[seq1].starts[&start_i.ok_or(MixError::Internal(
@@ -1010,7 +1072,7 @@ impl Mix {
                 // is in no list.)
                 let existing = self.seqs[row].starts[&start];
                 if existing != seg {
-                    let rows: Vec<(SeqIx, u64)> =
+                    let rows: Vec<(SeqIx, u32)> =
                         self.segs[existing].start_its.values().copied().collect();
                     for (tmp_seq, at) in rows {
                         self.seqs[tmp_seq].starts.insert(at, seg);
@@ -1029,7 +1091,7 @@ impl Mix {
                 }
                 self.set_start_iterator(seg, row, start);
             }
-            start += span(self.segs[seg].len, width2);
+            start = (u64::from(start) + span(self.segs[seg].len, width2)) as u32;
             start2_i = next(&self.seqs[row].starts, start2_i);
             let starts = &self.seqs[seq1].starts;
             if matched.strands_differ {
@@ -1244,7 +1306,7 @@ impl Mix {
                 }
                 for &orig in &gapped[seg_i_begin..seg_i_end] {
                     let orig_len = self.segs[orig].len;
-                    let rows: Vec<(SeqIx, u64)> =
+                    let rows: Vec<(SeqIx, u32)> =
                         self.segs[orig].start_its.values().copied().collect();
                     for (seq, orig_start) in rows {
                         let (plus, width) = (self.seqs[seq].positive_strand, self.seqs[seq].width);
@@ -1255,7 +1317,7 @@ impl Mix {
                             } else {
                                 orig_len - len_so_far - self.segs[seg].len
                             };
-                            let this_start = orig_start + span(offset, width);
+                            let this_start = (u64::from(orig_start) + span(offset, width)) as u32;
                             self.seqs[seq].starts.insert(this_start, seg);
                             self.set_start_iterator(seg, seq, this_start);
                             len_so_far += self.segs[seg].len;
@@ -1308,7 +1370,7 @@ impl Mix {
         while seg_i < self.segments.len() {
             let current = self.segments[seg_i];
             let len = self.segs[current].len;
-            let rows: Vec<(SeqIx, u64)> = self.segs[current].start_its.values().copied().collect();
+            let rows: Vec<(SeqIx, u32)> = self.segs[current].start_its.values().copied().collect();
             for (row, start) in rows {
                 let Ok(rowidx) = usize::try_from(self.seqs[row].row_idx) else {
                     return Err(MixError::NcbiAborts);
@@ -1316,15 +1378,16 @@ impl Mix {
                 let (prev_start, prev_len) = (starts[rowidx], lens[rowidx]);
                 let (plus, width) = (self.seqs[row].positive_strand, self.seqs[row].width);
                 let prev_start_plus_len = (prev_start as u64).wrapping_add(span(prev_len, width));
-                let start_plus_len = start + span(len, width);
+                let start64 = u64::from(start);
+                let start_plus_len = start64 + span(len, width);
                 if prev_start >= 0
-                    && (plus && prev_start_plus_len < start
+                    && (plus && prev_start_plus_len < start64
                         || !plus && start_plus_len < prev_start as u64)
                 {
                     let (new_start, gap) = if plus {
-                        (prev_start_plus_len, start - prev_start_plus_len)
+                        (prev_start_plus_len as u32, start64 - prev_start_plus_len)
                     } else {
-                        (start_plus_len, prev_start as u64 - start_plus_len)
+                        (start_plus_len as u32, prev_start as u64 - start_plus_len)
                     };
                     // NCBI's `TSeqLen` of the unaligned letters between two segments of a row.
                     let seg_len = u32::try_from(gap / u64::from(width)).map_err(|_| {
@@ -1342,7 +1405,7 @@ impl Mix {
                     self.segments.insert(seg_i, seg);
                     seg_i += 1;
                 }
-                starts[rowidx] = start as i64;
+                starts[rowidx] = i64::from(start);
                 lens[rowidx] = len;
             }
             seg_i += 1;
@@ -1356,7 +1419,7 @@ impl Mix {
     /// has a row index here (`fill_unaligned_regions` stops at one without).
     fn create_denseg(&self) -> Result<Denseg, MixError> {
         let numrows = self.rows.len();
-        let mut starts = vec![-1i64; numrows * self.segments.len()];
+        let mut starts = vec![DENSEG_GAP; numrows * self.segments.len()];
         let mut lens = Vec::with_capacity(self.segments.len());
         let mut row_empty = vec![true; numrows];
         for (numseg, &seg) in self.segments.iter().enumerate() {
@@ -1364,7 +1427,7 @@ impl Mix {
             for &(row, start) in self.segs[seg].start_its.values() {
                 let row_idx = usize::try_from(self.seqs[row].row_idx)
                     .map_err(|_| MixError::Internal("a segment's row has no row index"))?;
-                starts[numseg * numrows + row_idx] = start as i64;
+                starts[numseg * numrows + row_idx] = start;
                 row_empty[row_idx] = false;
             }
         }
@@ -1383,6 +1446,10 @@ impl Mix {
                     (key, _) => key,
                 },
             )
+            .collect();
+        let origins: Vec<u64> = keep
+            .iter()
+            .map(|&row| self.seqs[self.rows[row]].origin)
             .collect();
         let plus: Vec<bool> = keep
             .iter()
@@ -1409,6 +1476,7 @@ impl Mix {
         Ok(Denseg {
             ids,
             lens,
+            origins,
             starts,
             plus,
             widths,
@@ -1429,6 +1497,7 @@ pub(crate) fn merge(hsps: &Hsps, group: &[usize]) -> Result<Option<Denseg>, MixE
         order: Vec::new(),
         by_key: BTreeMap::new(),
         matches: Vec::new(),
+        ds_origins: vec![0],
         segs: Vec::new(),
         ds_cnt: 0,
         extra_rows: Vec::new(),

@@ -70,13 +70,7 @@ pub(super) fn query_record_masks(
 ) -> Vec<Mask> {
     super::blast_xml::query_masks(batch, qidx, query)
         .into_iter()
-        .map(|mask| {
-            (
-                u64::from(mask.from as u32),
-                u64::from(mask.to as u32),
-                mask.frame as i8,
-            )
-        })
+        .map(|mask| (mask.from as u32, mask.to as u32, mask.frame as i8))
         .collect()
 }
 
@@ -144,7 +138,7 @@ impl ReportSequences for AnchoredSequences<'_> {
             out.extend(
                 masks
                     .iter()
-                    .map(|&(from, to)| (from.max(0) as u64, to.max(0) as u64, 0)),
+                    .map(|&(from, to)| (from.max(0) as u32, to.max(0) as u32, 0)),
             );
         }
     }

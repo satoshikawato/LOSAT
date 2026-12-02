@@ -85,11 +85,7 @@ impl Sequences for Probe {
             SeqKey::Query => &self.query_masks,
             SeqKey::Subject(index) => &self.subject_masks[index as usize],
         };
-        out.extend(
-            masks
-                .iter()
-                .map(|&(from, to)| (u64::from(from), u64::from(to), 0)),
-        );
+        out.extend(masks.iter().map(|&(from, to)| (from, to, 0)));
     }
 }
 
@@ -1126,7 +1122,7 @@ fn subject_starts_past_int4_merge_as_their_values() {
     let near: SubjectPos = 1 << 32;
     assert_eq!(denseg.lens, [3, 1, 1]);
     assert_eq!(
-        denseg.starts,
+        denseg.full_starts(),
         [0, far, near + 7, 3, far + 3, -1, 4, far + 4, near + 10]
     );
 }
@@ -1199,10 +1195,11 @@ fn subject_coordinates_past_int4_are_their_values() {
 }
 
 // The size of one match of a section's merge (`aln_mix::MixMatch`, one per segment of the
-// section's HSPs) with its starts widened to 64 bits (line RG-D2 item ls; the table of the
-// widened types: core/subject_pos_tests.rs): 48 bytes on dev 31bf4cd43e, 56 here.
+// section's HSPs), storing subject starts relative to `Mix::ds_origins[ds_idx]` (line RG-D2
+// item ls; the table of the types: core/subject_pos_tests.rs): 48 bytes on dev 31bf4cd43e,
+// 36 here.
 #[cfg(target_pointer_width = "64")]
 #[test]
 fn widened_mix_match_has_the_measured_size() {
-    assert_eq!(std::mem::size_of::<super::aln_mix::MixMatch>(), 56);
+    assert_eq!(std::mem::size_of::<super::aln_mix::MixMatch>(), 36);
 }

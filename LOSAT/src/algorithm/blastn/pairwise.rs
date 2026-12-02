@@ -834,7 +834,7 @@ fn set_subject_row_masks<R: Fn(usize) -> bool>(
         .as_ref()
         .map(|query| (query.seq_range.0 as usize, query.seq_range.1 as usize));
     masks.add_meeting(shown, low as usize, high as usize, also, |from, to| {
-        (from as u64, to as u64, 0)
+        (from as u32, to as u32, 0)
     });
     masks.set_row_met(1, 0, own, query);
 }

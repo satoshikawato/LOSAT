@@ -928,9 +928,10 @@ fn write_lines(out: &mut dyn ReportWrite, lines: &[u8]) -> io::Result<()> {
         let mut rest = lines;
         while !rest.is_empty() {
             let room = ins.room();
-            if rest.len() < room
-                && ins.push_within_room(rest.len(), |buf| buf.extend_from_slice(rest))?
-            {
+            if rest.len() < room {
+                if !ins.push_within_room(rest.len(), |buf| buf.extend_from_slice(rest))? {
+                    ins.insert(rest)?;
+                }
                 break;
             }
             if room > 1 {

@@ -1535,7 +1535,7 @@ fn lossats_hold_before_the_stream_inserts_the_writers_insertions() {
             {
                 let mut hold = Insertions::new(&mut report_stream);
                 let mut start = 0;
-                for (index, &end) in ends.iter().enumerate() {
+                for (part_index, &end) in ends.iter().enumerate() {
                     let mut at = start;
                     for &size in split.iter().cycle() {
                         if at == end {
@@ -1545,7 +1545,7 @@ fn lossats_hold_before_the_stream_inserts_the_writers_insertions() {
                         std::io::Write::write_all(&mut hold, &report[at..next]).unwrap();
                         at = next;
                     }
-                    if index == flush_after {
+                    if part_index == flush_after {
                         hold.ncbi_flush().unwrap();
                     } else {
                         hold.end_insertion().unwrap();
@@ -1591,25 +1591,25 @@ fn a_side_files_pieces_are_written_as_the_out_files_stream_writes_them() {
     }
 }
 
-/// A device that records each write call: whether it is a gathered write (`writev`), and its
-/// bytes.
+/// Records each write call with its `writev` flag and exact payload bytes.
 #[derive(Clone, Default)]
 struct Calls2(std::sync::Arc<std::sync::Mutex<Vec<(bool, Vec<u8>)>>>);
 
 impl std::io::Write for Calls2 {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        lock(&self.0).push((false, buf.to_vec()));
-        Ok(buf.len())
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        lock(&self.0).push((false, data.to_vec()));
+        Ok(data.len())
     }
 
-    fn write_vectored(&mut self, bufs: &[std::io::IoSlice<'_>]) -> std::io::Result<usize> {
-        let bytes: Vec<u8> = bufs.iter().flat_map(|buf| buf.iter().copied()).collect();
+    fn write_vectored(&mut self, slices: &[std::io::IoSlice<'_>]) -> std::io::Result<usize> {
+        let bytes: Vec<u8> = slices.iter().flat_map(|buf| buf.iter().copied()).collect();
         let n = bytes.len();
         lock(&self.0).push((true, bytes));
         Ok(n)
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
+        let _ = self;
         Ok(())
     }
 }
@@ -1902,7 +1902,7 @@ fn extended_cuts_are_the_cuts_pushed_one_by_one() {
         assert_eq!(longer.cuts(), longer_whole);
     }
     longer.extend(Cuts::default());
-    assert_eq!(longer, pushed(&longer_whole));
+    assert_eq!(pushed(&longer_whole), longer);
     let mut from_empty = Cuts::default();
     from_empty.extend(pushed(&second));
     assert_eq!(from_empty, pushed(&second));
@@ -2164,11 +2164,11 @@ fn ncbi_ostream_inserter_and_insert_built_match_serial_writes() {
     .collect();
     for stream in modes {
         let (dev_ref, calls_ref) = Recorder::new(&[]);
-        let mut r_ref = report_over(dev_ref, stream);
+        let mut ref_stream = report_over(dev_ref, stream);
         for c in &chunks {
-            r_ref.insertion(c).unwrap();
+            ref_stream.insertion(c).unwrap();
         }
-        drop(r_ref);
+        drop(ref_stream);
 
         let (dev_opt, calls_opt) = Recorder::new(&[]);
         let mut os = NcbiOstream::report(report_over(dev_opt, stream));

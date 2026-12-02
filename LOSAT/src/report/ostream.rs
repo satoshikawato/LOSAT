@@ -2167,12 +2167,12 @@ enum InserterTarget<'a> {
 
 impl StreamInserter<'_> {
     /// Bytes fewer than this fit in NCBI's buffer with no device write (`NcbiBuffer::room`).
-    /// Returns `0` unless `push_within_room` can write directly into a locked `Core`.
     #[inline]
     pub fn room(&self) -> usize {
         match &self.0 {
             InserterTarget::Core(core) => core.room,
-            InserterTarget::CutBuffer(_) | InserterTarget::Writer(_) => 0,
+            InserterTarget::CutBuffer(_) => 0,
+            InserterTarget::Writer(writer) => writer.ncbi_room(),
         }
     }
 
@@ -2610,7 +2610,7 @@ struct OtherCut {
 }
 
 /// Where a cursor's `CutCursor::write_until` stops: after the cuts pushed before `Cuts::mark`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct CutMark {
     ends: usize,
     others: usize,

@@ -153,9 +153,8 @@ fn a_database_searchs_pairwise_report_is_written_to_the_out_file_where_ncbis_is(
     assert_eq!(check_table(table, Some("file")), 9);
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1435-1470
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1100-1109
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1486-1545
+// (Also `showalign.cpp:1435-1470` and `blast_format.cpp:1486-1545`, cited above.)
 // Line RG item T8g: blastn's pairwise report (outfmt 0) and rows (outfmt 6) are written to
 // standard output in NCBI's write calls on a pipe, where a write ends at each 4,096 bytes and at
 // each flush, and on a terminal, where glibc's line buffering also ends one at each insertion that

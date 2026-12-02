@@ -1965,21 +1965,13 @@ fn insert_score_line_to<S: InsertSink + ?Sized>(
     }
     sink.insert_part(b" ")?;
     sink.insert_part(b"bits (")?;
-    sink.insert_part(crate::utils::decimal::decimal_digits(
-        score.raw_score.unsigned_abs() as u64,
-        score.raw_score < 0,
-        &mut digits,
-    ))?;
+    insert_i32(sink, score.raw_score, &mut digits)?;
     sink.insert_part(b"),")?;
     sink.insert_part(b"  ")?;
     sink.insert_part(b"Expect")?;
     if let Some(count) = score.sum_n.filter(|&count| count > 0) {
         sink.insert_part(b"(")?;
-        sink.insert_part(crate::utils::decimal::decimal_digits(
-            count.unsigned_abs() as u64,
-            false,
-            &mut digits,
-        ))?;
+        insert_u64(sink, count.unsigned_abs() as u64, &mut digits)?;
         sink.insert_part(b")")?;
     }
     sink.insert_part(b" = ")?;
@@ -2185,11 +2177,11 @@ fn push_identity_info_bytes(
         &mut digits,
     );
     out.push(b'\n');
-    if let Some((query, subject)) = strands {
+    if let Some((q_strand, s_strand)) = strands {
         out.extend_from_slice(b" Strand=");
-        out.extend_from_slice(query.as_bytes());
+        out.extend_from_slice(q_strand.as_bytes());
         out.push(b'/');
-        out.extend_from_slice(subject.as_bytes());
+        out.extend_from_slice(s_strand.as_bytes());
         out.push(b'\n');
     }
     if let Some((first, second)) = frames {
@@ -4979,6 +4971,8 @@ pub(crate) fn write_description_header<W: ReportWrite + ?Sized>(
     columns: bool,
     show_sum_n: bool,
 ) -> io::Result<()> {
+    let total_pad = max_total.saturating_sub("Total".len());
+    let evalue_pad = max_evalue.saturating_sub("Value".len());
     writer.end_insertion()?;
     writer.spaces(70)?;
     writer.insertion(b"Score")?;
@@ -4986,7 +4980,7 @@ pub(crate) fn write_description_header<W: ReportWrite + ?Sized>(
     writer.spaces(2)?;
     if columns {
         writer.insertion(b"Total")?;
-        writer.spaces(max_total.saturating_sub("Total".len()))?;
+        writer.spaces(total_pad)?;
         writer.spaces(2)?;
         writer.insertion(b"Query")?;
         writer.spaces(2)?;
@@ -4994,7 +4988,7 @@ pub(crate) fn write_description_header<W: ReportWrite + ?Sized>(
     writer.spaces(2)?;
     writer.insertion(b"E")?;
     if columns {
-        writer.spaces(max_evalue.saturating_sub("Value".len()))?;
+        writer.spaces(evalue_pad)?;
         writer.spaces(5)?;
         writer.insertion(b"Max")?;
     }
@@ -5010,7 +5004,7 @@ pub(crate) fn write_description_header<W: ReportWrite + ?Sized>(
     if columns {
         writer.spaces(1)?;
         writer.insertion(b"Score")?;
-        writer.spaces(max_total.saturating_sub("Total".len()))?;
+        writer.spaces(total_pad)?;
         writer.spaces(2)?;
         writer.insertion(b"cover")?;
         writer.spaces(3)?;
@@ -5018,7 +5012,7 @@ pub(crate) fn write_description_header<W: ReportWrite + ?Sized>(
     writer.insertion(b"Value")?;
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:829-836
     if show_sum_n || columns {
-        writer.spaces(max_evalue.saturating_sub("Value".len()))?;
+        writer.spaces(evalue_pad)?;
         writer.spaces(2)?;
     }
     if show_sum_n {

@@ -2166,14 +2166,10 @@ fn a_rows_insertions_are_ncbis_and_make_its_write_calls() {
     )
     .unwrap_or_else(|| TabularSpec::std(true).clone());
     let mut epilog = CutBuffer::default();
-    TabularWriter::new(
-        &spec,
-        crate::blastinput::app::Program::Blastp,
-        "BLASTP 2.17.0+",
-        None,
-    )
-    .epilog(&mut epilog, 4)
-    .unwrap();
+    use crate::blastinput::app::Program;
+    TabularWriter::new(&spec, Program::Blastp, "BLASTP 2.17.0+", None)
+        .epilog(&mut epilog, 4)
+        .unwrap();
     assert_eq!(epilog.bytes, b"# BLAST processed 4 queries\n");
     assert_eq!(epilog.cuts.ends(), [18, 19, 28]);
 

@@ -686,7 +686,7 @@ fn sparse_volumes_match_ncbi_32bit_longest_lengths() {
 
     // Check db0
     let db = SeqDb::open_search_in(b"db0", SeqType::Protein, &path).unwrap();
-    assert_eq!(db.max_length(), 0);
+    assert_eq!(db.max_length().unwrap(), 0);
     assert_eq!(db.protein_length_i32(0).unwrap(), 0);
     db.check_protein_range(0).unwrap();
     let blk = db.read_protein_search_sequence(0).unwrap();
@@ -715,7 +715,7 @@ fn sparse_volumes_match_ncbi_32bit_longest_lengths() {
 
     // A nucleotide volume's max_length >= 2^31 is NCBI's `int`: the volume set keeps 0.
     let ndb = SeqDb::open_search_in(b"nucl", SeqType::Nucleotide, &path).unwrap();
-    assert_eq!(ndb.max_length(), 0);
+    assert_eq!(ndb.max_length().unwrap(), 0);
 
     // 5. Sparse >= 2^31-residue protein volumes (Unix sparse holes; Windows CLI coverage lives in
     // `LOSAT/tests/protein_db_32bit_lengths.rs` via `fsutil sparse setflag`).
@@ -783,7 +783,7 @@ fn sparse_volumes_match_ncbi_32bit_longest_lengths() {
 
         // Check dbh
         let db = SeqDb::open_search_in(b"dbh", SeqType::Protein, &path).unwrap();
-        assert_eq!(db.max_length(), 0);
+        assert_eq!(db.max_length().unwrap(), 0);
         assert_eq!(db.protein_length_i32(0).unwrap(), i32::MIN);
         db.check_protein_range(0).unwrap();
         let blk = db
@@ -814,7 +814,7 @@ fn sparse_volumes_match_ncbi_32bit_longest_lengths() {
 
         // Check single-volume mixed [40, 2^31] reads 40 residues for OID 0 and zero bytes for OID 1
         let db = SeqDb::open_search_in(b"mix2", SeqType::Protein, &path).unwrap();
-        assert_eq!(db.max_length(), 0);
+        assert_eq!(db.max_length().unwrap(), 0);
         assert_eq!(db.x_protein_lengths_i32(0, 2).unwrap(), vec![40, i32::MIN]);
         let blk = db
             .read_protein_search_block(BlockRange {
@@ -845,7 +845,7 @@ fn sparse_volumes_match_ncbi_32bit_longest_lengths() {
         );
         std::fs::write(root.join("mix1.phr"), b"").unwrap();
         let db = SeqDb::open_search_in(b"mix1", SeqType::Protein, &path).unwrap();
-        assert_eq!(db.max_length(), 0);
+        assert_eq!(db.max_length().unwrap(), 0);
         assert_eq!(db.x_protein_lengths_i32(0, 2).unwrap(), vec![i32::MIN, 40]);
         let blk = db
             .read_protein_search_block(BlockRange {
@@ -860,7 +860,7 @@ fn sparse_volumes_match_ncbi_32bit_longest_lengths() {
 
         // Check alias dba max_length == 40
         let db = SeqDb::open_search_in(b"dba", SeqType::Protein, &path).unwrap();
-        assert_eq!(db.max_length(), 40);
+        assert_eq!(db.max_length().unwrap(), 40);
 
         // Check LENGTH 0 OID-0 fallback clamps negative protein length to -1
         let db = SeqDb::open_search_in(b"dbh_len0", SeqType::Protein, &path).unwrap();
@@ -875,7 +875,7 @@ fn sparse_volumes_match_ncbi_32bit_longest_lengths() {
             .wrapping_add(i64::from(i32::MIN) as u64)
             .wrapping_add(40);
         assert_eq!(db.total_length(), expected_total);
-        assert_eq!(db.max_length(), 40);
+        assert_eq!(db.max_length().unwrap(), 40);
         assert_eq!(db.min_length(), i32::MIN);
         assert_eq!(db.exact_totals().unwrap(), (expected_total, 40));
         assert_eq!(db.included_length().unwrap(), 40);
@@ -954,7 +954,9 @@ fn mt_negative_length_stop_and_irregular_nucleotide_ambiguity_offsets() {
     // 1c. `start == 0` protein cases:
     // - `start = 0, next = 1` -> length 0: skipped, NOT a stop in MT mode.
     // - `start = 0, next = 0` -> length -1: negative stop in MT mode.
-    // - `start = 0, next = 5` -> length 4 > 0: refused (`NcbiCrashes`, reads before mapping).
+    // - `start = 0, next = 5` -> length 4 > 0: the copying readers read its residues from the
+    //   file's first byte (blastdbcheck's length, the block); the search is refused
+    //   (`Unsupported`: no byte before it for the leading sentinel of LOSAT's search block).
     write_v4_index(
         &root.join("pstart0_len0.pin"),
         SeqType::Protein,
@@ -997,13 +999,16 @@ fn mt_negative_length_stop_and_irregular_nucleotide_ambiguity_offsets() {
     write_sparse_psq(&root.join("pstart0_pos.psq"), 6, &[(0, &[1, 2, 3, 4])]);
     std::fs::write(root.join("pstart0_pos.phr"), b"").unwrap();
     let s0_pos = SeqDb::open_search_in(b"pstart0_pos", SeqType::Protein, &path).unwrap();
-    assert!(matches!(
-        s0_pos.protein_sequence_len_at(s0_pos.locate_oid(0).unwrap()),
-        Err(SeqDbError::NcbiCrashes { .. })
-    ));
+    assert_eq!(
+        s0_pos
+            .protein_sequence_len_at(s0_pos.locate_oid(0).unwrap())
+            .unwrap(),
+        4
+    );
+    assert_eq!(s0_pos.read_sequence(0).unwrap().protein(0), &[1, 2, 3, 4]);
     assert!(matches!(
         s0_pos.read_protein_search_sequence(0),
-        Err(SeqDbError::NcbiCrashes { .. })
+        Err(SeqDbError::Unsupported { .. })
     ));
 
     // 1d. Poked `start` past `.psq` EOF with non-positive length does not fail range checks before

@@ -139,6 +139,7 @@ fn hard_masked_letters_are_b_in_each_decoded_part() {
     let found = crate::utils::threading::with_search_pool(1, "blastn", |pool| {
         traceback_listed(
             &database,
+            true,
             Some(11),
             pool,
             false,
@@ -148,6 +149,7 @@ fn hard_masked_letters_are_b_in_each_decoded_part() {
                 Some(subject.blastna.expect("the traceback's letters").to_vec())
             },
             &|_: &()| Vec::new(),
+            &|kept: &()| vec![*kept],
         )
     })
     .unwrap();
@@ -163,7 +165,9 @@ fn hard_masked_letters_are_b_in_each_decoded_part() {
     }
     // The ranged decode: slices across both masks and between them, fences kept.
     let ranges = [(900usize, 1050usize), (1080, 1500), (1990, 2010)];
-    let mut ranged = stored.x_nucleotide_blastna_ranges(0, &ranges).unwrap();
+    let mut ranged = stored
+        .x_nucleotide_blastna_ranges(0, &ranges, true)
+        .unwrap();
     let before = ranged.clone();
     mask_hard_letters(&mut ranged, &[(1000, 1100), (2000, 2024)], &ranges);
     for position in 0..length {
@@ -212,13 +216,7 @@ fn a_masked_search_reads_each_sequence_s_masks() {
         .unwrap();
     assert_eq!(ranges, [(0, 600), (700, 100), (200, 1200)]);
     let shown = database.display_masks(4, 12, &mut masks).unwrap();
-    assert_eq!(
-        shown,
-        [
-            crate::utils::dust::MaskedInterval::new(100, 300),
-            crate::utils::dust::MaskedInterval::new(200, 400)
-        ]
-    );
+    assert_eq!(shown, [(100, 300), (200, 400)]);
 }
 
 // DECISIONS 3 Q8 of line DBID: NCBI's choice of the Seq-ids of a database with parsed
@@ -363,6 +361,7 @@ fn the_pairwise_reads_are_those_of_the_writers_rows() {
         crate::algorithm::blastn::pairwise::QueryRecords::new(&queries, &query_input, &queries, 0),
         crate::algorithm::blastn::x_subject_store::SubjectLetters::new(&subjects, None),
         &masks,
+        crate::report::record::SubjectNames::Records(&subjects),
         false,
     );
     let rows = pairwise_hits(&hit_lists, &rows, None, None).unwrap();
@@ -505,6 +504,7 @@ fn ungapped_query_loc_read_order_matches_writer_for_lifted_and_class_n_hsps() {
         QueryRecords::new(&searched_queries, &query_input, &full_queries, 0),
         SubjectLetters::new(&subjects, None),
         &masks,
+        crate::report::record::SubjectNames::Records(&subjects),
         true,
     );
     let writer_rows = pairwise_hits(&shifted_lists, &rows_builder, None, None).unwrap();
@@ -770,6 +770,7 @@ fn listed_sequences_are_read_again_with_their_ambiguity_codes() {
         let found = crate::utils::threading::with_search_pool(threads, "blastn", |pool| {
             traceback_listed(
                 &database,
+                true,
                 None,
                 pool,
                 threads > 1,
@@ -787,6 +788,7 @@ fn listed_sequences_are_read_again_with_their_ambiguity_codes() {
                     (ordinal != 7).then_some((ordinal, letters))
                 },
                 &|_: &u32| Vec::new(),
+                &|kept: &u32| vec![*kept],
             )
         })
         .unwrap();
@@ -832,6 +834,7 @@ fn the_parallel_traceback_reuses_the_idle_scratches() {
         let found = crate::utils::threading::with_search_pool(threads, "blastn", |pool| {
             traceback_listed(
                 &database,
+                true,
                 None,
                 pool,
                 threads > 1,
@@ -843,6 +846,7 @@ fn the_parallel_traceback_reuses_the_idle_scratches() {
                     (ordinal % 3 != 2).then(|| (*kept, work(*kept)))
                 },
                 &|_: &u32| Vec::new(),
+                &|kept: &u32| vec![*kept],
             )
         })
         .unwrap();
@@ -853,37 +857,6 @@ fn the_parallel_traceback_reuses_the_idle_scratches() {
             "{threads} threads: {made} scratches"
         );
     }
-}
-
-// blast_seqsrc.c:467-519: each HSP widened by 1024 bases within the sequence, sorted by
-// start, merged unless it starts more than 1024 bases after the range before.
-#[test]
-fn partial_ranges_are_ncbis() {
-    assert_eq!(x_partial_ranges_padded([], 100, 1024), vec![]);
-    assert_eq!(
-        x_partial_ranges_padded([(10, 20)], 100, 1024),
-        vec![(0, 100)]
-    );
-    // 3976..7024, 5476..8024, 8976..11124: each within 1024 of the one before.
-    assert_eq!(
-        x_partial_ranges_padded([(6500, 7000), (5000, 6000), (10000, 10100)], 20000, 1024),
-        vec![(3976, 11124)]
-    );
-    // 0..1124 and 3172..6124: 3172 > 1124 + 1024.
-    assert_eq!(
-        x_partial_ranges_padded([(4196, 5100), (0, 100)], 5500, 1024),
-        vec![(0, 1124), (3172, 5500)]
-    );
-    // 0..1124 and 2148..: exactly 1024 apart merges.
-    assert_eq!(
-        x_partial_ranges_padded([(0, 100), (3172, 3200)], 10000, 1024),
-        vec![(0, 4224)]
-    );
-    // A range inside the one before.
-    assert_eq!(
-        x_partial_ranges_padded([(5000, 9000), (6000, 6100)], 20000, 1024),
-        vec![(3976, 10024)]
-    );
 }
 
 // seqdbvol.cpp:1565-1595 (`GetAmbigPartialSeq`): the bases of the ranges as the whole
@@ -910,7 +883,7 @@ fn blastna_in_ranges_is_the_whole_decode_inside_them() {
         }
         for ranges in lists {
             let ranges: Vec<(usize, usize)> = ranges.into_iter().filter(|r| r.0 < r.1).collect();
-            let ranged = block.x_nucleotide_blastna_ranges(0, &ranges).unwrap();
+            let ranged = block.x_nucleotide_blastna_ranges(0, &ranges, true).unwrap();
             assert_eq!(ranged.len(), length + 2);
             let mut expected = vec![0u8; length + 2];
             for &(from, to) in &ranges {
@@ -1246,6 +1219,7 @@ fn open_with_taxdb(name: &str, taxdb: Option<&str>, cwd: &std::path::Path) -> Bl
         parsed_seqids,
         program: "BLASTN",
         mt_threads: 1,
+        overruns: Default::default(),
     }
 }
 
@@ -1290,5 +1264,86 @@ fn the_prefetch_looks_up_the_sequences_with_hsps_once_per_run() {
     assert_eq!(
         text(&database, &[hit_list(vec![(0, 1e-9), (1, 1e-8)], 2)]),
         ""
+    );
+}
+
+// Line DBID hr2dl, D-11 and D-13 (NCBI reference at `pairwise::SubjectMasks`): a masked database
+// search's rows show the masks of their Seq-id (`db_mask_search::DbRowMasks`), not each rank's
+// own stored masks: two ranks of one Seq-id both show the later's; a rank whose Seq-align id is
+// no sequence's first Seq-id shows none; a rank alone with its Seq-id shows its own, which the
+// rows read by rank (no (query, rank) entry is kept for it).
+#[test]
+fn database_rows_show_the_masks_of_their_seq_id() {
+    use crate::algorithm::blastn::pairwise::{pairwise_hits, DisplayMasks, Rows};
+    use crate::algorithm::common::db_mask_search::DbRowMasks;
+    use crate::blastinput::fasta_reader::FastaRecord;
+    let list = |oid: u32| BlastnHspList {
+        oid,
+        query_index: 0,
+        best_evalue: 1e-5,
+        hsps: vec![test_hsp(oid, 60)],
+    };
+    let mut hit_list = BlastnHitList::new(10);
+    hit_list.hsplist_array = vec![list(0), list(1), list(2), list(3)];
+    hit_list.hsplist_count = 4;
+    let hit_lists = [Some(hit_list)];
+    let letters = b"ACGTACGTTGCAACGTTGCA";
+    let queries = [FastaRecord::new("q", b"q", letters)];
+    let subjects: Vec<FastaRecord> = (0..4)
+        .map(|_| FastaRecord::new("s", b"s", letters))
+        .collect();
+    let placements = crate::blastinput::seq_range::Placements::default();
+    // Ranks 0 and 1 share the Seq-id p5; rank 2's Seq-align id gi9 is not its first Seq-id p7;
+    // rank 3 is alone with p8.
+    let stored = vec![vec![(7, 9)], vec![(2, 6)], vec![(0, 4)], vec![(4, 5)]];
+    let keys = |rank: u32| -> (Vec<u8>, Vec<u8>) {
+        match rank {
+            0 | 1 => (b"p5".to_vec(), b"p5".to_vec()),
+            2 => (b"p7".to_vec(), b"gi9".to_vec()),
+            _ => (b"p8".to_vec(), b"p8".to_vec()),
+        }
+    };
+    let ranges = hit_lists[0]
+        .as_ref()
+        .unwrap()
+        .hsplist_array
+        .iter()
+        .flat_map(|list| &list.hsps)
+        .map(|hsp| {
+            let range = (hsp.internal_s_offset_0, hsp.internal_s_end_0);
+            (hsp.q_idx, hsp.s_idx, range)
+        });
+    let shown = DbRowMasks::new(stored, ranges, keys);
+    assert_eq!(shown.kept_by_seq_id(), 2);
+    let masks = DisplayMasks {
+        query: &[Vec::new()],
+        query_offsets: &placements,
+        subject: None,
+        database: Some(&shown),
+    };
+    let query_input = crate::blastinput::seq_range::QueryInput::whole(&queries);
+    let rows = Rows::new(
+        crate::algorithm::blastn::pairwise::QueryRecords::new(&queries, &query_input, &queries, 0),
+        crate::algorithm::blastn::x_subject_store::SubjectLetters::new(&subjects, None),
+        &masks,
+        crate::report::record::SubjectNames::Records(&subjects),
+        false,
+    );
+    let lists = &hit_lists[0].as_ref().unwrap().hsplist_array;
+    assert_eq!(
+        rows.subject_masks(&lists[0].hsps),
+        [crate::utils::dust::MaskedInterval::new(2, 6)]
+    );
+    assert!(rows.subject_masks(&lists[2].hsps).is_empty());
+    let hits = pairwise_hits(&hit_lists, &rows, None, None).unwrap();
+    let subject_rows: Vec<_> = hits.iter().map(|hit| hit.subject_seq.as_deref()).collect();
+    assert_eq!(
+        subject_rows,
+        [
+            Some("ACgtacGTTG"),
+            Some("ACgtacGTTG"),
+            Some("ACGTACGTTG"),
+            Some("ACGTaCGTTG")
+        ]
     );
 }

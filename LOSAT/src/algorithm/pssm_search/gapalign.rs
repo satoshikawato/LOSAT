@@ -164,6 +164,93 @@ pub(crate) fn pssm_get_start_for_gapped_alignment<R: PssmRows>(
     }
 }
 
+/// A gapped start that NCBI's search does not finish: a one-hit HSP of negative length (only
+/// `-window_size 0` makes one) whose first window, the rows from `q_start` (from 0) on, passes the
+/// last row of a PSSM's matrix that ends there (`PssmRows::matrix_rows`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct WindowPastPssm {
+    pub(crate) q_start: i32,
+}
+
+impl WindowPastPssm {
+    /// LOSAT's refusal of the start in `program`'s search (`PSIBLAST`, `DELTABLAST`, `TBLASTN
+    /// -in_pssm`; PD-LOSAT-NCBI-DEFECTS, rule 3: NCBI reads past its matrix there): after NCBI's
+    /// prolog and the reports before it (the rounds before, the batches before), as every refusal
+    /// of a step where NCBI's search crashes (`blastinput::app::ErrorAfterBatchReports`).
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn refusal(self, program: &str) -> anyhow::Error {
+        anyhow::Error::new(crate::blastinput::app::ErrorAfterBatchReports::new(anyhow::anyhow!(
+            "{program} with -window_size 0: a one-hit alignment of negative length at query position {} would read past the PSSM (NCBI BLAST+ reads past its matrix there), which LOSAT does not support",
+            i64::from(self.q_start) + 1
+        )))
+    }
+}
+
+/// The first `WindowPastPssm` of a search of several subjects, by the subjects' order (each
+/// subject's search notes its own, on any thread): the one NCBI's search, which takes the
+/// subjects in turn, meets first.
+#[derive(Debug, Default)]
+pub(crate) struct FirstWindowPast(std::sync::Mutex<Option<(usize, WindowPastPssm)>>);
+
+impl FirstWindowPast {
+    /// Notes `past`, met in the search of the subject `s_idx`.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn note(&self, s_idx: usize, past: WindowPastPssm) {
+        let mut first = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if first.is_none_or(|(noted, _)| s_idx < noted) {
+            *first = Some((s_idx, past));
+        }
+    }
+
+    /// The refusal of the first start noted (`WindowPastPssm::refusal` of `program`), if any.
+    pub(crate) fn check(&self, program: &str) -> anyhow::Result<()> {
+        match *self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        {
+            Some((_, past)) => Err(past.refusal(program)),
+            None => Ok(()),
+        }
+    }
+}
+
+/// `pssm_get_start_for_gapped_alignment` of a PSSM search's HSP, or `WindowPastPssm` where the
+/// PSSM's matrix ends after its last row (`PssmRows::matrix_rows`: a query's PSSM, in psiblast's
+/// and deltablast's PSSM rounds and TBLASTN's `-in_pssm`) and the first window of a one-hit HSP of
+/// negative `length` passes that row: NCBI reads `data[q_start + i]` there for every row of the
+/// window, past its matrix's rows, and its search crashes or reads undefined memory. The matrix's
+/// rows are the PSSM's columns, which with psiblast's `-query_loc` in rounds 2 and later go on past
+/// the query (the range) to the record's last letter (`QueryPssm::of_range`): a window past the
+/// range and inside the record reads those rows and keeps its start, as NCBI's does. RPS-BLAST's
+/// searches do not run this check (`PssmRows::matrix_rows`).
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3405-3416
+#[inline(always)]
+pub(crate) fn pssm_gapped_start<R: PssmRows>(
+    rows: &R,
+    subject: &[u8],
+    q_start: i32,
+    length: i32,
+    s_start: i32,
+) -> Result<i32, WindowPastPssm> {
+    if length < 0
+        && rows.matrix_rows().is_some_and(|matrix_rows| {
+            i64::from(q_start) + i64::from(HSP_MAX_WINDOW) > matrix_rows as i64
+        })
+    {
+        return Err(WindowPastPssm { q_start });
+    }
+    Ok(pssm_get_start_for_gapped_alignment(
+        rows, subject, q_start, length, s_start,
+    ))
+}
+
 /// `BlastGetOffsetsForGappedAlignment` with a PSSM: the traceback's start for an HSP whose gapped
 /// start is not set, or `None` when no window scores above 0. The windows read 11 letters from
 /// the HSP's starts and ends; a window outside the subject gives no start (as for BLASTP, this is

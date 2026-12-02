@@ -418,7 +418,7 @@ impl<'a> Volume<'a, '_> {
                 }
             }
         }
-        let oids = db.num_oids();
+        let oids = db.ncbi_num_oids();
         let total = db.total_length();
         if i64::from(db.ncbi_num_seqs()) > i64::from(oids)
             || (total == 0) != (oids == 0)
@@ -482,7 +482,7 @@ impl<'a> Volume<'a, '_> {
         random: &mut NcbiRandom,
         seen: &mut Seen,
     ) -> Result<u32, Escape> {
-        let max = i32::try_from(self.db.num_oids()).unwrap_or(i32::MAX);
+        let max = self.db.ncbi_num_oids();
         if max == 0 {
             log.line(BRIEF, &[prefix, b"  [ERROR] empty volume"])?;
             return Ok(1);
@@ -498,7 +498,7 @@ impl<'a> Volume<'a, '_> {
         let mut oids = BTreeSet::new();
         let mut drawn = 0;
         while drawn < n {
-            let mut oid = i64::from(random.get_rand_range(0, (max - 1) as u32) as i32);
+            let mut oid = i64::from(random.get_rand_range(0, max.wrapping_sub(1) as u32) as i32);
             if self.check_or_find(&mut oid)? {
                 oids.insert(oid);
                 drawn += 1;
@@ -533,7 +533,7 @@ impl<'a> Volume<'a, '_> {
     ) -> Result<u32, Escape> {
         let text = format!("<testing {n} OIDs at each end>");
         log.line(MINUTIAE, &[prefix, text.as_bytes()])?;
-        let count = i64::from(self.db.num_oids());
+        let count = i64::from(self.db.ncbi_num_oids());
         let n = i64::from(n);
         let mut oid = 0i64;
         while self.check_or_find(&mut oid)? {

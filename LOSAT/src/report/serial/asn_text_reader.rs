@@ -441,9 +441,10 @@ impl<R: Read> StreamSource<R> {
     }
 
     /// Reads blocks until `pos` is in the buffer or the stream ends, after dropping the released
-    /// bytes once they are most of a buffer of more than a few blocks (each byte is moved at
-    /// most once on average). A read error ends the text, as a failed read ends an `istream` (its
-    /// bad bit, which the object stream reads as the end of its input).
+    /// bytes once the buffer is fully released or at least half released past half a block (each
+    /// byte is moved at most once on average, while keeping the stream buffer near one block). A
+    /// read error ends the text, as a failed read ends an `istream` (its bad bit, which the object
+    /// stream reads as the end of its input).
     #[cold]
     fn fill_to(&mut self, pos: usize) -> Option<u8> {
         assert!(pos >= self.base, "a released byte was asked for");
@@ -453,7 +454,9 @@ impl<R: Read> StreamSource<R> {
         // (`read_into` may have dropped the bytes up to the end of a long value since the last
         // release: nothing more to drop then.)
         let dead = keep.saturating_sub(self.base);
-        if dead > 4 * STREAM_BLOCK && dead * 2 > self.buf.len() {
+        if (dead > 0 && dead == self.buf.len())
+            || (dead >= STREAM_BLOCK / 2 && dead * 2 >= self.buf.len())
+        {
             self.buf.drain(..dead);
             self.base = keep;
         }

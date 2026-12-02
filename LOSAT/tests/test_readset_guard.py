@@ -79,6 +79,19 @@ class AbsentPaths(unittest.TestCase):
             self.assertEqual(guard.candidates(self.TRACE, ROOT, corpus),
                              ["blastn.ini", "dbs/d5.pal", "h4.nsd", "index.alx", "n5.pal", "n5.pin"])
 
+    def test_candidates_exclude_outputs_written_or_created_by_the_base_run(self) -> None:
+        trace = "\n".join([
+            f'7 statx({AT}, "/w/row/mk.ndb", AT_STATX_SYNC_AS_STAT, STATX_ALL, 0x1) = -1 ENOENT (No such file or directory)',
+            f'7 openat({AT}, "/w/row/mk.ndb", O_RDWR|O_CREAT|O_TRUNC|O_CLOEXEC, 0664) = 6</w/row/mk.ndb>',
+            f'7 statx({AT}, "/w/row/mk.ndb-lock", AT_STATX_SYNC_AS_STAT, STATX_ALL, 0x1) = -1 ENOENT (No such file or directory)',
+            f'7 openat({AT}, "/w/row/mk.ndb-lock", O_RDWR|O_CREAT|O_CLOEXEC, 0664) = 7</w/row/mk.ndb-lock>',
+            f'7 statx({AT}, "/w/row/mk.nin", AT_STATX_SYNC_AS_STAT, STATX_ALL, 0x1) = -1 ENOENT (No such file or directory)',
+            f'7 statx({AT}, "/w/row/mk.nal", AT_STATX_SYNC_AS_STAT, STATX_ALL, 0x1) = -1 ENOENT (No such file or directory)',
+        ])
+        with tempfile.TemporaryDirectory() as tmp:
+            corpus = Path(tmp)
+            self.assertEqual(guard.candidates(trace, ROOT, corpus, {"mk.nin"}), ["mk.nal"])
+
 
 class Allow(unittest.TestCase):
     def test_allow_rows_match_row_and_path_globs(self) -> None:

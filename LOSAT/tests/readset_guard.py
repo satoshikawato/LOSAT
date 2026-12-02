@@ -19,9 +19,9 @@ data), the row runs once under `strace -f -y -e trace=%file`:
    over-prediction, allowed only by readset_guard_allow.tsv, whose rows cite the NCBI 2.17.0 source
    (file:line) and the condition under which NCBI reads the file.
 2. each path in the corpus copy that it looked for and did not find (ENOENT), in a directory of the
-   corpus, is a candidate P: the row runs with `-logfile P`, and P is a leak when the run is not
-   refused and opens P to read, or exits or writes stdout otherwise than with `-logfile` naming a
-   file it never looks for.
+   corpus and not written or created as an output of the base run, is a candidate P: the row runs
+   with `-logfile P`, and P is a leak when the run is not refused and opens P to read, or exits or
+   writes stdout otherwise than with `-logfile` naming a file it never looks for.
 A row's `known` column lists the findings an open item owns (`leak:PATH@ITEM`, `over:PATH@ITEM`);
 the guard fails when a row's findings differ from it, so the item that fixes one removes it (Linux
 only: strace).
@@ -64,6 +64,7 @@ OPEN_RE = re.compile(r'^(?:\d+ +)?(?:open|openat|openat2)\(' + _DIRFD + _PATH
                      + r', (?:\{flags=)?(?P<flags>[^,})]+).*\) += \d+<(?P<file>.*)>$')
 ABSENT_RE = re.compile(r'^(?:\d+ +)?\w+\(' + _DIRFD + _PATH + r'.*\) += -1 ENOENT \(')
 NOT_READ = {"O_WRONLY", "O_DIRECTORY", "O_PATH"}
+WRITE_FLAGS = {"O_WRONLY", "O_RDWR", "O_CREAT", "O_TRUNC"}
 UNFINISHED = " <unfinished ...>"
 RESUMED_RE = re.compile(r"^(\d+) +<\.\.\. \w+ resumed>(.*)$")
 NCBI_CITE_RE = re.compile(r"[\w./-]+\.(?:c|cc|cpp|h|hpp):\d+")
@@ -181,6 +182,17 @@ def opened_reads(trace: str, root: Path) -> set[str]:
     return reads
 
 
+def opened_writes(trace: str, root: Path) -> set[str]:
+    """The files under `root` that the strace log `trace` shows opened for writing or creation."""
+    writes = set()
+    prefix = str(root.resolve()) + os.sep
+    for line in joined_lines(trace):
+        match = OPEN_RE.match(line)
+        if match and WRITE_FLAGS & set(match["flags"].split("|")) and match["file"].startswith(prefix):
+            writes.add(match["file"][len(prefix):])
+    return writes
+
+
 def absent_paths(trace: str, root: Path) -> set[str]:
     """The paths under `root` that the strace log `trace` shows looked for and not found (ENOENT), relative
     to `root`; a relative path without a directory descriptor's path is taken from `root` (the run's cwd)."""
@@ -200,10 +212,13 @@ def read_tsv(path: Path) -> list[dict[str, str]]:
         return [row for row in csv.DictReader(handle, delimiter="\t") if not row[next(iter(row))].startswith("#")]
 
 
-def candidates(trace: str, sandbox: Path, corpus: Path) -> list[str]:
+def candidates(trace: str, sandbox: Path, corpus: Path, created: set[str] | frozenset[str] = frozenset()) -> list[str]:
     """Step 2's `-logfile` names: the paths the run traced in `sandbox` looked for and did not find, whose
-    directory is in the corpus (so the log can be made there) and which are not corpus files."""
-    return sorted(p for p in absent_paths(trace, sandbox) if (corpus / p).parent.is_dir() and not (corpus / p).exists())
+    directory is in the corpus (so the log can be made there) and which are neither corpus files nor
+    outputs written or created by the base run."""
+    outputs = opened_writes(trace, sandbox) | set(created)
+    return sorted(p for p in absent_paths(trace, sandbox)
+                  if p not in outputs and (corpus / p).parent.is_dir() and not (corpus / p).exists())
 
 
 def allow_errors(allow: list[dict[str, str]]) -> list[str]:
@@ -237,7 +252,8 @@ def check_row(losat: str, corpus: Path, work: Path, row: dict[str, str], allow: 
     files = corpus_files(corpus)
     text = trace.read_text(errors="replace")
     reads = opened_reads(text, sandbox) & set(files)
-    absent = candidates(text, sandbox, corpus)
+    created = set(corpus_files(sandbox)) - set(files)
+    absent = candidates(text, sandbox, corpus, created)
     findings = [] if done.returncode == int(row["rc"]) else [f"rc:{done.returncode}"]
     # Step 1: each file of the corpus as -logfile.
     fresh(corpus, sandbox)

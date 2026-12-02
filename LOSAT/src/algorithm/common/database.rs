@@ -3987,10 +3987,10 @@ impl<'a> HeaderReader<'a> {
     /// for the Seq-align id of `subject` in a run: every OID of its lookup (of the keys that
     /// makeblastdb writes for it where its lookup throws on the id), with the holders in another
     /// letter case ([`HeaderReader::case_holders`]) and those of its weak matches
-    /// ([`HeaderReader::weak_matches`]) by any of their lines, the searches of
-    /// `unrecorded_holders` before it keeps the sequences that a load gives, so a list that holds
-    /// both of its lists. `None` where a search fails on a file or the weak matches cannot be
-    /// listed.
+    /// ([`HeaderReader::weak_matches`]) by any of their lines: the searches of
+    /// [`HeaderReader::unrecorded_holders`] before it keeps only the sequences that a load gives,
+    /// so this one list holds the sequences of both of its lists (the scope's and the data
+    /// loader's). `None` where a search fails on a file or the weak matches cannot be listed.
     fn id_holders(&self, subject: &crate::report::db_subject::ParsedSubject) -> Option<Vec<u32>> {
         let lookup = match self.lookup.get() {
             Some(lookup) => lookup,

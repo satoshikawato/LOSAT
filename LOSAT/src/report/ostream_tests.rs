@@ -1565,18 +1565,18 @@ fn lossats_buffer_before_the_stream_makes_the_streams_writes_in_any_split() {
 
 /// Insertions of 234 bytes through LOSAT's buffer before the `-out` file's stream are written as
 /// NCBI's file buffer writes them: it holds 35 (8,190 bytes) and writes them with the 36th in one
-/// gathered write of 8,424 bytes (the run of a pairwise report's line blocks of NCBI 2.17.0
-/// `blastn -outfmt 0 -out`, T/t8e/fix3 `ncbi.bn.0.ins`), not in writes of 8,192 bytes.
+/// gathered write of 8,424 bytes (the run of a pairwise report's line blocks of NCBI BLAST+ 2.17.0
+/// `blastn -outfmt 0 -out`), not in writes of 8,192 bytes.
 #[test]
 fn line_blocks_through_lossats_buffer_reach_the_file_as_ncbis_insertions() {
-    let (mut report_stream, kinds) = report_over_kinds(NcbiStdio::File);
+    let (mut file_stream, kinds) = report_over_kinds(NcbiStdio::File);
     {
-        let mut chunks = ReportChunks::new(&mut report_stream);
+        let mut chunks = ReportChunks::new(&mut file_stream);
         for _ in 0..72 {
             std::io::Write::write_all(&mut chunks, &[b'a'; 234]).unwrap();
         }
     }
-    drop(report_stream);
+    drop(file_stream);
     assert_eq!(
         *lock(&kinds.0),
         [(true, 8_424), (true, 8_424)],

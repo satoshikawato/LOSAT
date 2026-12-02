@@ -1945,8 +1945,9 @@ pub fn write_hsp_info_raw_score<W: Write>(
 ) -> io::Result<()> {
     crate::cli::insert(writer, b" Score = ")?;
     insert_display(writer, hit.hit.raw_score)?;
-    crate::cli::insert(writer, b"\n")?;
-    crate::cli::insert(writer, b"\n")?;
+    for _ in 0..2 {
+        crate::cli::insert(writer, b"\n")?;
+    }
     write_hsp_identities(writer, hit, config)
 }
 
@@ -5094,49 +5095,41 @@ pub(super) fn write_description_header<W: Write + ?Sized>(
     show_sum_n: bool,
 ) -> io::Result<()> {
     use crate::cli::insert;
+    let total_pad = max_total - "Total".len();
+    let evalue_pad = max_evalue - "Value".len();
     add_space(writer, 68 + 2)?;
     insert(writer, b"Score")?;
-    add_space(writer, max_score - "Score".len())?;
-    add_space(writer, 2)?;
+    add_space(writer, max_score - "Score".len() + 2)?;
     if columns {
         insert(writer, b"Total")?;
-        add_space(writer, max_total - "Total".len())?;
-        add_space(writer, 2)?;
+        add_space(writer, total_pad + 2)?;
         insert(writer, b"Query")?;
         add_space(writer, 2)?;
     }
     add_space(writer, 2)?;
     insert(writer, b"E")?;
     if columns {
-        add_space(writer, max_evalue - "Value".len())?;
-        add_space(writer, 2)?;
-        add_space(writer, 2)?;
-        add_space(writer, 1)?;
+        add_space(writer, evalue_pad + 5)?;
         insert(writer, b"Max")?;
     }
     insert(writer, b"\n")?;
     const HEADER: &str = "Sequences producing significant alignments:";
     insert(writer, HEADER.as_bytes())?;
-    add_space(writer, 68 - HEADER.len())?;
-    add_space(writer, 1)?;
+    add_space(writer, 68 - HEADER.len() + 1)?;
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:811-813
     insert(writer, ncbi_k_bits().as_bytes())?;
-    add_space(writer, max_score - ncbi_k_bits().len())?;
-    add_space(writer, 2)?;
+    add_space(writer, max_score - ncbi_k_bits().len() + 2)?;
     if columns {
         add_space(writer, 1)?;
         insert(writer, b"Score")?;
-        add_space(writer, max_total - "Total".len())?;
-        add_space(writer, 2)?;
+        add_space(writer, total_pad + 2)?;
         insert(writer, b"cover")?;
-        add_space(writer, 2)?;
-        add_space(writer, 1)?;
+        add_space(writer, 3)?;
     }
     insert(writer, b"Value")?;
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:829-836
     if show_sum_n || columns {
-        add_space(writer, max_evalue - "Value".len())?;
-        add_space(writer, 2)?;
+        add_space(writer, evalue_pad + 2)?;
     }
     if show_sum_n {
         insert(writer, b"N")?;

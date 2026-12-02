@@ -1,46 +1,46 @@
 row	rc	known	argv
 # Rows of readset_guard.py: a name, the exit status of the run, the findings an open item owns (leak:PATH@ITEM or over:PATH@ITEM, comma-separated; - for none), the argv (shell words, run in the corpus).
 # Exit other than 0: blastn-gilist4 2 (n4 has no GI index; NCBI 2.17.0 exits 2 alike), half4-entry 1 (entry not found, as NCBI), half4-blastn 1 (LOSAT refuses the Seq-align id its formatter cannot find; NCBI 2.17.0 stops on a null pointer, 255).
-blastn-db	0	over:n5.nhd@D26,over:n5.nhi@D26,over:n5.njs@D26,over:n5.nog@D26,over:n5.nos@D26,over:n5.not@D26,over:n5.ntf@D26,over:n5.nto@D26,leak:taxdb.btd@D35,leak:taxdb.bti@D35,leak:index.alx@D41	blastn -db n5 -query nq.fa -outfmt 6
-blastn-db4	0	over:n4.njs@D26,over:n4.nog@D26,leak:taxdb.btd@D35,leak:taxdb.bti@D35,leak:index.alx@D41	blastn -db n4 -query nq.fa -outfmt 6
-blastn-fmt0	0	over:n5.nhd@D26,over:n5.nhi@D26,over:n5.njs@D26,over:n5.nog@D26,over:n5.nos@D26,over:n5.not@D26,over:n5.ntf@D26,over:n5.nto@D26,leak:taxdb.btd@D35,leak:taxdb.bti@D35,leak:index.alx@D41	blastn -db n5 -query nq.fa -outfmt 0
-blastn-tax	0	over:n5.nhd@D26,over:n5.nhi@D26,over:n5.njs@D26,over:n5.nog@D26,over:n5.nos@D26,over:n5.not@D26,over:n5.ntf@D26,over:n5.nto@D26,leak:taxdb.btd@D35,leak:taxdb.bti@D35,leak:index.alx@D41	blastn -db n5 -query nq.fa -outfmt '6 sseqid staxids sscinames'
-blastn-seqidlist	0	over:n5.nhd@D26,over:n5.nhi@D26,over:n5.njs@D26,over:n5.nog@D26,over:n5.nos@D26,over:n5.not@D26,over:n5.ntf@D26,over:n5.nto@D26,leak:taxdb.btd@D35,leak:taxdb.bti@D35,leak:index.alx@D41	blastn -db n5 -query nq.fa -outfmt 6 -seqidlist nids.txt
-blastn-seqidlist4	0	over:n4.njs@D26,over:n4.nog@D26,leak:taxdb.btd@D35,leak:taxdb.bti@D35,leak:index.alx@D41	blastn -db n4 -query nq.fa -outfmt 6 -seqidlist nids.txt
-blastn-taxids	0	over:n5.nhd@D26,over:n5.nhi@D26,over:n5.njs@D26,over:n5.nog@D26,over:n5.nos@D26,over:n5.not@D26,leak:taxdb.btd@D35,leak:taxdb.bti@D35,leak:taxonomy4blast.sqlite3@D35,leak:index.alx@D41	blastn -db n5 -query nq.fa -outfmt 6 -taxids 9606
-blastn-taxidlist	0	over:n5.nhd@D26,over:n5.nhi@D26,over:n5.njs@D26,over:n5.nog@D26,over:n5.nos@D26,over:n5.not@D26,leak:taxdb.btd@D35,leak:taxdb.bti@D35,leak:taxonomy4blast.sqlite3@D35,leak:index.alx@D41	blastn -db n5 -query nq.fa -outfmt 6 -taxidlist tl.txt
-blastn-negtaxids	0	over:n5.nhd@D26,over:n5.nhi@D26,over:n5.njs@D26,over:n5.nog@D26,over:n5.nos@D26,leak:taxdb.btd@D35,leak:taxdb.bti@D35,leak:taxonomy4blast.sqlite3@D35,leak:index.alx@D41	blastn -db n5 -query nq.fa -outfmt 6 -negative_taxids 9606
-blastn-negtaxidlist	0	over:n5.nhd@D26,over:n5.nhi@D26,over:n5.njs@D26,over:n5.nog@D26,over:n5.nos@D26,leak:taxdb.btd@D35,leak:taxdb.bti@D35,leak:taxonomy4blast.sqlite3@D35,leak:index.alx@D41	blastn -db n5 -query nq.fa -outfmt 6 -negative_taxidlist tl.txt
-blastn-tax-taxids	0	over:n5.nhd@D26,over:n5.nhi@D26,over:n5.njs@D26,over:n5.nog@D26,over:n5.nos@D26,over:n5.not@D26,leak:taxdb.btd@D35,leak:taxdb.bti@D35,leak:taxonomy4blast.sqlite3@D35,leak:index.alx@D41	blastn -db n5 -query nq.fa -outfmt '6 sseqid staxids sscinames' -taxids 9606
-blastn-gilist4	2	over:n4.nhr@D26,over:n4.njs@D26,over:n4.nog@D26,over:n4.nsd@D26,over:n4.nsi@D26,over:n4.nsq@D26,leak:index.alx@D41	blastn -db n4 -query nq.fa -outfmt 6 -gilist gis.txt
-blastn-alias	0	over:n5.nhd@D26,over:n5.nhi@D26,over:n5.njs@D26,over:n5.nog@D26,over:n5.nos@D26,over:n5.not@D26,over:n5.ntf@D26,over:n5.nto@D26,leak:taxdb.btd@D35,leak:taxdb.bti@D35,leak:index.alx@D41	blastn -db na -query nq.fa -outfmt 6
+blastn-db	0	leak:taxdb.btd@D35,leak:taxdb.bti@D35	blastn -db n5 -query nq.fa -outfmt 6
+blastn-db4	0	leak:taxdb.btd@D35,leak:taxdb.bti@D35	blastn -db n4 -query nq.fa -outfmt 6
+blastn-fmt0	0	leak:taxdb.btd@D35,leak:taxdb.bti@D35	blastn -db n5 -query nq.fa -outfmt 0
+blastn-tax	0	leak:taxdb.btd@D35,leak:taxdb.bti@D35	blastn -db n5 -query nq.fa -outfmt '6 sseqid staxids sscinames'
+blastn-seqidlist	0	over:n5.nos@D26,leak:taxdb.btd@D35,leak:taxdb.bti@D35	blastn -db n5 -query nq.fa -outfmt 6 -seqidlist nids.txt
+blastn-seqidlist4	0	leak:taxdb.btd@D35,leak:taxdb.bti@D35	blastn -db n4 -query nq.fa -outfmt 6 -seqidlist nids.txt
+blastn-taxids	0	over:n5.not@D26,leak:taxdb.btd@D35,leak:taxdb.bti@D35,leak:taxonomy4blast.sqlite3@D35	blastn -db n5 -query nq.fa -outfmt 6 -taxids 9606
+blastn-taxidlist	0	over:n5.not@D26,leak:taxdb.btd@D35,leak:taxdb.bti@D35,leak:taxonomy4blast.sqlite3@D35	blastn -db n5 -query nq.fa -outfmt 6 -taxidlist tl.txt
+blastn-negtaxids	0	leak:taxdb.btd@D35,leak:taxdb.bti@D35,leak:taxonomy4blast.sqlite3@D35	blastn -db n5 -query nq.fa -outfmt 6 -negative_taxids 9606
+blastn-negtaxidlist	0	leak:taxdb.btd@D35,leak:taxdb.bti@D35,leak:taxonomy4blast.sqlite3@D35	blastn -db n5 -query nq.fa -outfmt 6 -negative_taxidlist tl.txt
+blastn-tax-taxids	0	over:n5.not@D26,leak:taxdb.btd@D35,leak:taxdb.bti@D35,leak:taxonomy4blast.sqlite3@D35	blastn -db n5 -query nq.fa -outfmt '6 sseqid staxids sscinames' -taxids 9606
+blastn-gilist4	2	over:n4.nhr@D26,over:n4.nsd@D26,over:n4.nsi@D26,over:n4.nsq@D26	blastn -db n4 -query nq.fa -outfmt 6 -gilist gis.txt
+blastn-alias	0	leak:taxdb.btd@D35,leak:taxdb.bti@D35	blastn -db na -query nq.fa -outfmt 6
 blastn-subject	0	-	blastn -query nq.fa -subject n.fa -outfmt 6
-blastn-wmdb	0	over:n5.nhd@D26,over:n5.nhi@D26,over:n5.njs@D26,over:n5.nog@D26,over:n5.nos@D26,over:n5.not@D26,over:n5.ntf@D26,over:n5.nto@D26,leak:taxdb.btd@D35,leak:taxdb.bti@D35,leak:index.alx@D41	blastn -db n5 -query nq.fa -window_masker_db wm.counts -outfmt 6
-blastn-filtdb	0	over:n4.njs@D26,over:n4.nog@D26,over:n5.nhd@D26,over:n5.nhi@D26,over:n5.njs@D26,over:n5.nog@D26,over:n5.nos@D26,over:n5.not@D26,over:n5.ntf@D26,over:n5.nto@D26,leak:taxdb.btd@D35,leak:taxdb.bti@D35,leak:index.alx@D41	blastn -db n5 -query nq.fa -filtering_db n4 -outfmt 6
-blastn-strategy	0	over:n5.nhd@D26,over:n5.nhi@D26,over:n5.njs@D26,over:n5.nog@D26,over:n5.nos@D26,over:n5.not@D26,over:n5.ntf@D26,over:n5.nto@D26,leak:taxdb.btd@D35,leak:taxdb.bti@D35,leak:index.alx@D41	blastn -import_search_strategy s.asn -outfmt 6
-blastp-db	0	over:p5.phd@D26,over:p5.phi@D26,over:p5.pjs@D26,over:p5.pog@D26,over:p5.pos@D26,over:p5.pot@D26,over:p5.ptf@D26,over:p5.pto@D26,leak:taxdb.btd@D35,leak:taxdb.bti@D35,leak:index.alx@D41	blastp -db p5 -query pq.fa -outfmt 6
-blastp-tax	0	over:p5.phd@D26,over:p5.phi@D26,over:p5.pjs@D26,over:p5.pog@D26,over:p5.pos@D26,over:p5.pot@D26,over:p5.ptf@D26,over:p5.pto@D26,leak:taxdb.btd@D35,leak:taxdb.bti@D35,leak:index.alx@D41	blastp -db p5 -query pq.fa -outfmt '6 sseqid staxids sscinames'
-blastp-taxids	0	over:p5.phd@D26,over:p5.phi@D26,over:p5.pjs@D26,over:p5.pog@D26,over:p5.pos@D26,over:p5.pot@D26,leak:taxdb.btd@D35,leak:taxdb.bti@D35,leak:taxonomy4blast.sqlite3@D35,leak:index.alx@D41	blastp -db p5 -query pq.fa -outfmt 6 -taxids 9606
-blastx-db	0	over:p5.phd@D26,over:p5.phi@D26,over:p5.pjs@D26,over:p5.pog@D26,over:p5.pos@D26,over:p5.pot@D26,over:p5.ptf@D26,over:p5.pto@D26,leak:taxdb.btd@D35,leak:taxdb.bti@D35,leak:index.alx@D41	blastx -db p5 -query nq.fa -outfmt 6
-tblastn-db	0	over:n5.nhd@D26,over:n5.nhi@D26,over:n5.njs@D26,over:n5.nog@D26,over:n5.nos@D26,over:n5.not@D26,over:n5.ntf@D26,over:n5.nto@D26,leak:taxdb.btd@D35,leak:taxdb.bti@D35,leak:index.alx@D41	tblastn -db n5 -query pq.fa -outfmt 6
-tblastx-db	0	over:n5.nhd@D26,over:n5.nhi@D26,over:n5.njs@D26,over:n5.nog@D26,over:n5.nos@D26,over:n5.not@D26,over:n5.ntf@D26,over:n5.nto@D26,leak:taxdb.btd@D35,leak:taxdb.bti@D35,leak:index.alx@D41	tblastx -db n5 -query nq.fa -outfmt 6
-psiblast-db	0	over:p5.phd@D26,over:p5.phi@D26,over:p5.pjs@D26,over:p5.pog@D26,over:p5.pos@D26,over:p5.pot@D26,over:p5.ptf@D26,over:p5.pto@D26,leak:taxdb.btd@D35,leak:taxdb.bti@D35,leak:index.alx@D41	psiblast -db p5 -query pq.fa -num_iterations 2 -outfmt 6
-psiblast-pssm	0	over:p5.phd@D26,over:p5.phi@D26,over:p5.pjs@D26,over:p5.pog@D26,over:p5.pos@D26,over:p5.pot@D26,over:p5.ptf@D26,over:p5.pto@D26,leak:taxdb.btd@D35,leak:taxdb.bti@D35,leak:index.alx@D41	psiblast -db p5 -in_pssm q.pssm -outfmt 6
-deltablast-db	0	over:deltatest.psd@D26,over:deltatest.psi@D26,over:p5.phd@D26,over:p5.phi@D26,over:p5.pjs@D26,over:p5.pog@D26,over:p5.pos@D26,over:p5.pot@D26,over:p5.ptf@D26,over:p5.pto@D26,leak:taxdb.btd@D35,leak:taxdb.bti@D35,leak:index.alx@D41	deltablast -db p5 -rpsdb deltatest -query pq.fa -outfmt 6
-rpsblast-db	0	over:deltatest.obsr@D26,over:deltatest.wcounts@D26,leak:taxdb.btd@D35,leak:taxdb.bti@D35,leak:index.alx@D41	rpsblast -db deltatest -query pq.fa -outfmt 6
-rpstblastn-db	0	over:deltatest.obsr@D26,over:deltatest.wcounts@D26,leak:taxdb.btd@D35,leak:taxdb.bti@D35,leak:index.alx@D41	rpstblastn -db deltatest -query nq.fa -outfmt 6
-blast_formatter	0	leak:n5.ndb@D26,leak:n5.nhr@D26,leak:n5.nin@D26,leak:n5.nsq@D26,leak:taxdb.btd@D35,leak:taxdb.bti@D35,leak:index.alx@D41,leak:n5.nal@D41	blast_formatter -archive a.asn -outfmt 6
-blastdbcmd-all	0	over:n5.nhd@D26,over:n5.nhi@D26,over:n5.njs@D26,over:n5.nog@D26,over:n5.nos@D26,over:n5.not@D26,over:n5.ntf@D26,over:n5.nto@D26,leak:taxdb.btd@D35,leak:taxdb.bti@D35,leak:index.alx@D41,leak:n5.pal@D41,leak:n5.pin@D41	blastdbcmd -db n5 -entry all
-blastdbcmd-entry	0	over:n5.nhd@D26,over:n5.nhi@D26,over:n5.njs@D26,over:n5.nog@D26,over:n5.nos@D26,over:n5.not@D26,over:n5.ntf@D26,over:n5.nto@D26,leak:taxdb.btd@D35,leak:taxdb.bti@D35,leak:index.alx@D41,leak:n5.pal@D41,leak:n5.pin@D41	blastdbcmd -db n5 -entry gnl|x|n3
-blastdbcmd-taxids	0	over:n5.nhd@D26,over:n5.nhi@D26,over:n5.njs@D26,over:n5.nog@D26,over:n5.nos@D26,over:n5.not@D26,over:n5.nsq@D26,leak:taxonomy4blast.sqlite3@D35,leak:index.alx@D41,leak:n5.pal@D41,leak:n5.pin@D41	blastdbcmd -db n5 -taxids 9606 -outfmt %a
-blastdbcmd-info	0	over:n5.nhd@D26,over:n5.nhi@D26,over:n5.nhr@D26,over:n5.njs@D26,over:n5.nog@D26,over:n5.nos@D26,over:n5.not@D26,over:n5.nsq@D26,over:n5.ntf@D26,over:n5.nto@D26,leak:index.alx@D41,leak:n5.nda@D41,leak:n5.pal@D41,leak:n5.pin@D41	blastdbcmd -db n5 -info
-blastdbcmd-batch4	0	over:n4.njs@D26,over:n4.nog@D26,leak:index.alx@D41,leak:n4.pal@D41,leak:n4.pin@D41	blastdbcmd -db n4 -entry_batch nids.txt
+blastn-wmdb	0	leak:taxdb.btd@D35,leak:taxdb.bti@D35	blastn -db n5 -query nq.fa -window_masker_db wm.counts -outfmt 6
+blastn-filtdb	0	leak:taxdb.btd@D35,leak:taxdb.bti@D35	blastn -db n5 -query nq.fa -filtering_db n4 -outfmt 6
+blastn-strategy	0	over:n5.nos@D26,over:n5.not@D26,over:n5.ntf@D26,over:n5.nto@D26,leak:taxdb.btd@D35,leak:taxdb.bti@D35	blastn -import_search_strategy s.asn -outfmt 6
+blastp-db	0	leak:taxdb.btd@D35,leak:taxdb.bti@D35	blastp -db p5 -query pq.fa -outfmt 6
+blastp-tax	0	leak:taxdb.btd@D35,leak:taxdb.bti@D35	blastp -db p5 -query pq.fa -outfmt '6 sseqid staxids sscinames'
+blastp-taxids	0	over:p5.pot@D26,leak:taxdb.btd@D35,leak:taxdb.bti@D35,leak:taxonomy4blast.sqlite3@D35	blastp -db p5 -query pq.fa -outfmt 6 -taxids 9606
+blastx-db	0	leak:taxdb.btd@D35,leak:taxdb.bti@D35	blastx -db p5 -query nq.fa -outfmt 6
+tblastn-db	0	leak:taxdb.btd@D35,leak:taxdb.bti@D35	tblastn -db n5 -query pq.fa -outfmt 6
+tblastx-db	0	leak:taxdb.btd@D35,leak:taxdb.bti@D35	tblastx -db n5 -query nq.fa -outfmt 6
+psiblast-db	0	leak:taxdb.btd@D35,leak:taxdb.bti@D35	psiblast -db p5 -query pq.fa -num_iterations 2 -outfmt 6
+psiblast-pssm	0	leak:taxdb.btd@D35,leak:taxdb.bti@D35	psiblast -db p5 -in_pssm q.pssm -outfmt 6
+deltablast-db	0	over:deltatest.psd@D26,over:deltatest.psi@D26,leak:taxdb.btd@D35,leak:taxdb.bti@D35	deltablast -db p5 -rpsdb deltatest -query pq.fa -outfmt 6
+rpsblast-db	0	leak:taxdb.btd@D35,leak:taxdb.bti@D35	rpsblast -db deltatest -query pq.fa -outfmt 6
+rpstblastn-db	0	leak:taxdb.btd@D35,leak:taxdb.bti@D35	rpstblastn -db deltatest -query nq.fa -outfmt 6
+blast_formatter	0	leak:taxdb.btd@D35,leak:taxdb.bti@D35	blast_formatter -archive a.asn -outfmt 6
+blastdbcmd-all	0	leak:taxdb.btd@D35,leak:taxdb.bti@D35	blastdbcmd -db n5 -entry all
+blastdbcmd-entry	0	leak:taxdb.btd@D35,leak:taxdb.bti@D35	blastdbcmd -db n5 -entry gnl|x|n3
+blastdbcmd-taxids	0	leak:taxonomy4blast.sqlite3@D35	blastdbcmd -db n5 -taxids 9606 -outfmt %a
+blastdbcmd-info	0	-	blastdbcmd -db n5 -info
+blastdbcmd-batch4	0	-	blastdbcmd -db n4 -entry_batch nids.txt
 blastdbcmd-list	0	leak:dbs/d5.pdb@D40,leak:dbs/d5.pin@D40,leak:dbs/da.pal@D40,leak:d5.pin@D41,leak:dbs/d5.pal@D41,leak:dbs/index.alx@D41	blastdbcmd -list dbs -list_outfmt '%f %t'
 blastdbcheck-dir	0	leak:dbs/d5.pdb@D40,leak:dbs/d5.phr@D40,leak:dbs/d5.pin@D40,leak:dbs/d5.psq@D40,leak:dbs/da.pal@D40,leak:taxdb.btd@D35,leak:taxdb.bti@D35,leak:d5.pin@D41,leak:dbs/d5.pal@D41,leak:dbs/index.alx@D41	blastdbcheck -dir dbs
-blastdbcheck-db	0	over:n5.nhd@D26,over:n5.nhi@D26,over:n5.njs@D26,over:n5.nog@D26,over:n5.nos@D26,over:n5.not@D26,over:n5.ntf@D26,over:n5.nto@D26,leak:taxdb.btd@D35,leak:taxdb.bti@D35,leak:index.alx@D41,leak:n5.pal@D41,leak:n5.pin@D41	blastdbcheck -db n5
-aliastool-seqidlist	0	over:n5.nhd@D26,over:n5.nhi@D26,over:n5.nhr@D26,over:n5.njs@D26,over:n5.nog@D26,over:n5.nos@D26,over:n5.not@D26,over:n5.nsq@D26,over:n5.ntf@D26,over:n5.nto@D26,leak:index.alx@D41	blastdb_aliastool -db n5 -seqidlist ids5.txt -dbtype nucl -out sub
+blastdbcheck-db	0	leak:taxdb.btd@D35,leak:taxdb.bti@D35	blastdbcheck -db n5
+aliastool-seqidlist	0	over:n5.nos@D26,over:n5.nsq@D26	blastdb_aliastool -db n5 -seqidlist ids5.txt -dbtype nucl -out sub
 makeblastdb-fasta	0	leak:index.alx@D41,leak:mk.nal@D41	makeblastdb -in n.fa -dbtype nucl -out mk -taxid_map nmap.txt -parse_seqids
-makeblastdb-blastdb	0	over:n5.nhd@D26,over:n5.nhi@D26,over:n5.njs@D26,over:n5.nog@D26,over:n5.nos@D26,over:n5.not@D26,over:n5.ntf@D26,over:n5.nto@D26,leak:index.alx@D41,leak:mk.nal@D41,leak:n5.nda@D41	makeblastdb -in n5 -input_type blastdb -dbtype nucl -out mk
+makeblastdb-blastdb	0	leak:mk.nal@D41	makeblastdb -in n5 -input_type blastdb -dbtype nucl -out mk
 makeprofiledb	0	leak:in/pc.smp@D54,leak:in/pe.smp@D54,leak:in/pf.smp@D54,leak:mp.pal@D41	makeprofiledb -in in/l_p3.lst -out mp -dbtype rps
 rpsbproc	0	-	rpsbproc -i three.asn -d data -m rep -t doms
 windowmasker-counts	0	-	windowmasker -mk_counts -in n.fa -out wm2.counts
@@ -49,6 +49,6 @@ windowmasker-ustat	0	-	windowmasker -ustat wm.counts -in nq.fa -out wm.out
 dustmasker	0	-	dustmasker -in nq.fa -outfmt interval
 segmasker	0	-	segmasker -in pq.fa
 convert2blastmask	0	-	convert2blastmask -in nm.fa -masking_algorithm repeat -masking_options none -out m.asnb
-half4-blastn	1	over:h4.njs@D26,over:h4.nog@D26,over:h4.nsi@D41,leak:taxdb.btd@D35,leak:taxdb.bti@D35	blastn -db h4 -query nq.fa -outfmt 6
-half4-entry	1	over:h4.nhr@D41,over:h4.njs@D26,over:h4.nog@D26,over:h4.nsi@D41,over:h4.nsq@D41,leak:h4.pal@D41,leak:h4.pin@D41	blastdbcmd -db h4 -entry gnl|x|n3
-half4-all	0	over:h4.njs@D26,over:h4.nog@D26,over:h4.nsi@D41,leak:h4.pal@D41,leak:h4.pin@D41,leak:index.alx@D41	blastdbcmd -db h4 -entry all
+half4-blastn	1	over:h4.nsi@D41,leak:taxdb.btd@D35,leak:taxdb.bti@D35	blastn -db h4 -query nq.fa -outfmt 6
+half4-entry	1	over:h4.nhr@D41,over:h4.nsi@D41,over:h4.nsq@D41	blastdbcmd -db h4 -entry gnl|x|n3
+half4-all	0	-	blastdbcmd -db h4 -entry all

@@ -1407,11 +1407,9 @@ class Scope(unittest.TestCase):
     tests the kinds)."""
 
     def setUp(self) -> None:
-        self.tmp = tempfile.TemporaryDirectory()
-        self.root = Path(self.tmp.name)
-
-    def tearDown(self) -> None:
-        self.tmp.cleanup()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
 
     def test_test_code_is_not_counted(self) -> None:
         lib = (
@@ -1822,7 +1820,7 @@ class Base(unittest.TestCase):
                 path.write_bytes(clean + b"# \xff\n")
                 base = self.commit()
                 path.write_bytes(clean)
-                code, out = self.check_rows([row()], base)
+                code, out = self.against(tsv([row()]), base)
                 self.assertEqual(code, 2, out)
                 self.assertIn(f"{base}:{rel}: not UTF-8", out)
 

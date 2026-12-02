@@ -294,10 +294,12 @@ def uses(masked: str, names: Sequence[str]) -> list[int]:
             if not is_definition_or_field(masked, m.start(), m.end()) and m.start() not in targets]
 
 
-def iter_names(masked: str, names: Sequence[str], *, aliases: bool = False
-               ) -> Iterator[re.Match[str]]:
-    """Every match of `names` (or their renames when `aliases` is set) in `masked`."""
-    return name_re(names_with_aliases(masked, names) if aliases else names).finditer(masked)
+def iter_names(masked: str, names: Sequence[str]) -> Iterator[re.Match[str]]:
+    return name_re(names).finditer(masked)
+
+
+def iter_types(masked: str, types: Sequence[str]) -> Iterator[re.Match[str]]:
+    return name_re(names_with_aliases(masked, types)).finditer(masked)
 
 
 def head_before(masked: str, at: int) -> str:
@@ -390,7 +392,7 @@ def type_paths(masked: str, types: Sequence[str], not_paths: frozenset[str] = fr
     """A path to an associated item of one of `types` (or a rename of it): `T::name` and
     `<T>::name`, `name` not in `not_paths`."""
     found = []
-    for m in iter_names(masked, types, aliases=True):
+    for m in iter_types(masked, types):
         head = head_before(masked, m.start())
         path = PATH_AFTER_RE.match(masked, m.end())
         qualified = QUALIFIED_BEFORE_RE.search(head) and QUALIFIED_AFTER_RE.match(masked, m.end())
@@ -1005,7 +1007,7 @@ def literals(masked: str, types: Sequence[str], definitions: bool) -> list[int]:
     """Struct literals `T { .. }` of one of `types` (or a rename): not a return type `-> T {`,
     and, unless `definitions`, not `struct T {` or an `impl .. T {` header."""
     found = []
-    for m in iter_names(masked, types, aliases=True):
+    for m in iter_types(masked, types):
         if not LITERAL_AFTER_RE.match(masked, m.end()):
             continue
         before = before_path(masked, m.start())

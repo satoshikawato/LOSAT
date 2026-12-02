@@ -684,6 +684,18 @@ const CASES: &[(&str, &[&str], i32)] = &[
     ("A510", &["-db", "../db_search/idlist/n_tx", "-dbtype", "nucl", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 0),
     ("A511", &["-db", "../db_search/idlist/g_sq", "-taxids", "9606", "-no_taxid_expansion", "-target_only", "-outfmt", "%o|%a|%T"], 0),
     ("A512", &["-db", "../db_search/idlist/g_tx", "-taxids", "10090", "-no_taxid_expansion", "-target_only", "-outfmt", "%o|%a|%T"], 1),
+    // Item O-4 of line RG-F3 (2026-11-30, `F3/tmp/o4/freeze/dbc_freeze.py`): an alias file's
+    // `SEQIDLIST` with a token NCBI's text reader drops (`idlist/sq_ff.txt`): NCBI's `cerr` line
+    // at the build of the OID list (the constructor's scan, else the first lookup or walk; `-info`
+    // of `NSEQ` and `LENGTH` none), before `Entry not found`, once for a name given twice.
+    ("A513", &["-db", "../db_search/idlist/g4_sqff", "-info"], 0),
+    ("A514", &["-db", "../db_search/idlist/g4_sqff", "-entry", "all", "-outfmt", "%o|%a"], 0),
+    ("A515", &["-db", "../db_search/idlist/g4_sqffn", "-info"], 0),
+    ("A516", &["-db", "../db_search/idlist/g4_sqffn", "-entry", "all", "-outfmt", "%o|%a"], 0),
+    ("A517", &["-db", "../db_search/idlist/g4_sqffn", "-entry", "NP_000103.1", "-outfmt", "%o|%a"], 0),
+    ("A518", &["-db", "../db_search/idlist/g_sqff", "-entry", "all", "-outfmt", "%o|%a"], 0),
+    ("A519", &["-db", "../db_search/idlist/g_sqffn", "-entry", "XP_999999.1", "-outfmt", "%o|%a"], 1),
+    ("A520", &["-db", "../db_search/idlist/g4_sqff ../db_search/idlist/g4_sqff", "-entry", "all", "-outfmt", "%o|%a"], 0),
 ];
 
 /// A range outside the bit array of the union of the ranges below it, where NCBI clears bits

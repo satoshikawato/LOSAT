@@ -28,7 +28,7 @@ use crate::report::serial::seqalign::{
     translate_na_to_aa_exception, unknown_genetic_code_exception, Strand,
 };
 use crate::report::serial::seqalign_read::{PairDenseg, ReadAlign, ReadStop};
-use crate::report::tabular::{TabularField, TabularHsp, TabularSpec};
+use crate::report::tabular::{SubjectFetch, TabularField, TabularHsp, TabularSpec};
 use crate::seqid::defline_set::{compare, Sic};
 use TabularField::*;
 
@@ -234,6 +234,19 @@ pub(crate) fn row_plan(
 }
 
 impl RowPlan {
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:829-873
+    /// Whether NCBI's formatter looks the row's subject up by its Seq-align id, `lookup` being
+    /// the field list's [`TabularSpec::subject_lookup`]: a row that ends at the query block's
+    /// `catch` (`leaves`) reaches only the subject block (`reads_subject_bioseq`), the others
+    /// also `slen` and the counts' block (by the engine's identities, as `opens_counts`).
+    pub(crate) fn looks_up_subject(&self, spec: &TabularSpec, lookup: SubjectFetch) -> bool {
+        if self.leaves {
+            spec.reads_subject_bioseq()
+        } else {
+            lookup.reads(usize::try_from(self.scores.num_ident).unwrap_or(0))
+        }
+    }
+
     /// Whether the row's query and subject rows are on the plus strand, as `CAlnVec` reads them
     /// (`pair_denseg`), where the counts' block opens.
     pub(crate) fn rows_plus(&self) -> Option<[bool; 2]> {

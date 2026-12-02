@@ -568,8 +568,19 @@ pub(super) fn print_object(
     let cell = SinkCell::new(sink);
     let mut out = StreamOut(&cell);
     let mut posts = PostOut(&cell);
-    let mut warnings =
-        QueryWarnings::of_posts(&[], None, &mut posts).with_subject_reads(&query_reads);
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1587-1589
+    // Where the prefetch does not run, the report's first look-up of a subject by its Seq-id is
+    // its first load: the first description line or, without one, the first alignment's heading
+    // (probe O4-21, `PRE_FETCH_SEQS_LIMIT=0`, outfmt 0 to 4 and `-html`).
+    let mut first_load = || {
+        let result = cell.sink.borrow_mut().lookup(&mut Vec::new());
+        cell.keep(result)
+    };
+    let mut warnings = QueryWarnings::of_posts(&[], None, &mut posts)
+        .with_subject_reads(&query_reads)
+        .with_first_load(
+            (!prefetched).then_some(&mut first_load as &mut dyn FnMut() -> io::Result<()>),
+        );
     let loads = HitLoads::default();
     let gapped_karlin = ancillary.gapped.unwrap_or(KarlinParams {
         lambda: 0.0,
@@ -679,6 +690,13 @@ pub(super) fn print_object(
     prefetch_limit?;
     if prefetches && !prefetched {
         cell.post(&prefetch_warning_of(None));
+    }
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:658-690
+    // The prefetch's first look-up of a subject by its Seq-id builds the OID list of a
+    // database whose constructor did not (`tabular`'s rule).
+    if prefetched {
+        let result = cell.sink.borrow_mut().lookup(&mut Vec::new());
+        cell.keep(result).map_err(|error| cell.error_of(error))?;
     }
     cell.post(&load_texts);
     if psi_task && inputs.iteration.is_err() && !sets.is_empty() {

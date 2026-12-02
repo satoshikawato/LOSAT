@@ -125,7 +125,7 @@ pub(super) fn check(
     out: &mut dyn Write,
     diag: &mut Diag,
 ) -> i32 {
-    report(opened(args, settings, stdin, out).map(drop), diag)
+    report(opened(args, settings, stdin, out, diag).map(drop), diag)
 }
 
 /// The exit status of `run_masks`'s `result`, with what `Run`'s `catch` and the application write
@@ -167,10 +167,15 @@ fn run_masks(
     let masker = seg_masker(window, locut, hicut);
     // A failed write leaves NCBI's stream bad, and the text writers go on silently (exit 0):
     // `out` drops the bytes after the first failed write.
-    let (mut source, mut out) = opened(args, settings, stdin, out)?;
+    let (mut source, mut out) = opened(args, settings, stdin, out, diag)?;
     let mut writer = writer(outfmt, window, locut, hicut);
     let result = (|| {
-        while let Some(record) = source.next_record()? {
+        loop {
+            let next = source.next_record();
+            diag.cerr_lines(source.take_cerr());
+            let Some(record) = next? else {
+                break;
+            };
             post_read_texts::<Failure>(&record.texts, diag)?;
             let masks = seg_masks(&masker, &record.stdaa);
             let mask: Vec<(u32, u32)> = masks
@@ -270,15 +275,16 @@ enum Source<'a> {
 
 // NCBI reference (598d8ae6): c++/src/app/segmasker/segmasker.cpp:152-196
 /// The first steps of `run_masks`, which LOSAT Web's check takes too (`check`; review of WW4c, F1;
-/// line NP WW4f): `-in` opened and its reader made (`reader`), then `-out` opened (`AsOutputFile`,
-/// whose `CArgException` `Run` catches: `file_failure`), and LOSAT Web's refusal of an output that
-/// it does not write (`OpenFiles::create`), as soon as `-out` is opened (windowmasker's place and
-/// words).
+/// line NP WW4f): `-in` opened and its reader made (`reader`; the lines its database reader wrote
+/// to `cerr` go to `diag`), then `-out` opened (`AsOutputFile`, whose `CArgException` `Run`
+/// catches: `file_failure`), and LOSAT Web's refusal of an output that it does not write
+/// (`OpenFiles::create`), as soon as `-out` is opened (windowmasker's place and words).
 fn opened<'a, 'o>(
     args: &Args,
     settings: &ApplicationSettings,
     stdin: &'a mut Cin<'_>,
     out: &'o mut dyn Write,
+    diag: &mut Diag,
 ) -> Result<(Source<'a>, crate::ncbi_app::files::OutputFile<'o>), Failure> {
     let value = |name| args.value(name).expect("a key with a default");
     let source = reader(
@@ -289,6 +295,7 @@ fn opened<'a, 'o>(
         settings.database(),
         stdin,
     )?;
+    diag.cerr_lines(source.take_cerr());
     let out = args.output_file("out", out).map_err(file_failure)?;
     if let Some(reason) = out.refusal() {
         return Err(Failure::Refused(unsupported(reason)));
@@ -341,6 +348,15 @@ fn read_failure(error: std::io::Error) -> Failure {
 // before its start (undefined); makeblastdb writes 0 to 27, and 28 to 127 are bogus letters to
 // SEG in both. Review of line RG item K2, M1.
 impl Source<'_> {
+    /// The lines that the database reader wrote to `cerr` and that were not written yet
+    /// (`MaskBdbReader::take_cerr`); none for FASTA.
+    fn take_cerr(&self) -> Vec<Vec<u8>> {
+        match self {
+            Source::Fasta(_) => Vec::new(),
+            Source::Database(reader) => reader.take_cerr(),
+        }
+    }
+
     fn next_record(&mut self) -> Result<Option<Record>, Failure> {
         match self {
             Source::Fasta(reader) => {

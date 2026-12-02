@@ -1789,7 +1789,41 @@ fn the_record_fill_in_parts_stops_exactly_where_the_appends_pass_the_bound() {
         }
         let total = want.hits.len();
         assert!(total > 0, "{what}: no appends");
-        // Each query offset's appends: the table's hits at it.
+        // Per-wave appends at each query offset: for word size 5 there is one wave; for word sizes
+        // 6 and 7 (`backbone_size > X_WAVE_CELLS`), `x_buckets_waves` processes each wave in order,
+        // stopping in the first wave whose cumulative appends pass `bound`.
+        let header = XHeader::new(word).expect("header");
+        let wave_letters = x_wave_letters(&header, X_WAVE_CELLS);
+        let wave_count = header.alphabet.div_ceil(wave_letters);
+        let waves_at: Vec<Vec<usize>> = (0..wave_count)
+            .map(|w| {
+                let wave = x_bucket_wave(w, wave_letters, &header);
+                let lo = want.starts[wave.cells.start] as usize;
+                let hi = want.starts[wave.cells.end] as usize;
+                let mut at = vec![0usize; letters];
+                for &hit in &want.hits[lo..hi] {
+                    at[hit as usize] += 1;
+                }
+                at
+            })
+            .collect();
+        let waves_made_in_order = |runs: &[Vec<usize>], bound: usize| -> Option<usize> {
+            let mut prior = 0usize;
+            for wave_at in &waves_at {
+                let wave_total: usize = wave_at.iter().sum();
+                if prior + wave_total <= bound {
+                    prior += wave_total;
+                    continue;
+                }
+                return x_appends_made_in_order(wave_at, runs, bound - prior).map(|m| prior + m);
+            }
+            None
+        };
+        let first_nonempty_wave = waves_at
+            .iter()
+            .find(|w| w.iter().any(|&c| c > 0))
+            .expect("at least one non-empty wave");
+        // Each query offset's total appends across all waves.
         let mut at = vec![0usize; letters];
         for &hit in &want.hits {
             at[hit as usize] += 1;
@@ -1802,7 +1836,7 @@ fn the_record_fill_in_parts_stops_exactly_where_the_appends_pass_the_bound() {
         );
         assert_eq!(
             made,
-            x_first_appends(&at, &one[0]),
+            x_first_appends(first_nonempty_wave, &one[0]),
             "{what}, one part, bound 0: the appends made"
         );
         let mut stopped_seen = 0;
@@ -1818,7 +1852,10 @@ fn the_record_fill_in_parts_stops_exactly_where_the_appends_pass_the_bound() {
                 most < total,
                 "{what}, {parts} parts: one run makes the appends"
             );
-            let firsts: usize = runs.iter().map(|run| x_first_appends(&at, run)).sum();
+            let firsts: usize = runs
+                .iter()
+                .map(|run| x_first_appends(first_nonempty_wave, run))
+                .sum();
             assert!(
                 firsts < total,
                 "{what}, {parts} parts: each run makes its appends at one query offset"
@@ -1852,7 +1889,18 @@ fn the_record_fill_in_parts_stops_exactly_where_the_appends_pass_the_bound() {
                     }
                 }
             }
-            let stopped = x_bound_stopped_by_another_run(&at, &runs);
+            let stopped = {
+                let mut found = None;
+                let mut prior = 0usize;
+                for wave_at in &waves_at {
+                    if let Some(b) = x_bound_stopped_by_another_run(wave_at, &runs) {
+                        found = Some(prior + b);
+                        break;
+                    }
+                    prior += wave_at.iter().sum::<usize>();
+                }
+                found
+            };
             stopped_seen += usize::from(stopped.is_some());
             for bound in [0, most.saturating_sub(1), most].into_iter().chain(stopped) {
                 let what = format!(
@@ -1866,12 +1914,12 @@ fn the_record_fill_in_parts_stops_exactly_where_the_appends_pass_the_bound() {
                 );
                 assert_eq!(
                     Some(made),
-                    x_appends_made_in_order(&at, &runs, bound),
+                    waves_made_in_order(&runs, bound),
                     "{what}: the appends made"
                 );
             }
             assert!(
-                x_appends_made_in_order(&at, &runs, most).is_some_and(|made| made < total),
+                waves_made_in_order(&runs, most).is_some_and(|made| made < total),
                 "{what}, {parts} parts in order: the runs make the appends at a run's most"
             );
         }

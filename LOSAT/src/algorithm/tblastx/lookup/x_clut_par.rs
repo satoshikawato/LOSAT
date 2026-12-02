@@ -213,12 +213,8 @@ const X_OFFSET_SPAN: i64 = 1 << 16;
 /// The widest stripe: 2^16 cells.
 const X_MAX_STRIPE_SHIFT: usize = 16;
 
-// No NCBI counterpart: the order of the build's work (item SC9i of line NP, module header).
-/// The cells of a wave, about: a backbone's waves are the most of `ceil(backbone_size /
-/// X_WAVE_CELLS)` with as many last letters each (`x_wave_letters`): one wave for word size 5's
-/// 15^5 + 1 cells, 8 waves of 2 letters (1,518,750 cells) for word size 6's 15^6 + 1, 10 of one
-/// letter (10^6 cells) for word size 7's 10^7 + 1.
-const X_WAVE_CELLS: usize = 1 << 20;
+// `X_WAVE_CELLS`, `x_top_cells` and `x_wave_letters` live in `x_clut_direct.rs` (shared by the
+// record fill and the parallel flat builder).
 
 /// A contiguous run of the query offsets.
 struct XChunk {
@@ -870,7 +866,7 @@ const X_GANG_SPINS: u32 = 1 << 10;
 /// caller's stack, outlives every call of it. The waits cannot deadlock: an item runs no job of the
 /// pool and depends only on its inputs, and a helper waits for nothing but the caller's next pass or
 /// the end; a helper that starts after the end does nothing.
-struct XGang {
+pub(super) struct XGang {
     threads: usize,
     slot: Mutex<XGangSlot>,
     /// The helpers sleep on it for a pass or the end.
@@ -1006,7 +1002,7 @@ impl XGang {
     /// results of `item(scratch, i)` for i in 0..items, in order, each task with its own `scratch`
     /// (`init`). After the `last` pass the helpers end at once (they wait for no next pass, and the
     /// end does not wake them).
-    fn pass<S, R: Send + Sync>(
+    pub(super) fn pass<S, R: Send + Sync>(
         &self,
         items: usize,
         last: bool,
@@ -1092,7 +1088,7 @@ impl Drop for XGangClose<'_> {
 // No NCBI counterpart: scheduling only (item SC9i of line NP, `XGang`).
 /// `body` with a gang of `threads - 1` helpers of the current pool, closed when `body` returns or
 /// unwinds.
-fn x_with_gang<R: Send>(threads: usize, body: impl FnOnce(&XGang) -> R + Send) -> R {
+pub(super) fn x_with_gang<R: Send>(threads: usize, body: impl FnOnce(&XGang) -> R + Send) -> R {
     let gang = XGang::new(threads);
     let gang = &gang;
     rayon::scope(move |scope| {
@@ -1912,19 +1908,6 @@ fn x_flat_appends_on<S: CompressedScores, H: XQueryOffset>(
 
 // No NCBI counterpart: the order of the build's work (item SC9i of line NP, module header).
 /// The cells of one last letter: `A^(word_length - 1)`.
-fn x_top_cells(header: &XHeader) -> usize {
-    (header.backbone_size - 1) / header.alphabet
-}
-
-// No NCBI counterpart: the order of the build's work (item SC9i of line NP, module header).
-/// The last letters of a wave: as many as make `ceil(backbone_size / wave_cells)` waves, or the
-/// fewest waves with that many letters each.
-fn x_wave_letters(header: &XHeader, wave_cells: usize) -> usize {
-    header
-        .alphabet
-        .div_ceil(header.backbone_size.div_ceil(wave_cells.max(1)))
-}
-
 // No NCBI counterpart: the order of the build's work (item SC9i of line NP, module header).
 /// Wave `wave` of the waves of `letters` last letters each (the last wave fewer), its stripes
 /// 2^shift cells from its first.

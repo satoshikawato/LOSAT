@@ -838,7 +838,7 @@ pub(crate) fn object_str_match(a: &[u8], b: &[u8]) -> bool {
 /// (`ncbi_str::string_to_int8` with no flags: no spaces, and the string ends at a 0 byte;
 /// `NoThrow` gives 0 with `errno` set for an error, which is `e_Str`), without a `+` or leading
 /// zeros; a 0 only as the whole string.
-fn object_id_number(tag: &ObjectId) -> Option<i64> {
+pub(crate) fn object_id_number(tag: &ObjectId) -> Option<i64> {
     match tag {
         ObjectId::Id(id) => Some(i64::from(*id)),
         ObjectId::Str(text) => str_number(text),
@@ -1062,7 +1062,7 @@ fn sortable_parts(tag: &Dbtag) -> impl Iterator<Item = SortablePart<'_>> {
 }
 
 /// ASCII case-insensitive byte comparison (`NStr::CompareNocase`, ncbistr.cpp:198-216).
-fn cmp_nocase(a: &[u8], b: &[u8]) -> std::cmp::Ordering {
+pub(crate) fn cmp_nocase(a: &[u8], b: &[u8]) -> std::cmp::Ordering {
     a.iter()
         .map(u8::to_ascii_lowercase)
         .cmp(b.iter().map(u8::to_ascii_lowercase))

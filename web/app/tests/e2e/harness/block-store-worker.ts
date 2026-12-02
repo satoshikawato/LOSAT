@@ -68,8 +68,11 @@ async function runMemory(): Promise<CaseResult[]> {
 scope.onmessage = (event) => {
   const message = event.data;
   if (message.type === 'done') {
-    waiting.get(message.id)?.();
+    // The page echoes back an id this worker sent: call only a resolver that waits for it
+    // (CodeQL js/unvalidated-dynamic-method-call).
+    const resolve = waiting.get(message.id);
     waiting.delete(message.id);
+    if (typeof resolve === 'function') resolve();
     return;
   }
   // The memory store makes itself full (its capacity): only the OPFS store needs the page's quota.

@@ -86,6 +86,13 @@ Databases (the `.pjs`/`.njs` metadata, with the build's paths and dates, are dro
   mapping PIGs 1001, 1002, 1005 and 2147483649 (>= 2^31) to OIDs 0, 2, 5 and 10, leaving the other OIDs without
   a PIG; `gpx` is `gp` again with its `.ppd` 64 zero bytes longer than its index says (uninitialised PIG ISAM).
   `q_bx.fna` is `q.faa` back-translated (BLASTX).
+  `qbad.faa` (item O-4 of line RG-F3) is a query with residues NCBI's reader ignores, then `q.faa`'s
+  first: its reader messages before or after the alias files' id-list lines (rows db.aff.*.bad).
+  `dtq.fna` (the same item) is a nucleotide query with digits among its bases that hits `delta/deltatest`
+  (rpstblastn rows db.aff.rpstbn.*); `dte.faa` one query without letters (rows db.aff.rps.*.e.*).
+  `xbq.faa` and `xbq.fna` (the same item) start with two queries of one residue letter (X, N) that NCBI warns about
+  and does not search, then one or two valid queries; `xbo.faa` and `xbo.fna` hold only the two invalid ones (rows
+  db.aff.*.xb.* and db.aff.*.x1.*: the alias line comes with the first batch NCBI searches, none if no batch is).
 
 The list files and alias files are written below (`LISTS`, `ALIASES`). The rows of the -db manifests
 that use them are db.il.*; the blastdbcmd cases A272 on (D/fixtures/make_d1c_blastdbcmd.py).
@@ -103,7 +110,7 @@ SOURCES = {"g.faa", "g.map", "n.fna", "n.map", "q.faa", "nq.fna", "tz.faa", "pz.
            "cv1.faa", "ln.faa", "ln.map", "lnq.faa", "lx.faa", "lx.map", "lx2.map", "lxq.faa", "lt.faa", "lt.map",
            "ltq.faa", "lnn.fna", "lnn.map", "lnnq.fna", "lnnq.faa", "lr.faa", "ls.faa", "lrq.faa", "lrqw.faa",
            "pw.faa", "nw.fna", "pwq.faa", "pwq.fna", "pwk.faa", "lnq2.faa", "x1.faa", "x1.map",
-           "xw.faa"}
+           "xw.faa", "qbad.faa", "dtq.fna", "dte.faa", "xbq.faa", "xbo.faa", "xbq.fna", "xbo.fna"}
 
 # An absolute path that is not a file: printed as it is, the same on every machine.
 MISSING = "/losat-idlist-fixture-missing/none.txt"
@@ -184,6 +191,13 @@ LISTS = {
     "sq_d.txt": b"np_000103.1\nn9_mouse\n# a comment\n>NP_000118\n",
     "sq_empty.txt": b"",
     "sq_n.txt": b"NM_000203.1\nab000207.1\n",
+    # Item O-4 of line RG-F3: a token NCBI's text reader drops (two form feeds) among sq_a.txt's
+    # and sq_n.txt's ids: NCBI writes `WARNING:  <token> is not a valid seqid string.` with
+    # `cerr` at each build of the OID list and filters by the other ids.
+    "sq_ff.txt": b"NP_000103.1\n\x0c\x0c\nP10102.1\nloc7\nNP_000118.1\n",
+    "sq_nff.txt": b"NM_000203.1\n\x0c\x0c\nab000207.1\n",
+    # The same token among three of the RPS database delta/deltatest's ids (dt_sqff, dt_sqffn).
+    "dt_ff.txt": b"gnl|CDD|29117\n\x0c\x0c\ngnl|CDD|200983\ngnl|CDD|197513\n",
     # For cv0 and cv1: lcl|cdd:5 simplifies to cdd:5 for cv0, and again to gnl|cdd|5 for cv1 (each
     # volume's translation simplifies the list again); lcl|cdd:6 likewise.
     "cv_sq.txt": b"lcl|cdd:5\nlcl|cdd:6\nNP_000302.1\n",
@@ -274,6 +288,17 @@ ALIASES = {
     "g4_sq.pal": "TITLE sq a\nDBLIST g4\nSEQIDLIST sq_a.txt\n",
     "g4_sqc.pal": "TITLE sq fasta forms\nDBLIST g4\nSEQIDLIST sq_c.txt\n",
     "g4_sqd.pal": "TITLE sq lower case\nDBLIST g4\nSEQIDLIST sq_d.txt\n",
+    # O-4: sq_ff.txt over g4 and g, with the totals scan (the constructor builds the OID list) and
+    # with NSEQ and LENGTH (the first use builds it); over n4.
+    "g4_sqff.pal": "TITLE sq ff v4\nDBLIST g4\nSEQIDLIST sq_ff.txt\n",
+    "g4_sqffn.pal": "TITLE sq ff v4 n\nDBLIST g4\nSEQIDLIST sq_ff.txt\nNSEQ 4\nLENGTH 1500\n",
+    "g_sqff.pal": "TITLE sq ff v5\nDBLIST g\nSEQIDLIST sq_ff.txt\n",
+    "g_sqffn.pal": "TITLE sq ff v5 n\nDBLIST g\nSEQIDLIST sq_ff.txt\nNSEQ 4\nLENGTH 1500\n",
+    "n4_sqff.nal": "TITLE sq n ff v4\nDBLIST n4\nSEQIDLIST sq_nff.txt\n",
+    "n4_sqffn.nal": "TITLE sq n ff v4 n\nDBLIST n4\nSEQIDLIST sq_nff.txt\nNSEQ 4\nLENGTH 3000\n",
+    # Over the RPS database delta/deltatest (rpsblast, rpstblastn, deltablast's -rpsdb), both forms.
+    "dt_sqff.pal": "TITLE dt ff\nDBLIST ../delta/deltatest\nSEQIDLIST dt_ff.txt\n",
+    "dt_sqffn.pal": "TITLE dt ff n\nDBLIST ../delta/deltatest\nSEQIDLIST dt_ff.txt\nNSEQ 3\nLENGTH 1092\n",
     "g4_sqe.pal": "TITLE sq empty\nDBLIST g4\nSEQIDLIST sq_empty.txt\n",
     "g4_sqm.pal": f"TITLE sq missing\nDBLIST g4\nSEQIDLIST {MISSING}\n",
     "g4_gs.pal": "TITLE gi b and sq a\nDBLIST g4\nGILIST gi_b.txt\nSEQIDLIST sq_a.txt\n",

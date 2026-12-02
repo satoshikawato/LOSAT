@@ -537,11 +537,12 @@ impl Batches<'_> {
             run_local(command, inputs, &mut outputs, &mut self.start)
         };
         // The run's own messages come once, with the first batch, after the start's.
-        let mut bytes = diagnostics.bytes;
-        if self.searched_one {
-            bytes.drain(..observer.queries_begin.unwrap_or(0));
-        }
-        let mut bytes = self.log.route(bytes);
+        let start = match self.searched_one {
+            true => observer.queries_begin.unwrap_or(0),
+            false => 0,
+        };
+        let (bytes, cerr) = diagnostics.since(start);
+        let mut bytes = self.log.route(bytes, &cerr);
         if !self.searched_one {
             bytes.splice(0..0, std::mem::take(&mut self.start_messages));
         }

@@ -288,6 +288,10 @@ pub struct Outcome {
 pub(super) struct CountingWriter {
     pub(super) bytes: Vec<u8>,
     pub(super) position: Arc<AtomicUsize>,
+    /// Where `bytes` holds texts that NCBI inserts into `cerr` itself
+    /// (`ostream::writing_cerr`), in order: a run's gathered messages keep them apart from its
+    /// posts (`RunLog::route`).
+    cerr: Vec<Range<usize>>,
 }
 
 impl CountingWriter {
@@ -295,12 +299,33 @@ impl CountingWriter {
         Self {
             bytes: Vec::new(),
             position: Arc::new(AtomicUsize::new(0)),
+            cerr: Vec::new(),
         }
+    }
+
+    /// The bytes from `start` on, and where their `cerr` texts are (`cerr`, counted from `start`).
+    pub(super) fn since(mut self, start: usize) -> (Vec<u8>, Vec<Range<usize>>) {
+        let start = start.min(self.bytes.len());
+        self.bytes.drain(..start);
+        let cerr = self
+            .cerr
+            .into_iter()
+            .filter(|range| range.end > start)
+            .map(|range| range.start.max(start) - start..range.end - start)
+            .collect();
+        (self.bytes, cerr)
     }
 }
 
 impl Write for CountingWriter {
     fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        let at = self.bytes.len();
+        if crate::report::ostream::writing_cerr() && !data.is_empty() {
+            match self.cerr.last_mut() {
+                Some(last) if last.end == at => last.end += data.len(),
+                _ => self.cerr.push(at..at + data.len()),
+            }
+        }
         self.bytes.extend_from_slice(data);
         self.position.fetch_add(data.len(), Ordering::SeqCst);
         Ok(data.len())

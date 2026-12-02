@@ -296,7 +296,7 @@ pub fn effective_lengths(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SubjectNumbers {
     /// The total length of the statistics (blast_setup.c:908-911): `STATS_TOTLEN` or
-    /// `BlastSeqSrcGetTotLen` (`SeqDb::statistics_numbers`), the sum of a FASTA set's records.
+    /// `BlastSeqSrcGetTotLen` (`SeqDb::statistics`), the sum of a FASTA set's records.
     pub total: i64,
     /// The number of sequences of the statistics (blast_setup.c:925-928), NCBI's `Int4`:
     /// `STATS_NSEQ` or `GetNumSeqs`, 0 for an alias file's `NSEQ 0` and negative for a negative

@@ -784,6 +784,28 @@ pub fn check_makeblastdb(words: &[&str]) -> Result<(), String> {
     Err(String::from_utf8_lossy(&err).into_owned())
 }
 
+/// What a run of the tool `program` (`windowmasker`, `blast_formatter`, `makeblastdb`,
+/// `dustmasker`, `segmasker` or `convert2blastmask`) with `words` (the command line after the
+/// tool's name) prints in place of its run, on its standard output (`ncbi_app::prints`):
+/// `"version"` or `"help"`; `None` for words that run or that the reader refuses, and for a program
+/// that is not one of these tools. Read from the words alone: the start cannot see the run's files,
+/// and a run whose configuration fails to load (a `-conffile` that it does not find or cannot read)
+/// ends with that error before the reader, where this says `"help"`. LOSAT Web's *start* of a
+/// tool's argv (`losat_web2_start`, docs/web/abi_v2.md §4; line WQA WSR-B2, 2026-12-01).
+pub fn tool_prints(program: &str, words: &[&str]) -> Option<&'static str> {
+    let tool: &crate::ncbi_app::Tool = match program {
+        "windowmasker" => &crate::windowmasker::TOOL,
+        "blast_formatter" => &crate::blast_formatter::TOOL,
+        "makeblastdb" => crate::cli::reader::tool("makeblastdb")?,
+        "dustmasker" => &crate::dustmasker::TOOL,
+        "segmasker" => &crate::segmasker::TOOL,
+        "convert2blastmask" => &crate::convert2blastmask::TOOL,
+        _ => return None,
+    };
+    let words: Vec<OsString> = words.iter().map(OsString::from).collect();
+    crate::ncbi_app::prints(tool, &words)
+}
+
 // The checks of the options alone, without the inputs (the `validate` of ABI v2), and BLASTN's
 // effective values of the options (the defaults that `describe` shows).
 pub use crate::algorithm::blastn::coordination::{

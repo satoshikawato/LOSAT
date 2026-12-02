@@ -120,7 +120,7 @@ pub(super) fn search_rounds(
                 outputs.diagnostics.write_all(warnings)?;
                 write_stop_request()?;
                 super::write_request_posts(args, &mut *outputs.diagnostics)?;
-                delta.open_domain_side(&mut *outputs.diagnostics)?;
+                delta.open_domain_side(&mut *outputs.diagnostics, args.archive.as_ref())?;
                 return Err(batches.stop.expect("stop").1);
             }
             // The prologs of the first report, then the request of a batch that NCBI made a query
@@ -1220,9 +1220,26 @@ fn search_delta_batch(
     let mut held = Vec::with_capacity(ids.len() * results.count);
     let mut cdd_queries_out = Vec::with_capacity(ids.len());
     let mut first_pssm = None;
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:93-150
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
+    // `CDeltaBlast::Run` makes the search's first request of `-db`'s OIDs after the domain
+    // search and the PSSMs, before the application formats the batch: NCBI's lines of the alias
+    // files' id lists where it builds the OID list there (`search_start_posts`) come before the
+    // first domain section of `-show_domain_hits` (taken here, before the rounds' calls take
+    // them; NCBI 2.17.0 probes `dlsdb`, `dlsdt`, `dlsdq2` of item O-4 of line RG-F3).
+    let start_posts = domain_reports
+        .as_ref()
+        .and(subject_source.database())
+        .map(|database| crate::algorithm::common::database::search_start_posts(database.seqdb()));
     for (index, domains) in domains.iter().enumerate() {
         let query = batch_queries.start + index;
-        let cdd = delta.cdd_pssm(args, &plan.request, &cdd_queries[index], domains)?;
+        let cdd = delta.cdd_pssm(
+            args,
+            &plan.request,
+            &cdd_queries[index],
+            domains,
+            &mut *outputs.diagnostics,
+        )?;
         let mut current = cdd.pssm;
         // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:328-353
         // NCBI saves the batch's first PSSM only (`SavePssmToFile` of the first query's), its
@@ -1347,6 +1364,9 @@ fn search_delta_batch(
     // domain database, whose RPS step takes the query's hit list of the batch's domain search
     // (`BlastpReports::domain_results`): NCBI formats the results of that search
     // (`CDeltaBlast::GetDomainResults`), which `CDeltaBlast::Run` has made by now.
+    if let Some(posts) = start_posts {
+        posts.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
+    }
     let mut domain_held = Vec::with_capacity(sections * ids.len());
     if let Some(domain) = domain_reports.as_ref() {
         for (index, domains) in domains.iter().enumerate() {

@@ -983,6 +983,15 @@ textarea {
   margin: 4px 0;
 }
 
+/* `Make database` (line WUX, WUX-1b): the button and its "?", or the run's status and Cancel, on one line. */
+.make-db-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin: 4px 0;
+}
+
 .source-head {
   display: flex;
   flex-wrap: wrap;

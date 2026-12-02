@@ -1212,6 +1212,7 @@ fn open_with_taxdb(name: &str, taxdb: Option<&str>, cwd: &std::path::Path) -> Bl
             db_len_total: db.total_length() as i64,
             db_num_seqs: db.num_seqs() as i32,
         },
+        statistics: db.statistics().unwrap(),
         db,
         name: name.as_bytes().to_vec(),
         taxdb: shared::TaxdbRun::default(),

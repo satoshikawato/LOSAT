@@ -6,6 +6,7 @@ import type { BlastFormatterDraft } from '../application/blast-formatter-draft';
 import type { Coordinator, MadeDatabase, MaskDataHandover, SessionArchiveEntry, SessionCountsEntry } from '../application/coordinator';
 import type { SearchDraft } from '../application/draft';
 import type { CountsLoader } from '../application/counts';
+import type { SubjectDatabase } from '../application/subject-database';
 import type { ExampleLoader } from '../application/examples';
 import type { MakeblastdbDraft } from '../application/makeblastdb-draft';
 import type { MaskingDraft } from '../application/masking-draft';
@@ -36,6 +37,7 @@ const props = defineProps<{
   makeblastdbDraft: MakeblastdbDraft;
   examples: ExampleLoader;
   counts: CountsLoader;
+  subjectDatabase: SubjectDatabase;
   results: ResultsBrowser;
   attention: Attention;
   availability: Availability;
@@ -185,7 +187,7 @@ async function formatArchiveFromRun(entry: SessionArchiveEntry): Promise<void> {
 async function useAsDatabase(made: MadeDatabase): Promise<void> {
   props.draft.setProgram(made.kind === 'nucleotide' ? 'blastn' : 'blastp');
   tab.value = 'search';
-  await props.draft.setSubjectDatabaseFiles(made.files, made.names, { made: true });
+  await props.draft.setSubjectDatabaseFiles(made.files, made.names, { madeBy: made.runNumber });
   await nextTick();
   searchPanel.value?.focusDatabase();
 }
@@ -194,7 +196,7 @@ async function useAsDatabase(made: MadeDatabase): Promise<void> {
 async function useAsRepeatsDatabase(made: MadeDatabase): Promise<void> {
   props.draft.setProgram('blastn');
   tab.value = 'search';
-  await props.draft.setFilteringDbFiles(made.files, made.names, { made: true });
+  await props.draft.setFilteringDbFiles(made.files, made.names, { madeBy: made.runNumber });
   await nextTick();
   await searchPanel.value?.focusFilteringDb();
 }
@@ -310,6 +312,7 @@ onUnmounted(() => {
         :draft="draft"
         :examples="examples"
         :counts="counts"
+        :subject-database="subjectDatabase"
         :attention="attention"
         :attention-state="attentionState"
         @submitted="openResults"

@@ -596,7 +596,7 @@ THE SOFTWARE.
 ~~~~
 
 ================================================================================
-clap 4.6.7
+clap 4.6.9
 License: MIT OR Apache-2.0 (used under MIT)
 Repository: https://github.com/clap-rs/clap
 Linked into: losat CLI (WASI targets: WASI, WASI threads); LOSAT Web (both reactors)
@@ -1443,7 +1443,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-jiff 0.2.46
+jiff 1.0.2
 License: Unlicense OR MIT (used under MIT)
 Repository: https://github.com/BurntSushi/jiff
 Linked into: losat CLI (Linux x86-64, Linux aarch64, macOS aarch64, macOS x86-64, WASI, WASI threads); pylosat wheel (Linux x86-64, Linux aarch64, macOS aarch64, macOS x86-64); LOSAT Web (both reactors)
@@ -1473,7 +1473,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ================================================================================
-jiff-core 0.1.8
+jiff-core 1.0.2
 License: Unlicense OR MIT (used under MIT)
 Repository: https://github.com/BurntSushi/jiff
 Linked into: losat CLI (Linux x86-64, Linux aarch64, macOS aarch64, macOS x86-64, WASI, WASI threads); pylosat wheel (Linux x86-64, Linux aarch64, macOS aarch64, macOS x86-64); LOSAT Web (both reactors)

@@ -17,7 +17,6 @@ use std::sync::Arc;
 
 use crate::report::db_subject::{HitLoad, ParsedSubject};
 use crate::seqdb::DbSequence;
-use crate::seqid::ParsedSeqId;
 
 /// The holder's Bioseq as the writers read it for one subject: one per (holder, B-line, Seq-align
 /// id), made where the program reads its reported subjects; the program reads the holder's
@@ -33,29 +32,19 @@ pub struct ShownBioseq {
 
 impl ShownBioseq {
     /// The Bioseq of the holder whose record is `holder_record` (its own record as the reports
-    /// read it, of sequence `holder`), loaded by its line `line`, for the Seq-align id
-    /// `alignment_id`. `Err` as [`ParsedSubject::shown_by`]'s.
+    /// read it, of sequence `holder`), loaded by its line `line`, for the Seq-align id of the
+    /// subject `subject` (its own record). `Err` as [`ParsedSubject::shown_by`]'s.
     pub fn new(
         holder_record: &ParsedSubject,
         holder: DbSequence,
         line: usize,
-        alignment_id: &ParsedSeqId,
+        subject: &ParsedSubject,
     ) -> Result<Self, String> {
-        let record = ParsedSubject::shown_by(holder_record, line, alignment_id)?;
+        let record = ParsedSubject::shown_by(holder_record, line, subject)?;
         Ok(Self {
             record: Arc::new(record),
             holder,
         })
-    }
-
-    /// This Bioseq written for the database sequence `own`, whose masks stay under the first
-    /// Seq-id of its own header ([`ParsedSubject::owned_by`]).
-    pub fn owned_by(self, own: &ParsedSubject) -> Self {
-        let record = Arc::unwrap_or_clone(self.record).owned_by(own);
-        Self {
-            record: Arc::new(record),
-            holder: self.holder,
-        }
     }
 
     /// This Bioseq whose description line (outfmt 0 to 4) writes the title of the holder's line

@@ -1129,8 +1129,8 @@ impl BlastnDatabase {
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqinfosrc_seqdb.cpp:121-133
     /// The stored masks of database sequence `ordinal` for the algorithm `algo_id`, in the order
     /// they are stored (`[start, end)`), which the reports of a masked search show in lowercase
-    /// where they meet an HSP, by NCBI's Seq-id (`pairwise::Rows`); `masks` is the reports' block
-    /// buffer.
+    /// where they meet an HSP (read by `db_mask_search::DbRowMasks`, which wraps
+    /// `shown_db_subject_masks`); `masks` is the reports' block buffer.
     pub(super) fn display_masks(
         &self,
         ordinal: u32,
@@ -2187,7 +2187,7 @@ fn pairwise_read_order<'p>(
     )
 }
 
-/// The subjects of the query report of `hit_list` for `HitLoads::of` where the run's formats
+/// The subjects of the query report of `hit_list` for `HitLoads::of_call` where the run's formats
 /// are pairwise (`pairwise`: how its report reads them, with `after` a pairwise one): the
 /// report's reads (`pairwise_read_order`, with `query_offset` and `ungapped` matching the
 /// writer). `None` otherwise (the HSP lists' order).
@@ -2220,9 +2220,10 @@ fn pairwise_keys<'p>(
 /// (`pairwise_keys`, with `placements` from `first_query` and `ungapped`); `before`: the loads of
 /// the run's record and of the calls before
 /// (`RunLoads::loads`), whose last report is of the batch that `before` names
-/// (`TaxdbRun::loads_before`), in whose scope these reports read.
+/// (`TaxdbRun::loads_before`), in whose scope these reports read. The lines of a holder that no
+/// report names are read from `db` (`shared::holder_lines`).
 fn report_loads(
-    run: &crate::report::db_subject::RunLoads,
+    (run, db): (&crate::report::db_subject::RunLoads, &SeqDb),
     titles: &DatabaseTitles,
     (hit_lists, prefetch_fails): (&[Option<BlastnHitList>], bool),
     (pairwise, before): (
@@ -2239,7 +2240,7 @@ fn report_loads(
         prefetch_fails,
     };
     run.loads(
-        before,
+        (before, &|holder| shared::holder_lines(db, holder)),
         hit_lists.iter().enumerate().map(|(query, hit_list)| {
             let parsed = |oid: u32| titled_parsed(titles, oid as usize);
             let keys = pairwise_keys(
@@ -2354,7 +2355,7 @@ impl QueryFetches<'_> {
                 // The batch is recorded after its texts here (`BlastnDatabase::note_written`).
                 let before = self.database.taxdb.loads_before(Some(first));
                 let loads = report_loads(
-                    self.run,
+                    (self.run, &self.database.db),
                     self.titles,
                     (shown, prefetch_fails),
                     (self.pairwise, before),
@@ -2438,13 +2439,14 @@ pub(super) fn reports_unchanged_by_load_throws(output_formats: &[BlastnOutputFor
 }
 
 /// What the reports of `hit_lists` (final hit lists by query, in the order of the reports; the
-/// subjects named by `key`, an ordinal id or a rank) do at each subject's `Hit` (`HitLoads::of`,
+/// subjects named by `key`, an ordinal id or a rank) do at each subject's `Hit` (`HitLoads::of_call`,
 /// the one answer): `prefetch` tells by query whether its batch loads one by one
 /// (`BatchPrefetch::report_read`), `parsed` gives the subject with parsed Seq-ids of a
 /// key; the `Hit`s are those that `blast_xml::write_blastn_xml` makes, or the pairwise reports'
 /// reads (`pairwise`: how they read them, `pairwise_keys`), after the loads `before`
 /// (`HitLoads::of_noted`, with the walk's `m_Ids` for the record of the stream's batch,
-/// `BlastnDatabase::note_written`).
+/// `BlastnDatabase::note_written`); the lines of a holder that no report names are read from
+/// `db` (`shared::holder_lines`).
 pub(super) fn hit_loads<'p>(
     hit_lists: &[Option<BlastnHitList>],
     prefetch: &shared::BatchPrefetch,
@@ -2454,7 +2456,7 @@ pub(super) fn hit_loads<'p>(
     ),
     placements: &crate::blastinput::seq_range::Placements,
     ungapped: bool,
-    before: crate::report::db_subject::LoadsBefore,
+    (before, db): (crate::report::db_subject::LoadsBefore, &SeqDb),
     parsed: impl Fn(usize) -> Option<&'p ParsedSubject>,
 ) -> (HitLoads, Option<crate::report::db_subject::WalkIds>) {
     let lists = |query: usize| {
@@ -2489,7 +2491,10 @@ pub(super) fn hit_loads<'p>(
         }),
         &parsed,
         |query, list| most_identities(&lists(query)[list]),
-        &crate::report::db_subject::CallReads::default(),
+        (
+            &crate::report::db_subject::CallReads::default(),
+            &|holder| shared::holder_lines(db, holder),
+        ),
     )
 }
 
@@ -2593,7 +2598,10 @@ pub(super) fn reported_subjects(
         (after, pairwise),
         placements,
         !gapped,
-        recorded.with_calls_before(database.taxdb.unrecorded_calls()),
+        (
+            recorded.with_calls_before(database.taxdb.unrecorded_calls()),
+            &database.db,
+        ),
         |ordinal| titled_parsed(titles, ordinal),
     );
     // The stream's batch is noted after this walk of its loads, which tells their order and the

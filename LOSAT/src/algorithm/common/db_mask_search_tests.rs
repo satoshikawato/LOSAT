@@ -31,18 +31,25 @@ fn hard_masked_residues_are_x() {
 #[test]
 fn shown_masks_meet_the_closed_range_of_an_hsp() {
     let masks = [(10, 20), (21, 30), (5, 5), (0, 2), (40, 50)];
-    let shown = |ranges: &[(usize, usize)]| -> Vec<(usize, usize)> {
-        shown_subject_masks(&masks, ranges).collect()
-    };
     assert_eq!(
-        shown(&[(2, 10)]),
+        shown_subject_masks(&masks, &[(2, 10)]),
         [(10, 20)],
         "a mask starting at the HSP's end"
     );
-    assert_eq!(shown(&[(1, 10)]), [(10, 20), (0, 2)], "in the order stored");
-    assert_eq!(shown(&[(30, 35)]), [(21, 30)].repeat(0));
-    assert_eq!(shown(&[(29, 35), (45, 46)]), [(21, 30), (40, 50)]);
-    assert!(shown(&[]).is_empty());
+    assert_eq!(
+        shown_subject_masks(&masks, &[(1, 10)]),
+        [(10, 20), (0, 2)],
+        "in the order stored"
+    );
+    assert_eq!(
+        shown_subject_masks(&masks, &[(30, 35)]),
+        [(21, 30)].repeat(0)
+    );
+    assert_eq!(
+        shown_subject_masks(&masks, &[(29, 35), (45, 46)]),
+        [(21, 30), (40, 50)]
+    );
+    assert!(shown_subject_masks(&masks, &[]).is_empty());
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:221-311
@@ -229,8 +236,8 @@ fn row(
 fn rows_show_the_masks_of_their_seq_id() {
     let stored: [Vec<(u32, u32)>; 3] = [vec![(150, 190)], vec![(0, 30), (300, 320)], vec![(5, 9)]];
     let keys = |rank: u32| match rank {
-        0 | 1 => (None, b"p5".to_vec()),
-        _ => (None, b"p6".to_vec()),
+        0 | 1 => (b"p5".to_vec(), b"p5".to_vec()),
+        _ => (b"p6".to_vec(), b"p6".to_vec()),
     };
     let hits = [
         row(0, 1, 21, 380),
@@ -240,7 +247,7 @@ fn rows_show_the_masks_of_their_seq_id() {
         row(1, 1, 100, 120),
     ];
     let shown = shown_db_subject_masks(
-        &hits,
+        row_subject_ranges(&hits),
         |rank| stored.get(rank as usize).map(Vec::as_slice),
         keys,
     );
@@ -254,9 +261,9 @@ fn rows_show_the_masks_of_their_seq_id() {
     assert_eq!(shown.get(&(1, 0)), Some(&vec![(150, 189)]));
     assert_eq!(shown.get(&(1, 1)), Some(&vec![(150, 189)]));
     // Ranks without a shared Seq-id: each its own (the BL_ORD_ID key of each OID).
-    let own = |rank: u32| (None, vec![rank as u8]);
+    let own = |rank: u32| (vec![rank as u8], vec![rank as u8]);
     let shown = shown_db_subject_masks(
-        &hits[..2],
+        row_subject_ranges(&hits[..2]),
         |rank| stored.get(rank as usize).map(Vec::as_slice),
         own,
     );
@@ -264,72 +271,79 @@ fn rows_show_the_masks_of_their_seq_id() {
     assert_eq!(shown.get(&(0, 0)), Some(&vec![(150, 189)]));
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/api/seqinfosrc_seqdb.cpp:115-116
-// (cited at `subject_id_keys`)
-// A sequence whose first Seq-id is not its Seq-align id (a GI after another Seq-id) keeps its
-// masks under the first Seq-id, which its rows do not read: they show none. A sequence of another
-// database whose Seq-align id is that Seq-id reads the later of the two in the rows' order. The
-// HSPs' subject ranges `[offset, end)` (BLASTN's rows) give what the rows' 1-based ranges give.
+// Line DBID hr2dl, D-13 (cited at `DbRowMasks`): the rows read by rank the stored masks of a
+// sequence that alone carries its Seq-align id as its first Seq-id, and the Seq-id map of
+// `shown_db_subject_masks` for the others; every (query, rank) shows what the map of all the
+// rows gives it, and only the others' are kept by (query, rank).
 #[test]
-fn a_row_reads_the_masks_by_its_seq_align_id() {
-    let stored: [Vec<(u32, u32)>; 2] = [vec![(10, 40)], vec![(100, 130)]];
-    let stored_of = |rank: u32| stored.get(rank as usize).map(Vec::as_slice);
-    // Rank 0: `gb|...|gi|...` (first Seq-id gb, Seq-align id gi); rank 1: `gb|...` alone.
-    let keys = |rank: u32| match rank {
-        0 => (Some(b"gb".to_vec()), b"gi".to_vec()),
-        _ => (None, b"gb".to_vec()),
-    };
-    assert!(shown_db_masks([(0, 0, (0, 50))], stored_of, keys).is_empty());
-    let shown = shown_db_masks([(0, 0, (0, 50)), (0, 1, (90, 140))], stored_of, keys);
-    assert_eq!(shown.get(&(0, 0)), None);
-    assert_eq!(shown.get(&(0, 1)), Some(&vec![(100, 129)]));
-    // Rank 0 later: its masks replace rank 1's under gb, which rank 1's row reads.
-    let shown = shown_db_masks([(0, 1, (90, 140)), (0, 0, (0, 50))], stored_of, keys);
-    assert_eq!(shown.get(&(0, 0)), None);
-    assert_eq!(shown.get(&(0, 1)), Some(&vec![(10, 39)]));
-    let hits = [row(0, 1, 91, 140), row(0, 0, 1, 50)];
-    assert_eq!(shown_db_subject_masks(&hits, stored_of, keys), shown);
-}
-
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1046-1052 and 1247-1250
-// (cited at `shown_db_subject_masks`)
-// The HSPs of one pair need not come together: the masks that meet any of them are shown, in
-// the order stored, and the pair keeps the place of its first HSP among the query's sequences.
-#[test]
-fn the_hsps_of_a_pair_apart_show_the_masks_of_all() {
-    let stored: [Vec<(u32, u32)>; 2] = [vec![(10, 40), (60, 70), (200, 220)], vec![(100, 130)]];
-    let stored_of = |rank: u32| stored.get(rank as usize).map(Vec::as_slice);
-    let hsps = [(0, 0, (0, 20)), (0, 1, (90, 140)), (0, 0, (205, 210))];
-    let own = |rank: u32| (None, vec![rank as u8]);
-    let shown = shown_db_masks(hsps, stored_of, own);
-    assert_eq!(shown.get(&(0, 0)), Some(&vec![(10, 39), (200, 219)]));
-    assert_eq!(shown.get(&(0, 1)), Some(&vec![(100, 129)]));
-    // One Seq-id: rank 1 comes after rank 0 (whose first HSP is first), so both rows show its.
-    let shared = |_: u32| (None, b"p".to_vec());
-    let shown = shown_db_masks(hsps, stored_of, shared);
-    assert_eq!(shown.get(&(0, 0)), Some(&vec![(100, 129)]));
-    assert_eq!(shown.get(&(0, 1)), Some(&vec![(100, 129)]));
-}
-
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1046-1052 and 1247-1250
-// (cited at `shown_db_subject_masks`)
-// The HSPs of the queries may come mixed: each query keeps its own map, of its pairs in their
-// order.
-#[test]
-fn mixed_queries_keep_their_own_maps() {
-    let stored: [Vec<(u32, u32)>; 2] = [vec![(10, 40)], vec![(100, 130)]];
-    let stored_of = |rank: u32| stored.get(rank as usize).map(Vec::as_slice);
-    let shared = |_: u32| (None, b"p".to_vec());
-    let hsps = [
-        (0, 1, (90, 140)),
-        (1, 0, (0, 50)),
-        (0, 0, (0, 50)),
-        (1, 1, (90, 140)),
+fn row_masks_by_rank_are_those_of_the_seq_id_map() {
+    // Ranks 0 and 1 share p5; rank 2's Seq-align id gi9 is rank 4's first Seq-id; rank 3's
+    // Seq-align id gi8 is no sequence's first; ranks 4, 5 and 6 are alone with theirs (rank 6
+    // without masks).
+    let stored: Vec<Vec<(u32, u32)>> = vec![
+        vec![(150, 190)],
+        vec![(0, 30), (300, 320)],
+        vec![(5, 9)],
+        vec![(10, 20)],
+        vec![(40, 60), (0, 0), (70, 80)],
+        vec![(1, 400)],
+        Vec::new(),
     ];
-    let shown = shown_db_masks(hsps, stored_of, shared);
-    // Query 0: rank 0 comes later, so both rows show its masks; query 1: rank 1 comes later.
-    assert_eq!(shown.get(&(0, 0)), Some(&vec![(10, 39)]));
-    assert_eq!(shown.get(&(0, 1)), Some(&vec![(10, 39)]));
-    assert_eq!(shown.get(&(1, 0)), Some(&vec![(100, 129)]));
-    assert_eq!(shown.get(&(1, 1)), Some(&vec![(100, 129)]));
+    let keys = |rank: u32| -> (Vec<u8>, Vec<u8>) {
+        let (first, alignment): (&[u8], &[u8]) = match rank {
+            0 | 1 => (b"p5", b"p5"),
+            2 => (b"p6", b"gi9"),
+            3 => (b"p7", b"gi8"),
+            4 => (b"gi9", b"gi9"),
+            5 => (b"p10", b"p10"),
+            _ => (b"p11", b"p11"),
+        };
+        (first.to_vec(), alignment.to_vec())
+    };
+    let hits = [
+        row(0, 1, 21, 380),
+        row(0, 0, 21, 380),
+        row(0, 2, 1, 50),
+        row(0, 4, 50, 75),
+        row(0, 3, 1, 50),
+        row(0, 5, 100, 120),
+        row(0, 6, 1, 50),
+        row(1, 0, 140, 200),
+        row(1, 1, 100, 120),
+        row(1, 2, 1, 50),
+        row(1, 4, 1, 30),
+        row(1, 5, 1, 20),
+        row(1, 4, 75, 90),
+    ];
+    let map = shown_db_subject_masks(
+        row_subject_ranges(&hits),
+        |rank| stored.get(rank as usize).map(Vec::as_slice),
+        keys,
+    );
+    let masks = DbRowMasks::new(stored.clone(), row_subject_ranges(&hits), keys);
+    for query in 0..2 {
+        for rank in 0..8 {
+            let ranges: Vec<(usize, usize)> = row_subject_ranges(&hits)
+                .filter(|&(q, r, _)| (q, r) == (query, rank))
+                .map(|(_, _, range)| range)
+                .collect();
+            let by_rank: Vec<(i32, i32)> = masks
+                .shown(query, rank, ranges.iter().copied())
+                .map(|(start, end)| (start as i32, end as i32 - 1))
+                .collect();
+            let expected = map.get(&(query, rank)).cloned().unwrap_or_default();
+            assert_eq!(by_rank, expected, "query {query} rank {rank}");
+        }
+    }
+    // Rank 2 shows rank 4's masks that meet rank 4's HSPs with the query: [40, 60) and
+    // [70, 80) with query 0; [70, 80) with query 1 (the second list of rank 4, from 74 on).
+    assert_eq!(map.get(&(0, 2)), Some(&vec![(40, 59), (70, 79)]));
+    assert_eq!(map.get(&(1, 2)), Some(&vec![(70, 79)]));
+    // Rank 4 alone shows its own; rank 5 alone its own; rank 3 and rank 6 none.
+    assert_eq!(map.get(&(0, 4)), Some(&vec![(40, 59), (70, 79)]));
+    assert_eq!(map.get(&(1, 5)), Some(&vec![(1, 399)]));
+    assert_eq!(map.get(&(0, 3)), None);
+    assert_eq!(map.get(&(0, 6)), None);
+    // Kept by (query, rank): ranks 0, 1 and 2 of both queries (rank 3 shows none).
+    assert_eq!(masks.kept_by_seq_id(), 6);
 }

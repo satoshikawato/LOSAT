@@ -38,226 +38,53 @@ fn hsp(frame: i32, q: (usize, usize), s: (usize, usize), ops: Option<Vec<GapEdit
     }
 }
 
-/// The final hit list of one query whose HSP lists `lists` are those of subject ranks 0, 1, ...
-fn hit_lists(lists: Vec<Vec<BlastnHsp>>) -> [Option<BlastnHitList>; 1] {
-    let mut hit_list = BlastnHitList::new(10);
-    hit_list.hsplist_count = lists.len();
-    hit_list.hsplist_array = lists
-        .into_iter()
-        .zip(0..)
-        .map(|(mut hsps, rank)| {
-            hsps.iter_mut().for_each(|hsp| hsp.s_idx = rank);
-            BlastnHspList {
-                oid: rank,
-                query_index: 0,
-                hsps,
-                best_evalue: 0.0,
-            }
-        })
-        .collect();
-    [Some(hit_list)]
-}
-
-// seqinfosrc_seqdb.cpp:121-133 (cited at `db_mask_search::shown_subject_masks`): a stored mask
-// is shown when it holds a letter and meets the closed range `[offset, end]` of an HSP (the end
-// one past the HSP); overlapping and nested masks (hand-made masks of the M4a-2 edge databases)
+// seqinfosrc_seqdb.cpp:121-133 (cited at `subject_mask_regions`): a stored mask is shown
+// when it holds a letter and meets the closed range `[offset, end]` of an HSP (the end one
+// past the HSP); overlapping and nested masks (hand-made masks of the M4a-2 edge databases)
 // stay as they are, in their order (`x_FillLocList` places each). A subject set's merged
-// lowercase is kept as it is (`subject_mask_regions`).
+// lowercase is kept as it is.
 #[test]
 fn database_masks_meeting_an_hsp_are_shown() {
-    let stored: [Vec<(u32, u32)>; 1] = [vec![
-        (600, 700),
-        (100, 200),
-        (150, 250),
-        (250, 260),
-        (300, 300),
-        (900, 950),
-    ]];
-    let shown = |stored: &[Vec<(u32, u32)>], hsps: Vec<BlastnHsp>| {
-        let keys = |_: u32| (None, Vec::<u8>::new());
-        database_shown_masks(stored, &hit_lists(vec![hsps]), keys)
-            .get(0, 0)
-            .to_vec()
-    };
+    let masks = [
+        MaskedInterval::new(600, 700),
+        MaskedInterval::new(100, 200),
+        MaskedInterval::new(150, 250),
+        MaskedInterval::new(250, 260),
+        MaskedInterval::new(300, 300),
+        MaskedInterval::new(900, 950),
+    ];
     // The mask 600-700 holds 600..=699: it meets an HSP from 699 on, not one from 700 on.
-    let hsps = vec![
+    let hsps = [
         hsp(1, (0, 10), (199, 250), None),
         hsp(1, (0, 10), (700, 760), None),
     ];
-    assert!(shown(&[vec![(600, 700)]], hsps).is_empty());
-    let hsps = vec![
+    let shown = |masks: &[MaskedInterval], hsps: &[BlastnHsp]| {
+        subject_mask_regions(masks, hsps).collect::<Vec<_>>()
+    };
+    assert!(shown(&masks[..1], &hsps).is_empty());
+    let hsps = [
         hsp(1, (0, 10), (199, 250), None),
         hsp(1, (0, 10), (699, 701), None),
     ];
     // 100-200, 150-250 and 250-260 meet the first HSP, 600-700 the second; the empty 300-300
     // and 900-950 none.
     assert_eq!(
-        shown(&stored, hsps.clone()),
-        [(600, 699), (100, 199), (150, 249), (250, 259)]
+        shown(&masks, &hsps),
+        [
+            MaskedInterval::new(600, 700),
+            MaskedInterval::new(100, 200),
+            MaskedInterval::new(150, 250),
+            MaskedInterval::new(250, 260)
+        ]
     );
-    // A subject set's merged lowercase runs are kept as they are.
-    let masks: Vec<MaskedInterval> = stored[0]
-        .iter()
-        .map(|&(start, end)| MaskedInterval::new(start as usize, end as usize))
-        .collect();
+    // Merged lowercase runs are kept as they are.
     let runs = merged(&masks);
-    let regions = |hsps: &[BlastnHsp]| subject_mask_regions(&runs, hsps).collect::<Vec<_>>();
     assert_eq!(
-        regions(&hsps),
+        shown(&runs, &hsps),
         [MaskedInterval::new(100, 260), MaskedInterval::new(600, 700)]
     );
     let hsps = [hsp(1, (0, 10), (940, 960), None)];
-    assert_eq!(regions(&hsps), [MaskedInterval::new(900, 950)]);
-}
-
-// seqinfosrc_seqdb.cpp:115-116 and showalign.cpp:1247-1250 (cited at `database_shown_masks`): a
-// database sequence whose first Seq-id is not its Seq-align id (`gb|AB123456.1|gi|1234|`) keeps
-// its masks under the first, so its rows show none; one whose first Seq-id is its Seq-align id
-// (`gi|1234|gb|AB123456.1|`, or a sequence without parsed Seq-ids) shows those that meet its HSPs.
-#[test]
-fn database_rows_read_the_masks_by_the_seq_align_id() {
-    use crate::seqid::{BlastDefline, DeflineSet, ParsedSeqId};
-    let gb = ParsedSeqId::Genbank(crate::seqid::model::TextseqId {
-        accession: Some(b"AB123456".to_vec()),
-        version: Some(1),
-        ..Default::default()
-    });
-    // Two sequences of one `-db` share no Seq-id here: a shared one lets the later sequence's
-    // masks reach the earlier row (`a_row_reads_the_masks_by_its_seq_align_id`, the `x*` rows).
-    let gi = ParsedSeqId::Gi(1234);
-    let other_gi = ParsedSeqId::Gi(5678);
-    let subject = |ids: Vec<ParsedSeqId>| {
-        let deflines = vec![BlastDefline {
-            title: Some(b"s".to_vec()),
-            ids,
-            ..Default::default()
-        }];
-        let set = DeflineSet {
-            deflines,
-            utf8: false,
-        };
-        Some(std::sync::Arc::new(
-            crate::report::db_subject::ParsedSubject::new(set).unwrap(),
-        ))
-    };
-    let parsed = [
-        subject(vec![gb.clone(), gi.clone()]),
-        subject(vec![other_gi, gb]),
-        None,
-    ];
-    let hsps: Vec<BlastnHsp> = (0..3)
-        .map(|rank| BlastnHsp {
-            s_idx: rank,
-            ..hsp(1, (0, 8), (0, 8), None)
-        })
-        .collect();
-    let hit_lists = hit_lists(hsps.iter().map(|hsp| vec![hsp.clone()]).collect());
-    let stored = [vec![(2, 5)], vec![(2, 5)], vec![(2, 5)]];
-    let queries = [record(b"ACGTACGT")];
-    let subjects = [
-        record(b"ACGTACGT"),
-        record(b"ACGTACGT"),
-        record(b"ACGTACGT"),
-    ];
-    let query_input = crate::blastinput::seq_range::QueryInput::whole(&queries);
-    let placements = crate::blastinput::seq_range::Placements::default();
-    let masks = DisplayMasks {
-        query: &[Vec::new()],
-        query_offsets: &placements,
-        subject: None,
-        database: Some(&stored),
-    };
-    let rows = Rows::new(
-        QueryRecords::new(&queries, &query_input, &queries, 0),
-        SubjectLetters::new(&subjects, None),
-        &masks,
-        crate::report::record::SubjectNames::Database {
-            ordinals: &[0, 1, 2],
-            oids: crate::seqdb::OidMap::unrestricted(),
-            title: b"db",
-            parsed: &parsed,
-        },
-        &hit_lists,
-        false,
-    );
-    assert!(rows.subject_masks(&hsps[..1]).is_empty());
-    assert_eq!(rows.subject_masks(&hsps[1..2]), [MaskedInterval::new(2, 5)]);
-    assert_eq!(rows.subject_masks(&hsps[2..]), [MaskedInterval::new(2, 5)]);
-}
-
-// 12e, probe p3 (K/kb/i12e): two database sequences of one `-db` hold the Seq-id gi|1234; NCBI's
-// scope answers it with the Bioseq of the first, so both rows write that Bioseq (`shown_by`), and
-// the masks are kept under the first Seq-id of each sequence's OWN header (`owned_by`): the
-// sequence whose first Seq-id is gi|1234 gives its masks to both rows, the other's stay under its
-// own first Seq-id (the `x*` and `xm` rows of the kb12e manifest).
-#[test]
-fn a_row_reads_the_masks_by_its_seq_align_id() {
-    use crate::report::db_subject::ParsedSubject;
-    use crate::seqid::{BlastDefline, DeflineSet, ParsedSeqId};
-    let gb = |accession: &[u8]| {
-        ParsedSeqId::Genbank(crate::seqid::model::TextseqId {
-            accession: Some(accession.to_vec()),
-            version: Some(1),
-            ..Default::default()
-        })
-    };
-    let gi = ParsedSeqId::Gi(1234);
-    let sequence = |ids: Vec<ParsedSeqId>| {
-        ParsedSubject::new(DeflineSet {
-            deflines: vec![BlastDefline {
-                title: Some(b"s".to_vec()),
-                ids,
-                ..Default::default()
-            }],
-            utf8: false,
-        })
-        .unwrap()
-    };
-    let first = sequence(vec![gi.clone(), gb(b"AB000001")]);
-    let second = sequence(vec![gb(b"AB000002"), gi.clone()]);
-    let held = |own: &ParsedSubject| {
-        Some(std::sync::Arc::new(
-            ParsedSubject::shown_by(&first, 0, &gi)
-                .unwrap()
-                .owned_by(own),
-        ))
-    };
-    let queries = [record(b"ACGTACGT")];
-    let subjects = [record(b"ACGTACGT"), record(b"ACGTACGT")];
-    let query_input = crate::blastinput::seq_range::QueryInput::whole(&queries);
-    let placements = crate::blastinput::seq_range::Placements::default();
-    let parsed = [held(&first), held(&second)];
-    // The masks of the first sequence are (2, 5), those of the second (0, 1): the later row's
-    // masks no longer overwrite those of the first (both keys were gi|1234).
-    let stored = [vec![(2, 5)], vec![(0, 1)]];
-    let hsps: Vec<BlastnHsp> = (0..2)
-        .map(|rank| BlastnHsp {
-            s_idx: rank,
-            ..hsp(1, (0, 8), (0, 8), None)
-        })
-        .collect();
-    let hit_lists = hit_lists(hsps.iter().map(|hsp| vec![hsp.clone()]).collect());
-    let masks = DisplayMasks {
-        query: &[Vec::new()],
-        query_offsets: &placements,
-        subject: None,
-        database: Some(&stored),
-    };
-    let rows = Rows::new(
-        QueryRecords::new(&queries, &query_input, &queries, 0),
-        SubjectLetters::new(&subjects, None),
-        &masks,
-        crate::report::record::SubjectNames::Database {
-            ordinals: &[0, 1],
-            oids: crate::seqdb::OidMap::unrestricted(),
-            title: b"db",
-            parsed: &parsed,
-        },
-        &hit_lists,
-        false,
-    );
-    assert_eq!(rows.subject_masks(&hsps[..1]), [MaskedInterval::new(2, 5)]);
-    assert_eq!(rows.subject_masks(&hsps[1..]), [MaskedInterval::new(2, 5)]);
+    assert_eq!(shown(&runs, &hsps), [MaskedInterval::new(900, 950)]);
 }
 
 #[test]

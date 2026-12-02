@@ -95,6 +95,7 @@ pub(crate) fn format_archive(
             files,
             stream: None,
             formatting: false,
+            sam_records: None,
             posts: Posts::default(),
         },
         search_options: None,
@@ -104,9 +105,7 @@ pub(crate) fn format_archive(
         opened: None,
         formatter_options: None,
         psi_step: Ok(0),
-        // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:499-506
-        // blast_formatter sets no diagnostic prefix: its posts of the taxonomy database have none.
-        taxdb: TaxdbRun::running(""),
+        taxdb: TaxdbRun::unprefixed(),
         loaders: super::tabular::LoaderRun::default(),
         subject_index: std::cell::Cell::new(0),
         structured: None,
@@ -177,6 +176,9 @@ pub(super) struct Output<'o> {
     stream: Option<OutStream<'o>>,
     /// Whether an object's formatter holds the stream (`begin_object`, `end_object`).
     formatting: bool,
+    /// The object's SAM records (`ReportSink::sam_records`), which `end_object` writes after the
+    /// formatter's end.
+    sam_records: Option<crate::report::sam::SamDocument>,
     /// The stream's own posts (`Core::post`'s 802.4), which go where the diagnostics go
     /// (`drain_posts`).
     posts: Posts,
@@ -344,8 +346,10 @@ impl<'o> Output<'o> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:118-119
     /// The constructor of the object's formatter (`CBlastFormat`) for a report that starts in
     /// `site` (`Site::of_format`): the stream set to throw on `badbit`, which throws at once on a
-    /// stream that failed before (`BLAST failed to write output` at `end_object`; the destructor
-    /// of a formatter whose constructor threw does not run, and its flush would write nothing).
+    /// stream that failed before (`BLAST failed to write output` at `end_object`, or, where the
+    /// posts flush standard output first, `std::terminate`: `ReportStream::begin_formatter`; the
+    /// destructor of a formatter whose constructor threw does not run, and its flush would write
+    /// nothing).
     fn begin_object(&mut self, site: Site, diag: &Diag) -> anyhow::Result<()> {
         self.formatting = true;
         if let Some(stream) = self.report(diag) {
@@ -361,20 +365,31 @@ impl<'o> Output<'o> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:318-324
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:252-255
     /// The formatter's destructor after the object's `result` (the stream's former mask, none,
-    /// restored, then `flush`) and, for a failure of the stream while the formatter lived, the
+    /// restored, then `flush`, then its members': SAM's records, `sam_records`, whose failed
+    /// write is not reported) and, for a failure of the stream while the formatter lived, the
     /// application's `CATCH_ALL` (`ReportStream::finish`: "BLAST failed to write output", exit
     /// status 6, after the posts of the region, or `std::terminate`); otherwise `result`.
     fn end_object(&mut self, result: anyhow::Result<()>, diag: &mut Diag) -> anyhow::Result<()> {
         if !std::mem::take(&mut self.formatting) {
             return result;
         }
+        let records = self.sam_records.take();
         let ended = match self.report(diag) {
-            Some(mut stream) => stream.finish(result),
+            Some(mut stream) => {
+                let ended = stream.finish(result);
+                if let Some(mut records) = records {
+                    let _ = records.finish(&mut stream);
+                }
+                ended
+            }
             None => {
                 if let Some(OutStream::Caller(caller)) = &mut self.stream {
                     // The destructor's flush with the mask restored: a failure sets `badbit`
                     // alone, which the next formatter's constructor throws on.
                     let _ = ReportWrite::ncbi_flush(caller);
+                    if let Some(mut records) = records {
+                        let _ = records.finish(caller);
+                    }
                 }
                 result.map_err(|error| {
                     if files::is_caller_failure(&error) {
@@ -873,8 +888,15 @@ impl<'r, 'o> Run<'r, 'o> {
         // no integer ends them after their prolog.
         let pairwise = (output_format::PAIRWISE..=output_format::FLAT_QUERY_ANCHORED_NO_IDENTITIES)
             .contains(&formatting.choice.number);
+        // The SAM report reads the variable after its prolog (`sam_archive::print_object`), the
+        // organism report (no prolog) before its first byte (`organism::print_object`); both, as
+        // the tabular driver, prefetch for `INT_MAX` as for no value, which NCBI does with the
+        // same bytes (rows of18_prefetch_max*).
+        let sam = formatting.choice.number == output_format::SAM;
+        let organism = formatting.choice.number == output_format::TAX_FORMAT;
+        let reported = tabular || pairwise || sam || organism;
         let structured = super::structured::is_structured(formatting.choice.number);
-        if !structured && !tabular && !pairwise && prefetch_seqs_limit()? == Some(i32::MAX) {
+        if !structured && !reported && prefetch_seqs_limit()? == Some(i32::MAX) {
             return Err(Refusal::Prefetch(formatting.choice.number).into());
         }
         let iteration = Self::iteration(self.psi_step, search_options.program);
@@ -927,7 +949,7 @@ impl<'r, 'o> Run<'r, 'o> {
             return outcome;
         }
         let alignments = search.results.alignments();
-        if tabular || pairwise {
+        if reported {
             let inputs = super::tabular::ObjectInputs {
                 settings: self.settings,
                 options: search_options,
@@ -945,10 +967,25 @@ impl<'r, 'o> Run<'r, 'o> {
                 iteration,
                 subject_index: &self.subject_index,
             };
+            // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:877-885
+            // The `@PG` line's command line: the process's arguments on the command line, none
+            // in a library or LOSAT Web run (the search programs' rule).
+            let command_line =
+                (sam && self.output.files.command_line()).then(crate::cli::command_line_bytes);
             let mut sink = TabularSink {
                 output: &mut self.output,
                 diag,
             };
+            if organism {
+                return super::organism::print_object(
+                    &inputs,
+                    formatting.html,
+                    request,
+                    &sets,
+                    &alignments,
+                    &mut sink,
+                );
+            }
             if pairwise {
                 let pairwise_inputs = super::pairwise::PairwiseInputs {
                     formatting: &formatting,
@@ -961,6 +998,16 @@ impl<'r, 'o> Run<'r, 'o> {
                     &search.results,
                     &sets,
                     &alignments,
+                    &mut sink,
+                );
+            }
+            if sam {
+                return super::sam_archive::print_object(
+                    &inputs,
+                    request,
+                    &sets,
+                    &alignments,
+                    command_line,
                     &mut sink,
                 );
             }
@@ -1011,6 +1058,10 @@ struct TabularSink<'x, 'o, 'd> {
 }
 
 impl super::tabular::ReportSink for TabularSink<'_, '_, '_> {
+    fn sam_records(&mut self, document: crate::report::sam::SamDocument) {
+        self.output.sam_records = Some(document);
+    }
+
     fn write(&mut self, bytes: &[u8]) -> anyhow::Result<()> {
         Ok(self.output.writer().write_all(bytes)?)
     }

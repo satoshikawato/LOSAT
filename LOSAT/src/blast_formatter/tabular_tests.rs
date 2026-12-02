@@ -207,6 +207,7 @@ fn a_later_lookup_of_a_registered_id_gives_the_oid_of_the_load_while_the_map_hol
     // NCBI's `x_GetOid` reads the loader's map (1000 handles, written by every load) before the
     // database's lookup, so the OID of the latest load is the answer, also where the lookup says
     // another one or none, until the map may have dropped the handle.
+    let format = super::super::refusals::TABULAR_FORMATS;
     let gi = |n: i64| ParsedSeqId::Gi(n);
     let database: LoaderDatabase = (b"db".to_vec(), false);
     let run = LoaderRun::default();
@@ -215,37 +216,40 @@ fn a_later_lookup_of_a_registered_id_gives_the_oid_of_the_load_while_the_map_hol
     // This object's load is not an earlier one yet: the scope finds the sequences that it holds
     // before the loader is asked, so the lookup decides.
     assert_eq!(
-        run.resolve_in(&database, &one, Some(0), "x").ok(),
+        run.resolve_in(&database, &one, Some(0), format).ok(),
         Some(None)
     );
     run.next_object();
     // The load's OID, where the lookup says another, none, or the same; no load: the lookup.
     for found in [Some(0), None, Some(4)] {
         assert_eq!(
-            run.resolve_in(&database, &one, found, "x").ok(),
+            run.resolve_in(&database, &one, found, format).ok(),
             Some(Some(4))
         );
     }
     assert_eq!(
-        run.resolve_in(&database, &two, Some(2), "x").ok(),
+        run.resolve_in(&database, &two, Some(2), format).ok(),
         Some(None)
     );
     // Another database's loader has its own map.
     let other: LoaderDatabase = (b"db".to_vec(), true);
-    assert_eq!(run.resolve_in(&other, &one, Some(0), "x").ok(), Some(None));
+    assert_eq!(
+        run.resolve_in(&other, &one, Some(0), format).ok(),
+        Some(None)
+    );
     // Two loads of one object: the later one's OID.
     run.note_load_in(&database, 5, [&two]);
     run.note_load_in(&database, 6, [&two]);
     run.next_object();
     assert_eq!(
-        run.resolve_in(&database, &two, Some(5), "x").ok(),
+        run.resolve_in(&database, &two, Some(5), format).ok(),
         Some(Some(6))
     );
     // A later object's load replaces an earlier one's.
     run.note_load_in(&database, 7, [&two]);
     run.next_object();
     assert_eq!(
-        run.resolve_in(&database, &two, Some(5), "x").ok(),
+        run.resolve_in(&database, &two, Some(5), format).ok(),
         Some(Some(7))
     );
     // 1000 handles may have dropped one: the load's OID is kept only where the lookup agrees.
@@ -255,14 +259,14 @@ fn a_later_lookup_of_a_registered_id_gives_the_oid_of_the_load_while_the_map_hol
     }
     run.next_object();
     assert_eq!(
-        run.resolve_in(&database, &two, Some(7), "x").ok(),
+        run.resolve_in(&database, &two, Some(7), format).ok(),
         Some(Some(7))
     );
-    assert!(run.resolve_in(&database, &two, Some(5), "x").is_err());
-    assert!(run.resolve_in(&database, &two, None, "x").is_err());
+    assert!(run.resolve_in(&database, &two, Some(5), format).is_err());
+    assert!(run.resolve_in(&database, &two, None, format).is_err());
     // An id that no load registered is the lookup's, however many handles the map has held.
     assert_eq!(
-        run.resolve_in(&database, &gi(5), Some(3), "x").ok(),
+        run.resolve_in(&database, &gi(5), Some(3), format).ok(),
         Some(None)
     );
 }

@@ -439,12 +439,10 @@ fn prefetch_answers_per_batch_match_with_and_without_rptstream() {
             "tests/db_search/bptg/q1A.fna",
         ),
     ] {
-        let want_out = losat::wording::losat_output_bytes(
-            &std::fs::read(fixtures.join(format!("{row}.out"))).unwrap(),
-        );
-        let want_err = losat::wording::losat_bytes(
-            &std::fs::read(fixtures.join(format!("{row}.err"))).unwrap(),
-        );
+        let raw_out = std::fs::read(fixtures.join(format!("{row}.out"))).unwrap();
+        let want_out = losat::wording::losat_output_bytes(&raw_out);
+        let raw_err = std::fs::read(fixtures.join(format!("{row}.err"))).unwrap();
+        let want_err = losat::wording::losat_bytes(&raw_err);
         for threads in ["1", "4"] {
             for path in PATHS {
                 let mut env = path.to_vec();
@@ -482,8 +480,8 @@ fn prefetch_answers_per_batch_match_with_and_without_rptstream() {
         that id though the report reads nothing of it";
     for threads in ["1", "4"] {
         for path in PATHS {
-            let mut env = path.to_vec();
-            env.extend([("BATCH_SIZE", "1"), ("BLASTDB", taxdb)]);
+            let mut env = vec![("BATCH_SIZE", "1"), ("BLASTDB", taxdb)];
+            env.extend_from_slice(path);
             let out = losat(
                 manifest_dir,
                 &env,

@@ -5715,10 +5715,9 @@ fn prefetch_lookups_each_shown_selects_each_shown_batch_and_falls_back_when_none
     // No Shown answers (empty, or only non-Shown answers): called once with `of_batch(None)`
     // (slots `None` for `after_prefetch`, `Now` for `now`).
     assert_eq!(collect(after, &[]), vec![(None, None)]);
-    let non_shown = [
-        PrefetchAnswer::for_test(Some(0), HitLoad::Loaded),
-        PrefetchAnswer::for_test(Some(2), HitLoad::Refused(ThrowRefusal::Mixed)),
-    ];
+    let loaded = PrefetchAnswer::for_test(Some(0), HitLoad::Loaded);
+    let refused = PrefetchAnswer::for_test(Some(2), HitLoad::Refused(ThrowRefusal::Mixed));
+    let non_shown = [loaded, refused];
     assert_eq!(collect(after, &non_shown), vec![(None, None)]);
     assert_eq!(
         collect(PrefetchLookups::now(&run), &non_shown),
@@ -5730,9 +5729,9 @@ fn prefetch_lookups_each_shown_selects_each_shown_batch_and_falls_back_when_none
     let s1 = shown(10);
     let s3 = shown(30);
     let mixed = [
-        PrefetchAnswer::for_test(Some(0), HitLoad::Loaded),
+        loaded,
         PrefetchAnswer::for_test(Some(1), s1),
-        PrefetchAnswer::for_test(Some(2), HitLoad::Refused(ThrowRefusal::Mixed)),
+        refused,
         PrefetchAnswer::for_test(Some(3), s3),
     ];
     assert_eq!(

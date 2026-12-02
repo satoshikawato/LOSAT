@@ -8461,6 +8461,22 @@ fn blastn_query_scopes(
     })
 }
 
+/// The posts of the search start of a batch searched by `run_in_pool` (`searched`): the search's
+/// first request of the database's OIDs, NCBI's lines of the alias files' id lists where it builds
+/// the OID list there (the run's first batch NCBI searches, `QueryBatch::searched`, a failed one
+/// too; none after; `common::database::batch_search_start`). None for a prepared subject set.
+fn batch_search_start(source: SubjectSource<'_>, searched: &Result<QueryBatch>) -> Posts {
+    match source {
+        SubjectSource::Database(database) => {
+            crate::algorithm::common::database::batch_search_start(
+                &database.db,
+                searched.as_ref().map_or(true, |batch| batch.searched),
+            )
+        }
+        SubjectSource::Prepared(_) => Posts::new(),
+    }
+}
+
 /// Searches the queries in NCBI's query batches and writes the results of all of them.
 ///
 /// NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:261-300
@@ -9186,19 +9202,8 @@ fn run_in_pool(
                 &mut query_keep,
             )
         };
-        // The search's first request of the database's OIDs: NCBI's lines of the alias files' id
-        // lists where it builds the OID list there (the run's first batch NCBI searches,
-        // `QueryBatch::searched`, a failed one too; none after), after the wait and before the
-        // posts of the batch's search (`common::database::batch_search_start`).
-        let search_start = match source {
-            SubjectSource::Database(database) => {
-                crate::algorithm::common::database::batch_search_start(
-                    &database.db,
-                    searched.as_ref().map_or(true, |batch| batch.searched),
-                )
-            }
-            SubjectSource::Prepared(_) => Posts::new(),
-        };
+        // After the wait, before the posts of the batch's search: the search start's posts.
+        let search_start = batch_search_start(source, &searched);
         if written_before {
             search_start.write(&mut *outputs.diagnostics, archive)?;
         } else {

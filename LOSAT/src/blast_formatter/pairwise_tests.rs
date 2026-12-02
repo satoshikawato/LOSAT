@@ -77,6 +77,10 @@ impl ReportSink for FailingSink {
         self.events.push("badbit");
         Err(anyhow::anyhow!("badbit"))
     }
+
+    fn sam_records(&mut self, _document: crate::report::sam::SamDocument) {
+        unreachable!("a pairwise report has no SAM records")
+    }
 }
 
 #[test]

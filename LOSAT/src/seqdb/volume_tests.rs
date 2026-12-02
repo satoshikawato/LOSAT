@@ -866,7 +866,7 @@ fn sparse_volumes_match_ncbi_32bit_longest_lengths() {
 
         // Check LENGTH 0 OID-0 fallback clamps negative protein length to -1
         let db = SeqDb::open_search_in(b"dbh_len0", SeqType::Protein, &path).unwrap();
-        let stats = db.statistics();
+        let stats = db.statistics().unwrap();
         assert_eq!(stats.setup_total, -1);
         assert_eq!(stats.setup_count, 1);
 

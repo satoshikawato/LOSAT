@@ -197,6 +197,23 @@ pub(crate) fn display_positives(
         .count()
 }
 
+// NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnvec.hpp:287-313
+// NCBI reference (598d8ae6): c++/include/objmgr/seq_vector_ci.hpp:517-525
+// NCBI reference (598d8ae6): c++/src/objmgr/seq_vector_ci.cpp:631-644
+/// The plus-strand letter range `from..end` that `CAlnVec::GetSeqString` reads from a sequence
+/// vector of `size` letters on `minus`: on the plus strand `GetSeqData(from, to + 1)` up to
+/// `size`; on the minus strand `GetSeqData(size - to - 1, size - from)` in unsigned `TSeqPos`
+/// (widened to 64 bits for subjects of 2^32 letters or more), which wraps past `size` and returns
+/// none whenever `to >= size`. A segment of length 0 reads `from` to `from - 1`: `to + 1` wraps
+/// to `from`, so it reads none on either strand.
+pub(crate) fn seq_string_range(size: u64, minus: bool, from: u64, to: u64) -> Option<(u64, u64)> {
+    if minus && to >= size {
+        return None;
+    }
+    let end = to.wrapping_add(1).min(size);
+    (from < end).then_some((from, end))
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:280-313
 // NCBI reference (598d8ae6): c++/src/objmgr/seq_vector_ci.cpp:631-644
 /// The row rebuilder of line DBID hr-2: the letters that NCBI's rows show of a subject whose
@@ -209,8 +226,10 @@ pub(crate) fn display_positives(
 /// the rest of the segment with the gap character. On the minus strand (`minus`) a segment whose
 /// last position is at or past the holder's end shows `gap` in every column: NCBI reads it from
 /// the holder's length less its positions in unsigned arithmetic, whose start then wraps, so the
-/// segment reads nothing. The counts that the reports make from the rows follow
-/// (`display_positives`, the recounts of the programs).
+/// segment reads nothing: each segment reads what NCBI's `GetSeqString` reads of it
+/// ([`seq_string_range`], which the query-anchored rows of `query_anchored::aln_vec` read too).
+/// The counts that the reports make from the rows follow (`display_positives`, the recounts of
+/// the programs).
 pub(crate) fn shown_subject_row(
     holder: &[u8],
     start: usize,
@@ -218,33 +237,36 @@ pub(crate) fn shown_subject_row(
     minus: bool,
     gap: u8,
 ) -> Vec<u8> {
-    let span: usize = ops
-        .iter()
-        .filter(|op| RowSide::Subject.reads(op))
-        .map(|op| op.num() as usize)
-        .sum();
-    let mut row: Vec<u8> = (start..start + span)
-        .map(|position| shown_subject_letter(holder, position, gap))
-        .collect();
-    if minus && start + span > holder.len() {
-        // The subject's segments upward: `first` the row offset of the current one's first
-        // column, `at` past its last; a run of one operation is one segment.
-        let (mut first, mut at) = (0, 0);
-        let mut previous = None;
-        for op in ops {
-            let kind = std::mem::discriminant(op);
-            if RowSide::Subject.reads(op) {
-                if previous != Some(kind) {
-                    first = at;
-                }
-                at += op.num() as usize;
-                if start + at > holder.len() {
-                    row[first..at].fill(gap);
-                }
-            }
-            previous = Some(kind);
+    let size = holder.len() as u64;
+    let mut row = Vec::new();
+    // One segment, the subject's positions `first..at` (plus strand), onto the row.
+    let mut push = |first: usize, at: usize| {
+        if at <= first {
+            return;
         }
+        let to = (at - 1) as u64;
+        let from = first as u64;
+        let read = row.len();
+        if let Some((from, end)) = seq_string_range(size, minus, from, to) {
+            row.extend_from_slice(&holder[from as usize..end as usize]);
+        }
+        row.resize(read + (at - first), gap);
+    };
+    // The subject's segments upward: a run of one operation is one segment.
+    let (mut first, mut at) = (start, start);
+    let mut previous = None;
+    for op in ops {
+        let kind = std::mem::discriminant(op);
+        if previous != Some(kind) {
+            push(first, at);
+            first = at;
+        }
+        if RowSide::Subject.reads(op) {
+            at += op.num() as usize;
+        }
+        previous = Some(kind);
     }
+    push(first, at);
     row
 }
 

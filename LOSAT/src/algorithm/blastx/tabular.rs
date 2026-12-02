@@ -981,7 +981,7 @@ fn write_blastx_tax_report(
     let subject_names = options
         .subject_taxdb
         .as_ref()
-        .map(|taxdb| taxdb.report_names(options.app_name()));
+        .map(|taxdb| taxdb.report_names(Some(options.app_name())));
     let names = match shown {
         ShownSubjects::Database { reported, .. } => reported.tabular_names(),
         ShownSubjects::Fasta { .. } => subject_names.as_ref(),
@@ -1008,9 +1008,10 @@ fn write_blastx_tax_report(
         loads,
         names,
         program,
-        options.app_name(),
+        Some(options.app_name()),
         options.is_html,
         Some(&seen),
+        &[],
     )?;
     let mut q_idx = 0;
     for batch in batches {

@@ -46,6 +46,10 @@ const PROGRAM: &str = "TBLASTN";
 /// (`TblastnArgs::database_name`: the `-db` value without white space at its ends).
 pub(super) struct TblastnDatabase {
     pub(crate) db: SeqDb,
+    /// The numbers the statistics read (`SeqDb::statistics`), taken where the search opens the
+    /// database: a total that is not positive reads the length of OID 0 there, the one read of
+    /// it (line RG T8n).
+    statistics: crate::seqdb::DbStatistics,
     name: Vec<u8>,
     /// The taxonomy database of the run, opened by the XML2 and JSON formats and by the
     /// batches' prefetch of outfmt 0, 5, 6 and 7 (`prefetch_messages`).
@@ -143,8 +147,13 @@ impl TblastnDatabase {
             PROGRAM,
             PROGRAM,
         )?;
+        // The statistics, with the setup's read of OID 0 for a total that is not positive.
+        let statistics = db
+            .statistics()
+            .map_err(|error| shared::database_error(error, PROGRAM))?;
         Ok(Self {
             db,
+            statistics,
             name: name.to_vec(),
             taxdb: shared::TaxdbRun::default(),
             parsed_seqids,
@@ -167,7 +176,7 @@ impl TblastnDatabase {
     /// of sequences, the Gumbel block's length and `CSeqDB::GetMinLength`; the real numbers, also
     /// with `-dbsize`.
     pub(super) fn numbers(&self) -> DatabaseNumbers {
-        let statistics = self.db.statistics();
+        let statistics = self.statistics;
         DatabaseNumbers {
             // The setup's total is not negative (a length of OID 0 where the total is not
             // positive).
@@ -189,7 +198,7 @@ impl TblastnDatabase {
     /// The numbers the statistics read, with NCBI's types (`SeqDb::statistics`); the BLAST
     /// archive's database length reads them too.
     pub(super) fn statistics(&self) -> crate::seqdb::DbStatistics {
-        self.db.statistics()
+        self.statistics
     }
 
     /// The taxids of the search's list (`SeqDb::list_taxids`).
@@ -786,7 +795,7 @@ impl<'a> CallReads<'a> {
     ) -> Option<(usize, crate::report::diag_log::Posts)> {
         self.utf8.post(
             self.database.map(|database| &database.db),
-            PROGRAM_NAME,
+            Some(PROGRAM_NAME),
             reported,
         )
     }
@@ -802,7 +811,7 @@ impl<'a> CallReads<'a> {
         archive: Option<&crate::report::archive::ArchiveHandle>,
     ) -> Result<()> {
         let db = self.database.map(|database| &database.db);
-        if let Some(posts) = self.utf8.failed_post(db, PROGRAM_NAME, range.start) {
+        if let Some(posts) = self.utf8.failed_post(db, Some(PROGRAM_NAME), range.start) {
             posts.write(diagnostics, archive)?;
         }
         if let Some((_, posts)) = self
@@ -1843,6 +1852,7 @@ fn report_loads(
         .map(pairwise_keys)
         .collect::<Result<Vec<_>>>()?;
     let loads = hit_loads(
+        &database.db,
         hitlists,
         &prefetch,
         (after, database.taxdb.calls_before()),
@@ -1903,13 +1913,15 @@ fn check_parsed(
 
 /// What the XML2 and JSON reports of `hitlists` (the final hit lists by query, in the order of the
 /// reports; the subjects named by `key`, an ordinal id or a rank) do at each subject's `Hit`
-/// (`HitLoads::of`, the one answer): `prefetch` tells by query whether its batch loads one by one
+/// (`HitLoads::of_call`, the one answer): `prefetch` tells by query whether its batch loads one by one
 /// (`BatchPrefetch::report_read`), `parsed` gives the subject with parsed Seq-ids of a key;
 /// the `Hit`s are those that `blast_xml::prepare`'s reports make (the lists with HSPs), or a
 /// pairwise report's reads (`pairwise_reads[query]`, where given). TBLASTN keeps no record of its
 /// loads: the reports are the call's first loads, after `before`, those of the calls before
-/// (`shared::TaxdbRun::calls_before`, `HitLoads::of`).
+/// (`shared::TaxdbRun::calls_before`, `HitLoads::of_call`). The lines of a holder that no report
+/// names are read from `db` (`shared::holder_lines`).
 fn hit_loads<'p>(
+    db: &SeqDb,
     hitlists: &[KappaResultHitList],
     prefetch: &shared::BatchPrefetch,
     (after, before): (
@@ -1920,7 +1932,7 @@ fn hit_loads<'p>(
     parsed: impl Fn(usize) -> Option<&'p ParsedSubject>,
 ) -> HitLoads {
     let mut pairwise_reads = pairwise_reads.into_iter();
-    HitLoads::of(
+    HitLoads::of_call(
         before,
         after,
         hitlists.iter().enumerate().map(|(query, hitlist)| {
@@ -1950,6 +1962,10 @@ fn hit_loads<'p>(
                 .max()
                 .unwrap_or(0)
         },
+        (
+            &crate::report::db_subject::CallReads::default(),
+            &|holder| shared::holder_lines(db, holder),
+        ),
     )
 }
 

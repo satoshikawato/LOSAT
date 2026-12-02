@@ -3,8 +3,10 @@
 # is test code). No NCBI counterpart: this lists LOSAT's own source structure.
 # Columns: family, file (from the repository root), key, count (the sites allowed now, outside the
 # owners and outside test code; above 0), frozen (the count of 2026-12-01, origin/dev 90bc3762c4,
-# batch-driver's 82190b2a97; it only falls, except at the flip below), case (optional free text;
-# a row may end after frozen).
+# batch-driver's 82190b2a97, scope's at its fold into this list; never above count, and it only
+# falls, except for a site that moves to another file and at the flip below), case (optional free
+# text; a row may end after frozen; a row above frozen needs a case that starts with its pull
+# request, `#<number>`, or its branch, `<prefix>/<name>` such as `feature/...`).
 # Per family, the owner to go through and the review rule for a row that rises above frozen (its
 # case names the pull request and why, and the reviewer checks it):
 # - ncbi-env: owner LOSAT/src/blastinput/ncbi_environment.rs (LOSAT/src/utils/xdiag.rs for
@@ -20,7 +22,7 @@
 #   why none can.
 # - db-u32: no owner (the database readers and writers; preventive). Read a length or position as
 #   u64 or with u32::try_from; a cast that copies NCBI's own Int4 truncation may rise with the case
-#   "NCBI Int4" and the NCBI source.
+#   `#<pr> NCBI Int4` and the NCBI source.
 # - web-wait: owners web/app/tests/e2e/support/search.ts and web/app/tests/unit/support/wait.ts
 #   (settle-helper; none for waitForTimeout). Wait for a state, not for time (expect(...).toPass,
 #   settled(page, ...), settle/until); the case says why no state can be waited for.
@@ -32,20 +34,32 @@
 #   loop over the query batches). NCBI has one loop over the batches per application
 #   (check_owner_sites.py's docstring has the reference). Move the code onto the driver; until
 #   the v0.2.0 cut a fix of a v0.2.0 defect in its own program may raise its row with the case.
+# - scope: owner LOSAT/src/scope/ (one Scope with one resolve(), line DBID; LOSAT/src/scope.rs
+#   too), for lookup and query_index_new also LOSAT/src/seqid/relation.rs, for query_index_new
+#   LOSAT/src/blastinput/query_batch.rs. Keys: the kinds of LOSAT/tests/check_scope_sites.py, the
+#   places that decide which holder a Seq-id resolves to or whether a query of the batch takes a
+#   subject: lookup (the calls of the methods that the owners in LOSAT/tests/scope_owners.tsv
+#   define, and scope_finds), subject_keys, query_refusal, scope_walk, scope_index,
+#   query_index_new. scope_owners.tsv is the family's data: under --base its rows are compared
+#   with its copy at the base too (an added row that takes sites out of the count names its case).
+#   Decide it at a listed site or in LOSAT/src/scope/.
 # Policy, one `#policy` line per family below. reasons: a change may add a site by raising the
 # count of its row (or adding a row with frozen 0) and naming its pull request in case; a count
 # above frozen with an empty case fails. shrink-only: no count may rise above frozen, case or not.
 # Until 2026-12-04 18:00 JST (v0.2.0's cut C5) every family is reasons; after it a pull request
 # flips the families that have an owner to shrink-only. That pull request runs --list on its base,
 # which gives each row the count found there, and then sets frozen to count by hand in each row of
-# the families it flips: the one time frozen rises (--list keeps a lower frozen, so that no pull
-# request can regenerate the list past the ratchet). A row raised for a pull request that has not
-# merged by then falls back to the count found, and that pull request goes through the owner.
+# the families it flips: the one time frozen rises, and --base accepts it only in the pull request
+# that flips that family, and only to the count found (never above the base's count; --list keeps
+# a lower frozen, so that no pull request can regenerate the list past the ratchet). A row raised
+# for a pull request that has not merged by then falls back to the count found, and that pull
+# request goes through the owner.
 # A count above its row fails CI (UNEXPECTED). A count below its row (STALE) is printed with a
 # warning and does not fail: lower the row in the same change when you can. Never edit a count by
-# hand: keep these `#` lines and put the --list output below them (a row keeps its case and its
-# frozen, lowered to the count; a new row gets frozen 0), then name the pull request in the case of
-# each new or raised row:
+# hand, except to carry a moved site's frozen (lower the source row's frozen and raise the target's
+# by the same count by hand; --list does not move it) or at the flip above: keep these `#` lines
+# and put the --list output below them (a row keeps its case and its frozen, lowered to the count;
+# a new row gets frozen 0), then name the pull request in the case of each new or raised row:
 # { grep '^#' LOSAT/tests/owner_sites.tsv; python3 LOSAT/tests/check_owner_sites.py --root . --list; } > owner_sites.new && mv owner_sites.new LOSAT/tests/owner_sites.tsv
 #policy	ncbi-env	reasons
 #policy	os-text	reasons
@@ -53,6 +67,7 @@
 #policy	db-u32	reasons
 #policy	web-wait	reasons
 #policy	batch-driver	reasons
+#policy	scope	reasons
 # Exemptions, one `#exempt` line each below the policy lines, family, file, detail, count, reason:
 # the first count sites of the family in the file whose detail is the one given (batch-driver: a
 # loop's iterated expression with its spaces collapsed, as its site shows it) are matches that
@@ -153,7 +168,7 @@ batch-driver	LOSAT/src/api/batches.rs	reader	1	1
 db-u32	LOSAT/src/algorithm/blastn/blast_engine/database.rs	as i32	1	1	
 db-u32	LOSAT/src/algorithm/blastn/blast_engine/database.rs	as u32	6	6	
 db-u32	LOSAT/src/algorithm/common/database.rs	as i32	3	3	
-db-u32	LOSAT/src/algorithm/common/database.rs	as u32	5	7	
+db-u32	LOSAT/src/algorithm/common/database.rs	as u32	5	5	
 db-u32	LOSAT/src/algorithm/tblastn/database.rs	as u32	5	5	
 db-u32	LOSAT/src/algorithm/tblastx/database.rs	as i32	1	1	
 db-u32	LOSAT/src/algorithm/tblastx/database.rs	as u32	2	2	
@@ -161,9 +176,9 @@ db-u32	LOSAT/src/blast_formatter/archive.rs	as u32	4	4
 db-u32	LOSAT/src/blast_formatter/archive_out.rs	as i32	3	3	
 db-u32	LOSAT/src/blast_formatter/archive_out.rs	as u32	4	4	
 db-u32	LOSAT/src/blast_formatter/pairwise.rs	as i32	1	1	
-db-u32	LOSAT/src/blast_formatter/pairwise.rs	as u32	7	9	
-db-u32	LOSAT/src/blast_formatter/structured.rs	as i32	8	9	
-db-u32	LOSAT/src/blast_formatter/tabular.rs	as u32	4	3	NCBI Int4: CSeqVector TSeqPos for request Bioseq (ls P1)
+db-u32	LOSAT/src/blast_formatter/pairwise.rs	as u32	9	9	
+db-u32	LOSAT/src/blast_formatter/structured.rs	as i32	8	8	
+db-u32	LOSAT/src/blast_formatter/tabular.rs	as u32	4	3	feature/rg-d2-ls NCBI Int4: CSeqVector TSeqPos for request Bioseq (ls P1)
 db-u32	LOSAT/src/blastdbcheck/volume.rs	as i32	1	1	
 db-u32	LOSAT/src/blastdbcheck/volume.rs	as u32	2	2	
 db-u32	LOSAT/src/blastdbcheck/work.rs	as u32	1	1	
@@ -177,7 +192,7 @@ db-u32	LOSAT/src/dbindex/format.rs	as i32	1	1
 db-u32	LOSAT/src/dbindex/search.rs	as u32	9	9	
 db-u32	LOSAT/src/dbindex/stream.rs	as i32	1	1	
 db-u32	LOSAT/src/dbindex/stream.rs	as u32	2	2	
-db-u32	LOSAT/src/report/query_bioseq.rs	as i32	2	1	NCBI Int4: frame in -3..=3 (ls P1)
+db-u32	LOSAT/src/report/query_bioseq.rs	as i32	2	1	feature/rg-d2-ls NCBI Int4: frame in -3..=3 (ls P1)
 db-u32	LOSAT/src/seqdb/alias.rs	as i32	4	4	
 db-u32	LOSAT/src/seqdb/alias.rs	as u32	4	4	
 db-u32	LOSAT/src/seqdb/column.rs	as i32	2	2	
@@ -208,6 +223,8 @@ db-u32	LOSAT/src/seqdb/taxdb.rs	as u32	2	2
 db-u32	LOSAT/src/seqdb/volume.rs	as i32	19	19	
 db-u32	LOSAT/src/seqdb/volume.rs	as u32	23	23	
 db-u32	LOSAT/src/seqmasks_io/fasta_reader.rs	as i32	1	1	
+db-u32	LOSAT/src/writedb/asn_defline.rs	as i32	2	0	#1675: NCBI Int4 Object-id.id truncation (c++/src/objmgr/seq_annot_info.cpp:1234-1241)
+db-u32	LOSAT/src/writedb/asn_defline.rs	as u32	7	0	#1675: NCBI Int4/TSeqPos 32-bit wrap and truncation in coverage, seq_loc_extreme, zero_frame, lagged_end (c++/src/objmgr/util/seq_loc_util.cpp:117-247, c++/src/objects/seqloc/Seq_interval.cpp:230-241, c++/src/objmgr/seq_map_ci.cpp:344-352)
 db-u32	LOSAT/src/writedb/asn_source.rs	as i32	1	1	
 db-u32	LOSAT/src/writedb/asn_source.rs	as u32	2	2	
 db-u32	LOSAT/src/writedb/binary_list.rs	as i32	2	2	
@@ -376,6 +393,94 @@ os-text	LOSAT/src/writedb/build_db.rs	to_string_lossy	1	1
 os-text	LOSAT/src/writedb/gi_mask.rs	to_string_lossy	1	1	
 os-text	LOSAT/src/writedb/mask_info/reader.rs	display	3	3	
 os-text	LOSAT/src/writedb/mdb/mod.rs	display	1	1	
+scope	LOSAT/src/algorithm/blastn/blast_engine/database.rs	lookup	14	14	
+scope	LOSAT/src/algorithm/blastn/blast_engine/database.rs	scope_walk	2	2	
+scope	LOSAT/src/algorithm/blastn/blast_engine/report_write.rs	lookup	3	3	
+scope	LOSAT/src/algorithm/blastn/blast_engine/report_write.rs	query_refusal	1	1	
+scope	LOSAT/src/algorithm/blastn/blast_engine/run.rs	lookup	21	21	
+scope	LOSAT/src/algorithm/blastn/blast_engine/run.rs	query_index_new	3	3	
+scope	LOSAT/src/algorithm/blastn/blast_engine/run.rs	query_refusal	1	1	
+scope	LOSAT/src/algorithm/blastn/blast_engine/run.rs	scope_walk	1	1	
+scope	LOSAT/src/algorithm/blastn/hsp.rs	lookup	1	1	
+scope	LOSAT/src/algorithm/blastn/x_tab_par.rs	lookup	1	1	
+scope	LOSAT/src/algorithm/blastp/blast_engine.rs	lookup	8	8	
+scope	LOSAT/src/algorithm/blastp/blast_engine.rs	query_refusal	2	2	
+scope	LOSAT/src/algorithm/blastp/blast_engine/database.rs	lookup	17	17	
+scope	LOSAT/src/algorithm/blastp/blast_engine/database.rs	query_refusal	6	6	
+scope	LOSAT/src/algorithm/blastp/blast_engine/database.rs	scope_walk	1	1	
+scope	LOSAT/src/algorithm/blastp/blast_engine/psi_round.rs	lookup	2	2	
+scope	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	lookup	15	15	
+scope	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	query_index_new	2	2	
+scope	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	query_refusal	2	2	
+scope	LOSAT/src/algorithm/blastp/blast_engine/report_write.rs	lookup	1	1	
+scope	LOSAT/src/algorithm/blastp/tabular.rs	lookup	4	4	
+scope	LOSAT/src/algorithm/blastx/blast_xml.rs	lookup	3	3	
+scope	LOSAT/src/algorithm/blastx/database.rs	lookup	12	12	
+scope	LOSAT/src/algorithm/blastx/database.rs	query_refusal	2	2	
+scope	LOSAT/src/algorithm/blastx/database.rs	scope_walk	1	1	
+scope	LOSAT/src/algorithm/blastx/local.rs	lookup	14	14	
+scope	LOSAT/src/algorithm/blastx/native.rs	lookup	15	15	
+scope	LOSAT/src/algorithm/blastx/native.rs	query_index_new	2	2	
+scope	LOSAT/src/algorithm/blastx/native.rs	query_refusal	1	1	
+scope	LOSAT/src/algorithm/blastx/native/run_parts.rs	query_index_new	1	1	
+scope	LOSAT/src/algorithm/blastx/native/run_parts.rs	query_refusal	1	1	
+scope	LOSAT/src/algorithm/blastx/report.rs	lookup	5	5	
+scope	LOSAT/src/algorithm/blastx/report.rs	query_refusal	1	1	
+scope	LOSAT/src/algorithm/blastx/tabular.rs	lookup	1	1	
+scope	LOSAT/src/algorithm/blastx/web.rs	lookup	1	1	
+scope	LOSAT/src/algorithm/common/database.rs	lookup	16	16	
+scope	LOSAT/src/algorithm/common/database.rs	query_refusal	10	10	
+scope	LOSAT/src/algorithm/common/database.rs	scope_walk	1	1	
+scope	LOSAT/src/algorithm/common/database.rs	subject_keys	4	4	
+scope	LOSAT/src/algorithm/common/tabular.rs	lookup	5	5	
+scope	LOSAT/src/algorithm/pssm_search/mod.rs	query_index_new	1	1	
+scope	LOSAT/src/algorithm/tblastn/blast_xml.rs	lookup	2	2	
+scope	LOSAT/src/algorithm/tblastn/database.rs	lookup	15	15	
+scope	LOSAT/src/algorithm/tblastn/database.rs	scope_walk	1	1	
+scope	LOSAT/src/algorithm/tblastn/stage_e_report.rs	lookup	7	7	
+scope	LOSAT/src/algorithm/tblastn/stage_e_report.rs	query_refusal	1	1	
+scope	LOSAT/src/algorithm/tblastn/tblastn_app.rs	lookup	14	14	
+scope	LOSAT/src/algorithm/tblastn/tblastn_app.rs	query_index_new	1	1	
+scope	LOSAT/src/algorithm/tblastn/tblastn_app.rs	query_refusal	1	1	
+scope	LOSAT/src/algorithm/tblastx/anchored.rs	lookup	3	3	
+scope	LOSAT/src/algorithm/tblastx/anchored.rs	query_refusal	1	1	
+scope	LOSAT/src/algorithm/tblastx/blast_engine/run_impl.rs	lookup	28	28	
+scope	LOSAT/src/algorithm/tblastx/blast_engine/run_impl.rs	query_index_new	1	1	
+scope	LOSAT/src/algorithm/tblastx/blast_engine/run_impl.rs	query_refusal	4	4	
+scope	LOSAT/src/algorithm/tblastx/blast_engine/run_impl.rs	scope_walk	1	1	
+scope	LOSAT/src/algorithm/tblastx/blast_engine/run_impl.rs	subject_keys	1	1	
+scope	LOSAT/src/algorithm/tblastx/database.rs	lookup	10	10	
+scope	LOSAT/src/algorithm/tblastx/database.rs	scope_walk	2	2	
+scope	LOSAT/src/algorithm/tblastx/report.rs	lookup	1	1	
+scope	LOSAT/src/api/batches.rs	lookup	4	4	
+scope	LOSAT/src/blast_formatter/archive_out.rs	scope_walk	1	1	
+scope	LOSAT/src/blast_formatter/organism.rs	lookup	1	1	
+scope	LOSAT/src/blast_formatter/pairwise.rs	lookup	1	1	
+scope	LOSAT/src/blast_formatter/sam_archive.rs	lookup	1	1	
+scope	LOSAT/src/blast_formatter/structured.rs	lookup	4	4	
+scope	LOSAT/src/blast_formatter/structured.rs	query_index_new	5	5	
+scope	LOSAT/src/blast_formatter/tabular.rs	lookup	12	12	
+scope	LOSAT/src/blast_formatter/tabular.rs	scope_index	7	7	
+scope	LOSAT/src/blast_formatter/tabular.rs	scope_walk	1	1	
+scope	LOSAT/src/blastinput/query_batch.rs	lookup	11	11	
+scope	LOSAT/src/blastinput/query_batch.rs	subject_keys	2	2	
+scope	LOSAT/src/report/blast_xml/subjects.rs	lookup	2	2	
+scope	LOSAT/src/report/db_subject.rs	lookup	4	4	
+scope	LOSAT/src/report/db_subject.rs	query_refusal	1	1	
+scope	LOSAT/src/report/db_subject.rs	scope_index	5	5	
+scope	LOSAT/src/report/db_subject.rs	scope_walk	6	6	
+scope	LOSAT/src/report/db_subject.rs	subject_keys	3	3	
+scope	LOSAT/src/report/pairwise.rs	lookup	7	7	
+scope	LOSAT/src/report/psiblast_round.rs	lookup	1	1	
+scope	LOSAT/src/report/query_bioseq.rs	lookup	8	8	
+scope	LOSAT/src/report/query_bioseq.rs	query_index_new	1	1	
+scope	LOSAT/src/report/query_bioseq.rs	query_refusal	2	2	
+scope	LOSAT/src/report/query_bioseq.rs	subject_keys	1	1	
+scope	LOSAT/src/report/tax_report.rs	lookup	1	1	
+scope	LOSAT/src/seqid/id_scope.rs	lookup	1	1	
+scope	LOSAT/src/seqid/id_scope.rs	scope_index	1	1	
+scope	LOSAT/src/seqid/relation.rs	scope_index	4	4	
+scope	LOSAT/src/writedb/asn_defline.rs	lookup	13	13	
 web-wait	web/app/tests/e2e/announce.spec.ts	waitForTimeout	1	1	
 web-wait	web/app/tests/e2e/dotplot-touch.spec.ts	waitForTimeout	5	5	
 web-wait	web/app/tests/e2e/results.spec.ts	waitForTimeout	3	3	

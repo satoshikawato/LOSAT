@@ -69,19 +69,15 @@ fn a_row_of_the_minus_strand_counts_its_columns() {
     let scores = row_scores(&read[0], &spec).unwrap();
     let plan = row_plan(&read[0], scores, &ctx).unwrap();
     assert_eq!(plan.subject_range(&ctx), Some((10, 19)));
-    // The rows' strands as `CAlnVec` reads them (the Dense-seg reversed: the query plus).
-    let [query_plus, subject_plus] = plan.rows_plus().expect("a Dense-seg");
     let letters = RowLetters {
         query: RowSequence {
             letters: RowSource::Held(b"ACGTACGTAC", 0),
             size: 10,
-            minus: !query_plus,
             protein: false,
         },
         subject: RowSequence {
             letters: RowSource::Held(b"AAAAAAAAAA", 10),
             size: 20,
-            minus: !subject_plus,
             protein: false,
         },
         codes: &BLASTN_CODES,
@@ -179,13 +175,11 @@ fn a_blastx_std_seg_reads_its_query_translated_in_its_frame() {
         query: RowSequence {
             letters: RowSource::Held(b"ATGGCCTTTAAA", 0),
             size: 12,
-            minus: false,
             protein: false,
         },
         subject: RowSequence {
             letters: RowSource::Held(b"MAFK", 0),
             size: 4,
-            minus: false,
             protein: false,
         },
         codes: &codes,
@@ -218,13 +212,11 @@ fn a_minus_strand_query_row_runs_down_in_a_negative_frame() {
         query: RowSequence {
             letters: RowSource::Held(b"CCCAAAGGCCAT", 0),
             size: 12,
-            minus: true,
             protein: false,
         },
         subject: RowSequence {
             letters: RowSource::Held(b"MAFK", 0),
             size: 4,
-            minus: false,
             protein: false,
         },
         codes: &codes,
@@ -357,13 +349,11 @@ fn a_minus_translated_row_past_its_sequence_reads_no_letters_without_throwing() 
             query: RowSequence {
                 letters: RowSource::Held(&b"ATGGCCTTT"[..query_len as usize], 0),
                 size: query_len as u64,
-                minus: true,
                 protein: false,
             },
             subject: RowSequence {
                 letters: RowSource::Held(b"MAF", 0),
                 size: 3,
-                minus: false,
                 protein: false,
             },
             codes: &codes,
@@ -394,6 +384,7 @@ fn a_minus_translated_row_past_its_sequence_reads_no_letters_without_throwing() 
 // held from a position past 2^32 at their values, as below 2^31.
 #[test]
 fn a_subject_row_past_int4_reads_its_letters_at_their_positions() {
+    use crate::report::row_letters::seq_string_range;
     for base in [
         (1u64 << 31) - 1,
         1 << 31,
@@ -429,7 +420,6 @@ fn a_subject_row_past_int4_reads_its_letters_at_their_positions() {
             subject: RowSequence {
                 letters: RowSource::Held(b"ACGTACGTAC", base + 10),
                 size,
-                minus: false,
                 protein: false,
             },
             codes: &BLASTN_CODES,

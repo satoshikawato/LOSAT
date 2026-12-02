@@ -243,13 +243,11 @@ fn hit_positions_past_int4_are_their_values() {
                 query: RowSequence {
                     letters: RowSource::Held(QUERY, q0),
                     size: q0 + 12,
-                    minus: false,
                     protein: false,
                 },
                 subject: RowSequence {
                     letters: RowSource::Held(SUBJECT, s0),
                     size: s0 + 12,
-                    minus: first_minus,
                     protein: false,
                 },
                 codes: &codes,

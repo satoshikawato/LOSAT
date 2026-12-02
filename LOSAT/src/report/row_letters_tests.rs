@@ -103,6 +103,24 @@ fn a_short_holder_clamps_on_plus_and_empties_reaching_segments_on_minus() {
     );
 }
 
+// NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnvec.hpp:287-313
+// A segment of length 0 reads `from` to `from - 1` (`GetWholeAlnSeqString`'s `start + len - 1`):
+// `GetSeqData(from, to + 1)` and `GetSeqData(size - to - 1, size - from)` are empty in the unsigned
+// `TSeqPos`, also at position 0, where `to` is `u32::MAX` (review 4 of hr2dl: a saturating
+// `to + 1` read the whole sequence there).
+#[test]
+fn a_segment_of_length_0_reads_nothing_on_either_strand() {
+    for minus in [false, true] {
+        assert_eq!(seq_string_range(6, minus, 0, u64::MAX), None);
+        assert_eq!(seq_string_range(6, minus, 3, 2), None);
+        assert_eq!(seq_string_range(6, minus, 6, 5), None);
+        assert_eq!(seq_string_range(6, minus, 0, 0), Some((0, 1)));
+    }
+    // Past the end: plus reads up to the size, minus reads none.
+    assert_eq!(seq_string_range(6, false, 4, 7), Some((4, 6)));
+    assert_eq!(seq_string_range(6, true, 4, 7), None);
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:361-373
 // Trailing subject end gaps (e.g. a `-subject` PHI-BLAST HSP truncated by `s_RemapToSubjectLoc`)
 // show as spaces (`b' '`), so a `-` past the query's end facing a trailing subject end gap is

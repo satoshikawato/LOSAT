@@ -47,6 +47,8 @@
 //! stack passes on; the `std::exception`s of a reserve; and LOSAT's refusals of what its readers do
 //! not take.
 
+use std::sync::Arc;
+
 use super::read_xml::{XmlInput, XmlStyle, MISSING_VALUE};
 use super::table::named;
 use super::typed::NestLevel;
@@ -65,6 +67,7 @@ use crate::report::serial::object_frame::{
     EXPECTED_MEMBER, GET_REGISTERED_OBJECT, HANDLE_EOF, READ_INT2, READ_POINTER_FRAME_END,
     READ_POINTER_INCOMPATIBLE, SKIP_FILE_HEADER, SKIP_POINTER_FRAME_END,
 };
+use crate::seqid::ParsedSeqId;
 
 /// The text of the byte block's post ([`Post::UnendedByteBlock`]).
 // NCBI reference (598d8ae6): c++/src/serial/objistr.cpp:1554-1565
@@ -550,6 +553,7 @@ impl<I: Input, P: PostSink> ObjectStream<I, P> {
         reader.keep = false;
         let value = read(reader);
         reader.inp.drain_posts(&mut reader.posts);
+        reader.recent_ids = [None, None];
         reader.keep = true;
         reader.outer = None;
         value.map_err(ReadError::from)
@@ -614,6 +618,15 @@ pub(crate) struct TypedReader<I: Input, P: PostSink = Vec<Post>> {
     /// The levels of the nest that `typed::nest` reads, outermost first: NCBI's recursion of
     /// `ReadChoiceSimple` and `ReadContainer` as a list on the heap (`NestLevel`).
     pub(super) nest: Vec<NestLevel>,
+    /// The members read of the SEQUENCEs being read (`Open::Sequence`), innermost last, and the
+    /// elements read of the lists being read (`Open::List`): a value's own are moved into a list
+    /// of their number when it ends, so that a value read holds no spare room (a list grown one
+    /// by one keeps up to half of it spare: the Std-segs of a tblastx archive held 30 % more than
+    /// NCBI's objects; line RG-F3, item M-F3).
+    held_members: Vec<(u16, Value)>,
+    held_elements: Vec<Value>,
+    /// The last two Seq-ids kept in the object being read, the newest first (`shared_id`).
+    recent_ids: [Option<Arc<ParsedSeqId>>; 2],
 }
 
 /// A value being read that waits for a value inside it (`TypedReader::read_value`).
@@ -623,23 +636,27 @@ enum Open {
     /// of a value read whole inside one that is not kept (`kept`, `hooks::reads_its_value`).
     Value { target: u16, kept: bool },
     /// A SEQUENCE reading the member at `reading` (`members`), whose value's frames are those
-    /// above `depth`.
+    /// above `depth`. Its members read are those of `TypedReader::held_members` from `base`
+    /// (up to `held.0`, where the member being read starts); `held` is the length of
+    /// `held_members` and `held_elements` there.
     Sequence {
         ty: u16,
         members: &'static [Member],
         skip: bool,
-        values: Vec<(u16, Value)>,
+        base: usize,
+        held: (usize, usize),
         reading: usize,
         depth: usize,
     },
     /// A CHOICE reading its variant.
     Choice { index: u16 },
-    /// A SEQUENCE OF or SET OF reading an element.
+    /// A SEQUENCE OF or SET OF reading an element: its elements read are those of
+    /// `TypedReader::held_elements` from `base`.
     List {
         element: u16,
         refs: bool,
         skip: bool,
-        values: Vec<Value>,
+        base: usize,
     },
     /// A delayed member (`delayed`) from `start`.
     Delayed { start: usize },
@@ -691,11 +708,11 @@ impl Open {
 
     /// Whether this is a SEQUENCE of two rows (a Seq-align's segments): its member `dim`, read
     /// before its rows (DEFAULT 2), is absent or 2.
-    fn two_rows(&self, dim: super::M) -> bool {
-        let Open::Sequence { values, .. } = self else {
+    fn two_rows(&self, dim: super::M, held_members: &[(u16, Value)]) -> bool {
+        let Open::Sequence { base, held, .. } = *self else {
             return false;
         };
-        match values
+        match held_members[base..held.0]
             .iter()
             .find(|(at, _)| usize::from(*at) == dim.index())
         {
@@ -704,11 +721,17 @@ impl Open {
         }
     }
 
-    /// The place of the element that `held`, a list, is reading (the elements before it are
-    /// kept: a BLAST archive's are), or `None` for anything else.
-    fn element(held: Option<&Open>) -> Option<usize> {
+    /// Whether `held` is a list (`Open::List`).
+    fn is_list(held: Option<&Open>) -> bool {
+        matches!(held, Some(Open::List { .. }))
+    }
+
+    /// The place of the element that `held`, the innermost open list, is reading (the elements
+    /// before it are kept in `held_elements` from `base`: a BLAST archive's are), or `None` for
+    /// anything else.
+    fn element(held: Option<&Open>, held_elements: &[Value]) -> Option<usize> {
         match held {
-            Some(Open::List { values, .. }) => Some(values.len()),
+            Some(Open::List { base, .. }) => Some(held_elements.len() - *base),
             _ => None,
         }
     }
@@ -823,6 +846,9 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
             names,
             root: NO_TYPE,
             nest: Vec::new(),
+            held_members: Vec::new(),
+            held_elements: Vec::new(),
+            recent_ids: [None, None],
         }
     }
 
@@ -832,6 +858,9 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
         self.inp.new_object();
         self.frames.clear();
         self.open.clear();
+        self.held_members.clear();
+        self.held_elements.clear();
+        self.recent_ids = [None, None];
         self.null_element = false;
         self.root = NO_TYPE;
     }
@@ -968,6 +997,7 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
     fn delayed_member(&mut self, class: u16, member: &'static Member) -> R<Value> {
         self.push_delayed(FrameKind::Class, class);
         let value = self.delayed_member_frame(member);
+        self.recent_ids = [None, None];
         self.pop(value)
     }
 
@@ -987,7 +1017,24 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
         self.pop(header)?;
         self.push(FrameKind::Named, root, false);
         let value = read(self);
+        // The object read owns its Seq-ids alone (`Value::into_seq_id` moves them out).
+        self.recent_ids = [None, None];
         self.pop(value)
+    }
+
+    /// The Seq-id value of `id`: the one of the last two Seq-ids kept in the object that equals
+    /// it (the same model: the same id in every use), shared, else a new one. A Seq-align names
+    /// its query and subject in each segment (a Std-seg in its `ids` and in each `loc`, a
+    /// Dense-seg in its `ids`), each segment one after the other: the object holds each Seq-id
+    /// once, where a Seq-id each took 30 % of a tblastx archive's object (line RG-F3, item M-F3).
+    fn shared_id(&mut self, id: ParsedSeqId) -> Arc<ParsedSeqId> {
+        if let Some(seen) = self.recent_ids.iter().flatten().find(|seen| ***seen == id) {
+            return Arc::clone(seen);
+        }
+        let id = Arc::new(id);
+        let [newest, _] = std::mem::take(&mut self.recent_ids);
+        self.recent_ids = [Some(Arc::clone(&id)), newest];
+        id
     }
 
     /// `SkipFileHeader` of the type: the type name of a text document must be the root's.
@@ -1211,6 +1258,7 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
     /// (`missing_value`).
     pub(crate) fn read_value(&mut self, ty: u16, skip: bool) -> R<Value> {
         let (open, frames) = (self.open.len(), self.frames.len());
+        let held = (self.held_members.len(), self.held_elements.len());
         let mut step = self.start(ty, skip);
         loop {
             step = match step {
@@ -1223,10 +1271,10 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
                 Err(error) if I::MISSING_VALUES && is_missing_value(&error) => {
                     match self.missing_value_member(open) {
                         Some(at) => self.missing_value(at),
-                        None => return Err(self.unwind_values(open, frames, error)),
+                        None => return Err(self.unwind_values(open, frames, held, error)),
                     }
                 }
-                Err(error) => return Err(self.unwind_values(open, frames, error)),
+                Err(error) => return Err(self.unwind_values(open, frames, held, error)),
             };
         }
     }
@@ -1274,25 +1322,37 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
             ty,
             members,
             skip,
-            values,
+            base,
+            held,
             reading,
             depth,
         }) = self.open.pop()
         else {
             unreachable!("the member's SEQUENCE")
         };
+        self.held_members.truncate(held.0);
+        self.held_elements.truncate(held.1);
         while self.frames.len() > depth {
             self.drop_frame();
         }
         self.inp.end_member()?;
-        self.next_member(ty, members, skip, values, reading + 1)
+        self.next_member(ty, members, skip, base, reading + 1)
     }
 
-    /// The values above `open` and the frames above `frames` left by `fail`: each SEQUENCE member
-    /// being read with a set flag adds its line once the frames of its value are left.
+    /// The values above `open`, the frames above `frames` and the members and elements held above
+    /// `held` left by `fail`: each SEQUENCE member being read with a set flag adds its line once
+    /// the frames of its value are left.
     #[cold]
     #[inline(never)]
-    fn unwind_values(&mut self, open: usize, frames: usize, mut fail: Fail) -> Fail {
+    fn unwind_values(
+        &mut self,
+        open: usize,
+        frames: usize,
+        held: (usize, usize),
+        mut fail: Fail,
+    ) -> Fail {
+        self.held_members.truncate(held.0);
+        self.held_elements.truncate(held.1);
         while self.open.len() > open {
             if let Some(Open::Sequence {
                 members,
@@ -1339,13 +1399,14 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
                 if !self.keep {
                     return Ok(Step::Done(Value::Null));
                 }
-                Value::SeqId(Box::new(id))
+                Value::SeqId(self.shared_id(id))
             }
             Kind::Sequence(members) => {
                 self.push(FrameKind::Class, target, skip);
                 self.inp.begin_class()?;
                 self.push(FrameKind::ClassMember, NO_TYPE, skip);
-                return self.next_member(target, members.members(), skip, Vec::new(), 0);
+                let base = self.held_members.len();
+                return self.next_member(target, members.members(), skip, base, 0);
             }
             Kind::Choice(variants) => return self.start_choice(target, variants.members(), skip),
             Kind::List { element, set, refs } => return self.start_list(element, set, refs, skip),
@@ -1392,7 +1453,7 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
                 ty,
                 members,
                 skip,
-                mut values,
+                base,
                 reading,
                 ..
             } => {
@@ -1409,10 +1470,10 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
                         }
                     }
                     if self.keep {
-                        values.push((reading as u16, value));
+                        self.held_members.push((reading as u16, value));
                     }
                 }
-                self.next_member(ty, members, skip, values, reading + 1)
+                self.next_member(ty, members, skip, base, reading + 1)
             }
             Open::Choice { index } => {
                 self.inp.end_variant()?;
@@ -1428,14 +1489,14 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
                 element,
                 refs,
                 skip,
-                mut values,
+                base,
             } => {
                 self.inp.end_element()?;
                 if !skip && self.keep {
                     self.null_element |= refs && matches!(value, Value::Null);
-                    values.push(value);
+                    self.held_elements.push(value);
                 }
-                self.next_element(element, refs, skip, values)
+                self.next_element(element, refs, skip, base)
             }
             Open::Delayed { start } => Ok(Step::Done(Value::Delayed {
                 encoding: I::ENCODING,
@@ -1512,13 +1573,13 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
         ty: u16,
         members: &'static [Member],
         skip: bool,
-        mut values: Vec<(u16, Value)>,
+        base: usize,
         mut pos: usize,
     ) -> R<Step> {
         while let Some(index) = self.member_begin(members, pos)? {
             let member = &members[index];
             if !skip {
-                super::hooks::pre_read_member(ty, index, &values)?;
+                super::hooks::pre_read_member(ty, index, &self.held_members[base..])?;
             }
             let depth = self.frames.len();
             let delayed = member.flags & DELAYED != 0 && !skip;
@@ -1531,7 +1592,7 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
             if pointee == Pointee::Null {
                 // A delayed `NULL` is kept as the bytes read, as NCBI's buffer keeps it.
                 if let Some(start) = start {
-                    values.push((
+                    self.held_members.push((
                         index as u16,
                         Value::Delayed {
                             encoding: I::ENCODING,
@@ -1547,7 +1608,8 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
                 ty,
                 members,
                 skip,
-                values,
+                base,
+                held: (self.held_members.len(), self.held_elements.len()),
                 reading: index,
                 depth,
             });
@@ -1565,7 +1627,9 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
         }
         self.inp.end_class()?;
         self.drop_frame();
-        Ok(Step::Done(Value::Sequence(values)))
+        Ok(Step::Done(Value::Sequence(
+            self.held_members.split_off(base),
+        )))
     }
 
     /// `ReadChoiceSimple` / `SkipChoiceSimple`: the variant of the CHOICE `ty`; a read (not a skip)
@@ -1616,7 +1680,10 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
                 Value::Ints(self.integers(element, storage, skip, subject, |value| value)?)
             }
             Kind::Real => Value::Reals(self.reals(element, skip)?),
-            _ => return self.next_element(element, refs, skip, Vec::new()),
+            _ => {
+                let base = self.held_elements.len();
+                return self.next_element(element, refs, skip, base);
+            }
         };
         self.end_list(element)?;
         Ok(Step::Done(numbers))
@@ -1641,13 +1708,7 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
     /// holds: `Seq-descr { NULL }` is not empty, and the program that uses the list dereferences
     /// it or not, `Value::Null`); after the last, the element frame left, the container's end, the
     /// array frame left.
-    fn next_element(
-        &mut self,
-        element: u16,
-        refs: bool,
-        skip: bool,
-        mut values: Vec<Value>,
-    ) -> R<Step> {
+    fn next_element(&mut self, element: u16, refs: bool, skip: bool, base: usize) -> R<Step> {
         while self.inp.begin_element()? {
             let pointee = if refs {
                 self.begin_pointer(element, skip)?
@@ -1657,7 +1718,7 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
             if pointee == Pointee::Null {
                 if !skip && self.keep {
                     self.null_element = true;
-                    values.push(Value::Null);
+                    self.held_elements.push(Value::Null);
                 }
                 self.inp.end_element()?;
                 continue;
@@ -1666,7 +1727,7 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
                 element,
                 refs,
                 skip,
-                values,
+                base,
             });
             if pointee == Pointee::Other {
                 self.open.push(Open::Pointer);
@@ -1674,7 +1735,7 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
             return Ok(Step::Read(element, skip));
         }
         self.end_list(element)?;
-        Ok(Step::Done(Value::List(values)))
+        Ok(Step::Done(Value::List(self.held_elements.split_off(base))))
     }
 
     /// The elements of an INTEGER list of the type `element`, each `store`d as the list keeps
@@ -1691,6 +1752,9 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
         subject: impl Fn(usize) -> bool,
         store: impl Fn(i64) -> T,
     ) -> R<Vec<T>> {
+        // Read directly into the target list and shrink in place at the end rather than holding a
+        // reader-owned buffer (a large PSSM's `scores` list holds over a million numbers, where a
+        // separate held buffer doubles peak RSS).
         let (mut values, keep) = (Vec::new(), self.keep);
         let mut index = 0;
         while self.inp.begin_element()? {
@@ -1710,12 +1774,14 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
             }
             self.inp.end_element()?;
         }
+        values.shrink_to_fit();
         Ok(values)
     }
 
     /// The elements of a REAL list of the type `element` (not inlined, as `integers`).
     #[inline(never)]
     fn reals(&mut self, element: u16, skip: bool) -> R<Vec<f64>> {
+        // As `integers`: shrink in place rather than holding a reader-owned buffer.
         let (mut values, keep) = (Vec::new(), self.keep);
         while self.inp.begin_element()? {
             let number = if I::NAMED_TYPES {
@@ -1732,6 +1798,7 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
             }
             self.inp.end_element()?;
         }
+        values.shrink_to_fit();
         Ok(values)
     }
 
@@ -1770,15 +1837,16 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
         });
         let rows = match held.next() {
             Some(starts) if starts.reads(dense_seg::STARTS) => {
-                if !starts.two_rows(dense_seg::DIM) || !Open::is_variant(held.next(), segs::DENSEG)
+                if !starts.two_rows(dense_seg::DIM, &self.held_members)
+                    || !Open::is_variant(held.next(), segs::DENSEG)
                 {
                     return PositionRows::Other;
                 }
                 PositionRows::DenseSeg
             }
             Some(starts) if starts.reads(dense_diag::STARTS) => {
-                if !starts.two_rows(dense_diag::DIM)
-                    || Open::element(held.next()).is_none()
+                if !starts.two_rows(dense_diag::DIM, &self.held_members)
+                    || !Open::is_list(held.next())
                     || !Open::is_variant(held.next(), segs::DENDIAG)
                 {
                     return PositionRows::Other;
@@ -1787,11 +1855,11 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
             }
             Some(int) if int.reads(seq_interval::FROM) || int.reads(seq_interval::TO) => {
                 let subject_row = Open::is_variant(held.next(), seq_loc::INT)
-                    && Open::element(held.next()) == Some(1)
-                    && held
-                        .next()
-                        .is_some_and(|seg| seg.reads(std_seg::LOC) && seg.two_rows(std_seg::DIM))
-                    && Open::element(held.next()).is_some()
+                    && Open::element(held.next(), &self.held_elements) == Some(1)
+                    && held.next().is_some_and(|seg| {
+                        seg.reads(std_seg::LOC) && seg.two_rows(std_seg::DIM, &self.held_members)
+                    })
+                    && Open::is_list(held.next())
                     && Open::is_variant(held.next(), segs::STD);
                 if !subject_row {
                     return PositionRows::Other;
@@ -1805,7 +1873,7 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
             let in_set = held
                 .next()
                 .is_some_and(|align| align.reads(seq_align::SEGS))
-                && Open::element(held.next()).is_some();
+                && Open::is_list(held.next());
             if !in_set {
                 return PositionRows::Other;
             }

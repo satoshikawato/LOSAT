@@ -32,6 +32,10 @@ pub(super) struct AnchoredSequences<'a> {
     /// The encoded subjects by subject index (a database's by rank), with their sentinels.
     pub(super) subjects: &'a [EncodedProtein],
     pub(super) shown_subjects: ShownSubjects<'a>,
+    /// The holders' letters of the subjects whose Seq-align ids NCBI's places give another
+    /// sequence for (`report_prep::HeldLetters`): a section's row of such a subject shows the
+    /// holder's letters (CAlnVec reads the Bioseq of the Seq-align id), line DBID hr2dl.
+    pub(super) held: &'a super::report_prep::HeldLetters,
     pub(super) subject_placements: &'a Placements,
     /// The subjects as the report names them: the records of a `-subject` set, or a `-db`
     /// search's ordinal ids with their OIDs and parsed Seq-ids by rank
@@ -84,11 +88,18 @@ impl ReportSequences for AnchoredSequences<'_> {
 
     fn subject_letters(&self, s_idx: u32, from: u64, to: u64, out: &mut Vec<u8>) {
         let shift = self.subject_placements.offset(s_idx as usize);
-        let encoded = &self.subjects[s_idx as usize].aa_seq;
+        let encoded = &self
+            .held
+            .subject(s_idx as usize)
+            .unwrap_or(&self.subjects[s_idx as usize])
+            .aa_seq;
         let letters = encoded
             .get(1..encoded.len().saturating_sub(1))
             .unwrap_or_default();
-        let input = self.shown_subjects.letters(s_idx as usize);
+        let input = self
+            .held
+            .letters(s_idx as usize)
+            .or_else(|| self.shown_subjects.letters(s_idx as usize));
         for position in from as usize - shift..=to as usize - shift {
             let Some(&residue) = letters.get(position) else {
                 break;

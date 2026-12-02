@@ -941,7 +941,11 @@ impl Content {
         if let Some(best) = best {
             feat.push((
                 "location",
-                choice(loc_ty, "whole", Value::SeqId(Box::new(best.clone()))),
+                choice(
+                    loc_ty,
+                    "whole",
+                    Value::SeqId(std::sync::Arc::new(best.clone())),
+                ),
             ));
         }
         let feature = seq(feat_ty, feat);

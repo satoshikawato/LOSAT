@@ -433,7 +433,7 @@ fn taxonomy_names_get_ncbis_fillers() {
         (taxid, (Some(names), Vec::new()))
     };
     let found = TabularNames {
-        program: "blastp".into(),
+        program: Some("blastp".into()),
         open: Vec::new(),
         opened: std::cell::Cell::new(false),
         answers: [
@@ -482,7 +482,7 @@ fn row_messages_follow_the_lookups() {
     )
     .unwrap();
     let names = TabularNames {
-        program: "blastn".into(),
+        program: Some("blastn".into()),
         open: vec!["open".into()],
         opened: std::cell::Cell::new(false),
         answers: [

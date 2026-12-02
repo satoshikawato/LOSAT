@@ -1993,9 +1993,9 @@ fn push_score_line_bytes(out: &mut Vec<u8>, score: &ScoreLine<'_>) {
     out.extend_from_slice(b" bits (");
     push_i32_bytes(out, score.raw_score, &mut digits);
     out.extend_from_slice(b"),  Expect");
-    if let Some(count) = score.sum_n.filter(|&count| count > 0) {
+    if let Some(n) = score.sum_n.filter(|&n| n > 0) {
         out.push(b'(');
-        push_u64_bytes(out, count.unsigned_abs() as u64, &mut digits);
+        push_u64_bytes(out, n.unsigned_abs() as u64, &mut digits);
         out.push(b')');
     }
     out.extend_from_slice(b" = ");

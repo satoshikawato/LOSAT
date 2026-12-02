@@ -1608,7 +1608,7 @@ impl std::io::Write for Calls2 {
         Ok(n)
     }
 
-    fn flush(&mut self) -> std::io::Result<()> {
+    fn flush(&mut self) -> std::result::Result<(), std::io::Error> {
         let _ = self;
         Ok(())
     }

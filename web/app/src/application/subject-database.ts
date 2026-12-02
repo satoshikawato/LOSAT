@@ -112,7 +112,7 @@ export class SubjectDatabase {
       const [input, description] = await Promise.all([this.deps.draft.subjectDatabaseInput(job.subject), this.deps.describeTool('makeblastdb')]);
       request = subjectDatabaseRequest(input, job.subject.kind, description);
     } catch (error) {
-      if (this.job === job) this.fail(job, failureText(error));
+      this.failIfCurrent(job, error);
       return;
     }
     if (job.cancelled || this.job !== job) return;
@@ -165,7 +165,7 @@ export class SubjectDatabase {
     try {
       made = await this.deps.madeDatabase(job.runId!);
     } catch (error) {
-      if (this.job === job) this.fail(job, failureText(error));
+      this.failIfCurrent(job, error);
       return;
     }
     if (!same()) {
@@ -190,6 +190,10 @@ export class SubjectDatabase {
       }
     }
     if (this.job === job) this.fail(job, line ?? record.error ?? 'The run failed.');
+  }
+
+  private failIfCurrent(job: Job, error: unknown): void {
+    if (this.job === job) this.fail(job, failureText(error));
   }
 
   private fail(job: Job, message: string): void {

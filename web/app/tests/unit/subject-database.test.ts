@@ -127,9 +127,11 @@ const runOf = (ctx: ReturnType<typeof setup>, runId: string) => ctx.coordinator.
 const lastRunId = (ctx: ReturnType<typeof setup>) => ctx.coordinator.state.get().runs.at(-1)!.snapshot.runId;
 const offerOf = (ctx: ReturnType<typeof setup>) => subjectForDatabase(ctx.draft.state.get());
 const expectNoSubs = (ctx: ReturnType<typeof setup>) => expect(ctx.activeSubs()).toEqual({ draft: 0, runs: 0 });
+const expectIdle = (ctx: ReturnType<typeof setup>) => expect(ctx.service.state.get()).toEqual({ status: 'idle' });
+const expectFasta = (ctx: ReturnType<typeof setup>) => expect(ctx.draft.state.get().subjectSource).toBe('fasta');
 const expectIdleFasta = (ctx: ReturnType<typeof setup>) => {
-  expect(ctx.service.state.get()).toEqual({ status: 'idle' });
-  expect(ctx.draft.state.get().subjectSource).toBe('fasta');
+  expectIdle(ctx);
+  expectFasta(ctx);
   expectNoSubs(ctx);
 };
 
@@ -268,7 +270,7 @@ describe('Make database: the hand-over', () => {
     expect(state.database.selected).toBe('run1/subject.fa');
     expect(state.database.madeBy).toBe(1);
     expect(state.subject.sources).toBe(sources);
-    expect(ctx.service.state.get()).toEqual({ status: 'idle' });
+    expectIdle(ctx);
     expectNoSubs(ctx);
 
     // A search with the made database: -db, no -subject; its Run details name the run that made the database.
@@ -294,9 +296,8 @@ describe('Make database: the hand-over', () => {
     const made = ctx.service.make();
     ctx.draft.setIncluded('subject', ctx.draft.state.get().subject.sources[0]!.key, [0], false);
     expect(await made).toBe(false);
-    expect(ctx.draft.state.get().subjectSource).toBe('fasta');
     expect(runOf(ctx, lastRunId(ctx))?.status).toBe('completed');
-    expect(ctx.service.state.get()).toEqual({ status: 'idle' });
+    expectIdleFasta(ctx);
 
     // A change of the subject's molecule type is a change too (BLASTP to TBLASTN).
     const kind = setup();
@@ -406,7 +407,7 @@ describe('Make database: a failed run', () => {
     expect(await ctx.service.make()).toBe(false);
     const state = ctx.service.state.get();
     expect(state).toMatchObject({ status: 'failed', message: 'LOSAT options error: subject.fa does not match input format type' });
-    expect(ctx.draft.state.get().subjectSource).toBe('fasta');
+    expectFasta(ctx);
     expect(offerOf(ctx)).toBeDefined();
     expectNoSubs(ctx);
   });
@@ -427,7 +428,7 @@ describe('Make database: a failed run', () => {
     expect(state.status).toBe('failed');
     expect(state.status === 'failed' && state.message).toContain('cannot be in -in');
     expect(ctx.requests).toHaveLength(0);
-    expect(ctx.draft.state.get().subjectSource).toBe('fasta');
+    expectFasta(ctx);
     expectNoSubs(ctx);
   });
 });

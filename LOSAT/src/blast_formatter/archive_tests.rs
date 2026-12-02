@@ -138,16 +138,13 @@ fn the_seq_annot_formats_write_the_archive_s_seq_aligns() {
 }
 
 #[test]
-fn the_other_formats_are_refused_after_ncbi_s_checks() {
-    let (status, out, err) = run_archive(&["-outfmt", "5"]);
-    assert_eq!(
-        (status, out.as_slice(), err),
-        (
-            1,
-            &b""[..],
-            format!("Error: {}\n", Refusal::OutputFormat(5).reason())
-        )
-    );
+fn every_format_is_written_after_ncbi_s_checks() {
+    // The structured formats (5, 15, 16) and the organism report (18) are written.
+    for outfmt in ["5", "15", "16", "18"] {
+        let (status, out, err) = run_archive(&["-outfmt", outfmt]);
+        assert_eq!((status, err.as_str()), (0, ""), "outfmt {outfmt}");
+        assert!(!out.is_empty(), "outfmt {outfmt}");
+    }
     // The tabular formats are written.
     let (status, out, err) = run_archive(&["-outfmt", "6"]);
     assert_eq!((status, err.as_str()), (0, ""));
@@ -156,14 +153,19 @@ fn the_other_formats_are_refused_after_ncbi_s_checks() {
         "{}",
         String::from_utf8_lossy(&out)
     );
-    // NCBI's check of SAM comes first; this archive is blastn's, so SAM is refused too.
-    let (status, _, err) = run_archive(&["-outfmt", "17"]);
-    assert_eq!(
-        (status, err),
-        (
-            1,
-            format!("Error: {}\n", Refusal::OutputFormat(17).reason())
-        )
+    // SAM is written: this archive is blastn's (NCBI's check of the program passes).
+    let (status, out, err) = run_archive(&["-outfmt", "17"]);
+    assert_eq!((status, err.as_str()), (0, ""));
+    let text = String::from_utf8(out).unwrap();
+    assert!(
+        text.starts_with(
+            "@HD\tVN:1.2\tSO:coordinate\tGO:reference\n@SQ\tSN:Query_1\tLN:120\n@PG\tID:0\t"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains("\nSubject_1\t0\tQuery_1\t1\t255\t100H120M180H\t*\t0\t0\t*\t*\tAS:i:117\t"),
+        "{text}"
     );
     // 13 without `-out`: NCBI's error before the refusal.
     let (status, _, err) = run_archive(&["-outfmt", "13"]);
@@ -226,6 +228,14 @@ fn a_failed_writer_of_the_caller_ends_the_run_with_the_write_failure() {
     );
 }
 
+#[test]
+fn sam_s_records_on_a_failed_writer_of_the_caller_are_not_reported() {
+    // SAM's records are written after the object's formatter ends (`Output::end_object`), where
+    // NCBI's stream throws no more: an archive of one object ends well, as NCBI's on a full
+    // `-out` (the rows `*_17_*` of tests/blast_formatter/streams.tsv).
+    assert_eq!(run_archive_full(&["-outfmt", "17"]), (0, String::new()));
+}
+
 /// A file on which every write fails, as on a full device.
 struct FullFile;
 
@@ -252,6 +262,7 @@ fn the_formatter_s_constructor_throws_on_a_stream_that_failed() {
             false,
         ))),
         formatting: false,
+        sam_records: None,
         posts,
     };
     let target = crate::blastinput::ncbi_environment::DiagTarget::Stderr;

@@ -64,18 +64,17 @@ fn open_with_taxdb(name: &str, taxdb: Option<&str>, cwd: &std::path::Path) -> Tb
     let taxdb = taxdb.map(|variant| tests.join("seqdb/taxdb").join(variant));
     let search = SearchPath::new(cwd, taxdb.as_deref().map(std::path::Path::as_os_str), None);
     let path = tests.join("db_search").join(name);
+    let mut db = SeqDb::open_in(
+        path.to_str().unwrap().as_bytes(),
+        SeqType::Nucleotide,
+        &search,
+    )
+    .unwrap();
+    db.read_name_records(path.to_str().unwrap().as_bytes(), false)
+        .unwrap();
     TblastnDatabase {
-        db: {
-            let mut db = SeqDb::open_in(
-                path.to_str().unwrap().as_bytes(),
-                SeqType::Nucleotide,
-                &search,
-            )
-            .unwrap();
-            db.read_name_records(path.to_str().unwrap().as_bytes(), false)
-                .unwrap();
-            db
-        },
+        statistics: db.statistics().unwrap(),
+        db,
         name: name.as_bytes().to_vec(),
         taxdb: shared::TaxdbRun::default(),
         parsed_seqids: true,
@@ -85,11 +84,21 @@ fn open_with_taxdb(name: &str, taxdb: Option<&str>, cwd: &std::path::Path) -> Tb
 /// The final hit list of one query whose lists name the sequences `lists` by ordinal id, each
 /// with one HSP of the score given (0: no Seq-align, `KappaResultHitList::drop_zero_score_hsps`).
 fn hitlist(lists: &[(i32, i32)]) -> KappaResultHitList {
+    let spans: Vec<_> = lists
+        .iter()
+        .map(|&(oid, score)| (oid, score, (0, 1)))
+        .collect();
+    hitlist_at(&spans)
+}
+
+/// `hitlist` with the HSP of each list on the residues `s_start..s_end` of frame 1 of its
+/// subject.
+fn hitlist_at(lists: &[(i32, i32, (i32, i32))]) -> KappaResultHitList {
     use super::super::search_gapped::GappedHsp;
     use super::super::stage_d_linking::{LinkedHsp, LinkedHspList};
     use super::super::stage_d_results::KappaResultList;
     let mut hitlist = KappaResultHitList::new(500).unwrap();
-    for &(oid, score) in lists {
+    for &(oid, score, (s_start, s_end)) in lists {
         let hsp = LinkedHsp {
             context: 0,
             hsp: GappedHsp {
@@ -98,9 +107,9 @@ fn hitlist(lists: &[(i32, i32)]) -> KappaResultHitList {
                 q_start: 0,
                 q_end: 1,
                 q_gapped_start: 0,
-                s_start: 0,
-                s_end: 1,
-                s_gapped_start: 0,
+                s_start,
+                s_end,
+                s_gapped_start: s_start,
             },
             num: 1,
             evalue: 1e-9,
@@ -261,6 +270,10 @@ fn the_sequences_a_query_hides_are_taken_by_ordinal_id_before_the_ranks() {
         })
     };
     let mut seen = QueryBioseqs::default();
+    let keys = crate::seqid::relation::ReportedKeys {
+        own: keys,
+        ..Default::default()
+    };
     seen.note(0, 5, &keys, 0..1, 0..1, record, true).unwrap();
     // Query 0 reports the sequences of ordinal ids 5 and 9 (ranks 0 and 1).
     let mut hitlists = vec![hitlist(&[(5, 40), (9, 30)])];
@@ -273,4 +286,294 @@ fn the_sequences_a_query_hides_are_taken_by_ordinal_id_before_the_ranks() {
     let mut ranks: Vec<i32> = hitlists[0].lists().iter().map(|list| list.oid).collect();
     ranks.sort_unstable();
     assert_eq!(ranks, [0, 1]);
+}
+
+/// A copy, in a directory of its own, of the one-sequence database `pf_big70k` of
+/// `tests/fixtures/blastdbcheck/nonasc_xprog` (70000 bases; ambiguity runs stored at 66000 and
+/// 1000, their offsets decreasing), whose ambiguity data count one entry more than they hold: NCBI's rebuild of a region reads past the data where every stored entry lies
+/// before the region's end (`seqdb::AmbiguityReach`: a region that ends after base 66000). With
+/// `longest`, the index gives that length for the longest sequence (below 5000, NCBI fetches
+/// every sequence whole: `SeqDb::supports_partial_fetching`).
+fn overrun_70k(tag: &str, longest: Option<u32>) -> std::path::PathBuf {
+    let from = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/blastdbcheck/nonasc_xprog/pf_big70k");
+    let dir = crate::utils::test_dir::temp_dir().join(format!(
+        "losat-tblastn-overrun-{tag}-{}-{:?}",
+        crate::utils::test_dir::process_id(),
+        std::thread::current().id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    for ext in ["nhr", "nin", "nsq"] {
+        std::fs::copy(
+            from.join(format!("swap.{ext}")),
+            dir.join(format!("swap.{ext}")),
+        )
+        .unwrap();
+    }
+    // `.nin` ends with the ambiguity offsets (one sequence: 2 words); the data start with their
+    // count.
+    let nin_path = dir.join("swap.nin");
+    let mut nin = std::fs::read(&nin_path).unwrap();
+    let amb = u32::from_be_bytes(nin[nin.len() - 8..][..4].try_into().unwrap()) as usize;
+    let nsq_path = dir.join("swap.nsq");
+    let mut nsq = std::fs::read(&nsq_path).unwrap();
+    let count = u32::from_be_bytes(nsq[amb..amb + 4].try_into().unwrap());
+    nsq[amb..amb + 4].copy_from_slice(&(count + 1).to_be_bytes());
+    std::fs::write(&nsq_path, &nsq).unwrap();
+    if let Some(longest) = longest {
+        // The version-4 header: the version and the type, the title and the date (each a length
+        // and its bytes), the number of sequences, the total length (8 bytes), the longest.
+        let mut at = 8;
+        for _ in 0..2 {
+            let len = u32::from_be_bytes(nin[at..at + 4].try_into().unwrap()) as usize;
+            at += 4 + len;
+        }
+        at += 12;
+        assert_eq!(
+            u32::from_be_bytes(nin[at..at + 4].try_into().unwrap()),
+            70_000
+        );
+        nin[at..at + 4].copy_from_slice(&longest.to_be_bytes());
+        std::fs::write(&nin_path, &nin).unwrap();
+    }
+    dir
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:804-832, 1565-1595
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1640-1688
+// RG-D2 pf DESIGN 5: on a database that NCBI fetches in parts, the traceback and the redo read
+// an overrun subject's slices (`XStageSubjects::slices`) and fail only where the last one ends
+// past the reach; a fence's fetch of the whole subject (`whole`) fails, and so does every read of
+// the subject where NCBI fetches it whole (`held`), with the same error.
+#[test]
+fn the_stages_fail_an_overrun_subject_only_where_ncbi_reads_past_its_reach() {
+    use super::super::x_db_stream::XStageSubjects;
+    use super::super::x_subject_store::SubjectLetters;
+    let dir = overrun_70k("stage", None);
+    let database = TblastnDatabase::open(
+        dir.join("swap").to_str().unwrap(),
+        &ApplicationSettings::default(),
+    )
+    .unwrap();
+    assert!(database.db.supports_partial_fetching());
+    let stream = database.x_stream(1, None).unwrap();
+    let stage = XStageSubjects::new(SubjectLetters::Stream(&stream), [0, 0].into_iter());
+    let held = stage.held(0).unwrap();
+    assert_eq!(held.nt().len(), 70_000);
+    drop(held);
+    assert!(stage.damaged(0));
+    let whole = format!(
+        "{:#}",
+        stream.fetched(0, stream.traceback_fetch()).unwrap_err()
+    );
+    assert_eq!(whole, overrun_refusal(&dir));
+    let sliced = stage
+        .slices(0, |length| vec![(0, 2_000), (64_000, 66_000.min(length))])
+        .unwrap();
+    assert_eq!(sliced.map(|sliced| sliced.len()), Some(70_000));
+    for ranges in [vec![(0, 66_001)], vec![(1_000, 2_000), (68_000, 70_000)]] {
+        let Err(error) = stage.slices(0, |_| ranges.clone()) else {
+            panic!("the slices {ranges:?} read past the reach")
+        };
+        assert_eq!(format!("{error:#}"), whole, "{ranges:?}");
+    }
+    assert_eq!(format!("{:#}", stage.whole(0).unwrap_err()), whole);
+    drop(stage);
+    drop(stream);
+    drop(database);
+
+    let whole_dir = overrun_70k("whole", Some(4_999));
+    let database = TblastnDatabase::open(
+        whole_dir.join("swap").to_str().unwrap(),
+        &ApplicationSettings::default(),
+    )
+    .unwrap();
+    assert!(!database.db.supports_partial_fetching());
+    let stream = database.x_stream(1, None).unwrap();
+    let stage = XStageSubjects::new(SubjectLetters::Stream(&stream), [0].into_iter());
+    let Err(error) = stage.held(0) else {
+        panic!("a whole fetch reads past the reach")
+    };
+    assert_eq!(format!("{error:#}"), overrun_refusal(&whole_dir));
+    assert!(!stage.damaged(0));
+    drop(stage);
+    drop(stream);
+    drop(database);
+    std::fs::remove_dir_all(&dir).unwrap();
+    std::fs::remove_dir_all(&whole_dir).unwrap();
+}
+
+/// The error of the traceback's fetch of the whole subject of `overrun_70k` in `dir` (the text of
+/// every fetch of it before RG-D2 pf DESIGN 5).
+fn overrun_refusal(dir: &std::path::Path) -> String {
+    format!(
+        "the ambiguity data of database sequence 0 cannot be read ({}: sequence 0: the ambiguity \
+         data are shorter than their count); this database is not supported by LOSAT's TBLASTN",
+        dir.join("swap.nsq").display()
+    )
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:716-772
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:119-150
+// RG-D2 pf DESIGN 5: the reports that read the aligned strings (the default table's identities
+// included), and the formatter's prefetch (every format but 8, 9, 11 and 13), read a subject
+// through NCBI's data loader in slices of 65536 bases up to the one that holds its last aligned
+// base: an overrun subject fails only where that slice ends past the reach (bases 65536..70000
+// here), with the traceback's error; reports that neither read the strings nor prefetch
+// (`-outfmt 11`) do not read it, whatever letters the call asks for.
+#[test]
+fn the_reports_fail_an_overrun_subject_where_its_loader_slices_pass_the_reach() {
+    use super::super::x_subject_store::SubjectLetters;
+    let dir = overrun_70k("reports", None);
+    let database = TblastnDatabase::open(
+        dir.join("swap").to_str().unwrap(),
+        &ApplicationSettings::default(),
+    )
+    .unwrap();
+    let stream = database.x_stream(1, None).unwrap();
+    // The traceback's read of the subject.
+    stream.read(0).unwrap();
+    // The reports of `outfmt` (none: the pairwise report, whose batch prefetches).
+    let report = |span: (i32, i32), letters: bool, outfmt: Option<&str>| {
+        let mut hitlists = vec![hitlist_at(&[(0, 50, span)])];
+        let mut titles = DatabaseTitles::new();
+        read_titles(&database, &hitlists, 0, Default::default(), &mut titles).unwrap();
+        let mut bytes = Vec::new();
+        let formats: Vec<_> = match outfmt {
+            Some(outfmt) => vec![crate::api::local_blast::FormatOutput {
+                outfmt: outfmt.as_bytes(),
+                refusal: crate::api::local_blast::FormatRefusal::FailsCall,
+                sink: crate::api::local_blast::OutputSink::Writer(&mut bytes),
+            }],
+            None => Vec::new(),
+        };
+        reported_subjects(
+            &database,
+            &titles,
+            &mut hitlists,
+            (SubjectLetters::Stream(&stream), letters),
+            ReportReading {
+                formats: &formats,
+                ..reading()
+            },
+            &[],
+            false,
+        )
+        .map(|reported| reported.lengths)
+    };
+    // Frame 1: residues `s_start..s_end` are bases `3 * s_start + 1..=3 * s_end`; the last
+    // base of the first slice is 65536.
+    for span in [(100, 110), (21_800, 21_845)] {
+        for (letters, outfmt) in [(true, None), (false, None), (true, Some("11"))] {
+            let reported = report(span, letters, outfmt).unwrap();
+            assert_eq!(reported, [70_000], "{span:?} {letters} {outfmt:?}");
+        }
+    }
+    for span in [(21_800, 21_846), (22_100, 22_200), (300, 23_000)] {
+        for (letters, outfmt) in [(true, None), (false, None), (false, Some("6"))] {
+            let error = report(span, letters, outfmt).unwrap_err();
+            let error = format!("{error:#}");
+            assert_eq!(
+                error,
+                overrun_refusal(&dir),
+                "{span:?} {letters} {outfmt:?}"
+            );
+        }
+        for letters in [false, true] {
+            let reported = report(span, letters, Some("11")).unwrap();
+            assert_eq!(reported, [70_000], "{span:?} {letters}");
+        }
+    }
+    drop(stream);
+    drop(database);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// Review 1 of line RG item X7-1r, item 2: the batch of the held refusal of a sequence found by a
+// generated id is prefetched on the model of the run cut after it (`held_batch`: the queries up to
+// its end and the batches that end there; the sequence of ordinal id 0, which only the batch after
+// reports, is not read, and the lists name the sequence of ordinal id 1 by its rank 0; a model
+// that fails to read a sequence gives none), and only LOSAT's refusal of that prefetch is dropped
+// (`loads_failure`): the batch writes no text then, and the held refusal follows the reports of
+// the batches before. A refusal of another batch's prefetch is the run's, before any byte, and a
+// load where NCBI crashes stops the loads of either batch (review 2 of line RG item X7-1r: an
+// ordinal id other than its rank, and the model's `None`).
+#[test]
+fn the_held_batch_is_prefetched_on_the_run_cut_after_it() {
+    use super::super::x_subject_store::SubjectLetters;
+    use crate::seqdb::SeqDbError;
+    let cwd = crate::utils::test_dir::temp_dir().join(format!(
+        "losat-tblastn-db-held-{}-{:?}",
+        crate::utils::test_dir::process_id(),
+        std::thread::current().id()
+    ));
+    std::fs::create_dir_all(&cwd).unwrap();
+    let database = open_with_taxdb("x16_ntaxid", None, &cwd);
+    let stream = database.x_stream(1, None).unwrap();
+    // Three batches of one query each; the second holds the refusal. The first two report the
+    // sequence of ordinal id 1, the third that of ordinal id 0.
+    let hitlists = vec![
+        hitlist(&[(1, 50)]),
+        hitlist(&[(1, 40)]),
+        hitlist(&[(0, 30)]),
+    ];
+    let mut titles = DatabaseTitles::new();
+    read_titles(&database, &hitlists, 0, Default::default(), &mut titles).unwrap();
+    let batches = [0..1, 1..2, 2..3];
+    let letters = (SubjectLetters::Stream(&stream), reading());
+    let cut = (&hitlists[..], &batches[..], Some(1..2), false);
+    let held = held_batch(&database, &titles, cut, letters).expect("the cut run is read");
+    assert_eq!(held.span, 1..2);
+    assert_eq!(held.hitlists.len(), 2);
+    assert_eq!(held.reported.lengths, [stream.read_length(1).unwrap()]);
+    // Named by rank: the sequence of ordinal id 1 is rank 0.
+    assert!(held
+        .hitlists
+        .iter()
+        .flat_map(KappaResultHitList::lists)
+        .all(|list| list.oid == 0));
+    let (span, reported, hits, nullb, reports) = held.prefetched();
+    assert_eq!(
+        (span, hits.len(), nullb, reports),
+        (&(1..2), 2, false, false)
+    );
+    assert!(std::ptr::eq(reported, &held.reported));
+    // No held batch, no model.
+    let none = (&hitlists[..], &batches[..], None, false);
+    assert!(held_batch(&database, &titles, none, letters).is_none());
+    // A batch past the run's hit lists has no model.
+    let past = (&hitlists[..], &batches[..], Some(3..4), false);
+    assert!(held_batch(&database, &titles, past, letters).is_none());
+    // Nor a batch whose model fails to read a sequence (`reported_subjects`; here no title of
+    // it is read).
+    let untitled = (&hitlists[..], &batches[..], Some(1..2), false);
+    assert!(held_batch(&database, &DatabaseTitles::new(), untitled, letters).is_none());
+    let refusal = || {
+        shared::taxdb_error_for_tests(SeqDbError::Unsupported {
+            path: "taxdb.btd".into(),
+            message: "the taxonomy record of taxid 9606 reaches past the mapped end".into(),
+        })
+    };
+    let crash = || {
+        shared::taxdb_error_for_tests(SeqDbError::TaxdbNullMap {
+            path: "/d/taxdb.btd".into(),
+            message: "the taxonomy record of taxid 9606 (bytes 0..9) reaches past the mapped end"
+                .into(),
+        })
+    };
+    assert!(loads_failure(Some(&held), 1..2, refusal())
+        .unwrap()
+        .is_none());
+    for (run_held, span) in [(Some(&held), 0..1), (None, 1..2)] {
+        let error = loads_failure(run_held, span, refusal()).unwrap_err();
+        assert_eq!(format!("{error:#}"), format!("{:#}", refusal()));
+    }
+    for span in [0..1, 1..2] {
+        let (stopped, error) = loads_failure(Some(&held), span.clone(), crash())
+            .unwrap()
+            .expect("the batch's loads stop");
+        assert_eq!(stopped, span);
+        assert_eq!(format!("{error:#}"), format!("{:#}", crash()));
+    }
+    std::fs::remove_dir_all(&cwd).unwrap();
 }

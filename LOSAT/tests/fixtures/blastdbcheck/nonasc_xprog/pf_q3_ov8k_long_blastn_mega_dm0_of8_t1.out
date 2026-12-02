@@ -1,0 +1,85 @@
+Seq-annot ::= {
+  desc {
+    user {
+      type str "Hist Seqalign",
+      data {
+        {
+          label str "Hist Seqalign",
+          data bool TRUE
+        }
+      }
+    },
+    user {
+      type str "Blast Type",
+      data {
+        {
+          label str "blastn",
+          data int 1
+        }
+      }
+    },
+    user {
+      type str "Blast Database Title",
+      data {
+        {
+          label str "s.fna",
+          data bool TRUE
+        }
+      }
+    }
+  },
+  data align {
+    {
+      type partial,
+      dim 2,
+      score {
+        {
+          id str "score",
+          value int 238
+        },
+        {
+          id str "blast_score",
+          value int 238
+        },
+        {
+          id str "e_value",
+          value real { 414664070239759, 10, -141 }
+        },
+        {
+          id str "bit_score",
+          value real { 440622911490131, 10, -12 }
+        },
+        {
+          id str "num_ident",
+          value int 239
+        },
+        {
+          id str "hsp_percent_coverage",
+          value real { 1, 10, 2 }
+        }
+      },
+      segs denseg {
+        dim 2,
+        numseg 1,
+        ids {
+          local str "Query_1",
+          general {
+            db "BL_ORD_ID",
+            tag id 0
+          }
+        },
+        starts {
+          0,
+          60
+        },
+        lens {
+          240
+        },
+        strands {
+          plus,
+          plus
+        }
+      }
+    }
+  }
+}

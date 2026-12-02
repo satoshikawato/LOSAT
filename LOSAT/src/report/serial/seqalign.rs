@@ -44,7 +44,7 @@ use crate::report::seqid::SeqId;
 use super::asn_ber::AsnBinaryEncoder;
 use super::asn_text::AsnTextEncoder;
 use super::encoder::{BufferPiece, Encoder, ReplacedChar, SerialError, Traced};
-use super::json::JsonEncoder;
+use super::json::{JsonEncoder, JsonThrow};
 
 /// The serialized formats of a Seq-annot of Seq-aligns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -253,6 +253,21 @@ impl Segments {
 
     pub(crate) fn strands(&self) -> &[Strand] {
         &self.strands
+    }
+
+    /// The segments of a Dense-seg of two rows read from a BLAST archive
+    /// (`seqalign_read::PairDenseg`): `starts` (2 per segment), `lens` (each below 2^31) and the
+    /// rows' strands in the first segment, which every segment takes (the SAM formatter reads
+    /// the first segment's).
+    pub(crate) fn set_dense_seg(&mut self, starts: &[i32], lens: &[u32], strands: [Strand; 2]) {
+        self.starts.clear();
+        self.starts.extend_from_slice(starts);
+        self.lens.clear();
+        self.lens.extend(lens.iter().map(|&len| len as i32));
+        self.strands.clear();
+        for _ in lens {
+            self.strands.extend(strands);
+        }
     }
 }
 
@@ -2481,8 +2496,10 @@ pub fn write_query(
 }
 
 /// Appends to `buf` the Seq-annot of `document` in `format` (the one wrapper: `write_seq_annot`).
-/// On an error of NCBI's object stream, `buf` is left as it was. The tests' plain encoding
-/// (`write_query`); the programs write through `Traced` (`write_query_to`).
+/// On an error of NCBI's object stream, `buf` is left as it was (also where the JSON stream threw
+/// at a NaN or an infinity: `SerialError::JsonDouble`; `write_document_thrown` keeps its bytes).
+/// The tests' plain encoding (`write_query`); the programs write through `Traced`
+/// (`write_query_to`).
 #[cfg(test)]
 pub(crate) fn write_document<D: SeqAnnotDocument>(
     format: SerialFormat,
@@ -2490,29 +2507,51 @@ pub(crate) fn write_document<D: SeqAnnotDocument>(
     buf: &mut Vec<u8>,
 ) -> Result<(), SerialError> {
     let start = buf.len();
-    let error = match format {
+    match write_document_thrown(format, document, buf)? {
+        None => Ok(()),
+        Some(thrown) => {
+            buf.truncate(start);
+            Err(SerialError::JsonDouble(thrown.error))
+        }
+    }
+}
+
+/// `write_document`, but where NCBI's JSON stream threw at a NaN or an infinity (`JsonThrow`,
+/// outfmt 12) `buf` keeps the bytes that the stream wrote before the value, and the throw is
+/// returned. On another error of NCBI's object stream, `buf` is left as it was.
+pub(crate) fn write_document_thrown<D: SeqAnnotDocument>(
+    format: SerialFormat,
+    document: &D,
+    buf: &mut Vec<u8>,
+) -> Result<Option<Box<JsonThrow>>, SerialError> {
+    let start = buf.len();
+    let (error, thrown) = match format {
         SerialFormat::AsnText => {
             let mut enc = AsnTextEncoder::new(buf);
             write_seq_annot(&mut enc, document);
-            enc.error()
+            (enc.error(), None)
         }
         SerialFormat::AsnBinary => {
             let mut enc = AsnBinaryEncoder::new(buf);
             write_seq_annot(&mut enc, document);
-            enc.error()
+            (enc.error(), None)
         }
         SerialFormat::Json => {
             let mut enc = JsonEncoder::new(buf);
             write_seq_annot(&mut enc, document);
-            enc.error()
+            (enc.error(), enc.take_thrown())
         }
     };
-    match error {
-        Some(error) => {
+    match (error, thrown) {
+        (Some(SerialError::JsonDouble(_)), Some(thrown)) => {
+            buf.truncate(start + thrown.at);
+            Ok(Some(thrown))
+        }
+        (Some(error), _) => {
             buf.truncate(start);
             Err(error)
         }
-        None => Ok(()),
+        (None, _) => Ok(None),
     }
 }
 
@@ -2521,9 +2560,14 @@ pub(crate) fn write_document<D: SeqAnnotDocument>(
 /// through `Traced`: a string byte that NCBI's ASN.1 text or binary stream writes as `#` with an
 /// error message (the default `eFNP_ReplaceAndWarn`: a database title, a `-parse_deflines` local
 /// id with DEL, ...) is written so, with NCBI's posts of those bytes (the prefix of the running
-/// application `app`) on `diagnostics`.
+/// application `app`) on `diagnostics`. Where NCBI's JSON stream throws at a NaN or an infinity
+/// (outfmt 12: a PSSM whose Lambda is infinite gives infinite bit scores), the bytes before the
+/// value reach the report (`hand_on_thrown`), then the stream's post and `Close` (`post_thrown`:
+/// NCBI's bytes come first on a shared pipe), and the exception ends the run (`CATCH_ALL`, exit
+/// status 255; `JsonThrow::exception`).
 ///
 /// NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:268-279
+/// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:695-698
 ///
 /// Each document is one object of NCBI's object stream on the report's stream
 /// (`ostream::Site::Serial`): its bytes, then `~CObjectOStream`'s flush. It is inserted as NCBI's
@@ -2555,7 +2599,7 @@ pub(crate) fn write_query_to(
         diagnostics.write_all(&replaced.post(Some(app)))?;
         diagnostics.flush()
     };
-    let written = match format {
+    let (written, thrown) = match format {
         SerialFormat::AsnText => write_query_object(
             Traced::new(AsnTextEncoder::new(buf), 0).posting(post),
             &document,
@@ -2579,6 +2623,17 @@ pub(crate) fn write_query_to(
         }
         written => written?,
     }
+    if let Some(thrown) = thrown {
+        post_thrown(
+            &thrown,
+            crate::ncbi_exception::program_prefix(app),
+            writer,
+            diagnostics,
+        )?;
+        return Err(crate::report::blast_xml::writer::run_ending_exception(
+            &thrown.exception(),
+        ));
+    }
     writer.site(Site::Report)?;
     Ok(())
 }
@@ -2589,23 +2644,120 @@ pub(crate) fn write_query_to(
 /// stream, with the posts where NCBI posts them, and `~CObjectOStream`'s flush (the write's
 /// result). NCBI writes each query's Seq-annot with an object stream of its own, so the positions
 /// of its posts (`line N`, `byte N`) and its buffer start again with each query's document; the
-/// JSON stream escapes such a byte (objostrjson.cpp:731-760) and posts nothing.
+/// JSON stream escapes such a byte (objostrjson.cpp:731-760) and posts nothing. Where the JSON
+/// stream threw at a NaN or an infinity (`json_throw`), the bytes before the value are written as
+/// NCBI writes them (`hand_on_thrown`), and the throw is returned with the write's result.
 ///
 /// NCBI reference (598d8ae6): c++/src/serial/objostrasn.cpp:413-444
 /// NCBI reference (598d8ae6): c++/src/serial/objostrasnb.cpp:843-861
-fn write_query_object<E: Encoder, D: SeqAnnotDocument>(
-    mut enc: E,
+fn write_query_object<E, P, D>(
+    mut enc: Traced<E, P>,
     document: &D,
     writer: &mut dyn ReportWrite,
-) -> anyhow::Result<std::io::Result<()>> {
+) -> anyhow::Result<(std::io::Result<()>, Option<Box<JsonThrow>>)>
+where
+    E: Encoder,
+    P: FnMut(&ReplacedChar) -> std::io::Result<()>,
+    D: SeqAnnotDocument,
+{
     write_seq_annot(&mut enc, document);
-    if let Some(error) = enc.error() {
-        return Err(SeqAlignError::Serial(error).into());
-    }
+    let thrown = match enc.error() {
+        None => None,
+        Some(error @ SerialError::JsonDouble(_)) => match json_throw(document) {
+            Some(thrown) => Some(thrown),
+            None => return Err(SeqAlignError::Serial(error).into()),
+        },
+        Some(error) => return Err(SeqAlignError::Serial(error).into()),
+    };
     writer.site(Site::Serial)?;
-    Ok(enc
-        .flush_to(&mut *writer, true)
-        .and_then(|()| writer.ncbi_flush()))
+    let written = match &thrown {
+        None => enc
+            .flush_to(&mut *writer, true)
+            .and_then(|()| writer.ncbi_flush()),
+        Some(thrown) => hand_on_thrown(&mut enc, thrown.at, document, writer),
+    };
+    Ok((written, thrown))
+}
+
+/// The writes of NCBI's object stream of `document` where its JSON stream threw at a NaN or an
+/// infinity (at `at`, `JsonThrow::at`), from `enc`, which encoded it, into `writer`, in the
+/// object's region (`Site::Serial`) declared: each write of its buffer before the value by itself
+/// (a failed one is the object's, decided by NCBI's pieces of it before the throw,
+/// `document_pieces`, and the value is not reached); then `ThrowError1`'s `DefaultFlush` in its
+/// region (`Site::SerialThrow`): the bytes that the buffer holds, one insertion, and the stream's
+/// flush, whose failure NCBI swallows (`ReportWrite::resolve_object` keeps what `Close` writes
+/// again). The stream's post and `Close` follow (`post_thrown`). The search programs' documents
+/// (`write_query_object`) and blast_formatter's (`blast_formatter::archive`).
+///
+/// NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:522-530
+pub(crate) fn hand_on_thrown<E, F, D>(
+    enc: &mut Traced<E, F>,
+    at: usize,
+    document: &D,
+    writer: &mut dyn ReportWrite,
+) -> std::io::Result<()>
+where
+    E: Encoder,
+    F: FnMut(&ReplacedChar) -> std::io::Result<()>,
+    D: SeqAnnotDocument,
+{
+    use crate::report::ostream::is_undecided_report_write_failure;
+    if let Err(error) = enc.hand_before_throw(&mut *writer, at) {
+        if !is_undecided_report_write_failure(&error) {
+            return Err(error);
+        }
+        let (pieces, object) = document_pieces(SerialFormat::Json, document);
+        writer.resolve_object(&pieces, &object)?;
+    }
+    writer.site(Site::SerialThrow)?;
+    let flushed = enc
+        .flush_before_throw(&mut *writer, at)
+        .and_then(|()| writer.ncbi_flush());
+    if let Err(error) = flushed {
+        if !is_undecided_report_write_failure(&error) {
+            return Err(error);
+        }
+        let (pieces, object) = document_pieces(SerialFormat::Json, document);
+        let from = pieces
+            .iter()
+            .map(|piece| piece.size)
+            .sum::<usize>()
+            .min(object.len());
+        let rest = &object[from..];
+        writer.resolve_object(&[BufferPiece::new(rest.len(), 0)], rest)?;
+    }
+    Ok(())
+}
+
+// NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:338-354
+/// After `hand_on_thrown`: the stream's post of the throw `thrown` (`JsonThrow::post`, 802.5,
+/// with the application's prefix `prefix`) on `diagnostics`, whose tie to a failed standard
+/// output throws (`std::terminate`), then `~CObjectOStream`'s `Close` (`ReportWrite::ncbi_flush`:
+/// it writes again what the failed `DefaultFlush` left and posts 802.4 where that fails too). The
+/// caller ends the run with the throw's exception.
+pub(crate) fn post_thrown(
+    thrown: &JsonThrow,
+    prefix: Option<&str>,
+    writer: &mut dyn ReportWrite,
+    diagnostics: &mut dyn Write,
+) -> std::io::Result<()> {
+    diagnostics.write_all(&thrown.post(prefix))?;
+    writer.ncbi_flush()
+}
+
+// NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:522-530
+/// Where NCBI's JSON stream throws at a NaN or an infinity in `document` (`JsonThrow`; outfmt 12),
+/// from a plain encoding of it (`write_document_thrown`): the throw's position, line and stack
+/// need every byte before the value, which a document handed on while it is written no longer
+/// holds (`blast_formatter::archive`'s `Spill`). Before it throws, `ThrowError1` writes what the
+/// stream's buffer holds (`DefaultFlush`), so NCBI's bytes of the document are those before the
+/// value.
+#[cold]
+#[inline(never)]
+pub(crate) fn json_throw<D: SeqAnnotDocument>(document: &D) -> Option<Box<JsonThrow>> {
+    write_document_thrown(SerialFormat::Json, document, &mut Vec::new())
+        .ok()
+        .flatten()
 }
 
 /// What one Seq-annot document holds (`CreateSeqAnnotFromSeqAlignSet`'s arguments): its `desc`
@@ -2642,8 +2794,9 @@ pub(super) fn query_pieces(
 /// NCBI's insertions of `document` into the report's stream (`Traced::pieces`): the writes of
 /// its object stream's buffer, from a second encoding of it, and that encoding's bytes (NCBI's
 /// bytes of the document, a byte that NCBI's stream replaces written as its `#`); no writes for a
-/// stream without a model of its buffer. The search programs' documents and blast_formatter's
-/// (`blast_formatter::archive`).
+/// stream without a model of its buffer. Where NCBI's JSON stream throws at a NaN or an infinity
+/// (`json_throw`), the writes made before the throw and the bytes before the value. The search
+/// programs' documents and blast_formatter's (`blast_formatter::archive`).
 #[cold]
 #[inline(never)]
 pub(crate) fn document_pieces<D: SeqAnnotDocument>(
@@ -2653,18 +2806,28 @@ pub(crate) fn document_pieces<D: SeqAnnotDocument>(
     fn pieces<E: Encoder, D: SeqAnnotDocument>(
         mut enc: Traced<E>,
         document: &D,
-    ) -> Vec<BufferPiece> {
+    ) -> (Vec<BufferPiece>, Option<SerialError>) {
         write_seq_annot(&mut enc, document);
-        enc.pieces().to_vec()
+        (enc.pieces().to_vec(), enc.error())
     }
     let mut bytes = Vec::new();
-    let pieces = match format {
+    let (mut pieces, error) = match format {
         SerialFormat::AsnText => pieces(Traced::new(AsnTextEncoder::new(&mut bytes), 0), document),
         SerialFormat::AsnBinary => {
             pieces(Traced::new(AsnBinaryEncoder::new(&mut bytes), 0), document)
         }
         SerialFormat::Json => pieces(Traced::new(JsonEncoder::new(&mut bytes), 0), document),
     };
+    if let Some(SerialError::JsonDouble(_)) = error {
+        if let Some(thrown) = json_throw(document) {
+            let mut end = 0;
+            pieces.retain(|piece| {
+                end += piece.size;
+                end <= thrown.at
+            });
+            bytes.truncate(thrown.at);
+        }
+    }
     (pieces, bytes)
 }
 

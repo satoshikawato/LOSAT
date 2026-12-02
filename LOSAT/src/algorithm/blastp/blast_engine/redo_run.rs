@@ -1257,6 +1257,7 @@ pub(in crate::algorithm::blastp) fn sw_batch_failed(
         error,
         utf8,
         title_reads: Vec::new(),
+        prefetch_posts: Default::default(),
     }
     .into()
 }
@@ -1267,9 +1268,11 @@ pub(in crate::algorithm::blastp) fn sw_batch_failed(
 /// printed the reports of the batches before (`blastp_app.cpp:257-276`, cited at
 /// [`sw_batch_failed`]): the refusal fails that batch as NCBI's own error of a batch's search
 /// does, after those reports (without the epilog), as TBLASTX's and TBLASTN's refusals of a step
-/// where NCBI's search of a batch does not finish do (`blastinput::app::ErrorAfterBatchReports`,
-/// the Owner's decision of 2026-11-16 on line RG's Q-X2c: "the results of the query batches before
-/// are written"). Exit status 1, its message.
+/// where NCBI's search of a batch does not finish do (`blastinput::app::ErrorAfterBatchReports`;
+/// drop-in survey DECISIONS 44, the Owner's 2026-11-03 (b): no check before the search, extended
+/// to BLASTP, Owner-delegated, by line RG item X4; the form the Owner chose for TBLASTX's X2c
+/// refusal, Q-X2c, 2026-11-16: "the results of the query batches before are written"). Exit
+/// status 1, its message.
 #[cold]
 #[inline(never)]
 pub(in crate::algorithm::blastp) fn sw_endless(
@@ -1281,6 +1284,7 @@ pub(in crate::algorithm::blastp) fn sw_endless(
         utf8,
         error: crate::core::composition_adjustment::smith_waterman_match::sw_endless_error("blastp", "the e-value of a score of 0 passes the threshold, the match has several preliminary HSPs and the first query letter scores the subject's first letter above 0"),
         title_reads: Vec::new(),
+        prefetch_posts: Default::default(),
     }
     .into()
 }

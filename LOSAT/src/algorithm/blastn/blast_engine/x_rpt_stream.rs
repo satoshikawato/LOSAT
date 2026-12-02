@@ -36,8 +36,20 @@
 //!   outfmt 0 epilog (the database lines and the options, fixed inputs), outfmt 7's last line
 //!   (the number of queries formatted, NCBI's `m_QueriesFormatted`: the last call counts the
 //!   queries of every batch, `BlastnReportInputs::queries_before`), and outfmt 6 has none. The
-//!   formats 8, 9 and 12 (OF3) write per query like 6; BLAST XML (5, OF4a) is not argued here
-//!   and is never streamed (`Off::Xml`, below). The tabular reports with a field list or a
+//!   formats 8, 9 and 12 (OF3) write per query like 6. BLAST XML (5) and the XML2 and JSON
+//!   documents (16 and 15 on the output, 14 and 13 in side files) write per query as NCBI's
+//!   formatter writes them (NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:708-748):
+//!   outfmt 5's header comes with the run's first report (`queries_before` 0) and its iterations
+//!   are numbered over the run (`BlastXmlWriter::new`); the document's state of 13 to 16 (its
+//!   start, the number of its reports, which JSON's separator and the side files' names read, and
+//!   the held report of a `-subject` run, which NCBI makes when the next query's result arrives, in
+//!   the next batch or in the epilog: blast_format.cpp:2362-2403) is handed from call to call
+//!   (`Xml2Carry` in `XmlCarry`, `Stream::xml`), as the BLASTP block search hands it; so are, for
+//!   both, the sizes of the writer's buffers and a subject set's names made so far (LOSAT's own:
+//!   the calls grow the buffers and make each name once, as the one call does); the footer, the
+//!   end and the master file come with the epilog call. Under `-parse_deflines` each call shows its
+//!   queries by the run's scopes (`QueryScopes::numbered_from`: which results join the held
+//!   report is the run's, the labels the call's). The tabular reports with a field list or a
 //!   delimiter and outfmt 10 and 20 (`algorithm::blastn::tabular`) write per query like 6 and 7
 //!   (the delimiter and the kind change only how a row is written; `qcovs` and `qcovus` are a
 //!   query's and a subject's; the texts of the rows' lookups of the taxonomy database are a
@@ -87,9 +99,23 @@
 //!   input that LOSAT does not refuse gives the same bytes either way. Outfmt 17 writes its
 //!   document only at the end (`SamDocument::finish`), so a refusal in a later batch finds nothing
 //!   written there either.
-//!   BLAST XML has refusals of its own (a `-db` name, query title or id, or a title of a subject
-//!   with a hit that cannot be written, `blast_xml.rs`), made per report call; `-outfmt 5` is
-//!   never streamed (`Off::Xml`, any number of batches). The refusals of the options and the
+//!   The XML family has refusals of its own (a `-db` name, query title or id, or a title of a
+//!   subject with a hit that cannot be written, `blast_xml.rs`). Outfmt 5 makes a batch's reports
+//!   in its call, so their refusals come before the call's first byte: after the reports of the
+//!   batches before, without the footer or the end (OWNER_DECISIONS 44 + D-SO-2, Owner-delegated;
+//!   the form of Q-X2c). An XML2 or JSON document makes a report where NCBI makes it (`-db`: at
+//!   its query's place; `-subject`: when the result of another query arrives, in the same batch
+//!   or a later one, or in the epilog: blast_format.cpp:2362-2403), and its refusal comes there,
+//!   after the reports before it and only the bytes NCBI has flushed by then, without the end or
+//!   the master file (outfmt 13 and 14 leave the refused report's file empty): a refused first
+//!   report leaves nothing, not even the document's start, which waits for the output's first
+//!   write or flush as NCBI's waits in its stream's buffer (`blast_xml::StartFirst`; a post's
+//!   flush writes it on standard output only, through `cerr`'s tie; remaining-gaps DECISIONS
+//!   D-SO-6 and D-SO-8). One rule for any batch layout: a refused `-subject` report is held
+//!   with its refusal (`Xml2Document::hold_refused`), carried to the next call where a batch ends
+//!   with it, and where an error stops the run first the report and its refusal are dropped, as NCBI
+//!   never makes the report (the off path's `write_before_failed_batch` drops them alike; the start
+//!   that no call wrote is written there, `Stream::start_xml2_at_stop`). The refusals of the options and the
 //!   query lengths that a later batch can meet come after the reports of the batches before in
 //!   both paths (`after_batch_reports`, through `context_statistics::setup_failure`): scoring
 //!   options without Karlin-Altschul values and matrix-only scoring with the greedy extension (in
@@ -117,7 +143,7 @@
 //! adapter, whose HSP numbers count over the whole search; file sinks, which are created when
 //! their report is written; two or more formats, which the library API allows on one stream,
 //! where the off path writes each format for all queries and the batch writes would interleave
-//! them); `-verbose` and the debug output (`x_debug_output`); and BLAST XML. The command line (`-out` file or standard output) and ABI
+//! them); and `-verbose` and the debug output (`x_debug_output`). The command line (`-out` file or standard output) and ABI
 //! v1 are streamed (an ABI caller gets the reports of the batches before a refusal, then its
 //! error).
 //!
@@ -150,12 +176,14 @@
 //! `check`).
 
 use std::ops::Range;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use anyhow::Result;
 
 use crate::api::local_blast::ReportOutputs;
 use crate::blastinput::seq_range::{next_ranged_batch, Placements, QueryInput};
+use crate::report::blast_xml::{BufferSizes, MadeNames};
+use crate::report::blast_xml2::Xml2Carry;
 use crate::report::sam::SamDocument;
 use crate::utils::dust::MaskedInterval;
 
@@ -184,9 +212,6 @@ pub(super) enum Off {
     Outputs,
     /// `-verbose`, the debug variables, the blastn trace or the thread diagnostics.
     Debug,
-    /// `-outfmt 5` (BLAST XML), 15 and 16 (the XML2 / JSON documents), which are written after
-    /// the loop (the module doc has the reason).
-    Xml,
 }
 
 impl Off {
@@ -195,7 +220,6 @@ impl Off {
             Off::NotSet => "not_set",
             Off::Outputs => "outputs",
             Off::Debug => "debug",
-            Off::Xml => "xml",
         }
     }
 }
@@ -211,15 +235,37 @@ pub(super) struct SubjectCache {
     pub(super) masks: Option<Vec<Vec<MaskedInterval>>>,
 }
 
+/// What the report calls of a run's BLAST XML, XML2 or JSON document (outfmt 5, 13 to 16) hand
+/// from call to call (`Written::xml`): the framing state of an XML2 or JSON document (`Xml2Carry`;
+/// outfmt 5's calls number their `Iteration`s from `Written::queries` alone), the sizes that the
+/// writer's buffers grew to (`BufferSizes`), the names of a subject set's subjects made so far
+/// (`MadeNames`, `SubjectNameCache::resume`) and the run's values that depend on its options and
+/// subjects alone (`XmlRunValues`: the filter string, a subject set's XML2 `subjects`). The sizes,
+/// the names and the values are LOSAT's own: the calls grow the buffers once and make each name
+/// and value once, as the one call of the off path does, and hold no more than it (the buffers'
+/// sizes, not the buffers, between the calls).
+#[derive(Default)]
+pub(super) struct XmlCarry {
+    pub(super) document: Xml2Carry,
+    pub(super) sizes: BufferSizes,
+    pub(super) names: MadeNames,
+    pub(super) run: super::report_write::XmlRunValues,
+}
+
 /// What the report calls of a search wrote before a call (`write_reports`): the number of
-/// queries whose reports were written, the subject values made once, and the SAM document that
-/// the calls add to (outfmt 17 writes its document at the end: `SamDocument`). The default is
-/// the off path's single call.
+/// queries whose reports were written, the subject values made once, the SAM document that
+/// the calls add to (outfmt 17 writes its document at the end: `SamDocument`), what the calls of
+/// a structured document hand on (outfmt 5, 13 to 16: `XmlCarry`), and whether a later call
+/// follows this one. The default is the off path's single call.
 #[derive(Default)]
 pub(super) struct Written<'a> {
     pub(super) queries: usize,
     pub(super) subjects: Option<&'a SubjectCache>,
     pub(super) sam: Option<&'a mut SamDocument>,
+    pub(super) xml: Option<&'a Mutex<XmlCarry>>,
+    /// A later call of the stream writes more of the run's reports (a batch's call): a call
+    /// without the epilog does not end the run (`BlastnReportInputs::stops`).
+    pub(super) continues: bool,
 }
 
 /// What `check` found where the switch acts: the subject values made once (a subject set of a
@@ -237,6 +283,11 @@ pub(super) struct Stream {
     /// The SAM document of the run (outfmt 17 joins the streaming: its records are held as
     /// rendered bytes until the last call, or an NCBI error, writes it).
     sam: Option<SamDocument>,
+    /// What the calls of the run's BLAST XML, XML2 or JSON document (outfmt 5, 13 to 16) take up
+    /// from the call before and hand on (`XmlCarry`: of an XML2 or JSON document the reports
+    /// written, the start, the held report of a `-subject` run and its refusal; the sizes of the
+    /// writer's buffers; a subject set's names).
+    xml: Option<Mutex<XmlCarry>>,
     batches: u64,
     queries: usize,
     one_batch: bool,
@@ -244,8 +295,10 @@ pub(super) struct Stream {
 }
 
 impl Stream {
-    /// The streaming of a search with these outputs and subjects, `query_input` its query input,
-    /// `batching` with the first batch's size.
+    /// The streaming of a search with these outputs and subjects, `query_input` its query input
+    /// (empty when `live_queries` reads the query file in one pass: `note_first_batch` then
+    /// finishes the one-batch check and subject cache once the first batch is read), `batching`
+    /// with the first batch's size.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn start(
         args: &BlastnArgs,
@@ -255,18 +308,29 @@ impl Stream {
         subject_ranges: SubjectRanges<'_>,
         query_input: &QueryInput,
         batching: QueryBatching,
+        live_queries: bool,
     ) -> Self {
         let started = std::time::Instant::now();
-        let checked = check(
-            switch_on(),
-            args,
-            outputs,
-            output_formats,
-            source,
-            subject_ranges,
-            query_input,
-            batching,
-        );
+        let checked = if live_queries {
+            match refused_before_reading(switch_on(), args, outputs) {
+                Some(off) => Err(off),
+                None => Ok(Ready {
+                    cache: None,
+                    one_batch: false,
+                }),
+            }
+        } else {
+            check(
+                switch_on(),
+                args,
+                outputs,
+                output_formats,
+                source,
+                subject_ranges,
+                query_input,
+                batching,
+            )
+        };
         let check_seconds = started.elapsed().as_secs_f64();
         let (off, cache, one_batch) = match checked {
             Ok(Ready { cache, one_batch }) => (None, cache, one_batch),
@@ -282,10 +346,20 @@ impl Stream {
             .find_map(|format| format.sam_spec())
             .filter(|_| off.is_none())
             .map(|spec| sam_document(args, spec));
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2332-2417
+        // NCBI's formatter keeps the document's state for the run (`m_XMLFileCount`, the
+        // accumulated results of a `-subject` run): the stream holds it between the calls (with
+        // LOSAT's sizes of the buffers and names, `XmlCarry`).
+        let xml = output_formats
+            .iter()
+            .any(|format| format.is_structured_xml())
+            .then(Mutex::default)
+            .filter(|_| off.is_none());
         Stream {
             off,
             cache,
             sam,
+            xml,
             batches: 0,
             queries: 0,
             one_batch,
@@ -296,6 +370,28 @@ impl Stream {
     /// Whether the batch loop writes each batch's reports.
     pub(super) fn acting(&self) -> bool {
         self.off.is_none()
+    }
+
+    /// For a one-pass query stream (`live_queries` in `start`), records whether the first batch
+    /// took every record (`is_last`) and builds the subject cache once when more batches follow.
+    pub(super) fn note_first_batch(
+        &mut self,
+        is_last: bool,
+        args: &BlastnArgs,
+        output_formats: &[BlastnOutputFormat],
+        source: SubjectSource<'_>,
+        subject_ranges: SubjectRanges<'_>,
+    ) {
+        if !self.acting() {
+            return;
+        }
+        if is_last {
+            self.one_batch = true;
+        } else if self.cache.is_none() {
+            let started = std::time::Instant::now();
+            self.cache = subject_cache(args, output_formats, source, subject_ranges);
+            self.check_seconds += started.elapsed().as_secs_f64();
+        }
     }
 
     /// Writes the reports of one batch of `queries` queries (or, with `epilog`, the epilogs) to
@@ -315,6 +411,8 @@ impl Stream {
             queries: self.queries,
             subjects: self.cache.as_ref(),
             sam: self.sam.as_mut(),
+            xml: self.xml.as_ref(),
+            continues: !epilog,
         };
         let result = write(outputs, written);
         if !epilog {
@@ -341,6 +439,83 @@ impl Stream {
             std::io::Write::flush(&mut writer)?;
             Ok(())
         })
+    }
+}
+
+impl Stream {
+    // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:258
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:360-367
+    /// Writes the start of the run's `-subject` XML2 or JSON document where an error of NCBI's
+    /// stops the run before any call wrote it (the calls held their reports: `blast_xml::StartFirst`):
+    /// NCBI wrote it before the first batch (`PrintProlog`), and its normal exit flushes it. The
+    /// off path's call writes it the same way (`write_before_failed_batch`).
+    pub(super) fn start_xml2_at_stop(
+        &mut self,
+        outputs: &mut ReportOutputs<'_>,
+        output_formats: &[BlastnOutputFormat],
+    ) -> Result<()> {
+        let (Some(carry), Some(kind)) = (
+            self.xml.as_ref(),
+            output_formats.first().and_then(|format| format.xml2_kind()),
+        ) else {
+            return Ok(());
+        };
+        let mut start = Vec::new();
+        carry
+            .lock()
+            .expect("the carry")
+            .document
+            .start_at_stop(kind, &mut start);
+        if start.is_empty() {
+            return Ok(());
+        }
+        // One format: more are never streamed (`Off::Outputs`).
+        let mut writer = outputs.formats[0].sink.open()?;
+        writer.write_all(&start)?;
+        writer.flush()?;
+        Ok(())
+    }
+
+    // NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6476-6493
+    /// The batch's posts made before its search (`ostream::before_wait`) with the start of the
+    /// run's XML2 or JSON document that no call has written yet (a `-subject` run holds its first
+    /// report): NCBI's `cerr` is tied to `cout`, so each post makes standard output write its
+    /// buffer, the start among it, first; a `-out` file is not tied and keeps the start
+    /// (`ReportWrite::tied_to_posts`, the same rule as `blast_xml::StartFirst::flush`, which a
+    /// post written by a report call reaches). Nothing for a batch without a post's text.
+    pub(super) fn start_xml2_before_posts(
+        &mut self,
+        outputs: &mut ReportOutputs<'_>,
+        output_formats: &[BlastnOutputFormat],
+        posts: &crate::report::diag_log::Posts,
+    ) -> Result<()> {
+        use crate::report::ostream::ReportWrite;
+        let (Some(carry), Some(kind)) = (
+            self.xml.as_ref(),
+            output_formats.first().and_then(|format| format.xml2_kind()),
+        ) else {
+            return Ok(());
+        };
+        if posts.text().is_empty() {
+            return Ok(());
+        }
+        // One format: more are never streamed (`Off::Outputs`).
+        let mut writer = crate::cli::NcbiOstream::sink(&mut outputs.formats[0].sink)?;
+        if !writer.tied_to_posts() {
+            return Ok(());
+        }
+        let mut start = Vec::new();
+        carry
+            .lock()
+            .expect("the carry")
+            .document
+            .start_at_stop(kind, &mut start);
+        if start.is_empty() {
+            return Ok(());
+        }
+        std::io::Write::write_all(&mut writer, &start)?;
+        std::io::Write::flush(&mut writer)?;
+        Ok(())
     }
 }
 
@@ -393,7 +568,7 @@ pub(super) fn batch_input(query_input: &QueryInput, searched: Range<usize>) -> Q
 }
 
 /// The reasons of `check` that need neither the query records nor the subjects: the switch off,
-/// the outputs, the verbose and debug output and BLAST XML. Where one
+/// the outputs, and the verbose and debug output. Where one
 /// applies the reports are written after the loop whatever the query file holds, so
 /// LOSAT_X_QSTREAM reads the records before the search (its `off=reports`) instead of reading them
 /// twice to keep them all for those reports. `on` is `switch_on()`.
@@ -401,7 +576,6 @@ pub(super) fn refused_before_reading(
     on: bool,
     args: &BlastnArgs,
     outputs: &ReportOutputs<'_>,
-    output_formats: &[BlastnOutputFormat],
 ) -> Option<Off> {
     if !on {
         return Some(Off::NotSet);
@@ -415,19 +589,6 @@ pub(super) fn refused_before_reading(
     }
     if x_debug_output(args) {
         return Some(Off::Debug);
-    }
-    // BLAST XML (DESIGN_OF4 Q8, Owner-delegated 2026-10-20; OWNER_DECISIONS 20): the XML writer
-    // refuses a query title or the title of a subject with a hit that NCBI's definition line
-    // generator reads past the end of (`names::Refusal`; every other text is written as NCBI's
-    // stream writes it, since line RG item K4h), and that check is made by the report call of the
-    // batch that holds the query or the subject. With several batches a later batch's refusal
-    // would come after the first batch's Iterations were written, so outfmt 5 is never streamed:
-    // the one report call after the search finds every refusal before the first byte.
-    if output_formats
-        .iter()
-        .any(|format| format.is_structured_xml())
-    {
-        return Some(Off::Xml);
     }
     None
 }
@@ -445,15 +606,17 @@ fn check(
     query_input: &QueryInput,
     batching: QueryBatching,
 ) -> std::result::Result<Ready, Off> {
-    if let Some(off) = refused_before_reading(on, args, outputs, output_formats) {
+    if let Some(off) = refused_before_reading(on, args, outputs) {
         return Err(off);
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:138-170
     // The first batch takes every record (`next_ranged_batch` with the first batch's size, as
-    // the loop reads it): no refusal can come after it (a refusal of that batch finds nothing
-    // written; what ends the reading after the records comes in that batch or in a batch of its
-    // own, NCBI's errors, which both paths write alike), so nothing is checked and the one call
-    // makes the subject values as without the switch.
+    // the loop reads it): no refusal can come after it (a refusal of that batch finds what its one
+    // call writes before it in both paths: nothing, or for a `-subject` XML2 or JSON document the
+    // reports before the refused one, `blast_xml::write_blastn_xml`; what ends the reading after the
+    // records comes in that batch or in a batch of its own, NCBI's errors, which both paths write
+    // alike), so nothing is checked and the one call makes the subject values as without the
+    // switch.
     let (first_end, _) = next_ranged_batch(
         &query_input.input_lengths,
         &query_input.skipped,
@@ -472,20 +635,42 @@ fn check(
     // the batch that reports them, as NCBI's formatter reads them for each batch's result sets
     // (drop-in DECISIONS 44): a refusal there comes after the reports of the batches before (the
     // module doc).
-    let cache = match source {
+    let cache = subject_cache(args, output_formats, source, subject_ranges);
+    Ok(Ready {
+        cache,
+        one_batch: false,
+    })
+}
+
+/// The report values of a subject set's subjects made once for a multi-batch streamed run
+/// (`SubjectCache`); `None` for a database.
+fn subject_cache(
+    args: &BlastnArgs,
+    output_formats: &[BlastnOutputFormat],
+    source: SubjectSource<'_>,
+    subject_ranges: SubjectRanges<'_>,
+) -> Option<SubjectCache> {
+    match source {
         SubjectSource::Prepared(prepared) => {
-            // `tabular_subject_ids` of every subject, where every lookup finds its id.
-            let ids: Option<Vec<crate::algorithm::common::tabular::SubjectId>> = prepared
-                .records
-                .iter()
-                .map(|subject| {
-                    subject
-                        .subject_tabular_id(false)
-                        .ok()
-                        .flatten()
-                        .map(|id| Some(Arc::from(id)))
+            // `tabular_subject_ids` of every subject, where every lookup finds its id; only the
+            // tabular reports read them (`post_process_hits_and_write`), so none is made for the
+            // others.
+            let tabular = output_formats.iter().any(|format| format.is_tabular());
+            let ids: Option<Vec<crate::algorithm::common::tabular::SubjectId>> = tabular
+                .then(|| {
+                    prepared
+                        .records
+                        .iter()
+                        .map(|subject| {
+                            subject
+                                .subject_tabular_id(false)
+                                .ok()
+                                .flatten()
+                                .map(|id| Some(Arc::from(id)))
+                        })
+                        .collect()
                 })
-                .collect();
+                .flatten();
             let pairwise = output_formats.iter().any(|format| format.is_pairwise());
             let titles = pairwise.then(|| prepared.records.iter().map(record_title).collect());
             // The records as read with `-subject_loc` (never packed), else the searched ones.
@@ -501,11 +686,7 @@ fn check(
             Some(SubjectCache { ids, titles, masks })
         }
         SubjectSource::Database(_) => None,
-    };
-    Ok(Ready {
-        cache,
-        one_batch: false,
-    })
+    }
 }
 
 #[cfg(test)]

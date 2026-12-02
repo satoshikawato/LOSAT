@@ -32,7 +32,7 @@ pub struct FastaRecord {
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:146-155 (cited at
 // `BatchCutter::add`: the batch drops a record whose range starts past its end) after the
 // reader added it to its scope (blast_fasta_input.cpp:395, cited at
-// `query_batch::QueryScope::of_shown`)
+// `query_batch::index_of_shown`)
 /// A record of a reader batch that the `-query_loc` range skipped (`FastaRecord::skipped`): what
 /// NCBI's scope holds of it at the batch's prefetch, its generated local id (`Query_<n>`, its
 /// number of the run) and the Seq-ids that `-parse_deflines` read.
@@ -94,7 +94,7 @@ pub fn scope_records(
     ordered
 }
 
-/// The local ids and believed Seq-ids (`QueryScope::of_shown`) of the query records of a reader
+/// The local ids and believed Seq-ids (`query_batch::index_of_shown`) of the query records of a reader
 /// batch `records` as NCBI's reader added them to its scope: the records, then those that the
 /// range skipped (`FastaRecord::skipped`).
 pub fn shown_ids(
@@ -191,7 +191,10 @@ impl FastaRecord {
             self.believed().is_none(),
             "a record with parsed ids has its tabular ids in RecordsParsed"
         );
-        self.names().subject_tabular_id(true).ok().flatten()
+        self.names()
+            .subject_tabular_id(super::PROTEIN_SUBJECTS)
+            .ok()
+            .flatten()
     }
 
     /// Where the letters lie in the record: the start of the `-query_loc` / `-subject_loc`

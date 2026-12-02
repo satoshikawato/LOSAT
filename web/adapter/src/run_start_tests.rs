@@ -1656,7 +1656,10 @@ fn registered_run_files_uses_one_reader_regardless_of_parse() {
 /// `-logfile out/x.asn -export_search_strategy out/x.asn` without folder `out` (line WQA D19 round
 /// R1, line RG item F1w-r2): the command line opens neither, so `-logfile` stays on stderr
 /// (`Unopened`) and `-export_search_strategy out/x.asn` is NCBI's error, at once, with no file; with
-/// folder `out` present, `-logfile` opens `out/x.asn` and the strategy is refused as its file.
+/// folder `out` present, `-logfile` opens `out/x.asn` and the strategy file is that file too (line
+/// WQA D37): one file of the run, the strategy file, which writes over the warning that the log
+/// took before the strategy's first write, as on the command line (NCBI 2.17.0 tblastx
+/// `-max_target_seqs 1 -logfile L -export_search_strategy L`: `L` is the strategy file).
 #[test]
 fn strategy_target_sees_runs_files_for_logfile() {
     let words = [
@@ -1685,7 +1688,7 @@ fn strategy_target_sees_runs_files_for_logfile() {
     assert!(run_files(&streams).is_none_or(|files| files.is_empty()));
 
     // With folder `out` present via a registered `-conffile out/d19_r1_strat.ini`, `-logfile
-    // out/x.asn` opens a file, so `-export_search_strategy out/x.asn` is refused.
+    // out/x.asn` opens a file, which `-export_search_strategy out/x.asn` empties and writes.
     let _conf = Registered::new("out/d19_r1_strat.ini", b"[BLAST]\n");
     let with_folder = [
         "tblastx",
@@ -1705,13 +1708,8 @@ fn strategy_target_sees_runs_files_for_logfile() {
         "out/x.asn",
     ];
     validate(&with_folder).unwrap();
-    let (res, _streams) = run_of(&with_folder);
-    assert_eq!(
-        res.unwrap_err(),
-        "-export_search_strategy out/x.asn (the file of -logfile too, whose bytes the command \
-         line's strategy file replaces or mixes with its own) is not supported in the browser; \
-         give a file name of the run's own"
-    );
+    let (res, shared) = run_of(&with_folder);
+    res.unwrap();
     // The registered `-conffile` is a file of the run, which the command line's strategy file
     // empties after the start read it: LOSAT Web's refusal, as of `-logfile` (line RG item
     // F1w-r2); a new name in its folder is the strategy file.
@@ -1732,12 +1730,12 @@ fn strategy_target_sees_runs_files_for_logfile() {
     validate(&beside).unwrap();
     let (res, streams) = run_of(&beside);
     res.unwrap();
-    let names: Vec<String> = run_files(&streams)
-        .unwrap()
-        .into_iter()
-        .map(|(name, _)| name)
-        .collect();
+    let beside = run_files(&streams).unwrap();
+    let names: Vec<&str> = beside.iter().map(|(name, _)| name.as_str()).collect();
     assert_eq!(names, ["out/x.asn", "run.log"]);
+    assert!(beside[0].1.starts_with("Blast4-request ::= {"));
+    assert!(!beside[1].1.is_empty(), "the warning in the log");
+    assert_eq!(run_files(&shared).unwrap(), beside[..1].to_vec());
 }
 
 /// NCBI's error for an argv without `-subject` and `-db`, which the command line raises after
@@ -2011,6 +2009,54 @@ fn the_start_json_tells_the_files_and_the_dry_run() {
         start_json(&["rpsblast"]).unwrap_err(),
         "rpsblast is not available in the browser (ABI v2)"
     );
+}
+
+// A tool's *start* (ABI 18, line WQA WSR-B2, 2026-12-01): what the run prints in place of its run,
+// its `-conffile` and its dry run; no file of a search's.
+#[test]
+fn the_start_json_of_a_tool_tells_what_it_prints() {
+    let tool_start = |conffile: &str, dry_run: bool, prints: &str| {
+        format!(
+            r#"{{"conffile":{conffile},"log_file":null,"log_file_name":null,"strategy_file":null,"dry_run":{dry_run},"register_inputs":false,"prints":{prints},"database":false,"query_file":null,"out_pssm":null,"out_ascii_pssm":null,"save_each_pssm":false}}"#
+        )
+    };
+    assert_eq!(
+        start_json(&["windowmasker", "-in", "g.fa", "-mk_counts", "-out", "c"]).unwrap(),
+        tool_start("null", false, "null")
+    );
+    assert_eq!(
+        start_json(&["windowmasker", "-in", "g.fa", "-help"]).unwrap(),
+        tool_start("null", false, r#""help""#)
+    );
+    // `-out -help` names the file `-help`; a version word is read wherever it stands.
+    assert_eq!(
+        start_json(&["windowmasker", "-out", "-help"]).unwrap(),
+        tool_start("null", false, "null")
+    );
+    assert_eq!(
+        start_json(&["segmasker", "-conffile", "c.ini", "-out", "-version"]).unwrap(),
+        tool_start("null", false, r#""version""#)
+    );
+    assert_eq!(
+        start_json(&["dustmasker", "-conffile", "c.ini", "-dryrun", "-h"]).unwrap(),
+        tool_start(r#""c.ini""#, false, r#""help""#)
+    );
+    assert_eq!(
+        start_json(&["dustmasker", "-conffile", "c.ini", "-dryrun"]).unwrap(),
+        tool_start(r#""c.ini""#, true, "null")
+    );
+    for tool in crate::tool::TOOLS {
+        assert_eq!(
+            start_json(&[tool, "-xmlhelp"]).unwrap(),
+            tool_start("null", false, r#""help""#),
+            "{tool}"
+        );
+    }
+    assert_eq!(
+        start_json(&["makeblastdb", "-dbtype", "nucl", "-help-full"]).unwrap(),
+        tool_start("null", false, r#""help""#)
+    );
+    assert!(start_json(&["no_such_tool", "-help"]).is_err());
 }
 
 // NCBI BLAST+ 2.17.0 (probes `log_warn`, `log_engine_err` of line RG `E/SURVEY_E1.md`): TBLASTX

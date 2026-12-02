@@ -76,6 +76,7 @@ impl<'a> XmlTitles<'a> {
 }
 
 /// The names of a `Hit`.
+#[derive(Clone)]
 pub struct SubjectNames {
     pub id: Vec<u8>,
     /// The title as generated (`-subject`) or stored (`-db`), not yet replaced by
@@ -162,6 +163,21 @@ impl SubjectNames {
         }
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:373-407
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-417
+    /// The names of a subject whose Bioseq NCBI's scope does not get (an empty Bioseq handle,
+    /// whose first read throws), of the Seq-align id's FASTA form `fasta_id`: those of the
+    /// `catch` of each document (`of_unknown`; outfmt 5's `Unknown` and `Hit_len` 0, XML2's and
+    /// JSON's `HitDescr` of the id alone) and the `catch`'s HSPs (`unloaded`). A database
+    /// sequence that the scope finds otherwise (`of_parsed`), one whose Bioseq's load throws
+    /// (`of_thrown`), and a `-subject` archive's Seq-align id that no Bioseq of the request holds.
+    pub fn of_unloaded(fasta_id: Vec<u8>) -> Self {
+        SubjectNames {
+            unloaded: true,
+            ..Self::of_unknown(fasta_id)
+        }
+    }
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:376-407
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:412-417
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:312-319
@@ -181,15 +197,31 @@ impl SubjectNames {
     ) -> Self {
         if subject.bioseq_load_throws() {
             return SubjectNames {
-                unloaded: true,
                 given_length: subject.given_length(),
-                ..Self::of_unknown(subject.alignment_fasta())
+                ..Self::of_unloaded(subject.alignment_fasta())
             };
         }
+        Self::of_lookup_throw(subject.alignment_fasta(), exception)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:373-407
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:405-417
+    // NCBI reference (598d8ae6): c++/src/objmgr/seq_map.cpp:360-370
+    /// The names of a subject whose `Hit` throws `exception` where it reads the subject's length
+    /// or loads it, of the Seq-align id's FASTA form `fasta_id`: outfmt 5's `catch` (`of_unknown`:
+    /// `Unknown`, `Hit_len` 0, the caught HSPs), while XML2 and JSON raise `exception`
+    /// (`lookup_throws`). A database sequence whose lookup throws (`of_thrown`), and a Bioseq of
+    /// the request that declares 4294967295 letters whose sequence map NCBI's scope has made
+    /// (`GetBioseqLength` is then the map's length, which throws at a segment of 4294967295
+    /// letters).
+    pub fn of_lookup_throw(
+        fasta_id: Vec<u8>,
+        exception: crate::ncbi_exception::NcbiException,
+    ) -> Self {
         SubjectNames {
             defline_thrown: false,
             lookup_throws: Some(exception),
-            ..Self::of_unknown(subject.alignment_fasta())
+            ..Self::of_unknown(fasta_id)
         }
     }
 
@@ -281,10 +313,7 @@ impl SubjectNames {
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:399-407
         // An empty Bioseq handle throws at the first read of the `Hit`: the `catch`'s names.
         if subject.scope_finds_none() {
-            return SubjectNames {
-                unloaded: true,
-                ..Self::of_unknown(subject.alignment_fasta())
-            };
+            return Self::of_unloaded(subject.alignment_fasta());
         }
         let mut descriptions = subject.hit_descriptions();
         let lineless = subject
@@ -526,11 +555,39 @@ pub struct SubjectNameCache<'s, 'a> {
     names: Vec<Option<HitNames>>,
 }
 
+/// The names that a `SubjectNameCache` made (`SubjectNameCache::into_made`), for the cache of a
+/// later report call of the run over the same subjects (`SubjectNameCache::resume`).
+#[derive(Default)]
+pub struct MadeNames(Vec<Option<HitNames>>);
+
 impl<'s, 'a> SubjectNameCache<'s, 'a> {
     pub fn new(subjects: &'s XmlSubjects<'a>) -> Self {
-        let mut names = Vec::new();
+        Self::resume(subjects, MadeNames::default())
+    }
+
+    // No NCBI counterpart: LOSAT makes each name once (NCBI makes a `Hit`'s names in each report).
+    /// A cache over `subjects` that starts with the names `made` by the cache of the run's report
+    /// call before (`into_made`), where several calls write a run's reports (BLASTN's report
+    /// stream): the names of a subject set's records are made of the record alone, so the calls
+    /// make each once, as the one call of a run does, and hold no more names than it. A database's
+    /// are not taken: they follow what its batch's reports load (`HitNames::of`, `HitLoads`), and
+    /// its subjects are numbered within the batch.
+    pub fn resume(subjects: &'s XmlSubjects<'a>, made: MadeNames) -> Self {
+        let mut names = match subjects {
+            XmlSubjects::Records { .. } => made.0,
+            XmlSubjects::Database { .. } => Vec::new(),
+        };
+        debug_assert!(names.is_empty() || names.len() == subjects.count());
         names.resize_with(subjects.count(), || None);
         Self { subjects, names }
+    }
+
+    /// The names made so far, for the cache of the run's next report call (`resume`).
+    pub fn into_made(self) -> MadeNames {
+        match self.subjects {
+            XmlSubjects::Records { .. } => MadeNames(self.names),
+            XmlSubjects::Database { .. } => MadeNames::default(),
+        }
     }
 
     /// `XmlSubjects::hit_names` of subject `s_idx`, made on first use (a refusal is the error;

@@ -637,20 +637,22 @@ impl<'a> ReadCursor<'a> {
     }
 }
 
-/// Writes the part `report` of query `query`'s report, formatted into a buffer with NCBI's regions
-/// and flushes `cuts`, with the texts of the subjects it reads one by one at its `reads` (the
-/// buffer's length where the serial writer reads each, and the subject;
+/// Writes the part `part` of query `query`'s report, formatted into a buffer with NCBI's
+/// insertions, regions and flushes (`CutBuffer`), with the texts of the subjects it reads one by
+/// one at its `reads` (the buffer's length where the serial writer reads each, and the subject;
 /// `QueryWarnings::subject_read`): `write_hit_posts` of those marks alone (no texts of the
-/// writer's own). It takes the part's cuts and reads, which its posts hold: no copy of them (one cut
-/// per insertion of NCBI's, remaining-gaps T8g).
+/// writer's own). Takes `part` and `reads` by value so neither cuts nor reads are copied.
 pub fn write_marked(
-    report: &[u8],
-    cuts: crate::report::ostream::Cuts,
+    mut part: crate::report::ostream::CutBuffer,
     reads: Vec<(usize, u32)>,
     query: usize,
     writer: &mut dyn crate::report::ostream::ReportWrite,
     warnings: Option<&mut QueryWarnings<'_>>,
 ) -> io::Result<()> {
+    if reads.is_empty() {
+        return part.write_to(writer);
+    }
+    let crate::report::ostream::CutBuffer { bytes, cuts } = part;
     match warnings {
         Some(warnings) => {
             let posts = HitPosts {
@@ -661,10 +663,10 @@ pub fn write_marked(
                 ..HitPosts::default()
             };
             let QueryWarnings { reads, sink, .. } = warnings;
-            write_reads(report, &posts, query, writer, &mut **sink, reads.as_mut())
+            write_reads(&bytes, &posts, query, writer, &mut **sink, reads.as_mut())
         }
         // Marks alone post nothing of their own.
-        None => cuts.cursor().write(writer, report, 0, report.len()),
+        None => cuts.cursor().write(writer, &bytes, 0, bytes.len()),
     }
 }
 

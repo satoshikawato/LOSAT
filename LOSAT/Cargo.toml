@@ -118,11 +118,16 @@ ruzstd = "0.9"
 # `termios` queries stdout's terminal column width (`tcgetwinsize`) for
 # `cleanup-blastdb-volumes.py`'s `argparse` wrapping. No BLAST behavior, foreign algorithm, NCBI runtime/build
 # dependency or libc-auxv feature (the pure-Rust runtime boundary,
-# tests/check_pure_rust_runtime_boundary.py, allows no direct libc call). A caret requirement
-# like every other dependency: Cargo.lock fixes the exact version for every build from this
-# repository (CI and the release with --locked), and Dependabot moves it.
+# tests/check_pure_rust_runtime_boundary.py, allows no direct libc call but the one below). A caret
+# requirement like every other dependency: Cargo.lock fixes the exact version for every build
+# from this repository (CI and the release with --locked), and Dependabot moves it.
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1.1.6", default-features = false, features = ["std", "param", "mm", "fs", "stdio", "termios", "try_close"] }
+# The one direct libc call of LOSAT: `cleanup-blastdb-volumes.py` sets SIGXFSZ to "ignore" when it
+# starts, as Python's interpreter does (`cleanup_blastdb_volumes::run`;
+# PD-PURE-RUST-RUNTIME-AUTHORITY approved exception 1, Owner 2026-11-30 20:55 JST `Q-D2-XFSZ=A`). The
+# version Cargo.lock already had through rustix; no default features (no `std`).
+libc = { version = "0.2.186", default-features = false }
 
 # Windows file-handle type (`GetFileType`, `GetConsoleMode`, `GetConsoleScreenBufferInfo` for
 # `cleanup-blastdb-volumes.py`'s stdout column width) for the stream-position test of
@@ -140,7 +145,7 @@ windows-sys = { version = "0.61", default-features = false, features = ["Win32_F
 # lookup of jiff's own (`tz-system`, `tzdb-*`), so a target without a zone file (the Web) is UTC.
 # License: Unlicense OR MIT; LOSAT takes MIT.
 [target.'cfg(not(windows))'.dependencies]
-jiff = { version = "0.2.46", default-features = false, features = ["alloc"] }
+jiff = { version = "1.0.2", default-features = false, features = ["alloc"] }
 
 # LOSAT Web's ABI v1 (`web_v1_argv`, frozen, plan TD-1) reads its words with its copy of the clap
 # command that LOSAT's command line had when v1 was frozen, so that v1's messages stay; the
@@ -155,7 +160,7 @@ clap = "4.5"
 # jiff reads (`writedb::local_offset::offset_from_posix_tz`), on Windows too; the tests of ABI v1
 # (`web_v1_argv`) read with clap's command, as above.
 [dev-dependencies]
-jiff = { version = "0.2.46", default-features = false, features = ["alloc"] }
+jiff = { version = "1.0.2", default-features = false, features = ["alloc"] }
 clap = "4.5"
 
 [features]

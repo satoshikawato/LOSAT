@@ -19,6 +19,7 @@ use super::hsp::{mask_query_row, recount, round6, MaskLetter};
 use super::names::NO_DEFINITION_LINE;
 use super::records::{QueryMask, XmlHit, XmlHsp, XmlQuery, XmlRun, XmlStats};
 use crate::common::GapEditOp;
+use crate::ncbi_exception::program_prefix;
 
 pub(crate) fn string_member<E: Encoder>(enc: &mut E, name: &str, tag: u8, value: &[u8]) {
     enc.member(name, tag);
@@ -60,6 +61,10 @@ fn write_parameters<E: Encoder>(enc: &mut E, run: &XmlRun<'_>) {
     if !run.filter.is_empty() {
         string_member(enc, "filter", 7, run.filter);
     }
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:617-618
+    if let Some(pattern) = run.pattern.filter(|p| !p.is_empty()) {
+        string_member(enc, "pattern", 8, pattern);
+    }
     enc.end_sequence();
     enc.end_member();
 }
@@ -84,7 +89,7 @@ pub(crate) fn replaced_posts(
         .into_iter()
         .map(|post| DocumentPost {
             at: at(&post),
-            text: post.replaced.post(Some(program)),
+            text: post.replaced.post(program_prefix(program)),
         })
         .collect()
 }
@@ -125,7 +130,7 @@ pub fn caught_post<D: StructuredXml + ?Sized>(
             Ok(super::CaughtException(exception)) => {
                 Ok(Some(crate::ncbi_exception::error_post_line(
                     None,
-                    Some(app),
+                    program_prefix(app),
                     &document.caught_message(&exception),
                 )))
             }
@@ -201,7 +206,7 @@ fn iteration_post(at: usize, app: &str, thrown: &XmlThrow) -> DocumentPost {
         .what_after(b"Failed s_BlastXMLAddIteration Q(0/1");
     DocumentPost {
         at,
-        text: crate::ncbi_exception::error_post_line(None, Some(app), &message),
+        text: crate::ncbi_exception::error_post_line(None, program_prefix(app), &message),
     }
 }
 
@@ -287,6 +292,71 @@ pub(crate) struct Scratch {
     tail: Vec<u8>,
 }
 
+impl Scratch {
+    /// The capacities of the buffers (`BufferSizes::scratch`).
+    fn capacities(&self) -> [usize; 7] {
+        [
+            self.masked.capacity(),
+            self.hseq.capacity(),
+            self.midline.capacity(),
+            self.columns.capacity(),
+            self.segments.capacity(),
+            self.hit.capacity(),
+            self.tail.capacity(),
+        ]
+    }
+
+    /// Empty buffers of the `capacities` of a scratch before (`capacities`).
+    fn with_capacities(capacities: [usize; 7]) -> Self {
+        let [masked, hseq, midline, columns, segments, hit, tail] = capacities;
+        Self {
+            masked: Vec::with_capacity(masked),
+            hseq: Vec::with_capacity(hseq),
+            midline: Vec::with_capacity(midline),
+            columns: Vec::with_capacity(columns),
+            segments: Vec::with_capacity(segments),
+            hit: Vec::with_capacity(hit),
+            tail: Vec::with_capacity(tail),
+        }
+    }
+}
+
+// No NCBI counterpart: LOSAT's buffers.
+/// The capacities that a report call's writer grew its buffers to: the call's output buffer
+/// (`StructuredXml::take_out`), the scratch of its queries and HSPs (`Scratch`) and the report
+/// buffer of an XML2 or JSON writer. Where several calls write a run's document (BLASTN's report
+/// stream), each call hands them to the writer of the next (`StructuredXml::buffer_sizes`,
+/// `StructuredXml::allocate`), which allocates its buffers at once: the calls grow them once, as
+/// the one call of a run does, and hold nothing between the calls (the search of the next batch).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BufferSizes {
+    pub(crate) out: usize,
+    pub(crate) report: usize,
+    scratch: [usize; 7],
+}
+
+impl BufferSizes {
+    /// The sizes of a writer's call output buffer `out`, `scratch` and report buffer `report` (0
+    /// for a writer without one).
+    pub(crate) fn of(out: &Vec<u8>, scratch: &Scratch, report: usize) -> Self {
+        Self {
+            out: out.capacity(),
+            report,
+            scratch: scratch.capacities(),
+        }
+    }
+
+    /// An empty scratch of these sizes.
+    pub(crate) fn scratch(&self) -> Scratch {
+        Scratch::with_capacities(self.scratch)
+    }
+
+    /// Capacity of the alignment midline buffer (equals the max HSP row length seen so far).
+    pub(crate) fn row_len(&self) -> usize {
+        self.scratch[2]
+    }
+}
+
 /// The writer of a structured BLAST report (outfmt 5, and the XML2 / JSON formats 13-16): a
 /// program's adapter hands it each query and its hits one at a time through the sinks, and
 /// finishes the document. Each program's adapter is written once over it.
@@ -336,6 +406,15 @@ pub trait StructuredXml {
         false
     }
 
+    /// Whether NCBI's formatter has dropped the queries from its scope when the document's reports
+    /// are made (`blast_xml2::Xml2Run::query_dropped`), so that a query's report names it by its
+    /// Seq-loc's id without a title (`names::dropped_query_text`) and reads none of its
+    /// alignments' rows (`HspSink::reads_alignment`). BLAST XML writes each report at once, with
+    /// the query in the scope.
+    fn drops_queries(&self) -> bool {
+        false
+    }
+
     /// Takes the place of the report of the last query of a run that stops, which the document
     /// holds back and never writes (`holds_back`): that report is not made, and `out` gets what
     /// the document writes when it arrives (the report held before it, unless the query's result
@@ -345,6 +424,28 @@ pub trait StructuredXml {
         anyhow::bail!("the document writes the report of every query")
     }
 
+    /// The arrival of a query's result whose report LOSAT refuses (`refusal`), in an XML2 or JSON
+    /// document. Where the document holds each report back (`holds_back`), NCBI makes that report,
+    /// and crashes on it, only where it writes it (the arrival of another query's result, in this
+    /// report call or a later one of the run, or the epilog), so the refusal is held in its place
+    /// (`Xml2Document::hold_refused`) and returned there; `out` gets what the document writes at the
+    /// arrival (the report held before it, unless the result joins it, `joins_held`). A document
+    /// that writes every report at once refuses at once (a side file of outfmt 13 or 14 left
+    /// empty).
+    fn hold_refused(
+        &mut self,
+        out: &mut Vec<u8>,
+        joins_held: bool,
+        refusal: anyhow::Error,
+    ) -> Result<()> {
+        let _ = (out, joins_held);
+        Err(refusal)
+    }
+
+    /// The document's start that `start` gave was not written (`Xml2Document::start_not_written`):
+    /// the next call writes it. BLAST XML has no start before its first query.
+    fn start_not_written(&mut self) {}
+
     /// What NCBI posted while the calls since the last `take_posts` wrote to their `out`
     /// (`DocumentPost`, at offsets of that buffer), in order, with the cut of the last query's
     /// loads and the exception that ends the run (`DocumentPosts`); the caller writes each post
@@ -353,6 +454,22 @@ pub trait StructuredXml {
     fn take_posts(&mut self) -> DocumentPosts {
         DocumentPosts::default()
     }
+
+    /// An empty buffer for a call's output (the `out` of the other methods): the one that
+    /// `allocate` made, or that the call before kept (`keep_out`).
+    fn take_out(&mut self) -> Vec<u8>;
+
+    /// Keeps the call's output buffer `out` (emptied) for a later call (`take_out`) and for its
+    /// size (`buffer_sizes`).
+    fn keep_out(&mut self, out: Vec<u8>);
+
+    /// The capacities that the writer's buffers grew to (`BufferSizes`), the output buffer kept
+    /// by `keep_out` among them, for the writer of a run's later call (`allocate`).
+    fn buffer_sizes(&self) -> BufferSizes;
+
+    /// Allocates the writer's buffers, empty, to `sizes` (`buffer_sizes` of the writer of the run's
+    /// call before), before the writer's first query.
+    fn allocate(&mut self, sizes: BufferSizes);
 }
 
 /// How many of the `queries` of a report call have reports that the documents write, and so have
@@ -409,6 +526,8 @@ pub struct BlastXmlWriter {
     iterations: u32,
     scratch: Scratch,
     posts: DocumentPosts,
+    /// The caller's output buffer between its calls (`StructuredXml::take_out`).
+    out: Vec<u8>,
 }
 
 impl BlastXmlWriter {
@@ -419,6 +538,7 @@ impl BlastXmlWriter {
             iterations: queries_before as u32,
             scratch: Scratch::default(),
             posts: DocumentPosts::default(),
+            out: Vec::new(),
         }
     }
 }
@@ -553,6 +673,24 @@ impl StructuredXml for BlastXmlWriter {
 
     fn take_posts(&mut self) -> DocumentPosts {
         std::mem::take(&mut self.posts)
+    }
+
+    fn take_out(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.out)
+    }
+
+    fn keep_out(&mut self, mut out: Vec<u8>) {
+        out.clear();
+        self.out = out;
+    }
+
+    fn buffer_sizes(&self) -> BufferSizes {
+        BufferSizes::of(&self.out, &self.scratch, 0)
+    }
+
+    fn allocate(&mut self, sizes: BufferSizes) {
+        self.out = Vec::with_capacity(sizes.out);
+        self.scratch = sizes.scratch();
     }
 
     /// The report-sum refusal of outfmt 5 (`XmlRun::check_sums`); BLAST XML writes nothing before
@@ -879,7 +1017,13 @@ pub(crate) fn count_hsp(
         &mut scratch.masked,
         &mut scratch.columns,
     );
-    let (identity, positive) = recount(hsp.qrow, hsp.srow, positives, &mut scratch.midline);
+    let (identity, positive) = recount(
+        hsp.qrow,
+        hsp.srow,
+        positives,
+        hsp.blastn,
+        &mut scratch.midline,
+    );
     let ops = hsp.ops.unwrap_or_default();
     end_gaps_as_spaces(&mut scratch.masked, ops, AlignRow::Query);
     // The subject row is written as it is (`HspCounts::hseq`), copied only where it has end gaps.
@@ -947,7 +1091,7 @@ impl HspWrite for Xml5Hsps<'_, '_> {
             run.positives,
             self.masks,
             hsp.query_frame,
-            MaskLetter::Fixed(run.mask_char),
+            MaskLetter::Fixed(if hsp.blastn { b'N' } else { b'X' }),
             scratch,
         );
         let enc = &mut *self.hit;

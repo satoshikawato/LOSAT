@@ -1011,7 +1011,7 @@ describe("the Engine worker's runtime and the files of a run", () => {
     close();
     // A failed run without warnings ends with `fail` too; a stop sends nothing after its chunks.
     const silent = workerRun([]);
-    const failed = await runtimeWith(fakeAbi({ fail: 'LOSAT engine error: Empty CBlastQueryVector' }).abi)
+    const failed = await runtimeWith(fakeAbi({ fail: 'LOSAT engine error: Empty sequence list' }).abi)
       .run(silent.run, () => undefined)
       .catch((e: unknown) => e);
     expect(runOutputFailedOf(failed)).toBe(true);
@@ -1087,7 +1087,7 @@ describe("the Engine worker's runtime and the files of a run", () => {
       return validate(argv);
     };
     await runtime.run(database, () => undefined);
-    expect(opened.mock.calls).toEqual([[files, { blastdb: 'blast' }], [[]]]);
+    expect(opened.mock.calls).toEqual([[files, { blastdb: 'blast', threads: 1 }], [[]]]);
     expect(seen).toEqual(['blast']);
     // After the run, and for a run whose command sets none, the directory has no BLASTDB.
     expect(loaded.directory.blastdb).toBeUndefined();
@@ -1179,7 +1179,7 @@ describe('the gateway and the files of a run', () => {
       control: { describe: () => Promise.reject(new Error('unused')), start: () => Promise.reject(new Error('unused')), validate: () => Promise.reject(new Error('unused')) },
       hardwareConcurrency: 8,
       createWorker: () => worker as unknown as Worker,
-      loadModules: async () => ({ serial: { asset: assets.serial }, threads: { asset: assets.threads } }),
+      loadModule: async (module) => ({ asset: assets[module] }),
     });
     const input = { bytes: new Uint8Array([62, 115, 10, 65, 10]), sha256: 'f'.repeat(64), revisionIds: ['r1'], records: [{ id: 's', length: 1 }] };
     const request = (runId: string): EngineRunRequest => ({
@@ -1364,21 +1364,30 @@ describe.skipIf(reactors === undefined)('the start and the files of a run in the
   // holds it nor grows, however large the file.
   it('reads the registry file of -conffile on an instance of its own: the shared instance holds no file and does not grow', async () => {
     const shared = (await instantiateSerial(module!)).abi;
-    const control = reactorControl(async () => shared, async () => (await instantiateSerial(module!)).abi);
+    let sharedUses = 0;
+    const control = reactorControl(async () => (sharedUses++, shared), async () => (await instantiateSerial(module!)).abi);
     const argv = ['tblastx', '-query', 'q.fa', '-subject', 's.fa', '-conffile', 'settings.ini'];
     const missing = { ok: false, message: 'Critical: (106.23) Registry file "settings.ini" not found, aborting.' };
     expect(await control.validate(argv)).toEqual(missing);
+    // A validation without a file runs on the shared instance, so it comes before the shared instance's size is taken:
+    // the size measured is that of the validations with a file only. Where it was measured across this one too, a
+    // build whose heap had no room for the blastn validation after the tblastx one grew by a page (64 KiB) in every run
+    // (PR #1806 at 74ec2d6acd and 65bc3376ff; line WQA's D47, 2026-12-01), though no file came near the shared instance.
+    expect(await control.validate(['blastn', '-query', 'q.fa', '-subject', 's.fa', '-parse_deflines', '-dryrun'])).toEqual({ ok: true, dataLoaders: true, parseDeflines: false });
     const before = shared.memoryBytes();
+    const usesBefore = sharedUses;
     expect(await control.validate(argv, { name: 'settings.ini', file: new Blob(['[BLAST]\n']) })).toEqual({ ok: true, dataLoaders: true, parseDeflines: false });
     // The registry's `[BLAST] DATA_LOADERS=none` turns the data loaders off, as the CLI reads it (line WQA's D16, 2026-11-20).
     expect(await control.validate(argv, { name: 'settings.ini', file: new Blob(['[BLAST]\nDATA_LOADERS=none\n']) })).toEqual({ ok: true, dataLoaders: false, parseDeflines: false });
     expect(await control.validate([...argv, '-parse_deflines'], { name: 'settings.ini', file: new Blob(['[BLAST]\n']) })).toEqual({ ok: true, dataLoaders: true, parseDeflines: true });
-    expect(await control.validate(['blastn', '-query', 'q.fa', '-subject', 's.fa', '-parse_deflines', '-dryrun'])).toEqual({ ok: true, dataLoaders: true, parseDeflines: false });
     expect((await control.validate(argv, { name: 'settings.ini', file: new Blob(['[x\n']) })).ok).toBe(false);
     // A file of 24 MiB and 26 bytes (four chunks, the last of 26 bytes): a section and comment lines.
     const large = new Blob(['[BLAST]\n', '; a comment line of the registry file\n'.repeat(Math.ceil((24 * 1024 * 1024) / 38))]);
     expect(large.size).toBe(3 * FILE_CHUNK_BYTES + 26);
     expect(await control.validate(argv, { name: 'settings.ini', file: large })).toEqual({ ok: true, dataLoaders: true, parseDeflines: false });
+    // No validation with a file reached the shared instance (counted, so a call put into the window fails on every
+    // build, not only on one whose heap has no room), and none of them grew it.
+    expect(sharedUses).toBe(usesBefore);
     expect(shared.memoryBytes()).toBe(before);
     expect(await control.validate(argv)).toEqual(missing);
   }, 120_000);

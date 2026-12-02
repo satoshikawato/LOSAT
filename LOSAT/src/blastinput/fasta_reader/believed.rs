@@ -239,17 +239,43 @@ pub(crate) fn refused_id(
     None
 }
 
+/// The ids that the records of a role read before have (`duplicate_id`): the subjects of a
+/// reader, the queries of a scope (`query_batch::QueryScope`, whose key store holds more kinds of
+/// keys than these, apart by their labels).
+pub(crate) trait SeenIds {
+    /// Whether an id read before has the key `key`: of its `scope_keys`, or the own kind of its
+    /// `name_keys` or `version_keys`.
+    fn holds(&self, key: u64) -> bool;
+
+    /// Adds the keys of the id `id` that `holds` asks; `scope_keys` are its `scope_keys`, which
+    /// the caller made.
+    fn add_id(&mut self, id: &ParsedSeqId, scope_keys: &[u64]);
+}
+
+impl SeenIds for HashSet<u64> {
+    fn holds(&self, key: u64) -> bool {
+        self.contains(&key)
+    }
+
+    fn add_id(&mut self, id: &ParsedSeqId, scope_keys: &[u64]) {
+        self.extend(scope_keys.iter().copied());
+        self.extend(name_keys(id).map(|(own, _)| own));
+        self.extend(version_keys(id).map(|(own, _)| own));
+    }
+}
+
 /// LOSAT's refusal of the ids of a record, or `None`: an id that a record of the role read before
 /// has: the subjects of a reader, the queries of a scope (`query_batch::QueryScopes`). The readers
 /// refuse what `refused_id` refuses first. An accession with a version and the same accession without one
 /// count as one id for two subjects, and in BLASTN two queries (`dropin-survey-20261029/DI7/
-/// DECISIONS.md` 11, 12). Adds the keys of the ids. A record of the other role is
-/// `crate::seqid::id_scope::IdScope::add_record`'s. `program`: the program whose rules of the
-/// queries' scope apply (BLASTN's, PSIBLAST's); `name`: the name in the refusal (`program`'s, or
-/// the running application's where it runs another program's strategy).
+/// DECISIONS.md` 11, 12). Adds the ids to `seen`, each after its checks (its own keys answer none
+/// of them). A record of the other role is `crate::seqid::id_scope::IdScope::add_record`'s.
+/// `program`: the program whose rules of the queries' scope apply (BLASTN's, PSIBLAST's); `name`:
+/// the name in the refusal (`program`'s, or the running application's where it runs another
+/// program's strategy).
 pub(crate) fn duplicate_id(
     ids: &[ParsedSeqId],
-    seen: &mut HashSet<u64>,
+    seen: &mut impl SeenIds,
     role: &str,
     program: &str,
     name: &str,
@@ -274,7 +300,7 @@ pub(crate) fn duplicate_id(
     for id in ids {
         keys.clear();
         scope_keys(id, &mut keys);
-        if keys.iter().any(|key| seen.contains(key)) {
+        if keys.iter().any(|&key| seen.holds(key)) {
             let why = match (role, program) {
                 ("query", "PSIBLAST") => {
                     "NCBI BLAST+'s psiblast searches the letters of the first for both, or crashes"
@@ -290,9 +316,8 @@ pub(crate) fn duplicate_id(
                 fasta(id)
             ));
         }
-        seen.extend(keys.iter().copied());
-        if let Some((own, other)) = name_keys(id) {
-            if seen.contains(&other) {
+        if let Some((_, other)) = name_keys(id) {
+            if seen.holds(other) {
                 return Some(anyhow::anyhow!(
                     "two {role} records have the name of {} with and without an accession under \
                      -parse_deflines{scope} (NCBI BLAST+ shows them as one sequence); this is not \
@@ -300,11 +325,10 @@ pub(crate) fn duplicate_id(
                     fasta(id)
                 ));
             }
-            seen.insert(own);
         }
         if program == "BLASTN" || role == "subject" {
-            if let Some((own, other)) = version_keys(id) {
-                if seen.contains(&other) {
+            if let Some((_, other)) = version_keys(id) {
+                if seen.holds(other) {
                     let why = if role == "query" {
                         "NCBI BLAST+'s BLASTN writes a warning of its scope"
                     } else {
@@ -317,68 +341,11 @@ pub(crate) fn duplicate_id(
                         fasta(id)
                     ));
                 }
-                seen.insert(own);
             }
         }
+        seen.add_id(id, &keys);
     }
     None
-}
-
-/// With outfmt 0, LOSAT's refusal of a query that is also a subject (`BelievedIds::shared`) and has
-/// masks (`masked`, by query; with `-lcase_masking` the lower-case letters of either copy too):
-/// `CDisplaySeqalign::x_FillLocList` finds a mask's row by its id, and the two rows have one id, so
-/// it draws the mask at the other row's places (`dropin-survey-20261029/DI7/DECISIONS.md` 19).
-///
-/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4292-4306
-pub(crate) fn refuse_shared_masks(
-    queries: &[super::FastaRecord],
-    masked: impl Fn(usize) -> bool,
-    lcase_masking: bool,
-    program: &str,
-) -> anyhow::Result<()> {
-    for (index, record) in queries.iter().enumerate() {
-        let Some(ids) = record.believed() else {
-            continue;
-        };
-        let Some(shared) = ids.shared else {
-            continue;
-        };
-        if masked(index) || (lcase_masking && shared.lowercase) {
-            let mut fasta = Vec::new();
-            label::fasta(&ids.best, &mut fasta);
-            anyhow::bail!(
-                "the record {} is both a query and a subject under -parse_deflines and has masks \
-                 (NCBI BLAST+ draws them at the other record's places in outfmt 0); this is not \
-                 supported by LOSAT's {program}",
-                String::from_utf8_lossy(&fasta)
-            );
-        }
-    }
-    Ok(())
-}
-
-/// `refuse_shared_masks` as the refusal of outfmt 0 alone (`FormatRefusal::check`), in each
-/// outfmt 0 output of a call (`refusals`), before any format of the call is written: the command
-/// line's run of outfmt 0 stops with it, and a call of several formats in which outfmt 0 fails
-/// alone (LOSAT Web's outfmt 0 when the argv asks for another) writes the others, as the command
-/// line's run of each of them does (line WQA's sweep, D7, 2026-11-19). BLASTN, BLASTP and TBLASTX
-/// make it so.
-pub(crate) fn refuse_shared_masks_in<'r>(
-    refusals: impl IntoIterator<Item = &'r mut crate::api::local_blast::FormatRefusal>,
-    queries: &[super::FastaRecord],
-    masked: impl Fn(usize) -> bool,
-    lcase_masking: bool,
-    program: &str,
-) -> anyhow::Result<()> {
-    for refusal in refusals {
-        refusal.check(refuse_shared_masks(
-            queries,
-            &masked,
-            lcase_masking,
-            program,
-        ))?;
-    }
-    Ok(())
 }
 
 /// `CFastaReader::xSetSeqMol`: whether the first id whose accession names a molecule names a

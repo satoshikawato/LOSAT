@@ -20,6 +20,16 @@
 //! A result whose query's Seq-id matches that of the held report's first result joins the held
 //! report (`XmlQuery::joins_held`): NCBI accumulates it, and writes the results of one Seq-id as
 //! one report whose `bl2seq` list has a `Search` for each (`Xml2Writer`'s join, `HeldSearches`).
+//!
+//! A report that LOSAT refuses (a title that NCBI's definition line generator reads past the end of,
+//! `blast_xml::names::Refusal`) is not made, and is refused where NCBI makes it
+//! (`Xml2Document::hold_refused`): a `-db` report at its arrival, after the reports before it; a
+//! held `-subject` report where the document would write it (the arrival of another query's result,
+//! in the same report call or a later one of the run, or the epilog), since NCBI makes that report,
+//! and crashes on it, only when it writes it, after the reports before it (each flushed when it is
+//! written); a run that an error stops first never makes it (it is dropped with the report). The
+//! side file of a refused report of outfmt 13 or 14 is left empty, as NCBI opens it before it makes
+//! the report.
 
 use std::io::{self, Write};
 use std::path::Path;
@@ -27,19 +37,21 @@ use std::path::Path;
 use anyhow::Result;
 
 use super::files::{run_side_files, SideFileSink};
+use crate::ncbi_exception::NcbiException;
 use crate::report::blast_xml::writer::{DocumentPost, DocumentPosts};
-use crate::report::serial::xml::{XmlThrow, XML2_ROOT_ATTRIBUTES};
+use crate::report::serial::xml::XML2_ROOT_ATTRIBUTES;
 
 /// What a report's writer hands the framing with the report's bytes (`Xml2Document::report`):
 /// what NCBI posts while it writes the report (`DocumentPost`, at offsets of the report), and the
-/// exception of a 14 side file, which ends the run when the report is written (blastxml2_format.cpp:
-/// 768-778 has no `catch`; outfmt 16's report catches its exception and posts it,
-/// `report::blast_xml2::writer`). Dropping it loses them, so it is `must_use`.
+/// exception of a 14 or 13 side file, which ends the run when the report is written
+/// (blastxml2_format.cpp:768-778 and 859-869 have no `catch`; outfmt 16's and 15's reports catch
+/// their exceptions and post them, `report::blast_xml2::writer`). Dropping it loses them, so it is
+/// `must_use`.
 #[derive(Clone, Debug, Default)]
 #[must_use = "a report's posts and the side file's exception go to the framing (Xml2Document::report)"]
 pub struct MadeReport {
     pub posts: Vec<DocumentPost>,
-    pub ends_run: Option<Box<XmlThrow>>,
+    pub ends_run: Option<Box<NcbiException>>,
 }
 
 /// Which of NCBI's four document forms a run writes.
@@ -111,8 +123,8 @@ pub fn side_file_open_error() -> anyhow::Error {
 }
 
 /// A write to a side file that fails after it was opened (a full disk) where no stream of NCBI's
-/// is modelled: a caller's receiver that fails, and a library call's side files
-/// (`ostream::write_side_file` writes the command line's as NCBI does: an 802.5 post and exit
+/// is modelled: a caller's receiver that fails, a library call's side files and blast_formatter's
+/// (`ostream::write_side_file` ends the command line's search as NCBI does: an 802.5 post and exit
 /// status 0). The run stops with the message and the exit status of a failed write to `-out` in
 /// outfmt 0 (`BLAST failed to write output`, exit status 6; the side files written before stay,
 /// the master file stays empty).
@@ -216,14 +228,18 @@ pub fn prolog_bytes(kind: Xml2Kind) -> Vec<u8> {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/data4xml2format.cpp:95-110
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:579-612
-/// What the held report of a `-subject` run keeps for the results that join it
-/// (`XmlQuery::joins_held`, `Xml2Writer`): where its last `Search` ends, the id, title and length
-/// that its first `Search` shows and the masks that it lists and applies (NCBI's report shows
-/// every `Search` with its query `m_Query` and the masks of its first result), and whether its
-/// stream threw (no later `Search` is written). The buffers are reused from report to report.
+/// What the held report of a `-subject` or iterative run keeps for the results that join it
+/// (`XmlQuery::joins_held`, `Xml2Writer`): where its last `Search` ends (its last `Iteration`, of
+/// an iterative database search), how many results it holds (`count`, which numbers the next
+/// `Iteration`), the id, title and length that its first `Search` shows and the masks that it
+/// lists and applies (NCBI's report shows every `Search` with its query `m_Query` and the masks
+/// of its first result), and whether its stream threw (no later `Search` is written). The
+/// buffers are reused from report to report.
 #[derive(Clone, Debug, Default)]
 pub struct HeldSearches {
     pub(super) end: usize,
+    /// Number of searches (or iterations) currently in the held report.
+    pub(super) count: i32,
     pub(super) id: Vec<u8>,
     pub(super) title: Vec<u8>,
     pub(super) len: i32,
@@ -262,6 +278,8 @@ pub struct Xml2Document<F: SideFiles = NoSideFiles> {
     pending_failure: Option<crate::ncbi_exception::NcbiException>,
     /// The `Search`es of the held report (`HeldSearches`).
     held: HeldSearches,
+    /// LOSAT's refusal of the held report (`hold_refused`), returned where it would be written.
+    held_refusal: Option<anyhow::Error>,
     files: F,
     /// The posts of the reports written to the output buffers since `take_posts`, and the
     /// exception of a 14 side file that ends the run after them.
@@ -293,8 +311,12 @@ impl Xml2Document<RunSideFiles> {
 }
 
 /// The framing state that one report call hands to the next when a run's reports are written by
-/// several calls (the BLASTP block search, `x_query_blocks.rs`): the count of reports written, whether
-/// the start of the document has been written, and the held report of a `-subject` run.
+/// several calls (psiblast's rounds, each a call of its own, `blastp::blast_engine::psi_round`; the
+/// BLASTP block search, `x_query_blocks.rs`; BLASTN's report stream,
+/// `blastn::blast_engine::x_rpt_stream`): the count of reports written, whether the start of the
+/// document has been written, and the held report of a `-subject` or iterative run (with its
+/// refusal, `Xml2Document::hold_refused`). (BLASTN's report stream hands the sizes of the
+/// writer's buffers on beside it: `report::blast_xml::BufferSizes`.)
 #[derive(Default)]
 pub struct Xml2Carry {
     written: u32,
@@ -304,6 +326,66 @@ pub struct Xml2Carry {
     has_pending: bool,
     pending_failure: Option<crate::ncbi_exception::NcbiException>,
     held: HeldSearches,
+    held_refusal: Option<anyhow::Error>,
+}
+
+impl Xml2Carry {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:360-367
+    /// The start of a document of kind `kind` where the run stops with an error of NCBI's before any
+    /// call wrote it (NCBI's exit flushes the start that `PrintProlog` wrote): appended to `out`
+    /// once, nothing where it was written.
+    pub fn start_at_stop(&mut self, kind: Xml2Kind, out: &mut Vec<u8>) {
+        if !std::mem::replace(&mut self.started, true) {
+            out.extend_from_slice(&prolog_bytes(kind));
+        }
+    }
+}
+
+/// The framing states of a run's output formats (`Xml2Carry`, by the format's place in the run's
+/// outputs), which the run's report calls hand on: a call's document of an XML2 or JSON format
+/// takes the state of its format (`take`) and puts it back after its reports (`put`).
+#[derive(Default)]
+pub struct Xml2Carries {
+    carries: std::sync::Mutex<Vec<Xml2Carry>>,
+}
+
+impl Xml2Carries {
+    /// The state that the calls before handed on for the format at `format`, leaving a new one
+    /// (a run's first call gets a new one).
+    pub fn take(&self, format: usize) -> Xml2Carry {
+        let mut carries = self
+            .carries
+            .lock()
+            .expect("the carries of the run's formats");
+        carries
+            .get_mut(format)
+            .map(std::mem::take)
+            .unwrap_or_default()
+    }
+
+    /// Hands the state `carry` of the format at `format` on to the next call.
+    pub fn put(&self, format: usize, carry: Xml2Carry) {
+        let mut carries = self
+            .carries
+            .lock()
+            .expect("the carries of the run's formats");
+        if carries.len() <= format {
+            carries.resize_with(format + 1, Xml2Carry::default);
+        }
+        carries[format] = carry;
+    }
+
+    /// Appends to `out` the start of the document of kind `kind` of the format at `format`
+    /// (`Xml2Document::start`) unless a call wrote it, and hands the started document on: the
+    /// calls after it write no start of their own. psiblast's round driver starts the documents
+    /// before what it writes into the report's stream ahead of the run's first call (a PSSM
+    /// query's search strategy request, `blastp::blast_engine::psi_round`).
+    pub fn start(&self, format: usize, kind: Xml2Kind, out: &mut Vec<u8>) {
+        let mut document = Xml2Document::with_files(kind, false, NoSideFiles);
+        document.resume(self.take(format));
+        document.start(out);
+        self.put(format, document.take_carry());
+    }
 }
 
 impl<F: SideFiles> Xml2Document<F> {
@@ -318,6 +400,7 @@ impl<F: SideFiles> Xml2Document<F> {
             has_pending: std::mem::take(&mut self.has_pending),
             pending_failure: self.pending_failure.take(),
             held: std::mem::take(&mut self.held),
+            held_refusal: self.held_refusal.take(),
         }
     }
 
@@ -332,6 +415,7 @@ impl<F: SideFiles> Xml2Document<F> {
         self.has_pending = carry.has_pending;
         self.pending_failure = carry.pending_failure;
         self.held = carry.held;
+        self.held_refusal = carry.held_refusal;
     }
 
     /// The posts of the reports written since the last call, at offsets of the output buffers of
@@ -352,6 +436,7 @@ impl<F: SideFiles> Xml2Document<F> {
             has_pending: false,
             pending_failure: None,
             held: HeldSearches::default(),
+            held_refusal: None,
             files,
             posts: DocumentPosts::default(),
         }
@@ -367,6 +452,14 @@ impl<F: SideFiles> Xml2Document<F> {
     /// `StructuredXml::start`). The first report or the epilog then writes no start of its own.
     pub fn start(&mut self, out: &mut Vec<u8>) {
         self.prolog(out);
+    }
+
+    /// The start that `start` gave a caller was not written: the caller holds it until the output's
+    /// first write or flush, as NCBI's stream holds the start that `PrintProlog` wrote until its
+    /// first flush, and the call ended before one (a `-subject` report call that only held its
+    /// report: BLASTN's report stream). The next call or the epilog writes it.
+    pub fn start_not_written(&mut self) {
+        self.started = false;
     }
 
     /// The document's start, once (`PrintProlog`, blast_format.cpp:360-367).
@@ -395,7 +488,23 @@ impl<F: SideFiles> Xml2Document<F> {
         out: &mut Vec<u8>,
         make: impl FnOnce(usize, &mut Vec<u8>) -> Result<MadeReport>,
     ) -> Result<()> {
+        // NCBI makes the held report when this result arrives, before it accumulates this one.
+        self.release_held()?;
         self.prolog(out);
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2380-2399
+        // A held report whose making raised an exception ends a run of outfmt 13 and 14 where it
+        // is written, at the arrival of the next query's first result, which NCBI only
+        // accumulates there: the run never makes the arriving report (the walk of the loads ends
+        // the run at its arrival, `db_subject::CallReads::held`, so none of its `Hit`s loads).
+        if self.delayed && self.has_pending && self.kind.is_files() {
+            if let Some(exception) = self.pending_failure.take() {
+                self.has_pending = false;
+                self.pending.clear();
+                self.pending_made = MadeReport::default();
+                report.clear();
+                return self.failed(exception);
+            }
+        }
         // The report written now: this one, or for a `-subject` run the one held before it.
         if !self.delayed || self.has_pending {
             self.separator(out);
@@ -454,22 +563,116 @@ impl<F: SideFiles> Xml2Document<F> {
     /// after what the making posted (the loads of its subjects): the exception is handed back
     /// after the posts (`DocumentPosts::ends_run`, by `query_warnings::write_hit_posts`).
     fn failed(&mut self, exception: crate::ncbi_exception::NcbiException) -> Result<()> {
-        self.written += 1;
         match self.kind {
             Xml2Kind::Single16 | Xml2Kind::Single15 => {
+                self.written += 1;
                 Err(crate::report::blast_xml::CaughtException(exception).into())
             }
             Xml2Kind::Files14 | Xml2Kind::Files13 => {
-                self.files.write_file(self.written, &[])?;
+                self.file_left_empty()?;
                 self.posts.ends_run = Some(Box::new(exception));
                 Ok(())
             }
         }
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:768-778
+    /// A report of outfmt 13 or 14 that is not made where NCBI opens its file: it fails (`failed`)
+    /// or LOSAT refuses it (`refused`). The report is counted as written and its file is written
+    /// empty.
+    fn file_left_empty(&mut self) -> Result<()> {
+        self.written += 1;
+        self.files.write_file(self.written, &[])
+    }
+
     /// Whether a report is held back until the next one arrives (a `-subject` run).
     pub fn holds_back(&self) -> bool {
         self.delayed
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2362-2416
+    /// The arrival of a result whose report LOSAT refuses (`refusal`). A document that writes each
+    /// report at once (a `-db` run) refuses it now (`refused`): NCBI makes the report here, after
+    /// the reports before it. A document that holds each report back (a `-subject` run): NCBI makes
+    /// the accumulated report, and crashes on it, only where it writes it (when the result of another
+    /// query arrives, in a later batch too, or in the epilog), so the refusal is held in the
+    /// report's place and returned there (`release_held`); a run that stops before never makes it.
+    /// As at a report's arrival, `out` gets the report held before it (`write_held`, with the
+    /// document's start where it is the first), unless the result joins it (`joins_held`): then
+    /// the held report is refused (its first refusal kept). The refusal is held whatever the held
+    /// report's writing returns (its failure that NCBI's report function catches,
+    /// `CaughtException`, is posted and the run goes on). A refused first report thus writes
+    /// nothing, not even the start.
+    pub fn hold_refused(
+        &mut self,
+        out: &mut Vec<u8>,
+        joins_held: bool,
+        refusal: anyhow::Error,
+    ) -> Result<()> {
+        if !self.delayed {
+            return Err(self.refused(refusal));
+        }
+        if joins_held && self.has_pending {
+            self.held_refusal.get_or_insert(refusal);
+            return Ok(());
+        }
+        let written = self.write_held(out);
+        self.has_pending = true;
+        self.pending.clear();
+        self.pending_made = MadeReport::default();
+        self.pending_failure = None;
+        self.held = HeldSearches::default();
+        self.held_refusal = Some(refusal);
+        written
+    }
+
+    /// Whether the held report is refused (`hold_refused`): a result that joins it adds nothing.
+    pub fn held_refused(&self) -> bool {
+        self.has_pending && self.held_refusal.is_some()
+    }
+
+    /// Where the document writes the held report: its refusal (`hold_refused`, `refused`), if it
+    /// has one.
+    fn release_held(&mut self) -> Result<()> {
+        match self.held_refusal.take() {
+            Some(refusal) if self.has_pending => Err(self.refused(refusal)),
+            _ => Ok(()),
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:768-778
+    /// LOSAT's refusal of a report where NCBI makes it (`hold_refused`, `release_held`): the forms
+    /// of side files (outfmt 13 and 14) have opened the report's file, which stays empty, as for a
+    /// report that fails (`failed`; NCBI BLAST+ 2.17.0 leaves `o_2.xml` empty after `o_1.xml`, and
+    /// `o_1.xml` empty for a refused first report, with `-subject` and `-db` alike: remaining-gaps
+    /// DECISIONS D-SO-8). A file that cannot be opened fails first (`side_file_open_error`).
+    fn refused(&mut self, refusal: anyhow::Error) -> anyhow::Error {
+        if self.kind.is_files() {
+            if let Err(error) = self.file_left_empty() {
+                return error;
+            }
+        }
+        refusal
+    }
+
+    /// The held report, written where the result of another query arrives (`hold_refused`) or the
+    /// run stops (`unwritten`): its refusal where LOSAT refuses it (`release_held`), else the
+    /// document's start where it is not written yet, the separator and the report (or its
+    /// failure, `failed`). Nothing where no report is held.
+    fn write_held(&mut self, out: &mut Vec<u8>) -> Result<()> {
+        if !self.has_pending {
+            return Ok(());
+        }
+        self.release_held()?;
+        self.has_pending = false;
+        let pending = std::mem::take(&mut self.pending);
+        let made = std::mem::take(&mut self.pending_made);
+        self.prolog(out);
+        self.separator(out);
+        if let Some(exception) = self.pending_failure.take() {
+            return self.failed(exception);
+        }
+        self.write(&pending, made, out)
     }
 
     /// The `Search`es of the report that the next report call holds (`HeldSearches`), which its
@@ -496,17 +699,16 @@ impl<F: SideFiles> Xml2Document<F> {
     /// either.
     pub fn unwritten(&mut self, out: &mut Vec<u8>, joins_held: bool) -> Result<()> {
         debug_assert!(self.delayed, "only a held report is never written");
-        self.prolog(out);
-        if !std::mem::replace(&mut self.has_pending, false) || joins_held {
+        if !self.has_pending || joins_held {
+            // Never written, so never made: nor is its refusal. The run stops with NCBI's error,
+            // whose exit flushes the start that `PrintProlog` wrote.
+            self.has_pending = false;
+            self.held_refusal = None;
+            self.prolog(out);
             return Ok(());
         }
-        let pending = std::mem::take(&mut self.pending);
-        let made = std::mem::take(&mut self.pending_made);
-        self.separator(out);
-        if let Some(exception) = self.pending_failure.take() {
-            return self.failed(exception);
-        }
-        self.write(&pending, made, out)
+        // A refused held report crashes NCBI before its stream flushed the start.
+        self.write_held(out)
     }
 
     /// `x_WriteXML2`'s separator of outfmt 15's reports: `,\n` before every report but the first.
@@ -534,9 +736,9 @@ impl<F: SideFiles> Xml2Document<F> {
             }));
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:775-777
         // The subjects' loads (`s_FillBlastOutput`) and the posts come before the exception.
-        if let Some(thrown) = ends_run {
+        if let Some(exception) = ends_run {
             self.files.write_file(self.written, report)?;
-            self.posts.ends_run = Some(Box::new(thrown.exception()));
+            self.posts.ends_run = Some(exception);
             return Ok(());
         }
         match self.kind {
@@ -575,11 +777,16 @@ impl<F: SideFiles> Xml2Document<F> {
     /// `PrintEpilog` (blast_format.cpp:2203-2230): the held report of a `-subject` run, then
     /// the document's end. A run that stops at a failed batch does not call it.
     pub fn epilog(&mut self, out: &mut Vec<u8>) -> Result<()> {
+        // A refused held report crashes NCBI before its stream flushed the start.
+        if self.has_pending {
+            self.release_held()?;
+        }
         self.prolog(out);
         // The held report that fails: the end of a stream form follows its message
         // (`CaughtException`, returned after the end); a file form stops here.
         let mut caught = None;
-        if std::mem::replace(&mut self.has_pending, false) {
+        if self.has_pending {
+            self.has_pending = false;
             let pending = std::mem::take(&mut self.pending);
             let made = std::mem::take(&mut self.pending_made);
             self.separator(out);

@@ -1465,8 +1465,9 @@ impl TabularTaxonomy {
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:669-695
 #[derive(Debug)]
 pub struct TabularNames {
-    /// The program's name in lower case, as NCBI's messages show it.
-    program: String,
+    /// The prefix of NCBI's messages: the program's name in lower case, `None` for
+    /// blast_formatter (`algorithm::common::database::TaxdbRun::prefix`).
+    program: Option<String>,
     /// The texts of opening the database, when the lookups of the report opened it: NCBI writes
     /// them at the first lookup of the process.
     open: Vec<String>,
@@ -1488,10 +1489,10 @@ impl TabularNames {
         spec: &TabularSpec,
         taxdb: &crate::seqdb::taxdb::LazyTaxDb,
         taxonomies: impl IntoIterator<Item = &'t TabularTaxonomy>,
-        program: &str,
+        program: Option<&str>,
     ) -> Result<Self, crate::seqdb::SeqDbError> {
         let mut names = TabularNames {
-            program: program.to_ascii_lowercase(),
+            program: program.map(str::to_ascii_lowercase),
             open: Vec::new(),
             opened: std::cell::Cell::new(false),
             answers: Default::default(),
@@ -1555,9 +1556,9 @@ impl TabularNames {
 
     /// The names of the organism report (outfmt 18), which looks each taxid up itself where NCBI's
     /// report does (`report::tax_report::TaxLookups`) in the run's database `db`.
-    pub fn for_report(db: crate::report::tax_report::TaxNamesDb, program: &str) -> Self {
+    pub fn for_report(db: crate::report::tax_report::TaxNamesDb, program: Option<&str>) -> Self {
         TabularNames {
-            program: program.to_ascii_lowercase(),
+            program: program.map(str::to_ascii_lowercase),
             open: Vec::new(),
             opened: std::cell::Cell::new(false),
             answers: Default::default(),
@@ -1584,7 +1585,7 @@ impl TabularNames {
         let mut text = Vec::new();
         let mut push = |line: &str| {
             text.extend_from_slice(
-                crate::seqdb::taxdb::err_post_line(&self.program, line).as_bytes(),
+                crate::seqdb::taxdb::err_post_line(self.program.as_deref(), line).as_bytes(),
             );
             text.push(b'\n');
         };
@@ -2287,7 +2288,7 @@ impl<'a> TabularWriter<'a> {
     /// The exception that ends the run at `program`'s row of `subject` with the engine's
     /// identities `num_ident` (`TabularSpec::row_throw` is `EndsRun` for a subject whose load
     /// throws, `SubjectLookup::Throws`: its first row that reads it, the first row of HSPs with
-    /// identities where `nident` alone reads it, as `report::db_subject::HitLoads::of` takes the
+    /// identities where `nident` alone reads it, as `report::db_subject::HitLoads::of_call` takes the
     /// run to end there): the row is not written, and the caller writes the rows before it and
     /// returns the exception (`run_end`); `None` for every other row (a row of such a subject that
     /// reads nothing of it is written as any other).

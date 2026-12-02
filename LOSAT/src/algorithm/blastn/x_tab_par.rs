@@ -21,7 +21,9 @@
 //! one), and the pool formats each piece of a window into a buffer of its own with
 //! `write_query_header` and `write_hsp_rows`, the two parts of the serial function of one query
 //! (`write_query_rows`); the calling thread then writes the window's buffers in order, each
-//! query's warnings (`QueryWarnings`) before its first piece, before the next window is formatted.
+//! query's warnings (`QueryWarnings`) before its first piece, before the next window is formatted,
+//! each insertion of the two functions into a buffer one insertion into the stream, as where the
+//! serial writer writes into the stream (`CutBuffer`, `query_warnings::write_marked`).
 //! The last line (`write_tabular_epilog`) stays on the calling thread.
 //!
 //! Why the bytes are those of the serial writer: the pieces of a query, in order, are its header
@@ -31,8 +33,10 @@
 //! far and then writes to its own sink, as it does here). A row reads only its HSP, the ids and
 //! the fixed configuration, and the header only its query's title, hit list and the subject
 //! title; no value is carried from one row or query to the next (the running HSP index is read
-//! only by the format observer, which keeps the serial writer). Writing to a buffer cannot fail,
-//! so a failed write is one of the writer's, which stops the report as before.
+//! only by the format observer, which keeps the serial writer). The stream receives the serial
+//! writer's insertions (NCBI's: the fields and delimiters of a row, `write_hit_fields_bytes`), so
+//! its buffer writes where the serial writer's does. Writing to a buffer cannot fail, so a failed
+//! write is one of the writer's, which stops the report as before.
 //!
 //! Off (the serial writer): the switch off (`LOSAT_X_BNTABPAR=0`); no pool or one of one thread
 //! (`-num_threads 1`, builds without the `parallel` feature, Wasm without threads); a format
@@ -40,7 +44,8 @@
 //!
 //! Memory: the formatted rows of one window (`ROWS_PER_THREAD` x threads rows plus one piece,
 //! about 6 MiB at 32 threads with the ~100-byte rows of the cDNA input), also for one query of
-//! many rows or many queries without rows.
+//! many rows or many queries without rows, and the ends of their writes, one byte for each of the
+//! ~24 insertions of a row (`CutBuffer`), about a quarter more.
 //!
 //! With LOSAT_X_REACH the decision is recorded once per report call of at least one query
 //! (`x_reach!`; the call of the epilog alone formats no row).
@@ -367,8 +372,7 @@ fn write_on_pool<W: crate::report::ostream::ReportWrite>(
             }
             let (buffer, reads) = buffer?;
             crate::report::query_warnings::write_marked(
-                &buffer.bytes,
-                buffer.cuts,
+                buffer,
                 reads,
                 piece.q_idx,
                 &mut *writer,

@@ -3,18 +3,13 @@
 // through the tool drafts' shared core (`ToolDraftCore`: files of the run, check, submit). Its
 // FASTA input (paste, files inflated into session OPFS, Combined or Separate runs, the `-in` name of
 // a BLAST database) is the one that the Masking tab reads too (`FastaToolDraft`).
-import type { DirectoryFile, PrintedKind } from 'losat/domain';
+import type { DirectoryFile } from 'losat/domain';
 import { splitOptions } from '../domain/argv';
 import { normalizeRunPath } from '../domain/blast-db';
 import { countsName } from '../domain/counts';
 import type { FieldValue, FormValues } from '../domain/parameters';
-import { buildWindowMaskerArgv, handedOverName, namesOption, runFileNames } from '../domain/tool-argv';
-import {
-  defaultCountsOutName,
-  stageOptionParameters,
-  toolPrintsKind,
-  type WindowMaskerStage,
-} from '../domain/tools';
+import { buildWindowMaskerArgv, checkArgvWithoutInput, handedOverName, runFileNames } from '../domain/tool-argv';
+import { defaultCountsOutName, stageOptionParameters, type WindowMaskerStage } from '../domain/tools';
 import type { DataGateway } from '../ports/data';
 import type { ToolDirectoryFile, ToolRequest } from './coordinator';
 import { EMPTY_FASTA_INPUT, FastaToolDraft, type FastaInputState, type FastaToolDraftDeps } from './fasta-tool-draft';
@@ -264,15 +259,20 @@ export class ToolDraft extends FastaToolDraft<ToolDraftState> {
   }
 
   /**
-   * The argv of the check: the inputs not chosen yet are named `input.fa` and `counts.ascii` (`-in` none where the words
-   * name it themselves). A database of the files of the run that `-in` cannot name (`databaseRefusal`) is the check's
-   * refusal, unless the words print help or the version.
+   * The argv of the check: the run's, with the stage's inputs (`previewInputName`), and those not chosen yet named as the
+   * check's first steps take them without a file (line NP WW4f R2, D-WW4f-R2-1): no FASTA `-in` (`fastaInputName`,
+   * `checkArgvWithoutInput`), and counts not chosen yet by the empty name (`-ustat ''`, Convert's `-in ''`), which the
+   * masking opens only after `-out` and Convert's check does not open (`-in -` is its refusal), and which names no file of
+   * the run's directory. The run always names its counts, so words of Additional options that name `-ustat` or Convert's
+   * `-in` too are refused by the argument reader ("defined already"), in the check as in the run (review R2 of WW4f, N4).
+   * A database of the files of the run that `-in` cannot name (`databaseRefusal`) is the check's refusal, unless the words
+   * print help or the version.
    */
   protected validationArgv(state: ToolDraftState, extra: readonly string[]): readonly string[] {
-    const placeholder = namesOption(extra, '-in') ? undefined : state.stage === 'convert' ? 'counts.ascii' : 'input.fa';
-    const inputName = this.previewInputName(state) ?? placeholder;
-    const ustatName = state.stage === 'mask' ? (state.ustatSource.kind === 'none' ? 'counts.ascii' : state.ustatSource.name) : undefined;
-    const argv = this.buildArgv(state, extra, { inputName, ustatName });
+    const unnamed = (choice: ToolCountsChoice) => (choice.kind === 'none' ? '' : choice.name);
+    const inputName = state.stage !== 'convert' ? this.fastaInputName(state) : unnamed(state.convertSource);
+    const ustatName = state.stage === 'mask' ? unnamed(state.ustatSource) : undefined;
+    const argv = checkArgvWithoutInput(this.buildArgv(state, extra, { inputName, ustatName }));
     const refusal = this.databaseRefusal(state);
     if (refusal !== undefined && this.printsKindOf(state, extra) === null) throw new Error(refusal);
     return argv;
@@ -292,9 +292,10 @@ export class ToolDraft extends FastaToolDraft<ToolDraftState> {
   }
 
   /**
-   * The check's directory holds the inputs that the run reads, under their names (review of WW4c, F2): the FASTA
-   * input and, for Mask, the `-ustat` counts; for Convert the counts. A counts file that the form reads only when the
-   * run starts (saved or made in the session) stands in by its name, as the check does not read the counts.
+   * The check's directory holds the inputs that the run reads, under their names (review of WW4c, F2): the FASTA input
+   * and, for Mask, the `-ustat` counts; for Convert the counts; none not chosen yet (`validationArgv`). A counts file
+   * that the form reads only when the run starts (saved or made in the session) stands in by its name, as the check does
+   * not read the counts.
    */
   protected override validationInputs(state: ToolDraftState): readonly DirectoryFile[] {
     if (this.printsKindOf(state, this.parseExtra(state)) !== null) return [];
@@ -302,21 +303,6 @@ export class ToolDraft extends FastaToolDraft<ToolDraftState> {
       choice.kind === 'none' ? [] : [{ name: choice.name, file: choice.kind === 'file' ? choice.file : new Blob([]) }];
     if (state.stage === 'convert') return counts(state.convertSource);
     return [...this.fastaCheckInputs(state), ...(state.stage === 'mask' ? counts(state.ustatSource) : [])];
-  }
-
-  /**
-   * A help or version word anywhere in the argv of the stage (`toolPrintsKind`), its input names left out; of the words of
-   * Additional options alone where the argv cannot be built with them (a NUL; the check says why), as the Masking tab reads
-   * them, so that the count, the check and the press never throw here (R3 L1).
-   */
-  protected printsKindOf(state: ToolDraftState, extra: readonly string[]): PrintedKind | null {
-    let argv: readonly string[];
-    try {
-      argv = this.buildArgv(state, extra);
-    } catch {
-      argv = ['windowmasker', ...extra];
-    }
-    return toolPrintsKind(argv);
   }
 
   protected async buildRequests(state: ToolDraftState, extra: readonly string[]): Promise<readonly ToolRequest[]> {

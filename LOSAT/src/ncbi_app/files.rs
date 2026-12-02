@@ -346,12 +346,16 @@ pub(crate) enum OutputFile<'a> {
 /// `CallerFailure` from that write and every later one, which ends the run with "BLAST failed to
 /// write output", exit status 6 (`CATCH_ALL`'s; the caller's writer is tied by nothing, so no
 /// `std::terminate`); LOSAT's own flushes hold, as on NCBI's report stream (`Write::flush`).
+///
+/// `sigpipe`: a closed pipe ends the run (`closed`); unset where NCBI's process ignores SIGPIPE
+/// (blast_formatter, `OutputFile::ignore_sigpipe`), where it fails as any write fails.
 pub(crate) struct CallerOutput<'a> {
     out: &'a mut dyn Write,
     bad: bool,
     closed: bool,
     cut_aware: bool,
     throws: bool,
+    sigpipe: bool,
 }
 
 impl CallerOutput<'_> {
@@ -362,7 +366,7 @@ impl CallerOutput<'_> {
             if self.throws {
                 return Err(caller_failure());
             }
-            if ends_like_sigpipe(&error) {
+            if self.sigpipe && ends_like_sigpipe(&error) {
                 self.closed = true;
                 return Err(error);
             }
@@ -524,12 +528,37 @@ impl OutputFile<'_> {
         }
     }
 
+    /// Whether NCBI's insertions `pieces` of an object, the output's first bytes, make a write of
+    /// its device that fails inside the object (`ReportStream::object_write_fails`): NCBI's
+    /// buffer of standard output or of the `-out` file; a caller's writer, the standard output of
+    /// a library run or of LOSAT Web, as the standard output's (`NcbiStdio::caller`, as on the
+    /// command line with the same words); LOSAT Web's refused name, an `-out` file whose refusal
+    /// comes first, as a file's.
+    pub(crate) fn object_write_fails(&self, pieces: &[usize]) -> bool {
+        let stdio = match self {
+            OutputFile::Stream(stream) => return stream.object_write_fails(pieces),
+            OutputFile::Caller(_) => crate::cli::NcbiStdio::caller(),
+            OutputFile::Refused(_) => crate::cli::NcbiStdio::File,
+        };
+        crate::report::ostream::object_write_fails(stdio, pieces, 0)
+    }
+
     /// Whether a write found the pipe closed where that ends NCBI's process (SIGPIPE).
     pub(crate) fn closed(&self) -> bool {
         match self {
             OutputFile::Stream(stream) => stream.closed(),
             OutputFile::Caller(caller) => caller.closed,
             OutputFile::Refused(_) => false,
+        }
+    }
+
+    /// NCBI's process ignores SIGPIPE from here on (`ReportStream::ignore_sigpipe`): a later write
+    /// that meets a closed pipe fails as any write fails, and the run goes on.
+    pub(crate) fn ignore_sigpipe(&mut self) {
+        match self {
+            OutputFile::Stream(stream) => stream.ignore_sigpipe(),
+            OutputFile::Caller(caller) => caller.sigpipe = false,
+            OutputFile::Refused(_) => {}
         }
     }
 }
@@ -677,6 +706,7 @@ pub(crate) fn standard_output_file<'a>(
             closed: false,
             cut_aware: files.tool_log_stdout(),
             throws: false,
+            sigpipe: true,
         })
     }
 }
@@ -696,6 +726,7 @@ pub(crate) fn formatter_standard_output<'a>(
         closed: false,
         cut_aware: files.tool_log_stdout(),
         throws: true,
+        sigpipe: false,
     })
 }
 

@@ -375,7 +375,7 @@ fn two_empty_inputs_end_with_ncbis_error_with_parse_deflines_too() {
         // NCBI's message as the command line writes it to its standard error.
         let error = format!("{:#}", result.expect_err("no records"));
         assert_eq!(
-            error, "LOSAT engine error: Empty CBlastQueryVector\n",
+            error, "LOSAT engine error: Empty sequence list\n",
             "{extra:?}"
         );
         assert!(outputs.iter().all(Vec::is_empty) && diagnostics.is_empty());
@@ -410,8 +410,9 @@ fn hand_set_values_are_refused_as_ncbis_api_or_losat_refuses_them() {
         ("Argument \"strand\". Illegal value", |a| {
             a.strand = "up".into()
         }),
+        // An infinite -evalue with the composition-based redo (the default mode 2; decision D12).
         (
-            "an -evalue that is not finite (inf) is not supported by LOSAT's BLASTX",
+            "an infinite -evalue (inf) with composition-based statistics (-comp_based_stats 1 to 3), with which NCBI BLAST+'s blastx crashes on some inputs, is not supported by LOSAT's BLASTX",
             |a| a.evalue = f64::INFINITY,
         ),
         ("Invalid number of arguments to filtering option", |a| {

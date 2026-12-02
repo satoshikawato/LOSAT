@@ -176,3 +176,44 @@ fn a_labelled_query_has_its_message_and_no_title() {
     assert!(text.title.is_empty() && text.id.is_none());
     assert_eq!(text.message.as_deref(), Some(&b"No hits found"[..]));
 }
+
+/// A document that makes each report's texts where it makes the report (`query_text_at`, BLASTN's
+/// XML2 and JSON reports) gets the texts of [`query_texts`], for every query, labelled or not,
+/// with and without hits and warnings, and refuses the query that [`query_texts`] refuses.
+#[test]
+fn a_query_text_made_alone_is_the_one_made_with_the_others() {
+    use crate::blastinput::fasta_reader::FastaRecord;
+    let titles: [&[u8]; 5] = [
+        b"q1 first title",
+        b"",
+        b"q3 &amp; <y>",
+        b"x \xc3\xa9 y",
+        b"q5 tail",
+    ];
+    let records: Vec<FastaRecord> = titles
+        .iter()
+        .enumerate()
+        .map(|(index, title)| FastaRecord::new(format!("Query_{}", index + 1), title, b"ACGTACGT"))
+        .collect();
+    let warnings: Vec<Vec<String>> = (0..records.len())
+        .map(|index| (0..index % 3).map(|n| format!("warning {n}")).collect())
+        .collect();
+    let has_hits = |q: usize| q.is_multiple_of(2);
+    let labelled = |q: usize| q == 3;
+    let together = query_texts("BLASTN", &records, false, &warnings, has_hits, labelled)
+        .expect("titles that NCBI reads");
+    for (q, expected) in together.iter().enumerate() {
+        let alone = query_text_at("BLASTN", &records, false, &warnings, q, has_hits, labelled)
+            .expect("the same titles");
+        assert_eq!(
+            (&alone.title, &alone.message, &alone.id),
+            (&expected.title, &expected.message, &expected.id),
+            "query {q}"
+        );
+    }
+    let mut refused = records;
+    refused[2] = FastaRecord::new("Query_3", b", ,", b"ACGTACGT");
+    assert!(query_texts("BLASTN", &refused, false, &warnings, has_hits, labelled).is_err());
+    assert!(query_text_at("BLASTN", &refused, false, &warnings, 2, has_hits, labelled).is_err());
+    assert!(query_text_at("BLASTN", &refused, false, &warnings, 1, has_hits, labelled).is_ok());
+}

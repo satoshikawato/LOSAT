@@ -14,7 +14,7 @@ fn lines(printer: &mut TaxdbPrinter<'_>, taxid: i32, hit: &HitTaxonomy) -> Strin
 #[test]
 fn the_texts_of_opening_come_at_the_first_hit_that_asks() {
     let notes = TaxdbNotes {
-        program: "blastp".to_string(),
+        program: Some("blastp".to_string()),
         open: vec!["Error: open".to_string()],
     };
     let mut printer = notes.printer();

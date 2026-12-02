@@ -1146,15 +1146,29 @@ impl SeqAnnotDocument for ArchiveDocument<'_, '_> {
         self.desc
     }
 
+    // NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:880-898
     /// Each Seq-align as the archive holds it (`asn_types::write::write_value`, by one
-    /// `ValueWriter` for them all): NCBI's formatter writes the objects it read.
+    /// `ValueWriter` for them all): NCBI's formatter writes the objects it read, spilling
+    /// finalized bytes both between Seq-aligns and across nested container elements (such as a
+    /// large ungapped `diags` Seq-align).
     fn write_aligns<E: Encoder>(&self, enc: &mut E) {
         let mut writer = ValueWriter::new();
-        for align in self.aligns {
-            enc.element();
-            writer.write(enc, align.ty, align.value);
-            if let Some(spill) = self.spill {
-                spill.borrow_mut().after_element(enc);
+        if let Some(spill) = self.spill {
+            for align in self.aligns {
+                enc.element();
+                writer.write_spilling(enc, align.ty, align.value, |enc| {
+                    if enc.buffered() >= FLUSH_BYTES {
+                        spill.borrow_mut().after_element(enc);
+                    }
+                });
+                if enc.buffered() >= FLUSH_BYTES {
+                    spill.borrow_mut().after_element(enc);
+                }
+            }
+        } else {
+            for align in self.aligns {
+                enc.element();
+                writer.write(enc, align.ty, align.value);
             }
         }
     }

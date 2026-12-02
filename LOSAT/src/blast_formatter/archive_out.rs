@@ -198,11 +198,17 @@ impl ResultsSource for &ResultsOut<'_> {
         enc: &mut E,
         flush: &mut dyn FnMut(&mut E),
     ) -> anyhow::Result<()> {
-        // One `ValueWriter` for the Seq-aligns, as `ArchiveDocument::write_aligns`.
+        // NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:880-898
+        // One `ValueWriter` for the Seq-aligns, spilling inside large nested containers too, as
+        // `ArchiveDocument::write_aligns`.
         let mut writer = ValueWriter::new();
         for align in &self.alignments {
             enc.element();
-            writer.write(enc, align.ty, align.value);
+            writer.write_spilling(enc, align.ty, align.value, |enc| {
+                if enc.buffered() >= crate::report::archive::writer::FLUSH_BYTES {
+                    flush(enc);
+                }
+            });
             flush(enc);
         }
         Ok(())

@@ -115,7 +115,7 @@ export class SubjectDatabase {
       if (this.job === job) this.fail(job, failureText(error));
       return;
     }
-    if (job.cancelled) return;
+    if (job.cancelled || this.job !== job) return;
     const queued = await this.deps.enqueueTool(request);
     if (job.cancelled) {
       if (queued.ok) this.deps.cancel(queued.runId!);

@@ -1369,7 +1369,7 @@ fn a_held_report_that_throws_ends_the_run_at_the_next_arrival() {
             reports,
             subject,
             none,
-            (call, NO_HOLDER_LINES),
+            call,
         )
     };
     let held = CallReads {

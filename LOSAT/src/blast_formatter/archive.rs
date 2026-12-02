@@ -118,9 +118,7 @@ pub(crate) fn format_archive(
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:796-818
 /// Opens the typed archive reader for `archive` after guessing its encoding.
-fn open_archive_reader<'a>(
-    archive: &'a mut dyn Read,
-) -> anyhow::Result<ArchiveReader<&'a mut dyn Read>> {
+fn open_archive_reader(archive: &mut dyn Read) -> anyhow::Result<ArchiveReader<&mut dyn Read>> {
     let guessed = guess_encoding(archive);
     match guessed.encoding {
         Ok(Encoding::Text) => Ok(ArchiveReader::new(guessed.into_text(Names::BLAST_ARCHIVE))),

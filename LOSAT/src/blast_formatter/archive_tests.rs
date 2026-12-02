@@ -395,6 +395,10 @@ fn next_request_matches_each_object_for_archive_databases() {
     let two_text = [&text[..], b"\n", &text[..]].concat();
     let null_results = b"Blast4-archive ::= { request { ident \"LOSAT 0.2.0\", body queue-search { program \"blastn\", service \"plain\", queries pssm { }, subject database \"db1\" } }, results { alignments { NULL } } }\n".to_vec();
     let null_messages = b"Blast4-archive ::= { request { ident \"LOSAT 0.2.0\", body queue-search { program \"blastn\", service \"plain\", queries pssm { }, subject database \"db1\" } }, results { }, messages { NULL } }\n".to_vec();
+    let null_queries = b"Blast4-archive ::= { request { ident \"LOSAT 0.2.0\", body queue-search { program \"blastn\", service \"plain\", queries seq-loc-list { NULL }, subject database \"db1\" } }, results { } }\n".to_vec();
+    let null_subject = b"Blast4-archive ::= { request { ident \"LOSAT 0.2.0\", body queue-search { program \"blastn\", service \"plain\", queries pssm { }, subject sequences { NULL } } }, results { } }\n".to_vec();
+    let error_archive = b"Blast4-archive ::= { request { body get-request-info { request-id \"Error\" } }, results { } }\n".to_vec();
+    let missing_ident = b"Blast4-archive ::= { request { body queue-search { program \"blastn\", service \"plain\", queries pssm { }, subject database \"db1\" } }, results { } }\n".to_vec();
     let truncated_second = [&text[..], b"\nBlast4-archive ::= { request { ident \"x\""].concat();
 
     let summarize_full = |bytes: &[u8]| {
@@ -405,10 +409,16 @@ fn next_request_matches_each_object_for_archive_databases() {
                 out.push(None);
                 return Ok(());
             };
+            let db_is_protein = search.request.db_is_protein();
+            let db = match search.request.subject {
+                crate::report::archive::read::request::Subject::Database(name) => Some(name),
+                _ => None,
+            };
             out.push(Some((
                 search.request.program,
                 search.request.service,
-                search.request.db_is_protein(),
+                db,
+                db_is_protein,
             )));
             Ok(())
         });
@@ -423,7 +433,14 @@ fn next_request_matches_each_object_for_archive_databases() {
         while let Some(read) = reader.next_request() {
             match read {
                 Ok(Ok(Some(req))) => {
-                    out.push(Some((req.program, req.service, req.db_is_protein())))
+                    let db_is_protein = req.db_is_protein();
+                    let db = match req.subject {
+                        crate::report::archive::read::request::Subject::Database(name) => {
+                            Some(name)
+                        }
+                        _ => None,
+                    };
+                    out.push(Some((req.program, req.service, db, db_is_protein)));
                 }
                 Ok(Ok(None)) => out.push(None),
                 _ => break,
@@ -439,6 +456,10 @@ fn next_request_matches_each_object_for_archive_databases() {
         ("two_text", &two_text),
         ("null_results", &null_results),
         ("null_messages", &null_messages),
+        ("null_queries", &null_queries),
+        ("null_subject", &null_subject),
+        ("error_archive", &error_archive),
+        ("missing_ident", &missing_ident),
         ("truncated_second", &truncated_second),
     ] {
         assert_eq!(

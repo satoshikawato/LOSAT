@@ -32,8 +32,8 @@ mod strategy_tests;
 use std::io::Read;
 
 use crate::ncbi_exception::{NcbiException, ThrowSite};
-use crate::report::serial::asn_input::Input;
-use crate::report::serial::asn_types::read::ObjectStream;
+use crate::report::serial::asn_input::{Input, R};
+use crate::report::serial::asn_types::read::{ObjectStream, TypedReader};
 use crate::report::serial::asn_types::stream::{BinaryStream, TextStream, XmlStream};
 use crate::report::serial::asn_types::table::{member, named};
 use crate::report::serial::asn_types::view::V;
@@ -204,8 +204,9 @@ fn next_from<I: Input>(
     ))
 }
 
-/// Reads the next `Blast4-archive` from `objects`, keeping `request` and discarding `results`
-/// and `messages` after validating them and tracking `NULL` list elements.
+/// Reads the next `Blast4-archive` from `objects`, keeping only the parts of `request` needed by
+/// `archive_databases` while validating and discarding `queries`, non-database `subject`s,
+/// `results`, and `messages` and tracking `NULL` list elements.
 fn next_request_from<I: Input>(
     objects: &mut ObjectStream<I>,
 ) -> Option<Result<Result<Option<Request>, Stop>, ReadError>> {
@@ -215,11 +216,14 @@ fn next_request_from<I: Input>(
     }
     let (value, _posts) = objects.read_typed(named::BLAST4_ARCHIVE, |reader| {
         let mut request = None;
+        let mut search_null = false;
         let mut results_null = false;
         let mut messages_null = false;
         reader.class(named::BLAST4_ARCHIVE, |reader, index, ty| {
             if index == REQUEST.index() {
-                request = Some(reader.read_value(ty, false)?);
+                let (req, saw_null) = read_pruned_request(reader, ty)?;
+                request = Some(req);
+                search_null |= saw_null;
             } else if index == RESULTS.index() {
                 results_null |= reader.read_discarded(ty)?;
             } else if index == MESSAGES.index() {
@@ -231,19 +235,98 @@ fn next_request_from<I: Input>(
         })?;
         Ok((
             request.expect("the mandatory request"),
+            search_null,
             results_null,
             messages_null,
         ))
     });
-    Some(value.map(|(request, results_null, messages_null)| {
-        if messages_null {
-            return Err(Stop::NullElement);
+    Some(
+        value.map(|(request, search_null, results_null, messages_null)| {
+            if messages_null {
+                return Err(Stop::NullElement);
+            }
+            Request::from_value(request).and_then(|request| match request {
+                Some(_) if search_null || results_null => Err(Stop::NullElement),
+                request => Ok(request),
+            })
+        }),
+    )
+}
+
+/// Reads `Blast4-request` through `reader`, keeping only the fields needed to identify the
+/// archive's databases and options while discarding `queries` and non-database `subject`s.
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:2683-2693
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/search_strategy.cpp:62-75
+fn read_pruned_request<I: Input>(reader: &mut TypedReader<I>, ty: u16) -> R<(Value, bool)> {
+    use member::blast4_request::{BODY, IDENT};
+    use member::blast4_request_body::{GET_REQUEST_INFO, QUEUE_SEARCH};
+    let mut members = Vec::new();
+    let mut search_null = false;
+    reader.class(ty, |reader, index, ty| {
+        if index == IDENT.index() {
+            let _ = reader.read_discarded(ty)?;
+            members.push((index as u16, Value::Str(Vec::new())));
+        } else if index == BODY.index() {
+            let body = reader.choice(ty, |reader, variant, variant_ty| {
+                let value = if variant == QUEUE_SEARCH.index() {
+                    let (qs, saw_null) = read_pruned_queue_search(reader, variant_ty)?;
+                    search_null |= saw_null;
+                    qs
+                } else if variant == GET_REQUEST_INFO.index() {
+                    reader.read_value(variant_ty, false)?
+                } else {
+                    let _ = reader.read_discarded(variant_ty)?;
+                    Value::Null
+                };
+                Ok(Value::Choice(variant as u16, Box::new(value)))
+            })?;
+            members.push((index as u16, body));
+        } else {
+            let _ = reader.read_discarded(ty)?;
         }
-        Request::from_value(request).and_then(|request| match request {
-            Some(_) if results_null => Err(Stop::NullElement),
-            request => Ok(request),
-        })
-    }))
+        Ok(())
+    })?;
+    Ok((Value::Sequence(members), search_null))
+}
+
+/// Reads `Blast4-queue-search-request` through `reader`, validating and discarding `queries`,
+/// non-database `subject`s, and `paramset` without keeping their trees.
+// NCBI reference (598d8ae6): c++/src/objects/blast/blast.asn:156-168
+fn read_pruned_queue_search<I: Input>(reader: &mut TypedReader<I>, ty: u16) -> R<(Value, bool)> {
+    use member::blast4_queue_search_request as qs;
+    use member::blast4_subject::{DATABASE, SEQ_LOC_LIST};
+    let mut members = Vec::new();
+    let mut saw_null = false;
+    reader.class(ty, |reader, index, ty| {
+        if index == qs::QUERIES.index() {
+            saw_null |= reader.read_discarded(ty)?;
+            members.push((
+                index as u16,
+                Value::Choice(0, Box::new(Value::Sequence(Vec::new()))),
+            ));
+        } else if index == qs::SUBJECT.index() {
+            let subject = reader.choice(ty, |reader, variant, variant_ty| {
+                if variant == DATABASE.index() {
+                    let value = reader.read_value(variant_ty, false)?;
+                    Ok(Value::Choice(variant as u16, Box::new(value)))
+                } else {
+                    saw_null |= reader.read_discarded(variant_ty)?;
+                    Ok(Value::Choice(
+                        SEQ_LOC_LIST.index() as u16,
+                        Box::new(Value::List(Vec::new())),
+                    ))
+                }
+            })?;
+            members.push((index as u16, subject));
+        } else if index == qs::PARAMSET.index() {
+            saw_null |= reader.read_discarded(ty)?;
+        } else {
+            let value = reader.read_value(ty, false)?;
+            members.push((index as u16, value));
+        }
+        Ok(())
+    })?;
+    Ok((Value::Sequence(members), saw_null))
 }
 
 impl Archive {

@@ -70,22 +70,110 @@ pub(crate) fn mask_handle_key(id: &ParsedSeqId) -> Result<Option<Vec<u8>>, TreeH
     Ok(mask_handle_key_into(id, &mut key)?.then_some(key))
 }
 
-thread_local! {
-    static HANDLE_KEY_BUF: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+/// Key byte sink: writes into a stack buffer for typical Seq-ids (zero heap allocation) and spills
+/// to a `Vec<u8>` only when a key exceeds the inline capacity.
+enum StackKeyBuf {
+    Stack { buf: [u8; 128], len: usize },
+    Heap(Vec<u8>),
 }
 
-/// `f` of the bytes of [`mask_handle_key`] in a buffer of the thread, so that a key that is only
-/// read (hashed) costs no allocation of its own; `None` where `mask_handle_key` gives `Ok(None)` or
-/// an error. `f` must not call it again.
+impl StackKeyBuf {
+    fn new() -> Self {
+        Self::Stack {
+            buf: [0; 128],
+            len: 0,
+        }
+    }
+
+    fn as_slice(&self) -> &[u8] {
+        match self {
+            Self::Stack { buf, len } => &buf[..*len],
+            Self::Heap(vec) => vec.as_slice(),
+        }
+    }
+}
+
+trait KeySink {
+    fn push(&mut self, byte: u8);
+    fn extend_from_slice(&mut self, bytes: &[u8]);
+}
+
+impl KeySink for Vec<u8> {
+    #[inline]
+    fn push(&mut self, byte: u8) {
+        Vec::push(self, byte);
+    }
+
+    #[inline]
+    fn extend_from_slice(&mut self, bytes: &[u8]) {
+        Vec::extend_from_slice(self, bytes);
+    }
+}
+
+impl KeySink for StackKeyBuf {
+    #[inline]
+    fn push(&mut self, byte: u8) {
+        match self {
+            Self::Stack { buf, len } if *len < buf.len() => {
+                buf[*len] = byte;
+                *len += 1;
+            }
+            Self::Stack { buf, len } => {
+                let mut vec = Vec::with_capacity(buf.len() * 2);
+                vec.extend_from_slice(&buf[..*len]);
+                vec.push(byte);
+                *self = Self::Heap(vec);
+            }
+            Self::Heap(vec) => vec.push(byte),
+        }
+    }
+
+    #[inline]
+    fn extend_from_slice(&mut self, bytes: &[u8]) {
+        match self {
+            Self::Stack { buf, len } if bytes.len() <= buf.len() - *len => {
+                buf[*len..*len + bytes.len()].copy_from_slice(bytes);
+                *len += bytes.len();
+            }
+            Self::Stack { buf, len } => {
+                let mut vec = Vec::with_capacity((*len + bytes.len()).max(buf.len() * 2));
+                vec.extend_from_slice(&buf[..*len]);
+                vec.extend_from_slice(bytes);
+                *self = Self::Heap(vec);
+            }
+            Self::Heap(vec) => vec.extend_from_slice(bytes),
+        }
+    }
+}
+
+/// Borrowed `Object-id` tag for encoding a `local` or `general` handle key without cloning.
+#[derive(Clone, Copy)]
+pub(crate) enum ObjectTagRef<'a> {
+    Id(i32),
+    Str(&'a [u8]),
+}
+
+impl<'a> From<&'a ObjectId> for ObjectTagRef<'a> {
+    fn from(tag: &'a ObjectId) -> Self {
+        match tag {
+            ObjectId::Id(id) => Self::Id(*id),
+            ObjectId::Str(text) => Self::Str(text),
+        }
+    }
+}
+
+/// `f` of the bytes of [`mask_handle_key`] in a stack buffer (spilling to heap only for keys over
+/// 128 bytes), so that a key that is only read (hashed) costs no heap allocation; `None` where
+/// `mask_handle_key` gives `Ok(None)` or an error.
 pub(crate) fn with_handle_key<R>(id: &ParsedSeqId, f: impl FnOnce(&[u8]) -> R) -> Option<R> {
-    HANDLE_KEY_BUF.with_borrow_mut(|key| {
-        key.clear();
-        mask_handle_key_into(id, key).ok()?.then(|| f(key))
-    })
+    let mut key = StackKeyBuf::new();
+    mask_handle_key_into_sink(id, &mut key)
+        .ok()?
+        .then(|| f(key.as_slice()))
 }
 
 /// `f` of the bytes of [`mask_handle_key`] for a Textseq-id of `id`'s alternative with borrowed
-/// fields, in the thread-local buffer without cloning `id` or its fields.
+/// fields, in a stack buffer without cloning `id` or its fields.
 pub(crate) fn with_textseq_handle_key<R>(
     id: &ParsedSeqId,
     accession: Option<&[u8]>,
@@ -94,37 +182,31 @@ pub(crate) fn with_textseq_handle_key<R>(
     release: Option<&[u8]>,
     f: impl FnOnce(&[u8]) -> R,
 ) -> Option<R> {
-    HANDLE_KEY_BUF.with_borrow_mut(|key| {
-        key.clear();
-        key.push(handle_tree(id));
-        textseq_fields_key(id.alternative(), accession, version, name, release, key).then(|| f(key))
-    })
+    let mut key = StackKeyBuf::new();
+    key.push(handle_tree(id));
+    textseq_fields_key(
+        id.alternative(),
+        accession,
+        version,
+        name,
+        release,
+        &mut key,
+    )
+    .then(|| f(key.as_slice()))
 }
 
 /// `f` of the bytes of [`mask_handle_key`] for a `local` (`db = None`) or `general` (`db = Some`)
-/// Seq-id whose tag is a borrowed integer or string slice, without allocating a `ParsedSeqId`.
+/// Seq-id whose tag is borrowed via [`ObjectTagRef`], without allocating a `ParsedSeqId`.
 pub(crate) fn with_object_handle_key<R>(
     id: &ParsedSeqId,
     db: Option<&[u8]>,
-    tag_id: Option<i32>,
-    tag_str: Option<&[u8]>,
+    tag: ObjectTagRef<'_>,
     f: impl FnOnce(&[u8]) -> R,
 ) -> R {
-    HANDLE_KEY_BUF.with_borrow_mut(|key| {
-        key.clear();
-        key.push(handle_tree(id));
-        if let Some(db) = db {
-            push_lower(key, db);
-        }
-        if let Some(n) = tag_id {
-            key.push(b'i');
-            key.extend(n.to_le_bytes());
-        } else if let Some(text) = tag_str {
-            key.push(b's');
-            push_lower(key, text);
-        }
-        f(key)
-    })
+    let mut key = StackKeyBuf::new();
+    key.push(handle_tree(id));
+    push_object_handle_body(&mut key, db, tag);
+    f(key.as_slice())
 }
 
 /// [`mask_handle_key`] written to the end of `key` (a buffer that its caller keeps, so that a key
@@ -133,17 +215,21 @@ pub(crate) fn mask_handle_key_into(
     id: &ParsedSeqId,
     key: &mut Vec<u8>,
 ) -> Result<bool, TreeHandle> {
+    mask_handle_key_into_sink(id, key)
+}
+
+fn mask_handle_key_into_sink(id: &ParsedSeqId, key: &mut impl KeySink) -> Result<bool, TreeHandle> {
     key.push(handle_tree(id));
     match id {
         // CSeq_id_Local_Tree: strings without case, integers exactly, a string never an integer
         // (seq_id_tree.cpp:1998-2011, seq_id_tree.hpp:767-768).
-        ParsedSeqId::Local(tag) => push_object_id(key, tag),
+        ParsedSeqId::Local(tag) => push_object_handle_body(key, None, ObjectTagRef::from(tag)),
         // CSeq_id_int_Tree: the integer (seq_id_tree.cpp:412-424, 502-527).
         ParsedSeqId::Gibbsq(number) | ParsedSeqId::Gibbmt(number) => {
-            key.extend(number.to_le_bytes());
+            key.extend_from_slice(&number.to_le_bytes());
         }
         // CSeq_id_Gi_Tree: the GI; GI 0 has an info of its own (seq_id_tree.cpp:609-627).
-        ParsedSeqId::Gi(gi) => key.extend(gi.to_le_bytes()),
+        ParsedSeqId::Gi(gi) => key.extend_from_slice(&gi.to_le_bytes()),
         ParsedSeqId::Giim(giim) => return Err(TreeHandle::Giim { id: giim.id }),
         // CSeq_id_Patent_Tree: country and number (or application number) without case, the
         // kind of number, the sequence number; doc-type is not indexed (seq_id_tree.cpp:3074-3146).
@@ -155,14 +241,13 @@ pub(crate) fn mask_handle_key_into(
             };
             key.push(kind);
             push_lower(key, number);
-            key.extend(patent.seqid.to_le_bytes());
+            key.extend_from_slice(&patent.seqid.to_le_bytes());
         }
         // CSeq_id_General_Tree: db without case; a string tag without case, an integer tag exactly,
         // a string never an integer. Packed or plain, the classes are the same
         // (seq_id_tree.cpp:2578-2655, seq_id_tree.hpp:813-818, 918-925).
         ParsedSeqId::General(dbtag) => {
-            push_lower(key, &dbtag.db);
-            push_object_id(key, &dbtag.tag);
+            push_object_handle_body(key, Some(&dbtag.db), ObjectTagRef::from(&dbtag.tag));
         }
         // CSeq_id_PDB_Tree: `Equals` of the normalized ids (seq_id_tree.cpp:3408-3464, 3502-3523).
         ParsedSeqId::Pdb(pdb) => push_pdb_normalized(key, pdb),
@@ -203,7 +288,7 @@ pub(crate) fn mask_info_key(id: &ParsedSeqId) -> Result<Option<Vec<u8>>, TreeHan
 
 /// The key of a Textseq-id written to `key` (which holds its tree): `false` for one with neither
 /// accession nor name.
-fn textseq_key(id: &ParsedSeqId, text: &TextseqId, key: &mut Vec<u8>) -> bool {
+fn textseq_key(id: &ParsedSeqId, text: &TextseqId, key: &mut impl KeySink) -> bool {
     textseq_fields_key(
         id.alternative(),
         text.accession.as_deref(),
@@ -221,7 +306,7 @@ fn textseq_fields_key(
     version: Option<i32>,
     name: Option<&[u8]>,
     release: Option<&[u8]>,
-    key: &mut Vec<u8>,
+    key: &mut impl KeySink,
 ) -> bool {
     if accession.is_none() && name.is_none() {
         return false;
@@ -609,7 +694,7 @@ pub(crate) fn pdb_handle_seq_id(pdb: &PdbSeqId) -> PdbSeqId {
 
 /// The key of a PDB id: the normalized id ([`pdb_normalized`]), or the id as it is (with its
 /// release date) where the date does not normalize.
-fn push_pdb_normalized(key: &mut Vec<u8>, pdb: &PdbSeqId) {
+fn push_pdb_normalized(key: &mut impl KeySink, pdb: &PdbSeqId) {
     let Some(normalized) = pdb_normalized(pdb) else {
         key.push(b'R');
         push_bytes(key, &pdb.mol);
@@ -640,20 +725,23 @@ fn pdb_date_normalizes(date: &DateStd) -> bool {
         && in_range(date.second, 0, 62)
 }
 
-fn push_object_id(key: &mut Vec<u8>, tag: &ObjectId) {
+fn push_object_handle_body(key: &mut impl KeySink, db: Option<&[u8]>, tag: ObjectTagRef<'_>) {
+    if let Some(db) = db {
+        push_lower(key, db);
+    }
     match tag {
-        ObjectId::Id(id) => {
+        ObjectTagRef::Id(id) => {
             key.push(b'i');
-            key.extend(id.to_le_bytes());
+            key.extend_from_slice(&id.to_le_bytes());
         }
-        ObjectId::Str(text) => {
+        ObjectTagRef::Str(text) => {
             key.push(b's');
             push_lower(key, text);
         }
     }
 }
 
-fn push_date(key: &mut Vec<u8>, date: &Date) {
+fn push_date(key: &mut impl KeySink, date: &Date) {
     match date {
         Date::Str(text) => {
             key.push(b's');
@@ -661,7 +749,7 @@ fn push_date(key: &mut Vec<u8>, date: &Date) {
         }
         Date::Std(d) => {
             key.push(b'd');
-            key.extend(d.year.to_le_bytes());
+            key.extend_from_slice(&d.year.to_le_bytes());
             push_opt_i32(key, d.month);
             push_opt_i32(key, d.day);
             push_opt_bytes(key, d.season.as_deref());
@@ -672,19 +760,21 @@ fn push_date(key: &mut Vec<u8>, date: &Date) {
     }
 }
 
-fn push_bytes(key: &mut Vec<u8>, bytes: &[u8]) {
-    key.extend((bytes.len() as u32).to_le_bytes());
+fn push_bytes(key: &mut impl KeySink, bytes: &[u8]) {
+    key.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
     key.extend_from_slice(bytes);
 }
 
 /// `push_bytes` of the bytes in lower case (ASCII).
-fn push_lower(key: &mut Vec<u8>, bytes: &[u8]) {
-    key.extend((bytes.len() as u32).to_le_bytes());
-    key.extend(bytes.iter().map(u8::to_ascii_lowercase));
+fn push_lower(key: &mut impl KeySink, bytes: &[u8]) {
+    key.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+    for &byte in bytes {
+        key.push(byte.to_ascii_lowercase());
+    }
 }
 
 /// `push_opt_bytes` of the bytes in lower case (ASCII).
-fn push_opt_lower(key: &mut Vec<u8>, bytes: Option<&[u8]>) {
+fn push_opt_lower(key: &mut impl KeySink, bytes: Option<&[u8]>) {
     match bytes {
         None => key.push(0),
         Some(bytes) => {
@@ -694,7 +784,7 @@ fn push_opt_lower(key: &mut Vec<u8>, bytes: Option<&[u8]>) {
     }
 }
 
-fn push_opt_bytes(key: &mut Vec<u8>, bytes: Option<&[u8]>) {
+fn push_opt_bytes(key: &mut impl KeySink, bytes: Option<&[u8]>) {
     match bytes {
         None => key.push(0),
         Some(bytes) => {
@@ -704,12 +794,12 @@ fn push_opt_bytes(key: &mut Vec<u8>, bytes: Option<&[u8]>) {
     }
 }
 
-fn push_opt_i32(key: &mut Vec<u8>, value: Option<i32>) {
+fn push_opt_i32(key: &mut impl KeySink, value: Option<i32>) {
     match value {
         None => key.push(0),
         Some(value) => {
             key.push(1);
-            key.extend(value.to_le_bytes());
+            key.extend_from_slice(&value.to_le_bytes());
         }
     }
 }

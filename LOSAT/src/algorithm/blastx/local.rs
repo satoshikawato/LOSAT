@@ -823,7 +823,6 @@ fn write_run(
     // NCBI's scope of the query records at each batch's prefetch (`native::BatchScopes`).
     let batch_scopes =
         super::native::BatchScopes::new(xml, database.as_ref().map(|run| run.database));
-    let subject_mapper = std::cell::OnceCell::new();
     let mut render = |diagnostics: &mut dyn Write,
                       queries: &[FastaRecord],
                       results: &mut Vec<BatchResults>,
@@ -856,7 +855,6 @@ fn write_run(
                 super::native::subject_remap_stop(
                     queries,
                     subjects,
-                    &subject_mapper,
                     results,
                     search_options.gapped,
                 )?;

@@ -2406,12 +2406,14 @@ fn the_remap_mapper_takes_ids_for_one_sequence_by_handle_and_matching_ids() {
     }
 }
 
-/// `MapperIndex` agrees with `mapper_synonyms` across every Seq-id alternative and Textseq-id
-/// `(accession, version, name, release)` combination, with no false negatives.
+/// `handle_tree` + `MapperHandleHashes::may_match` agrees with `mapper_synonyms` across every
+/// Seq-id alternative, Textseq-id `(accession, version, name, release)` combination, and long keys
+/// that spill past the inline stack buffer, with no false negatives.
 #[test]
-fn mapper_index_matches_mapper_synonyms_across_all_seqid_forms() {
+fn mapper_handle_hashes_matches_mapper_synonyms_across_all_seqid_forms() {
+    use super::mask_handle::handle_tree;
     use super::model::{Date, Dbtag, ObjectId, PdbSeqId, TextseqId};
-    use super::relation::{mapper_synonyms, MapperIndex};
+    use super::relation::{mapper_handle_hashes, mapper_synonyms};
     let mut ids: Vec<ParsedSeqId> = Vec::new();
     for a in [
         None,
@@ -2444,12 +2446,22 @@ fn mapper_index_matches_mapper_synonyms_across_all_seqid_forms() {
         ParsedSeqId::Local(ObjectId::Str(b"42".to_vec())),
         ParsedSeqId::Local(ObjectId::Str(b"042".to_vec())),
         ParsedSeqId::Local(ObjectId::Str(b"abc".to_vec())),
+        ParsedSeqId::Local(ObjectId::Str(vec![b'A'; 160])),
+        ParsedSeqId::Local(ObjectId::Str(vec![b'a'; 160])),
         ParsedSeqId::General(Dbtag {
             db: b"myDb".to_vec(),
             tag: ObjectId::Id(7),
         }),
         ParsedSeqId::General(Dbtag {
             db: b"MYDB".to_vec(),
+            tag: ObjectId::Str(b"7".to_vec()),
+        }),
+        ParsedSeqId::General(Dbtag {
+            db: vec![b'D'; 140],
+            tag: ObjectId::Id(7),
+        }),
+        ParsedSeqId::General(Dbtag {
+            db: vec![b'd'; 140],
             tag: ObjectId::Str(b"7".to_vec()),
         }),
         ParsedSeqId::Pdb(PdbSeqId {
@@ -2467,9 +2479,13 @@ fn mapper_index_matches_mapper_synonyms_across_all_seqid_forms() {
         ParsedSeqId::Gi(5),
     ]);
     for b in &ids {
-        let idx = MapperIndex::of(std::iter::once(b));
+        let hb = mapper_handle_hashes(b);
         for a in &ids {
-            assert_eq!(idx.may_match(a), mapper_synonyms(a, b), "a={a:?} b={b:?}");
+            let may = handle_tree(a) == handle_tree(b)
+                && mapper_handle_hashes(a)
+                    .zip(hb)
+                    .is_some_and(|(ha, hb)| ha.may_match(&hb));
+            assert_eq!(may, mapper_synonyms(a, b), "a={a:?} b={b:?}");
         }
     }
 }

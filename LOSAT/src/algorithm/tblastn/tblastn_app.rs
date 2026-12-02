@@ -1910,37 +1910,18 @@ fn tblastn_query_scopes(
 /// Seq-aligns throws (`serial::seqalign::subject_remap_stop`), in NCBI's search: after the reports
 /// of the batches before, before any byte of the batch's. A list gets a Seq-align where it has an
 /// HSP of a score other than 0 (`KappaResultHitList::aligned_subjects`).
-struct SubjectRemap<'a> {
-    subjects: &'a [FastaRecord],
-    index: std::cell::OnceCell<crate::seqid::relation::MapperIndex>,
-}
-
-impl<'a> SubjectRemap<'a> {
-    fn new(subjects: &'a [FastaRecord]) -> Self {
-        Self {
-            subjects,
-            index: std::cell::OnceCell::new(),
-        }
-    }
-
-    fn stop(
-        &self,
-        queries: &[FastaRecord],
-        first: usize,
-        batch_results: &[super::stage_d_results::KappaResultHitList],
-    ) -> Option<anyhow::Error> {
-        let aligned_by_query = batch_results
-            .iter()
-            .enumerate()
-            .filter(|(_, hitlist)| !hitlist.lists().is_empty())
-            .map(|(index, hitlist)| (first + index, hitlist.aligned_subjects()));
-        crate::report::serial::seqalign::subject_remap_stop(
-            queries,
-            self.subjects,
-            &self.index,
-            aligned_by_query,
-        )
-    }
+fn subject_remap_stop(
+    queries: &[FastaRecord],
+    subjects: &[FastaRecord],
+    first: usize,
+    batch_results: &[super::stage_d_results::KappaResultHitList],
+) -> Option<anyhow::Error> {
+    let aligned_by_query = batch_results
+        .iter()
+        .enumerate()
+        .filter(|(_, hitlist)| !hitlist.lists().is_empty())
+        .map(|(index, hitlist)| (first + index, hitlist.aligned_subjects()));
+    crate::report::serial::seqalign::subject_remap_stop(queries, subjects, aligned_by_query)
 }
 
 // No NCBI counterpart: LOSAT's own record of the prefetch posts (`search`).
@@ -2471,8 +2452,7 @@ fn search(
         }
         // The batches, made here only (review 3 of line DBID loadord, M1): the loop's and the
         // prefetch's (`batch_scope`).
-        let (ranged_batches, remap) =
-            (query_input.batches(batch_size), SubjectRemap::new(subjects));
+        let ranged_batches = query_input.batches(batch_size);
         for (range, batch_input) in ranged_batches
             .iter()
             .map(|batch| (batch.searched.clone(), batch.input.clone()))
@@ -2607,7 +2587,7 @@ fn search(
             // Where NCBI makes the batch's Seq-aligns, `-db` reads titles and `-subject` remaps.
             if let Some(error) = match database {
                 Some(_) => reads.titles(&mut batch_results, &range, &mut titles)?,
-                None => remap.stop(queries, range.start, &batch_results),
+                None => subject_remap_stop(queries, subjects, range.start, &batch_results),
             } {
                 failed = Some((range, error));
                 break;

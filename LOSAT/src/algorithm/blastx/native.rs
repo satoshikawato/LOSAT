@@ -855,7 +855,6 @@ fn run_inner(
     .with_held(held.as_ref());
     // NCBI's scope of the query records at each batch's prefetch (`BatchScopes`).
     let batch_scopes = BatchScopes::new(options.outfmt == 5, database.as_ref());
-    let subject_mapper = std::cell::OnceCell::new();
     let render_batch = |writer: &mut crate::cli::NcbiOstream<'static>,
                         diagnostics: &mut dyn Write,
                         queries: &[FastaRecord],
@@ -869,7 +868,7 @@ fn run_inner(
         // `-subject`: the remap of the batch's Seq-aligns, in NCBI's search, may stop the run
         // before the batch's archive or reports (`subject_remap_stop`).
         if database.is_none() {
-            subject_remap_stop(queries, &subjects, &subject_mapper, results, options.gapped)?;
+            subject_remap_stop(queries, &subjects, results, options.gapped)?;
         }
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:374-386
         // rpstblastn: the lines of the batch's RPS search where its reads of its hits' Seq-ids
@@ -1407,7 +1406,6 @@ pub(super) fn batch_titles(
 pub(super) fn subject_remap_stop(
     queries: &[FastaRecord],
     subjects: &[FastaRecord],
-    subject_mapper: &std::cell::OnceCell<crate::seqid::relation::MapperIndex>,
     results: &[BatchResults],
     gapped: bool,
 ) -> Result<()> {
@@ -1425,12 +1423,7 @@ pub(super) fn subject_remap_stop(
                 (batch.query_ordinal + qidx, subjects)
             })
     });
-    match crate::report::serial::seqalign::subject_remap_stop(
-        queries,
-        subjects,
-        subject_mapper,
-        aligned_by_query,
-    ) {
+    match crate::report::serial::seqalign::subject_remap_stop(queries, subjects, aligned_by_query) {
         Some(stop) => Err(stop),
         None => Ok(()),
     }

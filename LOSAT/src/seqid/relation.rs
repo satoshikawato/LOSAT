@@ -34,7 +34,7 @@ use super::defline_set::{
     KEY_PART,
 };
 use super::mask_handle::{
-    mask_handle_key, with_handle_key, with_object_handle_key, with_textseq_handle_key,
+    mask_handle_key, with_handle_key, with_object_handle_key, with_textseq_handle_key, ObjectTagRef,
 };
 use super::model::{Dbtag, ObjectId, ParsedSeqId, PdbSeqId, TextseqId};
 use crate::report::seqid::SeqId;
@@ -779,9 +779,10 @@ fn hash_handle_bytes(bytes: &[u8]) -> u64 {
 }
 
 /// The handle hash of `id` and the handle hashes of its [`matching_ids`] (at most 7 for any
-/// Seq-id), computed without per-id heap allocations for [`MapperIndex`].
+/// Seq-id), computed on the stack without per-id heap allocations for
+/// `report::serial::seqalign::subject_remap_stop`.
 #[derive(Clone, Copy, Debug)]
-struct MapperHandleHashes {
+pub(crate) struct MapperHandleHashes {
     own: u64,
     matching: [u64; 7],
     matching_len: u8,
@@ -797,11 +798,20 @@ impl MapperHandleHashes {
         self.matching[idx] = hash;
         self.matching_len += 1;
     }
+
+    /// Sound handle-hash prefilter for [`mapper_synonyms`]: any pair `(a, b)` with
+    /// `mapper_synonyms(a, b)` is guaranteed to pass `may_match`, and every flagged pair is
+    /// confirmed by exact [`mapper_synonyms`].
+    pub(crate) fn may_match(&self, other: &Self) -> bool {
+        self.own == other.own
+            || other.matching().contains(&self.own)
+            || self.matching().contains(&other.own)
+    }
 }
 
 /// Computes `id`'s own `CSeq_id_Handle` hash and the handle hashes of its [`matching_ids`], using
 /// the same rules as [`mapper_synonyms`] without allocating `ParsedSeqId` or `Vec<u8>` copies.
-fn mapper_handle_hashes(id: &ParsedSeqId) -> Option<MapperHandleHashes> {
+pub(crate) fn mapper_handle_hashes(id: &ParsedSeqId) -> Option<MapperHandleHashes> {
     let own = with_handle_key(id, hash_handle_bytes)?;
     let mut out = MapperHandleHashes {
         own,
@@ -841,8 +851,7 @@ fn mapper_handle_hashes(id: &ParsedSeqId) -> Option<MapperHandleHashes> {
                 out.push(with_object_handle_key(
                     id,
                     db,
-                    None,
-                    Some(&buf[..len]),
+                    ObjectTagRef::Str(&buf[..len]),
                     hash_handle_bytes,
                 ));
             }
@@ -852,8 +861,7 @@ fn mapper_handle_hashes(id: &ParsedSeqId) -> Option<MapperHandleHashes> {
                     out.push(with_object_handle_key(
                         id,
                         db,
-                        Some(n),
-                        None,
+                        ObjectTagRef::Id(n),
                         hash_handle_bytes,
                     ));
                 }
@@ -878,60 +886,6 @@ fn mapper_handle_hashes(id: &ParsedSeqId) -> Option<MapperHandleHashes> {
         _ => {}
     }
     Some(out)
-}
-
-/// Sound handle-hash prefilter of one side's Seq-align ids (`-subject` records) for
-/// `report::serial::seqalign::subject_remap_stop`: any pair `(q, s)` with `mapper_synonyms(q, s)`
-/// is guaranteed to pass [`MapperIndex::may_match`], and every flagged pair is confirmed by exact
-/// [`mapper_synonyms`].
-#[derive(Clone, Debug, Default)]
-pub(crate) struct MapperIndex {
-    /// Bit 0 (`1`): an indexed id has this `own` handle hash.
-    /// Bit 1 (`2`): an indexed id has this handle hash among its `matching_ids`.
-    hashes: FxHashMap<u64, u8>,
-}
-
-impl MapperIndex {
-    /// Builds a prefilter for the Seq-align ids `ids`.
-    pub(crate) fn of<'a>(ids: impl IntoIterator<Item = &'a ParsedSeqId>) -> Self {
-        let iter = ids.into_iter();
-        let cap = iter.size_hint().1.unwrap_or_else(|| iter.size_hint().0);
-        let mut hashes = FxHashMap::default();
-        for id in iter {
-            let Some(h) = mapper_handle_hashes(id) else {
-                continue;
-            };
-            if hashes.is_empty() && cap > 0 {
-                hashes.reserve(cap);
-            }
-            *hashes.entry(h.own).or_insert(0) |= 1;
-            for &m in h.matching() {
-                *hashes.entry(m).or_insert(0) |= 2;
-            }
-        }
-        Self { hashes }
-    }
-
-    /// Whether no indexed id produced a handle.
-    pub(crate) fn is_empty(&self) -> bool {
-        self.hashes.is_empty()
-    }
-
-    /// Whether `id` can be [`mapper_synonyms`] with any id in this index.
-    pub(crate) fn may_match(&self, id: &ParsedSeqId) -> bool {
-        if self.hashes.is_empty() {
-            return false;
-        }
-        let Some(h) = mapper_handle_hashes(id) else {
-            return false;
-        };
-        if self.hashes.contains_key(&h.own) {
-            return true;
-        }
-        h.matching()
-            .iter()
-            .any(|m| self.hashes.get(m).is_some_and(|&bits| bits & 1 != 0))
-    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_loc_mapper_base.cpp:2259-2280

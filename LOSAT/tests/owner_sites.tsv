@@ -209,7 +209,7 @@ db-u32	LOSAT/src/seqdb/isam_num.rs	as i32	2	2
 db-u32	LOSAT/src/seqdb/isam_num.rs	as u32	4	4	
 db-u32	LOSAT/src/seqdb/lookup.rs	as i32	3	3	
 db-u32	LOSAT/src/seqdb/mod.rs	as i32	8	8	
-db-u32	LOSAT/src/seqdb/mod.rs	as u32	6	6	
+db-u32	LOSAT/src/seqdb/mod.rs	as u32	2	2	
 db-u32	LOSAT/src/seqdb/rps.rs	as i32	1	1	
 db-u32	LOSAT/src/seqdb/rps.rs	as u32	3	3	
 db-u32	LOSAT/src/seqdb/rps/cd_data.rs	as i32	1	1	

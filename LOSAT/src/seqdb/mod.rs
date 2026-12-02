@@ -1548,6 +1548,30 @@ impl VolumeRange {
         self.skip + (oid - self.first)
     }
 
+    /// The volume index and local OID of an in-range `oid` (`oid < ranges.last().end`), matching
+    /// `partition_point(|range| range.first() <= oid) - 1` and `range.local(oid)`.
+    #[inline]
+    pub(crate) fn locate(ranges: &[Self], oid: u32) -> (usize, u32) {
+        // The first volume whose end passes `oid` (empty volumes have `first == end`): a short
+        // scan for a handful of volumes avoids `partition_point`'s loop setup, while many volumes
+        // keep O(log V) binary search. For every non-empty range, `local(oid)` equals `oid - start`.
+        if ranges.len() <= 8 {
+            for (volume, range) in ranges.iter().enumerate() {
+                if oid < range.end {
+                    return (volume, oid.wrapping_sub(range.start.cast_unsigned()));
+                }
+            }
+            unreachable!("oid < num_oids guarantees a non-empty volume range");
+        }
+        // The last volume whose first OID is not above `oid`; empty volumes share their
+        // start with the next volume.
+        let volume = ranges.partition_point(|range| range.first() <= oid) - 1;
+        (
+            volume,
+            oid.wrapping_sub(ranges[volume].start.cast_unsigned()),
+        )
+    }
+
     /// NCBI's id lookups (`CSeqDBImpl::AccessionToOids` and the others): the OID `start +
     /// local` of a local OID that the volume's files give, whether the volume holds it or not;
     /// `None` below 0, which NCBI's check of the OID refuses.
@@ -3098,30 +3122,10 @@ impl SeqDb {
         if oid >= self.num_oids {
             return Err(SeqDbError::Range("OID not found".to_string()));
         }
-        // The first volume whose end passes `oid` (empty volumes have `first == end`): a short
-        // scan for a handful of volumes avoids `partition_point`'s loop setup, while many volumes
-        // keep binary search. For every non-empty range, `local(oid)` equals `oid - start`.
-        if self.volume_ranges.len() <= 8 {
-            for (volume, range) in self.volume_ranges.iter().enumerate() {
-                if oid < range.end {
-                    return Ok(SeqLocation {
-                        volume,
-                        vol_oid: oid.wrapping_sub(range.start.cast_unsigned()),
-                        id: oid,
-                    });
-                }
-            }
-            unreachable!("oid < self.num_oids guarantees a non-empty volume range");
-        }
-        // The last volume whose first OID is not above `oid`; empty volumes share their
-        // start with the next volume.
-        let volume = self
-            .volume_ranges
-            .partition_point(|range| range.first() <= oid)
-            - 1;
+        let (volume, vol_oid) = VolumeRange::locate(&self.volume_ranges, oid);
         Ok(SeqLocation {
             volume,
-            vol_oid: oid.wrapping_sub(self.volume_ranges[volume].start.cast_unsigned()),
+            vol_oid,
             id: oid,
         })
     }

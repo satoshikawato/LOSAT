@@ -258,8 +258,8 @@ These cases are about what the program prints around the search, not the search 
 
 ### Wording of messages
 
-- **What you see.** Messages refer to LOSAT, not to NCBI's product: the last line of a query or options error reads `Please refer to the LOSAT user manual.`, and an error that NCBI reports as a C++ exception shows its message only, without NCBI's `NCBI C++ Exception:` header, source file, line, class name and function (`Error: Cannot convert string 'abc' to Int8 (position 0)`).
-- **What does not change.** The message texts, NCBI's diagnostic codes such as `(106.15)`, the exit statuses and every search result. The error prefixes name LOSAT, as [the version line and the error prefixes](#the-version-line-and-the-error-prefixes-name-losat) describes.
+- **What you see.** Messages refer to LOSAT, not to NCBI's product: the last line of a query or options error reads `Please refer to the LOSAT user manual.`, and an error that NCBI reports as a C++ exception shows its message only, without NCBI's `NCBI C++ Exception:` header, source file, line, class name and function (`Error: Cannot convert string 'abc' to Int8 (position 0)`). Some message texts that name a class, a function or another internal part of NCBI's C++ Toolkit say it in LOSAT's words (`Empty sequence list` where NCBI writes `Empty CBlastQueryVector`); the others, such as `CSeq_align::GetSeqRange(): Row is empty`, keep NCBI's words until later changes of this release.
+- **What does not change.** The other words of the message texts, NCBI's diagnostic codes such as `(106.15)`, the exit statuses and every search result. The error prefixes name LOSAT, as [the version line and the error prefixes](#the-version-line-and-the-error-prefixes-name-losat) describes.
 - **Record.** [The decision record on command-line behavior outside the search results](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-CLI-NONSEARCH-DIFFERENCES.md), exception 12.
 
 ### Version text
@@ -279,7 +279,7 @@ These cases are about what the program prints around the search, not the search 
 
 ### SAM output: the `CL:` tag
 
-- **What you see.** In `blastn -outfmt 17`, the `CL:` tag of the `@PG` line holds LOSAT's own command line, as it was run. `VN:` reads `LOSAT 0.2.0` where NCBI writes `2.17.0+` (see [the version line](#the-version-line-and-the-error-prefixes-name-losat)). The rest of the document is NCBI's, byte for byte. A search run through the library has no command line, so its `@PG` line has no `CL:` tag.
+- **What you see.** In `blastn -outfmt 17` and `blast_formatter -outfmt 17`, the `CL:` tag of the `@PG` line holds LOSAT's own command line, as it was run. `VN:` reads `LOSAT 0.2.0` where NCBI writes `2.17.0+` (see [the version line](#the-version-line-and-the-error-prefixes-name-losat)). The rest of the document is NCBI's, byte for byte. A search run through the library has no command line, so its `@PG` line has no `CL:` tag.
 - **Record.** [The decision record on command-line behavior outside the search results](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-CLI-NONSEARCH-DIFFERENCES.md), exception 13. See also [Output formats](output-formats.md).
 
 ### A write that fails, a closed pipe, memory

@@ -1,0 +1,72 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: fa/dlnAs.fa; dlnB.fa; dlnC.fa
+           3 sequences; 660 total letters
+
+
+
+Query= qgrc
+
+Length=241
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+XX_000001.1 X copy in Y                                               394     3e-114
+
+
+
+Query_1      1    CAGATCCTTTTATGCCAAATCCTGCGGCGGAGAACAATGAGCAGCATCCGGGACAGTTCC  60
+XX_000001.1  240  ------------------------------------------------------------  180
+                         \                                \                   
+                         |                                |                   
+                                                           
+
+Query_1      61   GGTTCCCAATCAGCCAGGGTCTAATCATTTTATCAACCTGTTTACGATCAGCAGACAGAA  120
+XX_000001.1  179  ----------------------CTGGTACGG...GGTACCAAC..A.C..A.GT...T..  122
+
+Query_1      121  TGGTATGCCAACGCATACGAGCGTAAATATGACAACAATCGGTAGCGTAACCGTAACGCG  180
+XX_000001.1  121  CAAAC..TTC....TG.TC.AT.GT.CA.GC.TCCGGCAT....T.A.GC.AAC..T..A  62
+
+Query_1      181  GGTAACAAACATCAAACAGACGTTCACCGTAAGAGGTACCATGCCAGGTACGACGAACAC  240
+XX_000001.1  61   TACCGTT.CG.AAGT.AGC.ACAATGTAACGTTTA.AGTT.GC.GGAAAGTTGGTTTT.G  2
+
+Query_1      241  G  241
+XX_000001.1  1    A  1
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 144210
+
+
+  Database: fa/dlnAs.fa
+    Posted date:  Nov 30, 2026  8:31 PM
+  Number of letters in database: 180
+  Number of sequences in database:  1
+
+  Database: dlnB.fa
+    Posted date:  Nov 30, 2026  3:00 PM
+  Number of letters in database: 240
+  Number of sequences in database:  1
+
+  Database: dlnC.fa
+    Posted date:  Nov 30, 2026  3:00 PM
+  Number of letters in database: 240
+  Number of sequences in database:  1
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

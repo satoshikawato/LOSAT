@@ -364,18 +364,36 @@ fn a_title_of_punctuation_is_refused_in_15_and_16() {
     fs::remove_dir_all(dir).ok();
 }
 
-/// DECISIONS 22 for 15 and 16: a query that is not a regular file cannot be read twice (the pre-scan of the
-/// titles, DECISIONS 21), so it is refused before the search with nothing written; the other formats read
-/// it once.
+/// DECISIONS 22 (superseded 2026-12-01) for 15 and 16: a query that is not a regular file cannot be read
+/// twice (the pre-scan of the titles, DECISIONS 21), so the run copies it into an unnamed temporary file
+/// first and writes the bytes of the same query as a regular file, as NCBI does.
 #[cfg(unix)]
 #[test]
-fn a_query_that_is_not_a_regular_file_is_refused_in_15_and_16() {
+fn a_query_that_is_not_a_regular_file_gives_the_regular_files_bytes_in_15_and_16() {
     use std::io::Write;
     let dir = temp_dir("pipe");
     let subject = dir.join("s.fa");
     fasta(&subject, &[(b"s1 subject", PROTEIN.as_bytes())]);
     let text = format!(">q1 plain\n{}\n", back_translate(PROTEIN)).into_bytes();
-    for (format, expected) in [("15", true), ("16", true), ("6", false)] {
+    let query = dir.join("q.fa");
+    fs::write(&query, &text).unwrap();
+    for format in ["15", "16", "6"] {
+        let reference = run_in(
+            &dir,
+            &[
+                "blastx",
+                "-query",
+                query.to_str().unwrap(),
+                "-subject",
+                subject.to_str().unwrap(),
+                "-outfmt",
+                format,
+                "-evalue",
+                "1e-10",
+            ],
+            &[],
+        );
+        assert_eq!(reference.status.code(), Some(0), "{format}");
         let (mut command, _files) = command(&[]);
         let mut child = command
             .args([
@@ -402,19 +420,9 @@ fn a_query_that_is_not_a_regular_file_is_refused_in_15_and_16() {
         let output = child.wait_with_output().expect("wait");
         writer.join().expect("writer thread");
         let stderr = String::from_utf8_lossy(&output.stderr);
-        if expected {
-            assert_eq!(output.status.code(), Some(1), "{format}: {stderr}");
-            assert!(output.stdout.is_empty(), "{format}: nothing is written");
-            assert!(
-                stderr.contains(&format!(
-                    "unsupported BLASTX query input for -outfmt {format}: use a regular file"
-                )),
-                "{format}: {stderr}"
-            );
-        } else {
-            assert_eq!(output.status.code(), Some(0), "{format}: {stderr}");
-            assert!(String::from_utf8_lossy(&output.stdout).starts_with("q1\ts1\t"));
-        }
+        assert_eq!(output.status.code(), Some(0), "{format}: {stderr}");
+        assert_eq!(output.stdout, reference.stdout, "{format}");
+        assert_eq!(output.stderr, reference.stderr, "{format}");
     }
     fs::remove_dir_all(dir).ok();
 }

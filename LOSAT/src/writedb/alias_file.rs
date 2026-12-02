@@ -101,13 +101,14 @@ fn ncbi_error(error: &SeqDbError) -> bool {
 
 /// `NSEQ` and `LENGTH` of the database `name` as NCBI's reader opens it (`CSeqDB` of the name
 /// and type: `GetTotals` of `eFilteredAll`, `GetNumSeqs` and `GetTotalLength`). `Ok(None)` is
-/// NCBI's failure to open it.
+/// NCBI's failure to open it. The lines of the open go to `cerr` ([`SeqDb::open_in_cerr`]).
 fn totals(
     name: &[u8],
     seqtype: SeqType,
     path: &SearchPath,
+    cerr: &mut Vec<Vec<u8>>,
 ) -> Result<Option<(i32, u64)>, AliasError> {
-    match SeqDb::open_in(name, seqtype, path) {
+    match SeqDb::open_in_cerr(name, seqtype, path, cerr) {
         Ok(db) => Ok(Some((db.ncbi_num_seqs(), db.total_length()))),
         Err(error) if ncbi_error(&error) => Ok(None),
         Err(error) => Err(AliasError::Reader(error)),
@@ -122,8 +123,8 @@ fn totals(
 /// `CWriteDB_CreateAliasFile` of the databases `databases`: the alias file `<file_name>.pal` (or
 /// `.nal`) with `title` (none when empty), the names quoted, the list `list_file` under the key of
 /// `filter` (none when empty), then its counts; `Ok` is the log line (`LOG_POST`). The reader
-/// opens the new file on the search path `path`. The names, the list and the title are their
-/// bytes (NCBI's `std::string`).
+/// opens the new file on the search path `path`; the lines its open writes go to `cerr`, also
+/// before an error. The names, the list and the title are their bytes (NCBI's `std::string`).
 pub(crate) fn create_alias_file(
     file_name: &[u8],
     databases: &[&[u8]],
@@ -132,6 +133,7 @@ pub(crate) fn create_alias_file(
     title: &[u8],
     filter: FilterType,
     path: &SearchPath,
+    cerr: &mut Vec<Vec<u8>>,
 ) -> Result<Vec<u8>, AliasError> {
     let now = LocalTime::now().ok_or(AliasError::Clock)?;
     let fname = path_from_bytes([file_name, alias_extension(seqtype).as_bytes()].concat());
@@ -148,7 +150,7 @@ pub(crate) fn create_alias_file(
         text.extend_from_slice(&[filter.key().as_bytes(), b" ", list_file, b"\n"].concat());
     }
     let _ = std::fs::write(&fname, text);
-    let counts = totals(file_name, seqtype, path).inspect_err(|_| {
+    let counts = totals(file_name, seqtype, path, cerr).inspect_err(|_| {
         dir_entry::remove(&fname);
     })?;
     let Some((num_seqs, length)) = counts else {
@@ -190,13 +192,15 @@ fn num_digits(n: usize) -> usize {
 // when they do not open; the log names that joined text.
 /// `CWriteDB_CreateAliasFile` of `num_volumes` volumes `<file_name>.NN`: each must be found on
 /// the search path `path` (NCBI's error names the first that is not), then the alias file
-/// `<file_name>.pal` (or `.nal`) of their names, its title and counts; `Ok` is the log line.
+/// `<file_name>.pal` (or `.nal`) of their names, its title and counts; `Ok` is the log line. The
+/// lines of the counts' open go to `cerr`.
 pub(crate) fn create_volumes_alias_file(
     file_name: &[u8],
     num_volumes: u32,
     seqtype: SeqType,
     title: &[u8],
     path: &SearchPath,
+    cerr: &mut Vec<Vec<u8>>,
 ) -> Result<Vec<u8>, AliasError> {
     let width = num_digits(num_volumes as usize);
     // NCBI makes the `num_volumes` empty names first (out of memory for a count of about 2^31);
@@ -220,7 +224,7 @@ pub(crate) fn create_volumes_alias_file(
         concatenated.push(b' ');
         volume_names.push(vol_name);
     }
-    let (num_seqs, length) = totals(&concatenated, seqtype, path)?.unwrap_or((0, 0));
+    let (num_seqs, length) = totals(&concatenated, seqtype, path, cerr)?.unwrap_or((0, 0));
     let now = LocalTime::now().ok_or(AliasError::Clock)?;
     let mut text = header(&now).into_bytes();
     if !title.is_empty() {
@@ -254,7 +258,7 @@ pub(crate) fn create_volumes_alias_file(
 /// `CWriteDB_CreateOidMaskDB`: the alias file `<output_db>.pal` (or `.nal`) of the volumes of
 /// `input_db` with the OID masks of `mask` (`OID_MASK_TYPE`; with its exclude-model bit, each
 /// volume's mask file under `OIDLIST`), one alias file `<output_db>.NN.pal` for each volume when
-/// there are several, then the counts of the new database.
+/// there are several, then the counts of the new database. The lines of both opens go to `cerr`.
 pub(crate) fn create_oid_mask_db(
     input_db: &[u8],
     output_db: &[u8],
@@ -262,8 +266,9 @@ pub(crate) fn create_oid_mask_db(
     mask: i32,
     title: &[u8],
     path: &SearchPath,
+    cerr: &mut Vec<Vec<u8>>,
 ) -> Result<(), AliasError> {
-    match SeqDb::open_in(input_db, seqtype, path) {
+    match SeqDb::open_in_cerr(input_db, seqtype, path, cerr) {
         Ok(_) => {}
         Err(error) if ncbi_error(&error) => {
             return Err(AliasError::SeqDb(b"Invalid input db".to_vec()))
@@ -323,7 +328,7 @@ pub(crate) fn create_oid_mask_db(
         dblist.push(b'\n');
         write(&mut ofs, &dblist);
     }
-    let db = SeqDb::open_in(output_db, seqtype, path).map_err(AliasError::Reader)?;
+    let db = SeqDb::open_in_cerr(output_db, seqtype, path, cerr).map_err(AliasError::Reader)?;
     write(
         &mut ofs,
         format!(

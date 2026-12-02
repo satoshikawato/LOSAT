@@ -1,0 +1,44 @@
+Bioseq-set ::= {
+  class genbank,
+  seq-set {
+    set {
+      class segset,
+      seq-set {
+        seq {
+          id { genbank { accession "AB009500", version 1 } },
+          descr { title "segset master", molinfo { biomol genomic } },
+          inst { repr seg, mol dna, length 30, ext seg { whole prf { accession "PRF1119" } } }
+        },
+        set {
+          class parts,
+          seq-set {
+            seq {
+              id { prf { name "PRF1119" } },
+              descr { title "prf part", molinfo { biomol genomic } },
+              inst { repr raw, mol dna, length 30, seq-data iupacna "CGCACGCTTCAGAGCATGCCTCATGAGCGG" }
+            }
+          }
+        }
+      }
+    },
+    seq {
+      id { local str "Z" },
+      descr { title "z", molinfo { biomol genomic } },
+      inst { repr ref, mol dna, length 10, ext ref int { from 0, to 9, id prf { name "OTHERPRF", accession "PRF2000" } } }
+    },
+    seq {
+      id { other { accession "NM_000500", version 1 } },
+      descr { molinfo { biomol mRNA }, source { org { taxname "Homo sapiens" } } },
+      inst { repr raw, mol rna, length 30, seq-data iupacna "CGCACGCTTCAGAGCATGCCTCATGAGCGG" },
+      annot { { data ftable {
+        { data gene { locus "GENE500" }, location int { from 0, to 29, id other { accession "NM_000500", version 1 } } },
+        { data cdregion { frame one }, product whole genbank { accession "AB009500", version 1 }, location int { from 0, to 29, id other { accession "NM_000500", version 1 } } }
+      } } }
+    },
+    seq {
+      id { local str "D" },
+      descr { title "after dna" },
+      inst { repr raw, mol dna, length 10, seq-data iupacna "ACGTACGTAC" }
+    }
+  }
+}

@@ -587,7 +587,7 @@ fn check_scan(
         }
         (record.believed().is_some() || scan.id == record_id(record.title()))
             && scan.length == record.seq().len() as u64
-            && *scan.residue_counts == counts
+            && scan.residue_counts.to_counts() == counts
     };
     if !count
         || scanned
@@ -797,9 +797,15 @@ mod tests {
         let mut longer = scanned.clone();
         longer.records[0].length += 1;
         assert!(check_scan("query", &longer, &records, &input).is_err());
-        let mut recounted = scanned.clone();
-        recounted.records[0].residue_counts[b'A' as usize] += 1;
-        assert!(check_scan("query", &recounted, &records, &input).is_err());
+        // A count that differs, a letter that the record does not have, and a letter missing.
+        for (letter, change) in [(b'A', 1), (b'Z', 1), (b'A', -1i64)] {
+            let mut recounted = scanned.clone();
+            let mut counts = recounted.records[0].residue_counts.to_counts();
+            counts[letter as usize] = counts[letter as usize].saturating_add_signed(change);
+            recounted.records[0].residue_counts = scan::ResidueCounts::from_counts(&counts);
+            assert_ne!(recounted, scanned);
+            assert!(check_scan("query", &recounted, &records, &input).is_err());
+        }
 
         // Where the reader's error ends the records: the records before it, and the scan's stop
         // where the scan meets that error too (line WQA's D10, 2026-11-19).
@@ -1321,7 +1327,7 @@ mod tests {
         .unwrap();
         assert_eq!(scanned_pd.records.len(), 1);
         assert_eq!(scanned_pd.records[0].length, 6);
-        assert_eq!(scanned_pd.records[0].residue_counts[b'N' as usize], 6);
+        assert_eq!(scanned_pd.records[0].residue_counts.get(b'N'), 6);
         assert!(scanned_pd.stop.is_none());
         let scanned_plain =
             scan::scan_ncbi(sp_junk, reader_config(Program::Blastn, ROLE_QUERY, true)).unwrap();

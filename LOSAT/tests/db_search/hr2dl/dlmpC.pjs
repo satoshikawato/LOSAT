@@ -1,0 +1,29 @@
+{
+  "version": "1.2",
+  "dbname": "dlmpC",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "fa/dlmpC.fa",
+  "number-of-letters": 96,
+  "number-of-sequences": 1,
+  "last-updated": "2026-11-30T20:31:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49742,
+  "bytes-to-cache": 202,
+  "files": [
+    "dlmpC.paa",
+    "dlmpC.pab",
+    "dlmpC.pac",
+    "dlmpC.pdb",
+    "dlmpC.phr",
+    "dlmpC.pin",
+    "dlmpC.pnd",
+    "dlmpC.pni",
+    "dlmpC.pog",
+    "dlmpC.pos",
+    "dlmpC.pot",
+    "dlmpC.psq",
+    "dlmpC.ptf",
+    "dlmpC.pto"
+  ]
+}

@@ -49,6 +49,10 @@ use super::subjects::SubjectSetNumbers;
 /// (`TblastxArgs::database_name`: the `-db` value without white space at its ends).
 pub(crate) struct TblastxDatabase {
     pub(crate) db: SeqDb,
+    /// The numbers the statistics read (`SeqDb::statistics`), taken where the search opens the
+    /// database: a total that is not positive reads the length of OID 0 there, the one read of
+    /// it (line RG T8n).
+    statistics: crate::seqdb::DbStatistics,
     name: Vec<u8>,
     /// Whether the first header of some volume holds parsed Seq-ids (`shared::check_seqids`).
     parsed: bool,
@@ -127,7 +131,7 @@ impl TblastxDatabase {
             settings,
             None,
             None,
-            &mut std::io::sink(),
+            &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None),
             crate::blastinput::app::Program::Tblastx,
         )
     }
@@ -143,7 +147,7 @@ impl TblastxDatabase {
         settings: &ApplicationSettings,
         list: Option<&crate::seqdb::DbList>,
         mask: Option<&crate::blastinput::db_mask::DbMaskOption>,
-        diagnostics: &mut dyn std::io::Write,
+        diagnostics: &mut crate::report::archive::RunDiagnostics<'_>,
         app: crate::blastinput::app::Program,
     ) -> Result<Self> {
         let mut db = shared::open_database(name, SeqType::Nucleotide, settings, app.name())?;
@@ -157,12 +161,18 @@ impl TblastxDatabase {
             settings,
             app.name(),
             app.ncbi_name(),
+            true,
         )?;
+        // The statistics, with the setup's read of OID 0 for a total that is not positive.
+        let statistics = db
+            .statistics()
+            .map_err(|error| shared::database_error(error, app.name()))?;
         // TBLASTX has no Gumbel block: the setup of a batch with a valid context divides by the
         // statistics' number of sequences, a count of 0 LOSAT's refusal there
         // (`context_cutoffs`, `shared::check_setup_count`).
         Ok(Self {
             db,
+            statistics,
             name: name.to_vec(),
             parsed,
             taxdb: shared::TaxdbRun::running(app.ncbi_name()),
@@ -203,7 +213,7 @@ impl TblastxDatabase {
     /// total and NCBI's `Int4` count, `BlastSeqSrcGetTotLen` for the linking, the average subject
     /// length), with `-dbsize`.
     pub(crate) fn numbers(&self, dbsize: Option<i64>) -> SubjectSetNumbers {
-        let statistics = self.db.statistics();
+        let statistics = self.statistics;
         SubjectSetNumbers {
             total: statistics.setup_total,
             count: i64::from(statistics.setup_count),
@@ -226,7 +236,7 @@ impl TblastxDatabase {
     /// The numbers the statistics read, with NCBI's types (`SeqDb::statistics`); the BLAST
     /// archive's database length reads them too.
     pub(crate) fn statistics(&self) -> crate::seqdb::DbStatistics {
-        self.db.statistics()
+        self.statistics
     }
 
     /// The taxids of the search's list (`SeqDb::list_taxids`).
@@ -668,7 +678,7 @@ fn pairwise_read_order<'h>(
     )
 }
 
-/// The subjects of one query's report of the hits `hits` for `HitLoads::of` where the run's
+/// The subjects of one query's report of the hits `hits` for `HitLoads::of_call` where the run's
 /// formats are pairwise (`pairwise`: how the report reads them, with `after` a pairwise one): the
 /// report's reads (`pairwise_read_order`). `None` otherwise.
 fn pairwise_keys(
@@ -897,7 +907,7 @@ pub(crate) struct ReportedSubjects {
 }
 
 /// What the XML2 and JSON reports of the reported hits `ordered` (in report order, subjects named
-/// by ordinal id) do at each subject's `Hit` (`HitLoads::of`, the one answer, by ordinal id):
+/// by ordinal id) do at each subject's `Hit` (`HitLoads::of_call`, the one answer, by ordinal id):
 /// `prefetch` tells by the hits' query index whether its batch loads one by one
 /// (`BatchPrefetch::report_read`), `after` what the formats do after a subject whose lookup
 /// throws (`FormatThrow::of_outfmts`), `identities` the engine's identities of a hit
@@ -906,9 +916,11 @@ pub(crate) struct ReportedSubjects {
 /// or the pairwise reports' reads (`pairwise`: how they read them, `pairwise_keys`). The reports
 /// are the call's first loads after `before`: the run's record of the batches before where each
 /// batch's reports are a call of their own, else the loads of the calls before
-/// (`batch_loads_before`, `HitLoads::of`); `base` is the call's first query in the run, which
-/// numbers its batches as the record does.
+/// (`batch_loads_before`, `HitLoads::of_call`); `base` is the call's first query in the run, which
+/// numbers its batches as the record does. The lines of a holder that no report names are read
+/// from `db` (`shared::holder_lines`).
 fn hit_loads(
+    db: &SeqDb,
     ordered: &[TblastxHsp],
     prefetch: &shared::BatchPrefetch,
     (after, pairwise, before, base): (
@@ -943,7 +955,10 @@ fn hit_loads(
         }),
         |ordinal| titled_parsed(titles, ordinal),
         |report, hit| identities(&reports[report][hit]),
-        &crate::report::db_subject::CallReads::default(),
+        (
+            &crate::report::db_subject::CallReads::default(),
+            &|holder| shared::holder_lines(db, holder),
+        ),
     )
 }
 
@@ -1063,7 +1078,9 @@ pub(crate) fn report_loads(
         prefetch_fails,
     };
     run.loads(
-        database.taxdb.calls_before(),
+        (database.taxdb.calls_before(), &|holder| {
+            shared::holder_lines(&database.db, holder)
+        }),
         [(read, keys)],
         |ordinal| titled_parsed(titles, ordinal),
         |_, subject| subjects[subject].iter().map(&identities).max().unwrap_or(0),
@@ -1309,7 +1326,7 @@ pub(crate) fn reported_subjects(
     );
     // What the reports do at each subject's `Hit`, by ordinal id (the one answer, `hit_loads`).
     let after = (after, pairwise, before.loads, base);
-    let (loads, walk) = hit_loads(ordered, &prefetch, after, titles, identities);
+    let (loads, walk) = hit_loads(&database.db, ordered, &prefetch, after, titles, identities);
     if let Some(rows) = before.note {
         note_loaded(
             database,

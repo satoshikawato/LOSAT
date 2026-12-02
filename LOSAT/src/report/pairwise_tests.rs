@@ -1358,11 +1358,11 @@ fn blastn_reports_of_consecutive_query_ranges_are_the_whole_report() {
 /// no file for the id links.
 fn html_links_with(ncbirc: Option<&[u8]>) -> crate::report::html_ids::HtmlLinks {
     crate::report::html_ids::HtmlLinks {
-        registry: crate::report::formatter_registry::InitConfig::of("blastp", None).unwrap(),
+        registry: crate::report::formatter_registry::InitConfig::of(Some("blastp"), None).unwrap(),
         db_name: Vec::new(),
         nucleotide: false,
         ncbirc: crate::report::formatter_registry::FormatterNcbirc::of(
-            "blastp",
+            Some("blastp"),
             ncbirc.map(<[u8]>::to_vec),
         )
         .unwrap(),

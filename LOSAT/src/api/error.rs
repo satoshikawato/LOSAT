@@ -148,7 +148,7 @@ pub(crate) fn chain_bytes(error: &anyhow::Error) -> Vec<u8> {
         // (the `-html` links' registry): `CATCH_ALL`'s report of it, as the command line writes
         // it, whichever program wrote the report (`cli::NativeError::caught`).
         if let Some(native) = crate::cli::NativeError::caught(cause) {
-            bytes.extend_from_slice(&native.message);
+            bytes.extend_from_slice(&native.text());
         } else if let Some(exception) = cause.downcast_ref::<crate::ncbi_exception::NcbiException>()
         {
             bytes.extend_from_slice(&exception.what());

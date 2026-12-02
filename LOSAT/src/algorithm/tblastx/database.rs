@@ -755,23 +755,27 @@ fn note_loaded(
 ) {
     if database.parsed_seqids() {
         let batch = [queries];
-        database.taxdb.note_loaded_with(
-            start,
-            || {
-                loaded_subjects(
-                    LoadedBefore {
-                        hits: ordered,
-                        spans: &batch,
-                        format,
-                        rows,
-                        cuts: shared::XmlCuts::NONE,
-                    },
-                    (titles, seen),
-                )
-                .map(|(_, subject)| subject)
-            },
-            (held, walk.map(crate::report::db_subject::WalkIds::order)),
-        );
+        let before = LoadedBefore {
+            hits: ordered,
+            spans: &batch,
+            format,
+            rows,
+            cuts: shared::XmlCuts::NONE,
+        };
+        let note = (held, walk.map(crate::report::db_subject::WalkIds::order));
+        if seen.any() {
+            database.taxdb.note_loaded_with(
+                start,
+                || loaded_subjects(before, (titles, seen)).map(|(_, subject)| subject),
+                note,
+            );
+        } else {
+            database.taxdb.note_loaded_with(
+                start,
+                || loaded_subjects_all(before, titles).map(|(_, subject)| subject),
+                note,
+            );
+        }
     }
 }
 
@@ -851,6 +855,17 @@ fn batch_loaded<'s>(
 /// an outfmt 5 report that NCBI's XML stream cut, review 6 of line DBID loadord, H2), not one
 /// that the batch's scope finds as a query (`seen`, in the numbering of `before`'s hits,
 /// `FoundFrom::finds_in`: step 0 of line RG item X7-2a-2).
+fn loaded_subjects_all<'s>(
+    before: LoadedBefore<'s>,
+    titles: &'s DatabaseTitles,
+) -> impl Iterator<Item = (usize, shared::PrefetchSubject<'s>)> + 's {
+    before.subjects(
+        |hits, span| Some(query_hits(hits, span)),
+        |_, hits| seq_aligns_of(hits),
+        move |_, hits, loads| batch_loaded(hits, loads, titles),
+    )
+}
+
 fn loaded_subjects<'s>(
     before: LoadedBefore<'s>,
     (titles, seen): (

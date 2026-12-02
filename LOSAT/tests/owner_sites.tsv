@@ -393,7 +393,7 @@ os-text	LOSAT/src/writedb/build_db.rs	to_string_lossy	1	1
 os-text	LOSAT/src/writedb/gi_mask.rs	to_string_lossy	1	1	
 os-text	LOSAT/src/writedb/mask_info/reader.rs	display	3	3	
 os-text	LOSAT/src/writedb/mdb/mod.rs	display	1	1	
-scope	LOSAT/src/algorithm/blastn/blast_engine/database.rs	lookup	20	14	#1851 scope step 0: skip loading subjects found as queries in batch prefetch, reports, and loaded_subjects (c++/src/objmgr/scope_impl.cpp:3288-3297)
+scope	LOSAT/src/algorithm/blastn/blast_engine/database.rs	lookup	21	14	#1851 scope step 0: skip loading subjects found as queries in batch prefetch, reports, and loaded_subjects (c++/src/objmgr/scope_impl.cpp:3288-3297)
 scope	LOSAT/src/algorithm/blastn/blast_engine/database.rs	scope_walk	2	2	
 scope	LOSAT/src/algorithm/blastn/blast_engine/report_write.rs	lookup	3	3	
 scope	LOSAT/src/algorithm/blastn/blast_engine/report_write.rs	query_refusal	1	1	
@@ -449,7 +449,7 @@ scope	LOSAT/src/algorithm/tblastx/blast_engine/run_impl.rs	query_index_new	1	1
 scope	LOSAT/src/algorithm/tblastx/blast_engine/run_impl.rs	query_refusal	4	4	
 scope	LOSAT/src/algorithm/tblastx/blast_engine/run_impl.rs	scope_walk	1	1	
 scope	LOSAT/src/algorithm/tblastx/blast_engine/run_impl.rs	subject_keys	1	1	
-scope	LOSAT/src/algorithm/tblastx/database.rs	lookup	15	10	#1851 scope step 0: skip found subjects in hit_loads, report_loads, and note_loaded (c++/src/objmgr/scope_impl.cpp:3288-3297)
+scope	LOSAT/src/algorithm/tblastx/database.rs	lookup	16	10	#1851 scope step 0: skip found subjects in hit_loads, report_loads, and note_loaded (c++/src/objmgr/scope_impl.cpp:3288-3297)
 scope	LOSAT/src/algorithm/tblastx/database.rs	scope_walk	2	2	
 scope	LOSAT/src/algorithm/tblastx/report.rs	lookup	1	1	
 scope	LOSAT/src/api/batches.rs	lookup	4	4	

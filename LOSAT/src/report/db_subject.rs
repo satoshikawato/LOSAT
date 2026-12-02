@@ -5206,6 +5206,7 @@ impl ParsedSubject {
     /// Another subject whose id a query holds is refused before
     /// (`common::database::refuse_id_of_a_query`), and a stopping lookup that a query may take is
     /// `common::database::stop_lookup_unsure`'s.
+    #[inline(always)]
     pub(crate) fn hidden_by_query<'s>(
         &self,
         scope: impl FnOnce() -> &'s crate::seqid::relation::QueryIndex,
@@ -8085,6 +8086,7 @@ impl HitLoads {
     /// places take for such a subject's Seq-align id (on any line by its exact handle, on its
     /// loaded line by an id the scope takes for it or matches weakly), the subject is shown
     /// (`ShownBy::Order`).
+    #[inline(never)]
     fn unordered<'p>(
         &mut self,
         walk: &mut ScopeWalk,

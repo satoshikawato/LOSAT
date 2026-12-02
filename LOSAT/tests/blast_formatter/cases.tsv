@@ -1438,6 +1438,12 @@ pw0_cat_bn_tn	-archive in/cat_bn_tn.asn
 pw0_cat_bn_tn_html	-archive in/cat_bn_tn.asn -html
 qa1_cat_bn_tn	-archive in/cat_bn_tn.asn -outfmt 1
 qa4_cat_bn_tn_html	-archive in/cat_bn_tn.asn -outfmt 4 -html
+# Rows pw0_cat_bn_tn_subj to pw0_cat_ptn_bp (2026-12-02, official NCBI BLAST+ 2.17.0 under unshare -rn, twice with identical bytes): in/cat_bn_tn_subj.asn = in/minus_subj.asn then in/tn_subj.asn (BLASTN -subject then TBLASTN -subject, default and -parse_deflines: TBLASTN's skipped-alignment ids use each hit's parsed subject id, not display rank); in/cat_bn_tn_gb.asn = in/minus.asn then in/tn_gb.asn (BLASTN -db then TBLASTN against -parse_seqids DB in/db/s3gb: descriptions and skipped-alignment ids use parsed GenBank accessions); in/cat_rtn_rps.asn = in/rtn.asn then in/rps.asn and in/cat_ptn_bp.asn = in/ptn.asn then in/bp_db.asn (rpstblastn/psitblastn first object followed by protein [1, 1] rows: Identities lines include Positives).
+pw0_cat_bn_tn_subj	-archive in/cat_bn_tn_subj.asn
+pw0_cat_bn_tn_subj_pd	-archive in/cat_bn_tn_subj.asn -parse_deflines
+pw0_cat_bn_tn_gb	-archive in/cat_bn_tn_gb.asn
+pw0_cat_rtn_rps	-archive in/cat_rtn_rps.asn
+pw0_cat_ptn_bp	-archive in/cat_ptn_bp.asn
 # Rows from kb12d_bn_G_ap_flt_0 on (line RG-KB item 12d, 2026-11-29): NCBI BLAST+ 2.17.0 on ws (env_blast), archives by blastn/blastp -db ../db_search/kb12d/... -outfmt 11, every NCBI run under unshare -rn: a query with a generated id (lcl|Query_1, no -parse_deflines) whose masks (blastn DUST; blastp -lcase_masking) lie beside its alignment, against ../db_search/kb12d/db_blastn and db_blastp (by ../db_search/kb12d/q_blastn_G_ap_flt.fa and q_blastp_G_ap_lc.fa): pairwise output (outfmt 0, -html, 1 and 3) draws the archive's query masks as NCBI does (LOSAT refused them before item 12d).
 kb12d_bn_G_ap_flt_0	-archive in/kb12d_blastn_G_ap_flt.asn -outfmt 0
 kb12d_bn_G_ap_flt_0h	-archive in/kb12d_blastn_G_ap_flt.asn -outfmt 0 -html

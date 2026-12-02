@@ -213,3 +213,40 @@ fn translated_rows_show_the_masks_of_their_frame() {
     assert_eq!(hits[0].query_seq.as_deref(), Some("AcdEFGHIKL"));
     assert_eq!(hits[1].query_seq.as_deref(), Some("ACDEFGHIKL"));
 }
+
+#[test]
+fn s_idx_limit_respects_zero_plain_and_joined_database_copies() {
+    use crate::seqid::defline_set::{BlastDefline, DeflineSet};
+    let empty: Vec<Option<Arc<ParsedSubject>>> = vec![None, None, None];
+    assert_eq!(s_idx_limit(3, false, &empty, 0), 0);
+    assert_eq!(s_idx_limit(3, false, &empty, 1), 1);
+    assert_eq!(s_idx_limit(3, false, &empty, 2), 2);
+    assert_eq!(s_idx_limit(3, false, &empty, 5), 3);
+
+    let make = |acc: &[u8]| {
+        let id = ParsedSeqId::Genbank(crate::seqid::model::TextseqId {
+            name: None,
+            accession: Some(acc.to_vec()),
+            release: None,
+            version: Some(1),
+        });
+        let defline = BlastDefline {
+            ids: vec![id],
+            ..BlastDefline::default()
+        };
+        Arc::new(
+            ParsedSubject::new(DeflineSet {
+                deflines: vec![defline],
+                utf8: false,
+            })
+            .unwrap(),
+        )
+    };
+    let copy = make(b"AB000011");
+    let other = make(b"AB000012");
+    // s_idx 0 and 1 share one parsed GenBank accession and join as copies in a database report.
+    let parsed = vec![Some(Arc::clone(&copy)), Some(copy), Some(other)];
+    assert_eq!(s_idx_limit(3, true, &parsed, 1), 2);
+    assert_eq!(s_idx_limit(3, true, &parsed, 2), 3);
+    assert_eq!(s_idx_limit(3, false, &parsed, 1), 1);
+}

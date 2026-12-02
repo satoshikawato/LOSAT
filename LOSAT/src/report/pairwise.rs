@@ -2028,11 +2028,12 @@ fn write_hsp_identities<W: Write>(
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3152-3161
     let gap_pct = ncbi_percent_match(gaps, align_len);
 
-    // For protein/translated: show Identities, Positives, Gaps
-    // For nucleotide: show Identities, Gaps (no Positives)
-    if config.program.contains("blast")
-        && (!config.program.contains("blastn") || config.program == "tblastn")
-    {
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:300-335
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1570-1573
+    // For protein/translated: show Identities, Positives, Gaps.
+    // For nucleotide (`blastn`, `nucleotide_display()`): show Identities, Gaps (no Positives)
+    // and Strand.
+    if !config.nucleotide_display() {
         writeln!(
             writer,
             " Identities = {}/{} ({}%), Positives = {}/{} ({}%), Gaps = {}/{} ({}%)",
@@ -2046,7 +2047,7 @@ fn write_hsp_identities<W: Write>(
             align_len,
             gap_pct
         )?;
-    } else if config.program == "blastn" {
+    } else {
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1794-1805,2131-2141
         // The displayed counts come from the two rows (before the lowercase masking of
         // the display), and the gaps are the gap columns of the alignment (`x_GetNumGaps`'s
@@ -2081,12 +2082,6 @@ fn write_hsp_identities<W: Write>(
         // letter.
         let subject_strand = if h.query_frame < 0 { "Minus" } else { "Plus" };
         writeln!(writer, " Strand=Plus/{subject_strand}")?;
-    } else {
-        writeln!(
-            writer,
-            " Identities = {}/{} ({:.0}%), Gaps = {}/{} ({:.0}%)",
-            num_ident, align_len, ident_pct, gaps, align_len, gap_pct
-        )?;
     }
 
     // Frame line (for translated searches)
@@ -7700,6 +7695,7 @@ fn write_blastx_alignment(
     )
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2125-2157
 /// The middle line of a nucleotide display (`m_MidLineStyle` eBar) of rows `query` and `subject`
 /// (the letters of a translated row): a bar where the letters are the same, a space elsewhere.
 fn write_bar_middle<W: Write>(

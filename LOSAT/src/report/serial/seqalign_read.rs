@@ -106,27 +106,33 @@ pub(crate) struct PairDenseg {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3160-3212
+/// Iterates the Seq-aligns of a result set as the formatter reads them without allocating a
+/// `Vec`: where the search is ungapped (`ungapped`), a Seq-align of more than one Dense-diag or
+/// Std-seg yields one `ReadAlign` per segment (`PrepareBlastUngappedSeqalign`); every other one
+/// is yielded as is.
+pub(crate) fn iter_set<'s, 'a>(
+    set: &'s [V<'a>],
+    ungapped: bool,
+) -> impl Iterator<Item = ReadAlign<'a>> + 's {
+    set.iter().flat_map(move |&align| {
+        let segs = align.field(member::seq_align::SEGS).choice();
+        let split = ungapped && matches!(segs.0, "dendiag" | "std") && segs.1.len() > 1;
+        let count = if split { segs.1.len() } else { 1 };
+        (0..count).map(move |idx| ReadAlign {
+            align,
+            piece: if split { segs.1.item(idx) } else { None },
+            segs,
+        })
+    })
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3160-3212
 /// The Seq-aligns of a result set as the formatter reads them: where the search is ungapped
 /// (`ungapped`), a Seq-align of more than one Dense-diag or Std-seg becomes one per segment
 /// (`PrepareBlastUngappedSeqalign`); every other one is kept.
 pub(crate) fn read_set<'a>(set: &[V<'a>], ungapped: bool) -> Vec<ReadAlign<'a>> {
     let mut out = Vec::with_capacity(set.len());
-    for &align in set {
-        let segs = align.field(member::seq_align::SEGS).choice();
-        if ungapped && matches!(segs.0, "dendiag" | "std") && segs.1.len() > 1 {
-            out.extend(segs.1.items().map(|piece| ReadAlign {
-                align,
-                piece: Some(piece),
-                segs,
-            }));
-        } else {
-            out.push(ReadAlign {
-                align,
-                piece: None,
-                segs,
-            });
-        }
-    }
+    out.extend(iter_set(set, ungapped));
     out
 }
 

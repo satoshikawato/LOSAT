@@ -477,16 +477,23 @@ pub(crate) fn sort_query_hits(
                 translation,
             )
         }),
-        Some(4) => list_sort(&mut order, |&a, &b| {
-            // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1543-1559
-            // `GetMasterCoverage` of `a`'s HSPs, then of `b`'s, reads their query ranges.
-            for hit in [a, b] {
-                for k in 0..hits[hit].len() {
-                    read_range(&read, hits, (hit, k), 0);
+        Some(4) => {
+            let has_unread_query = hits
+                .iter()
+                .any(|hsps| hsps.iter().any(|hsp| hsp.unread_rows[0]));
+            list_sort(&mut order, |&a, &b| {
+                // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1543-1559
+                // `GetMasterCoverage` of `a`'s HSPs, then of `b`'s, reads their query ranges.
+                if has_unread_query {
+                    for hit in [a, b] {
+                        for k in 0..hits[hit].len() {
+                            read_range(&read, hits, (hit, k), 0);
+                        }
+                    }
                 }
-            }
-            hit_by_query_coverage_descending(hits, &orders, a, b)
-        }),
+                hit_by_query_coverage_descending(hits, &orders, a, b)
+            });
+        }
         _ => {}
     }
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3085-3097

@@ -70,6 +70,8 @@ impl FormatterOptions {
                 EProgram::Blastn => (2, -3, 5, 2, 0, 0),
                 EProgram::Megablast => (1, -2, 0, 0, 0, 0),
                 EProgram::DiscMegablast => (2, -3, 5, 2, 0, 40),
+                // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_rps_options.cpp:61-82
+                // NCBI reference (598d8ae6): c++/src/algo/blast/api/rpstblastn_options.cpp:46-57
                 EProgram::RpsBlast | EProgram::RpsTblastn => (0, 0, 11, 1, 0, 40),
                 _ => (0, 0, 11, 1, 11, 40),
             };
@@ -101,6 +103,10 @@ impl FormatterOptions {
             word_threshold,
             window_size,
             gapped: options.program != EProgram::Tblastx,
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_options.c:1463-1471
+            // NCBI reference (598d8ae6): c++/src/algo/blast/api/blastx_options.cpp:86-90
+            // NCBI reference (598d8ae6): c++/src/algo/blast/api/tblastn_options.cpp:67-71
+            // NCBI reference (598d8ae6): c++/src/algo/blast/api/tblastx_options.cpp:77-81
             sum_statistics: matches!(
                 options.program,
                 EProgram::Blastx | EProgram::Tblastn | EProgram::Tblastx | EProgram::PsiTblastn

@@ -326,35 +326,20 @@ fn create_alias_file(
             }
         }
     }
+    // Each `CSeqDB` writes the lines of the alias files' id lists it reads as it builds its OID
+    // list (`SeqDb::open_in_cerr`), before the log line or the error that follows.
     if let Some(dblist) = args.bytes("dblist") {
-        SeqDb::open_in(&dblist, seqtype, &search_path(settings)).map_err(Failure::Reader)?;
+        let mut cerr = Vec::new();
+        let opened = SeqDb::open_in_cerr(&dblist, seqtype, &search_path(settings), &mut cerr);
+        diag.cerr_lines(cerr);
+        opened.map_err(Failure::Reader)?;
     }
-    let created = if has(args, "dblist") || has(args, "dblist_file") {
-        let databases = names_to_aggregate(args, "dblist", "dblist_file", stdin)?;
-        let databases: Vec<&[u8]> = databases.iter().map(Vec::as_slice).collect();
-        Some(alias_file::create_alias_file(
-            &out,
-            &databases,
-            seqtype,
-            &gilist,
-            &title,
-            FilterType::GiList,
-            &search_path(settings),
-        )?)
-    } else if let Some(num_volumes) = args.integer("num_volumes") {
-        Some(alias_file::create_volumes_alias_file(
-            &out,
-            u32::try_from(num_volumes).unwrap_or_default(),
-            seqtype,
-            &title,
-            &search_path(settings),
-        )?)
-    } else if let Some(db) = args.bytes("db") {
-        list_alias_file(args, &db, &out, seqtype, &gilist, &title, settings)?
-    } else {
-        None
-    };
-    if let Some(line) = created {
+    let mut cerr = Vec::new();
+    let created = new_alias_file(
+        args, settings, stdin, seqtype, &out, &gilist, &title, &mut cerr,
+    );
+    diag.cerr_lines(cerr);
+    if let Some(line) = created? {
         diag.post_bytes(&line);
         if diag.closed() {
             return Ok(());
@@ -377,6 +362,47 @@ fn create_alias_file(
     Ok(())
 }
 
+/// The alias file of `-dblist` (`-dblist_file`), `-num_volumes` or `-db`; `Ok(Some)` is the log
+/// line, the lines of the reader's opens go to `cerr`.
+fn new_alias_file(
+    args: &Args,
+    settings: &ApplicationSettings,
+    stdin: &mut Cin<'_>,
+    seqtype: SeqType,
+    out: &[u8],
+    gilist: &[u8],
+    title: &[u8],
+    cerr: &mut Vec<Vec<u8>>,
+) -> Result<Option<Vec<u8>>, Failure> {
+    Ok(if has(args, "dblist") || has(args, "dblist_file") {
+        let databases = names_to_aggregate(args, "dblist", "dblist_file", stdin)?;
+        let databases: Vec<&[u8]> = databases.iter().map(Vec::as_slice).collect();
+        Some(alias_file::create_alias_file(
+            out,
+            &databases,
+            seqtype,
+            gilist,
+            title,
+            FilterType::GiList,
+            &search_path(settings),
+            cerr,
+        )?)
+    } else if let Some(num_volumes) = args.integer("num_volumes") {
+        Some(alias_file::create_volumes_alias_file(
+            out,
+            u32::try_from(num_volumes).unwrap_or_default(),
+            seqtype,
+            title,
+            &search_path(settings),
+            cerr,
+        )?)
+    } else if let Some(db) = args.bytes("db") {
+        list_alias_file(args, &db, out, seqtype, gilist, title, settings, cerr)?
+    } else {
+        None
+    })
+}
+
 /// Whether `-oid_masks` names the exclude-model masks (`fExcludeModel` of NCBI's `int`).
 fn exclude_model(mask: i32) -> bool {
     (mask as u64) & crate::seqdb::oid_mask::EXCLUDE_MODEL != 0
@@ -386,7 +412,8 @@ fn exclude_model(mask: i32) -> bool {
 // `-db` is split at spaces as `-dblist` is (the overload of `CWriteDB_CreateAliasFile` with a
 // name, writedb.cpp:330-340). A `-seqidlist` or `-taxidlist` file must exist; the OID mask
 // database writes no log line.
-/// The alias file of `-db` and its list or OID masks; `Ok(Some)` is the log line.
+/// The alias file of `-db` and its list or OID masks; `Ok(Some)` is the log line, the lines of the
+/// reader's opens go to `cerr`.
 fn list_alias_file(
     args: &Args,
     db: &[u8],
@@ -395,6 +422,7 @@ fn list_alias_file(
     gilist: &[u8],
     title: &[u8],
     settings: &ApplicationSettings,
+    cerr: &mut Vec<Vec<u8>>,
 ) -> Result<Option<Vec<u8>>, Failure> {
     let (list, filter) = if has(args, "gilist") {
         (Cow::Borrowed(gilist), FilterType::GiList)
@@ -403,7 +431,8 @@ fn list_alias_file(
     } else if let Some(list) = args.bytes("taxidlist") {
         (list, FilterType::TaxIdList)
     } else if let Some(mask) = args.integer("oid_masks") {
-        alias_file::create_oid_mask_db(db, out, seqtype, mask, title, &search_path(settings))?;
+        let path = search_path(settings);
+        alias_file::create_oid_mask_db(db, out, seqtype, mask, title, &path, cerr)?;
         return Ok(None);
     } else {
         return Ok(None);
@@ -419,6 +448,7 @@ fn list_alias_file(
         title,
         filter,
         &search_path(settings),
+        cerr,
     )?))
 }
 

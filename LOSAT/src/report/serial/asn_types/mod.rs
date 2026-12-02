@@ -427,9 +427,11 @@ pub enum Value {
         encoding: Encoding,
         bytes: Vec<u8>,
     },
-    /// A Seq-id, in the Seq-id model that owns every Seq-id of LOSAT (`seqid::model`), boxed so
-    /// that a `Value` stays small (the model's largest alternatives are several strings).
-    SeqId(Box<crate::seqid::ParsedSeqId>),
+    /// A Seq-id, in the Seq-id model that owns every Seq-id of LOSAT (`seqid::model`), on the heap
+    /// so that a `Value` stays small (the model's largest alternatives are several strings), and
+    /// shared by the values of an object read that name the same Seq-id (`read`: the ids of a
+    /// Seq-align's segments).
+    SeqId(std::sync::Arc<crate::seqid::ParsedSeqId>),
     /// A SEQUENCE OF VisibleString, or of Seq-id (each written from its text, as the Seq-id of
     /// `seq_id_from_text` with any raw accession), kept as runs of numbered accessions: the ids of
     /// a `secondary-accession` range of millions are written as they are made, never held (NCBI
@@ -735,14 +737,14 @@ impl Value {
     }
 
     /// The Seq-id of a Seq-id value, moved out of it.
-    pub(crate) fn into_seq_id(mut self) -> Option<crate::seqid::ParsedSeqId> {
-        match &mut self {
-            Value::SeqId(id) => Some(std::mem::replace(
-                &mut **id,
-                crate::seqid::ParsedSeqId::Local(crate::seqid::model::ObjectId::Str(Vec::new())),
-            )),
-            _ => None,
-        }
+    pub(crate) fn into_seq_id(self) -> Option<crate::seqid::ParsedSeqId> {
+        let Value::SeqId(id) = &self else {
+            return None;
+        };
+        // Moved out when no other value shares it (`read`), else copied.
+        let id = std::sync::Arc::clone(id);
+        drop(self);
+        Some(std::sync::Arc::unwrap_or_clone(id))
     }
 
     /// Whether dropping the value walks the values in it (`drop_nested`): a SEQUENCE or a list

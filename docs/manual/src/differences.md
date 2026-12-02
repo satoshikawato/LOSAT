@@ -279,7 +279,7 @@ These cases are about what the program prints around the search, not the search 
 
 ### SAM output: the `CL:` tag
 
-- **What you see.** In `blastn -outfmt 17`, the `CL:` tag of the `@PG` line holds LOSAT's own command line, as it was run. `VN:` reads `LOSAT 0.2.0` where NCBI writes `2.17.0+` (see [the version line](#the-version-line-and-the-error-prefixes-name-losat)). The rest of the document is NCBI's, byte for byte. A search run through the library has no command line, so its `@PG` line has no `CL:` tag.
+- **What you see.** In `blastn -outfmt 17` and `blast_formatter -outfmt 17`, the `CL:` tag of the `@PG` line holds LOSAT's own command line, as it was run. `VN:` reads `LOSAT 0.2.0` where NCBI writes `2.17.0+` (see [the version line](#the-version-line-and-the-error-prefixes-name-losat)). The rest of the document is NCBI's, byte for byte. A search run through the library has no command line, so its `@PG` line has no `CL:` tag.
 - **Record.** [The decision record on command-line behavior outside the search results](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-CLI-NONSEARCH-DIFFERENCES.md), exception 13. See also [Output formats](output-formats.md).
 
 ### A write that fails, a closed pipe, memory

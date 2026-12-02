@@ -1,7 +1,7 @@
 # Product Decision: CLI behaviour outside the search results
 
 - Decision ID: `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES`
-- Version: 1.43 (pending: the Owner's review of exception 14 and of exception 12's prefixes, line NW2's pull request)
+- Version: 1.44 (pending: the Owner's review of exception 14 and of exception 12's prefixes, line NW2's pull request)
 - Date: 2026-10-02 (1.0); 1.1 the same day (exception 5, Session S07+++b); 1.2 the same day
   (the timing of a closed pipe, exceptions 3 and 5, Session S07+++b); 1.3 2026-10-03
   (exception 6, a standard output closed at the start, Session S08b); 1.4 2026-10-05 (NCBI
@@ -111,15 +111,18 @@
   object at its end as NCBI's, its cost above dev accepted by the Owner, 2026-11-28 13:36 JST,
   verbatim 「Q-T8d-F=A」; makeblastdb's posts to a standard error that is a closed pipe end it there,
   line RG item T8c round 4, Owner-delegated, the same standing instruction; numbered after line RG
-  item T8b's 1.38, exception 16's 1.39 and line WW's 1.40, first 1.38);
-  1.42 2026-11-30 (exception 12: a message body that names NCBI's C++ Toolkit reads in LOSAT's
-  words, one table of NCBI's texts and LOSAT's; the Owner's answer Q-O3F-TAG = C of 2026-11-30;
-  line RG-F3 item TAG-A)
+  item T8b's 1.38, exception 16's 1.39 and line WW's 1.40, first 1.38); 1.42 2026-12-01 (exception
+  13 also for `blast_formatter -outfmt 17`, whose `@PG` line takes the `CL:` tag of the search
+  programs' SAM; line RG item F3, review R-5B-1 M-4; Owner-delegated, the same standing instruction,
+  recording `docs/decisions/OWNER_DECISIONS.md` entry 7 as 1.23 did);
   1.43 2026-12-01 (exception 2: with `-outfmt 11`, NCBI also puts the `-subject` thread warning and
   the reduced-threads warning in the archive's `messages`, and LOSAT does not; the Owner's answers of
   2026-12-01 21:54 JST, verbatim 「Q-PS-SUBTHR-ARCH=A」, and 2026-12-01 23:11 JST, verbatim
   「すべて推奨通り」 (question `Q-PS-REDUCED-ARCH`, option A, for the second warning); line PS;
-  numbered after line RG-F3 item TAG-A's 1.42)
+  numbered after line RG item F3's 1.42);
+  1.44 2026-11-30 (exception 12: a message body that names NCBI's C++ Toolkit reads in LOSAT's
+  words, one table of NCBI's texts and LOSAT's; the Owner's answer Q-O3F-TAG = C of 2026-11-30;
+  line RG-F3 item TAG-A; numbered after line PS's 1.43)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++ (E2g), on the items
   that the BLASTN inventory (`docs/evidence/losat_web_e2g/INVENTORY.tsv`, moved to a release
   asset on 2026-10-23: [ARCHIVED.md](../evidence/losat_web_e2g/ARCHIVED.md); actions `S08` and
@@ -725,7 +728,7 @@ BLAST+.
    error while it searches, where NCBI BLAST+ 2.17.0 shows none; the bar is cleared when the search
    of each query batch ends, and a standard error sent to a file or a pipe gets none of it.
 
-12. **Messages in LOSAT's words** (version 1.23, 2026-11-20; version 1.42, 2026-11-30, the names of
+12. **Messages in LOSAT's words** (version 1.23, 2026-11-20; version 1.44, 2026-11-30, the names of
    NCBI's C++ Toolkit in the message bodies). The Owner, 2026-11-20 (verbatim):
    「てかメッセージとかで「BLAST+のマニュアルを参照してください」とかNCBIの文言がそのまま出てきてるやつ、全部LOSATに直しといて」;
    the prefixes stayed (the Owner's 「すべて推奨通り」 to keeping `BLAST query/options error:` and its
@@ -749,7 +752,7 @@ BLAST+.
    - LOSAT's refusals say `the option -logfile` where they said `the NCBI C++ Toolkit option
      -logfile`, and LOSAT Web's notices no longer call the running program BLAST+.
    NCBI's diagnostic codes such as `(106.15)`, every error condition, exit status and search
-   result stay NCBI's, and so do the message bodies, except that since version 1.42 (the Owner,
+   result stay NCBI's, and so do the message bodies, except that since version 1.44 (the Owner,
    2026-11-30, verbatim: 「Q-O3F-TAG：C」, the option 「C 関数名を含む本文も LOSAT の言葉に書き直す
    （`CSeq_align::GetSeqRange(): Row is empty` など）」) a body that names NCBI's C++ Toolkit (a
    class, a function or method, a member, an enumerator, or a text of the C++ library) says it in
@@ -822,7 +825,8 @@ BLAST+.
    place of NCBI's `BLAST ... error:`; every other byte of the search results is unchanged.
 
 13. **SAM `@PG CL:`** (version 1.23, 2026-11-20, Owner-delegated, recording the decision of
-   2026-10-19, `docs/decisions/OWNER_DECISIONS.md` entry 7). BLASTN `-outfmt 17` writes in the
+   2026-10-19, `docs/decisions/OWNER_DECISIONS.md` entry 7; version 1.42, 2026-12-01,
+   `blast_formatter`). BLASTN `-outfmt 17` and `blast_formatter -outfmt 17` write in the
    `CL:` tag of the `@PG` line the command line LOSAT was run with, each argument (the program
    name first) followed by one space, as NCBI's `GetCmdlineArgs` writes its own
    (`LOSAT/src/cli.rs` `command_line_bytes`); a library call, which has no command line, writes no

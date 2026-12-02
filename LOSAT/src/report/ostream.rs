@@ -1559,16 +1559,27 @@ impl ReportStream {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:118-119
     /// The constructor of a formatter (`CBlastFormat`) whose report starts in `site`: the stream
-    /// set to throw on `badbit` (`exceptions`), which throws at once on a stream that failed before
-    /// (the application's `CATCH_ALL`: "BLAST failed to write output", exit status 6, at `finish`).
+    /// set to throw on `badbit` (`exceptions`), which throws at once on a stream that failed before,
+    /// NCBI's writes so far made first (the SAM records of the object before, written after its
+    /// formatter's end): the application's `CATCH_ALL`, "BLAST failed to write output", exit
+    /// status 6, at `finish`. Where the post flushes standard output first (`tied_posts`), that
+    /// flush's sentry sets `failbit` on the bad `cout`, which throws on `badbit` inside the post's
+    /// destructor: `std::terminate` (NCBI BLAST+ 2.17.0 `blast_formatter -outfmt 17` of an archive
+    /// of three objects, standard output `/dev/full`: exit status 134; with `-out /dev/full`: 6).
     pub(crate) fn begin_formatter(&self, site: Site) -> std::io::Result<()> {
         let mut core = lock(&self.0);
+        core.sync()?;
         core.change_site(site);
         core.throws = true;
         if core.bad {
-            core.failure.get_or_insert(Failure::Thrown {
-                posts: String::new(),
-            });
+            let failure = if core.tied_posts() {
+                Failure::Terminate
+            } else {
+                Failure::Thrown {
+                    posts: String::new(),
+                }
+            };
+            core.failure.get_or_insert(failure);
             return Err(write_failure());
         }
         Ok(())
@@ -2604,6 +2615,19 @@ impl<'a> NcbiOstream<'a> {
             report: Some(report),
             direct: None,
             hold: Some(Box::new(hold)),
+        }
+    }
+
+    /// blast_formatter's `-out` stream `stream` of one archive object (`blast_formatter`'s
+    /// `StreamOut`, the object's sink): it takes the bytes, and NCBI's regions and flushes in order
+    /// with them; its own `flush` holds (only NCBI's flushes reach the sink). No report stream of
+    /// NCBI's is behind it here: the sink is that stream.
+    pub(crate) fn formatter<H: ReportWrite + Clone + 'a>(stream: H) -> Self {
+        NcbiOstream {
+            out: Box::new(stream.clone()),
+            report: None,
+            direct: None,
+            hold: Some(Box::new(stream)),
         }
     }
 

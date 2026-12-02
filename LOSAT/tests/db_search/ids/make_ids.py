@@ -233,6 +233,11 @@ S's read gets S by the registry, not the lookup's O: M3); `prd_h1` (H1 with `gi|
 `ref|NP_100000.1|` whole and the other's first 70 letters, then Z: S's two PSSM reads load H1 and H2, whose blobs
 register `gi|8199` again in the read order, so Z's read gets the holder read last: review 2, M-A). `--heldread-only`
 builds only these.
+
+Assemblies whose contigs share a name (line DBID hr2c3; `make_contig_fasta.py`), version 5: `nctg_a.*`, `nctg_l.*`,
+`nctg_g.*`, `nctg_s.*`, `nctg_0t.*`, `nctg_m.*`, `nctg_mg.*`, `nctg_ms.*`, `nctg_0p.*` and `nctg_0pm.*` from the FASTA
+of the same names, each one record `lcl|contig_1` (other letters, longer and shorter sequences than `nctg_a`'s and
+`nctg_m`'s), searched as `-db "nctg_a nctg_l"` and so on. `--contig-only` builds only these.
 """
 import argparse
 import subprocess
@@ -501,6 +506,16 @@ def build_join(args: argparse.Namespace) -> None:
             f"DBLIST {names}\n")
 
 
+def build_contig(args: argparse.Namespace) -> None:
+    """Line DBID hr2c3: assemblies whose contigs share a name (`make_contig_fasta.py`), searched together."""
+    for name in ("nctg_a", "nctg_l", "nctg_g", "nctg_s", "nctg_0t", "nctg_m", "nctg_mg", "nctg_ms", "nctg_0p",
+                 "nctg_0pm"):
+        subprocess.run(
+            [str(args.ncbi_bin / "makeblastdb"), "-in", str(HERE / f"{name}.fna"), "-dbtype", "nucl", "-parse_seqids",
+             "-blastdb_version", "5", "-title", name, "-out", str(args.out / name)],
+            check=True, stdout=subprocess.DEVNULL)
+
+
 def build_heldread(args: argparse.Namespace) -> None:
     """Line DBID hr-3 (review 1, H1 and M3; review 2, M-A): psiblast's PSSM read that another sequence answers, and
     the run's record."""
@@ -546,6 +561,7 @@ def main() -> int:
     ap.add_argument("--pircase-only", action="store_true", help="build only the databases of line DBID pircase")
     ap.add_argument("--lru-only", action="store_true", help="build only the databases of line DBID hr-1 f1 (m_Ids LRU)")
     ap.add_argument("--heldread-only", action="store_true", help="build only the databases of line DBID hr-3")
+    ap.add_argument("--contig-only", action="store_true", help="build only the databases of line DBID hr2c3")
     args = ap.parse_args()
     if args.weak_only:
         build_weak(args)
@@ -594,6 +610,9 @@ def main() -> int:
         return 0
     if args.heldread_only:
         build_heldread(args)
+        return 0
+    if args.contig_only:
+        build_contig(args)
         return 0
     variants = [r for r in records(SEQID / "variants.fa") if r[1:].split()[0] not in DROPPED_VARIANTS]
     all_records = (records(SEQID / "prot_ids.fa") + records(SEQID / "prot_extra.fa") + variants

@@ -1737,3 +1737,152 @@ fn a_command_lines_side_file_is_written_in_pieces_with_or_without_the_searchs_st
     write_side_document(&mut side.clone(), &document, pieces, false, None).unwrap();
     assert_eq!(*lock(&side.0), [(false, document.len())]);
 }
+
+/// `Core::insert_write_ends` (direct LEB128 walk) and `Core::insert_cut_run` (with `room` skip)
+/// make the exact same device writes as calling `write_all` / `put` one by one on `ReportStream`,
+/// across every `NcbiStdio` mode, multi-byte LEB128 deltas, boundary crossings, `Cut::Put`, and
+/// mid-run device failure.
+#[test]
+fn insert_write_ends_and_room_skip_match_serial_writes_across_stdio_modes() {
+    use std::io::Write;
+    let modes = [
+        NcbiStdio::File,
+        NcbiStdio::Cout {
+            block: 4096,
+            lines: false,
+        },
+        NcbiStdio::Cout {
+            block: 1024,
+            lines: true,
+        },
+        NcbiStdio::Cout {
+            block: 16,
+            lines: false,
+        },
+        NcbiStdio::Cout {
+            block: 16,
+            lines: true,
+        },
+    ];
+    // Mix of tiny tabular-like fields, newlines, LEB128 boundaries (127, 128, 16_384), and
+    // lengths that hit File (8191) and Cout (4096 / 1024 / 16) boundaries cleanly.
+    let mut chunks: Vec<Vec<u8>> = Vec::new();
+    for (idx, &len) in [
+        3usize, 1, 7, 1, 12, 1, 127, 128, 0, 4095, 1, 1, 4096, 8190, 1, 1, 8191, 8192, 16_384, 5,
+    ]
+    .iter()
+    .enumerate()
+    {
+        let mut v = vec![b'a' + (idx % 26) as u8; len];
+        if idx % 3 == 0 && !v.is_empty() {
+            *v.last_mut().unwrap() = b'\n';
+        }
+        chunks.push(v);
+    }
+    // Many short writes (~200 writes of 1..15 B) so the room-skip loop spans multiple blocks.
+    for i in 0..250usize {
+        let len = (i % 15) + 1;
+        let mut v = vec![b'0' + (i % 10) as u8; len];
+        if i % 11 == 0 {
+            v[len / 2] = b'\n';
+        }
+        chunks.push(v);
+    }
+    let scripts: [&[Option<usize>]; 2] = [&[], &[Some(usize::MAX), None]];
+    for stream in modes {
+        for script in scripts {
+            // 1. Reference: serial write_all directly to ReportStream.
+            let (dev_ref, calls_ref) = Recorder::new(script);
+            let mut r_ref = report_over(dev_ref, stream);
+            let res_ref = chunks.iter().try_for_each(|c| r_ref.write_all(c));
+            let res_ref_ok = res_ref.is_ok();
+            drop(r_ref);
+
+            // 2. Direct LEB128 walk: CutBuffer::of_writes -> write_to (insert_write_ends).
+            let (dev_we, calls_we) = Recorder::new(script);
+            let mut r_we = report_over(dev_we, stream);
+            let mut buf_we = CutBuffer::of_writes(64);
+            for c in &chunks {
+                buf_we.write_all(c).unwrap();
+            }
+            let res_we_ok = buf_we.write_to(&mut r_we).is_ok();
+            drop(r_we);
+
+            // 3. Expanded cuts: into_parts -> CutCursor::write (insert_cut_run with room skip).
+            let (dev_cr, calls_cr) = Recorder::new(script);
+            let mut r_cr = report_over(dev_cr, stream);
+            let mut buf_cr = CutBuffer::of_writes(64);
+            for c in &chunks {
+                buf_cr.write_all(c).unwrap();
+            }
+            let (bytes, cuts) = buf_cr.into_parts();
+            let res_cr_ok = cuts
+                .cursor()
+                .write(&mut r_cr, &bytes, 0, bytes.len())
+                .is_ok();
+            drop(r_cr);
+
+            assert_eq!(
+                res_we_ok, res_ref_ok,
+                "{stream:?} script={script:?} write_ends ok"
+            );
+            assert_eq!(
+                res_cr_ok, res_ref_ok,
+                "{stream:?} script={script:?} cut_run ok"
+            );
+            assert_eq!(
+                *lock(&calls_we),
+                *lock(&calls_ref),
+                "{stream:?} script={script:?} write_ends calls"
+            );
+            assert_eq!(
+                *lock(&calls_cr),
+                *lock(&calls_ref),
+                "{stream:?} script={script:?} cut_run calls"
+            );
+        }
+    }
+    // Also verify `Cut::Put` at exact File (8190/8191) and Cout (4095/4096) boundaries in
+    // `insert_cut_run`.
+    for stream in [
+        NcbiStdio::File,
+        NcbiStdio::Cout {
+            block: 4096,
+            lines: false,
+        },
+    ] {
+        let fill = if stream == NcbiStdio::File {
+            8190
+        } else {
+            4095
+        };
+        let (dev_put_ref, calls_put_ref) = Recorder::new(&[]);
+        let r_put_ref = report_over(dev_put_ref, stream);
+        {
+            let mut core = lock(&r_put_ref.0);
+            core.insert(&vec![b'x'; fill]).unwrap();
+            for _ in 0..2 {
+                core.put(b"\n").unwrap();
+            }
+            core.insert(b"tail").unwrap();
+        }
+        drop(r_put_ref);
+
+        let (dev_put, calls_put) = Recorder::new(&[]);
+        let mut r_put = report_over(dev_put, stream);
+        let mut buf = CutBuffer::default();
+        buf.insertion(&vec![b'x'; fill]);
+        for _ in 0..2 {
+            buf.put(b'\n');
+        }
+        buf.insertion(b"tail");
+        buf.write_to(&mut r_put).unwrap();
+        drop(r_put);
+
+        assert_eq!(
+            *lock(&calls_put),
+            *lock(&calls_put_ref),
+            "{stream:?} put boundary"
+        );
+    }
+}

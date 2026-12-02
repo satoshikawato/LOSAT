@@ -507,6 +507,11 @@ impl crate::report::ostream::ReportWrite for StartFirst<'_> {
         self.emit()?;
         self.inner.insert_cut_run(report, from, cuts, to)
     }
+
+    fn insert_write_ends(&mut self, report: &[u8], deltas: &[u8]) -> std::io::Result<()> {
+        self.emit()?;
+        self.inner.insert_write_ends(report, deltas)
+    }
 }
 
 /// Makes the names of the subjects with hits in `hit_lists` (`SubjectNameCache::get`): a title that

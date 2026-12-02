@@ -643,12 +643,15 @@ impl<'a> ReadCursor<'a> {
 /// the serial writer reads each, and the subject; `QueryWarnings::subject_read`): `write_hit_posts`
 /// of those marks alone (no texts of the writer's own).
 pub fn write_marked(
-    part: crate::report::ostream::CutBuffer,
+    mut part: crate::report::ostream::CutBuffer,
     reads: &[(usize, u32)],
     query: usize,
     writer: &mut dyn crate::report::ostream::ReportWrite,
     warnings: Option<&mut QueryWarnings<'_>>,
 ) -> io::Result<()> {
+    if reads.is_empty() {
+        return part.write_to(writer);
+    }
     let (bytes, cuts) = part.into_parts();
     match warnings {
         Some(warnings) => {

@@ -11,6 +11,8 @@ pub mod app;
 // NCBI objtools/readers/aln_reader.cpp, alnread.cpp, aln_formatguess.cpp: the alignment reader
 // of psiblast's `-in_msa`.
 pub(crate) mod aln_reader;
+// NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:253-304: the one loop over a run's query batches.
+pub(crate) mod batch_run;
 pub mod compressed;
 pub(crate) mod title_parser;
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp (s_GetTaxIDList): the taxid options of a database search.

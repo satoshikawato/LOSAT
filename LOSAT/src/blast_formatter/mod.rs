@@ -53,7 +53,7 @@ pub(crate) fn description() -> &'static str {
 /// its `-xmlhelp` XML, `ncbi_xmlhelp/blast_formatter.xml`; `CDebugArgs` adds nothing to a release
 /// build) and no prefix on its diagnostics (its `Run` sets none: `Warning: ...`, line RG item F3
 /// probe P2.002).
-static TOOL: Tool = Tool {
+pub(crate) static TOOL: Tool = Tool {
     program: "blast_formatter",
     refusal_name: PROGRAM,
     help: HELP,

@@ -184,17 +184,30 @@ const MIXED_ALTERNATIVES: &str =
      show that NCBI BLAST+ meets an id of the shown type first (NCBI BLAST+ \
      prints the type of the first one it meets)";
 
+/// Records `alt` in `families` under `family`, tracking the first alternative seen and whether
+/// more than one alternative was seen for that family.
+fn record_family_alternative(
+    families: &mut FxHashMap<PackedGenbankFamily, (u8, bool)>,
+    family: PackedGenbankFamily,
+    alt: u8,
+) {
+    families
+        .entry(family)
+        .and_modify(|(first, mixed)| *mixed |= *first != alt)
+        .or_insert((alt, false));
+}
+
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:810-816, 825-880, 1161-1185
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:509-566
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:658-698
 /// Refuses rows whose `qseqid` or `sseqid`, or `sallseqid` of a subject without definition lines,
-/// show (`shown`) a GenBank, EMBL or DDBJ id that packs, where the run's ids (`met`) hold its
-/// family (`packed_genbank_family`: its accession's prefix and digit count as `ParseAcc` packs
-/// them, and its version) under two of those three alternatives, unless LOSAT knows that the first
-/// id of the family that NCBI BLAST+ makes a handle of has the shown id's alternative. NCBI keeps
-/// one record of each family, whatever the alternative, made by that first id, and prints its
-/// alternative for every id of the family that it prints from a handle: `SetQueryId` and
-/// `SetSubjectId`, and `x_SetSubjectIds` for a subject whose Bioseq has no
+/// show (`shown_families`) a GenBank, EMBL or DDBJ id that packs, where the run's ids
+/// (`met_families`) hold its family (`packed_genbank_family`: its accession's prefix and digit
+/// count as `ParseAcc` packs them, and its version) under two of those three alternatives, unless
+/// LOSAT knows that the first id of the family that NCBI BLAST+ makes a handle of has the shown
+/// id's alternative. NCBI keeps one record of each family, whatever the alternative, made by that
+/// first id, and prints its alternative for every id of the family that it prints from a handle:
+/// `SetQueryId` and `SetSubjectId`, and `x_SetSubjectIds` for a subject whose Bioseq has no
 /// `Blast-def-line-set` (a `-subject` Bioseq, a query Bioseq). `sallseqid` of a database
 /// sequence prints its definition lines' ids as they are, as LOSAT does.
 ///
@@ -202,29 +215,16 @@ const MIXED_ALTERNATIVES: &str =
 /// group that holds an id of the family gives its alternative where `decides` is set and its ids
 /// of the family have one alternative; else (LOSAT does not model the order inside the group, or
 /// what comes after the last group) the family stays undecided.
-#[cfg(test)]
-fn refuse_mixed_alternatives<'i>(
-    met: impl IntoIterator<Item = &'i ParsedSeqId>,
-    order: &[(bool, Vec<&'i ParsedSeqId>)],
-    shown: impl IntoIterator<Item = &'i ParsedSeqId>,
+fn decide_mixed_alternatives(
+    shown_families: &FxHashMap<PackedGenbankFamily, (u8, bool)>,
+    met_families: &FxHashMap<PackedGenbankFamily, (u8, bool)>,
+    order: &[(bool, Vec<&ParsedSeqId>)],
 ) -> Result<()> {
-    let mut families: FxHashMap<PackedGenbankFamily, (u8, bool)> = FxHashMap::default();
-    for id in met {
-        if let Some(key) = packed_genbank_family(id) {
-            let alternative = id.alternative();
-            families
-                .entry(key)
-                .and_modify(|(first, mixed)| *mixed |= *first != alternative)
-                .or_insert((alternative, false));
-        }
-    }
-    for id in shown {
-        if let Some(key) = packed_genbank_family(id) {
-            if families.get(&key).is_some_and(|&(_, mixed)| mixed)
-                && first_alternative_of(order, key) != Some(id.alternative())
-            {
-                return Err(refused(MIXED_ALTERNATIVES));
-            }
+    for (&family, &(shown_alt, multi_shown)) in shown_families {
+        if met_families.get(&family).is_some_and(|&(_, mixed)| mixed)
+            && (multi_shown || first_alternative_of(order, family) != Some(shown_alt))
+        {
+            return Err(refused(MIXED_ALTERNATIVES));
         }
     }
     Ok(())
@@ -291,7 +291,7 @@ fn source_ids<'s>(
 
 /// Checks whether any printed `qseqid`, `sseqid` or non-database `sallseqid` shows a packed
 /// GenBank, EMBL or DDBJ family that this run meets under two alternatives without a proven
-/// first-met alternative (`refuse_mixed_alternatives`), and records any packed GenBank, EMBL or
+/// first-met alternative (`decide_mixed_alternatives`), and records any packed GenBank, EMBL or
 /// DDBJ ids met in this object for later objects (`LoaderRun::note_met_gb`).
 fn check_mixed_alternatives(
     inputs: &ObjectInputs<'_>,
@@ -316,11 +316,7 @@ fn check_mixed_alternatives(
     let mut shown_families: FxHashMap<PackedGenbankFamily, (u8, bool)> = FxHashMap::default();
     let mut record_shown = |id: &ParsedSeqId| {
         if let Some(family) = packed_genbank_family(id) {
-            let alt = id.alternative();
-            shown_families
-                .entry(family)
-                .and_modify(|(first, multi)| *multi |= *first != alt)
-                .or_insert((alt, false));
+            record_family_alternative(&mut shown_families, family, id.alternative());
         }
     };
     if spec.has(TabularField::QuerySeqId) {
@@ -350,11 +346,7 @@ fn check_mixed_alternatives(
     let mut visit_met = |id: &ParsedSeqId| {
         if let Some(family) = packed_genbank_family(id) {
             if shown_families.contains_key(&family) {
-                let alt = id.alternative();
-                met_families
-                    .entry(family)
-                    .and_modify(|(first, mixed)| *mixed |= *first != alt)
-                    .or_insert((alt, false));
+                record_family_alternative(&mut met_families, family, id.alternative());
             }
             if track_loads {
                 inputs.loaders.note_met_gb(family, id);
@@ -422,14 +414,7 @@ fn check_mixed_alternatives(
         let location = queries.first().and_then(|query| query.location.as_ref());
         order.push((true, location.into_iter().collect()));
     }
-    for (&family, &(shown_alt, multi_shown)) in &shown_families {
-        if met_families.get(&family).is_some_and(|&(_, mixed)| mixed)
-            && (multi_shown || first_alternative_of(&order, family) != Some(shown_alt))
-        {
-            return Err(refused(MIXED_ALTERNATIVES));
-        }
-    }
-    Ok(())
+    decide_mixed_alternatives(&shown_families, &met_families, &order)
 }
 
 /// The refusal of a form that the tabular formats do not write yet.
@@ -1009,6 +994,27 @@ enum PendingLoad {
     Ids(Vec<ParsedSeqId>),
 }
 
+impl PendingLoad {
+    /// Calls `visit` on each Seq-id registered by this load.
+    fn visit_ids(&self, mut visit: impl FnMut(&ParsedSeqId)) {
+        match self {
+            PendingLoad::Subject(subject) => {
+                for line in subject.deflines() {
+                    for id in &line.ids {
+                        visit(id);
+                    }
+                }
+            }
+            #[cfg(test)]
+            PendingLoad::Ids(ids) => {
+                for id in ids {
+                    visit(id);
+                }
+            }
+        }
+    }
+}
+
 /// The refusal of an id whose sequence an earlier load decides (`LoaderRun::resolve`).
 const LOADED_BEFORE: &str = "an id of a later object of the archive whose sequence in the \
      database may be another than the one an earlier load left for it, where NCBI BLAST+ \
@@ -1068,6 +1074,50 @@ impl LoaderState {
         }
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:186
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:98-110
+    /// Whether `slot`'s handle map has held at least `MAP_HANDLES` distinct handles, counting
+    /// both earlier handles (`handles[slot]`) and this object's deferred `pending_loads` for
+    /// `slot` (each `(slot, oid)` once, matching `flush_pending`).
+    fn slot_at_handle_limit(&self, slot: usize) -> bool {
+        let (keyed, unkeyed) = &self.handles[slot];
+        let mut total = keyed.len() + unkeyed;
+        if total >= MAP_HANDLES {
+            return true;
+        }
+        if self.pending_loads.is_empty() {
+            return false;
+        }
+        let mut seen_oids: FxHashSet<u32> = FxHashSet::default();
+        let mut extra_keys: FxHashSet<FoundKey> = FxHashSet::default();
+        for (load_slot, oid, load) in &self.pending_loads {
+            if *load_slot != slot || !seen_oids.insert(*oid) {
+                continue;
+            }
+            let mut reached = false;
+            load.visit_ids(|id| {
+                if reached {
+                    return;
+                }
+                match FoundKey::of(id) {
+                    Some(key) => {
+                        if !keyed.contains(&key) && extra_keys.insert(key) {
+                            total += 1;
+                        }
+                    }
+                    None => total += 1,
+                }
+                if total >= MAP_HANDLES {
+                    reached = true;
+                }
+            });
+            if reached {
+                return true;
+            }
+        }
+        false
+    }
+
     fn flush_pending(&mut self) {
         if self.pending_loads.is_empty()
             && self.pending_handles.is_empty()
@@ -1089,7 +1139,7 @@ impl LoaderState {
             if !loaded_oids.insert((slot, oid)) {
                 continue;
             }
-            let mut register_id = |id: &ParsedSeqId| {
+            load.visit_ids(|id| {
                 let key = FoundKey::of(id);
                 self.note_handle_slot(slot, key.clone());
                 if let Some(key) = key {
@@ -1100,22 +1150,7 @@ impl LoaderState {
                         loaded_gb.insert(family);
                     }
                 }
-            };
-            match &load {
-                PendingLoad::Subject(subject) => {
-                    for line in subject.deflines() {
-                        for id in &line.ids {
-                            register_id(id);
-                        }
-                    }
-                }
-                #[cfg(test)]
-                PendingLoad::Ids(ids) => {
-                    for id in ids {
-                        register_id(id);
-                    }
-                }
-            }
+            });
         }
         if track_met && !loaded_gb.is_empty() {
             for (family, id) in pending_met {
@@ -1144,7 +1179,7 @@ impl LoaderState {
 /// of an id that a load registered gives that load's OID (`resolve`); from 1000 on, a lookup is
 /// refused where the load's OID is not the database's own answer, and LOSAT does not model the
 /// data source's cache of 10 blobs. The families that the earlier loads met come first in an
-/// order that LOSAT does not decide (`refuse_mixed_alternatives`). An object without a database
+/// order that LOSAT does not decide (`decide_mixed_alternatives`). An object without a database
 /// adds nothing.
 #[derive(Default)]
 pub(super) struct LoaderRun {
@@ -1220,8 +1255,7 @@ impl LoaderRun {
             }
             return Ok(None);
         };
-        let (keyed, unkeyed) = &state.handles[slot];
-        if Some(registered) == found || keyed.len() + unkeyed < MAP_HANDLES {
+        if Some(registered) == found || !state.slot_at_handle_limit(slot) {
             Ok(Some(registered))
         } else {
             Err(refused_in(format, LOADED_BEFORE))

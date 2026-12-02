@@ -179,7 +179,21 @@ fn a_shown_id_whose_family_the_run_meets_under_two_types_is_refused() {
     assert!(!one_handle(&gb, &gb_2) && !one_handle(&emb, &emb_14));
     let refuse =
         |met: &[&ParsedSeqId], order: &[(bool, Vec<&ParsedSeqId>)], shown: &[&ParsedSeqId]| {
-            refuse_mixed_alternatives(met.iter().copied(), order, shown.iter().copied()).is_err()
+            let mut shown_families = rustc_hash::FxHashMap::default();
+            for id in shown {
+                if let Some(family) = packed_genbank_family(id) {
+                    record_family_alternative(&mut shown_families, family, id.alternative());
+                }
+            }
+            let mut met_families = rustc_hash::FxHashMap::default();
+            for id in met {
+                if let Some(family) = packed_genbank_family(id) {
+                    if shown_families.contains_key(&family) {
+                        record_family_alternative(&mut met_families, family, id.alternative());
+                    }
+                }
+            }
+            decide_mixed_alternatives(&shown_families, &met_families, order).is_err()
         };
     // One alternative of each family: nothing is refused.
     assert!(!refuse(&[&gb, &gb_2, &gi], &[], &[&gb, &gb_2]));
@@ -194,6 +208,7 @@ fn a_shown_id_whose_family_the_run_meets_under_two_types_is_refused() {
     let gb_first = [(true, vec![&gi]), (true, vec![&gb]), (true, vec![&emb])];
     assert!(!refuse(&[&gb, &emb], &gb_first, &[&gb]));
     assert!(refuse(&[&gb, &emb], &gb_first, &[&emb_14]));
+    assert!(refuse(&[&gb, &emb], &gb_first, &[&gb, &emb]));
     assert!(refuse(&[&gb, &emb], &[(true, vec![&gb, &emb])], &[&gb]));
     assert!(refuse(
         &[&gb, &emb],
@@ -470,4 +485,53 @@ fn loader_run_defers_indexing_until_next_object_and_tracks_gb_families() {
     );
     assert_eq!(run.state.borrow().handles[0].1, 1);
     assert_eq!(run.earlier_families(), vec![gb, emb]);
+}
+
+#[test]
+fn current_object_loads_count_toward_map_handles_before_next_object() {
+    let format = super::super::refusals::TABULAR_FORMATS;
+    let gi = |n: i64| ParsedSeqId::Gi(n);
+    let database: LoaderDatabase = (b"db".to_vec(), false);
+    let other_db: LoaderDatabase = (b"db".to_vec(), true);
+    let two = gi(900012);
+
+    // Same-object probe: object 1 registers gi|900012 at OID 7; object 2 loads MAP_HANDLES
+    // distinct sequences; a lookup of gi|900012 with a differing database OID in the SAME object
+    // (before next_object) must be refused, while an agreeing lookup still succeeds.
+    let run = LoaderRun::default();
+    run.note_load_in(&database, 7, [&two]);
+    run.next_object();
+    for n in 0..MAP_HANDLES as i64 {
+        run.note_load_in(&database, 100 + n as u32, [&gi(1_000_000 + n)]);
+    }
+    assert_eq!(
+        run.resolve_in(&database, &two, Some(7), format).ok(),
+        Some(Some(7))
+    );
+    assert!(run.resolve_in(&database, &two, Some(5), format).is_err());
+    assert!(run.resolve_in(&database, &two, None, format).is_err());
+
+    // Exact boundary: 1 earlier handle + (MAP_HANDLES - 2) new pending handles = 999 (< 1000).
+    // Duplicate OID in the same object, already-registered keys, and loads in another database
+    // do not inflate the count; one more distinct keyed or unkeyed handle crosses MAP_HANDLES.
+    let boundary = LoaderRun::default();
+    boundary.note_load_in(&database, 7, [&two]);
+    boundary.next_object();
+    for n in 0..(MAP_HANDLES as i64 - 2) {
+        boundary.note_load_in(&database, 100 + n as u32, [&gi(2_000_000 + n)]);
+    }
+    // Duplicate OID 100 (ignored by scope), duplicate key `two`, and another database slot.
+    boundary.note_load_in(&database, 100, [&gi(8_000_000)]);
+    boundary.note_load_in(&database, 5_000, [&two]);
+    boundary.note_load_in(&other_db, 1, [&gi(9_000_000)]);
+    assert_eq!(
+        boundary.resolve_in(&database, &two, Some(5), format).ok(),
+        Some(Some(7))
+    );
+    // One unkeyed handle in a new OID reaches MAP_HANDLES.
+    let nameless = ParsedSeqId::Genbank(crate::seqid::model::TextseqId::default());
+    boundary.note_load_in(&database, 6_000, [&nameless]);
+    assert!(boundary
+        .resolve_in(&database, &two, Some(5), format)
+        .is_err());
 }

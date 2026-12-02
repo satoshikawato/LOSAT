@@ -194,14 +194,17 @@ pub(crate) fn open_database(
 /// (`LOG_POST` at the warning level: the text alone; `ERR_POST`: `Warning: [<app>] <text>`,
 /// the running application `app` in lower case as `SetDiagPostPrefix` names it (the program's
 /// own, or that of a command line that runs another program's strategy); an `ERR_POST` of an
-/// error before a throw: `Error: [<app>] <text>`), before an error too.
+/// error before a throw: `Error: [<app>] <text>`), before an error too. The lines that NCBI's
+/// reads of the alias files' id lists insert into `cerr` (`SeqDb::take_cerr`) go there too,
+/// never among the archive's messages (`RunDiagnostics::cerr`).
 ///
 /// The one owner of the order of a search database's errors, which is NCBI's (probes p4c_e*,
 /// p4c_f2 of line RG D1a-2): the alias files' tree and ranges (`open_database`), the list, the
 /// alias files' counts (`SeqDb::check_alias_values`), the id of a database mask (`mask`, BLASTN's
 /// `-db_soft_mask` / `-db_hard_mask`: `DbMaskOption::validate_at_open`), the formatter's
 /// reopening of each name (`SeqDb::read_name_records`), then the first headers (`check_seqids`,
-/// whose answer it returns: whether the database has parsed Seq-ids). A version 5 list that mixes
+/// whose answer it returns: whether the database has parsed Seq-ids; the reopening's lines where
+/// a formatter makes it, `formatter`). A version 5 list that mixes
 /// files with and without the accession table opens as in NCBI: the lookup of a parsed Seq-id
 /// fails only where a report or the prefetch looks it up (`FoundInstead::Failed`).
 pub(crate) fn restrict_database(
@@ -209,14 +212,23 @@ pub(crate) fn restrict_database(
     name: &[u8],
     list: Option<&crate::seqdb::DbList>,
     mask: Option<&crate::blastinput::db_mask::DbMaskOption>,
-    diagnostics: &mut dyn std::io::Write,
+    diagnostics: &mut crate::report::archive::RunDiagnostics<'_>,
     settings: &ApplicationSettings,
     program: &str,
     app: &str,
+    formatter: bool,
 ) -> Result<bool> {
     if let Some(list) = list {
         apply_list(db, list, diagnostics, program, app)?;
     }
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:109-124
+    // The build of the search's OID list in its constructor (a list, or alias files that scan
+    // the totals) reads the alias files' id lists after the list's posts (`CSeqDBGiListSet`)
+    // and before the walks of the counts: its `cerr` lines (`SeqDb::take_cerr`; probe O4 of
+    // line RG-F3). Where the constructor does not build the list (alias files whose `NSEQ` and
+    // `LENGTH` cover their lists, no list), the lines wait for the search's first request of
+    // OIDs (`search_start_posts`).
+    write_cerr_lines(diagnostics, db.take_cerr())?;
     // NCBI's `CSeqDB` of the search meets the errors of the alias files' counts after the
     // list (`SeqDb::check_alias_values`); its formatter then opens each name of the list again
     // without it, before the search (`pairwise_database`), and meets the others there.
@@ -226,18 +238,172 @@ pub(crate) fn restrict_database(
     if let Some(mask) = mask {
         mask.validate_at_open(db, name, db.seqtype() == SeqType::Nucleotide, program)?;
     }
-    db.read_name_records(name, mask.is_some())
-        .map_err(|error| database_error(error, program))?;
+    // The formatter's opening of each name builds its own OID list where its alias files scan
+    // the totals: its lines, before its error too (`SeqDb::take_name_cerr`). A search without a
+    // formatter (`formatter`: deltablast's domain search, `CDeltaBlast::x_FindDomainHits`) writes
+    // none (probe O4-6 of line RG-F3).
+    let read = db.read_name_records(name, mask.is_some());
+    let lines = db.take_name_cerr();
+    if formatter {
+        write_cerr_lines(diagnostics, lines)?;
+    }
+    read.map_err(|error| database_error(error, program))?;
     // A database with parsed Seq-ids is read (line DBID), unless a variable changes NCBI's choice
     // of its Seq-ids.
     check_seqids(db, settings, program)
+}
+
+/// Writes the lines `lines` that NCBI's reads of a database's alias files insert into `cerr`
+/// (`SeqDb::take_cerr`, `SeqDb::take_name_cerr`), in their order: on the diagnostics stream,
+/// never among the archive's messages (`RunDiagnostics::cerr`).
+pub(crate) fn write_cerr_lines(
+    diagnostics: &mut crate::report::archive::RunDiagnostics<'_>,
+    lines: Vec<Vec<u8>>,
+) -> std::io::Result<()> {
+    lines.iter().try_for_each(|line| diagnostics.cerr(line))
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
+/// The posts of a search's first request of its database's OIDs (`GetNextOIDChunk`): where the
+/// database's constructor did not build its OID list (alias files whose `NSEQ` and `LENGTH`
+/// cover their id lists, no list), NCBI builds it there and writes the lines of the alias files'
+/// id lists to its standard error stream (`SeqDb::take_search_cerr`; once: later requests write none). NCBI
+/// makes the request in the search of the run's first searched batch, after the reader's
+/// messages of the batch and its search strategy request, before the batch's search writes
+/// anything (probe `bp.g4_sqffn.bad.6` of line RG-F3, item O-4): the one place each program
+/// puts them is among the posts of that batch's start, after its request's
+/// (`query_warnings::query_posts`, or the program's batch posts), never in the archive's
+/// messages (`Posts::cerr`). Empty where the constructor wrote them (`restrict_database`).
+pub(crate) fn search_start_posts(db: &SeqDb) -> crate::report::diag_log::Posts {
+    crate::report::diag_log::Posts::cerr(db.take_search_cerr())
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:177-208
+/// The search start's posts (`search_start_posts`) of a query batch whose search NCBI makes or
+/// not (`searched`): NCBI does not search a batch without a valid context (`CheckInternalData`:
+/// invalid queries only), so its search makes no request of the OIDs. The lines then wait for
+/// the first batch it searches, and none come where it searches none (probe12 of line RG-F3,
+/// item O-4: X-only or N-only queries). The one rule of every program, which knows `searched`
+/// after the batch's search: the program puts the posts where the search start's go.
+pub(crate) fn batch_search_start(db: &SeqDb, searched: bool) -> crate::report::diag_log::Posts {
+    match searched {
+        true => search_start_posts(db),
+        false => crate::report::diag_log::Posts::new(),
+    }
+}
+
+/// [`batch_search_start`] of a call that knows its batches before it writes their posts
+/// (`batches`: each batch's first query and whether NCBI searches it, in order): the first query
+/// of the first batch NCBI searches with the posts; none where it searches none.
+pub(crate) fn first_search_start(
+    db: &SeqDb,
+    batches: impl IntoIterator<Item = (usize, bool)>,
+) -> Option<(usize, crate::report::diag_log::Posts)> {
+    let (first, searched) = batches.into_iter().find(|&(_, searched)| searched)?;
+    Some((first, batch_search_start(db, searched)))
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:250-262
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:374-386
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:727-753
+/// The posts of the alias files' id lists of one query batch of an RPS search (rpsblast,
+/// rpstblastn), where NCBI writes them (probes O4-5 and O4-6 of line RG-F3), in place of
+/// `search_start_posts` ([`rps_batch_posts`]); none for the other programs (`Default`).
+#[derive(Default)]
+pub(crate) struct RpsBatchPosts {
+    /// The lines of the batch's RPS search's database (`CLocalRPSBlast::Run`,
+    /// `s_RunLocalRpsSearch`: the database opened again, without a list, `SeqDb::reopen_cerr`)
+    /// where its constructor builds the OID list: at the batch's search start, after the batch's
+    /// reader messages and request posts.
+    pub(crate) start: crate::report::diag_log::Posts,
+    /// Its lines where its first use of the list builds it: where the batch has a hit (the
+    /// search reads the subjects' Seq-ids), after the batch's search, before the reads of its
+    /// titles.
+    pub(crate) read: crate::report::diag_log::Posts,
+    /// The lines of the run's database (`open_database`'s, the scope's), which the RPS search
+    /// does not ask for OIDs: where its open did not build the list, at the first batch whose
+    /// subjects the scope reads ([`rps_scope_reads`]), before the batch's prefetch's own posts
+    /// (once, `SeqDb::take_search_cerr`).
+    pub(crate) scope: crate::report::diag_log::Posts,
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262 (cited at
+// `search_start_posts`)
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:727-753 (cited at
+// `PrefetchFormat`)
+/// Whether the scope of an RPS search (the run's database, rpsblast's and rpstblastn's, or the
+/// domain database of deltablast's `-show_domain_hits`) reads a subject of a query batch with
+/// `seq_aligns` Seq-aligns, where its first read builds the OID list that its open did not
+/// ([`RpsBatchPosts::scope`], `DomainFormatter::scope_posts`): the batch has a hit and its
+/// prefetch reads the subjects (`loads`, [`BatchLoads::Prefetched`]), or where the prefetch is
+/// off, a row of the first format's reports reads one (`reads` of the rows,
+/// [`BatchLoads::Read`]); none where no row reads (the Seq-annots and the archive,
+/// [`PrefetchFormat::report_rows`]). The one rule of the RPS programs (probe O4-8 of line RG-F3,
+/// `PRE_FETCH_SEQS_LIMIT=1`: rpsblast's outfmt 0, 5, 6 and 7 read, `6 qseqid qstart`, 8 and 11
+/// not; rpstblastn's outfmt 0 reads, 8 and `6 qseqid qstart` not; deltablast's domain section
+/// as rpsblast's).
+pub(crate) fn rps_scope_reads(
+    seq_aligns: usize,
+    loads: BatchLoads,
+    reads: impl FnOnce(crate::report::tabular::SubjectFetch) -> bool,
+) -> bool {
+    seq_aligns > 0
+        && match loads {
+            BatchLoads::Prefetched => true,
+            BatchLoads::Read(crate::report::tabular::SubjectFetch::Never) => false,
+            BatchLoads::Read(rows) => reads(rows),
+        }
+}
+
+impl RpsBatchPosts {
+    /// The posts of the batch's RPS search, `start` then `read`, for an engine that writes them
+    /// in one place (blastp's: the batch's posts after its request), and `scope`.
+    pub(crate) fn joined(
+        self,
+    ) -> (
+        crate::report::diag_log::Posts,
+        crate::report::diag_log::Posts,
+    ) {
+        let mut search = self.start;
+        search.append(&self.read);
+        (search, self.scope)
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:250-262
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:374-386
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:727-753
+/// The one owner of the RPS batch lines ([`RpsBatchPosts`]) of a batch whose results have a hit
+/// where `hits` (a Seq-align) and whose subjects the scope reads where `scope_reads`
+/// ([`rps_scope_reads`]: its prefetch, or the rows of its reports where the prefetch is off; an
+/// archive reads none): NCBI's RPS search of each batch opens the database again; the run's
+/// database builds its list, where it did not at its open, at the first read of a subject of a
+/// batch with hits. `scope` is taken (later calls give none); a call with neither
+/// (`false, false`) takes nothing, for `start` alone.
+pub(crate) fn rps_batch_posts(db: &SeqDb, hits: bool, scope_reads: bool) -> RpsBatchPosts {
+    let reopen = db.reopen_cerr();
+    let read = if reopen.at_open {
+        Vec::new()
+    } else {
+        reopen.lines_if(hits)
+    };
+    let scope = if hits && scope_reads {
+        db.take_search_cerr()
+    } else {
+        Vec::new()
+    };
+    RpsBatchPosts {
+        start: crate::report::diag_log::Posts::cerr(reopen.lines_if(false)),
+        read: crate::report::diag_log::Posts::cerr(read),
+        scope: crate::report::diag_log::Posts::cerr(scope),
+    }
 }
 
 /// `restrict_database` with a list.
 fn apply_list(
     db: &mut SeqDb,
     list: &crate::seqdb::DbList,
-    diagnostics: &mut dyn std::io::Write,
+    diagnostics: &mut crate::report::archive::RunDiagnostics<'_>,
     program: &str,
     app: &str,
 ) -> Result<()> {
@@ -245,7 +411,13 @@ fn apply_list(
     let restricted = db.restrict(list, &mut warnings);
     let prefix = app.to_ascii_lowercase();
     for warning in warnings {
-        diagnostics.write_all(&list_warning_line(warning, Some(&prefix)))?;
+        // Each is a post of NCBI's diagnostics handler: one message of the archive, of the
+        // post's severity (`ListWarning`: an `Error` at the default severity, the rest warnings).
+        let severity = match warning {
+            crate::seqdb::ListWarning::Error(_) => crate::report::diag_log::ERROR,
+            _ => crate::report::diag_log::WARNING,
+        };
+        diagnostics.post(severity, &list_warning_line(warning, Some(&prefix)))?;
     }
     restricted.map_err(|error| database_error(error, program))
 }
@@ -1531,7 +1703,7 @@ pub(crate) fn pairwise_database_masked(
             "one masking algorithm per name of the -db list"
         );
     }
-    PairwiseDatabase::new(
+    let mut database = PairwiseDatabase::new(
         records
             .iter()
             .enumerate()
@@ -1557,7 +1729,12 @@ pub(crate) fn pairwise_database_masked(
                 }
             })
             .collect(),
-    )
+    );
+    database.reopen_cerr = records
+        .iter()
+        .flat_map(|record| record.open_cerr.iter().cloned())
+        .collect();
+    database
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:513-522
@@ -2827,6 +3004,31 @@ impl PrefetchFormat {
     /// The format's number (`PrefetchFormat::of`).
     pub(crate) fn outfmt(self) -> i32 {
         self.outfmt
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1066-1133
+    /// Which rows of the format's reports read the subjects' Bioseqs, which NCBI's formatters
+    /// fetch one by one where a batch's prefetch does not run, of `rows` (a field list's
+    /// `TabularSpec::subject_fetch`, every row of the other formats): none of the Seq-annots (8, 9
+    /// and 12) and the archive (11), whose writers put the Seq-aligns as they are into the
+    /// Seq-annot (`x_WrapAlignmentInSeqAnnot`, after `PruneSeqalign`, which compares the
+    /// Seq-align ids) or the archive (`BlastBuildArchive`) and load no subject (review 5 of line
+    /// DBID pfoff-4, M1).
+    pub(crate) fn report_rows(
+        self,
+        rows: crate::report::tabular::SubjectFetch,
+    ) -> crate::report::tabular::SubjectFetch {
+        use crate::blastinput::app::output_format::{
+            ARCHIVE_FORMAT, ASN_BINARY, ASN_TEXT, JSON_SEQALIGN,
+        };
+        if matches!(
+            self.outfmt,
+            ASN_TEXT | ASN_BINARY | ARCHIVE_FORMAT | JSON_SEQALIGN
+        ) {
+            crate::report::tabular::SubjectFetch::Never
+        } else {
+            rows
+        }
     }
 
     /// Whether a batch's prefetch reads its Seq-aligns (their subject ids and ranges,

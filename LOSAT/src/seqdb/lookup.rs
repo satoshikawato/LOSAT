@@ -805,9 +805,14 @@ impl SeqidLookup<'_> {
     /// LMDB's order of the duplicates; every OID, as NCBI's), version 4 and the GIs and PIGs in the
     /// ISAMs of the volumes in order, and `gnl|BL_ORD_ID|n` is `n` from the start of each volume
     /// in turn. Empty: not found, also where NCBI's lookup throws on a number that does not fit 32
-    /// bits. An error of a file is NCBI's exception of the lookup.
+    /// bits. An error of a file is NCBI's exception of the lookup. NCBI's lookup sets the OID
+    /// list up first (`SeqDb::includes_oid`): where the open did not build it, the lookup does
+    /// ([`SeqDb::build_oid_list`]), and the lines of the alias files' id lists come then
+    /// (`SeqDb::take_cerr`; probe O4-10 of line RG-F3: blast_formatter of an archive of an alias
+    /// whose `NSEQ` and `LENGTH` cover it writes its line at the report's first lookup of a hit).
     pub fn seqid_to_oids(&self, seqid: &ParsedSeqId, multi: bool) -> Result<Vec<u32>, SeqDbError> {
         let db = self.volumes.db;
+        db.build_oid_list()?;
         if self.keys_in_lmdb(seqid) {
             let mut key = Vec::new();
             if matches!(seqid, ParsedSeqId::Pir(_) | ParsedSeqId::Prf(_)) {

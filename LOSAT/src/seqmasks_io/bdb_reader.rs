@@ -203,6 +203,18 @@ impl MaskBdbReader {
         self.oid = self.oid.saturating_sub(1);
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:109-124
+    // `CMaskBDBReader`'s `CSeqDB` builds its OID list in its constructor where the alias files
+    // make it scan the totals, else at the first `GetBioseq` (`next_record`): the lines of the
+    // alias files' id lists come then, once (probes O4-3 and O4-4 of line RG-F3: segmasker,
+    // dustmasker, windowmasker and makembindex write 1 line).
+    /// The lines (standard error) that NCBI's build of the database's OID list has written by now
+    /// and that were not taken yet ([`SeqDb::take_cerr`]): the program writes them
+    /// ([`crate::ncbi_app::Diag::cerr_lines`]) after the open and after each read.
+    pub(crate) fn take_cerr(&self) -> Vec<Vec<u8>> {
+        self.db.take_cerr()
+    }
+
     /// The database (its mask algorithms and mask data: makembindex's `-db_mask`).
     pub(crate) fn db(&self) -> &SeqDb {
         &self.db

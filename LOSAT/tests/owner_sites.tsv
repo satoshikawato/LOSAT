@@ -99,10 +99,10 @@ batch-driver	LOSAT/src/algorithm/blastp/blast_engine/database.rs	loop	1	1
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/database.rs	wrap	2	2	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/phi_hooks.rs	loop	2	2	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/psi_round.rs	loop	1	1	
-batch-driver	LOSAT/src/algorithm/blastp/blast_engine/psi_round.rs	prolog	4	4	
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine/psi_round.rs	prolog	3	3	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/redo_run.rs	loop	2	2	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/redo_run.rs	wrap	4	4	
-batch-driver	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	loop	3	3	
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	loop	4	3	#1855 rpsblast's alias id-list lines of each batch's RPS search and of its scope's first read (NCBI rpsblast_local.cpp:250-262), `for batch in query_batches` in prefetch_reported_subjects: no program runs its batches on LOSAT/src/blastinput/batch_run.rs yet, and the prefetch loop of the same function runs only where the reports read titles and stops at the last prefetched batch
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	prolog	1	1	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	wrap	2	2	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/report_write.rs	loop	3	2	#1709 (PS15b-4: adds `for batch in &call.batches`)
@@ -409,7 +409,7 @@ scope	LOSAT/src/algorithm/blastp/blast_engine/database.rs	lookup	17	17
 scope	LOSAT/src/algorithm/blastp/blast_engine/database.rs	query_refusal	6	6	
 scope	LOSAT/src/algorithm/blastp/blast_engine/database.rs	scope_walk	4	1	feature/rg-d-pf-batch: three existing HitLoads::prefetched reads now pass batch (two args, matching scope_walk .prefetched(a, b); no new walk)
 scope	LOSAT/src/algorithm/blastp/blast_engine/psi_round.rs	lookup	2	2	
-scope	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	lookup	15	15	
+scope	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	lookup	16	15	#1855 `hit_loads.reaches` in that loop: no batch after the run's end makes the RPS search's lines (NCBI rpsblast_local.cpp:250-262); it reads the answer of HitLoads and decides nothing of its own
 scope	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	query_index_new	2	2	
 scope	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	query_refusal	2	2	
 scope	LOSAT/src/algorithm/blastp/blast_engine/report_write.rs	lookup	1	1	
@@ -419,7 +419,7 @@ scope	LOSAT/src/algorithm/blastx/database.rs	lookup	12	12
 scope	LOSAT/src/algorithm/blastx/database.rs	query_refusal	2	2	
 scope	LOSAT/src/algorithm/blastx/database.rs	scope_walk	1	1	
 scope	LOSAT/src/algorithm/blastx/local.rs	lookup	14	14	
-scope	LOSAT/src/algorithm/blastx/native.rs	lookup	15	15	
+scope	LOSAT/src/algorithm/blastx/native.rs	lookup	16	15	#1855 `scopes.numbered_from(queries_before)` in rpstblastn's rps_scope_reads (NCBI rpsblast_local.cpp:374-386): the batch's query scopes for its outfmt 5 XML cuts, numbered as the three listed calls of its reports number them, which run after these lines are written
 scope	LOSAT/src/algorithm/blastx/native.rs	query_index_new	2	2	
 scope	LOSAT/src/algorithm/blastx/native.rs	query_refusal	1	1	
 scope	LOSAT/src/algorithm/blastx/native/run_parts.rs	query_index_new	1	1	

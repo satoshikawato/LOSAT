@@ -172,6 +172,12 @@ The other items are rare cases in which NCBI BLAST+ crashes, reads outside its m
 - **When.** A damaged `taxdb.btd` whose record ends past NCBI's mapping, where the output does not write the bytes read there. Output that would write those bytes is refused (see [What LOSAT refuses](refusals.md)).
 - **Record.** [The decision record on NCBI BLAST+ defects](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md).
 
+### An index file whose header runs past NCBI's mapping
+
+- **What you see.** LOSAT writes what NCBI writes (apart from the version line, which names LOSAT) when NCBI completes. Whether NCBI completes depends on its memory map: it may crash, or fail with "Could not construct all volumes.", on the same files.
+- **When.** A damaged database whose index file (`.pin`, `.nin`) has a header that passes the end of the file's last 4,096-byte page (a title longer than the file), where the output uses only the fields inside the page: for example `blastdbcmd -list` with `%f %p %t` when the title holds a NUL inside the page. Output that uses a field past the page is refused: every program but `blastdbcmd -list` when a count (of sequences or letters) lies past the page, `blastdbcmd -info` (it prints the longest length, the header's last field), `-list` with a letter whose field lies past the page, and a version 5 database whose title passes the page (the name of its LMDB file follows the title).
+- **Record.** [The decision record on NCBI BLAST+ defects](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md).
+
 ### `blastx -use_sw_tback` in e-value mode
 
 - **What you see.** LOSAT writes a report where NCBI BLAST+ 2.17.0 crashes, and the same report in every run and at every `-num_threads`. Where NCBI ends, LOSAT's report is NCBI's in the cases we ran, except that NCBI's rows can change from one run to the next.

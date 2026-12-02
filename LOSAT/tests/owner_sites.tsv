@@ -407,7 +407,7 @@ scope	LOSAT/src/algorithm/blastp/blast_engine.rs	lookup	8	8
 scope	LOSAT/src/algorithm/blastp/blast_engine.rs	query_refusal	2	2	
 scope	LOSAT/src/algorithm/blastp/blast_engine/database.rs	lookup	17	17	
 scope	LOSAT/src/algorithm/blastp/blast_engine/database.rs	query_refusal	6	6	
-scope	LOSAT/src/algorithm/blastp/blast_engine/database.rs	scope_walk	4	1	feature/rg-d-pf-batch: three existing HitLoads::prefetched reads now pass batch (two args, matching scope_walk .prefetched(a, b); no new walk)
+scope	LOSAT/src/algorithm/blastp/blast_engine/database.rs	scope_walk	1	1	
 scope	LOSAT/src/algorithm/blastp/blast_engine/psi_round.rs	lookup	2	2	
 scope	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	lookup	16	15	#1855 `hit_loads.reaches` in that loop: no batch after the run's end makes the RPS search's lines (NCBI rpsblast_local.cpp:250-262); it reads the answer of HitLoads and decides nothing of its own
 scope	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	query_index_new	2	2	
@@ -468,7 +468,7 @@ scope	LOSAT/src/report/blast_xml/subjects.rs	lookup	2	2
 scope	LOSAT/src/report/db_subject.rs	lookup	4	4	
 scope	LOSAT/src/report/db_subject.rs	query_refusal	1	1	
 scope	LOSAT/src/report/db_subject.rs	scope_index	5	5	
-scope	LOSAT/src/report/db_subject.rs	scope_walk	8	6	feature/rg-d-pf-batch: two existing self.prefetched reads now pass batch (two args, matching scope_walk .prefetched(a, b); no new walk)
+scope	LOSAT/src/report/db_subject.rs	scope_walk	6	6	
 scope	LOSAT/src/report/db_subject.rs	subject_keys	3	3	
 scope	LOSAT/src/report/pairwise.rs	lookup	7	7	
 scope	LOSAT/src/report/psiblast_round.rs	lookup	1	1	

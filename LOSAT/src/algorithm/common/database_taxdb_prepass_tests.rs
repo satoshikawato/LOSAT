@@ -5687,3 +5687,63 @@ fn a_stopping_subject_that_a_query_takes_stays_in_the_prefetch() {
         "LOSAT database error: DB contains no accession info.\n"
     );
 }
+
+#[test]
+fn prefetch_lookups_each_shown_selects_each_shown_batch_and_falls_back_when_none() {
+    use crate::report::db_subject::{HitLoad, PrefetchAnswer, ShownBy, ShownInstead, ThrowRefusal};
+    use crate::seqdb::DbSequence;
+
+    let run = TaxdbRun::default();
+    let after = PrefetchLookups::after_prefetch(&run);
+    let shown = |ordinal: u32| {
+        HitLoad::Shown(ShownInstead::unlined(
+            Some(DbSequence::of_unrestricted(ordinal)),
+            ShownBy::Order,
+        ))
+    };
+    let collect = |lookups: PrefetchLookups<'_>, answers: &[PrefetchAnswer]| {
+        let mut seen = Vec::new();
+        lookups
+            .each_shown(answers, |answer, batch_lookups| {
+                seen.push((answer, batch_lookups.slots));
+                Ok(())
+            })
+            .unwrap();
+        seen
+    };
+
+    // No Shown answers (empty, or only non-Shown answers): called once with `of_batch(None)`
+    // (slots `None` for `after_prefetch`, `Now` for `now`).
+    assert_eq!(collect(after, &[]), vec![(None, None)]);
+    let non_shown = [
+        PrefetchAnswer::for_test(Some(0), HitLoad::Loaded),
+        PrefetchAnswer::for_test(Some(2), HitLoad::Refused(ThrowRefusal::Mixed)),
+    ];
+    assert_eq!(collect(after, &non_shown), vec![(None, None)]);
+    assert_eq!(
+        collect(PrefetchLookups::now(&run), &non_shown),
+        vec![(None, Some(SlotsAt::Now))]
+    );
+
+    // Shown answers for batches 1 and 3, mixed with non-Shown answers: called twice, with each
+    // Shown batch's slots, skipping non-Shown answers.
+    let s1 = shown(10);
+    let s3 = shown(30);
+    let mixed = [
+        PrefetchAnswer::for_test(Some(0), HitLoad::Loaded),
+        PrefetchAnswer::for_test(Some(1), s1),
+        PrefetchAnswer::for_test(Some(2), HitLoad::Refused(ThrowRefusal::Mixed)),
+        PrefetchAnswer::for_test(Some(3), s3),
+    ];
+    assert_eq!(
+        collect(after, &mixed),
+        vec![
+            (Some(s1), Some(SlotsAt::BeforePrefetchOf(1))),
+            (Some(s3), Some(SlotsAt::BeforePrefetchOf(3))),
+        ]
+    );
+
+    // An unnumbered Shown answer passes `of_batch(None)` (slots `None`).
+    let unnumbered = [PrefetchAnswer::for_test(None, s1)];
+    assert_eq!(collect(after, &unnumbered), vec![(Some(s1), None)]);
+}

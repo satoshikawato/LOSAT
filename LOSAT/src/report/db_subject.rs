@@ -2902,6 +2902,41 @@ impl ScopeWalk {
         Some((keys, line))
     }
 
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2935-2961
+    // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1629-1646
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:312-319
+    /// What a read of `subject`'s length by its Seq-align id alone gives (`slen` on a row that
+    /// loads nothing else of the subject, `sequence::GetLength`), as [`ScopeWalk::load`] gives
+    /// its answer, where LOSAT knows it. NCBI's scope looks the id up in its cache, then among the
+    /// Bioseqs that its data source holds from the run's loads (exactly, then weakly), then asks
+    /// the loader, whose `SeqidToOid` gives the length of the lookup's first sequence and loads no
+    /// blob (survey hr2cs of line DBID, class C: `mb.snH.AP.6l` writes the subject's own 480
+    /// where a load would give the holder's 200). LOSAT knows it where the run has loaded no blob
+    /// before (the record's and the walk's): the lookup's sequence. `None` where a blob was
+    /// loaded (NCBI's data source keeps it while it is locked or among its cached unlocked ones,
+    /// which LOSAT does not follow), where LOSAT has no record of the calls before, and where the
+    /// lookup throws or gives no blob: the caller loads the subject as before. A run whose scope
+    /// lifetime LOSAT does not know (the walk that keeps one scope, `other`) has the same answer
+    /// where neither walk loaded a blob: no scope holds a Bioseq then.
+    fn light(&self, subject: &ParsedSubject) -> Option<HitLoad> {
+        if self.loaded_any() || subject.lookup_throws().is_some() || subject.load_throws_by_id() {
+            return None;
+        }
+        let blob = subject.loaded_blob_ref()?;
+        let resolved = Resolved::Blob(blob.sequence(), ShownBy::Holder, line_number(blob.line()));
+        Some(Self::answer(subject, Some(resolved)))
+    }
+
+    /// Whether a blob may have been loaded before this point of the walk ([`ScopeWalk::light`]):
+    /// by the record's loads, the calls before, or this walk's or the other scope lifetime's.
+    fn loaded_any(&self) -> bool {
+        self.before.unrecorded
+            || self.before.blobs > 0
+            || !self.blob_ids.is_empty()
+            || !self.maybe_blobs.is_empty()
+            || self.other.as_ref().is_some_and(|other| other.loaded_any())
+    }
+
     /// Resolves the Seq-align id of `subject` at a load by a report that reads it (steps 1 to 4,
     /// [`ScopeWalk`]), records what the load holds, and gives the answer as the reports take it:
     /// `HitLoad::Loaded` where it is the subject or a copy of its record that the lookup gives
@@ -7325,6 +7360,11 @@ impl PrefetchAnswer {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn for_test(batch: Option<usize>, load: HitLoad) -> Self {
+        Self::new(batch, load)
+    }
+
     /// The record's number of the batch `batch`: `None` for a number that no query has.
     fn number(batch: Option<usize>) -> Option<u32> {
         match batch {
@@ -7572,6 +7612,20 @@ impl CallReads {
     }
 }
 
+/// The subjects of one-by-one reports answered by a light read (`ScopeWalk::light`), and those
+/// loaded one by one: a key in `light` and not in `alone` is not [`HitLoads::read_alone`].
+#[derive(Default)]
+struct LightReads {
+    light: std::collections::HashSet<usize>,
+    alone: std::collections::HashSet<usize>,
+}
+
+impl LightReads {
+    fn is_light_only(&self, key: usize) -> bool {
+        self.light.contains(&key) && !self.alone.contains(&key)
+    }
+}
+
 impl HitLoads {
     /// The loads of the query reports `reports`, in the order of the reports: whether the
     /// query's batch has its prefetch off, so that its report loads each subject where it reaches
@@ -7736,6 +7790,10 @@ impl HitLoads {
         let mut loaded = std::collections::HashSet::new();
         let mut counted = std::collections::HashSet::new();
         let mut passed = std::collections::HashSet::new();
+        // The subjects read by their length alone in a batch without the prefetch, answered by
+        // the lookup (`ScopeWalk::light`), and those that such a batch's rows loaded: the light
+        // reads of the first and not the second are not `HitLoads::read_alone`.
+        let mut light_reads = LightReads::default();
         // The subjects of the reports of each batch whose prefetch fails, which that prefetch may
         // have loaded before its failure (`ReportRead::prefetch_fails`), and those of them noted
         // (`failed_prefetched`): loaded for the holders and the run's record, but read only where
@@ -7963,6 +8021,25 @@ impl HitLoads {
                     counted.extend(keys);
                     continue;
                 }
+                // A row that reads the subject's length alone (`slen` without a field that loads
+                // its Bioseq, `RunThrow::bioseq_rows`) loads no blob (`ScopeWalk::light`).
+                if run.bioseq_rows != super::tabular::SubjectFetch::Every {
+                    let light = !bioseq_only
+                        && !range.clone().any(|entry| {
+                            subjects[entry].is_some()
+                                && run.bioseq_rows.reads(identities(report, entry))
+                        });
+                    if loads.note_light_hit(
+                        walk,
+                        light,
+                        &subjects[range.clone()],
+                        &parsed,
+                        &mut loaded,
+                        &mut light_reads,
+                    ) {
+                        continue;
+                    }
+                }
                 let exception = match walk.load(subject) {
                     HitLoad::Shown(shown) => {
                         loads.shown.insert(first, shown);
@@ -8032,7 +8109,7 @@ impl HitLoads {
             .partition(|key| failed_prefetched.contains(key));
         loads.prefetched_only = prefetched_only;
         loads.unread = unread;
-        loads.note_read_alone(&reports);
+        loads.note_read_alone(&reports, &light_reads);
         loads.loader_holds = loads
             .written
             .iter()
@@ -8047,6 +8124,49 @@ impl HitLoads {
         loads
     }
 
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2935-2961
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:312-319
+    /// Records a light read of a `Hit`'s copies (`ScopeWalk::light`: each copy by its own
+    /// Seq-align id, `db.id.join.blastn.light.slen.6`) where `light` and every copy has a light
+    /// answer; otherwise notes the copies as loaded one by one (`LightReads::alone`) and returns
+    /// `false`. Out of the generic `HitLoads::after` loop so its monomorphizations stay small.
+    #[inline(never)]
+    fn note_light_hit<'s>(
+        &mut self,
+        walk: &ScopeWalk,
+        light: bool,
+        subjects: &[Option<usize>],
+        parsed: &dyn Fn(usize) -> Option<&'s ParsedSubject>,
+        loaded: &mut std::collections::HashSet<usize>,
+        light_reads: &mut LightReads,
+    ) -> bool {
+        let range_keys = subjects.iter().flatten().copied();
+        let answers = light
+            .then(|| {
+                range_keys
+                    .clone()
+                    .map(|key| Some((key, walk.light(parsed(key)?)?)))
+                    .collect::<Option<Vec<_>>>()
+            })
+            .flatten();
+        let Some(answers) = answers else {
+            light_reads.alone.extend(range_keys);
+            return false;
+        };
+        for (key, answer) in answers {
+            match answer {
+                HitLoad::Shown(shown) => {
+                    self.shown.insert(key, shown);
+                    self.note_shown(key, shown, loaded);
+                }
+                _ => self.note_own(key),
+            }
+            loaded.insert(key);
+        }
+        light_reads.light.extend(range_keys);
+        true
+    }
+
     /// The answers of the prefetch of the batch `batch` ([`ScopeWalk::bulk`], named by its first
     /// report's number; [`HitLoads::prefetched`]) that a report of that batch finds in the scope's
     /// cache for its subjects `read` that the prefetch read (it answers each), after the loads
@@ -8058,7 +8178,7 @@ impl HitLoads {
         loaded: &std::collections::HashSet<usize>,
     ) {
         for key in read {
-            match self.prefetched(batch, key) {
+            match self.prefetched((batch, key)) {
                 Some(HitLoad::Shown(shown)) => self.note_shown(key, shown, loaded),
                 _ => self.note_own(key),
             }
@@ -8095,8 +8215,9 @@ impl HitLoads {
 
     /// The subjects with a written holder ([`HitLoads::written`]) that a report of `reports`
     /// whose batch's prefetch is off or failed reads by its own lookups ([`HitLoads::read_alone`]),
-    /// kept for those alone.
-    fn note_read_alone(&mut self, reports: &[(ReportRead, ReportKeys)]) {
+    /// kept for those alone, but those that such reports read only by their length, which the
+    /// lookup answered (`light_reads`, `ScopeWalk::light`): the written holder is its sequence.
+    fn note_read_alone(&mut self, reports: &[(ReportRead, ReportKeys)], light_reads: &LightReads) {
         if !self.written.values().any(Option::is_some) {
             return;
         }
@@ -8105,7 +8226,9 @@ impl HitLoads {
             .iter()
             .filter(|(read, _)| read.one_by_one)
             .flat_map(|(_, keys)| keys.keys())
-            .filter(|key| matches!(written.get(key), Some(Some(_))))
+            .filter(|key| {
+                matches!(written.get(key), Some(Some(_))) && !light_reads.is_light_only(*key)
+            })
             .collect();
     }
 
@@ -8302,7 +8425,7 @@ impl HitLoads {
                     self.shown
                         .get(&key)
                         .copied()
-                        .or(match self.prefetched(read.batch, key) {
+                        .or(match self.prefetched((read.batch, key)) {
                             Some(HitLoad::Shown(shown)) => Some(shown),
                             _ => None,
                         });
@@ -8623,7 +8746,7 @@ impl HitLoads {
     /// not keep: every caller acts on `HitLoad::Shown` alone). The answer of that batch's prefetch
     /// checks (`common::database::check_prefetched_parsed`, `common::database::batch_prefetch`); a
     /// subject in the prefetches of several batches has one answer for each (RG-D pf-batch D2).
-    pub fn prefetched(&self, batch: Option<usize>, key: usize) -> Option<HitLoad> {
+    pub fn prefetched(&self, (batch, key): (Option<usize>, usize)) -> Option<HitLoad> {
         self.prefetched.get(batch, key)
     }
 
@@ -8651,7 +8774,9 @@ impl HitLoads {
     /// another field of the subject, `report::tabular::TabularSpec::light_length`) finds what the
     /// batch's prefetch put in the scope's cache ([`HitLoads::prefetched`], as the loads), but
     /// in such a batch the sequences that the data source loaded in the run, whose GC and order
-    /// LOSAT does not follow, and then the subject's own record.
+    /// LOSAT does not follow, and then the subject's own record. Not where such reports read only
+    /// its length before the run loaded any blob (`ScopeWalk::light`): the lookup's sequence, the
+    /// written holder.
     pub fn read_alone(&self, key: usize) -> bool {
         self.read_alone.contains(&key)
     }

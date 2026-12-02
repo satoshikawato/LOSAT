@@ -2639,7 +2639,7 @@ impl ListedTitles<'_> {
             // throws, its reports write that one's record for it.
             if subject.prefetch_fails() {
                 if let Some(load @ crate::report::db_subject::HitLoad::Shown(_)) =
-                    hit_loads.prefetched(batch, rank)
+                    hit_loads.prefetched((batch, rank))
                 {
                     let reason = subject.fetched(false, load).err().unwrap_or_default();
                     return Err(shared::parsed_refusal(
@@ -2663,7 +2663,7 @@ impl ListedTitles<'_> {
             // Another sequence's blob that NCBI's places give is refused where its taxonomy texts
             // can differ (`shared::check_prefetched_parsed`).
             if let Some(load @ crate::report::db_subject::HitLoad::Shown(_)) =
-                hit_loads.prefetched(batch, rank)
+                hit_loads.prefetched((batch, rank))
             {
                 shared::check_prefetched_parsed(
                     &database.db,
@@ -3269,7 +3269,7 @@ impl ListedTitles<'_> {
                     &database.db,
                     subject,
                     hit_loads
-                        .prefetched(batch, rank)
+                        .prefetched((batch, rank))
                         .unwrap_or(crate::report::db_subject::HitLoad::Loaded),
                     (ordinal, shared::PrefetchLookups::now(&database.taxdb)),
                     seen_by_scope,

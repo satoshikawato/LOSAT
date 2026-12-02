@@ -2745,7 +2745,7 @@ pub(crate) struct PrefetchLookups<'r> {
 }
 
 /// Which of the run's records of its lookups a check asks ([`PrefetchLookups`]).
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SlotsAt {
     /// The lookups that the run recorded so far, asked before the batch's prefetch (BLASTP's and
     /// BLASTX's checks of each batch).
@@ -4209,6 +4209,47 @@ impl<'a> HeaderReader<'a> {
         }
     }
 
+    /// The OIDs of every sequence of the database that NCBI's scope or its data loader may give
+    /// for the Seq-align id of `subject` in a run: every OID of its lookup (of the keys that
+    /// makeblastdb writes for it where its lookup throws on the id), with the holders in another
+    /// letter case ([`HeaderReader::case_holders`]) and those of its weak matches
+    /// ([`HeaderReader::weak_matches`]) by any of their lines: the searches of
+    /// [`HeaderReader::unrecorded_holders`] before it keeps only the sequences that a load gives,
+    /// so this one list holds the sequences of both of its lists (the scope's and the data
+    /// loader's). `None` where a search fails on a file or the weak matches cannot be listed.
+    fn id_holders(&self, subject: &crate::report::db_subject::ParsedSubject) -> Option<Vec<u32>> {
+        let lookup = match self.lookup.get() {
+            Some(lookup) => lookup,
+            None => {
+                let _ = self.lookup.set(self.db.seqid_lookup().ok()?);
+                self.lookup.get()?
+            }
+        };
+        let id = subject.alignment_id();
+        // LOSAT's own scans, not reads of NCBI's lookup: their version checks note nothing.
+        let oids = if lookup.throws_on_id(id).is_some() {
+            lookup.thrown_id_oids(id)
+        } else {
+            lookup.seqid_to_oids(id, true)
+        };
+        let listed = oids.and_then(|oids| {
+            let weak = self.weak_matches(lookup, subject, &oids)?;
+            Ok((self.case_holders(lookup, subject)?, oids, weak))
+        });
+        let _ = lookup.take_utf8();
+        let (in_case, oids, weak) = listed.ok()?;
+        if matches!(weak, WeakMatches::Unlisted) {
+            return None;
+        }
+        Some(
+            oids.iter()
+                .copied()
+                .chain(in_case.holders(&oids, Lines::Every))
+                .chain(weak.holders(self, Lines::Every))
+                .collect(),
+        )
+    }
+
     /// The sequences that `lookup` finds for the Seq-align id of `subject` under its keys in
     /// another letter case, LOSAT's own searches (version 5: the upper-case key of an id without
     /// a text accession, the other keys of a name or a `pir` or `prf` id), with what tells which
@@ -5283,16 +5324,20 @@ pub(crate) struct ParsedShown {
 /// that reads the subject's Bioseq (`report::tabular::TabularSpec::light_length`: NCBI looks that
 /// length up apart, by the Seq-align id), and `search_identities`, a table that prints identities
 /// that the program counts on the search's letters (`report::tabular::prints_identities`):
-/// TBLASTN's alone, whose tables without rows count them as the search did. BLASTN's, BLASTX's and
-/// TBLASTX's tables count them on the rows of the letters that the reports read, and BLASTP
-/// recounts them on the holder's letters (`blastp::blast_engine::report_prep::HeldLetters`), as
-/// NCBI counts them on the holder's.
+/// TBLASTN's alone, whose tables without rows count them as the search did, and so count them
+/// again on a holder's letters where they differ (`tblastn::database::ReportedSubjects::recounted`).
+/// BLASTN's, BLASTX's and TBLASTX's tables count them on the rows of the letters that the reports
+/// read, and BLASTP recounts them on the holder's letters
+/// (`blastp::blast_engine::report_prep::HeldLetters`), as NCBI counts them on the holder's.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct HolderTables {
     /// A table writes the light `slen`.
     pub(crate) light_length: bool,
     /// A table prints identities counted on the search's letters.
     pub(crate) search_identities: bool,
+    /// A table prints where an HSP lies on the subject (`sstart`, `send`, `sframe`, `frames`):
+    /// TBLASTN's and TBLASTX's places of a holder of another length (`ShownHolders::check_length`).
+    pub(crate) places: bool,
 }
 
 impl HolderTables {
@@ -5310,20 +5355,31 @@ impl HolderTables {
                     || spec.is_some_and(crate::report::tabular::TabularSpec::light_length),
                 search_identities: reads.search_identities
                     || (counts_search && crate::report::tabular::prints_identities(spec)),
+                places: reads.places
+                    || spec.is_none_or(|spec| {
+                        use crate::report::tabular::TabularField;
+                        spec.has_any(&[
+                            TabularField::SubjectStart,
+                            TabularField::SubjectEnd,
+                            TabularField::SubjectFrame,
+                            TabularField::Frames,
+                        ])
+                    }),
             })
     }
 }
 
 /// The length that a holder must have for a program's rows to be NCBI's
-/// (`ShownHolders::shown`): the one rule of every program.
+/// (`ShownHolders::check_length`): the one rule of every program.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum HolderLength {
     /// Any: the rows read the holder's letters to its end and NCBI's gaps past it
     /// (`report::row_letters::shown_subject_row`: BLASTN's `pairwise::context_rows_into`,
     /// BLASTP's `report_prep::HeldLetters`, BLASTX's rows by `shown_subject_letter`).
     Any,
-    /// The subject's: NCBI translates the holder's letters and numbers the minus frames by its
-    /// length, from the Seq-align's coordinates of the subject's (TBLASTN, TBLASTX).
+    /// Any where the rows read the holder within its end: NCBI translates the holder's letters
+    /// at the Seq-align's coordinates (the subject's) and numbers the minus frames by the
+    /// holder's length (TBLASTN, TBLASTX; `ShownHolders::check_length`).
     Subject,
 }
 
@@ -5512,6 +5568,38 @@ impl<'d> ShownHolders<'d> {
         matches!(self.rows, Program::Blastp | Program::Blastx)
     }
 
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2935-2969
+    /// Whether every sequence that NCBI's light lookup of the length of the subject `ordinal`
+    /// (`subject`) by its Seq-align id may give, in a batch without the prefetch
+    /// (`HitLoads::read_alone`: one that the run loaded, or the subject's own), has the subject's
+    /// length ([`HeaderReader::id_holders`]): the length is then the same whichever the run
+    /// loaded (review 1 of line DBID hr2c3, nit 4). `false` where LOSAT cannot list them or read
+    /// a length.
+    fn one_length_for_id(
+        &self,
+        ordinal: u32,
+        subject: &crate::report::db_subject::ParsedSubject,
+    ) -> bool {
+        let length = |ordinal: u32| {
+            if self.protein() {
+                self.db
+                    .protein_length(ordinal)
+                    .map(|length| length as usize)
+            } else {
+                self.db.nucleotide_length(ordinal)
+            }
+        };
+        let Ok(own) = length(ordinal) else {
+            return false;
+        };
+        HeaderReader::new(self.db, false)
+            .id_holders(subject)
+            .is_some_and(|oids| {
+                oids.into_iter()
+                    .all(|oid| length(self.db.ordinal_of(oid)).is_ok_and(|other| other == own))
+            })
+    }
+
     /// The Bioseq that the record writers write for the subject `key` of `loads` (`ordinal`, with
     /// the record `subject`) where its loads give another sequence's (`HitLoads::written_holder`):
     /// that sequence's record as the reports read it (`holder_record`, by its ordinal id: also
@@ -5544,10 +5632,10 @@ impl<'d> ShownHolders<'d> {
     /// `db.hr2.*.gmi3.*`), a holder that the scope
     /// of a query of `queries` finds (NCBI's data
     /// loader may not load it), the lines of `holder_lines`, the light `slen` that a report of a
-    /// batch without the prefetch reads, a holder of a length that the program's rows do not
+    /// batch without the prefetch reads where the sequences that may hold the Seq-align id
+    /// differ in length (`one_length_for_id`), a holder of a length that the program's rows do not
     /// write as NCBI (`HolderLength`), a holder whose own Seq-align id is the subject's in other
-    /// letter case (`differs_in_case_only`), and a holder of other letters where a table prints
-    /// identities counted on the search's letters (`HolderTables::search_identities`),
+    /// letter case (`differs_in_case_only`),
     /// a subject whose Bioseq is another row's of a query's section in outfmt 1 to 4
     /// (`HitLoads::anchored_row`), and a subject whose description line in a pairwise report writes
     /// the title of a Bioseq that LOSAT does not know (`HitLoads::described_line`; where it knows
@@ -5625,25 +5713,11 @@ impl<'d> ShownHolders<'d> {
         if let Some(why) = self.holder_lines(loads, key, (&set, line), subject.alignment_id()) {
             return Err(refuse(why));
         }
-        if tables.light_length && loads.read_alone(key) {
+        if tables.light_length && loads.read_alone(key) && !self.one_length_for_id(ordinal, subject)
+        {
             return Err(refuse(
-                "in a table that writes slen without another field of the subject where a batch's prefetch is off (NCBI looks that length up apart, by the Seq-align id, among the sequences loaded in the run)",
+                "in a table that writes slen without another field of the subject where a batch's prefetch is off (NCBI looks that length up apart, by the Seq-align id, among the sequences loaded in the run, and the sequences that may hold that id are not all as long as the subject)",
             ));
-        }
-        match HolderLength::of(self.rows) {
-            HolderLength::Any => {}
-            HolderLength::Subject => {
-                let length = self
-                    .db
-                    .nucleotide_length(holder.ordinal())
-                    .map_err(|error| database_error(error, self.program))?;
-                let subject_length = x_nucleotide_length(self.db, ordinal, self.program)?;
-                if subject_length != length {
-                    return Err(refuse(&format!(
-                        "where that sequence ({length} letters) is not as long as the subject ({subject_length}): NCBI translates its letters and numbers the minus frames by its length (where an aligned range passes its end, NCBI BLAST+ 2.17.0 stops in some formats: CAlnVec::TranslateNAToAA(): NA size expected to be divisible by 3)"
-                    )));
-                }
-            }
         }
         if differs_in_case_only(
             &subject.alignment_fasta(),
@@ -5651,11 +5725,6 @@ impl<'d> ShownHolders<'d> {
         ) {
             return Err(refuse(
                 "where its Seq-align id differs from this one in letter case only (NCBI takes the two for one handle, whose spelling decides the sequence that its places give)",
-            ));
-        }
-        if tables.search_identities && !self.same_letters(ordinal, holder.ordinal())? {
-            return Err(refuse(
-                "where its letters differ and a table prints identities without its rows, which LOSAT counts on the subject's own letters (NCBI counts that sequence's)",
             ));
         }
         if loads.anchored_row(key) == Some(None) {
@@ -5790,14 +5859,14 @@ impl<'d> ShownHolders<'d> {
         None
     }
 
-    /// Whether the sequences `ordinal` and `other` have the same letters (`shown`'s refusal of a
-    /// holder of other letters where a table counts the search's; TBLASTN's pairwise reports count
-    /// such a holder's identities again, `tblastn::database::ReportedSubjects::recounted`): the
-    /// same length and the same letters as NCBI's data loader gives them. Of a nucleotide whose
-    /// last slices read past ambiguity data shorter than their count, the reports read only the
-    /// bases before them (`NucleotideAmbiguity::loader_readable`; a read past them is the error of
-    /// the read, `check_holder_read`, each program's traceback), so the letters compared are
-    /// those both sequences give there.
+    /// Whether the sequences `ordinal` and `other` have the same letters (TBLASTN's pairwise
+    /// reports and its tables that print identities without rows count a holder's identities
+    /// again where they differ, `tblastn::database::ReportedSubjects::recounted`): the same
+    /// length and the same letters as NCBI's data loader gives them. Of a nucleotide whose last
+    /// slices read past ambiguity data shorter than their count, the reports read only the bases
+    /// before them (`NucleotideAmbiguity::loader_readable`; a read past them is the error of the
+    /// read, `check_holder_read`, each program's traceback), so the letters compared are those
+    /// both sequences give there.
     pub(crate) fn same_letters(&self, ordinal: u32, other: u32) -> Result<bool> {
         if self.protein() {
             let letters = |ordinal: u32| {
@@ -5830,6 +5899,84 @@ impl<'d> ShownHolders<'d> {
         };
         Ok(letters(ordinal, &ambiguity)? == letters(other, &other_ambiguity)?)
     }
+}
+
+impl<'d> ShownHolders<'d> {
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:283-299, :893-899
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1079-1083
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1233-1244
+    /// LOSAT's refusal where the holder `bioseq` that `shown` gave for the subject `ordinal`
+    /// (`subject`) is not as long as the subject, by the program's rule (`HolderLength`): NCBI's
+    /// rows read the holder's letters at the Seq-align's coordinates (the subject's), its frames
+    /// number the minus strand by the holder's length and `slen` is the holder's (review 2 of
+    /// line DBID hr-2a, L1; survey hr2cs, class B), which TBLASTN's and TBLASTX's reports write
+    /// (`PackedNucleotide::placed`: the holder's letters at the subject's places) where every
+    /// aligned range ends within the holder, or no report reads the letters or the places
+    /// (`reads_letters`, `tables`: the tables' identities, coordinates and frames). `reach` gives
+    /// the highest base (from 1) of the subject's aligned ranges in a subject of the length it is
+    /// given (the subject's), read only where the lengths differ and a report reads them. Past
+    /// the holder's end NCBI clips the rows' segments there and fills them with gaps, which stops
+    /// its TBLASTX tables and TBLASTN plus-strand tables (exit 255), posts its exception in the
+    /// XML family and writes rows of letters and gaps on TBLASTN's minus strand: LOSAT refuses
+    /// these.
+    pub(crate) fn check_length(
+        &self,
+        (ordinal, subject): (u32, &crate::report::db_subject::ParsedSubject),
+        bioseq: &crate::report::shown_bioseq::ShownBioseq,
+        reach: impl FnOnce(usize) -> Result<usize>,
+        (reads_letters, tables): (bool, HolderTables),
+    ) -> Result<()> {
+        if HolderLength::of(self.rows) == HolderLength::Any {
+            return Ok(());
+        }
+        let holder = bioseq.holder;
+        let length = self
+            .db
+            .nucleotide_length(holder.ordinal())
+            .map_err(|error| database_error(error, self.program))?;
+        let subject_length = x_nucleotide_length(self.db, ordinal, self.program)?;
+        let reads = reads_letters || tables.places || tables.search_identities;
+        if subject_length == length || !reads {
+            return Ok(());
+        }
+        if reach(subject_length)? <= length {
+            return Ok(());
+        }
+        Err(shown_holder_refusal(
+            self.db.oid(ordinal),
+            subject,
+            holder,
+            &format!(
+                "where that sequence ({length} letters) is not as long as the subject ({subject_length}) and an aligned range passes its end: NCBI reads its letters to its end and gaps after it (where the bases read are not a whole number of codons, NCBI BLAST+ 2.17.0 stops in some formats: CAlnVec::TranslateNAToAA(): NA size expected to be divisible by 3)"
+            ),
+            self.program,
+        ))
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:213-260
+/// The rank whose store the query-anchored rows (outfmt 1 to 4) of TBLASTN and TBLASTX read for
+/// each reported rank, from `held` (by rank: the ordinal id of the sequence whose letters its store
+/// holds, its own or its holder's, and how many of them from base 0, the shorter of the two
+/// lengths where its holder's letters are placed at the subject's length,
+/// `PackedNucleotide::placed`): of the ranks that hold one sequence's letters, the one that holds
+/// the most of them (the first of those). NCBI's section shows the subjects of one Bioseq in one
+/// row (`report::pairwise::section_hsps`: the copies of a hit, a load of another subject's
+/// Bioseq), which reads that Bioseq's letters at every HSP of the row, also a holder's HSPs past
+/// the end of a shorter subject whose store is cut there. Every rank's HSPs end within the letters
+/// its store holds (`ShownHolders::check_length`), so the rank chosen holds them all.
+pub(crate) fn bioseq_ranks(held: &[(u32, usize)]) -> Vec<u32> {
+    let mut most: std::collections::BTreeMap<u32, (usize, u32)> = Default::default();
+    for (rank, &(ordinal, letters)) in (0u32..).zip(held) {
+        most.entry(ordinal)
+            .and_modify(|best| {
+                if letters > best.0 {
+                    *best = (letters, rank);
+                }
+            })
+            .or_insert((letters, rank));
+    }
+    held.iter().map(|(ordinal, _)| most[ordinal].1).collect()
 }
 
 /// LOSAT's refusal of the subject `oid` (with the record `subject`, or the holder's record written

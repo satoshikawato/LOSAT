@@ -415,3 +415,104 @@ fn a_header_the_fetch_cannot_read_fails_the_batch_after_the_batches_before() {
         }
     }
 }
+
+/// RG-D pf-batch: with `LOSAT_X_RPTSTREAM=0` (reports checked after all batches' prefetches),
+/// `PrefetchLookups::each_shown` checks each batch's own `Shown` prefetch answer against that
+/// batch's lookups. On `bptg/na nb ncn` (`q1B.fna`, `q1A.fna`), both `LOSAT_X_RPTSTREAM=0` and
+/// the default streaming path write NCBI 2.17.0's frozen bytes (on dev, `=0` refused); on
+/// `bptg/na nc nb2` (`h2.fna`), both refuse at batch 3's holder C (on dev, `=0` took batch 5's
+/// B2 and wrote the offset error once instead of NCBI's two).
+#[test]
+fn prefetch_answers_per_batch_match_with_and_without_rptstream() {
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let fixtures = manifest_dir.join("tests/fixtures/db_search");
+    let taxdb = "tests/seqdb/taxdb/offset_last_past_end";
+    for (row, db, query) in [
+        (
+            "db.pfb.bn.pcn.q1B.6",
+            "tests/db_search/bptg/na tests/db_search/bptg/nb tests/db_search/bptg/ncn",
+            "tests/db_search/bptg/q1B.fna",
+        ),
+        (
+            "db.pfb.bn.pcn.q1A.6",
+            "tests/db_search/bptg/ncn tests/db_search/bptg/na tests/db_search/bptg/nb",
+            "tests/db_search/bptg/q1A.fna",
+        ),
+    ] {
+        let want_out = losat::wording::losat_output_bytes(
+            &std::fs::read(fixtures.join(format!("{row}.out"))).unwrap(),
+        );
+        let want_err = losat::wording::losat_bytes(
+            &std::fs::read(fixtures.join(format!("{row}.err"))).unwrap(),
+        );
+        for threads in ["1", "4"] {
+            for path in PATHS {
+                let mut env = path.to_vec();
+                env.extend([("BATCH_SIZE", "1"), ("BLASTDB", taxdb)]);
+                let out = losat(
+                    manifest_dir,
+                    &env,
+                    &[
+                        "blastn",
+                        "-db",
+                        db,
+                        "-query",
+                        query,
+                        "-outfmt",
+                        "6 qseqid evalue",
+                        "-num_threads",
+                        threads,
+                    ],
+                );
+                let case = format!("{row} t={threads} {path:?}");
+                assert_eq!(
+                    out.status.code(),
+                    Some(0),
+                    "{case}: {:?}",
+                    String::from_utf8_lossy(&out.stderr)
+                );
+                assert_bytes(&out.stdout, &want_out, &format!("{case} stdout"));
+                assert_bytes(&out.stderr, &want_err, &format!("{case} stderr"));
+            }
+        }
+    }
+    let expect_refusal = "database sequence 0 has the Seq-align id gi|7001, which database \
+        sequence 3 also holds (where both are reported, NCBI BLAST+ 2.17.0 can write that \
+        sequence's names and letters for it), and NCBI BLAST+ 2.17.0's prefetch reads it by \
+        that id though the report reads nothing of it";
+    for threads in ["1", "4"] {
+        for path in PATHS {
+            let mut env = path.to_vec();
+            env.extend([("BATCH_SIZE", "1"), ("BLASTDB", taxdb)]);
+            let out = losat(
+                manifest_dir,
+                &env,
+                &[
+                    "blastn",
+                    "-db",
+                    "tests/db_search/bptg/na tests/db_search/bptg/nc tests/db_search/bptg/nb2",
+                    "-query",
+                    "tests/db_search/bptg/h2.fna",
+                    "-max_target_seqs",
+                    "1",
+                    "-outfmt",
+                    "6 qseqid evalue",
+                    "-num_threads",
+                    threads,
+                ],
+            );
+            let case = format!("db.pfb.bn.h2.6.reject t={threads} {path:?}");
+            assert_eq!(out.status.code(), Some(1), "{case}");
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(stderr.contains(expect_refusal), "{case}: {stderr}");
+            if path.is_empty() {
+                assert_eq!(out.stdout.len(), 18, "{case}: streamed batches 1 and 2");
+            } else {
+                assert!(
+                    out.stdout.is_empty(),
+                    "{case}: non-streaming writes nothing before refusal"
+                );
+            }
+        }
+    }
+}

@@ -318,6 +318,9 @@ pub(crate) enum SubjectLetters<'a> {
     Database {
         lengths: &'a [u32],
         stores: &'a [super::database::ReportedStore],
+        /// The rank whose store the query-anchored rows read for each rank
+        /// (`database::ReportedSubjects::bioseqs`; empty: its own).
+        bioseqs: &'a [u32],
     },
 }
 
@@ -332,7 +335,9 @@ impl<'a> SubjectLetters<'a> {
     }
 
     /// Appends the searched letters `[from, to)` of subject `s_idx` in upper case (the
-    /// query-anchored sections, `anchored::AnchoredSequences`).
+    /// query-anchored sections, `anchored::AnchoredSequences`): of its Bioseq, which a `-db`
+    /// row reads from the rank that holds the most of them (`bioseqs`), as the row may hold the
+    /// HSPs of its copies.
     pub(crate) fn letters_of(&self, s_idx: usize, from: usize, to: usize, out: &mut Vec<u8>) {
         let store = match self {
             Self::Records(records) => {
@@ -344,7 +349,12 @@ impl<'a> SubjectLetters<'a> {
                 return;
             }
             Self::Stored { stores, ordinals } => &stores[ordinals[s_idx] as usize],
-            Self::Database { stores, .. } => &*stores[s_idx].shown,
+            Self::Database {
+                stores, bioseqs, ..
+            } => {
+                let rank = bioseqs.get(s_idx).map_or(s_idx, |&rank| rank as usize);
+                &*stores[rank].shown
+            }
         };
         let mut letters = Vec::new();
         store.letters_into(from, to, &mut letters);

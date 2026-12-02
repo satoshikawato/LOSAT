@@ -51,7 +51,7 @@ impl ReportSink for FailingSink {
         Ok(())
     }
 
-    fn lookup(&mut self, _pending: &mut Vec<u8>) -> Result<()> {
+    fn lookup(&mut self, _pending: &mut crate::report::ostream::CutBuffer) -> Result<()> {
         Ok(())
     }
 

@@ -93,7 +93,7 @@ pub(super) trait ReportSink {
     /// database's OID list writes there (`SeqDb::take_cerr`: none where the database built it
     /// at its open or no look-up was due), after `pending`, the bytes of the report not written
     /// yet (written first, and cleared, where a line follows).
-    fn lookup(&mut self, pending: &mut Vec<u8>) -> Result<()>;
+    fn lookup(&mut self, pending: &mut crate::report::ostream::CutBuffer) -> Result<()>;
     /// Sets the stream's `badbit` (an insertion of a null `const char*`, the pairwise epilog's
     /// matrix name, `report::ostream::ReportWrite::badbit`), which throws on NCBI's stream.
     fn badbit(&mut self) -> Result<()>;
@@ -1455,7 +1455,7 @@ pub(super) fn print_object(
     let lookups = [row_program, crate::blastinput::app::Program::Tblastn]
         .map(|program| spec.subject_lookup(program));
     if prefetched {
-        sink.lookup(&mut Vec::new())?;
+        sink.lookup(&mut crate::report::ostream::CutBuffer::default())?;
     }
     sink.post(&load_texts);
     let iteration = round?;

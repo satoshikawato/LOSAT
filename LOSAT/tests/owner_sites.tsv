@@ -200,7 +200,7 @@ db-u32	LOSAT/src/seqdb/date.rs	as u32	5	5
 db-u32	LOSAT/src/seqdb/filter.rs	as i32	3	3	
 db-u32	LOSAT/src/seqdb/filter.rs	as u32	6	6	
 db-u32	LOSAT/src/seqdb/gi_mask.rs	as i32	4	4	
-db-u32	LOSAT/src/seqdb/gi_mask.rs	as u32	2	2	
+db-u32	LOSAT/src/seqdb/gi_mask.rs	as u32	1	1	
 db-u32	LOSAT/src/seqdb/id_list.rs	as i32	5	5	
 db-u32	LOSAT/src/seqdb/id_list.rs	as u32	1	1	
 db-u32	LOSAT/src/seqdb/index.rs	as i32	1	1	
@@ -294,6 +294,7 @@ direct-io	LOSAT/src/report/blast_xml2/files.rs	file-create	4	4
 direct-io	LOSAT/src/rpsbproc/mod.rs	closed-pipe	2	2	
 direct-io	LOSAT/src/rpsbproc/mod.rs	file-create	1	1	
 direct-io	LOSAT/src/rpsbproc/mod.rs	stderr	2	2	
+direct-io	LOSAT/src/seqdb/alias.rs	file-create	1	0	#1761: run_creates opens an existing regular file to write, without creating or emptying it, to learn whether the run's own write would open it (a -logfile that names a file the run reads); ncbi_app::files::open_output_file only creates or empties, so no owner can open it
 direct-io	LOSAT/src/seqmasks_io/run.rs	closed-pipe	3	3	
 direct-io	LOSAT/src/seqmasks_io/writer.rs	closed-pipe	1	1	
 direct-io	LOSAT/src/utils/same_file.rs	file-create	1	1	

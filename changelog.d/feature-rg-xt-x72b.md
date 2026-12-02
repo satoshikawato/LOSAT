@@ -5,6 +5,6 @@
   reports (`-outfmt 18`), and BLASTN/TBLASTX SAM (`-outfmt 17`) now write the found query's ids,
   length, `N/A` title and taxonomy, and aligned rows and counts of its letters as NCBI BLAST+ does
   (for `rpsblast`, `psiblast -in_pssm`, later `psiblast` rounds, and rounds that build a PSSM, for
-  generated ids alone; `PD-LOSAT-NCBI-DEFECTS` 1.144). Found-query letter storage skips allocation
+  generated ids alone; `PD-LOSAT-NCBI-DEFECTS` 1.145). Found-query letter storage skips allocation
   when no output format reads found letters, and `FoundShown`'s integer-keyed maps use `FxHash` so
   found-heavy runs stay below base instruction counts.

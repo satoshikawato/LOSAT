@@ -959,7 +959,7 @@ fn read_mask_specifiers(
     source: &Source,
     diag: &mut Diag,
 ) -> Result<Vec<i32>, Stop> {
-    let Some(first_at) = outfmt.windows(2).position(|window| window == b"%m") else {
+    let Some(first_at) = first_mask_specifier(outfmt) else {
         return Ok(Vec::new());
     };
     let invalid = || Stop::Ncbi("Invalid filtering algorithm ID for outfmt %m.".to_string());
@@ -997,6 +997,100 @@ fn read_mask_specifiers(
     Ok(algos)
 }
 
+/// The kind of output that `x_InitSearchRequest` chooses for the `-outfmt` value `given`, with
+/// the format text that it keeps (`%b`, `%f` and `%d` each make the whole format), before the
+/// `%m` specifiers are read; `Err` NCBI's exception of `%f`, `%b` and `%d` given together.
+fn requested_output(given: &[u8]) -> Result<(Vec<u8>, OutputKind), Stop> {
+    let mut outfmt = given.to_vec();
+    let has = |text: &[u8], spec: &str| contains(text, spec.as_bytes());
+    if (has(&outfmt, "%f") && (has(&outfmt, "%b") || has(&outfmt, "%d")))
+        || (has(&outfmt, "%b") && has(&outfmt, "%d"))
+    {
+        return Err(Stop::Ncbi(
+            "The %f, %b, %d output format options cannot be specified together.".to_string(),
+        ));
+    }
+    let mut kind = OutputKind::Fields(Vec::new(), Vec::new());
+    if has(&outfmt, "%b") {
+        outfmt = b"%b".to_vec();
+        kind = OutputKind::Bioseq;
+    }
+    if has(&outfmt, "%f") {
+        outfmt = b"%f".to_vec();
+        kind = OutputKind::Fasta;
+    }
+    if has(&outfmt, "%d") {
+        outfmt = b"%d".to_vec();
+    }
+    Ok((outfmt, kind))
+}
+
+/// The place of the first `%m` of the format text `outfmt`, where `read_mask_specifiers` reads
+/// the masks' algorithms.
+fn first_mask_specifier(outfmt: &[u8]) -> Option<usize> {
+    outfmt.windows(2).position(|window| window == b"%m")
+}
+
+/// What the retrieval reads of each sequence it writes, by its `-outfmt` (no NCBI counterpart:
+/// line WQA D26, the files of a database that `-logfile` must not name, `seqdb::DbUse`), as the
+/// request reads the format (`requested_output`, `FormatSpec::parse`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct OutputReads {
+    /// The definition lines (the header file): the FASTA and Bioseq formatters, a specifier
+    /// that reads them (`FormatSpec::reads_deflines`, `%d`).
+    pub(crate) headers: bool,
+    /// The letters (the sequence file): the FASTA and Bioseq formatters, `%s` and the hash `%h`.
+    pub(crate) letters: bool,
+    /// The length of each sequence (`%l`), which a nucleotide volume reads from its sequence
+    /// file.
+    pub(crate) lengths: bool,
+    /// The masks of each sequence (`%m`).
+    pub(crate) masks: bool,
+    /// Letters that `-mask_sequence_with` masks: the FASTA formatter, `%s`.
+    pub(crate) masked_letters: bool,
+}
+
+impl OutputReads {
+    /// The output without `-outfmt`: the FASTA formatter.
+    pub(crate) const FASTA: Self = Self {
+        headers: true,
+        letters: true,
+        lengths: false,
+        masks: false,
+        masked_letters: true,
+    };
+
+    /// What the request of the `-outfmt` value `given` reads; nothing for a format the request
+    /// refuses before it reads a sequence.
+    pub(crate) fn of_outfmt(given: &[u8]) -> Self {
+        let nothing = Self {
+            headers: false,
+            letters: false,
+            lengths: false,
+            masks: false,
+            masked_letters: false,
+        };
+        match requested_output(given) {
+            Ok((_, OutputKind::Fasta)) => Self::FASTA,
+            Ok((_, OutputKind::Bioseq)) => Self {
+                masked_letters: false,
+                ..Self::FASTA
+            },
+            Ok((text, OutputKind::Fields(..))) => match FormatSpec::parse(&text, Vec::new()) {
+                Ok(spec) => Self {
+                    headers: spec.reads_deflines(),
+                    letters: spec.writes_letters() || spec.hashes_letters(),
+                    lengths: spec.writes_lengths(),
+                    masks: first_mask_specifier(&text).is_some(),
+                    masked_letters: spec.writes_letters(),
+                },
+                Err(_) => nothing,
+            },
+            Err(_) => nothing,
+        }
+    }
+}
+
 /// `x_InitSearchRequest`: the configuration and the kind of output.
 fn init_search_request(
     args: &Args,
@@ -1006,27 +1100,8 @@ fn init_search_request(
     let mut config = Config::default();
     let mut kind = OutputKind::Fasta;
     if let Some(given) = args.bytes("outfmt") {
-        let mut outfmt = given.into_owned();
-        let has = |text: &[u8], spec: &str| contains(text, spec.as_bytes());
-        if (has(&outfmt, "%f") && (has(&outfmt, "%b") || has(&outfmt, "%d")))
-            || (has(&outfmt, "%b") && has(&outfmt, "%d"))
-        {
-            return Err(Stop::Ncbi(
-                "The %f, %b, %d output format options cannot be specified together.".to_string(),
-            ));
-        }
-        kind = OutputKind::Fields(Vec::new(), Vec::new());
-        if has(&outfmt, "%b") {
-            outfmt = b"%b".to_vec();
-            kind = OutputKind::Bioseq;
-        }
-        if has(&outfmt, "%f") {
-            outfmt = b"%f".to_vec();
-            kind = OutputKind::Fasta;
-        }
-        if has(&outfmt, "%d") {
-            outfmt = b"%d".to_vec();
-        }
+        let (mut outfmt, chosen) = requested_output(&given)?;
+        kind = chosen;
         let mask_algos = read_mask_specifiers(&mut outfmt, source, diag)?;
         if let OutputKind::Fields(text, algos) = &mut kind {
             *text = outfmt;

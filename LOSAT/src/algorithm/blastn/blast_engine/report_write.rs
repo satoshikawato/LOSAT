@@ -16,7 +16,6 @@ use super::{
 use crate::algorithm::blastn::pairwise::shown_query_masks;
 use crate::algorithm::blastn::sam;
 use crate::blastinput::fasta_reader::FastaRecord;
-use crate::blastinput::query_batch::NO_DATA_MESSAGE;
 use crate::report::blast_xml::StructuredXml;
 use crate::report::pairwise::PairwiseHit;
 use crate::report::record::{QueryNames, SubjectNames};

@@ -2062,7 +2062,7 @@ fn refused_batch_set_up(
     ordered: &[(
         Option<&crate::blastinput::fasta_reader::believed::BelievedIds>,
         usize,
-        Option<usize>,
+        super::input::ScopePlace<'_>,
     )],
     queries: &[FastaRecord],
     options: &super::args::ResolvedOptions,
@@ -2077,7 +2077,7 @@ fn refused_batch_set_up(
         let records: Vec<FastaRecord> = ordered
             .iter()
             .zip(first)
-            .filter_map(|(&(_, _, place), &first)| place.filter(|_| first))
+            .filter_map(|(&(_, _, place), &first)| place.kept().filter(|_| first))
             .map(|place| queries[place].clone())
             .collect();
         match super::reader_batch::set_up_error(

@@ -243,7 +243,7 @@ fn display_alignment(
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1520-1534
     // The coordinates of records cut to `-query_loc` / `-subject_loc` move into the records by the
     // starts of their intervals (the subject's alike, `s_RemapToSubjectLoc`).
-    let query_offset = query_place.offset as i32;
+    let query_offset = offset as i32;
     let subject_offset = subject.placement().offset as i32;
     Ok((
         DisplayAlignment {

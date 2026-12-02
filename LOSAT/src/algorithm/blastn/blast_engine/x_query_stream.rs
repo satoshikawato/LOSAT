@@ -94,15 +94,13 @@
 #[cfg(all(unix, feature = "parallel"))]
 use std::collections::VecDeque;
 use std::fs::File;
-use std::io::{Seek, Write};
+use std::io::{Seek, SeekFrom, Write};
 use std::ops::Range;
 use std::path::Path;
-#[cfg(all(unix, feature = "parallel"))]
-use std::sync::Arc;
-use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 
 use crate::blastinput::fasta_reader::{
     FastaInputSource, FastaRecord, ParseErrorCode, QueryEnd, ReadError, ReaderConfig,
@@ -1388,8 +1386,8 @@ impl<'a> Queries<'a> {
                 );
                 let input_end = input_start + batch.input().len();
                 let end = start + batch.searched().len();
-                *batch = BatchRecords::Read {
-                    input: Arc::new(view_input[input_start..input_end].to_vec()),
+                *batch = BatchRecords::Live {
+                    input: view_input[input_start..input_end].to_vec(),
                     cut: view_searched.as_ref().map(|cut| cut[start..end].to_vec()),
                 };
             }
@@ -1401,11 +1399,19 @@ impl<'a> Queries<'a> {
                     (records.as_mut_slice(), input_start),
                     None,
                 ),
+                #[cfg(all(unix, feature = "parallel"))]
                 BatchRecords::Read { input, cut } => set_up_views(
                     (repeats, titles.as_slice()),
                     query_input,
                     start,
                     (Arc::make_mut(input).as_mut_slice(), input_start),
+                    cut.as_deref_mut().map(|cut| (cut, start)),
+                ),
+                BatchRecords::Live { input, cut } => set_up_views(
+                    (repeats, titles.as_slice()),
+                    query_input,
+                    start,
+                    (input.as_mut_slice(), input_start),
                     cut.as_deref_mut().map(|cut| (cut, start)),
                 ),
                 BatchRecords::Borrowed { .. } => {

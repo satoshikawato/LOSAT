@@ -5957,17 +5957,22 @@ fn the_walk_of_a_batch_whose_reports_load_one_by_one_tells_its_note_their_order(
 // another subject is answered with it (no holder); its answer is `HitLoad::Loaded`. S2 registers
 // X (`gb|AB000001.1|`) on its second line where it is loaded, so that S3, whose own Seq-align
 // id is X, is then given S2.
-#[test]
-fn a_subject_that_the_batch_scope_finds_as_a_query_loads_nothing_in_the_walk() {
+fn found_walk_fixture() -> (ParsedSubject, ParsedSubject, FormatThrow) {
     let s2 = lines(vec![vec![gb("AB000002", 1)], vec![gb("AB000001", 1)]])
         .in_database(DbSequence::of_unrestricted(2));
     let s3 = sequence(vec![gb("AB000001", 1)], 3);
+    let run = FormatThrow::Writes(RunThrow::every_row(AfterThrow::WritesRow));
+    (s2, s3, run)
+}
+
+#[test]
+fn a_subject_that_the_batch_scope_finds_as_a_query_loads_nothing_in_the_walk() {
+    let (s2, s3, run) = found_walk_fixture();
     let parsed = |key: usize| match key {
         2 => Some(&s2),
         3 => Some(&s3),
         _ => None,
     };
-    let run = FormatThrow::Writes(RunThrow::every_row(AfterThrow::WritesRow));
     for one_by_one in [true, false] {
         let read = ReportRead {
             one_by_one,
@@ -6026,15 +6031,12 @@ fn a_subject_that_the_batch_scope_finds_as_a_query_loads_nothing_in_the_walk() {
 // S3, as where batch 1 does not find it.
 #[test]
 fn a_subject_found_in_one_batch_gets_the_holder_that_a_later_batch_loads() {
-    let s2 = lines(vec![vec![gb("AB000002", 1)], vec![gb("AB000001", 1)]])
-        .in_database(DbSequence::of_unrestricted(2));
-    let s3 = sequence(vec![gb("AB000001", 1)], 3);
+    let (s2, s3, run) = found_walk_fixture();
     let parsed = |key: usize| match key {
         2 => Some(&s2),
         3 => Some(&s3),
         _ => None,
     };
-    let run = FormatThrow::Writes(RunThrow::every_row(AfterThrow::WritesRow));
     for one_by_one in [true, false] {
         // Batch 0 loads S2 one by one (its lines registered); batches 1 and 2 by `one_by_one`.
         let read = |batch: usize| ReportRead {

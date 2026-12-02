@@ -8479,12 +8479,6 @@ fn batch_search_start(source: SubjectSource<'_>, searched: &Result<QueryBatch>) 
     }
 }
 
-/// Searches the queries in NCBI's query batches and writes the results of all of them.
-///
-/// NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:261-300
-/// `GetQueryBatchSize` is the `BATCH_SIZE` value (0 when it is not set) and the chunk size
-/// that of `CHUNK_SIZE` or the task (`query_batching_from_environment`).
-#[allow(clippy::too_many_arguments)]
 /// Checks the reported database sequences of one query batch against the queries in NCBI's scope
 /// (`common::database::refuse_reported_ids_of_queries`), noting found queries' Bioseqs in
 /// `query_bioseqs` where the run writes them and returning any refusal held until after the
@@ -8642,6 +8636,12 @@ fn check_batch_found_queries(
     batch_queries.held(refused)
 }
 
+/// Searches the queries in NCBI's query batches and writes the results of all of them.
+///
+/// NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:261-300
+/// `GetQueryBatchSize` is the `BATCH_SIZE` value (0 when it is not set) and the chunk size
+/// that of `CHUNK_SIZE` or the task (`query_batching_from_environment`).
+#[allow(clippy::too_many_arguments)]
 fn run_in_pool(
     args: BlastnArgs,
     queries: x_query_stream::Queries<'_>,

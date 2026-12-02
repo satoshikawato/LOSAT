@@ -12,6 +12,7 @@ use crate::config::ScoringMatrix;
 use crate::core::blast_hits::trim_by_max_hsps;
 use crate::report::outfmt6::{write_hit_fields_bytes, OutputConfig};
 use crate::report::pairwise::PairwiseHit;
+use crate::report::shown_bioseq::FoundBioseq;
 use crate::sequence::packed_subject::PackedNucleotide;
 use crate::utils::genetic_code::GeneticCode;
 use crate::utils::matrix::protein_display_score;
@@ -1471,19 +1472,12 @@ impl<'a> FoundIds<'a> {
     }
 
     /// The query Bioseq found for the pair of `hsp`.
-    pub(crate) fn of_hsp(
-        &self,
-        hsp: &TblastxHsp,
-    ) -> Option<&'a crate::report::shown_bioseq::FoundBioseq> {
+    pub(crate) fn of_hsp(&self, hsp: &TblastxHsp) -> Option<&'a FoundBioseq> {
         self.of_pair(hsp.hit.q_idx as usize, hsp.hit.s_idx as usize)
     }
 
     /// The query Bioseq found for the call's query `q_idx` and the subject of rank `s_idx`.
-    pub(crate) fn of_pair(
-        &self,
-        q_idx: usize,
-        s_idx: usize,
-    ) -> Option<&'a crate::report::shown_bioseq::FoundBioseq> {
+    pub(crate) fn of_pair(&self, q_idx: usize, s_idx: usize) -> Option<&'a FoundBioseq> {
         let (ordinals, seen) = self.0?;
         seen.of(q_idx, *ordinals.get(s_idx)?)
     }

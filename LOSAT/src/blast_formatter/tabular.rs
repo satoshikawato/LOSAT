@@ -89,6 +89,11 @@ pub(super) trait ReportSink {
     fn site(&mut self, site: crate::report::ostream::Site) -> Result<()>;
     /// Posts the diagnostic lines `lines` (none when empty) after the stream's bytes before them.
     fn post(&mut self, lines: &[u8]);
+    /// The report's first look-up of a subject by its Seq-id: the lines that NCBI's build of the
+    /// database's OID list writes there (`SeqDb::take_cerr`: none where the database built it
+    /// at its open or no look-up was due), after `pending`, the bytes of the report not written
+    /// yet (written first, and cleared, where a line follows).
+    fn lookup(&mut self, pending: &mut Vec<u8>) -> Result<()>;
     /// Sets the stream's `badbit` (an insertion of a null `const char*`, the pairwise epilog's
     /// matrix name, `report::ostream::ReportWrite::badbit`), which throws on NCBI's stream.
     fn badbit(&mut self) -> Result<()>;
@@ -1438,6 +1443,20 @@ pub(super) fn print_object(
     if prefetches && !prefetched {
         sink.post(&prefetch_warning_of(None));
     }
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:658-690
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1072-1084
+    // The prefetch looks every subject up by its Seq-id: the first look-up builds the OID list
+    // of a database whose constructor did not (probe O4-20, rows `aff_g4n_*`); where the
+    // prefetch does not run, the first row that looks its subject up makes it (below), and a
+    // table whose rows look up none writes no line (`6 qseqid evalue`). Which rows do is the
+    // field list's rule for a Dense-seg row (BLASTN's without fetches) and for a Std-seg row (a
+    // translated search's, whose counts' block also looks the subject up for its frame).
+    let mut looked_up = prefetched;
+    let lookups = [row_program, crate::blastinput::app::Program::Tblastn]
+        .map(|program| spec.subject_lookup(program));
+    if prefetched {
+        sink.lookup(&mut Vec::new())?;
+    }
     sink.post(&load_texts);
     let iteration = round?;
 
@@ -1484,6 +1503,13 @@ pub(super) fn print_object(
             let planned = row_scores(align, &spec)
                 .and_then(|scores| row_plan(align, scores, &ctx))
                 .map_err(read_stop)?;
+            // The row's reads before its subject's (its scores, its query block) look nothing
+            // of the database up, and the planning pass met none of their exceptions here.
+            let lookup = lookups[usize::from(align.variant() == "std")];
+            if !looked_up && planned.looks_up_subject(&spec, lookup) {
+                looked_up = true;
+                sink.lookup(&mut out)?;
+            }
             let hsp = if row.length_throws {
                 caught_hsp(&planned)
             } else {

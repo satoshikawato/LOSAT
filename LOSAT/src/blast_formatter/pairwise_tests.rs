@@ -51,6 +51,10 @@ impl ReportSink for FailingSink {
         Ok(())
     }
 
+    fn lookup(&mut self, _pending: &mut Vec<u8>) -> Result<()> {
+        Ok(())
+    }
+
     fn flush(&mut self) -> Result<()> {
         self.writes += 1;
         self.events.push("flush");

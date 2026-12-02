@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "g4_sqffn",
+  "dbtype": "Protein",
+  "db-version": 4,
+  "description": "sq ff v4 n",
+  "number-of-letters": 1500,
+  "number-of-sequences": 4,
+  "last-updated": "2026-11-22T20:11:00",
+  "number-of-volumes": 1,
+  "bytes-total": 4195,
+  "bytes-to-cache": 1899,
+  "files": [
+    "g4.phr",
+    "g4.pin",
+    "g4.pnd",
+    "g4.pni",
+    "g4.pog",
+    "g4.psd",
+    "g4.psi",
+    "g4.psq",
+    "g4_sqffn.pal"
+  ]
+}

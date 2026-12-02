@@ -5,6 +5,7 @@ use super::args::BlastnArgs;
 use super::blast_engine::NO_DATA_MESSAGE;
 use super::coordination::determine_scoring_params;
 use super::pairwise::query_ungapped_karlin_blastna;
+use crate::blastinput::query_batch::RepeatQuery;
 use crate::blastinput::report_counts::{run_report_counts_with, ReportCounts};
 use crate::cli::NativeError;
 use crate::config::NuclScoringSpec;
@@ -253,12 +254,9 @@ pub(crate) fn karlin_error(
 /// whose read passes the end of its earlier record (`repeat`, line RG-KB item 7d:
 /// `RepeatQuery::message`), else one without letters (`empty`: `NO_DATA_MESSAGE`); `None` for
 /// every other query, which its set-up leaves valid.
-pub(crate) fn setup_message(
-    repeat: Option<crate::blastinput::query_batch::RepeatQuery>,
-    empty: bool,
-) -> Option<String> {
+pub(crate) fn setup_message(repeat: Option<RepeatQuery>, empty: bool) -> Option<String> {
     repeat
-        .and_then(crate::blastinput::query_batch::RepeatQuery::message)
+        .and_then(RepeatQuery::message)
         .or_else(|| empty.then(|| NO_DATA_MESSAGE.to_string()))
 }
 
@@ -266,10 +264,7 @@ pub(crate) fn setup_message(
 /// The warning of a query without a valid context (its first searched context has no
 /// Karlin-Altschul block): its set-up's (`setup_message`), else that of its Karlin-Altschul
 /// parameters (`INVALID_QUERY_MESSAGE`).
-pub(crate) fn invalid_query_message(
-    repeat: Option<crate::blastinput::query_batch::RepeatQuery>,
-    empty: bool,
-) -> String {
+pub(crate) fn invalid_query_message(repeat: Option<RepeatQuery>, empty: bool) -> String {
     setup_message(repeat, empty)
         .unwrap_or_else(|| crate::report::query_warnings::INVALID_QUERY_MESSAGE.to_string())
 }

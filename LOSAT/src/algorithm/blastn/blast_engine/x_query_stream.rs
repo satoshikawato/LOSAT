@@ -330,9 +330,10 @@ impl QueryFileAgain {
         let mut handle = self
             .file
             .try_clone()
-            .context("LOSAT's BLASTN cannot read the query file again")?;
-        handle
-            .seek(SeekFrom::Start(self.start))
+            .and_then(|mut file| {
+                file.seek(SeekFrom::Start(self.start))?;
+                Ok(file)
+            })
             .context("LOSAT's BLASTN cannot read the query file again")?;
         let mut source = FastaInputSource::from_file(handle, self.config);
         source.set_id_scope(self.id_scope.as_ref().map(|scope| Arc::new(scope.copy())));
@@ -1391,33 +1392,28 @@ impl<'a> Queries<'a> {
                     cut: view_searched.as_ref().map(|cut| cut[start..end].to_vec()),
                 };
             }
-            Queries::Streamed(_) | Queries::Taken(_) => match batch {
-                BatchRecords::Taken(records) => set_up_views(
+            Queries::Streamed(_) | Queries::Taken(_) => {
+                let (batch_records, batch_cut) = match batch {
+                    BatchRecords::Taken(records) => (records.as_mut_slice(), None),
+                    #[cfg(all(unix, feature = "parallel"))]
+                    BatchRecords::Read { input, cut } => {
+                        (Arc::make_mut(input).as_mut_slice(), cut.as_deref_mut())
+                    }
+                    BatchRecords::Live { input, cut } => (input.as_mut_slice(), cut.as_deref_mut()),
+                    BatchRecords::Borrowed { .. } => {
+                        unreachable!(
+                            "only records read before the search are borrowed (`batch_in`)"
+                        )
+                    }
+                };
+                set_up_views(
                     (repeats, titles.as_slice()),
                     query_input,
                     start,
-                    (records.as_mut_slice(), input_start),
-                    None,
-                ),
-                #[cfg(all(unix, feature = "parallel"))]
-                BatchRecords::Read { input, cut } => set_up_views(
-                    (repeats, titles.as_slice()),
-                    query_input,
-                    start,
-                    (Arc::make_mut(input).as_mut_slice(), input_start),
-                    cut.as_deref_mut().map(|cut| (cut, start)),
-                ),
-                BatchRecords::Live { input, cut } => set_up_views(
-                    (repeats, titles.as_slice()),
-                    query_input,
-                    start,
-                    (input.as_mut_slice(), input_start),
-                    cut.as_deref_mut().map(|cut| (cut, start)),
-                ),
-                BatchRecords::Borrowed { .. } => {
-                    unreachable!("only records read before the search are borrowed (`batch_in`)")
-                }
-            },
+                    (batch_records, input_start),
+                    batch_cut.map(|cut| (cut, start)),
+                );
+            }
         }
         Ok(())
     }

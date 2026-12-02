@@ -274,7 +274,7 @@ fn a_repeats_chunk_masks_equal_the_restriction_of_all_its_runs() {
         .map(|&(a, b)| MaskedInterval::new(a as usize, b as usize + 1))
         .collect();
     for offset in [0, 1, 2_500] {
-        let whole = repeat_whole(&REPEAT_RUNS, offset, None);
+        let record = repeat_whole(&REPEAT_RUNS, offset, None);
         for (start, end) in [
             (0, 10_002),
             (9_705, 19_707),
@@ -296,7 +296,7 @@ fn a_repeats_chunk_masks_equal_the_restriction_of_all_its_runs() {
                 .map(|mask| (mask.start as i32, mask.end as i32 - 1))
                 .collect();
             assert_eq!(
-                x_chunk_masks(&whole, start, end),
+                x_chunk_masks(&record, start, end),
                 expected,
                 "offset {offset} {start}..{end}"
             );

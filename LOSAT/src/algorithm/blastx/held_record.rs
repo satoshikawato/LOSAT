@@ -182,8 +182,8 @@ impl HeldRecord {
     /// reader's masks lie (`whole_letters`).
     pub(crate) fn whole_letters(&self) -> Vec<u8> {
         let mut letters = self.unpack(0..self.letters as usize);
-        for &(left, right) in self.extra.as_deref().map_or(&[][..], |extra| &extra.runs) {
-            letters[left as usize..=right as usize].make_ascii_lowercase();
+        if let Some(extra) = self.extra.as_deref() {
+            apply_lowercase_runs(&mut letters, &extra.runs);
         }
         letters
     }
@@ -260,10 +260,14 @@ fn whole_letters(record: &FastaRecord) -> Cow<'_, [u8]> {
         return Cow::Borrowed(record.archive_letters());
     }
     let mut letters = record.sequence.clone();
-    for &(left, right) in &record.lowercase_masks {
+    apply_lowercase_runs(&mut letters, &record.lowercase_masks);
+    Cow::Owned(letters)
+}
+
+fn apply_lowercase_runs(letters: &mut [u8], runs: &[(i32, i32)]) {
+    for &(left, right) in runs {
         letters[left as usize..=right as usize].make_ascii_lowercase();
     }
-    Cow::Owned(letters)
 }
 
 /// Appends `letters` to `block` as 4 bits each (`ROWS`), two to a byte, the first in the high

@@ -76,6 +76,18 @@ fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
+fn write_file(dir: &Path, rel: &str, contents: &str) {
+    std::fs::write(dir.join(rel), contents).unwrap();
+}
+
+fn write_mix_alias(dir: &Path, name: &str, extra: &str) {
+    write_file(
+        dir,
+        &format!("db/{name}.pal"),
+        &format!("#\nTITLE mixdb\nDBLIST v0 v1 v2\n{extra}"),
+    );
+}
+
 /// The alias `db/db` over the volumes `db/v0`, `db/v1` and `db/v2` (makeblastdb
 /// `-parse_seqids -blastdb_version 4`, as NCBI's makeblastdb built the probe's), the count of
 /// volume `rewritten` written over with 2^32 - 1.
@@ -91,7 +103,7 @@ fn mixed_db(dir: &Path, rewritten: usize) {
             .collect();
         make_volume(dir, volume, &fasta);
     }
-    std::fs::write(dir.join("db/db.pal"), "#\nTITLE mixdb\nDBLIST v0 v1 v2\n").unwrap();
+    write_mix_alias(dir, "db", "");
     count_minus_1(dir, rewritten);
 }
 
@@ -451,86 +463,66 @@ fn assert_list_refused(output: &Output, what: &str) {
 /// `x_ScanTotals`). Positive lists that translate to OID `-1` (`u122` vol 1 local 0, `t232` vol 1
 /// local 1) are treated as not found by NCBI too (empty-database warnings), and alias
 /// `FIRST_OID`/`LAST_OID` ranges over non-negative totals (`ul2`) match NCBI byte-for-byte.
+fn blastp_fmt6(dir: &Path, db: &str, extra: &[&str]) -> Output {
+    let mut args = vec!["blastp", "-db", db, "-query", "q.faa", "-outfmt", "6"];
+    args.extend_from_slice(extra);
+    losat(dir, &args)
+}
+
+fn assert_blastp_refused(dir: &Path, cases: &[(&str, &[&str], &str)]) {
+    for &(db, extra, label) in cases {
+        assert_list_refused(&blastp_fmt6(dir, db, extra), label);
+    }
+}
+
 #[test]
 fn lists_over_negative_oids_are_refused_while_oid_minus_1_and_nonnegative_scans_match_ncbi() {
     // 1. u122 = [-1, 2, 2]: OID -1 in -seqidlist matches NCBI; OID 0 hits; negative list & alias
     //    SEQIDLIST refused.
     let dir = scratch("list-u122");
     mixed_db(&dir, 0);
-    std::fs::write(dir.join("q.faa"), QUERIES).unwrap();
-    std::fs::write(dir.join("v1_0.txt"), "XP_100100.1\n").unwrap();
-    std::fs::write(dir.join("v1_1.txt"), "XP_100101.1\n").unwrap();
-    std::fs::write(dir.join("v2_0.txt"), "XP_100200.1\n").unwrap();
-    std::fs::write(dir.join("miss.txt"), "XP_999999.1\n").unwrap();
-    std::fs::write(
-        dir.join("db/al_si.pal"),
-        "#\nTITLE mixdb\nDBLIST v0 v1 v2\nSEQIDLIST ../v2_0.txt\n",
-    )
-    .unwrap();
+    for (rel, body) in [
+        ("q.faa", QUERIES),
+        ("v1_0.txt", "XP_100100.1\n"),
+        ("v1_1.txt", "XP_100101.1\n"),
+        ("v2_0.txt", "XP_100200.1\n"),
+        ("miss.txt", "XP_999999.1\n"),
+    ] {
+        write_file(&dir, rel, body);
+    }
+    write_mix_alias(&dir, "al_si", "SEQIDLIST ../v2_0.txt\n");
 
-    let pos_minus1 = losat(
-        &dir,
-        &[
-            "blastp",
-            "-db",
-            "db/db",
-            "-query",
-            "q.faa",
-            "-outfmt",
-            "6",
-            "-seqidlist",
-            "v1_0.txt",
-        ],
-    );
-    assert_output(&pos_minus1, 0, "", EMPTY_DB_WARNINGS, "u122 OID -1");
-
-    let pos_zero = losat(
-        &dir,
-        &[
-            "blastp",
-            "-db",
-            "db/db",
-            "-query",
-            "q.faa",
-            "-outfmt",
-            "6",
-            "-seqidlist",
-            "v1_1.txt",
-        ],
+    assert_output(
+        &blastp_fmt6(&dir, "db/db", &["-seqidlist", "v1_0.txt"]),
+        0,
+        "",
+        EMPTY_DB_WARNINGS,
+        "u122 OID -1",
     );
     assert_output(
-        &pos_zero,
+        &blastp_fmt6(&dir, "db/db", &["-seqidlist", "v1_1.txt"]),
         0,
         "q1\tXP_100101.1\t100.000\t30\t0\t0\t1\t30\t10\t39\t1.73e-22\t65.5\n\
          q2\tXP_100101.1\t100.000\t30\t0\t0\t1\t30\t20\t49\t1.35e-22\t65.9\n",
         "",
         "u122 OID 0",
     );
-
-    for (list, label) in [("v2_0.txt", "u122 neg v2_0"), ("miss.txt", "u122 neg miss")] {
-        let out = losat(
-            &dir,
-            &[
-                "blastp",
-                "-db",
-                "db/db",
-                "-query",
-                "q.faa",
-                "-outfmt",
-                "6",
-                "-negative_seqidlist",
-                list,
-            ],
-        );
-        assert_list_refused(&out, label);
-    }
-    let al_si = losat(
+    assert_blastp_refused(
         &dir,
         &[
-            "blastp", "-db", "db/al_si", "-query", "q.faa", "-outfmt", "6",
+            (
+                "db/db",
+                &["-negative_seqidlist", "v2_0.txt"],
+                "u122 neg v2_0",
+            ),
+            (
+                "db/db",
+                &["-negative_seqidlist", "miss.txt"],
+                "u122 neg miss",
+            ),
+            ("db/al_si", &[], "u122 alias SEQIDLIST"),
         ],
     );
-    assert_list_refused(&al_si, "u122 alias SEQIDLIST");
     let _ = std::fs::remove_dir_all(&dir);
 
     // 2. t232 = [-2, 3, 2] with GIs: OID -2 refused for both -seqidlist and -gilist; OID -1 gives
@@ -548,40 +540,37 @@ fn lists_over_negative_oids_are_refused_while_oid_minus_1_and_nonnegative_scans_
             .collect();
         make_volume(&dir, volume, &fasta);
     }
-    std::fs::write(dir.join("db/db.pal"), "#\nTITLE mixdb\nDBLIST v0 v1 v2\n").unwrap();
+    write_mix_alias(&dir, "db", "");
     rewrite_count(&dir, 0, 3, u32::MAX - 1);
-    std::fs::write(dir.join("q.faa"), QUERIES).unwrap();
-    std::fs::write(dir.join("si_m2.txt"), "XP_100100.1\n").unwrap();
-    std::fs::write(dir.join("si_m1.txt"), "XP_100101.1\n").unwrap();
-    std::fs::write(dir.join("si_v2.txt"), "XP_100200.1\n").unwrap();
-    std::fs::write(dir.join("gi_m2.txt"), "100100\n").unwrap();
-    std::fs::write(dir.join("gi_m1.txt"), "100101\n").unwrap();
-    std::fs::write(dir.join("gi_v2.txt"), "100200\n").unwrap();
-
-    for (flag, file, label) in [
-        ("-seqidlist", "si_m2.txt", "t232 pos si OID -2"),
-        ("-negative_seqidlist", "si_v2.txt", "t232 neg si"),
-        ("-gilist", "gi_m2.txt", "t232 pos gi OID -2"),
-        ("-negative_gilist", "gi_v2.txt", "t232 neg gi"),
+    for (rel, body) in [
+        ("q.faa", QUERIES),
+        ("si_m2.txt", "XP_100100.1\n"),
+        ("si_m1.txt", "XP_100101.1\n"),
+        ("si_v2.txt", "XP_100200.1\n"),
+        ("gi_m2.txt", "100100\n"),
+        ("gi_m1.txt", "100101\n"),
+        ("gi_v2.txt", "100200\n"),
     ] {
-        let out = losat(
-            &dir,
-            &[
-                "blastp", "-db", "db/db", "-query", "q.faa", "-outfmt", "6", flag, file,
-            ],
-        );
-        assert_list_refused(&out, label);
+        write_file(&dir, rel, body);
     }
+    assert_blastp_refused(
+        &dir,
+        &[
+            ("db/db", &["-seqidlist", "si_m2.txt"], "t232 pos si OID -2"),
+            (
+                "db/db",
+                &["-negative_seqidlist", "si_v2.txt"],
+                "t232 neg si",
+            ),
+            ("db/db", &["-gilist", "gi_m2.txt"], "t232 pos gi OID -2"),
+            ("db/db", &["-negative_gilist", "gi_v2.txt"], "t232 neg gi"),
+        ],
+    );
     for (flag, file, label) in [
         ("-seqidlist", "si_m1.txt", "t232 pos si OID -1"),
         ("-gilist", "gi_m1.txt", "t232 pos gi OID -1"),
     ] {
-        let out = losat(
-            &dir,
-            &[
-                "blastp", "-db", "db/db", "-query", "q.faa", "-outfmt", "6", flag, file,
-            ],
-        );
+        let out = blastp_fmt6(&dir, "db/db", &[flag, file]);
         assert_output(&out, 0, "", EMPTY_DB_WARNINGS, label);
     }
     let _ = std::fs::remove_dir_all(&dir);
@@ -590,57 +579,22 @@ fn lists_over_negative_oids_are_refused_while_oid_minus_1_and_nonnegative_scans_
     let dir = scratch("list-wf2");
     mixed_db(&dir, 0);
     rewrite_count(&dir, 0, u32::MAX as usize, 1u32 << 31);
-    std::fs::write(dir.join("q.faa"), QUERIES).unwrap();
-    std::fs::write(dir.join("v2_0.txt"), "XP_100200.1\n").unwrap();
-    std::fs::write(
-        dir.join("db/al_range.pal"),
-        "#\nTITLE mixdb\nDBLIST v0 v1 v2\nFIRST_OID 1\nLAST_OID 3\n",
-    )
-    .unwrap();
-    for (args, label) in [
-        (
-            &[
-                "blastp",
-                "-db",
-                "db/db",
-                "-query",
-                "q.faa",
-                "-outfmt",
-                "6",
-                "-seqidlist",
-                "v2_0.txt",
-            ][..],
-            "wf2 pos si",
-        ),
-        (
-            &[
-                "blastp",
-                "-db",
-                "db/db",
-                "-query",
-                "q.faa",
-                "-outfmt",
-                "6",
-                "-negative_seqidlist",
-                "v2_0.txt",
-            ][..],
-            "wf2 neg si",
-        ),
-        (
-            &[
-                "blastp",
-                "-db",
-                "db/al_range",
-                "-query",
-                "q.faa",
-                "-outfmt",
-                "6",
-            ][..],
-            "wf2 alias range",
-        ),
-    ] {
-        assert_list_refused(&losat(&dir, args), label);
+    for (rel, body) in [("q.faa", QUERIES), ("wf2_id.txt", "XP_100200.1\n")] {
+        write_file(&dir, rel, body);
     }
+    write_mix_alias(&dir, "al_range", "FIRST_OID 1\nLAST_OID 3\n");
+    assert_blastp_refused(
+        &dir,
+        &[
+            ("db/db", &["-seqidlist", "wf2_id.txt"], "wf2 pos si"),
+            (
+                "db/db",
+                &["-negative_seqidlist", "wf2_id.txt"],
+                "wf2 neg si",
+            ),
+            ("db/al_range", &[], "wf2 alias range"),
+        ],
+    );
     let _ = std::fs::remove_dir_all(&dir);
 
     // 4. ul2 = [2, 2, -1]: a negative-count volume after positive ones makes NCBI's OID bitset
@@ -649,56 +603,19 @@ fn lists_over_negative_oids_are_refused_while_oid_minus_1_and_nonnegative_scans_
     //    FIRST_OID/LAST_OID matches NCBI.
     let dir = scratch("list-ul2");
     mixed_db(&dir, 2);
-    std::fs::write(dir.join("q.faa"), QUERIES).unwrap();
-    std::fs::write(dir.join("v0_0.txt"), "XP_100000.1\n").unwrap();
-    std::fs::write(
-        dir.join("db/al_si.pal"),
-        "#\nTITLE mixdb\nDBLIST v0 v1 v2\nSEQIDLIST ../v0_0.txt\n",
-    )
-    .unwrap();
-    std::fs::write(
-        dir.join("db/al_range.pal"),
-        "#\nTITLE mixdb\nDBLIST v0 v1 v2\nFIRST_OID 1\nLAST_OID 2\n",
-    )
-    .unwrap();
-    for (args, label) in [
-        (
-            &[
-                "blastp",
-                "-db",
-                "db/db",
-                "-query",
-                "q.faa",
-                "-outfmt",
-                "6",
-                "-seqidlist",
-                "v0_0.txt",
-            ][..],
-            "ul2 pos si",
-        ),
-        (
-            &[
-                "blastp",
-                "-db",
-                "db/db",
-                "-query",
-                "q.faa",
-                "-outfmt",
-                "6",
-                "-negative_seqidlist",
-                "v0_0.txt",
-            ][..],
-            "ul2 neg si",
-        ),
-        (
-            &[
-                "blastp", "-db", "db/al_si", "-query", "q.faa", "-outfmt", "6",
-            ][..],
-            "ul2 alias SEQIDLIST",
-        ),
-    ] {
-        assert_list_refused(&losat(&dir, args), label);
+    for (rel, body) in [("q.faa", QUERIES), ("v0_0.txt", "XP_100000.1\n")] {
+        write_file(&dir, rel, body);
     }
+    write_mix_alias(&dir, "al_si", "SEQIDLIST ../v0_0.txt\n");
+    write_mix_alias(&dir, "al_range", "FIRST_OID 1\nLAST_OID 2\n");
+    assert_blastp_refused(
+        &dir,
+        &[
+            ("db/db", &["-seqidlist", "v0_0.txt"], "ul2 pos si"),
+            ("db/db", &["-negative_seqidlist", "v0_0.txt"], "ul2 neg si"),
+            ("db/al_si", &[], "ul2 alias SEQIDLIST"),
+        ],
+    );
     let ul2_range = losat(
         &dir,
         &[

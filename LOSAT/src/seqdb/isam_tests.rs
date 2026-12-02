@@ -1391,8 +1391,11 @@ fn negative_oid_in_string_list_translation_or_negative_scan_is_refused() {
     // Negative scan over a volume starting at -1 (vol_end = 1): local 0 -> OID -1 -> refused.
     let mut list = vec![b"zzz".to_vec()];
     let mut out = NegativeOids::new();
-    let err = isam.negative_scan(-1, 1, &mut list, &mut out).unwrap_err();
-    assert!(matches!(err, SeqDbError::Unsupported { .. }), "{err:?}");
+    let scan_err = isam.negative_scan(-1, 1, &mut list, &mut out).unwrap_err();
+    assert!(
+        matches!(scan_err, SeqDbError::Unsupported { .. }),
+        "negative scan: {scan_err:?}"
+    );
     // Positive list translating to OID -1 (local 1 + start -2) is left None (not found).
     let mut ids = vec![SiOid::new(b"acc1".to_vec()), SiOid::new(b"acc2".to_vec())];
     let mut sorted = false;
@@ -1402,6 +1405,9 @@ fn negative_oid_in_string_list_translation_or_negative_scan_is_refused() {
     // Positive list translating to OID -2 (local 0 + start -2) is refused.
     let mut ids = vec![SiOid::new(b"acc0".to_vec())];
     let mut sorted = false;
-    let err = isam.ids_to_oids(-2, &mut ids, &mut sorted).unwrap_err();
-    assert!(matches!(err, SeqDbError::Unsupported { .. }), "{err:?}");
+    let pos_err = isam.ids_to_oids(-2, &mut ids, &mut sorted).unwrap_err();
+    assert!(
+        matches!(pos_err, SeqDbError::Unsupported { .. }),
+        "OID -2 translation: {pos_err:?}"
+    );
 }

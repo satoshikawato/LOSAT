@@ -392,22 +392,11 @@ impl SeqEntrySource {
         let title = generated_title;
 
         // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:534-541
-        // When the Bioseq's own taxid is zero, walk `s_GetTaxId` and append an `org` descriptor
-        // when non-zero.
-        let mut extra_taxid = None;
-        if bioseq_own_taxid(&slot.descr) == 0 {
-            let inherited = s_get_taxid(&slot.descr, &ancestors);
-            if inherited != 0 {
-                extra_taxid = Some(inherited);
-            }
-        }
-
-        let binary_header = extract_binary_header(&slot.descr);
-        let cfastareader_defline = extract_cfastareader_defline(&slot.descr);
-        let mut descr_taxids = collect_descr_taxids(&slot.descr);
-        if let Some(taxid) = extra_taxid {
-            descr_taxids.push(taxid);
-        }
+        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_impl.cpp:441-489,608-640,1737-1765
+        // Single pass over the Bioseq's own descriptors for taxids, `ASN1_BlastDefLine`, and
+        // `CFastaReader`; walks ancestor sets only when the Bioseq itself had no `org`/`source`.
+        let (binary_header, cfastareader_defline, descr_taxids) =
+            scan_bioseq_slot_descrs(&slot.descr, &ancestors);
         let hist_old_id = slot
             .inst
             .member(member::seq_inst::HIST.index())
@@ -1015,42 +1004,157 @@ fn org_taxids(org: &Value) -> impl Iterator<Item = i32> + '_ {
     })
 }
 
-/// `CBioseq::GetTaxId`: scans Bioseq's own descriptors; `source` takes precedence over `org`,
-/// stopping at the first non-zero `source` taxid, else returning the last `org` taxid (or 0).
+/// Single pass over one Bioseq's `Seq-descr` list extracting:
+/// - `x_GetBioseqBinaryHeader` (`ASN1_BlastDefLine` user object),
+/// - `CFastaReader` `DefLine` string (last matching user object),
+/// - all `taxon` dbtag integer IDs (`x_BuildDeflinesFromBioseq`), plus `s_GetTaxId` when the
+///   Bioseq's own `CBioseq::GetTaxId` is zero.
 ///
 /// NCBI reference (598d8ae6): c++/src/objects/seq/Bioseq.cpp:177-199
-fn bioseq_own_taxid(descr: &[Value]) -> i32 {
+/// NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:367-389,534-541
+/// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_impl.cpp:441-489,608-640,1737-1765
+fn scan_bioseq_slot_descrs(
+    descr: &[Value],
+    ancestors: &[&[Value]],
+) -> (Option<Vec<u8>>, Option<Vec<u8>>, Vec<i32>) {
+    const BIN_HDR_LABEL: &[u8] = b"ASN1_BlastDefLine";
     let mut from_source = 0i32;
     let mut from_org = 0i32;
+    let mut first_own_taxid: Option<i32> = None;
+    let mut descr_taxids = Vec::new();
+    let mut binary_header = None;
+    let mut bin_hdr_done = false;
+    let mut cfastareader_defline = None;
+
     for desc in descr {
-        let Some((choice, inner)) = as_choice(desc) else {
+        let Value::Choice(c, inner) = desc else {
             continue;
         };
+        let choice = usize::from(*c);
         if choice == member::seqdesc::ORG.index() {
-            from_org = org_taxids(inner).next().unwrap_or(0);
+            let start = descr_taxids.len();
+            descr_taxids.extend(org_taxids(inner));
+            let first = descr_taxids.get(start).copied().unwrap_or(0);
+            first_own_taxid.get_or_insert(first);
+            if from_source == 0 {
+                from_org = first;
+            }
         } else if choice == member::seqdesc::SOURCE.index() {
-            if let Some(org) = inner.member(member::biosource::ORG.index()) {
-                from_source = org_taxids(org).next().unwrap_or(0);
+            let first = if let Some(org) = inner.member(member::biosource::ORG.index()) {
+                let start = descr_taxids.len();
+                descr_taxids.extend(org_taxids(org));
+                let t = descr_taxids.get(start).copied().unwrap_or(0);
+                if from_source == 0 {
+                    from_source = t;
+                }
+                t
+            } else {
+                0
+            };
+            first_own_taxid.get_or_insert(first);
+        } else if choice == member::seqdesc::USER.index() {
+            let Some(ty) = inner
+                .member(member::user_object::TYPE.index())
+                .and_then(object_id_str)
+            else {
+                continue;
+            };
+            if !bin_hdr_done && ty == BIN_HDR_LABEL {
+                if let Some(octets) = parse_binary_header_user(inner, BIN_HDR_LABEL) {
+                    bin_hdr_done = true;
+                    binary_header = octets;
+                }
+            } else if ty == b"CFastaReader" {
+                if let Some(defline) = parse_cfastareader_defline_user(inner) {
+                    cfastareader_defline = Some(defline);
+                }
             }
         }
-        if from_source != 0 {
-            break;
-        }
     }
-    if from_source != 0 {
+
+    let own_taxid = if from_source != 0 {
         from_source
     } else {
         from_org
+    };
+    if own_taxid == 0 {
+        let inherited = match first_own_taxid {
+            Some(t) => t,
+            None => ancestor_first_taxid(ancestors),
+        };
+        if inherited != 0 {
+            descr_taxids.push(inherited);
+        }
     }
+
+    (binary_header, cfastareader_defline, descr_taxids)
 }
 
-/// `s_GetTaxId`: starts at the Bioseq's own descriptors (`bio.GetParentEntry()`), then walks
-/// ancestor `Bioseq-set` descriptors upward, returning the `GetTaxId()` of the very first
+/// Parses an `ASN1_BlastDefLine` user object for `x_GetBioseqBinaryHeader`.
+/// Returns `Some(octets)` when the first field is labeled `ASN1_BlastDefLine` with
+/// `data.oss` (terminating further search even if `octets` is `None`).
+///
+/// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_impl.cpp:441-489
+#[cold]
+fn parse_binary_header_user(obj: &Value, label: &[u8]) -> Option<Option<Vec<u8>>> {
+    let first = obj
+        .member(member::user_object::DATA.index())
+        .and_then(as_list)
+        .and_then(|f| f.first())?;
+    if first
+        .member(member::user_field::LABEL.index())
+        .and_then(object_id_str)
+        != Some(label)
+    {
+        return None;
+    }
+    let (fchoice, data) = first
+        .member(member::user_field::DATA.index())
+        .and_then(as_choice)?;
+    if fchoice != member::user_field::data::OSS.index() {
+        return None;
+    }
+    let octets = match as_list(data).and_then(|oss| oss.first()) {
+        Some(Value::Octets(bytes)) if !bytes.is_empty() => Some(bytes.clone()),
+        _ => None,
+    };
+    Some(octets)
+}
+
+/// Extracts the first `DefLine` string field from a `CFastaReader` user object.
+///
+/// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_impl.cpp:1737-1765
+#[cold]
+fn parse_cfastareader_defline_user(obj: &Value) -> Option<Vec<u8>> {
+    let fields = obj
+        .member(member::user_object::DATA.index())
+        .and_then(as_list)?;
+    for field in fields {
+        if field
+            .member(member::user_field::LABEL.index())
+            .and_then(object_id_str)
+            != Some(b"DefLine")
+        {
+            continue;
+        }
+        if let Some((fchoice, Value::Str(text))) = field
+            .member(member::user_field::DATA.index())
+            .and_then(as_choice)
+        {
+            if fchoice == member::user_field::data::STR.index() {
+                return Some(text.clone());
+            }
+        }
+    }
+    None
+}
+
+/// Walks ancestor `Bioseq-set` descriptors upward, returning the `GetTaxId()` of the very first
 /// `source` or `org` descriptor found (even if 0).
 ///
 /// NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:367-389
-fn s_get_taxid(bio_descr: &[Value], ancestors: &[&[Value]]) -> i32 {
-    for level in std::iter::once(bio_descr).chain(ancestors.iter().copied()) {
+fn ancestor_first_taxid(ancestors: &[&[Value]]) -> i32 {
+    for level in ancestors {
         for (tag, inner) in level.iter().filter_map(as_choice) {
             if tag == member::seqdesc::SOURCE.index() {
                 return inner
@@ -1064,120 +1168,6 @@ fn s_get_taxid(bio_descr: &[Value], ancestors: &[&[Value]]) -> i32 {
         }
     }
     0
-}
-
-/// Collects all `taxon` dbtag integer IDs from `org` and `source` descriptors on the Bioseq, in
-/// order (`x_BuildDeflinesFromBioseq`).
-///
-/// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_impl.cpp:608-640
-fn collect_descr_taxids(descr: &[Value]) -> Vec<i32> {
-    let mut taxids = Vec::new();
-    for (choice, inner) in descr.iter().filter_map(as_choice) {
-        let org = if choice == member::seqdesc::ORG.index() {
-            Some(inner)
-        } else if choice == member::seqdesc::SOURCE.index() {
-            inner.member(member::biosource::ORG.index())
-        } else {
-            None
-        };
-        if let Some(org) = org {
-            taxids.extend(org_taxids(org));
-        }
-    }
-    taxids
-}
-
-/// `x_GetBioseqBinaryHeader`: first non-empty octet string of the first `ASN1_BlastDefLine` user
-/// object whose first field has label `ASN1_BlastDefLine` and `data.oss`.
-///
-/// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_impl.cpp:441-489
-fn extract_binary_header(descr: &[Value]) -> Option<Vec<u8>> {
-    const LABEL: &[u8] = b"ASN1_BlastDefLine";
-    for (choice, obj) in descr.iter().filter_map(as_choice) {
-        if choice != member::seqdesc::USER.index() {
-            continue;
-        }
-        if obj
-            .member(member::user_object::TYPE.index())
-            .and_then(object_id_str)
-            != Some(LABEL)
-        {
-            continue;
-        }
-        let Some(first) = obj
-            .member(member::user_object::DATA.index())
-            .and_then(as_list)
-            .and_then(|f| f.first())
-        else {
-            continue;
-        };
-        if first
-            .member(member::user_field::LABEL.index())
-            .and_then(object_id_str)
-            != Some(LABEL)
-        {
-            continue;
-        }
-        if let Some((fchoice, data)) = first
-            .member(member::user_field::DATA.index())
-            .and_then(as_choice)
-        {
-            if fchoice == member::user_field::data::OSS.index() {
-                if let Some(Value::Octets(bytes)) = as_list(data).and_then(|oss| oss.first()) {
-                    if !bytes.is_empty() {
-                        return Some(bytes.clone());
-                    }
-                }
-                return None;
-            }
-        }
-    }
-    None
-}
-
-/// Extracts the raw `DefLine` string from the last `CFastaReader` user object on the Bioseq
-/// (first `DefLine` string field of each `CFastaReader` user object overwrites earlier ones).
-///
-/// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_impl.cpp:1737-1765
-fn extract_cfastareader_defline(descr: &[Value]) -> Option<Vec<u8>> {
-    let mut found = None;
-    for (tag, obj) in descr.iter().filter_map(as_choice) {
-        if tag != member::seqdesc::USER.index() {
-            continue;
-        }
-        if obj
-            .member(member::user_object::TYPE.index())
-            .and_then(object_id_str)
-            != Some(b"CFastaReader")
-        {
-            continue;
-        }
-        let Some(fields) = obj
-            .member(member::user_object::DATA.index())
-            .and_then(as_list)
-        else {
-            continue;
-        };
-        for field in fields {
-            if field
-                .member(member::user_field::LABEL.index())
-                .and_then(object_id_str)
-                != Some(b"DefLine")
-            {
-                continue;
-            }
-            if let Some((fchoice, Value::Str(text))) = field
-                .member(member::user_field::DATA.index())
-                .and_then(as_choice)
-            {
-                if fchoice == member::user_field::data::STR.index() {
-                    found = Some(text.clone());
-                    break;
-                }
-            }
-        }
-    }
-    found
 }
 
 /// Extracts the non-local Seq-id paired with a local Bioseq ID in `Seq-hist.assembly`

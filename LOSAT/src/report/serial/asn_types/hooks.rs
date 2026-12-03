@@ -172,6 +172,15 @@ pub(super) fn post_read(
 // (`OBJECTS_SEQ_DESCR_ALLOW_EMPTY` is false unless NCBI's environment or configuration file sets
 // it, which LOSAT does not read; NCBI 2.17.0 gives the error with the variable set too, c23 of
 // SURVEY_D3.)
+#[cold]
+#[inline(never)]
+fn find_user_object_type(members: &[(u16, Value)]) -> Option<&Value> {
+    members
+        .iter()
+        .find(|(pos, _)| *pos == member::user_object::TYPE.at)
+        .map(|(_, v)| v)
+}
+
 fn seq_descr_post_read(value: Value, track_autodef: bool, saw_autodef: &mut bool) -> R<Value> {
     match &value {
         Value::List(items) if items.is_empty() => Err(Fail::serial(NcbiException::new(
@@ -183,24 +192,25 @@ fn seq_descr_post_read(value: Value, track_autodef: bool, saw_autodef: &mut bool
             const TYPE: u16 = member::user_object::TYPE.at;
             const STR: u16 = member::object_id::STR.at;
             for desc in items {
-                if let Value::Choice(c, inner) = desc {
-                    if *c == USER {
-                        if let Value::Sequence(members) = inner.as_ref() {
-                            let ty = match members.first() {
-                                Some((pos, v)) if *pos == TYPE => Some(v),
-                                _ => members.iter().find(|(pos, _)| *pos == TYPE).map(|(_, v)| v),
-                            };
-                            if let Some(Value::Choice(oc, ov)) = ty {
-                                if *oc == STR {
-                                    if let Value::Str(bytes) = ov.as_ref() {
-                                        if bytes.len() == 14
-                                            && bytes.eq_ignore_ascii_case(b"AutodefOptions")
-                                        {
-                                            *saw_autodef = true;
-                                            break;
-                                        }
-                                    }
-                                }
+                let Value::Choice(c, inner) = desc else {
+                    continue;
+                };
+                if *c != USER {
+                    continue;
+                }
+                let Value::Sequence(members) = inner.as_ref() else {
+                    continue;
+                };
+                let ty = match members.first() {
+                    Some((pos, v)) if *pos == TYPE => Some(v),
+                    _ => find_user_object_type(members),
+                };
+                if let Some(Value::Choice(oc, ov)) = ty {
+                    if *oc == STR {
+                        if let Value::Str(bytes) = ov.as_ref() {
+                            if bytes.len() == 14 && bytes.eq_ignore_ascii_case(b"AutodefOptions") {
+                                *saw_autodef = true;
+                                break;
                             }
                         }
                     }

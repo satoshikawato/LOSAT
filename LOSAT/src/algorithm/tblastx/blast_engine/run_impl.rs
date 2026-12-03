@@ -4071,9 +4071,10 @@ fn run_batch_loop(
         // batch's request.)
         let mut scope_refusal = None;
         if let Some(scopes) = query_scopes.borrow_mut().as_mut() {
-            if let Err(refusal) = scopes.add_batch(
+            if let Err(refusal) = scopes.add_batch_with_prior(
                 &query_runs.input_records[input_start..input_end],
                 &input.skipped[input_start..input_end],
+                Some(&query_runs.input_records[..input_start]),
                 start,
             ) {
                 scope_refusal = Some(refusal);
@@ -5099,6 +5100,7 @@ impl BatchReports<'_> {
                     report::SubjectLetters::Database {
                         lengths: &reported_subjects.lengths,
                         stores: &reported_subjects.stores,
+                        bioseqs: &reported_subjects.bioseqs,
                     },
                     Some(ReportDatabase {
                         name: database.name(),

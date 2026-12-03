@@ -100,6 +100,40 @@ pub(crate) fn extract_formatting(
     })
 }
 
+/// Whether a run of the `-outfmt` value `outfmt` reads the definition lines and the letters of
+/// the database's subjects (no NCBI counterpart: line WQA D26, the files of `-logfile` that the
+/// run reads, `seqdb::DbUse`; traced): the pairwise reports (0-4) and the tabular ones (6, 7,
+/// 10, 20) do; the Seq-align reports (8, 9, 12), the archive (11) and the formats LOSAT refuses
+/// open the database without them, and a value that reads as no format
+/// (`parse_formatting_string`) ends the run before.
+pub(crate) fn reads_subject_sequences(outfmt: &[u8]) -> bool {
+    use output_format::{
+        COMMA_SEPARATED_VALUES, COMMA_SEPARATED_VALUES_WITH_HEADER,
+        FLAT_QUERY_ANCHORED_NO_IDENTITIES, PAIRWISE, TABULAR, TABULAR_WITH_COMMENTS,
+    };
+    parse_formatting_string(outfmt).is_ok_and(|choice| {
+        matches!(
+            choice.number,
+            PAIRWISE
+                ..=FLAT_QUERY_ANCHORED_NO_IDENTITIES
+                    | TABULAR
+                    | TABULAR_WITH_COMMENTS
+                    | COMMA_SEPARATED_VALUES
+                    | COMMA_SEPARATED_VALUES_WITH_HEADER
+        )
+    })
+}
+
+/// Whether a run of the `-outfmt` value `outfmt` opens the archive's databases (no NCBI
+/// counterpart: line WQA D26, `seqdb::DbUse`; traced): blast_formatter reads the formatting
+/// (`extract_formatting`) before it opens them, so a value that reads as no format or that the
+/// formatter refuses (`formatting_handler_check_with`: the formats of other programs, a
+/// delimiter that conflicts) ends the run first.
+pub(crate) fn formats_before_database(outfmt: &[u8]) -> bool {
+    parse_formatting_string(outfmt)
+        .is_ok_and(|choice| formatting_handler_check_with(&choice, true).is_ok())
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:350-355
 /// blast_formatter's check of SAM (17) for an archive object of a program that is blastn
 /// (`blastn`, its tasks megablast and dc-megablast included) or not (`is_blastn`), after

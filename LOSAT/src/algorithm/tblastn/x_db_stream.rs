@@ -169,7 +169,7 @@ impl<'a> XStageSubjects<'a> {
                 // NCBI reads the subject's ambiguity data here (the traceback's and the redo's
                 // fetch, `AmbiguityFetch::Traceback`): of the subject whole, or where its slices
                 // are read (`damaged`) of those (`slices`), and at a fence of the whole (`whole`).
-                if !stream.x_descending(oid) {
+                if !stream.x_descending(oid)? {
                     stream.fetched(oid, stream.traceback_fetch())?;
                 }
                 slot = stores[at].lock().unwrap_or_else(|e| e.into_inner());
@@ -194,10 +194,11 @@ impl<'a> XStageSubjects<'a> {
 
     /// Whether the slices of NCBI's partial fetch of subject `oid` can have other letters than its
     /// store (`XDbStream::x_descending`: only a damaged database). Valid once `held(oid)` has read it.
-    /// Its ambiguity data are read by its slices (`slices`) and its fetch whole (`whole`).
-    pub(super) fn damaged(&self, oid: usize) -> bool {
+    /// Its ambiguity data are read by its slices (`slices`) and its fetch whole (`whole`). The
+    /// error is that of `XDbStream::x_descending`.
+    pub(super) fn damaged(&self, oid: usize) -> Result<bool> {
         match self {
-            Self::All(_) => false,
+            Self::All(_) => Ok(false),
             Self::Read { stream, .. } => stream.x_descending(oid),
         }
     }
@@ -213,7 +214,7 @@ impl<'a> XStageSubjects<'a> {
         match self {
             Self::All(_) => Ok(None),
             Self::Read { stream, .. } => {
-                if !stream.x_descending(oid) {
+                if !stream.x_descending(oid)? {
                     return Ok(None);
                 }
                 let length = stream.read_shared(oid)?.len();

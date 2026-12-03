@@ -684,12 +684,16 @@ fn encode_archive<E: Encoder>(
 
 /// NCBI's insertions of the archive `doc` into the stream (`Traced::pieces`, as the search
 /// programs' `report::archive::writer::archive_pieces`): the writes of its object stream's
-/// buffer, from a second encoding of it, and that encoding's bytes.
+/// buffer, from a second encoding of it, and that encoding's bytes. Spills finalized bytes into
+/// `std::io::sink()` above `FLUSH_BYTES` (matching `archive::Output::write_annot`) so a failed
+/// write on a deep archive stays in O(depth) memory.
 #[cold]
 #[inline(never)]
 fn archive_pieces(encoding: ArchiveEncoding, doc: &ArchiveDoc<'_>) -> (Vec<BufferPiece>, Vec<u8>) {
     fn pieces<E: Encoder>(mut enc: Traced<E>, doc: &ArchiveDoc<'_>) -> Vec<BufferPiece> {
-        encode_archive(&mut enc, doc, None);
+        let mut sink = std::io::sink();
+        let spill = RefCell::new(Spill::new(&mut sink));
+        encode_archive(&mut enc, doc, Some(&spill));
         enc.pieces().to_vec()
     }
     let mut bytes = Vec::new();

@@ -568,13 +568,23 @@ fn write_xml_of<const PHI: bool>(
             if rps_multi_volume || reports.psi_round.is_some_and(|io| io.later_subject) {
                 return Vec::new();
             }
-            let mut messages = crate::report::query_warnings::query_messages(
-                record.seq(),
-                reports.query_scopes.and_then(|scopes| scopes.repeat(q_idx)),
-                query_valid[q_idx],
-                reports.x_queries_before + q_idx < reports.identity_warned,
-                filtered_empty && !query_batch_skipped[q_idx],
-            );
+            let identity_cbs_reset = reports.x_queries_before + q_idx < reports.identity_warned;
+            let empty_database = filtered_empty && !query_batch_skipped[q_idx];
+            let mut messages = match reports.query_scopes {
+                None => crate::report::query_warnings::query_messages(
+                    record.seq(),
+                    query_valid[q_idx],
+                    identity_cbs_reset,
+                    empty_database,
+                ),
+                Some(scopes) => scopes.query_messages(
+                    record.seq(),
+                    q_idx,
+                    query_valid[q_idx],
+                    identity_cbs_reset,
+                    empty_database,
+                ),
+            };
             // A PSSM search's (psiblast `-in_pssm`, a later round): those of
             // `PsiBlastSetupScoreBlock` too, as its warning line (`pssm_query_warning`).
             if let Some(psi) = args.psi_search.as_deref() {

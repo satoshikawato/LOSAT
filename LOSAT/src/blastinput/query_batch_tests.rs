@@ -2422,11 +2422,8 @@ fn a_repeats_view_keeps_its_own_lower_case_runs_beside_the_earlier_records_lette
     assert_eq!(view.title, b"a first");
     let source = view.source.as_deref().unwrap();
     assert_eq!(source.defline, b">q1 a first");
-    assert_eq!(source.uncut.as_deref(), Some(&b"MKVLAMKVLA"[..]));
-    assert_eq!(
-        source.own_runs.as_deref().map(Vec::as_slice),
-        Some(&[(0, 1), (4, 6)][..])
-    );
+    assert_eq!(source.uncut_letters(), Some(&b"MKVLAMKVLA"[..]));
+    assert_eq!(source.own_runs(), Some(&[(0, 1), (4, 6)][..]));
     assert_eq!(view.archive_lowercase_runs(), [(0, 1), (4, 6)]);
     // The reader keeps no deflines: no whole letters, no own runs.
     let first = record(b"a first", b"MKVLAMKVLA", b"");
@@ -2434,7 +2431,7 @@ fn a_repeats_view_keeps_its_own_lower_case_runs_beside_the_earlier_records_lette
     repeat.set_up_view(&mut view, &first, false);
     assert_eq!(view.seq(), b"mkVLamk");
     let source = view.source.as_deref().unwrap();
-    assert!(source.uncut.is_none() && source.own_runs.is_none());
+    assert!(source.uncut.is_none() && source.own_runs().is_none());
 }
 
 /// A batch that NCBI's check stops (`add_stopped_batch`) adds its repeats to the scopes but not

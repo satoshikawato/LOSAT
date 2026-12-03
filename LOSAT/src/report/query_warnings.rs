@@ -1758,33 +1758,51 @@ pub const EMPTY_DATABASE_MESSAGE: &str = "Filtering resulted in an empty databas
 /// (`IDENTITY_CBS_RESET_MESSAGE`, for the queries of the first query batch), a record without
 /// letters or else a query without a valid context (`INVALID_QUERY_MESSAGE`), and a database that
 /// a list left empty (`EMPTY_DATABASE_MESSAGE`). `query_warning` sorts them as NCBI does.
-/// `repeat`: a query whose set-up read passes its earlier record's end
-/// (`query_batch::RepeatQuery::message`, whose letters NCBI never reads: no O warning), with that
-/// failure's message in place of the others of its letters; a query read within its earlier
-/// record's letters (`seq`: those letters) has the messages of any other.
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:615-640
 pub fn query_messages(
     seq: &[u8],
-    repeat: Option<crate::blastinput::query_batch::RepeatQuery>,
     valid: bool,
     identity_cbs_reset: bool,
     empty_database: bool,
 ) -> Vec<String> {
-    let past_first = repeat.and_then(crate::blastinput::query_batch::RepeatQuery::message);
     let mut messages = Vec::new();
-    if past_first.is_none() {
-        messages.extend(replaced_o_message(seq));
-    }
+    messages.extend(replaced_o_message(seq));
     if identity_cbs_reset {
         messages.push(IDENTITY_CBS_RESET_MESSAGE.to_string());
     }
-    if let Some(past_first) = past_first {
-        messages.push(past_first);
-    } else if seq.is_empty() {
+    if seq.is_empty() {
         messages.push(crate::blastinput::query_batch::NO_DATA_MESSAGE.to_string());
     } else if !valid {
         messages.push(INVALID_QUERY_MESSAGE.to_string());
     }
+    if empty_database {
+        messages.push(EMPTY_DATABASE_MESSAGE.to_string());
+    }
+    messages
+}
+
+/// `query_messages` for a query whose ids repeat an earlier record's (`repeat`): if its set-up
+/// read passes its earlier record's end (`query_batch::RepeatQuery::message`, whose letters NCBI
+/// never reads: no O warning), that failure's message replaces the others of its letters; a query
+/// read within its earlier record's letters (`seq`: those letters) has the messages of any other.
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:615-640
+#[cold]
+#[inline(never)]
+pub(crate) fn query_messages_repeat(
+    seq: &[u8],
+    repeat: crate::blastinput::query_batch::RepeatQuery,
+    valid: bool,
+    identity_cbs_reset: bool,
+    empty_database: bool,
+) -> Vec<String> {
+    let Some(past_first) = repeat.message() else {
+        return query_messages(seq, valid, identity_cbs_reset, empty_database);
+    };
+    let mut messages = Vec::new();
+    if identity_cbs_reset {
+        messages.push(IDENTITY_CBS_RESET_MESSAGE.to_string());
+    }
+    messages.push(past_first);
     if empty_database {
         messages.push(EMPTY_DATABASE_MESSAGE.to_string());
     }

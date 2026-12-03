@@ -20,7 +20,7 @@ use crate::api::local_blast::{OutputSink, ReportOutputs};
 use crate::api::QueryEnd;
 use crate::blastinput::app::ErrorAfterBatchReports;
 use crate::blastinput::fasta_reader::FastaRecord;
-use crate::blastinput::query_batch::{QueryBatches, QueryScopes};
+use crate::blastinput::query_batch::QueryBatches;
 use crate::blastinput::seq_range::QueryInput;
 use crate::core::composition_adjustment::redo_alignment::BlastCompoAdjustMode;
 use crate::report::tabular::SubjectFetch;
@@ -2865,9 +2865,10 @@ fn search(
                 if !result_warnings && !later {
                     return lines;
                 }
-                let messages = crate::report::query_warnings::query_messages(
+                let messages = crate::blastinput::query_batch::query_messages_for(
+                    batches.query_scopes.as_ref(),
                     query.seq(),
-                    QueryScopes::repeat(batches.query_scopes.as_ref(), index),
+                    index,
                     *valid,
                     index < identity_warned,
                     filtered_empty && !query_batch_skipped[index],

@@ -25,7 +25,7 @@ fn letters_from_record(record: &FastaRecord, from: usize) -> Vec<u8> {
     if let Some(uncut) = record
         .source
         .as_deref()
-        .and_then(|source| source.uncut.as_deref())
+        .and_then(|source| source.uncut_letters())
     {
         return uncut.get(from..).unwrap_or_default().to_vec();
     }

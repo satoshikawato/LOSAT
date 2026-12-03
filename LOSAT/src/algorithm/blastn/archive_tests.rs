@@ -127,11 +127,12 @@ fn lcase_mask_is_the_query_vector_mask() {
     let mut whole = vec![b'a'; 20];
     whole.extend(std::iter::repeat_n(b'C', 280));
     let mut record = FastaRecord::new("Query_1", b"q", &whole[29..]);
-    record.source = Some(Box::new(RecordSource {
+    let mut source = RecordSource {
         defline: b">q".to_vec(),
-        uncut: Some(whole),
         ..RecordSource::default()
-    }));
+    };
+    source.set_uncut(whole);
+    record.source = Some(Box::new(source));
     assert_eq!(
         lcase_mask_intervals(&record, &[], 29, true, false, true, false),
         vec![(0, 19), (0, 19)]

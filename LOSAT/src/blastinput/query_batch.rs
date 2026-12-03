@@ -1215,8 +1215,7 @@ impl RepeatQuery {
         defline.clone_into(&mut source.defline);
         source.believed = believed.cloned();
         if !defline.is_empty() {
-            source.uncut = Some(first_letters().into_owned());
-            source.own_runs = Some(std::sync::Arc::new(own_runs));
+            source.set_repeat_uncut(first_letters().into_owned(), own_runs);
         }
     }
 
@@ -2724,6 +2723,62 @@ impl QueryScopes {
     }
 }
 
+#[cold]
+#[inline(never)]
+fn query_messages_in_cold(
+    scopes: &QueryScopes,
+    seq: &[u8],
+    query: usize,
+    valid: bool,
+    identity_cbs_reset: bool,
+    empty_database: bool,
+) -> Vec<String> {
+    match QueryScopes::repeat(Some(scopes), query) {
+        None => crate::report::query_warnings::query_messages(
+            seq,
+            valid,
+            identity_cbs_reset,
+            empty_database,
+        ),
+        Some(repeat) => crate::report::query_warnings::query_messages_repeat(
+            seq,
+            repeat,
+            valid,
+            identity_cbs_reset,
+            empty_database,
+        ),
+    }
+}
+
+/// `query_warnings::query_messages` when `scopes` is `None` or has no repeated query Seq-ids, or
+/// looking up `query` in `scopes` out-of-line when the run has repeated query Seq-ids.
+#[inline]
+pub(crate) fn query_messages_for(
+    scopes: Option<&QueryScopes>,
+    seq: &[u8],
+    query: usize,
+    valid: bool,
+    identity_cbs_reset: bool,
+    empty_database: bool,
+) -> Vec<String> {
+    match scopes {
+        Some(scopes) if !scopes.repeats.is_empty() => query_messages_in_cold(
+            scopes,
+            seq,
+            query,
+            valid,
+            identity_cbs_reset,
+            empty_database,
+        ),
+        _ => crate::report::query_warnings::query_messages(
+            seq,
+            valid,
+            identity_cbs_reset,
+            empty_database,
+        ),
+    }
+}
+
 /// `QueryScopes` of the searched queries from `first` (`QueryScopes::numbered_from`).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct QueryScopesFrom<'a> {
@@ -2759,6 +2814,36 @@ impl<'a> QueryScopesFrom<'a> {
             label,
             before,
             ..show
+        }
+    }
+
+    /// `query_warnings::query_messages` of the call's query `query`, keeping the non-repeat path
+    /// identical to `query_warnings::query_messages` and outlining repeat lookups.
+    #[inline]
+    pub(crate) fn query_messages(
+        &self,
+        seq: &[u8],
+        query: usize,
+        valid: bool,
+        identity_cbs_reset: bool,
+        empty_database: bool,
+    ) -> Vec<String> {
+        if !self.scopes.repeats.is_empty() {
+            query_messages_in_cold(
+                self.scopes,
+                seq,
+                self.first + query,
+                valid,
+                identity_cbs_reset,
+                empty_database,
+            )
+        } else {
+            crate::report::query_warnings::query_messages(
+                seq,
+                valid,
+                identity_cbs_reset,
+                empty_database,
+            )
         }
     }
 

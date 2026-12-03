@@ -282,7 +282,7 @@ impl FastaRecord {
     pub fn archive_letters(&self) -> &[u8] {
         self.source
             .as_deref()
-            .and_then(|source| source.uncut.as_deref())
+            .and_then(|source| source.uncut_letters())
             .unwrap_or(&self.sequence)
     }
 
@@ -297,7 +297,7 @@ impl FastaRecord {
         match self
             .source
             .as_deref()
-            .and_then(|source| source.uncut.as_deref())
+            .and_then(|source| source.uncut_letters())
         {
             Some(uncut) => crate::algorithm::common::masks::lowercase_runs(uncut),
             None => self.lowercase_masks.clone(),
@@ -312,7 +312,7 @@ impl FastaRecord {
         match self
             .source
             .as_deref()
-            .and_then(|source| source.uncut.as_deref())
+            .and_then(|source| source.uncut_letters())
         {
             Some(uncut) => uncut.iter().any(u8::is_ascii_lowercase),
             None => !self.lowercase_masks.is_empty(),
@@ -322,11 +322,7 @@ impl FastaRecord {
     /// The lower-case runs of its own whole record of a query whose ids repeat an earlier
     /// record's, where its source holds that record's letters (`RecordSource::own_runs`).
     pub fn own_runs(&self) -> Option<&[(i32, i32)]> {
-        self.source
-            .as_deref()?
-            .own_runs
-            .as_deref()
-            .map(Vec::as_slice)
+        self.source.as_deref()?.own_runs()
     }
 
     /// How NCBI's set-up reads a query whose ids repeat an earlier record's (`LettersAround::
@@ -365,7 +361,7 @@ impl FastaRecord {
         if let Some(uncut) = self
             .source
             .as_deref()
-            .and_then(|source| source.uncut.as_deref())
+            .and_then(|source| source.uncut_letters())
         {
             return crate::algorithm::common::masks::lowercase_runs(uncut);
         }
@@ -458,7 +454,7 @@ impl FastaRecord {
             for &(left, right) in &self.lowercase_masks {
                 uncut[left as usize..=right as usize].make_ascii_lowercase();
             }
-            source.uncut = Some(uncut);
+            source.set_uncut(uncut);
         } else {
             self.sequence.truncate(to_exclusive);
             self.sequence.drain(..from);

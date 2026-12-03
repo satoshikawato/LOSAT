@@ -429,7 +429,7 @@ fn x_chunk_masks(whole: &FastaRecord, start: usize, end: usize) -> Vec<(i32, i32
     let masks = match whole
         .source
         .as_deref()
-        .and_then(|source| source.uncut.as_deref())
+        .and_then(|source| source.uncut_letters())
     {
         // NCBI's masks are the runs of the whole record (`m_UserSpecifiedMasks`). The runs cut to
         // the interval (`lowercase_masks`) restrict to the same masks but for one letter: the run

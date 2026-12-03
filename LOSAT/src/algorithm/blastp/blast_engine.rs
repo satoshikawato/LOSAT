@@ -12847,15 +12847,21 @@ fn unknown_matrix_message(
     past_first: impl Fn(usize) -> Option<crate::blastinput::query_batch::RepeatQuery>,
 ) -> String {
     crate::algorithm::common::unknown_matrix::unknown_matrix_message_of(
-        records.iter().enumerate().map(|(query, record)| {
-            crate::report::query_warnings::query_messages(
-                record.seq(),
-                past_first(query),
-                true,
-                false,
-                false,
-            )
-        }),
+        records
+            .iter()
+            .enumerate()
+            .map(|(query, record)| match past_first(query) {
+                None => {
+                    crate::report::query_warnings::query_messages(record.seq(), true, false, false)
+                }
+                Some(repeat) => crate::report::query_warnings::query_messages_repeat(
+                    record.seq(),
+                    repeat,
+                    true,
+                    false,
+                    false,
+                ),
+            }),
     )
 }
 

@@ -244,13 +244,18 @@ pub(super) fn prepare(
         .zip(query_validity)
         .enumerate()
         .map(|(q_idx, ((query, hitlist), &valid))| {
-            let messages = query_messages(
-                query.seq(),
-                scopes.and_then(|scopes| scopes.repeat(q_idx)),
-                valid,
-                q_idx < values.identity_warned,
-                values.filtered_empty && !query_batch_skipped[q_idx],
-            );
+            let identity_cbs_reset = q_idx < values.identity_warned;
+            let empty_database = values.filtered_empty && !query_batch_skipped[q_idx];
+            let messages = match scopes {
+                None => query_messages(query.seq(), valid, identity_cbs_reset, empty_database),
+                Some(scopes) => scopes.query_messages(
+                    query.seq(),
+                    q_idx,
+                    valid,
+                    identity_cbs_reset,
+                    empty_database,
+                ),
+            };
             // A query whose names no written result shows (`names_unshown_in`) has its message.
             if crate::blastinput::query_batch::names_unshown_in(scopes, reports, holds_back, q_idx)
             {

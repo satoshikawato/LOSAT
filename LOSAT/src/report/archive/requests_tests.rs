@@ -215,12 +215,13 @@ fn a_cut_first_query_gives_the_required_interval() {
     };
     // A range cut the record: its Bioseq holds the whole letters (`RecordSource::uncut`).
     let mut cut_query = FastaRecord::new("Query_1", b"q", b"MKV");
-    cut_query.source = Some(Box::new(crate::blastinput::fasta_reader::RecordSource {
-        uncut: Some(b"AAAAMKVAAA".to_vec()),
+    let mut source = crate::blastinput::fasta_reader::RecordSource {
         cut_from: 4,
         uncut_length: 10,
         ..Default::default()
-    }));
+    };
+    source.set_uncut(b"AAAAMKVAAA".to_vec());
+    cut_query.source = Some(Box::new(source));
     let cut_queries = [cut_query];
     let cut_required = requests.with_batch(&cut_queries, Some(cut), |r| r.required);
     assert_eq!(cut_required, Some((4, 6)));

@@ -79,7 +79,7 @@ fn cut_whole(mut whole: FastaRecord, offset: usize, before: usize) -> FastaRecor
     let source = whole.source.as_deref_mut().unwrap();
     source.cut_from = offset as u32;
     source.uncut_length = uncut.len() as u32;
-    source.uncut = Some(uncut);
+    source.set_uncut(uncut);
     whole
 }
 
@@ -97,7 +97,7 @@ fn a_chunks_runs_read_near_it_restrict_as_all_the_records_runs() {
     whole.lowercase_masks.sort_unstable();
     for (offset, before) in [(0, 0), (1, 1), (2_500, 0), (2_500, 1), (2_500, 3)] {
         let cut = cut_whole(whole.clone(), offset, before);
-        let letters = cut.source.as_deref().unwrap().uncut.as_deref().unwrap();
+        let letters = cut.source.as_deref().unwrap().uncut_letters().unwrap();
         let runs: Vec<_> = crate::algorithm::common::masks::lowercase_runs(letters)
             .into_iter()
             .map(|(a, b)| MaskedInterval::new(a as usize, b as usize + 1))
@@ -181,8 +181,7 @@ fn repeat_whole(runs: &[(i32, i32)], offset: usize, past_end: Option<usize>) -> 
     let source = whole.source.as_deref_mut().unwrap();
     source.cut_from = offset as u32;
     source.uncut_length = 40_000;
-    source.uncut = Some(vec![b'a'; 40_000]);
-    source.own_runs = Some(std::sync::Arc::new(runs.to_vec()));
+    source.set_repeat_uncut(vec![b'a'; 40_000], runs.to_vec());
     whole.around = Some(Box::new(LettersAround {
         before: Vec::new(),
         after: Vec::new(),
@@ -322,7 +321,7 @@ fn a_repeat_read_past_its_earlier_records_end_has_no_chunk_masks() {
                 "{start}..{end}"
             );
             let chunk = x_chunk_record(&within, start, end);
-            assert!(chunk.source.as_deref().unwrap().own_runs.is_none());
+            assert!(chunk.source.as_deref().unwrap().own_runs().is_none());
         }
     }
 }

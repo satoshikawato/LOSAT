@@ -1199,14 +1199,17 @@ impl SetupEngineError {
         (scopes, first): (Option<&crate::blastinput::query_batch::QueryScopes>, usize),
     ) -> Self {
         use crate::blastinput::query_batch::QueryScopes;
-        use crate::report::query_warnings::query_messages;
+        use crate::report::query_warnings::{query_messages, query_messages_repeat};
         let repeat = |at: usize| QueryScopes::repeat(scopes, first + at);
         Self(std::borrow::Cow::Owned(
             crate::algorithm::common::unknown_matrix::unknown_matrix_message_of(
                 queries
                     .iter()
                     .enumerate()
-                    .map(|(at, query)| query_messages(query, repeat(at), true, false, false)),
+                    .map(|(at, query)| match repeat(at) {
+                        None => query_messages(query, true, false, false),
+                        Some(repeat) => query_messages_repeat(query, repeat, true, false, false),
+                    }),
             ),
         ))
     }

@@ -915,6 +915,21 @@ fn write_rpsblast_tabular(
 
 /// `write_blastp_tabular`; `RPS`: rpsblast's report, whose rows are read for its identities and
 /// handed only to the HSPs whose alignment block opens (`needs_rows`).
+/// Bioseq length of a query in a run that has repeated query Seq-ids (`RepeatQuery::first_length`),
+/// kept out-of-line so non-repeat runs do not pay per-query scope lookups in `write_tabular_rows`.
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:880-887
+#[cold]
+#[inline(never)]
+fn repeat_query_length(
+    scopes: crate::blastinput::query_batch::QueryScopesFrom<'_>,
+    q_idx: usize,
+    searched_length: usize,
+) -> usize {
+    scopes
+        .repeat(q_idx)
+        .map_or(searched_length, |repeat| repeat.first_length)
+}
+
 fn write_tabular_rows<const RPS: bool>(
     tab: &BlastpTabular<'_>,
     hit_lists: &[Option<BlastpHitList>],
@@ -977,6 +992,11 @@ fn write_tabular_rows<const RPS: bool>(
     let mut query_ranges: Vec<(u64, u64)> = Vec::new();
     // The index of the next HSP in the final hit lists (the probe's HSP number).
     let mut hsp_index: HspIndex = 0;
+    let repeat_scopes = tab
+        .range_length
+        .is_none()
+        .then_some(())
+        .and(tab.query_scopes);
     for (q_idx, hit_list) in hit_lists.iter().enumerate() {
         // The query's warnings come before its lines (`QueryWarnings`), then the warning of its
         // formatter.
@@ -986,11 +1006,10 @@ fn write_tabular_rows<const RPS: bool>(
         warn(&mut *writer, warnings.as_deref_mut())?;
         let searched_length = tab.searched_lengths.get(q_idx).copied().unwrap_or_default();
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:787-790,880-887
-        let query_length = tab.range_length.unwrap_or_else(|| {
-            tab.query_scopes
-                .and_then(|scopes| scopes.repeat(q_idx))
-                .map_or(searched_length, |repeat| repeat.first_length)
-        });
+        let mut query_length = tab.range_length.unwrap_or(searched_length);
+        if let Some(scopes) = repeat_scopes {
+            query_length = repeat_query_length(scopes, q_idx, searched_length);
+        }
         let query = TabularQuery::of_ids(
             tab.query_records.get(q_idx).and_then(FastaRecord::believed),
             tab.query_ids.get(q_idx).map_or(&b""[..], |id| id.as_ref()),

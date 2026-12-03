@@ -286,13 +286,23 @@ pub(super) fn query_warning_lines(
         .iter()
         .enumerate()
         .map(|(q_idx, record)| {
-            let mut messages = crate::report::query_warnings::query_messages(
-                record.seq(),
-                reports.query_scopes.and_then(|scopes| scopes.repeat(q_idx)),
-                query_valid[q_idx],
-                reports.x_queries_before + q_idx < reports.identity_warned,
-                filtered_empty && !query_batch_skipped[q_idx],
-            );
+            let identity_cbs_reset = reports.x_queries_before + q_idx < reports.identity_warned;
+            let empty_database = filtered_empty && !query_batch_skipped[q_idx];
+            let mut messages = match reports.query_scopes {
+                None => crate::report::query_warnings::query_messages(
+                    record.seq(),
+                    query_valid[q_idx],
+                    identity_cbs_reset,
+                    empty_database,
+                ),
+                Some(scopes) => scopes.query_messages(
+                    record.seq(),
+                    q_idx,
+                    query_valid[q_idx],
+                    identity_cbs_reset,
+                    empty_database,
+                ),
+            };
             // rpsblast over several volumes: the merged results keep the errors of the volumes'
             // results and no warning (`s_CombineSearchSets`, rpsblast_local.cpp:165).
             if rps_multi_volume {
@@ -362,13 +372,23 @@ pub(super) fn phi_query_messages(
         .map(|(q_idx, record)| {
             // PHI-BLAST's score block is the pattern table's: no query's letters are checked for
             // Karlin-Altschul parameters (`psiblast_stop_at_invalid_query`).
-            let mut messages = crate::report::query_warnings::query_messages(
-                record.seq(),
-                reports.query_scopes.and_then(|scopes| scopes.repeat(q_idx)),
-                true,
-                reports.x_queries_before + q_idx < reports.identity_warned,
-                filtered_empty && !query_batch_skipped[q_idx],
-            );
+            let identity_cbs_reset = reports.x_queries_before + q_idx < reports.identity_warned;
+            let empty_database = filtered_empty && !query_batch_skipped[q_idx];
+            let mut messages = match reports.query_scopes {
+                None => crate::report::query_warnings::query_messages(
+                    record.seq(),
+                    true,
+                    identity_cbs_reset,
+                    empty_database,
+                ),
+                Some(scopes) => scopes.query_messages(
+                    record.seq(),
+                    q_idx,
+                    true,
+                    identity_cbs_reset,
+                    empty_database,
+                ),
+            };
             messages.extend(no_statistics.map(str::to_string));
             messages
         })

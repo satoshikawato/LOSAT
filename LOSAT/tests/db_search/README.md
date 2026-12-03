@@ -1553,6 +1553,30 @@ without a line, and NCBI's fetch of the Smith-Waterman redo excludes them after 
 match, which sets the redo's status back to 0: a failed match before such a match does not fail the batch. On version 4
 the list masks a gi-only sequence, which is then never searched, hence version 5 (as `ll2/prot_v5`).
 
+`pssw/`: rows `db.sw.fail.inpssm.*`, `db.sw.excl.*`, `db.sw.rej.endless.inpssm.*`, `db.sw.rej.crash.pswk.*` and
+`db.sw.scores.*` (line PS-SW, PSIBLAST `-use_sw_tback`). `pssw/make_pssw.py` (its docstring has the usage and the
+records) writes the version 5 databases `pssw/psw` (sx_frag, whose only line has a ti, then sfail) and `pssw/pswk`
+(sexact, sx_frag, then sfail) with `makeblastdb -parse_seqids`, the subjects `tests/fasta/pssw/sfail.faa` (a failing
+Smith-Waterman redo) and `tests/fasta/pssw/smm.faa` (tks_M twice, a redo that NCBI never ends), and the scores-only PSSM
+`tests/fixtures/pssm/ps_sw_tk_scores.asn.gz`. Searched with `x4excl/neg.txt`, the negative list keeps sx_frag without a
+line, and NCBI's fetch of the redo excludes it, which sets the redo's status back to 0. The redo takes the matches in OID
+order at `-comp_based_stats 0` and in e-value order at 1 to 3, so the excluded subject's mark comes before sfail's
+failing match in the one and after it in the other: the same search fails, crashes NCBI or ends with exit 0 by the mode.
+With `--fix2-only` (fix round 2) it writes the version 5 databases `pssw/pfu8` (rows `db.sw.utf8.*`: OID 0 a weak match
+with a UTF8String title, then ten copies of the query hd0 of `t5/hd_q0.faa`), `pssw/pfu2t` (rows `db.sw.rej.hdr2.*`: the
+weak match with its title's tag an OctetString, then hd0 with an INTEGER tag) and `pssw/pende` (rows
+`db.sw.rej.endless.hdr.*` and `db.sw.rej.hdr.endless.*`: smm, then the tk PSSM's query, whose match comes first by
+e-value, with an OctetString tag), the PSSM of hd_q0
+`tests/fixtures/pssm/ps_sw_hd0.asn.gz` and the subjects `tests/fasta/pssw/sflip.faa` (rows `db.sw.flip.*` and
+`db.sw.rej.crash.r2.*`: sfail, then tks_W with two letters changed, whose match round 2 redoes before sfail's). Under a
+negative list NCBI's redo reads the header of each subject it fetches: in OID order at `-comp_based_stats 0` and in
+e-value order at 1 to 3, so the mode decides which header NCBI reads first, or whether it reaches one after a redo that
+never ends. With `--review2-only` (review of fix round 2) it writes `pssw/pende6` (row
+`db.sw.rej.hdr.endless.rank.inpssm.c0`): five subjects without a match (fifty W, E, C, S and T: no word of theirs reaches
+the word threshold against the tk PSSM), then stk with the OctetString tag and smm. LOSAT ranks stk and smm 0 and 1
+among the subjects with a match, not 5 and 6: at `-comp_based_stats 0` NCBI ends at OID 5's header before smm's redo,
+and LOSAT gives that refusal only where it maps smm's rank back to its OID before it compares the two.
+
 ## Alias files with OIDLIST (line RG, series D, D1b-1)
 
 `oidlist/` (`make_oidlist.py`): alias files with `OIDLIST` over taxfilter's `tfp` (23 proteins) and `tfn` (two volumes of
@@ -3354,6 +3378,36 @@ query's (layout `a` puts the mask where only the subject row can show it).
 - `../blast_formatter/in/kb12d_blastn_G_ap_flt.asn`, `kb12d_blastp_G_ap_lc.asn`: NCBI `blastn` / `blastp -db
   ../db_search/kb12d/db_<program> -query ../db_search/kb12d/q_<program>_G_ap_<M>.fa -evalue 1e-5 -outfmt 11` run in
   `../blast_formatter` (the archive keeps that database path).
+
+## `kb12e/`: blastn subject masks of a database sequence whose first Seq-id is not its Seq-align id (line RG-KB item 12e)
+
+Rows `db.kb12e.blastn.*` (`../db_search_manifest/blastn.kb12e.tsv`, 31 rows; formats `0`, `0` with `-html`, `1`, `2`,
+`3` and `4`). Made by the probe of `remaining-gaps-20261112/K/kb/i12e` (`fx12e.py`, `gen12e.py`, `probe12e.py`,
+`probe12f.py`, 2026-12-01) with NCBI BLAST+ 2.17.0 on ws (env_blast; databases version 5,
+`makeblastdb -parse_seqids -mask_data`). NCBI keeps a database sequence's subject masks under the first Seq-id of its
+own header (`CSeqDB::GetSeqIDs(oid).front()`, seqinfosrc_seqdb.cpp:115-117) and a pairwise row looks them up by the
+Seq-align's id (showalign.cpp:1047-1052, 1247-1250). Where the two differ (`gb|AB123456.1|gi|1234|`: first `gb`,
+Seq-align id `gi|1234`; several deflines) the row shows no subject mask (no lower case in the `Sbjct` line, outfmt 0
+and `-html`; the query-anchored outfmt 2 and 4 show a subject's masks too and change the same way: rows `.f2` and
+`.f4` differed from dev before #1847); outfmt 1 and 3 write no masks and are controls that dev already wrote alike (rows `.f1`, `.f3`).
+
+- `dust_gbgi`, `dust_gifirst`, `dust_multi`, `dust_noparse` (each with `<name>.fa` and `<name>.asnb`, DUST masks,
+  `dustmasker -outfmt maskinfo_asn1_bin`, algorithm id 11, read with `-db_soft_mask 11`): one sequence each, defline
+  `gb|AB123456.1|gi|1234|` (masks not shown), `gi|1234|gb|AB123456.1|` (first Seq-id = Seq-align id: shown; control),
+  two deflines `lcl|subj1` and `gi|4321|gb|AB654321.1|` (not shown), `gb|AB123456.1|gi|1234|` made without
+  `-parse_seqids` (both ids `gnl|BL_ORD_ID|0`: shown; control).
+- `lc_embgi`, `lc_same`: lower-case masks (`convert2blastmask -masking_algorithm repeat`, algorithm id 40, read with
+  `-db_soft_mask 40`) on `emb|CAA12345.1|gi|5555|` (not shown) and `gb|AB123456.1|` (shown; control).
+- `q_qa`, `q_qb`, `q_qm`, `q_q2`, `q_qe` (`lcl|q1 query`): the subject's mask ends where the alignment starts (`qa`),
+  lies inside it (`qb`), inside it on the minus strand (`qm`), two HSPs with a mask each (`q2`), the alignment ends
+  where the mask starts (`qe`); `q_qb_gb.fa`: `qb` with the id `gb|AB123456|` that names `gb|AB123456.1|`.
+- `x_a`, `x_b`: two databases in one `-db` whose sequences share the Seq-align id `gi|1234` (`gi|1234|gb|AB111111.1|`
+  and `gb|AB222222.1|gi|1234|`), with the same DUST masks: rows `db.kb12e.blastn.x.*`. They cannot tell whose masks a
+  row shows (both sequences have the same), which the `xm` rows can.
+- `xm_as_a`, `xm_as_b`, `xm_bs_a`, `xm_bs_b`: the same two sequences with different masks (a: lower case at the
+  alignment, b: lower case at 30-50), as variants `as` (a is the stronger hit) and `bs` (b is). NCBI shows on both rows
+  the masks of the sequence whose first Seq-id is `gi|1234` (a), also when it is the weaker hit or hidden by
+  `-num_alignments 1`: rows `db.kb12e.blastn.xm.asab.s0`, `.asab.s1`, `.bsab.s1`.
 
 ## `kbx73/`: a database sequence whose display id only is a query's id, in blast_formatter (line RG-KB item X7-3 PR-A)
 

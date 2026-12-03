@@ -2795,41 +2795,6 @@ impl SeqDb {
             })?;
         let num_oids = volume_ranges.last().map_or(0, |range| range.end());
 
-        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2805-2817
-        /// Scans a volume's `.nhr`/`.phr` headers to find which id-ISAM kinds (`string`, `gi`, `ti`)
-        /// its sequences actually hold. Called lazily only when a volume has a half id-ISAM pair
-        /// (`!has(ext) && has(mate)`) under `IdLookups::Held`, and exits early once all three kinds
-        /// have been observed. Falls back to [`db_use::HeldIdKinds::ALL`] if the volume or a header
-        /// cannot be read.
-        fn volume_held_id_kinds(volume: &[u8], seqtype: SeqType) -> db_use::HeldIdKinds {
-            let base = path_of_bytes(volume);
-            let Ok(vol) = volume::Volume::open(&base, seqtype) else {
-                return db_use::HeldIdKinds::ALL;
-            };
-            let mut kinds = db_use::HeldIdKinds::default();
-            for oid in 0..vol.num_oids() {
-                let Ok(set) = vol.defline_set(oid) else {
-                    return db_use::HeldIdKinds::ALL;
-                };
-                for defline in &set.deflines {
-                    for id in &defline.ids {
-                        if let Ok(simplified) = isam::seqdb_simplify_seqid(id) {
-                            match simplified.id_type {
-                                isam::SeqDbIdType::String => kinds.string = true,
-                                isam::SeqDbIdType::Gi => kinds.gi = true,
-                                isam::SeqDbIdType::Ti => kinds.ti = true,
-                                isam::SeqDbIdType::Pig | isam::SeqDbIdType::Oid => {}
-                            }
-                        }
-                    }
-                }
-                if kinds.string && kinds.gi && kinds.ti {
-                    break;
-                }
-            }
-            kinds
-        }
-
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdblmdbset.cpp:217-233
         let bases: Vec<(PathBuf, Option<&[u8]>)> = volumes
             .iter()

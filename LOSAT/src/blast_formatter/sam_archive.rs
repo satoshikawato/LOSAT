@@ -27,7 +27,6 @@ use crate::report::seqid::SeqId;
 use crate::report::serial::asn_types::view::V;
 use crate::report::serial::seqalign_read::{read_set, PairDenseg, ReadStop};
 use crate::seqdb::{NucleotideAmbiguity, RebuildDna, SeqDb};
-use crate::seqid::id_scope::Finds;
 use crate::seqid::ParsedSeqId;
 
 /// The refusal of a form that the SAM format does not write yet.
@@ -163,7 +162,7 @@ pub(super) fn print_object(
             let id = align.seq_id(0).map_err(|stop| read_stop(stop.into()))?;
             match query_id {
                 None => {
-                    if scope.queries_holding(id) != Some(Finds::One(q)) {
+                    if !scope.query_matches_bioseq(id, q) {
                         return Err(refused(
                             "a query id that names another query Bioseq of the request, or \
                              none, or several",

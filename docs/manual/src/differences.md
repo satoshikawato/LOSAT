@@ -341,6 +341,13 @@ Record: [The decision record on blastdbcmd output that NCBI gets wrong](https://
 - **Why.** NCBI's error says that it ignores the id, but NCBI then stores the id far past the end of its list of ids, which is undefined in C++. LOSAT does what the error says.
 - **Record.** [The decision record on NCBI BLAST+ defects](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md).
 
+### `blast_formatter`: queries in a set inside the archive's set of queries
+
+- **What you see.** LOSAT writes the report of the same archive with every query at the top level of its set of queries, at every output format it writes. NCBI BLAST+ 2.17.0 crashes (exit status 139) without output.
+- **When.** `blast_formatter -archive` of an archive whose set of queries holds a set of queries (more queries than entries at its top level) and whose query masks name no more queries than those top-level entries (including archives without masks). No BLAST+ program writes such an archive; a hand-made one can. Archives whose masks name more queries than the top-level entries are refused.
+- **Why.** NCBI counts the queries of the archive by the entries at the top level and its results by every query, and reads past the end of its list of the queries' masks, which is undefined in C++. LOSAT reads every query of the nested sets in order.
+- **Record.** [The decision record on NCBI BLAST+ defects](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md), approved exception 41.
+
 ### `blastdbcheck`: alias count checks and `-ends` near 2^31
 
 - **What you see.** An alias file whose `FIRST_OID`, `LAST_OID`, `MAXOID`, `NSEQ`, `LENGTH` or `OIDLIST` combinations overflow NCBI's 32-bit or 64-bit signed integer arithmetic (such as `FIRST_OID 65535` with `LAST_OID 65535`) passes without a false error, while keeping any unrelated warnings such as a missing `.msk` extension. With `-ends` near `-2147483648`, LOSAT jumps past the end of the volume and fails with `OID not found` just as NCBI does for nearby negative values such as `-ends -2147483638`, whereas NCBI wraps the 32-bit subtraction and passes all OIDs.

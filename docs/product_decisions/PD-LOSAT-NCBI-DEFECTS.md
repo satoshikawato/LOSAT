@@ -1,7 +1,7 @@
 # Product Decision: NCBI BLAST+ behaviour that is a defect
 
 - Decision ID: `PD-LOSAT-NCBI-DEFECTS`
-- Version: 1.145
+- Version: 1.146
 - Date: 2026-10-02 (1.0); 1.1 the same day (the three confirmations below, Session S07+++b);
   1.2 2026-10-03 (exception 2 for TBLASTX and TBLASTN, Session S08b); 1.3 2026-10-05
   (BLASTP, TBLASTN and TBLASTX of stage E2e: exception 3 and the items below, Session S08+b);
@@ -1211,7 +1211,13 @@
   output uses; decided by the Owner on 2026-12-01, line RG question Q-T8j-1, words 「推奨通り」 to
   the batch line "Q-T8j-1: B"; line RG item T8t; numbered after dev's 1.143 (line RG-F3
   item O-4) at the merge of dev da0d017ff2; first 1.143);
-  1.145 2026-12-01 (approved exception 40 extended to the subject rows of a BLAST archive's
+  1.145 2026-12-01 (approved exception 41, blast_formatter's archive whose query Bioseq-set holds more
+  Bioseqs than top-level entries and whose masks name no more queries than top-level entries, on which
+  NCBI 2.17.0 crashes: LOSAT writes the flat archive's result, as before; masks naming more queries than
+  top-level entries stay refused under rule 3; no code change; line WQA item D51, decided by the Owner on
+  2026-12-01, question Q-D51 words 「Q-D51=A」 and question Q-D51M words 「すべて推奨通り」; numbered after dev's 1.144
+  (line RG item T8t) at the merge of dev 526d8fa556; first 1.143, then 1.144);
+  1.146 2026-12-01 (approved exception 40 extended to the subject rows of a BLAST archive's
   Seq-aligns: `blast_formatter` reads a subject position past NCBI's `Int4` or `Uint4` and prints
   and writes it at its true value, where NCBI's reader throws its overflow exception, and a
   subject row that starts inside `Int4` and ends at 2^31 or past is written with its true end,
@@ -1219,7 +1225,7 @@
   change with this version; the tabular formats and XML already wrote the true end); every other
   position is read as NCBI reads it; the refusal of the length and the letters of a sequence of
   2^31 bases or more stays, also in `blast_formatter` where it reads them from the database; line RG-D2 item ls, its first step: the Owner's answers of 2026-11-30 20:55 JST
-  「Q-D2T-LONGSEQ=A」 and 23:20 JST 「Q-LS-OUT=A」; numbered after dev's 1.144 (line RG item T8t) at the merge of dev 526d8fa556; first 1.143)
+  「Q-D2T-LONGSEQ=A」 and 23:20 JST 「Q-LS-OUT=A」; numbered after dev's 1.145 (line WQA item D51) at the merge of dev 64294e4d36; first 1.143)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++b (E2g), on the
   NCBI BLAST+ 2.17.0 behaviours that the BLASTN inventory
   (`docs/evidence/losat_web_e2g/INVENTORY.tsv`; moved to a release asset on 2026-10-23:
@@ -5943,7 +5949,7 @@ every output format).
     `a_subject_with_a_line_without_a_seq_id_gives_its_rows_once`
     (`LOSAT/src/report/tax_report_tests.rs`).
 
-## Approved exception 40 (a nucleotide length of 2^31 bases or more, counted in 64 bits, versions 1.139 and 1.145)
+## Approved exception 40 (a nucleotide length of 2^31 bases or more, counted in 64 bits, versions 1.139 and 1.146)
 
 Version 1.139, line RG-D2 item i64. Decided by the Owner on 2026-11-28 at 21:46 JST
 (`qbatch-20261128/ANSWERS.md`, `remaining-gaps-20261112/D/d2/Q-D2T-APPROX.md`;
@@ -5953,7 +5959,7 @@ length in 64 bits; a new approved exception of PD-LOSAT-NCBI-DEFECTS"), for the 
 exact length alike (one rule for one kind of overflow, `OWNER_DECISIONS` 58). Not taken: option A
 (writing NCBI's wrapped values, byte-identical to NCBI).
 
-Version 1.145, line RG-D2 item ls, its first step. On 2026-11-30 at 20:55 JST the Owner chose that
+Version 1.146, line RG-D2 item ls, its first step. On 2026-11-30 at 20:55 JST the Owner chose that
 LOSAT search a sequence of 2^31 bases or more (`qbatch-20261130/ANSWERS.md`,
 `remaining-gaps-20261112/D/d2/Q-D2T-LONGSEQ.md`), with the words 「Q-D2T-LONGSEQ=A」, whose option
 text began 「その配列も検索する（B の文どおり）。subject の位置を 64 bit にします。」 ("search such a sequence too, as the text
@@ -6000,10 +6006,10 @@ position wrapped to a negative number or cut at 2^32).
       (`the sequence is longer than a signed 32-bit length`, as before this exception): LOSAT's
       readers of the letters and its search engines hold a subject position in 32 bits, as NCBI's
       do (`docs/manual/src/refusals.md`).
-      Version 1.145 keeps this refusal: the search of such a sequence that the Owner chose
+      Version 1.146 keeps this refusal: the search of such a sequence that the Owner chose
       (Q-D2T-LONGSEQ=A, above) is not yet in LOSAT, so no archive that LOSAT's or NCBI's search
       programs write holds the positions of the next item.
-    - Version 1.145: `blast_formatter` reads the subject positions of a BLAST archive's Seq-aligns
+    - Version 1.146: `blast_formatter` reads the subject positions of a BLAST archive's Seq-aligns
       past NCBI's 32-bit types and prints them at their true values. In a Seq-align of the archive's
       results (`Blast4-archive.results.alignments`), the subject row's Dense-seg starts, which NCBI
       reads as `TSignedSeqPos` (`Int4`), and its Dense-diag starts and Std-seg Seq-interval `from`
@@ -6025,7 +6031,7 @@ position wrapped to a negative number or cut at 2^32).
       reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:516-526); a Dense-diag start from
       2^31 to 2^32 - 1, which its reader takes, ends in its alignment manager's `Invalid Dense-seg`
       (exit status 255, in `-outfmt 6`).
-    - Version 1.145: a subject start that fits NCBI's `Int4` and whose aligned row ends at 2^31 or
+    - Version 1.146: a subject start that fits NCBI's `Int4` and whose aligned row ends at 2^31 or
       past is an archive NCBI reads. NCBI BLAST+ 2.17.0 exits with status 0 and writes the end of
       the row as a negative number: the end is an unsigned position (`TSeqPos`) that its writer
       stores in an `int` (NCBI reference (598d8ae6):
@@ -6039,9 +6045,9 @@ position wrapped to a negative number or cut at 2^32).
       `<Hsp_hit-to>-2147483096</Hsp_hit-to>` in NCBI and the true value in LOSAT (read from the
       code; the probed LOSAT binary has no `-outfmt 5`). A start of 2147483048, whose row ends at
       2^31, gives the end -2147483648 in NCBI and 2147483648 in LOSAT in `-outfmt` 0, 1, 3 and 6.
-      The pairwise formats (`-outfmt` 0 to 4) change with version 1.145: before it LOSAT wrote
+      The pairwise formats (`-outfmt` 0 to 4) change with version 1.146: before it LOSAT wrote
       NCBI's negative end there, as in the probe. The tabular formats (6, 7, 10) and XML already
-      wrote the true end before version 1.145 (this exception, version 1.139).
+      wrote the true end before version 1.146 (this exception, version 1.139).
     - Every other position is read as NCBI reads it, with NCBI's error past its type: the query
       row's positions, the masks, the request, every ASN.1 document other than a BLAST archive's
       results (a PSSM, a search strategy, `makeblastdb -input_type asn1_*`), a subject position
@@ -6087,6 +6093,63 @@ position wrapped to a negative number or cut at 2^32).
     60 to 65 files, with larger hot alignment records and buffers of 2 GiB or more per worker, for
     a sequence no `makeblastdb` writes); the Owner's answer of 2026-11-30, Q-D2T-LONGSEQ=A (above),
     replaces that rejection: the refusal stays until LOSAT searches such a sequence.
+
+## Approved exception 41 (blast_formatter: an archive whose query Bioseq-set holds more Bioseqs than top-level entries, with masks on no more queries than top-level entries, version 1.145)
+
+Version 1.145, line WQA item D51. Decided by the Owner on 2026-12-01 at 21:41 JST (line WQA question
+Q-D51, `web-qa-20261119/fix-d51/QUESTION.md`; `web-qa-20261119/DECISIONS.md` 115), with the words
+「Q-D51=A」, whose option text began 「マスクのない archive は今の動作を新しい承認済み例外 41 にする。」 ("for
+archives without masks, make the current behaviour the new approved exception 41"), and widened by the
+Owner on 2026-12-01 at 23:11 JST (line WQA question Q-D51M, `web-qa-20261119/fix-d51/QUESTION-M.md`,
+`qbatch-20261201/BATCH_TEXT.md` and `qbatch-20261201/ANSWERS.md`; `web-qa-20261119/DECISIONS.md` 121),
+with the words 「すべて推奨通り」 ("all as recommended", choosing option A: 「A（推奨）この形も例外 41 に
+入れる。今の dev の動作のままで、コードは変えない。断るのは、マスクの付いた query が直下の要素数より多い時だけ。」 —
+include nested archives whose masked queries are at most the top-level entries in exception 41, keeping
+current behaviour with no code change and refusing only when masked queries outnumber top-level entries).
+Not taken: option B of Q-D51 (refusing every such archive under rule 3, so that LOSAT would stop writing
+the result it writes now), option B of Q-D51M (refusing every masked nested archive), and option C of
+Q-D51 and Q-D51M (writing the flat result even where masks name more queries than top-level entries).
+
+41. **blast_formatter: an archive whose query Bioseq-set holds more Bioseqs than top-level entries,
+    with masks on no more queries than top-level entries.** No BLAST+ program writes such an archive
+    (a `set { seq-set { .. } }` of queries inside the archive's query Bioseq-set); a hand-made one
+    does. NCBI BLAST+ 2.17.0 sizes its vector of the queries' masks by the top-level entries of that
+    set (`CBlast4_queries::GetNumQueries`, NCBI reference (598d8ae6):
+    c++/src/objects/blast/Blast4_queries.cpp:56-77, in `CRemoteBlast::GetMasks`, NCBI reference
+    (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:488-492), while its results hold one entry for
+    each Bioseq, counted through the nested sets; `CSearchResultSet::SetFilteredQueryRegions` (NCBI
+    reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:523-556) reads that vector for each
+    result, past its end, and NCBI ends in SIGSEGV (exit status 139) before it writes a byte, at every
+    `-outfmt` (786 of 786 such runs of the official build and bioconda's, line WQA item D51's evidence,
+    `web-qa-20261119/fix-d51/ev/`, and 17 of 17 runs of the partially masked `mask_n.asn` `all_d1`
+    shape at `-outfmt` 0 to 16, `web-qa-20261119/fix-d51/d/`). Where the masks name no more queries
+    than the top-level entries (including an archive without masks), LOSAT's per-query mask vector
+    matches the leading entries of the flat archive and any remaining queries carry no masks; LOSAT
+    reads every Bioseq of the set, depth first, and writes the result of the flat archive (the same
+    Bioseqs as top-level entries), which NCBI completes: LOSAT's bytes are NCBI BLAST+ 2.17.0's on the
+    flat archive at `-outfmt` 0 to 18 and 20 (with the nested archive's name in `-outfmt 17`'s `@PG`
+    `CL:` tag). Where the set
+    holds no more Bioseqs than top-level entries (each query in a set of its own, one set first, an
+    empty set beside them), NCBI does not crash and writes the flat archive's bytes; this exception is
+    not about that shape. Where the masks name more queries than the top-level entries, NCBI's
+    `GetMasks` writes past its vector of the queries and crashes; that shape is outside exception 41
+    and stays refused under rule 3 (`refused_nest_mask_n2_{0,5,6,11}`). No code change: LOSAT wrote
+    this result before the exception. Fixtures: rows `nest_*` of `LOSAT/tests/blast_formatter/cases.tsv`
+    (`in/nest_db.asn`, the two unmasked queries of `in/db.asn` in one set, and `in/nest_mask_n.asn`,
+    the two queries of `in/mask_n.asn` with a DUST mask on only the first query in one set; NCBI's
+    frozen record of each row is its crash), tested in `blast_formatter_gives_ncbis_bytes` and
+    `blast_formatter_through_the_library_gives_the_command_line_s_bytes` (the expected bytes are the
+    flat row's, with the nested archive's name in `-outfmt 17`'s `@PG` `CL:` tag, `NESTED_QUERY_ROWS`)
+    and in `the_nested_query_rows_are_ncbis_crash_and_the_flat_rows`
+    (`LOSAT/tests/masker_fixtures.rs`), alongside the refusal rows `refused_nest_mask_n2_{0,5,6,11}`
+    (`NESTED_MASKED_ROWS`, `REFUSED_ROWS`). Owner-delegated (standing instruction 2026-09-29, restated
+    2026-10-07): the rows of `-outfmt` 17, 18 and 20, pinned alongside `-outfmt` 0 to 16 (the Owner's
+    approval `Q-D51=A` covers LOSAT's current behaviour without limiting output formats, and PR #1838
+    added `-outfmt` 17 and 18 to `blast_formatter`, where LOSAT writes the flat archive's bytes with
+    the nested archive's name in `-outfmt 17`'s `@PG` `CL:` tag while NCBI crashes at every format;
+    rejected: refusing nested archives at `-outfmt` 17 and 18, which would require changing code and
+    altering current dev behaviour, or leaving `-outfmt` 17, 18 and 20 without rows and leaving an
+    unrecorded difference).
 
 ## Explicit rejections of deterministic results (rule 2, version 1.10)
 

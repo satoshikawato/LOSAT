@@ -11,6 +11,8 @@
 
 mod work;
 
+pub(crate) use work::{aggregate_names, alias_mode, AliasMode, AliasOptions, AliasPlan};
+
 use std::ffi::OsString;
 
 use crate::ncbi_app::Tool;

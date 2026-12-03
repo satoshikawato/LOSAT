@@ -776,76 +776,24 @@ pub(super) fn print_object(
         matrix,
     )?;
 
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1587-1589
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1947-1955
-    // A subject that the prefetch does not load is loaded where the report reads it first in the
-    // run (its description line, else its alignment's heading), after the prefetch's loads and
-    // the reports before: the texts of those loads, by query, as the search programs place them
-    // (`QueryGroup::read_order` of the writer's rows, groups and sort; `subject_read_texts`).
-    let mut query_reads = Vec::new();
-    if let Some(db) = db.filter(|db| {
-        subjects.sources.len() > prefetched_subjects && inputs.taxdb.subject_reads_can_post(db)
-    }) {
-        let reading = view.reading(
-            formatting.formatting.report_sort(),
-            formatting.counts.shown(),
-        );
-        let mut loaded = vec![false; subjects.sources.len()];
-        let mut hits = Vec::new();
-        for (q, pq) in planned.iter().enumerate() {
-            build_query_hits(
-                q,
-                pq,
-                &queries,
-                &subjects.sources,
-                &shown,
-                &scope,
-                inputs,
-                &codes,
-                &mut letters,
-                &mut scratch,
-                (nucleotide, rows_nucleotide),
-                rows,
-                matrix,
-                (usize::MAX, 0),
-                &mut hits,
-            )?;
-            let parsed: Vec<Option<Arc<ParsedSubject>>> = pq
-                .runs
-                .iter()
-                .map(|&at| shown[at as usize].parsed.clone())
-                .collect();
-            let reads = crate::report::x_pairwise_par::QueryGroup::read_order(
-                hits.iter().map(|hit| (hit.hit.s_idx, hit)),
-                |hit| crate::report::hit_sort::HspScores::of(hit),
-                |previous, s_idx| rank_joins_as_copy(&parsed, previous as usize, s_idx as usize),
-                reading,
-                false,
-                None,
-            )
-            .subjects();
-            let loads: Vec<_> = reads
-                .into_iter()
-                .filter_map(|key| {
-                    let at = pq.runs[key] as usize;
-                    let first =
-                        at >= prefetched_subjects && !std::mem::replace(&mut loaded[at], true);
-                    let (ordinal, parsed) = database_load(&subjects.sources[at])?;
-                    first.then_some((key as u32, ordinal, parsed))
-                })
-                .collect();
-            query_reads.push(subject_read_texts(
-                db,
-                inputs.taxdb,
-                loads,
-                (
-                    RowLookups::None,
-                    &crate::algorithm::common::database::nothing_found,
-                ),
-                PROGRAM,
-            )?);
-        }
-    }
+    let query_reads = object_query_reads(
+        db,
+        prefetched_subjects,
+        &planned,
+        &queries,
+        &subjects.sources,
+        &shown,
+        &scope,
+        inputs,
+        &codes,
+        &mut letters,
+        &mut scratch,
+        view,
+        formatting,
+        (nucleotide, rows_nucleotide),
+        rows,
+        matrix,
+    )?;
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:90, 224
     let html = formatting.html;
@@ -1792,6 +1740,97 @@ fn write_program_epilog(
         }
         (Some(_), _) => write_blastp_epilog(out, blastp_report, database, html),
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1587-1589
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1947-1955
+/// A subject that the prefetch does not load is loaded where the report reads it first in the
+/// run (its description line, else its alignment's heading), after the prefetch's loads and the
+/// reports before: the texts of those loads, by query, as the search programs place them
+/// (`QueryGroup::read_order` of the writer's rows, groups and sort; `subject_read_texts`).
+fn object_query_reads<'r>(
+    db: Option<&crate::seqdb::SeqDb>,
+    prefetched_subjects: usize,
+    planned: &[PlannedQuery<'_>],
+    queries: &[QueryEntry<'r>],
+    sources: &[SubjectSource],
+    shown: &[SourceShown],
+    scope: &ScopeBioseqs<'_, 'r>,
+    inputs: &ObjectInputs<'_>,
+    codes: &GeneticCodes,
+    letters: &mut LetterCache<'r>,
+    scratch: &mut HspScratch,
+    view: PairwiseView,
+    formatting: &super::formatting::Formatting,
+    (nucleotide, rows_nucleotide): (bool, bool),
+    rows: Option<Translated>,
+    matrix: ScoringMatrix,
+) -> Result<Vec<crate::report::query_warnings::QueryReads>> {
+    let mut query_reads = Vec::new();
+    let Some(db) = db.filter(|db| {
+        sources.len() > prefetched_subjects && inputs.taxdb.subject_reads_can_post(db)
+    }) else {
+        return Ok(query_reads);
+    };
+    let reading = view.reading(
+        formatting.formatting.report_sort(),
+        formatting.counts.shown(),
+    );
+    let mut loaded = vec![false; sources.len()];
+    let mut hits = Vec::new();
+    for (q, pq) in planned.iter().enumerate() {
+        build_query_hits(
+            q,
+            pq,
+            queries,
+            sources,
+            shown,
+            scope,
+            inputs,
+            codes,
+            letters,
+            scratch,
+            (nucleotide, rows_nucleotide),
+            rows,
+            matrix,
+            (usize::MAX, 0),
+            &mut hits,
+        )?;
+        let parsed: Vec<Option<Arc<ParsedSubject>>> = pq
+            .runs
+            .iter()
+            .map(|&at| shown[at as usize].parsed.clone())
+            .collect();
+        let reads = crate::report::x_pairwise_par::QueryGroup::read_order(
+            hits.iter().map(|hit| (hit.hit.s_idx, hit)),
+            |hit| crate::report::hit_sort::HspScores::of(hit),
+            |previous, s_idx| rank_joins_as_copy(&parsed, previous as usize, s_idx as usize),
+            reading,
+            false,
+            None,
+        )
+        .subjects();
+        let loads: Vec<_> = reads
+            .into_iter()
+            .filter_map(|key| {
+                let at = pq.runs[key] as usize;
+                let first = at >= prefetched_subjects && !std::mem::replace(&mut loaded[at], true);
+                let (ordinal, parsed) = database_load(&sources[at])?;
+                first.then_some((key as u32, ordinal, parsed))
+            })
+            .collect();
+        query_reads.push(subject_read_texts(
+            db,
+            inputs.taxdb,
+            loads,
+            (
+                RowLookups::None,
+                &crate::algorithm::common::database::nothing_found,
+            ),
+            PROGRAM,
+        )?);
+    }
+    Ok(query_reads)
 }
 
 /// Validates every HSP, Bioseq/database letter read, and query-anchored abort condition before the

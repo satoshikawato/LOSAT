@@ -403,6 +403,62 @@ fn the_sq_lines_list_each_reference_once_across_calls() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:416-418, :437-439
+// NCBI's formatter inserts each `@SQ` line and each record, then its newline: standard output
+// writes a long document a block at a time as NCBI's stream does (`report::ostream`), not in one
+// write of its whole blocks.
+#[test]
+fn finish_inserts_each_line_then_its_newline_as_ncbis_formatter_does() {
+    struct Insertions(Vec<Vec<u8>>);
+    impl Write for Insertions {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.push(bytes.to_vec());
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let ops = [GapEditOp::Sub(10)];
+    let hsps = [
+        hsp((0, 10), (0, 10), 1, 10, &ops),
+        HspRecord {
+            subject: 1,
+            ..hsp((20, 30), (5, 15), 1, 10, &ops)
+        },
+    ];
+    let subjects = [subject_seq(0, "Subject_1"), subject_seq(1, "Subject_2")];
+    let mut document = SamDocument::new(SamSpec::default(), "2.17.0+", None);
+    for index in 0..2 {
+        let mut query = query_seq(index, if index == 0 { "Query_1" } else { "Query_2" });
+        query.key = index as u64;
+        document
+            .query(&run_record(), &query, &subjects, &hsps, &mut NoLetters)
+            .unwrap();
+    }
+    let mut out = Insertions(Vec::new());
+    document.finish(&mut out).unwrap();
+    let text = out.0.concat();
+    let records = text
+        .split_inclusive(|&byte| byte == b'\n')
+        .filter(|line| !line.starts_with(b"@"))
+        .count();
+    assert_eq!(records, 4);
+    // `@HD` and `@PG` are NCBI's short pieces; every `@SQ` line and record is its text, then "\n".
+    let listed: Vec<&Vec<u8>> = out
+        .0
+        .iter()
+        .skip_while(|piece| !piece.starts_with(b"@SQ"))
+        .take_while(|piece| !piece.starts_with(b"@PG"))
+        .collect();
+    assert_eq!(listed.len(), 2 * 2);
+    let body: Vec<&Vec<u8>> = out.0[out.0.len() - 2 * records..].iter().collect();
+    for pair in listed.chunks(2).chain(body.chunks(2)) {
+        assert!(!pair[0].contains(&b'\n') && !pair[0].starts_with(b"@PG"));
+        assert_eq!(pair[1].as_slice(), b"\n");
+    }
+}
+
 #[test]
 fn an_empty_document_writes_nothing_and_finish_empties_it() {
     let mut document = SamDocument::new(SamSpec::default(), "2.17.0+", None);

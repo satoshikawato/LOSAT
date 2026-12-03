@@ -46,11 +46,14 @@ NCBI BLAST+ 2.17.0's makeblastdb), the version 4 databases of `tests/db_search/t
   4 to 13, then OIDs 2 and 258) and `tc_qslotu1` (its first query);
 - the queries `tc_q1.faa` (one protein), `tc_q2.faa` (two), `tc_qslot.faa` (eight: OID 0's and OID
   256's letters, which read their slot in both orders, OID 2's, OID 258's and OID 2's again, OID 3's,
-  BIG2's OID 215's and OID 3's again), `tc_qu8.faa` (U8's OID 0, then OID 1), and their
-  back-translations `tc_q1.fna`, `tc_q2.fna`, `tc_qslot.fna`, `tc_qu8.fna`.
+  BIG2's OID 215's and OID 3's again), `tc_qu8.faa` (U8's OID 0, then OID 1), `tc_qkeep.faa`
+  (three: BIG's OID 2's letters, then the letters of its clean OIDs 10 to 20 in one query, eleven
+  subjects whose release pushes OID 2 out of NCBI's cache of 10 released blobs, then OID 2's again),
+  and their back-translations `tc_q1.fna`, `tc_q2.fna`, `tc_qslot.fna`, `tc_qu8.fna`,
+  `tc_qkeep.fna`.
 
 `make_tchar.py NCBI_BIN STEM ...` writes only the databases of those stems (`tc_big`, ...) and the
-queries.
+queries; `write_queries()` writes the queries alone.
 
 makeblastdb stores each byte outside ' '..'~' of a FASTA title as '#', so the databases are made from
 titles with '#' in those places and the stored titles are then rewritten to the raw bytes (the same
@@ -139,6 +142,8 @@ QUERIES = [(b"q1 query one", PROT), (b"q2 query two", mut(PROT, 2))]
 SLOT_QUERIES = [(b"qs%d" % (k + 1), letters)
                 for k, letters in enumerate([mut(PROT, 2), mut(PROT, 6), C, D, C, H, I, H])]
 U8_QUERIES = [(b"qu1 utf8", E), (b"qu2 fam", PROT)]
+KEEP_QUERIES = [(b"qk1 cee", C), (b"qk2 eleven clean", "".join(BIG[i][2] for i in range(10, 21))),
+                (b"qk3 cee again", C)]
 # FAM: 14 subjects in three families (A: OIDs 0-5, B: 6-10, C: 11-13), each title with such a byte; one
 # query per family, so that BATCH_SIZE gives each its batch (the blob cache across batches).
 FAM_A, FAM_B, FAM_C = (lcg(60, seed) for seed in (501, 502, 503))
@@ -247,6 +252,7 @@ def write_queries():
         open(os.path.join(HERE, "tc_q2" + suffix), "wb").write(fasta([(t, encode(s)) for t, s in QUERIES]))
         open(os.path.join(HERE, "tc_qslot" + suffix), "wb").write(fasta([(t, encode(s)) for t, s in SLOT_QUERIES]))
         open(os.path.join(HERE, "tc_qu8" + suffix), "wb").write(fasta([(t, encode(s)) for t, s in U8_QUERIES]))
+        open(os.path.join(HERE, "tc_qkeep" + suffix), "wb").write(fasta([(t, encode(s)) for t, s in KEEP_QUERIES]))
         for name, records in MORE_QUERIES.items():
             open(os.path.join(HERE, name + suffix), "wb").write(fasta([(t, encode(s)) for t, s in records]))
 

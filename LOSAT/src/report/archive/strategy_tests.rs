@@ -402,6 +402,27 @@ fn requests_after_the_last_batch_start_reached_are_dropped_at_ncbis_error() {
     let error = end_run(Some(&strategy), native()).unwrap_err();
     assert!(error.is::<crate::cli::NativeError>());
     assert_eq!(sink.text(), [FIRST.to_string(), with_space(5)].concat());
+    // The report stream's failure while the second batch's reports are written ends NCBI's run
+    // there too (its exception unwinds; the stream's `finish` makes it NCBI's end after this):
+    // the third batch's request, which LOSAT made before, is not written (NCBI BLAST+ 2.17.0
+    // blastp outfmt 18, `BATCH_SIZE=1`, standard output `/dev/full`: 6 of 7 requests).
+    let failed = || -> Result<()> {
+        Err(std::io::Error::other(crate::report::ostream::ReportWriteFailure::thrown()).into())
+    };
+    let (strategy, sink) = export(None);
+    three(&strategy);
+    let marks = strategy.take_posts(usize::MAX);
+    marks[0].1.write(&mut std::io::sink(), None).unwrap();
+    marks[1].1.write(&mut std::io::sink(), None).unwrap();
+    let error = end_run(
+        Some(&strategy),
+        anyhow::Context::context(failed(), "the report"),
+    )
+    .unwrap_err();
+    assert!(error
+        .downcast_ref::<std::io::Error>()
+        .is_some_and(crate::report::ostream::is_report_write_failure));
+    assert_eq!(sink.text(), [FIRST.to_string(), with_space(5)].concat());
     // A run without an error writes every request, and so does a refusal of LOSAT's.
     for result in [Ok(()), Err(anyhow::anyhow!("not supported"))] {
         let (strategy, sink) = export(None);

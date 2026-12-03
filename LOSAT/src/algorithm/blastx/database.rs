@@ -96,8 +96,9 @@ impl BlastxDatabase {
     }
 
     /// Whether NCBI's formatter keeps its scope across query batches (`shared::TaxdbRun::
-    /// set_keeps_scope`: BLAST XML, outfmt 5), and whether XML2/JSON taxonomy reads belong to a
-    /// secondary format (`shared::TaxdbRun::set_separate_xml2`).
+    /// set_keeps_scope`, `SeqDb::set_formatter_keeps_scope`: BLAST XML, outfmt 5), and whether
+    /// XML2/JSON taxonomy reads belong to a secondary format
+    /// (`shared::TaxdbRun::set_separate_xml2`).
     pub(crate) fn keeping_scope(
         mut self,
         keeps: bool,
@@ -105,6 +106,7 @@ impl BlastxDatabase {
         record_keeps: Option<bool>,
     ) -> Self {
         self.taxdb.set_keeps_scope(keeps);
+        self.db.set_formatter_keeps_scope(keeps);
         self.taxdb.set_separate_xml2(separate_xml2);
         self.taxdb.set_record_keeps_scope(record_keeps);
         self
@@ -829,7 +831,8 @@ impl ReportedSubjects {
     /// subject's Seq-align id (`report::tabular::reads_subject`), the only kind that refuses the
     /// ids. `structured`: outfmt 5 or 13 to 16, which read the Bioseq. `taxonomy`: whether the
     /// report writes the sequences' taxids or their names (13 to 16, a table of taxonomy fields;
-    /// `ParsedSubject::fetched`). `prefetched`: whether the batch's prefetch reads the subjects
+    /// `ParsedSubject::fetched`).
+    /// `prefetched`: whether the batch's prefetch reads the subjects
     /// (`shared::prefetches_subjects`, and the batch's Seq-aligns do not outnumber a positive
     /// `PRE_FETCH_SEQS_LIMIT`, `shared::prefetch_off`), which where no report reads their Bioseqs
     /// refuses what it cannot read as NCBI does (`shared::check_prefetched_parsed`).
@@ -1226,9 +1229,10 @@ impl ReportedSubjects {
                     .collect(),
             );
         }
-        // NCBI's posts of each read of a reported sequence's definition line by a table's rows,
-        // by rank (`shared::title_decodes`, made where the database has a title that posts; each
-        // row asks whether its read posts, `TabularWriter::title_posts`).
+        // NCBI's posts of each read of a reported sequence's definition line by a report's
+        // formatter, by rank (`shared::title_decodes`, made where the database has a title that posts;
+        // each reader asks whether its read posts, `TabularWriter::title_posts`,
+        // `QueryWarnings::title_read`).
         if reports {
             reported.title_decodes =
                 shared::title_decodes(&database.db, &reported.ordinals, database.program);

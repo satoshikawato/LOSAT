@@ -919,7 +919,7 @@ fn write_prolog(
     blastp_report: &BlastpPairwiseReport,
     database: Option<&PairwiseDatabase>,
 ) -> io::Result<()> {
-    let mut buffered = io::BufWriter::new(out);
+    let mut buffered = crate::report::ostream::ReportChunks::new(out);
     let html = config
         .html_links()
         .map(|links| (links, warnings.html_posts_sink()));

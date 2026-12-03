@@ -185,6 +185,7 @@ fn engine_counts_read_the_hard_masked_letters() {
     let subjects = SubjectLetters::Database {
         lengths: &lengths,
         stores: &stores,
+        bioseqs: &[],
     };
     let records = [FastaRecord::new("q", b"q", &query)];
     let mut hsp = hsp(0, 0, 10, 1.0, 0);
@@ -571,7 +572,8 @@ fn the_structured_formats_read_no_displayed_counts_and_write_no_query_warnings()
         ("16", true),
     ] {
         assert_eq!(
-            output_format(outfmt).prefetches_subjects(),
+            output_format(outfmt)
+                .prefetches_subjects(crate::algorithm::common::database::prefetch_seqs_limit()),
             prefetches,
             "{outfmt}"
         );

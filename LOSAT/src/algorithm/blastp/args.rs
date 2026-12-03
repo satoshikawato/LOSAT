@@ -980,6 +980,27 @@ impl ResolvedBlastpArgs {
             BlastpApp::Blastp | BlastpApp::Rpsblast => false,
         }
     }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:211-229
+    /// How psiblast's `-phi_pattern` sets up each query batch (`query_batch::PsiblastPhi`), where
+    /// `searches_database` says whether the run searches `-db`: PHI-BLAST's one round
+    /// (`PsiblastPhi::Local`), its rounds against `-subject` (`PsiblastPhi::SubjectRounds`), and
+    /// `PsiblastPhi::None` without a pattern or for the rounds against a database.
+    pub(crate) fn psiblast_phi(
+        &self,
+        searches_database: bool,
+    ) -> crate::blastinput::query_batch::PsiblastPhi {
+        use crate::blastinput::query_batch::PsiblastPhi;
+        match (
+            self.phi.is_some(),
+            self.psi_rounds.is_some(),
+            searches_database,
+        ) {
+            (true, false, _) => PsiblastPhi::Local,
+            (true, true, false) => PsiblastPhi::SubjectRounds,
+            _ => PsiblastPhi::None,
+        }
+    }
 }
 
 impl BlastpArgs {

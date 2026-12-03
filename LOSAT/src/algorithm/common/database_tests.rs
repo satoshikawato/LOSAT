@@ -467,11 +467,11 @@ fn a_batch_loads_its_seq_aligns_subjects_or_what_its_reports_read() {
             hits: &hits,
             spans: &[0..2, 2..4, 4..6],
             format: table,
+            limit,
             rows: Never,
             cuts,
         }
-        .subjects_at(
-            limit,
+        .subjects(
             |hits, span| hits.get(span),
             |span, hits| {
                 counted.borrow_mut().push(span);
@@ -1038,22 +1038,34 @@ fn a_parsed_title_made_from_a_null_mapped_source_fails_its_batch() {
     assert!(check(null_mapped, HitLoad::Throws).is_ok());
 }
 
-// RG-KB 9(b): only NCBI's Seq-aligns read a reported subject's definition line where every
+// RG-KB 9(b), 9b-2: only NCBI's Seq-aligns read a reported subject's definition line where every
 // format writes them as they are (outfmt 8, 9, 11, 12) and the first does not prefetch the
 // subjects (8, 9 and 12 prefetch with a PRE_FETCH_SEQS_LIMIT of INT_MAX, which the test process
-// may set), for the five search programs (not psiblast, rpsblast or rpstblastn);
-// the others read it again (`TitleReads::Reports`, LOSAT's refusal).
+// may set), for the five search programs (not psiblast, rpsblast or rpstblastn); a run of one
+// format whose formatter reads it where LOSAT writes NCBI's posts (the tables, SAM, the
+// Seq-annots) and whose batches all prefetch is `TitleReads::Prefetched`; the others read it
+// again (`TitleReads::Reports`, LOSAT's refusal).
 #[test]
 fn only_the_seq_align_formats_read_titles_at_the_seq_aligns_alone() {
     use crate::report::archive::options::RequestKind;
-    for app in [
+    // The run's limit, which the caller reads once (review 3 of line RG-KB item 9b-2, R3-L2):
+    // unset, 0, a positive count and `INT_MAX`.
+    let limits = [None, Some(0), Some(3), Some(i32::MAX)];
+    for (app, limit) in [
         RequestKind::Blastn,
         RequestKind::Blastp,
         RequestKind::Blastx,
         RequestKind::Tblastn,
         RequestKind::Tblastx,
-    ] {
-        let of = |outfmts: &[i32]| TitleReads::of_outfmts(app, outfmts.iter().copied());
+    ]
+    .into_iter()
+    .flat_map(|app| limits.map(|limit| (app, limit)))
+    {
+        let of = |outfmts: &[i32]| TitleReads::of_outfmts(app, outfmts.iter().copied(), limit);
+        let prefetched = |as_outfmt: i32| {
+            let format = PrefetchFormat::of(as_outfmt, false);
+            prefetches_subjects_at(Some(format), limit) && !prefetch_may_be_off(format, limit)
+        };
         assert_eq!(of(&[11]), TitleReads::SeqAligns, "{app:?}");
         assert_eq!(of(&[11, 11]), TitleReads::SeqAligns, "{app:?}");
         for outfmts in [
@@ -1061,24 +1073,41 @@ fn only_the_seq_align_formats_read_titles_at_the_seq_aligns_alone() {
             &[0],
             &[3],
             &[5],
-            &[6],
-            &[7],
-            &[10],
             &[13],
-            &[17],
             &[18],
             &[11, 6],
             &[11, 0],
+            &[6, 6],
+            &[6, 11],
         ] {
             assert_eq!(of(outfmts), TitleReads::Reports, "{app:?} {outfmts:?}");
         }
-        for outfmt in [8, 9, 12] {
-            let expected = if prefetches_subjects(Some(PrefetchFormat::of(outfmt, false))) {
-                TitleReads::Reports
+        // The tables 10 and 20 prefetch as 6 does.
+        for (outfmt, as_outfmt) in [(6, 6), (7, 7), (10, 6), (20, 6), (17, 17)] {
+            let expected = if prefetched(as_outfmt) {
+                TitleReads::Prefetched
             } else {
-                TitleReads::SeqAligns
+                TitleReads::Reports
             };
-            assert_eq!(of(&[outfmt, 11]), expected, "{app:?} {outfmt}");
+            assert_eq!(of(&[outfmt]), expected, "{app:?} {outfmt}");
+        }
+        // Only `INT_MAX` prefetches them, and every batch then.
+        assert_eq!(of(&[8]) == TitleReads::Prefetched, limit == Some(i32::MAX));
+        // A positive count or 0 may turn a batch's prefetch off.
+        assert_eq!(
+            of(&[6]) == TitleReads::Prefetched,
+            matches!(limit, None | Some(i32::MAX)),
+            "{app:?} {limit:?}"
+        );
+        for outfmt in [8, 9, 12] {
+            let prefetch = prefetches_subjects_at(Some(PrefetchFormat::of(outfmt, false)), limit);
+            let (alone, with_archive) = match (prefetch, prefetched(outfmt)) {
+                (false, _) => (TitleReads::SeqAligns, TitleReads::SeqAligns),
+                (true, true) => (TitleReads::Prefetched, TitleReads::Reports),
+                (true, false) => (TitleReads::Reports, TitleReads::Reports),
+            };
+            assert_eq!(of(&[outfmt]), alone, "{app:?} {outfmt}");
+            assert_eq!(of(&[outfmt, 11]), with_archive, "{app:?} {outfmt}");
         }
     }
     // psiblast, deltablast, rpsblast and rpstblastn always stay `TitleReads::Reports`.
@@ -1090,7 +1119,7 @@ fn only_the_seq_align_formats_read_titles_at_the_seq_aligns_alone() {
     ] {
         for outfmts in [&[][..], &[8], &[9], &[11], &[12], &[8, 11], &[0], &[6]] {
             assert_eq!(
-                TitleReads::of_outfmts(app, outfmts.iter().copied()),
+                TitleReads::of_outfmts(app, outfmts.iter().copied(), None),
                 TitleReads::Reports,
                 "{app:?} {outfmts:?}"
             );
@@ -1470,6 +1499,21 @@ fn the_tables_read_of_a_holder_by_one_rule() {
         assert_eq!(tables(&[Some(&ids)]).search_identities, search);
         assert!(!tables(&[Some(&rows), Some(&light)]).search_identities);
     }
+}
+
+// Review 1 of item DBID hr2c3, fix round 1 (probe tn/tx.0aP_a.3, 0mP_m.3): a query-anchored row
+// of a holder (751 bases, ordinal 0) and its copy (600 bases, its letters placed at 600) reads the
+// holder's store, which holds the holder's HSPs past base 600; of two placed copies of an
+// unreported holder, the one that holds more of its letters; a sequence of its own reads itself.
+#[test]
+fn a_bioseq_is_read_from_the_rank_that_holds_most_of_it() {
+    assert_eq!(bioseq_ranks(&[(0, 751), (0, 600)]), [0, 0]);
+    assert_eq!(bioseq_ranks(&[(0, 600), (0, 751)]), [1, 1]);
+    assert_eq!(
+        bioseq_ranks(&[(5, 520), (5, 751), (5, 751), (3, 9)]),
+        [1, 1, 1, 3]
+    );
+    assert!(bioseq_ranks(&[]).is_empty());
 }
 
 // Line DBID hr2dl, review B1 and N1: the refusal of a description line's display id that is a

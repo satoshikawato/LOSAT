@@ -73,6 +73,8 @@ mod gi_mask_read;
 mod import_search_strategy;
 #[path = "../index_count_2p31.rs"]
 mod index_count_2p31;
+#[path = "../index_count_2p31_mixed.rs"]
+mod index_count_2p31_mixed;
 #[path = "../library_api.rs"]
 mod library_api;
 #[path = "../library_examples.rs"]
@@ -175,6 +177,8 @@ mod parse_deflines_subject;
 mod protein_db_32bit_lengths;
 #[path = "../protein_db_hard_long.rs"]
 mod protein_db_hard_long;
+#[path = "../protein_offset_0.rs"]
+mod protein_offset_0;
 #[path = "../redo_contain_idx.rs"]
 mod redo_contain_idx;
 #[path = "../redo_sw_inc.rs"]

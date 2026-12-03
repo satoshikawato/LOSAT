@@ -71,6 +71,10 @@ pub(crate) struct BlastpXml<'a> {
     /// Under `-parse_deflines`, the run's scopes of the call's queries: how NCBI shows each
     /// query's result (`query_batch::QueryScopesFrom::xml_show`).
     pub query_scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'a>>,
+    /// The run's searched queries where the call holds part of a batch (a call of psiblast's
+    /// rounds, `BlastpReports::all_searched_queries`): a result may show an earlier query of its
+    /// batch that the call does not hold (`query_batch::XmlShow::before`). `None` elsewhere.
+    pub run_queries: Option<&'a [crate::blastinput::fasta_reader::FastaRecord]>,
     /// A round's call whose query's result the run reported last (`psi_round`,
     /// `PsiRoundIo::follows_query`: its round before, its subject before, its domain section):
     /// its result joins the held report of the query (`XmlQuery::joins_held`), as NCBI's
@@ -117,6 +121,7 @@ fn result_show(
         label: show
             .label
             .and_then(|label| results.iter().position(|result| result.query == label)),
+        before: show.before,
         joins_held: show.joins_held || (index > 0 && results[index - 1].query == query),
     }
 }
@@ -224,6 +229,46 @@ fn write_documents<W: StructuredXml>(
             },
         )?
     };
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:291-293,370-381
+    // The texts of the earlier queries of their batch that the results show from before the call
+    // (`XmlShow::before`: a deltablast batch's queries, each reported by a call of its own, show
+    // the first query of the batch with a matching Seq-id, as NCBI's formatter of the batch finds
+    // it in the batch's scope), made before the first byte as the call's own.
+    let mut before_texts: Vec<(
+        usize,
+        &crate::blastinput::fasta_reader::FastaRecord,
+        names::QueryText,
+    )> = Vec::new();
+    for q_idx in 0..reports {
+        let Some(before) = shows(q_idx).before else {
+            continue;
+        };
+        if before_texts.iter().any(|(query, ..)| *query == before) {
+            continue;
+        }
+        let record = crate::blastinput::query_batch::xml_shown_record(
+            xml.query_scopes,
+            query_of(q_idx),
+            xml.queries.records,
+            xml.run_queries,
+        )
+        .context("the earlier query that a result shows is not among the run's searched queries")?;
+        let text = if document.drops_queries() {
+            names::dropped_query_text(record, &[], true)
+        } else {
+            names::query_text(
+                program,
+                record.local_id.as_bytes(),
+                record.warning_id(),
+                record.believed(),
+                &record.title,
+                true,
+                &[],
+                true,
+            )?
+        };
+        before_texts.push((before, record, text));
+    }
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:258-293
     // A result that carries another query's messages names that query in its message
     // (`message_records`).
@@ -310,13 +355,29 @@ fn write_documents<W: StructuredXml>(
             }
             break;
         }
-        // The query whose id, title and length the result shows (`XmlShow::label`).
-        let label = show.label.unwrap_or(q_idx);
-        let text = &texts[label];
+        // The query whose id, title and length the result shows (`XmlShow::label`, or before
+        // the call: `before_texts`).
+        let (record, text, len) = match show.before {
+            Some(before) => {
+                let (_, record, text) = before_texts
+                    .iter()
+                    .find(|(query, ..)| *query == before)
+                    .context("the earlier query that a result shows")?;
+                (*record, text, record.seq().len())
+            }
+            None => {
+                let label = show.label.unwrap_or(q_idx);
+                (
+                    &xml.queries.records[label],
+                    &texts[label],
+                    xml.queries.searched_lengths[label],
+                )
+            }
+        };
         let query = XmlQuery {
-            id: text.query_id(xml.queries.records[label].local_id.as_bytes()),
+            id: text.query_id(record.local_id.as_bytes()),
             title: &text.title,
-            len: xml.queries.searched_lengths[label] as i32,
+            len: len as i32,
             stats: xml.stats[q_idx],
             message: texts[q_idx].message.as_deref(),
             searched: xml.searched[q_idx],

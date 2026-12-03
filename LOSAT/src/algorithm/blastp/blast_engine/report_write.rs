@@ -764,6 +764,7 @@ fn write_xml_of<const PHI: bool>(
             .as_deref()
             .and_then(|search| search.warning_title.as_deref()),
         query_scopes: reports.query_scopes,
+        run_queries: reports.all_searched_queries,
         follows_query: reports.psi_round.is_some_and(|io| io.follows_query),
         results: phi_results.as_ref().map(|results| &results.results[..]),
     };

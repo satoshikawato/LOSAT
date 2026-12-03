@@ -77,7 +77,6 @@ fn open_with_taxdb(name: &str, taxdb: Option<&str>, cwd: &std::path::Path) -> Bl
         taxdb: shared::TaxdbRun::default(),
         parsed_seqids: false,
         program: "BLASTX",
-        app: crate::blastinput::app::Program::Blastx,
     }
 }
 
@@ -226,7 +225,7 @@ fn the_prefetch_looks_up_the_reported_sequences_once_per_run() {
             database,
             &batches,
             true,
-            &shared::PrefetchQueries::new(0, &scope),
+            &shared::PrefetchQueries::new(0, Some(0), &scope),
         );
         String::from_utf8(messages.unwrap().text()).unwrap()
     };
@@ -423,7 +422,6 @@ fn read_titles_does_not_let_shown_source_refusal_overtake_earlier_refusal_or_hea
         taxdb: shared::TaxdbRun::default(),
         parsed_seqids: false,
         program: "BLASTX",
-        app: crate::blastinput::app::Program::Blastx,
     };
     let read = |lists: &[(usize, i32)]| {
         let batches = one_query(lists);

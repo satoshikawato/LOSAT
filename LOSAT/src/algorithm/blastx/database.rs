@@ -67,12 +67,10 @@ pub(crate) struct BlastxDatabase {
     /// Whether the database has parsed Seq-ids (`shared::check_seqids`).
     parsed_seqids: bool,
     /// The program that LOSAT's refusals of the database name (`args::ProgramName::refusal`:
-    /// BLASTX, RPSTBLASTN, or the running application where it runs a BLASTX strategy).
+    /// BLASTX, RPSTBLASTN, or the running application where it runs a BLASTX strategy), also
+    /// those of its stream's reads and of a subject's length (`x_db_stream::XStreamDb`,
+    /// `too_long`).
     pub(crate) program: &'static str,
-    /// The running application (`BlastxArgs::app`: BLASTX also for RPSTBLASTN's runs, TBLASTX
-    /// where tblastx runs a BLASTX strategy), whose name the refusals of the database's stream
-    /// and of a subject's length give (`x_db_stream::XStreamDb`, `too_long`).
-    pub(crate) app: crate::blastinput::app::Program,
 }
 
 impl BlastxDatabase {
@@ -129,17 +127,15 @@ impl BlastxDatabase {
             None,
             &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None),
             super::args::ProgramName::BLASTX,
-            crate::blastinput::app::Program::Blastx,
         )
     }
 
     /// `open` with the database restricted to the taxid or seqid list `list` of the command
     /// line, and with the id of the database mask `mask` checked (`-db_soft_mask`,
     /// `-db_hard_mask`; series NP, M4b) (`shared::restrict_database`, whose warnings go to
-    /// `diagnostics`), for the program `program` of the running application `app`: the run's
-    /// posts have the prefix `ProgramName::app` (NCBI's lower-case name of the running
-    /// application), LOSAT's refusals name `ProgramName::refusal` (`BlastxDatabase::program`) or
-    /// `app` (`BlastxDatabase::app`).
+    /// `diagnostics`), for the program `program`: the run's posts have the prefix
+    /// `ProgramName::app` (NCBI's lower-case name of the running application), LOSAT's refusals
+    /// name `ProgramName::refusal` (`BlastxDatabase::program`).
     pub(crate) fn open_restricted(
         name: &[u8],
         settings: &ApplicationSettings,
@@ -147,7 +143,6 @@ impl BlastxDatabase {
         mask: Option<&crate::blastinput::db_mask::DbMaskOption>,
         diagnostics: &mut crate::report::archive::RunDiagnostics<'_>,
         program: super::args::ProgramName,
-        app: crate::blastinput::app::Program,
     ) -> Result<Self> {
         let (refusal, posts) = (program.refusal, program.app);
         let mut db = shared::open_database(name, SeqType::Protein, settings, refusal)?;
@@ -174,7 +169,6 @@ impl BlastxDatabase {
             taxdb: shared::TaxdbRun::running(posts),
             parsed_seqids,
             program: refusal,
-            app,
         })
     }
 
@@ -228,6 +222,23 @@ impl BlastxDatabase {
     /// run (`shared::TaxdbRun::found`).
     pub(crate) fn taxdb_found(&self) -> bool {
         self.taxdb.found(&self.db)
+    }
+
+    /// NCBI's posts of the titles that a batch's Seq-aligns of the subjects `aligned` read and,
+    /// where its prefetch loads them (`prefetch`), of those loads (`shared::batch_title_posts`).
+    pub(crate) fn batch_title_posts(
+        &self,
+        aligned: impl IntoIterator<Item = u32> + Clone,
+        utf8_posted: bool,
+        prefetch: bool,
+    ) -> Result<crate::report::diag_log::Posts> {
+        shared::batch_title_posts(
+            &self.db,
+            aligned,
+            utf8_posted,
+            prefetch.then_some(&self.taxdb),
+            self.program,
+        )
     }
 
     /// Whether a load of a sequence with a positive taxid can write a text or throw in this run
@@ -393,13 +404,8 @@ impl BlastxDatabase {
                     }
                     Ok(false) => {}
                     Err(_) => {
-                        return x_check_whole_named(
-                            &self.db,
-                            self.program,
-                            self.app.name(),
-                            allow_long,
-                        )
-                        .map(|l| (l, self.db.num_seqs() as usize))
+                        return x_check_whole(&self.db, self.program, allow_long)
+                            .map(|l| (l, self.db.num_seqs() as usize))
                     }
                 }
             }
@@ -411,7 +417,7 @@ impl BlastxDatabase {
             let lengths = match self.db.x_protein_lengths_i32_range(range) {
                 Ok(lengths) if !lengths.is_empty() => lengths,
                 _ => {
-                    return x_check_whole_named(&self.db, self.program, self.app.name(), allow_long)
+                    return x_check_whole(&self.db, self.program, allow_long)
                         .map(|l| (l, self.db.num_seqs() as usize))
                 }
             };
@@ -435,7 +441,7 @@ impl BlastxDatabase {
 
     /// The whole check of the database (`x_check_whole`).
     pub(crate) fn x_check_stores(&self) -> Result<usize> {
-        x_check_whole_named(&self.db, self.program, self.app.name(), false)
+        x_check_whole(&self.db, self.program, false)
     }
 
     /// The opened database.
@@ -450,16 +456,9 @@ impl BlastxDatabase {
 /// first sequence in ordinal order: the error of a database whose longest is above
 /// `MAX_DBSEQ_LEN` (`x_open_stream`), and the error the run reports for a read or a check
 /// that fails during the search (`native::search_error`), whichever sequence the search's
-/// threads read first. LOSAT's refusals name the running application `app`
-/// (`BlastxDatabase::app`).
-pub(super) fn x_check_whole(db: &SeqDb, app: &str, allow_long: bool) -> Result<usize> {
-    x_check_whole_named(db, app, app, allow_long)
-}
-
-/// `x_check_whole` of a run of the program `program` (`BlastxDatabase::program`, the name of the
-/// refusals of a sequence's bytes) and the running application `app` (`BlastxDatabase::app`, the
-/// name of `too_long`'s).
-fn x_check_whole_named(db: &SeqDb, program: &str, app: &str, allow_long: bool) -> Result<usize> {
+/// threads read first. LOSAT's refusals name the program `program`
+/// (`BlastxDatabase::program`).
+pub(super) fn x_check_whole(db: &SeqDb, program: &str, allow_long: bool) -> Result<usize> {
     if db.first_oid_read_fails() {
         return Err(PreliminaryReadError::from_static("Database memory map file error").into());
     }
@@ -479,7 +478,7 @@ fn x_check_whole_named(db: &SeqDb, program: &str, app: &str, allow_long: bool) -
         return Err(too_long(
             format_args!("database sequence {}", db.oid(ordinal)),
             length,
-            app,
+            program,
         ));
     }
     Ok(longest)
@@ -500,8 +499,9 @@ impl std::fmt::Display for LongSubjectRefusal {
 impl std::error::Error for LongSubjectRefusal {}
 
 /// LOSAT's refusal of the subject `what` (`database sequence 0`, `subject sequence 1`) of
-/// `length` residues, longer than `MAX_DBSEQ_LEN`, by the running application `app`
-/// (`Program::name`: BLASTX also for RPSTBLASTN's runs).
+/// `length` residues, longer than `MAX_DBSEQ_LEN`, by the program `app` (the check of a
+/// database's sequences: `BlastxDatabase::program`; BLASTX's search core, which RPSTBLASTN's
+/// runs do not take: `Program::name` of the running application).
 pub(super) fn too_long(what: impl std::fmt::Display, length: usize, app: &str) -> anyhow::Error {
     LongSubjectRefusal(format!(
         "{what} has {length} residues; a subject longer than {MAX_DBSEQ_LEN} residues, which NCBI BLAST+ searches in overlapping parts, is not supported by LOSAT's {app}"
@@ -573,9 +573,12 @@ pub(crate) struct ReportedSubjects {
     /// The query Bioseqs that NCBI's scope finds for the reported sequences
     /// (`report::query_bioseq`, filled by `refuse_ids_of_queries`), by the run's searched query
     /// and the ordinal id.
-    seen: crate::report::query_bioseq::QueryBioseqs,
+    seen: crate::report::query_bioseq::FoundShown,
     /// The run's searched query of the reader batch's first query (`refuse_ids_of_queries`).
     seen_first: usize,
+    /// NCBI's posts of each read of a reported sequence's definition line by a custom table's
+    /// rows, by rank (`shared::title_decodes`; `title_decodes`).
+    title_decodes: crate::report::query_warnings::TitleDecodes,
 }
 
 /// The values of a custom tabular report's fields that read more of the reported sequences than
@@ -649,7 +652,7 @@ fn shown_records(
             // which refuses a holder that they find); the writers write the query's record for each
             // query whose scope finds the subject (`ReportedSubjects::seen_of`), as NCBI's BLASTX
             // does (review 2 of line DBID hr-2a phase B, L1).
-            crate::report::query_bioseq::SeenFrom::default(),
+            crate::report::query_bioseq::FoundFrom::default(),
         )?
         else {
             continue;
@@ -902,7 +905,7 @@ impl ReportedSubjects {
                             parsed.get(&list.oid).map(Arc::as_ref),
                         ))
                     }),
-                &shared::PrefetchQueries::new(0, prefetch_scope),
+                &shared::PrefetchQueries::new(0, read.batch, prefetch_scope),
             ));
         if reports && joined && !parsed.is_empty() {
             for batch in batches.iter() {
@@ -1223,6 +1226,13 @@ impl ReportedSubjects {
                     .collect(),
             );
         }
+        // NCBI's posts of each read of a reported sequence's definition line by a table's rows,
+        // by rank (`shared::title_decodes`, made where the database has a title that posts; each
+        // row asks whether its read posts, `TabularWriter::title_posts`).
+        if reports {
+            reported.title_decodes =
+                shared::title_decodes(&database.db, &reported.ordinals, database.program);
+        }
         Ok(reported)
     }
 
@@ -1388,11 +1398,12 @@ impl ReportedSubjects {
                 let subjects = ranks
                     .into_iter()
                     .map(|rank| (rank as u32, self.ordinals[rank], self.parsed_subject(rank)));
+                // BLASTX's found subjects are of the other molecule, refused (line RG item X7-4).
                 let reads = shared::subject_read_texts(
                     &database.db,
                     &database.taxdb,
                     subjects,
-                    row_lookups,
+                    (row_lookups, &shared::nothing_found),
                     database.program,
                 )?;
                 if reads.is_empty() {
@@ -1414,6 +1425,12 @@ impl ReportedSubjects {
     /// batch prefetched).
     pub(crate) fn query_fetches(&self, ordinal: usize) -> &[u8] {
         self.query_fetches.get(&ordinal).map_or(&[], Vec::as_slice)
+    }
+
+    /// NCBI's posts of each read of a reported sequence's definition line by a custom table's
+    /// rows, by rank (empty where none posts).
+    pub(crate) fn title_decodes(&self) -> &crate::report::query_warnings::TitleDecodes {
+        &self.title_decodes
     }
 
     /// The texts of the subjects that the query `ordinal`'s report reads one by one, where its
@@ -1743,12 +1760,12 @@ impl ReportedSubjects {
     }
 
     /// The query Bioseq that NCBI's scope finds for the sequence of rank `rank` in the report of
-    /// the reader batch's query `ordinal` (`report::query_bioseq::SeenFrom::of`).
+    /// the reader batch's query `ordinal` (`report::query_bioseq::FoundFrom::of`).
     pub(crate) fn seen_of(
         &self,
         ordinal: usize,
         rank: usize,
-    ) -> Option<&crate::report::query_bioseq::QueryBioseq> {
+    ) -> Option<&crate::report::shown_bioseq::FoundBioseq> {
         if self.seen.is_empty() {
             return None;
         }

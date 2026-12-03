@@ -129,7 +129,7 @@ pub(super) enum TabularSubjects<'a> {
         /// The queries whose Bioseqs NCBI's scope finds for reported sequences, by the call's
         /// query and the ordinal id (`report::query_bioseq`): such a row shows the query's
         /// (`TabularSubjects::values_for`).
-        seen: crate::report::query_bioseq::SeenFrom<'a>,
+        seen: crate::report::query_bioseq::FoundFrom<'a>,
     },
 }
 
@@ -151,7 +151,7 @@ impl<'a> SubjectValues<'a> {
     /// The values of the query Bioseq `bioseq` that NCBI's scope finds for a reported sequence
     /// (`common::tabular::SubjectValues::of_query_bioseq`).
     fn of_query_bioseq(
-        bioseq: &'a crate::report::query_bioseq::QueryBioseq,
+        bioseq: &'a crate::report::shown_bioseq::FoundBioseq,
         all_deflines: bool,
     ) -> Self {
         let [id, accession, accession_version] = bioseq.tabular_ids();
@@ -234,13 +234,13 @@ impl SubjectValues<'_> {
 impl<'a> TabularSubjects<'a> {
     /// psiblast `-phi_pattern`: these subjects as the reports of the call's query `query`'s
     /// `results` pattern occurrences show them, each occurrence a result of its own
-    /// (`report::query_bioseq::SeenFrom::of_occurrences`, whose value `occurrences` holds).
+    /// (`report::query_bioseq::FoundFrom::of_occurrences`, whose value `occurrences` holds).
     #[cold]
     pub(crate) fn of_occurrences<'b>(
         &self,
         query: usize,
         results: usize,
-        occurrences: &'b mut crate::report::query_bioseq::QueryBioseqs,
+        occurrences: &'b mut crate::report::query_bioseq::FoundShown,
     ) -> TabularSubjects<'b>
     where
         'a: 'b,
@@ -315,12 +315,12 @@ impl<'a> TabularSubjects<'a> {
     }
 
     /// The query Bioseq that NCBI's scope finds for subject `s_idx` in the report of the call's
-    /// query `q_idx` (`report::query_bioseq::SeenFrom::of`; none for a subject set).
+    /// query `q_idx` (`report::query_bioseq::FoundFrom::of`; none for a subject set).
     pub(super) fn seen_at(
         &self,
         q_idx: usize,
         s_idx: usize,
-    ) -> Option<&'a crate::report::query_bioseq::QueryBioseq> {
+    ) -> Option<&'a crate::report::shown_bioseq::FoundBioseq> {
         match *self {
             TabularSubjects::Records { .. } => None,
             TabularSubjects::Database { ordinals, seen, .. } => {
@@ -1105,6 +1105,15 @@ fn write_tabular_rows<const RPS: bool>(
                             }
                         },
                     ));
+                }
+                // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:839-842
+                // The row's read of the subject's definition line posts for the bytes of its
+                // title that NCBI replaces (`QueryWarnings::title_read`), before the texts of the
+                // row's lookups.
+                if let Some(warnings) = warnings.as_deref_mut().filter(|warnings| {
+                    table.title_posts(&subject, warnings.title_decodes(), hsp.s_idx)
+                }) {
+                    warnings.title_read(hsp.s_idx, &mut *writer)?;
                 }
                 // The texts of the row's lookups of the taxonomy database (`x_SetTaxInfoAll`,
                 // `x_SetTaxInfo`) follow the rows before it.

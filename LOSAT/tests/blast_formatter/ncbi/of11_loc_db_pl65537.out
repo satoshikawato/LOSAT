@@ -1,0 +1,115 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "blastp",
+      service "plain",
+      queries bioseq-set {
+        seq-set {
+          seq {
+            id {
+              local str "pl65537"
+            },
+            descr {
+              title "protein 65537",
+              user {
+                type str "ASN1_BlastDefLine",
+                data {
+                  {
+                    label str "ASN1_BlastDefLine",
+                    num 1,
+                    data oss {
+                      '30803080A0801A0D70726F7465696E2036353533370000A1803080A0
+80A1801A07706C36353533370000000000000000A280020100000000000000'H
+                    }
+                  }
+                }
+              }
+            },
+            inst {
+              repr delta,
+              mol aa,
+              length 65537,
+              ext delta {
+                literal {
+                  length 65536
+                },
+                literal {
+                  length 1
+                }
+              }
+            }
+          }
+        }
+      },
+      subject database "in/db/bpsl",
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, 1 }
+        },
+        {
+          name "MaskAtHash",
+          value boolean FALSE
+        },
+        {
+          name "SegFiltering",
+          value boolean FALSE
+        },
+        {
+          name "WordThreshold",
+          value integer 11
+        },
+        {
+          name "WindowSize",
+          value integer 40
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "UngappedMode",
+          value boolean FALSE
+        },
+        {
+          name "CompositionBasedStats",
+          value integer 2
+        },
+        {
+          name "SmithWatermanMode",
+          value boolean FALSE
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 2738
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+    },
+    masks {
+    },
+    ka-blocks {
+      {
+        lambda { 323023089996218, 10, -15 },
+        k { 138409661875776, 10, -15 },
+        h { 427524054562414, 10, -15 },
+        gapped FALSE
+      },
+      {
+        lambda { 267, 10, -3 },
+        k { 41, 10, -3 },
+        h { 14, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 2738",
+      "Effective search space used: 2738",
+      "Length adjustment: 3"
+    }
+  }
+}

@@ -508,10 +508,9 @@ fn x_give_back_compressed(table: &mut XBxCompressedLookup) {
 /// EXPERIMENT (LOSAT_X_BPCLUT): the compressed table of a query batch (`-word_size` 5 to 7), flat as
 /// TBLASTN's with `u16` query offsets (`i32` past `X_U16_LETTERS` letters;
 /// `x_bx_build_compressed_lookup`, on vectors kept between builds with `LOSAT_X_BXCLUTPOOL`), on one
-/// thread, or in `parts` above 1 (`LOSAT_X_BXBUILDPAR`, the same table). One
-/// table for the batch, so its one
-/// range is all the segments. Words that fill NCBI's overflow banks are refused, as BLASTP's
-/// (NCBI writes past its banks). Cold and not inlined, so that the standard table's build keeps
+/// thread, or in `parts` above 1 (`LOSAT_X_BXBUILDPAR`, the same table). One table for the batch,
+/// with as many overflow banks as its words need (approved exception Q-BANK,
+/// `compressed_list_get_new_cell`). Cold and not inlined, so that the standard table's build keeps
 /// its code.
 #[cold]
 #[inline(never)]
@@ -521,34 +520,17 @@ fn x_compressed_lookup(
     threshold: f64,
     word: i32,
     parts: usize,
-    program: &str,
 ) -> Result<Lookup> {
     // The build of the word length, as a constant of its instance (`x_bx_build_compressed_lookup`).
     let scaled = x_compressed_scaled_threshold(threshold);
-    let tables = [0..segments.len()];
     match word {
-        5 => x_bx_build_compressed_lookup::<5>(scaled, query, segments, &tables, parts),
-        6 => x_bx_build_compressed_lookup::<6>(scaled, query, segments, &tables, parts),
-        7 => x_bx_build_compressed_lookup::<7>(scaled, query, segments, &tables, parts),
+        5 => x_bx_build_compressed_lookup::<5>(scaled, query, segments, parts),
+        6 => x_bx_build_compressed_lookup::<6>(scaled, query, segments, parts),
+        7 => x_bx_build_compressed_lookup::<7>(scaled, query, segments, parts),
         _ => None,
     }
-    .ok_or_else(|| anyhow::anyhow!("unsupported BLASTX compressed lookup"))?
     .map(Lookup::Compressed)
-    .map_err(|_| x_banks_filled(threshold, word, program))
-}
-
-/// LOSAT's refusal of a query batch whose neighboring words fill NCBI's 1024 overflow banks of the
-/// compressed table, past which NCBI writes and corrupts its heap. NCBI builds the table in the
-/// batch's search, after the reports of the batches before, so the refusal comes after them
-/// (`blastinput::app::ErrorAfterBatchReports`, as TBLASTN's): LOSAT's refusal (exit status 1),
-/// not an error of NCBI's engine (line RG item X-short-bat-2). `program` names the running
-/// application (`ResolvedOptions::app`).
-#[cold]
-fn x_banks_filled(threshold: f64, word: impl std::fmt::Display, program: &str) -> anyhow::Error {
-    crate::blastinput::app::ErrorAfterBatchReports::new(anyhow::anyhow!(
-        "-threshold {threshold} with the compressed lookup table of -word_size {word} is not supported by LOSAT's {program}: the neighboring words of a query batch fill NCBI BLAST+'s 1024 overflow banks, past which NCBI BLAST+ 2.17.0 writes and corrupts its heap"
-    ))
-    .into()
+    .ok_or_else(|| anyhow::anyhow!("unsupported BLASTX compressed lookup"))
 }
 
 /// No NCBI counterpart: the word length of either form of the compressed table. Not inlined, so
@@ -672,7 +654,6 @@ impl Lookup {
                 options.threshold,
                 options.word_size,
                 parts,
-                options.app.name(),
             )
             .map(BxLookup::Wide);
         }
@@ -766,12 +747,10 @@ impl Lookup {
                 x_compressed_scaled_threshold(options.threshold),
                 &query,
                 segments,
-                &[0..segments.len()],
                 parts,
             )
-            .ok_or_else(|| anyhow::anyhow!("unsupported BLASTX compressed lookup"))?
             .map(|table| BxLookup::Wide(Lookup::Compressed(table)))
-            .map_err(|_| x_banks_filled(options.threshold, word, options.app.name()));
+            .ok_or_else(|| anyhow::anyhow!("unsupported BLASTX compressed lookup"));
         }
         ensure!(
             (2..=4).contains(&word),

@@ -86,7 +86,12 @@ databases of the inflated directory, not paths. `freeze` and `check` refuse to s
   `-query_loc` with a range whose domain hits NCBI writes past its alignment of conserved domains, where NCBI
   crashes, with the near input the range's letters as a query of their own, in fields that read no query letter;
   exception 39: the organism report (`-outfmt 18`) for a sequence with a definition line without a Seq-id and two or
-  more HSPs, where NCBI repeats the lines before it once per HSP, with the near `-max_hsps 1` run).
+  more HSPs, where NCBI repeats the lines before it once per HSP, with the near `-max_hsps 1` run;
+  exception 42 (Q-BANK, row `db.xs.blastx.qbank.C.6`): the compressed lookup table of a query batch that needs more than 1024
+  overflow banks, past which NCBI writes outside its array of bank pointers and crashes (SIGABRT, exit 134), with the
+  near row the same file with `BATCH_SIZE=1`, each query's table fitting in NCBI's banks: LOSAT searches to the end and
+  writes the bytes NCBI writes with `BATCH_SIZE=1`; the rows `db.xs.*.qbank.S.6`, whose one query needs exactly 1025 banks
+  and which NCBI survives, are plain `ncbi` rows).
   The row has no frozen stdout or stderr of its own; `freeze` does not run NCBI for it and copies ROW_ID's columns
   (`near_row`), and for a row with PSSM files (the same `files` kind as ROW_ID's) ROW_ID's `side_sha256` and frozen
   PSSM files under the row's own names (`copy_near_pssm`). ROW_ID is an `ncbi` row of the same outfmt without a
@@ -153,6 +158,16 @@ databases of the inflated directory, not paths. `freeze` and `check` refuse to s
   number of subjects of each query of the oracle output (`subjects_per_query`). `check` cuts the frozen whole output
   again, fails the row when that differs from <row_id>.out, and compares LOSAT's run of the row's own query file with
   <row_id>.out as for any `ncbi` row.
+- a row whose `covers` cell has a part ` | mem: N GiB` (N a whole number; `mem_gib`) is a row whose run takes
+  several GiB of memory, about N at most (the larger peak of LOSAT's and NCBI's runs, rounded up): the rows
+  `db.xs.*.qbank.*`, whose compressed lookup tables fill 1025 or more overflow banks (5.3 to 7.0 GB, line RG item
+  Q-BANK=B). Every runner of the manifests runs such rows after the others and one at a time, so that two of them
+  never run at once on a machine of 16 GB (the 4-vCPU runners of ci.yml): `freeze` and `check` run every row one
+  after the other, and `check` runs the rows with the part after those without it (`--mem-rows all`, the default);
+  `check --mem-rows skip` leaves them out and `--mem-rows only` runs only them, so that a caller that runs several
+  checks at once (ci_fast_regressions.py: each program at 1 and 4 threads and through the library, `--jobs` at a
+  time) runs them in a phase of their own after the others, one check at a time. N says what such a row takes; the
+  runners do not read it further.
 - kind `losat-rejection`: LOSAT must exit with `rc`, write nothing to stdout, and its stderr must
   contain the text that follows `expect: ` in the `covers` cell (up to the end of the cell or a
   ` | ` separator). The hash columns stay empty. A rejection row with a PSSM files kind must also
@@ -220,7 +235,7 @@ sends no usage report with the run's parameters to NCBI and reads `.ncbirc` once
 LOSAT's runs (`check`) get the same clean environment (LOSAT ignores `BLAST_USAGE_REPORT` and reads `.ncbirc`
 once at configuration load under `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` approved exception 15).
 
-`check --losat BIN [--threads N] [--program NAME] [--only PREFIX] [--outfmts N,...] [--out TSV]` runs LOSAT with `-num_threads N`
+`check --losat BIN [--threads N] [--program NAME] [--only PREFIX] [--outfmts N,...] [--mem-rows all|skip|only] [--out TSV]` runs LOSAT with `-num_threads N`
 (default 1) in the environment of `freeze` (`ncbi_env`: BLAST_USAGE_REPORT=false and no other NCBI*, BLAST*, LOSAT_*,
 BATCH_SIZE, CHUNK_SIZE, PRE_FETCH_SEQS_LIMIT, OLD_FSC, BL2SEQ_LEGACY, ADAPTIVE_CBS, CTOOLKIT_COMPATIBLE, FMTCFG or GETURL_DEBUG
 variable; HOME and USERPROFILE are an empty directory, so that no `~/.ncbirc` names a taxonomy database or a BLASTDB), compares
@@ -785,6 +800,21 @@ def own_cut(row: dict[str, str]) -> int | None:
         if len(words) == 3 and words[1].isdecimal() and words[2] == "bytes":
             return int(words[1])
         raise SystemExit(f"{row.get('row_id')}: '{part.strip()}' is not 'ncbi-first: N bytes'")
+    return None
+
+
+def mem_gib(row: dict[str, str]) -> int | None:
+    """The N of a ` | mem: N GiB` part of the covers cell: a row whose run takes about N GiB at most, which every
+    runner runs after the other rows and one at a time (the module's docstring); None without it. A part whose first
+    word starts with "mem" in any case and is not exactly that form stops the tool: a mistyped marker would run its
+    row in the parallel phase."""
+    for part in row["covers"].split(" | ")[1:]:
+        words = part.split()
+        if not words or not words[0].lower().startswith("mem"):
+            continue
+        if len(words) == 3 and words[0] == "mem:" and words[1].isdecimal() and int(words[1]) > 0 and words[2] == "GiB":
+            return int(words[1])
+        raise SystemExit(f"{row.get('row_id')}: '{part.strip()}' is not 'mem: N GiB'")
     return None
 
 
@@ -1366,8 +1396,12 @@ def format_number(row: dict[str, str]) -> str:
 
 def selected(row: dict[str, str], args: argparse.Namespace) -> bool:
     formats = [number for number in getattr(args, "outfmts", "").split(",") if number]
+    # `check --mem-rows`: every row (`freeze` has no such option), only the rows without a `mem: N GiB` part, or
+    # only those with one (`mem_gib`).
+    mem_rows = getattr(args, "mem_rows", "all")
     return (row["row_id"].startswith(args.only) and args.program in ("", row["program"])
-            and (not formats or format_number(row) in formats))
+            and (not formats or format_number(row) in formats)
+            and (mem_rows == "all" or (mem_gib(row) is not None) == (mem_rows == "only")))
 
 
 def refuse_engine_ncbirc() -> None:
@@ -2011,9 +2045,10 @@ def check(args: argparse.Namespace) -> int:
         raise SystemExit(f"{len(stray)} files under {FROZEN} that are no N-thread freeze (stray_thread_freezes): "
                          + "; ".join(stray[:20]) + (" ..." if len(stray) > 20 else ""))
     lines, bad, skipped = [], 0, 0
+    rows = [row for row in rows if selected(row, args)]
+    # The rows with a `mem: N GiB` part after the others, in their order (`mem_gib`; the module's docstring).
+    rows.sort(key=lambda row: mem_gib(row) is not None)
     for row in rows:
-        if not selected(row, args):
-            continue
         status, detail = check_row(row, losat, args.threads, env, args.library)
         bad += status == "differs"
         skipped += status == "threads-skip"
@@ -2046,6 +2081,9 @@ def main() -> int:
     ck.add_argument("--only", default="")
     ck.add_argument("--outfmts", default="",
                     help="only the rows of these output formats, numbers separated by commas (default: all)")
+    ck.add_argument("--mem-rows", choices=("all", "skip", "only"), default="all",
+                    help="the rows with a `mem: N GiB` part of covers: after the others (all), none (skip) or only "
+                         "them (only)")
     ck.add_argument("--out", type=Path)
     ck.add_argument("--library", action="store_true",
                     help="--losat is examples/library_command_line (the search through the library API)")

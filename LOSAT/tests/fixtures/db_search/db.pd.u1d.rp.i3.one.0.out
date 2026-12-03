@@ -1,0 +1,157 @@
+RPSBLAST 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: rps_mini
+           3 sequences; 560 total letters
+
+
+
+Query= u1 same title
+
+Length=208
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+CDD:103 f103 DNA polymerase [White spot syndrome virus] residues ...  15.1    2.9  
+CDD:101 f101 TK-TMK, chimeric thymidine and thymidylate kinase [W...  13.9    6.2  
+
+
+>CDD:103 f103 DNA polymerase [White spot syndrome virus] residues 1101-1290
+Length=190
+
+ Score = 15.1 bits (28),  Expect = 2.9, Method: Composition-based stats.
+ Identities = 5/21 (24%), Positives = 9/21 (43%), Gaps = 0/21 (0%)
+
+Query  127  NNTKRDITVDSVSLSPGLNAT  147
+            +N+ R   +  +  S GL   
+Sbjct  54   SNSNRQTPITRIEESLGLRFI  74
+
+
+>CDD:101 f101 TK-TMK, chimeric thymidine and thymidylate kinase [White 
+spot syndrome virus] residues 1-190
+Length=190
+
+ Score = 13.9 bits (25),  Expect = 6.2, Method: Composition-based stats.
+ Identities = 9/30 (30%), Positives = 14/30 (47%), Gaps = 1/30 (3%)
+
+Query  46  SEIINLTINGVARGNHFNFVNGTLQTRNYG  75
+           + + N+         H  FV  +L+TR YG
+Sbjct  28  TYLKNIYQQENGGNKHCLFVKHSLETR-YG  56
+
+
+
+Lambda      K        H        a         alpha
+   0.317    0.136    0.382    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0500    0.140     1.90     42.6     43.6 
+
+Effective search space used: 85680
+
+
+Query= u2 another record
+
+Length=208
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+CDD:102 f102 ribonucleotide reductase large subunit [White spot s...  15.1    2.4  
+CDD:103 f103 DNA polymerase [White spot syndrome virus] residues ...  14.0    5.5  
+
+
+>CDD:102 f102 ribonucleotide reductase large subunit [White spot syndrome 
+virus] residues 301-480
+Length=180
+
+ Score = 15.1 bits (28),  Expect = 2.4, Method: Composition-based stats.
+ Identities = 7/23 (30%), Positives = 12/23 (52%), Gaps = 2/23 (9%)
+
+Query  12  RGNSCLYKSFYFSGA--IIECKK  32
+           RG + +Y S +       I+C+K
+Sbjct  17  RGAAAIYISDWHLDVKDFIDCRK  39
+
+
+>CDD:103 f103 DNA polymerase [White spot syndrome virus] residues 1101-1290
+Length=190
+
+ Score = 14.0 bits (25),  Expect = 5.5, Method: Composition-based stats.
+ Identities = 7/29 (24%), Positives = 11/29 (38%), Gaps = 0/29 (0%)
+
+Query  5   RQRSGVWRGNSCLYKSFYFSGAIIECKKI  33
+           R R  + +  +    S      I EC +I
+Sbjct  8   RDRLVLEKMKNKTTDSLLLLDVIDECNQI  36
+
+
+
+Lambda      K        H        a         alpha
+   0.311    0.136    0.404    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 85680
+
+
+Query= u1 same title
+
+Length=208
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+CDD:103 f103 DNA polymerase [White spot syndrome virus] residues ...  15.1    2.9  
+CDD:101 f101 TK-TMK, chimeric thymidine and thymidylate kinase [W...  13.9    6.2  
+
+
+>CDD:103 f103 DNA polymerase [White spot syndrome virus] residues 1101-1290
+Length=190
+
+ Score = 15.1 bits (28),  Expect = 2.9, Method: Composition-based stats.
+ Identities = 5/21 (24%), Positives = 9/21 (43%), Gaps = 0/21 (0%)
+
+Query  127  NNTKRDITVDSVSLSPGLNAT  147
+            +N+ R   +  +  S GL   
+Sbjct  54   SNSNRQTPITRIEESLGLRFI  74
+
+
+>CDD:101 f101 TK-TMK, chimeric thymidine and thymidylate kinase [White 
+spot syndrome virus] residues 1-190
+Length=190
+
+ Score = 13.9 bits (25),  Expect = 6.2, Method: Composition-based stats.
+ Identities = 9/30 (30%), Positives = 14/30 (47%), Gaps = 1/30 (3%)
+
+Query  46  SEIINLTINGVARGNHFNFVNGTLQTRNYG  75
+           + + N+         H  FV  +L+TR YG
+Sbjct  28  TYLKNIYQQENGGNKHCLFVKHSLETR-YG  56
+
+
+
+Lambda      K        H        a         alpha
+   0.317    0.136    0.382    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 85680
+
+
+  Database: rps_mini
+    Posted date:  Nov 7, 2026  10:01 PM
+  Number of letters in database: 560
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Window for multiple hits: 40

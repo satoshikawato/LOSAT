@@ -168,6 +168,7 @@ pub(crate) struct AutoDefFeature {
     /// Index into `AutoDefTseData::feats` for lazy `sequence::GetGeneForFeature` lookup.
     pub(crate) raw_feat_idx: usize,
     /// `sequence::GetGeneForFeature` gene ref, used by unit tests without a live TSE index.
+    #[cfg(test)]
     pub(crate) gene_for_feature: Option<AutoDefGeneRef>,
     /// `dbSNP` dbxref tags for `eSubtype_variation` (used by `x_GetHumanSTRFeatureClauses`).
     pub(crate) dbsnp_tags: Vec<Vec<u8>>,

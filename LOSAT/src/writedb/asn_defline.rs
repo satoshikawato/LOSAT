@@ -4095,6 +4095,7 @@ impl TseFeatureIndex {
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:979-1097
+    #[inline(always)]
     fn overlap_query_impl<const IGNORE_STRAND: bool>(
         &self,
         loc: &CompactLoc,
@@ -5089,6 +5090,8 @@ impl TseFeatureIndex {
     /// `CSeq_loc::GetStrand()` and `GetOverlappingFeatures` exceptions (`Thrown`).
     ///
     /// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:1366-1412
+    #[cold]
+    #[inline(never)]
     pub(super) fn get_overlapping_gene_for_autodef(
         &self,
         loc: &CompactLoc,
@@ -6394,7 +6397,7 @@ fn loc_has_id(loc: &Value) -> bool {
 /// Why NCBI's `CSeqMap` of a Bioseq cannot be built (`map_throw`): the map is built at its first
 /// use and kept only when built, so every use throws (`Thrown::SeqMap`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum MapThrow {
+pub(super) enum MapThrow {
     /// A `bond` location of the ext (`CSeqMap::x_Add`).
     Bond,
     /// A `feat` location of the ext (`CSeqMap::x_Add`).
@@ -9170,12 +9173,11 @@ pub(crate) fn generate_asn_bioseq_title(
         index.begin_title(bio_idx);
         // The maps of Bioseqs of unset length that each pass built (`Progress::maps`).
         let pass_maps: RefCell<Vec<Vec<(u32, bool)>>> = RefCell::new(Vec::new());
-        let autodef_ctx_val = AutoDefViewCtx {
+        let autodef_ctx = inp.has_autodef.then_some(AutoDefViewCtx {
             bio_descr,
             ancestors,
             ids,
-        };
-        let autodef_ctx = inp.has_autodef.then_some(&autodef_ctx_val);
+        });
         let make = || {
             let view = BioseqFeatureView {
                 index,
@@ -9185,7 +9187,7 @@ pub(crate) fn generate_asn_bioseq_title(
                 unmodeled: Cell::new(false),
                 walks: RefCell::new(Vec::new()),
                 map_uses: RefCell::new(Vec::new()),
-                autodef_ctx,
+                autodef_ctx: autodef_ctx.as_ref(),
             };
             view.resolve_references();
             let defline = generate_defline_core(&inp, Some(&view))

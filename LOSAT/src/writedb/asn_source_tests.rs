@@ -450,9 +450,7 @@ fn autodef_equiv_cds_throws_get_strand_unsupported() {
     ];
     for (name, cds_feat) in &equiv_cases {
         let input = make_entry(cds_feat);
-        let mut src = SeqEntrySource::from_asn1_txt(input.as_bytes(), false, &mut |_| {}).unwrap();
-        let err = src.next_bioseq(&mut |_| {}).unwrap_err();
-        let msg = format!("{err}");
+        let msg = read_text_ncbi_what(input.as_bytes());
         assert!(
             msg.contains("CSeq_loc::GetStrand(): unsupported location typeequiv"),
             "{name}: expected GetStrand equiv exception, got: {msg}"
@@ -463,10 +461,10 @@ fn autodef_equiv_cds_throws_get_strand_unsupported() {
     let base = make_entry(&format!(
         r#"{{ data cdregion {{}}, location {i1}, {prot} }}"#
     ));
-    let mut src = SeqEntrySource::from_asn1_txt(base.as_bytes(), false, &mut |_| {}).unwrap();
-    let bio = src.next_bioseq(&mut |_| {}).unwrap().unwrap();
+    let bios = read_text_ok(base.as_bytes());
+    assert_eq!(bios.len(), 1);
     assert_eq!(
-        String::from_utf8_lossy(&bio.title),
+        String::from_utf8_lossy(&bios[0].title),
         "Escherichia coli tumor protein p53 (TP53) gene, complete cds"
     );
 
@@ -490,9 +488,9 @@ fn autodef_equiv_cds_throws_get_strand_unsupported() {
 }}
 "#
     );
-    let mut src = SeqEntrySource::from_asn1_txt(set_input.as_bytes(), false, &mut |_| {}).unwrap();
-    for expected_id in ["lcl|s1", "lcl|s2"] {
-        let bio = src.next_bioseq(&mut |_| {}).unwrap().unwrap();
+    let bios = read_text_ok(set_input.as_bytes());
+    assert_eq!(bios.len(), 2);
+    for (bio, expected_id) in bios.iter().zip(["lcl|s1", "lcl|s2"]) {
         assert_eq!(bio.first_id_fasta(), expected_id);
         assert_eq!(
             String::from_utf8_lossy(&bio.title),

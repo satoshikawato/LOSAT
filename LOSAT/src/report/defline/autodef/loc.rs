@@ -434,68 +434,69 @@ pub(crate) fn merge_sorted_locs(
 
     let mut intervals = Vec::new();
     let mut embeddings = Vec::new();
-    let mut emit = |map: BTreeMap<u32, Vec<(Range, FuzzData)>>, default_strand: i32, rev: bool| {
-        for (bio_key, mut items) in map {
-            let merged =
-                merge_and_sort_ranges(&mut items, rev, merge_all, |d1, old_rg, d2, rg2, kind| {
-                    match kind {
-                        RangeMergeKind::ContainedInFirst | RangeMergeKind::Overlapping => {
-                            let new_from = old_rg.from.min(rg2.from);
-                            let new_to = old_rg.to().max(rg2.to());
-                            if old_rg.from != new_from {
-                                d1.from = d2.from.clone();
-                            } else if old_rg.from == rg2.from {
-                                add_fuzz(&mut d1.from, d1.strand, &d2.from, d2.strand);
+    let mut emit =
+        |map: BTreeMap<u32, Vec<(Range, FuzzData)>>, default_strand: i32, rev: bool| {
+            for (bio_key, items) in map {
+                let merged =
+                    merge_and_sort_ranges(&items, rev, merge_all, |d1, old_rg, d2, rg2, kind| {
+                        match kind {
+                            RangeMergeKind::ContainedInFirst | RangeMergeKind::Overlapping => {
+                                let new_from = old_rg.from.min(rg2.from);
+                                let new_to = old_rg.to().max(rg2.to());
+                                if old_rg.from != new_from {
+                                    d1.from = d2.from.clone();
+                                } else if old_rg.from == rg2.from {
+                                    add_fuzz(&mut d1.from, d1.strand, &d2.from, d2.strand);
+                                }
+                                if old_rg.to() != new_to {
+                                    d1.to = d2.to.clone();
+                                } else if old_rg.to() == rg2.to() {
+                                    add_fuzz(&mut d1.to, d1.strand, &d2.to, d2.strand);
+                                }
                             }
-                            if old_rg.to() != new_to {
+                            RangeMergeKind::ContainedInSecond => {
+                                *d1 = d2.clone();
+                            }
+                            RangeMergeKind::AbuttingTo => {
                                 d1.to = d2.to.clone();
-                            } else if old_rg.to() == rg2.to() {
-                                add_fuzz(&mut d1.to, d1.strand, &d2.to, d2.strand);
+                            }
+                            RangeMergeKind::AbuttingFrom => {
+                                d1.from = d2.from.clone();
                             }
                         }
-                        RangeMergeKind::ContainedInSecond => {
-                            *d1 = d2.clone();
-                        }
-                        RangeMergeKind::AbuttingTo => {
-                            d1.to = d2.to.clone();
-                        }
-                        RangeMergeKind::AbuttingFrom => {
-                            d1.from = d2.from.clone();
-                        }
-                    }
-                });
-            for (rg, fuzz) in merged {
-                let from = rg.from;
-                let to = rg.to();
-                intervals.push(AutoDefInterval {
-                    bio_key,
-                    from,
-                    to,
-                    strand: default_strand,
-                    fuzz_from: fuzz.from.clone(),
-                    fuzz_to: fuzz.to.clone(),
-                });
-                // NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:4435-4491
-                if from == to && fuzz.from == fuzz.to {
-                    embeddings.push(EmbeddingLoc::Pnt {
-                        bio_key,
-                        point: from,
-                        strand: default_strand,
-                        fuzz: fuzz.from,
                     });
-                } else {
-                    embeddings.push(EmbeddingLoc::Int(EmbeddingInt {
+                for (rg, fuzz) in merged {
+                    let from = rg.from;
+                    let to = rg.to();
+                    intervals.push(AutoDefInterval {
                         bio_key,
                         from,
                         to,
                         strand: default_strand,
-                        fuzz_from: fuzz.from,
-                        fuzz_to: fuzz.to,
-                    }));
+                        fuzz_from: fuzz.from.clone(),
+                        fuzz_to: fuzz.to.clone(),
+                    });
+                    // NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:4435-4491
+                    if from == to && fuzz.from == fuzz.to {
+                        embeddings.push(EmbeddingLoc::Pnt {
+                            bio_key,
+                            point: from,
+                            strand: default_strand,
+                            fuzz: fuzz.from,
+                        });
+                    } else {
+                        embeddings.push(EmbeddingLoc::Int(EmbeddingInt {
+                            bio_key,
+                            from,
+                            to,
+                            strand: default_strand,
+                            fuzz_from: fuzz.from,
+                            fuzz_to: fuzz.to,
+                        }));
+                    }
                 }
             }
-        }
-    };
+        };
     emit(plus_map, default_plus, false);
     emit(minus_map, default_minus, true);
 

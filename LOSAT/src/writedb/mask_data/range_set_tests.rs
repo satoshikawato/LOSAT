@@ -394,9 +394,9 @@ fn a_negative_algorithm_id_is_refused() {
 fn merge_and_sort_ranges_passes_first_item_through_empty_merge() {
     // Leading `Range::EMPTY` merges into initial `Range::EMPTY` (`ContainedInFirst`) and stays
     // `Range::EMPTY` with `have_range = true`.
-    let mut items = vec![(Range::EMPTY, 7u32), (Range::new(10, 20), 9u32)];
+    let items = vec![(Range::EMPTY, 7u32), (Range::new(10, 20), 9u32)];
     let mut kinds = Vec::new();
-    let out = merge_and_sort_ranges(&mut items, false, true, |d1, _, d2, _, kind| {
+    let out = merge_and_sort_ranges(&items, false, true, |d1, _, d2, _, kind| {
         kinds.push(kind);
         if kind == RangeMergeKind::ContainedInSecond {
             *d1 = *d2;
@@ -407,9 +407,9 @@ fn merge_and_sort_ranges_passes_first_item_through_empty_merge() {
 
     // Leading `Range::WHOLE` contains initial `Range::EMPTY` (`ContainedInSecond`), adopting its
     // payload via `on_merge` and absorbing following intervals.
-    let mut whole_items = vec![(Range::new(5, 14), 1u32), (Range::WHOLE, 42u32)];
+    let whole_items = vec![(Range::new(5, 14), 1u32), (Range::WHOLE, 42u32)];
     let mut whole_kinds = Vec::new();
-    let whole_out = merge_and_sort_ranges(&mut whole_items, false, true, |d1, _, d2, _, kind| {
+    let whole_out = merge_and_sort_ranges(&whole_items, false, true, |d1, _, d2, _, kind| {
         whole_kinds.push(kind);
         if kind == RangeMergeKind::ContainedInSecond {
             *d1 = *d2;

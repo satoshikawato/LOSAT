@@ -902,6 +902,7 @@ impl PhaseI {
     }
 }
 
+#[inline(always)]
 fn extract_bioseq_ids(val: Option<Value>) -> Vec<ParsedSeqId> {
     let Some(items) = take_list(val) else {
         return Vec::new();
@@ -916,6 +917,7 @@ fn extract_bioseq_ids(val: Option<Value>) -> Vec<ParsedSeqId> {
     ids
 }
 
+#[inline(always)]
 fn extract_descr_list(val: Option<Value>) -> Vec<Value> {
     // A descriptor stated as NULL stays: makeblastdb reads it when it makes the title
     // (`generate_asn_title`), or, before the first `Unverified` user object, in its walks
@@ -927,6 +929,7 @@ fn extract_descr_list(val: Option<Value>) -> Vec<Value> {
 /// string matching `"Unverified"` without ASCII case.
 ///
 /// NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:413-435
+#[inline(always)]
 fn is_unverified_descr(descr: &[Value]) -> bool {
     descr.iter().any(|desc| {
         as_choice(desc)

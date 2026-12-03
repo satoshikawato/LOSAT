@@ -264,23 +264,24 @@ fn merge_sorted_ranges<T: Clone + Default>(
 ///
 /// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:4283-4389,4564-4593
 pub(crate) fn merge_and_sort_ranges<T: Clone + Default>(
-    items: &mut [(Range, T)],
+    items: &[(Range, T)],
     reverse: bool,
     merge_abutting: bool,
     on_merge: impl FnMut(&mut T, Range, &T, Range, RangeMergeKind),
 ) -> Vec<(Range, T)> {
+    let mut order: Vec<usize> = (0..items.len()).collect();
     if reverse {
-        sort_as_observed(items, &mut |a: &(Range, T), b: &(Range, T)| {
-            range_less(&a.0, &b.0, true)
+        sort_as_observed(&mut order, &mut |&a, &b| {
+            range_less(&items[a].0, &items[b].0, true)
         });
     } else {
-        sort_as_observed(items, &mut |a: &(Range, T), b: &(Range, T)| {
-            range_less(&a.0, &b.0, false)
+        sort_as_observed(&mut order, &mut |&a, &b| {
+            range_less(&items[a].0, &items[b].0, false)
         });
     }
-    let mut out = Vec::with_capacity(items.len());
+    let mut out = Vec::with_capacity(order.len());
     merge_sorted_ranges(
-        items.iter().cloned(),
+        order.into_iter().map(|i| items[i].clone()),
         reverse,
         merge_abutting,
         on_merge,

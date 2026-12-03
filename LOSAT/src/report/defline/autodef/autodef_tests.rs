@@ -16,32 +16,30 @@ use super::{
 };
 use crate::report::defline::flags::{genome, mol_info};
 
-fn str_field(label: &[u8], val: &[u8]) -> AutoDefUserField {
+fn user_field(label: &[u8], data: AutoDefUserData) -> AutoDefUserField {
     AutoDefUserField {
         label: UserFieldLabel::Str(label.to_vec()),
-        data: AutoDefUserData::Str(val.to_vec()),
+        data,
     }
+}
+
+fn str_field(label: &[u8], val: &[u8]) -> AutoDefUserField {
+    user_field(label, AutoDefUserData::Str(val.to_vec()))
 }
 
 fn bool_field(label: &[u8], val: bool) -> AutoDefUserField {
-    AutoDefUserField {
-        label: UserFieldLabel::Str(label.to_vec()),
-        data: AutoDefUserData::Bool(val),
-    }
+    user_field(label, AutoDefUserData::Bool(val))
 }
 
 fn strs_field(label: &[u8], vals: &[&[u8]]) -> AutoDefUserField {
-    AutoDefUserField {
-        label: UserFieldLabel::Str(label.to_vec()),
-        data: AutoDefUserData::Strs(vals.iter().map(|v| v.to_vec()).collect()),
-    }
+    user_field(
+        label,
+        AutoDefUserData::Strs(vals.iter().map(|v| v.to_vec()).collect()),
+    )
 }
 
 fn fields_field(label: &[u8], fields: Vec<AutoDefUserField>) -> AutoDefUserField {
-    AutoDefUserField {
-        label: UserFieldLabel::Str(label.to_vec()),
-        data: AutoDefUserData::Fields(fields),
-    }
+    user_field(label, AutoDefUserData::Fields(fields))
 }
 
 fn single_loc(from: u32, to: u32, minus: bool, p5: bool, p3: bool) -> AutoDefLoc {
@@ -170,9 +168,10 @@ fn generate_complete_genome_and_cds_clauses() {
     );
 
     let mut cds_inp = make_base_input(b"Escherichia coli", 600, Vec::new());
+    let full = single_loc(0, 599, false, false, false);
     let gene = AutoDefFeature {
         subtype: feat_subtype::GENE,
-        mapped_loc: single_loc(0, 599, false, false, false),
+        mapped_loc: full.clone(),
         gene: Some(AutoDefGeneRef {
             locus: Some(b"lacZ".to_vec()),
             ..AutoDefGeneRef::default()
@@ -183,7 +182,7 @@ fn generate_complete_genome_and_cds_clauses() {
     };
     let cds = AutoDefFeature {
         subtype: feat_subtype::CDREGION,
-        mapped_loc: single_loc(0, 599, false, false, false),
+        mapped_loc: full,
         cds_prot_label: Some(b"beta-galactosidase".to_vec()),
         cds_best_prot_label: Some(b"beta-galactosidase".to_vec()),
         content_label: b"beta-galactosidase".to_vec(),
@@ -214,16 +213,16 @@ fn pluralize_interval_matches_ncbi_typo() {
         500,
         vec![bool_field(b"KeepMobileElements", true)],
     );
-    let mob1 = AutoDefFeature {
+    let make_mob = |from: u32, to: u32, name: &[u8]| AutoDefFeature {
         subtype: feat_subtype::MOBILE_ELEMENT,
-        mapped_loc: single_loc(0, 49, false, false, false),
-        quals: vec![(b"mobile_element_type".to_vec(), b"transposon:Tn1".to_vec())],
+        mapped_loc: single_loc(from, to, false, false, false),
+        quals: vec![(b"mobile_element_type".to_vec(), name.to_vec())],
         type_label: b"[mobile_element]".to_vec(),
         ..AutoDefFeature::default()
     };
-    let gene1 = AutoDefFeature {
+    let make_g1 = |from: u32, to: u32| AutoDefFeature {
         subtype: feat_subtype::GENE,
-        mapped_loc: single_loc(10, 39, false, false, false),
+        mapped_loc: single_loc(from, to, false, false, false),
         gene: Some(AutoDefGeneRef {
             locus: Some(b"g1".to_vec()),
             ..AutoDefGeneRef::default()
@@ -232,26 +231,14 @@ fn pluralize_interval_matches_ncbi_typo() {
         type_label: b"Gene".to_vec(),
         ..AutoDefFeature::default()
     };
-    let mob2 = AutoDefFeature {
-        subtype: feat_subtype::MOBILE_ELEMENT,
-        mapped_loc: single_loc(60, 109, false, false, false),
-        quals: vec![(b"mobile_element_type".to_vec(), b"transposon:Tn2".to_vec())],
-        type_label: b"[mobile_element]".to_vec(),
-        ..AutoDefFeature::default()
-    };
-    let gene2 = AutoDefFeature {
-        subtype: feat_subtype::GENE,
-        mapped_loc: single_loc(70, 99, false, false, false),
-        gene: Some(AutoDefGeneRef {
-            locus: Some(b"g1".to_vec()),
-            ..AutoDefGeneRef::default()
-        }),
-        content_label: b"g1".to_vec(),
-        type_label: b"Gene".to_vec(),
-        ..AutoDefFeature::default()
-    };
-    inp.own_feats = vec![mob1.clone(), gene1.clone(), mob2.clone(), gene2.clone()];
-    inp.master_feats = vec![mob1, gene1, mob2, gene2];
+    let feats = vec![
+        make_mob(0, 49, b"transposon:Tn1"),
+        make_g1(10, 39),
+        make_mob(60, 109, b"transposon:Tn2"),
+        make_g1(70, 99),
+    ];
+    inp.own_feats = feats.clone();
+    inp.master_feats = feats;
     assert_eq!(
         generate_autodef_title(&inp).unwrap(),
         b"Escherichia coli transposons Tn1 and Tn2 s complete sequence."
@@ -345,7 +332,7 @@ fn share_interval_checks_embedding_seq_loc_equality() {
 fn merge_sorted_locs_groups_by_reverse_and_keeps_len1_point() {
     let plus = AutoDefLoc::single(0, 20, 20, STRAND_UNKNOWN);
     let minus = AutoDefLoc::single(0, 5, 15, STRAND_MINUS);
-    let merged = merge_sorted_locs(&[minus, plus], false, false);
+    let merged = merge_sorted_locs(&minus, &plus, false);
     assert_eq!(merged.intervals.len(), 2);
     assert_eq!(merged.intervals[0].from, 20);
     assert_eq!(merged.intervals[0].to, 20);
@@ -401,7 +388,7 @@ fn pseudo_cds_blank_comment_and_pluralize_out_of_range() {
     let cds = AutoDefFeature {
         subtype: feat_subtype::CDREGION,
         mapped_loc: single_loc(0, 299, false, false, false),
-        pseudo: true,
+        pseudo_is_set: true,
         comment: Some(b"   ".to_vec()),
         cds_prot_label: Some(b"ignored".to_vec()),
         cds_best_prot_label: Some(b"ignored".to_vec()),

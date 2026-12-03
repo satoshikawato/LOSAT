@@ -280,14 +280,19 @@ pub(crate) fn is_satellite_feat(f: &AutoDefFeature) -> bool {
     f.subtype == feat_subtype::REPEAT_REGION && !is_blank(f.named_qual(b"satellite"))
 }
 
+fn misc_feature_comment(f: &AutoDefFeature) -> Option<&[u8]> {
+    if f.subtype == feat_subtype::MISC_FEATURE {
+        f.comment.as_deref()
+    } else {
+        None
+    }
+}
+
 /// `CAutoDefFeatureClause::IsGeneCluster`.
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/util/autodef_feature_clause.cpp:167-181
 pub(crate) fn is_gene_cluster_feat(f: &AutoDefFeature) -> bool {
-    if f.subtype != feat_subtype::MISC_FEATURE {
-        return false;
-    }
-    let Some(comment) = f.comment.as_deref() else {
+    let Some(comment) = misc_feature_comment(f) else {
         return false;
     };
     contains_bytes(comment, b"gene cluster") || contains_bytes(comment, b"gene locus")
@@ -1276,10 +1281,7 @@ fn add_trna_and_other(
     ctx: &AutoDefContext<'_>,
 ) -> Result<Vec<Clause>, AutoDefError> {
     let f = &ctx.feats[feat_idx];
-    if f.subtype != feat_subtype::MISC_FEATURE {
-        return Ok(Vec::new());
-    }
-    let Some(comment) = f.comment.as_deref() else {
+    let Some(comment) = misc_feature_comment(f) else {
         return Ok(Vec::new());
     };
     let mut phrases = get_feature_clause_phrases(comment);

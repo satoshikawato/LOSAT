@@ -198,11 +198,57 @@ fn the_texts_of_the_reads_follow_the_report_up_to_each_read() {
 }
 
 #[test]
+fn a_phi_batch_posts_its_queries_once_and_its_reports_read_its_query_with_letters() {
+    // PHI-BLAST: a batch of query 0 (no letters) and query 1 (letters, searched), whose reports
+    // are numbered as results from 0; query 2 is the next batch's.
+    let reads: Vec<QueryReads> = vec![
+        vec![],
+        vec![
+            SubjectRead::of_text(5, b"A\n"),
+            SubjectRead::of_text(7, b"B\n"),
+        ],
+        vec![SubjectRead::of_text(3, b"C\n")],
+    ];
+    let before: Vec<Posts> = [b"W0\n", b"W1\n", b"W2\n"]
+        .map(|lines| Posts::of_lines(lines.to_vec()))
+        .into();
+    let log = Log::default();
+    let (mut report, mut sink) = (log.clone(), log.clone());
+    let mut warnings =
+        Some(QueryWarnings::of_posts(&before, None, &mut sink).with_subject_reads(&reads));
+    {
+        let mut batch = QueryWarnings::phi_batch(warnings.as_mut(), 0..2, 1, &mut report)
+            .unwrap()
+            .unwrap();
+        // The writers' places of a query's posts place nothing in the batch.
+        batch.before_query(0, &mut report).unwrap();
+        assert!(batch.reads_with_texts(0) && batch.reads_with_texts(1));
+        report.write_all(b"R0\n").unwrap();
+        batch.subject_read(0, 7, &mut report).unwrap();
+        report.write_all(b"R1\n").unwrap();
+        // The second result reads what the first read: nothing again.
+        batch.before_query(1, &mut report).unwrap();
+        batch.subject_read(1, 7, &mut report).unwrap();
+        batch.after_last_query(2, &mut report).unwrap();
+    }
+    // After the batch, each query's posts and reads are its own again.
+    let next = warnings.as_mut().unwrap();
+    assert!(!next.reads_with_texts(0));
+    next.before_query(2, &mut report).unwrap();
+    report.write_all(b"R2\n").unwrap();
+    next.subject_read(2, 3, &mut report).unwrap();
+    drop(warnings);
+    let text = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+    assert_eq!(text, "W0\nW1\nR0\nA\nB\nR1\nW2\nR2\nC\n");
+}
+
+#[test]
 fn the_posts_of_a_hit_follow_the_report_up_to_the_place_of_its_load() {
     // XML2 and JSON: every `Hit` loads its subject at the report's start, after outfmt 15's
-    // separator; the report written before is flushed first (a buffered output stream).
+    // separator; the report written before is flushed first (LOSAT's buffer before the stream,
+    // `ReportChunks`).
     let log = Log::default();
-    let mut report = io::BufWriter::with_capacity(1 << 16, log.clone());
+    let mut report = crate::report::ostream::ReportChunks::new(log.clone());
     let mut sink = log.clone();
     report.write_all(b"{0}\n").unwrap();
     let mut posts = HitPosts::new(false);
@@ -272,6 +318,33 @@ fn the_post_of_a_caught_exception_follows_the_loads_before_it() {
     let mut alone = HitPosts::new(false);
     alone.caught(b"Error: [blastp] E\n".to_vec());
     assert!(write_hit_posts(b"", &alone, 0, &mut Vec::new(), None).is_err());
+}
+
+/// Document posts that came out of the report's order (a `Hit`'s post added before the writer's
+/// post of the query's head, item O-4 of line RG-F3) are written at their places, each once, and
+/// posts at one place keep the order they came in.
+#[test]
+fn document_posts_are_written_in_the_report_s_order() {
+    use crate::report::blast_xml::writer::DocumentPost;
+    let post = |at: usize, text: &[u8]| crate::report::blast_xml::DocumentPosts {
+        posts: vec![DocumentPost {
+            at,
+            text: text.to_vec(),
+            cerr: false,
+        }],
+        ..Default::default()
+    };
+    let log = Log::default();
+    let (mut report, mut sink) = (log.clone(), log.clone());
+    let mut warnings = QueryWarnings::of_posts(&[], None, &mut sink);
+    let mut posts = HitPosts::new(false);
+    posts.document(post(5, b"H\n"));
+    posts.document(post(5, b"T\n"));
+    posts.document(post(2, b"Q\n"));
+    write_hit_posts(b"abcdefgh", &posts, 0, &mut report, Some(&mut warnings)).unwrap();
+    drop(warnings);
+    let text = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+    assert_eq!(text, "abQ\ncdeH\nT\nfgh");
 }
 
 /// A read with what its load looks up (`ReadLoad`), the run's texts `texts`.
@@ -401,6 +474,7 @@ fn a_prefetch_takes_the_texts_that_a_cut_report_before_it_left() {
         vec![(1, prefetch)],
         |query| [0, 3][query],
         None,
+        None,
     );
     let log = Log::default();
     let mut report = log.clone();
@@ -466,6 +540,7 @@ fn the_texts_left_before_a_batch_are_those_the_writers_leave() {
         vec![(1, prefetch.clone())],
         |_| 0,
         None,
+        None,
     );
     let log = Log::default();
     let (mut report, mut sink) = (log.clone(), log.clone());
@@ -527,6 +602,7 @@ fn request_posts_follow_the_reader_messages_of_their_batch() {
         Vec::new(),
         |query| reader[query],
         None,
+        None,
     );
     let texts: Vec<Vec<u8>> = posts.iter().map(Posts::text).collect();
     assert_eq!(
@@ -549,6 +625,7 @@ fn request_posts_follow_the_reader_messages_of_their_batch() {
         Vec::new(),
         |_| 0,
         None,
+        None,
     );
     assert_eq!(posts[0].text(), b"W0\nP1\n");
     // NCBI's first read of a UTF8String header (RG-T5d fix 1) after the request's posts of
@@ -561,9 +638,32 @@ fn request_posts_follow_the_reader_messages_of_their_batch() {
         vec![(2, Posts::of_lines(b"F2\n".to_vec()))],
         |q| reader[q],
         header(),
+        None,
     );
     assert_eq!(with[2].text(), b"R2\nP2\nU2\nF2\nT2\n");
-    let without = query_posts(lines(), Vec::new(), Vec::new(), |q| reader[q], header());
+    // NCBI's lines of the alias files' id lists at the search's first request of OIDs (item O-4
+    // of line RG-F3): after the batch's reader messages and its request's posts, before the rest.
+    let started = query_posts(
+        lines(),
+        vec![(0, post(b"P0\n")), (2, post(b"P2\n"))],
+        Vec::new(),
+        |q| reader[q],
+        header(),
+        Some((0, Posts::cerr(vec![b"C0\n".to_vec()]))),
+    );
+    assert_eq!(started[0].text(), b"R0\nP0\nC0\nW0\n");
+    assert_eq!(started[2].text(), b"R2\nP2\nU2\nT2\n");
+    let mut shown = Vec::new();
+    started[0].write(&mut shown, None).unwrap();
+    assert_eq!(shown, b"R0\nP0\nC0\nW0\n");
+    let without = query_posts(
+        lines(),
+        Vec::new(),
+        Vec::new(),
+        |q| reader[q],
+        header(),
+        None,
+    );
     assert_eq!(without[2].text(), b"R2\nU2\nT2\n");
     assert_eq!(without[0].text(), b"R0\nW0\n");
 }
@@ -801,4 +901,42 @@ fn request_mark_flushes_report_only_when_writing_diagnostics() {
         prolog_pos < close_pos && close_pos < footer_pos && footer_pos < fault_pos,
         "unexpected merged order:\n{text}"
     );
+}
+
+// RG-KB 9b-2: each read of a formatter writes its subject's posts again, after the report up to
+// the read; a subject whose read posts nothing writes nothing.
+#[test]
+fn each_formatter_read_of_a_title_posts_after_the_report_so_far() {
+    let mut titles = TitleDecodes::default();
+    assert!(titles.is_empty());
+    titles.insert(4, b"T4\n".to_vec());
+    titles.insert(9, b"T9a\nT9b\n".to_vec());
+    let before: Vec<Posts> = vec![Posts::of_lines(b"W0\n".to_vec())];
+    let log = Log::default();
+    let (mut report, mut sink) = (log.clone(), log.clone());
+    let mut warnings =
+        QueryWarnings::of_posts(&before, None, &mut sink).with_title_decodes(Some(&titles));
+    let posts = |key| {
+        warnings
+            .title_decodes()
+            .is_some_and(|titles| !titles.of(key).is_empty())
+    };
+    assert!(posts(4) && posts(9) && !posts(5));
+    warnings.before_query(0, &mut report).unwrap();
+    warnings.title_read(4, &mut report).unwrap();
+    report.write_all(b"R4\n").unwrap();
+    warnings.title_read(5, &mut report).unwrap();
+    report.write_all(b"R5\n").unwrap();
+    warnings.title_read(4, &mut report).unwrap();
+    report.write_all(b"R4\n").unwrap();
+    warnings.title_read(9, &mut report).unwrap();
+    report.write_all(b"R9\n").unwrap();
+    drop(warnings);
+    let text = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+    assert_eq!(text, "W0\nT4\nR4\nR5\nT4\nR4\nT9a\nT9b\nR9\n");
+    // No table, or an empty one: no read posts.
+    let empty = TitleDecodes::default();
+    let mut sink = Vec::new();
+    let warnings = QueryWarnings::of_posts(&[], None, &mut sink).with_title_decodes(Some(&empty));
+    assert!(warnings.title_decodes().is_none());
 }

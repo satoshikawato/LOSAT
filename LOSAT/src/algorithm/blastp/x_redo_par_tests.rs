@@ -1,5 +1,5 @@
 use super::*;
-use crate::algorithm::blastp::blast_engine::{sw_batch_failed, sw_endless};
+use crate::algorithm::blastp::blast_engine::{sw_batch_failed, sw_endless, SwErrorText};
 use crate::algorithm::blastp::encoding::EncodedProtein;
 use crate::core::composition_adjustment::smith_waterman_match::SwRedoEndless;
 use crate::utils::glibc_fma_libm::GlibcLibm;
@@ -33,6 +33,7 @@ fn hsp(oid: u32, e_value: f64) -> BlastpHsp {
         num_positives: 6,
         comp_adjustment_method: 2,
         seqalign_ends_from_ops: false,
+        engine_uncounted: false,
     }
 }
 
@@ -95,7 +96,7 @@ fn error_text(result: &Result<()>) -> Option<String> {
 
 /// The text of the error of a redo that does not end, in the batch that starts at `batch_start`.
 fn endless_in(batch_start: usize) -> Option<String> {
-    error_text(&Err(sw_endless(batch_start, None)))
+    error_text(&Err(sw_endless(SwErrorText::BLASTP, batch_start, None)))
 }
 
 /// The text of the error of the batch that starts at `batch_start` and fails at its end, its first
@@ -105,7 +106,12 @@ fn batch_failed_text(batch_start: usize, holds: bool) -> Option<String> {
     if holds {
         first_query.insert(list(0, 1e-9, false), 1e-9, 40, 0);
     }
-    error_text(&Err(sw_batch_failed(batch_start, &first_query, None)))
+    error_text(&Err(sw_batch_failed(
+        SwErrorText::BLASTP,
+        batch_start,
+        &first_query,
+        None,
+    )))
 }
 
 /// The replay of the X-drop redo's window.
@@ -1770,7 +1776,9 @@ fn sw_one_thread_excluded(
                     }
                     SwKind::Purged => failed = false,
                     SwKind::Failed => failed = true,
-                    SwKind::Endless => return Err(sw_endless(batch.start, None)),
+                    SwKind::Endless => {
+                        return Err(sw_endless(SwErrorText::BLASTP, batch.start, None))
+                    }
                     SwKind::NotAsked => unreachable!(),
                 }
             }
@@ -1780,7 +1788,12 @@ fn sw_one_thread_excluded(
             failed &= !reached(mark, heaps);
         }
         if failed && q_idx + 1 == batch.end {
-            return Err(sw_batch_failed(batch.start, &heaps[batch.start], None));
+            return Err(sw_batch_failed(
+                SwErrorText::BLASTP,
+                batch.start,
+                &heaps[batch.start],
+                None,
+            ));
         }
     }
     Ok(())

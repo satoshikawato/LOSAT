@@ -13,8 +13,11 @@ use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::io::Write;
 
-use super::archive::{invalid_archive, stop_error, Output, SkipWriter, Spill, SPILL_LAG};
-use super::refusals::Refusal;
+use super::archive::{invalid_archive, post_line, stop_error, Output, Spill};
+use super::loader_bioseq::LoaderBioseq;
+use super::refusals::{Refusal, ARCHIVE_FORMATS};
+use super::tabular::{self, located_queries};
+use crate::algorithm::common::database::{HeaderReader, TaxdbRun};
 use crate::algorithm::pssm_search::in_pssm::{validation_error, PssmChecks};
 use crate::blastinput::app::engine_error;
 use crate::ncbi_app::Diag;
@@ -36,8 +39,9 @@ use crate::report::serial::asn_types::table::member;
 use crate::report::serial::asn_types::view::V;
 use crate::report::serial::asn_types::write::{write_value, ValueWriter};
 use crate::report::serial::asn_types::Value;
-use crate::report::serial::encoder::{Encoder, ReplacedChar, SerialError, Traced};
+use crate::report::serial::encoder::{BufferPiece, Encoder, ReplacedChar, SerialError, Traced};
 use crate::report::serial::xml::XmlEncoder;
+use crate::seqdb::SeqDb;
 use crate::seqid::accguide::is_local_id;
 use crate::seqid::ParsedSeqId;
 
@@ -72,8 +76,18 @@ fn pssm_checks(pssm_with_params: V<'_>) -> PssmChecks {
 /// The query part of the emitted `Blast4-queue-search-request`.
 enum EmitQueries<'a> {
     Pssm(V<'a>),
-    Bioseqs(Vec<Bioseq<'a>>),
+    Bioseqs(Vec<EmitBioseq<'a>>),
+    /// A Seq-loc `whole` of each Bioseq's first Seq-id.
     SeqLocs(Vec<&'a ParsedSeqId>),
+    /// The archive's own `seq-loc-list`, as read.
+    Locations(Vec<V<'a>>),
+}
+
+/// A query Bioseq of the emitted request: one of the archive, as read, or the database loader's
+/// Bioseq of a query location (`LoaderBioseq`).
+enum EmitBioseq<'a> {
+    Read(Bioseq<'a>),
+    Loaded(Box<LoaderBioseq>),
 }
 
 /// The subject part of the emitted `Blast4-queue-search-request`.
@@ -110,22 +124,28 @@ impl RequestSource for RequestOut<'_> {
             EmitQueries::Pssm(_) => QueryList::Pssm,
             EmitQueries::Bioseqs(bioseqs) => QueryList::Bioseqs(bioseqs.len()),
             EmitQueries::SeqLocs(ids) => QueryList::SeqLocs(ids.len()),
+            EmitQueries::Locations(locs) => QueryList::SeqLocs(locs.len()),
         }
     }
 
-    /// The PSSM and the Bioseqs as read; a Seq-loc `whole` of the Bioseq's first Seq-id.
+    /// The PSSM, the Bioseqs and the Seq-locs as read; a Seq-loc `whole` of the Bioseq's first
+    /// Seq-id.
     fn write_query<E: Encoder>(&self, enc: &mut E, _: QueryList, index: usize) {
         match &self.queries {
             EmitQueries::Pssm(pssm) => write_value(enc, pssm.ty, pssm.value),
-            EmitQueries::Bioseqs(bioseqs) => {
-                let bioseq = bioseqs[index].value();
-                write_value(enc, bioseq.ty, bioseq.value);
-            }
+            EmitQueries::Bioseqs(bioseqs) => match &bioseqs[index] {
+                EmitBioseq::Read(bioseq) => {
+                    let bioseq = bioseq.value();
+                    write_value(enc, bioseq.ty, bioseq.value);
+                }
+                EmitBioseq::Loaded(bioseq) => bioseq.write(enc),
+            },
             EmitQueries::SeqLocs(ids) => {
                 enc.variant("Seq-loc", "whole", 2);
                 SeqId::Db(ids[index]).write(enc);
                 enc.end_variant();
             }
+            EmitQueries::Locations(locs) => write_value(enc, locs[index].ty, locs[index].value),
         }
     }
 
@@ -188,11 +208,17 @@ impl ResultsSource for &ResultsOut<'_> {
         enc: &mut E,
         flush: &mut dyn FnMut(&mut E),
     ) -> anyhow::Result<()> {
-        // One `ValueWriter` for the Seq-aligns, as `ArchiveDocument::write_aligns`.
+        // NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:880-898
+        // One `ValueWriter` for the Seq-aligns, spilling inside large nested containers too, as
+        // `ArchiveDocument::write_aligns`.
         let mut writer = ValueWriter::new();
         for align in &self.alignments {
             enc.element();
-            writer.write(enc, align.ty, align.value);
+            writer.write_spilling(enc, align.ty, align.value, |enc| {
+                if enc.buffered() >= crate::report::archive::writer::FLUSH_BYTES {
+                    flush(enc);
+                }
+            });
             flush(enc);
         }
         Ok(())
@@ -276,14 +302,27 @@ fn convert_to_remote_masks(
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:374-385
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/search_strategy.cpp:477-497
-/// `program-options` for a database search: positive `TaxidList` (sorted, deduplicated) or an
-/// empty `NegativeTaxidList` (matching `blast_formatter.cpp:381-385`, which constructs the
-/// negative list from `taxid_list`).
-fn build_program_options(search_options: &BuiltOptions, has_database: bool) -> Vec<Param> {
-    if !has_database {
-        return Vec::new();
-    }
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/search_strategy.cpp:586-607
+/// `program-options`: the query range `required` (`RequiredStart`, `RequiredEnd`), then for a
+/// database search a positive `TaxidList` (sorted, deduplicated) or an empty
+/// `NegativeTaxidList` (matching `blast_formatter.cpp:381-385`, which constructs the negative
+/// list from `taxid_list`).
+fn build_program_options(
+    search_options: &BuiltOptions,
+    has_database: bool,
+    required: Option<(i32, i32)>,
+) -> Vec<Param> {
     let mut out = Vec::new();
+    if let Some((start, end)) = required {
+        out.push(Param::new(
+            fields::REQUIRED_START,
+            ParamValue::Integer(start),
+        ));
+        out.push(Param::new(fields::REQUIRED_END, ParamValue::Integer(end)));
+    }
+    if !has_database {
+        return out;
+    }
     if let Some(list) = search_options
         .taxid_list
         .as_ref()
@@ -311,13 +350,20 @@ fn build_program_options(search_options: &BuiltOptions, has_database: bool) -> V
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:429-451
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1066-1133
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/build_archive.cpp:84-203
-/// Formats one archive search object as `-outfmt 11` (`Blast4-archive`).
+/// Formats one archive search object as `-outfmt 11` (`Blast4-archive`). `database` is the
+/// archive's database name, `opened` the database that the run opened for it (the scope's loader
+/// of the queries given as locations, `tabular::located_queries`, with the run's taxonomy record
+/// `taxdb`; `believe` is `-parse_deflines`).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn write_archive(
     search: &Search,
     search_options: &BuiltOptions,
     algo_opts: &RemoteOptions,
     database: Option<&[u8]>,
+    opened: Option<(&[u8], &SeqDb)>,
+    taxdb: &TaxdbRun,
+    loaders: &tabular::LoaderRun,
+    believe: bool,
     psi_step: Result<u32, ()>,
     output: &mut Output<'_>,
     buf: &mut Vec<u8>,
@@ -354,8 +400,18 @@ pub(super) fn write_archive(
     };
 
     let (program, handle_service) = algo_opts.program_and_service();
-    let (queries, subject, service) =
-        build_request_endpoints(search, is_psiblast, database, handle_service)?;
+    let located = tabular::ScopeInputs {
+        database: opened,
+        taxdb,
+        loaders,
+        believe,
+        format: ARCHIVE_FORMATS,
+    };
+    let endpoints =
+        build_request_endpoints(search, is_psiblast, database, &located, handle_service)?;
+    // The texts of the queries' loads (`GetBioseqSet`), before the archive is written.
+    post_line(output, diag, &endpoints.load_texts);
+    let (queries, subject, service) = (endpoints.queries, endpoints.subject, endpoints.service);
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:2243-2245
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/build_archive.cpp:95-100,124-130
@@ -389,7 +445,8 @@ pub(super) fn write_archive(
         .flat_map(|range| all_alignments[range].iter().copied())
         .collect();
     let masks = convert_to_remote_masks(raw_masks, search_options.program);
-    let program_options = build_program_options(search_options, database.is_some());
+    let program_options =
+        build_program_options(search_options, database.is_some(), endpoints.required);
 
     let doc = ArchiveDoc {
         request: RequestOut {
@@ -426,14 +483,25 @@ pub(super) fn write_archive(
     )
 }
 
-/// Builds the `queries`, `subject`, and `service` of the emitted request, validating `results.pssm`
-/// and refusing `Queries::SeqLocList` where NCBI resolves locations through its data loaders.
+/// The `queries`, `subject`, `service` and query range (`RequiredStart`, `RequiredEnd`) of the
+/// emitted request, and the texts of the loads of its queries.
+struct Endpoints<'a> {
+    queries: EmitQueries<'a>,
+    subject: EmitSubject<'a>,
+    service: &'static str,
+    required: Option<(i32, i32)>,
+    load_texts: Vec<u8>,
+}
+
+/// Builds the request's endpoints (`Endpoints`), validating `results.pssm`, and loading the
+/// queries of a `seq-loc-list` through the object's scope (`located_endpoint`).
 fn build_request_endpoints<'a>(
     search: &'a Search,
     is_psiblast: bool,
     database: Option<&'a [u8]>,
+    located: &tabular::ScopeInputs<'_>,
     default_service: &'static str,
-) -> anyhow::Result<(EmitQueries<'a>, EmitSubject<'a>, &'static str)> {
+) -> anyhow::Result<Endpoints<'a>> {
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:434-446
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:587-598
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/search_strategy.cpp:408-420
@@ -452,27 +520,34 @@ fn build_request_endpoints<'a>(
             if name.is_empty() {
                 return Err(engine_error("Error: No database specified"));
             }
-            return Ok((EmitQueries::Pssm(pssm), EmitSubject::Database(name), "psi"));
+            return Ok(Endpoints {
+                queries: EmitQueries::Pssm(pssm),
+                subject: EmitSubject::Database(name),
+                service: "psi",
+                required: None,
+                load_texts: Vec::new(),
+            });
         }
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/search_strategy.cpp:609-656
-    let queries = match &search.request.queries {
-        Queries::SeqLocList(_) => return Err(Refusal::SeqLocQuery.into()),
+    let (queries, required, load_texts) = match &search.request.queries {
+        Queries::SeqLocList(_) => located_endpoint(search, located)?,
         Queries::BioseqSet(_) | Queries::Pssm(_) => {
             let bioseqs = search.request.queries.bioseqs();
             let any_local = bioseqs
                 .iter()
                 .any(|bioseq| bioseq.ids().next().is_some_and(is_local_id));
-            if any_local {
-                EmitQueries::Bioseqs(bioseqs)
+            let queries = if any_local {
+                EmitQueries::Bioseqs(bioseqs.into_iter().map(EmitBioseq::Read).collect())
             } else {
                 let ids = bioseqs
                     .into_iter()
                     .map(|bioseq| bioseq.ids().next().expect("checked in check_queries"))
                     .collect();
                 EmitQueries::SeqLocs(ids)
-            }
+            };
+            (queries, None, Vec::new())
         }
     };
 
@@ -486,7 +561,90 @@ fn build_request_endpoints<'a>(
         None => EmitSubject::Sequences(search.request.subject.bioseqs()),
     };
 
-    Ok((queries, subject, default_service))
+    Ok(Endpoints {
+        queries,
+        subject,
+        service: default_service,
+        required,
+        load_texts,
+    })
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:197-209
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/objmgr_query_data.cpp:60-87
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/search_strategy.cpp:563-656
+/// `x_Process_Query` of the queries of a `seq-loc-list`: `GetBioseqSet` gets each location's
+/// Bioseq from the object's scope (`tabular::located_queries`: the database's sequence or the
+/// `-subject` Bioseq; then `tabular::located_loads`, the one lookup of the object's scope, where a
+/// location finds a sequence found or loaded before, each new load and its texts). A location that
+/// neither holds is NCBI's ask of its servers
+/// (`Refusal::SeqLocQuery`), or for a local id a null Bioseq handle (NCBI's exception with a
+/// stack trace of its own binary). The first location, an interval whose length is not its
+/// Bioseq's (the `int` of `TSeqPos`), gives `RequiredStart` and `RequiredEnd`. The locations are
+/// written as read, unless one has a local or general id (`IsLocalId`): then every location's
+/// Bioseq, a `-subject` Bioseq as read and a database sequence as the database loader makes it
+/// (`loader_bioseq::LoaderBioseq`, with the reader of its sources' names that the run's other
+/// readers of stored titles use, `HeaderReader::source_names`).
+fn located_endpoint<'a>(
+    search: &'a Search,
+    located: &tabular::ScopeInputs<'_>,
+) -> anyhow::Result<(EmitQueries<'a>, Option<(i32, i32)>, Vec<u8>)> {
+    let queries = &search.request.queries;
+    let subjects = match located.database {
+        Some(_) => Vec::new(),
+        None => search.request.subject.bioseqs(),
+    };
+    let entries = match located_queries(located, &subjects, queries)? {
+        tabular::Located::Found(entries) if !entries.iter().all(tabular::QueryEntry::found) => {
+            return Err(Refusal::Undecided(tabular::LOCAL_ELSEWHERE).into())
+        }
+        tabular::Located::Found(entries) => entries,
+        tabular::Located::Elsewhere => return Err(Refusal::SeqLocQuery.into()),
+    };
+    // The loads in order, each location's query found as the tabular formats' block queries find
+    // theirs (the one lookup of the object's scope, `tabular::QueryLookups`).
+    let (blocks, load_texts) = tabular::located_loads(located, &entries, &subjects)?;
+    let locs: Vec<V<'a>> = queries.seq_locs().collect();
+    // NCBI's conversion to `int` of the `TSeqPos` positions and length; the range's length
+    // (one more than the stop less the start) taken without the overflow of NCBI's `int`.
+    let required = match locs[0].choice() {
+        ("int", int) => {
+            let at = |m| int.field(m).int() as u32 as i32;
+            let (start, stop) = (at(member::seq_interval::FROM), at(member::seq_interval::TO));
+            let full = i64::from(entries[0].length as u32 as i32);
+            (i64::from(stop) - i64::from(start) + 1 != full).then_some((start, stop))
+        }
+        _ => None,
+    };
+    let local = locs.iter().any(|loc| {
+        let id = match loc.choice() {
+            ("whole", id) => id,
+            (_, int) => int.field(member::seq_interval::ID),
+        };
+        is_local_id(id.seq_id())
+    });
+    if !local {
+        return Ok((EmitQueries::Locations(locs), required, load_texts));
+    }
+    let headers = located
+        .database
+        .map(|(_, db)| (db, HeaderReader::new(db, false)));
+    let bioseqs = blocks
+        .iter()
+        .map(|&at| {
+            let entry = &entries[at];
+            let loaded = match &headers {
+                Some((db, headers)) => LoaderBioseq::of(db, headers, entry)?,
+                None => None,
+            };
+            Ok(match (loaded, entry.bioseq()) {
+                (Some(loaded), _) => EmitBioseq::Loaded(Box::new(loaded)),
+                (None, Some(bioseq)) => EmitBioseq::Read(bioseq),
+                (None, None) => unreachable!("a located query is a database's or a Bioseq"),
+            })
+        })
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    Ok((EmitQueries::Bioseqs(bioseqs), required, load_texts))
 }
 
 /// Encodes `doc` into `enc` (`writer::write_archive_document`), spilling finalized bytes after
@@ -507,93 +665,33 @@ fn encode_archive<E: Encoder>(
 
 /// NCBI's insertions of the archive `doc` into the stream (`Traced::pieces`, as the search
 /// programs' `report::archive::writer::archive_pieces`): the writes of its object stream's
-/// buffer, from a second encoding of it, whose bytes are dropped.
+/// buffer, from a second encoding of it, and that encoding's bytes.
 #[cold]
 #[inline(never)]
-fn archive_pieces(encoding: ArchiveEncoding, doc: &ArchiveDoc<'_>) -> Vec<usize> {
-    fn pieces<E: Encoder>(mut enc: Traced<E>, doc: &ArchiveDoc<'_>) -> Vec<usize> {
+fn archive_pieces(encoding: ArchiveEncoding, doc: &ArchiveDoc<'_>) -> (Vec<BufferPiece>, Vec<u8>) {
+    fn pieces<E: Encoder>(mut enc: Traced<E>, doc: &ArchiveDoc<'_>) -> Vec<BufferPiece> {
         encode_archive(&mut enc, doc, None);
-        enc.piece_sizes()
+        enc.pieces().to_vec()
     }
     let mut bytes = Vec::new();
-    match encoding {
+    let pieces = match encoding {
         ArchiveEncoding::Text => pieces(Traced::new(AsnTextEncoder::new(&mut bytes), 0), doc),
         ArchiveEncoding::Binary => pieces(Traced::new(AsnBinaryEncoder::new(&mut bytes), 0), doc),
         ArchiveEncoding::Xml => pieces(Traced::xml(XmlEncoder::archive(&mut bytes), 0), doc),
         ArchiveEncoding::Nothing => Vec::new(),
-    }
+    };
+    (pieces, bytes)
 }
 
-/// Streams `doc` in `encoding` through the plain encoder with `Spill`; on
-/// `SerialError::NonVisibleChar`, re-encodes through `Traced` (no prefix: `blast_formatter` sets
-/// none) dropping the bytes already handed on.
+/// Streams `doc` in `encoding` through `Traced` with `Spill`: each write of NCBI's object stream's
+/// buffer (its pieces) is handed on by itself, one insertion into the stream, and a string byte
+/// that NCBI's stream replaces is posted on `diagnostics` where NCBI posts it (no prefix:
+/// `blast_formatter` sets none). On an error of the encoder the bytes handed on stay written.
 fn write_archive_streamed(
     encoding: ArchiveEncoding,
     doc: &ArchiveDoc<'_>,
     buf: &mut Vec<u8>,
     out: &mut dyn Write,
-    diagnostics: &mut dyn Write,
-) -> anyhow::Result<()> {
-    buf.clear();
-    let (plain, held, written, io_error) = {
-        let spill = RefCell::new(Spill::new(&mut *out, SPILL_LAG));
-        let plain = run_plain(encoding, doc, buf, Some(&spill));
-        let (held, written, io_error) = spill.into_inner().into_parts();
-        (plain, held, written, io_error)
-    };
-    if let Some(error) = io_error {
-        return Err(error.into());
-    }
-    match plain {
-        Ok(()) => {
-            out.write_all(&held)?;
-            out.write_all(buf)?;
-            Ok(())
-        }
-        Err(SerialError::NonVisibleChar(_)) => {
-            let mut skip = SkipWriter {
-                inner: out,
-                skip: written,
-            };
-            write_archive_posting(encoding, doc, buf, &mut skip, diagnostics)
-        }
-        Err(error) => Err(unwritable_archive(error)),
-    }
-}
-
-fn run_plain(
-    encoding: ArchiveEncoding,
-    doc: &ArchiveDoc<'_>,
-    buf: &mut Vec<u8>,
-    spill: Option<&RefCell<Spill<'_>>>,
-) -> Result<(), SerialError> {
-    match encoding {
-        ArchiveEncoding::Text => {
-            let mut enc = AsnTextEncoder::new(buf);
-            encode_archive(&mut enc, doc, spill);
-            enc.error().map_or(Ok(()), Err)
-        }
-        ArchiveEncoding::Binary => {
-            let mut enc = AsnBinaryEncoder::new(buf);
-            encode_archive(&mut enc, doc, spill);
-            enc.error().map_or(Ok(()), Err)
-        }
-        ArchiveEncoding::Xml => {
-            let mut enc = XmlEncoder::archive(buf);
-            encode_archive(&mut enc, doc, spill);
-            enc.error().map_or(Ok(()), Err)
-        }
-        ArchiveEncoding::Nothing => Ok(()),
-    }
-}
-
-#[cold]
-#[inline(never)]
-fn write_archive_posting(
-    encoding: ArchiveEncoding,
-    doc: &ArchiveDoc<'_>,
-    buf: &mut Vec<u8>,
-    writer: &mut dyn Write,
     diagnostics: &mut dyn Write,
 ) -> anyhow::Result<()> {
     buf.clear();
@@ -605,32 +703,37 @@ fn write_archive_posting(
         ArchiveEncoding::Text => write_traced_archive(
             Traced::new(AsnTextEncoder::new(buf), 0).posting(post),
             doc,
-            writer,
+            out,
         ),
         ArchiveEncoding::Binary => write_traced_archive(
             Traced::new(AsnBinaryEncoder::new(buf), 0).posting(post),
             doc,
-            writer,
+            out,
         ),
         ArchiveEncoding::Xml => write_traced_archive(
             Traced::xml(XmlEncoder::archive(buf), 0).posting(post),
             doc,
-            writer,
+            out,
         ),
         ArchiveEncoding::Nothing => Ok(()),
     }
 }
 
+/// The archive written through `enc` (`write_archive_streamed`), then what `enc` holds.
 fn write_traced_archive<E: Encoder>(
     mut enc: E,
     doc: &ArchiveDoc<'_>,
-    writer: &mut dyn Write,
+    out: &mut dyn Write,
 ) -> anyhow::Result<()> {
-    encode_archive(&mut enc, doc, None);
+    let spill = RefCell::new(Spill::new(&mut *out));
+    encode_archive(&mut enc, doc, Some(&spill));
+    if let Some(error) = spill.into_inner().into_error() {
+        return Err(error.into());
+    }
     if let Some(error) = enc.error() {
         return Err(unwritable_archive(error));
     }
-    enc.flush_to(writer, true)?;
+    enc.flush_to(out, true)?;
     Ok(())
 }
 
@@ -641,6 +744,10 @@ fn unwritable_archive(error: SerialError) -> anyhow::Error {
         SerialError::NullElement => {
             Refusal::Undecided("an element stated as NULL in a list").into()
         }
+        SerialError::DelayedRead => Refusal::Undecided(
+            "a member read into a delay buffer of another format whose read fails",
+        )
+        .into(),
         other => other.into(),
     }
 }

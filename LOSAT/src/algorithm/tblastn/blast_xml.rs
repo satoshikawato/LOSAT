@@ -96,6 +96,8 @@ pub(super) struct PreparedXml {
     db_num: i64,
     db_len: i64,
     db_len_overflow: bool,
+    /// `XmlRun::db_lines`.
+    db_lines: Vec<Vec<u8>>,
     /// By query, the texts of the queries whose reports the documents write: every query, or
     /// all but the last of a run that stops when the documents hold that report back
     /// (`written_queries`).
@@ -332,13 +334,14 @@ pub(super) fn prepare(
         subject_lengths[s_idx] =
             i32::try_from(ranges.subjects.length(s_idx, subject_letters.length(s_idx)))?;
     }
-    let (db_name, db_num, db_len, db_len_overflow) = match shown {
-        ShownSubjects::Fasta { .. } => (Vec::new(), 0, 0, false),
+    let (db_name, db_num, db_len, db_len_overflow, db_lines) = match shown {
+        ShownSubjects::Fasta { .. } => (Vec::new(), 0, 0, false, Vec::new()),
         ShownSubjects::Database { name, pairwise, .. } => (
             name.to_vec(),
             pairwise.num_sequences,
             pairwise.total_letters,
             pairwise.total_letters_overflow,
+            pairwise.reopen_cerr.clone(),
         ),
     };
     let xml2_run = Xml2Run {
@@ -355,6 +358,8 @@ pub(super) fn prepare(
         db_gencode: Some(values.db_gencode),
         // PSI-TBLASTN is an iterative search (`ProgramType::is_iterative`): one round.
         program_type: super::in_pssm::program_type(values.pssm),
+        // The PSSM's query of `-in_pssm` stays in NCBI's scope (`queries_dropped`).
+        query_dropped: false,
     };
     Ok(PreparedXml {
         values,
@@ -370,6 +375,7 @@ pub(super) fn prepare(
         db_num,
         db_len,
         db_len_overflow,
+        db_lines,
         texts,
         stats,
         subject_names,
@@ -482,11 +488,12 @@ impl PreparedXml {
             gap_extend: self.gap_extend,
             reward_penalty: None,
             filter: &self.filter,
+            pattern: None,
             db_num: self.db_num,
             db_len: self.db_len,
             db_len_overflow: self.db_len_overflow,
+            db_lines: &self.db_lines,
             positives: Some(positives),
-            mask_char: b'X',
         });
         // The document's start (`StructuredXml::start`), before the first query's warnings, after
         // the refusal of the database counts that the written reports would print, also for a run
@@ -784,6 +791,7 @@ impl PreparedXml {
                                     ops: Some(&payload.edit_script),
                                     query_first: q_start - 1,
                                     query_step: 1,
+                                    blastn: false,
                                     alignment_identities: if invalidated {
                                         -1
                                     } else {

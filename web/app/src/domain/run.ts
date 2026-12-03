@@ -112,9 +112,15 @@ export interface DatabaseSnapshot {
   readonly totalBytes: number;
   readonly taxdb: boolean;
   readonly sqlite: boolean;
-  /** Relative database folder whose taxonomy files were mounted at the run directory root (`BLASTDB=<dir>` on CLI). */
+  /**
+   * The relative folders of the database where its search finds its taxonomy or GI mask files along NCBI's search path,
+   * `:` between them: the `BLASTDB` of the command line (`BLASTDB=<folders>`) and of the run's engine
+   * (EngineRunRequest.blastdb; `AssembledSearchDirectory.blastdbEnv`).
+   */
   readonly blastdbEnv?: string;
   readonly filterFiles?: readonly DatabaseFilterFileSnapshot[];
+  /** The number of the makeblastdb run that made the database, when it came from one ("Use as Database (-db)", `Make database`). */
+  readonly madeBy?: number;
 }
 
 /** Metadata of a file-based query (`-in_pssm` or `-in_msa`) fixed when a run is queued. */

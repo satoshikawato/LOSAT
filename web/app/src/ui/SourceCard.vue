@@ -5,7 +5,8 @@
 // block, which moves the focus on, and the buttons that rewrite the box keep it on the card (rewrite).
 import { computed, nextTick, ref, watch } from 'vue';
 import type { InputRole } from 'losat/domain';
-import type { DraftSource, DraftState, SearchDraft } from '../application/draft';
+import type { DraftSource, DraftState, SearchDraft, SubjectForDatabase } from '../application/draft';
+import type { SubjectDatabase } from '../application/subject-database';
 import { cannotFollow, cannotFollowText, includedOf, noSequenceOf, queryEndBefore } from '../application/draft';
 import { accessionsOnALine, isSeqIdReason, pointsToFetch } from '../domain/accession';
 import { duplicateIds } from '../domain/dataset';
@@ -15,6 +16,7 @@ import { withUnit } from '../domain/units';
 import { announce } from './announcer';
 import { formatBytes, formatCount } from './format';
 import LosatLoader from './LosatLoader.vue';
+import MakeDatabase from './MakeDatabase.vue';
 import RecordList from './RecordList.vue';
 import { vScrollFocus } from './scroll-focus';
 
@@ -24,6 +26,9 @@ const props = defineProps<{
   role: InputRole;
   source: DraftSource;
   index: number;
+  subjectDatabase: SubjectDatabase;
+  /** The subject of `Make database`, given to the card of the one Subject FASTA input that it is offered for (subjectForDatabase). */
+  databaseOffer?: SubjectForDatabase | undefined;
 }>();
 defineEmits<{ remove: []; splitAccessions: [] }>();
 
@@ -35,7 +40,11 @@ const totalLength = computed(() => included.value.reduce((sum, record) => sum + 
 const duplicates = computed(() => duplicateIds(records.value));
 const duplicateCount = computed(() => records.value.filter((record) => duplicates.value.has(record.id)).length);
 const otherKind = computed(
-  () => included.value.filter((record) => looksLikeOtherKind(record.residue_counts, kind.value)).length,
+  () => included.value.filter((record) => looksLikeOtherKind(record.kind, kind.value)).length,
+);
+/** The line while the source is read: the share of its bytes the scan has taken, once the first chunk is read (line WUX, 2026-12-01). */
+const readingText = computed(() =>
+  props.source.readPercent === undefined ? 'Reading the records…' : `Reading the records… ${props.source.readPercent}%`,
 );
 const otherKindName = computed(() => (kind.value === 'nucleotide' ? 'protein' : 'nucleotide'));
 const programLabel = computed(() => programById(props.state.program).label);
@@ -311,7 +320,9 @@ watch(verdict, (now) => {
       </button>
     </div>
 
-    <p v-if="source.status === 'indexing'" class="muted"><LosatLoader />Reading the records…</p>
+    <p v-if="source.status === 'indexing'" class="muted" :data-testid="`${testid}-reading`">
+      <LosatLoader />{{ readingText }}
+    </p>
     <template v-else-if="source.status === 'failed'">
       <p v-if="unread" class="muted" :data-testid="`${testid}-unread`">{{ UNREAD }}</p>
       <p v-else class="error" :data-testid="`${testid}-error`">This input cannot be read: {{ source.error }}</p>
@@ -432,6 +443,12 @@ watch(verdict, (now) => {
       <p v-if="duplicateCount > 0" class="warning" :data-testid="`${testid}-duplicates`">
         {{ formatCount(duplicateCount) }} records share an ID with another record.
       </p>
+      <MakeDatabase
+        v-if="databaseOffer !== undefined"
+        :subject-database="subjectDatabase"
+        :offer="databaseOffer"
+        :testid="`${testid}-make-db`"
+      />
 
       <details v-if="source.head" class="head">
         <summary>First lines</summary>

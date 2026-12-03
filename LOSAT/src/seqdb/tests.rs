@@ -173,7 +173,7 @@ fn check_sequence(block: &SequenceBlock, i: usize, letters: &[u8], what: &str) {
                 }
             }
             let covered: u32 = block
-                .ambiguity_runs(i)
+                .ambiguity_runs(i, RebuildDna::Na8, upper.len())
                 .expect("ambiguity runs")
                 .iter()
                 .map(|run| run.length)
@@ -308,6 +308,12 @@ fn check_deflines_and_single_reads(db: &SeqDb, entries: &[Entry], name: &str) {
         let block = db.read_sequence(entry.ordinal).expect("read sequence");
         assert_eq!(block.len(), 1);
         check_sequence(&block, 0, &entry.seq, &what);
+        // PS8a-3c: pooled single-sequence reads match `read_sequence`.
+        let pooled = db
+            .x_read_sequence_pooled(entry.ordinal)
+            .expect("read sequence into the pool");
+        assert_eq!(pooled.len(), 1);
+        check_sequence(&pooled, 0, &entry.seq, &format!("{what}, pooled read"));
     }
     assert!(matches!(
         db.deflines(db.num_seqs()),
@@ -319,6 +325,10 @@ fn check_deflines_and_single_reads(db: &SeqDb, entries: &[Entry], name: &str) {
     ));
     assert!(matches!(
         db.read_sequence(db.num_seqs()),
+        Err(SeqDbError::Range(_))
+    ));
+    assert!(matches!(
+        db.x_read_sequence_pooled(db.num_seqs()),
         Err(SeqDbError::Range(_))
     ));
 }
@@ -352,14 +362,19 @@ fn check_nucleotide_ranges(db: &SeqDb, entries: &[Entry], name: &str) {
                 ranges.push((from, (from + step + 2).min(n)));
             }
         }
-        let ambiguity = db.nucleotide_ambiguity(entry.ordinal).unwrap();
+        let ambiguity = db
+            .nucleotide_ambiguity(entry.ordinal, RebuildDna::Na8)
+            .unwrap();
         assert_eq!(ambiguity.length(), n, "{what}: cached length");
         for (from, to) in ranges {
-            assert_eq!(
-                db.nucleotide_iupac_range(entry.ordinal, from, to).unwrap(),
-                entry.seq[from..to],
-                "{what}: letters {from}..{to}"
-            );
+            for rebuild in [RebuildDna::Na8, RebuildDna::Na4] {
+                assert_eq!(
+                    db.nucleotide_iupac_range(entry.ordinal, from, to, rebuild)
+                        .unwrap(),
+                    entry.seq[from..to],
+                    "{what}: letters {from}..{to} ({rebuild:?})"
+                );
+            }
             assert_eq!(
                 db.nucleotide_iupac_range_with(entry.ordinal, from, to, &ambiguity)
                     .unwrap(),
@@ -370,8 +385,14 @@ fn check_nucleotide_ranges(db: &SeqDb, entries: &[Entry], name: &str) {
         assert!(db
             .nucleotide_iupac_range_with(entry.ordinal, 0, n + 1, &ambiguity)
             .is_err());
-        assert!(db.nucleotide_iupac_range(entry.ordinal, 0, n + 1).is_err());
-        assert!(db.nucleotide_iupac_range(entry.ordinal, 2, 1).is_err());
+        for rebuild in [RebuildDna::Na8, RebuildDna::Na4] {
+            assert!(db
+                .nucleotide_iupac_range(entry.ordinal, 0, n + 1, rebuild)
+                .is_err());
+            assert!(db
+                .nucleotide_iupac_range(entry.ordinal, 2, 1, rebuild)
+                .is_err());
+        }
     }
 }
 
@@ -389,7 +410,7 @@ fn check_info(db: &SeqDb, name: &str) {
         "{name}: letters"
     );
     assert_eq!(
-        db.max_length().to_string(),
+        db.max_length().unwrap().to_string(),
         info["longest"],
         "{name}: longest"
     );
@@ -562,7 +583,9 @@ fn both_ambiguity_formats_are_read() {
     let old = block.ambiguity_bytes(4);
     assert_eq!(old[0] & 0x80, 0, "old format");
     assert_eq!(
-        block.ambiguity_runs(4).unwrap(),
+        block
+            .ambiguity_runs(4, RebuildDna::Na8, block.nucleotide_len(4).unwrap())
+            .unwrap(),
         [
             AmbiguityRun {
                 offset: 30,
@@ -584,7 +607,9 @@ fn both_ambiguity_formats_are_read() {
     // n06: a run of 40 takes the new format (eight bytes per run).
     let new = block.ambiguity_bytes(5);
     assert_eq!(new[0] & 0x80, 0x80, "new format");
-    let runs = block.ambiguity_runs(5).unwrap();
+    let runs = block
+        .ambiguity_runs(5, RebuildDna::Na8, block.nucleotide_len(5).unwrap())
+        .unwrap();
     assert_eq!(runs.len() * 8 + 4, new.len());
     assert!(runs.contains(&AmbiguityRun {
         offset: 37,
@@ -593,11 +618,17 @@ fn both_ambiguity_formats_are_read() {
     }));
     // n01: no ambiguity data.
     assert!(block.ambiguity_bytes(0).is_empty());
-    assert!(block.ambiguity_runs(0).unwrap().is_empty());
+    assert!(block
+        .ambiguity_runs(0, RebuildDna::Na8, block.nucleotide_len(0).unwrap())
+        .unwrap()
+        .is_empty());
     // n07, the one base "G": makeblastdb 2.17.0 writes ambiguity data that
     // hold the count zero.
     assert_eq!(block.ambiguity_bytes(6), [0, 0, 0, 0]);
-    assert!(block.ambiguity_runs(6).unwrap().is_empty());
+    assert!(block
+        .ambiguity_runs(6, RebuildDna::Na8, 1)
+        .unwrap()
+        .is_empty());
     assert_eq!(block.nucleotide_blastna(6).unwrap(), [15, 2, 15]);
     assert_eq!(block.nucleotide_iupac(6).unwrap(), b"G");
 }
@@ -618,8 +649,8 @@ fn the_first_header_check_reads_the_stored_lines() {
     let rule = std::sync::Arc::new(super::filter::DeflineRule::Seqids(vec![
         b"NOSUCH_1".to_vec()
     ]));
-    for (volume, &start) in db.volumes.iter_mut().zip(&db.volume_starts) {
-        volume.set_defline_rule(rule.clone(), start);
+    for (volume, range) in db.volumes.iter_mut().zip(&db.volume_ranges) {
+        volume.set_defline_rule(rule.clone(), range.start());
     }
     assert!(db.deflines(0).is_err());
     assert!(!db.has_parsed_seqids().unwrap());
@@ -632,13 +663,13 @@ fn a_seqid_rule_reads_ordinal_ids_as_oids_in_the_database() {
     // so a list's `gnl|BL_ORD_ID|n` keeps the line of OID n, not that of the n-th sequence of a
     // later volume (prot_mv: six volumes, each record's stored tag its number in the volume).
     let mut db = SeqDb::open(&db_name("prot_mv"), SeqType::Protein).unwrap();
-    let later = db.volume_starts[1];
+    let later = db.volume_ranges[1].first();
     assert!(later > 0);
     let with_rule = |db: &mut SeqDb, id: String| {
         let rule = std::sync::Arc::new(super::filter::DeflineRule::Seqids(vec![id.into_bytes()]));
-        let starts = db.volume_starts.clone();
-        for (volume, start) in db.volumes.iter_mut().zip(starts) {
-            volume.set_defline_rule(rule.clone(), start);
+        let ranges = db.volume_ranges.clone();
+        for (volume, range) in db.volumes.iter_mut().zip(ranges) {
+            volume.set_defline_rule(rule.clone(), range.start());
         }
     };
     with_rule(&mut db, format!("BL_ORD_ID:{later}"));
@@ -652,9 +683,9 @@ fn a_seqid_rule_reads_ordinal_ids_as_oids_in_the_database() {
         let rule = std::sync::Arc::new(super::filter::DeflineRule::NegativeSeqids(vec![
             id.into_bytes()
         ]));
-        let starts = db.volume_starts.clone();
-        for (volume, start) in db.volumes.iter_mut().zip(starts) {
-            volume.set_defline_rule(rule.clone(), start);
+        let ranges = db.volume_ranges.clone();
+        for (volume, range) in db.volumes.iter_mut().zip(ranges) {
+            volume.set_defline_rule(rule.clone(), range.start());
         }
     };
     with_negative(&mut db, format!("BL_ORD_ID:{later}"));
@@ -663,6 +694,76 @@ fn a_seqid_rule_reads_ordinal_ids_as_oids_in_the_database() {
     with_negative(&mut db, "BL_ORD_ID:0".to_string());
     assert!(db.deflines(0).is_err());
     assert_eq!(db.deflines(later).unwrap()[0].bl_ord_id, later);
+}
+
+#[test]
+fn volume_ranges_are_ncbis_signed_starts_cut_to_the_iteration() {
+    // Line RG item T8m-MIX: NCBI's `int` counts (a stored count of 2^31 or more is negative)
+    // give each volume `[start, start + count)`, iterated `0..` the sum of the counts; LOSAT's
+    // ranges are those OIDs, and a volume whose OIDs meet those of a volume before it is named.
+    let range = |start: i32, first: u32, end: u32| VolumeRange {
+        start,
+        first,
+        end,
+        skip: if end > first {
+            (i64::from(first) - i64::from(start)) as u32
+        } else {
+            0
+        },
+    };
+    let locals_of =
+        |ranges: &[VolumeRange]| -> Vec<_> { ranges.iter().map(|range| range.locals()).collect() };
+    // -1 first: the next volume starts at OID -1, so that its first sequence has none.
+    let ranges = VolumeRange::partition(&[-1, 2, 2]).unwrap();
+    assert_eq!(ranges, [range(0, 0, 0), range(-1, 0, 1), range(1, 1, 3)]);
+    assert_eq!(locals_of(&ranges), [0..0, 1..2, 0..2]);
+    assert_eq!((ranges[1].oid(1), ranges[1].local(0)), (0, 1));
+    assert_eq!((ranges[2].oid(0), ranges[2].local(2)), (1, 1));
+    assert_eq!(ranges[1].found_oid(0), None);
+    assert_eq!(ranges[1].found_oid(1), Some(0));
+    // -1 last: the sum ends the volume before it one sequence short.
+    let ranges = VolumeRange::partition(&[2, 2, -1]).unwrap();
+    assert_eq!(ranges, [range(0, 0, 2), range(2, 2, 3), range(4, 3, 3)]);
+    assert_eq!(locals_of(&ranges), [0..2, 0..1, 0..0]);
+    assert_eq!(ranges[2].found_oid(0), Some(4));
+    // 2^31 first: the sum is negative and the database holds no OID.
+    let ranges = VolumeRange::partition(&[i32::MIN, 2, 2]).unwrap();
+    assert_eq!(
+        ranges,
+        [
+            range(0, 0, 0),
+            range(i32::MIN, 0, 0),
+            range(i32::MIN + 2, 0, 0)
+        ]
+    );
+    assert!(ranges.iter().all(|range| range.is_empty()));
+    // -1 in the middle: the third volume starts at the second OID of the first.
+    assert_eq!(VolumeRange::partition(&[2, -1, 2]), Err(2));
+    assert_eq!(VolumeRange::partition(&[5, -3, 5]), Err(2));
+    // Plain counts: one range after the other.
+    let ranges = VolumeRange::partition(&[3, 0, 1]).unwrap();
+    assert_eq!(ranges, [range(0, 0, 3), range(3, 3, 3), range(3, 3, 4)]);
+    // `VolumeRange::locate` resolves every OID across single, empty, negative-adjacent, and
+    // multi-volume layouts, matching `local` and inverting `oid`.
+    for counts in [
+        &[4][..],
+        &[-1, 2, 2][..],
+        &[2, 2, -1][..],
+        &[3, 0, 1][..],
+        &[-2, 4, 0, 2, 1, 0, 3, 2, 1, 4, 2, -1][..],
+    ] {
+        let ranges = VolumeRange::partition(counts).unwrap();
+        let num_oids = ranges.last().map_or(0, |r| r.end());
+        for oid in 0..num_oids {
+            let (vol, local) = VolumeRange::locate(&ranges, oid);
+            assert!(
+                oid >= ranges[vol].first() && oid < ranges[vol].end(),
+                "counts={counts:?} oid={oid} vol={vol}"
+            );
+            assert_eq!(local, ranges[vol].local(oid), "counts={counts:?} oid={oid}");
+            assert_eq!(ranges[vol].oid(local), oid, "counts={counts:?} oid={oid}");
+        }
+    }
 }
 
 #[test]
@@ -705,7 +806,7 @@ fn databases_that_need_unread_data_are_rejected() {
     let db = SeqDb::open(&db_name("alias_twice"), SeqType::Protein).unwrap();
     assert_eq!((db.num_seqs(), db.num_oids()), (20, 20));
     assert_eq!((db.ncbi_num_seqs(), db.printed_num_seqs()), (30, 30));
-    assert_eq!(db.statistics_numbers(), (2403, 30));
+    assert_eq!(db.statistics_numbers().unwrap(), (2403, 30));
 }
 
 #[test]
@@ -767,7 +868,7 @@ fn alias_nseq_and_length_are_ncbis_walks() {
             "{name}: the reports' counts"
         );
         assert_eq!(
-            db.statistics_numbers(),
+            db.statistics_numbers().unwrap(),
             (counts.1 as i64, counts.0),
             "{name}"
         );
@@ -829,20 +930,23 @@ fn alias_count_keys_follow_ncbis_walks() {
     both("DBLIST prot_v4\nSTATS_NSEQ 40\nSTATS_TOTLEN 4000\n");
     let db = open("DBLIST inner prot_v4\n").unwrap();
     assert_eq!((db.num_seqs_stats(), db.total_length_stats()), (40, 4000));
-    assert_eq!(db.statistics_numbers(), (4000, 40));
+    assert_eq!(db.statistics_numbers().unwrap(), (4000, 40));
     assert_eq!(
         (db.printed_num_seqs(), db.printed_total_length()),
         (20, 1602)
     );
     let db = open("DBLIST prot_v4\nSTATS_NSEQ 0\nSTATS_TOTLEN 0\n").unwrap();
-    assert_eq!(db.statistics_numbers(), (801, 10));
+    assert_eq!(db.statistics_numbers().unwrap(), (801, 10));
     let db = open("DBLIST prot_v4\nSTATS_TOTLEN 5000\n").unwrap();
-    assert_eq!(db.statistics_numbers(), (5000, 10));
+    assert_eq!(db.statistics_numbers().unwrap(), (5000, 10));
     // NSEQ 0: NCBI warns that the database is empty and searches its sequences; the statistics
     // count no sequence.
     let db = open("DBLIST prot_v4\nNSEQ 0\n").unwrap();
     assert!(db.filtered_empty());
-    assert_eq!((db.num_seqs(), db.statistics_numbers()), (10, (801, 0)));
+    assert_eq!(
+        (db.num_seqs(), db.statistics_numbers().unwrap()),
+        (10, (801, 0))
+    );
     // The average length reads no STATS_* key and divides by at least one.
     assert_eq!(db.average_length(), 801);
     // A repeated key takes the later value (seqdbalias.cpp:446-449).
@@ -852,23 +956,23 @@ fn alias_count_keys_follow_ncbis_walks() {
     // 2^31 (INT_MIN), a LENGTH of 2^63 or more (negative: the setup reads OID 0's length and one
     // sequence, the Gumbel block the negative total, and the results are not sorted).
     let db = open("DBLIST prot_v4\nNSEQ -1\n").unwrap();
-    assert_eq!(db.statistics_numbers(), (801, -1));
+    assert_eq!(db.statistics_numbers().unwrap(), (801, -1));
     assert_eq!((db.printed_num_seqs(), db.average_length()), (-1, 801));
     let db = open("DBLIST prot_v4\nNSEQ 2147483648\n").unwrap();
-    assert_eq!(db.statistics_numbers(), (801, i32::MIN));
+    assert_eq!(db.statistics_numbers().unwrap(), (801, i32::MIN));
     let db = open("DBLIST prot_v4\nLENGTH 9223372036854775809\n").unwrap();
-    let statistics = db.statistics();
+    let statistics = db.statistics().unwrap();
     assert_eq!(statistics.setup_count, 1);
     assert_eq!(statistics.gumbel_db_length, i64::MIN + 1);
     assert_eq!(statistics.engine_db_length, i64::MIN + 1);
     assert!(!statistics.per_subject() && !statistics.sorts_results());
     assert_eq!(db.printed_total_length(), 9_223_372_036_854_775_809);
     let db = open("DBLIST prot_v4\nLENGTH 4294967296000000000\n").unwrap();
-    assert!(db.statistics().sorts_results());
+    assert!(db.statistics().unwrap().sorts_results());
     // `LENGTH 0` over sequences: NCBI's statistics of each subject (line RG D1a-3 part 2), with the
     // setup's fallback to OID 0 and one sequence; no sort of the results.
     let db = open("DBLIST prot_v4\nLENGTH 0\n").unwrap();
-    let statistics = db.statistics();
+    let statistics = db.statistics().unwrap();
     assert!(statistics.per_subject() && !statistics.sorts_results());
     assert_eq!(
         (statistics.setup_count, statistics.gumbel_db_length),
@@ -1161,6 +1265,41 @@ fn alias_oid_lists_select_ncbis_oids() {
     ));
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:404-426
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:925-938
+/// A nucleotide alias file whose `OIDLIST` is missing, with `NSEQ` and a `LENGTH` of 0 (line RG
+/// T8n, review B1): a search's statistics read the length of OID 0 as NCBI's setup does
+/// (`GetSeqLength`, which builds no OID list), also after the open gave the search's reads the
+/// list's failure; the search's first read of a sequence meets that failure (NCBI BLAST+ 2.17.0:
+/// `BLAST engine error: Database memory map file error`, exit status 3, after the outfmt 0
+/// prolog; `tests/db_statistics_first_oid.rs` runs the programs).
+#[test]
+fn a_failing_oid_list_does_not_fail_the_statistics_read_of_oid_0() {
+    let dir = temp_dir("ol0");
+    copy_database("nucl_v4", &["nin", "nhr", "nsq"], &dir);
+    std::fs::write(
+        dir.join("ol0.nal"),
+        b"DBLIST nucl_v4\nOIDLIST missing.msk\nNSEQ 3\nLENGTH 0\n",
+    )
+    .unwrap();
+    let first = SeqDb::open(dir.join("nucl_v4").to_str().unwrap(), SeqType::Nucleotide)
+        .unwrap()
+        .nucleotide_length_i64(0)
+        .unwrap();
+    assert!(first > 0);
+    let path = SearchPath::new(&dir, None, None);
+    let mut db = SeqDb::open_search_in(b"ol0", SeqType::Nucleotide, &path).unwrap();
+    assert_eq!((db.ncbi_num_seqs(), db.total_length()), (3, 0));
+    db.fail_search_reads_with_oid_list();
+    assert_eq!(db.statistics_numbers().unwrap(), (first, 1));
+    let error = db.volumes()[0].open_sequence_file().unwrap_err();
+    assert_eq!(
+        error.ncbi_preliminary_message().as_deref(),
+        Some(b"Database memory map file error".as_slice()),
+        "{error}"
+    );
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbbitset.cpp:191-294
 // (cited at `alias::OidSet::intersect_with`): an OID list over sub-nodes whose union is a bit
 // array that starts at another OID or has other bytes than the list's keeps the union's OIDs up
@@ -1359,7 +1498,7 @@ fn index_file_errors() {
     let index = IndexFile::parse(&bytes, SeqType::Protein, &path).unwrap();
     assert_eq!(index.num_oids, 10);
     assert_eq!(index.volume_length, 801);
-    assert_eq!(index.max_length, 300);
+    assert_eq!(index.max_length().unwrap(), 300);
     assert_eq!(index.title, b"LOSAT seqdb fixture, protein, version 4");
     assert_eq!(index.sequence_range(0).unwrap(), (1, 63));
     assert_eq!(index.ambiguity_range(0).unwrap(), None);
@@ -1378,10 +1517,15 @@ fn index_file_errors() {
         message(IndexFile::parse(&version3, SeqType::Protein, &path)),
         "Error: Not a valid version 4 or 5 database."
     );
-    // A 0-byte index cannot be mapped; a 3-byte index reads zeros from its first 4 KiB page and
-    // fails the version check; 20 bytes and len-1 read zero-filled fields inside the 4 KiB page.
-    let field_eof = "index file ends inside a field";
-    assert!(message(IndexFile::parse(&bytes[..0], SeqType::Protein, &path)).starts_with(field_eof));
+    // A 0-byte index has no page: NCBI maps it as a null pointer and crashes, LOSAT refuses it
+    // (`SeqDbError::NcbiCrashes`, the one refusal of every reader); a 3-byte index reads zeros
+    // from its first 4 KiB page and fails the version check; 20 bytes and len-1 read zero-filled
+    // fields inside the 4 KiB page.
+    assert!(matches!(
+        IndexFile::parse(&bytes[..0], SeqType::Protein, &path),
+        Err(SeqDbError::NcbiCrashes { message, .. })
+            if message == "the index file has no bytes, which NCBI maps as a null pointer"
+    ));
     assert_eq!(
         message(IndexFile::parse(&bytes[..3], SeqType::Protein, &path)),
         "Error: Not a valid version 4 or 5 database."
@@ -1390,12 +1534,33 @@ fn index_file_errors() {
     assert_eq!(cut20.num_oids, 0);
     let cutm1 = IndexFile::parse(&bytes[..bytes.len() - 1], SeqType::Protein, &path).unwrap();
     assert_eq!(cutm1.num_oids, 10);
-    // An index whose offset tables pass the mapped 4 KiB page still fails with a format error.
+    // An index whose offset arrays pass the mapped 4 KiB page opens, as NCBI's constructor reads
+    // none of them (line RG item T8k); an entry past the page is refused where it is read.
     let mut past_page = bytes.clone();
-    // num_oids is right after version (4), seqtype (4), title (4+39), date (4+22) -> offset 77.
+    // num_oids is right after version (4), seqtype (4), title (4+39), date (4+25) -> offset 80.
     let num_oids_at = 4 + 4 + (4 + index.title.len()) + (4 + index.date.len());
     past_page[num_oids_at..num_oids_at + 4].copy_from_slice(&2000u32.to_be_bytes());
-    assert!(message(IndexFile::parse(&past_page, SeqType::Protein, &path)).starts_with(field_eof));
+    let past = IndexFile::parse(&past_page, SeqType::Protein, &path).unwrap();
+    assert_eq!(past.num_oids, 2000);
+    // The header array starts at 96: its entries up to 999 lie inside the page.
+    assert_eq!(
+        past.header_range(0).unwrap(),
+        index.header_range(0).unwrap()
+    );
+    let refused = |result: Result<(u64, u64), SeqDbError>, at: u64| match result {
+        Err(SeqDbError::Unsupported { message, .. }) => assert_eq!(
+            message,
+            format!(
+                "the index file ends inside its offset arrays (8 bytes wanted at offset {at}, \
+                 the file has 184 bytes) and NCBI BLAST+'s mapping of it ends at 4096: NCBI \
+                 reads memory past its mapping there, whose bytes, or whether NCBI faults, \
+                 depend on its memory map"
+            )
+        ),
+        other => panic!("{other:?}"),
+    };
+    refused(past.header_range(999), 4092);
+    refused(past.sequence_range(0), 8100);
     // Offsets that go backwards are accepted by CSeqDBIdxFile and returned as stored.
     let mut backwards = bytes.clone();
     let last = backwards.len() - 4;
@@ -1929,7 +2094,10 @@ fn alias_filter_keys_open_or_refuse_as_ncbi() {
     )
     .unwrap();
     assert_eq!(
-        SeqDb::open(&name, SeqType::Protein).unwrap().max_length(),
+        SeqDb::open(&name, SeqType::Protein)
+            .unwrap()
+            .max_length()
+            .unwrap(),
         300
     );
 
@@ -2213,12 +2381,17 @@ fn ambiguity_data_that_do_not_fit_the_sequence() {
     assert_eq!(intact[1 + 30..1 + 35], [14; 5]);
     assert_eq!((intact[1 + 55], intact[1 + 59]), (4, 5));
 
-    // A run that starts past the end of the sequence ends the loop: the run
-    // after it is not applied either (seqdbvol.cpp:837-838, `break`).
+    // A run that starts past the end of the sequence ends NCBI's loop of the searches
+    // (`RebuildDna::Na8`): the run after it is not applied either. NCBI's rebuild of the
+    // Seq-data (`RebuildDna::Na4`, blastdbcmd's FASTA) writes it past its buffer.
     // Runs now: N x 5 at 30, R at 74 (the sequence has 74 bases), Y at 59.
     let mut past_end = original.clone();
     past_end[72..76].copy_from_slice(&[0x50, 0, 0, 74]);
     let clipped = read(&past_end).nucleotide_blastna(0).unwrap();
+    assert!(matches!(
+        read(&past_end).nucleotide_seq_data(0),
+        Err(SeqDbError::Format { message, .. }) if message.contains("outside NCBI's buffer")
+    ));
     assert_eq!(
         read(&past_end).nucleotide_iupac(0).unwrap(),
         letters_of(&clipped)
@@ -2230,13 +2403,22 @@ fn ambiguity_data_that_do_not_fit_the_sequence() {
         "the run after the break is not applied"
     );
 
-    // A run that crosses the end is applied up to the end.
+    // A run that crosses the end is applied up to the end by `Na8`; `Na4` writes past its
+    // buffer of 37 bytes.
     let mut crossing = original.clone();
     crossing[76..80].copy_from_slice(&[0xf4, 0, 0, 72]);
     let crossed = read(&crossing).nucleotide_blastna(0).unwrap();
+    assert!(read(&crossing).nucleotide_seq_data(0).is_err());
     assert_eq!(
         read(&crossing).nucleotide_iupac(0).unwrap(),
         letters_of(&crossed)
+    );
+    let mut inside = original.clone();
+    inside[76..80].copy_from_slice(&[0xf1, 0, 0, 72]);
+    assert!(read(&inside).nucleotide_seq_data(0).is_ok());
+    assert_eq!(
+        read(&inside).nucleotide_iupac(0).unwrap(),
+        letters_of(&read(&inside).nucleotide_blastna(0).unwrap())
     );
     assert_eq!(crossed.len(), 74 + 2);
     assert_eq!(crossed[1 + 72..1 + 74], [14, 14]);
@@ -2266,8 +2448,16 @@ fn check_as_read_block(db: &SeqDb, range: BlockRange, what: &str) -> bool {
     match (read, check) {
         (Ok(block), Ok((length, ambiguity))) => {
             assert_eq!(Ok(length), block.nucleotide_len(0).map_err(text), "{what}");
-            let runs = block.ambiguity_runs(0).map_err(text);
-            assert_eq!(ambiguity.ambiguity_runs(0).map_err(text), runs, "{what}");
+            let runs = block
+                .ambiguity_runs(0, RebuildDna::Na8, length)
+                .map_err(text);
+            assert_eq!(
+                ambiguity
+                    .ambiguity_runs(0, RebuildDna::Na8, length)
+                    .map_err(text),
+                runs,
+                "{what}"
+            );
             runs.is_err()
         }
         (read, check) => {
@@ -2337,6 +2527,119 @@ fn x_nucleotide_check_reads_what_read_block_gives_one_sequence() {
     let db = SeqDb::open(&name, SeqType::Nucleotide).unwrap();
     let range = db.next_block(4, 0).unwrap();
     assert!(check_as_read_block(&db, range, "past 4 KiB page 4"));
+}
+
+/// `SeqDb::x_nucleotide_search_check` of a block of one sequence gives what the search's read
+/// of the block (`read_nucleotide_search_block`) gives: the same length and ambiguity runs, or
+/// the same errors, and `None` where the search's scan stops at the sequence. With
+/// `mt_stop_at_negative` (NCBI's multithreaded scan) a negative length (the ambiguity offset at
+/// or below the start) stops the scan; without it the sequence has no bases. An ambiguity offset
+/// past the next sequence is NCBI's error of the ambiguity data, with or without the stop.
+#[test]
+fn x_nucleotide_search_check_reads_what_the_search_block_gives() {
+    let dir = temp_dir("x-search-check");
+    copy_database("nucl_v4", &["nin", "nsq", "nhr"], &dir);
+    let name = dir.join("nucl_v4").to_str().unwrap().to_string();
+    let nin_path = dir.join("nucl_v4.nin");
+    let original = std::fs::read(&nin_path).unwrap();
+    let count = SeqDb::open(&name, SeqType::Nucleotide).unwrap().num_seqs() as usize;
+    // Nucleotide `.nin` ends with 3 arrays of (num_oids + 1) u32s: header, sequence, ambiguity.
+    let stride = 4 * (count + 1);
+    let word = |at: usize| u32::from_be_bytes(original[at..at + 4].try_into().unwrap());
+    let seq_at = |ordinal: usize| original.len() - 2 * stride + 4 * ordinal;
+    let amb_at = |ordinal: usize| original.len() - stride + 4 * ordinal;
+    let text = |error: SeqDbError| error.to_string();
+    // Sequence 3 has no ambiguity data, the last one has some.
+    for ordinal in [3, count - 1] {
+        let start = word(seq_at(ordinal));
+        let next = word(seq_at(ordinal + 1));
+        for (what, amb) in [
+            ("intact", None),
+            ("amb = start", Some(start)),
+            ("amb < start", Some(start - 4)),
+            ("amb > next", Some(next + 4)),
+        ] {
+            let mut nin = original.clone();
+            if let Some(amb) = amb {
+                nin[amb_at(ordinal)..amb_at(ordinal) + 4].copy_from_slice(&amb.to_be_bytes());
+            }
+            std::fs::write(&nin_path, &nin).unwrap();
+            for stop in [false, true] {
+                let what = format!("{what} at {ordinal}, stop {stop}");
+                let mut db = SeqDb::open(&name, SeqType::Nucleotide).unwrap();
+                db.set_mt_stop_at_negative(stop);
+                let range = db.next_block(ordinal as u32, 0).unwrap();
+                assert_eq!(range.len(), 1, "{what}");
+                let search = db.read_nucleotide_search_block(range).unwrap();
+                let check = db.x_nucleotide_search_check(range).unwrap();
+                let negative = amb.is_some_and(|amb| amb <= start);
+                assert_eq!(check.is_none(), stop && negative, "{what}");
+                assert_eq!(search.stopped_at_negative(), check.is_none(), "{what}");
+                let Some((length, ambiguity)) = check else {
+                    continue;
+                };
+                assert_eq!(Ok(length), search.nucleotide_len(0).map_err(text), "{what}");
+                if negative {
+                    assert_eq!(length, 0, "{what}");
+                }
+                let runs = search
+                    .ambiguity_runs(0, RebuildDna::Na8, length)
+                    .map_err(text);
+                assert_eq!(
+                    ambiguity
+                        .ambiguity_runs(0, RebuildDna::Na8, length)
+                        .map_err(text),
+                    runs,
+                    "{what}"
+                );
+                assert_eq!(
+                    runs.is_err(),
+                    amb.is_some_and(|amb| amb > next),
+                    "{what}: {runs:?}"
+                );
+            }
+        }
+    }
+    // A sequence file of no bytes, whose first sequence starts at offset 0: the check is the
+    // search's read (NCBI's null pointer, the length -1: with `mt_stop_at_negative` the scan
+    // stops at offset 0, else it is a sequence of no bases; the read of any other offset fails
+    // with the read's error, `x_empty_file_nucleotide`).
+    let mut nin = original.clone();
+    nin[seq_at(0)..seq_at(0) + 4].copy_from_slice(&0u32.to_be_bytes());
+    std::fs::write(&nin_path, &nin).unwrap();
+    std::fs::write(dir.join("nucl_v4.nsq"), b"").unwrap();
+    for stop in [false, true] {
+        let mut db = SeqDb::open(&name, SeqType::Nucleotide).unwrap();
+        db.set_mt_stop_at_negative(stop);
+        for ordinal in [0, 1] {
+            let what = format!("empty file at {ordinal}, stop {stop}");
+            let range = db.next_block(ordinal, 0).unwrap();
+            let search = db.read_nucleotide_search_block(range).map_err(text);
+            let check = db.x_nucleotide_search_check(range).map_err(text);
+            assert_eq!(
+                check.is_ok(),
+                ordinal == 0,
+                "{what}: {:?}",
+                check.as_ref().err()
+            );
+            match (search, check) {
+                (Ok(block), Ok(check)) => {
+                    assert_eq!(block.stopped_at_negative(), stop, "{what}");
+                    assert_eq!(check.is_none(), stop, "{what}");
+                    if let Some((length, _)) = check {
+                        assert_eq!(
+                            (length, block.nucleotide_len(0).ok()),
+                            (0, Some(0)),
+                            "{what}"
+                        );
+                    }
+                }
+                (search, check) => {
+                    assert_eq!(search.map(|_| ()), check.map(|_| ()), "{what}")
+                }
+            }
+        }
+    }
 }
 
 #[test]
@@ -2657,7 +2960,12 @@ fn full_databases_match_their_fasta() {
         }
         assert_eq!(next, db.num_seqs());
         assert_eq!(db.total_length(), letters, "{}: letters", parts[1]);
-        assert_eq!(db.max_length() as usize, longest, "{}: longest", parts[1]);
+        assert_eq!(
+            db.max_length().unwrap() as usize,
+            longest,
+            "{}: longest",
+            parts[1]
+        );
         println!(
             "{}: {} sequences, {} letters, longest {}, {} volumes, {} blocks, {} sequences with ambiguity data, title {:?}, date {:?}: all equal to {}",
             parts[1],
@@ -2852,6 +3160,7 @@ fn check_search_path_row(
         };
         let matches = match (kind, &error) {
             ("unsupported", SeqDbError::Unsupported { message, .. })
+            | ("ncbi_crashes", SeqDbError::NcbiCrashes { message, .. })
             | ("format", SeqDbError::Format { message, .. }) => message.contains(text),
             _ => false,
         };

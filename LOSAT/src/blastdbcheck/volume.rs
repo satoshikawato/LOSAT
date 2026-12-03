@@ -213,11 +213,21 @@ impl<'a> Volume<'a, '_> {
         [b"  ", self.name, b" / ", test.name(), b": "].concat()
     }
 
-    /// Posts the `ERR_POST` texts of NCBI's reader.
-    fn post(&mut self, texts: Vec<String>) {
+    /// Posts the `ERR_POST` texts of NCBI's reader; a post that met a closed pipe ended NCBI's
+    /// process there (`Diag::closed`: `Stop::Closed`).
+    fn post(&mut self, texts: Vec<String>) -> Result<(), Stop> {
         for text in texts {
             self.diag.err_post(&text);
         }
+        self.closed()
+    }
+
+    /// `Stop::Closed` where a post met a closed pipe (`Diag::closed`).
+    fn closed(&self) -> Result<(), Stop> {
+        if self.diag.closed() {
+            return Err(Stop::Closed);
+        }
+        Ok(())
     }
 
     fn test(&mut self, log: &mut Log<'_>, test: &mut Test, seen: &mut Seen) -> Result<u32, Escape> {
@@ -366,7 +376,7 @@ impl<'a> Volume<'a, '_> {
     fn metadata(&mut self, log: &mut Log<'_>, prefix: &[u8]) -> Result<u32, Stop> {
         let mut texts = Vec::new();
         let lookup = self.taxdb.lookup(9606, &mut texts);
-        self.post(texts);
+        self.post(texts)?;
         let names = match lookup.and_then(|lookup| lookup.into_names()) {
             Ok(Some(names)) => names,
             Ok(None) => {
@@ -408,7 +418,7 @@ impl<'a> Volume<'a, '_> {
                 }
             }
         }
-        let oids = db.num_oids();
+        let oids = db.ncbi_num_oids();
         let total = db.total_length();
         if i64::from(db.ncbi_num_seqs()) > i64::from(oids)
             || (total == 0) != (oids == 0)
@@ -472,7 +482,7 @@ impl<'a> Volume<'a, '_> {
         random: &mut NcbiRandom,
         seen: &mut Seen,
     ) -> Result<u32, Escape> {
-        let max = i32::try_from(self.db.num_oids()).unwrap_or(i32::MAX);
+        let max = self.db.ncbi_num_oids();
         if max == 0 {
             log.line(BRIEF, &[prefix, b"  [ERROR] empty volume"])?;
             return Ok(1);
@@ -488,7 +498,7 @@ impl<'a> Volume<'a, '_> {
         let mut oids = BTreeSet::new();
         let mut drawn = 0;
         while drawn < n {
-            let mut oid = i64::from(random.get_rand_range(0, (max - 1) as u32) as i32);
+            let mut oid = i64::from(random.get_rand_range(0, max.wrapping_sub(1) as u32) as i32);
             if self.check_or_find(&mut oid)? {
                 oids.insert(oid);
                 drawn += 1;
@@ -523,7 +533,7 @@ impl<'a> Volume<'a, '_> {
     ) -> Result<u32, Escape> {
         let text = format!("<testing {n} OIDs at each end>");
         log.line(MINUTIAE, &[prefix, text.as_bytes()])?;
-        let count = i64::from(self.db.num_oids());
+        let count = i64::from(self.db.ncbi_num_oids());
         let n = i64::from(n);
         let mut oid = 0i64;
         while self.check_or_find(&mut oid)? {
@@ -609,6 +619,7 @@ impl<'a> Volume<'a, '_> {
         if need_posts {
             let posts = self.db.header_replaced_char_posts_at(at);
             self.diag.post_replaced(&posts);
+            self.closed()?;
         }
         let has_set = match header {
             Ok(has_set) => has_set,
@@ -668,19 +679,17 @@ impl<'a> Volume<'a, '_> {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1783-1841
-    /// `GetSequence` of the sequence at `at` (`x_GetSequence`): its signed 32-bit length, `None`
-    /// for NCBI's null pointer (`SeqDb::nucleotide_sequence_or_null_i32_at`; a protein's pointer
-    /// is never null in the 2.17.0 binary, `Volume::protein_sequence_len_i32`).
+    /// `GetSequence` of the sequence at `at` (`x_GetSequence`): its length (a protein's signed
+    /// 32-bit one; a nucleotide's without the overflow of NCBI's 32-bit product, approved
+    /// exception 40), `None` for NCBI's null pointer (`SeqDb::nucleotide_sequence_or_null_i64_at`;
+    /// a protein's pointer is never null in the 2.17.0 binary, `Volume::protein_sequence_len_i32`).
     fn sequence_len(&self, at: SeqLocation) -> Result<Option<i64>, SeqDbError> {
         match self.db.seqtype() {
             SeqType::Protein => self
                 .db
                 .protein_sequence_len_at(at)
                 .map(|length| Some(i64::from(length))),
-            SeqType::Nucleotide => self
-                .db
-                .nucleotide_sequence_or_null_i32_at(at)
-                .map(|length| length.map(i64::from)),
+            SeqType::Nucleotide => self.db.nucleotide_sequence_or_null_i64_at(at),
         }
     }
 
@@ -698,7 +707,7 @@ impl<'a> Volume<'a, '_> {
         // `x_GetSequence`'s length, as `GetSequence` read it (the null pointer's -1).
         let len = match self.db.seqtype() {
             SeqType::Protein => self.db.protein_sequence_len_at(at).map(i64::from),
-            SeqType::Nucleotide => self.db.nucleotide_sequence_len_i32_at(at).map(i64::from),
+            SeqType::Nucleotide => self.db.nucleotide_letters_len_at(at),
         };
         match len {
             Ok(n) if n < 1 => return Ok(Some(Failure::own("bioseq", "no bioseq"))),
@@ -716,7 +725,7 @@ impl<'a> Volume<'a, '_> {
         }
         match self.run.bioseq_texts(self.db, oid, set, None) {
             Ok(texts) => {
-                self.post(texts);
+                self.post(texts)?;
                 Ok(None)
             }
             Err(error) => Failure::of("bioseq", &error).map(Some),

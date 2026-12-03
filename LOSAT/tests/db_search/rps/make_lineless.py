@@ -10,7 +10,7 @@ The other files of each database are the committed ones, so a row replaces only 
 (`rps-gz:rps_mini!phr=ln_a.phr.gz!pin=ln_a.pin.gz`). The rewrite reads only committed bytes: a rebuild gives the
 committed files (after `gzip -9 -n`).
 
-Usage: make_lineless.py OUT_DIR   (writes OUT_DIR/ln_*.phr, ln_*.pin and OUT_DIR/ln*.faa, ln*.fna)
+Usage: make_lineless.py OUT_DIR   (writes OUT_DIR/ln_*.phr, ln_*.pin, lnw.phr, lnw.pin and OUT_DIR/ln*.faa, ln*.fna)
 
 rps_mini: OID 0 = gnl|CDD|101 (f101 TK-TMK ...), OID 1 = gnl|CDD|102 (f102 ribonucleotide reductase ...), OID 2 =
 gnl|CDD|103 (f103 DNA polymerase ...), one line each. The variants:
@@ -27,6 +27,23 @@ tx3v00 (rps_mini3v.00 made with makeprofiledb -taxid 9606), searched alone as rp
   lntx_a  edited as ln_a
   lntx_b  its line after a copy without the Seq-id titled "f101y lead lineless"
 
+lnw (line RG-F, item F2g, 2026-11-29): rps_mini with lines of other Seq-ids before a line without one (`set_lines`, which
+writes whole definition-line sets: drop_seqids only edits and copies the committed lines, whose copies keep the display id),
+so that the outfmt 0 description's walk of the lines (showdefline.cpp:500-536; LOSAT's
+`ParsedSubject::description_meets_lineless_line`) passes 4096 bytes before that line when the subject's title is read as a
+protein's and not when it is read as a nucleotide's, or the reverse:
+  OID 0  gnl|CDD|101 and a local id of 65 bytes (the display id, NCBI's WorstRank choice; the Seq-align id is
+         gnl|CDD|101), a title with eight `. [` (a protein's title is eight bytes shorter), then lcl|w101 with a title that
+         puts the walk at 4092 bytes as protein and 4100 as nucleotide, then a line without a Seq-id: NCBI's `catch`,
+         whose start is the Seq-align id's (`CDD:101 Unknown`)
+  OID 1  gnl|CDD|102 and a local id of 65 bytes without a title (`unnamed protein product`, 23 bytes, as protein; empty
+         as nucleotide), then lcl|w102 with a title that puts the walk at 4108 bytes as protein and 4085 as nucleotide,
+         then a line without a Seq-id: no `catch`, so the start is the display id's, longer than 65 bytes, and NCBI
+         BLAST+ 2.17.0 pads the line with spaces without end (LOSAT refuses it)
+  OID 2  rps_mini's
+  Rows db.il.rtbn.lnw.* search it with -evalue 1e-10, so that q101's report shows only profile 101 (without it, q101's
+  report also shows profile 102, whose line NCBI never ends).
+
 Queries (the fragments of build.sh, ids q101 ...; `.fna`, the rpstblastn queries, back-translated with make_idlist.py's
 codons: ln101, ln101d, ln102 and ln2b):
   ln101  q101 (profile 101)          ln102  q102 (profile 102)
@@ -36,6 +53,7 @@ codons: ln101, ln101d, ln102 and ln2b):
 """
 
 import gzip
+import struct
 import sys
 from pathlib import Path
 
@@ -50,6 +68,7 @@ assert text[cut:].strip() == "main()", "unexpected end of make_idlist.py"
 helpers = {"__file__": str(SOURCE), "__name__": "make_idlist_helpers"}
 exec(compile(text[:cut] + "\n", str(SOURCE), "exec"), helpers)
 drop_seqids, back_translate = helpers["drop_seqids"], helpers["back_translate"]
+ber_parse, ber_encode = helpers["ber_parse"], helpers["ber_encode"]
 
 # (output name, committed volume, its .phr/.pin source names, drop_seqids arguments: lines, titles, copies)
 EDIT_A = ({0: {1}}, {0: {1: b"f101x extra lineless"}}, {0: [(1, 0)]})
@@ -69,6 +88,81 @@ VARIANTS = [
     ("lntx_b", "tx3v00", ({0: {0}}, {0: {0: b"f101y lead lineless"}}, {0: [(0, 0)]})),
 ]
 
+
+def general(db: bytes, tag: int):
+    """The BER Seq-id `general` (Dbtag with an integer tag), as makeprofiledb writes gnl|CDD|101."""
+    return (0xAA, [(0x30, [(0xA0, [(0x1A, db)]), (0xA1, [(0xA0, [(0x02, tag.to_bytes((tag.bit_length() + 8) // 8, "big"))])])])])
+
+
+def local(name: bytes):
+    """The BER Seq-id `local` with a string tag (lcl|NAME)."""
+    return (0xA0, [(0xA1, [(0x1A, name)])])
+
+
+def set_lines(base: Path, sets):
+    """Puts the definition lines `sets` ({oid: [(Seq-ids, title or None)]}, BER Seq-ids of `general` and `local`; no
+    Seq-id is a line without one) in place of those of each OID of the version 5 volume `base` (.phr and the header
+    offsets of its .pin, as drop_seqids), each line with the taxid of the OID's first line."""
+    pin = bytearray(Path(f"{base}.pin").read_bytes())
+    phr = Path(f"{base}.phr").read_bytes()
+    at = 12  # version, sequence type, volume number
+    for _ in range(3):  # title, LMDB name, date
+        at += 4 + struct.unpack(">i", pin[at:at + 4])[0]
+    num_oids = struct.unpack(">i", pin[at:at + 4])[0]
+    at += 4 + 8 + 4  # OIDs, total length, longest
+    offsets = [struct.unpack(">i", pin[at + 4 * i:at + 4 * i + 4])[0] for i in range(num_oids + 1)]
+    out, starts = bytearray(), []
+    for oid in range(num_oids):
+        record = phr[offsets[oid]:offsets[oid + 1]]
+        starts.append(len(out))
+        if oid in sets:
+            node, end = ber_parse(record, 0)
+            assert end == len(record)
+            taxid = [member for member in node[1][0][1] if member[0] == 0xA2]
+            node[1][:] = [(0x30, ([(0xA0, [(0x1A, title)])] if title is not None else [])
+                           + [(0xA1, [(0x30, list(ids))])] + taxid) for ids, title in sets[oid]]
+            record = ber_encode(node)
+        out += record
+    starts.append(len(out))
+    for i, start in enumerate(starts):
+        pin[at + 4 * i:at + 4 * i + 4] = struct.pack(">i", start)
+    Path(f"{base}.phr").write_bytes(bytes(out))
+    Path(f"{base}.pin").write_bytes(bytes(pin))
+
+
+def filler(tag: str, length: int) -> bytes:
+    """A title of `length` bytes: words `TAG-0001 TAG-0002 ...`, cut at `length`, its last byte not a space."""
+    words = " ".join(f"{tag}-{i:04d}" for i in range(1, length // 5 + 2))[:length]
+    return (words[:-1] + "z" if words.endswith(" ") else words).encode()
+
+
+def long_display(tag: str) -> bytes:
+    """A local id of 65 bytes, whose outfmt 0 description start (the id and a space) is longer than 65 bytes."""
+    name = f"d{tag}-a-local-display-id-longer-than-the-65-bytes-of-a-description".encode()
+    assert len(name) == 65
+    return name
+
+
+# The walk of a line of other Seq-ids adds ` >`, the FASTA label of its WorstRank id, a space and its title.
+TITLE_101 = b"f101 walk. [a]. [b]. [c]. [d]. [e]. [f]. [g]. [h]"
+
+
+def walk_101(display: bytes, protein_walk: int):
+    """OID 0 of lnw: the walk at `protein_walk` bytes as protein, 8 more as nucleotide."""
+    return [([general(b"CDD", 101), local(display)], TITLE_101),
+            ([local(b"w101")], filler("w101", protein_walk - (len(TITLE_101) - 8) - len(b" >lcl|w101 "))),
+            ([], b"f101z lineless after the walk")]
+
+
+def walk_102(display: bytes, nucleotide_walk: int):
+    """OID 1 of lnw: the walk at `nucleotide_walk` bytes as nucleotide, 23 more as protein."""
+    return [([general(b"CDD", 102), local(display)], None),
+            ([local(b"w102")], filler("w102", nucleotide_walk - len(b" >lcl|w102 "))),
+            ([], b"f102z lineless after the walk")]
+
+
+WALKS = [("lnw", "rps_mini", {0: walk_101(long_display("101"), 4092), 1: walk_102(long_display("102"), 4085)})]
+
 # The fragments of build.sh: (CDD tag, WSSV record, first residue, last residue), 1-based.
 FRAGMENTS = {"101": ("YP_009220601.1", 1, 190), "102": ("YP_009220529.1", 301, 480),
              "103": ("YP_009220649.1", 1101, 1290)}
@@ -83,6 +177,10 @@ def main():
         for ext in ("phr", "pin"):
             (out / f"{name}.{ext}").write_bytes(gzip.decompress((HERE / f"{volume}.{ext}.gz").read_bytes()))
         drop_seqids(out / name, lines, titles=titles, copies=copies)
+    for name, volume, sets in WALKS:
+        for ext in ("phr", "pin"):
+            (out / f"{name}.{ext}").write_bytes(gzip.decompress((HERE / f"{volume}.{ext}.gz").read_bytes()))
+        set_lines(out / name, sets)
     records, record = {}, None
     for row in (LOSAT / "tests/fasta/WSSV.faa").read_text().splitlines():
         if row.startswith(">"):

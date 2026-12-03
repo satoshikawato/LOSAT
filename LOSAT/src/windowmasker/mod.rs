@@ -36,7 +36,7 @@ const HELP: &str = include_str!("help.txt");
 /// own (`ncbi_version::print`), the arguments of its XML (`ncbi_xmlhelp/windowmasker.xml`: those
 /// of `CWinMaskConfig::AddWinMaskArgs` for `eAny`, the input determined, and its `SetDependency`
 /// calls) and no prefix on its diagnostics.
-static TOOL: Tool = Tool {
+pub(crate) static TOOL: Tool = Tool {
     program: "windowmasker",
     refusal_name: PROGRAM,
     help: HELP,
@@ -45,6 +45,7 @@ static TOOL: Tool = Tool {
     help_full: None,
     short_description: None,
     dry_run: None,
+    closed_pipe_ends_run: true,
 };
 
 /// The components that `CWinMaskApplication`'s constructor adds: the algorithm, the counts
@@ -107,13 +108,12 @@ pub(crate) fn run_in(
     crate::ncbi_app::run_in(&TOOL, words, files, (input, out, err), app::run)
 }
 
-/// The checks of a windowmasker run before it reads its input or opens a file (LOSAT Web's
+/// The checks of a windowmasker run up to where it reads an input past its start (LOSAT Web's
 /// validation of the words, `web_adapter::check_windowmasker`; line NP WW3a, D-WW3-7, 2026-11-22,
-/// and D-WW3-10): `run_in` with the body `app::check`, which ends where `Run` would read or open
-/// its first file. The standard input is
-/// empty and the standard output dropped (a help or a version is printed in place of a run, which
-/// is valid); the exit status, with the standard error on `err` and the file of `-logfile` to
-/// `files`.
+/// D-WW3-10; line NP WW4f): `run_in` with the body `app::check`, which takes `Run`'s steps up to
+/// its opening of `-out` where no file's contents are read before it but the start of `-in`. The standard input is empty and the
+/// standard output dropped (a help or a version is printed in place of a run, which is valid); the
+/// exit status, with the standard error on `err` and the file of `-logfile` to `files`.
 pub(crate) fn check_in(
     words: &[OsString],
     files: &crate::report::run_files::RunFiles,
@@ -137,13 +137,14 @@ pub(crate) fn check_in(
 /// `(for_logfile, for_out)`.
 /// - `for_logfile`: every file that the run opens after the application start opens `-logfile`:
 ///   `-in` (split via `counts::file_list` for `-mk_counts`, including the `-fa_list true` list file
-///   and every entry read from it; for `-infmt blastdb`, the database lookup files from
-///   `seqdb::alias::database_lookup_files`), `-ustat` (in masking mode), `-ids` and `-exclude_ids`
-///   (when not `-convert`).
+///   and every entry read from it; for `-infmt blastdb`, the files that reading each database
+///   checks or opens, `seqdb::alias::database_files`), `-ustat` (in masking mode), `-ids` and
+///   `-exclude_ids` (when not `-convert`).
 /// - `for_out`: the subset that the command line opens and reads after opening `-out` in a way
 ///   that changes the run when the file is missing: every input/database entry of `-mk_counts`
-///   (comma-separated or read from `-fa_list true`, FASTA or `-infmt blastdb`), and `-ustat` of
-///   masking.
+///   (comma-separated or read from `-fa_list true`, FASTA, or for `-infmt blastdb` the files
+///   whose presence the database's resolution checks, `DatabaseFiles::looked_up`), and `-ustat`
+///   of masking.
 pub(crate) fn read_files<S: AsRef<OsStr> + Clone>(words: &[S]) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
     crate::report::log_inputs::tool_read_files(
         TOOL.program,

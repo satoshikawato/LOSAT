@@ -1074,6 +1074,39 @@ where
     Ok(())
 }
 
+/// What the errors of a BLASTP search's Smith-Waterman redo (`-use_sw_tback`) name: NCBI's
+/// application (`program`, `BlastpApp::ncbi_name`: `blastp` or `psiblast`) and what makes the
+/// score of 0 of a redo that does not end significant (`sw_endless`): the cutoff score with sum
+/// statistics (`do_link_hsps`, `-sum_stats true`), its e-value without them. The search's
+/// `FetchNotes` carry it to every error of the redo (`FetchNotes::sw_text`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::algorithm::blastp) struct SwErrorText {
+    program: &'static str,
+    do_link_hsps: bool,
+}
+
+impl SwErrorText {
+    /// The text of the search `args`.
+    pub(super) fn of(args: &ResolvedBlastpArgs) -> Self {
+        Self {
+            program: args.app.ncbi_name(),
+            do_link_hsps: args.sum_stats,
+        }
+    }
+
+    /// BLASTP's without sum statistics (the parallel redo's tests: `x_redo_par_tests.rs`,
+    /// `FetchNotes::none`).
+    #[cfg(all(
+        test,
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    pub(in crate::algorithm::blastp) const BLASTP: Self = Self {
+        program: "blastp",
+        do_link_hsps: false,
+    };
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3795-3805
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hspstream.c:678-686
 /// `sw_batch_failed_after` for `-comp_based_stats 0 -use_sw_tback` (item X4-c0), where a batch's
@@ -1085,14 +1118,33 @@ pub(super) fn sw_batch_failed_after_oid(
     batch: std::ops::Range<usize>,
     heaps: &[BlastCompoHeap],
 ) -> anyhow::Error {
+    sw_batch_end_after_oid(fetch_notes, batch.clone(), heaps, |utf8| {
+        sw_batch_failed(
+            fetch_notes.sw_text(),
+            batch.start,
+            &heaps[batch.start],
+            utf8,
+        )
+    })
+}
+
+/// The error `error` at the end of the batch `batch` whose Smith-Waterman redo took every list
+/// (`sw_batch_failed_after_oid`'s order), given the fetches before it: LOSAT's refusal instead
+/// where one of them read a header that cannot be read (`FetchNotes::refused_before_failure_oid`).
+/// The one owner of that order for the errors at a batch's end: its failed status
+/// (`sw_batch_failed`) and a list without HSPs left in a heap (`sw_list_without_hsps`).
+#[cold]
+#[inline(never)]
+pub(super) fn sw_batch_end_after_oid(
+    fetch_notes: &super::database::FetchNotes<'_>,
+    batch: std::ops::Range<usize>,
+    heaps: &[BlastCompoHeap],
+    error: impl FnOnce(Option<super::database::Utf8Read>) -> anyhow::Error,
+) -> anyhow::Error {
     if let Some(refusal) = fetch_notes.refused_before_failure_oid(heaps, batch.clone(), None) {
         return refusal;
     }
-    sw_batch_failed(
-        batch.start,
-        &heaps[batch.start],
-        fetch_notes.fetched_before_failure_oid(heaps, batch.clone(), None),
-    )
+    error(fetch_notes.fetched_before_failure_oid(heaps, batch, None))
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3795-3805
@@ -1114,6 +1166,7 @@ pub(super) fn sw_endless_after_oid(
         return refusal;
     }
     sw_endless(
+        fetch_notes.sw_text(),
         batch.start,
         fetch_notes.fetched_before_failure_oid(heaps, batch.clone(), Some((ordinal, q_idx))),
     )
@@ -1125,8 +1178,12 @@ pub(super) fn sw_endless_after_oid(
 /// without composition-based statistics (item X4-c0): NCBI's `s_GetAlignParams` calls
 /// `_PSIMatrixFrequencyRatiosNew` unconditionally before reading any match, so `-matrix IDENTITY`
 /// fails the first searched batch with `Traceback failed` (exit 3, even with 0 hits), while a run
-/// whose batches are all skipped (every query invalid) completes with exit 0.
+/// whose batches are all skipped (every query invalid) completes with exit 0. `program` names the
+/// application in the error; BLASTP alone reaches it: PSIBLAST's argument check refuses
+/// `-matrix IDENTITY` before the search (row `db.sw.ident.it1.6`), and its other matrices have
+/// frequency ratios.
 pub(super) fn sw_matrix_check(
+    program: &str,
     matrix: ScoringMatrix,
     query_batches: &[crate::blastinput::seq_range::RangedBatch],
     query_batch_skipped: &[bool],
@@ -1138,18 +1195,18 @@ pub(super) fn sw_matrix_check(
         .iter()
         .find(|batch| !batch.searched.is_empty() && !query_batch_skipped[batch.searched.start])
     {
-        Some(batch) => Err(sw_matrix_failed(batch.searched.start)),
+        Some(batch) => Err(sw_matrix_failed(program, batch.searched.start)),
         None => Ok(()),
     }
 }
 
 #[cold]
 #[inline(never)]
-fn sw_matrix_failed(batch_start: usize) -> anyhow::Error {
+fn sw_matrix_failed(program: &str, batch_start: usize) -> anyhow::Error {
     crate::blastinput::app::ErrorAfterBatchReports::of_batch(
         batch_start,
         crate::core::composition_adjustment::smith_waterman_match::sw_batch_failed_error(
-            "blastp", false,
+            program, false,
         ),
     )
     .into()
@@ -1168,16 +1225,36 @@ pub(in crate::algorithm::blastp) fn sw_batch_failed_after(
     heaps: &[BlastCompoHeap],
     q_idx: usize,
 ) -> anyhow::Error {
+    sw_batch_end_after(fetch_notes, batch.clone(), heaps, q_idx, |utf8| {
+        sw_batch_failed(
+            fetch_notes.sw_text(),
+            batch.start,
+            &heaps[batch.start],
+            utf8,
+        )
+    })
+}
+
+/// The error `error` at the end of the batch `batch` whose Smith-Waterman redo took the lists up
+/// to query `q_idx`'s (`sw_batch_failed_after`'s order), given the fetches before it: LOSAT's
+/// refusal instead where one of them read a header that cannot be read
+/// (`FetchNotes::refused_before_failure`). The one owner of that order for the errors at a batch's
+/// end, as `sw_batch_end_after_oid`.
+#[cold]
+#[inline(never)]
+pub(super) fn sw_batch_end_after(
+    fetch_notes: &super::database::FetchNotes<'_>,
+    batch: std::ops::Range<usize>,
+    heaps: &[BlastCompoHeap],
+    q_idx: usize,
+    error: impl FnOnce(Option<super::database::Utf8Read>) -> anyhow::Error,
+) -> anyhow::Error {
     if let Some(refusal) =
         fetch_notes.refused_before_failure(heaps, batch.clone(), q_idx, usize::MAX)
     {
         return refusal;
     }
-    sw_batch_failed(
-        batch.start,
-        &heaps[batch.start],
-        fetch_notes.fetched_before_failure(heaps, batch.clone(), q_idx, usize::MAX),
-    )
+    error(fetch_notes.fetched_before_failure(heaps, batch, q_idx, usize::MAX))
 }
 
 /// The error of the batch `batch` whose Smith-Waterman redo does not end at the match after the
@@ -1200,6 +1277,7 @@ pub(in crate::algorithm::blastp) fn sw_endless_after(
         return refusal;
     }
     sw_endless(
+        fetch_notes.sw_text(),
         batch.start,
         fetch_notes.fetched_before_failure(heaps, batch.clone(), q_idx, position),
     )
@@ -1212,15 +1290,23 @@ pub(in crate::algorithm::blastp) fn sw_endless_after(
 /// application writes `BLAST engine error: Traceback failed` (exit status 3) after the reports of
 /// the batches before (without the epilog) and the failing batch's reader messages and search
 /// strategy request. LOSAT gives NCBI's one-thread output at every `-num_threads`. The error names
-/// the batch's first query (`batch_start`, a query of this call: the search of all queries, the only
-/// call that runs `-use_sw_tback`, `x_query_block_plan`), as the error of a header file that a
-/// batch reaches does (`ErrorAfterBatchReports`), whose batches before `search` searches again
-/// and reports alone.
+/// the batch's first query (`batch_start`), as the error of a header file that a batch reaches does
+/// (`ErrorAfterBatchReports`). In BLASTP that is a query of the search of all queries (the only
+/// call that runs `-use_sw_tback`, `x_query_block_plan`), whose batches before `search` searches
+/// again and reports alone. In PSIBLAST each round of a query is one search of that query alone
+/// (`pssm_hooks::pssm_traceback`, `batch_start` 0), and `psi_round` writes the error after the
+/// reports of the queries and rounds before: NCBI's application saves the round's PSSM
+/// (`-save_each_pssm`) before the round's search, and the exception of that search leaves the
+/// rounds' loop before the round's formatting and `PrintEpilog`.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3775-3779
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/traceback_stage.cpp:251-253
 /// NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:274-276 (the exception leaves the
 /// batch loop before the batch's formatting and `PrintEpilog`)
+/// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:246-262 (the round's PSSM is
+/// saved before its search)
+/// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:562-572 (`PrintEpilog` is
+/// skipped)
 ///
 /// NCBI ends such a batch by `Traceback failed` only when the batch's first query holds no redone
 /// match (`first_query`, the heap of `batch_start`). With a status other than 0 the clean-up frees
@@ -1234,9 +1320,10 @@ pub(in crate::algorithm::blastp) fn sw_endless_after(
 /// pop; the heaps of the function's own `redoneMatches` (blast_kappa.c:3006, 3119-3130), which its
 /// clean-up empties at 3807-3813, receive no match (the loop inserts into its block's
 /// `redoneMatches`, :3472 and :3496, that thread's heaps), so they pop nothing. LOSAT refuses that
-/// batch (rule 3: NCBI crashes; PD-LOSAT-NCBI-DEFECTS 1.53), in the place of NCBI's error and
-/// after the same reports (the S1 form of 2026-11-18: what NCBI formats before its failing step,
-/// not the part of its stdio buffer that its crash loses). Exit status 1, its message.
+/// batch (rule 3: NCBI crashes; PD-LOSAT-NCBI-DEFECTS 1.53, and 1.152 for PSIBLAST), in the place
+/// of NCBI's error and after the same reports (the S1 form of 2026-11-18: what NCBI formats before
+/// its failing step, not the part of its stdio buffer that its crash loses). Exit status 1, its
+/// message.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3795-3805
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2518-2524
@@ -1244,12 +1331,13 @@ pub(in crate::algorithm::blastp) fn sw_endless_after(
 #[cold]
 #[inline(never)]
 pub(in crate::algorithm::blastp) fn sw_batch_failed(
+    text: SwErrorText,
     batch_start: usize,
     first_query: &BlastCompoHeap,
     utf8: Option<super::database::Utf8Read>,
 ) -> anyhow::Error {
     let error = crate::core::composition_adjustment::smith_waterman_match::sw_batch_failed_error(
-        "blastp",
+        text.program,
         first_query.n > 0,
     );
     crate::blastinput::app::ErrorAfterBatchReports {
@@ -1257,30 +1345,73 @@ pub(in crate::algorithm::blastp) fn sw_batch_failed(
         error,
         utf8,
         title_reads: Vec::new(),
+        prefetch_posts: Default::default(),
+    }
+    .into()
+}
+
+/// LOSAT's refusal of psiblast's batch (a round of one query) whose Smith-Waterman redo leaves a
+/// list without HSPs in a heap at status 0 under an `-evalue` of DBL_MAX or an infinite one
+/// (`evalue`; `pssm_search::redo1::RedoMatch::list_without_hsps`,
+/// `smith_waterman_match::sw_list_without_hsps_error`): NCBI's clean-up after the redo of every
+/// match crashes on it (decision D12's crash; PD-LOSAT-NCBI-DEFECTS 1.152, rule 3). As
+/// [`sw_batch_failed`]'s, the refusal follows the reports of the batches before (without the
+/// epilog). Exit status 1, its message.
+#[cold]
+#[inline(never)]
+pub(in crate::algorithm::blastp) fn sw_list_without_hsps(
+    text: SwErrorText,
+    batch_start: usize,
+    evalue: f64,
+    utf8: Option<super::database::Utf8Read>,
+) -> anyhow::Error {
+    crate::blastinput::app::ErrorAfterBatchReports {
+        query: Some(batch_start),
+        error:
+            crate::core::composition_adjustment::smith_waterman_match::sw_list_without_hsps_error(
+                text.program,
+                evalue,
+            ),
+        utf8,
+        title_reads: Vec::new(),
+        prefetch_posts: Default::default(),
     }
     .into()
 }
 
 /// LOSAT's refusal of a match whose Smith-Waterman redo does not end in NCBI
-/// (`smith_waterman_match::SwRedoEndless`; PD-LOSAT-NCBI-DEFECTS 1.53, rule 3, within the class of
-/// RPS-BLAST's refusal of 1.30). NCBI's search of the match's batch never ends after NCBI has
-/// printed the reports of the batches before (`blastp_app.cpp:257-276`, cited at
+/// (`smith_waterman_match::SwRedoEndless`; PD-LOSAT-NCBI-DEFECTS 1.53, and 1.152 for PSIBLAST, rule
+/// 3, within the class of RPS-BLAST's refusal of 1.30). NCBI's search of the match's batch (in
+/// PSIBLAST, the round) never ends after NCBI has printed the reports of the batches (queries and
+/// rounds) before (`blastp_app.cpp:257-276` and `psiblast_app.cpp:246-262`, cited at
 /// [`sw_batch_failed`]): the refusal fails that batch as NCBI's own error of a batch's search
 /// does, after those reports (without the epilog), as TBLASTX's and TBLASTN's refusals of a step
-/// where NCBI's search of a batch does not finish do (`blastinput::app::ErrorAfterBatchReports`,
-/// the Owner's decision of 2026-11-16 on line RG's Q-X2c: "the results of the query batches before
-/// are written"). Exit status 1, its message.
+/// where NCBI's search of a batch does not finish do (`blastinput::app::ErrorAfterBatchReports`;
+/// drop-in survey DECISIONS 44, the Owner's 2026-11-03 (b): no check before the search, extended
+/// to BLASTP, Owner-delegated, by line RG item X4; the form the Owner chose for TBLASTX's X2c
+/// refusal, Q-X2c, 2026-11-16: "the results of the query batches before are written"). Exit
+/// status 1, its message.
 #[cold]
 #[inline(never)]
 pub(in crate::algorithm::blastp) fn sw_endless(
+    text: SwErrorText,
     batch_start: usize,
     utf8: Option<super::database::Utf8Read>,
 ) -> anyhow::Error {
+    let why = if text.do_link_hsps {
+        "a score of 0 reaches the cutoff score, the match has several preliminary HSPs and the first query letter scores the subject's first letter above 0"
+    } else {
+        "the e-value of a score of 0 passes the threshold, the match has several preliminary HSPs and the first query letter scores the subject's first letter above 0"
+    };
     crate::blastinput::app::ErrorAfterBatchReports {
         query: Some(batch_start),
         utf8,
-        error: crate::core::composition_adjustment::smith_waterman_match::sw_endless_error("blastp", "the e-value of a score of 0 passes the threshold, the match has several preliminary HSPs and the first query letter scores the subject's first letter above 0"),
+        error: crate::core::composition_adjustment::smith_waterman_match::sw_endless_error(
+            text.program,
+            why,
+        ),
         title_reads: Vec::new(),
+        prefetch_posts: Default::default(),
     }
     .into()
 }

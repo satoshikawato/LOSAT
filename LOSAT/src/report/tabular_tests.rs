@@ -433,7 +433,7 @@ fn taxonomy_names_get_ncbis_fillers() {
         (taxid, (Some(names), Vec::new()))
     };
     let found = TabularNames {
-        program: "blastp".into(),
+        program: Some("blastp".into()),
         open: Vec::new(),
         opened: std::cell::Cell::new(false),
         answers: [
@@ -482,7 +482,7 @@ fn row_messages_follow_the_lookups() {
     )
     .unwrap();
     let names = TabularNames {
-        program: "blastn".into(),
+        program: Some("blastn".into()),
         open: vec!["open".into()],
         opened: std::cell::Cell::new(false),
         answers: [
@@ -1569,7 +1569,11 @@ fn an_rps_report_refuses_a_generated_id_where_ncbi_shows_the_query() {
             Some(spec),
             program,
             ident,
-            (taxid, taxdb, true, false),
+            (
+                crate::report::query_bioseq::FoundShows::query(taxid, true),
+                taxdb,
+                false,
+            ),
             &crate::report::query_bioseq::FoundMatch::default,
         )
     };
@@ -1659,7 +1663,11 @@ fn an_rps_report_refuses_a_generated_id_where_ncbi_shows_the_query() {
             spec,
             program,
             5,
-            (true, true, true, false),
+            (
+                crate::report::query_bioseq::FoundShows::query(true, true),
+                true,
+                false,
+            ),
             &both,
         )
     };
@@ -1697,7 +1705,11 @@ fn an_rps_report_refuses_a_generated_id_where_ncbi_shows_the_query() {
             Some(&csv(fields)),
             Program::Blastp,
             5,
-            (false, false, true, false),
+            (
+                crate::report::query_bioseq::FoundShows::query(false, true),
+                false,
+                false,
+            ),
             &aligned,
         )
     };
@@ -1970,6 +1982,54 @@ fn a_table_reads_the_length_apart_and_prints_identities_by_its_fields() {
     // With the rows, the identities are the rows' (line DBID hr-2c).
     assert!(!prints_identities(Some(&spec("qseqid pident sseq"))));
     assert!(!prints_identities(Some(&spec("qseqid nident btop"))));
+}
+
+// RG-KB 9b-2 (probe `K/kb/i9b2/probe`, NCBI BLAST+ 2.17.0): a row reads the subject's definition
+// line again, which posts each byte outside ' ' ..= '~' of its title once, only for its `sall*`
+// ids, taxonomy and title fields, whatever their number; not for `sseqid`, `sacc` or `sgi`.
+#[test]
+fn rows_read_the_definition_line_for_their_ids_taxonomy_and_titles() {
+    let spec = |kind: TabularKind, fields: &str| TabularSpec {
+        kind,
+        fields: parse_fields(fields),
+        delimiter: "\t".into(),
+    };
+    for fields in [
+        "std",
+        "qseqid sseqid sacc saccver sgi evalue",
+        "qseqid sstart send slen sseq",
+    ] {
+        assert!(
+            !spec(TabularKind::Tabular, fields).reads_defline(),
+            "{fields}"
+        );
+    }
+    for fields in [
+        "std stitle",
+        "qseqid salltitles",
+        "qseqid sallseqid",
+        "qseqid sallgi",
+        "qseqid sallacc",
+        "qseqid staxid",
+        "qseqid ssciname",
+        "qseqid scomname",
+        "qseqid sblastname",
+        "qseqid sskingdom",
+        "qseqid staxids",
+        "qseqid sscinames",
+        "qseqid scomnames",
+        "qseqid sblastnames",
+        "qseqid sskingdoms",
+        "stitle salltitles staxids",
+    ] {
+        for kind in [TabularKind::Tabular, TabularKind::Commented] {
+            assert!(spec(kind, fields).reads_defline(), "{fields}");
+        }
+        assert!(
+            !spec(TabularKind::TaxReport, fields).reads_defline(),
+            "{fields}"
+        );
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:836-877 (the subject block: `SetSubjectId`, then `GetBioseqLength`, whose throw the catch takes)

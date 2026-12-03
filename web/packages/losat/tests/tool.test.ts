@@ -384,8 +384,8 @@ function fakeEngine(options: { tool?: (emit: Emit, argv: string[]) => number; va
 }
 
 describe('ReactorAbi.tool and validateTool', () => {
-  it('speaks ABI version 17 and the module check wants losat_web2_tool', () => {
-    expect(ABI_VERSION).toBe(17);
+  it('speaks ABI version 18 and the module check wants losat_web2_tool', () => {
+    expect(ABI_VERSION).toBe(18);
     expect(ABI_EXPORTS).toContain('losat_web2_tool');
   });
 
@@ -616,7 +616,7 @@ function setup() {
       workers.push(worker);
       return worker as unknown as Worker;
     },
-    loadModules: async () => ({ serial: { asset: ASSETS.serial }, threads: { asset: ASSETS.threads } }),
+    loadModule: async (module) => ({ asset: ASSETS[module] }),
   });
   return { engine, workers };
 }
@@ -1091,7 +1091,7 @@ describe('WasmEngine.runTool', () => {
         createWorker: () => {
           throw new Error('workers are refused here');
         },
-        loadModules: async () => ({ serial: { asset: ASSETS.serial }, threads: { asset: ASSETS.threads } }),
+        loadModule: async (module) => ({ asset: ASSETS[module] }),
       });
       const verdicts = [engine.validateTool(['windowmasker', '-a']), engine.validateTool(['windowmasker', '-b'])].map((check) =>
         Promise.race([check.then(() => 'resolved', (error: Error) => error.message), new Promise<string>((resolve) => setTimeout(() => resolve('never settled'), 1000))]),

@@ -70,23 +70,166 @@ pub(crate) fn mask_handle_key(id: &ParsedSeqId) -> Result<Option<Vec<u8>>, TreeH
     Ok(mask_handle_key_into(id, &mut key)?.then_some(key))
 }
 
+/// Key byte sink: writes into a stack buffer for typical Seq-ids (zero heap allocation) and spills
+/// to a `Vec<u8>` only when a key exceeds the inline capacity.
+enum StackKeyBuf {
+    Stack { buf: [u8; 128], len: usize },
+    Heap(Vec<u8>),
+}
+
+impl StackKeyBuf {
+    fn new() -> Self {
+        Self::Stack {
+            buf: [0; 128],
+            len: 0,
+        }
+    }
+
+    fn as_slice(&self) -> &[u8] {
+        match self {
+            Self::Stack { buf, len } => &buf[..*len],
+            Self::Heap(vec) => vec.as_slice(),
+        }
+    }
+}
+
+trait KeySink {
+    fn push(&mut self, byte: u8);
+    fn extend_from_slice(&mut self, bytes: &[u8]);
+}
+
+impl KeySink for Vec<u8> {
+    #[inline]
+    fn push(&mut self, byte: u8) {
+        Vec::push(self, byte);
+    }
+
+    #[inline]
+    fn extend_from_slice(&mut self, bytes: &[u8]) {
+        Vec::extend_from_slice(self, bytes);
+    }
+}
+
+impl KeySink for StackKeyBuf {
+    #[inline]
+    fn push(&mut self, byte: u8) {
+        match self {
+            Self::Stack { buf, len } if *len < buf.len() => {
+                buf[*len] = byte;
+                *len += 1;
+            }
+            Self::Stack { buf, len } => {
+                let mut vec = Vec::with_capacity(buf.len() * 2);
+                vec.extend_from_slice(&buf[..*len]);
+                vec.push(byte);
+                *self = Self::Heap(vec);
+            }
+            Self::Heap(vec) => vec.push(byte),
+        }
+    }
+
+    #[inline]
+    fn extend_from_slice(&mut self, bytes: &[u8]) {
+        match self {
+            Self::Stack { buf, len } if bytes.len() <= buf.len() - *len => {
+                buf[*len..*len + bytes.len()].copy_from_slice(bytes);
+                *len += bytes.len();
+            }
+            Self::Stack { buf, len } => {
+                let mut vec = Vec::with_capacity((*len + bytes.len()).max(buf.len() * 2));
+                vec.extend_from_slice(&buf[..*len]);
+                vec.extend_from_slice(bytes);
+                *self = Self::Heap(vec);
+            }
+            Self::Heap(vec) => vec.extend_from_slice(bytes),
+        }
+    }
+}
+
+/// Borrowed `Object-id` tag for encoding a `local` or `general` handle key without cloning.
+#[derive(Clone, Copy)]
+pub(crate) enum ObjectTagRef<'a> {
+    Id(i32),
+    Str(&'a [u8]),
+}
+
+impl<'a> From<&'a ObjectId> for ObjectTagRef<'a> {
+    fn from(tag: &'a ObjectId) -> Self {
+        match tag {
+            ObjectId::Id(id) => Self::Id(*id),
+            ObjectId::Str(text) => Self::Str(text),
+        }
+    }
+}
+
+/// `f` of the bytes of [`mask_handle_key`] in a stack buffer (spilling to heap only for keys over
+/// 128 bytes), so that a key that is only read (hashed) costs no heap allocation; `None` where
+/// `mask_handle_key` gives `Ok(None)` or an error.
+pub(crate) fn with_handle_key<R>(id: &ParsedSeqId, f: impl FnOnce(&[u8]) -> R) -> Option<R> {
+    let mut key = StackKeyBuf::new();
+    mask_handle_key_into_sink(id, &mut key)
+        .ok()?
+        .then(|| f(key.as_slice()))
+}
+
+/// `f` of the bytes of [`mask_handle_key`] for a Textseq-id of `id`'s alternative with borrowed
+/// fields, in a stack buffer without cloning `id` or its fields.
+pub(crate) fn with_textseq_handle_key<R>(
+    id: &ParsedSeqId,
+    accession: Option<&[u8]>,
+    version: Option<i32>,
+    name: Option<&[u8]>,
+    release: Option<&[u8]>,
+    f: impl FnOnce(&[u8]) -> R,
+) -> Option<R> {
+    let mut key = StackKeyBuf::new();
+    key.push(handle_tree(id));
+    textseq_fields_key(
+        id.alternative(),
+        accession,
+        version,
+        name,
+        release,
+        &mut key,
+    )
+    .then(|| f(key.as_slice()))
+}
+
+/// `f` of the bytes of [`mask_handle_key`] for a `local` (`db = None`) or `general` (`db = Some`)
+/// Seq-id whose tag is borrowed via [`ObjectTagRef`], without allocating a `ParsedSeqId`.
+pub(crate) fn with_object_handle_key<R>(
+    id: &ParsedSeqId,
+    db: Option<&[u8]>,
+    tag: ObjectTagRef<'_>,
+    f: impl FnOnce(&[u8]) -> R,
+) -> R {
+    let mut key = StackKeyBuf::new();
+    key.push(handle_tree(id));
+    push_object_handle_body(&mut key, db, tag);
+    f(key.as_slice())
+}
+
 /// [`mask_handle_key`] written to the end of `key` (a buffer that its caller keeps, so that a key
 /// costs no allocation of its own): `Ok(false)` where `mask_handle_key` gives `Ok(None)`.
 pub(crate) fn mask_handle_key_into(
     id: &ParsedSeqId,
     key: &mut Vec<u8>,
 ) -> Result<bool, TreeHandle> {
+    mask_handle_key_into_sink(id, key)
+}
+
+fn mask_handle_key_into_sink(id: &ParsedSeqId, key: &mut impl KeySink) -> Result<bool, TreeHandle> {
     key.push(handle_tree(id));
     match id {
         // CSeq_id_Local_Tree: strings without case, integers exactly, a string never an integer
         // (seq_id_tree.cpp:1998-2011, seq_id_tree.hpp:767-768).
-        ParsedSeqId::Local(tag) => push_object_id(key, tag),
+        ParsedSeqId::Local(tag) => push_object_handle_body(key, None, ObjectTagRef::from(tag)),
         // CSeq_id_int_Tree: the integer (seq_id_tree.cpp:412-424, 502-527).
         ParsedSeqId::Gibbsq(number) | ParsedSeqId::Gibbmt(number) => {
-            key.extend(number.to_le_bytes());
+            key.extend_from_slice(&number.to_le_bytes());
         }
         // CSeq_id_Gi_Tree: the GI; GI 0 has an info of its own (seq_id_tree.cpp:609-627).
-        ParsedSeqId::Gi(gi) => key.extend(gi.to_le_bytes()),
+        ParsedSeqId::Gi(gi) => key.extend_from_slice(&gi.to_le_bytes()),
         ParsedSeqId::Giim(giim) => return Err(TreeHandle::Giim { id: giim.id }),
         // CSeq_id_Patent_Tree: country and number (or application number) without case, the
         // kind of number, the sequence number; doc-type is not indexed (seq_id_tree.cpp:3074-3146).
@@ -98,14 +241,13 @@ pub(crate) fn mask_handle_key_into(
             };
             key.push(kind);
             push_lower(key, number);
-            key.extend(patent.seqid.to_le_bytes());
+            key.extend_from_slice(&patent.seqid.to_le_bytes());
         }
         // CSeq_id_General_Tree: db without case; a string tag without case, an integer tag exactly,
         // a string never an integer. Packed or plain, the classes are the same
         // (seq_id_tree.cpp:2578-2655, seq_id_tree.hpp:813-818, 918-925).
         ParsedSeqId::General(dbtag) => {
-            push_lower(key, &dbtag.db);
-            push_object_id(key, &dbtag.tag);
+            push_object_handle_body(key, Some(&dbtag.db), ObjectTagRef::from(&dbtag.tag));
         }
         // CSeq_id_PDB_Tree: `Equals` of the normalized ids (seq_id_tree.cpp:3408-3464, 3502-3523).
         ParsedSeqId::Pdb(pdb) => push_pdb_normalized(key, pdb),
@@ -144,21 +286,81 @@ pub(crate) fn mask_info_key(id: &ParsedSeqId) -> Result<Option<Vec<u8>>, TreeHan
     mask_handle_key(id)
 }
 
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:244-275
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1161-1185
+/// The shared info family of a packed GenBank, EMBL or DDBJ accession (`mask_info_key` for the
+/// three alternatives that share one tree, `handle_tree`): lower-cased prefix (at most 7 bytes),
+/// prefix length, packed digit count and optional version. Fixed-size so callers test whether a
+/// run mixes these three alternatives without heap allocation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct PackedGenbankFamily {
+    prefix: [u8; 7],
+    prefix_len: u8,
+    digits: u8,
+    version: Option<i32>,
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:244-275
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1161-1185
+/// Returns the [`PackedGenbankFamily`] of `id` when `id` is a GenBank, EMBL or DDBJ id whose
+/// accession packs (`textseq_packs`); `None` for every other Seq-id (no other Seq-id can share
+/// a `mask_info_key` across two alternatives).
+pub(crate) fn packed_genbank_family(id: &ParsedSeqId) -> Option<PackedGenbankFamily> {
+    let text = match id {
+        ParsedSeqId::Genbank(text) | ParsedSeqId::Embl(text) | ParsedSeqId::Ddbj(text) => text,
+        _ => return None,
+    };
+    if text.name.is_some() || text.release.is_some() {
+        return None;
+    }
+    let acc = text.accession.as_deref()?;
+    let (prefix_len, digits) = textseq_packed_split(acc)?;
+    let mut prefix = [0u8; 7];
+    for (dst, &src) in prefix.iter_mut().zip(&acc[..prefix_len]) {
+        *dst = src.to_ascii_lowercase();
+    }
+    Some(PackedGenbankFamily {
+        prefix,
+        prefix_len: prefix_len as u8,
+        digits: digits as u8,
+        version: text.version,
+    })
+}
+
 /// The key of a Textseq-id written to `key` (which holds its tree): `false` for one with neither
 /// accession nor name.
-fn textseq_key(id: &ParsedSeqId, text: &TextseqId, key: &mut Vec<u8>) -> bool {
-    if text.accession.is_none() && text.name.is_none() {
+fn textseq_key(id: &ParsedSeqId, text: &TextseqId, key: &mut impl KeySink) -> bool {
+    textseq_fields_key(
+        id.alternative(),
+        text.accession.as_deref(),
+        text.version,
+        text.name.as_deref(),
+        text.release.as_deref(),
+        key,
+    )
+}
+
+/// The key of a Textseq-id's borrowed fields written to `key` (which holds its tree).
+fn textseq_fields_key(
+    alternative: u8,
+    accession: Option<&[u8]>,
+    version: Option<i32>,
+    name: Option<&[u8]>,
+    release: Option<&[u8]>,
+    key: &mut impl KeySink,
+) -> bool {
+    if accession.is_none() && name.is_none() {
         return false;
     }
     // Packed (seq_id_tree.cpp:1165-1185): accession only (name and release unset) and `ParseAcc`
     // gives a key: the accession without case and the version; the alternative is not part of the
     // key, so GenBank, EMBL and DDBJ share it (one tree, 253-257).
-    if text.name.is_none() && text.release.is_none() {
-        if let Some(accession) = &text.accession {
+    if name.is_none() && release.is_none() {
+        if let Some(accession) = accession {
             if textseq_packed_split(accession).is_some() {
                 key.push(b'P');
                 push_lower(key, accession);
-                push_opt_i32(key, text.version);
+                push_opt_i32(key, version);
                 return true;
             }
         }
@@ -166,11 +368,11 @@ fn textseq_key(id: &ParsedSeqId, text: &TextseqId, key: &mut Vec<u8>) -> bool {
     // Plain (`x_FindStrInfo` + `x_Equals`, seq_id_tree.cpp:1064-1131): the alternative, each
     // member's presence, accession and name without case, release and version exactly.
     key.push(b'L');
-    key.push(id.alternative());
-    push_opt_lower(key, text.accession.as_deref());
-    push_opt_lower(key, text.name.as_deref());
-    push_opt_bytes(key, text.release.as_deref());
-    push_opt_i32(key, text.version);
+    key.push(alternative);
+    push_opt_lower(key, accession);
+    push_opt_lower(key, name);
+    push_opt_bytes(key, release);
+    push_opt_i32(key, version);
     true
 }
 
@@ -351,9 +553,10 @@ fn restore_case(to: &mut [&mut Vec<u8>], from: &[&Vec<u8>]) {
     }
 }
 
-/// Whether a Textseq-id packs (`FindOrCreate`, seq_id_tree.cpp:1165-1185): an accession only that
-/// `ParseAcc` takes.
-fn textseq_packs(text: &TextseqId) -> bool {
+/// Whether a Textseq-id packs (`FindOrCreate`): an accession only that `ParseAcc` takes.
+///
+/// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1165-1185
+pub(crate) fn textseq_packs(text: &TextseqId) -> bool {
     text.name.is_none()
         && text.release.is_none()
         && text
@@ -362,9 +565,22 @@ fn textseq_packs(text: &TextseqId) -> bool {
             .is_some_and(|acc| textseq_packed_split(acc).is_some())
 }
 
+/// The prefix of the accession of `text` when its handle is packed (`textseq_packs`), which
+/// `GoodPrefix` compares other accessions with.
+///
+/// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:824-880
+/// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.hpp:440-442
+pub(crate) fn textseq_pack_prefix(text: &TextseqId) -> Option<&[u8]> {
+    if text.name.is_some() || text.release.is_some() {
+        return None;
+    }
+    let acc = text.accession.as_deref()?;
+    textseq_packed_split(acc).map(|(prefix_len, _)| &acc[..prefix_len])
+}
+
 /// The handle's tree (`CSeq_id_Which_Tree::Initialize`, seq_id_tree.cpp:244-275): the alternative,
 /// with GenBank, EMBL and DDBJ in the GenBank tree.
-fn handle_tree(id: &ParsedSeqId) -> u8 {
+pub(crate) fn handle_tree(id: &ParsedSeqId) -> u8 {
     match id {
         ParsedSeqId::Embl(_) | ParsedSeqId::Ddbj(_) => {
             ParsedSeqId::Genbank(TextseqId::default()).alternative()
@@ -455,7 +671,7 @@ fn parse_digits(digits: &[u8]) -> i64 {
 /// lower-case letter, `chain_id` from `chain` (as a `char`) and `chain` from `chain_id[0]` (a
 /// signed char) when one of them is set (`chain` only for a 1-character `chain_id`). The tree
 /// compares the results with `Equals` (values and set flags; 3502-3523).
-fn pdb_normalized(pdb: &PdbSeqId) -> Option<PdbSeqId> {
+pub(crate) fn pdb_normalized(pdb: &PdbSeqId) -> Option<PdbSeqId> {
     let date_packs = match &pdb.rel {
         None => true,
         Some(Date::Std(date)) => pdb_date_normalizes(date),
@@ -519,7 +735,7 @@ pub(crate) fn pdb_handle_seq_id(pdb: &PdbSeqId) -> PdbSeqId {
 
 /// The key of a PDB id: the normalized id ([`pdb_normalized`]), or the id as it is (with its
 /// release date) where the date does not normalize.
-fn push_pdb_normalized(key: &mut Vec<u8>, pdb: &PdbSeqId) {
+fn push_pdb_normalized(key: &mut impl KeySink, pdb: &PdbSeqId) {
     let Some(normalized) = pdb_normalized(pdb) else {
         key.push(b'R');
         push_bytes(key, &pdb.mol);
@@ -550,20 +766,23 @@ fn pdb_date_normalizes(date: &DateStd) -> bool {
         && in_range(date.second, 0, 62)
 }
 
-fn push_object_id(key: &mut Vec<u8>, tag: &ObjectId) {
+fn push_object_handle_body(key: &mut impl KeySink, db: Option<&[u8]>, tag: ObjectTagRef<'_>) {
+    if let Some(db) = db {
+        push_lower(key, db);
+    }
     match tag {
-        ObjectId::Id(id) => {
+        ObjectTagRef::Id(id) => {
             key.push(b'i');
-            key.extend(id.to_le_bytes());
+            key.extend_from_slice(&id.to_le_bytes());
         }
-        ObjectId::Str(text) => {
+        ObjectTagRef::Str(text) => {
             key.push(b's');
             push_lower(key, text);
         }
     }
 }
 
-fn push_date(key: &mut Vec<u8>, date: &Date) {
+fn push_date(key: &mut impl KeySink, date: &Date) {
     match date {
         Date::Str(text) => {
             key.push(b's');
@@ -571,7 +790,7 @@ fn push_date(key: &mut Vec<u8>, date: &Date) {
         }
         Date::Std(d) => {
             key.push(b'd');
-            key.extend(d.year.to_le_bytes());
+            key.extend_from_slice(&d.year.to_le_bytes());
             push_opt_i32(key, d.month);
             push_opt_i32(key, d.day);
             push_opt_bytes(key, d.season.as_deref());
@@ -582,19 +801,21 @@ fn push_date(key: &mut Vec<u8>, date: &Date) {
     }
 }
 
-fn push_bytes(key: &mut Vec<u8>, bytes: &[u8]) {
-    key.extend((bytes.len() as u32).to_le_bytes());
+fn push_bytes(key: &mut impl KeySink, bytes: &[u8]) {
+    key.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
     key.extend_from_slice(bytes);
 }
 
 /// `push_bytes` of the bytes in lower case (ASCII).
-fn push_lower(key: &mut Vec<u8>, bytes: &[u8]) {
-    key.extend((bytes.len() as u32).to_le_bytes());
-    key.extend(bytes.iter().map(u8::to_ascii_lowercase));
+fn push_lower(key: &mut impl KeySink, bytes: &[u8]) {
+    key.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+    for &byte in bytes {
+        key.push(byte.to_ascii_lowercase());
+    }
 }
 
 /// `push_opt_bytes` of the bytes in lower case (ASCII).
-fn push_opt_lower(key: &mut Vec<u8>, bytes: Option<&[u8]>) {
+fn push_opt_lower(key: &mut impl KeySink, bytes: Option<&[u8]>) {
     match bytes {
         None => key.push(0),
         Some(bytes) => {
@@ -604,7 +825,7 @@ fn push_opt_lower(key: &mut Vec<u8>, bytes: Option<&[u8]>) {
     }
 }
 
-fn push_opt_bytes(key: &mut Vec<u8>, bytes: Option<&[u8]>) {
+fn push_opt_bytes(key: &mut impl KeySink, bytes: Option<&[u8]>) {
     match bytes {
         None => key.push(0),
         Some(bytes) => {
@@ -614,12 +835,12 @@ fn push_opt_bytes(key: &mut Vec<u8>, bytes: Option<&[u8]>) {
     }
 }
 
-fn push_opt_i32(key: &mut Vec<u8>, value: Option<i32>) {
+fn push_opt_i32(key: &mut impl KeySink, value: Option<i32>) {
     match value {
         None => key.push(0),
         Some(value) => {
             key.push(1);
-            key.extend(value.to_le_bytes());
+            key.extend_from_slice(&value.to_le_bytes());
         }
     }
 }

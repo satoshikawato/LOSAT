@@ -18,6 +18,7 @@
 
 pub use super::out_buffer::{BufferPiece, Stream};
 use super::out_buffer::{OutBuffer, Piece};
+use crate::utils::byte_search::count_byte;
 
 /// An error that NCBI's object stream raises while it writes a value, which LOSAT reports
 /// instead of writing the document.
@@ -58,6 +59,11 @@ pub enum SerialError {
     /// `Traced` (`NullElement`, the ASN.1 text stream of psiblast's PSSM file and of the search
     /// strategy); for the others it is the writer's error.
     NullElement,
+    /// A member that NCBI's reader kept in a delay buffer of another format, whose read before
+    /// the member is written fails (`Encoder::delayed_read_failed`), where NCBI's exception
+    /// leaves its writer: a writer that reports NCBI's error writes the document again through
+    /// `Traced` (`Thrown::DelayedRead`); for the others it is the writer's error.
+    DelayedRead,
 }
 
 impl std::fmt::Display for SerialError {
@@ -80,6 +86,9 @@ impl std::fmt::Display for SerialError {
             }
             SerialError::NullElement => f.write_str(
                 "an element of a list stated as NULL (where NCBI BLAST+'s writer stops with a C++ exception) in this serialized format is not supported by LOSAT",
+            ),
+            SerialError::DelayedRead => f.write_str(
+                "a member read into a delay buffer of another format whose value NCBI reads again with an error (where NCBI BLAST+'s writer stops with a C++ exception) in this serialized format is not supported by LOSAT",
             ),
         }
     }
@@ -237,7 +246,7 @@ impl NullElement {
         }
     }
 
-    /// The post (`post`) at the start of `message`, the text of `cli::NativeError::null_element`,
+    /// The post (`post`) at the start of `message`, the text of `cli::NativeError::thrown`,
     /// and the rest (`CATCH_ALL`'s report); no post in another message.
     pub fn split_post(message: &[u8]) -> (Option<&[u8]>, &[u8]) {
         let (code, subcode) = Self::ERR_CODE;
@@ -261,6 +270,112 @@ impl NullElement {
         exception.add_frame_infos(&names);
         exception
     }
+}
+
+/// The exception of NCBI's read of a delay buffer of another format that failed
+/// (`CDelayBuffer::Update`, `asn_types::write`), with the frames of the read, which leaves NCBI's
+/// writer through each frame the writer has open (`Traced::delayed_read_failed`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DelayedReadError {
+    /// A `CSerialException`: each frame adds its name to the exception's frame stack
+    /// (`CSerialException::AddFrameInfo`).
+    Serial(crate::ncbi_exception::NcbiException),
+    /// Another `CException` (the `CUtilException` of a number past its storage): each frame
+    /// rethrows it with the frame's text (`NCBI_RETHROW_SAME`).
+    Other(crate::ncbi_exception::NcbiException),
+}
+
+/// What NCBI's object stream threw while it wrote a document (`Traced::take_thrown`): the bytes
+/// held are those NCBI flushed, and its exception ends the run (`cli::NativeError::thrown`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Thrown {
+    /// An element that holds no object (`NullElement`).
+    NullElement(NullElement),
+    /// A delay buffer whose read failed (`DelayedReadError`): the exception with the writer's
+    /// frames.
+    DelayedRead(crate::ncbi_exception::NcbiException),
+}
+
+impl Thrown {
+    /// The post of the stream's failure before the exception's report: `NullElement::post`; none
+    /// for a failed read, whose exception passes through the writer without setting its fail
+    /// flags.
+    // NCBI reference (598d8ae6): c++/include/serial/impl/objstack.hpp:201-214
+    pub fn post(&self, prefix: Option<&str>) -> Vec<u8> {
+        match self {
+            Thrown::NullElement(null) => null.post(prefix),
+            Thrown::DelayedRead(_) => Vec::new(),
+        }
+    }
+
+    /// The exception that NCBI's `CATCH_ALL` reports.
+    pub fn exception(&self) -> crate::ncbi_exception::NcbiException {
+        match self {
+            Thrown::NullElement(null) => null.exception(),
+            Thrown::DelayedRead(exception) => exception.clone(),
+        }
+    }
+}
+
+/// The place of the `END_OBJECT_FRAME` of a frame of NCBI's ASN.1 text or binary output stream,
+/// where `NCBI_RETHROW_SAME` adds the frame's line to an exception other than a
+/// `CSerialException` that leaves it (`Traced::delayed_read_failed`): the stream's `WriteClass`,
+/// `WriteClassMember` and `WriteContainer`, `WriteChoiceDefault`'s two frames, `Write`'s root
+/// frame (NCBI BLAST+ 2.17.0, line RG-F3 item O-2 probe 1: psiblast's and tblastn's strategy,
+/// psiblast's `-out_pssm` and archives).
+// NCBI reference (598d8ae6): c++/src/serial/objostrasn.cpp:579-614
+// NCBI reference (598d8ae6): c++/src/serial/objostrasn.cpp:687-713
+// NCBI reference (598d8ae6): c++/src/serial/objostrasnb.cpp:1206-1264
+// NCBI reference (598d8ae6): c++/src/serial/objostrasnb.cpp:1381-1455
+// NCBI reference (598d8ae6): c++/src/serial/choice.cpp:428-463
+// NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:610-621
+fn write_frame_site(
+    stream: Stream,
+    kind: super::object_frame::FrameKind,
+) -> Option<(&'static str, u32, &'static str)> {
+    use super::object_frame::FrameKind;
+    const CHOICE: &str = "src/serial/choice.cpp";
+    const WRITE_CHOICE: &str = "ncbi::CChoiceTypeInfoFunctions::WriteChoiceDefault";
+    // The file, then the line and function of `WriteClass`, `WriteClassMember`, and
+    // `WriteContainer`'s element and container frames.
+    let (file, [class, member, element, array], [write_class, write_member, write_container]) =
+        match stream {
+            Stream::AsnText => (
+                "src/serial/objostrasn.cpp",
+                [698, 713, 610, 614],
+                [
+                    "ncbi::CObjectOStreamAsn::WriteClass",
+                    "ncbi::CObjectOStreamAsn::WriteClassMember",
+                    "ncbi::CObjectOStreamAsn::WriteContainer",
+                ],
+            ),
+            Stream::AsnBinary => (
+                "src/serial/objostrasnb.cpp",
+                [1417, 1455, 1255, 1264],
+                [
+                    "ncbi::CObjectOStreamAsnBinary::WriteClass",
+                    "ncbi::CObjectOStreamAsnBinary::WriteClassMember",
+                    "ncbi::CObjectOStreamAsnBinary::WriteContainer",
+                ],
+            ),
+            // The XML stream's frames differ (a class or a container frame only for a named
+            // type, its own choice functions); a buffer of another format whose read fails with
+            // an exception other than a `CSerialException` does not reach it (an XML buffer is
+            // copied, the binary reader throws `CSerialException`s, the text reader's skip reads
+            // the numbers).
+            Stream::Xml | Stream::Json => return None,
+        };
+    Some(match kind {
+        FrameKind::Named | FrameKind::NamedType => {
+            ("src/serial/objostr.cpp", 621, "ncbi::CObjectOStream::Write")
+        }
+        FrameKind::Class => (file, class, write_class),
+        FrameKind::ClassMember => (file, member, write_member),
+        FrameKind::Choice => (CHOICE, 463, WRITE_CHOICE),
+        FrameKind::ChoiceVariant => (CHOICE, 459, WRITE_CHOICE),
+        FrameKind::ArrayElement => (file, element, write_container),
+        FrameKind::Array => (file, array, write_container),
+    })
 }
 
 /// A replaced byte (`ReplacedChar`) and the bytes of its document that NCBI's stream had
@@ -432,10 +547,22 @@ pub trait Encoder {
     /// read first and written by its values (`CDelayBuffer::Update`, `asn_types::write`).
     fn delayed(&mut self, bytes: &[u8]);
     /// A member that NCBI's reader kept in a delay buffer of another format and that NCBI's
-    /// `CDelayBuffer::Update` reads again with an error, or with a message that the encoder does
-    /// not post (`delayed_posts`), before it writes it (`asn_types::write`): LOSAT does not write
-    /// it (`SerialError::Unwritten`).
+    /// `CDelayBuffer::Update` reads again with a message that the encoder does not post
+    /// (`delayed_posts`), or with an error that LOSAT's reader does not report as NCBI's
+    /// (`asn_types::read::ReadError`), before it writes it (`asn_types::write`): LOSAT does not
+    /// write it (`SerialError::Unwritten`).
     fn unread_delayed(&mut self);
+    /// A member that NCBI's reader kept in a delay buffer of another format, whose read by
+    /// `CDelayBuffer::Update` fails with `error` before the member starts (`WriteLongMember`
+    /// reads the buffer before `WriteClassMember`; `asn_types::write`): NCBI's exception leaves
+    /// the writer there, after the bytes written before the member. `Traced` makes NCBI's
+    /// exception (`Thrown::DelayedRead`) and writes nothing after it; the encoders' error is
+    /// `SerialError::DelayedRead`. The default writes no such member (`unread_delayed`).
+    // NCBI reference (598d8ae6): c++/src/serial/member.cpp:1084-1103
+    fn delayed_read_failed(&mut self, error: &DelayedReadError) {
+        let _ = error;
+        self.unread_delayed();
+    }
     /// The posts of the bytes that `CDelayBuffer::Update`'s read of a delayed member of another
     /// format replaced (803.7, `ReplacedChar`: the trace of that read's own stack, the position in
     /// the buffer), which NCBI makes before it writes the member (`WriteLongMember` calls `Update`
@@ -468,11 +595,10 @@ pub trait Encoder {
     fn held(&self) -> &[u8] {
         &[]
     }
-    /// Hands the first `count` bytes of `held` to `sink` and drops them (`Traced` hands on the
-    /// bytes that NCBI's buffer has written to its output). The default hands nothing.
-    fn hand_on(&mut self, sink: &mut dyn std::io::Write, count: usize) -> std::io::Result<()> {
-        let _ = (sink, count);
-        Ok(())
+    /// Drops the first `count` bytes of `held`, which `Traced` has handed on (the bytes that
+    /// NCBI's buffer has written to its output). The default holds nothing.
+    fn drop_held(&mut self, count: usize) {
+        let _ = count;
     }
     /// A CHOICE value of the type `type_name` whose variant `name` (position `tag`) is a
     /// SEQUENCE OF VisibleString: the strings of `items` in order. The default is `variant`,
@@ -516,10 +642,18 @@ pub trait Encoder {
 }
 
 /// A frame of NCBI's object stack that `GetStackTraceASN` reads.
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 enum Frame {
-    /// A member or a choice variant: `.name`.
-    Named(String),
+    /// A member (or, in the JSON stream's stack rebuilt from its bytes, a choice variant:
+    /// `json::written_stack`; the trace and the frame names show both alike): `.name`, its name
+    /// `ObjectStack::names[from..to]`.
+    Named { from: usize, to: usize },
+    /// A SEQUENCE value of the type `names[from..to]` (`begin_sequence`, `eFrameClass`): nothing in
+    /// the trace.
+    Class { from: usize, to: usize },
+    /// A CHOICE value of the type `names[from..name]` and its variant `names[name..to]`
+    /// (`variant`, `eFrameChoice` and `eFrameChoiceVariant`): `.name`.
+    Variant { from: usize, name: usize, to: usize },
     /// A container: nothing.
     List,
     /// A container element: `.E`, unless `shown` is false (an element of a named type in
@@ -531,6 +665,193 @@ enum Frame {
     Type(&'static str),
 }
 
+/// NCBI's object stack of a document (`CObjectStack`): the root's type and the frames open, the
+/// names of the members and variants in one buffer. `Traced` keeps it for the documents that it
+/// follows; NCBI's JSON stream (`json::JsonEncoder`) rebuilds it from its bytes at its throw at a
+/// NaN or an infinity (`json::JsonThrow`), which any real of any document can meet.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ObjectStack {
+    root: String,
+    frames: Vec<Frame>,
+    names: String,
+}
+
+impl ObjectStack {
+    /// The document's type, the root of the stack.
+    pub(crate) fn set_root(&mut self, type_name: &str) {
+        self.root.clear();
+        self.root.push_str(type_name);
+    }
+
+    /// A member entered (`Frame::Named`).
+    pub(crate) fn push_named(&mut self, name: &str) {
+        let from = self.names.len();
+        self.names.push_str(name);
+        self.frames.push(Frame::Named {
+            from,
+            to: self.names.len(),
+        });
+    }
+
+    /// A SEQUENCE value of the type `type_name` entered (`Frame::Class`).
+    fn push_class(&mut self, type_name: &str) {
+        let from = self.names.len();
+        self.names.push_str(type_name);
+        self.frames.push(Frame::Class {
+            from,
+            to: self.names.len(),
+        });
+    }
+
+    /// The variant `name` of a CHOICE value of the type `choice` entered (`Frame::Variant`).
+    fn push_variant(&mut self, choice: &str, name: &str) {
+        let from = self.names.len();
+        self.names.push_str(choice);
+        let name_from = self.names.len();
+        self.names.push_str(name);
+        self.frames.push(Frame::Variant {
+            from,
+            name: name_from,
+            to: self.names.len(),
+        });
+    }
+
+    /// A container entered.
+    pub(crate) fn push_list(&mut self) {
+        self.frames.push(Frame::List);
+    }
+
+    /// A named type that is neither a SEQUENCE nor a CHOICE entered (`Frame::Type`).
+    fn push_type(&mut self, type_name: &'static str) {
+        self.frames.push(Frame::Type(type_name));
+    }
+
+    /// The next element of the container: the open element's frame left, the element's pushed.
+    pub(crate) fn element(&mut self) {
+        self.end_element();
+        self.frames.push(Frame::Element { shown: true });
+    }
+
+    /// `EndContainerElement` of the open element, if any.
+    pub(crate) fn end_element(&mut self) {
+        if matches!(self.frames.last(), Some(Frame::Element { .. })) {
+            self.frames.pop();
+        }
+    }
+
+    /// The innermost frame left.
+    pub(crate) fn pop(&mut self) {
+        if let Some(
+            Frame::Named { from, .. } | Frame::Class { from, .. } | Frame::Variant { from, .. },
+        ) = self.frames.pop()
+        {
+            self.names.truncate(from);
+        }
+    }
+
+    /// The open element has no frame in NCBI's XML stream (`Traced::name_element`).
+    fn hide_element(&mut self) {
+        if let Some(Frame::Element { shown }) = self.frames.last_mut() {
+            *shown = false;
+        }
+    }
+
+    /// Whether the innermost frame is an element's that the trace shows.
+    fn shows_element(&self) -> bool {
+        matches!(self.frames.last(), Some(Frame::Element { shown: true }))
+    }
+
+    /// `CObjectStack::GetStackTraceASN` of the frames (`object_stack_trace`).
+    pub(crate) fn stack_trace(&self) -> String {
+        object_stack_trace(
+            &self.root,
+            self.frames.iter().filter_map(|frame| match *frame {
+                Frame::Named { from, to } | Frame::Variant { name: from, to, .. } => {
+                    Some(StackStep::Member(&self.names[from..to]))
+                }
+                Frame::Element { shown: true } => Some(StackStep::Element),
+                Frame::Element { shown: false }
+                | Frame::List
+                | Frame::Type(_)
+                | Frame::Class { .. } => None,
+            }),
+        )
+    }
+
+    // NCBI reference (598d8ae6): c++/src/serial/objostrxml.cpp:1211-1227
+    // NCBI reference (598d8ae6): c++/src/serial/objostrxml.cpp:1366-1376
+    /// `GetFrameName()` of the root's frame and of each frame open, outermost first. NCBI's XML
+    /// stream (`xml`) pushes no frame for a container of LOSAT's types (an anonymous SET OF or
+    /// SEQUENCE OF: its named lists are the types of `begin_named`) nor for an element of a named
+    /// type, and a frame for each named type of `begin_named`; the ASN.1 text and binary streams
+    /// and the JSON stream the reverse.
+    pub(crate) fn frame_names(&self, xml: bool) -> Vec<String> {
+        use super::object_frame::{frame_name, FrameKind};
+        std::iter::once(frame_name(FrameKind::Named, Some(&self.root), None))
+            .chain(self.frames.iter().filter_map(|frame| match *frame {
+                Frame::Named { from, to } | Frame::Variant { name: from, to, .. } => Some(
+                    frame_name(FrameKind::ClassMember, None, Some(&self.names[from..to])),
+                ),
+                Frame::Class { .. } => None,
+                Frame::List => (!xml).then(|| frame_name(FrameKind::Array, None, None)),
+                Frame::Element { shown } => {
+                    (!xml || shown).then(|| frame_name(FrameKind::ArrayElement, None, None))
+                }
+                Frame::Type(name) => xml.then(|| frame_name(FrameKind::Named, Some(name), None)),
+            }))
+            .map(str::to_string)
+            .collect()
+    }
+
+    // NCBI reference (598d8ae6): c++/include/serial/impl/objstack.hpp:201-214
+    // NCBI reference (598d8ae6): c++/src/serial/objstack.cpp:366-381
+    /// `error`, an exception other than a `CSerialException`, as it leaves NCBI's writer of the
+    /// stream `stream`: `END_OBJECT_FRAME`'s `NCBI_RETHROW_SAME` with `GetFrameInfo()` at each
+    /// frame open, innermost first, then the root's (`write_frame_site`); `None` for a stream
+    /// whose frames LOSAT does not place. A container's frames name no type: the container of a
+    /// member is anonymous, and its elements on the way to a delayed member are objects held by
+    /// `CRef<>`s, whose pointer type has no name (NCBI BLAST+ 2.17.0, line RG-F3 item O-2 probe 1).
+    fn rethrown(
+        &self,
+        stream: Stream,
+        mut error: crate::ncbi_exception::NcbiException,
+    ) -> Option<crate::ncbi_exception::NcbiException> {
+        use super::object_frame::{frame_info, FrameKind};
+        let through = |error: crate::ncbi_exception::NcbiException,
+                       kind: FrameKind,
+                       type_name: Option<&str>,
+                       member: Option<&str>| {
+            write_frame_site(stream, kind).map(|(file, line, function)| {
+                error.rethrow_same(file, line, function, frame_info(kind, type_name, member))
+            })
+        };
+        let names = self.names.as_str();
+        for frame in self.frames.iter().rev() {
+            error = match *frame {
+                Frame::Named { from, to } => {
+                    through(error, FrameKind::ClassMember, None, Some(&names[from..to]))?
+                }
+                Frame::Class { from, to } => {
+                    through(error, FrameKind::Class, Some(&names[from..to]), None)?
+                }
+                Frame::Variant { from, name, to } => {
+                    let error = through(
+                        error,
+                        FrameKind::ChoiceVariant,
+                        None,
+                        Some(&names[name..to]),
+                    )?;
+                    through(error, FrameKind::Choice, Some(&names[from..name]), None)?
+                }
+                Frame::List => through(error, FrameKind::Array, Some(""), None)?,
+                Frame::Element { .. } => through(error, FrameKind::ArrayElement, Some(""), None)?,
+                Frame::Type(_) => error,
+            };
+        }
+        through(error, FrameKind::Named, Some(&self.root), None)
+    }
+}
+
 /// The encoder `E` (ASN.1 text, ASN.1 binary, or XML in the archive's object mode, whose
 /// `variant_string_list` is the trait's sequence of calls; not the standard-XML mode of outfmt
 /// 14 / 16, which writes it otherwise) with NCBI's object stack, for the posts of the bytes that
@@ -539,8 +860,9 @@ enum Frame {
 /// before they write, `report::archive`; the mask writers, the Seq-annots of outfmt 8 and 9
 /// (`seqalign::write_query_to`) and psiblast's PSSM file (`pssm::asn_text_posting`) write a
 /// document again when the first writing reported `SerialError::NonVisibleChar`); it writes the
-/// strings with `visible_str_replacing`. The encoders by themselves keep no stack and replace nothing, so that
-/// the documents without such a byte are written as before.
+/// strings with `visible_str_replacing`. The encoders by themselves replace nothing and keep no
+/// stack (the JSON stream rebuilds its stack from its bytes at its throw, `json::JsonThrow`), so
+/// that the documents without such a byte are written as before.
 ///
 /// The positions count from the document's start: `flush_to` counts the bytes that it hands on
 /// (the bytes for the binary stream, the ends of line for the text and XML streams), and `base`
@@ -566,21 +888,21 @@ pub struct Traced<E, P = fn(&ReplacedChar) -> std::io::Result<()>> {
     /// The bytes and the ends of line of the encoder's buffer that `flush_to` handed on.
     flushed_bytes: u64,
     flushed_lines: u64,
-    root: String,
-    frames: Vec<Frame>,
+    stack: ObjectStack,
     /// NCBI's output buffer of the document (`E::STREAM`).
     buffer: Option<OutBuffer>,
     /// The bytes of the document handed on.
     handed: u64,
+    /// The first of `pieces` that `hand_to` has not passed, and the bytes of the pieces before it:
+    /// each call starts there, so a document handed on in many calls is read once.
+    next_piece: (usize, u64),
     /// The bytes at the start of `inner.held()` that precede the document (`Encoder::held`).
     foreign: usize,
     posted: Vec<Posted>,
     post: Option<P>,
-    /// NCBI's throw at an element that holds no object (`null_element`), after which nothing is
-    /// written.
-    thrown: Option<Box<NullElement>>,
-    /// What NCBI's buffer had written when the last member started (`delayed_posts`).
-    member_written: u64,
+    /// NCBI's throw (`Thrown`: at an element that holds no object, `null_element`, or at a delay
+    /// buffer whose read failed, `delayed_read_failed`), after which nothing is written.
+    thrown: Option<Box<Thrown>>,
 }
 
 /// The empty string of the XML stream's messages.
@@ -599,7 +921,7 @@ impl std::io::Write for Counted<'_> {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         let written = self.sink.write(buf)?;
         self.bytes += written as u64;
-        self.lines += buf[..written].iter().filter(|&&byte| byte == b'\n').count() as u64;
+        self.lines += count_byte(&buf[..written], b'\n') as u64;
         Ok(written)
     }
 
@@ -618,14 +940,13 @@ impl<E: Encoder> Traced<E> {
             xml: false,
             flushed_bytes: 0,
             flushed_lines: 0,
-            root: String::new(),
-            frames: Vec::new(),
+            stack: ObjectStack::default(),
             buffer: E::STREAM.map(OutBuffer::new),
             handed: 0,
+            next_piece: (0, 0),
             posted: Vec::new(),
             post: None,
             thrown: None,
-            member_written: 0,
         }
     }
 
@@ -649,15 +970,14 @@ impl<E: Encoder> Traced<E> {
             xml: self.xml,
             flushed_bytes: self.flushed_bytes,
             flushed_lines: self.flushed_lines,
-            root: self.root,
-            frames: self.frames,
+            stack: self.stack,
             buffer: self.buffer,
             handed: self.handed,
+            next_piece: self.next_piece,
             foreign: self.foreign,
             posted: self.posted,
             post: Some(post),
             thrown: self.thrown,
-            member_written: self.member_written,
         }
     }
 }
@@ -695,30 +1015,17 @@ pub(crate) fn object_stack_trace<'a>(
 }
 
 impl<E: Encoder, P> Traced<E, P> {
-    /// `CObjectStack::GetStackTraceASN` of the frames (`object_stack_trace`).
+    /// `CObjectStack::GetStackTraceASN` of the frames (`ObjectStack::stack_trace`).
     pub fn stack_trace(&self) -> String {
-        object_stack_trace(
-            &self.root,
-            self.frames.iter().filter_map(|frame| match frame {
-                Frame::Named(name) => Some(StackStep::Member(name)),
-                Frame::Element { shown: true } => Some(StackStep::Element),
-                Frame::Element { shown: false } | Frame::List | Frame::Type(_) => None,
-            }),
-        )
+        self.stack.stack_trace()
     }
 
     /// The writes of NCBI's buffer of the document to its output so far (`OutBuffer::pieces`):
     /// NCBI's insertions of it into its output stream with the bytes left behind in the buffer;
-    /// none for a stream without a model of its buffer.
+    /// none for a stream without a model of its buffer. A streaming `Traced` (`posting`) drops
+    /// pieces as `flush_to` and `hand_before_throw` hand them on, keeping bounded memory.
     pub fn pieces(&self) -> &[BufferPiece] {
         self.buffer.as_ref().map_or(&[], OutBuffer::pieces)
-    }
-
-    /// The byte sizes of [`Self::pieces`], in order (`OutBuffer::piece_sizes`).
-    pub fn piece_sizes(&self) -> Vec<usize> {
-        self.buffer
-            .as_ref()
-            .map_or_else(Vec::new, OutBuffer::piece_sizes)
     }
 
     /// The stream's position at the first of those writes (`OutBuffer::first_write`).
@@ -732,32 +1039,15 @@ impl<E: Encoder, P> Traced<E, P> {
         self.inner.held().len()
     }
 
-    /// NCBI's throw at an element that holds no object (`null_element`), if the document met one.
-    pub fn take_thrown(&mut self) -> Option<Box<NullElement>> {
+    /// NCBI's throw (`Thrown`), if the document met one.
+    pub fn take_thrown(&mut self) -> Option<Box<Thrown>> {
         self.thrown.take()
     }
 
-    // NCBI reference (598d8ae6): c++/src/serial/objostrxml.cpp:1211-1227
-    // NCBI reference (598d8ae6): c++/src/serial/objostrxml.cpp:1366-1376
     /// `GetFrameName()` of the root's frame and of each frame open, outermost first
-    /// (`NullElement::frames`). NCBI's XML stream pushes no frame for a container of LOSAT's types
-    /// (an anonymous SET OF or SEQUENCE OF: its named lists are the types of `begin_named`) nor
-    /// for an element of a named type, and a frame for each named type of `begin_named`; the
-    /// ASN.1 text and binary streams the reverse.
+    /// (`NullElement::frames`; `ObjectStack::frame_names` of NCBI's XML stream or of the others).
     fn frame_names(&self) -> Vec<String> {
-        use super::object_frame::{frame_name, FrameKind};
-        let xml = self.xml;
-        std::iter::once(frame_name(FrameKind::Named, Some(&self.root), None))
-            .chain(self.frames.iter().filter_map(|frame| match frame {
-                Frame::Named(name) => Some(frame_name(FrameKind::ClassMember, None, Some(name))),
-                Frame::List => (!xml).then(|| frame_name(FrameKind::Array, None, None)),
-                Frame::Element { shown } => {
-                    (!xml || *shown).then(|| frame_name(FrameKind::ArrayElement, None, None))
-                }
-                Frame::Type(name) => xml.then(|| frame_name(FrameKind::Named, Some(name), None)),
-            }))
-            .map(str::to_string)
-            .collect()
+        self.stack.frame_names(self.xml)
     }
 
     /// The bytes replaced so far (`ReplacedChar`) and not posted, which it forgets.
@@ -773,13 +1063,6 @@ impl<E: Encoder, P> Traced<E, P> {
         std::mem::take(&mut self.posted)
     }
 
-    /// `EndContainerElement` of the open element, if any.
-    fn end_element(&mut self) {
-        if matches!(self.frames.last(), Some(Frame::Element { .. })) {
-            self.frames.pop();
-        }
-    }
-
     /// The value of the element just opened starts with the named type `type_name`: NCBI's
     /// XML stream has no element frame for it.
     ///
@@ -789,9 +1072,7 @@ impl<E: Encoder, P> Traced<E, P> {
     /// `xml::anonymous_type`) has no name, so its element keeps its frame.
     fn name_element(&mut self, type_name: &str) {
         if self.xml && !type_name.is_empty() && !super::xml::anonymous_type(type_name) {
-            if let Some(Frame::Element { shown }) = self.frames.last_mut() {
-                *shown = false;
-            }
+            self.stack.hide_element();
         }
     }
 }
@@ -803,48 +1084,99 @@ impl<E: Encoder, P> Traced<E, P> {
         if self.thrown.is_some() {
             return;
         }
-        let before = self.inner.held().len();
-        let last = self.inner.held().last().copied();
+        let held = self.inner.held();
+        let (before, last) = (held.len(), Self::byte_before(held, piece));
         write(&mut self.inner);
-        self.follow(piece, before, last, &[]);
+        if !self.follow_in_room(piece, before, last) {
+            self.follow(piece, before, last, &[], &mut Vec::new());
+        }
+    }
+
+    /// The byte before a call of `piece` (the last of `held`), which `start` compares after the
+    /// call: for a call that may change it (`Stream::changes_byte_before`), and under
+    /// debug_assertions for every call (`start`'s guard).
+    #[inline(always)]
+    fn byte_before(held: &[u8], piece: Piece) -> Option<u8> {
+        if cfg!(debug_assertions)
+            || E::STREAM.is_some_and(|stream| stream.changes_byte_before(piece))
+        {
+            held.last().copied()
+        } else {
+            None
+        }
+    }
+
+    /// Where the bytes of a call of `piece` start in `held` after it: at `before`, the bytes held
+    /// before the call, or at the byte before them, whose value `last` the call changed (XML's
+    /// `value` attribute replaces the `>` that ended the bytes before the call,
+    /// `OpenTagEndBack`; a string's wrap may insert its end of line before its opening `"`).
+    #[inline(always)]
+    fn start(held: &[u8], piece: Piece, before: usize, last: Option<u8>) -> usize {
+        let changed = before > 0 && held.get(before - 1).copied() != last;
+        if E::STREAM.is_some_and(|stream| stream.changes_byte_before(piece)) {
+            if changed {
+                return before - 1;
+            }
+        } else {
+            debug_assert!(!changed, "{piece:?} changed the byte before it");
+        }
+        before
+    }
+
+    /// `follow` of a call without posts in the common case, inline: the call's bytes start at
+    /// `before` and end inside the room of NCBI's buffer (`out_buffer::OutBuffer::add_in_room`,
+    /// `put`'s first test). Whether it followed the call; else `follow` does. Without a model of
+    /// the buffer there is nothing to follow.
+    #[inline(always)]
+    fn follow_in_room(&mut self, piece: Piece, before: usize, last: Option<u8>) -> bool {
+        let Some(buffer) = self.buffer.as_mut() else {
+            return true;
+        };
+        let held = self.inner.held();
+        Self::start(held, piece, before, last) == before
+            && buffer.add_in_room(piece, &held[before..])
     }
 
     /// The buffer calls of the bytes that `inner` wrote after `before` held bytes, whose last
     /// was `last` (`out_buffer::OutBuffer::put`); what NCBI had written at each of `posts` (the
-    /// offsets of `held` where NCBI posts).
+    /// offsets of `held` where NCBI posts) in `written`.
+    #[inline(never)]
     fn follow(
         &mut self,
         piece: Piece,
         before: usize,
         last: Option<u8>,
         posts: &[usize],
-    ) -> Vec<u64> {
-        let mut written = Vec::new();
+        written: &mut Vec<u64>,
+    ) {
         let Some(buffer) = self.buffer.as_mut() else {
             written.resize(posts.len(), 0);
-            return written;
+            return;
         };
         let held = self.inner.held();
-        // XML's `value` attribute replaces the `>` that ended the bytes before the call
-        // (`OpenTagEndBack`); a string's wrap inserts its end of line after them.
-        let start = if before > 0 && held.get(before - 1).copied() != last {
-            before - 1
+        let start = Self::start(held, piece, before, last);
+        if posts.is_empty() {
+            buffer.put(piece, &held[start..], &[], written);
         } else {
-            before
-        };
-        let offsets: Vec<usize> = posts.iter().map(|&at| at - start).collect();
-        buffer.put(piece, &held[start..], &offsets, &mut written);
+            let offsets: Vec<usize> = posts.iter().map(|&at| at - start).collect();
+            buffer.put(piece, &held[start..], &offsets, written);
+        }
         let byte_block_from = buffer.byte_block_from();
-        let has_byte_block = byte_block_from < buffer.pieces().len();
-        if has_byte_block {
-            let trace = self.stack_trace();
-            if let Some(buffer) = self.buffer.as_mut() {
-                for bp in &mut buffer.pieces_mut()[byte_block_from..] {
-                    bp.byte_block_trace = Some(trace.clone());
-                }
+        if byte_block_from < buffer.pieces().len() {
+            self.trace_byte_block(byte_block_from);
+        }
+    }
+
+    /// The stack trace on the pieces from `from` on, which NCBI's buffer wrote inside a
+    /// constructed `ByteBlock` (`BufferPiece::byte_block_trace`).
+    #[cold]
+    fn trace_byte_block(&mut self, from: usize) {
+        let trace = self.stack_trace();
+        if let Some(buffer) = self.buffer.as_mut() {
+            for bp in &mut buffer.pieces_mut()[from..] {
+                bp.byte_block_trace = Some(trace.clone());
             }
         }
-        written
     }
 
     /// A string written by `write`: the bytes that `inner` replaced in it, with the stack trace,
@@ -853,15 +1185,31 @@ impl<E: Encoder, P> Traced<E, P> {
         if self.thrown.is_some() {
             return;
         }
-        let before = self.inner.held().len();
-        let last = self.inner.held().last().copied();
+        let held = self.inner.held();
+        let (before, last) = (held.len(), Self::byte_before(held, Piece::Str));
         write(&mut self.inner);
         let replaced = self.inner.take_replaced();
-        let posts: Vec<usize> = replaced.iter().map(|byte| byte.at).collect();
-        let written = self.follow(Piece::Str, before, last, &posts);
         if replaced.is_empty() {
+            if !self.follow_in_room(Piece::Str, before, last) {
+                self.follow(Piece::Str, before, last, &[], &mut Vec::new());
+            }
             return;
         }
+        self.follow_replaced(string, before, last, replaced);
+    }
+
+    /// `string`'s call that replaced bytes (`replaced`), followed with its posts.
+    #[inline(never)]
+    fn follow_replaced(
+        &mut self,
+        string: &[u8],
+        before: usize,
+        last: Option<u8>,
+        replaced: Vec<Replaced>,
+    ) {
+        let posts: Vec<usize> = replaced.iter().map(|byte| byte.at).collect();
+        let mut written = Vec::new();
+        self.follow(Piece::Str, before, last, &posts, &mut written);
         let trace = self.stack_trace();
         let shared: std::sync::Arc<[u8]> = std::sync::Arc::from(string);
         for (byte, written) in replaced.into_iter().zip(written) {
@@ -887,42 +1235,136 @@ impl<E: Encoder, P> Traced<E, P> {
         }
     }
 
+    /// Hands on NCBI's writes of its buffer of the document that end at or before `at` (bytes from
+    /// its start), where NCBI's JSON stream threw at a NaN or an infinity (`json::JsonThrow::at`,
+    /// which posts no replaced byte): each by itself, as `hand_to` does; the bytes after the last
+    /// of them stay in the buffer (`flush_before_throw`).
+    pub(crate) fn hand_before_throw(
+        &mut self,
+        sink: &mut dyn std::io::Write,
+        at: usize,
+    ) -> std::io::Result<()> {
+        debug_assert!(
+            self.posted.is_empty(),
+            "a JSON document posts no replaced byte"
+        );
+        let mut done = 0;
+        let handed = self.hand_pieces_before_throw(sink, at as u64, &mut done);
+        self.drop_handed(done);
+        handed
+    }
+
+    /// `hand_before_throw`'s per-piece hand-ons, adding the bytes handed on from `held` to `done`.
+    fn hand_pieces_before_throw(
+        &mut self,
+        sink: &mut dyn std::io::Write,
+        at: u64,
+        done: &mut usize,
+    ) -> std::io::Result<()> {
+        while let Some(piece) = self.pieces().get(self.next_piece.0) {
+            let end = self.next_piece.1 + piece.size as u64;
+            if end > at {
+                break;
+            }
+            if end > self.handed {
+                self.hand_on(sink, end, done)?;
+            }
+            self.next_piece = (self.next_piece.0 + 1, end);
+        }
+        Ok(())
+    }
+
+    // NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:522-530
+    /// After `hand_before_throw`: the bytes that NCBI's buffer holds before `at`, in one write
+    /// (`ThrowError1`'s `DefaultFlush`); nothing of the bytes after.
+    pub(crate) fn flush_before_throw(
+        &mut self,
+        sink: &mut dyn std::io::Write,
+        at: usize,
+    ) -> std::io::Result<()> {
+        self.hand_piece(sink, at as u64)
+    }
+
     /// Hands on the bytes of the document up to `target` (bytes from its start).
     /// Each of NCBI's writes of its buffer (`pieces`) is handed on by itself: one insertion of
-    /// NCBI's into the report's stream (`ostream::ReportStream`).
+    /// NCBI's into the report's stream (`ostream::ReportStream`). The encoder drops the bytes
+    /// handed on once, also when a hand-on fails (those of the pieces before it).
     fn hand_to(&mut self, sink: &mut dyn std::io::Write, target: u64) -> std::io::Result<()> {
-        let mut end = 0u64;
-        let ends: Vec<u64> = self
-            .pieces()
-            .iter()
-            .map(|piece| {
-                end += piece.size as u64;
-                end
-            })
-            .filter(|&end| end > self.handed && end < target)
-            .collect();
-        for end in ends {
-            self.hand_piece(sink, end)?;
+        let mut done = 0;
+        let handed = self.hand_pieces_to(sink, target, &mut done);
+        self.drop_handed(done);
+        handed
+    }
+
+    // NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:880-898
+    /// `hand_to`'s hand-ons, which add the bytes of `held` that they hand on to `done`.
+    fn hand_pieces_to(
+        &mut self,
+        sink: &mut dyn std::io::Write,
+        target: u64,
+        done: &mut usize,
+    ) -> std::io::Result<()> {
+        while let Some(piece) = self.pieces().get(self.next_piece.0) {
+            let end = self.next_piece.1 + piece.size as u64;
+            if end > target {
+                break;
+            }
+            if end > self.handed {
+                self.hand_on(sink, end, done)?;
+            }
+            self.next_piece = (self.next_piece.0 + 1, end);
         }
-        self.hand_piece(sink, target)
+        self.hand_on(sink, target, done)
     }
 
     /// Hands on the bytes of the document up to `target`, in one hand-on.
     fn hand_piece(&mut self, sink: &mut dyn std::io::Write, target: u64) -> std::io::Result<()> {
+        let mut done = 0;
+        let handed = self.hand_on(sink, target, &mut done);
+        self.drop_handed(done);
+        handed
+    }
+
+    /// One hand-on of the bytes of the document up to `target`: the bytes of `held` after the
+    /// `done` that this call of `hand_to` or `hand_piece` handed on before, which it adds.
+    fn hand_on(
+        &mut self,
+        sink: &mut dyn std::io::Write,
+        target: u64,
+        done: &mut usize,
+    ) -> std::io::Result<()> {
         if target > self.handed {
             let count = (target - self.handed) as usize + std::mem::take(&mut self.foreign);
+            let held = &self.inner.held()[*done..];
             // NCBI's buffer never writes more than the encoder holds: a larger count is a model
             // (`out_buffer`) that drifted from the encoder.
             debug_assert!(
-                count <= self.inner.held().len(),
+                count <= held.len(),
                 "Traced hands on {count} bytes of the {} held",
-                self.inner.held().len()
+                held.len()
             );
-            let count = count.min(self.inner.held().len());
-            self.inner.hand_on(sink, count)?;
+            let count = count.min(held.len());
+            sink.write_all(&held[..count])?;
+            *done += count;
             self.handed = target;
         }
         Ok(())
+    }
+
+    // NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:880-898
+    /// The encoder drops the `done` bytes that it held and `hand_on` handed on; a streaming
+    /// `Traced` (`posting`) also drops the `OutBuffer` pieces already handed on so long documents
+    /// stay in bounded memory.
+    fn drop_handed(&mut self, done: usize) {
+        if done > 0 {
+            self.inner.drop_held(done);
+        }
+        if self.post.is_some() && self.next_piece.0 > 0 {
+            if let Some(buffer) = self.buffer.as_mut() {
+                buffer.drop_pieces(self.next_piece.0);
+            }
+            self.next_piece.0 = 0;
+        }
     }
 }
 
@@ -934,7 +1376,7 @@ impl<E: Encoder, P: FnMut(&ReplacedChar) -> std::io::Result<()>> Encoder for Tra
         self.inner.data_format()
     }
     fn begin_document(&mut self, type_name: &str) {
-        self.root = type_name.to_string();
+        self.stack.set_root(type_name);
         self.call(Piece::Header, |inner| inner.begin_document(type_name));
     }
     fn end_document(&mut self) {
@@ -942,51 +1384,51 @@ impl<E: Encoder, P: FnMut(&ReplacedChar) -> std::io::Result<()>> Encoder for Tra
     }
     fn begin_sequence(&mut self, type_name: &str) {
         self.name_element(type_name);
+        self.stack.push_class(type_name);
         self.call(Piece::Markup, |inner| inner.begin_sequence(type_name));
     }
     fn end_sequence(&mut self) {
         self.call(Piece::Markup, |inner| inner.end_sequence());
+        self.stack.pop();
     }
     fn begin_named(&mut self, type_name: &'static str) {
         self.name_element(type_name);
-        self.frames.push(Frame::Type(type_name));
+        self.stack.push_type(type_name);
         self.call(Piece::Markup, |inner| inner.begin_named(type_name));
     }
     fn end_named(&mut self) {
         self.call(Piece::Markup, |inner| inner.end_named());
-        self.frames.pop();
+        self.stack.pop();
     }
     fn member(&mut self, name: &str, tag: u8) {
-        self.member_written = self.buffer.as_ref().map_or(0, OutBuffer::written);
-        self.frames.push(Frame::Named(name.to_string()));
+        self.stack.push_named(name);
         self.call(Piece::Markup, |inner| inner.member(name, tag));
     }
     fn end_member(&mut self) {
         self.call(Piece::Markup, |inner| inner.end_member());
-        self.frames.pop();
+        self.stack.pop();
     }
     fn begin_list(&mut self, set: bool) {
-        self.frames.push(Frame::List);
+        self.stack.push_list();
         self.call(Piece::Markup, |inner| inner.begin_list(set));
     }
     fn element(&mut self) {
-        self.end_element();
-        self.frames.push(Frame::Element { shown: true });
+        self.stack.element();
         self.call(Piece::Markup, |inner| inner.element());
     }
     fn end_list(&mut self) {
-        self.end_element();
-        self.frames.pop();
+        self.stack.end_element();
+        self.stack.pop();
         self.call(Piece::Markup, |inner| inner.end_list());
     }
     fn variant(&mut self, type_name: &str, name: &str, tag: u8) {
         self.name_element(type_name);
-        self.frames.push(Frame::Named(name.to_string()));
+        self.stack.push_variant(type_name, name);
         self.call(Piece::Markup, |inner| inner.variant(type_name, name, tag));
     }
     fn end_variant(&mut self) {
         self.call(Piece::Markup, |inner| inner.end_variant());
-        self.frames.pop();
+        self.stack.pop();
     }
     fn int(&mut self, value: i32) {
         self.call(Piece::Number, |inner| inner.int(value));
@@ -1027,6 +1469,38 @@ impl<E: Encoder, P: FnMut(&ReplacedChar) -> std::io::Result<()>> Encoder for Tra
     fn unread_delayed(&mut self) {
         self.call(Piece::Raw, |inner| inner.unread_delayed());
     }
+    /// NCBI's exception of the read (`DelayedReadError`) as it leaves the writer's frames open
+    /// (the member's own frame is not, `Encoder::delayed_read_failed`): a `CSerialException`
+    /// with the name of each (`frame_names`, as `NullElement::exception`), another exception
+    /// rethrown at each (`ObjectStack::rethrown`); the bytes held are those NCBI's stream wrote before, and the
+    /// calls after it write nothing (`call`, `string`). Where LOSAT does not place the frames (the
+    /// XML stream and an exception other than a `CSerialException`), the member is not written
+    /// (`unread_delayed`).
+    fn delayed_read_failed(&mut self, error: &DelayedReadError) {
+        if self.thrown.is_some() {
+            return;
+        }
+        let stream = E::STREAM.filter(|stream| *stream != Stream::Json);
+        let exception = match (stream, error) {
+            (Some(_), DelayedReadError::Serial(exception)) => {
+                let mut exception = exception.clone();
+                let names = self.frame_names();
+                let names: Vec<&str> = names.iter().rev().map(String::as_str).collect();
+                exception.add_frame_infos(&names);
+                Some(exception)
+            }
+            (Some(stream), DelayedReadError::Other(exception)) => {
+                self.stack.rethrown(stream, exception.clone())
+            }
+            (None, _) => None,
+        };
+        let Some(exception) = exception else {
+            self.unread_delayed();
+            return;
+        };
+        self.inner.delayed_read_failed(error);
+        self.thrown = Some(Box::new(Thrown::DelayedRead(exception)));
+    }
     /// NCBI's `WriteContainer` at an element that holds no object: the element's frame (pushed
     /// before NCBI's loop over the elements; none in NCBI's XML stream for an element of a named
     /// type, `name_element`), then NCBI's throw (`NullElement`) where the stream stands; the
@@ -1037,10 +1511,9 @@ impl<E: Encoder, P: FnMut(&ReplacedChar) -> std::io::Result<()>> Encoder for Tra
         if self.thrown.is_some() {
             return;
         }
-        self.end_element();
-        self.frames.push(Frame::Element { shown: true });
+        self.stack.element();
         self.name_element(element_type);
-        let element_frame = matches!(self.frames.last(), Some(Frame::Element { shown: true }));
+        let element_frame = self.stack.shows_element();
         let position = self.inner.position();
         self.inner.null_element(element_type);
         let (Some(stream), Some(position)) =
@@ -1054,19 +1527,21 @@ impl<E: Encoder, P: FnMut(&ReplacedChar) -> std::io::Result<()>> Encoder for Tra
                 StreamPosition::Byte(self.flushed_bytes + offset - self.base)
             }
         };
-        self.thrown = Some(Box::new(NullElement {
+        self.thrown = Some(Box::new(Thrown::NullElement(NullElement {
             stream,
             element_frame,
             trace: self.stack_trace(),
             position,
             frames: self.frame_names(),
-        }));
+        })));
     }
+    /// The posts of the read, made before the member starts (`Encoder::delayed_posts`), after
+    /// what NCBI's buffer had written then.
     fn delayed_posts(&mut self, posts: &[ReplacedChar]) {
         if self.thrown.is_some() {
             return;
         }
-        let written = self.member_written;
+        let written = self.buffer.as_ref().map_or(0, OutBuffer::written);
         self.posted.extend(posts.iter().map(|replaced| Posted {
             written,
             replaced: replaced.clone(),

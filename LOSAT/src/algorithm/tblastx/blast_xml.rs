@@ -131,6 +131,7 @@ pub(crate) fn xml2_run(run: &TblastxReportRun<'_>) -> Xml2Run {
         query_gencode: Some(i32::from(run.args.query_gencode)),
         db_gencode: Some(i32::from(run.args.db_gencode)),
         program_type: None,
+        query_dropped: false,
     }
 }
 
@@ -157,14 +158,15 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
     // The name in LOSAT's refusals: the running application's.
     let program = args.app().name();
     let taxa = run.xml_taxa;
-    let (db_name, db_num, db_len, db_len_overflow) = match &run.database {
+    let (db_name, db_num, db_len, db_len_overflow, db_lines) = match &run.database {
         Some(database) => (
             database.name,
             database.pairwise.num_sequences,
             database.pairwise.total_letters,
             database.pairwise.total_letters_overflow,
+            database.pairwise.reopen_cerr.as_slice(),
         ),
-        None => (b"".as_slice(), 0, 0, false),
+        None => (b"".as_slice(), 0, 0, false, [].as_slice()),
     };
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2206-2243 (XML2
     // and JSON) and :2242-2243 (BLAST XML)
@@ -199,11 +201,12 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
         gap_extend,
         reward_penalty: None,
         filter: &filter,
+        pattern: None,
         db_num,
         db_len,
         db_len_overflow,
+        db_lines,
         positives: positives.as_ref(),
-        mask_char: b'X',
     };
     let queries = run.queries;
     let query_placements = &run.ranges.input.placements;
@@ -466,6 +469,7 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
                             // where the row runs backwards.
                             query_first: if plus { query_from - 1 } else { query_to - 1 },
                             query_step: if plus { 3 } else { -3 },
+                            blastn: false,
                             alignment_identities: identities,
                         })?;
                     }

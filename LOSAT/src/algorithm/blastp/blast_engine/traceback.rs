@@ -474,10 +474,11 @@ impl UngappedFinish<'_> {
 
 /// What a call's final hit lists read where a path other than blastp's composition-based redo
 /// (`redo_run::run_redo`) makes them (`search_call`): psiblast `-phi_pattern`'s traceback,
-/// rpsblast's lists, psiblast `-in_pssm`'s traceback (mode 0's, or its own position-based redo of
-/// modes 1 to 3), `-ungapped`'s finish and `-comp_based_stats 0`'s ordinary traceback. Each field
-/// is `search_call`'s value of the same name (`phi`: `phi_call`, `x_drop_final`:
-/// `x_drop_gapped_final`, `pool`: `blastp_parallel_pool`).
+/// rpsblast's lists, psiblast `-in_pssm` / rounds 2+'s traceback (mode 0's ordinary traceback, or
+/// the position-based redo of modes 1 to 3 and `-use_sw_tback`, the latter in
+/// `ResolvedBlastpArgs::sw_redo_in_oid_order`), `-ungapped`'s finish and `-comp_based_stats 0`'s
+/// ordinary traceback. Each field is `search_call`'s value of the same name (`phi`: `phi_call`,
+/// `x_drop_final`: `x_drop_gapped_final`, `pool`: `blastp_parallel_pool`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1478-1723
 /// `BLAST_ComputeTraceback_MT` takes RPS-BLAST's traceback, the redo (composition-based
@@ -486,12 +487,14 @@ impl UngappedFinish<'_> {
 pub(super) struct NonRedoTraceback<'a> {
     pub(super) phi: Option<&'a mut phi_hooks::PhiCall>,
     pub(super) args: &'a ResolvedBlastpArgs,
-    /// Whether the redo is not the call's traceback (`-comp_based_stats 0` without `sw_c0_redo`,
-    /// psiblast `-in_pssm`, rpsblast).
+    /// Whether `search_call`'s redo is not the call's traceback (`-comp_based_stats 0` without
+    /// `sw_c0_redo`, i.e. not `ResolvedBlastpArgs::sw_redo_in_oid_order`, or psiblast `-in_pssm` /
+    /// rounds 2+, or rpsblast).
     pub(super) ordinary_traceback: bool,
-    /// Whether `search_call`'s redo is the Smith-Waterman redo without composition adjustment
-    /// (`-comp_based_stats 0 -use_sw_tback` of a gapped search, item X4-c0: `sw_c0`), as
-    /// `search_call` decides it.
+    /// Whether `search_call`'s redo is the Smith-Waterman redo without composition adjustment in
+    /// batch OID order (`ResolvedBlastpArgs::sw_redo_in_oid_order` when `psi_search` is `None`:
+    /// `sw_c0`; psiblast `-in_pssm` / rounds 2+ redo in that order in `pssm_hooks::pssm_traceback`),
+    /// as `search_call` decides it.
     pub(super) sw_c0_redo: bool,
     pub(super) contexts: &'a [QueryContext],
     pub(super) total_query_span: i32,
@@ -506,6 +509,7 @@ pub(super) struct NonRedoTraceback<'a> {
     pub(super) sorts_results: bool,
     pub(super) query_batches: &'a [crate::blastinput::seq_range::RangedBatch],
     pub(super) query_batch_skipped: &'a [bool],
+    pub(super) listed_subjects: Option<&'a database::ListedSubjects>,
     pub(super) fetch_notes: &'a database::FetchNotes<'a>,
     pub(super) pool: &'a crate::utils::threading::SearchPool<'a>,
 }
@@ -536,8 +540,12 @@ impl NonRedoTraceback<'_> {
             // rpsblast: the RPS engine's final hit lists (`rps_hooks::rps_search`).
             Some(preliminary_hit_lists.iter_mut().map(Option::take).collect())
         } else if self.ordinary_traceback && self.args.psi_search.is_some() {
-            // psiblast `-in_pssm`: the PSSM's traceback (`pssm_hooks::pssm_traceback`: mode 0's, or
-            // the position-based redo of modes 1 to 3, `FetchNotes::pssm_redo`).
+            // psiblast `-in_pssm` / rounds 2+: the PSSM's traceback (`pssm_hooks::pssm_traceback`:
+            // mode 0's ordinary traceback, or the position-based redo of modes 1 to 3 and
+            // `-use_sw_tback`, `FetchNotes::pssm_redo`).
+            let fetch_excluded = self
+                .listed_subjects
+                .map_or(&[][..], |listed| listed.fetch_excluded.as_slice());
             Some(pssm_hooks::pssm_traceback(
                 self.args,
                 self.contexts,
@@ -551,7 +559,8 @@ impl NonRedoTraceback<'_> {
                 preliminary_hit_lists,
                 compact_hit_lists,
                 self.pool,
-                &|heaps: &[_]| self.fetch_notes.pssm_redo(heaps),
+                fetch_excluded,
+                self.fetch_notes,
                 self.sorts_results,
             )?)
         } else if self.args.ungapped {
@@ -594,6 +603,7 @@ impl NonRedoTraceback<'_> {
         } else {
             if self.sw_c0_redo {
                 redo_run::sw_matrix_check(
+                    self.args.app.ncbi_name(),
                     self.args.scoring.matrix,
                     self.query_batches,
                     self.query_batch_skipped,
@@ -753,6 +763,7 @@ fn final_hsp(
         num_positives,
         comp_adjustment_method: 0,
         seqalign_ends_from_ops: false,
+        engine_uncounted: false,
     }
 }
 

@@ -20,7 +20,7 @@ use crate::writedb::convert::{iupacna_high_byte, short_nucleotide_data, ShortNuc
 use crate::writedb::cout::{cout, Cout};
 use crate::writedb::deflines::{bioseq_deflines, first_org_taxid, BioseqDeflinesError};
 use crate::writedb::files::{make_short_name, DbVersion};
-use crate::writedb::ofstream::{OfStream, StreamBuf};
+use crate::writedb::ofstream::{end_at_closed_pipe, OfStream, StreamBuf};
 use crate::writedb::taxid_set::{TaxIdMapError, TaxIdSet};
 use crate::writedb::time::LocalTime;
 use crate::writedb::volume::Indices;
@@ -67,7 +67,8 @@ enum RunError {
     Failed(String),
     /// A write to `m_LogFile` or `cout` met a closed pipe where SIGPIPE ends NCBI's process
     /// outside Windows (`ncbi_app::files::ends_like_sigpipe`; PD-LOSAT-CLI-NONSEARCH-DIFFERENCES
-    /// exception 10): stop at once with exit status 0, no message and no destructor clean-up.
+    /// exception 10): stop at once with exit status 0, no message and no destructor clean-up,
+    /// the files' buffers losing what they hold (`RunError::closed_pipe`).
     ClosedPipe,
 }
 
@@ -78,6 +79,16 @@ fn unsupported(what: &str) -> String {
 }
 
 impl RunError {
+    /// The end at a write that met a closed pipe ([`RunError::ClosedPipe`]), where SIGPIPE ends
+    /// NCBI's process: from here the file buffers dropped (the database writer's volume files,
+    /// the RPS files, `-logfile`'s file) drop the bytes they hold, as NCBI's ended process loses
+    /// its streams' buffers (`writedb::ofstream::end_at_closed_pipe`; NCBI makeprofiledb 2.17.0,
+    /// line RG item T8c).
+    fn closed_pipe() -> Self {
+        end_at_closed_pipe();
+        RunError::ClosedPipe
+    }
+
     /// The text that the report of this error writes after "Error: " (NCBI's prefix and message,
     /// LOSAT's refusal), for a refusal that names it.
     fn text(&self) -> String {
@@ -178,7 +189,7 @@ impl From<WriteDbError> for RunError {
             WriteDbError::Io { path, source } => {
                 RunError::Failed(format!("{}: {source}", path.display()))
             }
-            WriteDbError::ClosedPipe => RunError::ClosedPipe,
+            WriteDbError::ClosedPipe => RunError::closed_pipe(),
         }
     }
 }
@@ -227,14 +238,14 @@ impl Params<'_> {
                 file.insert(line);
                 file.endl();
                 if file.rdbuf().closed_pipe() {
-                    return Err(RunError::ClosedPipe);
+                    return Err(RunError::closed_pipe());
                 }
             }
             None => {
                 self.stdout.insert(line);
                 self.stdout.endl();
                 if self.stdout.rdbuf().closed_pipe() {
-                    return Err(RunError::ClosedPipe);
+                    return Err(RunError::closed_pipe());
                 }
             }
         }
@@ -247,13 +258,13 @@ impl Params<'_> {
             Some(file) => {
                 file.insert(bytes);
                 if file.rdbuf().closed_pipe() {
-                    return Err(RunError::ClosedPipe);
+                    return Err(RunError::closed_pipe());
                 }
             }
             None => {
                 self.stdout.insert(bytes);
                 if self.stdout.rdbuf().closed_pipe() {
-                    return Err(RunError::ClosedPipe);
+                    return Err(RunError::closed_pipe());
                 }
             }
         }
@@ -267,14 +278,6 @@ impl Params<'_> {
             file.flush();
         }
         self.stdout.flush();
-    }
-
-    /// Discards any unflushed `-logfile` bytes without syncing when a closed pipe ends the run
-    /// where SIGPIPE ends NCBI's process (`OfStream::discard_unflushed`).
-    fn discard_log(&mut self) {
-        if let Some(file) = &mut self.log_file {
-            file.discard_unflushed();
-        }
     }
 }
 
@@ -364,7 +367,10 @@ fn init<'a>(
                 warnings.push(warning)
             });
         for warning in warnings {
-            let _ = post_seq_id_warning(&mut stdout, diag, &warning);
+            // A post that met a closed pipe ends the run there (exit status 0, `ncbi_app::run`).
+            if post_seq_id_warning(&mut stdout, diag, &warning).is_err() {
+                return Err(0);
+            }
         }
         match read {
             Ok(_) => {}
@@ -417,7 +423,9 @@ fn init<'a>(
 /// Runs `post` on `diag`, modelling `cerr`'s tie to `cout` (`cerr.tie()`): when diagnostics go to
 /// `cerr` (`diag.is_cerr()`), `stdout` (`cout`) is flushed first so standard output and standard
 /// error interleave in NCBI's order, and a closed pipe stops the run before the diagnostic line is
-/// written (`RunError::ClosedPipe`). Flushing an empty `cout` buffer writes nothing.
+/// written (`RunError::ClosedPipe`). Flushing an empty `cout` buffer writes nothing. A post to the
+/// file of `-logfile` that meets a closed pipe (`Diag::closed`) stops the run there too, as
+/// SIGPIPE ends NCBI's process at that write (line RG item T8d).
 // NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6476-6492,7570-7610
 fn post_diag(
     stdout: &mut Cout<'_>,
@@ -427,10 +435,13 @@ fn post_diag(
     if diag.is_cerr() {
         stdout.flush();
         if stdout.rdbuf().closed_pipe() {
-            return Err(RunError::ClosedPipe);
+            return Err(RunError::closed_pipe());
         }
     }
     post(diag);
+    if diag.closed() {
+        return Err(RunError::closed_pipe());
+    }
     Ok(())
 }
 
@@ -481,12 +492,9 @@ pub(super) fn run(
     let status = match status {
         Ok(status) => status,
         // A closed pipe ends the run where SIGPIPE ends NCBI's process: no message, no flush of
-        // buffered `-logfile` or `cout` bytes, and no `~CMakeProfileDBApp` clean-up
-        // (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10).
-        Err(RunError::ClosedPipe) => {
-            params.discard_log();
-            return 0;
-        }
+        // buffered `-logfile` or `cout` bytes (`RunError::closed_pipe`), and no
+        // `~CMakeProfileDBApp` clean-up (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10).
+        Err(RunError::ClosedPipe) => return 0,
         Err(_) => unreachable!("report handles every other RunError"),
     };
     destroy(&built, &params.out_db_name, params.op_mode);
@@ -572,12 +580,12 @@ fn destroy(built: &Built, out_db_name: &[u8], op_mode: OpMode) {
     };
     if !built.done {
         for name in &built.vol_names {
-            for extension in ["rps", "loo", "aux", "freq"] {
+            for extension in crate::seqdb::rps::RPS_EXTENSIONS {
                 remove(name, extension);
             }
             if op_mode == OpMode::Delta {
-                for extension in ["wcounts", "obsr"] {
-                    remove(name, extension);
+                for kind in crate::seqdb::rps::CDD_DELTA_FILES {
+                    remove(name, &kind.ext()[1..]);
                 }
             }
         }
@@ -765,6 +773,8 @@ fn create_alias_file(
         .map(|name| crate::seqdb::alias::base_name(name))
         .collect();
     let path = crate::seqdb::SearchPath::from_environment(settings.blastdb.as_deref());
+    // The new volumes carry no alias file id list: the open writes no line (`cerr`).
+    let mut cerr = Vec::new();
     let created = alias_file::create_alias_file(
         &params.out_db_name,
         &names,
@@ -773,6 +783,7 @@ fn create_alias_file(
         &params.title,
         FilterType::None,
         &path,
+        &mut cerr,
     );
     match created {
         Ok(line) => post_diag(&mut params.stdout, diag, |diag| diag.post_bytes(&line)),
@@ -879,7 +890,7 @@ fn post_writer(
         stdout.insert(&text);
         stdout.flush();
         if stdout.rdbuf().closed_pipe() {
-            return Err(RunError::ClosedPipe);
+            return Err(RunError::closed_pipe());
         }
     }
     Ok(())
@@ -946,8 +957,9 @@ fn make_vol(
             None => Ok(()),
         });
     if matches!(result, Err(RunError::ClosedPipe)) {
-        // SIGPIPE ended NCBI inside `AddSequence`: neither `output_db->Close()` nor the
-        // destructor runs.
+        // SIGPIPE ended NCBI inside the loop (`AddSequence`, a post that flushed `cout`): neither
+        // `output_db->Close()` nor a destructor runs, and the writer's and the RPS files' buffers
+        // lose what they hold (`RunError::closed_pipe`).
         return result;
     }
     // `output_db->Close()` after the loop, or the writer's destructor in the unwinding of an
@@ -968,8 +980,8 @@ fn make_vol(
     }
     if matches!(closed, Err(WriteDbError::ClosedPipe)) {
         // SIGPIPE ended NCBI inside `Close` -> `x_Publish`: neither volume close nor destructor
-        // clean-up runs.
-        return Err(RunError::ClosedPipe);
+        // clean-up runs (the writer has ended the run at the closed pipe).
+        return Err(RunError::closed_pipe());
     }
     post_writer(diag, &mut params.stdout, &mut output_db)?;
     match (result, closed) {
@@ -1248,7 +1260,7 @@ fn add_to_database(
     };
     let added = output_db.add_sequence_with_cout(bioseq, &mut params.stdout);
     if matches!(added, Err(WriteDbError::ClosedPipe)) {
-        return Err(RunError::ClosedPipe);
+        return Err(RunError::closed_pipe());
     }
     post_writer(diag, &mut params.stdout, output_db)?;
     added?;

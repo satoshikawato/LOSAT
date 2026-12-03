@@ -166,12 +166,14 @@ pub(crate) fn write_blastn_tabular(
             (!tab.unsearched.get(q_idx).copied().unwrap_or(false))
                 .then(|| blastn_hsp_count(hit_list)),
         )?;
-        if probe.is_some() {
-            writer.write_all(&buf)?;
-            buf.clear();
-        }
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1100-1108
+        // NCBI's formatter inserts the header and each row's fields into the stream as it prints
+        // them: inserted here as they are made, standard output's writes are NCBI's
+        // (`report::ostream`; a query's rows inserted at once would be one write of their whole
+        // blocks where NCBI writes each block as it fills).
+        writer.write_all(&buf)?;
+        buf.clear();
         let Some(hit_list) = hit_list else {
-            writer.write_all(&buf)?;
             // `~CBlastTabularInfo` of the query's report flushes the stream.
             writer.ncbi_flush()?;
             continue;
@@ -194,7 +196,7 @@ pub(crate) fn write_blastn_tabular(
             ) {
                 return Err(crate::report::tabular::run_end(
                     writer,
-                    &buf,
+                    &[],
                     &exception,
                     || {
                         if let Some(warnings) = warnings.as_deref_mut() {
@@ -261,8 +263,6 @@ pub(crate) fn write_blastn_tabular(
             if fetches {
                 if let Some(warnings) = warnings.as_deref_mut() {
                     if warnings.reads_with_texts(q_idx) {
-                        writer.write_all(&buf)?;
-                        buf.clear();
                         warnings.subject_read(q_idx, hsp_list.oid, &mut *writer)?;
                     }
                 }
@@ -272,7 +272,7 @@ pub(crate) fn write_blastn_tabular(
                 crate::blastinput::app::Program::Blastn,
                 first.num_ident,
             ) {
-                return Err(crate::report::tabular::run_end(writer, &buf, end, || {
+                return Err(crate::report::tabular::run_end(writer, &[], end, || {
                     if let Some(warnings) = warnings.as_deref_mut() {
                         warnings.end_run();
                     }
@@ -286,6 +286,17 @@ pub(crate) fn write_blastn_tabular(
                 query_length as i32,
             );
             for hsp in &hsp_list.hsps {
+                // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:839-842
+                // The row's read of the subject's definition line posts for the bytes of its
+                // title that NCBI replaces (`QueryWarnings::title_read`), before the texts of the
+                // row's lookups.
+                if let Some(warnings) = warnings.as_deref_mut().filter(|warnings| {
+                    table.title_posts(&subject, warnings.title_decodes(), hsp_list.oid)
+                }) {
+                    writer.write_all(&buf)?;
+                    buf.clear();
+                    warnings.title_read(hsp_list.oid, &mut *writer)?;
+                }
                 // The texts of the row's lookups of the taxonomy database (`x_SetTaxInfoAll`,
                 // `x_SetTaxInfo`) follow the rows before it.
                 if let (Some(names), Some(warnings), true) = (
@@ -295,8 +306,6 @@ pub(crate) fn write_blastn_tabular(
                 ) {
                     let text = names.row_messages(spec, subject.taxonomy);
                     if !text.is_empty() {
-                        writer.write_all(&buf)?;
-                        buf.clear();
                         writer.flush()?;
                         warnings.sink.write_all(&text)?;
                         warnings.sink.flush()?;
@@ -312,7 +321,7 @@ pub(crate) fn write_blastn_tabular(
                     {
                         return Err(crate::report::tabular::run_end(
                             writer,
-                            &buf,
+                            &[],
                             &exception,
                             || {
                                 if let Some(warnings) = warnings.as_deref_mut() {
@@ -341,9 +350,6 @@ pub(crate) fn write_blastn_tabular(
                         .rows
                         .then_some((query_row.as_slice(), subject_row.as_slice())),
                 );
-                if probe.is_some() {
-                    buf.clear();
-                }
                 // A row where NCBI has no result ends the run after the bytes before its stop.
                 if let Some(stop) =
                     table.row(&mut buf, &mut rows, &query, &subject, kept.as_ref(), &row)
@@ -365,15 +371,16 @@ pub(crate) fn write_blastn_tabular(
                 if let Some(probe) = probe.as_deref_mut() {
                     writer.flush()?;
                     probe.begin(hsp_index);
-                    writer.write_all(&buf)?;
+                }
+                writer.write_all(&buf)?;
+                buf.clear();
+                if let Some(probe) = probe.as_deref_mut() {
                     writer.flush()?;
                     probe.end(hsp_index);
-                    buf.clear();
                 }
                 hsp_index += 1;
             }
         }
-        writer.write_all(&buf)?;
         writer.ncbi_flush()?;
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2233-2236

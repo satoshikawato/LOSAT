@@ -16,8 +16,8 @@ use crate::utils::os_bytes::os_str_bytes;
 // query is a PSSM, searched with the PSSM's stages (`in_pssm.rs`, `algorithm::pssm_search`), in
 // rounds and with the PSSM files too (`in_pssm_files.rs`);
 // `-in_msa` makes the PSSM from an alignment (`in_msa.rs`) and searches it as `-in_pssm` does;
-// `-phi_pattern` runs round 1 as a PHI-BLAST search (`algorithm::phi_search`; rounds after it are a
-// later item's refusal, `phi_rounds_refusal`).
+// `-phi_pattern` runs round 1 as a PHI-BLAST search (`algorithm::phi_search`) and the rounds after
+// it as psiblast's, from the PSSM of its first occurrence's result (`blast_engine::psi_round`).
 // The values are those that NCBI's argument reader read (`ncbi_app::args`, `from_args`); the
 // checks that NCBI makes after reading them are blastp's (`BlastpArgs::check_options`, with
 // psiblast's program).
@@ -163,6 +163,10 @@ pub struct PsiblastArgs {
     // options (`algorithm::phi_search::file`) and its pattern compiled before the search
     // (`ResolvedBlastpArgs::phi`).
     pub phi_pattern: Option<PathBuf>,
+    /// The library API's pattern file bytes (`api::Inputs::phi_pattern`, item PS8b), which the
+    /// options read in place of `phi_pattern`'s file (`PsiblastPssmOptions::phi_pattern_bytes`).
+    /// `None` on the command line. Not a public option.
+    pub(crate) phi_pattern_bytes: Option<std::sync::Arc<[u8]>>,
 
     /// `BlastpArgs::first_query_ordinal`: the number of the first query of the records of a call
     /// that starts there (`api::run_batches`). 0 on the command line.
@@ -248,6 +252,7 @@ impl PsiblastArgs {
             msa_master_idx: args.given_option("msa_master_idx")?,
             ignore_msa_master: args.flag("ignore_msa_master"),
             phi_pattern: args.given_option("phi_pattern")?,
+            phi_pattern_bytes: None,
             first_query_ordinal: Default::default(),
             scope_refusal: Default::default(),
             pssm_versions: Default::default(),
@@ -270,7 +275,6 @@ impl PsiblastArgs {
             self.out.as_deref(),
             self.export_search_strategy.is_some(),
             BlastpApp::Psiblast,
-            self.phi_pattern.is_some(),
         )?;
         // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:246-248 (cited at
         // `in_pssm_files`: the loop writes the PSSM of each round at its start, the input PSSM of
@@ -346,6 +350,7 @@ impl PsiblastArgs {
             app: BlastpApp::Psiblast,
             taxdb_setting: None,
             matrix_search: None,
+            db_handler_writes: Default::default(),
             inclusion_ethresh: Some(self.inclusion_ethresh),
             first_query_ordinal: self.first_query_ordinal,
             scope_refusal: self.scope_refusal.clone(),
@@ -368,6 +373,7 @@ impl PsiblastArgs {
                 check_scope: self.pssm_check,
                 run_files: crate::report::run_files::RunFiles::Disk,
                 phi_pattern: self.phi_pattern,
+                phi_pattern_bytes: self.phi_pattern_bytes,
             }),
             // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:502
             // The line length only: `-sorthits` and `-sorthsps` are read with their warnings
@@ -395,10 +401,16 @@ impl PsiblastArgs {
             None => RequestKind::Psiblast,
         };
         let mut inputs = OptionInputs::new(kind, "blastp");
-        inputs.phi_pattern = self
-            .phi_pattern
-            .as_deref()
-            .and_then(crate::algorithm::phi_search::file::pattern_text);
+        // The library's pattern bytes (`phi_pattern_bytes`) in place of the file's.
+        inputs.phi_pattern = match self.phi_pattern_bytes.as_deref() {
+            Some(bytes) => crate::algorithm::phi_search::file::read_pattern(bytes)
+                .ok()
+                .map(|pattern| String::from_utf8_lossy(&pattern).into_owned()),
+            None => self
+                .phi_pattern
+                .as_deref()
+                .and_then(crate::algorithm::phi_search::file::pattern_text),
+        };
         inputs.dbsize = self.dbsize;
         inputs.searchsp = self.searchsp;
         inputs.sum_stats = self.sum_stats;
@@ -457,16 +469,12 @@ impl PsiblastArgs {
     /// (psiblast_app.cpp:482-505, `report::tabular::TabularSpec::of_app`). `strategy`: the run
     /// writes a search strategy file (`-export_search_strategy`), before which NCBI reads no
     /// `-outfmt`. `app`: psiblast or deltablast (`deltablast::args`), both of which write
-    /// `writes_outfmt` (0..=12, 18, 20; the refusal names `BlastpApp::name`). `phi`: the run has
-    /// `-phi_pattern`, whose formats 8, 9 and 12 end with NCBI's engine error
-    /// (`blast_engine/phi_hooks.rs`); its refusal of formats 5 and 11 comes after NCBI's errors of
-    /// the pattern's search (`phi_hooks::phi_limits`).
+    /// `writes_outfmt` (the refusal names `BlastpApp::name`), psiblast's `-phi_pattern` too.
     pub fn check_outfmt(
         outfmt: impl AsRef<[u8]>,
         out: Option<&std::path::Path>,
         strategy: bool,
         app: BlastpApp,
-        phi: bool,
     ) -> Result<()> {
         use crate::blastinput::app::{Program, ReportFormat};
         // A value not read yet (`EarlyFormat::Deferred`) is the formatting handler's.
@@ -480,15 +488,10 @@ impl PsiblastArgs {
             return Ok(());
         }
         if ReportFormat::from_number(choice.number).is_some() {
-            // With a pattern: PHI-BLAST's reports (`report_write::write_phi_report`), formats
-            // 8, 9 and 12 (which reach NCBI's engine error), and 5 and 11 (`phi_limits`).
-            // Without a pattern: psiblast and deltablast write `writes_outfmt` (0..=12, 18, 20).
-            let allowed = if phi {
-                matches!(choice.number, 0 | 5..=12 | 20)
-            } else {
-                writes_outfmt(choice.number)
-            };
-            if !allowed {
+            // psiblast and deltablast write `writes_outfmt` (psiblast 0..=16, 18, 20; deltablast
+            // 0..=12, 18, 20), with or without a pattern: PHI-BLAST's reports are
+            // `report_write::write_phi_report`'s (formats 8, 9 and 12 reach NCBI's engine error).
+            if !writes_outfmt(app, choice.number) {
                 bail!(
                     "output format {} is not supported by LOSAT's {} yet",
                     choice.number,
@@ -504,10 +507,15 @@ impl PsiblastArgs {
 /// Whether LOSAT's psiblast writes the output format `number` for its queries (FASTA, `-in_pssm`
 /// and `-in_msa`, at any `-num_iterations`, `-db` and `-subject`): the one rule of the command
 /// line's refusal (`PsiblastArgs::check_outfmt`). NCBI writes every round through the formatter of
-/// the format (`WriteArchive`, or `PrintOneResultSet` with the round's number); LOSAT writes all
-/// but the XML2 and JSON documents of outfmt 13 to 16 (item PS15b-2 of line PS, its second part).
-pub(crate) fn writes_outfmt(number: i32) -> bool {
-    matches!(number, 0..=12 | 18 | 20)
+/// the format (`WriteArchive`, or `PrintOneResultSet` with the round's number); LOSAT writes each
+/// of them (the XML2 and JSON documents of outfmt 13 to 16 hold a query's rounds as NCBI's
+/// formatter does, `blast_xml2::Xml2Carries`). deltablast (`app`, `deltablast::args`) writes all
+/// but those four (item PS15b-6 of line PS).
+pub(crate) fn writes_outfmt(app: BlastpApp, number: i32) -> bool {
+    match number {
+        13..=16 => app == BlastpApp::Psiblast,
+        _ => matches!(number, 0..=12 | 18 | 20),
+    }
 }
 
 #[cfg(test)]

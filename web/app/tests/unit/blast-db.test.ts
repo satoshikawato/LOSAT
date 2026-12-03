@@ -357,7 +357,7 @@ describe('blast-db domain discovery & directory assembly', () => {
     );
   });
 
-  it('mounts DB files, root aliases for selected-folder taxonomy files with blastdbEnv, filter lists by name, and deduplicates identical Files', async () => {
+  it('mounts DB files at their paths, records the folder of its taxonomy files as blastdbEnv, filter lists by name, and deduplicates identical Files', async () => {
     const dbFiles = [
       fileWithRelPath('mydb/nt.nin', 'nin'),
       fileWithRelPath('mydb/nt.nhr', 'nhr'),
@@ -370,7 +370,7 @@ describe('blast-db domain discovery & directory assembly', () => {
     const seqidList = new File(['seq1\n'], 'keep.ids', { type: 'text/plain' });
 
     const assembled = assembleSearchDirectory({
-      subjectDb: { discovery, selectedName: 'mydb/nt' },
+      subjectDb: { discovery, selectedName: 'mydb/nt', kind: 'nucleotide' },
       filteringDb: { discovery, selectedName: 'mydb/nt' },
       filterFiles: { '-seqidlist': seqidList, '-negative_seqidlist': seqidList },
     });
@@ -384,13 +384,10 @@ describe('blast-db domain discovery & directory assembly', () => {
       'mydb/taxdb.btd',
       'mydb/taxdb.bti',
       'mydb/taxonomy4blast.sqlite3',
-      'taxdb.btd',
-      'taxdb.bti',
-      'taxonomy4blast.sqlite3',
     ]);
   });
 
-  it('aliases taxonomy files ONLY from the selected DB folder and omits blastdbEnv for root picks or folders without taxonomy files (F1)', async () => {
+  it("finds taxonomy files in the selected DB's folder (and the folders above it), never a sibling folder's, and omits blastdbEnv for root picks or folders without taxonomy files (F1)", async () => {
     const nested = await discoverBlastDatabases([
       fileWithRelPath('root/subA/a.pin', 'a'),
       fileWithRelPath('root/subB/b.pin', 'b'),
@@ -399,30 +396,187 @@ describe('blast-db domain discovery & directory assembly', () => {
       fileWithRelPath('root/subB/taxonomy4blast.sqlite3', 'sql'),
     ]);
     // Selecting subA/a must NOT pick up subB's taxonomy files.
-    const forA = assembleSearchDirectory({ subjectDb: { discovery: nested, selectedName: 'root/subA/a' } });
+    const forA = assembleSearchDirectory({ subjectDb: { discovery: nested, selectedName: 'root/subA/a', kind: 'protein' } });
     expect(forA.blastdbEnv).toBeUndefined();
     expect(forA.files.some((f) => f.name === 'taxonomy4blast.sqlite3' || f.name === 'taxdb.bti')).toBe(false);
     expect(databaseTaxonomy(nested, 'root/subA/a')).toMatchObject({ taxdb: false, sqlite: false });
 
-    // Selecting subB/b aliases subB's taxonomy files to root and sets blastdbEnv = 'root/subB'.
-    const forB = assembleSearchDirectory({ subjectDb: { discovery: nested, selectedName: 'root/subB/b' } });
+    // Selecting subB/b finds subB's taxonomy files and sets blastdbEnv = 'root/subB'; the files stay at their paths.
+    const forB = assembleSearchDirectory({ subjectDb: { discovery: nested, selectedName: 'root/subB/b', kind: 'protein' } });
     expect(forB.blastdbEnv).toBe('root/subB');
-    expect(forB.files.map((f) => f.name)).toEqual(
-      expect.arrayContaining(['taxdb.bti', 'taxdb.btd', 'taxonomy4blast.sqlite3']),
-    );
+    expect(forB.files.map((f) => f.name).sort()).toEqual(['root/subA/a.pin', 'root/subB/b.pin', 'root/subB/taxdb.btd', 'root/subB/taxdb.bti', 'root/subB/taxonomy4blast.sqlite3']);
 
     // Multi-file root pick already has taxonomy files at root, so blastdbEnv is omitted.
     const rootPick = await discoverBlastDatabases([
       new File(['p'], 'tfp.pin'),
       new File(['s'], 'taxonomy4blast.sqlite3'),
     ]);
-    const forRoot = assembleSearchDirectory({ subjectDb: { discovery: rootPick, selectedName: 'tfp' } });
+    const forRoot = assembleSearchDirectory({ subjectDb: { discovery: rootPick, selectedName: 'tfp', kind: 'protein' } });
     expect(forRoot.blastdbEnv).toBeUndefined();
+  });
+
+  // Line NP WW4l: NCBI looks for a GI-indexed mask's files (MASKLIST of the database's own alias file) along its search
+  // path (the current directory, BLASTDB, the registry), never beside the alias file; makeblastdb names them from its
+  // current directory. The run directory's root is the command's current directory, and the folders of the database's
+  // path where the search finds them, its own first, are the command's BLASTDB, which the run's engine is given too
+  // (line NP WW4l R2: the files stay at their paths, nothing is aliased to the root).
+  it('reads MASKLIST, the GI-indexed masks of an alias file, as a SeqDB name list (line NP WW4l)', async () => {
+    expect(parseAliasMetadata('TITLE t\nDBLIST db\nMASKLIST gm1 \n')).toEqual({ title: 't', dblist: ['db'], masklist: ['gm1'] });
+    expect(parseAliasMetadata('MASKLIST gm1 "my mask" sub/gm2\n').masklist).toEqual(['gm1', 'my mask', 'sub/gm2']);
+    expect(parseAliasMetadata('MASKLIST\n')).toEqual({ dblist: [] });
+    const discovery = await discoverBlastDatabases([
+      fileWithRelPath('dbs/mydb.nal', 'TITLE t\nDBLIST mydb\nMASKLIST gm1 \n'),
+      fileWithRelPath('dbs/mydb.nin', 'nin'),
+    ]);
+    expect(discovery.databases).toEqual([
+      { name: 'dbs/mydb', kind: 'nucleotide', entry: 'alias', title: 't', volumes: ['mydb'], giMasks: ['gm1'] },
+    ]);
+  });
+
+  it("finds the GI mask files of the database's MASKLIST in its folder and sets blastdbEnv to it, the files at their paths (line NP WW4l)", async () => {
+    const discovery = await discoverBlastDatabases([
+      fileWithRelPath('dbs/mydb.nal', 'TITLE t\nDBLIST mydb\nMASKLIST gm1 \n'),
+      fileWithRelPath('dbs/mydb.nin', 'nin'),
+      fileWithRelPath('dbs/mydb.nsq', 'nsq'),
+      ...['gni', 'gno', 'gnd', 'gmi', 'gmo', 'gmd'].map((ext) => fileWithRelPath(`dbs/gm1.${ext}`, ext)),
+      fileWithRelPath('dbs/other.gni', 'other'),
+    ]);
+    const assembled = assembleSearchDirectory({ subjectDb: { discovery, selectedName: 'dbs/mydb', kind: 'nucleotide' } });
+    expect(assembled.blastdbEnv).toBe('dbs');
+    // The files of the folder stay at their paths; nothing is added at the root.
+    expect(assembled.files.map((entry) => entry.name).every((name) => name.startsWith('dbs/'))).toBe(true);
+    expect(assembled.files).toHaveLength(10);
+    // Only the big-endian files of the mask (`.gmi`), which a little-endian search does not read: no BLASTDB.
+    const bigEndian = await discoverBlastDatabases([
+      fileWithRelPath('dbs/mydb.nal', 'TITLE t\nDBLIST mydb\nMASKLIST gm1 \n'),
+      fileWithRelPath('dbs/mydb.nin', 'nin'),
+      fileWithRelPath('dbs/gm1.gmi', 'gmi'),
+    ]);
+    expect(assembleSearchDirectory({ subjectDb: { discovery: bigEndian, selectedName: 'dbs/mydb', kind: 'nucleotide' } }).blastdbEnv).toBeUndefined();
+    // A volume chosen alone (no alias file, no MASKLIST) has no GI masks: no BLASTDB.
+    const volumes = await discoverBlastDatabases([fileWithRelPath('dbs/v.nin', 'nin'), fileWithRelPath('dbs/gm1.gni', 'gni')]);
+    expect(assembleSearchDirectory({ subjectDb: { discovery: volumes, selectedName: 'dbs/v', kind: 'nucleotide' } }).blastdbEnv).toBeUndefined();
+    // A pick of files is at the root, which the search looks in first: no BLASTDB.
+    const flat = await discoverBlastDatabases([
+      new File(['TITLE t\nDBLIST mydb\nMASKLIST gm1 \n'], 'mydb.nal'),
+      new File(['nin'], 'mydb.nin'),
+      new File(['gni'], 'gm1.gni'),
+    ]);
+    const atRoot = assembleSearchDirectory({ subjectDb: { discovery: flat, selectedName: 'mydb', kind: 'nucleotide' } });
+    expect(atRoot.blastdbEnv).toBeUndefined();
+    expect(atRoot.files.map((entry) => entry.name).sort()).toEqual(['gm1.gni', 'mydb.nal', 'mydb.nin']);
+  });
+
+  it("finds a search's files in the folders above the database's up to the pick's top, nearest first, as BLASTDB of those folders does (line NP WW4l)", async () => {
+    // makeblastdb -out dbs/mydb -gi_mask_name gm1 in `proj` (the command line's current directory): the GI mask's files
+    // at the top, the database below.
+    const above = await discoverBlastDatabases([
+      fileWithRelPath('proj/dbs/mydb.nal', 'DBLIST mydb\nMASKLIST gm1 \n'),
+      fileWithRelPath('proj/dbs/mydb.nin', 'nin'),
+      ...['gni', 'gno', 'gnd'].map((ext) => fileWithRelPath(`proj/gm1.${ext}`, ext)),
+    ]);
+    const fromTop = assembleSearchDirectory({ subjectDb: { discovery: above, selectedName: 'proj/dbs/mydb', kind: 'nucleotide' } });
+    expect(fromTop.blastdbEnv).toBe('proj');
+    expect(fromTop.files.every((entry) => entry.name.startsWith('proj/'))).toBe(true);
+
+    // Each name from the nearest folder that has it; the folders used, nearest first, are BLASTDB. taxdb.btd is read
+    // beside the taxdb.bti found (seqdb/taxdb.rs), so it comes from that folder or not at all.
+    const mixed = await discoverBlastDatabases([
+      fileWithRelPath('top/a/b/mydb.nal', 'DBLIST mydb\nMASKLIST gm1 sub/gm2\n'),
+      fileWithRelPath('top/a/b/mydb.nin', 'nin'),
+      fileWithRelPath('top/a/b/gm1.gni', 'near-gni'),
+      fileWithRelPath('top/a/b/taxdb.bti', 'near-bti'),
+      fileWithRelPath('top/gm1.gni', 'far-gni'),
+      fileWithRelPath('top/gm1.gno', 'far-gno'),
+      fileWithRelPath('top/gm1.00.gnd', 'vol0'),
+      fileWithRelPath('top/gm1.01.gnd', 'vol1'),
+      fileWithRelPath('top/a/sub/gm2.gni', 'gm2-gni'),
+      fileWithRelPath('top/taxdb.bti', 'far-bti'),
+      fileWithRelPath('top/taxdb.btd', 'far-btd'),
+      fileWithRelPath('top/a/taxonomy4blast.sqlite3', 'sql'),
+      fileWithRelPath('top/side/taxdb.btd', 'sibling'),
+    ]);
+    const near = assembleSearchDirectory({ subjectDb: { discovery: mixed, selectedName: 'top/a/b/mydb', kind: 'nucleotide' } });
+    // top/a/b: gm1.gni, taxdb.bti (and no taxdb.btd beside it); top/a: sub/gm2.gni, taxonomy4blast.sqlite3; top: gm1.gno,
+    // gm1.00.gnd and gm1.01.gnd.
+    expect(near.blastdbEnv).toBe('top/a/b:top/a:top');
+    expect(near.files.every((entry) => entry.name.startsWith('top/'))).toBe(true);
+    // Only the volumes found make `top` a folder of the search path.
+    const volumesOnly = await discoverBlastDatabases([
+      fileWithRelPath('top/a/mydb.nal', 'DBLIST mydb\nMASKLIST gm1 \n'),
+      fileWithRelPath('top/a/mydb.nin', 'nin'),
+      fileWithRelPath('top/gm1.00.gnd', 'vol0'),
+    ]);
+    expect(assembleSearchDirectory({ subjectDb: { discovery: volumesOnly, selectedName: 'top/a/mydb', kind: 'nucleotide' } }).blastdbEnv).toBe('top');
+    expect(databaseTaxonomy(mixed, 'top/a/b/mydb')).toMatchObject({ taxdb: false, sqlite: true });
+    expect(databaseTaxonomy(mixed, 'top/side/x')).toMatchObject({ taxdb: true, sqlite: false });
+
+    // A folder whose path has a ':' cannot be a BLASTDB entry (NCBI splits BLASTDB at ':'): it is not on BLASTDB.
+    const colon = await discoverBlastDatabases([
+      fileWithRelPath('my:dbs/mydb.nal', 'DBLIST mydb\nMASKLIST gm1 \n'),
+      fileWithRelPath('my:dbs/mydb.nin', 'nin'),
+      fileWithRelPath('my:dbs/gm1.gni', 'gni'),
+      fileWithRelPath('my:dbs/taxdb.bti', 'bti'),
+      fileWithRelPath('my:dbs/taxdb.btd', 'btd'),
+    ]);
+    const colonRun = assembleSearchDirectory({ subjectDb: { discovery: colon, selectedName: 'my:dbs/mydb', kind: 'nucleotide' } });
+    expect(colonRun.blastdbEnv).toBeUndefined();
+    expect(colonRun.files.every((entry) => entry.name.startsWith('my:dbs/'))).toBe(true);
+    expect(databaseTaxonomy(colon, 'my:dbs/mydb')).toMatchObject({ taxdb: false, sqlite: false });
+  });
+
+  it('takes the GI masks of the alias file of the kind searched, and finds a GI mask named with ".." from the folder below the one it names (line NP WW4l R2, B1)', async () => {
+    const kinds = await discoverBlastDatabases([
+      fileWithRelPath('dbs/x.nal', 'DBLIST x\nMASKLIST gm1 \n'),
+      fileWithRelPath('dbs/x.nin', 'nin'),
+      fileWithRelPath('dbs/x.pal', 'DBLIST x\nMASKLIST gp1 \n'),
+      fileWithRelPath('dbs/x.pin', 'pin'),
+      fileWithRelPath('dbs/gm1.gni', 'gm1'),
+    ]);
+    const blastdbOf = (kind: 'nucleotide' | 'protein') => assembleSearchDirectory({ subjectDb: { discovery: kinds, selectedName: 'dbs/x', kind } }).blastdbEnv;
+    expect(blastdbOf('nucleotide')).toBe('dbs');
+    expect(blastdbOf('protein')).toBeUndefined();
+
+    // `makeblastdb -gi_mask_name gm1,../gm2 -out mydb` in `proj/dbs`: `../gm2` from the folder on BLASTDB (`proj/dbs`) is
+    // `proj/gm2.gni`, which the command finds, and so does the run, whose engine has the same BLASTDB and opens
+    // `proj/dbs/../gm2.gni` in the run directory. Nothing is refused, whatever mask the run reads (none, id 0, id 1).
+    const escaping = [
+      fileWithRelPath('proj/dbs/mydb.nal', 'DBLIST mydb\nMASKLIST gm1 ../gm2\n'),
+      fileWithRelPath('proj/dbs/mydb.nin', 'nin'),
+      fileWithRelPath('proj/gm2.gni', 'gm2'),
+    ];
+    const both = await discoverBlastDatabases([...escaping, fileWithRelPath('proj/dbs/gm1.gni', 'gm1')]);
+    const run = assembleSearchDirectory({ subjectDb: { discovery: both, selectedName: 'proj/dbs/mydb', kind: 'nucleotide' } });
+    expect(run.blastdbEnv).toBe('proj/dbs');
+    expect(run.files.map((entry) => entry.name).sort()).toEqual(['proj/dbs/gm1.gni', 'proj/dbs/mydb.nal', 'proj/dbs/mydb.nin', 'proj/gm2.gni']);
+    // `../gm2` alone also makes its folder one of BLASTDB's.
+    const gm2Only = await discoverBlastDatabases(escaping);
+    expect(assembleSearchDirectory({ subjectDb: { discovery: gm2Only, selectedName: 'proj/dbs/mydb', kind: 'nucleotide' } }).blastdbEnv).toBe('proj/dbs');
+    // `sub/../gm1` reads through `sub`, as the file system reads it: without that folder, the name is not found there.
+    const through = (files: File[]) =>
+      discoverBlastDatabases([fileWithRelPath('dbs/mydb.nal', 'DBLIST mydb\nMASKLIST sub/../gm1\n'), fileWithRelPath('dbs/mydb.nin', 'nin'), fileWithRelPath('dbs/gm1.gni', 'gm1'), ...files]);
+    expect(assembleSearchDirectory({ subjectDb: { discovery: await through([]), selectedName: 'dbs/mydb', kind: 'nucleotide' } }).blastdbEnv).toBeUndefined();
+    expect(
+      assembleSearchDirectory({ subjectDb: { discovery: await through([fileWithRelPath('dbs/sub/x', 'x')]), selectedName: 'dbs/mydb', kind: 'nucleotide' } }).blastdbEnv,
+    ).toBe('dbs');
+
+    // A file of the root named as a GI mask's file is the root's: the command and the run look there first, alike.
+    const db = await discoverBlastDatabases([
+      fileWithRelPath('dbs/mydb.nal', 'DBLIST mydb\nMASKLIST gm1 \n'),
+      fileWithRelPath('dbs/mydb.nin', 'nin'),
+      fileWithRelPath('dbs/gm1.gni', 'gni'),
+    ]);
+    const clash = assembleSearchDirectory({
+      subjectDb: { discovery: db, selectedName: 'dbs/mydb', kind: 'nucleotide' },
+      filterFiles: { '-seqidlist': diskFile('gm1.gni', 'other ids') },
+    });
+    expect(clash.files.map((entry) => entry.name).sort()).toEqual(['dbs/gm1.gni', 'dbs/mydb.nal', 'dbs/mydb.nin', 'gm1.gni']);
+    expect(clash.blastdbEnv).toBe('dbs');
   });
 
   it('refuses when two different files claim the same mount path (F2 / G1)', async () => {
     const db = await discoverBlastDatabases([fileWithRelPath('mydb/nt.nin', 'nin')]);
-    const subjectDb = { discovery: db, selectedName: 'mydb/nt' };
+    const subjectDb = { discovery: db, selectedName: 'mydb/nt', kind: 'nucleotide' as const };
     const listA = diskFile('ids.txt', 'seq1\n');
     const listDiffMtime = diskFile('ids.txt', 'seq2\n', TEST_MTIME + 1);
     const listDiffSize = diskFile('ids.txt', 'seq11\n');
@@ -443,7 +597,7 @@ describe('blast-db domain discovery & directory assembly', () => {
     // Filter file colliding with a multi-file root DB file of different size.
     const flatDb = await discoverBlastDatabases([diskFile('nt.nin', 'nin'), diskFile('ids.txt', 'old')]);
     expectDup(
-      () => assembleSearchDirectory({ subjectDb: { discovery: flatDb, selectedName: 'nt' }, filterFiles: { '-seqidlist': listA } }),
+      () => assembleSearchDirectory({ subjectDb: { discovery: flatDb, selectedName: 'nt', kind: 'nucleotide' }, filterFiles: { '-seqidlist': listA } }),
       'ids.txt',
     );
 
@@ -611,9 +765,9 @@ describe('SearchDraft, Coordinator & ResultsBrowser with -db and -filtering_db',
       'nucdb/taxdb.btd',
       'nucdb/taxdb.bti',
       'subset.ids',
-      'taxdb.btd',
-      'taxdb.bti',
     ]);
+    // The engine has the command's BLASTDB, where it finds the taxonomy files (line NP WW4l R2: nothing aliased at the root).
+    expect(req.blastdb).toBe('nucdb');
 
     // ResultsBrowser reads subject lengths from HspTable even though snapshot.subject has 0 FASTA records.
     await results.open(runId);
@@ -622,6 +776,95 @@ describe('SearchDraft, Coordinator & ResultsBrowser with -db and -filtering_db',
     expect(rs.subjects.length).toBeGreaterThan(0);
     expect(rs.subjects[0]!.length).toBe(500);
     expect(rs.subjects[0]!.recordId).toBe('db_seq_1');
+  });
+
+  it("runs -db with -db_soft_mask 0 on a folder's database with GI masks with the BLASTDB=<folder> of its command (line NP WW4l)", async () => {
+    const { draft, coordinator, runCalls } = setup();
+    pasteQuery(draft);
+    draft.setSubjectSource('database');
+    await draft.setSubjectDatabaseFiles([
+      fileWithRelPath('gidb/nt.nal', 'TITLE t\nDBLIST nt\nMASKLIST gm1 \n'),
+      fileWithRelPath('gidb/nt.nin', 'nin'),
+      fileWithRelPath('gidb/nt.nhr', 'nhr'),
+      fileWithRelPath('gidb/nt.nsq', 'nsq'),
+      fileWithRelPath('gidb/gm1.gni', 'gni'),
+      fileWithRelPath('gidb/gm1.gno', 'gno'),
+      fileWithRelPath('gidb/gm1.gnd', 'gnd'),
+    ]);
+    draft.setDatabaseFilter(DB_SOFT_MASK_FLAG, '0');
+    await draft.idle();
+    expectReady(draft);
+    const runId = await submitAndWait(draft, coordinator);
+    const runView = coordinator.state.get().runs.find((r) => r.snapshot.runId === runId)!;
+    const blastdb = runView.snapshot.kind !== 'tool' ? runView.snapshot.database?.blastdbEnv : undefined;
+    expect(blastdb).toBe('gidb');
+    const req = runCalls[0]!;
+    expect(req.argv.slice(3)).toEqual(['-db', 'gidb/nt', DB_SOFT_MASK_FLAG, '0']);
+    // The run's files are the pick's at their paths, and the engine has the BLASTDB of the shown command.
+    expect(req.files?.every((f) => f.name.startsWith('gidb/'))).toBe(true);
+    expect(req.blastdb).toBe('gidb');
+    expect(commandWords(req.argv, 6, { blastdb: blastdb! }).slice(0, 2)).toEqual(['BLASTDB=gidb', 'losat']);
+  });
+
+  // B1 of the review of R1: `MASKLIST gm1 ../gm2` (makeblastdb -gi_mask_name gm1,../gm2 in `proj/dbs`). The command
+  // (`BLASTDB=proj/dbs`) runs with no mask, id 0 and id 1 alike; so does the run, which has that BLASTDB.
+  it('runs a database whose MASKLIST names a GI mask with "..", unmasked, with id 0 and with id 1, with the BLASTDB of its command (line NP WW4l R2, B1)', async () => {
+    const { draft, coordinator, runCalls } = setup();
+    pasteQuery(draft);
+    draft.setSubjectSource('database');
+    await draft.setSubjectDatabaseFiles([
+      fileWithRelPath('proj/dbs/mydb.nal', 'TITLE t\nDBLIST mydb\nMASKLIST gm1 ../gm2\n'),
+      fileWithRelPath('proj/dbs/mydb.nin', 'nin'),
+      fileWithRelPath('proj/dbs/mydb.nhr', 'nhr'),
+      fileWithRelPath('proj/dbs/mydb.nsq', 'nsq'),
+      ...['gni', 'gno', 'gnd'].map((ext) => fileWithRelPath(`proj/dbs/gm1.${ext}`, ext)),
+      ...['gni', 'gno', 'gnd'].map((ext) => fileWithRelPath(`proj/gm2.${ext}`, ext)),
+    ]);
+    for (const mask of [undefined, '0', '1']) {
+      draft.setDatabaseFilter(DB_SOFT_MASK_FLAG, mask ?? '');
+      await draft.idle();
+      expectReady(draft);
+      await submitAndWait(draft, coordinator);
+      const req = runCalls.at(-1)!;
+      expect(req.argv.slice(3), `mask ${mask}`).toEqual(['-db', 'proj/dbs/mydb', ...(mask === undefined ? [] : [DB_SOFT_MASK_FLAG, mask])]);
+      expect(req.blastdb).toBe('proj/dbs');
+      expect(req.files?.map((f) => f.name)).toContain('proj/gm2.gni');
+    }
+    expect(runCalls).toHaveLength(3);
+  });
+
+  // B2 of the review of R1 (its probe `probe_r1/f1`): NCBI's own layout, taxdb beside nt in the BLASTDB folder and an
+  // alias below it whose DBLIST names nt. The command is `BLASTDB=blast losat blastn -db blast/custom/my`, which finds
+  // `nt` along BLASTDB; the run's engine has that BLASTDB and the files of `blast/` at their paths, so it finds it too.
+  it("gives the engine the command's BLASTDB, where an alias's DBLIST member is found (line NP WW4l R2, B2)", async () => {
+    const { draft, coordinator, runCalls } = setup();
+    pasteQuery(draft);
+    draft.setSubjectSource('database');
+    await draft.setSubjectDatabaseFiles([
+      ...['nin', 'nhr', 'nsq'].map((ext) => fileWithRelPath(`blast/nt.${ext}`, ext)),
+      fileWithRelPath('blast/taxdb.bti', 'bti'),
+      fileWithRelPath('blast/taxdb.btd', 'btd'),
+      fileWithRelPath('blast/custom/my.nal', 'TITLE my\nDBLIST nt\n'),
+    ]);
+    draft.selectSubjectDatabase('blast/custom/my');
+    await draft.idle();
+    expectReady(draft);
+    const runId = await submitAndWait(draft, coordinator);
+    const runView = coordinator.state.get().runs.find((r) => r.snapshot.runId === runId)!;
+    const shown = runView.snapshot.kind !== 'tool' ? runView.snapshot.database?.blastdbEnv : undefined;
+    expect(shown).toBe('blast');
+    const req = runCalls[0]!;
+    expect(req.argv.slice(3)).toEqual(['-db', 'blast/custom/my']);
+    expect(commandWords(req.argv, 6, { blastdb: shown! }).slice(0, 2)).toEqual(['BLASTDB=blast', 'losat']);
+    expect(req.blastdb).toBe(shown);
+    expect(req.files?.map((f) => f.name).sort()).toEqual([
+      'blast/custom/my.nal',
+      'blast/nt.nhr',
+      'blast/nt.nin',
+      'blast/nt.nsq',
+      'blast/taxdb.btd',
+      'blast/taxdb.bti',
+    ]);
   });
 
   it('refuses submit when two filter list flags pick different files with the same name (F2 / G1)', async () => {
@@ -771,9 +1014,9 @@ describe('SearchDraft, Coordinator & ResultsBrowser with -db and -filtering_db',
     draft.setSubjectSource('database');
     const first = made(1);
     const second = made(2);
-    await draft.setSubjectDatabaseFiles(first.files, first.names, { made: true });
+    await draft.setSubjectDatabaseFiles(first.files, first.names, { madeBy: 1 });
     draft.setFilteringDbEnabled(true);
-    await draft.setFilteringDbFiles(second.files, second.names, { made: true });
+    await draft.setFilteringDbFiles(second.files, second.names, { madeBy: 2 });
     await draft.idle();
     expect(draft.state.get().database.selected).toBe('run1/input.fa');
     expect(draft.state.get().filteringDb.selected).toBe('run2/input.fa');
@@ -783,11 +1026,15 @@ describe('SearchDraft, Coordinator & ResultsBrowser with -db and -filtering_db',
     expect(memory.data).toEqual({});
     expectReady(draft);
 
-    await submitAndWait(draft, coordinator);
+    const runId = await submitAndWait(draft, coordinator);
     const req = runCalls[0]!;
     expect(req.argv).toEqual(expect.arrayContaining(['-db', 'run1/input.fa', FILTERING_DB_FLAG, 'run2/input.fa']));
     expect(mountedNames(req)).toEqual([...first.names, ...second.names].sort());
     expect(memory.data).toEqual({});
+    // The search's snapshot names the runs that made its databases (Run details: "made by run 1").
+    const snapshot = coordinator.state.get().runs.find((r) => r.snapshot.runId === runId)!.snapshot;
+    expect(snapshot.kind !== 'tool' && snapshot.database?.madeBy).toBe(1);
+    expect(snapshot.kind !== 'tool' && snapshot.filteringDb?.madeBy).toBe(2);
 
     // A folder that the user picks is remembered again.
     await pickNucDb(draft);
@@ -801,7 +1048,7 @@ describe('SearchDraft, Coordinator & ResultsBrowser with -db and -filtering_db',
     const files = ['nin', 'nhr', 'nsq'].map((ext) => diskFile(`mydb.${ext}`, ext));
     const names = ['nin', 'nhr', 'nsq'].map((ext) => `run1/db/mydb.${ext}`);
     // "Use as Database (-db)": the made database replaces the remembered folder's.
-    await draft.setSubjectDatabaseFiles(files, names, { made: true });
+    await draft.setSubjectDatabaseFiles(files, names, { madeBy: 1 });
     await draft.idle();
     expect(draft.state.get().database.selected).toBe('run1/db/mydb');
     expect(memory.data.subject).toBeUndefined();
@@ -1185,7 +1432,8 @@ describe('SearchDraft, Coordinator & ResultsBrowser with -db and -filtering_db',
     const runId = await submitAndWait(draft, coordinator);
     const req = runCalls[0]!;
     expect(req.argv.slice(3, 5)).toEqual(['-db', '"my dbs/ndb"']);
-    expect(mountedNames(req)).toEqual(['my dbs/ndb.nhr', 'my dbs/ndb.nin', 'my dbs/ndb.nsq', 'my dbs/taxdb.bti', 'taxdb.bti']);
+    expect(mountedNames(req)).toEqual(['my dbs/ndb.nhr', 'my dbs/ndb.nin', 'my dbs/ndb.nsq', 'my dbs/taxdb.bti']);
+    expect(req.blastdb).toBe('my dbs');
     const run = coordinator.state.get().runs.find((r) => r.snapshot.runId === runId)!;
     expect(run.status).toBe('completed');
     const snapshot = run.snapshot.kind === 'tool' ? undefined : run.snapshot;
@@ -1239,7 +1487,7 @@ describe('SearchDraft, Coordinator & ResultsBrowser with -db and -filtering_db',
 
     // A made database handed over ("Use as Database"): its run's folder and the -out name.
     const names = ['nin', 'nhr', 'nsq'].map((ext) => `run3/q"new.${ext}`);
-    await draft.setSubjectDatabaseFiles(names.map((name) => diskFile(name.slice(5), name)), names, { made: true });
+    await draft.setSubjectDatabaseFiles(names.map((name) => diskFile(name.slice(5), name)), names, { madeBy: 3 });
     await draft.idle();
     expect(draft.readiness()).toBe(`A database named "run3/q"new" cannot be in -db: ${reason}.`);
 

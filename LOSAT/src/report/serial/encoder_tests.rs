@@ -59,7 +59,7 @@ fn null_element(stream: Stream, position: StreamPosition, extra: &[&str]) -> Nul
     }
 }
 
-/// NCBI's text of what `cli::NativeError::null_element` reports (`post`, then `CATCH_ALL`'s
+/// NCBI's text of what `cli::NativeError::thrown` reports (`post`, then `CATCH_ALL`'s
 /// `Error: ` and `what()` and an end of line): the frozen bytes of NCBI, before LOSAT's words.
 fn ncbi_report(thrown: &NullElement) -> Vec<u8> {
     let mut report = thrown.post(Some("psiblast"));
@@ -128,7 +128,10 @@ fn thrown<E: Encoder>(
     }
     enc.begin_list(false);
     enc.null_element(element_type);
-    *enc.take_thrown().expect("the stream throws at the element")
+    match *enc.take_thrown().expect("the stream throws at the element") {
+        super::Thrown::NullElement(null) => null,
+        thrown => panic!("not a NULL element: {thrown:?}"),
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/serial/objostrxml.cpp:1186-1209
@@ -167,4 +170,116 @@ fn the_xml_frames_of_an_anonymous_element() {
     assert!(text.element_frame);
     assert_eq!(text.trace, "Doc.list.E");
     assert_eq!(text.frames, ["Doc", "list", "[]", "[]"]);
+}
+
+/// Sink that records each `write` call's length and concatenated bytes.
+#[derive(Default)]
+struct RecordedWrites {
+    bytes: Vec<u8>,
+    writes: Vec<usize>,
+}
+
+impl std::io::Write for RecordedWrites {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.bytes.extend_from_slice(buf);
+        self.writes.push(buf.len());
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:880-898
+// A streaming `Traced` (`posting`) drops `OutBuffer` pieces as `flush_to` hands them on, keeping
+// piece storage bounded while emitting the exact write boundaries of NCBI's `COStreamBuffer`.
+#[test]
+fn streaming_traced_drops_handed_pieces_and_preserves_write_boundaries() {
+    use crate::report::serial::asn_ber::AsnBinaryEncoder;
+    use crate::report::serial::json::JsonEncoder;
+
+    fn write_large<E: Encoder>(enc: &mut E, mut on_elem: impl FnMut(&mut E)) {
+        enc.begin_document("Doc");
+        enc.begin_sequence("Doc");
+        enc.member("items", 0);
+        enc.begin_list(false);
+        for i in 0..400 {
+            enc.element();
+            enc.visible_str(format!("item-{i:04}-abcdefghijklmnopqrstuvwxyz0123456789").as_bytes());
+            on_elem(enc);
+        }
+        enc.end_list();
+        enc.end_member();
+        enc.end_sequence();
+        enc.end_document();
+    }
+
+    fn check<'a, E: Encoder>(
+        mut make: impl FnMut(&'a mut Vec<u8>) -> Traced<E>,
+        b1: &'a mut Vec<u8>,
+        b2: &'a mut Vec<u8>,
+        name: &str,
+    ) {
+        let mut whole = make(b1);
+        let mut whole_bytes = Vec::new();
+        write_large(&mut whole, |_| {});
+        let want_sizes: Vec<usize> = whole.pieces().iter().map(|p| p.size).collect();
+        assert!(want_sizes.len() > 4, "{name}: need multiple buffer pieces");
+        whole.flush_to(&mut whole_bytes, true).unwrap();
+
+        let mut streamed = make(b2).posting(|_| Ok(()));
+        let mut rec = RecordedWrites::default();
+        let mut max_pieces_after_flush = 0;
+        let mut flushed_times = 0;
+        write_large(&mut streamed, |enc| {
+            if enc.buffered() >= 8192 {
+                enc.flush_to(&mut rec, false).unwrap();
+                max_pieces_after_flush = max_pieces_after_flush.max(enc.pieces().len());
+                flushed_times += 1;
+            }
+        });
+        streamed.flush_to(&mut rec, true).unwrap();
+
+        assert!(flushed_times >= 2, "{name}: expected multiple spills");
+        assert_eq!(max_pieces_after_flush, 0, "{name}: handed pieces leaked");
+        assert!(
+            streamed.pieces().is_empty(),
+            "{name}: final pieces not dropped"
+        );
+        assert_eq!(rec.bytes, whole_bytes, "{name}: bytes differ");
+        assert_eq!(rec.writes, want_sizes, "{name}: write boundaries differ");
+    }
+
+    let (mut t1, mut t2) = (Vec::new(), Vec::new());
+    check(
+        |b| Traced::new(AsnTextEncoder::new(b), 0),
+        &mut t1,
+        &mut t2,
+        "asn_text",
+    );
+
+    let (mut bin1, mut bin2) = (Vec::new(), Vec::new());
+    check(
+        |b| Traced::new(AsnBinaryEncoder::new(b), 0),
+        &mut bin1,
+        &mut bin2,
+        "asn_binary",
+    );
+
+    let (mut x1, mut x2) = (Vec::new(), Vec::new());
+    check(
+        |b| Traced::xml(XmlEncoder::archive(b), 0),
+        &mut x1,
+        &mut x2,
+        "xml",
+    );
+
+    let (mut j1, mut j2) = (Vec::new(), Vec::new());
+    check(
+        |b| Traced::new(JsonEncoder::new(b), 0),
+        &mut j1,
+        &mut j2,
+        "json",
+    );
 }

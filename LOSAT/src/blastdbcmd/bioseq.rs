@@ -8,7 +8,7 @@ use std::sync::Arc;
 use crate::report::seqid::SeqId;
 use crate::report::serial::asn_text::AsnTextEncoder;
 use crate::report::serial::bioseq::{
-    write_bioseq, OrgSource, SeqData, SeqInst, Seqdesc, UserData, UserObject,
+    database_descr, write_bioseq, OrgSource, SeqData, SeqInst, SeqRepr, Seqdesc,
 };
 use crate::report::serial::encoder::{Encoder, ReplacedChar, SerialError, Traced};
 use crate::seqdb::taxdb::SourceNames;
@@ -195,35 +195,24 @@ fn write_db_bioseq(
         .map(|taxid| Ok((taxid, source.tax_names(taxid)?)))
         .collect::<Result<Vec<(i32, Arc<SourceNames>)>, Stop>>()?;
     let data = source.seq_data(oid)?;
-    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1269-1303
-    // `x_GetAsnDefline`: the header is never empty here (a Bioseq is made of a stored header
-    // with bytes, `DbBioseq::with`), so the user object is always written.
-    let mut descr = vec![
-        Seqdesc::Title(&title),
-        Seqdesc::User(UserObject {
-            type_str: ASN_DEFLINE_LABEL,
-            label: ASN_DEFLINE_LABEL,
-            num: Some(1),
-            data: UserData::Oss(&bioseq.header),
-        }),
-    ];
-    for (taxid, names) in &sources {
-        let names = names.names();
-        descr.push(Seqdesc::Source(OrgSource {
-            taxname: names.map(|names| names.scientific_name.as_slice()),
-            common: names.map(|names| names.common_name.as_slice()),
-            taxid: *taxid,
-        }));
-    }
+    // The header is never empty here (a Bioseq is made of a stored header with bytes,
+    // `DbBioseq::with`).
+    let descr = database_descr(
+        &title,
+        &bioseq.header,
+        sources
+            .iter()
+            .map(|(taxid, names)| OrgSource::of(*taxid, names.names())),
+    );
     let ids: Vec<SeqId<'_>> = shown.deflines[0].ids.iter().map(SeqId::Db).collect();
     let inst = SeqInst {
         protein: source.protein,
         length: bioseq.length,
-        data: Some(match &data {
+        repr: SeqRepr::Raw(Some(match &data {
             DbSeqData::Ncbi2na(bytes) => SeqData::Ncbi2na(bytes),
             DbSeqData::Ncbi4na(bytes) => SeqData::Ncbi4na(bytes),
             DbSeqData::Ncbistdaa(bytes) => SeqData::Ncbistdaa(bytes),
-        }),
+        })),
     };
     out.asn_text(&BioseqDocument {
         ids: &ids,
@@ -231,10 +220,6 @@ fn write_db_bioseq(
         inst: &inst,
     })
 }
-
-/// `kAsnDeflineObjLabel`, the type and the field label of the user object that holds the
-/// definition lines' header.
-const ASN_DEFLINE_LABEL: &[u8] = b"ASN1_BlastDefLine";
 
 /// The `Seq-data` of `GetBioseq` (`Source::seq_data`).
 pub(super) enum DbSeqData {
@@ -260,7 +245,8 @@ impl AsnTextDocument for BioseqDocument<'_> {
 
 // NCBI reference (598d8ae6): c++/src/serial/objostrasn.cpp:413-444
 // NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:843-908 (the object stream's buffer
-// writes to the output when it is full and at `Close`, which does not flush the output)
+// writes to the output when it is full and at `Close`; the object stream's `Close` flushes the
+// output first, `Output::asn_text`)
 /// The ASN.1 text of `document` as NCBI's stream writes it to the output: the writes of its
 /// buffer (`Traced::pieces`, each one insertion; a document that fits the buffer is one), or,
 /// where a VisibleString holds a byte that NCBI's stream replaces by `#` (a name of the taxonomy

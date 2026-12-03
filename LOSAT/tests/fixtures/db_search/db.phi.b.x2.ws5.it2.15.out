@@ -1,0 +1,7 @@
+Warning: [psiblast] Examining 5 or more matches is recommended
+{
+"BlastOutput2": [
+FASTA-Reader: Ignoring invalid residues at position(s): On line 3: 11
+Warning: [psiblast] Examining 5 or more matches is recommended
+BLAST query/options error: Word-size must be less than 5 for psiblast
+Please refer to the BLAST+ user manual.

@@ -39,7 +39,7 @@ fn summary(index: &Result<IndexFile, SeqDbError>) -> String {
     };
     let n = index.num_oids;
     let mut text = format!(
-        "{} {:?} {:?} {:?} {:?} {:?} {} {} {}\n",
+        "{} {:?} {:?} {:?} {:?} {:?} {} {} {:?}\n",
         index.version,
         index.seqtype,
         index.volume_number,
@@ -48,22 +48,27 @@ fn summary(index: &Result<IndexFile, SeqDbError>) -> String {
         index.date,
         n,
         index.volume_length,
-        index.max_length
+        index.max_length()
     );
+    // An entry past the mapping of the file is an error where it is read (line RG item T8k):
+    // the OIDs are read up to the first one that meets one.
     text += &format!(
         "hdr {:?}\nseq {:?}\namb {:?}\n",
-        index.header_offsets(0, n).unwrap(),
-        index.sequence_offsets(0, n).unwrap(),
-        index.ambiguity_offsets(0, n).unwrap()
+        index.header_offsets(0, n),
+        index.sequence_offsets(0, n),
+        index.ambiguity_offsets(0, n)
     );
     for oid in 0..n {
-        text += &format!(
-            "{oid}: {:?} {:?} {:?} {}\n",
-            index.header_range(oid).unwrap(),
-            index.sequence_range(oid).unwrap(),
-            index.ambiguity_range(oid).unwrap(),
-            index.sequence_start(oid).unwrap()
+        let entries = (
+            index.header_range(oid),
+            index.sequence_range(oid),
+            index.ambiguity_range(oid),
+            index.sequence_start(oid),
         );
+        text += &format!("{oid}: {entries:?}\n");
+        if entries.0.is_err() || entries.1.is_err() || entries.2.is_err() || entries.3.is_err() {
+            break;
+        }
     }
     text
 }

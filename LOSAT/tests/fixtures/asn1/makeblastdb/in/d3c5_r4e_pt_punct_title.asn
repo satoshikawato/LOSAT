@@ -1,0 +1,18 @@
+Bioseq-set ::= {
+  class genbank,
+  seq-set {
+    seq {
+      id { local str "A" },
+      descr { title "..." },
+      inst { repr raw, mol dna, length 10, seq-data iupacna "ACGTACGTAC" },
+      annot { { data ftable {
+        { data gene { locus "GENEA" }, location int { from 0, to 9, id local str "A" } }
+      } } }
+    },
+    seq {
+      id { local str "B" },
+      descr { title " ;~" },
+      inst { repr raw, mol dna, length 10, seq-data iupacna "ACGTACGTAC" }
+    }
+  }
+}

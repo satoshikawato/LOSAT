@@ -848,6 +848,10 @@ pub struct PairwiseDatabase {
     /// whose report the prolog and the epilog show before this one's
     /// (`write_blast_database_header`, `write_final_database_block`); `None` elsewhere.
     pub domain: Option<Arc<PairwiseDatabase>>,
+    /// The lines that the opening of each name of the list writes to NCBI's standard error stream
+    /// (`seqdb::NameRecord::open_cerr`, in the order of the list): BLAST XML's report data of
+    /// each query reads the names again and writes them again (`XmlRun::db_lines`).
+    pub reopen_cerr: Vec<Vec<u8>>,
 }
 
 impl PairwiseDatabase {
@@ -878,6 +882,7 @@ impl PairwiseDatabase {
                 .is_none(),
             databases,
             domain: None,
+            reopen_cerr: Vec::new(),
         }
     }
 }
@@ -1915,7 +1920,8 @@ pub fn write_hsp_info<W: Write>(
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3600-3603
     // The method of the HSP's "comp_adjustment_method" score, whatever the program: the searches
     // give one only where their Seq-aligns hold it (blastp's, psiblast's first round, deltablast's,
-    // rpsblast's redo; BLASTN gives none), blast_formatter where the archive's Seq-align holds it.
+    // rpsblast's redo, and the rounds after PHI-BLAST's round 1; BLASTN gives none),
+    // blast_formatter where the archive's Seq-align holds it.
     let method = match hit.comp_adjust_method {
         Some(1) => ", Method: Composition-based stats.",
         Some(2) => ", Method: Compositional matrix adjust.",
@@ -2396,9 +2402,13 @@ pub(crate) trait RowDecoration {
     /// The first and last alignment columns of the feature on the HSP of rows `rows`, `None`
     /// where it has none there.
     fn feature(&self, rows: &super::query_anchored::HspAlnVec) -> Option<(usize, usize)>;
+    /// The query positions `from..=to` (0-based) of the feature, which a query-anchored section
+    /// takes to its columns (`query_anchored::write_decorated_section`); `None` without one.
+    fn query_positions(&self) -> Option<(u32, u32)>;
 }
 
 /// The rows of every report but PHI-BLAST's: no feature.
+#[derive(Clone, Copy)]
 pub(crate) struct PlainRows;
 
 impl RowDecoration for PlainRows {
@@ -2407,6 +2417,11 @@ impl RowDecoration for PlainRows {
 
     #[inline(always)]
     fn feature(&self, _rows: &super::query_anchored::HspAlnVec) -> Option<(usize, usize)> {
+        None
+    }
+
+    #[inline(always)]
+    fn query_positions(&self) -> Option<(u32, u32)> {
         None
     }
 }
@@ -3656,7 +3671,7 @@ pub fn write_blastp_pairwise_window<W: crate::report::ostream::ReportWrite>(
     row_masks: Option<&[super::query_anchored::HspMasks]>,
     loads: &crate::report::db_subject::HitLoads,
 ) -> io::Result<()> {
-    let mut buffered = io::BufWriter::new(writer);
+    let mut buffered = crate::report::ostream::ReportChunks::new(writer);
     let writer = &mut buffered;
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1411
@@ -4111,8 +4126,7 @@ pub(crate) fn blastp_section_frees(
 /// and whose HSPs `hsps_of` makes from it (the program's `section_hsps`). Asked before any format of the
 /// search's call is written, for a query whose own record is one of the subjects (`is_query`,
 /// `-parse_deflines`), so that the refusal comes before the first byte of the call's reports (in
-/// a block search, of the query's block), as the other refusals of such a record
-/// (`believed::refuse_shared_masks`). Only a `-subject` search has such a subject, whose hits
+/// a block search, of the query's block). Only a `-subject` search has such a subject, whose hits
 /// `joins` never shows in another subject's.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn section_aborts(
@@ -5398,7 +5412,7 @@ pub fn write_blastn_pairwise_report<W: crate::report::ostream::ReportWrite>(
     row_masks: Option<&[super::query_anchored::HspMasks]>,
     loads: &crate::report::db_subject::HitLoads,
 ) -> io::Result<()> {
-    let mut buffered = io::BufWriter::new(writer);
+    let mut buffered = crate::report::ostream::ReportChunks::new(writer);
     let writer = &mut buffered;
 
     // The epilog with the report's last query (`query_range` is all of `queries`, or one window
@@ -6169,7 +6183,7 @@ pub fn write_tblastx_pairwise_report<W: crate::report::ostream::ReportWrite>(
     row_masks: Option<&[super::query_anchored::HspMasks]>,
     loads: &crate::report::db_subject::HitLoads,
 ) -> io::Result<()> {
-    let mut buffered = io::BufWriter::new(writer);
+    let mut buffered = crate::report::ostream::ReportChunks::new(writer);
     let writer = &mut buffered;
 
     // The epilog with the report's last query (`query_range` is all of `queries`, or one window
@@ -6479,7 +6493,7 @@ pub fn write_tblastn_pairwise_report<W: crate::report::ostream::ReportWrite>(
             "TBLASTN batch validity count mismatch",
         ));
     }
-    let mut writer = io::BufWriter::new(writer);
+    let mut writer = crate::report::ostream::ReportChunks::new(writer);
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1411
     // Each hit keeps its index in `hits` (the final result order), which identifies it
@@ -7026,9 +7040,10 @@ pub fn write_blastx_pairwise_report<W: crate::report::ostream::ReportWrite>(
     row_masks: Option<&[super::query_anchored::HspMasks]>,
     loads: &crate::report::db_subject::HitLoads,
 ) -> io::Result<()> {
-    // The report's insertions reach the stream in chunks, as in the other pairwise writers: each
-    // region change of a pairwise report is at a flush of NCBI's, which writes the chunk through.
-    let mut buffered = io::BufWriter::new(writer);
+    // The report's insertions reach the stream in `ReportChunks`' insertions, as in the other
+    // pairwise writers: each region change of a pairwise report is at a flush of NCBI's, which
+    // inserts what the chunk holds first.
+    let mut buffered = crate::report::ostream::ReportChunks::new(writer);
     let writer = &mut buffered;
     let sections = BlastxSections {
         config,

@@ -21,13 +21,12 @@ import {
   makeblastdbOptionSections,
   toolLabel,
   toolOutputDownloadName,
-  toolPrintsKind,
   toolRunTitle,
   toolWritesDirectory,
 } from '../../src/domain/tools';
 import { DataService } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
-import { FakeEngine } from '../../src/infra/fake/fake-engine';
+import { FakeEngine, toolPrintsKind } from '../../src/infra/fake/fake-engine';
 import { FakeInputChecker, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import MAKEBLASTDB_XMLHELP_DOC from '../../src/infra/fake/makeblastdb-xmlhelp.json';
 import { NodeInflater } from './support/node-inflater';
@@ -193,7 +192,7 @@ describe('MakeblastdbDraft', () => {
   function setup() {
     const fake = new FakeEngine();
     const validateTool = vi.fn((...args: Parameters<ToolEngine['validateTool']>) => fake.validateTool(args[0]));
-    const engine = { describeTool: (tool: string) => fake.describeTool(tool), validateTool };
+    const engine = { describeTool: (tool: string) => fake.describeTool(tool), validateTool, start: (argv: readonly string[]) => fake.start(argv) };
     const queued: ToolRequest[] = [];
     const enqueueToolAll = vi.fn(async (requests: readonly ToolRequest[]): Promise<EnqueueAllResult> => {
       queued.push(...requests);
@@ -613,7 +612,7 @@ describe('the results of a makeblastdb run', () => {
       const folder = madeDatabaseFolder(index + 1);
       expect([...made.names].sort()).toEqual([`${folder}/mydb.phr`, `${folder}/mydb.pin`, `${folder}/mydb.psq`]);
       const directory = assembleSearchDirectory({
-        subjectDb: { discovery: await discoverBlastDatabases(made.files, made.names), selectedName: `${folder}/mydb` },
+        subjectDb: { discovery: await discoverBlastDatabases(made.files, made.names), selectedName: `${folder}/mydb`, kind: made.kind },
       });
       expect(directory.files.map((file) => file.name).sort()).toEqual([...made.names].sort());
       await coordinator.exportToolFiles(runId);
@@ -708,7 +707,7 @@ describe('the results of a makeblastdb run', () => {
       'run1/outside-1/m.gni',
     ]);
     const directory = assembleSearchDirectory({
-      subjectDb: { discovery: await discoverBlastDatabases(made.files, made.names), selectedName: 'run1/db' },
+      subjectDb: { discovery: await discoverBlastDatabases(made.files, made.names), selectedName: 'run1/db', kind: made.kind },
     });
     expect(directory.files.map((file) => file.name).sort()).toEqual([...made.names].sort());
     const mountedIn = directory.files.find((file) => file.name === 'run1/m.gnd')!;
@@ -746,6 +745,55 @@ describe('the results of a makeblastdb run', () => {
     expect(entries.get('outside-1/m.gnd')).toBe('mask-2');
   });
 
+  it("searches a database with GI masks after Use as Database with its masks from the run's folder, as BLASTDB=run<N> does (line NP WW4l)", async () => {
+    // makeblastdb names the GI mask's files from its current directory, the run's directory, wherever -out puts the
+    // database: beside it (-out db), above it (-out dbs/mydb) or below it (-out ../db, handed over flat).
+    class GiMaskEngine extends FakeEngine {
+      constructor(private readonly outputs: ReadonlyArray<readonly [string, string]>) {
+        super();
+      }
+      override async runTool(argv: readonly string[], options: Parameters<FakeEngine['runTool']>[1] = {}) {
+        const files = [];
+        for (const [name, content] of this.outputs) {
+          const bytes = new TextEncoder().encode(content);
+          const sink = options.sinks?.onFile !== undefined ? await options.sinks.onFile(name) : undefined;
+          if (sink !== undefined) {
+            await sink.write(bytes, 0);
+            await sink.close();
+          } else {
+            files.push({ name, file: new Blob([bytes]) });
+          }
+        }
+        return { status: 0, stdout: new Blob([`Built ${argv.join(' ')}\n`]), stderr: new Blob([]), files };
+      }
+    }
+    const masks = ['gni', 'gno', 'gnd', 'gmi', 'gmo', 'gmd'].map((ext) => [`gm1.${ext}`, ext] as const);
+    for (const { out, db } of [
+      { out: 'db', db: 'db' },
+      { out: 'dbs/mydb', db: 'dbs/mydb' },
+      { out: '../db', db: 'db' },
+    ]) {
+      const volume = ['nal', 'nin', 'nhr', 'nsq'].map(
+        (ext) => [`${out}.${ext}`, ext === 'nal' ? `TITLE t\nDBLIST ${out.slice(out.lastIndexOf('/') + 1)}\nMASKLIST gm1 \n` : ext] as const,
+      );
+      const { coordinator } = makeCoordinator(new GiMaskEngine([...volume, ...masks]));
+      const runId = await finished(coordinator, {
+        tool: 'makeblastdb',
+        stage: 'build',
+        argv: ['makeblastdb', '-in', 'input.fa', '-dbtype', 'nucl', '-parse_seqids', '-mask_data', 'd.asnb', '-gi_mask', '-gi_mask_name', 'gm1', '-out', out],
+        directory: [{ name: 'input.fa', file: new Blob(['>gi|1|x\nACGT\n']), origin: { kind: 'pasted' } }],
+      });
+      const made = await coordinator.madeDatabase(runId);
+      expect(made.names, `-out ${out}`).toEqual(expect.arrayContaining(['run1/gm1.gni', 'run1/gm1.gno', 'run1/gm1.gnd']));
+      const directory = assembleSearchDirectory({
+        subjectDb: { discovery: await discoverBlastDatabases(made.files, made.names), selectedName: `run1/${db}`, kind: made.kind },
+      });
+      expect(directory.blastdbEnv, `-out ${out}`).toBe('run1');
+      // The files stay at their paths: the run's engine finds the masks along the same BLASTDB (line NP WW4l R2).
+      expect(directory.files.every((file) => file.name.startsWith('run1/')), `-out ${out}`).toBe(true);
+    }
+  });
+
   it("hands two runs' databases of one name to one search in two folders, one per run (WW4b2 R1 finding 3)", async () => {
     const { coordinator } = makeCoordinator();
     const request = (sequence: string): ToolRequest => ({
@@ -760,7 +808,7 @@ describe('the results of a makeblastdb run', () => {
     expect([...second.names].sort()).toEqual(['run2/input.fa.nhr', 'run2/input.fa.nin', 'run2/input.fa.nsq']);
     expect(madeDatabaseFolder(2)).toBe('run2');
     const directory = assembleSearchDirectory({
-      subjectDb: { discovery: await discoverBlastDatabases(first.files, first.names), selectedName: 'run1/input.fa' },
+      subjectDb: { discovery: await discoverBlastDatabases(first.files, first.names), selectedName: 'run1/input.fa', kind: first.kind },
       filteringDb: { discovery: await discoverBlastDatabases(second.files, second.names), selectedName: 'run2/input.fa' },
     });
     expect(directory.files.map((file) => file.name).sort()).toEqual([...first.names, ...second.names].sort());
@@ -779,7 +827,7 @@ describe('the results of a makeblastdb run', () => {
     await new Promise((resolve) => setTimeout(resolve, 5));
     const asFilteringDb = await coordinator.madeDatabase(runId);
     const directory = assembleSearchDirectory({
-      subjectDb: { discovery: await discoverBlastDatabases(asDb.files, asDb.names), selectedName: 'run1/db' },
+      subjectDb: { discovery: await discoverBlastDatabases(asDb.files, asDb.names), selectedName: 'run1/db', kind: asDb.kind },
       filteringDb: { discovery: await discoverBlastDatabases(asFilteringDb.files, asFilteringDb.names), selectedName: 'run1/db' },
     });
     expect(directory.files.map((file) => file.name).sort()).toEqual([...asDb.names].sort());

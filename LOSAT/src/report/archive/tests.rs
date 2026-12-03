@@ -1,71 +1,6 @@
 use super::*;
 use crate::blastinput::app::Program;
 
-/// `writes_text` and the encoders decide the same bytes: for every byte and each stream, a
-/// one-byte VisibleString that `writes_text` accepts is written by the default encoder
-/// without an error and by the replacing one with nothing replaced, and one that it refuses
-/// is the default encoder's `NonVisibleChar` and the replacing one's single replaced byte.
-#[test]
-fn writes_text_is_what_each_encoder_writes_as_it_is() {
-    use crate::report::serial::asn_ber::AsnBinaryEncoder;
-    use crate::report::serial::asn_text::AsnTextEncoder;
-    use crate::report::serial::encoder::{Encoder, SerialError};
-    use crate::report::serial::xml::XmlEncoder;
-    for byte in 0..=u8::MAX {
-        for encoding in [
-            ArchiveEncoding::Text,
-            ArchiveEncoding::Binary,
-            ArchiveEncoding::Xml,
-        ] {
-            let as_is = encoding.writes_text(&[byte]);
-            let (error, replaced) = match encoding {
-                ArchiveEncoding::Text => {
-                    let mut buf = Vec::new();
-                    let mut plain = AsnTextEncoder::new(&mut buf);
-                    plain.visible_str(&[byte]);
-                    let error = plain.error();
-                    let mut buf = Vec::new();
-                    let mut replacing = AsnTextEncoder::new(&mut buf);
-                    replacing.visible_str_replacing(&[byte]);
-                    (error, replacing.take_replaced())
-                }
-                ArchiveEncoding::Binary => {
-                    let mut buf = Vec::new();
-                    let mut plain = AsnBinaryEncoder::new(&mut buf);
-                    plain.visible_str(&[byte]);
-                    let error = plain.error();
-                    let mut buf = Vec::new();
-                    let mut replacing = AsnBinaryEncoder::new(&mut buf);
-                    replacing.visible_str_replacing(&[byte]);
-                    (error, replacing.take_replaced())
-                }
-                _ => {
-                    let mut buf = Vec::new();
-                    let mut plain = XmlEncoder::archive(&mut buf);
-                    plain.visible_str(&[byte]);
-                    let error = plain.error();
-                    let mut buf = Vec::new();
-                    let mut replacing = XmlEncoder::archive(&mut buf);
-                    replacing.visible_str_replacing(&[byte]);
-                    (error, replacing.take_replaced())
-                }
-            };
-            if as_is {
-                assert_eq!(error, None, "{encoding:?} 0x{byte:02X}");
-                assert!(replaced.is_empty(), "{encoding:?} 0x{byte:02X}");
-            } else {
-                assert_eq!(
-                    error,
-                    Some(SerialError::NonVisibleChar(byte)),
-                    "{encoding:?} 0x{byte:02X}"
-                );
-                assert_eq!(replaced.len(), 1, "{encoding:?} 0x{byte:02X}");
-                assert_eq!(replaced[0].byte, byte);
-            }
-        }
-    }
-}
-
 #[test]
 fn archive_format_is_read_like_print_archive() {
     let of = |value: &str| ArchiveEncoding::of(Some(OsStr::new(value)));
@@ -84,74 +19,6 @@ fn archive_format_is_read_like_print_archive() {
     assert_eq!(of("foo"), ArchiveEncoding::Nothing);
     assert_eq!(of("xmlx"), ArchiveEncoding::Nothing);
     assert_eq!(of("bi"), ArchiveEncoding::Nothing);
-}
-
-/// The strings the archive copies from the command line are written as they are where the
-/// encoding does: text and binary write `#` for a byte outside `0x20..=0x7E`, XML writes
-/// every byte but a control one as it is (`writes_text`); such a request is written through
-/// `Traced` (`writer::write_archive`).
-#[test]
-fn a_request_tells_whether_its_strings_are_written_as_they_are() {
-    let as_is = |encoding, path: Option<&str>, db: Option<&str>| {
-        let mut inputs = OptionInputs::new(Program::Blastn, "megablast");
-        inputs.window_masker_db = path.map(|s| s.as_bytes().to_vec());
-        ArchiveRequest::for_inputs(&inputs, db.map(str::as_bytes)).written_as_is(encoding)
-    };
-    for encoding in [
-        ArchiveEncoding::Text,
-        ArchiveEncoding::Binary,
-        ArchiveEncoding::Xml,
-    ] {
-        assert!(as_is(encoding, None, None));
-        assert!(as_is(encoding, Some("wm&<\"'q/mg.obinary"), Some("d b&<")));
-        // A control byte: NCBI writes `#` and a post, but TAB, LF and CR in XML.
-        for bad in ["a\x01b", "a\x1fb", "a\x0bb", "a\x0eb"] {
-            assert!(!as_is(encoding, Some(bad), None), "{encoding:?} {bad:?}");
-            assert!(!as_is(encoding, None, Some(bad)), "{encoding:?} {bad:?}");
-        }
-    }
-    for good in ["a\tb", "a\nb", "a\rb"] {
-        assert!(as_is(ArchiveEncoding::Xml, Some(good), Some(good)));
-        assert!(!as_is(ArchiveEncoding::Text, Some(good), None));
-    }
-    // Bytes from 0x7F up: replaced in text and binary, written as they are in XML.
-    for high in ["wm\u{e9}/mg.obinary", "d\u{7f}b", "\u{1f600}"] {
-        assert!(
-            as_is(ArchiveEncoding::Xml, Some(high), Some(high)),
-            "{high:?}"
-        );
-        for encoding in [ArchiveEncoding::Text, ArchiveEncoding::Binary] {
-            assert!(!as_is(encoding, Some(high), None), "{encoding:?} {high:?}");
-            assert!(!as_is(encoding, None, Some(high)), "{encoding:?} {high:?}");
-        }
-    }
-}
-
-/// A record's title and Seq-ids: in text and binary a byte outside `0x20..=0x7E`, in XML a
-/// control byte (which no FASTA title or id holds: NCBI's reader ends the title there).
-#[test]
-fn a_bioseq_tells_whether_its_strings_are_written_as_they_are() {
-    use requests::RequestRecord;
-    let caf = FastaRecord::new("Query_1", "caf\u{e9}".as_bytes(), b"ACGT");
-    let del = FastaRecord::new("Query_1", b"ti\x7ftle", b"ACGT");
-    let plain = FastaRecord::new("Query_1", b"title", b"ACGT");
-    for encoding in [ArchiveEncoding::Text, ArchiveEncoding::Binary] {
-        assert!(!caf.bioseq(false).written_as_is(encoding));
-        assert!(!del.bioseq(false).written_as_is(encoding));
-        assert!(plain.bioseq(false).written_as_is(encoding));
-    }
-    assert!(caf.bioseq(false).written_as_is(ArchiveEncoding::Xml));
-    assert!(del.bioseq(false).written_as_is(ArchiveEncoding::Xml));
-    // A parsed local id with DEL (NCBI's `CSeq_id::CheckLocalID` takes it).
-    let ids = [crate::seqid::ParsedSeqId::Local(
-        crate::seqid::model::ObjectId::Str(b"a\x7fb".to_vec()),
-    )];
-    let bioseq = bioseq::BioseqInput {
-        ids: Some(&ids),
-        ..plain.bioseq(false)
-    };
-    assert!(!bioseq.written_as_is(ArchiveEncoding::Text));
-    assert!(bioseq.written_as_is(ArchiveEncoding::Xml));
 }
 
 #[test]
@@ -339,6 +206,12 @@ fn the_after_batch_sets_follow_the_search_space() {
     let mut unsearched = HandleCarry::default();
     handle.pass(&mut unsearched, None);
     assert_eq!(names(&unsearched), ["CompositionBasedStats"]);
+    // An archive's request is written within its batch, before the sets after it (NCBI BLAST+
+    // 2.17.0 `r.it2.11` of item PS8b: the archive of a PHI-BLAST query's round 2 holds no
+    // `CompositionBasedStats`).
+    let mut archive = HandleCarry::default();
+    handle.pass_search(&mut archive, searched(66_050));
+    assert_eq!(names(&archive), ["EffectiveSearchSpace"]);
 }
 
 #[test]
@@ -366,6 +239,115 @@ fn the_tee_saves_lines_for_the_next_archive() {
         vec![(1, b"Warning: [blastn] a b".to_vec())]
     );
     assert!(handle.take_messages().is_empty());
+}
+
+/// NCBI 2.17.0 (`blastp -seqidlist` of a list with a token of form feeds, `-outfmt 11`; line RG-F3
+/// item O-3): the `cerr` line of the dropped token is on standard error, before the posts after it,
+/// and is no message of the archive; a post is one message of its severity, a post of several
+/// lines too, also after a muted write; a handle muted before the writes saves neither.
+#[test]
+fn run_diagnostics_saves_a_post_once_and_never_a_cerr_text() {
+    let handle = ArchiveHandle::new(
+        ArchiveEncoding::Text,
+        ArchiveRequest {
+            program: "blastp",
+            application: "blastp",
+            service: "plain",
+            algorithm: Vec::new(),
+            database: None,
+            step_number: None,
+        },
+        OptionsHandle::default(),
+    );
+    let mut seen: Vec<u8> = Vec::new();
+    {
+        let mut tee = DiagTee::new(&mut seen, handle.clone());
+        let mut diagnostics = RunDiagnostics::new(&mut tee, Some(&handle));
+        diagnostics
+            .cerr(b"WARNING:  \x0c\x0c is not a valid seqid string.\n")
+            .unwrap();
+        diagnostics
+            .post(WARNING, b"Warning: [blastp] a post\n")
+            .unwrap();
+        // A post of several lines (`STD_CATCH_ALL` of an exception's `what()`) is one message
+        // of its severity, as NCBI's handler saves one `CBlast4_error` per post.
+        diagnostics
+            .post(ERROR, b"Error: [blastp] first\n    T0 second\n\n")
+            .unwrap();
+    }
+    assert_eq!(
+        seen,
+        b"WARNING:  \x0c\x0c is not a valid seqid string.\nWarning: [blastp] a post\n\
+          Error: [blastp] first\n    T0 second\n\n"
+    );
+    assert_eq!(
+        handle.take_messages(),
+        vec![
+            (WARNING, b"Warning: [blastp] a post".to_vec()),
+            (ERROR, b"Error: [blastp] first T0 second".to_vec()),
+        ]
+    );
+    // A handle muted before the write stays muted after it, and saves neither text.
+    handle.set_muted(true);
+    {
+        let mut tee = DiagTee::new(&mut seen, handle.clone());
+        let mut diagnostics = RunDiagnostics::new(&mut tee, Some(&handle));
+        diagnostics.cerr(b"c\n").unwrap();
+        diagnostics.post(WARNING, b"p\n").unwrap();
+        diagnostics.post(ERROR, b"e\n").unwrap();
+    }
+    assert!(handle.with_state(|state| state.muted));
+    assert!(handle.take_messages().is_empty());
+    // Without an archive both are written as they come.
+    let mut plain: Vec<u8> = Vec::new();
+    let mut diagnostics = RunDiagnostics::new(&mut plain, None);
+    diagnostics.cerr(b"c\n").unwrap();
+    diagnostics.post(WARNING, b"p\n").unwrap();
+    assert_eq!(plain, b"c\np\n");
+}
+
+/// The writes kept by `RunDiagnostics::keeping` (psiblast's database handler, which NCBI's second
+/// `SetOptions` of a PHI-BLAST search with rounds runs again) are written again in their order,
+/// each as its kind: the post is saved again, the standard error line never (PS8b, probe
+/// `t.silff2.it2.11`: NCBI 2.17.0's round-2 archive has no seqid list line).
+#[test]
+fn kept_diagnostics_are_written_again_each_as_its_kind() {
+    let handle = ArchiveHandle::new(
+        ArchiveEncoding::Text,
+        ArchiveRequest {
+            program: "blastp",
+            application: "psiblast",
+            service: "psi",
+            algorithm: Vec::new(),
+            database: None,
+            step_number: None,
+        },
+        OptionsHandle::default(),
+    );
+    let cerr: &[u8] = b"WARNING:  \x0c\x0c is not a valid seqid string.\n";
+    let post: &[u8] = b"Warning: [psiblast] a post\n";
+    let mut seen: Vec<u8> = Vec::new();
+    let mut kept = DiagnosticWrites::default();
+    {
+        let mut tee = DiagTee::new(&mut seen, handle.clone());
+        let mut diagnostics = RunDiagnostics::keeping(&mut tee, Some(&handle), &mut kept);
+        diagnostics.cerr(cerr).unwrap();
+        diagnostics.post(WARNING, post).unwrap();
+    }
+    assert_eq!(
+        handle.take_messages(),
+        vec![(WARNING, b"Warning: [psiblast] a post".to_vec())]
+    );
+    {
+        let mut tee = DiagTee::new(&mut seen, handle.clone());
+        kept.write_again(&mut RunDiagnostics::new(&mut tee, Some(&handle)))
+            .unwrap();
+    }
+    assert_eq!(seen, [cerr, post, cerr, post].concat());
+    assert_eq!(
+        handle.take_messages(),
+        vec![(WARNING, b"Warning: [psiblast] a post".to_vec())]
+    );
 }
 
 /// NCBI 2.17.0 (`PrintErrorArchive`): each text below was run with a missing `-query` and
@@ -517,10 +499,10 @@ fn the_error_archive_of_a_failed_report_has_ncbis_length() {
     let lines = error_lines(&error, false).expect("the output error's lines");
     // The fault is at the end of the buffer's first write: the document without the
     // separator, which is a write of its own (`WriteSeparator`).
-    assert_eq!(
-        writer::error_archive_fault(ArchiveEncoding::Text, &lines),
-        356
-    );
+    let (pieces, object) = writer::error_archive_pieces(ArchiveEncoding::Text, &lines);
+    assert_eq!(pieces[0].size + pieces[0].leave, 356);
+    assert_eq!(pieces.len(), 2);
+    assert_eq!(object.len(), 357);
     let mut sink = Vec::new();
     write_error_archive(&handle, &lines, &mut sink).unwrap();
     assert_eq!(sink.len(), 357);
@@ -659,7 +641,11 @@ fn deltablast_pssm_round_keeps_saved_messages_and_posts_without_reset() {
                 crate::report::ostream::ReportWriteFailure::undecided(),
             ))
         }
-        fn resolve_object(&mut self, _pieces: &[usize]) -> std::io::Result<()> {
+        fn resolve_object(
+            &mut self,
+            _pieces: &[crate::report::serial::encoder::BufferPiece],
+            _object: &[u8],
+        ) -> std::io::Result<()> {
             Ok(())
         }
     }
@@ -824,7 +810,7 @@ fn write_archive_restores_messages_on_site_and_pieces_errors() {
         round: None,
     };
     let before = (WARNING, b"Warning: [tblastx] saved before write".to_vec());
-    // Failure in `sink.site(Site::Serial { whole: true })` restores `before`.
+    // Failure in `sink.site(Site::Serial)` restores `before`.
     handle.post(before.0, &before.1);
     write_archive(
         &handle,
@@ -872,19 +858,19 @@ fn the_error_archive_of_a_failed_archive_counts_its_saved_posts() {
         error_lines(&error, false).expect("the output error's lines")
     };
     let post = |text: &[u8]| (ERROR, crate::report::diag_log::sanitize(text));
+    // The write fault's count: the first piece of NCBI's buffer and what it left there, where
+    // `Close`'s write of them again fails (`ostream::Core::resolve_object` on the failed stream).
+    let fault = |messages: &[Message]| {
+        let (pieces, _) = writer::error_archive_pieces(ArchiveEncoding::Text, messages);
+        pieces[0].size + pieces[0].leave
+    };
     let mut tblastx = vec![post(
         b"Error: (803.7) [tblastx] Blast4-archive.request.body.queue-search.subject.sequences.E.\
           descr.E.title\nBad char [0x81] in string at line 55\nSubject_9 bad x\x81y title\n",
     )];
-    assert_eq!(
-        writer::error_archive_fault(ArchiveEncoding::Text, &failure("tblastx")),
-        357
-    );
+    assert_eq!(fault(&failure("tblastx")), 357);
     tblastx.extend(failure("tblastx"));
-    assert_eq!(
-        writer::error_archive_fault(ArchiveEncoding::Text, &tblastx),
-        563
-    );
+    assert_eq!(fault(&tblastx), 563);
     let mut blastn: Vec<Message> = [
         "Warning: [blastn] Overriding database/subject in saved strategy",
         "Warning: [blastn] Overriding query in saved strategy",
@@ -898,10 +884,7 @@ fn the_error_archive_of_a_failed_archive_counts_its_saved_posts() {
           seq-set.E.seq.descr.E.title\nBad char [0x81] in string at line 23\nq_a x\x81y 1500 of a\n",
     ));
     blastn.extend(failure("blastn"));
-    assert_eq!(
-        writer::error_archive_fault(ArchiveEncoding::Text, &blastn),
-        891
-    );
+    assert_eq!(fault(&blastn), 891);
 }
 
 /// psiblast's archive of a round (`ArchiveRound`, psiblast_app.cpp:259-271): `Web_StepNumber` is
@@ -1051,8 +1034,8 @@ fn a_later_deltablast_round_leaves_the_messages_for_the_error_archive() {
 // archives do not write yet of a PSSM file's members, which NCBI BLAST+ 2.17.0's psiblast writes
 // with `-outfmt 11` (`pssm_unwritten`: the run is refused before any output). Since PR 2 every
 // stream writes the anonymous types, NULLs, UTF8Strings and REAL specials of these files and a
-// delayed member that it copies or reads again without a message; a delayed member of another
-// format that NCBI reads again with an error or a post stays refused.
+// delayed member that it copies or reads again without a message or with a replaced byte's post;
+// since item O-2 one whose read fails too.
 /// The PSSM file `path` under tests/fixtures (gzipped when it ends with `.gz`) as psiblast's
 /// `-in_pssm` reads it: ASN.1 binary for `.asnb`, XML for `.xml`, else ASN.1 text.
 fn fixture_pssm(path: &str) -> crate::report::serial::pssm::PssmWithParameters {
@@ -1083,7 +1066,6 @@ fn fixture_pssm(path: &str) -> crate::report::serial::pssm::PssmWithParameters {
 
 #[test]
 fn the_archive_streams_gaps_of_a_pssm_files_members() {
-    const READ_AGAIN: Option<PssmGap> = Some(PssmGap::ReadAgain);
     // (file, the gap of the XML, ASN.1 binary and ASN.1 text archives)
     for (path, xml, binary, text) in [
         // A title only.
@@ -1102,8 +1084,11 @@ fn the_archive_streams_gaps_of_a_pssm_files_members() {
         // `Traced`.
         ("pssm/ps9_xml_bin_dl_ctrl.asnb", None, None, None),
         ("pssm/ps9_xml_dl_ctrl.xml", None, None, None),
-        // One whose number is past its storage: read again with an error.
-        ("pssm/ps9_xml_dl_ovf.xml", None, READ_AGAIN, READ_AGAIN),
+        // One whose number is past its storage: read again with an error, NCBI's exception
+        // after the part of the archive written before the member, through `Traced` (line RG-F3
+        // item O-2: the XML read's `CUtilException`, the binary read's `CSerialException`).
+        ("pssm/ps9_xml_dl_ovf.xml", None, None, None),
+        ("pssm/ps9_ber_dl_ovf.asnb", None, None, None),
     ] {
         let pssm = fixture_pssm(path);
         assert_eq!(pssm_unwritten(ArchiveEncoding::Xml, &pssm), xml, "{path}");
@@ -1129,7 +1114,6 @@ fn the_archive_streams_gaps_of_a_pssm_files_members() {
         "pssm/d3b_f_dbxref_null.asn.gz",
     ] {
         let pssm = fixture_pssm(path);
-        assert!(pssm_holds_null_element(&pssm), "{path}");
         for encoding in [
             ArchiveEncoding::Xml,
             ArchiveEncoding::Binary,
@@ -1138,9 +1122,6 @@ fn the_archive_streams_gaps_of_a_pssm_files_members() {
             assert_eq!(pssm_unwritten(encoding, &pssm), None, "{path} {encoding:?}");
         }
     }
-    assert!(!pssm_holds_null_element(&fixture_pssm(
-        "db_search/db.ps.asn.rnd.6.asn"
-    )));
 }
 
 // Line PS item PS7c: the archive block of a Lambda the results do not keep (`stats::tables::ancillary_kept`).
@@ -1167,21 +1148,6 @@ fn a_block_of_a_lambda_below_zero_or_not_a_number_is_the_missing_one() {
     );
     // +inf is kept, as NCBI's test keeps it.
     assert_eq!(ka_block(&params(f64::INFINITY), true).lambda, f64::INFINITY);
-}
-
-/// A delayed member of another format whose read posts a replaced byte is written through
-/// `Traced` in every archive (`pssm_written_as_is`), which posts it while it writes; a buffer of
-/// the archive's own format is copied without a read.
-#[test]
-fn an_archive_writes_a_delayed_member_that_posts_through_traced() {
-    let posting = fixture_pssm("pssm/ps9_xml_dl_ctrl.xml");
-    assert!(pssm_written_as_is(ArchiveEncoding::Xml, &posting));
-    assert!(!pssm_written_as_is(ArchiveEncoding::Binary, &posting));
-    let posting = fixture_pssm("pssm/ps9_xml_bin_dl_ctrl.asnb");
-    assert!(pssm_written_as_is(ArchiveEncoding::Binary, &posting));
-    assert!(!pssm_written_as_is(ArchiveEncoding::Xml, &posting));
-    let quiet = fixture_pssm("pssm/ps9_xml_dl_base.xml");
-    assert!(pssm_written_as_is(ArchiveEncoding::Binary, &quiet));
 }
 
 // NCBI reference (598d8ae6): c++/src/serial/delaybuf.cpp:63-84
@@ -1229,4 +1195,53 @@ fn a_text_write_reads_a_pssm_files_delay_buffers_of_other_formats_into_it() {
     updated.update_delayed(Encoding::Text);
     assert!(updated == pssm);
     assert!(asn_text_posting(&updated).is_err());
+}
+
+// Line RG-F3 item O-2: a delayed member of another format whose read fails ends NCBI's writer with
+// the read's exception, which leaves each frame the writer has open, after the bytes written before
+// the member (NCBI BLAST+ 2.17.0, rows db.xml.ps.dl_ovf.outpssm and db.xml.ps.bin.dl_ovf.outpssm:
+// psiblast's `-out_pssm` file and standard error, frozen with the official Linux x64 build). The
+// XML read's `CUtilException` is rethrown at each frame (`encoder::Traced::rethrown`), the binary
+// read's `CSerialException` gets each frame's name (`add_frame_infos`); no post precedes either.
+#[test]
+fn a_failed_read_of_a_delay_buffer_ends_the_pssm_file_with_ncbis_exception() {
+    use crate::report::serial::encoder::Thrown;
+    let frozen = |name: &str| {
+        std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/db_search")
+                .join(name),
+        )
+        .unwrap()
+    };
+    for (path, row) in [
+        ("pssm/ps9_xml_dl_ovf.xml", "db.xml.ps.dl_ovf.outpssm"),
+        ("pssm/ps9_ber_dl_ovf.asnb", "db.xml.ps.bin.dl_ovf.outpssm"),
+    ] {
+        let pssm = fixture_pssm(path);
+        // The plain encoder stops there (`SerialError::DelayedRead`), so the file is written
+        // through `Traced`.
+        assert!(matches!(
+            crate::report::serial::pssm::asn_text_with_karlin(&pssm, None),
+            Err(crate::report::serial::encoder::SerialError::DelayedRead)
+        ));
+        let written = crate::report::serial::pssm::asn_text_written(&pssm, None).unwrap();
+        assert_eq!(written.bytes, frozen(&format!("{row}.asn")), "{row}");
+        assert!(written.bytes.ends_with(b"authors {"), "{row}");
+        assert!(written.replaced.is_empty(), "{row}");
+        let thrown = written.thrown.expect("the writer throws");
+        assert!(matches!(*thrown, Thrown::DelayedRead(_)), "{row}");
+        assert!(thrown.post(Some("psiblast")).is_empty(), "{row}");
+        let stderr = [
+            b"Error: ".as_slice(),
+            &thrown.exception().ncbi_what(),
+            b"\n",
+        ]
+        .concat();
+        assert_eq!(
+            String::from_utf8(stderr).unwrap(),
+            String::from_utf8(frozen(&format!("{row}.err"))).unwrap(),
+            "{row}"
+        );
+    }
 }

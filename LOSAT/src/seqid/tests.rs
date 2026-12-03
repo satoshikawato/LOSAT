@@ -1161,7 +1161,7 @@ fn taxid_map_keys_drop_the_general_database_and_the_version() {
 /// DBID N2c, `blastdb-ids-20261021/R/weak/p1.out`, cases q1 to q6).
 #[test]
 fn weak_keys_find_the_ids_that_ncbis_scope_matches_weakly() {
-    use super::id_scope::{kind_keys, weak_keys};
+    use super::relation::{kind_keys, weak_keys};
     let text = |accession: Option<&str>, name: Option<&str>, version: Option<i32>| TextseqId {
         name: name.map(|name| name.as_bytes().to_vec()),
         accession: accession.map(|accession| accession.as_bytes().to_vec()),
@@ -1177,6 +1177,7 @@ fn weak_keys_find_the_ids_that_ncbis_scope_matches_weakly() {
     let sp = |accession, name, version| ParsedSeqId::Swissprot(text(accession, name, version));
     let gb = |accession, version| ParsedSeqId::Genbank(text(Some(accession), None, version));
     let pir = |accession, name| ParsedSeqId::Pir(text(accession, name, None));
+    let gb_name = |name| ParsedSeqId::Genbank(text(None, Some(name), None));
     // q1, q2: a name with an accession and the name alone, both ways, in any case.
     let named = sp(Some("P00001"), Some("NAME_B"), Some(1));
     assert!(finds(&named, &sp(None, Some("NAME_B"), None)));
@@ -1193,10 +1194,157 @@ fn weak_keys_find_the_ids_that_ncbis_scope_matches_weakly() {
     assert!(finds(&pir(Some("ABCD"), None), &pir(None, Some("ABCD"))));
     assert!(!finds(&pir(None, Some("ABCD")), &pir(Some("ABCD"), None)));
     assert!(!finds(&gb("ABCD", None), &pir(None, Some("ABCD"))));
+    // Only a name with nothing else: not `sp||ABCD`, whose release NCBI's reader sets (line RG-XT
+    // probe x72l, case a_spq), nor a name with an accession.
+    let reviewed = ParsedSeqId::Swissprot(TextseqId {
+        release: Some(b"reviewed".to_vec()),
+        ..text(None, Some("ABCD"), None)
+    });
+    assert!(finds(&pir(Some("abcd"), None), &gb_name("ABCD")));
+    assert!(!finds(&pir(Some("ABCD"), None), &reviewed));
+    assert!(!finds(
+        &pir(Some("ABCD"), None),
+        &pir(Some("WXYZ"), Some("ABCD"))
+    ));
     // Other alternatives have no weak keys (their keys fold case and number forms already).
     let mut weak = Vec::new();
     weak_keys(&ParsedSeqId::Gi(777), &mut weak);
     assert!(weak.is_empty());
+}
+
+/// Whether NCBI's scope finds a query for a database sequence W, by W's Seq-id itself
+/// (`scope_keys`: the exact handle, which for a name alone keeps the alternative and the release),
+/// weakly (`weak_keys` against `kind_keys`: by name, NCBI's rule of releases) or not: the 13
+/// relations of line RG-X item X7-1w's probe (NCBI BLAST+ 2.17.0, psiblast and deltablast with
+/// `-parse_deflines`, `remaining-gaps-20261112/X/x2/x71w/PROBE.md`), then three that NCBI's code
+/// gives without a probe (`seq_id_tree.cpp` 1064-1130 and 1355-1393). FASTA's `sp|` sets the
+/// release "reviewed", `tr|` "unreviewed".
+#[test]
+fn the_scope_finds_a_query_by_name_with_ncbis_rule_of_releases() {
+    use super::defline_set::scope_keys;
+    use super::relation::{kind_keys, scope_finds, weak_keys};
+    #[derive(Debug, PartialEq)]
+    enum Found {
+        Exact,
+        Weak,
+        Not,
+    }
+    let text = |accession: Option<&str>,
+                version: Option<i32>,
+                name: Option<&str>,
+                release: Option<&str>| TextseqId {
+        name: name.map(|name| name.as_bytes().to_vec()),
+        accession: accession.map(|accession| accession.as_bytes().to_vec()),
+        release: release.map(|release| release.as_bytes().to_vec()),
+        version,
+    };
+    let refseq =
+        |accession, version| ParsedSeqId::Other(text(Some(accession), version, None, None));
+    let sp = |accession, version, name| {
+        ParsedSeqId::Swissprot(text(accession, version, Some(name), Some("reviewed")))
+    };
+    let tr = |accession, version, name| {
+        ParsedSeqId::Swissprot(text(accession, version, Some(name), Some("unreviewed")))
+    };
+    let gb =
+        |accession, version, name| ParsedSeqId::Genbank(text(accession, version, Some(name), None));
+    let found = |w: &ParsedSeqId, query: &ParsedSeqId| {
+        let (mut own, mut held) = (Vec::new(), Vec::new());
+        scope_keys(w, &mut own);
+        scope_keys(query, &mut held);
+        if own.iter().any(|key| held.contains(key)) {
+            return Found::Exact;
+        }
+        let (mut weak, mut kinds) = (Vec::new(), Vec::new());
+        weak_keys(w, &mut weak);
+        kind_keys(query, &mut kinds);
+        if kinds.iter().any(|key| weak.contains(key)) {
+            Found::Weak
+        } else {
+            Found::Not
+        }
+    };
+    let name = "NAMEA_HUMAN";
+    let np = || refseq("NP_000001", Some(1));
+    let rows = [
+        ("R0none", refseq("ZP_999999", Some(1)), np(), Found::Not),
+        ("R1own", np(), np(), Found::Exact),
+        ("R2wver", refseq("NP_000001", None), np(), Found::Weak),
+        ("R2dver", refseq("NP_000001", Some(2)), np(), Found::Not),
+        ("R2rev", np(), refseq("NP_000001", None), Found::Not),
+        (
+            "R3name",
+            sp(Some("P01001"), Some(1), name),
+            sp(None, None, name),
+            Found::Weak,
+        ),
+        (
+            "R3rel",
+            sp(Some("P01001"), Some(1), name),
+            tr(None, None, name),
+            Found::Not,
+        ),
+        (
+            "R3gb",
+            sp(Some("P01001"), Some(1), name),
+            gb(None, None, name),
+            Found::Not,
+        ),
+        (
+            "R3x",
+            gb(Some("AAA00001"), Some(1), name),
+            sp(None, None, name),
+            Found::Weak,
+        ),
+        (
+            "R3tr",
+            tr(Some("A0A001"), Some(1), name),
+            tr(None, None, name),
+            Found::Weak,
+        ),
+        (
+            "R4nrel",
+            sp(None, None, name),
+            tr(None, None, name),
+            Found::Not,
+        ),
+        (
+            "R4nown",
+            sp(None, None, "namea_human"),
+            sp(None, None, name),
+            Found::Exact,
+        ),
+        (
+            "R4ngb",
+            sp(None, None, name),
+            gb(None, None, name),
+            Found::Not,
+        ),
+        // Without a release, any release; "reviewed" also finds none in the Swiss-Prot tree; the
+        // name alone of another alternative is another handle that the scope matches weakly.
+        (
+            "gb finds sp",
+            gb(None, None, name),
+            sp(None, None, name),
+            Found::Weak,
+        ),
+        (
+            "sp finds sp without a release",
+            sp(None, None, name),
+            ParsedSeqId::Swissprot(text(None, None, Some(name), None)),
+            Found::Weak,
+        ),
+        (
+            "emb finds gb",
+            ParsedSeqId::Embl(text(None, None, Some(name), None)),
+            gb(None, None, name),
+            Found::Weak,
+        ),
+    ];
+    for (relation, w, query, want) in &rows {
+        assert_eq!(&found(w, query), want, "{relation}");
+        assert_eq!(scope_finds(query, w), *want != Found::Not, "{relation}");
+    }
 }
 
 /// `ScopeIndex::finds` looks a Bioseq up as NCBI's scope does (`x_GetSeqMatch`): a Bioseq of the
@@ -1206,7 +1354,7 @@ fn weak_keys_find_the_ids_that_ncbis_scope_matches_weakly() {
 /// R1 of PR 1683, finding 1).
 #[test]
 fn scope_index_finds_the_id_itself_before_its_weak_matches() {
-    use super::id_scope::{scope_finds, ScopeIndex};
+    use super::relation::{scope_finds, Finds, ScopeIndex};
     let text = |accession: &str, version: Option<i32>| TextseqId {
         name: None,
         accession: Some(accession.as_bytes().to_vec()),
@@ -1221,17 +1369,19 @@ fn scope_index_finds_the_id_itself_before_its_weak_matches() {
     index.add(2, &gb("AB000011", Some(2)));
     index.add(3, &local(b"seq1"));
     index.add(3, &gb("AB000099", Some(1)));
-    let none: [usize; 0] = [];
-    assert_eq!(index.finds(&gb("AB000011", None)), [0]);
-    assert_eq!(index.finds(&gb("ab000011", Some(1))), [1]);
-    assert_eq!(index.finds(&gb("AB000011", Some(3))), none);
-    assert_eq!(index.finds(&local(b"SEQ1")), [3]);
-    assert_eq!(index.finds(&gb("AB000099", Some(1))), [3]);
+    assert_eq!(index.finds(&gb("AB000011", None)), Some(Finds::One(0)));
+    assert_eq!(index.finds(&gb("ab000011", Some(1))), Some(Finds::One(1)));
+    assert_eq!(index.finds(&gb("AB000011", Some(3))), None);
+    assert_eq!(index.finds(&local(b"SEQ1")), Some(Finds::One(3)));
+    assert_eq!(index.finds(&gb("AB000099", Some(1))), Some(Finds::One(3)));
     let mut versions = ScopeIndex::default();
     versions.add(0, &gb("AB000011", Some(1)));
     versions.add(1, &gb("AB000011", Some(2)));
-    assert_eq!(versions.finds(&gb("AB000011", None)), [0, 1]);
-    assert_eq!(versions.finds(&gb("AB000011", Some(2))), [1]);
+    assert_eq!(versions.finds(&gb("AB000011", None)), Some(Finds::Several));
+    assert_eq!(
+        versions.finds(&gb("AB000011", Some(2))),
+        Some(Finds::One(1))
+    );
     assert!(!scope_finds(
         &gb("AB000011", None),
         &gb("AB000011", Some(1))
@@ -1853,6 +2003,576 @@ fn decodes_over_a_kept_set_give_each_records_own_set() {
             read(at, &mut set);
             assert_eq!(decode_full_set_in(failing, &mut set), Err(want.clone()));
             read(at, &mut set);
+        }
+    }
+}
+
+// A query and a subject record as NCBI's scope finds them (`IdScope::add_record`): a subject's id
+// finds a query that has the id itself, else one that it matches weakly, in any of GenBank, EMBL
+// and DDBJ, with NCBI's rule of releases; a query finds itself (review 1 of line RG-X item X7-1w,
+// F2 and S2: probe cells P1e6, P1d6, P5, N1, P3, P4, R3rel, V3rel and R2rev, and the probe of
+// fix round 1, `ref|NM_000001|` with `-subject` `ref|NM_000001.1|` in BLASTN).
+#[test]
+fn a_subject_is_one_sequence_with_a_query_that_ncbis_scope_finds_for_it() {
+    use super::id_scope::{IdScope, RecordMark};
+    let text = |accession: Option<&str>,
+                version: Option<i32>,
+                name: Option<&str>,
+                release: Option<&str>| TextseqId {
+        name: name.map(|name| name.as_bytes().to_vec()),
+        accession: accession.map(|accession| accession.as_bytes().to_vec()),
+        release: release.map(|release| release.as_bytes().to_vec()),
+        version,
+    };
+    let name = |alternative: &str, name: &str, release: Option<&str>| {
+        let id = text(None, None, Some(name), release);
+        match alternative {
+            "gb" => ParsedSeqId::Genbank(id),
+            "emb" => ParsedSeqId::Embl(id),
+            "dbj" => ParsedSeqId::Ddbj(id),
+            _ => unreachable!("a GenBank, EMBL or DDBJ name"),
+        }
+    };
+    let refseq =
+        |accession: &str, version| ParsedSeqId::Other(text(Some(accession), version, None, None));
+    let swissprot = |accession: Option<&str>, version, release| {
+        ParsedSeqId::Swissprot(text(accession, version, Some("NAMEA_HUMAN"), Some(release)))
+    };
+    let mark = |letters: &[u8]| Some(RecordMark::new(b">x", true, letters, std::iter::empty()));
+    // Whether `subject` is refused beside `query` (other records), in both orders of reading.
+    let refused = |query: &ParsedSeqId, subject: &ParsedSeqId| {
+        let orders = [
+            [("query", query), ("subject", subject)],
+            [("subject", subject), ("query", query)],
+        ];
+        let refused = orders.map(|order| {
+            let scope = IdScope::default();
+            order.iter().enumerate().any(|(n, (role, id))| {
+                let letters: &[u8] = if n == 0 { b"MKV" } else { b"MKW" };
+                scope
+                    .add_record(std::slice::from_ref(*id), mark(letters), role, "BLASTP")
+                    .is_err()
+            })
+        });
+        assert_eq!(refused[0], refused[1], "{query:?} / {subject:?}");
+        refused[0]
+    };
+    let rows = [
+        // The tree of GenBank, EMBL and DDBJ: one name, any letter case (P1e6, P1d6, P5, N1, P1g6).
+        (
+            name("gb", "LOCUSY", None),
+            name("emb", "LOCUSY", None),
+            true,
+        ),
+        (
+            name("gb", "LOCUSY", None),
+            name("dbj", "locusy", None),
+            true,
+        ),
+        (
+            name("dbj", "LOCUSY", None),
+            name("gb", "LOCUSY", None),
+            true,
+        ),
+        (name("gb", "LOCUSY", None), name("gb", "LOCUSY", None), true),
+        (
+            name("gb", "LOCUSY", None),
+            name("emb", "LOCUSZ", None),
+            false,
+        ),
+        // Releases: none finds any; one finds itself only.
+        (
+            name("gb", "LOCUSY", Some("r1")),
+            name("emb", "LOCUSY", None),
+            true,
+        ),
+        (
+            name("gb", "LOCUSY", Some("r1")),
+            name("emb", "LOCUSY", Some("r1")),
+            true,
+        ),
+        (
+            name("gb", "LOCUSY", Some("r1")),
+            name("emb", "LOCUSY", Some("r2")),
+            false,
+        ),
+        (
+            name("gb", "LOCUSY", None),
+            name("emb", "LOCUSY", Some("r2")),
+            false,
+        ),
+        // A name with and without an accession, either way.
+        (
+            name("gb", "LOCUSY", None),
+            ParsedSeqId::Genbank(text(Some("AAA00001"), Some(1), Some("LOCUSY"), None)),
+            true,
+        ),
+        (
+            ParsedSeqId::Genbank(text(Some("AAA00001"), Some(1), Some("LOCUSY"), None)),
+            name("emb", "LOCUSY", None),
+            true,
+        ),
+        // Swiss-Prot's releases (R3rel, V3rel: NCBI shows the subject's own record).
+        (
+            swissprot(None, None, "unreviewed"),
+            swissprot(Some("P01001"), Some(1), "reviewed"),
+            false,
+        ),
+        (
+            swissprot(None, None, "reviewed"),
+            swissprot(Some("A0A001"), Some(1), "unreviewed"),
+            false,
+        ),
+        (
+            swissprot(None, None, "reviewed"),
+            swissprot(Some("P01001"), Some(1), "reviewed"),
+            true,
+        ),
+        // An accession without a version finds its versions, not the other way (R2rev).
+        (
+            refseq("NP_000001", None),
+            refseq("NP_000001", Some(1)),
+            false,
+        ),
+        (
+            refseq("NP_000001", Some(1)),
+            refseq("NP_000001", None),
+            true,
+        ),
+        (
+            refseq("NP_000001", Some(1)),
+            refseq("NP_000001", Some(2)),
+            false,
+        ),
+    ];
+    for (query, subject, want) in &rows {
+        assert_eq!(refused(query, subject), *want, "{query:?} / {subject:?}");
+    }
+    // Two records of one role are not this check's (P3, P4).
+    let scope = IdScope::default();
+    for (n, id) in [name("gb", "LOCUSY", None), name("emb", "LOCUSY", None)]
+        .iter()
+        .enumerate()
+    {
+        let letters: &[u8] = if n == 0 { b"MKV" } else { b"MKW" };
+        assert!(scope
+            .add_record(std::slice::from_ref(id), mark(letters), "subject", "BLASTP")
+            .is_ok());
+    }
+    // The same record in both roles is one record.
+    let scope = IdScope::default();
+    let id = name("gb", "LOCUSY", None);
+    assert_eq!(
+        scope
+            .add_record(std::slice::from_ref(&id), mark(b"MKV"), "query", "BLASTP")
+            .unwrap(),
+        None
+    );
+    assert!(scope
+        .add_record(std::slice::from_ref(&id), mark(b"MKV"), "subject", "BLASTP")
+        .unwrap()
+        .is_some());
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471 (cited at
+// `IdScope::add_record`)
+// Fix round 2 of line RG-X item X7-1w (probes fw and fs): NCBI's scope finds a `-subject`
+// `ref|NP_000001|` as the query `ref|NP_000001.1|` (refused in every program; BLASTX and TBLASTN
+// with their own text), not a `-subject` `ref|NP_000001.1|` beside the query `ref|NP_000001|`, which
+// every program runs (BLASTX and TBLASTN stop at the report, `serial::seqalign::subject_remap_stop`).
+#[test]
+fn a_subject_found_as_a_query_is_refused_and_a_versioned_subject_beside_a_bare_query_runs() {
+    use super::id_scope::{IdScope, RecordMark};
+    let refseq = |version| {
+        ParsedSeqId::Other(TextseqId {
+            name: None,
+            accession: Some(b"NP_000001".to_vec()),
+            release: None,
+            version,
+        })
+    };
+    let refused = |query: &ParsedSeqId, subject: &ParsedSeqId, program: &str| {
+        let scope = IdScope::default();
+        let mark = |letters: &[u8]| Some(RecordMark::new(b">x", true, letters, std::iter::empty()));
+        scope
+            .add_record(std::slice::from_ref(query), mark(b"MKV"), "query", program)
+            .and_then(|_| {
+                scope.add_record(
+                    std::slice::from_ref(subject),
+                    mark(b"MKW"),
+                    "subject",
+                    program,
+                )
+            })
+            .err()
+            .map(|error| error.to_string())
+    };
+    let (bare, versioned) = (refseq(None), refseq(Some(1)));
+    for program in ["BLASTX", "TBLASTN", "BLASTP", "BLASTN", "TBLASTX"] {
+        assert_eq!(refused(&bare, &versioned, program), None, "{program}");
+        let text = refused(&versioned, &bare, program).expect(program);
+        let ncbi = if matches!(program, "BLASTX" | "TBLASTN") {
+            "(NCBI BLAST+ finds the subject as the query, of the other molecule type)"
+        } else {
+            "(NCBI BLAST+ shows them as one sequence)"
+        };
+        assert!(text.contains(ncbi), "{program}: {text}");
+    }
+    // Another accession is no match.
+    let other = ParsedSeqId::Other(TextseqId {
+        name: None,
+        accession: Some(b"NP_000002".to_vec()),
+        release: None,
+        version: Some(1),
+    });
+    assert_eq!(refused(&bare, &other, "BLASTX"), None);
+}
+
+/// `CSeq_id::GetMatchingIds` (Seq_id.cpp:3268-3388), case by case from NCBI's code: the forms of a
+/// Textseq-id by what it has (accession A, version v, name N, release r), in its own alternative;
+/// a PDB id without its release date; a local or `general` tag as the other kind of tag.
+#[test]
+fn matching_ids_are_the_less_specific_forms_ncbi_gives() {
+    use super::relation::matching_ids;
+    let id = |text: &str| -> ParsedSeqId {
+        let mut ids = super::parse::parse_ids(text.as_bytes(), 0, &mut |_| {}).expect("an id");
+        ids.remove(0).expect("a Seq-id")
+    };
+    let text = |a: Option<&str>, v: Option<i32>, n: Option<&str>, r: Option<&str>| TextseqId {
+        accession: a.map(|a| a.as_bytes().to_vec()),
+        version: v,
+        name: n.map(|n| n.as_bytes().to_vec()),
+        release: r.map(|r| r.as_bytes().to_vec()),
+    };
+    let sp = |a, v, n, r| ParsedSeqId::Swissprot(text(a, v, n, r));
+    let refseq = |a, v, n| ParsedSeqId::Other(text(a, v, n, None));
+    // A alone and N alone (no version or release) give nothing.
+    assert!(matching_ids(&id("ref|NP_000001|")).is_empty());
+    assert!(matching_ids(&id("gb||LOCUSY")).is_empty());
+    // A.v: A.
+    assert_eq!(
+        matching_ids(&id("ref|NP_000001.1|")),
+        [refseq(Some("NP_000001"), None, None)]
+    );
+    // A.v + N: A, A.v, N, A + N.
+    assert_eq!(
+        matching_ids(&id("ref|NP_000001.1|NAME1")),
+        [
+            refseq(Some("NP_000001"), None, None),
+            refseq(Some("NP_000001"), Some(1), None),
+            refseq(None, None, Some("NAME1")),
+            refseq(Some("NP_000001"), None, Some("NAME1")),
+        ]
+    );
+    // FASTA's `sp|` and `tr|` set a release: N.r gives N; A.v + N.r gives A, A.v, N, N.r, A + N,
+    // A.v + N and A + N.r; A + N.r (no version) gives A, N, N.r and A + N.
+    let reviewed = Some("reviewed");
+    assert_eq!(
+        id("sp||NAMEA_HUMAN"),
+        sp(None, None, Some("NAMEA_HUMAN"), reviewed)
+    );
+    assert_eq!(
+        matching_ids(&id("sp||NAMEA_HUMAN")),
+        [sp(None, None, Some("NAMEA_HUMAN"), None)]
+    );
+    assert_eq!(
+        matching_ids(&id("tr||NAMEA_HUMAN")),
+        [sp(None, None, Some("NAMEA_HUMAN"), None)]
+    );
+    assert_eq!(
+        matching_ids(&id("sp|P01001.1|NAMEA")),
+        [
+            sp(Some("P01001"), None, None, None),
+            sp(Some("P01001"), Some(1), None, None),
+            sp(None, None, Some("NAMEA"), None),
+            sp(None, None, Some("NAMEA"), reviewed),
+            sp(Some("P01001"), None, Some("NAMEA"), None),
+            sp(Some("P01001"), Some(1), Some("NAMEA"), None),
+            sp(Some("P01001"), None, Some("NAMEA"), reviewed),
+        ]
+    );
+    assert_eq!(
+        matching_ids(&sp(Some("P01001"), None, Some("NAMEA"), reviewed)),
+        [
+            sp(Some("P01001"), None, None, None),
+            sp(None, None, Some("NAMEA"), None),
+            sp(None, None, Some("NAMEA"), reviewed),
+            sp(Some("P01001"), None, Some("NAMEA"), None),
+        ]
+    );
+    // N.v (no accession): N; N.v.r: N and N.r.
+    assert_eq!(
+        matching_ids(&sp(None, Some(2), Some("NAMEA"), None)),
+        [sp(None, None, Some("NAMEA"), None)]
+    );
+    assert_eq!(
+        matching_ids(&sp(None, Some(2), Some("NAMEA"), reviewed)),
+        [
+            sp(None, None, Some("NAMEA"), None),
+            sp(None, None, Some("NAMEA"), reviewed),
+        ]
+    );
+    // PDB: without the release date; FASTA's has none.
+    let pdb = PdbSeqId {
+        mol: b"1ABC".to_vec(),
+        chain: Some(65),
+        rel: Some(super::model::Date::Str(b"2001".to_vec())),
+        chain_id: None,
+    };
+    assert_eq!(
+        matching_ids(&ParsedSeqId::Pdb(pdb.clone())),
+        [ParsedSeqId::Pdb(PdbSeqId { rel: None, ..pdb })]
+    );
+    assert!(matching_ids(&id("pdb|1ABC|A")).is_empty());
+    // Local and general tags: an integer as its string, a positive integer string as the integer
+    // (not "0", "007" or "+7"); the database as written.
+    let local = ParsedSeqId::Local;
+    let str_tag = |s: &str| ObjectId::Str(s.as_bytes().to_vec());
+    assert_eq!(
+        matching_ids(&local(ObjectId::Id(42))),
+        [local(str_tag("42"))]
+    );
+    assert_eq!(
+        matching_ids(&local(str_tag("42"))),
+        [local(ObjectId::Id(42))]
+    );
+    for tag in ["0", "007", "+7", "seq1", "2147483648"] {
+        assert!(matching_ids(&local(str_tag(tag))).is_empty(), "{tag}");
+    }
+    let general = |db: &str, tag| {
+        ParsedSeqId::General(Dbtag {
+            db: db.as_bytes().to_vec(),
+            tag,
+        })
+    };
+    assert_eq!(
+        matching_ids(&general("myDb", ObjectId::Id(5))),
+        [general("myDb", str_tag("5"))]
+    );
+    assert!(matching_ids(&ParsedSeqId::Gi(5)).is_empty());
+}
+
+/// The pairs of a query's and a `-subject`'s Seq-align ids that `-subject`'s remap takes for one
+/// sequence (`mapper_synonyms`: one handle, or one's handle among the other's matching ids), and
+/// pairs that `CSeq_id::Match`es but it does not (NCBI BLAST+ 2.17.0, BLASTX and TBLASTN
+/// `-subject`, rc 0: `tr||NAMEA_HUMAN` beside `sp||NAMEA_HUMAN`, review 3 of X7-1w, H1).
+#[test]
+fn the_remap_mapper_takes_ids_for_one_sequence_by_handle_and_matching_ids() {
+    use super::relation::mapper_synonyms;
+    let id = |text: &str| -> ParsedSeqId {
+        let mut ids = super::parse::parse_ids(text.as_bytes(), 0, &mut |_| {}).expect("an id");
+        ids.remove(0).expect("a Seq-id")
+    };
+    let pair = |a: &str, b: &str| {
+        let (a, b) = (id(a), id(b));
+        let one = mapper_synonyms(&a, &b);
+        assert_eq!(one, mapper_synonyms(&b, &a), "{a:?} {b:?}");
+        (one, compare(&a, &b) == Sic::Yes)
+    };
+    // One sequence, and `Match`.
+    for (a, b) in [
+        ("ref|NP_000001.1|", "ref|NP_000001.1|"),
+        ("ref|NP_000001|", "ref|NP_000001.1|"),
+        ("emb|AB000005|", "gb|AB000005.1|"),
+        ("gb|AB000005.1|", "dbj|ab000005.1|"),
+        ("sp||NAMEA", "sp|P01001.1|NAMEA"),
+        ("tr||NAMEA", "tr|P01001.1|NAMEA"),
+        ("lcl|seq1", "lcl|SEQ1"),
+        ("lcl|42", "lcl|42"),
+        ("gnl|db|7", "gnl|DB|7"),
+    ] {
+        assert_eq!(pair(a, b), (true, true), "{a} {b}");
+    }
+    // Not one sequence, though they `Match`: two releases of a name; a Swiss-Prot accession, whose
+    // FASTA release ("reviewed") its matching ids drop, beside its version; two alternatives' trees.
+    for (a, b) in [
+        ("tr||NAMEA_HUMAN", "sp||NAMEA_HUMAN"),
+        ("tr|A0A001.1|NAMEA_HUMAN", "sp||NAMEA_HUMAN"),
+        ("sp|P01001|", "sp|P01001.1|"),
+        ("sp|P01001|", "sp|P01001.1|NAMEA"),
+        ("gb|X00001.1|", "tpg|X00001.1|"),
+        ("gb||LOCUSY", "tpg||LOCUSY"),
+    ] {
+        assert_eq!(pair(a, b), (false, true), "{a} {b}");
+    }
+    // Neither.
+    for (a, b) in [
+        ("ref|NP_000001.1|", "ref|NP_000001.2|"),
+        ("gb|AB000002.1|", "ref|NP_000001.1|"),
+        ("pir|ABCD|", "gb||ABCD"),
+        ("gi|5", "lcl|5"),
+    ] {
+        assert_eq!(pair(a, b), (false, false), "{a} {b}");
+    }
+}
+
+/// `handle_tree` + `MapperHandleHashes::may_match` agrees with `mapper_synonyms` across every
+/// Seq-id alternative, Textseq-id `(accession, version, name, release)` combination, and long keys
+/// that spill past the inline stack buffer, with no false negatives.
+#[test]
+fn mapper_handle_hashes_matches_mapper_synonyms_across_all_seqid_forms() {
+    use super::mask_handle::handle_tree;
+    use super::model::{Date, Dbtag, ObjectId, PdbSeqId, TextseqId};
+    use super::relation::{mapper_handle_hashes, mapper_synonyms};
+    let mut ids: Vec<ParsedSeqId> = Vec::new();
+    for a in [
+        None,
+        Some(b"AB000005".as_slice()),
+        Some(b"UNPACKED_ACC".as_slice()),
+    ] {
+        for v in [None, Some(1)] {
+            for n in [None, Some(b"NAMEA".as_slice())] {
+                for r in [
+                    None,
+                    Some(b"reviewed".as_slice()),
+                    Some(b"unreviewed".as_slice()),
+                    Some(b"custom".as_slice()),
+                ] {
+                    let t = TextseqId {
+                        accession: a.map(<[u8]>::to_vec),
+                        version: v,
+                        name: n.map(<[u8]>::to_vec),
+                        release: r.map(<[u8]>::to_vec),
+                    };
+                    ids.push(ParsedSeqId::Genbank(t.clone()));
+                    ids.push(ParsedSeqId::Embl(t.clone()));
+                    ids.push(ParsedSeqId::Swissprot(t));
+                }
+            }
+        }
+    }
+    ids.extend([
+        ParsedSeqId::Local(ObjectId::Id(42)),
+        ParsedSeqId::Local(ObjectId::Str(b"42".to_vec())),
+        ParsedSeqId::Local(ObjectId::Str(b"042".to_vec())),
+        ParsedSeqId::Local(ObjectId::Str(b"abc".to_vec())),
+        ParsedSeqId::Local(ObjectId::Str(vec![b'A'; 160])),
+        ParsedSeqId::Local(ObjectId::Str(vec![b'a'; 160])),
+        ParsedSeqId::General(Dbtag {
+            db: b"myDb".to_vec(),
+            tag: ObjectId::Id(7),
+        }),
+        ParsedSeqId::General(Dbtag {
+            db: b"MYDB".to_vec(),
+            tag: ObjectId::Str(b"7".to_vec()),
+        }),
+        ParsedSeqId::General(Dbtag {
+            db: vec![b'D'; 140],
+            tag: ObjectId::Id(7),
+        }),
+        ParsedSeqId::General(Dbtag {
+            db: vec![b'd'; 140],
+            tag: ObjectId::Str(b"7".to_vec()),
+        }),
+        ParsedSeqId::Pdb(PdbSeqId {
+            mol: b"1ABC".to_vec(),
+            chain: Some(i32::from(b'A')),
+            rel: Some(Date::Str(b"2020-01-01".to_vec())),
+            chain_id: None,
+        }),
+        ParsedSeqId::Pdb(PdbSeqId {
+            mol: b"1ABC".to_vec(),
+            chain: Some(i32::from(b'A')),
+            rel: None,
+            chain_id: None,
+        }),
+        ParsedSeqId::Gi(5),
+    ]);
+    for b in &ids {
+        let hb = mapper_handle_hashes(b);
+        for a in &ids {
+            let may = handle_tree(a) == handle_tree(b)
+                && mapper_handle_hashes(a)
+                    .zip(hb)
+                    .is_some_and(|(ha, hb)| ha.may_match(&hb));
+            assert_eq!(may, mapper_synonyms(a, b), "a={a:?} b={b:?}");
+        }
+    }
+}
+
+/// Collapsed `name_held_keys` keeps 3 keys per UniProt id (`scope_keys` + `version_keys` + 1 name
+/// key) while matching NCBI's exact release rules for all combinations including custom ASN.1
+/// releases and SwissProt without release, and `ScopeIndex::holds_other_name_kind` detects every
+/// opposite-accession pair regardless of release.
+#[test]
+fn collapsed_name_held_keys_preserve_ncbi_release_rules_and_key_count() {
+    use super::model::TextseqId;
+    use super::relation::{scope_finds, QueryIndex, ScopeIndex};
+    let sp_full = ParsedSeqId::Swissprot(TextseqId {
+        accession: Some(b"P01001".to_vec()),
+        version: Some(1),
+        name: Some(b"NAMEA_HUMAN".to_vec()),
+        release: Some(b"reviewed".to_vec()),
+    });
+    let tr_full = ParsedSeqId::Swissprot(TextseqId {
+        accession: Some(b"A0A001".to_vec()),
+        version: Some(1),
+        name: Some(b"NAMEB_HUMAN".to_vec()),
+        release: Some(b"unreviewed".to_vec()),
+    });
+    let mut qi = QueryIndex::default();
+    qi.add(0, &sp_full);
+    assert_eq!(qi.key_count(), 3, "sp|acc.v|name must take 3 keys, not 4");
+    qi.add(1, &tr_full);
+    assert_eq!(qi.key_count(), 6, "tr|acc.v|name must take 3 keys, not 4");
+
+    let mk = |swissprot: bool, acc: Option<&[u8]>, rel: Option<&[u8]>| {
+        let t = TextseqId {
+            accession: acc.map(<[u8]>::to_vec),
+            version: acc.map(|_| 1),
+            name: Some(b"NAMEA".to_vec()),
+            release: rel.map(<[u8]>::to_vec),
+        };
+        if swissprot {
+            ParsedSeqId::Swissprot(t)
+        } else {
+            ParsedSeqId::Genbank(t)
+        }
+    };
+    let held_cases = [
+        (false, None, "gb_none"),
+        (true, None, "sp_none"),
+        (true, Some(b"reviewed".as_slice()), "sp_rev"),
+        (true, Some(b"unreviewed".as_slice()), "sp_unrev"),
+        (false, Some(b"custom".as_slice()), "gb_custom"),
+    ];
+    let find_cases = [
+        (false, None, "find_none"),
+        (true, Some(b"reviewed".as_slice()), "find_rev"),
+        (true, Some(b"unreviewed".as_slice()), "find_unrev"),
+        (false, Some(b"custom".as_slice()), "find_custom"),
+        (false, Some(b"other".as_slice()), "find_other"),
+    ];
+    for (h_sp, h_rel, h_lbl) in held_cases {
+        let held = mk(h_sp, None, h_rel);
+        let mut scope = ScopeIndex::default();
+        scope.add(0, &held);
+        for (f_sp, f_rel, f_lbl) in find_cases {
+            let finder = mk(f_sp, Some(b"P99999"), f_rel);
+            let expected = match f_rel {
+                None => true,
+                Some(r) => {
+                    h_rel == Some(r)
+                        || (h_sp && h_rel.is_none() && matches!(r, b"reviewed" | b"unreviewed"))
+                }
+            };
+            assert_eq!(
+                scope_finds(&held, &finder),
+                expected,
+                "held={h_lbl} finder={f_lbl}"
+            );
+            // Opposite accession presence (held has no accession, finder has accession):
+            // `holds_other_name_kind` must be true regardless of release.
+            assert!(
+                scope.holds_other_name_kind(&finder),
+                "holds_other_name_kind held={h_lbl} finder={f_lbl}"
+            );
+            // Same accession presence (both without accession): false.
+            let same_kind = mk(f_sp, None, f_rel);
+            assert!(
+                !scope.holds_other_name_kind(&same_kind),
+                "same kind must be false held={h_lbl} finder={f_lbl}"
+            );
         }
     }
 }

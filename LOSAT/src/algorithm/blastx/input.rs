@@ -32,7 +32,7 @@ pub struct FastaRecord {
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:146-155 (cited at
 // `BatchCutter::add`: the batch drops a record whose range starts past its end) after the
 // reader added it to its scope (blast_fasta_input.cpp:395, cited at
-// `query_batch::QueryScope::of_shown`)
+// `query_batch::index_of_shown`)
 /// A record of a reader batch that the `-query_loc` range skipped (`FastaRecord::skipped`): what
 /// NCBI's scope holds of it at the batch's prefetch, its generated local id (`Query_<n>`, its
 /// number of the run) and the Seq-ids that `-parse_deflines` read.
@@ -45,12 +45,15 @@ pub struct SkippedRecord {
     pub length: usize,
     /// The records of the batch that the reader kept before it (its place in the batch).
     pub kept_before: usize,
+    /// Mark of the whole record before it was dropped by `-query_loc` (`query_batch::ScopeRecord`).
+    pub mark: Option<crate::seqid::id_scope::RecordMark>,
 }
 
 impl SkippedRecord {
     /// What NCBI's scope holds of `record`, which the range skips after `kept_before` records of
-    /// its batch.
-    pub fn of(record: &FastaRecord, kept_before: usize) -> Self {
+    /// its batch; skips computing `uncut_query_mark` when `with_mark` is false (an `IdScope`
+    /// already marked the uncut record during reading).
+    pub fn of(record: &FastaRecord, kept_before: usize, with_mark: bool) -> Self {
         Self {
             internal_id: record.internal_id.clone(),
             believed: record
@@ -59,24 +62,25 @@ impl SkippedRecord {
                 .and_then(|source| source.believed.clone()),
             length: record.sequence.len(),
             kept_before,
+            mark: with_mark.then(|| record.uncut_query_mark()).flatten(),
         }
     }
 }
 
 /// The records of a reader batch `records` in the order NCBI's reader read them, the records
-/// that the range skipped (`FastaRecord::skipped`) among them: the ids that `-parse_deflines`
-/// read, the letters of the whole record, and the record's place in `records` (`None` for a
-/// skipped record). NCBI's scope holds every record read, so the scopes of the queries
-/// (`query_batch::QueryScopes::add_batch_ids`) take them all (line WQA D10 round 6, 2026-11-20:
-/// NCBI BLAST+ 2.17.0 counts and sets up a `q1` after a `q1` that `-query_loc` skips by the
-/// skipped record's letters, `r6/probe/skip2`, `xskip`).
-pub fn scope_records(
+/// that the range skipped (`FastaRecord::skipped`) among them: each as a
+/// `query_batch::ScopeRecord` with its place in `records` (`None` for a skipped record). NCBI's
+/// scope holds every record read, so the scopes of the queries
+/// (`query_batch::QueryScopes::add_batch_records`) take them all (line WQA D10 round 6,
+/// 2026-11-20: NCBI BLAST+ 2.17.0 counts and sets up a `q1` after a `q1` that `-query_loc` skips
+/// by the skipped record's letters, `r6/probe/skip2`, `xskip`).
+pub(crate) fn scope_records(
     records: &[FastaRecord],
 ) -> Vec<(
-    Option<&crate::blastinput::fasta_reader::believed::BelievedIds>,
-    usize,
+    crate::blastinput::query_batch::ScopeRecord<'_>,
     Option<usize>,
 )> {
+    use crate::blastinput::query_batch::ScopeRecord;
     let skipped: &[SkippedRecord] = records
         .first()
         .and_then(|first| first.skipped.as_deref())
@@ -85,16 +89,16 @@ pub fn scope_records(
     let mut ordered = Vec::with_capacity(records.len());
     for place in 0..=records.len() {
         while let Some(record) = skipped.next_if(|record| record.kept_before <= place) {
-            ordered.push((record.believed.as_deref(), record.length, None));
+            ordered.push((ScopeRecord::of_blastx_skipped(record), None));
         }
         if let Some(record) = records.get(place) {
-            ordered.push((record.believed(), record.placement().length, Some(place)));
+            ordered.push((ScopeRecord::of_blastx(record), Some(place)));
         }
     }
     ordered
 }
 
-/// The local ids and believed Seq-ids (`QueryScope::of_shown`) of the query records of a reader
+/// The local ids and believed Seq-ids (`query_batch::index_of_shown`) of the query records of a reader
 /// batch `records` as NCBI's reader added them to its scope: the records, then those that the
 /// range skipped (`FastaRecord::skipped`).
 pub fn shown_ids(
@@ -136,6 +140,8 @@ pub fn attach_skipped(records: &mut [FastaRecord], skipped: &mut Vec<SkippedReco
 pub struct LettersAround {
     pub before: Vec<u8>,
     pub after: Vec<u8>,
+    /// Mark of the whole record before `-query_loc` cut `sequence`, when `-parse_deflines` is on.
+    pub mark: Option<crate::seqid::id_scope::RecordMark>,
 }
 
 impl FastaRecord {
@@ -191,7 +197,10 @@ impl FastaRecord {
             self.believed().is_none(),
             "a record with parsed ids has its tabular ids in RecordsParsed"
         );
-        self.names().subject_tabular_id(true).ok().flatten()
+        self.names()
+            .subject_tabular_id(super::PROTEIN_SUBJECTS)
+            .ok()
+            .flatten()
     }
 
     /// Where the letters lie in the record: the start of the `-query_loc` / `-subject_loc`
@@ -287,7 +296,41 @@ impl FastaRecord {
         self.around = Some(Box::new(LettersAround {
             before: before.to_vec(),
             after: after.to_vec(),
+            mark: None,
         }));
+    }
+
+    /// Hash mark of this uncut record for `query_batch::ScopeRecord` before `-query_loc` cuts or
+    /// drops `sequence`; `None` unless `-parse_deflines` read written ids.
+    pub(crate) fn uncut_query_mark(&self) -> Option<crate::seqid::id_scope::RecordMark> {
+        let believed = self.believed().filter(|believed| believed.written_ids)?;
+        let defline = self
+            .source
+            .as_deref()
+            .map_or(&[][..], |source| source.defline.as_slice());
+        Some(crate::seqid::id_scope::RecordMark::of_query(
+            &believed.ids,
+            &self.title,
+            defline,
+            &self.sequence,
+        ))
+    }
+
+    /// Stores the uncut query mark on `around` before `cut_in_place` drops letters outside the
+    /// `-query_loc` interval (`keep_whole` false).
+    pub(crate) fn note_cut_mark(&mut self, mark: Option<crate::seqid::id_scope::RecordMark>) {
+        let Some(mark) = mark else {
+            return;
+        };
+        if let Some(around) = self.around.as_deref_mut() {
+            around.mark = Some(mark);
+        } else {
+            self.around = Some(Box::new(LettersAround {
+                before: Vec::new(),
+                after: Vec::new(),
+                mark: Some(mark),
+            }));
+        }
     }
 
     /// The record's letter `at` (in the record), where the record holds it: a searched letter, or

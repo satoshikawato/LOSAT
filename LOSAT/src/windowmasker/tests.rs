@@ -514,6 +514,8 @@ fn a_run_of_losat_web_writes_the_files_of_the_command_line() {
 /// each mode, list and file names that are not UTF-8 included: a name read as text fails here in a
 /// debug build (`Args::value`'s check; review F1 of item K10a of line RG). A given list is read by
 /// the run before `-infmt seqids` is refused, so the check passes it; without one the check refuses.
+/// The masking (`-ustat`) opens `-in` before it reads the lists, in the check too (line NP WW4f,
+/// 2026-11-28), so its input is a fixture.
 #[cfg(unix)]
 #[test]
 fn the_checks_of_each_mode_read_names_by_their_bytes() {
@@ -535,11 +537,12 @@ fn the_checks_of_each_mode_read_names_by_their_bytes() {
         (status, String::from_utf8_lossy(&err).into_owned())
     };
     let name: &[u8] = b"l\xe9";
+    let fasta = "tests/winmask/fasta/dm2L_3k.fa";
     for list in ["-ids", "-exclude_ids"] {
         for line in [
             &["-mk_counts", "-in", "missing.fa"][..],
             &["-mk_counts", "-in", "missing.fa", "-infmt", "seqids"][..],
-            &["-ustat", "missing.counts", "-in", "missing.fa"][..],
+            &["-ustat", "missing.counts", "-in", fasta][..],
         ] {
             assert_eq!(check(line, &[(list, name)]).0, 0, "{line:?} {list}");
         }
@@ -555,7 +558,7 @@ fn the_checks_of_each_mode_read_names_by_their_bytes() {
     assert_eq!(check(&["-mk_counts"], &[("-in", name)]).0, 0);
     assert_eq!(check(&["-convert", "-out", "o"], &[("-in", name)]).0, 0);
     assert_eq!(
-        check(&["-in", "missing.fa"], &[("-ustat", name), ("-meta", name)]).0,
+        check(&["-in", fasta], &[("-ustat", name), ("-meta", name)]).0,
         0
     );
 }
@@ -756,4 +759,52 @@ fn read_files_collects_falist_entries_and_blastdb_lookup_files() {
     assert!(mask_log.iter().any(|p| p == b"x.nin"));
     assert!(!mask_out.iter().any(|p| p == b"x.nal"));
     assert!(mask_out.iter().any(|p| p == b"u.counts"));
+}
+
+#[test]
+fn out_counts_only_the_files_that_a_database_looks_up() {
+    // `-out` naming a missing component or GI-mask file of an `-infmt blastdb` input leaves the
+    // command line's counts unchanged (the reading of the sequences never opens it), so LOSAT Web
+    // takes it as a new file; `-logfile` refuses the files that the reading opens as the command
+    // line does, and takes the others (the id indexes, the GI masks, the metadata, an LMDB file
+    // named after the alias file, which no volume's index names) as the run's log (line WQA D26).
+    let dir = crate::utils::test_dir::TempDir::unique("losat-d26-wm-out");
+    for ext in ["nin", "nhr", "nsq"] {
+        std::fs::write(dir.join(format!("v.{ext}")), b"x").unwrap();
+    }
+    std::fs::write(
+        dir.join("m.nal"),
+        format!("TITLE m\nDBLIST v\nMASKLIST {}\n", dir.join("mk").display()),
+    )
+    .unwrap();
+    let db = dir.join("m");
+    let (for_log, for_out) = super::read_files(&[
+        "-mk_counts",
+        "-infmt",
+        "blastdb",
+        "-in",
+        db.to_str().unwrap(),
+    ]);
+    let has = |files: &[Vec<u8>], name: &str| {
+        let want = dir.join(name);
+        files
+            .iter()
+            .any(|p| p.as_slice() == want.as_os_str().as_encoded_bytes())
+    };
+    let not_in_out = [
+        "v.nhr", "v.nsq", "v.ndb", "v.nsi", "v.nsd", "v.nni", "v.nnd", "v.nog", "v.naa", "m.njs",
+        "m.ndb", "mk.gni", "mk.gno",
+    ];
+    for name in ["m.nal", "index.alx", "v.nin"] {
+        assert!(has(&for_log, name) && has(&for_out, name), "{name}");
+    }
+    for name in ["v.nhr", "v.nsq", "v.ndb"] {
+        assert!(has(&for_log, name), "{name} in {for_log:?}");
+    }
+    for name in &not_in_out[3..] {
+        assert!(!has(&for_log, name), "{name} in {for_log:?}");
+    }
+    for name in not_in_out {
+        assert!(!has(&for_out, name), "{name} in {for_out:?}");
+    }
 }

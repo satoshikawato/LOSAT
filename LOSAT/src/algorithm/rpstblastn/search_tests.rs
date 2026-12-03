@@ -197,6 +197,7 @@ fn hsp(frame: i32, score: i32, q: (usize, usize), s: (usize, usize)) -> BlastpHs
         num_positives: 9,
         comp_adjustment_method: 0,
         seqalign_ends_from_ops: false,
+        engine_uncounted: false,
     }
 }
 
@@ -524,7 +525,7 @@ fn window_errors(
     let options = options(&[]);
     let volumes = RpsVolumeSet::of(database.x_seqdb());
     let setup = RpsVolumeSetup::new(PROGRAM);
-    let units = RpsUnits::of(database.x_seqdb(), 0, 0, PROGRAM).unwrap();
+    let units = RpsUnits::of(database.x_seqdb(), database.statistics(), 0, 0, PROGRAM).unwrap();
     search
         .search_window(
             batches,

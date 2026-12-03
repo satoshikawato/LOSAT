@@ -57,7 +57,7 @@ function stubEngine(base: FakeEngine, overrides: Partial<EngineGateway & ToolEng
   return {
     describe: (p) => base.describe(p),
     describeTool: (t) => base.describeTool(t),
-    start: () => base.start(),
+    start: (a) => base.start(a),
     validate: (a) => base.validate(a),
     validateTool: async () => ({ ok: true }),
     cancel: (id) => base.cancel(id),
@@ -204,6 +204,22 @@ describe('windowmasker domain helpers', () => {
     expect(changedToolOptionsCount('mk_counts', { '-unit': '9' }, '-logfile run.log', WM_DESC)).toBe(2);
   });
 
+  it("writes the empty name of -in and -ustat as given, and leaves out a name that is not given (line NP WW4f R2, D-WW4f-R2-1)", () => {
+    const argv = (input: Omit<Parameters<typeof buildWindowMaskerArgv>[0], 'values' | 'description' | 'outName'>) =>
+      buildWindowMaskerArgv({ ...input, outName: '', values: {}, description: WM_DESC });
+    // Not given: no -in, no -ustat.
+    expect(argv({ stage: 'mask' })).toEqual(['windowmasker']);
+    expect(argv({ stage: 'mk_counts' })).toEqual(['windowmasker', '-mk_counts']);
+    expect(argv({ stage: 'convert' })).toEqual(['windowmasker', '-convert']);
+    // The empty name (the check's name of counts not chosen yet) is written.
+    expect(argv({ stage: 'mask', ustatName: '' })).toEqual(['windowmasker', '-ustat', '']);
+    expect(argv({ stage: 'convert', inputName: '' })).toEqual(['windowmasker', '-convert', '-in', '']);
+    expect(argv({ stage: 'mk_counts', inputName: '' })).toEqual(['windowmasker', '-mk_counts', '-in', '']);
+    // Mask leaves out -in -, its default; the other stages write it.
+    expect(argv({ stage: 'mask', ustatName: 'c', inputName: '-' })).toEqual(['windowmasker', '-ustat', 'c']);
+    expect(argv({ stage: 'mk_counts', inputName: '-' })).toEqual(['windowmasker', '-mk_counts', '-in', '-']);
+  });
+
   it('labels output files by option and recognizes counts outputs', () => {
     const argv = ['windowmasker', '-mk_counts', '-in', 'a.fa', '-out', 'x.txt', '-logfile', './x.txt'];
     expect(toolFileOptionLabel(argv, 'x.txt')).toBe('-out, -logfile');
@@ -317,9 +333,13 @@ describe('ToolDraft and SearchDraft.useCounts', () => {
     expect(draft.runCount()).toBe(2);
     for (const word of ['-version', '-h', '-help', '-version-full']) {
       draft.setExtra(word);
+      // The check waits for the engine's answer for the word, which the count reads: before it the count is one whatever the
+      // answer (review of WSR-B2, F6), so a word answered as a run would count two here.
+      await draft.runValidationNow();
       expect(draft.runCount(), word).toBe(1);
     }
     draft.setExtra('');
+    await draft.runValidationNow();
     expect(draft.runCount()).toBe(2);
     draft.setExtra('-version');
     expect((await draft.submit()).ok).toBe(true);
@@ -336,10 +356,11 @@ describe('ToolDraft and SearchDraft.useCounts', () => {
     draft.setFastaMode('separate');
     for (const [words, count] of [['-xyz a\0b', 2], ['-version a\0b', 1]] as const) {
       draft.setExtra(words);
+      // The check asks the engine's answer for the words first (one round trip: line WQA WSR-B2), which the count then reads; no
+      // number (one run) until it comes, so the count is read after it (review of WSR-B2, F6).
+      await draft.runValidationNow();
       expect(draft.runCount(), JSON.stringify(words)).toBe(count);
-      await vi.waitFor(() =>
-        expect(draft.state.get().validation, JSON.stringify(words)).toMatchObject({ state: 'invalid', message: expect.stringContaining('NUL') }),
-      );
+      expect(draft.state.get().validation, JSON.stringify(words)).toMatchObject({ state: 'invalid', message: expect.stringContaining('NUL') });
       expect((await draft.submit()).ok, JSON.stringify(words)).toBe(false);
     }
     expect(submitted).toHaveLength(0);

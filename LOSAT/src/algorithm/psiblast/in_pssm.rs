@@ -35,9 +35,9 @@ pub(crate) fn setup_messages(
 }
 
 /// `setup_messages` of a PSSM whose frequency ratios are `freq_ratios`: every column of the
-/// PSSM, also those that the search does not read (a later round of a `-query_loc` range reads
-/// the record's PSSM only up to the range's length, `PsiSearch::from_engine`; NCBI's check loops
-/// over `freq_ratios->GetCols()`, the record's columns). deltablast (`delta`) never posts the
+/// PSSM, also those past a `-query_loc` range in a later round (whose search scales and reads
+/// only the range's frequency ratios, `PsiSearch::from_engine`; NCBI's check loops over
+/// `freq_ratios->GetCols()`, the record's columns). deltablast (`delta`) never posts the
 /// first message: NCBI's check is skipped for the program `eDeltaBlast`, in every round.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast_aux_priv.cpp:179-185
@@ -112,9 +112,10 @@ pub(crate) fn check_in_pssm_options(
         return Ok(());
     }
     // The archive's request holds the PSSM that the search holds (`PsiSearch::archive_pssm`):
-    // `-in_pssm`'s object, whose delayed member of another format the archive's stream does not
-    // write yet where NCBI's read of it fails (`report::archive::pssm_unwritten`; the later
-    // rounds' PSSMs keep its query).
+    // `-in_pssm`'s object, whose delayed member of another format the archive's stream writes
+    // through `Traced`, which ends with NCBI's exception where NCBI's read of it fails (line
+    // RG-F3 item O-2), but not where LOSAT's reader does not report that read as NCBI's
+    // (`report::archive::pssm_unwritten`; the later rounds' PSSMs keep its query).
     if outfmts.contains(&crate::blastinput::app::output_format::ARCHIVE_FORMAT) {
         if let (Some(handle), Some(pssm)) = (args.archive.as_ref(), psi.archive_pssm.as_deref()) {
             // NCBI's stream stops at the matrix name that a PSSM of frequency ratios only lacks,

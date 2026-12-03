@@ -35,6 +35,64 @@ pub struct QueryWarnings<'a> {
     /// The report's place among its search's formats (`for_report`), which keeps the first call
     /// of each report's id links (`formatter_registry::InitConfig::call_posts`).
     report: usize,
+    /// A PHI-BLAST batch's report is written (`phi_batch`): its queries' posts are placed, and
+    /// its writers' places of a query's posts place nothing.
+    phi_batch: bool,
+    /// NCBI's posts of each read of a reported subject's definition line by the report's
+    /// formatter (`with_title_decodes`, `title_read`).
+    titles: Option<&'a TitleDecodes>,
+    /// The report's first load of a subject (`with_first_load`), made once, at the first
+    /// `subject_read`.
+    first_load: Option<&'a mut dyn FnMut() -> io::Result<()>>,
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:839-842
+// NCBI reference (598d8ae6): c++/src/serial/objistr.cpp:1865-1886
+/// NCBI's posts of one read of the definition line of each reported database subject whose read
+/// posts (`algorithm::common::database::title_decodes`: a title with a byte outside ' ' ..= '~'),
+/// by the key that the report's writer gives the subject: what each read of a formatter writes to
+/// standard error (`CSeqDB::ExtractBlastDefline` decodes the header again each time), after the
+/// report written before it (the post flushes it). Boxed, made at the first subject whose read
+/// posts: the reports of a database without such a title hold one pointer.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[allow(clippy::box_collection)] // the box keeps the field one pointer in every moved report
+pub struct TitleDecodes(Option<Box<std::collections::HashMap<u32, Vec<u8>>>>);
+
+impl TitleDecodes {
+    /// Sets the posts `text` of one read of the subject `key`.
+    pub(crate) fn insert(&mut self, key: u32, text: Vec<u8>) {
+        self.0.get_or_insert_with(Box::default).insert(key, text);
+    }
+
+    /// Whether no subject's read posts.
+    pub fn is_empty(&self) -> bool {
+        self.0.as_ref().is_none_or(|decodes| decodes.is_empty())
+    }
+
+    /// The posts of one read of the subject `key` (empty where it posts nothing).
+    pub fn of(&self, key: u32) -> &[u8] {
+        self.0
+            .as_ref()
+            .and_then(|decodes| decodes.get(&key))
+            .map_or(&[][..], Vec::as_slice)
+    }
+
+    /// Writes the posts of one read of the subject `key` to `sink`, after the report written so
+    /// far (`report`, flushed first); nothing where the read posts nothing.
+    pub fn write_read(
+        &self,
+        key: u32,
+        report: &mut dyn Write,
+        sink: &mut dyn Write,
+    ) -> io::Result<()> {
+        let text = self.of(key);
+        if text.is_empty() {
+            return Ok(());
+        }
+        report.flush()?;
+        sink.write_all(text)?;
+        sink.flush()
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:837-838
@@ -485,6 +543,9 @@ pub struct ReadCursor<'a> {
     /// The ledger of the texts left out where it is not the run's (`in_ledger`: the model of the
     /// writers, `LoadTexts::left_before`); `None` for the writers.
     ledger: Option<std::sync::Arc<LoadTexts>>,
+    /// The query whose reads every report reads while a PHI-BLAST batch's report is written
+    /// (`QueryWarnings::phi_batch`: the batch's query with letters); `None`: each report its own.
+    batch: Option<usize>,
 }
 
 impl<'a> ReadCursor<'a> {
@@ -499,6 +560,7 @@ impl<'a> ReadCursor<'a> {
                 next: 0,
                 ended: false,
                 ledger: None,
+                batch: None,
             })
     }
 
@@ -512,6 +574,7 @@ impl<'a> ReadCursor<'a> {
             next: 0,
             ended: false,
             ledger: Some(std::sync::Arc::clone(ledger)),
+            batch: None,
         }
     }
 
@@ -520,9 +583,14 @@ impl<'a> ReadCursor<'a> {
         read.placed_in(self.ledger.as_ref())
     }
 
+    /// The query whose reads the report of query `query` reads (`batch`).
+    fn reading(&self, query: usize) -> usize {
+        self.batch.unwrap_or(query)
+    }
+
     /// Whether the report of query `query` reads a subject that may write a text.
     pub fn has_texts(&self, query: usize) -> bool {
-        !self.ended && !reads_of(self.reads, query).is_empty()
+        !self.ended && !reads_of(self.reads, self.reading(query)).is_empty()
     }
 
     /// The report of query `query` reads subject `subject` here (a tabular row that reads it,
@@ -537,6 +605,7 @@ impl<'a> ReadCursor<'a> {
         report: &mut dyn Write,
         sink: &mut dyn Write,
     ) -> io::Result<()> {
+        let query = self.reading(query);
         if query < self.query || self.ended {
             return Ok(());
         }
@@ -570,6 +639,7 @@ impl<'a> ReadCursor<'a> {
         report: &mut dyn Write,
         sink: &mut dyn Write,
     ) -> io::Result<()> {
+        let query = self.reading(query);
         if query < self.query || self.ended {
             return Ok(());
         }
@@ -637,50 +707,36 @@ impl<'a> ReadCursor<'a> {
     }
 }
 
-/// Writes the part `report` of query `query`'s report, formatted into a buffer, with the texts of
-/// the subjects it reads one by one at its `reads` (the buffer's length where the serial writer
-/// reads each, and the subject; `QueryWarnings::subject_read`): `write_hit_posts` of those marks
-/// alone (no texts of the writer's own).
+/// Writes the part `part` of query `query`'s report, formatted into a buffer with NCBI's
+/// insertions, regions and flushes (`CutBuffer`; the serial writer's insertions, `of_writes`),
+/// with the texts of the subjects it reads one by one at its `reads` (the buffer's length where
+/// the serial writer reads each, and the subject; `QueryWarnings::subject_read`): `write_hit_posts`
+/// of those marks alone (no texts of the writer's own).
 pub fn write_marked(
-    report: &[u8],
+    mut part: crate::report::ostream::CutBuffer,
     reads: &[(usize, u32)],
     query: usize,
     writer: &mut dyn crate::report::ostream::ReportWrite,
     warnings: Option<&mut QueryWarnings<'_>>,
 ) -> io::Result<()> {
-    write_marked_cuts(
-        report,
-        &crate::report::ostream::Cuts::default(),
-        reads,
-        query,
-        writer,
-        warnings,
-    )
-}
-
-/// `write_marked` of a part with NCBI's regions and flushes `cuts`.
-pub fn write_marked_cuts(
-    report: &[u8],
-    cuts: &crate::report::ostream::Cuts,
-    reads: &[(usize, u32)],
-    query: usize,
-    writer: &mut dyn crate::report::ostream::ReportWrite,
-    warnings: Option<&mut QueryWarnings<'_>>,
-) -> io::Result<()> {
+    if reads.is_empty() {
+        return part.write_to(writer);
+    }
+    let (bytes, cuts) = part.into_parts();
     match warnings {
         Some(warnings) => {
             let posts = HitPosts {
                 every: true,
                 marks: reads.to_vec(),
                 ends: vec![0; reads.len()],
-                cuts: cuts.clone(),
+                cuts,
                 ..HitPosts::default()
             };
             let QueryWarnings { reads, sink, .. } = warnings;
-            write_reads(report, &posts, query, writer, &mut **sink, reads.as_mut())
+            write_reads(&bytes, &posts, query, writer, &mut **sink, reads.as_mut())
         }
         // Marks alone post nothing of their own.
-        None => cuts.cursor().write(writer, report, 0, report.len()),
+        None => cuts.cursor().write(writer, &bytes, 0, bytes.len()),
     }
 }
 
@@ -775,7 +831,10 @@ impl HitPosts {
         if self.document.is_empty() {
             self.document = posts;
         } else {
+            // In the report's order (`write`), whatever order the posts came in (a `Hit`'s post
+            // before the writer's posts of the query's head); posts at one place keep theirs.
             self.document.extend(posts);
+            self.document.sort_by_key(|post| post.at);
         }
         self.cuts.extend(cuts);
         self.cut |= cut;
@@ -817,7 +876,7 @@ impl HitPosts {
             while let Some(post) = document.next_if(|post| post.at < at) {
                 cuts.write(writer, report, written, post.at)?;
                 written = post.at;
-                write_after(writer, &mut *sink, &post.text)?;
+                write_document_post(writer, &mut *sink, post)?;
             }
             cuts.write(writer, report, written, at)?;
             written = at;
@@ -831,7 +890,7 @@ impl HitPosts {
         for post in document {
             cuts.write(writer, report, written, post.at)?;
             written = post.at;
-            write_after(writer, &mut *sink, &post.text)?;
+            write_document_post(writer, &mut *sink, post)?;
         }
         cuts.write(writer, report, written, report.len())
     }
@@ -1031,6 +1090,27 @@ fn write_after<R: Write + ?Sized>(
     sink.flush()
 }
 
+/// `write_after` of a document's post `post`; one that NCBI inserts into `cerr` itself
+/// (`DocumentPost::cerr`) through the one writer of such texts (`ostream::write_cerr_text`: the
+/// terminal where the standard error is the file of `-logfile`, else a `cerr` text of `sink`).
+fn write_document_post<R: Write + ?Sized>(
+    report: &mut R,
+    sink: &mut dyn Write,
+    post: &crate::report::blast_xml::writer::DocumentPost,
+) -> io::Result<()> {
+    if !post.cerr {
+        return write_after(report, sink, &post.text);
+    }
+    if post.text.is_empty() {
+        return Ok(());
+    }
+    report.flush()?;
+    crate::report::ostream::write_cerr_text(sink, &post.text, |sink, text| {
+        sink.write_all(text)?;
+        sink.flush()
+    })
+}
+
 /// Where the posts of a `-html` report's reads of NCBI's formatter registries go: `posts`, the
 /// sink that a caller sets apart for them (`ReportOutputs::html_posts` of a library call's later
 /// search, the diagnostics of a later format of BLASTX), else `diagnostics`, the run's. The one
@@ -1158,6 +1238,10 @@ impl<'a> QueryWarnings<'a> {
         subject: u32,
         report: &mut dyn Write,
     ) -> io::Result<()> {
+        if let Some(load) = self.first_load.take() {
+            report.flush()?;
+            load()?;
+        }
         match self.reads.as_mut() {
             Some(cursor) => cursor.subject_read(query, subject, report, &mut *self.sink),
             None => Ok(()),
@@ -1179,6 +1263,33 @@ impl<'a> QueryWarnings<'a> {
             later: None,
             html_posts: None,
             report: 0,
+            phi_batch: false,
+            titles: None,
+            first_load: None,
+        }
+    }
+
+    /// These warnings with NCBI's posts of each read of a reported subject's definition line by
+    /// the report's formatter (`TitleDecodes`; `None`, or empty: no read posts), which the
+    /// report's writer writes where it reads the definition line (`title_read`).
+    pub fn with_title_decodes(mut self, titles: Option<&'a TitleDecodes>) -> Self {
+        self.titles = titles.filter(|titles| !titles.is_empty());
+        self
+    }
+
+    /// The posts of the formatter's reads of the reported subjects' definition lines
+    /// (`with_title_decodes`; `None` where none posts), which a table's row asks whether its read
+    /// posts (`report::tabular::TabularWriter::title_posts`).
+    pub fn title_decodes(&self) -> Option<&'a TitleDecodes> {
+        self.titles
+    }
+
+    /// The report's formatter reads the definition line of the subject `subject` (the key of its
+    /// writer, `with_title_decodes`) here, after the report written so far (`report`).
+    pub fn title_read(&mut self, subject: u32, report: &mut dyn Write) -> io::Result<()> {
+        match self.titles {
+            Some(titles) => titles.write_read(subject, report, &mut *self.sink),
+            None => Ok(()),
         }
     }
 
@@ -1203,6 +1314,20 @@ impl<'a> QueryWarnings<'a> {
         if posts.is_some() {
             self.html_posts = posts;
         }
+        self
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:1388-1390
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1587-1589
+    /// These warnings with `load` (`Some`) made at the report's first read of a subject
+    /// (`subject_read`), after the report written so far (flushed first), before that read's
+    /// text: where no prefetch looked the subjects up first,
+    /// NCBI's formatter looks a subject up by its Seq-id there (`SeqidToOids`), which builds the
+    /// OID list of a database whose constructor did not (blast_formatter's lines of that build,
+    /// `SeqDb::take_cerr`, at the first description line or, without one, at the first
+    /// alignment's heading).
+    pub fn with_first_load(mut self, load: Option<&'a mut dyn FnMut() -> io::Result<()>>) -> Self {
+        self.first_load = load;
         self
     }
 
@@ -1239,10 +1364,64 @@ impl<'a> QueryWarnings<'a> {
         self.before_query(queries, report)
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2039-2057
+    /// These warnings for the report of a PHI-BLAST batch (`PhiBatch` of blastp's engine): the
+    /// posts of each of its `queries` are written here, in turn (`before_query`), after the report
+    /// written so far (`report`); then, until the guard returned is dropped, the batch's writers
+    /// place no query's posts (`before_query`, `after_last_query` write nothing), and every report
+    /// of the batch (one for each occurrence of the pattern, numbered as results, not as queries)
+    /// reads the subjects that `searched` reads (`ReadCursor::batch`): the batch is one search
+    /// of its query with letters, whose hits each result shows, so a subject's text is written
+    /// where the first of the batch's reports reads it. This is the one place of a PHI-BLAST
+    /// batch's query posts and the one key of its reads, for every format. `None` without warnings.
+    pub fn phi_batch<'w>(
+        warnings: Option<&'w mut Self>,
+        queries: std::ops::Range<usize>,
+        searched: usize,
+        report: &mut dyn Write,
+    ) -> io::Result<Option<PhiBatchWarnings<'w, 'a>>> {
+        let Some(warnings) = warnings else {
+            return Ok(None);
+        };
+        warnings.enter_phi_batch(queries, searched, report)?;
+        Ok(Some(PhiBatchWarnings { warnings }))
+    }
+
+    /// `phi_batch` without its guard, for a writer that holds these warnings across its batches
+    /// (the XML2 and JSON documents of PHI-BLAST's results, `blast_xml::write_blastp_xml`): the
+    /// posts of `queries`, then the batch's mode until `leave_phi_batch`.
+    pub fn enter_phi_batch(
+        &mut self,
+        queries: std::ops::Range<usize>,
+        searched: usize,
+        report: &mut dyn Write,
+    ) -> io::Result<()> {
+        for query in queries {
+            self.before_query(query, report)?;
+        }
+        self.phi_batch = true;
+        if let Some(cursor) = self.reads.as_mut() {
+            cursor.batch = Some(searched);
+        }
+        Ok(())
+    }
+
+    /// The end of a PHI-BLAST batch's mode (`enter_phi_batch`, the drop of `phi_batch`'s guard):
+    /// each query's posts and reads are its own again.
+    pub fn leave_phi_batch(&mut self) {
+        self.phi_batch = false;
+        if let Some(cursor) = self.reads.as_mut() {
+            cursor.batch = None;
+        }
+    }
+
     /// Writes the warnings of query `index`, after the report written so far (`report`)
     /// is flushed; a failed flush returns before them. Then the query's later lines go to the
     /// format's receiver (`with_later`), without a flush: they are no part of the diagnostics.
     pub fn before_query(&mut self, index: usize, report: &mut dyn Write) -> io::Result<()> {
+        if self.phi_batch {
+            return Ok(());
+        }
         let result = self.before_query_inner(index, report);
         if result.is_err() {
             // A failed write (report failure or strategy write fault) ends NCBI's run before any
@@ -1284,6 +1463,32 @@ impl<'a> QueryWarnings<'a> {
             }
         }
         Ok(())
+    }
+}
+
+/// The warnings of a PHI-BLAST batch's report (`QueryWarnings::phi_batch`), which the batch's
+/// writers take as the warnings of any report; dropping it ends the batch.
+pub struct PhiBatchWarnings<'w, 'a> {
+    warnings: &'w mut QueryWarnings<'a>,
+}
+
+impl<'a> std::ops::Deref for PhiBatchWarnings<'_, 'a> {
+    type Target = QueryWarnings<'a>;
+
+    fn deref(&self) -> &Self::Target {
+        self.warnings
+    }
+}
+
+impl std::ops::DerefMut for PhiBatchWarnings<'_, '_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.warnings
+    }
+}
+
+impl Drop for PhiBatchWarnings<'_, '_> {
+    fn drop(&mut self) {
+        self.warnings.leave_phi_batch();
     }
 }
 
@@ -1368,18 +1573,23 @@ fn before_report(
 /// own warnings). NCBI's posts of its first read of the reported sequences' headers
 /// (`header_read`: with the first query of the batch whose Seq-aligns read them,
 /// `common::database::Utf8Read`) come after the search, before the prefetch: at the batch's first
-/// query after its request's posts and before its prefetch's.
+/// query after its request's posts and before its prefetch's. The posts of the search's first
+/// request of its database's OIDs (`search_start`: the lines of the alias files' id lists where
+/// NCBI builds the OID list there, `common::database::search_start_posts`, with the first query
+/// of the batch whose search makes it) come after the request's posts and before the rest.
 pub fn query_posts(
     lines: Vec<Vec<u8>>,
     requests: Vec<(usize, Posts)>,
     prefetches: Vec<(usize, Posts)>,
     reader: impl Fn(usize) -> usize,
     header_read: Option<(usize, Posts)>,
+    search_start: Option<(usize, Posts)>,
 ) -> Vec<Posts> {
-    // A batch's first read of a UTF8String header after its request, and its prefetch after both
-    // (a stable sort keeps the order of each list).
+    // A batch's search start after its request, its first read of a UTF8String header after
+    // both, and its prefetch after all (a stable sort keeps the order of each list).
     let mut requests: Vec<(usize, Posts)> = requests
         .into_iter()
+        .chain(search_start.filter(|(_, posts)| !posts.is_empty()))
         .chain(header_read)
         .chain(prefetches)
         .collect();

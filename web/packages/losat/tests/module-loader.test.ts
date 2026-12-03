@@ -1,0 +1,117 @@
+// The module loader (line NP WW4k, 2026-11-29): the Gateway's default loader fetches, checks and compiles an engine module in
+// a worker of its own, off the page's main thread, and gets the compiled module, the asset (a browser that cannot post a
+// compiled module) or the loader's error with its meaning (an UnavailableError stays one). With a fake loader worker; the
+// real one runs in the browsers (web/app/tests/e2e).
+import { describe, expect, it } from 'vitest';
+import { isUnavailable } from '../src/ports/engine.ts';
+import { loadInWorker } from '../src/infra/engine-worker/module-loader.ts';
+import type { LoaderAnswer, LoaderCommand } from '../src/infra/engine-worker/protocol.ts';
+import type { ReactorAsset } from '../src/infra/reactor/assets.ts';
+
+const ASSET: ReactorAsset = { url: '/engine/losat-web-serial-0123.wasm', sha256: 'a'.repeat(64), size: 8, artifactSha256: 'b'.repeat(64) };
+const NOT_STARTED = 'LOSAT could not start the part that runs searches';
+
+class FakeLoader {
+  readonly posted: LoaderCommand[] = [];
+  terminated = false;
+  onmessage: ((event: MessageEvent<LoaderAnswer>) => void) | null = null;
+  onerror: ((event: ErrorEvent) => void) | null = null;
+  onmessageerror: (() => void) | null = null;
+
+  postMessage(command: LoaderCommand): void {
+    this.posted.push(command);
+  }
+
+  terminate(): void {
+    this.terminated = true;
+  }
+
+  answer(answer: LoaderAnswer): void {
+    this.onmessage?.({ data: answer } as MessageEvent<LoaderAnswer>);
+  }
+}
+
+function start(): { loader: FakeLoader; loading: Promise<unknown> } {
+  const loader = new FakeLoader();
+  const loading = loadInWorker(ASSET, NOT_STARTED, () => loader as unknown as Worker);
+  return { loader, loading };
+}
+
+describe('the module loader', () => {
+  it('asks its worker for the asset and gives the compiled module, then ends the worker', async () => {
+    const { loader, loading } = start();
+    expect(loader.posted).toEqual([{ asset: ASSET }]);
+    expect(loader.terminated).toBe(false);
+    const module = {} as WebAssembly.Module;
+    const artifact = { memory: { minimum: 1 } } as never;
+    loader.answer({ type: 'loaded', module, artifact });
+    const source = (await loading) as { module: unknown; artifact: unknown };
+    expect(source.module).toBe(module);
+    expect(source.artifact).toBe(artifact);
+    expect(loader.terminated).toBe(true);
+    expect(loader.onmessage).toBeNull();
+  });
+
+  it('gives the asset when the worker checked the module but cannot post it (the Engine worker compiles it)', async () => {
+    const { loader, loading } = start();
+    loader.answer({ type: 'checked' });
+    await expect(loading).resolves.toEqual({ asset: ASSET });
+    expect(loader.terminated).toBe(true);
+  });
+
+  it('gives the asset when the page cannot read the posted module (the loader checked it; the Engine worker compiles it)', async () => {
+    const { loader, loading } = start();
+    loader.onmessageerror?.();
+    await expect(loading).resolves.toEqual({ asset: ASSET });
+    expect(loader.terminated).toBe(true);
+    expect(loader.onmessageerror).toBeNull();
+  });
+
+  it('fails with an UnavailableError where the worker failed with one, with its message', async () => {
+    const { loader, loading } = start();
+    const message = `LOSAT could not download its engine file ${ASSET.url} (network error)`;
+    loader.answer({ type: 'failed', name: 'UnavailableError', message });
+    const error = await loading.then(
+      () => undefined,
+      (thrown: unknown) => thrown,
+    );
+    expect(isUnavailable(error)).toBe(true);
+    expect((error as Error).message).toBe(message);
+    expect(loader.terminated).toBe(true);
+  });
+
+  it('fails with a plain error where the worker failed with another one', async () => {
+    const { loader, loading } = start();
+    loader.answer({ type: 'failed', name: 'CompileError', message: 'WebAssembly.compileStreaming(): expected magic word' });
+    const error = await loading.then(
+      () => undefined,
+      (thrown: unknown) => thrown,
+    );
+    expect(error).toBeInstanceOf(Error);
+    expect(isUnavailable(error)).toBe(false);
+    expect((error as Error).message).toBe('WebAssembly.compileStreaming(): expected magic word');
+  });
+
+  it('fails with what could not start when the worker cannot be loaded, and ends it', async () => {
+    const { loader, loading } = start();
+    let prevented = false;
+    loader.onerror?.({ message: '', preventDefault: () => (prevented = true) } as unknown as ErrorEvent);
+    const error = await loading.then(
+      () => undefined,
+      (thrown: unknown) => thrown,
+    );
+    expect(isUnavailable(error)).toBe(true);
+    expect((error as Error).message).toBe(NOT_STARTED);
+    expect(prevented).toBe(true);
+    expect(loader.terminated).toBe(true);
+  });
+
+  it('fails with the reason when its worker cannot be created', async () => {
+    const refused = new DOMException('refused', 'SecurityError');
+    await expect(
+      loadInWorker(ASSET, NOT_STARTED, () => {
+        throw refused;
+      }),
+    ).rejects.toBe(refused);
+  });
+});

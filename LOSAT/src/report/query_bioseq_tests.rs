@@ -1660,7 +1660,7 @@ fn a_generated_id_find_carries_the_found_querys_bioseq() {
     // comparison of `FoundWriters::generated_effect`.
     let later = GeneratedQueries::new(&make, Some(3..5), 2).with_records(&records, true);
     let mut seen = FoundShown::default();
-    assert!(!note_generated_find(
+    assert!(note_generated_find(
         &mut seen,
         &subject("lcl|Query_4"),
         (0, 7),

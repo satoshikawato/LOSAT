@@ -163,6 +163,47 @@ fn bits_past_the_last_oid_are_not_included() {
     assert_eq!(filter.select(69), 69);
 }
 
+#[test]
+fn expanded_bitset_keeps_end_oid_for_walk_while_excluding_it_from_search() {
+    use super::super::alias::{bitset_alloc_bytes, bound};
+    // `ul2` (`num_oids = 3`, `bitset_end = 4`) with OID 2 cleared and OID 3 set:
+    // searches see only `{0, 1}` (`count == 2`, `!contains(3)`), while `walk` visits `0, 1, 3`.
+    let filter = OidFilter::new_with_bitset_end(vec![0b1011], 3, 4);
+    assert_eq!(filter.count(), 2);
+    assert!(!filter.contains(3));
+    assert!(filter.listed(3));
+    assert_eq!(
+        filter.walk(false).oids(&filter).collect::<Vec<_>>(),
+        vec![0, 1, 3]
+    );
+    assert_eq!(
+        filter.walk(true).oids(&filter).collect::<Vec<_>>(),
+        vec![0, 1, 3]
+    );
+    // Only OID 3 set (alias `SEQIDLIST` of cut-off OID 3): `count == 0`, `walk` visits `[3]`.
+    let only_end = OidFilter::new_with_bitset_end(vec![0b1000], 3, 4);
+    assert_eq!(only_end.count(), 0);
+    assert_eq!(
+        only_end.walk(false).oids(&only_end).collect::<Vec<_>>(),
+        vec![3]
+    );
+    assert_eq!(
+        only_end.walk(true).oids(&only_end).collect::<Vec<_>>(),
+        vec![3]
+    );
+    // `bitset_alloc_bytes` boundary: normal ranges, reversed `-7..-1` (0 bytes), reversed `<= -8`
+    // (`std::bad_alloc`), and `0..negative` (0-byte OOB / `std::bad_alloc`).
+    assert_eq!(bitset_alloc_bytes(0, 4), Some(1));
+    assert_eq!(bitset_alloc_bytes(0, 8), Some(1));
+    assert_eq!(bitset_alloc_bytes(0, 9), Some(2));
+    assert_eq!(bitset_alloc_bytes(4, 3), Some(0));
+    assert_eq!(bitset_alloc_bytes(10, 3), Some(0));
+    assert_eq!(bitset_alloc_bytes(11, 3), None);
+    assert_eq!(bitset_alloc_bytes(0, bound(-1)), None);
+    assert_eq!(bitset_alloc_bytes(0, bound(-8)), None);
+    assert_eq!(bitset_alloc_bytes(0, bound(i32::MIN)), None);
+}
+
 fn tx_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/lmdb")
 }

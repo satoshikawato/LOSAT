@@ -1903,12 +1903,12 @@ pub(super) fn needs_totals_scan(node: &AliasNode) -> bool {
 /// [`alias_oids`]).
 #[derive(Debug)]
 pub(super) struct AliasOids {
-    /// The OIDs the tree includes, one bit per OID of the volume set (bit `oid % 64` of word
+    /// The OIDs the tree includes, one bit per OID of the bit set (bit `oid % 64` of word
     /// `oid / 64`). `None` when no node has a filter: NCBI builds no OID list then, and every
     /// OID is included.
     pub words: Option<Vec<u64>>,
-    /// Whether NCBI's bit set of the volume set (`m_AllBits`) is the special all-set one.
-    pub all_bits_special_set: bool,
+    /// The shape of NCBI's `m_AllBits` after the alias tree's volume loop and version 5 Pass 2.
+    pub all_bits_shape: BitSetShape,
     /// The `OID_MASK_TYPE` that each volume of `volumes` (in their order) is left with
     /// (`CSeqDBVol::SetOidMaskType`, [`volume_set`]): 0 for a volume that no OID list reaches.
     pub mask_types: Vec<u32>,
@@ -1929,6 +1929,26 @@ pub(super) struct TreeVolume<'a> {
     pub name: &'a [u8],
     pub range: super::VolumeRange,
     pub count: i32,
+}
+
+impl TreeVolume<'_> {
+    /// NCBI's signed `OIDStart` for this volume.
+    fn raw_start(self) -> i32 {
+        self.range.start()
+    }
+
+    /// NCBI's signed `OIDEnd` (sum of `OIDStart` and `GetNumOIDs`) for this volume.
+    fn raw_end(self) -> i32 {
+        self.range.start() + self.count
+    }
+
+    /// NCBI's `size_t` `[OIDStart, OIDEnd)` range for `CSeqDB_BitSet` (`x_ComputeFilters`).
+    fn frame(self) -> Frame {
+        Frame {
+            start: bound(self.raw_start()),
+            end: bound(self.raw_end()),
+        }
+    }
 }
 
 /// The OIDs that the alias tree `root` includes and the shape of NCBI's bit set of them:
@@ -1955,12 +1975,21 @@ pub(super) fn alias_oids(
     lmdb: &dyn Fn() -> Result<Vec<super::filter::LmdbEntry>, SeqDbError>,
     cerr: &mut Vec<Vec<u8>>,
 ) -> Result<AliasOids, OidListError> {
+    if !has_filters(root) {
+        return Ok(AliasOids {
+            words: None,
+            all_bits_shape: BitSetShape::new(0, u64::from(num_oids), BitSetSpecial::None),
+            mask_types: vec![0u32; volumes.len()],
+            memb_bits: vec![0u32; volumes.len()],
+            lists: vec![Vec::new(); volumes.len()],
+        });
+    }
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdboidlist.cpp:80-82
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbbitset.hpp:104-114,248-251
     // When the alias tree holds any filter, `CSeqDBOIDList` allocates `CSeqDB_BitSet` over
     // `0..m_NumOIDs`; a negative signed total throws `std::bad_alloc` or wraps to 0 bytes and
     // crashes (SIGSEGV).
-    if has_filters(root) && signed_num_oids < 0 {
+    if signed_num_oids < 0 {
         return Err(OidListError::reader(SeqDbError::Unsupported {
             path: volumes
                 .first()
@@ -1968,8 +1997,8 @@ pub(super) fn alias_oids(
             message: super::NEGATIVE_OID_LIST_REFUSAL.to_string(),
         }));
     }
-    let mut words = has_filters(root).then(|| vec![0u64; (num_oids as usize).div_ceil(64)]);
-    let mut all = Shape::new(0, u64::from(num_oids), Special::None);
+    let mut words = vec![0u64; (num_oids as usize).div_ceil(64)];
+    let mut all = BitSetShape::new(0, u64::from(num_oids), BitSetSpecial::None);
     let mut files = std::collections::HashMap::new();
     let mut lists = ListSet {
         seqtype,
@@ -1994,13 +2023,9 @@ pub(super) fn alias_oids(
         if version5 {
             v5_root_lists[vol_idx] = node.lists;
         }
-        let frame = Frame {
-            start: u64::from(volume.range.first()),
-            end: u64::from(volume.range.end()),
-        };
+        let frame = volume.frame();
         let mut reach = VolumeReach {
             volume,
-            num_oids,
             files: &mut files,
             lists: &mut lists,
             mask_type,
@@ -2009,13 +2034,14 @@ pub(super) fn alias_oids(
             cerr: &mut *cerr,
         };
         let set = volume_set(&node, frame, &mut reach)?;
-        all = match all.union_with(set.shape) {
-            Union::Left => all,
-            Union::Right => set.shape,
-            Union::Array(shape) => shape,
-        };
-        if let Some(words) = &mut words {
-            set.or_into(words, frame);
+        union_all_bits(&mut all, &mut words, set, frame, volume.name)?;
+    }
+    if all.special == BitSetSpecial::AllSet {
+        let limit = u64::from(all.bitset_end(num_oids));
+        words.clear();
+        words.resize((limit as usize).div_ceil(64), 0);
+        if all.start < limit {
+            set_bits(&mut words, all.start, limit);
         }
     }
     let made: Vec<std::sync::Arc<AliasIdList>> = lists
@@ -2031,29 +2057,68 @@ pub(super) fn alias_oids(
             at.into_iter().map(|at| made[at].clone()).collect()
         })
         .collect();
-    if version5 {
-        if let Some(words) = &mut words {
-            if v5_list_filters(
-                volumes,
-                &v5_root_lists,
-                num_oids,
-                user_rule,
-                lmdb,
-                words,
-                &mut vol_lists,
-                cerr,
-            )? {
-                all.special = Special::None;
-            }
-        }
+    if version5
+        && v5_list_filters(
+            volumes,
+            &v5_root_lists,
+            num_oids,
+            user_rule,
+            lmdb,
+            &mut words,
+            &mut vol_lists,
+            cerr,
+        )?
+    {
+        all.special = BitSetSpecial::None;
     }
     Ok(AliasOids {
-        words,
-        all_bits_special_set: all.special == Special::AllSet,
+        words: Some(words),
+        all_bits_shape: all,
         mask_types,
         memb_bits,
         lists: vol_lists,
     })
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdboidlist.cpp:92-99
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbbitset.cpp:142-191
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbbitset.cpp:309-336
+/// Applies `UnionWith` on `m_AllBits` in `CSeqDBOIDList::x_Setup`, expanding `words`
+/// when `x_Normalize` widens `m_AllBits` (e.g. when an earlier volume's end exceeds
+/// `m_NumOIDs`) and refusing when `x_Alloc` throws `std::bad_alloc` or wraps to 0 bytes with
+/// `start < end`.
+fn union_all_bits(
+    all: &mut BitSetShape,
+    words: &mut Vec<u64>,
+    set: OidSet,
+    frame: Frame,
+    vol_name: &[u8],
+) -> Result<(), OidListError> {
+    match all.union_with(set.shape) {
+        BitSetUnion::Left => {}
+        BitSetUnion::Right => *all = set.shape,
+        BitSetUnion::Array(new_shape) => {
+            if bitset_alloc_bytes(new_shape.start, new_shape.end).is_none() {
+                return Err(OidListError::reader(SeqDbError::Unsupported {
+                    path: path_from_bytes(vol_name),
+                    message: super::NEGATIVE_OID_LIST_REFUSAL.to_string(),
+                }));
+            }
+            let word_len = (new_shape.end as usize).div_ceil(64);
+            if all.special == BitSetSpecial::AllSet {
+                words.clear();
+                words.resize(word_len, 0);
+                if all.start < all.end {
+                    set_bits(words, all.start, all.end);
+                }
+            } else if words.len() < word_len {
+                words.resize(word_len, 0);
+            }
+            set.or_into(words, frame);
+            *all = new_shape;
+        }
+    }
+    Ok(())
 }
 
 /// What the walk of one volume ([`volume_set`]) reads and leaves: the OID list files read so far,
@@ -2062,7 +2127,6 @@ pub(super) fn alias_oids(
 /// (`alias_oids`).
 struct VolumeReach<'a, 'u, 'r> {
     volume: &'r TreeVolume<'a>,
-    num_oids: u32,
     files: &'r mut std::collections::HashMap<&'a [u8], OidListFile>,
     lists: &'r mut ListSet<'a, 'u>,
     mask_type: &'r mut u32,
@@ -2352,20 +2416,23 @@ impl<'a> ListSet<'a, '_> {
             ))
         };
         let num_oids = volume.count;
-        let frame = Frame {
-            start: u64::from(volume.range.first()),
-            end: u64::from(volume.range.end()),
-        };
+        let frame = volume.frame();
+        let vol_start = volume.raw_start();
+        let vol_end = volume.raw_end();
         let list = &mut self.loaded[at];
         if list.count == 0 {
             return Ok(frame.clear_words());
         }
         let bits_of = |oids: &mut dyn Iterator<Item = Option<u32>>| {
             let mut bits = frame.clear_words();
-            for oid in oids.flatten() {
-                if oid >= volume.range.first() && oid < volume.range.end() {
-                    let at = oid - volume.range.first();
-                    bits[(at / 64) as usize] |= 1u64 << (at % 64);
+            if let (Ok(start), Ok(end)) = (u32::try_from(vol_start), u32::try_from(vol_end)) {
+                if end > start {
+                    for oid in oids.flatten() {
+                        if oid >= start && oid < end {
+                            let at = oid - start;
+                            bits[(at / 64) as usize] |= 1u64 << (at % 64);
+                        }
+                    }
                 }
             }
             bits
@@ -2462,19 +2529,19 @@ fn volume_set<'a>(
     reach: &mut VolumeReach<'a, '_, '_>,
 ) -> Result<OidSet, OidListError> {
     let map = if node.volumes > 0 {
-        OidSet::special(frame.start, frame.end, Special::AllSet)
+        OidSet::special(frame.start, frame.end, BitSetSpecial::AllSet)
     } else {
-        let mut map = OidSet::special(frame.start, frame.end, Special::AllClear);
+        let mut map = OidSet::special(frame.start, frame.end, BitSetSpecial::AllClear);
         for sub in &node.nodes {
             let sub = volume_set(sub, frame, reach)?;
             map = map.union_with(sub, frame);
         }
         map
     };
-    let mut filter = OidSet::special(frame.start, frame.end, Special::AllSet);
+    let mut filter = OidSet::special(frame.start, frame.end, BitSetSpecial::AllSet);
     if let Some(range) = node.range {
         let (first, last) = range.bounds();
-        let range = OidSet::special(bound(first), bound(last), Special::AllSet);
+        let range = OidSet::special(bound(first), bound(last), BitSetSpecial::AllSet);
         filter = filter.intersect_with(range, frame);
     }
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdboidlist.cpp:208-215
@@ -2491,33 +2558,32 @@ fn volume_set<'a>(
         *reach.memb_bit = bit;
     }
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdboidlist.cpp:231-268
-    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdboidlist.cpp:406-413
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdboidlist.cpp:406-413,498
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbbitset.hpp:104-114,248-251
     // An alias `OIDLIST` or id list allocates a normal `CSeqDB_BitSet` over the volume's
-    // `vol_start..vol_end`: a volume with a negative count or negative start underflows
-    // `vol_end - vol_start` or expands `m_AllBits` past `m_NumOIDs` (crashing with SIGSEGV,
-    // throwing `std::bad_alloc`, or leaking OIDs past the database's bound).
-    let check_bitset_range = |reach: &VolumeReach<'a, '_, '_>| -> Result<(), OidListError> {
-        let vol_start = reach.volume.range.start();
-        let vol_count = reach.volume.count;
-        if vol_count < 0
-            || vol_start < 0
-            || i64::from(vol_start) + i64::from(vol_count) > i64::from(reach.num_oids)
-        {
+    // signed start and end: refuse only when NCBI's `x_Alloc` throws `std::bad_alloc` or wraps
+    // to 0 bytes with start below end (`bitset_alloc_bytes`).
+    let vol_name = reach.volume.name;
+    let check_bitset_alloc = || -> Result<(), OidListError> {
+        if bitset_alloc_bytes(frame.start, frame.end).is_none() {
             return Err(OidListError::reader(SeqDbError::Unsupported {
-                path: path_from_bytes(reach.volume.name),
+                path: path_from_bytes(vol_name),
                 message: super::NEGATIVE_OID_LIST_REFUSAL.to_string(),
             }));
         }
         Ok(())
     };
     if let Some(path) = node.oid_list {
-        check_bitset_range(reach)?;
         let file = match reach.files.entry(path) {
             std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
             std::collections::hash_map::Entry::Vacant(entry) => entry.insert(oid_list::read(path)?),
         };
-        let bits = file.volume_words((frame.end - frame.start) as u32)?;
+        check_bitset_alloc()?;
+        let bits = if let Some(len) = frame.nonnegative_len() {
+            file.volume_words(len)?
+        } else {
+            Vec::new()
+        };
         filter = filter.intersect_with(OidSet::array(frame, bits), frame);
         *reach.mask_type = node.oid_mask_type;
     }
@@ -2530,9 +2596,9 @@ fn volume_set<'a>(
         if !read {
             continue;
         }
-        check_bitset_range(reach)?;
         let at = reach.lists.load(list.kind, &list.path, reach.cerr)?;
         let bits = reach.lists.volume_bits(at, reach.volume)?;
+        check_bitset_alloc()?;
         reach.attached.push(at);
         filter = filter.intersect_with(OidSet::array(frame, bits), frame);
     }
@@ -2552,14 +2618,29 @@ struct Frame {
 }
 
 impl Frame {
+    /// The OID count `end - start` when `start <= end <= i32::MAX` (normal or cut-off volume).
+    fn nonnegative_len(self) -> Option<u32> {
+        if self.start <= self.end && i32::try_from(self.end).is_ok() {
+            u32::try_from(self.end - self.start).ok()
+        } else {
+            None
+        }
+    }
+
     /// An empty array of bits over the volume's OIDs (bit `oid - start`).
     fn clear_words(self) -> Vec<u64> {
-        vec![0u64; ((self.end - self.start) as usize).div_ceil(64)]
+        match self.nonnegative_len() {
+            Some(len) => vec![0u64; (len as usize).div_ceil(64)],
+            None => Vec::new(),
+        }
     }
 
     /// The bits over the volume's OIDs of the global OIDs `[from, to)`.
     fn range_words(self, from: u64, to: u64) -> Vec<u64> {
         let mut words = self.clear_words();
+        if self.nonnegative_len().is_none() || to <= from {
+            return words;
+        }
         let from = from.max(self.start) - self.start;
         let to = to.min(self.end).saturating_sub(self.start);
         set_bits(&mut words, from, to);
@@ -2584,12 +2665,12 @@ fn or_at(words: &mut [u64], bits: &[u64], start: u32) {
 
 /// NCBI's `size_t` of an `int` bound of an OID range (the `CSeqDB_BitSet` constructor, given
 /// `mask.GetBegin()`).
-fn bound(value: i32) -> u64 {
+pub(super) fn bound(value: i32) -> u64 {
     i64::from(value) as u64
 }
 
 /// Sets the bits `[from, to)` of `words` (nothing when `to <= from`).
-fn set_bits(words: &mut [u64], from: u64, to: u64) {
+pub(super) fn set_bits(words: &mut [u64], from: u64, to: u64) {
     if to <= from {
         return;
     }
@@ -2612,7 +2693,7 @@ fn set_bits(words: &mut [u64], from: u64, to: u64) {
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbbitset.cpp:376-408
 /// Clears the bits `[from, to)` of `words` (nothing when `to <= from`), matching
 /// `CSeqDB_BitSet::AssignBitRange` with `false`.
-fn clear_bits(words: &mut [u64], from: u64, to: u64) {
+pub(super) fn clear_bits(words: &mut [u64], from: u64, to: u64) {
     if to <= from {
         return;
     }
@@ -3376,21 +3457,41 @@ fn v5_list_filters<'a>(
     Ok(true)
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbbitset.hpp:104-114,248-251
+// `x_Alloc` resizes `m_Bits` to the byte count covering the bit span rounded up to whole bytes.
+// When the span fits in a signed 32-bit count, it allocates that many bytes. When it wraps across
+// 64 bits: for -7 through -1 it allocates 0 bytes — safe for a reversed volume range where start
+// exceeds end (where `CheckOrFindBit` and `x_IdsToBitSet` never index `m_Bits`), but out-of-bounds
+// when start is below end (such as 0 through -1). For -8 and below, `x_Alloc` requests ~2^61 bytes
+// and throws `std::bad_alloc`.
+/// The allocated byte count of a normal `CSeqDB_BitSet` from `start` to `end`, or `None` when
+/// NCBI's `x_Alloc` throws `std::bad_alloc` or wraps to 0 bytes with `start` below `end`.
+pub(super) fn bitset_alloc_bytes(start: u64, end: u64) -> Option<u64> {
+    let bits = end.wrapping_sub(start);
+    if bits <= i32::MAX as u64 {
+        Some(bits.div_ceil(8))
+    } else if start > end && bits >= u64::MAX - 6 {
+        Some(0)
+    } else {
+        None
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbbitset.hpp:104-114
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbbitset.hpp:248-251
 /// The shape of an NCBI `CSeqDB_BitSet`, which its operations decide by: the OIDs
 /// `[start, end)` and whether it is a special set (all of them set, `eAllSet`, or none,
 /// `eAllClear`) or a bit array (`eNone`) of one bit per OID, rounded up to whole bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Shape {
-    start: u64,
-    end: u64,
-    special: Special,
+pub(super) struct BitSetShape {
+    pub start: u64,
+    pub end: u64,
+    pub special: BitSetSpecial,
 }
 
 /// `CSeqDB_BitSet::ESpecialCase`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Special {
+pub(super) enum BitSetSpecial {
     /// `eNone`: a bit array.
     None,
     /// `eAllSet`.
@@ -3399,19 +3500,19 @@ enum Special {
     AllClear,
 }
 
-/// The result of `UnionWith` ([`Shape::union_with`]).
+/// The result of `UnionWith` ([`BitSetShape::union_with`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Union {
+pub(super) enum BitSetUnion {
     /// The set itself.
     Left,
     /// A copy of the other set.
     Right,
     /// A bit array of this shape (`x_Normalize` widens the range to both).
-    Array(Shape),
+    Array(BitSetShape),
 }
 
-impl Shape {
-    fn new(start: u64, end: u64, special: Special) -> Self {
+impl BitSetShape {
+    pub(super) fn new(start: u64, end: u64, special: BitSetSpecial) -> Self {
         Self {
             start,
             end,
@@ -3419,31 +3520,46 @@ impl Shape {
         }
     }
 
-    /// The bytes of the bit array (`x_Alloc`).
-    fn bytes(self) -> u64 {
-        (self.end - self.start).div_ceil(8)
+    /// The bytes of the bit array (`x_Alloc`: `(bits + 7) >> 3`, wrapping on reversed ranges).
+    pub(super) fn bytes(self) -> u64 {
+        self.end.wrapping_sub(self.start).wrapping_add(7) >> 3
+    }
+
+    /// The upper bound of representable OIDs in this shape for `OidFilter` (at least `num_oids`;
+    /// clamped to `num_oids` when `end` is a sign-extended negative `int` in an `AllSet` shape).
+    pub(super) fn bitset_end(self, num_oids: u32) -> u32 {
+        i32::try_from(self.end)
+            .ok()
+            .and_then(|end| u32::try_from(end).ok())
+            .map_or(num_oids, |end| end.max(num_oids))
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbbitset.cpp:142-189
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbbitset.cpp:309-334
     /// `UnionWith`: which set the union is, by the shapes.
-    fn union_with(self, other: Self) -> Union {
-        if other.special == Special::AllClear {
-            return Union::Left;
+    pub(super) fn union_with(self, other: Self) -> BitSetUnion {
+        if other.special == BitSetSpecial::AllClear {
+            return BitSetUnion::Left;
         }
-        if self.special == Special::AllClear {
-            return Union::Right;
+        if self.special == BitSetSpecial::AllClear {
+            return BitSetUnion::Right;
         }
-        if other.start >= self.start && other.end <= self.end && self.special == Special::AllSet {
-            return Union::Left;
+        if other.start >= self.start
+            && other.end <= self.end
+            && self.special == BitSetSpecial::AllSet
+        {
+            return BitSetUnion::Left;
         }
-        if other.start <= self.start && other.end >= self.end && other.special == Special::AllSet {
-            return Union::Right;
+        if other.start <= self.start
+            && other.end >= self.end
+            && other.special == BitSetSpecial::AllSet
+        {
+            return BitSetUnion::Right;
         }
-        Union::Array(Self::new(
+        BitSetUnion::Array(Self::new(
             self.start.min(other.start),
             self.end.max(other.end),
-            Special::None,
+            BitSetSpecial::None,
         ))
     }
 }
@@ -3452,16 +3568,16 @@ impl Shape {
 /// array, its OIDs.
 #[derive(Debug, Clone)]
 struct OidSet {
-    shape: Shape,
-    /// The OIDs of a bit array (`Special::None`), bit `oid - frame.start` of the volume's
+    shape: BitSetShape,
+    /// The OIDs of a bit array (`BitSetSpecial::None`), bit `oid - frame.start` of the volume's
     /// [`Frame`]; empty for a special set, whose OIDs its shape gives.
     bits: Vec<u64>,
 }
 
 impl OidSet {
-    fn special(start: u64, end: u64, special: Special) -> Self {
+    fn special(start: u64, end: u64, special: BitSetSpecial) -> Self {
         Self {
-            shape: Shape::new(start, end, special),
+            shape: BitSetShape::new(start, end, special),
             bits: Vec::new(),
         }
     }
@@ -3469,7 +3585,7 @@ impl OidSet {
     /// A bit array over the OIDs of the volume (`x_GetOidMask`).
     fn array(frame: Frame, bits: Vec<u64>) -> Self {
         Self {
-            shape: Shape::new(frame.start, frame.end, Special::None),
+            shape: BitSetShape::new(frame.start, frame.end, BitSetSpecial::None),
             bits,
         }
     }
@@ -3477,31 +3593,35 @@ impl OidSet {
     /// The OIDs of the set, as bits over the volume's OIDs.
     fn into_words(self, frame: Frame) -> Vec<u64> {
         match self.shape.special {
-            Special::None => self.bits,
-            Special::AllClear => frame.clear_words(),
-            Special::AllSet => frame.range_words(self.shape.start, self.shape.end),
+            BitSetSpecial::None => self.bits,
+            BitSetSpecial::AllClear => frame.clear_words(),
+            BitSetSpecial::AllSet => frame.range_words(self.shape.start, self.shape.end),
         }
     }
 
     /// ORs the OIDs of the set into the global bits `words`.
     fn or_into(self, words: &mut [u64], frame: Frame) {
         match self.shape.special {
-            Special::AllClear => {}
-            Special::AllSet => set_bits(
-                words,
-                self.shape.start.max(frame.start),
-                self.shape.end.min(frame.end),
-            ),
-            Special::None => or_at(words, &self.bits, frame.start as u32),
+            BitSetSpecial::AllClear => {}
+            BitSetSpecial::AllSet => {
+                if self.shape.start < self.shape.end && self.shape.end <= i32::MAX as u64 {
+                    set_bits(words, self.shape.start, self.shape.end);
+                }
+            }
+            BitSetSpecial::None => {
+                if !self.bits.is_empty() && frame.nonnegative_len().is_some() {
+                    or_at(words, &self.bits, frame.start as u32);
+                }
+            }
         }
     }
 
-    /// `UnionWith`: the union of the OIDs, in the shape [`Shape::union_with`] gives.
+    /// `UnionWith`: the union of the OIDs, in the shape [`BitSetShape::union_with`] gives.
     fn union_with(self, other: Self, frame: Frame) -> Self {
         match self.shape.union_with(other.shape) {
-            Union::Left => self,
-            Union::Right => other,
-            Union::Array(shape) => {
+            BitSetUnion::Left => self,
+            BitSetUnion::Right => other,
+            BitSetUnion::Array(shape) => {
                 let mut bits = self.into_words(frame);
                 for (word, other) in bits.iter_mut().zip(other.into_words(frame)) {
                     *word |= other;
@@ -3514,23 +3634,26 @@ impl OidSet {
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbbitset.cpp:222-243
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbbitset.cpp:376-405
     // Of a bit array and a special all-set, NCBI clears the array's bits from its first OID up
-    // to the range's start and from the range's end up to its last OID, one bit or one byte at a
-    // time at the OID less the array's first. A range that ends before the array's first OID
-    // makes the first index wrap below 0: NCBI writes far outside the array and crashes (probes
-    // D1a_P, D1a_R of line RG D1b-1, SIGSEGV); one that starts past the array's bytes writes past
-    // them, over NCBI's heap: NCBI aborts or crashes (probes RB9_T200 to RB9_T19990 of review B of
-    // D1b-1), or, where the cleared bytes stay in the unused end of the array's allocation, keeps
-    // no OID (RB_S, RB9_T21), as where it reads past an OID list file's page
-    // (`OidListError::PastPage`). Inside the array's last byte the clearing is harmless (probe
-    // D1a_Q: no OID).
+    // to the range's start (`a.start < b.start`) and from the range's end up to its last OID
+    // (`a.end > b.end`), one bit or one byte at a time at the OID less the array's first. A range
+    // that ends before the array's first OID (when `a.end > b.end`) makes the first index wrap
+    // below 0: NCBI writes far outside the array and crashes (probes D1a_P, D1a_R of line RG
+    // D1b-1, SIGSEGV); one that starts past the array's bytes writes past them, over NCBI's heap:
+    // NCBI aborts or crashes (probes RB9_T200 to RB9_T19990 of review B of D1b-1), or, where the
+    // cleared bytes stay in the unused end of the array's allocation, keeps no OID (RB_S,
+    // RB9_T21), as where it reads past an OID list file's page (`OidListError::PastPage`). Inside
+    // the array's last byte the clearing is harmless (probe D1a_Q: no OID). When `a.start >= b.start`
+    // and `a.end <= b.end` (including reversed ranges `a == b`), neither clear runs.
     /// Whether NCBI's `IntersectWith` of this set with `other` clears bits outside this bit
     /// array (`OidListError::RangeOutsideBits`).
     fn clears_outside(&self, other: &Self) -> bool {
         let (a, b) = (self.shape, other.shape);
-        if a.special != Special::None || b.special != Special::AllSet {
+        if a.special != BitSetSpecial::None || b.special != BitSetSpecial::AllSet {
             return false;
         }
-        b.end < a.start || (b.start > a.end && (b.start - 1 - a.start) / 8 >= a.bytes())
+        let low_oob = a.start < b.start && (b.start - 1 - a.start) / 8 >= a.bytes();
+        let high_oob = a.end > b.end && (b.end < a.start || (a.end - 1 - a.start) / 8 >= a.bytes());
+        low_oob || high_oob
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbbitset.cpp:191-294
@@ -3549,24 +3672,24 @@ impl OidSet {
     /// `IntersectWith`: this set ANDed with `other` as NCBI computes it.
     fn intersect_with(self, other: Self, frame: Frame) -> Self {
         let (a, b) = (self.shape, other.shape);
-        if a.special == Special::AllClear {
+        if a.special == BitSetSpecial::AllClear {
             return self;
         }
-        if b.special == Special::AllClear {
+        if b.special == BitSetSpecial::AllClear {
             return other;
         }
         match (a.special, b.special) {
-            (Special::AllSet, Special::AllSet) => {
+            (BitSetSpecial::AllSet, BitSetSpecial::AllSet) => {
                 let start = a.start.max(b.start);
                 let end = a.end.min(b.end);
                 if start >= end {
-                    Self::special(a.start, a.end, Special::AllClear)
+                    Self::special(a.start, a.end, BitSetSpecial::AllClear)
                 } else {
-                    Self::special(start, end, Special::AllSet)
+                    Self::special(start, end, BitSetSpecial::AllSet)
                 }
             }
-            (Special::AllSet, _) => other.and_words(frame.range_words(a.start, a.end)),
-            (_, Special::AllSet) => self.and_words(frame.range_words(b.start, b.end)),
+            (BitSetSpecial::AllSet, _) => other.and_words(frame.range_words(a.start, a.end)),
+            (_, BitSetSpecial::AllSet) => self.and_words(frame.range_words(b.start, b.end)),
             _ if a.start == b.start && a.bytes() == b.bytes() => self.and_words(other.bits),
             _ => {
                 debug_assert!(b.start <= a.start, "the other set starts after this one");

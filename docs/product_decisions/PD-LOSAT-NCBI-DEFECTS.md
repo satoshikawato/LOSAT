@@ -1217,13 +1217,13 @@
   top-level entries stay refused under rule 3; no code change; line WQA item D51, decided by the Owner on
   2026-12-01, question Q-D51 words 「Q-D51=A」 and question Q-D51M words 「すべて推奨通り」; numbered after dev's 1.144
   (line RG item T8t) at the merge of dev 526d8fa556; first 1.143, then 1.144);
-  1.146 2026-12-01 / 2026-12-02 (the rejection, rules 2 and 3, of a version 4 database whose volume of 2^31 sequences or more
+  1.146 2026-12-01 / 2026-12-03 (the rejection, rules 2 and 3, of a version 4 database whose volume of 2^31 sequences or more
   makes the OIDs of a later volume overlap those of an earlier one, and the rejection, rule 3, of an id list or alias filter
-  that reaches a negative OID or negative OID range on a database with a volume of 2^31 sequences or more (same class as 1.9;
-  Owner-delegated, standing instruction 2026-09-29, restated 2026-10-07); every other layout of such a volume beside
-  volumes that hold sequences read as NCBI reads it; line RG item T8m-MIX, overlap rejection decided by the Owner on 2026-12-01 at
-  16:36 JST, question Q-T8m-MIX, words 「推奨通り」 to the batch that listed Q-T8m-MIX: A; numbered after dev's 1.145
-  (line WQA item D51) at the merge of dev a6a432f436; first 1.143, then 1.144, then 1.145)
+  that reaches a negative OID or goes outside the allocated OID bit set on a database with a volume of 2^31 sequences or more
+  (same class as 1.9; Owner-delegated, standing instruction 2026-09-29, restated 2026-10-07); every other layout and every
+  in-bounds list or alias filter on such a database read as NCBI reads it (rule 2); line RG item T8m-MIX, overlap rejection
+  decided by the Owner on 2026-12-01 at 16:36 JST, question Q-T8m-MIX, words 「推奨通り」 to the batch that listed
+  Q-T8m-MIX: A; numbered after dev's 1.145 (line WQA item D51) at the merge of dev a6a432f436; first 1.143, then 1.144, then 1.145)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++b (E2g), on the
   NCBI BLAST+ 2.17.0 behaviours that the BLASTN inventory
   (`docs/evidence/losat_web_e2g/INVENTORY.tsv`; moved to a release asset on 2026-10-23:
@@ -5017,9 +5017,9 @@ file would differ, and NCBI's programs still could not open the database).
 - An id list (`-seqidlist`, `-negative_seqidlist`, `-gilist`, `-negative_gilist`, `-ipglist`,
   `-negative_ipglist`) or alias filter (`OIDLIST`, `SEQIDLIST`, `GILIST`, `TILIST`, or any filter
   when the signed total OID count is negative) over a version 4 database with a volume of 2^31
-  sequences or more that reaches a negative OID or negative OID range (version 1.146, 2026-12-02,
-  line RG item T8m-MIX; same class as version 1.9, Owner-delegated, standing instruction 2026-09-29,
-  restated 2026-10-07):
+  sequences or more that reaches a negative OID or goes outside NCBI's allocated OID bit set
+  (version 1.146, 2026-12-02 / 2026-12-03, line RG item T8m-MIX; same class as version 1.9,
+  Owner-delegated, standing instruction 2026-09-29, restated 2026-10-07):
   (a) Negative id lists (`-negative_seqidlist`, `-negative_gilist`): `x_SearchNegativeMulti` and
   `x_SearchNegativeMultiSeq` (`seqdbisam.cpp:285-293,391-407`) call `AddVisibleOid` /
   `AddIncludedOid` (`seqdbcommon.hpp:982-996`) with `local + vol_start` for every ISAM entry below
@@ -5039,26 +5039,31 @@ file would differ, and NCBI's programs still could not open the database).
   (`seqdbbitset.hpp:104-114,248-251`), which throws `std::bad_alloc` (`BLAST ran out of memory`,
   exit 4, or exit 3) for totals of `-8` or less and wraps to 0 bytes and crashes (`SIGSEGV`, exit
   139) for `-7..-1`.
-  (d) Alias `OIDLIST`, `SEQIDLIST`, `GILIST`, and `TILIST` (`seqdboidlist.cpp:231-268,406-413`)
-  and any user list over a database where a later volume of 2^31 sequences or more cuts `m_NumOIDs`
-  below an earlier volume's `vol_end` (`[2, 2, -1]`, `[2, 3, -2]`, `[2, 9, -8]`, `[2, 14, -13]`):
-  `x_ComputeFilters` constructs a normal `CSeqDB_BitSet` over each volume's `vol_start..vol_end`,
-  which crashes (`SIGSEGV`, exit 139) when `vol_start <= 0` and `vol_end < 0` (`[-1, 2, 2]`,
-  `[-2, 3, 2]`) and throws `std::bad_alloc` (exit 4) when `vol_end - vol_start <= -8` (`[2, 9, -8]`);
-  meanwhile `UnionWith` expands `m_AllBits` past `m_NumOIDs` to the earlier volume's `vol_end`,
-  causing `CSeqDB_BitSet::ClearBit` (`seqdbbitset.cpp:75-88`) to write past its heap buffer on
-  negative lists (Valgrind `Invalid read/write of size 1` on `[2, 14, -13]`),
-  `CSeqDB_BitSet::IntersectWith` (`seqdbbitset.cpp:288-292`) to mutate its loop index in place and
-  leave unlisted sequences set when the bit-set byte sizes differ (`[2, 9, -8]` `-seqidlist`), and
-  `x_CheckOrFindOID` to leak out-of-range OIDs into `x_ScanTotals` (`[2, 2, -1]` / `[2, 3, -2]`
-  `-negative_seqidlist`).
-  LOSAT refuses all four cases in one text: `"unsupported database: an id list or alias filter over
-  a database with a volume of 2^31 sequences or more reaches a negative OID or negative OID range"`
-  (`seqdb::NEGATIVE_OID_LIST_REFUSAL`; `LOSAT/src/seqdb/{mod,filter,alias,isam,isam_num}.rs`,
-  `LOSAT/src/algorithm/common/database.rs`). Positive lists on negative-start layouts translating to
-  OID `-1` or `>= 0` (such as `[-1, 2, 2]` and `[-2, 3, 2]` outside OID `-2`) and alias
-  `FIRST_OID`/`LAST_OID` ranges over non-negative totals continue to match NCBI byte-for-byte. Test
-  `lists_over_negative_oids_are_refused_while_oid_minus_1_and_nonnegative_scans_match_ncbi` in
+  (d) Out-of-bounds bit set allocation or bit clear in `CSeqDBOIDList`:
+  - `x_ComputeFilters` (`seqdboidlist.cpp:231-268,406-413,498`) or `x_Normalize`
+    (`seqdbbitset.cpp:309-336`) constructing a normal `CSeqDB_BitSet` where `x_Alloc` throws
+    `std::bad_alloc` (`end - start <= -8`, such as `[2, 9, -8]` / `[2, 14, -13]` with an alias
+    `SEQIDLIST`, `GILIST`, `TILIST`, or `OIDLIST`, exit 4) or wraps to 0 bytes with `start < end`
+    (`0..size_t(-1)`, such as `[-1, 2, 2]` / `[-2, 3, 2]` with an alias `SEQIDLIST` / `GILIST` /
+    `OIDLIST` or normalizing an `eAllSet` `0..size_t(-1)` bit set, `SIGSEGV`, exit 139).
+  - `x_ApplyNegativeList` (`seqdboidlist.cpp:365-404`, `seqdbbitset.cpp:75-88`) calling `ClearBit`
+    with an OID outside the allocated `m_Bits` byte buffer (`oid < m_Start` or
+    `oid - m_Start >= m_Bits.size() * 8`, such as `[2, 2, 2, 2, -1]` excluding OID 8 on a 1-byte
+    buffer or `[2, 14, -13]` excluding OID 16 on a 2-byte buffer, where Valgrind reports
+    `Invalid read/write of size 1`).
+  Where NCBI returns exit 0 with no memory error — including a later volume of 2^31 sequences or
+  more cutting `m_NumOIDs` below an earlier volume's `vol_end` (`[2, 2, -1]`, `[3, 3, -2]`,
+  `[2×7, -1]`, `[2, 7, -6]`, and `[2, 2, 2, 2, -1]` / `[2, 14, -13]` when no cleared OID reaches
+  `m_Bits.size() * 8`) with user lists or alias filters, positive lists on negative-start layouts
+  translating to OID `-1` or `>= 0`, and alias `FIRST_OID`/`LAST_OID` ranges over non-negative
+  totals — LOSAT reproduces NCBI's expanded `m_AllBits`, `IntersectWith` fast and slow loops,
+  `x_ScanTotals` (including OID `m_RestrictEnd` via `FindVol`), and output byte-for-byte (rule 2).
+  LOSAT refuses only the rule-3 cases (a)–(d) in one text: `"unsupported database: an id list or
+  alias filter over a database with a volume of 2^31 sequences or more reaches a negative OID or
+  goes outside the OID bit set"` (`seqdb::NEGATIVE_OID_LIST_REFUSAL`;
+  `LOSAT/src/seqdb/{mod,filter,alias,isam,isam_num}.rs`, `LOSAT/src/algorithm/common/database.rs`).
+  Tests `lists_over_negative_oids_are_refused_while_oid_minus_1_and_nonnegative_scans_match_ncbi`
+  and `cut_off_volume_lists_refuse_only_oob_clears_and_bad_alloc` in
   `LOSAT/tests/index_count_2p31_mixed.rs` (`--test common`).
 
 ## Explicit rejections of a taxonomy record past NCBI's mapping (rule 3, version 1.43)

@@ -381,10 +381,10 @@ impl std::fmt::Display for SeqDbError {
 }
 
 /// The text of LOSAT's refusal of an id list or alias filter over a database with a volume of
-/// 2^31 sequences or more where NCBI BLAST+ 2.17.0 crashes, runs out of memory, or corrupts its
-/// OID bit set (`PD-LOSAT-NCBI-DEFECTS`, rule 3).
+/// 2^31 sequences or more where NCBI BLAST+ 2.17.0 crashes, runs out of memory, or writes outside
+/// its OID bit set (`PD-LOSAT-NCBI-DEFECTS`, rule 3).
 pub(crate) const NEGATIVE_OID_LIST_REFUSAL: &str = "an id list or alias filter over a database \
-    with a volume of 2^31 sequences or more reaches a negative OID or negative OID range";
+    with a volume of 2^31 sequences or more reaches a negative OID or goes outside the OID bit set";
 
 /// The end of the text of LOSAT's refusal of a database file that NCBI BLAST+ crashes on where it
 /// reads it ([`SeqDbError::NcbiCrashes`]).
@@ -1619,10 +1619,10 @@ pub struct SeqDb {
     /// The walks of the alias tree, with the exception of each one whose value does not
     /// convert (`check_alias_values`).
     alias_totals: alias::AliasTotals,
-    /// Whether NCBI's OID bit set is the special all-set one after the alias files' OID ranges
-    /// (`alias::AliasOids`): a positive list left with no id then keeps every OID
-    /// (`SeqDb::restrict_seqids`).
-    all_bits_special_set: bool,
+    /// The shape of NCBI's `m_AllBits` after the alias tree's filters (`alias::AliasOids`): its
+    /// range, special-case kind, and allocated byte count govern how a user list intersects or
+    /// clears bits (`SeqDb::apply_filter`).
+    all_bits_shape: alias::BitSetShape,
     /// NCBI's `m_OidListSetup`: whether its OID list was built, which a database opened
     /// without a list does at its first use (`SeqDb::check_or_find_oid`).
     oid_list_set_up: AtomicBool,
@@ -2656,7 +2656,11 @@ impl SeqDb {
             #[cfg(any(test, feature = "parallel"))]
             included_length: OnceLock::new(),
             alias_totals: alias::AliasTotals::default(),
-            all_bits_special_set: false,
+            all_bits_shape: alias::BitSetShape::new(
+                0,
+                u64::from(num_oids),
+                alias::BitSetSpecial::None,
+            ),
             oid_list_set_up: AtomicBool::new(false),
             list_applied: false,
             alias_scanned: false,
@@ -2757,7 +2761,11 @@ impl SeqDb {
                 self.oid_list_fails_scan = scan;
                 alias::AliasOids {
                     words: None,
-                    all_bits_special_set: false,
+                    all_bits_shape: alias::BitSetShape::new(
+                        0,
+                        u64::from(num_oids),
+                        alias::BitSetSpecial::None,
+                    ),
                     mask_types: Vec::new(),
                     memb_bits: Vec::new(),
                     lists: Vec::new(),
@@ -2790,7 +2798,9 @@ impl SeqDb {
         if let Some(words) = oids.words {
             let range = alias::top_iteration_range(root, num_oids).unwrap_or((0, num_oids));
             self.alias_range = range;
-            let filter = filter::OidFilter::new(words, num_oids).with_range(range);
+            let bitset_end = oids.all_bits_shape.bitset_end(num_oids);
+            let filter = filter::OidFilter::new_with_bitset_end(words, num_oids, bitset_end)
+                .with_range(range);
             if scan {
                 return self.scan_alias(filter);
             }
@@ -2858,7 +2868,7 @@ impl SeqDb {
             let start = self.volume_ranges[at].start();
             self.volumes[at].set_alias_lists(lists, start);
         }
-        self.all_bits_special_set = oids.all_bits_special_set;
+        self.all_bits_shape = oids.all_bits_shape;
         oids
     }
 
@@ -2893,9 +2903,11 @@ impl SeqDb {
                     let num_oids = self.num_oids();
                     let range =
                         alias::top_iteration_range(&tree.root, num_oids).unwrap_or((0, num_oids));
+                    let bitset_end = oids.all_bits_shape.bitset_end(num_oids);
                     self.alias_range = range;
                     self.filter = Some(Box::new(
-                        filter::OidFilter::new(words, num_oids).with_range(range),
+                        filter::OidFilter::new_with_bitset_end(words, num_oids, bitset_end)
+                            .with_range(range),
                     ));
                 }
             }
@@ -3314,17 +3326,40 @@ impl SeqDb {
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:416-425
     /// The place of NCBI's OID `oid` (`FindVol`), whether the alias files' ranges and a list
     /// include it or not: NCBI's reads by OID do not ask them. `OID not found` (`kOidNotFound`,
-    /// seqdb.cpp:53) for an OID past the volumes.
+    /// seqdb.cpp:53) when no volume covers `oid`.
     pub fn locate_oid(&self, oid: u32) -> Result<SeqLocation, SeqDbError> {
-        if oid >= self.num_oids {
-            return Err(SeqDbError::Range("OID not found".to_string()));
+        if oid < self.num_oids {
+            let (volume, vol_oid) = VolumeRange::locate(&self.volume_ranges, oid);
+            return Ok(SeqLocation {
+                volume,
+                vol_oid,
+                id: oid,
+            });
         }
-        let (volume, vol_oid) = VolumeRange::locate(&self.volume_ranges, oid);
-        Ok(SeqLocation {
-            volume,
-            vol_oid,
-            id: oid,
-        })
+        self.locate_raw_oid_past_end(oid)
+            .ok_or_else(|| SeqDbError::Range("OID not found".to_string()))
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvolset.hpp:262-275
+    /// Cold fallback for `locate_oid` when `oid` is at or past `self.num_oids`: when a later
+    /// negative-count volume cuts `m_NumOIDs` below an earlier volume's `OIDEnd`, `FindVol` still
+    /// finds the first volume whose `[OIDStart, OIDEnd)` contains `oid` (such as `x_ScanTotals`
+    /// or `blastdbcmd -entry all` visiting `m_RestrictEnd`).
+    #[cold]
+    fn locate_raw_oid_past_end(&self, oid: u32) -> Option<SeqLocation> {
+        let oid_i32 = i32::try_from(oid).ok()?;
+        for (volume, (vol, range)) in self.volumes.iter().zip(&self.volume_ranges).enumerate() {
+            let start = range.start();
+            let end = start + vol.ncbi_num_oids();
+            if start <= oid_i32 && oid_i32 < end {
+                return Some(SeqLocation {
+                    volume,
+                    vol_oid: u32::try_from(oid_i32 - start).ok()?,
+                    id: oid,
+                });
+            }
+        }
+        None
     }
 
     /// The place of the ordinal id `ordinal`: the place of its OID ([`SeqDb::locate_oid`]),
@@ -3355,7 +3390,9 @@ impl SeqDb {
     /// The OID in the database of the sequence at `at`, which the readers' messages name (the id
     /// that `at` was found by can be an ordinal id).
     fn location_oid(&self, at: &SeqLocation) -> u32 {
-        self.volume_ranges[at.volume].oid(at.vol_oid)
+        self.volume_ranges[at.volume]
+            .found_oid(i64::from(at.vol_oid))
+            .unwrap_or(at.id)
     }
 
     /// `end` cut at the first OID of `volume` from `first` on that a taxid list excludes:

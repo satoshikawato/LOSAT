@@ -437,7 +437,7 @@ const EMPTY_DB_WARNINGS: &str =
 
 const NEGATIVE_OID_LIST_TEXT: &str =
     "unsupported database: an id list or alias filter over a database with a volume of 2^31 \
-     sequences or more reaches a negative OID or negative OID range";
+     sequences or more reaches a negative OID or goes outside the OID bit set";
 
 fn assert_list_refused(output: &Output, what: &str) {
     let stderr = text(&output.stderr);
@@ -453,16 +453,16 @@ fn assert_list_refused(output: &Output, what: &str) {
     );
 }
 
-/// Lists and alias filters on mixed `>= 2^31` version 4 databases (PD-LOSAT-NCBI-DEFECTS, rule 3):
+/// Lists and alias filters on mixed `>= 2^31` version 4 databases (PD-LOSAT-NCBI-DEFECTS):
 /// NCBI crashes (SIGSEGV) on negative lists whose scan hits an OID below 0 (`u122`, `t232`), on
 /// positive lists that translate an id to OID `-2` or below (`t232`), and on alias `SEQIDLIST` /
-/// `GILIST` over negative-count or negative-start volumes; fails (`std::bad_alloc` or SIGSEGV) on
-/// any list or alias filter when the signed total OID count is negative (`wf2`); and expands its
-/// OID bitset past `m_NumOIDs` when a negative-count volume follows positive ones (`ul2`, causing
-/// heap buffer overflow on larger volumes, skipped clears in `IntersectWith`, and leaked OIDs in
-/// `x_ScanTotals`). Positive lists that translate to OID `-1` (`u122` vol 1 local 0, `t232` vol 1
-/// local 1) are treated as not found by NCBI too (empty-database warnings), and alias
-/// `FIRST_OID`/`LAST_OID` ranges over non-negative totals (`ul2`) match NCBI byte-for-byte.
+/// `GILIST` whose bit set allocates 0 through -1 or a volume count of -8 or less; fails
+/// (`std::bad_alloc` or SIGSEGV) on any list or alias filter when the signed total OID count is
+/// negative (`wf2`); and writes past its allocated `m_Bits` byte buffer (`ClearBit`, Valgrind
+/// `Invalid read/write`) when a negative list clears an OID at or above eight times the allocated
+/// byte count. Where NCBI returns rc 0 with no memory error (such as `ul2` `[2, 2, -1]` user lists
+/// and alias filters, `u122`/`t232` positive lists at OID `-1` or above, and `b276` `[2, 7, -6]`
+/// slow `IntersectWith`), LOSAT matches NCBI byte-for-byte.
 fn blastp_fmt6(dir: &Path, db: &str, extra: &[&str]) -> Output {
     let mut args = vec!["blastp", "-db", db, "-query", "q.faa", "-outfmt", "6"];
     args.extend_from_slice(extra);
@@ -597,24 +597,104 @@ fn lists_over_negative_oids_are_refused_while_oid_minus_1_and_nonnegative_scans_
     );
     let _ = std::fs::remove_dir_all(&dir);
 
-    // 4. ul2 = [2, 2, -1]: a negative-count volume after positive ones makes NCBI's OID bitset
-    //    expand past m_NumOIDs (out-of-bounds ClearBit on larger volumes, skipped IntersectWith
-    //    clears, leaked OIDs in x_ScanTotals): user lists and alias SEQIDLIST are refused, while
-    //    FIRST_OID/LAST_OID matches NCBI.
+    // 4. ul2 = [2, 2, -1]: `m_AllBits` expands to `[0, 4)` (1 byte = 8 bits), so all user lists
+    //    and alias filters stay in bounds and match NCBI BLAST+ 2.17.0 byte-for-byte (including
+    //    `x_ScanTotals` counting OID 3 when OID 2 is excluded or alias `SEQIDLIST` selects OID 3).
     let dir = scratch("list-ul2");
     mixed_db(&dir, 2);
-    for (rel, body) in [("q.faa", QUERIES), ("v0_0.txt", "XP_100000.1\n")] {
+    for (rel, body) in [
+        ("q.faa", QUERIES),
+        ("v0_0.txt", "XP_100000.1\n"),
+        ("v1_0.txt", "XP_100100.1\n"),
+        ("ul2_cut.txt", "XP_100101.1\n"),
+        ("miss.txt", "XP_999999.1\n"),
+    ] {
         write_file(&dir, rel, body);
     }
     write_mix_alias(&dir, "al_si", "SEQIDLIST ../v0_0.txt\n");
+    write_mix_alias(&dir, "al_si_cut", "SEQIDLIST ../ul2_cut.txt\n");
     write_mix_alias(&dir, "al_range", "FIRST_OID 1\nLAST_OID 2\n");
-    assert_blastp_refused(
-        &dir,
-        &[
-            ("db/db", &["-seqidlist", "v0_0.txt"], "ul2 pos si"),
-            ("db/db", &["-negative_seqidlist", "v0_0.txt"], "ul2 neg si"),
-            ("db/al_si", &[], "ul2 alias SEQIDLIST"),
-        ],
+    const UL2_POS0: &str = "q1\tXP_100000.1\t100.000\t30\t0\t0\t1\t30\t4\t33\t1.50e-22\t65.5\n\
+         q2\tXP_100000.1\t100.000\t30\t0\t0\t1\t30\t14\t43\t1.15e-22\t65.9\n";
+    assert_output(
+        &blastp_fmt6(&dir, "db/db", &["-seqidlist", "v0_0.txt"]),
+        0,
+        UL2_POS0,
+        "",
+        "ul2 pos si OID 0",
+    );
+    assert_output(
+        &blastp_fmt6(&dir, "db/db", &["-seqidlist", "ul2_cut.txt"]),
+        0,
+        "",
+        EMPTY_DB_WARNINGS,
+        "ul2 pos si cut OID 3",
+    );
+    assert_output(
+        &blastp_fmt6(&dir, "db/db", &["-negative_seqidlist", "v0_0.txt"]),
+        0,
+        "q1\tXP_100001.1\t100.000\t30\t0\t0\t1\t30\t6\t35\t3.53e-22\t65.5\n\
+         q1\tXP_100100.1\t100.000\t30\t0\t0\t1\t30\t8\t37\t3.81e-22\t65.5\n\
+         q2\tXP_100001.1\t100.000\t30\t0\t0\t1\t30\t16\t45\t2.68e-22\t65.5\n\
+         q2\tXP_100100.1\t100.000\t30\t0\t0\t1\t30\t18\t47\t2.96e-22\t65.5\n",
+        "",
+        "ul2 neg si OID 0",
+    );
+    assert_output(
+        &blastp_fmt6(&dir, "db/db", &["-negative_seqidlist", "v1_0.txt"]),
+        0,
+        "q1\tXP_100000.1\t100.000\t30\t0\t0\t1\t30\t4\t33\t4.76e-22\t65.5\n\
+         q1\tXP_100001.1\t100.000\t30\t0\t0\t1\t30\t6\t35\t5.26e-22\t65.5\n\
+         q2\tXP_100000.1\t100.000\t30\t0\t0\t1\t30\t14\t43\t3.66e-22\t65.9\n\
+         q2\tXP_100001.1\t100.000\t30\t0\t0\t1\t30\t16\t45\t3.99e-22\t65.5\n",
+        "",
+        "ul2 neg si OID 2 (leaks OID 3 into totals)",
+    );
+    assert_output(
+        &blastp_fmt6(&dir, "db/db", &["-negative_seqidlist", "miss.txt"]),
+        0,
+        "q1\tXP_100000.1\t100.000\t30\t0\t0\t1\t30\t4\t33\t4.70e-22\t65.5\n\
+         q1\tXP_100001.1\t100.000\t30\t0\t0\t1\t30\t6\t35\t5.19e-22\t65.5\n\
+         q1\tXP_100100.1\t100.000\t30\t0\t0\t1\t30\t8\t37\t5.61e-22\t65.5\n\
+         q2\tXP_100000.1\t100.000\t30\t0\t0\t1\t30\t14\t43\t3.61e-22\t65.9\n\
+         q2\tXP_100001.1\t100.000\t30\t0\t0\t1\t30\t16\t45\t3.94e-22\t65.5\n\
+         q2\tXP_100100.1\t100.000\t30\t0\t0\t1\t30\t18\t47\t4.36e-22\t65.5\n",
+        "",
+        "ul2 neg si absent",
+    );
+    assert_output(
+        &blastp_fmt6(&dir, "db/al_si", &[]),
+        0,
+        UL2_POS0,
+        "",
+        "ul2 alias SEQIDLIST OID 0",
+    );
+    assert_output(
+        &blastp_fmt6(&dir, "db/al_si_cut", &[]),
+        0,
+        "",
+        "",
+        "ul2 alias SEQIDLIST OID 3",
+    );
+    assert_output(
+        &losat(
+            &dir,
+            &[
+                "blastdbcmd",
+                "-db",
+                "db/al_si_cut",
+                "-dbtype",
+                "prot",
+                "-entry",
+                "all",
+                "-outfmt",
+                "%o %a %l",
+            ],
+        ),
+        0,
+        "3 XP_100101.1 54\n",
+        "",
+        "ul2 alias SEQIDLIST OID 3 blastdbcmd -entry all",
     );
     let ul2_range = losat(
         &dir,
@@ -638,4 +718,86 @@ fn lists_over_negative_oids_are_refused_while_oid_minus_1_and_nonnegative_scans_
         "ul2 alias range",
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn make_sized_volumes(dir: &Path, sizes: &[usize], linear_bodies: bool) {
+    let mut seq_index = 0usize;
+    for (volume, &size) in sizes.iter().enumerate() {
+        let fasta: String = (0..size)
+            .map(|i| {
+                let idx = if linear_bodies {
+                    let cur = seq_index;
+                    seq_index += 1;
+                    cur
+                } else {
+                    volume * 2 + i
+                };
+                let body = BODIES[idx % BODIES.len()];
+                format!(">ref|XP_100{volume}{i:02}.1| vol{volume} seq{i}\n{body}\n")
+            })
+            .collect();
+        make_volume(dir, volume, &fasta);
+    }
+}
+
+/// Out-of-bounds `ClearBit` (`u5l`, counts `[2, 2, 2, 2, -1]`), slow `IntersectWith` (`b276`,
+/// counts `[2, 7, -6]`), and `std::bad_alloc` alias `SEQIDLIST` (`[2, 9, -8]`): LOSAT refuses only
+/// where NCBI writes past `m_Bits` (Valgrind `Invalid read/write`) or throws `std::bad_alloc`, and
+/// matches NCBI byte-for-byte on every deterministic in-bounds case.
+#[test]
+fn cut_off_volume_lists_refuse_only_oob_clears_and_bad_alloc() {
+    // 1. u5l = [2, 2, 2, 2, -1]: `m_AllBits` has range `[0, 8)` (1 byte = 8 bits). Excluding
+    //    vol 4 local 0 (OID 8 >= 8) writes past `m_Bits` in NCBI (Valgrind `Invalid read of
+    //    size 1`) and is refused; excluding OID 0 stays in bounds and matches NCBI.
+    let dir = scratch("list-u5l");
+    make_sized_volumes(&dir, &[2, 2, 2, 2, 2], true);
+    write_file(&dir, "db/db.pal", "#\nTITLE mixdb\nDBLIST v0 v1 v2 v3 v4\n");
+    rewrite_count(&dir, 4, 2, u32::MAX);
+    write_file(&dir, "q.faa", QUERIES);
+    write_file(&dir, "v4_0.txt", "XP_100400.1\n");
+    write_file(&dir, "v0_0.txt", "XP_100000.1\n");
+    assert_list_refused(
+        &blastp_fmt6(&dir, "db/db", &["-negative_seqidlist", "v4_0.txt"]),
+        "u5l neg si OID 8 >= 8 OOB",
+    );
+    let in_bounds = blastp_fmt6(&dir, "db/db", &["-negative_seqidlist", "v0_0.txt"]);
+    assert_eq!(in_bounds.status.code(), Some(0), "u5l neg si OID 0");
+    assert_eq!(
+        text(&in_bounds.stdout).lines().count(),
+        12,
+        "u5l neg si OID 0 lines"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // 2. b276 = [2, 7, -6]: `m_AllBits` has `[0, 9)` (2 bytes) vs `gilist_oids` `[0, 3)` (1 byte),
+    //    taking NCBI's slow `IntersectWith` loop: `-seqidlist` of OID 1 keeps both OID 0 and OID 1
+    //    in `x_ScanTotals` while `DeflineRule` drops OID 0's hit, giving E-value 3.39e-22 / 2.57e-22.
+    let dir = scratch("list-b276");
+    make_sized_volumes(&dir, &[2, 7, 2], false);
+    write_mix_alias(&dir, "db", "");
+    rewrite_count(&dir, 2, 2, u32::MAX - 5);
+    write_file(&dir, "q.faa", QUERIES);
+    write_file(&dir, "v0_1.txt", "XP_100001.1\n");
+    assert_output(
+        &blastp_fmt6(&dir, "db/db", &["-seqidlist", "v0_1.txt"]),
+        0,
+        "q1\tXP_100001.1\t100.000\t30\t0\t0\t1\t30\t6\t35\t3.39e-22\t65.5\n\
+         q2\tXP_100001.1\t100.000\t30\t0\t0\t1\t30\t16\t45\t2.57e-22\t65.5\n",
+        "",
+        "b276 pos si OID 1 slow IntersectWith",
+    );
+    // Changing volume 2 to -8 (with volume 1 count 9 -> total 3) makes alias `SEQIDLIST`
+    // throw `std::bad_alloc` in `CSeqDB_BitSet::x_Alloc`: LOSAT refuses it.
+    let dir2 = scratch("list-b298");
+    make_sized_volumes(&dir2, &[2, 9, 2], false);
+    write_mix_alias(&dir2, "al_si", "SEQIDLIST ../v0_1.txt\n");
+    rewrite_count(&dir2, 2, 2, u32::MAX - 7);
+    write_file(&dir2, "q.faa", QUERIES);
+    write_file(&dir2, "v0_1.txt", "XP_100001.1\n");
+    assert_list_refused(
+        &blastp_fmt6(&dir2, "db/al_si", &[]),
+        "b298 alias SEQIDLIST bad_alloc",
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&dir2);
 }

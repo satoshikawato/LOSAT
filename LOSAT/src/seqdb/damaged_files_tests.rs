@@ -1102,7 +1102,16 @@ fn an_index_count_2_31_or_more_beside_volumes_with_sequences_is_ncbis_oids() {
                 "{case} {oid}"
             );
         }
-        assert!(db.locate_oid(oids).is_err(), "{case}");
+        // Past `oids`, `locate_oid` follows NCBI's `CSeqDBVolSet::FindVol`: an earlier volume's
+        // `[OIDStart, OIDEnd)` still covers its un-clamped OIDs (such as OID 8 in volume 4 when
+        // volume 5 has count -1), while OIDs past every volume's range fail with `OID not found`.
+        assert!(db.locate_oid(total).is_err(), "{case}");
+        if volume == 5 && value == u32::MAX {
+            assert_eq!(place(&db, 8), (4, 2), "{case} FindVol(8)");
+            assert!(db.locate_oid(9).is_err(), "{case} past vol 4");
+        } else if volume == 0 {
+            assert!(db.locate_oid(oids).is_err(), "{case}");
+        }
         // Every record of the volumes, by its volume and local OID as an id lookup's version
         // check reads it (`super::VolumeRecord`): the OID that names it, where one does, is the
         // OID found at its place; no OID names the others (Q-T8mx-UNHELD).

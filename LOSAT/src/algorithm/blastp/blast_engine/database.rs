@@ -1930,7 +1930,7 @@ pub(super) struct ListedTitles<'a> {
     /// The query Bioseqs that NCBI's scope finds for the reported subjects
     /// (`report::query_bioseq`, filled by `refuse_ids_of_queries`), by the run's searched query
     /// and the ordinal id.
-    seen: crate::report::query_bioseq::QueryBioseqs,
+    seen: crate::report::query_bioseq::FoundShown,
     /// The run's searched query of the call's first query (`refuse_ids_of_queries`).
     seen_first: usize,
 }
@@ -1945,7 +1945,7 @@ pub(super) struct HeldTitles {
     parsed: Vec<Option<Arc<ParsedSubject>>>,
     program: &'static str,
     utf8: Option<shared::Utf8Read>,
-    seen: crate::report::query_bioseq::QueryBioseqs,
+    seen: crate::report::query_bioseq::FoundShown,
     seen_first: usize,
 }
 
@@ -2124,8 +2124,41 @@ impl ListedTitles<'_> {
 
     /// The query Bioseqs that NCBI's scope finds for the reported subjects (`seen`), as the
     /// reports of the call ask them (by the call's query).
-    pub(super) fn seen(&self) -> crate::report::query_bioseq::SeenFrom<'_> {
+    pub(super) fn seen(&self) -> crate::report::query_bioseq::FoundFrom<'_> {
         self.seen.numbered_from(self.seen_first)
+    }
+
+    /// The subjects that the call's one walk leaves out of its loads
+    /// (`report::db_subject::CallReads::found`), by report and rank: those of the final hit lists
+    /// `hit_lists` (in the order of the reports) and of each report's further prefetched subjects
+    /// (`prefetched`, psiblast's traceback hit lists beyond `-max_target_seqs`) whose Seq-align id
+    /// the scope of the report's query finds as a query (`seen`, `FoundFrom::hides_ordinal`).
+    /// Empty where no reported subject is found.
+    pub(super) fn found_keys(
+        &self,
+        hit_lists: &[Option<BlastpHitList>],
+        prefetched: &[Vec<usize>],
+    ) -> std::collections::HashSet<(usize, usize)> {
+        let seen = self.seen();
+        let mut found = std::collections::HashSet::new();
+        if !seen.any() {
+            return found;
+        }
+        for (query, hit_list) in hit_lists.iter().enumerate() {
+            let reported = hit_list.iter().flat_map(|hit_list| {
+                hit_list.hsplist_array[..hit_list.hsplist_count.min(hit_list.hsplist_array.len())]
+                    .iter()
+                    .filter_map(|hsp_list| hsp_list.hsps.first().map(|hsp| hsp.s_idx as usize))
+            });
+            let further = prefetched.get(query).into_iter().flatten().copied();
+            for rank in reported.chain(further) {
+                let ordinal = self.listed.ordinals[rank];
+                if seen.hides_ordinal([query], ordinal) {
+                    found.insert((query, rank));
+                }
+            }
+        }
+        found
     }
 
     /// Queries read without `-parse_deflines` (line RG item X7; T3a review 2 D2, PS15a-1,
@@ -2153,7 +2186,7 @@ impl ListedTitles<'_> {
             return Ok(None);
         }
         // The generated path notes nothing (`check`).
-        let mut seen = crate::report::query_bioseq::QueryBioseqs::default();
+        let mut seen = crate::report::query_bioseq::FoundShown::default();
         let mut after_report = None;
         for query in searched {
             let Some(Some(hit_list)) = hit_lists.get(query) else {
@@ -2467,12 +2500,14 @@ impl ListedTitles<'_> {
     }
 
     /// [`Self::prefetch_messages`] by subject (`shared::subject_read_texts`): the text of the
-    /// first read of each subject of rank `ranks` that writes one, with its rank.
+    /// first read of each subject of rank `ranks` that writes one, with its rank; `found(rank)`:
+    /// the scope of the report's batch finds it as a query (`HitLoads::found`), so its read writes
+    /// no text.
     pub(super) fn subject_read_texts(
         &self,
         database: &BlastpDatabase,
         ranks: impl IntoIterator<Item = usize>,
-        rows: shared::RowLookups,
+        rows: (shared::RowLookups, &dyn Fn(u32) -> bool),
     ) -> Result<crate::report::query_warnings::QueryReads> {
         shared::subject_read_texts(
             &database.db,
@@ -2536,7 +2571,8 @@ impl ListedTitles<'_> {
                     ranks((*span).clone())
                         .into_iter()
                         .map(|rank| self.prefetch_subject(rank)),
-                    &shared::PrefetchQueries::new(span.start, &scope),
+                    &shared::PrefetchQueries::new(span.start, &scope)
+                        .finding(self.seen(), (*span).clone()),
                 )
             })
             .cloned()
@@ -2617,9 +2653,9 @@ impl ListedTitles<'_> {
     /// those it finds as themselves, and one whose lookup throws on its id
     /// (`ParsedSubject::prefetch_fails`: the batch's prefetch fails there, and its reports load
     /// the subjects one by one after it, `shared::BatchPrefetch::loads_one_by_one`, line DBID
-    /// pfoff-7); one that it finds nowhere, or that a query of the batch's scope `scope` takes the
-    /// place of (`ParsedSubject::hidden_by_query`), is left out (the prefetch reads nothing for
-    /// it). One whose load throws NCBI's exception (`ParsedSubject::prefetch_stops`: a lookup that
+    /// pfoff-7); one that it finds nowhere, or that a query of the batch's scope (`queries`) takes
+    /// the place of (`shared::PrefetchQueries::hides`: one that the scope finds as a query, or
+    /// hides, `ParsedSubject::hidden_by_query`), is left out (the prefetch reads nothing for it). One whose load throws NCBI's exception (`ParsedSubject::prefetch_stops`: a lookup that
     /// fails on a file, a Bioseq's build) is kept: the batch's prefetch stops there
     /// (`shared::batch_prefetch`). A lookup that fails on a file with LOSAT's error and
     /// another sequence that NCBI can read for one and whose definition lines do not hold its
@@ -2637,7 +2673,7 @@ impl ListedTitles<'_> {
         database: &BlastpDatabase,
         ranks: &[usize],
         (taxids, hit_loads): (bool, &HitLoads),
-        scope: &dyn Fn() -> crate::seqid::relation::QueryIndex,
+        queries: &shared::PrefetchQueries<'_>,
     ) -> Result<Vec<usize>> {
         let mut kept = Vec::with_capacity(ranks.len());
         let held = std::cell::OnceCell::new();
@@ -2665,8 +2701,8 @@ impl ListedTitles<'_> {
                 }
             }
             // A query of the batch's scope takes its place: the prefetch reads nothing of it
-            // (`ParsedSubject::hidden_by_query`).
-            if subject.hidden_by_query(|| held.get_or_init(scope)) {
+            // (`shared::PrefetchQueries::hides`).
+            if queries.hides(self.listed.ordinals[rank], Some(subject), &held) {
                 continue;
             }
             if subject.prefetch_fails() || subject.prefetch_stops().is_some() {
@@ -2914,7 +2950,7 @@ impl ListedTitles<'_> {
     }
 
     /// Whether the scope of the queries whose PSSM reads the subject of rank `rank` (`reads`'
-    /// order) finds a query for its Seq-align id (`report::query_bioseq::SeenFrom::hides_ordinal`:
+    /// order) finds a query for its Seq-align id (`report::query_bioseq::FoundFrom::hides_ordinal`:
     /// a `-parse_deflines` id or a generated one): `None` where no such query's scope finds it,
     /// `Some(Ok(()))` where every one does (NCBI's scope gives the query's Bioseq, whose letters
     /// the read takes), `Some(Err)` with the reason of LOSAT's refusal where only some do (NCBI
@@ -3428,9 +3464,10 @@ impl ListedTitles<'_> {
     /// rows in `hit_lists`), by rank: from the definition lines of a subject with parsed Seq-ids,
     /// else from its stored ones (`SeqDb::defline_set`, which keeps whether a line has a
     /// `taxid`); the other ranks are left empty, and so are those of the subjects that no report
-    /// loads (`loads`: one whose load throws, whose rows keep the taxonomy of the rows before, and
-    /// one that no report reaches; NCBI reads none of their definition lines and looks none of
-    /// their taxids up, `report::db_subject::HitLoads`). A header that does not decode is refused
+    /// loads (`loads`: one whose load throws, whose rows keep the taxonomy of the rows before, one
+    /// that no report reaches, and one that the scope of each report finds as a query, whose rows
+    /// are the query's; NCBI reads none of their definition lines and looks none of their taxids
+    /// up, `report::db_subject::HitLoads::loaded`). A header that does not decode is refused
     /// before the report, as BLASTN's (`common::tabular::tabular_taxonomy`).
     pub(super) fn tabular_taxonomy(
         &self,

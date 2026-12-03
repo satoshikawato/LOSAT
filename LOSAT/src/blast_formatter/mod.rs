@@ -9,6 +9,7 @@ mod archive;
 mod archive_out;
 mod formatter_options;
 mod formatting;
+mod loader_bioseq;
 mod organism;
 mod pairwise;
 #[cfg(test)]

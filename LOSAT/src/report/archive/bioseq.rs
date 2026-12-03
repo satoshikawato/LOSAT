@@ -8,7 +8,7 @@
 //! empty record is `repr virtual` with no data).
 
 use crate::report::seqid::SeqId;
-use crate::report::serial::bioseq::{SeqData, SeqInst, Seqdesc, UserData, UserObject};
+use crate::report::serial::bioseq::{SeqData, SeqInst, SeqRepr, Seqdesc, UserData, UserObject};
 use crate::report::serial::encoder::Encoder;
 
 /// A record to write as a Bioseq.
@@ -122,13 +122,19 @@ pub fn pack_nucleotides(letters: &[u8]) -> (bool, Vec<u8>) {
         }
         (true, packed)
     } else {
-        let mut packed = vec![0u8; letters.len().div_ceil(2)];
-        for (index, &letter) in letters.iter().enumerate() {
-            let code = ncbi4na_code(letter.to_ascii_uppercase());
-            packed[index / 2] |= code << (4 - 4 * (index % 2));
-        }
-        (false, packed)
+        (false, pack_ncbi4na(letters))
     }
+}
+
+/// The `ncbi4na` data of the nucleotide letters `letters`: two a byte from the high bits, the low
+/// bits after the last letter of an odd count 0.
+pub fn pack_ncbi4na(letters: &[u8]) -> Vec<u8> {
+    let mut packed = vec![0u8; letters.len().div_ceil(2)];
+    for (index, &letter) in letters.iter().enumerate() {
+        let code = ncbi4na_code(letter.to_ascii_uppercase());
+        packed[index / 2] |= code << (4 - 4 * (index % 2));
+    }
+    packed
 }
 
 /// Writes the query as the element it is in the `seq-loc-list` (the caller has called
@@ -206,7 +212,10 @@ pub fn write_bioseq<E: Encoder>(enc: &mut E, bioseq: &BioseqInput<'_>) {
     let inst = SeqInst {
         protein: bioseq.protein,
         length: bioseq.letters.len() as u32,
-        data,
+        repr: match data {
+            Some(data) => SeqRepr::Raw(Some(data)),
+            None => SeqRepr::Virtual,
+        },
     };
     crate::report::serial::bioseq::write_bioseq(enc, &ids, &descr, &inst);
 }

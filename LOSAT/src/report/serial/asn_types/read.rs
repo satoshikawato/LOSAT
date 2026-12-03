@@ -1460,7 +1460,7 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
         };
         self.subject_interval = false;
         if ty == named::BLAST4_GET_SEARCH_RESULTS_REPLY
-            && reading == super::table::member::blast4_get_search_results_reply::ALIGNMENTS
+            && reading == super::table::member::blast4_get_search_results_reply::ALIGNMENTS.index()
         {
             self.in_archive_alignments = false;
         }
@@ -1543,18 +1543,19 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
                         [.., Open::Sequence {
                             ty: named::STD_SEG,
                             base: seq_base,
+                            held,
                             reading,
                             ..
                         }, Open::List {
                             base: list_base, ..
                         }, Open::Choice { index }] => {
-                            *index as usize == super::table::member::seq_loc::INT
+                            usize::from(*index) == super::table::member::seq_loc::INT.index()
                                 && self.held_elements.len() - *list_base == 1
-                                && *reading == super::table::member::std_seg::LOC
-                                && self.held_members[*seq_base..]
+                                && *reading == super::table::member::std_seg::LOC.index()
+                                && self.held_members[*seq_base..held.0]
                                     .iter()
                                     .find(|&&(m, _)| {
-                                        m as usize == super::table::member::std_seg::DIM
+                                        usize::from(m) == super::table::member::std_seg::DIM.index()
                                     })
                                     .is_none_or(|(_, v)| matches!(v, Value::Int(2)))
                         }
@@ -1666,7 +1667,8 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
                 }
             }
             if ty == named::BLAST4_GET_SEARCH_RESULTS_REPLY
-                && reading == super::table::member::blast4_get_search_results_reply::ALIGNMENTS
+                && reading
+                    == super::table::member::blast4_get_search_results_reply::ALIGNMENTS.index()
             {
                 self.in_archive_alignments = false;
             }
@@ -1815,7 +1817,8 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
                 continue;
             }
             if ty == named::BLAST4_GET_SEARCH_RESULTS_REPLY
-                && index == super::table::member::blast4_get_search_results_reply::ALIGNMENTS
+                && index
+                    == super::table::member::blast4_get_search_results_reply::ALIGNMENTS.index()
                 && !skip
                 && self.root == named::BLAST4_ARCHIVE
                 && is_archive_results_reply(&self.open)

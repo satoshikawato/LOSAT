@@ -423,7 +423,8 @@ impl BlastnDatabase {
     /// the ranks that `hit_lists` name and that a report loads (`loads`); the others are left
     /// empty: NCBI reads no definition line of a subject whose load throws (its rows keep the
     /// taxonomy of the rows before) nor of one that no report reaches, and looks none of their
-    /// taxids up (review 1 of line DBID pfoff-2, H1 and M1). A header that does not decode is
+    /// taxids up (review 1 of line DBID pfoff-2, H1 and M1), nor of one that the scope of each
+    /// report finds as a query, whose rows are the query's (`HitLoads::loaded`). A header that does not decode is
     /// refused before the report.
     pub(super) fn tabular_taxonomy(
         &self,
@@ -767,9 +768,11 @@ impl BlastnDatabase {
                 &hit_list.hsplist_array[..count]
             })
             .filter(|hsp_list| !hsp_list.hsps.is_empty())
-            // A subject that the scope finds as a query loads nothing (`HitLoads::found`).
+            // A subject that the batch's scope finds as a query loads nothing
+            // (`HitLoads::found_in` the reports of `hit_lists`).
             .filter(|hsp_list| {
-                loads.reached(hsp_list.oid as usize) && !loads.found(0, hsp_list.oid as usize)
+                let oid = hsp_list.oid as usize;
+                loads.reached(oid) && !loads.found_in(0..hit_lists.len(), oid)
             })
             .map(|hsp_list| {
                 let parsed = match titles.get(&hsp_list.oid) {
@@ -832,8 +835,8 @@ impl BlastnDatabase {
             .collect(),
         };
         let subjects = ordinals.into_iter().map(|oid| (oid, oid, parsed(oid)));
-        // The report is the only one of `loads` (`report_loads`).
-        let found = |oid: u32| loads.found(0, oid as usize);
+        // The reports of `loads` are those of `hit_lists` (`report_loads`: one).
+        let found = |oid: u32| loads.found_in(0..hit_lists.len(), oid as usize);
         shared::subject_read_texts(
             &self.db,
             &self.taxdb,
@@ -978,8 +981,8 @@ impl BlastnDatabase {
     /// with its batch's number (`shared::LoadedBefore::subjects`: the subjects of each batch's
     /// Seq-aligns where its prefetch is on, else those that the rows of the reports NCBI writes
     /// read, `shared::BatchLoads::reported_rows`; review 3 of line DBID loadord, H2; review 6, H2),
-    /// not one that the batch's scope finds as a query (`seen`, in the numbering of `before`'s
-    /// hits, `FoundFrom::finds_in`: step 0 of line RG item X7-2a-2).
+    /// leaving out any sequence that its batch's scope finds as a query (`seen`, in the numbering
+    /// of `before`'s hits, `FoundFrom::in_batch`: step 0 of line RG item X7-2a-2).
     fn loaded_subjects<'s>(
         titles: &'s DatabaseTitles,
         before: LoadedBefore<'s>,
@@ -991,8 +994,9 @@ impl BlastnDatabase {
             move |_, hit_lists| seq_aligns_of(hit_lists, gapped),
             // BLASTN's prefetched set is its reported set.
             move |span, hit_lists, loads| {
+                let finds = seen.in_batch(span);
                 Self::prefetch_subjects(titles, hit_lists, gapped, loads.reported_rows())
-                    .filter(move |subject| !seen.finds_in(span.clone(), subject.ordinal))
+                    .filter(move |subject| !finds(subject.ordinal))
             },
         )
     }
@@ -2397,24 +2401,22 @@ pub(super) struct QueryFetches<'a> {
 impl QueryFetches<'_> {
     /// The open of the taxonomy database by the rows of `hit_lists` that look a taxid up
     /// (`rows`, `shared::RowLookups::open_after_prefetch`): rows of a subject that the reports load
-    /// (`loads`; all of them where the batch's prefetch loads them, `None`). A row whose load
-    /// throws keeps the names of the rows before and looks nothing up (review 1 of line DBID
-    /// pfoff-2, H1).
+    /// (`loaded`: `HitLoads::loaded` of a query's report that loads one by one; where the batch's
+    /// prefetch loads them, every subject but those that the batch's scope finds as a query,
+    /// `shared::PrefetchQueries::finds`). A row whose load throws keeps the names of the rows
+    /// before and looks nothing up (review 1 of line DBID pfoff-2, H1); the row of a subject that
+    /// the scope finds as a query is the query's, which has no taxid and looks nothing up (step 0
+    /// of line RG item X7-2a-2).
     pub(super) fn rows_open(
         &self,
         hit_lists: &[Option<BlastnHitList>],
-        loads: Option<&HitLoads>,
+        loaded: impl Fn(&BlastnHspList) -> bool,
     ) -> Result<()> {
-        let looks_up = |hsp_list: &&BlastnHspList| {
-            loads.is_none_or(|loads| {
-                !hsp_list.hsps.is_empty() && loads.loaded(hsp_list.oid as usize)
-            })
-        };
         let subjects = hit_lists
             .iter()
             .flatten()
             .flat_map(|hit_list| &hit_list.hsplist_array)
-            .filter(looks_up)
+            .filter(|hsp_list| loaded(hsp_list))
             .map(|hsp_list| {
                 let parsed = match self.titles.get(&hsp_list.oid) {
                     Some(ReportedHeader::Parsed(subject)) => Some(&**subject),
@@ -2482,7 +2484,9 @@ impl QueryFetches<'_> {
                             .prefetch_messages(self.titles, shown, &loads)?;
                     }
                 }
-                self.rows_open(shown, Some(&loads))?;
+                self.rows_open(shown, |hsp_list| {
+                    !hsp_list.hsps.is_empty() && loads.loaded(hsp_list.oid as usize)
+                })?;
                 Ok(messages)
             })
             .collect()
@@ -2544,9 +2548,10 @@ pub(super) fn reports_unchanged_by_load_throws(output_formats: &[BlastnOutputFor
 /// key; the `Hit`s are those that `blast_xml::write_blastn_xml` makes, or the pairwise reports'
 /// reads (`pairwise`: how they read them, `pairwise_keys`), after the loads `before`
 /// (`HitLoads::of_noted`, with the walk's `m_Ids` for the record of the stream's batch,
-/// `BlastnDatabase::note_written`); the lines of a holder that no report names are read from
-/// `db` (`shared::holder_lines`). A subject that the scope of the reporting query's batch finds as
-/// a query (`seen`, `FoundFrom::hides_ordinal`) is loaded by none of them (`CallReads::found`).
+/// `BlastnDatabase::note_written`). A subject that the scope of the reporting query's batch finds
+/// as a query (`seen`, `FoundFrom::hides_ordinal`) is loaded by none of them
+/// (`CallReads::found`); the lines of a holder that no report names are read from `db`
+/// (`shared::holder_lines`).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn hit_loads<'p>(
     hit_lists: &[Option<BlastnHitList>],

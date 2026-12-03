@@ -320,10 +320,14 @@ fn check_notes_a_query_found_by_the_id_itself_and_refuses_a_weak_find() {
         )
         .map_err(|refusal| refusal.to_string())
     };
-    for weak in ["gb|AAQ00002|", "sp|P0C000|NAMEA_HUMAN"] {
+    for weak in ["gb|AAQ00002|", "gb|AAQ00007.1|NAMEA_HUMAN"] {
         let refusal = checked(weak).unwrap_err();
         assert!(refusal.contains("can match weakly"), "{weak}: {refusal}");
     }
+    // NCBI's scope does not find `gb||NAMEA_HUMAN` for a name with a release (`sp|` sets one;
+    // NCBI 2.17.0 psiblast on the fixture `xt/x7/x72a/b1row` loads that subject; decision
+    // XT-X7-2a1-11): no refusal.
+    assert_eq!(checked("sp|P0C000|NAMEA_HUMAN"), Ok(()));
     assert_eq!(checked("gb|AAQ00001|"), Ok(()));
     assert_eq!(checked("gb|AAQ00001.1|"), Ok(()));
     assert_eq!(seen.of(0, 1).map(FoundBioseq::length), Some(3));
@@ -343,13 +347,13 @@ fn check_notes_a_query_found_by_the_id_itself_and_refuses_a_weak_find() {
     // of the scope stays refused though a query that the scope does not hold (yet: a later
     // batch's) has the id itself.
     let later = [
-        (believed("gb||NAMEA_HUMAN"), &b"four"[..], 3),
-        (believed("sp|P0C000|NAMEA_HUMAN"), &b"five"[..], 3),
+        (believed("gb|AAQ00001.1|"), &b"four"[..], 3),
+        (believed("gb|AAQ00001|"), &b"five"[..], 3),
     ];
     let later_record = records(&later);
     let mut scope = QueryScopes::new(QueryScopeSpan::Batch, "BLASTP");
-    scope.add_batch(&input[3..], &[false; 1], 0).unwrap();
-    let subject = db_record(&[("sp|P0C000|NAMEA_HUMAN", "subject", None)]);
+    scope.add_batch(&input[..1], &[false; 1], 0).unwrap();
+    let subject = db_record(&[("gb|AAQ00001|", "subject", None)]);
     let refusal = check(
         &mut FoundShown::default(),
         &subject,
@@ -522,9 +526,26 @@ fn finds_any_query_that_the_scope_gives_for_a_sequence() {
     assert!(!seen.finds_in(1..4, 3));
     assert!(!seen.finds_in(0..0, 3));
     assert!(!seen.finds_in(0..1, 4));
-    assert!(seen.numbered_from(0).finds_in(0..2, 3));
-    assert!(!seen.numbered_from(1).finds_in(0..2, 3));
-    assert!(!FoundFrom::default().finds_in(0..usize::MAX, 3));
+    assert!(seen.numbered_from(0).narrow(0..2).finds_in_batch(3));
+    assert!(!seen.numbered_from(1).narrow(0..2).finds_in_batch(3));
+    assert!(!FoundFrom::default().narrow(0..usize::MAX).finds_in_batch(3));
+    assert!(seen.numbered_from(0).in_batch(0..2)(3));
+    assert!(!seen.numbered_from(1).in_batch(0..2)(3));
+    assert!(!seen.numbered_from(0).in_batch(0..0)(3));
+    // Duplicate and multi-query finds for the same ordinal (`FoundQueries::One` -> `Many`).
+    seen.note_generated(0, 3);
+    assert!(seen.finds_in(0..1, 3));
+    assert!(!seen.finds_in(1..4, 3));
+    seen.note_generated(3, 3);
+    seen.note_generated(7, 3);
+    assert!(seen.finds_in(0..1, 3));
+    assert!(!seen.finds_in(1..3, 3));
+    assert!(seen.finds_in(3..4, 3));
+    assert!(!seen.finds_in(4..7, 3));
+    assert!(seen.finds_in(5..8, 3));
+    assert!(!seen.finds_in(8..10, 3));
+    assert!(seen.numbered_from(2).in_batch(1..2)(3));
+    assert!(!seen.numbered_from(2).in_batch(2..5)(3));
 }
 
 #[test]
@@ -618,7 +639,7 @@ fn the_rows_throw_where_a_found_query_of_any_id_ends_inside_a_plus_hsp() {
             letters: b"ACGTA",
         })
     };
-    let batch = GeneratedQueries::new(&make, None).with_records(&records, false);
+    let batch = GeneratedQueries::new(&make, None, 2).with_records(&records, false);
     let mut generated = FoundShown::default();
     assert!(note_generated_find(
         &mut generated,
@@ -982,13 +1003,13 @@ fn a_generated_number_is_a_local_query_id_in_any_case() {
 fn the_generated_ids_of_a_batch_find_a_local_id_of_its_queries() {
     use crate::blastinput::query_batch::{index_of_generated_ids, GeneratedQueries};
     let make = || index_of_generated_ids(["Query_1", "Query_2"]);
-    let batch = GeneratedQueries::new(&make, None);
+    let batch = GeneratedQueries::new(&make, None, 2);
     assert!(batch.found(&subject("lcl|Query_2")).is_some());
     assert!(batch.found(&subject("lcl|query_1")).is_some());
     assert!(batch.found(&subject("lcl|Query_3")).is_none());
     assert!(batch.found(&subject("gi|5|ref|NP_1.1|")).is_none());
     // Outfmt 5 with records not read yet: their numbers (`b1.bp.q2x.f5`).
-    let kept = GeneratedQueries::new(&make, Some(3..5));
+    let kept = GeneratedQueries::new(&make, Some(3..5), 2);
     assert!(kept.found(&subject("lcl|Query_4")).is_some());
     assert!(kept.found(&subject("lcl|Query_5")).is_none());
     // The found query's own spelling (review 2 of X7-1, B1): the reports show `Query_1` for a
@@ -1000,6 +1021,178 @@ fn the_generated_ids_of_a_batch_find_a_local_id_of_its_queries() {
     assert!(!kept.spells(&subject("lcl|query_4")));
 }
 
+/// A later batch's query that a scope of outfmt 5 finds by its generated id (`Query_N` past the
+/// batch's last input record, `GeneratedQueries::held_at_prefetch`) is found (its refusal) but not
+/// noted: NCBI's scope at the batch's prefetch does not hold it yet, and the prefetch looks the
+/// sequence up (probe `x72a2/p1` of line RG item X7-2a-2: NCBI stops there, `db.ldo.bn.later.5`).
+/// The batch's own queries and those of the batches before are noted, every find of a PSSM's
+/// query too (no number of the run).
+#[test]
+fn a_later_batchs_query_is_found_but_not_noted_for_the_prefetch() {
+    use crate::blastinput::query_batch::{index_of_generated_ids, GeneratedQueries};
+    // The run's records (outfmt 5, every record read before the search): the batch is the second
+    // record, `Query_2`.
+    let whole = || index_of_generated_ids(["Query_1", "Query_2", "Query_3"]);
+    let batch = GeneratedQueries::new(&whole, None, 2);
+    let mut seen = FoundShown::default();
+    assert!(note_generated_find(
+        &mut seen,
+        &subject("lcl|Query_3"),
+        (1, 7),
+        &batch
+    ));
+    assert!(!batch.held_at_prefetch(&subject("lcl|query_3")));
+    assert!(seen.is_empty());
+    for (ordinal, id) in [(5, "lcl|Query_1"), (6, "lcl|QUERY_2")] {
+        assert!(batch.held_at_prefetch(&subject(id)));
+        assert!(note_generated_find(
+            &mut seen,
+            &subject(id),
+            (1, ordinal),
+            &batch
+        ));
+    }
+    assert!(seen.finds_in(1..2, 5) && seen.finds_in(1..2, 6) && !seen.finds_in(1..2, 7));
+    // A stream of records (the batch's record and the numbers of the others, `later`).
+    let own = || index_of_generated_ids(["Query_2"]);
+    let stream = GeneratedQueries::new(&own, Some(1..4), 2);
+    let mut seen = FoundShown::default();
+    assert!(note_generated_find(
+        &mut seen,
+        &subject("lcl|Query_1"),
+        (1, 5),
+        &stream
+    ));
+    assert!(note_generated_find(
+        &mut seen,
+        &subject("lcl|Query_3"),
+        (1, 7),
+        &stream
+    ));
+    assert!(seen.finds_in(1..2, 5) && !seen.finds_in(1..2, 7));
+    // A PSSM's query: its local id has no number, a `Query_N` one is the PSSM's own.
+    let pssm = || index_of_generated_ids(["myprot", "Query_9"]);
+    let kept = GeneratedQueries::new(&pssm, None, usize::MAX);
+    let mut seen = FoundShown::default();
+    assert!(note_generated_find(
+        &mut seen,
+        &subject("lcl|myprot"),
+        (0, 1),
+        &kept
+    ));
+    assert!(note_generated_find(
+        &mut seen,
+        &subject("lcl|Query_9"),
+        (0, 2),
+        &kept
+    ));
+    assert!(seen.finds_in(0..1, 1) && seen.finds_in(0..1, 2));
+}
+
+// Review 1 of line RG item X7-2a-2, B1 (checklist item 4): a reported subject that the scope of
+// its report's batch finds as a query, by the query's own id (`note`) or by a generated one
+// (`note_generated_find`), is a found pair (what the walks of BLASTN and TBLASTX take for
+// `CallReads::found`: `FoundFrom::hides_ordinal`), so the walk loads nothing of it and its rows,
+// the found query's, look no taxid up (`HitLoads::loaded`, `HitLoads::loaded_in`). One that the
+// scope finds only weakly (an accession without the version that the query has, NCBI's weak
+// match too; a name with the release of `sp|` for one without, LOSAT's weak keys alone), that
+// several queries hold, or that a later batch's query holds (outfmt 5) is not noted: the walk
+// loads it, and its rows look its taxid up.
+#[test]
+fn only_a_noted_find_leaves_a_subjects_rows_without_a_lookup() {
+    use crate::blastinput::query_batch::{index_of_generated_ids, GeneratedQueries};
+    use crate::report::db_subject::{
+        AfterThrow, CallReads, FormatThrow, HitLoads, LoadsBefore, ReportRead, RunThrow,
+    };
+    let queries = [
+        (believed("gb|AAQ00001.1|"), &b"one"[..], 10),
+        (believed("gb||NAMEA_HUMAN"), &b"two"[..], 12),
+    ];
+    let twice = [
+        (believed("gb|AAQ00001.1|"), &b"one"[..], 10),
+        (believed("gb|AAQ00001.1|"), &b"again"[..], 12),
+    ];
+    // The run's records of outfmt 5 (every record read before the search): the batch is the
+    // second record, `Query_2`; `Query_3` is a later batch's.
+    let whole = || index_of_generated_ids(["Query_1", "Query_2", "Query_3"]);
+    let generated = GeneratedQueries::new(&whole, None, 2);
+    // The subject (ordinal id 1) whose Seq-align id is `reported`, as the query of report 0 (the
+    // call's query 0) sees it: noted or not.
+    let note = |reported: &str, holders: &[(BelievedIds, &'static [u8], usize)]| {
+        let mut seen = FoundShown::default();
+        let subject = subject(reported);
+        let noted = if reported.starts_with("lcl|Query_") {
+            // Every generated find counts for the refusal; a later batch's is not noted.
+            assert!(note_generated_find(&mut seen, &subject, (0, 1), &generated));
+            !seen.is_empty()
+        } else {
+            let keys = crate::seqid::relation::ReportedKeys::of(&believed(reported).ids[0], None);
+            seen.note(
+                0,
+                1,
+                &keys,
+                0..usize::MAX,
+                0..usize::MAX,
+                records(holders),
+                true,
+            )
+            .is_ok()
+        };
+        (seen, subject, noted)
+    };
+    let run = || FormatThrow::Writes(RunThrow::every_row(AfterThrow::WritesRow));
+    for (case, reported, holders, found) in [
+        ("own", "gb|AAQ00001.1|", &queries[..], true),
+        ("generated", "lcl|Query_2", &queries[..], true),
+        ("weak", "gb|AAQ00001|", &queries[..], false),
+        (
+            "weak keys only",
+            "sp|P0C000|NAMEA_HUMAN",
+            &queries[..],
+            false,
+        ),
+        ("several", "gb|AAQ00001.1|", &twice[..], false),
+        ("later", "lcl|Query_3", &queries[..], false),
+    ] {
+        let (seen, subject, noted) = note(reported, holders);
+        assert_eq!(noted, found, "{case}");
+        let seen = seen.numbered_from(0);
+        // Review 1, N5: the batch's prefetch hides only a noted find (`finds_in`,
+        // `PrefetchQueries::finds`), not a weak, several or later one.
+        assert_eq!(seen.narrow(0..1).finds_in_batch(1), found, "{case}");
+        let none = crate::seqid::relation::QueryIndex::default;
+        let prefetch = crate::algorithm::common::database::PrefetchQueries::new(0, &none);
+        assert_eq!(prefetch.finding(seen, 0..1).finds(1), found, "{case}");
+        let call = CallReads {
+            found: [(0, 1)]
+                .into_iter()
+                .filter(|&(report, key)| seen.hides_ordinal([report], key as u32))
+                .collect(),
+            ..CallReads::default()
+        };
+        let subject = subject.in_database(crate::seqdb::DbSequence::of_unrestricted(1));
+        for one_by_one in [true, false] {
+            let read = ReportRead {
+                one_by_one,
+                batch: Some(0),
+                prefetch_fails: false,
+            };
+            let loads = HitLoads::of_call(
+                LoadsBefore::none(),
+                run(),
+                [(read, vec![Some(1)])],
+                |key: usize| (key == 1).then_some(&subject),
+                |_, _| 0,
+                (&call, &|_| None),
+            );
+            let case = format!("{case}, one by one {one_by_one}");
+            assert_eq!(loads.found(0, 1), found, "{case}");
+            assert_eq!(loads.loaded(1), !found, "{case}");
+            assert_eq!(loads.loaded_in(0..1, 1), !found, "{case}");
+        }
+    }
+}
+
 /// A sequence that a batch's scope finds by a generated id (`note_generated_find`): the scope
 /// answers its id with the query in that batch (`hides_ordinal` with the other kind's notes, one
 /// predicate), no Bioseq is kept for it (`of`), and the holders see it (`finds`,
@@ -1009,7 +1202,7 @@ fn the_generated_ids_of_a_batch_find_a_local_id_of_its_queries() {
 fn a_generated_id_find_is_noted_for_the_holders() {
     use crate::blastinput::query_batch::{index_of_generated_ids, GeneratedQueries};
     let make = || index_of_generated_ids(["Query_2"]);
-    let batch = GeneratedQueries::new(&make, None);
+    let batch = GeneratedQueries::new(&make, None, 2);
     let mut seen = FoundShown::default();
     assert!(seen.is_empty());
     assert!(!note_generated_find(
@@ -1406,7 +1599,7 @@ fn a_generated_id_find_carries_the_found_querys_bioseq() {
             letters: b"mkLvA",
         })
     };
-    let batch = GeneratedQueries::new(&make, None).with_records(&records, true);
+    let batch = GeneratedQueries::new(&make, None, 2).with_records(&records, true);
     let mut seen = FoundShown::default();
     assert!(note_generated_find(
         &mut seen,
@@ -1447,7 +1640,7 @@ fn a_generated_id_find_carries_the_found_querys_bioseq() {
     // by them: a generated id's Bioseq is `of_generated`'s alone (X7-2b P4-2).
     assert!(FoundBioseq::of_query(records(0).unwrap(), true).is_none());
     // Without the records (another program's caller) the find is noted without a Bioseq.
-    let bare = GeneratedQueries::new(&make, None);
+    let bare = GeneratedQueries::new(&make, None, 2);
     let mut seen = FoundShown::default();
     assert!(note_generated_find(
         &mut seen,
@@ -1459,7 +1652,7 @@ fn a_generated_id_find_carries_the_found_querys_bioseq() {
     // A later batch's query of outfmt 5 (`Found::Later`) and several queries alike
     // (`Found::Several`) have no record here (`GeneratedQueries::found_record`): noted without a
     // Bioseq, `check` keeps the comparison of `FoundWriters::generated_effect`.
-    let later = GeneratedQueries::new(&make, Some(3..5)).with_records(&records, true);
+    let later = GeneratedQueries::new(&make, Some(3..5), 2).with_records(&records, true);
     let mut seen = FoundShown::default();
     assert!(note_generated_find(
         &mut seen,
@@ -1469,7 +1662,7 @@ fn a_generated_id_find_carries_the_found_querys_bioseq() {
     ));
     assert!(seen.of(0, 7).is_none());
     let make_alike = || index_of_generated_ids(["Query_1", "query_1"]);
-    let alike = GeneratedQueries::new(&make_alike, None).with_records(&records, true);
+    let alike = GeneratedQueries::new(&make_alike, None, 2).with_records(&records, true);
     let mut seen = FoundShown::default();
     assert!(note_generated_find(
         &mut seen,
@@ -1501,8 +1694,8 @@ fn the_check_of_a_generated_find() {
         })
     };
     let with_records =
-        BatchQueries::Generated(GeneratedQueries::new(&make, None).with_records(&record, true));
-    let bare = BatchQueries::Generated(GeneratedQueries::new(&make, None));
+        BatchQueries::Generated(GeneratedQueries::new(&make, None, 1).with_records(&record, true));
+    let bare = BatchQueries::Generated(GeneratedQueries::new(&make, None, 1));
     let found = subject("lcl|Query_1");
     let ranges = || vec![0..5];
     let hsps = ReportedHsps {
@@ -1785,6 +1978,178 @@ fn the_program_rule_of_written_finds_holds_for_own_and_generated_ids() {
         phi.generated_effect(&found, 1, (false, true, false), &same),
         None
     );
+}
+
+/// The records of the FASTA text `fasta`, read as BLASTP's queries with `-parse_deflines`.
+fn parsed_queries(fasta: &[u8]) -> Vec<crate::blastinput::fasta_reader::FastaRecord> {
+    use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+    let config = ReaderConfig::query("BLASTP", true, false).with_parse_deflines(true);
+    let mut source = FastaInputSource::from_bytes(fasta, config);
+    read_all(&mut source, &mut |_| Ok(())).unwrap()
+}
+
+// Review 1 of line RG item X7-2a-2, N1: `SeenRun::loads_found` is false where the run's walks load
+// nothing of a sequence that the scope finds as a query (BLASTP, BLASTN, TBLASTX: step 0), so
+// `check` notes such a sequence whose load would post the warning of a UTF8String header, and one
+// found by a generated id whose load would write the taxonomy database's texts; where the run loads
+// it (`true`: psiblast's PSSM reads, BLASTX, TBLASTN) each keeps its refusal.
+#[test]
+fn a_run_that_loads_no_found_sequence_notes_what_its_load_would_refuse() {
+    use crate::blastinput::app::Program;
+    use crate::blastinput::query_batch::{
+        index_of_generated_ids, BatchQueries, GeneratedQueries, QueryScopeSpan, QueryScopes,
+    };
+    let input = parsed_queries(b">gb|AAQ00001.1| one\nMKV\n");
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Batch, "BLASTP");
+    scopes.add_batch(&input, &[false; 1], 0).unwrap();
+    let queries = [(believed("gb|AAQ00001.1|"), &b"one"[..], 3)];
+    let record = records(&queries);
+    let writers = FoundWriters {
+        program: Program::Blastp,
+        writers: vec![FoundWriter::Annots],
+        search_reads: SearchReads::None,
+    };
+    let run = |loads_found| SeenRun {
+        shows: true,
+        known: 0..usize::MAX,
+        record: &record,
+        protein: true,
+        writers: Some(&writers),
+        taxdb: true,
+        loads_found,
+        load_texts: true,
+        found: NOT_COMPARED,
+    };
+    let hsps = ReportedHsps {
+        num_ident: 1,
+        ranges: &Vec::new,
+        minus: false,
+    };
+    let oid = || crate::seqdb::Oid::of_unrestricted(5);
+    // The query's own id; NCBI's load would read the header of sequence 3 with its warning.
+    let utf8 = db_record(&[("gb|AAQ00001.1|", "subject", None)])
+        .scope_utf8(Some(crate::seqdb::DbSequence::of_unrestricted(3)));
+    let make = || index_of_generated_ids(["Query_1"]);
+    let taxid = db_record(&[("lcl|Query_1", "subject", Some(9606))]);
+    for loads_found in [true, false] {
+        let mut seen = FoundShown::default();
+        let checked = check(
+            &mut seen,
+            &utf8,
+            oid,
+            (0, 1),
+            &hsps,
+            &BatchQueries::Shown(&scopes),
+            &run(loads_found),
+            "BLASTP",
+        )
+        .map_err(|refusal| refusal.to_string());
+        match loads_found {
+            true => assert!(checked.unwrap_err().contains("has the Seq-id of")),
+            false => assert_eq!(checked, Ok(())),
+        }
+        assert_eq!(seen.finds_in(0..1, 1), !loads_found);
+        let mut seen = FoundShown::default();
+        let checked = check(
+            &mut seen,
+            &taxid,
+            oid,
+            (0, 1),
+            &hsps,
+            &BatchQueries::Generated(GeneratedQueries::new(&make, None, 1)),
+            &run(loads_found),
+            "BLASTP",
+        )
+        .map_err(|refusal| refusal.to_string());
+        match loads_found {
+            true => assert!(checked.unwrap_err().contains(LOAD_EFFECT)),
+            false => assert_eq!(checked, Ok(())),
+        }
+        // A generated find is noted before what its reports do is asked.
+        assert!(seen.finds_in(0..1, 1));
+    }
+}
+
+// Review 1 of line RG item X7-2a-2, N5 and its open probe (rows `db.ldo.bn.found.later.*`): the
+// first batch (BATCH_SIZE=1) reports a sequence whose Seq-align id a later batch's
+// `-parse_deflines` query holds. The batch's scope leaves the later query out of the first
+// batch's span (`note`: no holder), so the first batch's prefetch looks the sequence up and loads
+// it, as NCBI does; the later batch notes it. With outfmt 5 the scope is the run's and finds the
+// later query, which NCBI's scope does not hold yet at the first batch's prefetch (NCBI loads the
+// sequence there and shows its record): `check` refuses the find before any note, since outfmt 5
+// shows no found query (`FoundWriter::Structured`), so that prefetch hides nothing either.
+#[test]
+fn a_later_batchs_parsed_query_is_not_noted_for_the_first_batch() {
+    use crate::algorithm::common::database::PrefetchQueries;
+    use crate::blastinput::app::Program;
+    use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
+    let input = parsed_queries(b">ref|XM_999999.1| other\nMKV\n>gb|AAQ00001.1| holder\nMKV\n");
+    let queries = [
+        (believed("ref|XM_999999.1|"), &b"other"[..], 3),
+        (believed("gb|AAQ00001.1|"), &b"holder"[..], 3),
+    ];
+    let record = records(&queries);
+    let reported = believed("gb|AAQ00001.1|").ids.into_iter().next().unwrap();
+    let key = crate::seqid::relation::ReportedKeys::of(&reported, None);
+    let none = crate::seqid::relation::QueryIndex::default;
+    let mut seen = FoundShown::default();
+    assert_eq!(
+        seen.note(0, 1, (&key, &reported), 0..1, 0..usize::MAX, &record, true),
+        Err(NotNoted::NoHolder)
+    );
+    assert!(!seen.finds_in(0..1, 1));
+    assert!(!PrefetchQueries::new(0, &none)
+        .finding(seen.numbered_from(0), 0..1)
+        .finds(1));
+    assert_eq!(
+        seen.note(1, 1, (&key, &reported), 1..2, 0..usize::MAX, &record, true),
+        Ok(())
+    );
+    assert!(!seen.finds_in(0..1, 1) && seen.finds_in(1..2, 1));
+    // Outfmt 5.
+    let xml = FoundWriters {
+        program: Program::Blastp,
+        writers: vec![FoundWriter::Structured],
+        search_reads: SearchReads::None,
+    };
+    assert!(!xml.shows_shown());
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTP").with_whole_run_of(&input);
+    scopes.add_batch(&input[..1], &[false; 1], 0).unwrap();
+    assert_eq!(scopes.span_of(0), 0..usize::MAX);
+    let run = SeenRun {
+        shows: xml.shows_shown(),
+        known: 0..usize::MAX,
+        record: &record,
+        protein: true,
+        writers: Some(&xml),
+        taxdb: false,
+        loads_found: false,
+        load_texts: false,
+        found: NOT_COMPARED,
+    };
+    let hsps = ReportedHsps {
+        num_ident: 1,
+        ranges: &Vec::new,
+        minus: false,
+    };
+    let mut seen = FoundShown::default();
+    let refusal = check(
+        &mut seen,
+        &db_record(&[("gb|AAQ00001.1|", "subject", None)]),
+        || crate::seqdb::Oid::of_unrestricted(5),
+        (0, 1),
+        &hsps,
+        &BatchQueries::Shown(&scopes),
+        &run,
+        "BLASTP",
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(refusal.contains("has the Seq-id of"), "{refusal}");
+    assert!(seen.is_empty());
+    assert!(!PrefetchQueries::new(0, &none)
+        .finding(seen.numbered_from(0), 0..1)
+        .finds(1));
 }
 
 #[test]

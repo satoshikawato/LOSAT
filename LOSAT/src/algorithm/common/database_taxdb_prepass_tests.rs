@@ -2581,6 +2581,7 @@ fn the_search_and_the_readers_refuse_a_null_mapping_whose_last_lookup_faults() {
         offset_error_taxid: None,
         maps_null: true,
         opening: false,
+        open_failed: false,
     };
     let search = TaxdbRun::default();
     // The database stores parsed Seq-ids: each subject with its parsed definition lines.
@@ -4218,6 +4219,53 @@ fn a_subject_that_the_batch_scope_finds_as_a_query_is_left_out_of_its_prefetch()
         assert!(!batch_stops(&db, batch(others), &finding));
         assert!(batch_stops(&db, batch(others), &other_batch));
     }
+    // Review 1 of line RG item X7-2a-2, reviewer B2's N4: a find by the `-parse_deflines` query's
+    // own id (`FoundShown::note` of the dual record's keys, which query 1, `pdb|1AB1|A`, holds)
+    // hides the subject as the generated find does. A weak find (keys of an accession without the
+    // version that query 2 has, NCBI's weak match too; of a name with the release of `sp|` for
+    // query 3's without, LOSAT's weak keys alone) is not noted, so the prefetch reaches the
+    // subject and stops.
+    let believed = |text: &str| {
+        crate::blastinput::fasta_reader::believed::BelievedIds::new(
+            crate::seqid::parse::parse_ids(text.as_bytes(), 0, &mut |_| {})
+                .unwrap()
+                .into_iter()
+                .flatten()
+                .collect(),
+            crate::report::archive::bioseq::SeqLocStrand::Unknown,
+        )
+    };
+    let holders = [
+        believed("gb|AAQ00009.1|"),
+        believed("pdb|1AB1|A"),
+        believed("gb|AAQ00001.1|"),
+        believed("gb||NAMEA_HUMAN"),
+    ];
+    let record = |h: usize| {
+        holders
+            .get(h)
+            .map(|believed| crate::report::query_bioseq::QueryRecordRef {
+                believed,
+                title: b"q",
+                length: 3,
+            })
+    };
+    let mut own = crate::report::query_bioseq::FoundShown::default();
+    let keys = parsed.reported_keys();
+    assert_eq!(own.note(1, ordinal, keys, 0..4, 0..4, record, true), Ok(()));
+    let own_finding = plain.finding(own.numbered_from(0), 1..3);
+    assert!(own_finding.finds(ordinal));
+    assert!(!batch_stops(&db, batch(200), &own_finding));
+    for weak in ["gb|AAQ00001|", "sp|P0C000|NAMEA_HUMAN"] {
+        let keys = crate::seqid::relation::ReportedKeys::of(&believed(weak).ids[0], None);
+        let mut weakly = crate::report::query_bioseq::FoundShown::default();
+        assert!(weakly
+            .note(1, ordinal, &keys, 0..4, 0..4, record, true)
+            .is_err());
+        let weak_finding = PrefetchQueries::new(1, &none).finding(weakly.numbered_from(0), 1..3);
+        assert!(!weak_finding.finds(ordinal), "{weak}");
+        assert!(batch_stops(&db, batch(200), &weak_finding), "{weak}");
+    }
 }
 
 /// Review of the merge of line DBID pfoff-9, M1 and L1 (`pdbchain/pdbtagdual`: `gnl|BL_ORD_ID|x051`, a packed
@@ -5040,7 +5088,9 @@ fn one_by_one_query_reads_stops_at_throw_and_collapses_joined_copies() {
 // `ParsedSubject::hidden_by_query`)
 /// Line RG item X7-2a-2, step 0: a subject that the scope of its report's batch finds as a query
 /// (`found`) is not read: no lookup, no blob, so no entry and no text, and the texts of opening a
-/// damaged taxonomy database (`bad_magic`) wait for the first read that loads a blob.
+/// damaged taxonomy database (`bad_magic`) wait for the first read that loads a blob. Its row is
+/// the found query's, which looks no taxid up, so rows that look up every taxid or each taxid
+/// open nothing either (review 1 of line RG item X7-2a-2, B1 and reviewer B's N4).
 #[test]
 fn a_subject_found_as_a_query_reads_nothing_and_opens_no_taxdb() {
     let cwd = TempDir::unique("x72a2-found");
@@ -5058,21 +5108,16 @@ fn a_subject_found_as_a_query_reads_nothing_and_opens_no_taxdb() {
         })
         .collect();
     let db = SeqDb::open_in(list.join(" ").as_bytes(), SeqType::Protein, &search).unwrap();
-    let run = TaxdbRun::default();
-    let read = |found: &dyn Fn(u32) -> bool| {
-        subject_read_texts(
-            &db,
-            &run,
-            [(1, 1, None)],
-            (RowLookups::None, found),
-            "BLASTP",
-        )
-        .unwrap()
-    };
-    assert!(read(&|_| true).is_empty());
-    let reads = read(&nothing_found);
-    let text = String::from_utf8_lossy(&reads[0].text).into_owned();
-    assert!(text.contains("wrong magic number"), "{text}");
+    for rows in [RowLookups::None, RowLookups::Every, RowLookups::Taxids] {
+        let run = TaxdbRun::default();
+        let read = |found: &dyn Fn(u32) -> bool| {
+            subject_read_texts(&db, &run, [(1, 1, None)], (rows, found), "BLASTP").unwrap()
+        };
+        assert!(read(&|_| true).is_empty(), "{rows:?}");
+        let reads = read(&nothing_found);
+        let text = String::from_utf8_lossy(&reads[0].text).into_owned();
+        assert!(text.contains("wrong magic number"), "{rows:?}: {text}");
+    }
 }
 
 #[test]
@@ -5604,9 +5649,10 @@ fn the_prefetch_loads_nothing_of_a_subject_that_a_query_takes() {
 /// `x7r/pweak_tax` (NCBI BLAST+ 2.17.0 makeblastdb v5 `-parse_seqids` of `pweak_tax.faa` with
 /// `-taxid_map pweak_tax.map`: `gb|FFF00090.1|`, and `sp|P0C000|NAMEA_HUMAN` with taxid 9606,
 /// whose load writes the text of a taxonomy database with a wrong magic number). A query with its
-/// own id, or two (several alike), take it; one that it matches weakly does not, whether NCBI
-/// matches them too (`sp|P0C000.1|`, an accession with a version for one without) or LOSAT's weak
-/// keys only (`gb||NAMEA_HUMAN`, a name without the release of `sp|`).
+/// own id, or two (several alike), take it; one that it matches weakly does not (`sp|P0C000.1|`,
+/// an accession with a version for one without), nor one that it does not find at all
+/// (`gb||NAMEA_HUMAN`: a name without the release of `sp|`, which NCBI's x_FindMatchByName does
+/// not match; decision XT-X7-2a1-11 and the b1row probe of line XT item X7-2a-1).
 #[test]
 fn only_a_query_found_by_the_id_itself_takes_a_subject_from_the_prefetch() {
     use crate::seqid::relation::QueryIndex;

@@ -6752,7 +6752,9 @@ fn search_cli(
         .with_parse_deflines(args.parse_deflines)
         .with_strand(&args.strand);
     let mut query_source = FastaInputSource::from_file(query_file, query_config);
-    query_source.set_id_scope(args.id_scope.clone());
+    if subjects.is_some() {
+        query_source.set_id_scope(args.id_scope.clone());
+    }
     if !shared_standard_input && query_source.stream_is_empty() {
         outputs.diagnostics.write_all(
             format!("Warning: [{}] Query is Empty!\n", args.app().ncbi_name()).as_bytes(),
@@ -8460,6 +8462,7 @@ fn blastn_query_scopes(
             .with_query_range(query_range)
             .with_strand(QueryStrand::from_option(&args.strand))
             .with_query_masks(args.query_masks())
+            .with_id_scope(subject_records.then(|| args.id_scope.clone()).flatten())
     })
 }
 
@@ -8479,6 +8482,44 @@ fn batch_search_start(source: SubjectSource<'_>, searched: &Result<QueryBatch>) 
     }
 }
 
+/// Reported `(query, oid, ranges, false)` entries of `batch_hit_lists` (starting at `start`) for
+/// `common::database::refuse_reported_ids_of_queries`.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:283-293
+fn batch_reported_subjects(
+    batch_hit_lists: &[Option<BlastnHitList>],
+    start: usize,
+) -> impl Iterator<
+    Item = (
+        usize,
+        u32,
+        impl Fn() -> Vec<std::ops::Range<usize>> + '_,
+        bool,
+    ),
+> + '_ {
+    batch_hit_lists
+        .iter()
+        .enumerate()
+        .flat_map(move |(query, hit_list)| {
+            hit_list.iter().flat_map(move |hit_list| {
+                let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
+                hit_list.hsplist_array[..count].iter().map(move |hsp_list| {
+                    let ranges = move || {
+                        hsp_list
+                            .hsps
+                            .iter()
+                            .map(|hsp| {
+                                hsp.s_start.min(hsp.s_end).saturating_sub(1)
+                                    ..hsp.s_start.max(hsp.s_end)
+                            })
+                            .collect()
+                    };
+                    (start + query, hsp_list.oid, ranges, false)
+                })
+            })
+        })
+}
+
 /// Checks the reported database sequences of one query batch against the queries in NCBI's scope
 /// (`common::database::refuse_reported_ids_of_queries`), noting found queries' Bioseqs in
 /// `query_bioseqs` where the run writes them and returning any refusal held until after the
@@ -8492,7 +8533,7 @@ fn check_batch_found_queries(
     queries: &x_query_stream::Queries<'_>,
     batch_records: &x_query_stream::BatchRecords<'_>,
     (batch_lengths, batch_input_lengths): (&[usize], &[usize]),
-    (start, ranged, xml): (usize, bool, bool),
+    (start, input_end, ranged, xml): (usize, usize, bool, bool),
     query_scopes: Option<&crate::blastinput::query_batch::QueryScopes>,
     batch_scope: &dyn Fn(usize) -> crate::seqid::relation::QueryIndex,
     query_bioseqs: &mut crate::report::query_bioseq::FoundShown,
@@ -8580,7 +8621,8 @@ fn check_batch_found_queries(
         found: &found,
     };
     // Without `-parse_deflines`, the generated ids of the batch's input records, in outfmt
-    // 5 those of the whole run (of a stream of records by their numbers, `Query_N`).
+    // 5 those of the whole run (of a stream of records by their numbers, `Query_N`), of
+    // which the scope at the batch's prefetch holds those up to the batch's last record.
     let generated = || batch_scope(usize::MAX);
     let later = (xml && !matches!(queries, x_query_stream::Queries::Records { .. }))
         .then(|| 1..queries.total_input_records().map_or(usize::MAX, |n| n + 1));
@@ -8600,32 +8642,16 @@ fn check_batch_found_queries(
         };
         Some(query_ref(record, length, found_letters))
     };
-    let batch_queries =
-        crate::blastinput::query_batch::BatchQueries::of(query_scopes, &generated, later)
-            .with_records(&found_record, false);
+    let batch_queries = crate::blastinput::query_batch::BatchQueries::of(
+        query_scopes,
+        &generated,
+        later,
+        input_end,
+    )
+    .with_records(&found_record, false);
     let refused = crate::algorithm::common::database::refuse_reported_ids_of_queries(
         titles,
-        batch_hit_lists
-            .iter()
-            .enumerate()
-            .flat_map(|(query, hit_list)| {
-                hit_list.iter().flat_map(move |hit_list| {
-                    let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
-                    hit_list.hsplist_array[..count].iter().map(move |hsp_list| {
-                        let ranges = move || {
-                            hsp_list
-                                .hsps
-                                .iter()
-                                .map(|hsp| {
-                                    hsp.s_start.min(hsp.s_end).saturating_sub(1)
-                                        ..hsp.s_start.max(hsp.s_end)
-                                })
-                                .collect()
-                        };
-                        (start + query, hsp_list.oid, ranges, false)
-                    })
-                })
-            }),
+        batch_reported_subjects(batch_hit_lists, start),
         database.oid_map(),
         &batch_queries,
         database::parsed_shown(output_formats),
@@ -9051,9 +9077,10 @@ fn run_in_pool(
         // (Round 4 refused after the search, and wrote the batch's request.)
         let mut scope_refusal = None;
         if let Some(scopes) = query_scopes.as_mut() {
-            if let Err(refusal) = scopes.add_batch(
+            if let Err(refusal) = scopes.add_batch_with_prior(
                 batch_records.input(),
                 &query_input.skipped[input_start..input_end],
+                queries.input_before(input_start),
                 start,
             ) {
                 scope_refusal = Some(refusal);
@@ -9534,7 +9561,7 @@ fn run_in_pool(
                 &queries,
                 &batch_records,
                 (&batch_lengths, &batch_input_lengths),
-                (start, ranged, xml),
+                (start, input_end, ranged, xml),
                 query_scopes.as_ref(),
                 &batch_scope,
                 &mut query_bioseqs,
@@ -9742,7 +9769,11 @@ fn run_in_pool(
                     };
                 let prefetch = prefetch.and_then(|posts| {
                     if !read.one_by_one {
-                        fetches.rows_open(&batch_hit_lists, None)?;
+                        // Not a subject that the batch's scope finds as a query, which the
+                        // prefetch left out and whose row looks nothing up.
+                        fetches.rows_open(&batch_hit_lists, |hsp_list| {
+                            !prefetch_queries.finds(hsp_list.oid)
+                        })?;
                     } else if taxdb_found || database.db.scope_utf8_seen() {
                         // Else the reports' fetches look nothing up nor post a warning.
                         let reads_slice: &mut [QueryReads] = if stream.acting() {

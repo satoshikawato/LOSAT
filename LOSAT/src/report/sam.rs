@@ -18,6 +18,7 @@
 //! it), and a record has no score tags (the Seq-align holds no scores).
 
 use std::collections::HashSet;
+use std::hash::{DefaultHasher, Hasher};
 use std::io::{self, Write};
 
 use anyhow::Result;
@@ -231,6 +232,10 @@ impl HandleOwners for DatabaseHandles<'_> {
 #[derive(Default)]
 struct Listed {
     numbers: HashSet<u64>,
+    /// Hashed `CSeq_id_Handle` keys of parsed reference Seq-ids already listed in `@SQ`
+    /// (`CSAM_Headers::AddSequence`), computed through `mask_handle::with_handle_key` with no
+    /// per-reference heap allocation. Empty when references have generated local or ordinal ids.
+    seen_handles: HashSet<u64>,
     handles: HashSet<Box<[u8]>>,
     call_bioseqs: Vec<usize>,
     key: Vec<u8>,
@@ -238,9 +243,9 @@ struct Listed {
 
 impl Listed {
     /// Whether `reference` is new: listed now.
-    fn first(&mut self, reference: &SamSequence<'_>) -> Result<bool> {
+    fn first(&mut self, reference: &SamSequence<'_>, subject_as_reference: bool) -> Result<bool> {
         match reference.key {
-            SamKey::Own(number) => Ok(self.numbers.insert(number)),
+            SamKey::Own(number) => Ok(self.first_own(reference, number, subject_as_reference)),
             SamKey::Found { bioseq, handle } => {
                 if self.call_bioseqs.contains(&bioseq) {
                     return Ok(false);
@@ -275,8 +280,42 @@ impl Listed {
         }
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:445-452
+    // `CSAM_Headers::AddSequence` skips a reference whose `CSeq_id_Handle` is already listed
+    // across the whole run (for example two query records with one parsed Seq-id in one batch
+    // or across batches). Generated local ids (`Query_N`, `Subject_N`) and database ordinal
+    // ids (`BL_ORD_ID`) are already distinct per `number`.
+    fn first_own(
+        &mut self,
+        reference: &SamSequence<'_>,
+        number: u64,
+        subject_as_reference: bool,
+    ) -> bool {
+        match reference.record.id() {
+            SeqId::Db(parsed) => {
+                if subject_as_reference && !self.numbers.insert(number) {
+                    return false;
+                }
+                if let Some(hash) = crate::seqid::mask_handle::with_handle_key(parsed, |key| {
+                    let mut hasher = DefaultHasher::new();
+                    hasher.write(key);
+                    hasher.finish()
+                }) {
+                    if !self.seen_handles.insert(hash) {
+                        return false;
+                    }
+                } else if !subject_as_reference && !self.numbers.insert(number) {
+                    return false;
+                }
+                true
+            }
+            SeqId::Local(_) | SeqId::BlOrdId(_) => self.numbers.insert(number),
+        }
+    }
+
     fn clear(&mut self) {
         self.numbers.clear();
+        self.seen_handles.clear();
         self.handles.clear();
         self.call_bioseqs.clear();
     }
@@ -305,6 +344,13 @@ pub enum SamId<'a> {
 }
 
 impl SamId<'_> {
+    fn id(&self) -> SeqId<'_> {
+        match self {
+            SamId::Query(query) => query.id,
+            SamId::Subject(subject) => subject.id,
+        }
+    }
+
     fn name(&self, out: &mut Vec<u8>) {
         match self {
             SamId::Query(query) => query.id.sam_name(out),
@@ -747,13 +793,13 @@ impl SamDocument {
                 )
             });
         }
+        if !self.spec.subject_as_reference && !scratch.rows.is_empty() {
+            self.list_reference(query, &mut scratch.name)?;
+        }
         for row in &scratch.rows {
-            let reference = if self.spec.subject_as_reference {
-                &subjects[row.subject]
-            } else {
-                query
-            };
-            self.list_reference(reference, &mut scratch.name)?;
+            if self.spec.subject_as_reference {
+                self.list_reference(&subjects[row.subject], &mut scratch.name)?;
+            }
             if let Some(stop) = row.stop() {
                 return Err(stops.swap_remove(stop));
             }
@@ -767,7 +813,10 @@ impl SamDocument {
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:181-187, :445-452
     fn list_reference(&mut self, reference: &SamSequence<'_>, name: &mut Vec<u8>) -> Result<()> {
-        if !self.listed.first(reference)? {
+        if !self
+            .listed
+            .first(reference, self.spec.subject_as_reference)?
+        {
             return Ok(());
         }
         name.clear();

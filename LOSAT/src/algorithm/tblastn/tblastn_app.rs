@@ -1789,8 +1789,13 @@ impl FoundCheck<'_, '_> {
                 xml.then_some(usize::MAX),
             )
         };
-        let batch_queries =
-            crate::blastinput::query_batch::BatchQueries::of(self.scopes, &generated, None);
+        let batch_queries = crate::blastinput::query_batch::BatchQueries::of(
+            self.scopes,
+            &generated,
+            None,
+            // The PSSM's query has no number of the run.
+            self.pssm.map_or(batch_input.end, |_| usize::MAX),
+        );
         let checked = crate::algorithm::common::database::refuse_reported_ids_of_queries(
             self.titles,
             batch_results
@@ -1905,6 +1910,25 @@ fn tblastn_query_scopes(
                 has_pssm,
             ))
     })
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1630-1637,1855-1860
+/// `-subject` (and `-in_pssm` with it): NCBI's stop of a query batch where the remap of its
+/// Seq-aligns throws (`serial::seqalign::subject_remap_stop`), in NCBI's search: after the reports
+/// of the batches before, before any byte of the batch's. A list gets a Seq-align where it has an
+/// HSP of a score other than 0 (`KappaResultHitList::aligned_subjects`).
+fn subject_remap_stop(
+    queries: &[FastaRecord],
+    subjects: &[FastaRecord],
+    first: usize,
+    batch_results: &[super::stage_d_results::KappaResultHitList],
+) -> Option<anyhow::Error> {
+    let aligned_by_query = batch_results
+        .iter()
+        .enumerate()
+        .filter(|(_, hitlist)| !hitlist.lists().is_empty())
+        .map(|(index, hitlist)| (first + index, hitlist.aligned_subjects()));
+    crate::report::serial::seqalign::subject_remap_stop(queries, subjects, aligned_by_query)
 }
 
 // No NCBI counterpart: LOSAT's own record of the prefetch posts (`search`).
@@ -2567,14 +2591,13 @@ fn search(
                 compo_adjust_mode,
                 subject_set.sorts_results(),
             )?;
-            // `-db`: the definition lines of the batch's final hit lists are read where NCBI
-            // makes the batch's Seq-aligns (`database::read_titles`); a header file that NCBI
-            // cannot read fails this batch, after the reports of the batches before.
-            if database.is_some() {
-                if let Some(error) = reads.titles(&mut batch_results, &range, &mut titles)? {
-                    failed = Some((range, error));
-                    break;
-                }
+            // Where NCBI makes the batch's Seq-aligns, `-db` reads titles and `-subject` remaps.
+            if let Some(error) = match database {
+                Some(_) => reads.titles(&mut batch_results, &range, &mut titles)?,
+                None => subject_remap_stop(queries, subjects, range.start, &batch_results),
+            } {
+                failed = Some((range, error));
+                break;
             }
             // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:294-299
             // The prefetch before the batch's reports reads `PRE_FETCH_SEQS_LIMIT`, after the

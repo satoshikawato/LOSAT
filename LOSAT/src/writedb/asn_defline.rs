@@ -8894,9 +8894,11 @@ pub(crate) fn generate_asn_bioseq_title(
     }
     match defline {
         Ok((_, true)) => Err(WriteDbError::Unsupported(
-            "a title of punctuation that NCBI's x_CleanAndCompress reads past the end of \
-             (NCBI makeblastdb crashes)"
-                .to_string(),
+            concat!(
+                "a title ",
+                crate::report::defline::punctuation_title!("NCBI makeblastdb crashes")
+            )
+            .to_string(),
         )),
         Ok((text, false)) => {
             post_all(&posts);

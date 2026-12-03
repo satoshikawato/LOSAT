@@ -639,7 +639,6 @@ fn expected_taxonomy_fixture(name: &str) -> Vec<u8> {
     )
     .into_owned()
 }
-
 // Line RG item X7-1r (NCBI 2.17.0, probe 2 of x71r, cells `*.o.one.bad.*`; X7-2a-2 review 1 S3,
 // probe_A_2 `n_ci.*`): a database sequence with a taxid that NCBI's scope finds as the batch's
 // query by its generated id (`x7r/r4ptaxo1` and `x7r/r4ntaxo1`: lcl|Query_1, the query's copy,

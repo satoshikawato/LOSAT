@@ -62,14 +62,45 @@ impl<'r> QueryRecordRef<'r> {
     }
 }
 
+/// The searched queries whose scopes find a database sequence (`FoundShown::by_ordinal`): one
+/// query without allocating, or a sorted set when several queries find the same sequence.
+#[derive(Debug)]
+enum FoundQueries {
+    One(usize),
+    Many(BTreeSet<usize>),
+}
+
+impl FoundQueries {
+    fn insert(&mut self, query: usize) {
+        match self {
+            FoundQueries::One(existing) if *existing == query => {}
+            FoundQueries::One(existing) => {
+                let mut set = BTreeSet::new();
+                set.insert(*existing);
+                set.insert(query);
+                *self = FoundQueries::Many(set);
+            }
+            FoundQueries::Many(set) => {
+                set.insert(query);
+            }
+        }
+    }
+
+    fn any_in(&self, queries: std::ops::Range<usize>) -> bool {
+        match self {
+            FoundQueries::One(query) => queries.contains(query),
+            FoundQueries::Many(set) => set.range(queries).next().is_some(),
+        }
+    }
+}
+
 /// One owner of the query Bioseqs that NCBI's scope finds for a run's reported database
 /// sequences (module docs): by the searched query of the run that reports a sequence and the
 /// sequence's ordinal id, the query of its batch whose Bioseq the scope finds.
 ///
 /// The maps keyed by LOSAT's own numbers (searched queries, ordinal ids) hash with `FxHash`, as
-/// the other maps of LOSAT's numbers do: no iteration of them reaches a report (`by_ordinal` is
-/// the ordered one), and a found-heavy run asks them for every reported pair (X7-2b P4-2: SipHash
-/// cost ~160 Ir per ask).
+/// the other maps of LOSAT's numbers do: no iteration of them reaches a report, and a found-heavy
+/// run asks them for every reported pair (X7-2b P4-2: SipHash cost ~160 Ir per ask).
 #[derive(Debug, Default)]
 pub struct FoundShown {
     pairs: rustc_hash::FxHashMap<(usize, u32), Arc<FoundBioseq>>,
@@ -88,10 +119,10 @@ pub struct FoundShown {
     /// The Bioseqs made of queries found by a generated id, by that local id (`Query_N`, unique
     /// in the run; or the PSSM query's): one per found query, shared by its pairs.
     made_generated: HashMap<Box<str>, Arc<FoundBioseq>>,
-    /// Every noted pair of both kinds (`pairs` and `generated`) by the database sequence first:
-    /// (ordinal id, searched query), which answers which queries find a sequence without a walk
-    /// of all pairs ([`FoundShown::finds`], [`FoundShown::finds_in`]).
-    by_ordinal: BTreeSet<(u32, usize)>,
+    /// Every noted pair of both kinds (`pairs` and `generated`) by the database sequence's
+    /// ordinal id, which answers in O(1) expected time which queries find a sequence without a
+    /// walk of all pairs ([`FoundShown::finds`], [`FoundShown::finds_in`]).
+    by_ordinal: rustc_hash::FxHashMap<u32, FoundQueries>,
 }
 
 /// Why [`FoundShown::note`] does not note a sequence that the scope finds as a query: the
@@ -127,6 +158,7 @@ impl FoundShown {
         FoundFrom {
             seen: (!self.is_empty()).then_some(self),
             first,
+            end: usize::MAX,
         }
     }
 
@@ -142,13 +174,20 @@ impl FoundShown {
     /// database sequence `ordinal` (a noted pair, by either kind of id): for a batch's searched
     /// queries, whether the batch's scope finds one before NCBI's BLAST database data loader is
     /// asked (`common::database::PrefetchQueries::finds`, the run's record of a batch's loads).
+    #[inline(never)]
     pub fn finds_in(&self, queries: std::ops::Range<usize>, ordinal: u32) -> bool {
         !queries.is_empty()
             && self
                 .by_ordinal
-                .range((ordinal, queries.start)..(ordinal, queries.end))
-                .next()
-                .is_some()
+                .get(&ordinal)
+                .is_some_and(|found| found.any_in(queries))
+    }
+
+    fn note_ordinal(&mut self, ordinal: u32, query: usize) {
+        self.by_ordinal
+            .entry(ordinal)
+            .and_modify(|found| found.insert(query))
+            .or_insert(FoundQueries::One(query));
     }
 
     /// How the scopes of the reporting queries in `queries` (a call's queries that report the
@@ -189,7 +228,7 @@ impl FoundShown {
         protein: bool,
     ) {
         self.generated.insert((query, ordinal));
-        self.by_ordinal.insert((ordinal, query));
+        self.note_ordinal(ordinal, query);
         let Some(found) = found else {
             return;
         };
@@ -302,7 +341,7 @@ impl FoundShown {
             .clone()
             .ok_or(NotNoted::Refused)?;
         self.pairs.insert((query, ordinal), made);
-        self.by_ordinal.insert((ordinal, query));
+        self.note_ordinal(ordinal, query);
         Ok(())
     }
 }
@@ -331,6 +370,7 @@ fn holders_of<'r>(
 pub struct FoundFrom<'a> {
     seen: Option<&'a FoundShown>,
     first: usize,
+    end: usize,
 }
 
 impl<'a> FoundFrom<'a> {
@@ -353,16 +393,33 @@ impl<'a> FoundFrom<'a> {
         self.seen.is_some_and(|seen| seen.finds(ordinal))
     }
 
-    /// Whether the scope of some query (in the call's numbering) in `queries` finds a query for
-    /// `ordinal` (`FoundShown::finds_in`): for a batch's queries, its scope's one answer.
+    /// Restricts this view to the query range `queries` (in the call's numbering), computing the
+    /// run-numbered bounds once per batch for per-subject filters.
     #[inline]
-    pub fn finds_in(&self, queries: std::ops::Range<usize>, ordinal: u32) -> bool {
-        self.seen.is_some_and(|seen| {
-            seen.finds_in(
-                self.first.saturating_add(queries.start)..self.first.saturating_add(queries.end),
-                ordinal,
-            )
-        })
+    pub fn narrow(&self, queries: std::ops::Range<usize>) -> Self {
+        let first = self.first.saturating_add(queries.start);
+        let end = self.first.saturating_add(queries.end);
+        Self {
+            seen: self.seen.filter(|_| first < end),
+            first,
+            end,
+        }
+    }
+
+    /// Whether the batch's scope ([`FoundFrom::narrow`]) finds a query for `ordinal`
+    /// (`FoundShown::finds_in`).
+    #[inline]
+    pub fn finds_in_batch(&self, ordinal: u32) -> bool {
+        self.seen
+            .is_some_and(|seen| seen.finds_in(self.first..self.end, ordinal))
+    }
+
+    /// A per-subject predicate for the batch's query range `queries` (in the call's numbering),
+    /// precomputing the run-numbered bounds once per batch (`FoundFrom::narrow`).
+    #[inline]
+    pub fn in_batch(&self, queries: std::ops::Range<usize>) -> impl Fn(u32) -> bool + Copy + 'a {
+        let batch = self.narrow(queries);
+        move |ordinal| batch.finds_in_batch(ordinal)
     }
 
     /// Whether every reporting query (in the call's numbering) in `queries` finds a query for
@@ -1468,10 +1525,14 @@ pub(crate) fn refuse_found_dropped_query(
 /// Whether the scope of a batch's queries finds a query for the reported database sequence
 /// `subject` by a generated id (`generated`, `query_batch::GeneratedQueries::found`), noted in
 /// `seen` for the run's searched query `query` and the sequence's ordinal id `ordinal` where it
-/// does ([`FoundShown::note_generated`]: the scope answers the id with that query, never with
-/// another sequence's Bioseq, `common::database::ShownHolders::shown`): the first step of `check`,
-/// which BLASTP also takes before it decides the holders of its reported subjects
-/// (`blast_engine::report_prep::note_generated_ids`).
+/// does and NCBI's scope at the batch's prefetch holds that query
+/// (`GeneratedQueries::held_at_prefetch`: not a later batch's of outfmt 5, which the prefetch
+/// looks up and loads, `common::database::PrefetchQueries::finds`) ([`FoundShown::note_generated`]:
+/// the scope answers the id with that query, never with another sequence's Bioseq,
+/// `common::database::ShownHolders::shown`): the first step of `check`, which BLASTP also takes
+/// before it decides the holders of its reported subjects
+/// (`blast_engine::report_prep::note_generated_ids`). Every find counts for the refusal (outfmt 5
+/// refuses each: `XML_EFFECT`).
 pub(crate) fn note_generated_find(
     seen: &mut FoundShown,
     subject: &ParsedSubject,
@@ -1481,12 +1542,14 @@ pub(crate) fn note_generated_find(
     let Some(found) = generated.found(subject) else {
         return false;
     };
-    let record = generated.found_record(found);
-    seen.note_generated(
-        (query, ordinal),
-        record.map(|(record, _)| record),
-        record.is_some_and(|(_, protein)| protein),
-    );
+    if generated.held_at_prefetch(subject) {
+        let record = generated.found_record(found);
+        seen.note_generated(
+            (query, ordinal),
+            record.map(|(record, _)| record),
+            record.is_some_and(|(_, protein)| protein),
+        );
+    }
     true
 }
 

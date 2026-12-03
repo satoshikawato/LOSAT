@@ -864,7 +864,7 @@ fn batch_loaded<'s>(
 /// with its batch's number (`shared::LoadedBefore::subjects`, [`batch_loaded`] of each; none of
 /// an outfmt 5 report that NCBI's XML stream cut, review 6 of line DBID loadord, H2), not one
 /// that the batch's scope finds as a query (`seen`, in the numbering of `before`'s hits,
-/// `FoundFrom::finds_in`: step 0 of line RG item X7-2a-2).
+/// `FoundFrom::in_batch`: step 0 of line RG item X7-2a-2).
 fn loaded_subjects<'s>(
     before: LoadedBefore<'s>,
     (titles, seen): (
@@ -876,8 +876,8 @@ fn loaded_subjects<'s>(
         |hits, span| Some(query_hits(hits, span)),
         |_, hits| seq_aligns_of(hits),
         move |span, hits, loads| {
-            batch_loaded(hits, loads, titles)
-                .filter(move |subject| !seen.finds_in(span.clone(), subject.ordinal))
+            let finds = seen.in_batch(span);
+            batch_loaded(hits, loads, titles).filter(move |subject| !finds(subject.ordinal))
         },
     )
 }
@@ -948,10 +948,10 @@ pub(crate) struct ReportedSubjects {
 /// or the pairwise reports' reads (`pairwise`: how they read them, `pairwise_keys`). The reports
 /// are the call's first loads after `before`: the run's record of the batches before where each
 /// batch's reports are a call of their own, else the loads of the calls before
-/// (`batch_loads_before`, `HitLoads::of_noted`); `base` is the call's first query in the run,
-/// which numbers its batches as the record does. A subject that the scope of the reporting query's
-/// batch finds as a query (`seen`, `found_keys`) is loaded by none of them. The lines of a holder
-/// that no report names are read from `db` (`shared::holder_lines`).
+/// (`batch_loads_before`, `HitLoads::of_call`); `base` is the call's first query in the run, which
+/// numbers its batches as the record does. A subject that the scope of the reporting query's batch
+/// finds as a query (`seen`, `found_keys`) is loaded by none of them. The lines of a holder that
+/// no report names are read from `db` (`shared::holder_lines`).
 fn hit_loads(
     db: &SeqDb,
     ordered: &[TblastxHsp],

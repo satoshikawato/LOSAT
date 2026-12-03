@@ -1124,12 +1124,11 @@ pub(super) fn title_stop(
     };
     let asked = |span: &&std::ops::Range<usize>| before.is_none_or(|at| span.start < at);
     for span in batches.iter().take_while(asked) {
-        // The report drops the HSPs of score 0 first (`reported_subjects`).
+        // The report drops the HSPs of score 0 first (`KappaResultHitList::aligned_subjects`).
         let mut shown_null: Vec<u32> = hitlists[span.clone()]
             .iter()
-            .flat_map(KappaResultHitList::lists)
-            .filter(|list| list.hsps.hsps.iter().any(|linked| linked.hsp.score != 0))
-            .filter_map(|list| u32::try_from(list.oid).ok())
+            .flat_map(KappaResultHitList::aligned_subjects)
+            .filter_map(|oid| u32::try_from(oid).ok())
             .filter(|ordinal| null_mapped(ordinal).is_some())
             .collect();
         shown_null.sort_unstable();

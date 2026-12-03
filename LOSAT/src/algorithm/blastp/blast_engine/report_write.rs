@@ -729,6 +729,7 @@ pub(super) fn write_xml(
             .as_deref()
             .and_then(|search| search.warning_title.as_deref()),
         query_scopes: reports.query_scopes,
+        run_queries: reports.all_searched_queries,
         later_round: reports.psi_round.is_some_and(|io| io.state.number() > 1),
         results: phi_results.as_ref().map(|results| &results.results[..]),
     };

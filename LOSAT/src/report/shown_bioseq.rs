@@ -15,19 +15,109 @@
 
 use std::sync::Arc;
 
-use crate::report::db_subject::{HitLoad, ParsedSubject};
+use crate::report::db_subject::{AllTabularIds, HitLoad, ParsedSubject};
+use crate::report::query_bioseq::QueryRecordRef;
+use crate::report::tabular::{DeflineIds, TabularTaxonomy};
 use crate::seqdb::DbSequence;
 
-/// The holder's Bioseq as the writers read it for one subject: one per (holder, B-line, Seq-align
-/// id), made where the program reads its reported subjects; the program reads the holder's
-/// length and letters by its ordinal id ([`ShownBioseq::ordinal`]).
+/// The Bioseq that the writers read for one reported subject in place of its own (line RG item
+/// X7-2, decision XT-X7-2b: the one carrier of another Bioseq's record): the record as NCBI's
+/// scope holds it and its source `S`, from which the writers read what is not in the record.
+/// - A holder (`S` = [`DbSequence`], line DBID hr-2): one per (holder, B-line, Seq-align id), made
+///   where the program reads its reported subjects; the program reads the holder's length and
+///   letters by its ordinal id ([`ShownBioseq::ordinal`]).
+/// - A query of the batch's scope ([`FoundBioseq`], `S` = [`FoundQuery`]): one per found query and
+///   batch, shared by its pairs (`report::query_bioseq::FoundShown`), the query record as NCBI's
+///   scope holds its Bioseq.
 #[derive(Clone, Debug)]
-pub struct ShownBioseq {
-    /// The holder's record viewed by its loaded line (the B-line) with the subject's Seq-align id
-    /// ([`ParsedSubject::shown_by`]).
+pub struct ShownBioseq<S = DbSequence> {
+    /// The record that the writers write: the holder's viewed by its loaded line (the B-line)
+    /// with the subject's Seq-align id ([`ParsedSubject::shown_by`]), or the query's
+    /// ([`ParsedSubject::of_record`]).
     pub record: Arc<ParsedSubject>,
-    /// The holder, whose length (B-len) and letters the writers read.
-    pub holder: DbSequence,
+    /// Where the writers read the rest: the holder, whose length (B-len) and letters they read,
+    /// or the found query's [`FoundQuery`].
+    pub source: S,
+}
+
+/// The Bioseq of a query that NCBI's scope finds for a reported database sequence (line RG-KB
+/// item 12, line RG item X7-2): the query record with its ids (`-parse_deflines`), no
+/// Blast-def-line, and its [`FoundQuery`].
+pub type FoundBioseq = ShownBioseq<FoundQuery>;
+
+/// What the record writers read of a found query besides its record ([`FoundBioseq`]): the
+/// record's length and its tabular view, made once per found query by
+/// `FoundBioseq::of_query` (decision XT-X7-2a2-3: the tables borrow these values; X7-2b writes
+/// the record by each writer's record code and reads the letters with them).
+#[derive(Debug)]
+pub struct FoundQuery {
+    /// `sseqid`, `sacc` and `saccver` of the record's ids (`ParsedSubject::tabular_ids`).
+    tabular: [Vec<u8>; 3],
+    /// `sgi`.
+    gi: i64,
+    /// `sallseqid`, `sallgi` and `sallacc`: the record's ids as one line.
+    all_ids: Vec<DeflineIds>,
+    /// `slen`: the letters of the whole record.
+    length: usize,
+    /// The record's one line in the organism report (outfmt 18): its best id, the title made
+    /// from the record's title, no taxid (`ParsedSubject::tax_deflines`).
+    tax_deflines: Vec<crate::report::tax_report::TaxDefline>,
+}
+
+impl FoundBioseq {
+    /// The Bioseq of the query record `record` (a protein query where `protein`), or `None` where
+    /// LOSAT does not write the record's tabular ids as NCBI (`ParsedSubject::tabular_ids`,
+    /// `all_tabular_ids`), which the caller refuses.
+    pub(crate) fn of_query(record: QueryRecordRef<'_>, protein: bool) -> Option<Self> {
+        let subject = ParsedSubject::of_record(record.believed, record.title);
+        let tabular = subject.tabular_ids(protein).ok()??;
+        let AllTabularIds { ids, failed } = subject.all_tabular_ids(protein).ok()?;
+        if failed {
+            return None;
+        }
+        let source = FoundQuery {
+            gi: subject.tabular_gi(),
+            tax_deflines: subject.tax_deflines(protein),
+            tabular,
+            all_ids: ids,
+            length: record.length,
+        };
+        Some(ShownBioseq {
+            record: Arc::new(subject),
+            source,
+        })
+    }
+
+    /// `sseqid`, `sacc` and `saccver`.
+    pub fn tabular_ids(&self) -> &[Vec<u8>; 3] {
+        &self.source.tabular
+    }
+
+    /// `sgi`.
+    pub fn gi(&self) -> i64 {
+        self.source.gi
+    }
+
+    /// The ids of the record's one line (`sallseqid`, `sallgi`, `sallacc`).
+    pub fn all_ids(&self) -> &[DeflineIds] {
+        &self.source.all_ids
+    }
+
+    /// `slen`: the length of the whole query record.
+    pub fn length(&self) -> usize {
+        self.source.length
+    }
+
+    /// The taxonomy of the tabular fields: none (`staxid` 0, `staxids` `N/A`), as a FASTA
+    /// subject's.
+    pub fn taxonomy(&self) -> TabularTaxonomy {
+        TabularTaxonomy::default()
+    }
+
+    /// The record's line in the organism report (outfmt 18).
+    pub fn tax_deflines(&self) -> &[crate::report::tax_report::TaxDefline] {
+        &self.source.tax_deflines
+    }
 }
 
 impl ShownBioseq {
@@ -43,7 +133,7 @@ impl ShownBioseq {
         let record = ParsedSubject::shown_by(holder_record, line, subject)?;
         Ok(Self {
             record: Arc::new(record),
-            holder,
+            source: holder,
         })
     }
 
@@ -53,13 +143,13 @@ impl ShownBioseq {
         let record = Arc::unwrap_or_clone(self.record).described_by(line)?;
         Ok(Self {
             record: Arc::new(record),
-            holder: self.holder,
+            source: self.source,
         })
     }
 
     /// The ordinal id of the holder, by which the program reads its letters and length.
     pub(crate) fn ordinal(&self) -> u32 {
-        self.holder.ordinal()
+        self.source.ordinal()
     }
 }
 

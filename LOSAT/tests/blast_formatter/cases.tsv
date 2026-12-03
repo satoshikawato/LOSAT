@@ -1461,7 +1461,7 @@ of6_t5b_offset_pf1	PRE_FETCH_SEQS_LIMIT=1 BLASTDB=../seqdb/taxdb/offset_last_pas
 of7_t5b_offset_pf1	PRE_FETCH_SEQS_LIMIT=1 BLASTDB=../seqdb/taxdb/offset_last_past_end:../db_search/t5b -archive in/t5b_vn.asn -outfmt 7
 of17_t5b_offset_pf1	PRE_FETCH_SEQS_LIMIT=1 BLASTDB=../seqdb/taxdb/offset_last_past_end:../db_search/t5b -archive in/t5b_vn.asn -outfmt 17
 of18_t5b_offset_pf1	PRE_FETCH_SEQS_LIMIT=1 BLASTDB=../seqdb/taxdb/offset_last_past_end:../db_search/t5b -archive in/t5b_vn.asn -outfmt 18
-# Rows from of11_loc_bn on (line RG item F3 PR 6b, agent 6B of ad-RG-F3-16, 2026-11-29): -outfmt 11 of archives whose queries are a seq-loc-list. NCBI BLAST+ 2.17.0, the official release build on the local machine (/home/kawato/tools/ncbi-blast-oracle), by remaining-gaps-20261112/F/f3/tmp/6b/tools/fix6b.py, every NCBI run under unshare -rnu with the host name rgff3-probe. New inputs (NCBI's search programs, -parse_deflines -outfmt 11): in/loc_subj.asn (blastn -query in/qgb.fa -subject in/s3gb.fa: the query's id is the first subject's), in/loc_subjl.asn (-subject in/s3.fa: no subject holds it), in/loc_qloc.asn and in/loc_qloc_subj.asn (-query_loc 11-200 on in/db/s3gb and on -subject in/s3gb.fa), in/loc_ps1.asn (psiblast -query in/qbpgb.faa -db in/db/bpgb, one round), in/loc_bn.asnb and in/loc_bn.xml (in/loc_bn.asn's search with ARCHIVE_FORMAT=bin and xml); in/db/s3l (makeblastdb -parse_seqids -blastdb_version 5 of in/s3.fa: local ids). Edited by fix6b.py: in/loc_subjl_lcl.asn (in/loc_subjl.asn with the location's id local s1, the first subject's), in/loc_ord.asn, in/loc_lcl.asn and in/loc_db_lcl.asn (in/loc_bn.asn with the location's id gnl|BL_ORD_ID|0, local s1, and local s1 on in/db/s3l). refused_located_11_*: a location that neither the database nor the subjects hold (NCBI asks its servers; for a local id it follows a null Bioseq handle), and a local id that the database holds (NCBI writes its database loader's Bioseq, which no BLAST program puts in an archive). Rows of6_loc_subj on: the tabular formats of such archives, whose located queries are now also read from the -subject sequences (of6_loc_subj, of7_loc_subj), with -query_loc (of6_loc_qloc, of7_loc_qloc) and of a PSI-BLAST round (of6_loc_ps1). refused_tabular_locations_ord (agent 6B2, 2026-11-29; NCBI's bytes of fix6b.py's row of6_loc_ord): a location gnl|BL_ORD_ID|0 that the database does not hold under that id (NCBI asks its servers). refused_tabular_locations_lcl and _lcl7 (agent 6B2, by remaining-gaps-20261112/F/f3/tmp/6b/tools/fix6b2.py, run as fix6b.py runs NCBI): in/loc_lcl_c.asn (in/loc_lcl.asn with the Seq-aligns' query ids local s1 too), a local id that neither the database nor the subjects hold: NCBI writes its rows in outfmt 6 without the query's sequence (zero in the fields of the alignment's extent) and follows the null Bioseq handle in outfmt 7's header.
+# Rows from of11_loc_bn on (line RG item F3 PR 6b, agent 6B of ad-RG-F3-16, 2026-11-29): -outfmt 11 of archives whose queries are a seq-loc-list. NCBI BLAST+ 2.17.0, the official release build on the local machine (/home/kawato/tools/ncbi-blast-oracle), by remaining-gaps-20261112/F/f3/tmp/6b/tools/fix6b.py, every NCBI run under unshare -rnu with the host name rgff3-probe. New inputs (NCBI's search programs, -parse_deflines -outfmt 11): in/loc_subj.asn (blastn -query in/qgb.fa -subject in/s3gb.fa: the query's id is the first subject's), in/loc_subjl.asn (-subject in/s3.fa: no subject holds it), in/loc_qloc.asn and in/loc_qloc_subj.asn (-query_loc 11-200 on in/db/s3gb and on -subject in/s3gb.fa), in/loc_ps1.asn (psiblast -query in/qbpgb.faa -db in/db/bpgb, one round), in/loc_bn.asnb and in/loc_bn.xml (in/loc_bn.asn's search with ARCHIVE_FORMAT=bin and xml); in/db/s3l (makeblastdb -parse_seqids -blastdb_version 5 of in/s3.fa: local ids). Edited by fix6b.py: in/loc_subjl_lcl.asn (in/loc_subjl.asn with the location's id local s1, the first subject's), in/loc_ord.asn, in/loc_lcl.asn and in/loc_db_lcl.asn (in/loc_bn.asn with the location's id gnl|BL_ORD_ID|0, local s1, and local s1 on in/db/s3l). refused_located_11_*: a location that neither the database nor the subjects hold (NCBI asks its servers; for a local id it follows a null Bioseq handle). A local id that the database holds was refused here until PR 6c (rows of11_loc_db_* below; NCBI's bytes of in/loc_db_lcl.asn unchanged, now row of11_loc_db_lcl). Rows of6_loc_subj on: the tabular formats of such archives, whose located queries are now also read from the -subject sequences (of6_loc_subj, of7_loc_subj), with -query_loc (of6_loc_qloc, of7_loc_qloc) and of a PSI-BLAST round (of6_loc_ps1). refused_tabular_locations_ord (agent 6B2, 2026-11-29; NCBI's bytes of fix6b.py's row of6_loc_ord): a location gnl|BL_ORD_ID|0 that the database does not hold under that id (NCBI asks its servers). refused_tabular_locations_lcl and _lcl7 (agent 6B2, by remaining-gaps-20261112/F/f3/tmp/6b/tools/fix6b2.py, run as fix6b.py runs NCBI): in/loc_lcl_c.asn (in/loc_lcl.asn with the Seq-aligns' query ids local s1 too), a local id that neither the database nor the subjects hold: NCBI writes its rows in outfmt 6 without the query's sequence (zero in the fields of the alignment's extent) and follows the null Bioseq handle in outfmt 7's header.
 of11_loc_bn	-archive in/loc_bn.asn -outfmt 11
 of11_loc_bn2	-archive in/loc_bn2.asn -outfmt 11
 of11_loc_tx	-archive in/loc_tx.asn -outfmt 11
@@ -1491,15 +1491,246 @@ refused_located_11_bx	-archive in/loc_bx.asn -outfmt 11
 refused_located_11_subj	-archive in/loc_subjl.asn -outfmt 11
 refused_located_11_lcl	-archive in/loc_lcl.asn -outfmt 11
 refused_located_11_af_other	ARCHIVE_FORMAT=none -archive in/loc_tn.asn -outfmt 11
-refused_located_11_db_lcl	-archive in/loc_db_lcl.asn -outfmt 11
 of6_loc_subj	-archive in/loc_subj.asn -outfmt 6
 of7_loc_subj	-archive in/loc_subj.asn -outfmt 7
 of6_loc_qloc	-archive in/loc_qloc.asn -outfmt 6
 of7_loc_qloc	-archive in/loc_qloc.asn -outfmt 7
 of6_loc_ps1	-archive in/loc_ps1.asn -outfmt 6
 refused_tabular_locations_ord	-archive in/loc_ord.asn -outfmt 6
-refused_tabular_locations_lcl	-archive in/loc_lcl_c.asn -outfmt 6
+of6_loc_lcl_c	-archive in/loc_lcl_c.asn -outfmt 6
 refused_tabular_locations_lcl7	-archive in/loc_lcl_c.asn -outfmt 7
+# Rows from of11_loc_db_lcl on (line RG item F3 PR 6c, agent 6C1 of ad-RG-F3-17, 2026-11-29): -outfmt 11 of archives whose seq-loc-list queries have a local or general id that the archive's database holds: NCBI writes each location's Bioseq as its database loader makes it (the ids and title of the definition line that holds the id, the stored definition lines, a source per taxid; the letters up to 1,024, none up to 65,536, slices above). NCBI BLAST+ 2.17.0, the official release build on the local machine (/home/kawato/tools/ncbi-blast-oracle), by remaining-gaps-20261112/F/f3/tmp/6c1/tools/fix6c.py, run as fix6b.py runs NCBI (unshare -rnu). New inputs (makeblastdb -parse_seqids -blastdb_version 5 of each): in/lens.fa (len_1024 .. len_131073, with N and R) as in/db/lensl; in/s3g.fa (in/s3.fa with the ids gnl|X|s1 .. gnl|X|s3) as in/db/s3g; in/s3lmd.fa (two definition lines a sequence) as in/db/s3lmd; in/s3mix.fa (s1 of in/s3.fa and AB000012.1 of in/s3gb.fa) as in/db/s3mix; in/s3.fa with -taxid 9606 as in/db/s3ltx; in/bplens.faa (pl1025, pl65537 and in/bp_s.faa's records) as in/db/bpsl. in/loc_db_*.asn: in/loc_bn.asn (blastn) and in/loc_bp.asn (blastp) with their seq-loc-list and database replaced by fix6c.py.
+of11_loc_db_lcl	-archive in/loc_db_lcl.asn -outfmt 11
+of11_loc_db_lcl_bin	ARCHIVE_FORMAT=bin -archive in/loc_db_lcl.asn -outfmt 11
+of11_loc_db_lcl_xml	ARCHIVE_FORMAT=xml -archive in/loc_db_lcl.asn -outfmt 11
+of11_loc_db_gnl	-archive in/loc_db_gnl.asn -outfmt 11
+of11_loc_db_md	-archive in/loc_db_md.asn -outfmt 11
+of11_loc_db_md1	-archive in/loc_db_md1.asn -outfmt 11
+of11_loc_db_tx	-archive in/loc_db_tx.asn -outfmt 11
+of11_loc_db_two	-archive in/loc_db_two.asn -outfmt 11
+of11_loc_db_int	-archive in/loc_db_int.asn -outfmt 11
+of11_loc_db_whole	-archive in/loc_db_whole.asn -outfmt 11
+of11_loc_db_mix	-archive in/loc_db_mix.asn -outfmt 11
+of11_loc_db_l1024	-archive in/loc_db_l1024.asn -outfmt 11
+of11_loc_db_l1025	-archive in/loc_db_l1025.asn -outfmt 11
+of11_loc_db_l65536	-archive in/loc_db_l65536.asn -outfmt 11
+of11_loc_db_l65537	-archive in/loc_db_l65537.asn -outfmt 11
+of11_loc_db_l131073	-archive in/loc_db_l131073.asn -outfmt 11
+of11_loc_db_lens	-archive in/loc_db_lens.asn -outfmt 11
+of11_loc_db_p	-archive in/loc_db_p.asn -outfmt 11
+of11_loc_db_p3	-archive in/loc_db_p3.asn -outfmt 11
+of11_loc_db_pl1025	-archive in/loc_db_pl1025.asn -outfmt 11
+of11_loc_db_pl65537	-archive in/loc_db_pl65537.asn -outfmt 11
+of11_loc_db_l65537_bin	ARCHIVE_FORMAT=bin -archive in/loc_db_l65537.asn -outfmt 11
+of11_loc_db_l65537_xml	ARCHIVE_FORMAT=xml -archive in/loc_db_l65537.asn -outfmt 11
+of11_loc_db_l1025_xml	ARCHIVE_FORMAT=xml -archive in/loc_db_l1025.asn -outfmt 11
+of11_loc_db_p_bin	ARCHIVE_FORMAT=bin -archive in/loc_db_p.asn -outfmt 11
+of11_loc_db_tx_xml	ARCHIVE_FORMAT=xml -archive in/loc_db_tx.asn -outfmt 11
+# Rows from of10_loc_lcl_c on (line RG item F3 PR 6c, agents 6D1 and 6D2 of ad-RG-F3-17, 2026-11-29): the tabular formats of an archive whose query location has a local id that neither the database nor the subjects hold. NCBI BLAST+ 2.17.0, the official release build on the local machine (/home/kawato/tools/ncbi-blast-oracle), by remaining-gaps-20261112/F/f3/tmp/6d1/tools/probe6d.py and remaining-gaps-20261112/F/f3/tmp/6d2/tools/probe6d2.py, every NCBI run under unshare -rnu with the host name rgff3-probe. New inputs, edited by probe6d.py: in/loc_subjl_lcl_c.asn (in/loc_subjl.asn with the location's id and the Seq-aligns' query ids local q9, which no sequence of in/s3.fa holds), in/loc_ps1_lcl_c.asn (in/loc_ps1.asn, psiblast on in/db/bpgb, with the location's id and each Seq-align's query id local q9) and in/loc_tx_lcl_c.asn (in/loc_tx.asn, tblastx, with the location's id and the query's id and location in each Std-seg local q9). of6_loc_lcl_c is the row refused_tabular_locations_lcl of agent 6B2 (NCBI's bytes unchanged). With a field of the query block (qseqid, qgi, qacc, qaccver, qcovhsp; rows _all_q and the default fields) NCBI's query block ends at its catch: the Seq-align's query id, its scores and the subject's fields, qlen 0, qcovhsp N/A, the other fields of the alignment empty or 0. Without one (rows _all_n) qlen is 4294967295 and the alignment's fields come from the Seq-align; a field that reads letters (qseq, sseq, positive, ppos, btop; also pident, nident and mismatch but for blastn) ends the run with NCBI's exception at the row (of6_loc_lcl_c_qseq, of6_loc_ps1_lcl_c_pident); frames alone is 0/0 (of6_loc_tx_lcl_c_frames). refused_tabular_locations_lcl_qcovs, _qframe and _frames: NCBI follows the null Bioseq handle of such a query (qcovs and qcovus; the query frame on the query's minus strand of a translated alignment, frames with the alignment's fields too), its report a stack trace of its own binary.
+of10_loc_lcl_c	-archive in/loc_lcl_c.asn -outfmt 10
+of20_loc_lcl_c	-archive in/loc_lcl_c.asn -outfmt 20
+of6_loc_lcl_c_all_q	-archive in/loc_lcl_c.asn -outfmt "6 qaccver qseqid qgi qacc qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxid ssciname scomname sblastname sskingdom staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovhsp"
+of6_loc_lcl_c_all_n	-archive in/loc_lcl_c.asn -outfmt "6 qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send evalue bitscore score length pident nident mismatch gapopen gaps frames qframe sframe staxid ssciname scomname sblastname sskingdom staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand"
+of6_loc_lcl_c_qseq	-archive in/loc_lcl_c.asn -outfmt "6 qseq"
+of6_loc_subjl_lcl_c	-archive in/loc_subjl_lcl_c.asn -outfmt 6
+of6_loc_subjl_lcl_c_all_q	-archive in/loc_subjl_lcl_c.asn -outfmt "6 qaccver qseqid qgi qacc qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxid ssciname scomname sblastname sskingdom staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovhsp"
+of6_loc_subjl_lcl_c_all_n	-archive in/loc_subjl_lcl_c.asn -outfmt "6 qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send evalue bitscore score length pident nident mismatch gapopen gaps frames qframe sframe staxid ssciname scomname sblastname sskingdom staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand"
+of6_loc_ps1_lcl_c	-archive in/loc_ps1_lcl_c.asn -outfmt 6
+of6_loc_ps1_lcl_c_all_q	-archive in/loc_ps1_lcl_c.asn -outfmt "6 qaccver qseqid qgi qacc qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxid ssciname scomname sblastname sskingdom staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovhsp qcovus"
+of6_loc_ps1_lcl_c_all_n	-archive in/loc_ps1_lcl_c.asn -outfmt "6 qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send evalue bitscore score length gapopen gaps frames qframe sframe staxid ssciname scomname sblastname sskingdom staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovus"
+of6_loc_ps1_lcl_c_pident	-archive in/loc_ps1_lcl_c.asn -outfmt "6 pident"
+of6_loc_tx_lcl_c	-archive in/loc_tx_lcl_c.asn -outfmt 6
+of6_loc_tx_lcl_c_all_q	-archive in/loc_tx_lcl_c.asn -outfmt "6 qaccver qseqid qgi qacc qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxid ssciname scomname sblastname sskingdom staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovhsp qcovus"
+of6_loc_tx_lcl_c_all_n	-archive in/loc_tx_lcl_c.asn -outfmt "6 qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send evalue bitscore score length gapopen gaps sframe staxid ssciname scomname sblastname sskingdom staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovus"
+of6_loc_tx_lcl_c_frames	-archive in/loc_tx_lcl_c.asn -outfmt "6 frames"
+refused_tabular_locations_lcl_qcovs	-archive in/loc_lcl_c.asn -outfmt "6 qcovs"
+refused_tabular_locations_lcl_qframe	-archive in/loc_tx_lcl_c.asn -outfmt "6 qframe"
+refused_tabular_locations_lcl_frames	-archive in/loc_tx_lcl_c.asn -outfmt "6 qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send evalue bitscore score length gapopen gaps frames sframe staxid ssciname scomname sblastname sskingdom staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovus"
+# Rows from of6_loc_tn_lcl_c on (line RG item F3 PR 6c, agent 6D3 of ad-RG-F3-17, 2026-11-29): NCBI BLAST+ 2.17.0, the official release build on the local machine (/home/kawato/tools/ncbi-blast-oracle), by remaining-gaps-20261112/F/f3/tmp/6d3/tools/probe6d3.py, every NCBI run under unshare -rnu with the host name rgff3-probe. New input, edited by probe6d3.py: in/loc_tn_lcl_c.asn (in/tn.asn, tblastn on in/db/s3, with its queries one interval of local q9, which in/db/s3 does not hold, and each Seq-align's query id local q9). The database's loader gives such a query the database's residue type (nucleotide), so NCBI takes the row's Std-seg for TBLASTX's: a field of the alignment ends the run with CreateTranslatedDensegFromNADenseg's exception (of6_loc_tn_lcl_c_length), as the length of of6_loc_tx_lcl_c_all_n is the translated Dense-seg's; the default fields leave at the query block's catch (of6_loc_tn_lcl_c).
+of6_loc_tn_lcl_c	-archive in/loc_tn_lcl_c.asn -outfmt 6
+of6_loc_tn_lcl_c_length	-archive in/loc_tn_lcl_c.asn -outfmt "6 length"
+# Rows from of6_loc_subjl_mix_q9_s1 on (line RG item F3 PR 6c, agent 6D5 of ad-RG-F3-18, 2026-11-30): NCBI BLAST+ 2.17.0, the official release build on the local machine (/home/kawato/tools/ncbi-blast-oracle), by remaining-gaps-20261112/F/f3/tmp/6d5/tools/probe6d5.py, every NCBI run twice (identical) under unshare -rnu with the host name rgff3-probe. New inputs, edited by probe6d5.py: in/loc_subjl_mix_*.asn (in/loc_subjl_lcl_c.asn with its queries the locations the name lists, q9 and q8 held nowhere, s1 and s2 the -subject Bioseqs, and the query id of each Seq-align as the rows show; _r: the last Seq-align's query is s1, _f: the first's), in/loc_db_mix_s1_gb.asn and in/loc_db_mix_gb_s1.asn (in/loc_lcl_c.asn, blastn on in/db/s3gb, with a second location of gb AB000011.1, which s3gb holds, and that query id in one Seq-align), in/loc_bx_lcl_c.asn (in/bx.asn, blastx on ../db_search/paja, its queries the locations of local q9 and q8 for Query_1 and Query_2) and in/loc_bp_lcl_c.asn (in/bp_db.asn, blastp on paja, local q9 for Query_1). Each query of a seq-loc-list is found at its own place whatever the others are: a location that no place holds gives the rows without its sequence, one that a -subject Bioseq or the database holds the rows of that sequence, the Seq-aligns of each query the run whose query id is its own (of6_loc_subjl_mix_s1_q9_r: the run of s1 after q9's is no query's).
+of6_loc_subjl_mix_q9_s1	-archive in/loc_subjl_mix_q9_s1.asn -outfmt 6
+of6_loc_subjl_mix_q9_s1_r	-archive in/loc_subjl_mix_q9_s1_r.asn -outfmt "6 qseqid sseqid qlen slen"
+of6_loc_subjl_mix_s1_q9_f	-archive in/loc_subjl_mix_s1_q9_f.asn -outfmt "6 qseqid sseqid qlen slen"
+of6_loc_subjl_mix_s1_q9_f_sseq	-archive in/loc_subjl_mix_s1_q9_f.asn -outfmt "6 sseq"
+of6_loc_subjl_mix_s1_q9_r	-archive in/loc_subjl_mix_s1_q9_r.asn -outfmt "6 qseqid sseqid qlen slen"
+of6_loc_subjl_mix_s1_q9_s2	-archive in/loc_subjl_mix_s1_q9_s2.asn -outfmt 6
+of10_loc_subjl_mix_q9_s2_q8	-archive in/loc_subjl_mix_q9_s2_q8.asn -outfmt 10
+of6_loc_db_mix_s1_gb	-archive in/loc_db_mix_s1_gb.asn -outfmt "6 qseqid sseqid qlen slen"
+of6_loc_db_mix_gb_s1_qseq	-archive in/loc_db_mix_gb_s1.asn -outfmt "6 qseqid qseq"
+of6_loc_bx_lcl_c	-archive in/loc_bx_lcl_c.asn -outfmt 6
+of6_loc_bp_lcl_c	-archive in/loc_bp_lcl_c.asn -outfmt 6
+# Rows from of6_loc_subjl_dup_q9 on (line RG item F3 PR 6c, agent 6D6 of ad-RG-F3-19, 2026-11-30): NCBI BLAST+ 2.17.0, the official release build on the local machine (/home/kawato/tools/ncbi-blast-oracle), by remaining-gaps-20261112/F/f3/tmp/6d6/tools/probe6d6.py, every NCBI run twice (identical) under unshare -rnu with the host name rgff3-probe. New inputs, edited by probe6d6.py: in/loc_subjl_dup_*.asn (in/loc_subjl_lcl_c.asn with its queries the locations the name lists: q9 the interval 1-400 and, the second time, 1-200 of local q9, which no place holds; s1 the whole -subject Bioseq s1 and, the second time, its interval 1-200; the query id of each Seq-align as the name lists them), in/loc_db_dup_*.asn (in/loc_lcl_c.asn, blastn on in/db/s3gb, with the locations of local s1, which s3gb does not hold, and gb AB000011.1, which it holds, as the name lists them, the second of one id the interval 1-200), in/loc_bx_subj_lcl.asn, in/loc_tn_subj_lcl.asn and in/loc_tx_subj_lcl.asn (in/bx_subj.asn, in/tn_subj.asn and in/tx_subj.asn, blastx, tblastn and tblastx on -subject sequences, their query Bioseqs replaced by the whole length of local q9 and q8, which no place holds). Two locations of one sequence are one Bioseq of NCBI's scope: the rows of each are those of that sequence, each query takes the run of Seq-aligns of its id after the runs before it (none when the run before was of the same id). A local id that no place holds is no nucleotide sequence without a database (blastx and tblastx: the query's positions and length as the Std-seg gives them, qlen 4294967295).
+of6_loc_subjl_dup_q9	-archive in/loc_subjl_dup_q9.asn -outfmt 6
+of6_loc_subjl_dup_q9_s1_q9	-archive in/loc_subjl_dup_q9_s1_q9.asn -outfmt "6 qseqid sseqid qlen slen qstart qend sframe"
+of7_loc_subjl_dup_s1	-archive in/loc_subjl_dup_s1.asn -outfmt 7
+of6_loc_subjl_dup_s1_qseq	-archive in/loc_subjl_dup_s1.asn -outfmt "6 qseqid qseq"
+of11_loc_subjl_dup_s1	-archive in/loc_subjl_dup_s1.asn -outfmt 11
+of6_loc_subjl_dup_s1_q9_s1	-archive in/loc_subjl_dup_s1_q9_s1.asn -outfmt "6 qseqid sseqid qlen slen qstart qend sframe"
+of6_loc_db_dup_s1	-archive in/loc_db_dup_s1.asn -outfmt "6 qseqid sseqid qlen slen qstart qend sframe"
+of10_loc_db_dup_s1_gb_s1	-archive in/loc_db_dup_s1_gb_s1.asn -outfmt 10
+of7_loc_db_dup_gb	-archive in/loc_db_dup_gb.asn -outfmt 7
+of11_loc_db_dup_gb	-archive in/loc_db_dup_gb.asn -outfmt 11
+of6_loc_db_dup_gb_s1_gb_qseq	-archive in/loc_db_dup_gb_s1_gb.asn -outfmt "6 qseqid qseq"
+of6_loc_bx_subj_lcl_n	-archive in/loc_bx_subj_lcl.asn -outfmt "6 sseqid qlen slen qstart qend sstart send length gapopen gaps sframe evalue"
+of6_loc_tn_subj_lcl_n	-archive in/loc_tn_subj_lcl.asn -outfmt "6 sseqid qlen slen qstart qend sstart send length gapopen gaps sframe evalue"
+of6_loc_tn_subj_lcl_fr	-archive in/loc_tn_subj_lcl.asn -outfmt "6 sseqid qframe sframe frames"
+of6_loc_tx_subj_lcl_n	-archive in/loc_tx_subj_lcl.asn -outfmt "6 sseqid qlen slen qstart qend sstart send length gapopen gaps sframe evalue"
+# Rows from of6_loc_db_ver on (line RG item F3 PR 6c, agents 6D7 and 6D8 of ad-RG-F3-20, 2026-11-30): NCBI BLAST+ 2.17.0, the official release build on the local machine (/home/kawato/tools/ncbi-blast-oracle), by remaining-gaps-20261112/F/f3/tmp/6d7/tools/probe6d7.py, every NCBI run twice (identical) under unshare -rnu with the host name rgff3-probe. New databases (official makeblastdb -parse_seqids -blastdb_version 5): in/db/s3gv (in/s3gv.fa: gb AB000011.1 with s1's letters, gb AB000011.2 with s2's, AB000012.1, AB000013.2) and in/db/s3gi2 (in/s3gi2.fa: gi 900011 and gb AB000011.1 on one line, AB000012.1, AB000013.2); taxonomy databases in/taxdb_good, in/taxdb_count_larger (its index's count larger than its records) and in/taxdb_bad_magic. New inputs, edited by probe6d7.py: in/loc_db_*.asn (in/loc_db_dup_gb.asn, blastn on a database, in/loc_db_ver_f.asn with a fourth Seq-align, the copy of the first) and in/loc_subjl_*.asn (in/loc_subjl_lcl_c.asn, blastn on -subject s1 s2 s3), with the locations, the database, s1's ids and each Seq-align's query id as probe6d7.py lists them. A row's query is the sequence that NCBI's scope gives for its query id at that row: the one found before for the id, else among the database sequences loaded so far (each query block's, the subjects') the one of the id, of an id without a version the latest version, else the database's sequence of the id (of6_loc_db_ver_g_s: gb AB000011.2, no query location). Local str 9 and local id 9 are one id; two Seq-ids of one sequence are one sequence; a sequence with taxids writes the taxonomy database's texts once per run.
+of6_loc_db_ver	-archive in/loc_db_ver.asn -outfmt 6
+of6_loc_db_ver_c_s	-archive in/loc_db_ver_c.asn -outfmt "6 qseqid qaccver sseqid qlen slen qstart qend"
+of6_loc_db_ver_d_qseq	-archive in/loc_db_ver_d.asn -outfmt "6 qaccver qseq"
+of6_loc_db_ver_e_s	-archive in/loc_db_ver_e.asn -outfmt "6 qseqid qaccver sseqid qlen slen qstart qend"
+of6_loc_db_ver_e_sp0	PRE_FETCH_SEQS_LIMIT=0 -archive in/loc_db_ver_e.asn -outfmt "6 qseqid qaccver sseqid qlen slen qstart qend"
+of7_loc_db_ver_f	-archive in/loc_db_ver_f.asn -outfmt 7
+of6_loc_db_ver_g_s	-archive in/loc_db_ver_g.asn -outfmt "6 qseqid qaccver sseqid qlen slen qstart qend"
+of6_loc_db_ver_g_qseq	-archive in/loc_db_ver_g.asn -outfmt "6 qaccver qseq"
+of7_loc_db_ver_g	-archive in/loc_db_ver_g.asn -outfmt 7
+of6_loc_db_ver_h_s	-archive in/loc_db_ver_h.asn -outfmt "6 qseqid qaccver sseqid qlen slen qstart qend"
+of6_loc_db_ids_s	-archive in/loc_db_ids.asn -outfmt "6 qseqid qaccver sseqid qlen slen qstart qend"
+of6_loc_db_ids_b_s	-archive in/loc_db_ids_b.asn -outfmt "6 qseqid qaccver sseqid qlen slen qstart qend"
+of6_loc_subjl_ids_s	-archive in/loc_subjl_ids.asn -outfmt "6 qseqid qaccver sseqid qlen slen qstart qend"
+of10_loc_subjl_ids_b	-archive in/loc_subjl_ids_b.asn -outfmt 10
+of6_loc_subjl_l9	-archive in/loc_subjl_l9.asn -outfmt 6
+of20_loc_db_l9	-archive in/loc_db_l9.asn -outfmt 20
+of6_loc_db_dup_tax_tg	BLASTDB=in/taxdb_good -archive in/loc_db_dup_tax.asn -outfmt "6 qaccver saccver staxid ssciname scomname sblastname sskingdom staxids sscinames"
+of6_loc_db_dup_tax_6c	BLASTDB=in/taxdb_count_larger -archive in/loc_db_dup_tax.asn -outfmt 6
+of7_loc_db_two_tax_7m	BLASTDB=in/taxdb_bad_magic -archive in/loc_db_two_tax.asn -outfmt 7
+of11_loc_db_dup_tax_11c	BLASTDB=in/taxdb_count_larger -archive in/loc_db_dup_tax.asn -outfmt 11
+# Rows from of6_loc_db_unv_s on (line RG item F3 PR 6c, agents 6D8 and 6D9 of ad-RG-F3-20, 2026-11-30): NCBI BLAST+ 2.17.0 as the rows from of6_loc_db_ver on, by remaining-gaps-20261112/F/f3/tmp/6d8/tools/probe6d8.py. New inputs, edited by probe6d8.py: in/loc_db_unv.asn and in/loc_db_unv_p.asn (from in/loc_db_dup_gb.asn on in/db/s3gv: one location gb AB000011 without a version, each Seq-align's query id the same; in in/loc_db_unv_p.asn the first Seq-align's subject gb AB000011.2), in/ver_db_q1.asn (in/ver_db.asn with the first Seq-align's query id dbj AB000011.1). A query block's query is the sequence that NCBI's scope gives for its location's Seq-id at the block's load: with the prefetch the loaded gb AB000011.2 (the latest version), without it (PRE_FETCH_SEQS_LIMIT=0) the database's gb AB000011.1. A row's query id that no query Bioseq holds finds the database's sequence (of6_ver_db_q1_s), while the block shows the query Bioseq.
+of6_loc_db_unv_s	-archive in/loc_db_unv.asn -outfmt "6 qseqid qaccver sseqid qlen slen qstart qend"
+of7_loc_db_unv_p	-archive in/loc_db_unv_p.asn -outfmt 7
+of7_loc_db_unv_p_p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/loc_db_unv_p.asn -outfmt 7
+of6_loc_db_unv_p_s	-archive in/loc_db_unv_p.asn -outfmt "6 qseqid qaccver sseqid qlen slen qstart qend"
+of6_loc_db_unv_p_qseq	-archive in/loc_db_unv_p.asn -outfmt "6 qaccver qseq"
+of6_ver_db_q1_s	-archive in/ver_db_q1.asn -outfmt "6 qseqid qaccver sseqid qlen slen qstart qend"
+of7_ver_db_q1	-archive in/ver_db_q1.asn -outfmt 7
+of6_ver_db_q1_qseq	-archive in/ver_db_q1.asn -outfmt "6 qaccver qseq"
+# Rows from of6_loc_db_rowtax_c on (line RG item F3 PR 6c, agent 6D9 of ad-RG-F3-20, 2026-11-30): NCBI BLAST+ 2.17.0 as the rows from of6_loc_db_ver on, by remaining-gaps-20261112/F/f3/tmp/6d9/tools/probe6d9.py. New database in/db/s3gt (official makeblastdb -parse_seqids -blastdb_version 5 -taxid_map in/s3gt.map from in/s3gt.fa: gb AB000011.1 with s1's letters, gi 900012 + gb AB000011.2 with s2's letters and taxid 10090 by its gi, the only taxid, AB000012.1, AB000013.2) and in/loc_db_rowtax.asn (in/loc_db_dup_gb.asn on in/db/s3gt, one location gb AB000011.1, Seq-align query ids gb AB000011, gb AB000011.2, gb AB000011). The second row's query is the database's AB000011.2, which no query location or subject is: its load at that row writes the taxonomy database's texts after the row before it (2>&1 shows the text between rows 1 and 2), the run's first lookup.
+of6_loc_db_rowtax_c	BLASTDB=in/taxdb_count_larger -archive in/loc_db_rowtax.asn -outfmt 6
+of7_loc_db_rowtax_c	BLASTDB=in/taxdb_count_larger -archive in/loc_db_rowtax.asn -outfmt 7
+of6_loc_db_rowtax_c_p0	BLASTDB=in/taxdb_count_larger PRE_FETCH_SEQS_LIMIT=0 -archive in/loc_db_rowtax.asn -outfmt 6
+of6_loc_db_rowtax_tx_g	BLASTDB=in/taxdb_good -archive in/loc_db_rowtax.asn -outfmt "6 qseqid qaccver saccver qlen staxid ssciname"
+of6_loc_db_rowtax_tx_b_p0	BLASTDB=in/taxdb_bad_magic PRE_FETCH_SEQS_LIMIT=0 -archive in/loc_db_rowtax.asn -outfmt "6 qseqid qaccver saccver qlen staxid ssciname"
+of7_loc_db_rowtax	-archive in/loc_db_rowtax.asn -outfmt 7
+# Rows from of6_loc_db_v2u_s on (line RG item F3 PR 6c, agent 6D10 of ad-RG-F3-20, 2026-11-30): NCBI BLAST+ 2.17.0 as the rows from of6_loc_db_ver on, by remaining-gaps-20261112/F/f3/tmp/6d10/tools/probe6d10.py. New inputs in/loc_db_v2u*.asn and in/loc_db_uv2*.asn (in/loc_db_dup_gb.asn on in/db/s3gv, _t on in/db/s3gt): the locations gb AB000011.2 and gb AB000011 (v2u) or gb AB000011 and gb AB000011.2 (uv2), the Seq-align query ids gb AB000011 three times, of _b gb AB000011.2, AB000011.1, AB000011, of _c gb AB000011.1, AB000011, AB000011.2. An id without a version finds the latest version loaded before (the first location's AB000011.2), else the database's AB000011.1. The Seq-aligns go to the queries in runs whose ids match the run's first (of _c: AB000011.1 and AB000011, then AB000011.2), each run to the next query whose location id it matches; a run that none matches is not written.
+of6_loc_db_v2u_s	-archive in/loc_db_v2u.asn -outfmt "6 qseqid qaccver sseqid qlen slen qstart qend"
+of6_loc_db_v2u_b_qseq	-archive in/loc_db_v2u_b.asn -outfmt "6 qaccver qseq qcovs"
+of7_loc_db_v2u_c	-archive in/loc_db_v2u_c.asn -outfmt 7
+of6_loc_db_uv2_s	-archive in/loc_db_uv2.asn -outfmt "6 qseqid qaccver sseqid qlen slen qstart qend"
+of7_loc_db_uv2_b	-archive in/loc_db_uv2_b.asn -outfmt 7
+of6_loc_db_v2u_t_tx_c	BLASTDB=in/taxdb_count_larger -archive in/loc_db_v2u_t.asn -outfmt "6 qseqid qaccver saccver qlen staxid ssciname"
+of6_loc_db_uv2_t_tx_c_p0	BLASTDB=in/taxdb_count_larger PRE_FETCH_SEQS_LIMIT=0 -archive in/loc_db_uv2_t.asn -outfmt "6 qseqid qaccver saccver qlen staxid ssciname"
+# Rows from of11_loc_db_v2u on (line RG item F3 PR 6c, agents 6D11 and 6D12 of ad-RG-F3-20, 2026-11-30): NCBI BLAST+ 2.17.0 as the rows from of6_loc_db_ver on. of11_loc_db_v2u*: the inputs of of6_loc_db_v2u_s on at -outfmt 11 (the location gb AB000011 finds the AB000011.2 that the first location loaded; the locations are written as read, the texts of one load). of6_loc_subjl_ids_all*: the inputs of of6_loc_subjl_ids_s (the -subject Bioseq s1 of the ids lcl s1 and gb AB000011.1) by remaining-gaps-20261112/F/f3/tmp/6d11/tools/probe6d11.py: the sall ids with and without -parse_deflines. of*_bsq_*: by remaining-gaps-20261112/F/f3/tmp/6d12/tools/probe6d12.py, archives of NCBI blastn 2.17.0 (-query q1, -subject s1 and s2, -parse_deflines -outfmt 11): in/bsq_ids.asn of s1 ">lcl|s1|gb|AB000011.1| subject one" (its Seq-align names s1 by gb AB000011.1; in/bsq_ids_l.asn the same named by lcl s1), in/bsq_ll.asn of s1 ">lcl|s1|lcl|t1| subject one"; the pairwise formats and the sall ids.
+of11_loc_db_v2u	-archive in/loc_db_v2u.asn -outfmt 11
+of11_loc_db_v2u_b	-archive in/loc_db_v2u_b.asn -outfmt 11
+of11_loc_db_v2u_c	-archive in/loc_db_v2u_c.asn -outfmt 11
+of11_loc_db_v2u_t	-archive in/loc_db_v2u_t.asn -outfmt 11
+of6_loc_subjl_ids_all	-archive in/loc_subjl_ids.asn -outfmt "6 qseqid sseqid sallseqid sacc sallacc saccver sgi sallgi stitle salltitles"
+of6_loc_subjl_ids_all_p	-archive in/loc_subjl_ids.asn -parse_deflines -outfmt "6 qseqid sseqid sallseqid sacc sallacc saccver sgi sallgi stitle salltitles"
+of0_bsq_ids	-archive in/bsq_ids.asn -outfmt 0
+of0_bsq_ids_p	-archive in/bsq_ids.asn -parse_deflines -outfmt 0
+of0_bsq_ids_h	-archive in/bsq_ids.asn -html -outfmt 0
+of1_bsq_ids	-archive in/bsq_ids.asn -outfmt 1
+of2_bsq_ids	-archive in/bsq_ids.asn -outfmt 2
+of4_bsq_ids	-archive in/bsq_ids.asn -outfmt 4
+of6_bsq_ids_all	-archive in/bsq_ids.asn -outfmt "6 qseqid sseqid sallseqid sacc sallacc saccver sgi sallgi stitle salltitles"
+of6_bsq_ids_all_p	-archive in/bsq_ids.asn -parse_deflines -outfmt "6 qseqid sseqid sallseqid sacc sallacc saccver sgi sallgi stitle salltitles"
+of0_bsq_ids_l	-archive in/bsq_ids_l.asn -outfmt 0
+of6_bsq_ids_l_all_p	-archive in/bsq_ids_l.asn -parse_deflines -outfmt "6 qseqid sseqid sallseqid sacc sallacc saccver sgi sallgi stitle salltitles"
+of0_bsq_ll	-archive in/bsq_ll.asn -outfmt 0
+of3_bsq_ll_p	-archive in/bsq_ll.asn -parse_deflines -outfmt 3
+of6_bsq_ll_all	-archive in/bsq_ll.asn -outfmt "6 qseqid sseqid sallseqid sacc sallacc saccver sgi sallgi stitle salltitles"
+of6_bsq_ll_all_p	-archive in/bsq_ll.asn -parse_deflines -outfmt "6 qseqid sseqid sallseqid sacc sallacc saccver sgi sallgi stitle salltitles"
+of7_bsq_ll_p	-archive in/bsq_ll.asn -parse_deflines -outfmt 7
+# Rows from of6_loc_db_rqa_tx_c on (line RG item F3 PR 6c, agents 6D13 and 6D13b of ad-RG-F3-21 and -22, 2026-11-30): NCBI BLAST+ 2.17.0 by remaining-gaps-20261112/F/f3/tmp/r6c4/tools/probe_r6c4.py (review R6c-4), with NCBI's 2>&1 stream (ncbi/<name>.merged). Archives of in/loc_db_dup_gb.asn with other query locations and Seq-align query ids (X = gb AB000011): loc_db_rqa locations X.1, X.2, query ids X, X.2, X (the row of X.2 loads the second location's sequence, of taxid 10090 in in/db/s3gt: the taxonomy texts at that row); loc_db_rqa2 locations X, X.2, ids X.2, X.1, X; loc_db_rqb on in/db/s3gt1 (makeblastdb -parse_seqids -blastdb_version 5 -taxid_map: gi 900011 = X.1 of taxid 10090, X.2, AB000012.1, AB000013.2) locations X.2, X, ids X.2, X, X.1 (the row of X.1 loads a location's sequence that no block's query is); loc_db_rql2 location X.1, ids X, X.2, X, the third subject gi 900012; loc_db_rql2q the same with ids X.1 (the prefetch's load writes the first open's text, not the row of the name; with PRE_FETCH_SEQS_LIMIT=0 the row's load of its subject writes it, review R6c-4 M2).
+of6_loc_db_rqa_tx_c	BLASTDB=in/taxdb_count_larger -archive in/loc_db_rqa.asn -outfmt "6 qseqid qaccver saccver qlen staxid ssciname"
+of6_loc_db_rqa_tx_c_p0	BLASTDB=in/taxdb_count_larger PRE_FETCH_SEQS_LIMIT=0 -archive in/loc_db_rqa.asn -outfmt "6 qseqid qaccver saccver qlen staxid ssciname"
+of7_loc_db_rqa_c	BLASTDB=in/taxdb_count_larger -archive in/loc_db_rqa.asn -outfmt 7
+of7_loc_db_rqa_c_p0	BLASTDB=in/taxdb_count_larger PRE_FETCH_SEQS_LIMIT=0 -archive in/loc_db_rqa.asn -outfmt 7
+of6_loc_db_rqa2_tx_c	BLASTDB=in/taxdb_count_larger -archive in/loc_db_rqa2.asn -outfmt "6 qseqid qaccver saccver qlen staxid ssciname"
+of6_loc_db_rqa2_tx_c_p0	BLASTDB=in/taxdb_count_larger PRE_FETCH_SEQS_LIMIT=0 -archive in/loc_db_rqa2.asn -outfmt "6 qseqid qaccver saccver qlen staxid ssciname"
+of7_loc_db_rqa2_c	BLASTDB=in/taxdb_count_larger -archive in/loc_db_rqa2.asn -outfmt 7
+of7_loc_db_rqa2_c_p0	BLASTDB=in/taxdb_count_larger PRE_FETCH_SEQS_LIMIT=0 -archive in/loc_db_rqa2.asn -outfmt 7
+of6_loc_db_rqb_tx_c	BLASTDB=in/taxdb_count_larger -archive in/loc_db_rqb.asn -outfmt "6 qseqid qaccver saccver qlen staxid ssciname"
+of6_loc_db_rqb_tx_c_p0	BLASTDB=in/taxdb_count_larger PRE_FETCH_SEQS_LIMIT=0 -archive in/loc_db_rqb.asn -outfmt "6 qseqid qaccver saccver qlen staxid ssciname"
+of7_loc_db_rqb_c	BLASTDB=in/taxdb_count_larger -archive in/loc_db_rqb.asn -outfmt 7
+of7_loc_db_rqb_c_p0	BLASTDB=in/taxdb_count_larger PRE_FETCH_SEQS_LIMIT=0 -archive in/loc_db_rqb.asn -outfmt 7
+of6_loc_db_rql2_tx_c	BLASTDB=in/taxdb_count_larger -archive in/loc_db_rql2.asn -outfmt "6 qseqid qaccver saccver qlen staxid ssciname"
+of6_loc_db_rql2_tx_c_p0	BLASTDB=in/taxdb_count_larger PRE_FETCH_SEQS_LIMIT=0 -archive in/loc_db_rql2.asn -outfmt "6 qseqid qaccver saccver qlen staxid ssciname"
+of7_loc_db_rql2_c_p0	BLASTDB=in/taxdb_count_larger PRE_FETCH_SEQS_LIMIT=0 -archive in/loc_db_rql2.asn -outfmt 7
+of6_loc_db_rql2q_tx_c	BLASTDB=in/taxdb_count_larger -archive in/loc_db_rql2q.asn -outfmt "6 qseqid qaccver saccver qlen staxid ssciname"
+of6_loc_db_rql2q_tx_c_p0	BLASTDB=in/taxdb_count_larger PRE_FETCH_SEQS_LIMIT=0 -archive in/loc_db_rql2q.asn -outfmt "6 qseqid qaccver saccver qlen staxid ssciname"
+of7_loc_db_rql2q_c_p0	BLASTDB=in/taxdb_count_larger PRE_FETCH_SEQS_LIMIT=0 -archive in/loc_db_rql2q.asn -outfmt 7
+# Rows from of0_db_pwtx1_c_p0 on (line RG item F3 PR 6c, agents 6D14 and 6D15 of ad-RG-F3-22, 2026-11-30): NCBI BLAST+ 2.17.0 by remaining-gaps-20261112/F/f3/tmp/6d14/tools/probe_pw.py, with NCBI's 2>&1 stream (ncbi/<name>.merged): the pairwise formats 0 to 4 with PRE_FETCH_SEQS_LIMIT=0, where each subject loads at its first read and the taxonomy database's text comes there (before the description line of the first subject with a taxid, or before its alignment where the description lines do not show it). Archives of NCBI blastn -outfmt 11 on in/db/s3gt (taxid 10090 on gi 900012 = AB000011.2): in/db_pwtx1.asn (query s1's letters: hits AB000011.1, AB000012.1, AB000011.2), in/db_pwtx2.asn (queries s3's letters, then s1's: the taxid's subject in the second query only).
+of0_db_pwtx1_c_p0	BLASTDB=in/taxdb_count_larger PRE_FETCH_SEQS_LIMIT=0 -archive in/db_pwtx1.asn -outfmt 0
+of1_db_pwtx1_c_p0	BLASTDB=in/taxdb_count_larger PRE_FETCH_SEQS_LIMIT=0 -archive in/db_pwtx1.asn -outfmt 1
+of2_db_pwtx1_c_p0	BLASTDB=in/taxdb_count_larger PRE_FETCH_SEQS_LIMIT=0 -archive in/db_pwtx1.asn -outfmt 2
+of3_db_pwtx1_c_p0	BLASTDB=in/taxdb_count_larger PRE_FETCH_SEQS_LIMIT=0 -archive in/db_pwtx1.asn -outfmt 3
+of4_db_pwtx1_c_p0	BLASTDB=in/taxdb_count_larger PRE_FETCH_SEQS_LIMIT=0 -archive in/db_pwtx1.asn -outfmt 4
+of0_db_pwtx2_c_p0	BLASTDB=in/taxdb_count_larger PRE_FETCH_SEQS_LIMIT=0 -archive in/db_pwtx2.asn -outfmt 0
+of1_db_pwtx2_c_p0	BLASTDB=in/taxdb_count_larger PRE_FETCH_SEQS_LIMIT=0 -archive in/db_pwtx2.asn -outfmt 1
+of2_db_pwtx2_c_p0	BLASTDB=in/taxdb_count_larger PRE_FETCH_SEQS_LIMIT=0 -archive in/db_pwtx2.asn -outfmt 2
+of3_db_pwtx2_c_p0	BLASTDB=in/taxdb_count_larger PRE_FETCH_SEQS_LIMIT=0 -archive in/db_pwtx2.asn -outfmt 3
+of4_db_pwtx2_c_p0	BLASTDB=in/taxdb_count_larger PRE_FETCH_SEQS_LIMIT=0 -archive in/db_pwtx2.asn -outfmt 4
+of0_db_pwtx1_c_p0_d1a3	BLASTDB=in/taxdb_count_larger PRE_FETCH_SEQS_LIMIT=0 -archive in/db_pwtx1.asn -outfmt 0 -num_descriptions 1 -num_alignments 3
+of0_db_pwtx1_c_p0_d3a1	BLASTDB=in/taxdb_count_larger PRE_FETCH_SEQS_LIMIT=0 -archive in/db_pwtx1.asn -outfmt 0 -num_descriptions 3 -num_alignments 1
+of0_db_pwtx1_c_p0_d0	BLASTDB=in/taxdb_count_larger PRE_FETCH_SEQS_LIMIT=0 -archive in/db_pwtx1.asn -outfmt 0 -num_descriptions 0
+of0_db_pwtx1_c_p0_a0	BLASTDB=in/taxdb_count_larger PRE_FETCH_SEQS_LIMIT=0 -archive in/db_pwtx1.asn -outfmt 0 -num_alignments 0
+of0_db_pwtx1_c_p0_html	BLASTDB=in/taxdb_count_larger PRE_FETCH_SEQS_LIMIT=0 -archive in/db_pwtx1.asn -outfmt 0 -html
+of3_db_pwtx2_c_p0_d1a3	BLASTDB=in/taxdb_count_larger PRE_FETCH_SEQS_LIMIT=0 -archive in/db_pwtx2.asn -outfmt 3 -num_descriptions 1 -num_alignments 3
+of0_db_pwtx1_bm_p0	BLASTDB=in/taxdb_bad_magic PRE_FETCH_SEQS_LIMIT=0 -archive in/db_pwtx1.asn -outfmt 0
+of3_db_pwtx1_bm_p0	BLASTDB=in/taxdb_bad_magic PRE_FETCH_SEQS_LIMIT=0 -archive in/db_pwtx1.asn -outfmt 3
+of0_db_pwtx1_c_p0_s4	BLASTDB=in/taxdb_count_larger PRE_FETCH_SEQS_LIMIT=0 -archive in/db_pwtx1.asn -outfmt 0 -sorthits 4
+of0_db_pwtx2_c_p0_s3d2	BLASTDB=in/taxdb_count_larger PRE_FETCH_SEQS_LIMIT=0 -archive in/db_pwtx2.asn -outfmt 0 -sorthits 3 -num_descriptions 2
+of2_db_pwtx1_c_p0_d0	BLASTDB=in/taxdb_count_larger PRE_FETCH_SEQS_LIMIT=0 -archive in/db_pwtx1.asn -outfmt 2 -num_descriptions 0
+# Rows from of6_loc_2db_g on (line RG item F3 PR 6c, agent 6D17 of ad-RG-F3-23, 2026-11-30): NCBI BLAST+ 2.17.0 by remaining-gaps-20261112/F/f3/tmp/6d15/tools/probe_l5.py, with NCBI's 2>&1 stream (ncbi/<name>.merged): a query location in a database list (in/db/s3gt in/db/s3gt1) that two loaded database sequences hold the id of (AB000011.1 is OID 0 of s3gt without a gi and OID 4 of s3gt1 with gi 900011): NCBI's scope takes the one loaded first (OID 0, the location's), with the prefetch on and off. in/db_l5g.asn: location AB000011.1, the Seq-aligns' query id the same; in/db_l5f.asn: the first Seq-align's query id AB000011 (no version: the weak match of the same id).
+of6_loc_2db_g	-archive in/db_l5g.asn -outfmt "6 qseqid qgi qaccver qlen sseqid sgi saccver slen staxid"
+of7_loc_2db_g	-archive in/db_l5g.asn -outfmt 7
+of6_loc_2db_g_p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/db_l5g.asn -outfmt "6 qseqid qgi qaccver qlen sseqid sgi saccver slen staxid"
+of7_loc_2db_g_p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/db_l5g.asn -outfmt 7
+of6_loc_2db_f	-archive in/db_l5f.asn -outfmt "6 qseqid qgi qaccver qlen sseqid sgi saccver slen staxid"
+of7_loc_2db_f	-archive in/db_l5f.asn -outfmt 7
+# Rows from of6_loc_2db_h1g2 on (line RG item F3 PR 6c, agent 6D21 of ad-RG-F3-24, 2026-11-30): NCBI BLAST+ 2.17.0 by remaining-gaps-20261112/F/f3/tmp/r6c5/tools/probe_g2.py and tmp/6d19/tools/probe_m2.py, with NCBI's 2>&1 stream (ncbi/<name>.merged). in/db_h1g2.asn: in/db_l5g.asn with the first two Seq-aligns' subjects swapped (the subject gi 900011, OID 4, loads first): the query location AB000011.1 stays OID 0 (the scope resolves the id before the load index decides), prefetch on and off. in/db_m2n.asn: query ids AB000011 without a version, the database list in/db/s3gt in/db/s3gn (s3gn: gi|900021|gb|AB000011.1|NAMEX, an id with a name, which does not pack): NCBI's weak match takes the later handle of the latest version, the named one (OID 4).
+of6_loc_2db_h1g2	-archive in/db_h1g2.asn -outfmt "6 qseqid qgi qaccver qlen sseqid sgi saccver slen staxid"
+of6_loc_2db_h1g2_p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/db_h1g2.asn -outfmt "6 qseqid qgi qaccver qlen sseqid sgi saccver slen staxid"
+of7_loc_2db_h1g2	-archive in/db_h1g2.asn -outfmt 7
+of7_loc_2db_h1g2_p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/db_h1g2.asn -outfmt 7
+of6_loc_2db_h1g2_txc_p0	BLASTDB=in/taxdb_count_larger PRE_FETCH_SEQS_LIMIT=0 -archive in/db_h1g2.asn -outfmt "6 qaccver saccver staxid ssciname"
+of7_loc_2db_h1g2_txc_p0	BLASTDB=in/taxdb_count_larger PRE_FETCH_SEQS_LIMIT=0 -archive in/db_h1g2.asn -outfmt 7
+of6_loc_2db_m2n	-archive in/db_m2n.asn -outfmt "6 qseqid qgi qaccver qlen sseqid sgi saccver slen staxid"
+of6_loc_2db_m2n_p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/db_m2n.asn -outfmt "6 qseqid qgi qaccver qlen sseqid sgi saccver slen staxid"
+of7_loc_2db_m2n	-archive in/db_m2n.asn -outfmt 7
+# Rows from of6_bl2_mixalt_s0 on (line RG item F3 PR 6c, agent 6D24 of ad-RG-F3-25, 2026-11-30): NCBI BLAST+ 2.17.0 by remaining-gaps-20261112/F/f3/tmp/6d24/tools/probe.py (archives of tmp/r6c6/tools/mk_archives.py, review R6c-6), with NCBI's 2>&1 stream (ncbi/<name>.merged) for the rows that LOSAT writes. in/bl2_mixalt_s*.asn: the first object of in/bl2_1_3.asn with -subject Bioseqs gb|AB000011.1| (no Seq-align names it) and emb|AB000014.1| (s1; s2 in the other order; s0 emb|AB000014.1| alone), s3 a query Bioseq gb|AB000011.1| and a subject Bioseq emb|AB000014.1|: NCBI's scope gets every request Bioseq at setup, and qseqid, sseqid and the sallseqid of a Bioseq subject print the type of the family's first one (s1: gb|AB000014.1|); LOSAT refuses s1-s3 by name (refused/). in/db_h1g2_lc.asn and in/db_h1g2_emb.asn: in/db_h1g2.asn with the second Seq-align's subject id ab000011.1 in lower case and as emb|AB000011.1| (one handle with gb|AB000011.1| in NCBI). in/db_mixalt_e2.asn (tmp/6d21/in/e2.asn): in/db_h1g2.asn with its GenBank ids as EMBL and the database in/db/s3gi2 (GenBank ids): sallseqid of a database subject keeps its definition line's type, where sseqid would print EMBL.
+of6_bl2_mixalt_s0	-archive in/bl2_mixalt_s0.asn -outfmt "6 qseqid sseqid"
+of6_bl2_mixalt_s0_all	-archive in/bl2_mixalt_s0.asn -outfmt "6 sallseqid"
+of6_bl2_mixalt_s0_both	-archive in/bl2_mixalt_s0.asn -outfmt "6 qseqid sseqid sallseqid"
+of6_bl2_mixalt_s1	-archive in/bl2_mixalt_s1.asn -outfmt "6 qseqid sseqid"
+of6_bl2_mixalt_s1_all	-archive in/bl2_mixalt_s1.asn -outfmt "6 sallseqid"
+of6_bl2_mixalt_s1_both	-archive in/bl2_mixalt_s1.asn -outfmt "6 qseqid sseqid sallseqid"
+of6_bl2_mixalt_s2	-archive in/bl2_mixalt_s2.asn -outfmt "6 qseqid sseqid"
+of6_bl2_mixalt_s2_all	-archive in/bl2_mixalt_s2.asn -outfmt "6 sallseqid"
+of6_bl2_mixalt_s2_both	-archive in/bl2_mixalt_s2.asn -outfmt "6 qseqid sseqid sallseqid"
+of6_bl2_mixalt_s3	-archive in/bl2_mixalt_s3.asn -outfmt "6 qseqid sseqid"
+of6_bl2_mixalt_s3_all	-archive in/bl2_mixalt_s3.asn -outfmt "6 sallseqid"
+of6_bl2_mixalt_s3_both	-archive in/bl2_mixalt_s3.asn -outfmt "6 qseqid sseqid sallseqid"
+of6_loc_2db_h1g2_lc	-archive in/db_h1g2_lc.asn -outfmt "6 qgi qaccver sgi saccver slen"
+of6_loc_2db_h1g2_lc_p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/db_h1g2_lc.asn -outfmt "6 qgi qaccver sgi saccver slen"
+of6_loc_2db_h1g2_emb	-archive in/db_h1g2_emb.asn -outfmt "6 qgi qaccver sgi saccver slen"
+of6_loc_2db_h1g2_emb_p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/db_h1g2_emb.asn -outfmt "6 qgi qaccver sgi saccver slen"
+of6_loc_2db_h1g2_lc_ids	-archive in/db_h1g2_lc.asn -outfmt "6 qseqid qgi sseqid sgi"
+of6_loc_db_mixalt_e2_sall	-archive in/db_mixalt_e2.asn -outfmt "6 sallseqid saccver"
+of6_loc_db_mixalt_e2_sall_p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/db_mixalt_e2.asn -outfmt "6 sallseqid saccver"
+# Rows from of6_m3_gg on (line RG item F3 PR 6c, agents 6D25, 6D27 and 6D28 of ad-RG-F3-25 to -27, 2026-11-30 and 12-01): NCBI BLAST+ 2.17.0 by remaining-gaps-20261112/F/f3/tmp/6d25/tools/probe_m3.py (archives of tmp/r6c6b/tools/mk_m3.py, review R6c-6b), with NCBI's 2>&1 stream (ncbi/<name>.merged). The archives of two objects: NCBI's BLAST database data loaders stay registered for the whole run, so a later object's lookup of an id that an earlier load registered gives that load's sequence (m3_gg: the second object's qseqid gi|900011|... of OID 4, a fresh lookup gives OID 0; the loads register their ids in the order of NCBI's loads: the prefetch's pass, else the block's query and the rows), and outfmt 7 of an object of GenBank ids and one of EMBL ids in either order (m3_gx, m3_xg).
+of6_m3_gg	-archive in/db_m3_gg.asn -outfmt "6 qseqid sseqid sallseqid qaccver saccver sgi"
+of6_m3_gg_p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/db_m3_gg.asn -outfmt "6 qseqid sseqid sallseqid qaccver saccver sgi"
+of7_m3_gg	-archive in/db_m3_gg.asn -outfmt 7
+of7_m3_gg_p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/db_m3_gg.asn -outfmt 7
+of6_m3_gg_h	-archive in/db_m3_gg.asn -outfmt "6 qseqid qgi qaccver qlen sseqid sgi saccver slen staxid"
+of6_m3_gg_h_p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/db_m3_gg.asn -outfmt "6 qseqid qgi qaccver qlen sseqid sgi saccver slen staxid"
+of7_m3_gx	-archive in/db_m3_gx.asn -outfmt 7
+of7_m3_xg	-archive in/db_m3_xg.asn -outfmt 7
 # Rows from pw0_bx on (line RG item F3 PR 4c, agent 4C5 of ad-RG-F3-18, 2026-11-30): the pairwise report (outfmt 0), -html and the query-anchored reports (outfmt 1 to 4) of the translated programs' archives of the rows from of6_bx and of6_ptn on (blastx, tblastn, tblastx, rpstblastn, PSI-TBLASTN; -db and -subject; -query_gencode 2, -db_gencode 4, -query_gencode 5 -db_gencode 11; tblastx BATCH_SIZE=1). NCBI BLAST+ 2.17.0, the official release build on the local machine (/home/kawato/tools/ncbi-blast-oracle), by remaining-gaps-20261112/F/f3/tmp/4c5/fix4c.py, every NCBI run under unshare -rn. pw0_rtn and qa1_rtn are the rows refused_pw_rpstblastn and refused_qa1_rpstblastn of PR 4 (2026-11-27), which LOSAT refused until this PR.
 pw0_bx	-archive in/bx.asn
 pw0_bx_html	-archive in/bx.asn -html

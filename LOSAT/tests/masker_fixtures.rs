@@ -726,7 +726,7 @@ struct RefusedRow {
 }
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 34] = [
+const REFUSED_ROWS: [RefusedRow; 44] = [
     // NCBI's database reader does not open it: NCBI then asks its servers (its remote loader's
     // failure under `unshare -rn`).
     RefusedRow {
@@ -783,17 +783,10 @@ const REFUSED_ROWS: [RefusedRow; 34] = [
         ncbi_err: "www.ncbi.nlm.nih.gov",
         losat_err: "has no definition line that holds its Seq-align id",
     },
-    // A local id that neither holds: NCBI writes its rows without the query's sequence (outfmt
-    // 6, zero in the fields of the alignment's extent) and follows the null Bioseq handle in
-    // outfmt 7's header (its exception with a stack trace of its own binary).
-    RefusedRow {
-        program: "blast_formatter",
-        name: "refused_tabular_locations_lcl",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "whose rows NCBI BLAST+ writes without the query's sequence",
-    },
+    // A local id that neither holds: NCBI follows the null Bioseq handle of the query (its
+    // exception with a stack trace of its own binary) in outfmt 7's header, where it computes
+    // qcovs or qcovus, and where it reads the query frame on the minus strand of a translated
+    // alignment (qframe; frames with the alignment's fields).
     RefusedRow {
         program: "blast_formatter",
         name: "refused_tabular_locations_lcl7",
@@ -801,6 +794,30 @@ const REFUSED_ROWS: [RefusedRow; 34] = [
         ncbi_status: 255,
         ncbi_err: "x_PrintTabularReport",
         losat_err: "a query location of a local id that neither the database nor the subjects hold",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_tabular_locations_lcl_qcovs",
+        kind: "Undecided",
+        ncbi_status: 255,
+        ncbi_err: "InsertSubjectScores",
+        losat_err: "qcovs and qcovus of a query location of a local id",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_tabular_locations_lcl_qframe",
+        kind: "Undecided",
+        ncbi_status: 255,
+        ncbi_err: "GetFrame",
+        losat_err: "the query frame on the minus strand of a query location of a local id",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_tabular_locations_lcl_frames",
+        kind: "Undecided",
+        ncbi_status: 255,
+        ncbi_err: "GetFrame",
+        losat_err: "the query frame on the minus strand of a query location of a local id",
     },
     // `-subject` sequences with `BL2SEQ_LEGACY` at outfmt 0: NCBI writes the legacy bl2seq
     // report, which LOSAT's search programs refuse too (decision O8 of PR 4).
@@ -987,16 +1004,80 @@ const REFUSED_ROWS: [RefusedRow; 34] = [
         ncbi_err: "GetBioseqCore",
         losat_err: "a query location of a local id that neither the database nor the subjects hold",
     },
-    // A local id that the database holds: NCBI writes its database loader's Bioseq (the
-    // definition lines as an OCTET STRING, NCBI4na letters); no BLAST program writes such an
-    // archive.
+    // A GenBank, EMBL or DDBJ id that qseqid, sseqid or the sallseqid of a -subject Bioseq shows,
+    // of a family that the run also meets under another of these types where LOSAT does not model
+    // which one NCBI meets first (the request's Bioseqs): NCBI prints the first one's type.
     RefusedRow {
         program: "blast_formatter",
-        name: "refused_located_11_db_lcl",
+        name: "of6_bl2_mixalt_s1",
         kind: "NotCovered",
         ncbi_status: 0,
         ncbi_err: "",
-        losat_err: "a query location of a local or general id that the database holds",
+        losat_err: "under another of these three types",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "of6_bl2_mixalt_s1_all",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "under another of these three types",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "of6_bl2_mixalt_s1_both",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "under another of these three types",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "of6_bl2_mixalt_s2",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "under another of these three types",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "of6_bl2_mixalt_s2_all",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "under another of these three types",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "of6_bl2_mixalt_s2_both",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "under another of these three types",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "of6_bl2_mixalt_s3",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "under another of these three types",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "of6_bl2_mixalt_s3_all",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "under another of these three types",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "of6_bl2_mixalt_s3_both",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "under another of these three types",
     },
     // A BLASTX archive after a BLASTP one at outfmt 5: NCBI writes the BLASTX HSPs, their query
     // rows translated with the formatter's query genetic code; LOSAT refuses a translated (Std-seg)
@@ -1056,6 +1137,43 @@ fn refused_row(program: &str, name: &str) -> &'static RefusedRow {
 }
 
 impl RefusedRow {
+    /// The beginning (after `Error: `) and a text of LOSAT's message of a refusal of the row's
+    /// kind (blast_formatter's `refusals::Refusal::reason`, and the database reader's refusal of
+    /// a sequence header, `ParsedHeader`), which no message of another kind has.
+    fn kind_words(&self) -> (&'static str, &'static str) {
+        match self.kind {
+            "Database" => (
+                "the database '",
+                "' of the BLAST archive cannot be opened here; NCBI BLAST+ then asks NCBI's servers",
+            ),
+            "FatalMessage" => (
+                "a BLAST archive with a stored message of severity Fatal, ",
+                " is not supported by LOSAT's ",
+            ),
+            "OutputFormat" => ("output format ", " (it writes "),
+            "NotCovered" => ("the ", " not supported by LOSAT's "),
+            "ParsedHeader" => (
+                "database sequence ",
+                "; this is not supported by LOSAT's ",
+            ),
+            "Prefetch" => (
+                "PRE_FETCH_SEQS_LIMIT=2147483647, with which NCBI BLAST+ ",
+                " is not supported by LOSAT's ",
+            ),
+            "SeqLocQuery" => (
+                "output format 11 of a BLAST archive whose queries are a list of sequence \
+                 locations (seq-loc-list), ",
+                " is not supported by LOSAT's ",
+            ),
+            "Undecided" => (
+                "a BLAST archive on which NCBI BLAST+ has no defined result (",
+                ") is not supported by LOSAT's ",
+            ),
+            "Unwritable" => ("output format ", " of a BLAST archive with "),
+            kind => panic!("{} {}: no words of the kind {kind}", self.program, self.name),
+        }
+    }
+
     /// Whether NCBI's frozen record of the row in `dir`, LOSAT's standard output `out` (NCBI's in
     /// LOSAT's words up to the refused site) and LOSAT's message `err` are those of the refusal:
     /// LOSAT's message is from its line of `Error: ` on, and the lines before it are the first
@@ -1071,6 +1189,7 @@ impl RefusedRow {
             .unwrap();
         let ncbi_err = String::from_utf8_lossy(&ncbi("err")).into_owned();
         let err = String::from_utf8_lossy(err);
+        let (start, words) = self.kind_words();
         let at = match err.starts_with("Error: ") {
             true => Some(0),
             false => err.find("\nError: ").map(|at| at + 1),
@@ -1082,6 +1201,9 @@ impl RefusedRow {
             && map_output_with_files(&ncbi("out")).starts_with(out)
             && ncbi_err.contains(self.ncbi_err)
             && ncbi_err.starts_with(before)
+            && message
+                .strip_prefix("Error: ")
+                .is_some_and(|text| text.starts_with(start) && text.contains(words))
             && message.contains(self.losat_err)
     }
 }
@@ -1981,6 +2103,26 @@ fn convert2blastmask_posts_where_ncbi_does_in_one_file() {
     }
 }
 
+/// blast_formatter's texts on the standard error among the report's rows (the taxonomy
+/// database's texts at a load or at a row's name, and an alias `SEQIDLIST`'s dropped-token
+/// `WARNING:` line `aff_*` where the report first reads a subject): in one file (`2>&1`) each
+/// text falls where NCBI's does (`ncbi/<name>.merged`).
+#[test]
+fn blast_formatter_posts_where_ncbi_does_in_one_file() {
+    for binary in [
+        PathBuf::from(env!("CARGO_BIN_EXE_losat")),
+        example_binary("library_command_line"),
+    ] {
+        let (ran, differ) = merged_rows_that_differ(&binary, "blast_formatter");
+        assert!(ran >= 98, "{ran} rows with a merged stream");
+        assert!(
+            differ.is_empty(),
+            "{}: rows whose merged stream differs from NCBI's: {differ:?}",
+            binary.display()
+        );
+    }
+}
+
 /// dustmasker's `seqloc_*` and `maskinfo_*` documents of a sequence whose id NCBI's stream writes
 /// with `#` in each of its 300 Seq-locs (`order_*`): each post among the document's bytes.
 #[test]
@@ -1991,26 +2133,6 @@ fn dustmasker_posts_where_ncbi_does_in_one_file() {
     ] {
         let (ran, differ) = merged_rows_that_differ(&binary, "dustmasker");
         assert!(ran >= 4, "{ran} rows with a merged stream");
-        assert!(
-            differ.is_empty(),
-            "{}: rows whose merged stream differs from NCBI's: {differ:?}",
-            binary.display()
-        );
-    }
-}
-
-/// blast_formatter over an alias whose `SEQIDLIST` holds a token NCBI drops (`aff_*`): NCBI's
-/// `WARNING:` line comes where its report first reads a subject (at the open for the tabular
-/// formats, outfmt 0 after its heading, or with `PRE_FETCH_SEQS_LIMIT=0` among the report's
-/// lines), a plain `cerr` tied to `cout`: in one file it falls among the report's bytes.
-#[test]
-fn blast_formatter_posts_where_ncbi_does_in_one_file() {
-    for binary in [
-        PathBuf::from(env!("CARGO_BIN_EXE_losat")),
-        example_binary("library_command_line"),
-    ] {
-        let (ran, differ) = merged_rows_that_differ(&binary, "blast_formatter");
-        assert!(ran >= 22, "{ran} rows with a merged stream");
         assert!(
             differ.is_empty(),
             "{}: rows whose merged stream differs from NCBI's: {differ:?}",

@@ -6443,7 +6443,12 @@ fn check_pairwise_record(
     let (_, title) = subject.description(protein);
     if protein && title.reads_past_end {
         return Err(subject.record_refusal(
-            "has a title of punctuation that NCBI BLAST+'s x_CleanAndCompress reads past the end of (NCBI BLAST+ 2.17.0 crashes in outfmt 0)",
+            concat!(
+                "has a title ",
+                crate::report::defline::punctuation_title!(
+                    "NCBI BLAST+ 2.17.0 crashes in outfmt 0"
+                )
+            ),
             program,
         ));
     }

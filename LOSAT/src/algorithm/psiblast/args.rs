@@ -488,10 +488,10 @@ impl PsiblastArgs {
             return Ok(());
         }
         if ReportFormat::from_number(choice.number).is_some() {
-            // psiblast and deltablast write `writes_outfmt` (psiblast 0..=16, 18, 20; deltablast
-            // 0..=12, 18, 20), with or without a pattern: PHI-BLAST's reports are
-            // `report_write::write_phi_report`'s (formats 8, 9 and 12 reach NCBI's engine error).
-            if !writes_outfmt(app, choice.number) {
+            // psiblast and deltablast write `writes_outfmt` (0..=16, 18, 20), with or without a
+            // pattern: PHI-BLAST's reports are `report_write::write_phi_report`'s (formats 8, 9
+            // and 12 reach NCBI's engine error).
+            if !writes_outfmt(choice.number) {
                 bail!(
                     "output format {} is not supported by LOSAT's {} yet",
                     choice.number,
@@ -504,18 +504,15 @@ impl PsiblastArgs {
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:265-287
-/// Whether LOSAT's psiblast writes the output format `number` for its queries (FASTA, `-in_pssm`
-/// and `-in_msa`, at any `-num_iterations`, `-db` and `-subject`): the one rule of the command
-/// line's refusal (`PsiblastArgs::check_outfmt`). NCBI writes every round through the formatter of
-/// the format (`WriteArchive`, or `PrintOneResultSet` with the round's number); LOSAT writes each
-/// of them (the XML2 and JSON documents of outfmt 13 to 16 hold a query's rounds as NCBI's
-/// formatter does, `blast_xml2::Xml2Carries`). deltablast (`app`, `deltablast::args`) writes all
-/// but those four (item PS15b-6 of line PS).
-pub(crate) fn writes_outfmt(app: BlastpApp, number: i32) -> bool {
-    match number {
-        13..=16 => app == BlastpApp::Psiblast,
-        _ => matches!(number, 0..=12 | 18 | 20),
-    }
+/// Whether LOSAT's psiblast and deltablast write the output format `number` for their queries
+/// (FASTA, psiblast's `-in_pssm` and `-in_msa`, at any `-num_iterations`, `-db` and `-subject`,
+/// with or without psiblast's `-phi_pattern`): the one rule of the command line's refusal
+/// (`PsiblastArgs::check_outfmt`). NCBI writes every round through the formatter of the format
+/// (`WriteArchive`, or `PrintOneResultSet` with the round's number); LOSAT writes each of them (the
+/// XML2 and JSON documents of outfmt 13 to 16 hold a query's rounds as NCBI's formatter does,
+/// `blast_xml2::Xml2Carries`; deltablast's since item PS15b-6 of line PS).
+pub(crate) fn writes_outfmt(number: i32) -> bool {
+    matches!(number, 0..=16 | 18 | 20)
 }
 
 #[cfg(test)]

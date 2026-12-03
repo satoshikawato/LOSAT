@@ -388,6 +388,9 @@ pub(super) fn scope_index<'r>(bioseqs: impl IntoIterator<Item = Bioseq<'r>>) -> 
 /// `kSubjectsDataLoaderPriority`), so that a query Bioseq is found first.
 pub(super) struct ScopeBioseqs<'b, 'r> {
     pub(super) queries: &'b [QueryEntry<'r>],
+    /// Whether a query is given as a location (no Bioseq of the request): the rows' query ids
+    /// then find the database's Bioseqs of the locations (`row_queries`).
+    located: bool,
     /// The ids of the query Bioseqs of the request (none where the queries are locations).
     pub(super) query_ids: ScopeIndex,
     /// The ids of the database's Bioseqs of the queries given as locations.
@@ -410,6 +413,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         }
         ScopeBioseqs {
             queries,
+            located: queries.iter().any(|query| query.bioseq().is_none()),
             query_ids: scope_index(queries.iter().filter_map(QueryEntry::bioseq)),
             located_ids,
             subjects,
@@ -427,7 +431,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// Bioseqs that NCBI's scope finds for it, or where the queries are locations those whose
     /// database Bioseq it finds.
     fn row_queries(&self, id: &ParsedSeqId) -> Option<Finds> {
-        if self.queries.iter().any(|query| query.bioseq().is_none()) {
+        if self.located {
             self.located_ids.finds(id)
         } else {
             self.queries_holding(id)

@@ -168,3 +168,70 @@ fn batch_lines_split_in_two() {
         if message == b"Argument \"entry_batch\". File is not accessible:  `in/nosuch.txt'")
     );
 }
+
+#[test]
+fn the_output_reads_what_its_format_writes() {
+    // Line WQA D26 (R-D26r3 M1): what a retrieval reads of each sequence, by its `-outfmt`
+    // (traced: `%l` reads a nucleotide volume's sequence file, `%h` the letters, `%b` the
+    // definition lines and the letters without the masked letters).
+    let none = OutputReads {
+        headers: false,
+        letters: false,
+        lengths: false,
+        masks: false,
+        masked_letters: false,
+    };
+    let reads = |outfmt: &str| OutputReads::of_outfmt(outfmt.as_bytes());
+    assert_eq!(reads("%f"), OutputReads::FASTA);
+    assert_eq!(reads("x %f %l"), OutputReads::FASTA);
+    assert_eq!(
+        reads("%b"),
+        OutputReads {
+            masked_letters: false,
+            ..OutputReads::FASTA
+        }
+    );
+    assert_eq!(
+        reads("%s"),
+        OutputReads {
+            letters: true,
+            masked_letters: true,
+            ..none
+        }
+    );
+    assert_eq!(
+        reads("%h"),
+        OutputReads {
+            letters: true,
+            ..none
+        }
+    );
+    assert_eq!(
+        reads("%l"),
+        OutputReads {
+            lengths: true,
+            ..none
+        }
+    );
+    assert_eq!(
+        reads("%a %m"),
+        OutputReads {
+            headers: true,
+            masks: true,
+            ..none
+        }
+    );
+    // `%d` makes the whole format: the definition lines.
+    assert_eq!(
+        reads("%s %d"),
+        OutputReads {
+            headers: true,
+            ..none
+        }
+    );
+    assert_eq!(reads("%o"), none);
+    assert_eq!(reads("%%s"), none);
+    // Formats the request refuses read nothing.
+    assert_eq!(reads("%f %b"), none);
+    assert_eq!(reads("no specifier"), none);
+}

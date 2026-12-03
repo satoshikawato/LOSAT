@@ -6188,7 +6188,9 @@ fn a_subject_that_the_batch_scope_finds_as_a_query_loads_nothing_in_the_walk() {
                 assert_eq!(loads.prefetched((Some(0), 3)), None, "{case}");
                 assert_eq!(loads.load(3), HitLoad::Loaded, "{case}");
             } else {
-                assert!(s2_registers || !one_by_one, "{case}");
+                // S2's blob is loaded (by the batch's prefetch, or by its report one by one) and
+                // registers its ids.
+                assert!(s2_registers, "{case}");
                 // The record keeps only the answers that are another sequence (RG-D pf-batch):
                 // the prefetch's answers for S2 and S3 (a bulk resolves every Seq-align id before
                 // its loads) are the subjects themselves, so it has none for either.

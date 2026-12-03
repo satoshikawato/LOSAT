@@ -9,6 +9,7 @@ use super::matrix::FormattingMatrix;
 use super::subjects::SubjectNames;
 
 /// What a whole search contributes to every document (`BlastOutput` and `Parameters`).
+#[derive(Clone, Copy)]
 pub struct XmlRun<'a> {
     /// `BlastOutput_program`: `Blast_ProgramNameFromType` (`blastn`, `blastp`, ...).
     pub program: &'static str,

@@ -124,6 +124,25 @@ The oracle is NCBI BLAST+ 2.17.0 `psiblast ... -num_threads 1`.
   subject and letters 101-192 with a `W` after letter 132 (with `-evalue 1e-10`, the two HSPs order their shared
   segments in two ways), `tk195` letters 195-313 (at `-num_iterations 2`, round 2's two HSPs leave a segment's
   start behind its row's end when NCBI orders the segments: NCBI reads past the row's end, `CObject is corrupted`).
+- `ps8b_tk30.faa` (line PS, PS8b): letters 1-30 of `tk.faa` (one place of `tests/fixtures/phi/ploop.pat`), the query of
+  rows `db.phi.b.tk30.*` against `tests/db_search/ps8b_qid`: PHI-BLAST's rounds in outfmt 11, whose archive of round 2
+  stays under 64 KB.
+- `ps8b_q3_first.faa` (line PS, PS8b): the first query of `ps8_q3.faa` alone, NCBI's run of row
+  `db.phi.b.q3first.it2.6` that writes the rows LOSAT writes before its refusal of `db.phi.b.q3.it2.6` (NCBI crashes at
+  the second query of three).
+- `ps8b_o2.faa` and `ps8b_e_o2.faa` (line PS, PS8b fix round 1): RAS2 of *S. cerevisiae* with an `O` as its 201st
+  letter and a second place of `tests/fixtures/phi/ploop.pat` (two results of one PHI query, the first with the query's
+  message), and the same after a record without letters (`empty first`: each result carries the message of the
+  batch's record of its index), rows `db.phi.b.o2.5` and `db.phi.b.eo2.5`.
+- `ps8b_w1.faa` and `ps8b_w2.faa` (line PS, PS8b fix round 2): the first lines of `tk.faa` with a hyphen on line 3 (`w1`), and
+  two records, a hyphen on line 3 and a digit on line 7 (`w2`), so that the FASTA reader warns once for each query: the rows
+  `db.phi.b.w1.{5,0,it2.5}` and `db.phi.b.w2.{5,6}` pin the warnings' number and order in BLAST XML (outfmt 5) of one PHI round.
+- `ps8b_b1.faa` (line PS, PS8b fix round 4): `tk.faa` with a digit inserted on line 3 (the FASTA reader's warning of an
+  invalid residue), the query of rows `db.phi.b.x2.b1.it2.{15,16}` and `db.phi.b.x2.ws5.it2.15`: PHI-BLAST with rounds writes
+  the start of the JSON and XML2 documents before the warning, as NCBI does.
+- `tests/fixtures/phi/cpp.pat` (`C-P-P-G-G-G-E-P`) and `wlnaw.pat` (`W-L-N-A-W-S-K`) (line PS, PS8b fix round 3e): one place each
+  in `tests/db_search/ids/pdup_q.faa` and `tests/db_search/pdbchain/q_dualx.faa`, the PHI queries of rows `db.phi.b.pdb.*`
+  against `tests/db_search/pdbchain/pdbdual` and `pdbdualx`, whose subject's load throws (a duplicated pdb Seq-id).
 - `ps15b4_*.faa` (line PS, PS15b-4, rows `db.ps15b4.*` of psiblast's outfmt 13 to 16): `ps15b4_q3nh.faa`
   (`tk.faa`, a query without hits, `rnd.faa`), `ps15b4_esc.faa` (`tk.faa`'s letters with the title
   `a "quoted" \back & <lt> title`, the escapes of XML2 and JSON), `ps15b4_phi_two.faa` (`tk.faa` and BDT63550.1 of

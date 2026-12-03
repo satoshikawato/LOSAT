@@ -155,6 +155,9 @@ mod database;
 // not run (line RG item D5b).
 #[path = "mb_index.rs"]
 mod mb_index;
+// The index files that the loader reads, which `-logfile` must not name (`report::log_inputs`,
+// line WQA D26).
+pub(crate) use mb_index::{index_volume_names, old_style_names, volume_super_header};
 // The search of a query batch with a MegaBLAST database index (`-use_index true`): the index's
 // seeds and the indexed word finder (line RG item D5b-2).
 #[path = "mb_index_seeds.rs"]
@@ -4883,7 +4886,7 @@ struct BlastnReportInputs<'a> {
     database_loads: &'a crate::report::db_subject::HitLoads,
     /// The query Bioseqs that NCBI's scope finds for the reported sequences of a database search
     /// (`report::query_bioseq`), by the report's query and the ordinal id.
-    database_seen: crate::report::query_bioseq::SeenFrom<'a>,
+    database_seen: crate::report::query_bioseq::FoundFrom<'a>,
     /// The sources from which NCBI makes the empty stored titles of the other reported sequences
     /// of a database search, by rank (`database::ReportedSubjects::sources`; empty without them
     /// and for a subject set).
@@ -6750,7 +6753,9 @@ fn search_cli(
         .with_parse_deflines(args.parse_deflines)
         .with_strand(&args.strand);
     let mut query_source = FastaInputSource::from_file(query_file, query_config);
-    query_source.set_id_scope(args.id_scope.clone());
+    if subjects.is_some() {
+        query_source.set_id_scope(args.id_scope.clone());
+    }
     if !shared_standard_input && query_source.stream_is_empty() {
         outputs.diagnostics.write_all(
             format!("Warning: [{}] Query is Empty!\n", args.app().ncbi_name()).as_bytes(),
@@ -8458,6 +8463,7 @@ fn blastn_query_scopes(
             .with_query_range(query_range)
             .with_strand(QueryStrand::from_option(&args.strand))
             .with_query_masks(args.query_masks())
+            .with_id_scope(subject_records.then(|| args.id_scope.clone()).flatten())
     })
 }
 
@@ -8475,6 +8481,44 @@ fn batch_search_start(source: SubjectSource<'_>, searched: &Result<QueryBatch>) 
         }
         SubjectSource::Prepared(_) => Posts::new(),
     }
+}
+
+/// Reported `(query, oid, ranges, false)` entries of `batch_hit_lists` (starting at `start`) for
+/// `common::database::refuse_reported_ids_of_queries`.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:283-293
+fn batch_reported_subjects(
+    batch_hit_lists: &[Option<BlastnHitList>],
+    start: usize,
+) -> impl Iterator<
+    Item = (
+        usize,
+        u32,
+        impl Fn() -> Vec<std::ops::Range<usize>> + '_,
+        bool,
+    ),
+> + '_ {
+    batch_hit_lists
+        .iter()
+        .enumerate()
+        .flat_map(move |(query, hit_list)| {
+            hit_list.iter().flat_map(move |hit_list| {
+                let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
+                hit_list.hsplist_array[..count].iter().map(move |hsp_list| {
+                    let ranges = move || {
+                        hsp_list
+                            .hsps
+                            .iter()
+                            .map(|hsp| {
+                                hsp.s_start.min(hsp.s_end).saturating_sub(1)
+                                    ..hsp.s_start.max(hsp.s_end)
+                            })
+                            .collect()
+                    };
+                    (start + query, hsp_list.oid, ranges, false)
+                })
+            })
+        })
 }
 
 /// Searches the queries in NCBI's query batches and writes the results of all of them.
@@ -8550,7 +8594,7 @@ fn run_in_pool(
     let mut query_scopes = blastn_query_scopes(&args, &queries, subject_records, xml);
     // The query Bioseqs that NCBI's scope finds for reported sequences (`report::query_bioseq`),
     // noted at each batch's refusal of a sequence with the id of a query of its scope (below).
-    let mut query_bioseqs = crate::report::query_bioseq::QueryBioseqs::default();
+    let mut query_bioseqs = crate::report::query_bioseq::FoundShown::default();
     let intro = blastn_intro(&args);
     // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:258-261
     // NCBI writes the outfmt 0 prolog before it reads the first query batch, and its stream
@@ -8892,9 +8936,10 @@ fn run_in_pool(
         // (Round 4 refused after the search, and wrote the batch's request.)
         let mut scope_refusal = None;
         if let Some(scopes) = query_scopes.as_mut() {
-            if let Err(refusal) = scopes.add_batch(
+            if let Err(refusal) = scopes.add_batch_with_prior(
                 batch_records.input(),
                 &query_input.skipped[input_start..input_end],
+                queries.input_before(input_start),
                 start,
             ) {
                 scope_refusal = Some(refusal);
@@ -9415,7 +9460,7 @@ fn run_in_pool(
                 )
             };
             let run = crate::report::query_bioseq::SeenRun {
-                shows: writers.shows_shown() && !ranged && !database.loads_write_texts(),
+                shows: writers.shows_shown() && !ranged,
                 // The batch's searched queries: the scope's span (`QueryScopes::span_of`).
                 known: start..match query_scopes.as_ref() {
                     Some(scopes) if scopes.span_of(start).end != usize::MAX => {
@@ -9427,11 +9472,14 @@ fn run_in_pool(
                 protein: false,
                 writers: Some(&writers),
                 taxdb: database.taxdb_found(),
+                // The walk leaves a found sequence out (`CallReads::found`).
+                loads_found: false,
                 load_texts: database.loads_write_texts(),
                 found: &found,
             };
             // Without `-parse_deflines`, the generated ids of the batch's input records, in outfmt
-            // 5 those of the whole run (of a stream of records by their numbers, `Query_N`).
+            // 5 those of the whole run (of a stream of records by their numbers, `Query_N`), of
+            // which the scope at the batch's prefetch holds those up to the batch's last record.
             let generated = || batch_scope(usize::MAX);
             let later = (xml && !matches!(queries, x_query_stream::Queries::Records { .. }))
                 .then(|| 1..queries.total_input_records().map_or(usize::MAX, |n| n + 1));
@@ -9439,30 +9487,11 @@ fn run_in_pool(
                 query_scopes.as_ref(),
                 &generated,
                 later,
+                input_end,
             );
             let refused = crate::algorithm::common::database::refuse_reported_ids_of_queries(
                 &titles,
-                batch_hit_lists
-                    .iter()
-                    .enumerate()
-                    .flat_map(|(query, hit_list)| {
-                        hit_list.iter().flat_map(move |hit_list| {
-                            let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
-                            hit_list.hsplist_array[..count].iter().map(move |hsp_list| {
-                                let ranges = move || {
-                                    hsp_list
-                                        .hsps
-                                        .iter()
-                                        .map(|hsp| {
-                                            hsp.s_start.min(hsp.s_end).saturating_sub(1)
-                                                ..hsp.s_start.max(hsp.s_end)
-                                        })
-                                        .collect()
-                                };
-                                (start + query, hsp_list.oid, ranges, false)
-                            })
-                        })
-                    }),
+                batch_reported_subjects(&batch_hit_lists, start),
                 database.oid_map(),
                 &batch_queries,
                 database::parsed_shown(&output_formats),
@@ -9516,13 +9545,16 @@ fn run_in_pool(
             // NCBI's scope at the batch's prefetch (`shared::PrefetchQueries`), made only where it
             // stops (both forms of the prefetch below): `batch_scope` up to the batch's last
             // record (outfmt 5 keeps the records read before the search, or `xml_scope` where
-            // the records are read batch by batch, as `query_scopes` above).
+            // the records are read batch by batch, as `query_scopes` above). A subject that it
+            // finds as a query (`query_bioseqs`, by the run's searched query) is neither looked up
+            // nor loaded there.
             let scope = || batch_scope(input_end);
             let prefetch_queries =
                 crate::algorithm::common::database::PrefetchQueries::new(start, &scope)
                     .where_reports_unchanged_by_load_throws(
                         database::reports_unchanged_by_load_throws(&output_formats),
-                    );
+                    )
+                    .finding(query_bioseqs.numbered_from(0), start..end);
             let prefetch = if run_loads.ended() {
                 None
             } else if output_formats
@@ -9561,6 +9593,7 @@ fn run_in_pool(
                     database,
                     titles: &titles,
                     run: &run_loads,
+                    seen: query_bioseqs.numbered_from(0),
                     places: first_report
                         .is_some_and(crate::blastinput::app::ReportFormat::places_subject_reads),
                     rows,
@@ -9669,7 +9702,11 @@ fn run_in_pool(
                     };
                 let prefetch = prefetch.and_then(|posts| {
                     if !read.one_by_one {
-                        fetches.rows_open(&batch_hit_lists, None)?;
+                        // Not a subject that the batch's scope finds as a query, which the
+                        // prefetch left out and whose row looks nothing up.
+                        fetches.rows_open(&batch_hit_lists, |hsp_list| {
+                            !prefetch_queries.finds(hsp_list.oid)
+                        })?;
                     } else if taxdb_found || database.db.scope_utf8_seen() {
                         // Else the reports' fetches look nothing up nor post a warning.
                         let reads_slice: &mut [QueryReads] = if stream.acting() {
@@ -10218,7 +10255,7 @@ struct ReportSubjects<'a> {
     titles: &'a database::DatabaseTitles,
     /// The query Bioseqs that NCBI's scope finds for reported sequences, by the run's searched
     /// query (`report::query_bioseq`).
-    seen: &'a crate::report::query_bioseq::QueryBioseqs,
+    seen: &'a crate::report::query_bioseq::FoundShown,
 }
 
 /// Writes the reports of `query_records` (the queries of the batches searched), with

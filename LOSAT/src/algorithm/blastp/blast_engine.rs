@@ -5866,7 +5866,7 @@ fn xinclude_format(
 /// only (DW-17), so LOSAT's BLASTP keeps the rejection.
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:4092-4095
-fn check_shown_subject_titles(
+pub(crate) fn check_shown_subject_titles(
     shown: impl IntoIterator<Item = usize>,
     subject_records: &[FastaRecord],
 ) -> Result<()> {
@@ -5878,7 +5878,13 @@ fn check_shown_subject_titles(
         });
         if reads_past_end {
             bail!(
-                "subject record {} has a title of punctuation that NCBI BLAST+'s x_CleanAndCompress reads past the end of (NCBI BLAST+ 2.17.0 crashes in outfmt 0); this is not supported by LOSAT's BLASTP",
+                concat!(
+                    "subject record {} has a title ",
+                    crate::report::defline::punctuation_title!(
+                        "NCBI BLAST+ 2.17.0 crashes in outfmt 0"
+                    ),
+                    "; this is not supported by LOSAT's BLASTP"
+                ),
                 index + 1
             );
         }
@@ -5994,7 +6000,19 @@ impl<'a> BlastpSubjectSource<'a> {
                     )
                 }),
             Self::Database(database) => {
-                let longest = database.seqdb().max_length() as usize;
+                let db = database.seqdb();
+                // A volume whose longest length lies past NCBI's mapping of its index file
+                // (`SeqDb::max_length`) has its offset arrays past it too: none of its sequences
+                // is searched (their reads are refused), so the other volumes' longest decides
+                // (as `SeqDb::max_length`, an `int` per volume). NCBI BLAST+ 2.17.0 `-ungapped`
+                // on such a volume of one page writes what it writes for one whose arrays alone
+                // pass the page (line RG item T8t).
+                let longest = db.max_length().unwrap_or_else(|_| {
+                    db.volumes()
+                        .iter()
+                        .filter_map(|volume| volume.index().max_length().ok())
+                        .fold(0, |max, longest| max.max(longest as i32)) as u64
+                }) as usize;
                 (longest > crate::core::subject_split::MAX_DBSEQ_LEN)
                     .then(|| ("a database sequence".to_string(), longest))
             }
@@ -10415,6 +10433,9 @@ fn resolve_seen_queries(
         protein: true,
         writers: None,
         taxdb: false,
+        // A next or saved PSSM reads a found sequence after the round's report (X7-2d); `shows`
+        // is then false.
+        loads_found: psi_reads,
         load_texts: true,
         // `-parse_deflines` ids only: the generated ids are `report_prep`'s.
         found: crate::report::query_bioseq::NOT_COMPARED,
@@ -11551,8 +11572,7 @@ fn prefetch_call<'a>(
         &args,
         &requested_formats,
         reports,
-        ranges.query_input.range_length.is_none()
-            && database.is_some_and(|database| !database.loads_write_texts()),
+        ranges.query_input.range_length.is_none(),
     )?;
     report_prep::note_generated_ids(
         listed_titles.as_mut(),

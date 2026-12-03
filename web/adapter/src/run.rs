@@ -690,7 +690,8 @@ struct SearchRunFiles {
 /// - `read`: with `-db`, the list files of its filters (`-gilist`, `-negative_gilist`,
 ///   `-ipglist`, `-negative_ipglist`, `-seqidlist`, `-negative_seqidlist`, `-taxidlist`,
 ///   `-negative_taxidlist`), the database lookup files (`search_database_read_files`, including
-///   BLASTN's `-filtering_db` even with `-subject`) and taxonomy lookup files, kept apart from
+///   BLASTN's `-filtering_db` even with `-subject`, and with `-import_search_strategy` the
+///   databases that the import's arguments name) and taxonomy lookup files, kept apart from
 ///   `registered` so a missing file does not make its parent folders present.
 ///
 /// With `-import_search_strategy NAME` (line RG-F item F2f), `read` holds only the inputs that the
@@ -3546,8 +3547,9 @@ mod tests {
         assert_eq!(
             error("6", dup, good),
             "two query records have the Seq-id lcl|a under -parse_deflines in one query batch, or \
-             in any with -subject or outfmt 5 (NCBI BLAST+'s scope holds both and searches the \
-             letters of the first for both); this is not supported by LOSAT's BLASTN"
+             in any with -subject or outfmt 5, but other letters or another defline (NCBI BLAST+'s \
+             scope holds both and searches the letters of the first for both); this is not \
+             supported by LOSAT's BLASTN"
         );
         assert_eq!(error("6", good, dup), dup_subject);
         assert_eq!(error("6", gap, dup), dup_subject);
@@ -3669,8 +3671,9 @@ mod tests {
         );
         // Two records of one id in batch 1 end the run there, before the reading of batch 2 meets
         // the refused database-ordinal id, as on the CLI.
+        // The second `q1` has another defline: a record repeated as written is searched as read.
         let mut dup_names = names.clone();
-        dup_names[1] = "q1";
+        dup_names[1] = "q1 other";
         let mut dup = fasta(&dup_names);
         dup.extend_from_slice(&fasta(&["gnl|BL_ORD_ID|1"]));
         let (result, _) = registered_run(&parse, &dup, &subject).unwrap();

@@ -5,7 +5,7 @@
 
 use std::path::PathBuf;
 
-use super::super::{SeqDb, SeqDbError, SeqType};
+use super::super::{DbUse, SeqDb, SeqDbError, SeqType};
 
 fn fixtures() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/oidmask")
@@ -348,11 +348,11 @@ fn database_lookup_files_collects_alias_index_group_and_existing_dblist() {
     use super::database_lookup_files;
     // Plain nucleotide and protein names yield group alias + alias + index in lookup order.
     assert_eq!(
-        database_lookup_files(b"x", SeqType::Nucleotide, None),
+        database_lookup_files(b"x", SeqType::Nucleotide, None, DbUse::of_program("blastn")),
         vec![b"index.alx".to_vec(), b"x.nal".to_vec(), b"x.nin".to_vec()]
     );
     assert_eq!(
-        database_lookup_files(b"p5", SeqType::Protein, None),
+        database_lookup_files(b"p5", SeqType::Protein, None, DbUse::of_program("blastn")),
         vec![
             b"index.alx".to_vec(),
             b"p5.pal".to_vec(),
@@ -362,7 +362,12 @@ fn database_lookup_files_collects_alias_index_group_and_existing_dblist() {
     // Multiple quoted names with spaces: stops at the first missing name (matching NCBI's
     // `resolve_in` short-circuit), and continues to the second name when the first exists.
     assert_eq!(
-        database_lookup_files(b"\"sub dir/x1\" x2", SeqType::Nucleotide, None),
+        database_lookup_files(
+            b"\"sub dir/x1\" x2",
+            SeqType::Nucleotide,
+            None,
+            DbUse::of_program("blastn")
+        ),
         vec![
             b"sub dir/index.alx".to_vec(),
             b"sub dir/x1.nal".to_vec(),
@@ -374,7 +379,12 @@ fn database_lookup_files_collects_alias_index_group_and_existing_dblist() {
     std::fs::create_dir_all(&sub).unwrap();
     std::fs::write(sub.join("x1.nin"), b"x").unwrap();
     let quoted_arg = format!("\"{}\" x2", sub.join("x1").display());
-    let quoted_got = database_lookup_files(quoted_arg.as_bytes(), SeqType::Nucleotide, None);
+    let quoted_got = database_lookup_files(
+        quoted_arg.as_bytes(),
+        SeqType::Nucleotide,
+        None,
+        DbUse::of_program("blastn"),
+    );
     assert!(quoted_got.iter().any(|p| p == b"x2.nal"), "{quoted_got:?}");
     assert!(quoted_got.iter().any(|p| p == b"x2.nin"), "{quoted_got:?}");
     // Existing alias file expands DBLIST and stops on mutual recursion (before `compute_masks`
@@ -392,6 +402,7 @@ fn database_lookup_files_collects_alias_index_group_and_existing_dblist() {
         base.as_os_str().as_encoded_bytes(),
         SeqType::Nucleotide,
         None,
+        DbUse::of_program("blastn"),
     );
     let has = |list: &[Vec<u8>], path: &std::path::Path| {
         let want = path.as_os_str().as_encoded_bytes();
@@ -421,6 +432,7 @@ fn database_lookup_files_collects_alias_index_group_and_existing_dblist() {
             mask_dir.join(alias_name).as_os_str().as_encoded_bytes(),
             SeqType::Nucleotide,
             Some(vol_dir.as_os_str().as_encoded_bytes()),
+            DbUse::of_program("blastn"),
         )
     };
     let got_m = lookup_mask("m");
@@ -461,6 +473,7 @@ fn database_lookup_files_collects_alias_index_group_and_existing_dblist() {
         b"a",
         SeqType::Protein,
         Some(b_dbs.as_os_str().as_encoded_bytes()),
+        DbUse::of_program("blastn"),
     );
     assert!(
         got_b.iter().any(|p| p == b"v1.pin"),
@@ -479,10 +492,670 @@ fn database_lookup_files_collects_alias_index_group_and_existing_dblist() {
         case_c.join("a").as_os_str().as_encoded_bytes(),
         SeqType::Protein,
         Some(c_dbs.as_os_str().as_encoded_bytes()),
+        DbUse::of_program("blastn"),
     );
     assert!(has(&got_c, &c_dbs.join("sub.pal")), "{got_c:?}");
     assert!(has(&got_c, &c_dbs.join("v1.pal")), "{got_c:?}");
     assert!(has(&got_c, &c_dbs.join("v1.pin")), "{got_c:?}");
+}
+
+// Line WQA D26: LOSAT Web's files of a database are those that the command line refuses
+// (`SeqDb::read_paths`): besides the lookup candidates and the alias lists, each volume's
+// component files (missing ones too) and the `MASKLIST` GI-mask files; the `OIDLIST` path beside
+// the first volume only where the one beside the alias file is not a file.
+#[test]
+fn database_lookup_files_hold_the_volume_and_gi_mask_files() {
+    use super::database_lookup_files;
+    let dir = crate::utils::test_dir::TempDir::unique("losat-d26-lookup-files");
+    let vols = dir.join("vols");
+    std::fs::create_dir_all(&vols).unwrap();
+    for ext in ["nin", "nhr", "nsq"] {
+        std::fs::write(vols.join(format!("v.{ext}")), b"x").unwrap();
+    }
+    std::fs::write(dir.join("o.msk"), b"x").unwrap();
+    std::fs::write(
+        dir.join("m.nal"),
+        format!(
+            "TITLE m\nDBLIST v\nOIDLIST o.msk\nMASKLIST {}\n",
+            dir.join("mk").display()
+        ),
+    )
+    .unwrap();
+    let m_path = dir.join("m");
+    let m_bytes = m_path.as_os_str().as_encoded_bytes();
+    let vols_bytes = vols.as_os_str().as_encoded_bytes();
+    let got = database_lookup_files(m_bytes, SeqType::Nucleotide, Some(vols_bytes), DbUse::TOOL);
+    let has = |path: &std::path::Path| {
+        let want = path.as_os_str().as_encoded_bytes();
+        got.iter().any(|p| p.as_slice() == want)
+    };
+    for file in [
+        dir.join("m.nal"),
+        dir.join("o.msk"),
+        dir.join("index.alx"),
+        vols.join("v.nin"),
+        vols.join("v.nsq"),
+        vols.join("v.nog"),
+        vols.join("v.ndb"),
+        dir.join("mk.gni"),
+        dir.join("mk.gno"),
+    ] {
+        assert!(has(&file), "{} in {got:?}", file.display());
+    }
+    for file in [vols.join("o.msk"), dir.join("mk.gnd"), vols.join("v.pin")] {
+        assert!(!has(&file), "{} in {got:?}", file.display());
+    }
+    // The files whose presence the resolution checks come apart from those of what it found
+    // (`windowmasker -out` counts only the former).
+    let split = super::database_files(m_bytes, SeqType::Nucleotide, Some(vols_bytes), DbUse::TOOL);
+    let within = |files: &[Vec<u8>], path: std::path::PathBuf| {
+        files
+            .iter()
+            .any(|p| p.as_slice() == path.as_os_str().as_encoded_bytes())
+    };
+    for file in [dir.join("m.nal"), dir.join("o.msk"), dir.join("index.alx")] {
+        assert!(within(&split.looked_up, file.clone()), "{}", file.display());
+        assert!(!within(&split.found, file.clone()), "{}", file.display());
+    }
+    for file in [vols.join("v.nog"), vols.join("v.ndb"), dir.join("mk.gni")] {
+        assert!(within(&split.found, file.clone()), "{}", file.display());
+        assert!(
+            !within(&split.looked_up, file.clone()),
+            "{}",
+            file.display()
+        );
+    }
+    assert_eq!(split.looked_up.len() + split.found.len(), got.len());
+}
+
+// Line WQA D26 rounds 1 and 2: the files of a database that a run can open follow its program and
+// its options (`DbUse`): a search of the sequences opens the volume's index, header and sequence
+// files, the LMDB file and the id indexes that the volume has (string, GI and trace ids: which of
+// them it opens depends on the ids of its hits, part 2, R4); the LMDB lookup files of an id list or
+// a taxonomy filter only with that option, the IPG index only with an IPG list, the column files
+// and GI-mask files only with a mask option, the RPS files only for the RPS searches; a name that
+// none of these can open is not a file the run reads. The volumes here are no real volumes: their
+// index files do not read, so the LMDB names beside them are counted (`SeqDb::volume_lmdb_file`).
+#[test]
+fn database_files_follow_what_the_run_asks_for() {
+    use super::database_lookup_files;
+    let dir = crate::utils::test_dir::TempDir::unique("losat-d26-use");
+    for ext in ["nin", "nhr", "nsq", "naa"] {
+        std::fs::write(dir.join(format!("v.{ext}")), b"x").unwrap();
+    }
+    for ext in ["pin", "phr", "psq"] {
+        std::fs::write(dir.join(format!("w.{ext}")), b"x").unwrap();
+    }
+    std::fs::write(
+        dir.join("m.nal"),
+        format!("TITLE m\nDBLIST v\nMASKLIST {}\n", dir.join("mk").display()),
+    )
+    .unwrap();
+    let files = |name: &[u8], seqtype: SeqType, db_use: DbUse| -> Vec<String> {
+        let base = dir.as_os_str().as_encoded_bytes();
+        let name = [base, b"/", name].concat();
+        database_lookup_files(&name, seqtype, Some(base), db_use)
+            .iter()
+            .map(|file| {
+                let file = String::from_utf8_lossy(file).into_owned();
+                file.strip_prefix(&format!("{}/", dir.display()))
+                    .map_or(file.clone(), str::to_string)
+            })
+            .collect()
+    };
+    let with = |option: &str| {
+        let mut db_use = DbUse::of_program("blastn");
+        db_use.note_option(option, None);
+        db_use
+    };
+    let has = |files: &[String], name: &str| files.iter().any(|file| file == name);
+    // The plain search.
+    let plain = files(b"m", SeqType::Nucleotide, DbUse::of_program("blastn"));
+    for name in ["m.nal", "v.nin", "v.nhr", "v.nsq", "v.ndb"] {
+        assert!(has(&plain, name), "{name} in {plain:?}");
+    }
+    for name in [
+        "mk.gni", "mk.gno", "v.nog", "v.naa", "v.nba", "v.npi", "v.nos", "v.nto", "v.njs", "v.nhd",
+        "v.pin", "v.rps", "m.njs", "m.ndb", "v.nsi", "v.nsd", "v.nni", "v.nnd", "v.nti", "v.ntd",
+    ] {
+        assert!(!has(&plain, name), "{name} in {plain:?}");
+    }
+    // The lookups of a search's hits open the id indexes that a volume has (traced): its string
+    // index and its GI index, and the trace-id index where the volume has a string index too,
+    // since a trace id of the string index is looked up in the trace-id index first.
+    for (base, exts) in [("x", ["nsi", "nsd"]), ("y", ["nni", "nnd"])] {
+        for ext in ["nin", "nhr", "nsq"].into_iter().chain(exts) {
+            std::fs::write(dir.join(format!("{base}.{ext}")), b"x").unwrap();
+        }
+    }
+    let strings = files(b"x", SeqType::Nucleotide, DbUse::of_program("blastn"));
+    for name in ["x.nsi", "x.nsd", "x.nti", "x.ntd"] {
+        assert!(has(&strings, name), "{name} in {strings:?}");
+    }
+    assert!(
+        !has(&strings, "x.nni") && !has(&strings, "x.nnd"),
+        "{strings:?}"
+    );
+    let gis = files(b"y", SeqType::Nucleotide, DbUse::of_program("blastn"));
+    assert!(has(&gis, "y.nni") && has(&gis, "y.nnd"), "{gis:?}");
+    for name in ["y.nsi", "y.nsd", "y.nti", "y.ntd"] {
+        assert!(!has(&gis, name), "{name} in {gis:?}");
+    }
+    // A mask option (R-D26r3 M1, traced): the masks of a database whose alias files name GI
+    // masks are those GI-mask files and the GI of each OID (`.nog`), never its volumes' columns;
+    // the masks of any other database are its volumes' columns (the data files only where the
+    // column's index file exists), never the `.nog`.
+    for option in ["db_soft_mask", "db_hard_mask"] {
+        let masked = files(b"m", SeqType::Nucleotide, with(option));
+        for name in ["mk.gni", "mk.gno", "v.nog"] {
+            assert!(has(&masked, name), "{option}: {name} in {masked:?}");
+        }
+        for name in ["v.naa", "v.nab", "v.nba", "v.nbb", "v.npi", "v.nos"] {
+            assert!(!has(&masked, name), "{option}: {name} in {masked:?}");
+        }
+        let columns = files(b"v", SeqType::Nucleotide, with(option));
+        for name in ["v.naa", "v.nab", "v.nac", "v.nba", "v.nza"] {
+            assert!(has(&columns, name), "{option}: {name} in {columns:?}");
+        }
+        for name in ["v.nbb", "v.nbc", "v.nog", "mk.gni", "v.npi", "v.nos"] {
+            assert!(!has(&columns, name), "{option}: {name} in {columns:?}");
+        }
+    }
+    // An imported search strategy may hold any of the options, so it asks for all of them.
+    let imported = files(b"m", SeqType::Nucleotide, with("import_search_strategy"));
+    for name in ["mk.gni", "v.nog", "v.nnd", "v.nos", "v.nto", "v.nti"] {
+        assert!(has(&imported, name), "{name} in {imported:?}");
+    }
+    assert!(!has(&imported, "v.naa"), "{imported:?}");
+    let imported = files(b"v", SeqType::Nucleotide, with("import_search_strategy"));
+    assert!(
+        has(&imported, "v.naa") && !has(&imported, "v.nog"),
+        "{imported:?}"
+    );
+    // An id list or a taxonomy filter: the lookup files of its kind, not the masks nor the
+    // lookup files of another kind.
+    for (option, asked, others) in [
+        (
+            "gilist",
+            &["v.nni", "v.nnd"][..],
+            &["v.nos", "v.nto", "v.npi"][..],
+        ),
+        ("negative_gilist", &["v.nni", "v.nnd"], &["v.nos", "v.nto"]),
+        ("ipglist", &["v.npi", "v.npd"], &["v.nos", "v.nto"]),
+        (
+            "seqidlist",
+            &["v.nos", "v.nti", "v.ntd"],
+            &["v.nto", "v.ntf"],
+        ),
+        (
+            "negative_seqidlist",
+            &["v.nos", "v.nti", "v.ntd"],
+            &["v.nto"],
+        ),
+        ("taxids", &["v.not", "v.ntf", "v.nto"], &["v.nos", "v.npi"]),
+        ("negative_taxids", &["v.not", "v.ntf", "v.nto"], &["v.nos"]),
+        ("taxidlist", &["v.not", "v.ntf", "v.nto"], &["v.nos"]),
+        (
+            "negative_taxidlist",
+            &["v.not", "v.ntf", "v.nto"],
+            &["v.nos"],
+        ),
+    ] {
+        let filtered = files(b"m", SeqType::Nucleotide, with(option));
+        for name in asked {
+            assert!(has(&filtered, name), "{option}: {name} in {filtered:?}");
+        }
+        for name in others
+            .iter()
+            .chain(&["mk.gni", "v.nog", "v.naa", "v.nhd", "v.njs"])
+        {
+            assert!(!has(&filtered, name), "{option}: {name} in {filtered:?}");
+        }
+    }
+    // The RPS files belong to the RPS searches only.
+    let prot_core = ["w.pin", "w.phr", "w.psq", "w.pdb"];
+    let blastp = files(b"w", SeqType::Protein, DbUse::of_program("blastp"));
+    let rps = files(b"w", SeqType::Protein, DbUse::of_program("rpsblast"));
+    for name in prot_core {
+        assert!(has(&blastp, name) && has(&rps, name), "{name}");
+    }
+    for name in ["w.rps", "w.loo", "w.aux", "w.freq"] {
+        assert!(!has(&blastp, name), "{name} in {blastp:?}");
+        assert!(has(&rps, name), "{name} in {rps:?}");
+    }
+    // blastdbcheck's `-cdd_delta` reads the RPS files and the two files of the CDD delta search
+    // (dev's #1660); without it, no RPS file.
+    let mut cdd_delta = DbUse::of_program("blastdbcheck");
+    cdd_delta.note_option("cdd_delta", None);
+    let checked = files(b"w", SeqType::Protein, cdd_delta);
+    let unchecked = files(b"w", SeqType::Protein, DbUse::of_program("blastdbcheck"));
+    for name in ["w.rps", "w.loo", "w.aux", "w.freq", "w.wcounts", "w.obsr"] {
+        assert!(has(&checked, name), "{name} in {checked:?}");
+        assert!(!has(&unchecked, name), "{name} in {unchecked:?}");
+    }
+    assert!(!has(&rps, "w.wcounts") && !has(&rps, "w.obsr"), "{rps:?}");
+    // rpsblast and rpstblastn open `.freq` only with composition-based statistics (R-D26r3 L1,
+    // traced): `-comp_based_stats 0` leaves it out, an imported strategy keeps it.
+    for program in ["rpsblast", "rpstblastn"] {
+        let mut no_cbs = DbUse::of_program(program);
+        no_cbs.note_option("comp_based_stats", Some(std::ffi::OsStr::new("0")));
+        let without = files(b"w", SeqType::Protein, no_cbs);
+        assert!(!has(&without, "w.freq"), "{program}: {without:?}");
+        for name in ["w.rps", "w.loo", "w.aux"] {
+            assert!(has(&without, name), "{program}: {name} in {without:?}");
+        }
+        let mut cbs = DbUse::of_program(program);
+        cbs.note_option("comp_based_stats", Some(std::ffi::OsStr::new("1")));
+        assert!(
+            has(&files(b"w", SeqType::Protein, cbs), "w.freq"),
+            "{program}"
+        );
+        no_cbs.note_option("import_search_strategy", None);
+        assert!(
+            has(&files(b"w", SeqType::Protein, no_cbs), "w.freq"),
+            "{program}"
+        );
+    }
+    // A tool that reads the sequences in OID order opens the alias files and each volume's
+    // index, header, sequence and LMDB files only (dev's WW4c runs dustmasker and segmasker in
+    // LOSAT Web); makeblastdb's copy and makembindex's `-db_mask` also open the masks.
+    for program in ["dustmasker", "windowmasker", "makembindex"] {
+        let reader = files(b"m", SeqType::Nucleotide, DbUse::of_program(program));
+        for name in ["m.nal", "v.nin", "v.nhr", "v.nsq", "v.ndb"] {
+            assert!(has(&reader, name), "{program}: {name} in {reader:?}");
+        }
+        for name in [
+            "v.nsi", "v.nsd", "v.nog", "v.naa", "mk.gni", "mk.gno", "v.nnd", "v.nti", "v.nos",
+            "v.nto", "v.nhd", "v.njs", "m.njs",
+        ] {
+            assert!(!has(&reader, name), "{program}: {name} in {reader:?}");
+        }
+    }
+    let mut db_mask = DbUse::of_program("makembindex");
+    db_mask.note_option("db_mask", None);
+    for (label, db_use) in [
+        ("makeblastdb", DbUse::of_program("makeblastdb")),
+        ("db_mask", db_mask),
+    ] {
+        let copy = files(b"m", SeqType::Nucleotide, db_use);
+        for name in [
+            "v.nin", "v.nhr", "v.nsq", "v.naa", "v.nab", "v.nba", "v.nog", "mk.gni", "mk.gno",
+        ] {
+            assert!(has(&copy, name), "{label}: {name} in {copy:?}");
+        }
+        for name in [
+            "v.nsi", "v.nsd", "v.nnd", "v.nos", "v.nto", "v.nhd", "v.njs", "m.njs",
+        ] {
+            assert!(!has(&copy, name), "{label}: {name} in {copy:?}");
+        }
+    }
+    let segmasker = files(b"w", SeqType::Protein, DbUse::of_program("segmasker"));
+    for name in prot_core {
+        assert!(has(&segmasker, name), "{name} in {segmasker:?}");
+    }
+    for name in ["w.psi", "w.psd", "w.pog", "w.rps"] {
+        assert!(!has(&segmasker, name), "{name} in {segmasker:?}");
+    }
+    // A tool that none of the others is may open all of them, but not the RPS files.
+    let tool = files(b"m", SeqType::Nucleotide, DbUse::TOOL);
+    for name in [
+        "v.nsi", "v.nog", "v.naa", "v.nnd", "v.nos", "v.nhd", "v.njs", "mk.gni", "m.njs",
+    ] {
+        assert!(has(&tool, name), "{name} in {tool:?}");
+    }
+}
+
+// A version 5 volume keeps its string ids, its trace ids among them, in its LMDB file (traced):
+// a run opens no string index of it, except a tool that opens every file, and the lookups of
+// its own ids no trace-id index; a list of trace ids still opens the trace-id index.
+#[test]
+fn version_5_volumes_look_string_ids_up_in_lmdb() {
+    use super::database_lookup_files;
+    let dir = crate::utils::test_dir::TempDir::unique("losat-d26-v5-ids");
+    let fixture =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/blast_formatter/in/db");
+    for ext in ["nin", "nhr", "nsq", "ndb", "nos", "not", "ntf", "nto"] {
+        std::fs::copy(
+            fixture.join(format!("s3gb.{ext}")),
+            dir.join(format!("s3gb.{ext}")),
+        )
+        .unwrap();
+    }
+    for ext in ["nsi", "nsd", "nti", "ntd"] {
+        std::fs::write(dir.join(format!("s3gb.{ext}")), b"x").unwrap();
+    }
+    let files = |db_use: DbUse| -> Vec<String> {
+        let base = dir.as_os_str().as_encoded_bytes();
+        let name = [base, b"/s3gb"].concat();
+        database_lookup_files(&name, SeqType::Nucleotide, Some(base), db_use)
+            .iter()
+            .map(|file| String::from_utf8_lossy(file).into_owned())
+            .filter_map(|file| {
+                file.strip_prefix(&format!("{}/", dir.display()))
+                    .map(str::to_string)
+            })
+            .collect()
+    };
+    let with = |option: &str| {
+        let mut db_use = DbUse::of_program("blastn");
+        db_use.note_option(option, Some(std::ffi::OsStr::new("list.txt")));
+        db_use
+    };
+    let has = |files: &[String], name: &str| files.iter().any(|file| file == name);
+    let plain = files(DbUse::of_program("blastn"));
+    assert!(
+        has(&plain, "s3gb.nin") && has(&plain, "s3gb.ndb"),
+        "{plain:?}"
+    );
+    for name in ["s3gb.nsi", "s3gb.nsd", "s3gb.nti", "s3gb.ntd"] {
+        assert!(!has(&plain, name), "{name} in {plain:?}");
+    }
+    let seqids = files(with("seqidlist"));
+    assert!(has(&seqids, "s3gb.nos"), "{seqids:?}");
+    assert!(!has(&seqids, "s3gb.nsi"), "{seqids:?}");
+    let mut trace_ids = DbUse::of_program("blastn");
+    trace_ids.note_list(crate::seqdb::id_list::IdListKind::Ti);
+    let trace_ids = files(trace_ids);
+    assert!(has(&trace_ids, "s3gb.nti"), "{trace_ids:?}");
+    assert!(!has(&trace_ids, "s3gb.nsi"), "{trace_ids:?}");
+    let tool = files(DbUse::TOOL);
+    assert!(has(&tool, "s3gb.nsi") && has(&tool, "s3gb.nti"), "{tool:?}");
+}
+
+#[test]
+fn each_tool_reads_what_its_options_ask_for() {
+    // R-D26r3 M1 (line WQA D26): the tools that look a database up by their options open what
+    // their options ask for, as traced (fix-d26/i26g/t1-t4), read by `log_inputs::db_use`.
+    use super::database_lookup_files;
+    let dir = crate::utils::test_dir::TempDir::unique("losat-d26-tools");
+    // `v` has a string index and a GI index: the lookups of the ids that its sequences hold
+    // (blastdbcheck, blast_formatter) open the id indexes that a volume has.
+    for ext in ["nin", "nhr", "nsq", "naa", "nsi", "nsd", "nni", "nnd"] {
+        std::fs::write(dir.join(format!("v.{ext}")), b"x").unwrap();
+    }
+    for ext in ["pin", "phr", "psq"] {
+        std::fs::write(dir.join(format!("w.{ext}")), b"x").unwrap();
+    }
+    std::fs::write(
+        dir.join("m.nal"),
+        format!("TITLE m\nDBLIST v\nMASKLIST {}\n", dir.join("mk").display()),
+    )
+    .unwrap();
+    let files = |name: &[u8], seqtype: SeqType, db_use: DbUse| -> Vec<String> {
+        let base = dir.as_os_str().as_encoded_bytes();
+        let name = [base, b"/", name].concat();
+        database_lookup_files(&name, seqtype, Some(base), db_use)
+            .iter()
+            .map(|file| {
+                let file = String::from_utf8_lossy(file).into_owned();
+                file.strip_prefix(&format!("{}/", dir.display()))
+                    .map_or(file.clone(), str::to_string)
+            })
+            .collect()
+    };
+    let run = |program: &str, words: &str, name: &str| -> Vec<String> {
+        let words: Vec<&str> = words.split(' ').filter(|word| !word.is_empty()).collect();
+        let seqtype = if name == "w" {
+            SeqType::Protein
+        } else {
+            SeqType::Nucleotide
+        };
+        let db_use = crate::report::log_inputs::db_use(program, &words);
+        files(name.as_bytes(), seqtype, db_use)
+    };
+    let check = |program: &str, words: &str, name: &str, read: &[&str], unread: &[&str]| {
+        let opened = run(program, words, name);
+        for file in read {
+            assert!(
+                opened.iter().any(|f| f == file),
+                "{program} {words} on {name}: {file} not in {opened:?}"
+            );
+        }
+        for file in unread {
+            assert!(
+                !opened.iter().any(|f| f == file),
+                "{program} {words} on {name}: {file} in {opened:?}"
+            );
+        }
+    };
+    let ids = ["v.nsi", "v.nsd", "v.nni", "v.nnd", "v.nti", "v.ntd"];
+    let columns = ["v.naa", "v.nab", "v.nba"];
+    let gi_masks = ["mk.gni", "mk.gno", "v.nog"];
+    let taxids = ["v.ntf", "v.nto", "v.not"];
+    let every_kind = [&ids[..], &columns, &gi_masks, &taxids, &["v.npi", "v.nos"]].concat();
+
+    // blastdbcmd: the retrieval reads what its -outfmt writes, the lookups of its ids, and the
+    // masks that its -outfmt and -mask_sequence_with ask for.
+    let opening = ["m.nal", "v.nin", "v.ndb"];
+    check(
+        "blastdbcmd",
+        "-entry all",
+        "m",
+        &[&opening[..], &["v.nhr", "v.nsq"]].concat(),
+        &every_kind,
+    );
+    check(
+        "blastdbcmd",
+        "-db m",
+        "m",
+        &opening,
+        &[&every_kind[..], &["v.nhr", "v.nsq"]].concat(),
+    );
+    check(
+        "blastdbcmd",
+        "-entry all -outfmt %l",
+        "v",
+        &["v.nsq"],
+        &["v.nhr"],
+    );
+    check(
+        "blastdbcmd",
+        "-entry all -outfmt %l",
+        "w",
+        &["w.pin"],
+        &["w.psq", "w.phr"],
+    );
+    check(
+        "blastdbcmd",
+        "-entry all -outfmt %h",
+        "v",
+        &["v.nsq"],
+        &["v.nhr"],
+    );
+    check(
+        "blastdbcmd",
+        "-entry all -outfmt %a",
+        "v",
+        &["v.nhr"],
+        &["v.nsq"],
+    );
+    check("blastdbcmd", "-entry n3", "v", &ids, &taxids);
+    check("blastdbcmd", "-entry_batch b.txt", "v", &ids, &taxids);
+    check("blastdbcmd", "-ipg 7", "v", &["v.npi", "v.npd"], &ids);
+    check(
+        "blastdbcmd",
+        "-taxids 9606",
+        "v",
+        &["v.ntf", "v.nto"],
+        &["v.not", "v.nsi"],
+    );
+    check(
+        "blastdbcmd",
+        "-tax_info",
+        "v",
+        &["v.ntf"],
+        &["v.nto", "v.not", "v.nhr", "v.nsq"],
+    );
+    // -mask_sequence_with checks its id against the algorithms of a column database; it reads
+    // the masks where the format writes letters (FASTA, %s), not with %b.
+    let mask = "-mask_sequence_with 0";
+    check(
+        "blastdbcmd",
+        &format!("-entry all -outfmt %b {mask}"),
+        "m",
+        &["v.nhr", "v.nsq"],
+        &[&columns[..], &gi_masks].concat(),
+    );
+    check(
+        "blastdbcmd",
+        &format!("-entry all -outfmt %b {mask}"),
+        "v",
+        &columns,
+        &["v.nog"],
+    );
+    check(
+        "blastdbcmd",
+        &format!("-entry all -outfmt %s {mask}"),
+        "m",
+        &gi_masks,
+        &columns,
+    );
+    check(
+        "blastdbcmd",
+        &format!("-entry all {mask}"),
+        "v",
+        &columns,
+        &["v.nog"],
+    );
+    check(
+        "blastdbcmd",
+        "-entry all -outfmt %m",
+        "m",
+        &gi_masks,
+        &columns,
+    );
+    // -info reads the algorithms: the GI-mask files (no .nog), or the columns.
+    check(
+        "blastdbcmd",
+        "-info",
+        "m",
+        &["mk.gni", "mk.gno"],
+        &[&columns[..], &["v.nog", "v.nhr", "v.nsq"]].concat(),
+    );
+    check("blastdbcmd", "-info", "v", &columns, &["v.nog"]);
+    // NCBI's Run reads -info before -metadata and the retrieval.
+    check(
+        "blastdbcmd",
+        "-info -entry all -metadata",
+        "v",
+        &columns,
+        &["v.nhr", "v.nsq", "v.njs"],
+    );
+    // -metadata lists every file of each volume and the alias files' metadata, not the GI masks.
+    check(
+        "blastdbcmd",
+        "-metadata",
+        "m",
+        &["m.njs", "v.nhr", "v.nsq", "v.nsi", "v.naa", "v.nog"],
+        &["mk.gni", "v.ndb-lock"],
+    );
+
+    // blastdb_aliastool: the lookups of its lists' ids, and the lengths of the sequences.
+    check(
+        "blastdb_aliastool",
+        "-gilist g.txt -db v",
+        "v",
+        &["v.nni", "v.nnd", "v.nsq"],
+        &["v.nhr", "v.nsi", "v.ntf", "v.naa"],
+    );
+    check(
+        "blastdb_aliastool",
+        "-seqidlist s.txt -db v",
+        "v",
+        &["v.nsi", "v.nsd", "v.nsq"],
+        &["v.nhr", "v.nni", "v.naa"],
+    );
+    check(
+        "blastdb_aliastool",
+        "-taxidlist t.txt -db v",
+        "v",
+        &["v.ntf", "v.nto", "v.nsq"],
+        &["v.not", "v.nhr", "v.nni"],
+    );
+    check(
+        "blastdb_aliastool",
+        "-dblist v -out a",
+        "v",
+        &["v.nin"],
+        &[&every_kind[..], &["v.nhr", "v.nsq"]].concat(),
+    );
+
+    // blastdbcheck: the sequences and the lookups of their ids (-no_isam: none).
+    check(
+        "blastdbcheck",
+        "-db v",
+        "v",
+        &[&ids[..], &["v.nhr", "v.nsq"]].concat(),
+        &[&columns[..], &taxids].concat(),
+    );
+    check(
+        "blastdbcheck",
+        "-db v -no_isam",
+        "v",
+        &["v.nhr", "v.nsq"],
+        &[&ids[..], &columns].concat(),
+    );
+
+    // blast_formatter: the sequences and their lookups for the formats that show them, and what
+    // the archive's options ask (a taxid list, the filtering algorithm's descriptions).
+    let sequences = [&ids[..], &["v.nhr", "v.nsq"]].concat();
+    for outfmt in ["0", "4", "6", "7 qseqid", "10", "20"] {
+        check(
+            "blast_formatter",
+            &format!("-outfmt {outfmt}"),
+            "v",
+            &sequences,
+            &columns,
+        );
+    }
+    for outfmt in ["5", "8", "11", "12", "15"] {
+        check(
+            "blast_formatter",
+            &format!("-outfmt {outfmt}"),
+            "v",
+            &["v.nin"],
+            &sequences,
+        );
+    }
+    // A format of another program (`-outfmt 19`, igblastn's AIRR format) ends the run before the
+    // database opens (`formats_before_database`).
+    check(
+        "blast_formatter",
+        "-outfmt 19",
+        "v",
+        &[],
+        &[&["v.nin"][..], &sequences[..]].concat(),
+    );
+    check("blast_formatter", "", "v", &sequences, &columns);
+    let archived = |name: &str, taxid_list: bool, filtering: bool| {
+        let mut db_use = crate::report::log_inputs::db_use("blast_formatter", &["-outfmt", "8"]);
+        db_use.note_archive_options(taxid_list, filtering);
+        files(name.as_bytes(), SeqType::Nucleotide, db_use)
+    };
+    let plain = archived("m", false, false);
+    let filtered = archived("m", false, true);
+    let restricted = archived("v", true, false);
+    let columned = archived("v", false, true);
+    for file in ["mk.gni", "mk.gno"] {
+        assert!(
+            !plain.iter().any(|f| f == file) && filtered.iter().any(|f| f == file),
+            "{file}"
+        );
+    }
+    assert!(
+        !filtered.iter().any(|f| f == "v.nog" || f == "v.naa"),
+        "{filtered:?}"
+    );
+    assert!(columned.iter().any(|f| f == "v.naa"), "{columned:?}");
+    // The archive's taxid list reads the taxids of the database and the OIDs of each, not the
+    // taxids of each OID (traced).
+    for file in ["v.ntf", "v.nto"] {
+        assert!(
+            restricted.iter().any(|f| f == file),
+            "{file} not in {restricted:?}"
+        );
+    }
+    assert!(!restricted.iter().any(|f| f == "v.not"), "{restricted:?}");
 }
 
 #[test]
@@ -806,6 +1479,70 @@ fn emptied_seqidlist_clears_the_search_reads_failure_of_the_alias_gi_list() {
     assert!(db.volumes()[0].open_sequence_file().is_ok());
     db.set_mt_stop_at_negative(true);
     db.mt_check_scan_without_blocks().unwrap();
+}
+
+// Line WQA D26, review r6 L2: the `-logfile` check asks whether the run's write of its alias
+// file succeeds (`run_creates`): an existing regular file is opened to write as the run opens it,
+// on every system (WASI's `Permissions::readonly` is always false), and is left unchanged.
+#[test]
+fn run_creates_opens_an_existing_file_to_write_as_the_run_does() {
+    let dir = crate::utils::test_dir::temp_dir().join(format!(
+        "losat-run-creates-{}",
+        crate::utils::test_dir::process_id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (writable, read_only) = (dir.join("rw.nal"), dir.join("ro.nal"));
+    for file in [&writable, &read_only] {
+        std::fs::write(file, b"DBLIST v\n").unwrap();
+    }
+    // A file made by the superuser is the superuser's: its writes succeed whatever the mode.
+    #[cfg(unix)]
+    let root = std::os::unix::fs::MetadataExt::uid(&std::fs::metadata(&writable).unwrap()) == 0;
+    #[cfg(not(unix))]
+    let root = false;
+    let mut permissions = std::fs::metadata(&read_only).unwrap().permissions();
+    permissions.set_readonly(true);
+    std::fs::set_permissions(&read_only, permissions.clone()).unwrap();
+    let before = std::fs::metadata(&read_only).unwrap().modified().unwrap();
+    assert!(super::run_creates(&writable));
+    assert!(super::run_creates(&dir.join("new.nal")));
+    assert_eq!(super::run_creates(&read_only), root);
+    assert_eq!(std::fs::read(&read_only).unwrap(), b"DBLIST v\n");
+    assert_eq!(std::fs::read(&writable).unwrap(), b"DBLIST v\n");
+    assert_eq!(
+        std::fs::metadata(&read_only).unwrap().modified().unwrap(),
+        before
+    );
+    #[allow(clippy::permissions_set_readonly_false)]
+    permissions.set_readonly(false);
+    std::fs::set_permissions(&read_only, permissions).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // A folder that the process may not write: the run makes no new file in it.
+        let closed = dir.join("closed");
+        std::fs::create_dir(&closed).unwrap();
+        std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o555)).unwrap();
+        assert_eq!(super::run_creates(&closed.join("new.nal")), root);
+        std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    // A pipe is not opened here (the open would wait for a reader): the system is asked.
+    #[cfg(target_os = "linux")]
+    {
+        let fifo = dir.join("fifo.nal");
+        let mode = rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR;
+        rustix::fs::mkfifoat(rustix::fs::CWD, &fifo, mode).unwrap();
+        assert!(super::run_creates(&fifo));
+    }
+    // Review r7 L1: a file that the process may write by its mode, which the system does not let
+    // it open to write: the running executable (Linux: `ETXTBSY`, where access(2) says yes). The
+    // open with no write leaves it unchanged.
+    if let Ok(exe) = std::env::current_exe() {
+        let opens = std::fs::OpenOptions::new().write(true).open(&exe).is_ok();
+        assert_eq!(super::run_creates(&exe), opens, "{}", exe.display());
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 // Item O-4 of line RG-F3 (NCBI BLAST+ 2.17.0, probe O4): a `SEQIDLIST` token that NCBI's text

@@ -53,6 +53,12 @@ fn the_texts_are_losat_s() {
         "the database 'nt' of the BLAST archive cannot be opened here; NCBI BLAST+ then asks \
          NCBI's servers for its sequences, which is not supported by LOSAT's BLAST_FORMATTER"
     );
+    assert_eq!(
+        Refusal::NotInDatabase("nt".to_string()).reason(),
+        "a sequence id of the BLAST archive that its database 'nt' does not hold; NCBI BLAST+ \
+         then asks NCBI's servers for the sequence, which is not supported by LOSAT's \
+         BLAST_FORMATTER"
+    );
     // A refusal travels as an error to `catch_all`, which writes its reason.
     let error: anyhow::Error = Refusal::FatalMessage.into();
     assert_eq!(format!("{error:#}"), Refusal::FatalMessage.reason());

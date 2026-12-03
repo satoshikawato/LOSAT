@@ -625,15 +625,17 @@ fn the_texts_of_the_reports_reads_come_where_ncbi_reads_the_subjects() {
     }
 }
 
-// Line RG item X7-1r (NCBI 2.17.0, probe 2 of x71r, cells `*.o.one.bad.*`): a database sequence
-// with a taxid that NCBI's scope finds as the batch's query by its generated id (`x7r/r4ptaxo1`
-// and `x7r/r4ntaxo1`: lcl|Query_1, the query's copy, has taxid 9606, the other two sequences
-// none). NCBI loads nothing of it, so with the damaged `bad_magic` it writes no text of the
-// taxonomy database; LOSAT's batch prefetch leaves the sequence out
-// (`common::database::batch_prefetch_reading`) and writes its refusal alone (BLASTX, TBLASTX and
-// BLASTN wrote the database's text before it).
+// Line RG item X7-1r (NCBI 2.17.0, probe 2 of x71r, cells `*.o.one.bad.*`; X7-2a-2 review 1 S3,
+// probe_A_2 `n_ci.*`): a database sequence with a taxid that NCBI's scope finds as the batch's
+// query by its generated id (`x7r/r4ptaxo1` and `x7r/r4ntaxo1`: lcl|Query_1, the query's copy,
+// has taxid 9606, the other two sequences none). NCBI loads nothing of it, so with the damaged
+// `bad_magic` it writes no text of the taxonomy database: exit status 0, its rows
+// (`found.<program>.txt`), an empty standard error. BLASTP, TBLASTX and BLASTN write the same
+// (line RG item X7-2a-2: their prefetch leaves the found sequence out); BLASTX and TBLASTN, which
+// note no find for the prefetch (X7-4), still refuse it, with no text of the taxonomy database
+// before the refusal (`common::database::batch_prefetch_reading`).
 #[test]
-fn a_found_sequence_with_a_taxid_writes_no_text_before_the_refusal() {
+fn a_found_sequence_with_a_taxid_writes_no_text_of_the_taxonomy_database() {
     for (program, db, query) in [
         ("blastp", "r4ptaxo1", "r4qa.fa"),
         ("blastx", "r4ptaxo1", "r4nq.fa"),
@@ -677,12 +679,34 @@ fn a_found_sequence_with_a_taxid_writes_no_text_before_the_refusal() {
             .expect("run LOSAT CLI");
         std::fs::remove_dir_all(&home).unwrap();
         let stderr = String::from_utf8_lossy(&output.stderr);
-        assert_eq!(output.status.code(), Some(1), "{program}: {stderr}");
-        assert!(output.stdout.is_empty(), "{program}");
-        assert_eq!(stderr.lines().count(), 1, "{program}: {stderr}");
+        if matches!(program, "blastx" | "tblastn") {
+            assert_eq!(output.status.code(), Some(1), "{program}: {stderr}");
+            assert!(output.stdout.is_empty(), "{program}");
+            assert_eq!(stderr.lines().count(), 1, "{program}: {stderr}");
+            assert!(
+                stderr.contains("has the Seq-id lcl|Query_1"),
+                "{program}: {stderr}"
+            );
+            continue;
+        }
+        // NCBI's frozen bytes in LOSAT's words (`losat::wording`, AGENTS.md rule 8).
+        let expected = losat::wording::losat_output_bytes(
+            &std::fs::read(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("tests")
+                    .join("fixtures")
+                    .join("taxonomy_read_order")
+                    .join(format!("found.{program}.txt")),
+            )
+            .unwrap(),
+        )
+        .into_owned();
+        assert_eq!(output.status.code(), Some(0), "{program}: {stderr}");
+        assert!(stderr.is_empty(), "{program}: {stderr}");
         assert!(
-            stderr.contains("has the Seq-id lcl|Query_1"),
-            "{program}: {stderr}"
+            output.stdout == expected,
+            "{program}:\n{}",
+            String::from_utf8_lossy(&output.stdout)
         );
     }
 }

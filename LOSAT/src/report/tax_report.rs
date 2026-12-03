@@ -360,15 +360,32 @@ pub trait TaxSubjects {
     fn loads(&self, _subject: usize) -> bool {
         true
     }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:996-1034
+    /// Whether the walk of the definition lines of `subject` meets a line without a Seq-id
+    /// (`ParsedSubject::tax_walk_meets_lineless_line`): NCBI reads the subject again at its next
+    /// HSP (`organism_report`).
+    fn meets_lineless_line(&self, _subject: usize) -> bool {
+        false
+    }
+
+    /// Whether any subject in this table may satisfy `meets_lineless_line`.
+    ///
+    /// Defaults to `true` so implementations that only override `meets_lineless_line` stay
+    /// accurate; `SubjectTable` overrides this to avoid a per-HSP virtual call when no subject
+    /// has a definition line without a Seq-id.
+    fn may_have_lineless_line(&self) -> bool {
+        true
+    }
 }
 
 /// The subjects of one query's report where NCBI's scope finds a query's Bioseq for some of them
 /// (`report::query_bioseq`, `seen(subject)`): such a subject's one line is the query record's
-/// (`QueryBioseq::tax_deflines`), its read loads nothing and does not throw; its Seq-align id,
+/// (`FoundBioseq::tax_deflines`), its read loads nothing and does not throw; its Seq-align id,
 /// which `same` compares, and its name in LOSAT's refusals are its own.
 struct SeenSubjects<'s> {
     inner: &'s dyn TaxSubjects,
-    seen: &'s dyn Fn(usize) -> Option<&'s crate::report::query_bioseq::QueryBioseq>,
+    seen: &'s dyn Fn(usize) -> Option<&'s crate::report::shown_bioseq::FoundBioseq>,
 }
 
 impl TaxSubjects for SeenSubjects<'_> {
@@ -388,11 +405,19 @@ impl TaxSubjects for SeenSubjects<'_> {
     }
 
     fn throws(&self, subject: usize) -> bool {
-        (self.seen)(subject).is_none() && self.inner.throws(subject)
+        self.inner.throws(subject) && (self.seen)(subject).is_none()
     }
 
     fn loads(&self, subject: usize) -> bool {
         (self.seen)(subject).is_none() && self.inner.loads(subject)
+    }
+
+    fn meets_lineless_line(&self, subject: usize) -> bool {
+        self.inner.meets_lineless_line(subject) && (self.seen)(subject).is_none()
+    }
+
+    fn may_have_lineless_line(&self) -> bool {
+        self.inner.may_have_lineless_line()
     }
 }
 
@@ -521,6 +546,9 @@ pub struct SubjectTable<'p> {
     /// Whether every load of a database sequence that looks a positive taxid up throws
     /// (`with_loads_that_throw`).
     taxid_loads_throw: bool,
+    /// Whether any subject in `subjects` has a parsed walk that meets a definition line without a
+    /// Seq-id (`ParsedSubject::tax_walk_meets_lineless_line`).
+    any_lineless: bool,
     parsed: &'p [Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
     /// What the reports load of each subject (`db_subject::HitLoads`; `None`: every subject).
     loads: Option<&'p crate::report::db_subject::HitLoads>,
@@ -542,6 +570,7 @@ impl<'p> SubjectTable<'p> {
     ) -> Self {
         let mut subjects = std::collections::HashMap::new();
         let mut taxid_loads = std::collections::HashSet::new();
+        let mut any_lineless = false;
         for hsp in queries.iter().flat_map(|query| query.hsps.iter().flatten()) {
             subjects.entry(hsp.subject).or_insert_with(|| {
                 let source = TaxSource {
@@ -551,6 +580,11 @@ impl<'p> SubjectTable<'p> {
                 if source.looks_taxid_up() {
                     taxid_loads.insert(hsp.subject);
                 }
+                if source.parsed.is_some_and(
+                    crate::report::db_subject::ParsedSubject::tax_walk_meets_lineless_line,
+                ) {
+                    any_lineless = true;
+                }
                 (source.deflines(protein), source.name())
             });
         }
@@ -558,6 +592,7 @@ impl<'p> SubjectTable<'p> {
             subjects,
             taxid_loads,
             taxid_loads_throw: false,
+            any_lineless,
             parsed,
             loads,
             program: program.to_owned(),
@@ -618,6 +653,15 @@ impl TaxSubjects for SubjectTable<'_> {
             || self
                 .parsed(subject)
                 .is_some_and(crate::report::db_subject::ParsedSubject::scope_finds_none)
+    }
+
+    fn meets_lineless_line(&self, subject: usize) -> bool {
+        self.parsed(subject)
+            .is_some_and(crate::report::db_subject::ParsedSubject::tax_walk_meets_lineless_line)
+    }
+
+    fn may_have_lineless_line(&self) -> bool {
+        self.any_lineless
     }
 }
 
@@ -936,15 +980,22 @@ pub struct TaxQuery<'a> {
     pub hsps: Option<Vec<TaxHsp>>,
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:997-1019
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4735-4736
 /// What NCBI's report of a query does that can write to standard error, in its order
 /// (`organism_report`): the read of a subject's Bioseq at each Seq-align it does not skip
 /// (`GetBioseqHandle`: where the batch's prefetch is off, the first load of a blob writes the texts
-/// of its taxonomy lookups, `QueryWarnings::subject_read`) and the lookup of a taxid
-/// (`GetTaxInfo`, `TaxLookups::messages`).
+/// of its taxonomy lookups, `QueryWarnings::subject_read`) and of its definition lines
+/// (`ExtractBlastDefline`), their read again at the first line that the report shows
+/// (`GetDisplayIds`, after that line's title), and the lookup of a taxid (`GetTaxInfo`,
+/// `TaxLookups::messages`). Each read of the definition lines posts for a stored title with a
+/// byte outside ' ' ..= '~' (`QueryWarnings::title_decodes`); a sequence that the scope finds as a query
+/// (`TaxSubjects::loads`) is neither loaded nor read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Step {
-    /// The read of the subject (`TaxHsp::subject`).
-    Read(usize),
+    /// The read of the subject (`TaxHsp::subject`) and of its definition lines; `title_again` is
+    /// true where the first definition line that the report shows reads them again.
+    Read { subject: usize, title_again: bool },
     /// The lookup of the taxid.
     LookUp(i32),
 }
@@ -965,6 +1016,9 @@ enum Ending {
 pub struct TaxReport {
     lookups: TaxLookups,
     queries: Vec<Option<(Vec<Step>, Ending)>>,
+    /// NCBI's message by which its queries without a report are not searched where it is not a
+    /// query's invalid context (`with_unsearched_cause`), for LOSAT's refusal of their report.
+    unsearched_cause: Option<String>,
     /// Whether the batch's first lookup has written its texts (the texts of opening with it).
     wrote_first: std::cell::Cell<bool>,
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:899
@@ -1028,9 +1082,37 @@ impl TaxReport {
         Ok(TaxReport {
             lookups,
             queries: reports,
+            unsearched_cause: None,
             wrote_first: std::cell::Cell::new(false),
             html,
         })
+    }
+
+    /// The report whose queries without a report are not searched because of NCBI's message
+    /// `cause` (psiblast `-phi_pattern` with a matrix and gap costs that PHI-BLAST's table has no
+    /// Karlin block for, `PhiCall::no_statistics`), which LOSAT's refusal of their report names
+    /// (`write_result`).
+    #[cold]
+    pub fn with_unsearched_cause(mut self, cause: &str) -> Self {
+        self.unsearched_cause = Some(cause.trim_end().to_string());
+        self
+    }
+
+    /// LOSAT's refusal of the report of a query that is not searched (`write_result`).
+    #[cold]
+    #[inline(never)]
+    fn unsearched_refusal(&self) -> TaxReportRefusal {
+        let cause = match &self.unsearched_cause {
+            Some(cause) => format!("-phi_pattern: \"{cause}\""),
+            None => format!(
+                "no query of its batch has a valid context: \"{}\"",
+                crate::report::query_warnings::INVALID_QUERY_MESSAGE
+            ),
+        };
+        TaxReportRefusal(format!(
+            "the organism report (outfmt 18) of a query that is not searched ({cause}), where NCBI BLAST+ stops with a null pointer exception; this is not supported by LOSAT's {}",
+            self.lookups.program
+        ))
     }
 
     /// Where the batch's run ends at a Seq-align that does not read (`Ending::Throws`), if it
@@ -1051,25 +1133,38 @@ impl TaxReport {
     /// of `./.ncbirc`, of its subjects' reads and of its lookups go to `diagnostics` (after `out`
     /// is flushed), in the order of NCBI's report (`Step`). `reads`: where the batch's prefetch is
     /// off, the texts of the subjects that the report reads one by one and the query's index among
-    /// them (`ReadCursor::subject_read`). A query that NCBI did not search (`TaxQuery::hsps`) is
-    /// refused after its `Query=` block (`TaxReportRefusal`), where NCBI's report stops; a report
-    /// that throws (`Ending::Throws`) ends after its reads and lookups (`TaxReportStop`).
+    /// them (`ReadCursor::subject_read`); `titles`: the posts of each read of a subject's
+    /// definition lines (`QueryWarnings::title_decodes`). A query that NCBI did not search
+    /// (`TaxQuery::hsps`) is refused after its `Query=` block (`TaxReportRefusal`), where NCBI's
+    /// report stops; a report that throws (`Ending::Throws`) ends after its reads and lookups
+    /// (`TaxReportStop`).
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
     pub fn write_query(
         &self,
         q_idx: usize,
         out: &mut crate::cli::NcbiOstream<'_>,
         diagnostics: &mut dyn Write,
-        mut reads: Option<(&mut ReadCursor<'_>, usize)>,
+        reads: Option<(&mut ReadCursor<'_>, usize)>,
+        titles: Option<&crate::report::query_warnings::TitleDecodes>,
         title: &[u8],
         length: usize,
     ) -> Result<()> {
+        self.write_caption(out)?;
+        self.write_result(q_idx, out, diagnostics, reads, titles, title, length)
+    }
+
+    /// The report's caption (`reportCaption`), which NCBI writes once for the results of each
+    /// `PrintOneResultSet` (one query, `write_query`) and of each `PrintPhiResult` (a PHI-BLAST
+    /// query's occurrences, each a result of its own, `write_result`).
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1462-1463
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2059-2061
+    #[inline(always)]
+    pub fn write_caption(&self, out: &mut crate::cli::NcbiOstream<'_>) -> Result<()> {
         // The report's insertions are NCBI's (`cli::insert`, `Text::insert_into`): `reportCaption`
-        // and a line feed into `m_Outfile` (module docs), the `Query=` block's and `orgReportData`
-        // into `out` (`organism_report`).
-        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1462-1463, 879-884
+        // into `m_Outfile` (module docs).
         if self.html {
             crate::cli::insert(out, b"<h1>Tax BLAST report</h1>")?;
-            crate::cli::insert(out, b"<pre>")?;
         } else {
             add_spaces(
                 b"Tax BLAST report",
@@ -1079,6 +1174,30 @@ impl TaxReport {
                 true,
             )
             .insert_into(out)?;
+        }
+        Ok(())
+    }
+
+    /// `write_query` without its caption (`x_PrintTaxReport` of one result).
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    pub fn write_result(
+        &self,
+        q_idx: usize,
+        out: &mut crate::cli::NcbiOstream<'_>,
+        diagnostics: &mut dyn Write,
+        mut reads: Option<(&mut ReadCursor<'_>, usize)>,
+        titles: Option<&crate::report::query_warnings::TitleDecodes>,
+        title: &[u8],
+        length: usize,
+    ) -> Result<()> {
+        // The report's insertions are NCBI's (`cli::insert`, `Text::insert_into`): a line feed
+        // into `m_Outfile` (module docs), the `Query=` block's and `orgReportData` into `out`
+        // (`organism_report`).
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:879-884
+        if self.html {
+            crate::cli::insert(out, b"<pre>")?;
+        } else {
             crate::cli::insert(out, b"\n")?;
         }
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:885-888
@@ -1095,12 +1214,7 @@ impl TaxReport {
         // after the `Query=` block, before `CTaxFormat` reads `./.ncbirc`. No result to check: LOSAT
         // refuses there (PD-LOSAT-NCBI-DEFECTS rule 3).
         let Some((steps, ending)) = &self.queries[q_idx] else {
-            return Err(TaxReportRefusal(format!(
-                "the organism report (outfmt 18) of a query that is not searched (no query of its batch has a valid context: \"{}\"), where NCBI BLAST+ stops with a null pointer exception; this is not supported by LOSAT's {}",
-                crate::report::query_warnings::INVALID_QUERY_MESSAGE,
-                self.lookups.program
-            ))
-            .into());
+            return Err(self.unsearched_refusal().into());
         };
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:165-173
         // The report's two reads of `./.ncbirc` (`x_InitTaxFormat`) post before its reads and
@@ -1113,20 +1227,30 @@ impl TaxReport {
             }
             diagnostics.flush()?;
         }
-        for step in steps {
-            match *step {
-                Step::Read(subject) => {
-                    if let Some((cursor, query)) = reads.as_mut() {
-                        cursor.subject_read(*query, subject as u32, out, diagnostics)?;
-                    }
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:997-1019
+        if reads.is_none() && titles.is_none() {
+            for step in steps {
+                if let Step::LookUp(taxid) = *step {
+                    self.write_lookup(taxid, out, diagnostics)?;
                 }
-                Step::LookUp(taxid) => {
-                    let text = lookups.messages(taxid, !self.wrote_first.replace(true));
-                    if !text.is_empty() {
-                        out.flush()?;
-                        diagnostics.write_all(&text)?;
-                        diagnostics.flush()?;
+            }
+        } else {
+            for step in steps {
+                match *step {
+                    Step::Read {
+                        subject,
+                        title_again,
+                    } => {
+                        if let Some((cursor, query)) = reads.as_mut() {
+                            cursor.subject_read(*query, subject as u32, out, diagnostics)?;
+                        }
+                        if let Some(titles) = titles {
+                            for _ in 0..=usize::from(title_again) {
+                                titles.write_read(subject as u32, out, diagnostics)?;
+                            }
+                        }
                     }
+                    Step::LookUp(taxid) => self.write_lookup(taxid, out, diagnostics)?,
                 }
             }
         }
@@ -1135,6 +1259,27 @@ impl TaxReport {
             Ending::Report(text) => Ok(text.insert_into(out)?),
             &Ending::Throws(at) => Err(TaxReportStop { query: q_idx, at }.into()),
         }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:997-1019
+    /// Writes the taxonomy-lookup diagnostics for `taxid` inline in both step-loop arms so the
+    /// default path pays no per-lookup closure call overhead.
+    #[inline(always)]
+    fn write_lookup(
+        &self,
+        taxid: i32,
+        out: &mut crate::cli::NcbiOstream<'_>,
+        diagnostics: &mut dyn Write,
+    ) -> Result<()> {
+        let text = self
+            .lookups
+            .messages(taxid, !self.wrote_first.replace(true));
+        if !text.is_empty() {
+            out.flush()?;
+            diagnostics.write_all(&text)?;
+            diagnostics.flush()?;
+        }
+        Ok(())
     }
 }
 
@@ -1152,12 +1297,14 @@ pub fn write_report(
         match warnings.as_deref_mut() {
             Some(warnings) => {
                 warnings.before_query(q_idx, &mut *writer)?;
+                let titles = warnings.title_decodes();
                 let (reads, sink) = warnings.reads_and_sink();
                 report.write_query(
                     q_idx,
                     &mut *writer,
                     sink,
                     reads.map(|cursor| (cursor, q_idx)),
+                    titles,
                     query.title,
                     query.length,
                 )?;
@@ -1166,6 +1313,7 @@ pub fn write_report(
                 q_idx,
                 &mut *writer,
                 &mut io::sink(),
+                None,
                 None,
                 query.title,
                 query.length,
@@ -1217,9 +1365,9 @@ pub fn report_batch<'a, 'q>(
 }
 
 /// The query Bioseq that NCBI's scope finds for a subject in the report of a query, by the
-/// batch's query and the subject's index (`report::query_bioseq::SeenFrom`).
+/// batch's query and the subject's index (`report::query_bioseq::FoundFrom`).
 pub type SeenBioseqs<'s, 'q> =
-    &'s dyn Fn(usize, usize) -> Option<&'q crate::report::query_bioseq::QueryBioseq>;
+    &'s dyn Fn(usize, usize) -> Option<&'q crate::report::shown_bioseq::FoundBioseq>;
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:979-1034
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:1040-1055
@@ -1233,11 +1381,14 @@ pub type SeenBioseqs<'s, 'q> =
 /// left out at the load, and is not the previous id either. LOSAT's refusals: a title that it does
 /// not write as NCBI where NCBI makes it (or, `shown_only`, shows it), and an organism line that
 /// holds `<@bl_taxid@>` (NCBI writes an uninitialised `int` there). `html`: the HTML report
-/// (`org_report_html`), else the text one (`org_report_text`). `unread`: the sorted positions of
-/// the Seq-aligns that do not read (blast_formatter's archives; none for the searches): at `i <
-/// hsps.len()`, `hsps[i]`'s scores (`GetAlnScores` throws where the report does not skip it,
-/// after the skip of a matching previous id; its scores are not read), at `hsps.len()` the
-/// subject id of the Seq-align after the last (`GetSeq_id` throws, before any skip).
+/// (`org_report_html`), else the text one (`org_report_text`). A subject whose walk meets a
+/// definition line without a Seq-id is read again at each of its next HSPs (`read_again`), and
+/// its rows are those of its first HSP (PD-LOSAT-NCBI-DEFECTS approved exception 39). `unread`:
+/// the sorted positions of the Seq-aligns that do not read (blast_formatter's archives; none for
+/// the searches): at `i < hsps.len()`, `hsps[i]`'s scores (`GetAlnScores` throws where the report
+/// does not skip it, after the skip of a matching previous id; its scores are not read), at
+/// `hsps.len()` the subject id of the Seq-align after the last (`GetSeq_id` throws, before any
+/// skip).
 fn organism_report(
     hsps: &[TaxHsp],
     unread: &[usize],
@@ -1250,6 +1401,10 @@ fn organism_report(
     let mut group_of: std::collections::HashMap<i32, usize> = Default::default();
     let mut steps = Vec::new();
     let mut previous: Option<usize> = None;
+    let may_have_lineless = subjects.may_have_lineless_line();
+    // The subject whose walk met a line without a Seq-id (`TaxSubjects::meets_lineless_line`) at
+    // the HSP before: NCBI's `catch` leaves `previous` as it was and reads the subject again.
+    let mut shown: Option<usize> = None;
     let mut unread = unread.iter().copied().enumerate().peekable();
     for (i, hsp) in hsps.iter().enumerate() {
         let throws = unread.next_if(|&(_, p)| p == i).map(|(at, _)| at);
@@ -1264,14 +1419,36 @@ fn organism_report(
         if subjects.throws(hsp.subject) {
             continue;
         }
-        if subjects.loads(hsp.subject) {
-            steps.push(Step::Read(hsp.subject));
+        if let Some(shown_subject) = shown {
+            if subjects.same(shown_subject, hsp.subject) {
+                read_again(subjects, hsp.subject, &mut steps);
+                continue;
+            }
+            shown = None;
         }
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:956-957
         let evalue: std::rc::Rc<[u8]> = format_evalue_ncbi(hsp.evalue).into_bytes().into();
         let bit_score: std::rc::Rc<[u8]> = format_bitscore_ncbi(hsp.bit_score).into_bytes().into();
+        let loads = subjects.loads(hsp.subject);
+        let deflines = subjects.deflines(hsp.subject);
+        if loads {
+            let title_again = matches!(
+                deflines.first().map(|defline| &defline.title),
+                Some(
+                    TaxTitle::Text(_)
+                        | TaxTitle::Refused {
+                            shown_only: true,
+                            ..
+                        }
+                )
+            );
+            steps.push(Step::Read {
+                subject: hsp.subject,
+                title_again,
+            });
+        }
         let mut threw = false;
-        for defline in subjects.deflines(hsp.subject) {
+        for defline in deflines {
             // The title, or the refusal of a title that the report shows.
             let (title, refused_if_shown) = match &defline.title {
                 TaxTitle::Text(title) => (title.as_slice(), None),
@@ -1322,7 +1499,11 @@ fn organism_report(
             });
         }
         if !threw {
-            previous = Some(hsp.subject);
+            if may_have_lineless && subjects.meets_lineless_line(hsp.subject) {
+                shown = Some(hsp.subject);
+            } else {
+                previous = Some(hsp.subject);
+            }
         }
     }
     if let Some((at, _)) = unread.next_if(|&(_, p)| p == hsps.len()) {
@@ -1334,6 +1515,24 @@ fn organism_report(
         org_report_text(&groups, widths, &lookups.browser_url)
     };
     Ok((steps, Ending::Report(text)))
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:996-1012
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:1031-1034
+/// NCBI's read again of `subject` at an HSP after one where the walk of its definition lines met
+/// a line without a Seq-id (`organism_report`): the `catch` did not mark it shown, so NCBI loads
+/// it again (a read that loads nothing new) and reads its definition lines, then reads them again
+/// at the first line that the report shows; its taxids were looked up at its first HSP. LOSAT
+/// does not add its rows again (PD-LOSAT-NCBI-DEFECTS approved exception 39); its reads post as
+/// NCBI's (probe `K/kb/i9b2/lbprobe`: one post per read of a title with the byte 0x7f).
+fn read_again(subjects: &dyn TaxSubjects, subject: usize, steps: &mut Vec<Step>) {
+    if !subjects.loads(subject) {
+        return;
+    }
+    steps.push(Step::Read {
+        subject,
+        title_again: !subjects.deflines(subject).is_empty(),
+    });
 }
 
 /// The organism header of `groups[i]` (its `Group::line`) with the replacements after the names

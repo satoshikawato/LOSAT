@@ -1336,7 +1336,7 @@ pub(in crate::algorithm::blastp) fn sw_endless_after(
 /// pop; the heaps of the function's own `redoneMatches` (blast_kappa.c:3006, 3119-3130), which its
 /// clean-up empties at 3807-3813, receive no match (the loop inserts into its block's
 /// `redoneMatches`, :3472 and :3496, that thread's heaps), so they pop nothing. LOSAT refuses that
-/// batch (rule 3: NCBI crashes; PD-LOSAT-NCBI-DEFECTS 1.53, 1.145 for PSIBLAST and 1.146 for
+/// batch (rule 3: NCBI crashes; PD-LOSAT-NCBI-DEFECTS 1.53, 1.152 for PSIBLAST and 1.155 for
 /// DELTABLAST, whose refusal names the query, `SwErrorText::unit`), in the place of NCBI's error
 /// and after the same reports (the S1 form of 2026-11-18: what NCBI formats before
 /// its failing step, not the part of its stdio buffer that its crash loses). Exit status 1, its
@@ -1372,7 +1372,7 @@ pub(in crate::algorithm::blastp) fn sw_batch_failed(
 /// list without HSPs in a heap at status 0 under an `-evalue` of DBL_MAX or an infinite one
 /// (`evalue`; `pssm_search::redo1::RedoMatch::list_without_hsps`,
 /// `smith_waterman_match::sw_list_without_hsps_error`): NCBI's clean-up after the redo of every
-/// match crashes on it (decision D12's crash; PD-LOSAT-NCBI-DEFECTS 1.145, rule 3). As
+/// match crashes on it (decision D12's crash; PD-LOSAT-NCBI-DEFECTS 1.152, rule 3). As
 /// [`sw_batch_failed`]'s, the refusal follows the reports of the batches before (without the
 /// epilog). Exit status 1, its message.
 #[cold]
@@ -1398,8 +1398,8 @@ pub(in crate::algorithm::blastp) fn sw_list_without_hsps(
 }
 
 /// LOSAT's refusal of a match whose Smith-Waterman redo does not end in NCBI
-/// (`smith_waterman_match::SwRedoEndless`; PD-LOSAT-NCBI-DEFECTS 1.53, 1.145 for PSIBLAST and
-/// 1.146 for DELTABLAST, rule 3, within the class of RPS-BLAST's refusal of 1.30). NCBI's search
+/// (`smith_waterman_match::SwRedoEndless`; PD-LOSAT-NCBI-DEFECTS 1.53, 1.152 for PSIBLAST and
+/// 1.155 for DELTABLAST, rule 3, within the class of RPS-BLAST's refusal of 1.30). NCBI's search
 /// of the match's batch (in PSIBLAST, the round; in DELTABLAST, a round of the batch's queries)
 /// never ends after NCBI has printed the reports of the batches (queries and rounds) before
 /// (`blastp_app.cpp:257-276` and `psiblast_app.cpp:246-262`, cited at [`sw_batch_failed`]): the

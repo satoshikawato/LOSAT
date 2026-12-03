@@ -261,20 +261,27 @@ test('real engine: Format Archive matches native losat blast_formatter byte-for-
       buffer: readFileSync(join(dbDir, name)),
     }));
   // Inject relative-path files into the run-files input via DataTransfer so webkitRelativePath is preserved.
-  await page.evaluate(
+  // `files` holds every File until the change event has been handled (it is read after the event): WebKit drops
+  // the JS object of a File that nothing references at a garbage collection, and `input.files` then gives a new
+  // one without the webkitRelativePath defined here, so the run directory got `s3.nin` for `in/db/s3.nin`
+  // (#1869 and #1887 on webkit 1/3, 2026-12-03; reproduced locally with JSC_collectContinuously=1).
+  const injected = await page.evaluate(
     (items) => {
       const input = document.querySelector<HTMLInputElement>('[data-testid="bf-run-files-input"]')!;
-      const dt = new DataTransfer();
-      for (const item of items) {
+      const files = items.map((item) => {
         const file = new File([new Uint8Array(item.bytes)], item.base);
         Object.defineProperty(file, 'webkitRelativePath', { value: item.rel });
-        dt.items.add(file);
-      }
+        return file;
+      });
+      const dt = new DataTransfer();
+      for (const file of files) dt.items.add(file);
       input.files = dt.files;
       input.dispatchEvent(new Event('change', { bubbles: true }));
+      return files.length;
     },
     dbFiles.map((f) => ({ rel: f.name, base: f.name.split('/').at(-1)!, bytes: [...f.buffer] })),
   );
+  expect(injected).toBe(dbFiles.length);
   await expect(page.getByTestId('bf-run-files-list')).toContainText('in/db/s3.nin');
   await page.getByTestId('bf-outfmt-select').selectOption('12');
   await page.getByTestId('bf-out').fill('report.json');

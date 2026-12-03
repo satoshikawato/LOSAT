@@ -376,10 +376,8 @@ impl Encoder for AsnBinaryEncoder<'_> {
         self.out
     }
 
-    fn hand_on(&mut self, sink: &mut dyn std::io::Write, count: usize) -> std::io::Result<()> {
-        sink.write_all(&self.out[..count])?;
+    fn drop_held(&mut self, count: usize) {
         self.out.drain(..count);
-        Ok(())
     }
 
     /// As `AsnTextEncoder::null_element`.

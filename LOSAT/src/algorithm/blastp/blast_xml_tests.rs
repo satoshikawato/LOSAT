@@ -12,14 +12,17 @@ fn a_phi_result_joins_the_held_report_of_its_query() {
         XmlResult {
             query: 0,
             warned: 1,
+            searched: 0,
         },
         XmlResult {
             query: 0,
             warned: 1,
+            searched: 0,
         },
         XmlResult {
             query: 1,
             warned: 2,
+            searched: 1,
         },
     ];
     let shows: Vec<_> = (0..results.len())

@@ -18,6 +18,7 @@
 //! it), and a record has no score tags (the Seq-align holds no scores).
 
 use std::collections::HashSet;
+use std::hash::{DefaultHasher, Hasher};
 use std::io::{self, Write};
 
 use anyhow::Result;
@@ -109,6 +110,13 @@ pub enum SamId<'a> {
 }
 
 impl SamId<'_> {
+    fn id(&self) -> SeqId<'_> {
+        match self {
+            SamId::Query(query) => query.id,
+            SamId::Subject(subject) => subject.id,
+        }
+    }
+
     fn name(&self, out: &mut Vec<u8>) {
         match self {
             SamId::Query(query) => query.id.sam_name(out),
@@ -285,6 +293,10 @@ pub struct SamDocument {
     /// The `@SQ` lines, one per reference in order of first appearance.
     sq: Vec<u8>,
     seen: HashSet<u64>,
+    /// Hashed `CSeq_id_Handle` keys of parsed reference Seq-ids already listed in `@SQ`
+    /// (`CSAM_Headers::AddSequence`), computed through `mask_handle::with_handle_key` with no
+    /// per-reference heap allocation. Empty when references have generated local or ordinal ids.
+    seen_handles: HashSet<u64>,
     body: ChunkedBytes,
     scratch: Scratch,
 }
@@ -303,6 +315,7 @@ impl SamDocument {
             command_line: command_line.filter(|line| !line.is_empty()),
             sq: Vec::new(),
             seen: HashSet::new(),
+            seen_handles: HashSet::new(),
             body: ChunkedBytes::default(),
             scratch: Scratch::default(),
         }
@@ -505,13 +518,13 @@ impl SamDocument {
                 )
             });
         }
+        if !self.spec.subject_as_reference && !scratch.rows.is_empty() {
+            self.list_reference(query, &mut scratch.name);
+        }
         for row in &scratch.rows {
-            let reference = if self.spec.subject_as_reference {
-                &subjects[row.subject]
-            } else {
-                query
-            };
-            self.list_reference(reference, &mut scratch.name);
+            if self.spec.subject_as_reference {
+                self.list_reference(&subjects[row.subject], &mut scratch.name);
+            }
             if let Some(stop) = row.stop() {
                 return Err(stops.swap_remove(stop));
             }
@@ -524,8 +537,46 @@ impl SamDocument {
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:181-187, :445-452
     fn list_reference(&mut self, reference: &SamSequence<'_>, name: &mut Vec<u8>) {
-        if !self.seen.insert(reference.key) {
-            return;
+        // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:445-452
+        // `CSAM_Headers::AddSequence` skips a reference whose `CSeq_id_Handle` is already listed
+        // across the whole run (for example two query records with one parsed Seq-id in one batch
+        // or across batches). Generated local ids (`Query_N`, `Subject_N`) and database ordinal
+        // ids (`BL_ORD_ID`) are already distinct per `reference.key`.
+        //
+        // For `SeqId::Db(parsed)`:
+        // - In default query-reference mode, `list_reference` is called once per query, so we
+        //   check `seen_handles` directly (keeping `seen` empty and avoiding double storage).
+        // - In `SR` mode, `seen` short-circuits repeated hits to the same subject OID before
+        //   hashing its handle.
+        // - `with_handle_key` returns `None` only for:
+        //   (1) `Ok(false)` (`Textseq-id` with neither accession nor name): NCBI's
+        //       `CSeq_id_Textseq_Tree` allocates a fresh `CSeq_id_Handle` on every call
+        //       (`seq_id_tree.cpp:1187-1198`), so two references never deduplicate.
+        //   (2) `Err(TreeHandle::Giim)` (`giim` id, `seq_id_tree.cpp:2926-2941`): refused by
+        //       `believed::refused_id` for `-parse_deflines` inputs; its handle depends on
+        //       process-wide `GiimTree` state and passes through by `reference.key`.
+        match reference.record.id() {
+            SeqId::Db(parsed) => {
+                if self.spec.subject_as_reference && !self.seen.insert(reference.key) {
+                    return;
+                }
+                if let Some(hash) = crate::seqid::mask_handle::with_handle_key(parsed, |key| {
+                    let mut hasher = DefaultHasher::new();
+                    hasher.write(key);
+                    hasher.finish()
+                }) {
+                    if !self.seen_handles.insert(hash) {
+                        return;
+                    }
+                } else if !self.spec.subject_as_reference && !self.seen.insert(reference.key) {
+                    return;
+                }
+            }
+            SeqId::Local(_) | SeqId::BlOrdId(_) => {
+                if !self.seen.insert(reference.key) {
+                    return;
+                }
+            }
         }
         name.clear();
         reference.record.name(name);
@@ -882,7 +933,7 @@ impl SamDocument {
         } else {
             out.write_all(b"@HD\tVN:1.2\tSO:coordinate\tGO:reference\n")?;
         }
-        out.write_all(&std::mem::take(&mut self.sq))?;
+        write_lines(out, &std::mem::take(&mut self.sq))?;
         out.write_all(&self.program)?;
         if let Some(command_line) = self.command_line.as_deref() {
             out.write_all(b"\tCL:")?;
@@ -892,9 +943,10 @@ impl SamDocument {
         out.write_all(self.program_name.as_bytes())?;
         out.write_all(b"\n")?;
         for block in std::mem::take(&mut self.body.blocks) {
-            out.write_all(&block)?;
+            write_lines(out, &block)?;
         }
         self.seen.clear();
+        self.seen_handles.clear();
         Ok(())
     }
 
@@ -902,6 +954,20 @@ impl SamDocument {
     pub fn has_records(&self) -> bool {
         !self.body.is_empty()
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:416-418, :437-439
+/// Inserts `lines`, whole lines, as NCBI's formatter does (`CSAM_Formatter::Flush` inserts each
+/// header line and record, then its newline), so that standard output writes them as NCBI's
+/// stream does (`report::ostream`: lines inserted at once are one write of their whole blocks
+/// where NCBI writes each block as it fills, and a long line, alone, is written as NCBI's is).
+fn write_lines(out: &mut dyn Write, lines: &[u8]) -> io::Result<()> {
+    for line in lines.split_inclusive(|&byte| byte == b'\n') {
+        let (text, newline) = line.split_at(line.len() - usize::from(line.ends_with(b"\n")));
+        out.write_all(text)?;
+        out.write_all(newline)?;
+    }
+    Ok(())
 }
 
 /// The lesser of `GetSeqStart` and `GetSeqStop` of the Seq-align's query row (row 0), in record coordinates

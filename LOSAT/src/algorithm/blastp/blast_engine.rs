@@ -7015,18 +7015,8 @@ fn search(
     );
     // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:259-262
     // LOSAT's refusal of a strategy file on a report stream comes where NCBI writes its first
-    // request: once its first batch is read, before it is searched (`first_request_end`; this
-    // search writes the requests where its call ends, after the searches, which would hold the
-    // reports). A batch that stops with LOSAT's refusal of an id is read first too.
-    if batches.first_request_end().is_some() {
-        // NCBI's prologs come before that request (`StrategyExport::refused`): outfmt 0 to 4's and
-        // outfmt 20's were written before the search above; `false` writes XML2/JSON's.
-        let refused = crate::report::archive::strategy::StrategyExport::refused;
-        if args.strategy.as_ref().is_some_and(refused) {
-            write_pairwise_prologs(&args, subject_source, subject_label, outputs, false)?;
-        }
-        crate::report::archive::strategy::check_report_stream(args.strategy.as_ref())?;
-    }
+    // request (`first_request_end`).
+    check_first_request_stream(&args, &batches, subject_source, subject_label, outputs)?;
     // LOSAT's limits come where NCBI starts the search, after its checks: a run that stops at its
     // first batch (`batches.starts` empty: a reader's error, NCBI's check of a PSSM, the object
     // manager's stop as a PSSM's query joins the scope) never searches, and gives NCBI's error
@@ -7466,14 +7456,10 @@ fn search(
                 let x_repeat = x_has_repeat_counts(views.is_some(), args.batch_scope.as_ref());
                 let mut x_ahead = x_lookup_ahead::XLookupAhead::new(&args, pool, batch_size);
                 for (index, block) in blocks.iter().enumerate() {
-                    let block_queries = &searched_queries[block.clone()];
-                    let (x_next, block_input) = x_block_inputs(
+                    let (block_queries, x_next, block_input) = x_block_inputs(
                         &searched_queries,
                         (&query_input, &x_batches, x_repeat),
-                        (
-                            block,
-                            x_ahead.acts().then(|| blocks.get(index + 1)).flatten(),
-                        ),
+                        (&blocks, index, x_ahead.acts()),
                     );
                     let records_before = x_records.as_ref().map_or(0, Vec::len);
                     let x_first_query =
@@ -8118,6 +8104,26 @@ fn x_block_input(
     first.input.start..last.input.end
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:259-262
+/// Checks LOSAT's refusal of a strategy file on a report stream where NCBI writes its first
+/// request (`QueryBatches::first_request_end`), writing XML2/JSON prologs first if needed.
+fn check_first_request_stream(
+    args: &ResolvedBlastpArgs,
+    batches: &crate::blastinput::query_batch::QueryBatches,
+    subject_source: BlastpSubjectSource<'_>,
+    subject_label: &str,
+    outputs: &mut ReportOutputs<'_>,
+) -> Result<()> {
+    if batches.first_request_end().is_some() {
+        let refused = crate::report::archive::strategy::StrategyExport::refused;
+        if args.strategy.as_ref().is_some_and(refused) {
+            write_pairwise_prologs(args, subject_source, subject_label, outputs, false)?;
+        }
+        crate::report::archive::strategy::check_report_stream(args.strategy.as_ref())?;
+    }
+    Ok(())
+}
+
 // No NCBI counterpart: chooses the fast whole-block input when no query repeats alter batch counts.
 /// EXPERIMENT (LOSAT_X_BPQBLOCK): whether any searched query in the call has a repeat-adjusted
 /// batch count (`query_batch::repeat_counted_input`), requiring `QueryInput::slice` per block.
@@ -8134,8 +8140,9 @@ fn x_has_repeat_counts(
 
 // No NCBI counterpart: a block's part of the search's input; it does not change any value NCBI
 // computes.
-/// EXPERIMENT (LOSAT_X_BPQBLOCK): the inputs for the current block (`block`) and, when build-ahead
-/// is active (`next`), the next block; uses `QueryInput::whole` when `repeat_counted` is false.
+/// EXPERIMENT (LOSAT_X_BPQBLOCK): the slice and input for the current block (`blocks[index]`) and,
+/// when build-ahead is active (`ahead_acts`), the next block; uses `QueryInput::whole` when
+/// `repeat_counted` is false.
 fn x_block_inputs<'q>(
     searched_queries: &'q [FastaRecord],
     (query_input, query_batches, repeat_counted): (
@@ -8143,8 +8150,9 @@ fn x_block_inputs<'q>(
         &[seq_range::RangedBatch],
         bool,
     ),
-    (block, next): (&std::ops::Range<usize>, Option<&std::ops::Range<usize>>),
+    (blocks, index, ahead_acts): (&[std::ops::Range<usize>], usize, bool),
 ) -> (
+    &'q [FastaRecord],
     Option<(&'q [FastaRecord], seq_range::QueryInput)>,
     seq_range::QueryInput,
 ) {
@@ -8157,7 +8165,12 @@ fn x_block_inputs<'q>(
         };
         (queries, input)
     };
-    (next.map(make), make(block).1)
+    let (block_queries, block_input) = make(&blocks[index]);
+    let next = ahead_acts
+        .then(|| blocks.get(index + 1))
+        .flatten()
+        .map(make);
+    (block_queries, next, block_input)
 }
 
 // EXPERIMENT (LOSAT_X_BPQBLOCK): whether the search of all queries passes the checks that refuse

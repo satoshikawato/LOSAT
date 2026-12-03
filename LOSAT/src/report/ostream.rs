@@ -3441,8 +3441,7 @@ fn write_file_pieces(
 pub fn write_object_file(
     file: std::io::Result<std::fs::File>,
     document: &[u8],
-    pieces: impl FnOnce() -> Vec<usize>,
-    back_limit: usize,
+    pieces: impl FnOnce() -> Vec<BufferPiece>,
     or_else: impl FnOnce(std::io::Error) -> anyhow::Error,
 ) -> anyhow::Result<()> {
     use std::io::Write;
@@ -3457,12 +3456,10 @@ pub fn write_object_file(
         return Err(or_else(error));
     };
     if opened {
-        return side_file_failure(program, landed, &pieces(), back_limit);
+        return side_file_failure(program, landed, &pieces());
     }
     let pieces = pieces();
-    // `EndOfWrite`'s write (the last piece) leaves nothing in the object stream's buffer.
-    let leave = if pieces.len() > 1 { back_limit } else { 0 };
-    let position = pieces.first().copied().unwrap_or(0) + leave;
+    let position = pieces.first().map_or(0, |piece| piece.size + piece.leave);
     Err(crate::cli::NativeError {
         exit: 0,
         message: write_fault_post(program, position),

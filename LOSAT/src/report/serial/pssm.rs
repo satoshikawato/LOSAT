@@ -878,11 +878,14 @@ pub fn asn_text_written(
 /// file fails, they give NCBI's position of the failure (`report::ostream::write_object_file`).
 #[cold]
 #[inline(never)]
-pub fn asn_text_pieces(value: &PssmWithParameters, karlin: Option<FinalKarlin>) -> Vec<usize> {
+pub fn asn_text_pieces(
+    value: &PssmWithParameters,
+    karlin: Option<FinalKarlin>,
+) -> Vec<super::out_buffer::BufferPiece> {
     let mut out = Vec::new();
     let mut enc = super::encoder::Traced::new(super::asn_text::AsnTextEncoder::new(&mut out), 0);
     write_document(&mut enc, value, karlin);
-    enc.piece_sizes()
+    enc.pieces()
 }
 
 /// `asn_text_written` through `Traced`.

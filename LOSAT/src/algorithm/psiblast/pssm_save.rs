@@ -178,10 +178,13 @@ impl<'a> AsnText<'a> {
     }
 
     /// The object stream's writes of its buffer (`report::serial::pssm::asn_text_pieces`).
-    fn pieces(&self) -> Vec<usize> {
+    fn pieces(&self) -> Vec<crate::report::serial::out_buffer::BufferPiece> {
         match self.object {
             Some((object, karlin)) => crate::report::serial::pssm::asn_text_pieces(object, karlin),
-            None => vec![self.bytes.len()],
+            None => vec![crate::report::serial::out_buffer::BufferPiece::new(
+                self.bytes.len(),
+                0,
+            )],
         }
     }
 }
@@ -204,7 +207,6 @@ pub(crate) fn save_asn(file: &PssmFile, asn: AsnText<'_>, app: &'static str) -> 
         opened,
         asn.bytes,
         || asn.pieces(),
-        crate::report::serial::out_buffer::Stream::AsnText.back_limit(),
         |error| {
             if made && super::pssm::is_regular_file(&file.path) {
                 let _ = std::fs::remove_file(&file.path);

@@ -2714,7 +2714,7 @@ impl ListedTitles<'_> {
         ranks: impl FnOnce() -> I,
         (held, order): (
             &[&crate::report::db_subject::HeldLoad],
-            Option<crate::report::db_subject::WalkOrder<'_>>,
+            Option<crate::report::db_subject::WalkIds>,
         ),
     ) {
         if self.parsed.is_empty() {

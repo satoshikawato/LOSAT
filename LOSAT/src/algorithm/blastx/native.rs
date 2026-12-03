@@ -1017,7 +1017,7 @@ fn run_inner(
                         .borrow()
                         .as_ref()
                         .map(|scopes| scopes.numbered_from(queries_before)),
-                    &crate::algorithm::common::database::PrefetchQueries::new(0, &scope),
+                    &scope,
                     &mut posts,
                 )
                 .inspect_err(drop_held)?;
@@ -1662,8 +1662,10 @@ impl<'a> BatchScopes<'a> {
 /// list. NCBI's reader error stops the run at this batch, with no epilog. A run that holds its
 /// document drops it on a refusal from here (`blast_xml::drops_held_document`: of the XML2
 /// document, of a subject with parsed Seq-ids, or of the taxonomy database). The stop of the
-/// batch's prefetch asks `prefetch_queries` (its scope, `BatchScopes`; its error names query 0:
-/// each batch's reports are written before the next is searched, `reported_error`); a batch whose
+/// batch's prefetch asks the batch's queries (its scope `batch_scope`, `BatchScopes`; its error
+/// names query 0: each batch's reports are written before the next is searched,
+/// `reported_error`; its number in the run's record is the walk's, `BatchPrefetch::report_read`,
+/// RG-D pf-batch D3); a batch whose
 /// prefetch does not stop is recorded in the run (`ReportedSubjects::note_loaded`), without the
 /// loads of an outfmt 5 report that NCBI's XML stream cuts before its hits (`queries`, the reader
 /// batch's records: `XmlCuts`), as the loads of the batch numbered `queries_before` (the queries
@@ -1700,7 +1702,7 @@ pub(super) fn reported_batch(
     results: &mut [BatchResults],
     (queries, queries_before, run_queries): (&[FastaRecord], usize, Option<usize>),
     query_scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'_>>,
-    prefetch_queries: &crate::algorithm::common::database::PrefetchQueries<'_>,
+    batch_scope: &dyn Fn() -> crate::seqid::relation::QueryIndex,
     diagnostics: &mut dyn Write,
 ) -> Result<ReportedSubjects> {
     use super::x_timing::Run as XRun;
@@ -1711,6 +1713,8 @@ pub(super) fn reported_batch(
     // The prefetch reads nothing where it is off or throws at an unranged row first.
     let unfetched = prefetch.off || prefetch.fails;
     let read = prefetch.report_read(&titles, queries_before);
+    let prefetch_queries =
+        &crate::algorithm::common::database::PrefetchQueries::new(0, read.batch, batch_scope);
     let x_t = super::x_timing::lap();
     let prefetch_scope = || prefetch_queries.query_scope();
     let reported = ReportedSubjects::for_batch(

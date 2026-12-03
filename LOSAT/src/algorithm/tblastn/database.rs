@@ -1034,6 +1034,19 @@ impl ReportedSubjects {
     }
 }
 
+/// The query batch whose first query is `start`, whose scope of queries at its prefetch `scope`
+/// makes (`shared::PrefetchQueries::new`), numbered as the walk of the loads of the reports
+/// `reported` numbers it (`shared::BatchPrefetch::report_read`, the one producer of the number,
+/// RG-D pf-batch D3; no number without reported subjects).
+pub(super) fn prefetch_queries<'a>(
+    reported: Option<&ReportedSubjects>,
+    start: usize,
+    scope: &'a dyn Fn() -> crate::seqid::relation::QueryIndex,
+) -> shared::PrefetchQueries<'a> {
+    let batch = reported.and_then(|reported| reported.prefetch.report_read(start, 0).batch);
+    shared::PrefetchQueries::new(start, batch, scope)
+}
+
 /// The ranks of the reported sequences of the final hit lists `hitlists` (their subject index is
 /// the rank, `reported_subjects`): those with HSPs.
 fn reported_ranks(hitlists: &[KappaResultHitList]) -> impl Iterator<Item = usize> + '_ {
@@ -1047,7 +1060,8 @@ fn reported_ranks(hitlists: &[KappaResultHitList]) -> impl Iterator<Item = usize
 /// The first of the query batches `batches` (the searched queries of each) of the final hit lists
 /// `hitlists` (subjects named by ordinal id, before `reported_subjects`) whose prefetch is on in a
 /// run of the prefetch `prefetch` (its Seq-aligns of a nonzero score do not outnumber a positive
-/// `PRE_FETCH_SEQS_LIMIT`, `RunPrefetch::off`) and loads a subject whose lookup fails on a file with NCBI's exception
+/// `PRE_FETCH_SEQS_LIMIT`, `shared::BatchPrefetch::report_read`, which also numbers the batch for
+/// the record of the answers each batch keeps apart) and loads a subject whose lookup fails on a file with NCBI's exception
 /// (`ParsedSubject::prefetch_stops`), with the subjects that batch reports (ordinal id, and the
 /// definition lines of one with parsed Seq-ids, `titles`): NCBI's prefetch stops the run there
 /// (`shared::batch_prefetch`; the batch's one answer, `shared::batch_stops`, of the sequences of
@@ -1071,18 +1085,29 @@ pub(super) fn prefetch_stop(
             .filter(|linked| linked.hsp.score != 0)
             .count()
     };
+    let prefetch = shared::BatchPrefetch::at(
+        prefetch.limit,
+        prefetch.format,
+        hitlists.len(),
+        0,
+        batches,
+        (
+            |span| {
+                hitlists
+                    .get(span)
+                    .into_iter()
+                    .flatten()
+                    .flat_map(KappaResultHitList::lists)
+                    .map(|list| shared::subject_seq_aligns(scored(list), gapped))
+                    .sum()
+            },
+            |_| false,
+        ),
+    );
     batches.iter().find_map(|span| {
-        let lists = || {
-            hitlists
-                .get(span.clone())
-                .into_iter()
-                .flatten()
-                .flat_map(KappaResultHitList::lists)
-        };
-        let seq_aligns = lists()
-            .map(|list| shared::subject_seq_aligns(scored(list), gapped))
-            .sum();
-        if prefetch.off(seq_aligns)
+        let read = prefetch.report_read(span.start, 0);
+        if span.is_empty()
+            || read.one_by_one
             || (has_pssm
                 && hitlists
                     .get(span.clone())
@@ -1090,6 +1115,13 @@ pub(super) fn prefetch_stop(
         {
             return None;
         }
+        let lists = || {
+            hitlists
+                .get(span.clone())
+                .into_iter()
+                .flatten()
+                .flat_map(KappaResultHitList::lists)
+        };
         let subjects: Vec<(u32, Option<Arc<ParsedSubject>>)> = lists()
             .filter(|list| scored(list) > 0)
             .filter_map(|list| u32::try_from(list.oid).ok())
@@ -1107,7 +1139,8 @@ pub(super) fn prefetch_stop(
             subjects.iter().map(|(ordinal, parsed)| {
                 shared::PrefetchSubject::unflipped(*ordinal, parsed.as_deref())
             }),
-            &shared::PrefetchQueries::new(span.start, &scope),
+            // Numbered by the one producer (`BatchPrefetch::report_read`), as `prefetch_queries`.
+            &shared::PrefetchQueries::new(span.start, read.batch, &scope),
         )
         .then(|| (span.clone(), subjects))
     })
@@ -1221,7 +1254,7 @@ fn cut_check(
     let written = crate::report::shown_bioseq::Written::of(None, (ordinal, subject), || {
         loads.load_seen(ordinal as usize, facts.2)
     });
-    let lookups = lookups.of_batch(loads.prefetched_batch(ordinal as usize));
+    let lookups = (lookups, loads.prefetched_batches(ordinal as usize));
     let refusal = check_parsed(database, written, (shown, lookups), &reads, facts).err();
     Ok(refusal.filter(shared::TaxonomyRefusal::fails_its_batch))
 }
@@ -1735,7 +1768,7 @@ pub(super) fn reported_subjects(
                     )?;
                 }
                 let facts = (ordinal, taxdb, finds.every);
-                let lookups = lookups.of_batch(loads.prefetched_batch(ordinal as usize));
+                let lookups = (lookups, loads.prefetched_batches(ordinal as usize));
                 check_parsed(database, written, (shown, lookups), &reads, facts)?;
                 if parsed.is_empty() {
                     parsed = vec![None; ordinals.len()];
@@ -2210,17 +2243,25 @@ fn scope_finds(
     )
 }
 
+/// The run's lookups that the batches' loads meet, with what each batch's prefetch gave for a
+/// subject (`HitLoads::prefetched_batches`).
+type PrefetchAnswerLookups<'r, 'a> = (
+    shared::PrefetchLookups<'r>,
+    &'a [crate::report::db_subject::PrefetchAnswer],
+);
+
 /// LOSAT's refusals of the reported sequence `ordinal` with parsed Seq-ids in the reports that
 /// show `shown` (`shared::check_reported_parsed`), of the record that the writers write for it
 /// (`written`: its own with what the reports do at its `Hit`, or its holder's, line DBID hr-2,
 /// `shown_bioseq::Written`), with what the batches read of it (`report_loads`), whether
 /// `taxdb.bti` is found where outfmt 0 shows it (`taxdb`), whether the scopes of the queries
 /// that report it find a query for it (`seen`, `scope_finds`) and the run's lookups that the
-/// batches' loads meet (`lookups`). The one check of `reported_subjects` and `title_stop`.
+/// batches' loads meet with what each batch's prefetch gave for the subject (`lookups`,
+/// `HitLoads::prefetched_batches`). The one check of `reported_subjects` and `title_stop`.
 fn check_parsed(
     database: &TblastnDatabase,
     written: crate::report::shown_bioseq::Written<'_>,
-    (shown, lookups): (shared::ParsedShown, shared::PrefetchLookups<'_>),
+    (shown, (lookups, answers)): (shared::ParsedShown, PrefetchAnswerLookups<'_, '_>),
     reads: &shared::BatchReads,
     (ordinal, taxdb, seen): (u32, bool, bool),
 ) -> Result<()> {
@@ -2231,7 +2272,7 @@ fn check_parsed(
         written.load,
         false,
         taxdb,
-        (written.ordinal, lookups),
+        (written.ordinal, lookups, answers),
         written.seen_by_scope(seen),
         PROGRAM,
     )

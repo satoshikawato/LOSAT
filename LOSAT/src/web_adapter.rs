@@ -94,12 +94,14 @@ pub fn blast_formatter_read_files(words: &[&str]) -> (Vec<Vec<u8>>, Vec<Vec<u8>>
 
 pub use crate::report::log_inputs::SearchDatabases;
 
-/// File names that `seqdb` checks or opens for the databases `databases` of a search
-/// ([`SearchDatabases`]), plus the taxonomy lookup files (`seqdb::taxdb::lookup_files_for_use`)
-/// when `outfmt` consults `taxdb` (`algorithm::common::database::outfmt_taxdb_use`) and
-/// `taxonomy4blast.sqlite3` when `expands_taxids` is true and a taxonomy file exists on the
-/// search path (line WQA D19b). The databases of an imported strategy are opened as the type of
-/// its program's subjects (line RG-F item F2f).
+/// File names that `seqdb` checks or opens for the databases `databases` of a search of `program`
+/// with `arguments` ([`SearchDatabases`]: `-db` and the strategy's database with the run's use,
+/// BLASTN's `-filtering_db` and a strategy's repeat filter database with the program's use alone),
+/// plus the taxonomy lookup files (`seqdb::taxdb::lookup_files_for_use`) when `outfmt` consults
+/// `taxdb` (`algorithm::common::database::outfmt_taxdb_use`) and `taxonomy4blast.sqlite3` when
+/// `expands_taxids` is true and a taxonomy file exists on the search path (line WQA D19b, D26).
+/// The databases of an imported strategy are opened as the type of its program's subjects (line
+/// RG-F item F2f).
 pub fn search_database_read_files(
     program: crate::api::Program,
     arguments: &[&str],
@@ -160,20 +162,25 @@ pub fn search_database_read_files(
             | crate::api::Program::Tblastx,
         ) => crate::seqdb::SeqType::Nucleotide,
     };
+    let mut db_use = crate::report::log_inputs::db_use(program.name(), arguments);
+    if strategy.is_some() {
+        db_use.note_option("import_search_strategy", None);
+    }
     let mut out = Vec::new();
-    let push_db = |out: &mut Vec<Vec<u8>>, db: &str, db_type: crate::seqdb::SeqType| {
+    let push_db = |out: &mut Vec<Vec<u8>>,
+                   db: &str,
+                   db_type: crate::seqdb::SeqType,
+                   db_use: crate::seqdb::DbUse| {
         let trimmed = crate::seqdb::db_argument_name_bytes(db.as_bytes());
         out.extend(crate::seqdb::alias::database_lookup_files(
             trimmed,
             db_type,
             blastdb.as_deref(),
+            db_use,
         ));
     };
-    for db in dbs {
-        push_db(&mut out, db, seqtype);
-    }
-    if let Some(db) = strategy_db {
-        push_db(&mut out, db, seqtype);
+    for db in dbs.iter().copied().chain(strategy_db) {
+        push_db(&mut out, db, seqtype, db_use);
     }
     let prefetches = has_db && outfmt_prefetches_taxdb(outfmt);
     out.extend(crate::seqdb::taxdb::lookup_files_for_use(
@@ -188,8 +195,17 @@ pub fn search_database_read_files(
             out.push(tax_file.to_vec());
         }
     }
+    // The repeat search opens `-filtering_db` (and a strategy's repeat filter database) with the
+    // program's use alone: the options that filter or mask a database are `-db`'s
+    // (`log_inputs::NamedDatabase`).
+    let filtering_use = crate::seqdb::DbUse::of_program(program.name());
     for fdb in filtering_dbs.iter().copied().chain(strategy_filtering_db) {
-        push_db(&mut out, fdb, crate::seqdb::SeqType::Nucleotide);
+        push_db(
+            &mut out,
+            fdb,
+            crate::seqdb::SeqType::Nucleotide,
+            filtering_use,
+        );
     }
     out
 }

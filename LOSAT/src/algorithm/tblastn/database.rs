@@ -475,7 +475,14 @@ impl TblastnDatabase {
                 reported.parsed_subject(rank),
             )
         });
-        shared::subject_read_texts(&self.db, &self.taxdb, subjects, row_lookups, PROGRAM)
+        // TBLASTN's found subjects are of the other molecule, refused (line RG item X7-4).
+        shared::subject_read_texts(
+            &self.db,
+            &self.taxdb,
+            subjects,
+            (row_lookups, &shared::nothing_found),
+            PROGRAM,
+        )
     }
 
     /// The stop of the prefetch of the batch of `queries` whose reported
@@ -1146,12 +1153,11 @@ pub(super) fn title_stop(
     };
     let asked = |span: &&std::ops::Range<usize>| before.is_none_or(|at| span.start < at);
     for span in batches.iter().take_while(asked) {
-        // The report drops the HSPs of score 0 first (`reported_subjects`).
+        // The report drops the HSPs of score 0 first (`KappaResultHitList::aligned_subjects`).
         let mut shown_null: Vec<u32> = hitlists[span.clone()]
             .iter()
-            .flat_map(KappaResultHitList::lists)
-            .filter(|list| list.hsps.hsps.iter().any(|linked| linked.hsp.score != 0))
-            .filter_map(|list| u32::try_from(list.oid).ok())
+            .flat_map(KappaResultHitList::aligned_subjects)
+            .filter_map(|oid| u32::try_from(oid).ok())
             .filter(|ordinal| null_mapped(ordinal).is_some())
             .collect();
         shown_null.sort_unstable();
@@ -1988,7 +1994,7 @@ pub(super) struct ReportReading<'a, 'f> {
     /// Whether the search is gapped (`shared::subject_seq_aligns`).
     pub(super) gapped: bool,
     /// The queries' scopes that find a query for a subject (`scope_finds`).
-    pub(super) seen: crate::report::query_bioseq::SeenFrom<'a>,
+    pub(super) seen: crate::report::query_bioseq::FoundFrom<'a>,
 }
 
 /// What the query batches `batches` of the final hit lists `hitlists` (subjects named by ordinal
@@ -2084,10 +2090,10 @@ fn report_loads(
 }
 
 /// How the scopes of the queries of the final hit lists `hitlists` (subjects named by ordinal id)
-/// that report the sequence `ordinal` find a query for it (`SeenFrom::scope_finds`; none where
+/// that report the sequence `ordinal` find a query for it (`FoundFrom::scope_finds`; none where
 /// `seen` asks nothing).
 fn scope_finds(
-    seen: crate::report::query_bioseq::SeenFrom<'_>,
+    seen: crate::report::query_bioseq::FoundFrom<'_>,
     hitlists: &[KappaResultHitList],
     ordinal: u32,
 ) -> crate::report::query_bioseq::ScopeFinds {
@@ -2231,7 +2237,7 @@ impl ReportedSubjects {
 fn rank_hit_lists(
     hitlists: &mut [KappaResultHitList],
     ordinals: &[u32],
-    seen: crate::report::query_bioseq::SeenFrom<'_>,
+    seen: crate::report::query_bioseq::FoundFrom<'_>,
 ) -> Result<std::collections::HashMap<u32, crate::report::query_bioseq::ScopeFinds>> {
     let hidden = ordinals
         .iter()

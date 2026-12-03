@@ -1113,25 +1113,29 @@ impl<'a> PairwiseRows<'a> {
         let (q_idx, s_idx) = (hsp.hit.q_idx as usize, hsp.hit.s_idx as usize);
         let mut hit = hsp.hit.clone();
         shift_hit(&mut hit, query_placements, subject_placements);
-        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:411-422
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:411-422,430-440
+        // The frames that the report prints come from the records' coordinates and
+        // lengths (`seq_range::record_frame`); without ranges they are the search's.
         // The minus frame is read in the length of the query's Bioseq in NCBI's scope
-        // (`RepeatQuery::first_length` for a query whose ids repeat an earlier record's).
-        let query_length = self
-            .query_scopes
-            .and_then(|scopes| scopes.repeat(q_idx))
-            .map_or_else(
-                || query_placements.length(q_idx, query.seq().len()),
-                |repeat| repeat.first_length,
-            );
+        // (`RepeatQuery::first_length` for a query whose ids repeat an earlier record's);
+        // the plus frame does not depend on the record's length.
         let subject_length = subject_placements.length(s_idx, subject_letters.length(s_idx));
         let (low, high) = (
             hit.q_start.min(hit.q_end) as i32 - 1,
             hit.q_start.max(hit.q_end) as i32 - 1,
         );
-        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:430-440
-        // The frames that the report prints come from the records' coordinates and
-        // lengths (`seq_range::record_frame`); without ranges they are the search's.
-        let query_frame = record_frame(hit.query_frame > 0, hit.q_start - 1, query_length) as i8;
+        let query_frame = if hit.query_frame > 0 {
+            record_frame(true, hit.q_start - 1, 0) as i8
+        } else {
+            let query_length = match self.query_scopes {
+                Some(scopes) => scopes.repeat(q_idx).map_or_else(
+                    || query_placements.length(q_idx, query.seq().len()),
+                    |repeat| repeat.first_length,
+                ),
+                None => query_placements.length(q_idx, query.seq().len()),
+            };
+            record_frame(false, hit.q_start - 1, query_length) as i8
+        };
         let subject_frame =
             record_frame(hsp.subject_frame > 0, hit.s_start - 1, subject_length) as i8;
         // The row holds its masks in lower case; the lists are left to the next row

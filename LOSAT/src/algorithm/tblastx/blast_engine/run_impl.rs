@@ -4883,27 +4883,34 @@ fn run_batch_loop(
         // The warnings of a query come with its report (`PrintOneResultSet`), before its
         // preamble (`QueryWarnings`), the messages of its result (`blast_xml::query_messages`):
         // those of its set-up, and the message of a batch that is not searched.
-        for (offset, query) in batch_queries
-            .iter()
-            .enumerate()
-            .filter(|_| result_warnings || keeps_later)
-        {
-            let index = start + offset;
-            let messages = super::super::blast_xml::query_messages(
-                query,
-                QueryScopes::repeat(query_scopes.borrow().as_ref(), index),
-                batch.searched,
-                reports.filtered_empty,
-            );
-            let text = crate::report::query_warnings::query_warning(
-                reports.args.app().ncbi_name(),
-                reports.args.first_query_ordinal + input.ordinal(index),
-                query,
-                &messages,
-            );
-            match result_warnings {
-                true => warnings[index].lines(&text),
-                false => warnings[index].later(&text),
+        if result_warnings || keeps_later {
+            let scopes = query_scopes.borrow();
+            for (offset, query) in batch_queries.iter().enumerate() {
+                let index = start + offset;
+                let repeat = QueryScopes::repeat(scopes.as_ref(), index);
+                if batch.searched
+                    && !reports.filtered_empty
+                    && !query.seq().is_empty()
+                    && repeat.is_none()
+                {
+                    continue;
+                }
+                let messages = super::super::blast_xml::query_messages(
+                    query,
+                    repeat,
+                    batch.searched,
+                    reports.filtered_empty,
+                );
+                let text = crate::report::query_warnings::query_warning(
+                    reports.args.app().ncbi_name(),
+                    reports.args.first_query_ordinal + input.ordinal(index),
+                    query,
+                    &messages,
+                );
+                match result_warnings {
+                    true => warnings[index].lines(&text),
+                    false => warnings[index].later(&text),
+                }
             }
         }
         for (offset, messages) in query_fetches.into_iter().enumerate() {

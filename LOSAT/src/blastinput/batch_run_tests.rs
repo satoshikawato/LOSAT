@@ -490,6 +490,7 @@ struct Ran {
     sizes: Vec<u32>,
     setups: Vec<usize>,
     /// The batches in the order their searches finished (`Fake::order`).
+    #[cfg(feature = "parallel")]
     finished: Vec<usize>,
     /// The search strategy export's requests and notes (`Fake::export`).
     requests: Vec<String>,
@@ -549,6 +550,7 @@ fn ran(mut program: Fake, batches: usize, by_step: bool, pool: &SearchPool<'_>) 
         error,
         sizes,
         setups: program.setups,
+        #[cfg(feature = "parallel")]
         finished: program
             .order
             .map(|order| order.finished.into_inner().unwrap())

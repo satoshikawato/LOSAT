@@ -364,11 +364,11 @@ pub trait TaxSubjects {
 
 /// The subjects of one query's report where NCBI's scope finds a query's Bioseq for some of them
 /// (`report::query_bioseq`, `seen(subject)`): such a subject's one line is the query record's
-/// (`QueryBioseq::tax_deflines`), its read loads nothing and does not throw; its Seq-align id,
+/// (`FoundBioseq::tax_deflines`), its read loads nothing and does not throw; its Seq-align id,
 /// which `same` compares, and its name in LOSAT's refusals are its own.
 struct SeenSubjects<'s> {
     inner: &'s dyn TaxSubjects,
-    seen: &'s dyn Fn(usize) -> Option<&'s crate::report::query_bioseq::QueryBioseq>,
+    seen: &'s dyn Fn(usize) -> Option<&'s crate::report::shown_bioseq::FoundBioseq>,
 }
 
 impl TaxSubjects for SeenSubjects<'_> {
@@ -965,6 +965,9 @@ enum Ending {
 pub struct TaxReport {
     lookups: TaxLookups,
     queries: Vec<Option<(Vec<Step>, Ending)>>,
+    /// NCBI's message by which its queries without a report are not searched where it is not a
+    /// query's invalid context (`with_unsearched_cause`), for LOSAT's refusal of their report.
+    unsearched_cause: Option<String>,
     /// Whether the batch's first lookup has written its texts (the texts of opening with it).
     wrote_first: std::cell::Cell<bool>,
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:899
@@ -1028,9 +1031,37 @@ impl TaxReport {
         Ok(TaxReport {
             lookups,
             queries: reports,
+            unsearched_cause: None,
             wrote_first: std::cell::Cell::new(false),
             html,
         })
+    }
+
+    /// The report whose queries without a report are not searched because of NCBI's message
+    /// `cause` (psiblast `-phi_pattern` with a matrix and gap costs that PHI-BLAST's table has no
+    /// Karlin block for, `PhiCall::no_statistics`), which LOSAT's refusal of their report names
+    /// (`write_result`).
+    #[cold]
+    pub fn with_unsearched_cause(mut self, cause: &str) -> Self {
+        self.unsearched_cause = Some(cause.trim_end().to_string());
+        self
+    }
+
+    /// LOSAT's refusal of the report of a query that is not searched (`write_result`).
+    #[cold]
+    #[inline(never)]
+    fn unsearched_refusal(&self) -> TaxReportRefusal {
+        let cause = match &self.unsearched_cause {
+            Some(cause) => format!("-phi_pattern: \"{cause}\""),
+            None => format!(
+                "no query of its batch has a valid context: \"{}\"",
+                crate::report::query_warnings::INVALID_QUERY_MESSAGE
+            ),
+        };
+        TaxReportRefusal(format!(
+            "the organism report (outfmt 18) of a query that is not searched ({cause}), where NCBI BLAST+ stops with a null pointer exception; this is not supported by LOSAT's {}",
+            self.lookups.program
+        ))
     }
 
     /// Where the batch's run ends at a Seq-align that does not read (`Ending::Throws`), if it
@@ -1054,22 +1085,31 @@ impl TaxReport {
     /// them (`ReadCursor::subject_read`). A query that NCBI did not search (`TaxQuery::hsps`) is
     /// refused after its `Query=` block (`TaxReportRefusal`), where NCBI's report stops; a report
     /// that throws (`Ending::Throws`) ends after its reads and lookups (`TaxReportStop`).
+    #[inline(always)]
     pub fn write_query(
         &self,
         q_idx: usize,
         out: &mut crate::cli::NcbiOstream<'_>,
         diagnostics: &mut dyn Write,
-        mut reads: Option<(&mut ReadCursor<'_>, usize)>,
+        reads: Option<(&mut ReadCursor<'_>, usize)>,
         title: &[u8],
         length: usize,
     ) -> Result<()> {
+        self.write_caption(out)?;
+        self.write_result(q_idx, out, diagnostics, reads, title, length)
+    }
+
+    /// The report's caption (`reportCaption`), which NCBI writes once for the results of each
+    /// `PrintOneResultSet` (one query, `write_query`) and of each `PrintPhiResult` (a PHI-BLAST
+    /// query's occurrences, each a result of its own, `write_result`).
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1462-1463
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2059-2061
+    #[inline(always)]
+    pub fn write_caption(&self, out: &mut crate::cli::NcbiOstream<'_>) -> Result<()> {
         // The report's insertions are NCBI's (`cli::insert`, `Text::insert_into`): `reportCaption`
-        // and a line feed into `m_Outfile` (module docs), the `Query=` block's and `orgReportData`
-        // into `out` (`organism_report`).
-        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1462-1463, 879-884
+        // into `m_Outfile` (module docs).
         if self.html {
             crate::cli::insert(out, b"<h1>Tax BLAST report</h1>")?;
-            crate::cli::insert(out, b"<pre>")?;
         } else {
             add_spaces(
                 b"Tax BLAST report",
@@ -1079,6 +1119,28 @@ impl TaxReport {
                 true,
             )
             .insert_into(out)?;
+        }
+        Ok(())
+    }
+
+    /// `write_query` without its caption (`x_PrintTaxReport` of one result).
+    #[inline(always)]
+    pub fn write_result(
+        &self,
+        q_idx: usize,
+        out: &mut crate::cli::NcbiOstream<'_>,
+        diagnostics: &mut dyn Write,
+        mut reads: Option<(&mut ReadCursor<'_>, usize)>,
+        title: &[u8],
+        length: usize,
+    ) -> Result<()> {
+        // The report's insertions are NCBI's (`cli::insert`, `Text::insert_into`): a line feed
+        // into `m_Outfile` (module docs), the `Query=` block's and `orgReportData` into `out`
+        // (`organism_report`).
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:879-884
+        if self.html {
+            crate::cli::insert(out, b"<pre>")?;
+        } else {
             crate::cli::insert(out, b"\n")?;
         }
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:885-888
@@ -1095,12 +1157,7 @@ impl TaxReport {
         // after the `Query=` block, before `CTaxFormat` reads `./.ncbirc`. No result to check: LOSAT
         // refuses there (PD-LOSAT-NCBI-DEFECTS rule 3).
         let Some((steps, ending)) = &self.queries[q_idx] else {
-            return Err(TaxReportRefusal(format!(
-                "the organism report (outfmt 18) of a query that is not searched (no query of its batch has a valid context: \"{}\"), where NCBI BLAST+ stops with a null pointer exception; this is not supported by LOSAT's {}",
-                crate::report::query_warnings::INVALID_QUERY_MESSAGE,
-                self.lookups.program
-            ))
-            .into());
+            return Err(self.unsearched_refusal().into());
         };
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:165-173
         // The report's two reads of `./.ncbirc` (`x_InitTaxFormat`) post before its reads and
@@ -1217,9 +1274,9 @@ pub fn report_batch<'a, 'q>(
 }
 
 /// The query Bioseq that NCBI's scope finds for a subject in the report of a query, by the
-/// batch's query and the subject's index (`report::query_bioseq::SeenFrom`).
+/// batch's query and the subject's index (`report::query_bioseq::FoundFrom`).
 pub type SeenBioseqs<'s, 'q> =
-    &'s dyn Fn(usize, usize) -> Option<&'q crate::report::query_bioseq::QueryBioseq>;
+    &'s dyn Fn(usize, usize) -> Option<&'q crate::report::shown_bioseq::FoundBioseq>;
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:979-1034
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:1040-1055

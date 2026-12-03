@@ -14,9 +14,10 @@ use std::collections::BTreeSet;
 use std::io::Write;
 
 use super::archive::{invalid_archive, post_line, stop_error, Output, Spill};
+use super::loader_bioseq::LoaderBioseq;
 use super::refusals::{Refusal, ARCHIVE_FORMATS};
-use super::tabular::{self, load_located, located_queries, query_load_texts};
-use crate::algorithm::common::database::TaxdbRun;
+use super::tabular::{self, located_queries};
+use crate::algorithm::common::database::{HeaderReader, TaxdbRun};
 use crate::algorithm::pssm_search::in_pssm::{validation_error, PssmChecks};
 use crate::blastinput::app::engine_error;
 use crate::ncbi_app::Diag;
@@ -31,7 +32,6 @@ use crate::report::archive::writer::{
     write_archive_document, write_param, KaBlock, QueryList, RequestSource, ResultsSource,
 };
 use crate::report::archive::ArchiveEncoding;
-use crate::report::db_subject::{LoadsBefore, ScopeWalk};
 use crate::report::seqid::SeqId;
 use crate::report::serial::asn_ber::AsnBinaryEncoder;
 use crate::report::serial::asn_text::AsnTextEncoder;
@@ -76,11 +76,18 @@ fn pssm_checks(pssm_with_params: V<'_>) -> PssmChecks {
 /// The query part of the emitted `Blast4-queue-search-request`.
 enum EmitQueries<'a> {
     Pssm(V<'a>),
-    Bioseqs(Vec<Bioseq<'a>>),
+    Bioseqs(Vec<EmitBioseq<'a>>),
     /// A Seq-loc `whole` of each Bioseq's first Seq-id.
     SeqLocs(Vec<&'a ParsedSeqId>),
     /// The archive's own `seq-loc-list`, as read.
     Locations(Vec<V<'a>>),
+}
+
+/// A query Bioseq of the emitted request: one of the archive, as read, or the database loader's
+/// Bioseq of a query location (`LoaderBioseq`).
+enum EmitBioseq<'a> {
+    Read(Bioseq<'a>),
+    Loaded(Box<LoaderBioseq>),
 }
 
 /// The subject part of the emitted `Blast4-queue-search-request`.
@@ -126,10 +133,13 @@ impl RequestSource for RequestOut<'_> {
     fn write_query<E: Encoder>(&self, enc: &mut E, _: QueryList, index: usize) {
         match &self.queries {
             EmitQueries::Pssm(pssm) => write_value(enc, pssm.ty, pssm.value),
-            EmitQueries::Bioseqs(bioseqs) => {
-                let bioseq = bioseqs[index].value();
-                write_value(enc, bioseq.ty, bioseq.value);
-            }
+            EmitQueries::Bioseqs(bioseqs) => match &bioseqs[index] {
+                EmitBioseq::Read(bioseq) => {
+                    let bioseq = bioseq.value();
+                    write_value(enc, bioseq.ty, bioseq.value);
+                }
+                EmitBioseq::Loaded(bioseq) => bioseq.write(enc),
+            },
             EmitQueries::SeqLocs(ids) => {
                 enc.variant("Seq-loc", "whole", 2);
                 SeqId::Db(ids[index]).write(enc);
@@ -352,6 +362,7 @@ pub(super) fn write_archive(
     database: Option<&[u8]>,
     opened: Option<(&[u8], &SeqDb)>,
     taxdb: &TaxdbRun,
+    loaders: &tabular::LoaderRun,
     believe: bool,
     psi_step: Result<u32, ()>,
     output: &mut Output<'_>,
@@ -389,10 +400,12 @@ pub(super) fn write_archive(
     };
 
     let (program, handle_service) = algo_opts.program_and_service();
-    let located = Located {
+    let located = tabular::ScopeInputs {
         database: opened,
         taxdb,
+        loaders,
         believe,
+        format: ARCHIVE_FORMATS,
     };
     let endpoints =
         build_request_endpoints(search, is_psiblast, database, &located, handle_service)?;
@@ -470,14 +483,6 @@ pub(super) fn write_archive(
     )
 }
 
-/// What the scope of the queries given as locations is made of (`tabular::located_queries`): the
-/// run's database of the object, the run's taxonomy record, `-parse_deflines`.
-struct Located<'r> {
-    database: Option<(&'r [u8], &'r SeqDb)>,
-    taxdb: &'r TaxdbRun,
-    believe: bool,
-}
-
 /// The `queries`, `subject`, `service` and query range (`RequiredStart`, `RequiredEnd`) of the
 /// emitted request, and the texts of the loads of its queries.
 struct Endpoints<'a> {
@@ -494,7 +499,7 @@ fn build_request_endpoints<'a>(
     search: &'a Search,
     is_psiblast: bool,
     database: Option<&'a [u8]>,
-    located: &Located<'_>,
+    located: &tabular::ScopeInputs<'_>,
     default_service: &'static str,
 ) -> anyhow::Result<Endpoints<'a>> {
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:434-446
@@ -534,7 +539,7 @@ fn build_request_endpoints<'a>(
                 .iter()
                 .any(|bioseq| bioseq.ids().next().is_some_and(is_local_id));
             let queries = if any_local {
-                EmitQueries::Bioseqs(bioseqs)
+                EmitQueries::Bioseqs(bioseqs.into_iter().map(EmitBioseq::Read).collect())
             } else {
                 let ids = bioseqs
                     .into_iter()
@@ -569,47 +574,36 @@ fn build_request_endpoints<'a>(
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/objmgr_query_data.cpp:60-87
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/search_strategy.cpp:563-656
 /// `x_Process_Query` of the queries of a `seq-loc-list`: `GetBioseqSet` gets each location's
-/// Bioseq from the object's scope (`tabular::located_queries`, the one lookup of a query
-/// location: the database's sequence or the `-subject` Bioseq; each database load at the scope's
-/// places, `tabular::load_located`, and its texts, `tabular::query_load_texts`). A location that
+/// Bioseq from the object's scope (`tabular::located_queries`: the database's sequence or the
+/// `-subject` Bioseq; then `tabular::located_loads`, the one lookup of the object's scope, where a
+/// location finds a sequence found or loaded before, each new load and its texts). A location that
 /// neither holds is NCBI's ask of its servers
 /// (`Refusal::SeqLocQuery`), or for a local id a null Bioseq handle (NCBI's exception with a
 /// stack trace of its own binary). The first location, an interval whose length is not its
 /// Bioseq's (the `int` of `TSeqPos`), gives `RequiredStart` and `RequiredEnd`. The locations are
-/// written as read, unless one has a local or general id (`IsLocalId`): then the Bioseqs, a
-/// `-subject` Bioseq as read; the database loader's Bioseq of one (its definition lines as an
-/// OCTET STRING, the letters in NCBI4na) is refused by name.
+/// written as read, unless one has a local or general id (`IsLocalId`): then every location's
+/// Bioseq, a `-subject` Bioseq as read and a database sequence as the database loader makes it
+/// (`loader_bioseq::LoaderBioseq`, with the reader of its sources' names that the run's other
+/// readers of stored titles use, `HeaderReader::source_names`).
 fn located_endpoint<'a>(
     search: &'a Search,
-    located: &Located<'_>,
+    located: &tabular::ScopeInputs<'_>,
 ) -> anyhow::Result<(EmitQueries<'a>, Option<(i32, i32)>, Vec<u8>)> {
     let queries = &search.request.queries;
     let subjects = match located.database {
         Some(_) => Vec::new(),
         None => search.request.subject.bioseqs(),
     };
-    let entries = match located_queries(
-        located.database,
-        &subjects,
-        located.taxdb,
-        located.believe,
-        queries,
-        ARCHIVE_FORMATS,
-    )? {
-        tabular::Located::Found(entries) => entries,
-        tabular::Located::Elsewhere { local: false } => return Err(Refusal::SeqLocQuery.into()),
-        tabular::Located::Elsewhere { local: true } => {
+    let entries = match located_queries(located, &subjects, queries)? {
+        tabular::Located::Found(entries) if !entries.iter().all(tabular::QueryEntry::found) => {
             return Err(Refusal::Undecided(tabular::LOCAL_ELSEWHERE).into())
         }
+        tabular::Located::Found(entries) => entries,
+        tabular::Located::Elsewhere => return Err(Refusal::SeqLocQuery.into()),
     };
-    // The loads in order, each at the scope's places after the loads before it (the scope of one
-    // object, as the tabular formats' `Subjects::readers`).
-    let mut walk = ScopeWalk::new(LoadsBefore::none(), Some(false));
-    for entry in &entries {
-        load_located(&mut walk, entry, ARCHIVE_FORMATS)?;
-    }
-    let load_texts =
-        query_load_texts(located.database, located.taxdb, &entries, entries.len())?.concat();
+    // The loads in order, each location's query found as the tabular formats' block queries find
+    // theirs (the one lookup of the object's scope, `tabular::QueryLookups`).
+    let (blocks, load_texts) = tabular::located_loads(located, &entries, &subjects)?;
     let locs: Vec<V<'a>> = queries.seq_locs().collect();
     // NCBI's conversion to `int` of the `TSeqPos` positions and length; the range's length
     // (one more than the stop less the start) taken without the overflow of NCBI's `int`.
@@ -632,16 +626,24 @@ fn located_endpoint<'a>(
     if !local {
         return Ok((EmitQueries::Locations(locs), required, load_texts));
     }
-    let bioseqs = entries
+    let headers = located
+        .database
+        .map(|(_, db)| (db, HeaderReader::new(db, false)));
+    let bioseqs = blocks
         .iter()
-        .map(|entry| entry.bioseq())
-        .collect::<Option<Vec<_>>>()
-        .ok_or_else(|| Refusal::NotCovered {
-            format: ARCHIVE_FORMATS,
-            what: "a query location of a local or general id that the database holds, \
-                       whose Bioseq NCBI BLAST+ writes as its database loader makes it"
-                .to_string(),
-        })?;
+        .map(|&at| {
+            let entry = &entries[at];
+            let loaded = match &headers {
+                Some((db, headers)) => LoaderBioseq::of(db, headers, entry)?,
+                None => None,
+            };
+            Ok(match (loaded, entry.bioseq()) {
+                (Some(loaded), _) => EmitBioseq::Loaded(Box::new(loaded)),
+                (None, Some(bioseq)) => EmitBioseq::Read(bioseq),
+                (None, None) => unreachable!("a located query is a database's or a Bioseq"),
+            })
+        })
+        .collect::<anyhow::Result<Vec<_>>>()?;
     Ok((EmitQueries::Bioseqs(bioseqs), required, load_texts))
 }
 

@@ -896,7 +896,7 @@ fn prelim_list(oid: u32, ranges: &[((i32, i32), (i32, i32))]) -> BlastpHspList {
     }
 }
 
-// psiblast's redo loop with `-use_sw_tback` (`PssmRedo1::run_smith_waterman`, CBS 0): the batch's
+// psiblast's redo loop with `-use_sw_tback` (`PssmSwRedo::run`, CBS 0): the batch's
 // status is that of its last redone match. Subject 0 fails (two HSPs, A against K first), subject
 // 1 is redone (one HSP: the loop stops after the first alignment), subject 2 never ends (two HSPs,
 // A against A first). A failed match before a redone one leaves the redone one's list; a failed

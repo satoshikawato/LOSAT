@@ -772,7 +772,7 @@ impl RedoMatch<'_> {
     /// `s_HitlistReapContained`, `s_HitlistEvaluateAndPurge` (with psiblast's `-sum_stats true`,
     /// the link of the redone alignments, `link_redone`) and, for a list whose best e-value passes
     /// `-evalue`, `s_HSPListNormalizeScores` and `s_ComputeNumIdentities`, at the run's scale
-    /// (`RedoRun::scale`); `RedoMatch::redo_match`'s (its quotes give NCBI's lines). A list left
+    /// (`scale: RedoScale`); `RedoMatch::redo_match`'s (its quotes give NCBI's lines). A list left
     /// without HSPs is NCBI's empty list where its best e-value DBL_MAX passes `-evalue`
     /// (`RedoMatch::list_without_hsps`), the one place where this redo meets it (psiblast's loop
     /// and RPS-BLAST's traceback). These lines

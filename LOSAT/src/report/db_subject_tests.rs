@@ -6020,12 +6020,12 @@ fn a_walk_tells_the_last_registrant_of_a_handle_only_while_its_m_ids_hold_it() {
         ids.register([1, 2], seq(2));
         ids.register([1, 3], seq(3));
         ids.register(100..100 + others, seq(5));
-        // The walk's `m_Ids` that the note keeps (`WalkIds`, `LoaderIds::present_after`) tells the
-        // same of every handle while keeping at most `LOADER_IDS` entries.
+        // The walk's `m_Ids` that the note keeps (`WalkIds`, `LoaderIds::into_present_after`)
+        // tells the same of every handle while keeping at most `LOADER_IDS` entries.
         let order = WalkIds {
             batch: Some(0),
-            last: ids.present_after(start),
-            answers: Box::default(),
+            last: ids.clone().into_present_after(start),
+            answers: Default::default(),
         };
         assert!(order.last.len() <= LOADER_IDS);
         assert_eq!(order.last(0, 1), told.then_some(seq(3)), "{others}");
@@ -6155,8 +6155,8 @@ fn a_subject_that_the_batch_scope_finds_as_a_query_loads_nothing_in_the_walk() {
             // The ids that S2's blob registers and `m_Ids` still holds after the walk (`last`).
             let s2_registers = walk
                 .last
-                .iter()
-                .any(|&(_, sequence)| sequence == DbSequence::of_unrestricted(2));
+                .values()
+                .any(|entry| entry.registrant.sequence == DbSequence::of_unrestricted(2));
             if found {
                 // No blob of S2: none of its ids registered, no prefetch answer, S3 is itself.
                 assert!(!s2_registers, "{case}");
@@ -6821,19 +6821,26 @@ fn a_handle_only_unknown_in_the_recorded_scope_is_perhaps_resolved() {
     }
 }
 
-// Line DBID hr2w2 R2 (F1 memory recovery): `LoaderIds::present_after` must agree on every handle
-// with direct `LoaderIds::held` across ordered, unordered, and maybe uses, including the exact
-// `LOADER_IDS - 1`, `LOADER_IDS`, and `LOADER_IDS + 1` boundaries where `hi > lo` shifts
+// Line DBID hr2w2 R3 (F1 memory recovery): `LoaderIds::into_present_after` must agree on every
+// handle with direct `LoaderIds::held` across ordered, unordered, and maybe uses, including the
+// exact `LOADER_IDS - 1`, `LOADER_IDS`, and `LOADER_IDS + 1` boundaries where `hi > lo` shifts
 // `self_in_range`.
 #[test]
 fn present_after_matches_direct_held_across_random_loader_states() {
+    assert_eq!(
+        std::mem::size_of::<(HandleKey, CachedAnswer)>(),
+        std::mem::size_of::<(HandleKey, Resolved)>(),
+        "CachedAnswer::asked must fit inside (HandleKey, Resolved) padding"
+    );
     let seq = DbSequence::of_unrestricted;
     let check = |ids: &LoaderIds, start: u64, label: &str| {
-        let got = ids.present_after(start);
-        assert!(
-            got.windows(2).all(|w| w[0].0 < w[1].0),
-            "{label}: not strictly sorted"
-        );
+        let got_map = ids.clone().into_present_after(start);
+        assert!(got_map.len() <= LOADER_IDS, "{label}: exceeded LOADER_IDS");
+        let mut got: Vec<(HandleKey, DbSequence)> = got_map
+            .into_iter()
+            .map(|(handle, entry)| (handle, entry.registrant.sequence))
+            .collect();
+        got.sort_unstable_by_key(|&(h, _)| h);
         let mut expected: Vec<(HandleKey, DbSequence)> = ids
             .entries
             .iter()
@@ -6848,7 +6855,7 @@ fn present_after_matches_direct_held_across_random_loader_states() {
             })
             .collect();
         expected.sort_unstable_by_key(|&(h, _)| h);
-        assert_eq!(got.as_ref(), expected.as_slice(), "{label}");
+        assert_eq!(got, expected, "{label}");
     };
 
     // Edge cases around `LOADER_IDS` with `hi > lo` (`self_in_range == 1`).
@@ -6941,8 +6948,13 @@ fn a_note_with_duplicate_subject_handles_answers_each_and_marks_asked() {
     // Batch 2's walk answered DUP -> H (line 1). Both x1 and x2 share DUP as their id handle.
     let order = WalkIds {
         batch: Some(2),
-        last: Box::default(),
-        answers: vec![(handle, Resolved::Blob(seq(5), ShownBy::Holder, 1))].into_boxed_slice(),
+        last: Default::default(),
+        answers: [(
+            handle,
+            CachedAnswer::new(Resolved::Blob(seq(5), ShownBy::Holder, 1)),
+        )]
+        .into_iter()
+        .collect(),
     };
     record.note_with(2, [&x1, &x2], &[], Some(order));
     let batch_scope = record.current_batch.as_ref().expect("batch 2 scope");

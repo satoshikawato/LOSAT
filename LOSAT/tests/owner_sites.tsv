@@ -468,7 +468,7 @@ scope	LOSAT/src/report/blast_xml/subjects.rs	lookup	2	2
 scope	LOSAT/src/report/db_subject.rs	lookup	7	4	#1851 scope step 0: batch_prefetch_set and found_only_unordered check CallReads::found (c++/src/objmgr/scope_impl.cpp:3288-3297)
 scope	LOSAT/src/report/db_subject.rs	query_refusal	1	1	
 scope	LOSAT/src/report/db_subject.rs	scope_index	5	5	
-scope	LOSAT/src/report/db_subject.rs	scope_walk	6	6	
+scope	LOSAT/src/report/db_subject.rs	scope_walk	5	5	
 scope	LOSAT/src/report/db_subject.rs	subject_keys	3	3	
 scope	LOSAT/src/report/pairwise.rs	lookup	7	7	
 scope	LOSAT/src/report/psiblast_round.rs	lookup	1	1	

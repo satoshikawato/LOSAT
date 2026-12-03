@@ -753,15 +753,25 @@ impl LoaderIds {
 
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:98-110
     // NCBI reference (598d8ae6): c++/include/util/limited_size_map.hpp:243-250
-    /// The handles surely used after `start` (`lo > start`) that [`Self::held`] still surely holds
-    /// (`Held::Present` with a sure registrant), sorted by handle: at most `LOADER_IDS` entries,
-    /// pre-evaluated in one O(`entries.len()`) pass so [`WalkIds`] keeps neither the full hash
-    /// table nor the `by_lo`/`by_hi` B-trees across the batch's prefetch and note.
-    fn present_after(&self, start: u64) -> Box<[(HandleKey, DbSequence)]> {
+    /// Retains in `self.entries` only the handles surely used after `start` (`lo > start`) that
+    /// [`Self::held`] still surely holds (`Held::Present` with a sure registrant) and drops the
+    /// `by_lo`/`by_hi` B-trees, `seq_counts`, and `ambiguous` in place without allocating: at most
+    /// `LOADER_IDS` entries, so [`WalkIds`] keeps neither B-trees nor extra copies across the
+    /// batch's prefetch and note.
+    fn into_present_after(self, start: u64) -> rustc_hash::FxHashMap<HandleKey, IdEntry> {
+        let LoaderIds {
+            mut entries,
+            by_hi,
+            clock,
+            ..
+        } = self;
+        if clock <= start || entries.is_empty() {
+            return Default::default();
+        }
         let mut acc = 0usize;
         let mut k: Option<u64> = None;
         let mut k_plus: Option<u64> = None;
-        for (&t, &cnt) in self.by_hi.iter().rev() {
+        for (&t, &cnt) in by_hi.iter().rev() {
             acc += cnt as usize;
             if k.is_none() && acc >= LOADER_IDS {
                 k = Some(t);
@@ -771,24 +781,22 @@ impl LoaderIds {
                 break;
             }
         }
-        let mut present: Vec<(HandleKey, DbSequence)> = self
-            .entries
-            .iter()
-            .filter_map(|(&handle, entry)| {
-                if entry.lo <= start || !entry.registrant.sure {
-                    return None;
+        drop(by_hi);
+        entries.retain(|_, entry| {
+            if entry.lo <= start || !entry.registrant.sure {
+                return false;
+            }
+            clock - entry.lo < LOADER_IDS as u64
+                || match k {
+                    None => true,
+                    Some(tk) if entry.lo >= tk => true,
+                    Some(_) => entry.hi > entry.lo && k_plus.is_none_or(|tp| entry.lo >= tp),
                 }
-                let held = self.clock - entry.lo < LOADER_IDS as u64
-                    || match k {
-                        None => true,
-                        Some(tk) if entry.lo >= tk => true,
-                        Some(_) => entry.hi > entry.lo && k_plus.is_none_or(|tp| entry.lo >= tp),
-                    };
-                held.then_some((handle, entry.registrant.sequence))
-            })
-            .collect();
-        present.sort_unstable_by_key(|&(handle, _)| handle);
-        present.into_boxed_slice()
+        });
+        if entries.is_empty() {
+            return Default::default();
+        }
+        entries
     }
 
     /// Moves `handle`'s times to `lo` (`0` for `None`) and `hi`, with the registrant `registrant`.
@@ -1280,12 +1288,33 @@ impl ScopeIndex {
     }
 }
 
+/// One cached scope answer in [`ScopePlaces::cache`] and [`WalkIds::answers`].
+///
+/// Storing `asked` alongside `resolved` fits inside the padding of `(HandleKey, Resolved)` so
+/// [`ScopeRecord::note_with`] marks handles read by the note's subjects in place without
+/// allocating a separate tracking buffer or rehashing keys.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct CachedAnswer {
+    resolved: Resolved,
+    asked: bool,
+}
+
+impl CachedAnswer {
+    #[inline]
+    fn new(resolved: Resolved) -> Self {
+        Self {
+            resolved,
+            asked: false,
+        }
+    }
+}
+
 /// One scope's places ([`ScopeRecord`], [`ScopeWalk`]): the ids resolved (`m_Seq_idMap`) and
 /// the sequences loaded, in the order of their loads (`m_TSE_BySeqId`), with the keys of the one
 /// definition line by which each was loaded stored in flat arenas and indexed lazily on demand.
 #[derive(Debug, Default)]
 struct ScopePlaces {
-    cache: rustc_hash::FxHashMap<HandleKey, Resolved>,
+    cache: rustc_hash::FxHashMap<HandleKey, CachedAnswer>,
     /// The sequences loaded, in order (8 bytes per load).
     loads: Vec<DbSequence>,
     /// The definition line of each load (its B-line) up to the last load by another line than the
@@ -1913,23 +1942,17 @@ impl ScopeRecord {
             (handle, Resolved::Unknown(Some(other), ShownBy::Order, None))
         };
         let has_order = order.is_some();
-        let (walk_answers, walk_last) = match order {
+        let (mut walk_answers, walk_last) = match order {
             Some(walk) if walk.batch == Some(batch) => (walk.answers, walk.last),
-            _ => (Box::default(), Box::default()),
+            _ => (Default::default(), Default::default()),
         };
-        // Bit set over `walk_answers`: marks handles asked by the note's subjects so the
-        // remaining entries are those that no load of the note made (`given`).
-        let mut asked: Vec<u64> = vec![0u64; walk_answers.len().div_ceil(64)];
         for subject in subjects {
             let answer = if let Some(handle) = subject.id_handle() {
                 let answer = if !walk_answers.is_empty() {
-                    walk_answers
-                        .binary_search_by_key(&handle, |&(key, _)| key)
-                        .ok()
-                        .map(|idx| {
-                            asked[idx / 64] |= 1u64 << (idx % 64);
-                            walk_answers[idx].1
-                        })
+                    walk_answers.get_mut(&handle).map(|entry| {
+                        entry.asked = true;
+                        entry.resolved
+                    })
                 } else {
                     None
                 };
@@ -1993,21 +2016,18 @@ impl ScopeRecord {
         // DBID hr2w2, F3). A later read of the recorded scope finds it there, not by working
         // it out again from the batch's places and `m_Ids` after all its loads.
         let mut given: Vec<(HandleKey, DbSequence, u32)> = Vec::new();
-        for (idx, &(handle, answer)) in walk_answers.iter().enumerate() {
-            if (asked[idx / 64] >> (idx % 64)) & 1 != 0 {
+        for (handle, entry) in walk_answers {
+            if entry.asked || self.scope_resolved(batch, handle) == Some(true) {
                 continue;
             }
-            if self.scope_resolved(batch, handle) == Some(true) {
-                continue;
-            }
-            match answer {
+            match entry.resolved {
                 Resolved::Blob(sequence, _, line) => given.push((handle, sequence, line)),
-                Resolved::Unknown(..) => unknown.push((handle, answer)),
+                Resolved::Unknown(..) => unknown.push((handle, entry.resolved)),
                 Resolved::Throws | Resolved::Nothing => {}
             }
         }
-        drop(walk_answers);
-        drop(asked);
+        // `walk_answers` is consumed and dropped above before `NoteUses`, `LoaderIds`, and
+        // `RecordedBatchScope` allocate.
         // Neither before the note nor after it may `m_Ids` hold the handle.
         unresolved.retain(|&handle| self.ids.held(handle) == Held::Absent);
         if loads.is_empty()
@@ -2060,9 +2080,8 @@ impl ScopeRecord {
         }
         uses.resolve_last(|handle| {
             walk_last
-                .binary_search_by_key(&handle, |&(key, _)| key)
-                .ok()
-                .map(|idx| walk_last[idx].1)
+                .get(&handle)
+                .map(|entry| entry.registrant.sequence)
         });
         drop(walk_last);
         let ids = std::sync::Arc::make_mut(&mut self.ids);
@@ -2554,49 +2573,37 @@ struct AloneBlobLoad {
 
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:98-110
 /// The order and answers of a call's walk of its query batch ([`HitLoads::of_noted`]), moved out
-/// of the walk and consumed by [`ScopeRecord::note_with`]: where several sequences of the batch
-/// registered a handle, `last` holds the walk's sure registrants still in `m_Ids`
-/// ([`LoaderIds::present_after`], at most `LOADER_IDS` entries, sorted by handle), and `answers`
-/// holds the scope cache's `Blob` and `Unknown` answers (`m_Seq_idMap`, sorted by handle). Each
-/// slice is dropped as soon as `note_with` finishes reading it, before `NoteUses`, `LoaderIds`,
-/// and `RecordedBatchScope` allocate.
+/// of the walk without copying or sorting and consumed by [`ScopeRecord::note_with`]: where
+/// several sequences of the batch registered a handle, `last` holds the walk's sure registrants
+/// still in `m_Ids` ([`LoaderIds::into_present_after`], retained in place, at most `LOADER_IDS`
+/// entries), and `answers` holds the moved scope cache (`m_Seq_idMap`). Each map is dropped as
+/// soon as `note_with` finishes reading it, before `NoteUses`, `LoaderIds`, and
+/// `RecordedBatchScope` allocate.
 #[derive(Debug)]
 pub struct WalkIds {
     batch: Option<usize>,
-    last: Box<[(HandleKey, DbSequence)]>,
-    answers: Box<[(HandleKey, Resolved)]>,
+    last: rustc_hash::FxHashMap<HandleKey, IdEntry>,
+    answers: rustc_hash::FxHashMap<HandleKey, CachedAnswer>,
 }
 
 impl WalkIds {
-    /// Extracts the compact order and answers from a finished [`ScopeWalk`], dropping the walk's
-    /// `LoaderIds` and places before packing its scope cache.
+    /// Moves the order and answers out of a finished [`ScopeWalk`] without allocating or sorting,
+    /// retaining only the sure present entries of `ids` in place and dropping the B-trees and
+    /// `ScopePlaces`.
     fn from_walk(walk: ScopeWalk) -> Self {
         let ScopeWalk {
             ids,
-            mut scope,
+            scope,
             batch,
             batch_start,
             ..
         } = walk;
-        let last = ids.present_after(batch_start);
-        drop(ids);
-        let cache = std::mem::take(&mut scope.cache);
-        drop(scope);
-        let kept = cache
-            .values()
-            .filter(|answer| matches!(answer, Resolved::Blob(..) | Resolved::Unknown(..)))
-            .count();
-        let mut answers: Vec<(HandleKey, Resolved)> = Vec::with_capacity(kept);
-        for (handle, answer) in cache {
-            if matches!(answer, Resolved::Blob(..) | Resolved::Unknown(..)) {
-                answers.push((handle, answer));
-            }
-        }
-        answers.sort_unstable_by_key(|&(handle, _)| handle);
+        let last = ids.into_present_after(batch_start);
+        let answers = scope.cache;
         WalkIds {
             batch,
             last,
-            answers: answers.into_boxed_slice(),
+            answers,
         }
     }
 
@@ -2608,9 +2615,8 @@ impl WalkIds {
             return None;
         }
         self.last
-            .binary_search_by_key(&handle, |&(key, _)| key)
-            .ok()
-            .map(|idx| self.last[idx].1)
+            .get(&handle)
+            .map(|entry| entry.registrant.sequence)
     }
 }
 
@@ -2809,8 +2815,8 @@ impl ScopeWalk {
 
     /// Step 1: the cache of the current scope.
     fn cached(&self, handle: HandleKey) -> Option<Resolved> {
-        if let Some(&resolved) = self.scope.cache.get(&handle) {
-            return Some(resolved);
+        if let Some(entry) = self.scope.cache.get(&handle) {
+            return Some(entry.resolved);
         }
         if self.keeps_scope {
             if self.before.all_loads == 0 && self.before.notes == 0 {
@@ -3361,7 +3367,7 @@ impl ScopeWalk {
             .cached(handle)
             .or_else(|| self.scope_match(keys).map(|(resolved, _)| resolved))
             .or_else(|| self.registered_place(handle))?;
-        self.scope.cache.insert(handle, resolved);
+        self.scope.cache.insert(handle, CachedAnswer::new(resolved));
         match resolved {
             Resolved::Blob(sequence, ShownBy::Holder | ShownBy::Weak, line)
                 if sequence == holder && line != NO_LINE =>
@@ -3380,7 +3386,7 @@ impl ScopeWalk {
             .cached(handle)
             .or_else(|| self.scope_match(&keys).map(|(resolved, _)| resolved))
             .or_else(|| self.registered_place(handle))?;
-        self.scope.cache.insert(handle, resolved);
+        self.scope.cache.insert(handle, CachedAnswer::new(resolved));
         match Self::answer(subject, Some(resolved)) {
             HitLoad::Shown(shown) => Some(shown.given_by(ShownBy::Display)),
             _ => None,
@@ -3499,9 +3505,10 @@ impl ScopeWalk {
         // warns).
         if let Some(handle) = handle {
             if resolved != Some(Resolved::Throws) {
-                self.scope
-                    .cache
-                    .insert(handle, resolved.unwrap_or(Resolved::Nothing));
+                self.scope.cache.insert(
+                    handle,
+                    CachedAnswer::new(resolved.unwrap_or(Resolved::Nothing)),
+                );
             }
         }
         resolved
@@ -4144,7 +4151,10 @@ impl ScopeWalk {
                 _ => Some(alone.resolved.unwrap_or(Resolved::Nothing)),
             };
             if let (Some(handle), Some(kept)) = (handle, kept) {
-                self.scope.cache.entry(handle).or_insert(kept);
+                self.scope
+                    .cache
+                    .entry(handle)
+                    .or_insert_with(|| CachedAnswer::new(kept));
             }
             // A tie that the places answered before the lookup with another sequence than its
             // (`ScopeWalk::note_held`), for the run's record.
@@ -7913,7 +7923,16 @@ impl HitLoads {
         identities: impl Fn(usize, usize) -> usize,
         (call, holders): (&CallReads, HolderLines<'_>),
     ) -> Self {
-        Self::of_noted(before, run, reports, parsed, identities, (call, holders)).0
+        Self::walk_call(
+            before,
+            run,
+            reports,
+            parsed,
+            identities,
+            (call, holders),
+            false,
+        )
+        .0
     }
 
     /// [`HitLoads::of_call`] of a test's reports alone: no further subjects of the call
@@ -7951,6 +7970,26 @@ impl HitLoads {
         identities: impl Fn(usize, usize) -> usize,
         (call, holders): (&CallReads, HolderLines<'_>),
     ) -> (Self, Option<WalkIds>) {
+        Self::walk_call(
+            before,
+            run,
+            reports,
+            parsed,
+            identities,
+            (call, holders),
+            true,
+        )
+    }
+
+    fn walk_call<'p, R: Into<ReportRead>, K: Into<ReportKeys>>(
+        before: LoadsBefore,
+        run: impl Into<FormatThrow>,
+        reports: impl IntoIterator<Item = (R, K)>,
+        parsed: impl Fn(usize) -> Option<&'p ParsedSubject>,
+        identities: impl Fn(usize, usize) -> usize,
+        (call, holders): (&CallReads, HolderLines<'_>),
+        keep_ids: bool,
+    ) -> (Self, Option<WalkIds>) {
         let run = run.into();
         let reports: Vec<(ReportRead, ReportKeys)> = reports
             .into_iter()
@@ -7967,8 +8006,10 @@ impl HitLoads {
             parsed,
             identities,
         );
-        // Kept until the note: compact `last` and `answers` slices only, consumed by `note_with`.
-        let ids = (walk.other.is_none() && !unordered).then(|| WalkIds::from_walk(walk));
+        // Kept only when the caller notes the batch (`of_noted`): moves `last` and `answers` out
+        // of the walk in place without copying or sorting, consumed by `note_with`.
+        let ids =
+            (keep_ids && walk.other.is_none() && !unordered).then(|| WalkIds::from_walk(walk));
         (loads, ids)
     }
 

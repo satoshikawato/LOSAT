@@ -541,8 +541,9 @@ fn collect_bioseq_feats(
             content_label: f.content_label.clone(),
             type_label: f.type_label.clone(),
             raw_feat_idx: fi,
+            #[cfg(test)]
+            gene_for_feature: None,
             dbsnp_tags: f.dbsnp_tags.clone(),
-            ..AutoDefFeature::default()
         });
     }
     out

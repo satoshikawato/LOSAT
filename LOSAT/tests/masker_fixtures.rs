@@ -249,6 +249,30 @@ fn expected(program: &str, case: &Case) -> Streams {
         posted.extend(err);
         return (out, posted, status);
     }
+    if let Some((_, flat)) = nested_query_row(program, &case.name) {
+        let (mut out, err, status) = expected_row(program, flat);
+        // In SAM (`-outfmt 17`), the `@PG` line's `CL:` tag records the archive name passed on
+        // the command line (`in/nest_*.asn` instead of `in/*.asn`).
+        if case
+            .words
+            .windows(2)
+            .any(|pair| pair[0] == "-outfmt" && pair[1] == "17")
+        {
+            let at = case
+                .words
+                .iter()
+                .position(|word| word == "-archive")
+                .expect("a nested row's -archive");
+            let nested_file = &case.words[at + 1];
+            let flat_file = format!("in/{}", nested_file.strip_prefix("in/nest_").unwrap());
+            out = replaced(
+                &out,
+                format!(" -archive {flat_file} ").as_bytes(),
+                format!(" -archive {nested_file} ").as_bytes(),
+            );
+        }
+        return (out, err, status);
+    }
     if cfg!(windows) {
         if let Some(directory) = input_directory(program, case) {
             let (missing, missing_name) = missing_input(program, case);
@@ -316,6 +340,78 @@ fn empty_id_row(program: &str, name: &str) -> Option<&'static EmptyIdRow> {
         .iter()
         .find(|(row, _, _)| program == "windowmasker" && *row == name)
 }
+
+/// blast_formatter's rows of `PD-LOSAT-NCBI-DEFECTS` approved exception 41: an archive whose
+/// query Bioseq-set holds more Bioseqs than top-level entries, where the masks name no more
+/// queries than the top-level entries: `in/nest_db.asn` (the two queries of `in/db.asn`, no
+/// masks, in one `set { seq-set { .. } }`, its one top-level entry) and `in/nest_mask_n.asn` (the
+/// two queries of `in/mask_n.asn`, only the first masked, in one set). NCBI BLAST+ 2.17.0 crashes
+/// on each (SIGSEGV, exit status 139: the row's own freeze); LOSAT writes the result of the flat
+/// archive (at `-outfmt 17`, with the nested archive's name in the `@PG` `CL:` tag). Each entry:
+/// the row and its flat row (the same words with the flat archive), whose bytes LOSAT writes
+/// (`expected`; `the_nested_query_rows_are_ncbis_crash_and_the_flat_rows`).
+const NESTED_QUERY_ROWS: [(&str, &str); 40] = [
+    ("nest_pw_default_db", "pw_default_db"),
+    ("nest_qa1_db", "qa1_db"),
+    ("nest_qa2_db", "qa2_db"),
+    ("nest_qa3_db", "qa3_db"),
+    ("nest_qa4_db", "qa4_db"),
+    ("nest_of5_db", "of5_db"),
+    ("nest_of6_db", "of6_db"),
+    ("nest_of7_db", "of7_db"),
+    ("nest_of8_db", "of8_db"),
+    ("nest_of9_db", "of9_db"),
+    ("nest_of10_db", "of10_db"),
+    ("nest_of11_db", "of11_db"),
+    ("nest_of12_db", "of12_db"),
+    ("nest_of13_out_ext", "of13_out_ext"),
+    ("nest_of14_out_ext", "of14_out_ext"),
+    ("nest_of15_db", "of15_db"),
+    ("nest_of16_db", "of16_db"),
+    ("nest_of17_db", "of17_db"),
+    ("nest_of18_db", "of18_db"),
+    ("nest_of20_db", "of20_db"),
+    ("nest_pw0_mask_n", "pw0_mask_n"),
+    ("nest_qa1_mask_n", "qa1_mask_n"),
+    ("nest_qa2_mask_n", "qa2_mask_n"),
+    ("nest_qa3_mask_n", "qa3_mask_n"),
+    ("nest_qa4_mask_n", "qa4_mask_n"),
+    ("nest_of5_mask_n", "of5_mask_n"),
+    ("nest_of6_mask_n", "of6_mask_n"),
+    ("nest_of7_mask_n", "of7_mask_n"),
+    ("nest_of8_mask_n", "of8_mask_n"),
+    ("nest_of9_mask_n", "of9_mask_n"),
+    ("nest_of10_mask_n", "of10_mask_n"),
+    ("nest_of11_mask_n", "of11_mask_n"),
+    ("nest_of12_mask_n", "of12_mask_n"),
+    ("nest_of13_mask_n_out_ext", "of13_mask_n_out_ext"),
+    ("nest_of14_mask_n_out_ext", "of14_mask_n_out_ext"),
+    ("nest_of15_mask_n", "of15_mask_n"),
+    ("nest_of16_mask_n", "of16_mask_n"),
+    ("nest_of17_mask_n", "of17_mask_n"),
+    ("nest_of18_mask_n", "of18_mask_n"),
+    ("nest_of20_mask_n", "of20_mask_n"),
+];
+
+/// The entry of `NESTED_QUERY_ROWS` for the row `name` of `program`.
+fn nested_query_row(program: &str, name: &str) -> Option<&'static (&'static str, &'static str)> {
+    NESTED_QUERY_ROWS
+        .iter()
+        .find(|(row, _)| program == "blast_formatter" && *row == name)
+}
+
+/// blast_formatter's rows of an archive of that shape with masks that name more queries than its
+/// top-level entries, `in/nest_mask_n2.asn` (the two queries of `in/mask_n2.asn`, each with a
+/// DUST mask, in one set): LOSAT refuses them (`REFUSED_ROWS`, rule 3), as NCBI's `GetMasks`
+/// stores the second query's masks after the end of its vector of one entry. One row per site of
+/// LOSAT that reads the masks (the pairwise report, the structured reports, the tabular reports,
+/// `-outfmt 11`); each entry: the row and its flat row, which NCBI completes.
+const NESTED_MASKED_ROWS: [(&str, &str); 4] = [
+    ("refused_nest_mask_n2_0", "pw0_mask_n2"),
+    ("refused_nest_mask_n2_5", "of5_mask_n2"),
+    ("refused_nest_mask_n2_6", "of6_mask_n2"),
+    ("refused_nest_mask_n2_11", "of11_mask_n2"),
+];
 
 /// The row of each program's table whose `-in` names a file that does not exist.
 const MISSING_INPUT: [(&str, &str); 4] = [
@@ -630,7 +726,7 @@ struct RefusedRow {
 }
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 33] = [
+const REFUSED_ROWS: [RefusedRow; 37] = [
     // NCBI's database reader does not open it: NCBI then asks its servers (its remote loader's
     // failure under `unshare -rn`).
     RefusedRow {
@@ -945,6 +1041,41 @@ const REFUSED_ROWS: [RefusedRow; 33] = [
         ncbi_err: "",
         losat_err: "the title of the query that its display id names, of punctuation",
     },
+    // An archive whose masks name more queries than the top-level entries of its query
+    // Bioseq-set (`NESTED_MASKED_ROWS`): NCBI's `GetMasks` stores a mask after the end of its
+    // vector of the queries and crashes.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_nest_mask_n2_0",
+        kind: "Undecided",
+        ncbi_status: 139,
+        ncbi_err: "",
+        losat_err: "GetMasks: a mask of a query after the last",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_nest_mask_n2_5",
+        kind: "Undecided",
+        ncbi_status: 139,
+        ncbi_err: "",
+        losat_err: "GetMasks: a mask of a query after the last",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_nest_mask_n2_6",
+        kind: "Undecided",
+        ncbi_status: 139,
+        ncbi_err: "",
+        losat_err: "GetMasks: a mask of a query after the last",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_nest_mask_n2_11",
+        kind: "Undecided",
+        ncbi_status: 139,
+        ncbi_err: "",
+        losat_err: "GetMasks: a mask of a query after the last",
+    },
 ];
 
 /// The row of `REFUSED_ROWS` for `name` of `program`.
@@ -1238,6 +1369,133 @@ fn the_empty_id_rows_are_ncbis_crash_and_near_input() {
                 "{name}: {err}"
             );
         }
+    }
+}
+
+/// Where the query Bioseq-set of the archive text `text` (without white space) holds its
+/// top-level entries (inside `queries bioseq-set { seq-set { .. } }`), and those entries.
+fn query_entries(text: &str) -> (std::ops::Range<usize>, Vec<&str>) {
+    let head = "queriesbioseq-set{seq-set{";
+    let start = text.find(head).expect("a query Bioseq-set") + head.len();
+    let (mut depth, mut quoted, mut from) = (0usize, false, start);
+    let mut entries = Vec::new();
+    for (at, c) in text[start..].char_indices() {
+        let at = start + at;
+        match c {
+            '"' => quoted = !quoted,
+            _ if quoted => {}
+            '{' => depth += 1,
+            '}' if depth == 0 => {
+                entries.push(&text[from..at]);
+                return (start..at, entries);
+            }
+            '}' => depth -= 1,
+            ',' if depth == 0 => {
+                entries.push(&text[from..at]);
+                from = at + 1;
+            }
+            _ => {}
+        }
+    }
+    panic!("a query Bioseq-set without its end");
+}
+
+/// The queries that the masks of the archive text `text` (without white space) name, a query
+/// each time the id changes from one mask to the next (as NCBI's `GetMasks` counts them).
+fn mask_queries(text: &str) -> Vec<&str> {
+    let Some(start) = text.find("masks{") else {
+        return Vec::new();
+    };
+    let section = &text[start..];
+    let section = &section[..section.find("},ka-blocks{").expect("the masks' end")];
+    let mut queries: Vec<&str> = Vec::new();
+    for (at, _) in section.match_indices("str\"") {
+        let id = &section[at + 4..];
+        let id = &id[..id.find('"').unwrap()];
+        if queries.last() != Some(&id) {
+            queries.push(id);
+        }
+    }
+    queries
+}
+
+/// The rows of `NESTED_QUERY_ROWS` (approved exception 41) and `NESTED_MASKED_ROWS`: each is its
+/// flat row with the archive whose queries are in one set, NCBI's own run of it is its crash, and
+/// NCBI completes the flat row.
+#[test]
+fn the_nested_query_rows_are_ncbis_crash_and_the_flat_rows() {
+    let program = "blast_formatter";
+    let dir = fixtures(program);
+    let squeezed = |file: &str| -> String {
+        fs::read_to_string(dir.join(file))
+            .unwrap()
+            .split_whitespace()
+            .collect()
+    };
+    // Each nested archive is its flat archive with the flat one's two top-level entries (its two
+    // queries, `seq { .. }`) in one `set { seq-set { .. } }`: one top-level entry, two Bioseqs.
+    let mut masks = Vec::new();
+    for (nested, flat) in [
+        ("in/nest_db.asn", "in/db.asn"),
+        ("in/nest_mask_n.asn", "in/mask_n.asn"),
+        ("in/nest_mask_n2.asn", "in/mask_n2.asn"),
+    ] {
+        let (nested_text, flat_text) = (squeezed(nested), squeezed(flat));
+        let (at, entries) = query_entries(&flat_text);
+        assert!(
+            entries.len() == 2 && entries.iter().all(|entry| entry.starts_with("seq{")),
+            "{flat}: {entries:?}"
+        );
+        let wrapped = format!(
+            "{}set{{seq-set{{{}}}}}{}",
+            &flat_text[..at.start],
+            &flat_text[at.clone()],
+            &flat_text[at.end..]
+        );
+        assert!(
+            nested_text == wrapped,
+            "{nested}: not {flat} with its queries in one set"
+        );
+        assert_eq!(query_entries(&nested_text).1.len(), 1, "{nested}");
+        masks.push(mask_queries(&flat_text).len());
+    }
+    // `in/db.asn` has no masks (0 <= 1) and `in/mask_n.asn` masks only one query (1 <= 1), both
+    // within exception 41; the masks of `in/mask_n2.asn` name its two queries (2 > 1), more than
+    // the one top-level entry of `in/nest_mask_n2.asn`.
+    assert_eq!(masks, [0, 1, 2]);
+    let rows = cases(program);
+    let row = |name: &str| rows.iter().find(|case| case.name == name).expect(name);
+    // The words of `case` without its archive, and the archive.
+    let archive = |case: &Case| {
+        let mut words = case.words.clone();
+        let at = words.iter().position(|word| word == "-archive");
+        let file = words.remove(at.expect("-archive") + 1);
+        assert!(
+            case.stdin.is_none() && case.variables.is_empty(),
+            "{}",
+            case.name
+        );
+        (words, file)
+    };
+    for &(name, flat) in NESTED_QUERY_ROWS.iter().chain(&NESTED_MASKED_ROWS) {
+        let ((words, file), (flat_words, flat_file)) = (archive(row(name)), archive(row(flat)));
+        assert_eq!(words, flat_words, "{name}");
+        let nested_file = format!("in/nest_{}", flat_file.strip_prefix("in/").unwrap());
+        assert_eq!(file, nested_file, "{name}");
+        // NCBI's own run: its crash before it writes a byte (an `-out` file that it opened stays
+        // empty).
+        let ncbi = |extension: &str| {
+            fs::read_to_string(dir.join("ncbi").join(format!("{name}.{extension}"))).unwrap()
+        };
+        assert_eq!(ncbi("rc").trim(), "139", "{name}");
+        let out = ncbi("out");
+        assert!(
+            out.split('\n')
+                .all(|line| line.is_empty() || (line.starts_with("@OUT@/") && line.ends_with(" 0"))),
+            "{name}: {out:?}"
+        );
+        // NCBI completes the flat row.
+        assert_eq!(expected_row(program, flat).2, 0, "{flat}");
     }
 }
 

@@ -5085,9 +5085,19 @@ pub(crate) fn check_shown_parsed_subject(
             .is_ok_and(|defline| defline.reads_past_end);
     if description_reads_past_end || heading_reads_past_end {
         let reason = if description_reads_past_end && subject.described_by_other() {
-            "shows on its description line the title of the query that its display id names, of punctuation that NCBI BLAST+'s definition line generator reads past the end of (NCBI BLAST+ 2.17.0 crashes in outfmt 0 to 4)"
+            concat!(
+                "shows on its description line the title of the query that its display id names, ",
+                crate::report::defline::punctuation_title!(
+                    "NCBI BLAST+ 2.17.0 crashes in outfmt 0 to 4"
+                )
+            )
         } else {
-            "has a title of punctuation that NCBI BLAST+'s x_CleanAndCompress reads past the end of (NCBI BLAST+ 2.17.0 crashes in outfmt 0)"
+            concat!(
+                "has a title ",
+                crate::report::defline::punctuation_title!(
+                    "NCBI BLAST+ 2.17.0 crashes in outfmt 0"
+                )
+            )
         };
         return Err(parsed_refusal(oid(), reason, program));
     }
@@ -6454,8 +6464,15 @@ pub(crate) fn check_shown_protein_title(
     .is_ok_and(|defline| defline.reads_past_end);
     if reads_past_end {
         bail!(
-            "database sequence {} has a title of punctuation that NCBI BLAST+'s x_CleanAndCompress reads past the end of (NCBI BLAST+ 2.17.0 crashes in outfmt 0); this is not supported by LOSAT's {program}",
-            oid()
+            concat!(
+                "database sequence {} has a title ",
+                crate::report::defline::punctuation_title!(
+                    "NCBI BLAST+ 2.17.0 crashes in outfmt 0"
+                ),
+                "; this is not supported by LOSAT's {}"
+            ),
+            oid(),
+            program
         );
     }
     Ok(())

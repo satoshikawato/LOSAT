@@ -382,3 +382,92 @@ fn binary_and_xml_archives_format_identical_to_text_and_match_truncation_quirks(
     let (status, out, err) = run_bytes(&[&xml[..], b"<junk/>"].concat(), "8");
     assert_eq!((status, out, err), (1, run_bytes(&text, "8").1, invalid));
 }
+
+/// `ArchiveReader::next_request` (which discards `results` and `messages` without building their
+/// `Value` trees) agrees with `each_object` on every text, binary, XML, multi-object, truncated,
+/// and `NULL`-element archive.
+#[test]
+fn next_request_matches_each_object_for_archive_databases() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/blast_formatter/in/");
+    let text = std::fs::read(format!("{dir}bn.asn")).unwrap();
+    let binary = std::fs::read(format!("{dir}bn.asnb")).unwrap();
+    let xml = std::fs::read(format!("{dir}bn.xml")).unwrap();
+    let two_text = [&text[..], b"\n", &text[..]].concat();
+    let null_results = b"Blast4-archive ::= { request { ident \"LOSAT 0.2.0\", body queue-search { program \"blastn\", service \"plain\", queries pssm { }, subject database \"db1\" } }, results { alignments { NULL } } }\n".to_vec();
+    let null_messages = b"Blast4-archive ::= { request { ident \"LOSAT 0.2.0\", body queue-search { program \"blastn\", service \"plain\", queries pssm { }, subject database \"db1\" } }, results { }, messages { NULL } }\n".to_vec();
+    let null_queries = b"Blast4-archive ::= { request { ident \"LOSAT 0.2.0\", body queue-search { program \"blastn\", service \"plain\", queries seq-loc-list { NULL }, subject database \"db1\" } }, results { } }\n".to_vec();
+    let null_subject = b"Blast4-archive ::= { request { ident \"LOSAT 0.2.0\", body queue-search { program \"blastn\", service \"plain\", queries pssm { }, subject sequences { NULL } } }, results { } }\n".to_vec();
+    let error_archive = b"Blast4-archive ::= { request { body get-request-info { request-id \"Error\" } }, results { } }\n".to_vec();
+    let missing_ident = b"Blast4-archive ::= { request { body queue-search { program \"blastn\", service \"plain\", queries pssm { }, subject database \"db1\" } }, results { } }\n".to_vec();
+    let truncated_second = [&text[..], b"\nBlast4-archive ::= { request { ident \"x\""].concat();
+
+    let summarize_full = |bytes: &[u8]| {
+        let mut cursor = bytes;
+        let mut out = Vec::new();
+        let _ = each_object(&mut cursor, &mut |read, _| {
+            let Some(search) = read.map_err(read_error)?.search.map_err(stop_error)? else {
+                out.push(None);
+                return Ok(());
+            };
+            let db_is_protein = search.request.db_is_protein();
+            let db = match search.request.subject {
+                crate::report::archive::read::request::Subject::Database(name) => Some(name),
+                _ => None,
+            };
+            out.push(Some((
+                search.request.program,
+                search.request.service,
+                db,
+                db_is_protein,
+            )));
+            Ok(())
+        });
+        out
+    };
+    let summarize_req = |bytes: &[u8]| {
+        let mut cursor = bytes;
+        let mut out = Vec::new();
+        let Ok(mut reader) = open_archive_reader(&mut cursor) else {
+            return out;
+        };
+        while let Some(read) = reader.next_request() {
+            match read {
+                Ok(Ok(Some(req))) => {
+                    let db_is_protein = req.db_is_protein();
+                    let db = match req.subject {
+                        crate::report::archive::read::request::Subject::Database(name) => {
+                            Some(name)
+                        }
+                        _ => None,
+                    };
+                    out.push(Some((req.program, req.service, db, db_is_protein)));
+                }
+                Ok(Ok(None)) => out.push(None),
+                _ => break,
+            }
+        }
+        out
+    };
+
+    for (name, bytes) in [
+        ("text", &text),
+        ("binary", &binary),
+        ("xml", &xml),
+        ("two_text", &two_text),
+        ("null_results", &null_results),
+        ("null_messages", &null_messages),
+        ("null_queries", &null_queries),
+        ("null_subject", &null_subject),
+        ("error_archive", &error_archive),
+        ("missing_ident", &missing_ident),
+        ("truncated_second", &truncated_second),
+    ] {
+        assert_eq!(
+            summarize_req(bytes),
+            summarize_full(bytes),
+            "mismatch on {name}"
+        );
+    }
+    assert!(summarize_req(&null_results).is_empty());
+    assert!(summarize_req(&null_messages).is_empty());
+}

@@ -159,15 +159,16 @@ pub fn gap_line_letters(line: &[u8]) -> Option<u32> {
 /// repeat an earlier record's (`query_batch::RepeatQuery::set_up_source`), the lower-case runs
 /// `[from, to]` of the query's own record (`own_runs`, whole record, record coordinates), which
 /// NCBI's FASTA reader masks for `-lcase_masking` while the scope finds the earlier record's
-/// Bioseq (`FastaRecord::archive_lowercase_runs`). Held behind `Option<Box<UncutSource>>` on
-/// `RecordSource` so `RecordSource` stays three droppable fields and 48 bytes.
+/// Bioseq (`FastaRecord::archive_lowercase_runs`). Held behind `Option<Arc<UncutSource>>` on
+/// `RecordSource` so `RecordSource` stays three droppable fields and 48 bytes and drops via
+/// `Arc::drop_slow`, keeping `Option<Box<RecordSource>>` drop glue inline in `FastaRecord`.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct UncutSource {
     /// The whole record's letters (or, for a repeated query with deflines, the earlier record's).
     pub letters: Vec<u8>,
     /// The lower-case runs `[from, to]` of the record's own letters where `letters` holds an
     /// earlier record's (`None` for every other record).
-    pub own_runs: Option<std::sync::Arc<Vec<(i32, i32)>>>,
+    pub own_runs: Option<Vec<(i32, i32)>>,
 }
 
 /// The parts of a record that only the BLAST archive writes.
@@ -180,7 +181,7 @@ pub struct RecordSource {
     pub defline: Vec<u8>,
     /// The record's letters before a cut to a range (`FastaRecord::cut`), and any repeated-query
     /// own lower-case runs (`UncutSource`).
-    pub uncut: Option<Box<UncutSource>>,
+    pub uncut: Option<std::sync::Arc<UncutSource>>,
     /// The Seq-ids `-parse_deflines` read (`believed`).
     pub believed: Option<std::sync::Arc<believed::BelievedIds>>,
     /// The start of the letters after a cut to a range, in the record.
@@ -207,16 +208,12 @@ impl RecordSource {
     /// earlier record's letters (`UncutSource::own_runs`), `None` for every other record.
     #[inline]
     pub fn own_runs(&self) -> Option<&[(i32, i32)]> {
-        self.uncut
-            .as_deref()?
-            .own_runs
-            .as_deref()
-            .map(Vec::as_slice)
+        self.uncut.as_deref()?.own_runs.as_deref()
     }
 
     /// Store the whole record's letters (`letters`) without repeated-query own runs.
     pub fn set_uncut(&mut self, letters: Vec<u8>) {
-        self.uncut = Some(Box::new(UncutSource {
+        self.uncut = Some(std::sync::Arc::new(UncutSource {
             letters,
             own_runs: None,
         }));
@@ -225,9 +222,9 @@ impl RecordSource {
     /// Store an earlier record's letters (`letters`) together with the repeated query's own
     /// lower-case runs (`own_runs`).
     pub fn set_repeat_uncut(&mut self, letters: Vec<u8>, own_runs: Vec<(i32, i32)>) {
-        self.uncut = Some(Box::new(UncutSource {
+        self.uncut = Some(std::sync::Arc::new(UncutSource {
             letters,
-            own_runs: Some(std::sync::Arc::new(own_runs)),
+            own_runs: Some(own_runs),
         }));
     }
 
@@ -369,12 +366,11 @@ impl FastaRecord {
             source: self.source.as_ref().map(|source| {
                 Box::new(RecordSource {
                     defline: source.defline.clone(),
-                    uncut: Some(Box::new(match source.uncut.as_deref() {
-                        Some(uncut) => uncut.clone(),
-                        None => UncutSource {
+                    uncut: Some(source.uncut.clone().unwrap_or_else(|| {
+                        std::sync::Arc::new(UncutSource {
                             letters: self.sequence.clone(),
                             own_runs: None,
-                        },
+                        })
                     })),
                     believed: source.believed.clone(),
                     cut_from: source.cut_from + from as u32,
@@ -420,7 +416,7 @@ impl FastaRecord {
     pub fn cut_in_place(&mut self, from: usize, to_exclusive: usize) {
         if let Some(source) = self.source.as_mut() {
             source.uncut.get_or_insert_with(|| {
-                Box::new(UncutSource {
+                std::sync::Arc::new(UncutSource {
                     letters: self.sequence.clone(),
                     own_runs: None,
                 })

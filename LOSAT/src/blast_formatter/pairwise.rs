@@ -513,7 +513,8 @@ pub(super) fn print_object(
                         {
                             return Err(refused(
                                 "a query-anchored report (1 to 4) of a tblastx archive with a \
-                                 Std-seg Seq-align whose widths already exist",
+                                 Std-seg Seq-align that converts to a Dense-seg only without \
+                                 tblastx's translation",
                             ));
                         }
                         if end.is_none()

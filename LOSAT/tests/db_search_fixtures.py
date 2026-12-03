@@ -254,7 +254,10 @@ rows, the reports of the query batches before for the refusals at a later query 
 `db.xs.tblastn.bat.*`), a row whose query the reader refuses is
 `library-input-error` when the message is the command line's (the library reads the whole query
 before it searches, so the reports of the batches before the error do not exist; so is a rejection
-row whose query has a reader error after the batch that the command line refuses). psiblast's rounds
+row whose query has a reader error after the batch that the command line refuses), and an `ncbi` row
+with a `library-expect: TEXT` in its covers cell is the library's refusal where the command line ends as
+NCBI's run does through a stream that a library call does not have (`library_refusal`: NCBI's standard
+output, a failure with TEXT, no PSSM file; psiblast's `-out_pssm` that cannot be written). psiblast's rounds
 (`-num_iterations` other than 1), its PSSM files (the PSSM kinds) and the PSSM queries of psiblast
 and tblastn (`-in_pssm`, the library's `Inputs::pssm`) run through the library as on the command line;
 the rows of rpsblast and rpstblastn (the library API has no such program), those that give both
@@ -770,6 +773,34 @@ def expected_text(row: dict[str, str], library: bool = False) -> str:
 
 # The first `expect: ` and `library-expect: ` texts of a covers cell, each to a ` | ` or the end of the cell.
 EXPECT_TEXT = re.compile(r"(?<![\w-])(library-|)expect: (.*?)(?= \| |$)")
+
+
+def library_expect(row: dict[str, str]) -> str | None:
+    """An `ncbi` row's `library-expect: ` text (`library_refusal`), or None."""
+    if row["kind"] != "ncbi":
+        return None
+    texts = {match[1]: match[2] for match in reversed(list(EXPECT_TEXT.finditer(row["covers"])))}
+    return texts.get("library-")
+
+
+def library_refusal(row: dict[str, str], run: subprocess.CompletedProcess, expected_out: bytes,
+                    written: list[str]) -> tuple[str, str]:
+    """The library's run of an `ncbi` row whose covers cell has a `library-expect: ` text: a run that the command
+    line ends as NCBI's does through a stream of NCBI's that a library call does not have (an `-out_pssm` file that
+    cannot be written: NCBI's post and exit status 0 after the report so far, `report::ostream::write_object_file`)
+    is refused there. The call writes NCBI's standard output (what the run wrote before its end), fails with the
+    text on standard error and leaves no PSSM file (`written`: the files that the run left)."""
+    problems = []
+    if run.returncode == 0:
+        problems.append("exit 0, expected a failure")
+    if run.stdout != expected_out:
+        problems.append("stdout " + first_difference(expected_out, run.stdout))
+    expected = library_expect(row) or ""
+    if expected.encode() not in run.stderr:
+        problems.append(f"stderr lacks {expected!r}: {run.stderr.decode(errors='replace').strip()[:150]!r}")
+    if written:
+        problems.append(f"a refused run wrote {written}")
+    return ("differs", "; ".join(problems)) if problems else ("rejection", "")
 
 
 def near_row(row: dict[str, str]) -> tuple[str, int | None] | None:
@@ -2006,6 +2037,9 @@ def check_row(row: dict[str, str], losat: Path, threads: int, env: dict[str, str
     if library and run.returncode != 0 and expected_rc != 0 and run.stdout == b"" \
             and run.stderr.startswith(losat_wording.QUERY_ERROR) and run.stderr in expected_err_losat:
         return "library-input-error", ""
+    if library and library_expect(row) is not None:
+        written = [name for name, _ in pssms.files] + pssms.stray if pssm else []
+        return library_refusal(row, run, expected_out_losat, written)
     # A copy row's expectation is the cut of its frozen whole NCBI output (`copy_row_problems`).
     problems = copy_row_problems(row) if copies_cell(row) is not None else []
     if files:

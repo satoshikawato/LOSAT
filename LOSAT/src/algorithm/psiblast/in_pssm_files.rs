@@ -243,7 +243,7 @@ pub(crate) struct InputFiles {
     /// Its ASN.1 text (the bytes before NCBI's throw, `thrown`).
     pub(crate) asn: Option<Vec<u8>>,
     /// Its ASCII PSSM (none after NCBI's throw: `SavePssmToFile` writes the ASN.1 file first).
-    pub(crate) ascii: Option<Vec<u8>>,
+    pub(crate) ascii: Option<super::pssm_save::InsertedText>,
     /// NCBI's posts of the bytes that the ASN.1 text's stream replaces.
     pub(crate) posts: Vec<ReplacedChar>,
     /// NCBI's error where its ASN.1 text stream threw at an element stated as `NULL` in the
@@ -252,6 +252,11 @@ pub(crate) struct InputFiles {
 }
 
 impl InPssmRounds {
+    /// The input PSSM's object (`pssm_save::AsnText` of its ASN.1 text).
+    pub(crate) fn object(&self) -> Option<&PssmWithParameters> {
+        self.object.as_ref()
+    }
+
     /// LOSAT's refusal of the input PSSM's files (`rounds_input`), made once the database is opened
     /// for a run that searches (`blastp::blast_engine` `search_cli`).
     pub(crate) fn refuse_written_back(&self) -> Result<()> {
@@ -305,7 +310,8 @@ impl InPssmRounds {
 
     /// The ASN.1 text of the input PSSM after round 1's K/A write-back (`ungapped`: `kbp_psi[0]`,
     /// `gapped`: `kbp_gap_psi[0]` of the round's search), which `-save_pssm_after_last_round`
-    /// writes after a round 1 without alignments.
+    /// writes after a round 1 without alignments, with the object and the values it writes (for
+    /// `pssm_save::AsnText`).
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast_impl.cpp:150-168
     /// NCBI reference (598d8ae6): c++/src/objects/scoremat/Pssm.cpp:157-191 (`CPssm::SetLambda`
@@ -318,9 +324,9 @@ impl InPssmRounds {
         request: &PssmRequest,
         ungapped: KarlinBlk,
         gapped: KarlinBlk,
-    ) -> Result<(Option<Vec<u8>>, Vec<ReplacedChar>)> {
+    ) -> Result<WrittenBack> {
         let (Some(object), Some(_)) = (self.object.as_ref(), request.asn_path.as_ref()) else {
-            return Ok((None, Vec::new()));
+            return Ok((None, Vec::new(), None));
         };
         // Round 1's write of the object (`files`) read each delay buffer of another format into
         // it (`PssmWithParameters::update_delayed`): this write writes the values read, without
@@ -337,10 +343,18 @@ impl InPssmRounds {
             h_ungapped: ungapped.h,
         };
         crate::report::serial::pssm::asn_text_posting_with_karlin(&object, Some(karlin))
-            .map(|(asn, posts)| (Some(asn), posts))
+            .map(|(asn, posts)| (Some(asn), posts, Some((object, karlin))))
             .map_err(|error| anyhow::anyhow!("{error}"))
     }
 }
+
+/// `InPssmRounds::written_back`'s ASN.1 text, NCBI's posts of it, and the object and values it
+/// writes.
+pub(crate) type WrittenBack = (
+    Option<Vec<u8>>,
+    Vec<ReplacedChar>,
+    Option<(PssmWithParameters, crate::report::serial::pssm::FinalKarlin)>,
+);
 
 /// `PrintAsciiPssm` of a file PSSM, with the ancillary data that `ExtractPssmAncillaryData` takes
 /// from it: the scores of the file (`GetScores`), the query's letters (`GetQuerySequenceData`), the
@@ -349,7 +363,7 @@ impl InPssmRounds {
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:792-804
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:117-134
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:186-196
-pub(crate) fn ascii_pssm(object: &PssmWithParameters) -> Vec<u8> {
+pub(crate) fn ascii_pssm(object: &PssmWithParameters) -> super::pssm_save::InsertedText {
     ascii_pssm_with(object, &ascii_ancillary(object))
 }
 
@@ -379,7 +393,7 @@ pub(crate) fn ascii_ancillary(object: &PssmWithParameters) -> [(&'static str, Ka
 pub(crate) fn ascii_pssm_with(
     object: &PssmWithParameters,
     blocks: &[(&str, KarlinBlk)],
-) -> Vec<u8> {
+) -> super::pssm_save::InsertedText {
     let pssm = &object.pssm;
     let rows_n = usize::try_from(pssm.num_rows).unwrap_or(0);
     let columns = usize::try_from(pssm.num_columns).unwrap_or(0);

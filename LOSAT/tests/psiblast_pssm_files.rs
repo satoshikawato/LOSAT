@@ -1,9 +1,10 @@
-//! psiblast's PSSM files when a run fails (line PS, PS3, the review's B1, B2 and S1). NCBI writes a
-//! query's `-out_pssm` file after its report (`SavePssmToFile`), so a run that fails before its
+//! psiblast's and deltablast's PSSM files. NCBI
+//! writes a query's `-out_pssm` file after its report (`SavePssmToFile`), so a run that fails before its
 //! reports are out leaves every PSSM file as it was, and a file that cannot be written ends the run
-//! after that query's report. LOSAT stages the files before the reports and writes them after
-//! (`algorithm::psiblast::pssm::PssmFiles`). The runs need Linux's `/dev/full` (every write fails
-//! with ENOSPC) and `/dev/stdout`.
+//! after that query's report with NCBI's serial-stream post and status 0. LOSAT saves each file at
+//! the same point among the report's writes (`algorithm::psiblast::pssm_save`), so a PSSM file that is
+//! also a report stream gets NCBI's bytes. The runs need Linux's `/dev/full` (every write fails with
+//! ENOSPC) and `/dev/stdout`.
 //!
 //! NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:319-321
 
@@ -35,10 +36,14 @@ fn psiblast(query: &str, args: &[&str], home: &Path) -> Output {
 /// `losat psiblast` from `LOSAT/`, with `HOME` the directory `home` and without the variables that
 /// change a search.
 fn losat_psiblast(home: &Path) -> Command {
+    losat("psiblast", home)
+}
+
+/// `losat <program>` from `LOSAT/`, with `HOME` the directory `home` and without the variables that
+/// change a search.
+fn losat(program: &str, home: &Path) -> Command {
     let mut command = Command::new(BIN);
-    command
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .arg("psiblast");
+    command.current_dir(env!("CARGO_MANIFEST_DIR")).arg(program);
     for (name, _) in std::env::vars() {
         if name.starts_with("LOSAT_X_")
             || name == "LOSAT_TIMING"
@@ -137,9 +142,22 @@ fn a_report_write_error_leaves_the_pssm_files_as_they_were() {
     assert_eq!(names(&dir), ["p.asn", "p.asn.1"]);
 }
 
-// NCBI 2.17.0 (the review of PS3; the rejection row db.ps.asn.rej.nodir.7 has the same stdout): an
-// -out_pssm file that cannot be written ends the run after the first query's report, without the
-// epilog; NCBI then writes its serial-stream error with status 0, LOSAT its refusal.
+/// NCBI 2.17.0's post for a PSSM file whose serial stream could not write its first `bytes` bytes,
+/// in LOSAT's words.
+#[cfg(target_os = "linux")]
+fn write_fault(program: &str, bytes: usize) -> Vec<u8> {
+    losat::wording::losat_output_bytes(
+        format!(
+            "Error: (802.5) [{program}] CObjectOStream: error at byte {bytes}: stack is empty: write fault\n"
+        )
+        .as_bytes(),
+    )
+    .into_owned()
+}
+
+// NCBI 2.17.0 (row db.ps.asn.nodir.7 has the same
+// stdout): an -out_pssm file that cannot be written ends the run after the first query's report,
+// without the epilog, with NCBI's serial-stream post and status 0.
 #[cfg(target_os = "linux")]
 #[test]
 fn an_unwritable_pssm_file_stops_after_the_querys_report() {
@@ -152,49 +170,328 @@ fn an_unwritable_pssm_file_stops_after_the_querys_report() {
     let ncbi = losat::wording::losat_output_bytes(
         &std::fs::read(
             Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("tests/fixtures/db_search/db.ps.asn.rej.nodir.7.out"),
+                .join("tests/fixtures/db_search/db.ps.asn.nodir.7.out"),
         )
         .unwrap(),
     )
     .into_owned();
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(0));
     assert_eq!(output.stdout, ncbi);
-    assert!(String::from_utf8_lossy(&output.stderr)
-        .contains("a -out_pssm file that cannot be written (/dev/full: "));
+    assert_eq!(output.stderr, write_fault("psiblast", 12105));
     assert!(names(&dir).is_empty());
 }
 
-// The review of PS3 (B2): NCBI writes a PSSM file that is also a report stream among the reports'
-// bytes in an order of their buffers (`devout`, `devfile`, `outalias`), which LOSAT refuses before
-// the search.
+/// `under` with `over` written from offset `at`, as a file that two descriptors write.
+#[cfg(target_os = "linux")]
+fn overlay(under: &[u8], over: &[u8], at: usize) -> Vec<u8> {
+    let mut bytes = under.to_vec();
+    if bytes.len() < at + over.len() {
+        bytes.resize(at + over.len(), 0);
+    }
+    bytes[at..at + over.len()].copy_from_slice(over);
+    bytes
+}
+
+// NCBI 2.17.0 (q1b_gi.faa against
+// q1_subj_ids.faa, one round, -outfmt 0): a PSSM file that is also
+// a report stream gets the PSSM where NCBI saves it. -out_pssm: after the query's report, before
+// the epilog (its `Lambda` line), where the report so far has reached the stream; the file opens
+// with O_TRUNC, so a standard output that is a pipe gets report, PSSM, epilog, and one that is a
+// regular file gets the PSSM from offset 0 and the epilog at the report's own offset; with `-out R
+// -out_pssm R` the save removes R first and makes it anew, so R is the PSSM alone. -out_ascii_pssm:
+// the file's 8 KiB buffer holds the 6,005-byte text until the run's end, after the report's last
+// write.
 #[cfg(target_os = "linux")]
 #[test]
-fn a_pssm_file_that_is_a_report_stream_is_refused_before_the_search() {
+fn a_pssm_file_that_is_a_report_stream_gets_the_pssm_where_ncbi_saves_it() {
     let (_base, dir, home) = scratch("alias");
-    let report = dir.join("r.txt");
-    for (args, text) in [
-        (
-            vec!["-out_pssm", "/dev/stdout"],
-            "an -out_pssm file that is also the standard output (/dev/stdout) is not supported by LOSAT's PSIBLAST",
-        ),
-        (
-            vec!["-out_ascii_pssm", "/dev/stdout"],
-            "an -out_ascii_pssm file that is also the standard output (/dev/stdout) is not supported by LOSAT's PSIBLAST",
-        ),
-        (
-            vec!["-out_pssm", path(&report), "-out", path(&report)],
-            "an -out_pssm file that is also the -out file (",
-        ),
-    ] {
-        let output = psiblast("two.faa", &args, &home);
-        assert_eq!(output.status.code(), Some(1), "{args:?}");
-        assert!(output.stdout.is_empty(), "{args:?}");
-        assert!(
-            String::from_utf8_lossy(&output.stderr).contains(text),
+    let run = |args: &[&str], stdout: Option<&Path>| {
+        let mut command = losat_psiblast(&home);
+        command
+            .args(["-query", "tests/fasta/psiblast/q1b_gi.faa"])
+            .args(["-subject", "tests/fasta/psiblast/q1_subj_ids.faa"])
+            .args(["-num_threads", "1", "-save_pssm_after_last_round"])
+            .args(["-outfmt", "0"])
+            .args(args);
+        if let Some(file) = stdout {
+            command.stdout(std::fs::File::create(file).unwrap());
+        }
+        let output = command.output().expect("run LOSAT CLI");
+        assert_eq!(
+            output.status.code(),
+            Some(0),
             "{args:?}: {}",
             String::from_utf8_lossy(&output.stderr)
         );
+        assert!(output.stderr.is_empty(), "{args:?}");
+        match stdout {
+            Some(file) => std::fs::read(file).unwrap(),
+            None => output.stdout,
+        }
+    };
+    let (asn_file, ascii_file) = (dir.join("p.asn"), dir.join("p.txt"));
+    let report = run(&["-out_pssm", path(&asn_file)], None);
+    assert_eq!(run(&["-out_ascii_pssm", path(&ascii_file)], None), report);
+    let asn = std::fs::read(&asn_file).unwrap();
+    let ascii = std::fs::read(&ascii_file).unwrap();
+    assert_eq!(ascii.len(), 6005);
+    let epilog = report
+        .windows(14)
+        .position(|window| window == b"\nLambda      K")
+        .expect("the epilog")
+        + 1;
+    let stdout = dir.join("stdout");
+    for (args, pipe, file) in [
+        (
+            ["-out_pssm", "/dev/stdout"],
+            [&report[..epilog], &asn, &report[epilog..]].concat(),
+            overlay(&asn, &report[epilog..], epilog),
+        ),
+        (
+            ["-out_ascii_pssm", "/dev/stdout"],
+            [&report[..], &ascii].concat(),
+            overlay(&report, &ascii, 0),
+        ),
+    ] {
+        assert!(run(&args, None) == pipe, "{args:?}: a pipe");
+        assert!(run(&args, Some(&stdout)) == file, "{args:?}: a file");
     }
+    let same = dir.join("r");
+    let output = run(&["-out_pssm", path(&same), "-out", path(&same)], None);
+    assert!(output.is_empty());
+    assert!(std::fs::read(&same).unwrap() == asn);
+}
+
+// NCBI 2.17.0 (the same run with -outfmt 5, -out_pssm or
+// -out_ascii_pssm /dev/stdout, strace): NCBI saves the PSSM after the query's XML report, before
+// the epilog writes `m_SerialXmlEnd` and a newline (blast_format.cpp:2242), when the report's first 8,192
+// bytes have reached the stream; the rest of the report with the XML's end follows at the epilog.
+// The ASCII PSSM's buffer holds its 6,005 bytes until the run's end.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_xml_report_gets_the_pssm_before_its_end() {
+    let (_base, dir, home) = scratch("xml");
+    let run = |args: &[&str], stdout: Option<&Path>| {
+        let mut command = losat_psiblast(&home);
+        command
+            .args(["-query", "tests/fasta/psiblast/q1b_gi.faa"])
+            .args(["-subject", "tests/fasta/psiblast/q1_subj_ids.faa"])
+            .args(["-num_threads", "1", "-save_pssm_after_last_round"])
+            .args(["-outfmt", "5"])
+            .args(args);
+        if let Some(file) = stdout {
+            command.stdout(std::fs::File::create(file).unwrap());
+        }
+        let output = command.output().expect("run LOSAT CLI");
+        assert_eq!(output.status.code(), Some(0), "{args:?}");
+        assert!(output.stderr.is_empty(), "{args:?}");
+        stdout.map_or(output.stdout, |file| std::fs::read(file).unwrap())
+    };
+    let (asn_file, ascii_file) = (dir.join("p.asn"), dir.join("p.txt"));
+    let report = run(&["-out_pssm", path(&asn_file)], None);
+    assert_eq!(run(&["-out_ascii_pssm", path(&ascii_file)], None), report);
+    let asn = std::fs::read(&asn_file).unwrap();
+    let ascii = std::fs::read(&ascii_file).unwrap();
+    let end = report
+        .windows(26)
+        .position(|window| window == b"\n</BlastOutput_iterations>")
+        .expect("the XML's end");
+    assert!(8192 < end, "{end}");
+    let stdout = dir.join("stdout");
+    let asn_args = ["-out_pssm", "/dev/stdout"];
+    let pipe = [&report[..8192], &asn, &report[8192..]].concat();
+    assert!(run(&asn_args, None) == pipe, "-out_pssm: a pipe");
+    let file = overlay(&asn, &report[8192..], 8192);
+    assert!(run(&asn_args, Some(&stdout)) == file, "-out_pssm: a file");
+    // The file opens (O_TRUNC) after the first 8,192 bytes: they are a hole under the PSSM.
+    let ascii_args = ["-out_ascii_pssm", "/dev/stdout"];
+    let file = overlay(&overlay(&[], &report[8192..], 8192), &ascii, 0);
+    assert!(
+        run(&ascii_args, Some(&stdout)) == file,
+        "-out_ascii_pssm: a file"
+    );
+}
+
+// NCBI 2.17.0: in iterative XML2 and JSON (-outfmt 13..16), CBlastFormat holds each query's
+// report until the next query or PrintEpilog (blast_format.cpp:2204-2235, 2363-2395), while
+// SavePssmToFile runs at the end of each query's rounds (psiblast_app.cpp:319-321, 562), before
+// PrintEpilog. For -outfmt 15 and 16 on a pipe the PSSM therefore lands before the held report
+// (the short prolog stays in cout's 4 KiB buffer), and on a file the held report overwrites the
+// start of the PSSM at offset 0. For -outfmt 13 and 14 with -out rep -out_pssm rep, GetStream
+// unlinks rep before opening it for the PSSM, so rep holds the PSSM while the master file goes to
+// the unlinked descriptor and rep_1.{json,xml} holds the report.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_xml2_or_json_report_gets_the_pssm_before_its_held_report() {
+    let (_base, dir, home) = scratch("xml2_json");
+    let run = |fmt: &str, args: &[&str], stdout: Option<&Path>| {
+        let mut command = losat_psiblast(&home);
+        command
+            .args(["-db", "tests/db_search/delta/dbs"])
+            .args(["-query", "tests/db_search/delta/q_serpin.faa"])
+            .args(["-num_threads", "1", "-num_iterations", "1"])
+            .args(["-save_pssm_after_last_round", "-outfmt", fmt])
+            .args(args);
+        if let Some(file) = stdout {
+            command.stdout(std::fs::File::create(file).unwrap());
+        }
+        let output = command.output().expect("run LOSAT CLI");
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "outfmt {fmt} {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(output.stderr.is_empty(), "outfmt {fmt} {args:?}");
+        stdout.map_or(output.stdout, |file| std::fs::read(file).unwrap())
+    };
+    for fmt in ["15", "16"] {
+        let asn_file = dir.join(format!("p_{fmt}.asn"));
+        let report = run(fmt, &["-out_pssm", path(&asn_file)], None);
+        let asn = std::fs::read(&asn_file).unwrap();
+        let stdout = dir.join(format!("stdout_{fmt}"));
+        let pipe = [&asn[..], &report[..]].concat();
+        assert!(
+            run(fmt, &["-out_pssm", "/dev/stdout"], None) == pipe,
+            "outfmt {fmt} pipe"
+        );
+        let file = overlay(&asn, &report, 0);
+        assert!(
+            run(fmt, &["-out_pssm", "/dev/stdout"], Some(&stdout)) == file,
+            "outfmt {fmt} file"
+        );
+        // Multi-round (-num_iterations 2): PrintProlog buffers the short opening bytes without
+        // flushing, so round 1's PSSM also lands before the held XML2/JSON report.
+        let run2 = |extra: &[&str], out: Option<&Path>| {
+            let mut command = losat_psiblast(&home);
+            command
+                .args(["-db", "tests/db_search/delta/dbs"])
+                .args(["-query", "tests/db_search/delta/q_serpin.faa"])
+                .args(["-num_threads", "1", "-num_iterations", "2", "-outfmt", fmt])
+                .args(extra);
+            if let Some(f) = out {
+                command.stdout(std::fs::File::create(f).unwrap());
+            }
+            let output = command.output().expect("run LOSAT CLI");
+            assert_eq!(output.status.code(), Some(0), "2r outfmt {fmt} {extra:?}");
+            assert!(output.stderr.is_empty(), "2r outfmt {fmt} {extra:?}");
+            out.map_or(output.stdout, |f| std::fs::read(f).unwrap())
+        };
+        let asn2_file = dir.join(format!("p2_{fmt}.asn"));
+        let report2 = run2(&["-out_pssm", path(&asn2_file)], None);
+        let asn2 = std::fs::read(&asn2_file).unwrap();
+        let pipe2 = [&asn2[..], &report2[..]].concat();
+        assert!(
+            run2(&["-out_pssm", "/dev/stdout"], None) == pipe2,
+            "2r outfmt {fmt} pipe"
+        );
+    }
+    for (fmt, ext) in [("13", "json"), ("14", "xml")] {
+        let rep = dir.join(format!("rep_{fmt}"));
+        let ref_asn = dir.join(format!("ref_{fmt}.asn"));
+        let ref_rep = dir.join(format!("ref_{fmt}"));
+        let _ = run(
+            fmt,
+            &["-out", path(&ref_rep), "-out_pssm", path(&ref_asn)],
+            None,
+        );
+        let expected_asn = std::fs::read(&ref_asn).unwrap();
+        let expected_sub = std::fs::read(dir.join(format!("ref_{fmt}_1.{ext}"))).unwrap();
+        let out = run(fmt, &["-out", path(&rep), "-out_pssm", path(&rep)], None);
+        assert!(out.is_empty(), "outfmt {fmt} stdout");
+        assert!(
+            std::fs::read(&rep).unwrap() == expected_asn,
+            "outfmt {fmt} rep holds PSSM"
+        );
+        assert!(
+            std::fs::read(dir.join(format!("rep_{fmt}_1.{ext}"))).unwrap() == expected_sub,
+            "outfmt {fmt} subreport"
+        );
+    }
+}
+
+// NCBI 2.17.0: deltablast saves the PSSM of its
+// domain search before its search, when the version statement has reached the standard output. A
+// pipe gets the version statement, the PSSM, then the rest of the report; the ASCII PSSM's 8 KiB
+// buffer writes its first 32,773 bytes there and the last 607 after the report.
+#[cfg(target_os = "linux")]
+#[test]
+fn deltablast_saves_a_pssm_into_the_standard_output_where_ncbi_does() {
+    let (_base, dir, home) = scratch("delta_stdout");
+    let run = |args: &[&str]| {
+        let output = losat("deltablast", &home)
+            .args(["-query", "tests/db_search/delta/q_serpin.faa"])
+            .args(["-db", "tests/db_search/delta/dbs"])
+            .args(["-rpsdb", "tests/db_search/delta/deltatest"])
+            .args(args)
+            .output()
+            .expect("run LOSAT CLI");
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        output.stdout
+    };
+    let (asn_file, ascii_file) = (dir.join("p.asn"), dir.join("p.txt"));
+    let report = run(&["-out_pssm", path(&asn_file)]);
+    assert_eq!(run(&["-out_ascii_pssm", path(&ascii_file)]), report);
+    let asn = std::fs::read(&asn_file).unwrap();
+    let ascii = std::fs::read(&ascii_file).unwrap();
+    assert_eq!(ascii.len(), 32773 + 607);
+    let version = report
+        .windows(3)
+        .position(|window| window == b"\n\n\n")
+        .expect("the version statement")
+        + 3;
+    assert!(
+        run(&["-out_pssm", "/dev/stdout"])
+            == [&report[..version], &asn, &report[version..]].concat()
+    );
+    assert!(
+        run(&["-out_ascii_pssm", "/dev/stdout"])
+            == [
+                &report[..version],
+                &ascii[..32773],
+                &report[version..],
+                &ascii[32773..]
+            ]
+            .concat()
+    );
+}
+
+// NCBI 2.17.0 (q1b_gi.faa and a second record that the reader refuses,
+// -out_ascii_pssm /dev/stderr): the ASCII PSSM's stream ends with NCBI's application object, after
+// `Run`'s post of the second query's error (exit status 1), so standard error gets the post, then
+// the first query's PSSM.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_ascii_pssm_comes_after_the_runs_error_post() {
+    let (_base, dir, home) = scratch("ascii_after_post");
+    let (query, report) = (dir.join("q.faa"), dir.join("report"));
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut fasta = std::fs::read(manifest.join("tests/fasta/psiblast/q1b_gi.faa")).unwrap();
+    fasta.extend_from_slice(b">q2 bad\n1234567890\n");
+    std::fs::write(&query, fasta).unwrap();
+    let run = |ascii: &str| {
+        let output = losat_psiblast(&home)
+            .args(["-query", path(&query)])
+            .args(["-subject", "tests/fasta/psiblast/q1_subj_ids.faa"])
+            .args(["-num_threads", "1", "-save_pssm_after_last_round"])
+            .args(["-outfmt", "6", "-out", path(&report)])
+            .args(["-out_ascii_pssm", ascii])
+            .output()
+            .expect("run LOSAT CLI");
+        assert_eq!(output.status.code(), Some(1), "{ascii}");
+        output.stderr
+    };
+    let ascii_file = dir.join("p.txt");
+    let post = run(path(&ascii_file));
+    assert!(post.starts_with(b"LOSAT query error: CFastaReader: Near line 4, "));
+    let ascii = std::fs::read(&ascii_file).unwrap();
+    assert_eq!(ascii.len(), 6005);
+    assert!(run("/dev/stderr") == [&post[..], &ascii].concat());
 }
 
 // NCBI 2.17.0 (the review of PS4a, S3; probes s3.file.6, s3.stdin.6, s3.stdin.trunc and
@@ -241,11 +538,11 @@ fn in_pssm_dash_reads_the_standard_input() {
     );
 }
 
-// Line PS, PS5a (DECISIONS 15; NCBI 2.17.0 step-1 cases f.bad.asn, f.bad.ascii): with more rounds
-// the PSSM files are written between the rounds, the first at the start of round 2, after round 1's
-// report. An `-out_pssm` file that cannot be written ends the run there (NCBI: its serial-stream
-// write error, status 0; LOSAT: its refusal), without round 2 and the epilog; an `-out_ascii_pssm`
-// file that cannot be opened is ignored, as NCBI's `ofstream`.
+// NCBI 2.17.0 (cases f.bad.asn, f.bad.ascii;
+// C1, C2): with more rounds the PSSM files are written between the rounds, the first at the start of
+// round 2, after round 1's report. An `-out_pssm` file that cannot be written ends the run there with
+// NCBI's serial-stream post and status 0, without round 2 and the epilog; an `-out_ascii_pssm` file
+// that cannot be opened is ignored, as NCBI's `ofstream`.
 #[cfg(target_os = "linux")]
 #[test]
 fn an_unwritable_pssm_file_stops_the_rounds_after_the_round_before() {
@@ -270,10 +567,9 @@ fn an_unwritable_pssm_file_stops_the_rounds_after_the_round_before() {
     let one_round = run("1", &[]);
     assert_eq!(one_round.status.code(), Some(0));
     let stopped = rounds(&["-out_pssm", "/dev/full"]);
-    assert_eq!(stopped.status.code(), Some(1));
+    assert_eq!(stopped.status.code(), Some(0));
     assert_eq!(stopped.stdout, one_round.stdout);
-    assert!(String::from_utf8_lossy(&stopped.stderr)
-        .contains("a -out_pssm file that cannot be written (/dev/full: "));
+    assert_eq!(stopped.stderr, write_fault("psiblast", 12105));
     let missing = dir.join("nodir").join("f.txt");
     let ignored = rounds(&["-out_ascii_pssm", path(&missing)]);
     assert_eq!(ignored.status.code(), Some(0));
@@ -284,9 +580,9 @@ fn an_unwritable_pssm_file_stops_the_rounds_after_the_round_before() {
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:246-248 (cited at
 // `algorithm::psiblast::in_pssm_files`): with `-in_pssm` the first `SavePssmToFile` writes the
 // input PSSM before round 1, after the prolog (NCBI 2.17.0, `-in_pssm tk.asn -num_iterations 2
-// -out_pssm nodir/f.asn -outfmt 0`: the prolog, then its serial-stream write error, status 0).
-// LOSAT writes the same prolog and refuses there (DECISIONS 10 of line PS); an `-out_ascii_pssm`
-// file that cannot be opened is ignored.
+// -out_pssm nodir/f.asn -outfmt 0`, and with /dev/full: the prolog,
+// then its serial-stream post, status 0); an `-out_ascii_pssm` file that cannot be opened is
+// ignored.
 #[cfg(target_os = "linux")]
 #[test]
 fn an_unwritable_pssm_file_of_in_pssm_stops_before_round_1() {
@@ -310,7 +606,7 @@ fn an_unwritable_pssm_file_of_in_pssm_stops_before_round_1() {
     let full = run("0", &[]);
     assert_eq!(full.status.code(), Some(0));
     let stopped = run("0", &["-out_pssm", "/dev/full"]);
-    assert_eq!(stopped.status.code(), Some(1));
+    assert_eq!(stopped.status.code(), Some(0));
     let prolog_end = full
         .stdout
         .windows(6)
@@ -322,11 +618,11 @@ fn an_unwritable_pssm_file_of_in_pssm_stops_before_round_1() {
         .map(|line| line.len() + 1)
         .sum::<usize>();
     assert_eq!(stopped.stdout, full.stdout[..prolog]);
-    assert!(String::from_utf8_lossy(&stopped.stderr)
-        .contains("a -out_pssm file that cannot be written (/dev/full: "));
+    assert_eq!(stopped.stderr, write_fault("psiblast", 12125));
     let tabular = run("6", &["-out_pssm", "/dev/full"]);
-    assert_eq!(tabular.status.code(), Some(1));
+    assert_eq!(tabular.status.code(), Some(0));
     assert!(tabular.stdout.is_empty());
+    assert_eq!(tabular.stderr, write_fault("psiblast", 12125));
     let missing = dir.join("nodir").join("f.txt");
     let ignored = run("6", &["-out_ascii_pssm", path(&missing)]);
     assert_eq!(ignored.status.code(), Some(0));

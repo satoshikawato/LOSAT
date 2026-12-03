@@ -330,7 +330,7 @@ fn a_file_pssm_without_information_content_prints_the_short_form() {
     row[1] = 4;
     row[0] = BLAST_SCORE_MIN;
     with_computed_scores(&mut object, &[row], GAPPED, 11, 1);
-    let text = String::from_utf8(ascii_pssm(&object)).unwrap();
+    let text = String::from_utf8(ascii_pssm(&object).bytes).unwrap();
     let expected = "\nLast position-specific scoring matrix computed\n           A  R  N  D  C  Q  E  G  H  I  L  K  M  F  P  S  T  W  Y  V\n    1 M    4 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 \n\n                      K         Lambda\nPSI Ungapped         0.0000     0.0000\nPSI Gapped           0.0425     0.2670\n";
     assert_eq!(text, expected);
 }

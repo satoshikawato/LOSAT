@@ -14,9 +14,7 @@ use std::io::Write as _;
 use anyhow::Result;
 
 use super::in_pssm_files::InPssmRounds;
-use super::pssm::{
-    is_regular_file, OutputFileReset, PsiblastPssmOptions, PssmFileCheck, PssmRequest,
-};
+use super::pssm::{OutputFileReset, PsiblastPssmOptions, PssmFileCheck, PssmRequest};
 use crate::algorithm::blastp::args::BlastpApp;
 use crate::algorithm::pssm_search::in_pssm::InPssmFile;
 
@@ -368,31 +366,34 @@ pub(crate) struct RoundFiles {
     ascii: Option<OutputFileReset>,
     check: PssmFileCheck,
     run_files: crate::report::run_files::RunFiles,
+    /// The run's `-out_ascii_pssm` stream (`pssm_save::save_ascii`).
+    ascii_stream: super::pssm_save::AsciiStream,
 }
 
 impl RoundFiles {
     /// `app`: the program's name in the refusals (`BlastpApp::ncbi_name`).
-    pub(crate) fn new(
-        request: &PssmRequest,
-        out: Option<&std::path::Path>,
-        app: &'static str,
-    ) -> Self {
+    pub(crate) fn new(request: &PssmRequest, app: &'static str) -> Self {
         let [asn, ascii] = request.streams();
         Self {
             asn,
             ascii,
-            check: PssmFileCheck::new(out, app),
+            check: PssmFileCheck::new(app),
             run_files: request.run_files.clone(),
+            ascii_stream: request.ascii_stream(),
         }
     }
 
     /// `SavePssmToFile` of a PSSM whose ASN.1 text is `asn` and ASCII PSSM `ascii` (each as
-    /// requested). An ASN.1 file that cannot be written is LOSAT's refusal there, where NCBI stops
-    /// with its serial stream's write error (DECISIONS 10 of line PS: after the report of the round
-    /// before, or with `-in_pssm` before round 1, after the prolog; no partial file is left); an ASCII file that cannot be opened gets nothing, as
-    /// NCBI's unchecked `ofstream`.
-    pub(crate) fn write(&mut self, asn: Option<&[u8]>, ascii: Option<&[u8]>) -> Result<()> {
-        use crate::report::run_files::{PssmTarget, RunFileOption, RunFiles};
+    /// requested), on the command line through `pssm_save`: an ASN.1 file that cannot be written
+    /// ends the run as NCBI's (exit status 0 with NCBI's post, after the report of the round
+    /// before, or with `-in_pssm` before round 1, after the prolog); an ASCII file that cannot be opened gets nothing, as
+    /// NCBI's unchecked `ofstream`. LOSAT Web's run gives the bytes to its run files.
+    pub(crate) fn write(
+        &mut self,
+        asn: Option<super::pssm_save::AsnText<'_>>,
+        ascii: Option<&super::pssm_save::InsertedText>,
+    ) -> Result<()> {
+        use crate::report::run_files::{Opening, PssmTarget, RunFileOption, RunFiles};
         if let RunFiles::Receiver(_) = &self.run_files {
             let deliver = |option: RunFileOption,
                            file: &super::pssm::PssmFile,
@@ -412,6 +413,17 @@ impl RoundFiles {
                             written.map_err(cannot_write)?;
                         }
                     }
+                    // The standard output or the standard error, a pipe in LOSAT Web: every save
+                    // appends to the run's file of the stream.
+                    PssmTarget::Stream(target) => {
+                        let written = self
+                            .run_files
+                            .open_file(&target, Opening::Append, option)
+                            .and_then(|mut out| out.write_all(bytes));
+                        if checked {
+                            written.map_err(cannot_write)?;
+                        }
+                    }
                     PssmTarget::Discard => {}
                     PssmTarget::Full if checked => {
                         return Err(cannot_write(crate::utils::os_error_text::oracle_error(
@@ -426,41 +438,25 @@ impl RoundFiles {
                 }
                 Ok(())
             };
-            if let (Some(stream), Some(bytes)) = (self.asn.as_mut(), asn) {
+            if let (Some(stream), Some(asn)) = (self.asn.as_mut(), asn) {
                 let file = stream.next_file();
-                deliver(RunFileOption::OutPssm, &file, bytes, true)?;
+                deliver(RunFileOption::OutPssm, &file, asn.bytes, true)?;
             }
-            if let (Some(stream), Some(bytes)) = (self.ascii.as_mut(), ascii) {
+            if let (Some(stream), Some(text)) = (self.ascii.as_mut(), ascii) {
                 let file = stream.next_file();
-                deliver(RunFileOption::OutAsciiPssm, &file, bytes, false)?;
+                deliver(RunFileOption::OutAsciiPssm, &file, &text.bytes, false)?;
             }
             return Ok(());
         }
-        if let (Some(stream), Some(bytes)) = (self.asn.as_mut(), asn) {
+        if let (Some(stream), Some(asn)) = (self.asn.as_mut(), asn) {
             let file = stream.next_file();
             self.check.check("-out_pssm", &file.path)?;
-            let written = file.open().and_then(|mut out| {
-                out.write_all(bytes)?;
-                out.flush()
-            });
-            if let Err(error) = written {
-                if is_regular_file(&file.path) {
-                    let _ = std::fs::remove_file(&file.path);
-                }
-                return Err(unwritable(
-                    "-out_pssm",
-                    &file.path,
-                    &error,
-                    self.check.app(),
-                ));
-            }
+            super::pssm_save::save_asn(&file, asn, self.check.app())?;
         }
-        if let (Some(stream), Some(bytes)) = (self.ascii.as_mut(), ascii) {
+        if let (Some(stream), Some(text)) = (self.ascii.as_mut(), ascii) {
             let file = stream.next_file();
             self.check.check("-out_ascii_pssm", &file.path)?;
-            if let Ok(mut out) = file.open() {
-                let _ = out.write_all(bytes);
-            }
+            super::pssm_save::save_ascii(&self.ascii_stream, &file, text)?;
         }
         Ok(())
     }
@@ -469,7 +465,7 @@ impl RoundFiles {
 /// LOSAT's refusal of a `flag` file of the rounds (`-out_pssm`) at `path` that cannot be written
 /// (`error`) in a run of `app` (psiblast or deltablast): one text for the native CLI and LOSAT Web
 /// (`RoundFiles::write`).
-fn unwritable(
+pub(super) fn unwritable(
     flag: &str,
     path: &std::path::Path,
     error: &std::io::Error,

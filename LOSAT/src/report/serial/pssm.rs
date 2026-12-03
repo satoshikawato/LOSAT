@@ -873,6 +873,18 @@ pub fn asn_text_written(
     }
 }
 
+/// NCBI's object stream's writes of its buffer of the ASN.1 text of `value` with `karlin`
+/// (`asn_text_written`; `Traced`'s `OutBuffer`), in order, the last `EndOfWrite`'s: where a PSSM
+/// file fails, they give NCBI's position of the failure (`report::ostream::write_object_file`).
+#[cold]
+#[inline(never)]
+pub fn asn_text_pieces(value: &PssmWithParameters, karlin: Option<FinalKarlin>) -> Vec<usize> {
+    let mut out = Vec::new();
+    let mut enc = super::encoder::Traced::new(super::asn_text::AsnTextEncoder::new(&mut out), 0);
+    write_document(&mut enc, value, karlin);
+    enc.piece_sizes()
+}
+
 /// `asn_text_written` through `Traced`.
 #[cold]
 #[inline(never)]

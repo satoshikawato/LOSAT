@@ -1,0 +1,7 @@
+- blast_formatter `-archive` writes an alignment nested to any depth with little memory in `-outfmt` 8, 11 and
+  12 (in the browser too): one alignment nested 5,000 levels deep took about 600 MB, 7 times NCBI BLAST+'s
+  memory, and now takes 11 MB; one of 13,000 levels failed for lack of memory under a 4 GB limit (the
+  browser's). The output does not change.
+- rpsbproc reads an archive whose query holds User-objects or Bioseq-sets nested to any depth: from about
+  9,500 levels it overflowed its stack and stopped (exit status 134), where NCBI's rpsbproc with a stack large
+  enough writes its report or its error.

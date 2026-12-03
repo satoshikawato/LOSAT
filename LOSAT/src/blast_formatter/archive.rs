@@ -589,10 +589,14 @@ impl<'o> Output<'o> {
             diag,
             |out, diagnostics| write_streamed(format, desc, aligns, buf, out, diagnostics),
             || {
+                // The second encoding hands its bytes on as it goes (`Spill`), so that it holds
+                // as little as the first.
+                let mut sink = std::io::sink();
+                let spill = RefCell::new(Spill::new(&mut sink));
                 let document = ArchiveDocument {
                     desc,
                     aligns,
-                    spill: None,
+                    spill: Some(&spill),
                 };
                 document_pieces(format, &document)
             },
@@ -1247,7 +1251,8 @@ pub(super) fn cerr_line(output: &mut Output<'_>, diag: &mut Diag, text: &[u8]) {
 
 /// The Seq-annot of one query of an archive: the program's type and database in its `desc`, and
 /// the query's Seq-aligns as read, cut by `prune_seqalign`; `spill` takes the encoder's final
-/// bytes after each Seq-align (`Spill`).
+/// bytes before a step of the writer once it holds `FLUSH_BYTES` (`Spill`), inside a Seq-align as
+/// between two.
 struct ArchiveDocument<'d, 's> {
     desc: AnnotDesc<'d>,
     aligns: &'d [V<'d>],
@@ -1260,40 +1265,40 @@ impl SeqAnnotDocument for ArchiveDocument<'_, '_> {
     }
 
     // NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:880-898
-    /// Each Seq-align as the archive holds it (`asn_types::write::write_value`, by one
+    /// Each Seq-align as the archive holds it (`asn_types::write::ValueWriter`, by one
     /// `ValueWriter` for them all): NCBI's formatter writes the objects it read, spilling
-    /// finalized bytes both between Seq-aligns and across nested container elements (such as a
-    /// large ungapped `diags` Seq-align).
+    /// finalized bytes both between Seq-aligns and inside a value (such as a deeply nested
+    /// `disc` Seq-align or a wide `Dense-seg` / `Std-seg` list).
     fn write_aligns<E: Encoder>(&self, enc: &mut E) {
         let mut writer = ValueWriter::new();
         if let Some(spill) = self.spill {
             for align in self.aligns {
                 enc.element();
-                writer.write_spilling(enc, align.ty, align.value, |enc| {
-                    if enc.buffered() >= FLUSH_BYTES {
-                        spill.borrow_mut().after_element(enc);
-                    }
-                });
-                if enc.buffered() >= FLUSH_BYTES {
-                    spill.borrow_mut().after_element(enc);
+                if !writer.write(enc, align.ty, align.value, FLUSH_BYTES, |enc| {
+                    spill.borrow_mut().after_step(enc)
+                }) {
+                    break;
                 }
             }
         } else {
             for align in self.aligns {
                 enc.element();
-                writer.write(enc, align.ty, align.value);
+                if !writer.write(enc, align.ty, align.value, usize::MAX, |_| true) {
+                    break;
+                }
             }
         }
     }
 }
 
-/// The bytes that a document's encoder (`Traced`) has made final, handed on after an element of a
-/// long list once it holds `FLUSH_BYTES` of them (`Encoder::flush_to`: each write of NCBI's object
-/// stream's buffer by itself), so that a document of any size is written with little memory, as
-/// NCBI's object stream writes through its buffer.
+/// The bytes that a document's encoder (`Traced`, or a streaming `JsonEncoder`) has made final,
+/// handed on before a step of the writer once it holds `FLUSH_BYTES` of them (`Encoder::flush_to`:
+/// each write of NCBI's object stream's buffer by itself), so that a document of any size or
+/// nesting depth is written with O(depth) memory, as NCBI's object stream writes through its
+/// buffer.
 pub(super) struct Spill<'w> {
     out: &'w mut dyn Write,
-    /// The first error of `out`, after which nothing more is handed on.
+    /// The first error of `out`, after which writing stops (`after_step` returns `false`).
     error: Option<std::io::Error>,
 }
 
@@ -1307,15 +1312,21 @@ impl<'w> Spill<'w> {
         self.error
     }
 
-    /// After an element of a long list: the encoder's final bytes handed on, once it
-    /// holds `FLUSH_BYTES` and has met no error.
-    pub(super) fn after_element<E: Encoder>(&mut self, enc: &mut E) {
-        if self.error.is_some() || enc.error().is_some() || enc.buffered() < FLUSH_BYTES {
-            return;
+    /// Before a step of a writer (`ValueWriter::write`) or after an element of a long list: the
+    /// encoder's final bytes handed on, once it holds `FLUSH_BYTES` and has met no error.
+    /// Returns `false` once `out` has failed so the writer stops without accumulating bytes.
+    pub(super) fn after_step<E: Encoder>(&mut self, enc: &mut E) -> bool {
+        if self.error.is_some() {
+            return false;
+        }
+        if enc.buffered() < FLUSH_BYTES || enc.error().is_some() {
+            return true;
         }
         if let Err(error) = enc.flush_to(&mut *self.out, false) {
             self.error = Some(error);
+            return false;
         }
+        true
     }
 }
 
@@ -1376,9 +1387,9 @@ fn write_streamed(
 }
 
 /// The Seq-annot written through `enc` (`write_streamed`), then what `enc` holds. Where NCBI's
-/// JSON stream threw at a NaN or an infinity (`json_throw`, from the document's start: `Spill`
-/// handed on its first bytes), the bytes before the value as NCBI writes them (`hand_on_thrown`),
-/// and the throw.
+/// JSON stream threw at a NaN or an infinity (`json_throw`, streaming through `Spill` into a sink
+/// so deep nests stay in O(depth) memory), the bytes before the value as NCBI writes them
+/// (`hand_on_thrown`), and the throw.
 fn write_spilled<E, P>(
     mut enc: Traced<E, P>,
     format: SerialFormat,
@@ -1406,15 +1417,22 @@ where
             Ok(None)
         }
         Some(error @ SerialError::JsonDouble(_)) => {
-            let document = ArchiveDocument {
+            let mut sink = std::io::sink();
+            let scan_spill = RefCell::new(Spill::new(&mut sink));
+            let scan_document = ArchiveDocument {
+                desc,
+                aligns,
+                spill: Some(&scan_spill),
+            };
+            let Some(thrown) = json_throw(&scan_document) else {
+                return Err(unwritable(error, format));
+            };
+            let resolve_document = ArchiveDocument {
                 desc,
                 aligns,
                 spill: None,
             };
-            let Some(thrown) = json_throw(&document) else {
-                return Err(unwritable(error, format));
-            };
-            hand_on_thrown(&mut enc, thrown.at, &document, out)?;
+            hand_on_thrown(&mut enc, thrown.at_bytes(), &resolve_document, out)?;
             Ok(Some(thrown))
         }
         Some(error) => Err(unwritable(error, format)),

@@ -1242,14 +1242,14 @@ impl<E: Encoder, P> Traced<E, P> {
     pub(crate) fn hand_before_throw(
         &mut self,
         sink: &mut dyn std::io::Write,
-        at: usize,
+        at: u64,
     ) -> std::io::Result<()> {
         debug_assert!(
             self.posted.is_empty(),
             "a JSON document posts no replaced byte"
         );
         let mut done = 0;
-        let handed = self.hand_pieces_before_throw(sink, at as u64, &mut done);
+        let handed = self.hand_pieces_before_throw(sink, at, &mut done);
         self.drop_handed(done);
         handed
     }
@@ -1280,9 +1280,9 @@ impl<E: Encoder, P> Traced<E, P> {
     pub(crate) fn flush_before_throw(
         &mut self,
         sink: &mut dyn std::io::Write,
-        at: usize,
+        at: u64,
     ) -> std::io::Result<()> {
-        self.hand_piece(sink, at as u64)
+        self.hand_piece(sink, at)
     }
 
     /// Hands on the bytes of the document up to `target` (bytes from its start).

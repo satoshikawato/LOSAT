@@ -14,26 +14,50 @@
 //! objostrasn.cpp:113-131); the C++ storage of an INTEGER decides `WriteInt4`, `WriteUint4` or
 //! `WriteInt8` (the same decimal digits in ASN.1 text). A value nests to any depth (the reader
 //! reads any depth), so it is written from a list on the heap, never by a recursion as deep as
-//! the nest.
+//! the nest. The list stops before a step once the encoder holds a given number of bytes
+//! (`write_steps`): a writer of a long document hands the encoder's final bytes on there and goes
+//! on (`ValueWriter::write`), inside a value as between values, so that the bytes held stay few
+//! whatever the depth and size of one value.
 
 use super::{resolved, type_info, Encoding, Kind, Member, Storage, StringKind, Value};
 use crate::report::serial::asn_text::AsnTextEncoder;
 use crate::report::serial::encoder::{Encoder, Traced};
 
-/// What is left to write: a value of a type, or one call of the encoder.
+/// What is left to write: a value of a type, a chunk of a number/text list, or one call of the
+/// encoder.
 enum Step<'a> {
     Value(u16, &'a Value),
     /// A member (`open_member`) and its value.
     Member(&'static Member, u8, &'a Value),
     EndMember,
     EndSequence,
-    Element,
+    /// An element of a list (`Encoder::element`) and its value, of the type.
+    Element(u16, &'a Value),
+    /// Elements left of a list of `Int4`s, `Int8`/`Uint4`s, `Real`s, or `TextRun`s (`offset`
+    /// inside `runs[0]`): each element checks the hand-on limit so a wide list at a deep nest
+    /// stays in bounded memory.
+    Int4s(u16, &'a [i32]),
+    Ints(u16, &'a [i64]),
+    Reals(u16, &'a [f64]),
+    Texts(u16, bool, &'a [super::TextRun], i64),
     /// An element of a list of `CRef<>`s of the type (the list's element type) that holds no
     /// object (`Encoder::null_element`).
     NullElement(u16),
     EndList,
     EndVariant,
     EndNamed,
+}
+
+/// Why `write_until_with` paused before finishing `todo`.
+enum StepStop<'a> {
+    /// Every step of `todo` ran.
+    Done,
+    /// `before(enc)` held before the next step (`todo` holds the steps left).
+    Limit,
+    /// A delayed member of another format than the stream's (`update_member`): the caller
+    /// decodes and writes it with the same hand-on hook so a deep or wide delayed member stays
+    /// in bounded memory too.
+    Delayed(&'static Member, u8, Encoding, &'a [u8]),
 }
 
 /// The tag of the member or variant at `position` of its type: NCBI's automatic tags, the position
@@ -49,7 +73,7 @@ fn automatic_tag(position: u16) -> u8 {
 /// encoder, not in each of its many callers.
 #[inline(never)]
 pub(crate) fn write_value<E: Encoder>(enc: &mut E, ty: u16, value: &Value) {
-    ValueWriter::new().write(enc, ty, value);
+    ValueWriter::new().write(enc, ty, value, usize::MAX, |_| true);
 }
 
 /// The writer of values one after another (`write_value` of each, the elements of a list that
@@ -64,84 +88,283 @@ impl<'a> ValueWriter<'a> {
         ValueWriter { todo: Vec::new() }
     }
 
-    /// `write_value` of `value`, a value of the type `ty`.
-    pub(crate) fn write<E: Encoder>(&mut self, enc: &mut E, ty: u16, value: &'a Value) {
-        write_steps(&mut self.todo, enc, ty, value, |_| false, |_| {});
-    }
-
-    // NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:880-898
-    /// `write_value` of `value`, calling `on_element` before each nested container element so a
-    /// streaming writer can flush finalized bytes inside a large single value (such as an
-    /// ungapped `diags` `Seq-align` carrying many `Std-seg`s).
-    pub(crate) fn write_spilling<E: Encoder>(
+    /// `write_value` of `value`, a value of the type `ty`, with `hand_on(enc)` before a step once
+    /// the encoder holds `every` bytes, then each time it holds `every` more than it kept after the
+    /// last `hand_on`, and at least twice what it kept (the caller hands the encoder's final bytes
+    /// on: `Encoder::flush_to`). Stops early if the encoder records an error or `hand_on` returns
+    /// `false` (for example after an output write failure), so no further bytes accumulate in
+    /// memory.
+    ///
+    /// A `hand_on` looks back over and moves what the encoder keeps: its current line, whose
+    /// indentation grows with the depth (2 bytes a level in ASN.1 text). Taking at least as many new
+    /// bytes as it kept before the next one bounds that work by twice the bytes written, whatever
+    /// the length of the line; `every` alone would repeat a line longer than `every` once each
+    /// `every` bytes (O(depth^3) at a nest of lines of O(depth) bytes).
+    pub(crate) fn write<E: Encoder>(
         &mut self,
         enc: &mut E,
         ty: u16,
         value: &'a Value,
-        on_element: impl FnMut(&mut E),
-    ) {
-        write_steps(&mut self.todo, enc, ty, value, |_| false, on_element);
+        every: usize,
+        mut hand_on: impl FnMut(&mut E) -> bool,
+    ) -> bool {
+        self.write_dyn(enc, ty, value, every, &mut hand_on)
     }
+
+    fn write_dyn<E: Encoder>(
+        &mut self,
+        enc: &mut E,
+        ty: u16,
+        value: &'a Value,
+        every: usize,
+        hand_on: &mut dyn FnMut(&mut E) -> bool,
+    ) -> bool {
+        self.todo.clear();
+        self.todo.push(Step::Value(ty, value));
+        let mut limit = every;
+        loop {
+            match write_steps(&mut self.todo, enc, limit) {
+                StepStop::Done => return true,
+                StepStop::Limit => {
+                    if enc.error().is_some() || !hand_on(enc) {
+                        self.todo.clear();
+                        return false;
+                    }
+                    let kept = enc.buffered();
+                    limit = kept.saturating_add(every.max(kept));
+                }
+                StepStop::Delayed(member, tag, encoding, bytes) => {
+                    let mut ok = true;
+                    update_member(enc, member, tag, encoding, bytes, |enc, mty, mval| {
+                        ok = ValueWriter::new().write_dyn(enc, mty, mval, every, hand_on);
+                    });
+                    if !ok || enc.error().is_some() {
+                        self.todo.clear();
+                        return false;
+                    }
+                    let kept = enc.buffered();
+                    limit = kept.saturating_add(every.max(kept));
+                }
+            }
+        }
+    }
+}
+
+/// The steps of `todo` until none is left, `enc.buffered() >= limit` holds before a step, or a
+/// delayed member of another format needs `update_member`.
+///
+/// Out of line and with no other parameter than the encoder: one per encoder, whatever its
+/// callers do between two calls, so that the steps are compiled into it once.
+#[inline(never)]
+fn write_steps<'a, E: Encoder>(
+    todo: &mut Vec<Step<'a>>,
+    enc: &mut E,
+    limit: usize,
+) -> StepStop<'a> {
+    write_until_with(todo, enc, |enc| enc.buffered() >= limit)
 }
 
 /// `write_value` until `stop(enc)` holds before a step (a value opened or one call of the
 /// encoder): whether the value was written whole.
-fn write_until<E: Encoder>(enc: &mut E, ty: u16, value: &Value, stop: impl Fn(&E) -> bool) -> bool {
-    write_steps(&mut Vec::new(), enc, ty, value, stop, |_| {})
-}
-
-/// `write_until` with `todo` as the list of what is left to write (emptied first), calling
-/// `on_element` before each `Step::Element`.
-fn write_steps<'a, E: Encoder>(
-    todo: &mut Vec<Step<'a>>,
+fn write_until<E: Encoder>(
     enc: &mut E,
     ty: u16,
-    value: &'a Value,
-    stop: impl Fn(&E) -> bool,
-    mut on_element: impl FnMut(&mut E),
+    value: &Value,
+    mut stop: impl FnMut(&mut E) -> bool,
 ) -> bool {
-    todo.clear();
-    todo.push(Step::Value(ty, value));
-    while let Some(step) = todo.pop() {
-        if stop(enc) {
-            return false;
-        }
-        match step {
-            Step::Value(ty, value) => open(enc, ty, value, todo),
-            Step::Member(member, tag, value) => open_member(enc, member, tag, value, todo),
-            Step::EndMember => enc.end_member(),
-            Step::EndSequence => enc.end_sequence(),
-            Step::Element => {
-                on_element(enc);
-                enc.element();
-            }
-            Step::NullElement(element) => enc.null_element(type_info(element).name()),
-            Step::EndList => enc.end_list(),
-            Step::EndVariant => enc.end_variant(),
-            Step::EndNamed => enc.end_named(),
-        }
-    }
-    true
+    write_until_dyn(enc, ty, value, &mut stop)
 }
 
-/// The member `member` (at `tag`) of a SEQUENCE and its `value`: the member, then its value
-/// (`todo`); a delay buffer of another format than the stream's is read first (`update_member`).
-fn open_member<'a, E: Encoder>(
+fn write_until_dyn<E: Encoder>(
     enc: &mut E,
-    member: &'static Member,
-    tag: u8,
-    value: &'a Value,
-    todo: &mut Vec<Step<'a>>,
-) {
-    if let Value::Delayed { encoding, bytes } = value {
-        if enc.data_format() != Some(*encoding) {
-            update_member(enc, member, tag, *encoding, bytes);
-            return;
+    ty: u16,
+    value: &Value,
+    stop: &mut dyn FnMut(&mut E) -> bool,
+) -> bool {
+    let mut todo = vec![Step::Value(ty, value)];
+    loop {
+        match write_until_with(&mut todo, enc, |e| stop(e)) {
+            StepStop::Done => return true,
+            StepStop::Limit => return false,
+            StepStop::Delayed(member, tag, encoding, bytes) => {
+                let mut done = true;
+                update_member(enc, member, tag, encoding, bytes, |enc, mty, mval| {
+                    done = write_until_dyn(enc, mty, mval, stop);
+                });
+                if !done {
+                    return false;
+                }
+            }
         }
     }
-    enc.member(member.name(), tag);
-    todo.push(Step::EndMember);
-    todo.push(Step::Value(member.ty, value));
+}
+
+/// The steps of `todo` until none is left (`StepStop::Done`), `before(enc)` holds before one
+/// (`StepStop::Limit`; `todo` keeps the steps left), or a delayed member of another format is
+/// met (`StepStop::Delayed`). A step that opens a member or an element opens its value too.
+fn write_until_with<'a, E: Encoder>(
+    todo: &mut Vec<Step<'a>>,
+    enc: &mut E,
+    mut before: impl FnMut(&mut E) -> bool,
+) -> StepStop<'a> {
+    while let Some(next) = todo.pop() {
+        if before(enc) {
+            todo.push(next);
+            return StepStop::Limit;
+        }
+        let (ty, value) = match next {
+            Step::Value(ty, value) => (ty, value),
+            Step::Member(member, tag, value) => {
+                if let Value::Delayed { encoding, bytes } = value {
+                    if enc.data_format() != Some(*encoding) {
+                        return StepStop::Delayed(member, tag, *encoding, bytes);
+                    }
+                }
+                enc.member(member.name(), tag);
+                todo.push(Step::EndMember);
+                (member.ty, value)
+            }
+            Step::Element(ty, value) => {
+                enc.element();
+                (ty, value)
+            }
+            Step::Int4s(element, numbers) => {
+                for (i, &number) in numbers.iter().enumerate() {
+                    if i > 0 && before(enc) {
+                        todo.push(Step::Int4s(element, &numbers[i..]));
+                        return StepStop::Limit;
+                    }
+                    enc.element();
+                    write_number(enc, element, Number::Int(i64::from(number)));
+                }
+                continue;
+            }
+            Step::Ints(element, numbers) => {
+                for (i, &number) in numbers.iter().enumerate() {
+                    if i > 0 && before(enc) {
+                        todo.push(Step::Ints(element, &numbers[i..]));
+                        return StepStop::Limit;
+                    }
+                    enc.element();
+                    write_number(enc, element, Number::Int(number));
+                }
+                continue;
+            }
+            Step::Reals(element, numbers) => {
+                for (i, &number) in numbers.iter().enumerate() {
+                    if i > 0 && before(enc) {
+                        todo.push(Step::Reals(element, &numbers[i..]));
+                        return StepStop::Limit;
+                    }
+                    enc.element();
+                    write_number(enc, element, Number::Real(number));
+                }
+                continue;
+            }
+            Step::Texts(element, seq_ids, runs, offset) => {
+                if let Some((run_idx, next_off)) =
+                    write_text_runs(enc, element, seq_ids, runs, offset, &mut before)
+                {
+                    todo.push(Step::Texts(element, seq_ids, &runs[run_idx..], next_off));
+                    return StepStop::Limit;
+                }
+                continue;
+            }
+            Step::EndMember => {
+                enc.end_member();
+                continue;
+            }
+            Step::EndSequence => {
+                enc.end_sequence();
+                continue;
+            }
+            Step::NullElement(element) => {
+                enc.null_element(type_info(element).name());
+                continue;
+            }
+            Step::EndList => {
+                enc.end_list();
+                continue;
+            }
+            Step::EndVariant => {
+                enc.end_variant();
+                continue;
+            }
+            Step::EndNamed => {
+                enc.end_named();
+                continue;
+            }
+        };
+        open(enc, ty, value, todo);
+    }
+    StepStop::Done
+}
+
+/// Writes `runs` starting at `offset` in `runs[0]`, pausing before an element when `before(enc)`
+/// holds (after writing at least one element) and returning the `(run_index, offset)` to resume.
+fn write_text_runs<E: Encoder>(
+    enc: &mut E,
+    element: u16,
+    seq_ids: bool,
+    runs: &[super::TextRun],
+    offset: i64,
+    before: &mut impl FnMut(&mut E) -> bool,
+) -> Option<(usize, i64)> {
+    use std::io::Write;
+    let mut wrote = false;
+    let mut buf = Vec::new();
+    for (run_idx, run) in runs.iter().enumerate() {
+        let start = if run_idx == 0 { offset } else { 0 };
+        match run {
+            super::TextRun::One(text) => {
+                if start > 0 {
+                    continue;
+                }
+                if wrote && before(enc) {
+                    return Some((run_idx, 0));
+                }
+                write_text_element(enc, element, seq_ids, text);
+                wrote = true;
+            }
+            super::TextRun::Numbered {
+                prefix,
+                first,
+                count,
+                digits,
+            } => {
+                let end = *count;
+                let mut k = start;
+                while k < end {
+                    if wrote && before(enc) {
+                        return Some((run_idx, k));
+                    }
+                    let number = first.saturating_add(k);
+                    buf.clear();
+                    buf.extend_from_slice(prefix);
+                    write!(buf, "{number:0digits$}").expect("a write to a Vec");
+                    write_text_element(enc, element, seq_ids, &buf);
+                    wrote = true;
+                    k += 1;
+                }
+            }
+        }
+    }
+    None
+}
+
+fn write_text_element<E: Encoder>(enc: &mut E, element: u16, seq_ids: bool, text: &[u8]) {
+    enc.element();
+    if seq_ids {
+        let id = crate::seqid::parse::seq_id_from_text(
+            text,
+            crate::seqid::accguide::parse_flags::ANY_RAW,
+            &mut |_| {},
+        )
+        .expect("a text that the modifier checked when it made the list");
+        write_value(enc, element, &Value::SeqId(std::sync::Arc::new(id)));
+    } else {
+        write_value(enc, element, &Value::Str(text.to_vec()));
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/serial/member.cpp:1084-1103
@@ -161,6 +384,7 @@ fn update_member<E: Encoder>(
     tag: u8,
     encoding: Encoding,
     bytes: &[u8],
+    write_inner: impl FnOnce(&mut E, u16, &Value),
 ) {
     use super::read::ReadError;
     use crate::report::serial::encoder::DelayedReadError;
@@ -190,7 +414,7 @@ fn update_member<E: Encoder>(
         enc.delayed_posts(&replaced);
     }
     enc.member(member.name(), tag);
-    write_value(enc, member.ty, &value);
+    write_inner(enc, member.ty, &value);
     enc.end_member();
 }
 
@@ -259,7 +483,7 @@ fn write_document_until<E: Encoder>(
     enc: &mut E,
     ty: u16,
     value: &Value,
-    stop: impl Fn(&E) -> bool,
+    stop: impl FnMut(&mut E) -> bool,
 ) {
     enc.begin_document(type_info(ty).name());
     if write_until(enc, ty, value, stop) {
@@ -346,7 +570,7 @@ fn open<'a, E: Encoder>(enc: &mut E, ty: u16, value: &'a Value, todo: &mut Vec<S
                     todo.push(Step::EndNamed);
                 }
                 todo.push(Step::EndList);
-                write_elements(enc, *element, *refs, value, todo);
+                push_elements(*element, *refs, value, todo);
                 return;
             }
             write_leaf(enc, kind, value);
@@ -357,17 +581,11 @@ fn open<'a, E: Encoder>(enc: &mut E, ty: u16, value: &'a Value, todo: &mut Vec<S
     }
 }
 
-/// The elements of a SEQUENCE OF or SET OF value of `element`s (of `CRef<>`s, `refs`): the
-/// numbers of a list of INTEGER or REAL at once, the other values left to `todo`. An element of
-/// `CRef<>`s that the reader kept empty (`Value::Null`) is NCBI's throw
-/// (`Encoder::null_element`).
-fn write_elements<'a, E: Encoder>(
-    enc: &mut E,
-    element: u16,
-    refs: bool,
-    value: &'a Value,
-    todo: &mut Vec<Step<'a>>,
-) {
+/// Pushes the elements of a SEQUENCE OF or SET OF value of `element`s (of `CRef<>`s, `refs`) onto
+/// `todo`: each number or text list is pushed as one resumable step so wide lists at any depth
+/// hand bytes on before exceeding the encoder's buffer limit. An element of `CRef<>`s that the
+/// reader kept empty (`Value::Null`) is NCBI's throw (`Encoder::null_element`).
+fn push_elements<'a>(element: u16, refs: bool, value: &'a Value, todo: &mut Vec<Step<'a>>) {
     match value {
         Value::List(items) => {
             for item in items.iter().rev() {
@@ -375,46 +593,28 @@ fn write_elements<'a, E: Encoder>(
                     todo.push(Step::NullElement(element));
                     continue;
                 }
-                todo.push(Step::Value(element, item));
-                todo.push(Step::Element);
+                todo.push(Step::Element(element, item));
             }
         }
         Value::Int4s(numbers) => {
-            for &number in numbers {
-                enc.element();
-                write_number(enc, element, Number::Int(i64::from(number)));
+            if !numbers.is_empty() {
+                todo.push(Step::Int4s(element, numbers));
             }
         }
         Value::Ints(numbers) => {
-            for &number in numbers {
-                enc.element();
-                write_number(enc, element, Number::Int(number));
+            if !numbers.is_empty() {
+                todo.push(Step::Ints(element, numbers));
             }
         }
         Value::Reals(numbers) => {
-            for &number in numbers {
-                enc.element();
-                write_number(enc, element, Number::Real(number));
+            if !numbers.is_empty() {
+                todo.push(Step::Reals(element, numbers));
             }
         }
         Value::Texts(runs) => {
-            // The elements are Seq-ids (a CHOICE) or strings; each is made, written and dropped.
-            let seq_ids = matches!(resolved(element).kind, Kind::Choice(_));
-            for run in runs {
-                run.for_each(&mut |text| {
-                    enc.element();
-                    if seq_ids {
-                        let id = crate::seqid::parse::seq_id_from_text(
-                            text,
-                            crate::seqid::accguide::parse_flags::ANY_RAW,
-                            &mut |_| {},
-                        )
-                        .expect("a text that the modifier checked when it made the list");
-                        write_value(enc, element, &Value::SeqId(std::sync::Arc::new(id)));
-                    } else {
-                        write_value(enc, element, &Value::Str(text.to_vec()));
-                    }
-                });
+            if !runs.is_empty() {
+                let seq_ids = matches!(resolved(element).kind, Kind::Choice(_));
+                todo.push(Step::Texts(element, seq_ids, runs, 0));
             }
         }
         _ => unreachable!("a SEQUENCE OF or SET OF value is a list"),

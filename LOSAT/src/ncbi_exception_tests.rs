@@ -329,11 +329,47 @@ fn frame_names_are_added_as_ncbi_adds_them_one_by_one() {
             for name in names {
                 one_by_one(&mut stack, name);
             }
-            let expected = (!stack.is_empty()).then(|| format!(" at {stack}").into_boxed_str());
-            assert_eq!(e.extra, expected, "{kept:?} {split}");
+            let expected = (!stack.is_empty()).then(|| format!(" at {stack}"));
+            assert_eq!(e.extra_text(), expected, "{kept:?} {split}");
         }
     }
     let mut e = NcbiException::new(site, "m");
     e.add_frame_infos(&["", ""]);
-    assert_eq!(e.extra, None);
+    assert_eq!(e.extra_text(), None);
+}
+
+#[test]
+#[cfg_attr(
+    all(target_os = "wasi", not(target_feature = "atomics")),
+    ignore = "needs threads: wasm32-wasip1 has none"
+)]
+fn deep_rethrow_chain_shares_frame_stack_in_linear_memory() {
+    let site = ThrowSite {
+        file: "src/serial/objistrasn.cpp",
+        line: 1,
+        kind: "CSerialException::eFormatError",
+        function: None,
+    };
+    let depth = 50_000;
+    let handle = std::thread::Builder::new()
+        .stack_size(2 << 20)
+        .spawn(move || {
+            let mut e = NcbiException::new(site, "bad");
+            for _ in 0..depth {
+                e.add_frame_infos(&["E", "seq-set"]);
+                e = e.rethrow_same(
+                    "src/serial/member.cpp",
+                    1,
+                    None,
+                    "error while reading seq-set",
+                );
+            }
+            let text = e.extra_text().expect("frame stack");
+            assert!(text.starts_with(" at seq-set.E.seq-set.E."));
+            assert!(text.ends_with(".seq-set.E"));
+            assert_eq!(text.len(), " at ".len() + depth * "seq-set.E.".len() - 1);
+            drop(e);
+        })
+        .unwrap();
+    handle.join().expect("linear memory and iterative drop");
 }

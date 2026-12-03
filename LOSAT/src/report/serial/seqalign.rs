@@ -2606,6 +2606,7 @@ pub(crate) fn write_document<D: SeqAnnotDocument>(
 /// `write_document`, but where NCBI's JSON stream threw at a NaN or an infinity (`JsonThrow`,
 /// outfmt 12) `buf` keeps the bytes that the stream wrote before the value, and the throw is
 /// returned. On another error of NCBI's object stream, `buf` is left as it was.
+#[cfg(test)]
 pub(crate) fn write_document_thrown<D: SeqAnnotDocument>(
     format: SerialFormat,
     document: &D,
@@ -2797,7 +2798,7 @@ where
         None => enc
             .flush_to(&mut *writer, true)
             .and_then(|()| writer.ncbi_flush()),
-        Some(thrown) => hand_on_thrown(&mut enc, thrown.at, document, writer),
+        Some(thrown) => hand_on_thrown(&mut enc, thrown.at_bytes(), document, writer),
     };
     Ok((written, thrown))
 }
@@ -2815,7 +2816,7 @@ where
 /// NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:522-530
 pub(crate) fn hand_on_thrown<E, F, D>(
     enc: &mut Traced<E, F>,
-    at: usize,
+    at: u64,
     document: &D,
     writer: &mut dyn ReportWrite,
 ) -> std::io::Result<()>
@@ -2882,9 +2883,13 @@ pub(crate) fn post_thrown(
 #[cold]
 #[inline(never)]
 pub(crate) fn json_throw<D: SeqAnnotDocument>(document: &D) -> Option<Box<JsonThrow>> {
-    write_document_thrown(SerialFormat::Json, document, &mut Vec::new())
-        .ok()
-        .flatten()
+    let mut buf = Vec::new();
+    let mut enc = JsonEncoder::scanning(&mut buf);
+    write_seq_annot(&mut enc, document);
+    match (enc.error(), enc.take_thrown()) {
+        (Some(SerialError::JsonDouble(_)), Some(thrown)) => Some(thrown),
+        _ => None,
+    }
 }
 
 /// What one Seq-annot document holds (`CreateSeqAnnotFromSeqAlignSet`'s arguments): its `desc`

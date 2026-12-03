@@ -22,6 +22,8 @@
 //! `CParseTemplException<CCoreException>`: `m_Pos = <pos>`,
 //! ncbistr.hpp:4435-4439, 4499).
 
+use std::sync::Arc;
+
 /// The build tree that NCBI's reports name: that of the official Linux x64 release of BLAST+
 /// 2.17.0 (`ncbi-blast-2.17.0+-x64-linux.tar.gz`). Other builds of 2.17.0 name their own tree
 /// and print the same text around it (line NP, M/DECISIONS.md 14).
@@ -96,12 +98,72 @@ impl ThrowSite {
 /// The chain of predecessors is as long as the frames an error leaves (`rethrow_same`: one for
 /// each value open in a PSSM nested to any depth), so it is dropped, cloned, compared and
 /// shown link by link, never by a recursion as deep as the chain (below).
+/// Extra text of an `NcbiException`: either a plain text (a string-exception position, when
+/// `is_frame` is unset) or a shared chunk chain of `CSerialException` frame names (when `is_frame`
+/// is set, written as `" at <head>.<tail>..."`). Sharing the tail through `Arc` keeps
+/// `rethrow_same` and `add_frame_infos` O(depth) in time and memory when unwinding a deeply nested
+/// ASN.1 structure instead of copying the growing frame stack at every `ReadWithSetFlagMember`
+/// rethrow.
+struct ExtraNode {
+    text: Box<str>,
+    is_frame: bool,
+    tail: Option<Arc<ExtraNode>>,
+}
+
+impl ExtraNode {
+    fn write_to(&self, out: &mut Vec<u8>) {
+        if self.is_frame {
+            out.extend_from_slice(b" at ");
+        }
+        out.extend_from_slice(self.text.as_bytes());
+        let mut next = self.tail.as_deref();
+        while let Some(node) = next {
+            out.push(b'.');
+            out.extend_from_slice(node.text.as_bytes());
+            next = node.tail.as_deref();
+        }
+    }
+
+    fn to_string_owned(&self) -> String {
+        let mut out = Vec::new();
+        self.write_to(&mut out);
+        // Every chunk comes from `&str` (`Box<str>`) and ASCII separators `" at "` / `"."`.
+        String::from_utf8(out).expect("UTF-8 extra text")
+    }
+}
+
+impl Drop for ExtraNode {
+    fn drop(&mut self) {
+        let mut next = self.tail.take();
+        while let Some(node) = next {
+            match Arc::try_unwrap(node) {
+                Ok(mut inner) => next = inner.tail.take(),
+                Err(_) => break,
+            }
+        }
+    }
+}
+
+impl PartialEq for ExtraNode {
+    fn eq(&self, other: &Self) -> bool {
+        self.to_string_owned() == other.to_string_owned()
+    }
+}
+
+impl Eq for ExtraNode {}
+
+impl std::fmt::Debug for ExtraNode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(&self.to_string_owned(), f)
+    }
+}
+
 pub struct NcbiException {
     site: ThrowSite,
     message: Vec<u8>,
-    /// A boxed `str`, so that the exception (and `seqdb::SeqDbError`, which holds one) stays as
-    /// small as before `main_text`.
-    extra: Option<Box<str>>,
+    /// Shared extra text (a string-exception position or `CSerialException` frame stack), one
+    /// pointer wide so `NcbiException` (and `seqdb::SeqDbError`, which holds one) stays compact.
+    extra: Option<Arc<ExtraNode>>,
     predecessor: Option<Box<NcbiException>>,
     main_text: bool,
 }
@@ -125,7 +187,11 @@ impl NcbiException {
     /// adds the position.
     pub fn with_pos(site: ThrowSite, message: impl Into<Vec<u8>>, pos: usize) -> Self {
         let mut exception = Self::new(site, message);
-        exception.extra = Some(format!("m_Pos = {pos}").into_boxed_str());
+        exception.extra = Some(Arc::new(ExtraNode {
+            text: format!("m_Pos = {pos}").into_boxed_str(),
+            is_frame: false,
+            tail: None,
+        }));
         exception
     }
 
@@ -219,19 +285,38 @@ impl NcbiException {
     /// linear in the length of the stack: adding them one by one in front of it, as NCBI does,
     /// copies the stack once for each frame, quadratic in the depth of a nest.
     pub(crate) fn add_frame_infos(&mut self, frame_infos: &[&str]) {
-        let mut stack = String::new();
+        let mut chunk = String::new();
         for name in frame_infos.iter().rev().filter(|name| !name.is_empty()) {
-            stack.push_str(if stack.is_empty() { " at " } else { "." });
-            stack.push_str(name);
+            if !chunk.is_empty() {
+                chunk.push('.');
+            }
+            chunk.push_str(name);
         }
-        if stack.is_empty() {
+        if chunk.is_empty() {
             return;
         }
-        if let Some(extra) = self.extra.take() {
-            stack.push('.');
-            stack.push_str(extra.strip_prefix(" at ").unwrap_or(&extra));
-        }
-        self.extra = Some(stack.into_boxed_str());
+        let tail = match self.extra.take() {
+            None => None,
+            Some(prev) if prev.is_frame => Some(prev),
+            Some(prev) => {
+                let stripped = prev.text.strip_prefix(" at ").unwrap_or(&prev.text);
+                Some(Arc::new(ExtraNode {
+                    text: stripped.into(),
+                    is_frame: true,
+                    tail: None,
+                }))
+            }
+        };
+        self.extra = Some(Arc::new(ExtraNode {
+            text: chunk.into_boxed_str(),
+            is_frame: true,
+            tail,
+        }));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn extra_text(&self) -> Option<String> {
+        self.extra.as_deref().map(ExtraNode::to_string_owned)
     }
 
     /// `GetMsg()`: the message, without the place or the extra text.
@@ -331,10 +416,14 @@ impl NcbiException {
     /// In LOSAT's words (`crate::wording::losat_text`: the position as `(position <n>)`).
     pub(crate) fn text(&self) -> Vec<u8> {
         match &self.extra {
-            Some(extra) => crate::wording::losat_bytes(
-                &[self.message.as_slice(), b" (", extra.as_bytes(), b")"].concat(),
-            )
-            .into_owned(),
+            Some(extra) => {
+                let mut joined = Vec::with_capacity(self.message.len() + 3);
+                joined.extend_from_slice(&self.message);
+                joined.extend_from_slice(b" (");
+                extra.write_to(&mut joined);
+                joined.push(b')');
+                crate::wording::losat_bytes(&joined).into_owned()
+            }
             None => self.message.clone(),
         }
     }

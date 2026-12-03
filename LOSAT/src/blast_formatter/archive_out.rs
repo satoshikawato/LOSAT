@@ -30,6 +30,7 @@ use crate::report::archive::read::results::MaskRange;
 use crate::report::archive::read::Search;
 use crate::report::archive::writer::{
     write_archive_document, write_param, KaBlock, QueryList, RequestSource, ResultsSource,
+    FLUSH_BYTES,
 };
 use crate::report::archive::ArchiveEncoding;
 use crate::report::seqid::SeqId;
@@ -37,7 +38,7 @@ use crate::report::serial::asn_ber::AsnBinaryEncoder;
 use crate::report::serial::asn_text::AsnTextEncoder;
 use crate::report::serial::asn_types::table::member;
 use crate::report::serial::asn_types::view::V;
-use crate::report::serial::asn_types::write::{write_value, ValueWriter};
+use crate::report::serial::asn_types::write::ValueWriter;
 use crate::report::serial::asn_types::Value;
 use crate::report::serial::encoder::{BufferPiece, Encoder, ReplacedChar, SerialError, Traced};
 use crate::report::serial::xml::XmlEncoder;
@@ -128,15 +129,25 @@ impl RequestSource for RequestOut<'_> {
         }
     }
 
-    /// The PSSM, the Bioseqs and the Seq-locs as read; a Seq-loc `whole` of the Bioseq's first
-    /// Seq-id.
-    fn write_query<E: Encoder>(&self, enc: &mut E, _: QueryList, index: usize) {
+    /// The PSSM, the Bioseqs and the Seq-locs as read, spilling finalized bytes through `flush`
+    /// (`FLUSH_BYTES`) so deep User-object/Seq-loc nests in request Bioseqs stay in O(depth)
+    /// memory; a Seq-loc `whole` of the Bioseq's first Seq-id.
+    fn write_query<E: Encoder>(
+        &self,
+        enc: &mut E,
+        _: QueryList,
+        index: usize,
+        flush: &mut dyn FnMut(&mut E) -> bool,
+    ) {
+        let mut writer = ValueWriter::new();
         match &self.queries {
-            EmitQueries::Pssm(pssm) => write_value(enc, pssm.ty, pssm.value),
+            EmitQueries::Pssm(pssm) => {
+                writer.write(enc, pssm.ty, pssm.value, FLUSH_BYTES, |enc| flush(enc));
+            }
             EmitQueries::Bioseqs(bioseqs) => match &bioseqs[index] {
                 EmitBioseq::Read(bioseq) => {
                     let bioseq = bioseq.value();
-                    write_value(enc, bioseq.ty, bioseq.value);
+                    writer.write(enc, bioseq.ty, bioseq.value, FLUSH_BYTES, |enc| flush(enc));
                 }
                 EmitBioseq::Loaded(bioseq) => bioseq.write(enc),
             },
@@ -145,7 +156,11 @@ impl RequestSource for RequestOut<'_> {
                 SeqId::Db(ids[index]).write(enc);
                 enc.end_variant();
             }
-            EmitQueries::Locations(locs) => write_value(enc, locs[index].ty, locs[index].value),
+            EmitQueries::Locations(locs) => {
+                writer.write(enc, locs[index].ty, locs[index].value, FLUSH_BYTES, |enc| {
+                    flush(enc)
+                });
+            }
         }
     }
 
@@ -163,10 +178,15 @@ impl RequestSource for RequestOut<'_> {
         }
     }
 
-    fn write_subject<E: Encoder>(&self, enc: &mut E, index: usize) {
+    fn write_subject<E: Encoder>(
+        &self,
+        enc: &mut E,
+        index: usize,
+        flush: &mut dyn FnMut(&mut E) -> bool,
+    ) {
         if let EmitSubject::Sequences(bioseqs) = &self.subject {
             let bioseq = bioseqs[index].value();
-            write_value(enc, bioseq.ty, bioseq.value);
+            ValueWriter::new().write(enc, bioseq.ty, bioseq.value, FLUSH_BYTES, |enc| flush(enc));
         }
     }
 
@@ -206,20 +226,18 @@ impl ResultsSource for &ResultsOut<'_> {
     fn write_alignments<E: Encoder>(
         &mut self,
         enc: &mut E,
-        flush: &mut dyn FnMut(&mut E),
+        flush: &mut dyn FnMut(&mut E) -> bool,
     ) -> anyhow::Result<()> {
         // NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:880-898
-        // One `ValueWriter` for the Seq-aligns, spilling inside large nested containers too, as
-        // `ArchiveDocument::write_aligns`.
+        // One `ValueWriter` for the Seq-aligns, as `ArchiveDocument::write_aligns`, which hands
+        // finalized bytes on before a step once the encoder holds `FLUSH_BYTES`, inside a
+        // Seq-align as between two.
         let mut writer = ValueWriter::new();
         for align in &self.alignments {
             enc.element();
-            writer.write_spilling(enc, align.ty, align.value, |enc| {
-                if enc.buffered() >= crate::report::archive::writer::FLUSH_BYTES {
-                    flush(enc);
-                }
-            });
-            flush(enc);
+            if !writer.write(enc, align.ty, align.value, FLUSH_BYTES, |enc| flush(enc)) {
+                break;
+            }
         }
         Ok(())
     }
@@ -648,15 +666,16 @@ fn located_endpoint<'a>(
 }
 
 /// Encodes `doc` into `enc` (`writer::write_archive_document`), spilling finalized bytes after
-/// each element of a list when `spill` is present.
+/// each element of a list and before a step of a Seq-align's writer when `spill` is present.
 fn encode_archive<E: Encoder>(
     enc: &mut E,
     doc: &ArchiveDoc<'_>,
     spill: Option<&RefCell<Spill<'_>>>,
 ) {
-    let mut flush = |enc: &mut E| {
-        if let Some(spill) = spill {
-            spill.borrow_mut().after_element(enc);
+    let mut flush = |enc: &mut E| -> bool {
+        match spill {
+            Some(spill) => spill.borrow_mut().after_step(enc),
+            None => true,
         }
     };
     let written = write_archive_document(enc, &mut flush, &doc.request, &mut &doc.results, &[]);
@@ -719,7 +738,8 @@ fn write_archive_streamed(
     }
 }
 
-/// The archive written through `enc` (`write_archive_streamed`), then what `enc` holds.
+/// The archive written through `enc` (`write_archive_streamed`) and handed on as it goes
+/// (`Spill`), then what `enc` holds.
 fn write_traced_archive<E: Encoder>(
     mut enc: E,
     doc: &ArchiveDoc<'_>,

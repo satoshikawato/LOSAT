@@ -156,19 +156,28 @@ impl<'s, E: Encoder> ArchiveOut<'s, E> {
 
     /// Runs `write` with the encoder and a function that hands the encoder's final bytes to
     /// the sink once enough have gathered (`FLUSH_BYTES`; the writers call it after each element
-    /// of a long list).
-    pub fn write_with<R>(&mut self, write: impl FnOnce(&mut E, &mut dyn FnMut(&mut E)) -> R) -> R {
+    /// of a long list, or before a step inside a nested value). Returns `false` once the sink has
+    /// failed so callers stop writing without accumulating bytes.
+    pub fn write_with<R>(
+        &mut self,
+        write: impl FnOnce(&mut E, &mut dyn FnMut(&mut E) -> bool) -> R,
+    ) -> R {
         let ArchiveOut {
             enc,
             sink,
             io_error,
         } = self;
-        let mut flush = |enc: &mut E| {
-            if io_error.is_none() && enc.buffered() >= FLUSH_BYTES {
+        let mut flush = |enc: &mut E| -> bool {
+            if io_error.is_some() {
+                return false;
+            }
+            if enc.buffered() >= FLUSH_BYTES {
                 if let Err(error) = enc.flush_to(&mut **sink, false) {
                     *io_error = Some(error);
+                    return false;
                 }
             }
+            true
         };
         write(enc, &mut flush)
     }
@@ -261,14 +270,26 @@ pub(crate) trait RequestSource {
     fn program_and_service(&self) -> (&str, &str);
     /// The variant of its `queries` and their count.
     fn queries(&self) -> QueryList;
-    /// The PSSM, the Seq-loc or the Bioseq `index` of the queries (`queries` their list).
-    fn write_query<E: Encoder>(&self, enc: &mut E, queries: QueryList, index: usize);
+    /// The PSSM, the Seq-loc or the Bioseq `index` of the queries (`queries` their list),
+    /// spilling finalized bytes inside large or deeply nested values through `flush`.
+    fn write_query<E: Encoder>(
+        &self,
+        enc: &mut E,
+        queries: QueryList,
+        index: usize,
+        flush: &mut dyn FnMut(&mut E) -> bool,
+    );
     /// The `database` subject; `None` for the `sequences` subject.
     fn database(&self) -> Option<&[u8]>;
     /// The count of the `sequences` subject's Bioseqs.
     fn subjects(&self) -> usize;
-    /// The subject's Bioseq `index`.
-    fn write_subject<E: Encoder>(&self, enc: &mut E, index: usize);
+    /// The subject's Bioseq `index`, spilling finalized bytes through `flush`.
+    fn write_subject<E: Encoder>(
+        &self,
+        enc: &mut E,
+        index: usize,
+        flush: &mut dyn FnMut(&mut E) -> bool,
+    );
     /// The parameters of `algorithm-options` (each `write_param`).
     fn write_algorithm_options<E: Encoder>(&self, enc: &mut E);
     /// Whether the request has `program-options`, and its parameters.
@@ -283,11 +304,12 @@ pub(crate) trait RequestSource {
 /// archive, as NCBI's `s_BuildArchiveAll` is): the search programs' results of a batch
 /// (`BatchResults`) and blast_formatter's results read from the archive.
 pub(crate) trait ResultsSource {
-    /// The Seq-aligns, each an element of the `alignments` list, `flush` after each.
+    /// The Seq-aligns, each an element of the `alignments` list, `flush` after each (or, for
+    /// blast_formatter's Seq-aligns as read, before a step of their writer: inside one too).
     fn write_alignments<E: Encoder>(
         &mut self,
         enc: &mut E,
-        flush: &mut dyn FnMut(&mut E),
+        flush: &mut dyn FnMut(&mut E) -> bool,
     ) -> Result<()>;
     /// The count of the `masks`, and the `Blast4-mask` `index`.
     fn masks(&self) -> usize;
@@ -393,7 +415,7 @@ pub(crate) fn write_ka_block<E: Encoder>(enc: &mut E, block: &KaBlock) {
 /// `CExportStrategy`; `flush` hands the encoder's final bytes on after each element of a list.
 pub(crate) fn write_request_body<E: Encoder, R: RequestSource>(
     enc: &mut E,
-    flush: &mut dyn FnMut(&mut E),
+    flush: &mut dyn FnMut(&mut E) -> bool,
     request: &R,
 ) {
     let (program, service) = request.program_and_service();
@@ -418,7 +440,7 @@ pub(crate) fn write_request_body<E: Encoder, R: RequestSource>(
     match request.queries() {
         QueryList::Pssm => {
             enc.variant("Blast4-queries", "pssm", 0);
-            request.write_query(enc, QueryList::Pssm, 0);
+            request.write_query(enc, QueryList::Pssm, 0, flush);
             enc.end_variant();
             flush(enc);
         }
@@ -427,8 +449,10 @@ pub(crate) fn write_request_body<E: Encoder, R: RequestSource>(
             enc.begin_list(false);
             for index in 0..count {
                 enc.element();
-                request.write_query(enc, list, index);
-                flush(enc);
+                request.write_query(enc, list, index, flush);
+                if !flush(enc) {
+                    break;
+                }
             }
             enc.end_list();
             enc.end_variant();
@@ -441,9 +465,11 @@ pub(crate) fn write_request_body<E: Encoder, R: RequestSource>(
             for index in 0..count {
                 enc.element();
                 enc.variant("Seq-entry", "seq", 0);
-                request.write_query(enc, list, index);
+                request.write_query(enc, list, index, flush);
                 enc.end_variant();
-                flush(enc);
+                if !flush(enc) {
+                    break;
+                }
             }
             enc.end_list();
             enc.end_member();
@@ -464,8 +490,10 @@ pub(crate) fn write_request_body<E: Encoder, R: RequestSource>(
             enc.begin_list(false);
             for index in 0..request.subjects() {
                 enc.element();
-                request.write_subject(enc, index);
-                flush(enc);
+                request.write_subject(enc, index, flush);
+                if !flush(enc) {
+                    break;
+                }
             }
             enc.end_list();
         }
@@ -545,7 +573,13 @@ impl RequestSource for BatchRequest<'_> {
         }
     }
 
-    fn write_query<E: Encoder>(&self, enc: &mut E, list: QueryList, index: usize) {
+    fn write_query<E: Encoder>(
+        &self,
+        enc: &mut E,
+        list: QueryList,
+        index: usize,
+        flush: &mut dyn FnMut(&mut E) -> bool,
+    ) {
         match self.batch.queries {
             RequestQueries::Bioseqs(queries) => match (list, &queries[index].seq_loc) {
                 (QueryList::SeqLocs(_), Some(loc)) => write_seq_loc(enc, loc),
@@ -554,7 +588,9 @@ impl RequestSource for BatchRequest<'_> {
             // NCBI reference (598d8ae6): c++/src/algo/blast/api/search_strategy.cpp:555-560
             // The object that the application read (`x_Process_Pssm` takes the application's
             // `CRef`, serialized at once), written with the request's encoder.
-            RequestQueries::Pssm(pssm) => crate::report::serial::pssm::write_value(enc, pssm),
+            RequestQueries::Pssm(pssm) => {
+                crate::report::serial::pssm::write_value_spilling(enc, pssm, flush)
+            }
         }
     }
 
@@ -566,7 +602,12 @@ impl RequestSource for BatchRequest<'_> {
         self.batch.subjects.len()
     }
 
-    fn write_subject<E: Encoder>(&self, enc: &mut E, index: usize) {
+    fn write_subject<E: Encoder>(
+        &self,
+        enc: &mut E,
+        index: usize,
+        _flush: &mut dyn FnMut(&mut E) -> bool,
+    ) {
         write_bioseq(enc, &self.batch.subjects[index]);
     }
 
@@ -642,9 +683,11 @@ impl<A: AlignSource> ResultsSource for BatchResults<'_, A> {
     fn write_alignments<E: Encoder>(
         &mut self,
         enc: &mut E,
-        flush: &mut dyn FnMut(&mut E),
+        flush: &mut dyn FnMut(&mut E) -> bool,
     ) -> Result<()> {
-        self.aligns.write(enc, flush)
+        self.aligns.write(enc, &mut |enc| {
+            flush(enc);
+        })
     }
 
     fn masks(&self) -> usize {
@@ -668,7 +711,7 @@ impl<A: AlignSource> ResultsSource for BatchResults<'_, A> {
 /// no `messages` member): the search programs' and blast_formatter's `-outfmt 11`.
 pub(crate) fn write_archive_document<E: Encoder, R: RequestSource, S: ResultsSource>(
     enc: &mut E,
-    flush: &mut dyn FnMut(&mut E),
+    flush: &mut dyn FnMut(&mut E) -> bool,
     request: &R,
     results: &mut S,
     messages: &[Message],
@@ -700,7 +743,9 @@ pub(crate) fn write_archive_document<E: Encoder, R: RequestSource, S: ResultsSou
     for index in 0..results.masks() {
         enc.element();
         results.write_mask(enc, index);
-        flush(enc);
+        if !flush(enc) {
+            break;
+        }
     }
     enc.end_list();
     enc.end_member();

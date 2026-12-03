@@ -5,11 +5,15 @@
 
 use super::read::read_document;
 use super::table::named;
-use super::write::{write_document, write_value};
+use super::type_info;
+use super::write::{write_document, write_value, ValueWriter};
 use super::Value;
+use crate::report::serial::asn_ber::AsnBinaryEncoder;
 use crate::report::serial::asn_input::Names;
 use crate::report::serial::asn_text::AsnTextEncoder;
 use crate::report::serial::encoder::{Encoder, SerialError};
+use crate::report::serial::json::JsonEncoder;
+use crate::report::serial::xml::XmlEncoder;
 
 fn read(root: u16, text: &str) -> Value {
     let (value, posts) = read_document(text.as_bytes(), root, Names::TEST);
@@ -331,6 +335,100 @@ fn a_nest_of_any_depth_is_written_without_recursion() {
         .expect("written");
 }
 
+/// The bytes from which `written_handing_on` hands an encoder's final bytes on.
+const HAND_ON_BYTES: usize = 4096;
+
+/// The most lines that one step of `ValueWriter::write` writes here: a step is one call of the
+/// encoder (at most one line), or the start of a member or an element (one line) and what its value
+/// starts with: at most a Seq-id whole (`SeqId::write`, `Value::SeqId`), whose XML of a `local` id
+/// has 7 lines. A step's lines are so bounded by the Seq-id type, whatever the depth.
+const STEP_LINES: usize = 8;
+
+/// The document of `value` (of the named type `ty`) written through `enc` by `ValueWriter::write`,
+/// whose hook hands the encoder's final bytes on to `out` once it holds `every` bytes (as the
+/// archive's `Spill` does), then the rest: the most bytes that the encoder held at a step.
+///
+/// Each hook finds the encoder holding at least twice what it kept after the last one, so that
+/// looking back over and moving what it holds costs at most twice the bytes written since.
+fn written_handing_on<E: Encoder>(
+    mut enc: E,
+    ty: u16,
+    value: &Value,
+    every: usize,
+    out: &mut Vec<u8>,
+) -> usize {
+    let (mut most, mut kept) = (0, 0);
+    enc.begin_document(type_info(ty).name());
+    ValueWriter::new().write(&mut enc, ty, value, every, |enc| {
+        let held = enc.buffered();
+        assert!(
+            held >= every && held >= 2 * kept,
+            "held {held}, kept {kept}"
+        );
+        most = most.max(held);
+        enc.flush_to(out, false).expect("a Vec takes the bytes");
+        kept = enc.buffered();
+        true
+    });
+    enc.end_document();
+    assert_eq!(enc.error(), None);
+    most = most.max(enc.buffered());
+    enc.flush_to(out, true).expect("a Vec takes the bytes");
+    most
+}
+
+/// The writer's hook hands bytes on inside a value: a nest of 2,000 Seq-loc mixes (some 8 MB of
+/// ASN.1 text, whose deepest line has 4,000 bytes of indentation) is written by the ASN.1 text,
+/// binary, XML and JSON encoders with the same bytes as written whole, the encoder holding no more
+/// than `HAND_ON_BYTES` and 2 + `STEP_LINES` of its longest lines at any step (the two lines that
+/// it keeps and one step's): O(depth), not O(depth^2). Handed on every 64 bytes too, fewer than
+/// the line the text keeps, each hand-on still comes after at least as many new bytes as were kept
+/// (`written_handing_on`): the work of a hand-on is O(1) a byte written, not O(depth).
+#[test]
+fn the_writer_s_hook_hands_bytes_on_inside_a_value() {
+    let depth = 2_000;
+    let mut text = String::from("Seq-loc ::= ");
+    text.push_str(&"mix { ".repeat(depth));
+    text.push_str("int { from 0, to 1, id local id 1 }");
+    text.push_str(&" }".repeat(depth));
+    let value = read(named::SEQ_LOC, &text);
+    // `lines`: the format's text keeps its current line and the end of line before it
+    // (`Encoder::flush_to`) and a step adds its lines, whose indentation grows with the depth; the
+    // binary encoder keeps nothing and writes O(depth) bytes in all.
+    let check = |whole: &[u8], handed: &[u8], most: usize, format: &str, lines: bool| {
+        let bound = if lines {
+            let longest = whole.split(|&byte| byte == b'\n').map(<[u8]>::len).max();
+            let bound = HAND_ON_BYTES + (2 + STEP_LINES) * (longest.unwrap_or(0) + 1);
+            assert!(whole.len() > 100 * bound, "{format}: {} bytes", whole.len());
+            bound
+        } else {
+            HAND_ON_BYTES + 64
+        };
+        assert!(most <= bound, "{format}: held {most} > {bound}");
+        assert!(handed == whole, "{format}: the bytes handed on differ");
+    };
+    macro_rules! each_format {
+        ($($format:literal, $lines:literal => $new:expr),*) => {$({
+            let mut whole = Vec::new();
+            let mut enc = $new(&mut whole);
+            write_document(&mut enc, named::SEQ_LOC, &value);
+            drop(enc);
+            for every in [HAND_ON_BYTES, 64] {
+                let mut buf = Vec::new();
+                let mut handed = Vec::new();
+                let most = written_handing_on($new(&mut buf), named::SEQ_LOC, &value, every, &mut handed);
+                check(&whole, &handed, most, $format, $lines);
+            }
+        })*};
+    }
+    each_format!(
+        "ASN.1 text", true => AsnTextEncoder::new,
+        "ASN.1 binary", false => AsnBinaryEncoder::new,
+        "XML", true => XmlEncoder::archive,
+        "JSON", true => JsonEncoder::new
+    );
+}
+
 /// The binary stream writes NULL and copies a delay buffer of its own format (the bytes after the
 /// member's tag); the JSON stream, whose format no buffer has, writes no delayed member.
 #[test]
@@ -349,4 +447,81 @@ fn the_binary_stream_copies_its_own_delay_buffers_and_json_writes_none() {
         enc.error(),
         Some(SerialError::Unwritten("a member read into a delay buffer"))
     );
+}
+
+/// Wide number lists (`Int4s`, `Ints`, `Reals`) and `TextRun` lists inside a deep nest hand bytes
+/// on inside the list itself so peak memory stays O(depth) instead of O(width * depth), with
+/// byte-identical output to writing whole.
+#[test]
+fn wide_number_and_text_lists_at_depth_hand_bytes_on() {
+    let depth = 400;
+    let numseg = 2_000;
+    let starts: String = (0..numseg * 2)
+        .map(|i| i.to_string())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let lens: String = (0..numseg).map(|_| "10").collect::<Vec<_>>().join(", ");
+    let mut text = String::from("Seq-align ::= ");
+    text.push_str(&"{ type partial, segs disc { ".repeat(depth));
+    text.push_str(&format!(
+        "{{ type partial, dim 2, segs denseg {{ dim 2, numseg {numseg}, \
+         ids {{ local id 1, local id 2 }}, starts {{ {starts} }}, lens {{ {lens} }} }} }}"
+    ));
+    text.push_str(&" } }".repeat(depth));
+    let value = read(named::SEQ_ALIGN, &text);
+    let format = "ASN.1 text";
+    let mut whole = Vec::new();
+    let mut enc = AsnTextEncoder::new(&mut whole);
+    write_document(&mut enc, named::SEQ_ALIGN, &value);
+    drop(enc);
+    let mut buf = Vec::new();
+    let mut handed = Vec::new();
+    let most = written_handing_on(
+        AsnTextEncoder::new(&mut buf),
+        named::SEQ_ALIGN,
+        &value,
+        HAND_ON_BYTES,
+        &mut handed,
+    );
+    let longest = whole
+        .split(|&b| b == b'\n')
+        .map(<[u8]>::len)
+        .max()
+        .unwrap_or(0);
+    let bound = HAND_ON_BYTES + (2 + STEP_LINES) * (longest + 1);
+    assert!(whole.len() > 40 * bound, "{format}: {} bytes", whole.len());
+    assert!(most <= bound, "{format}: held {most} > {bound}");
+    assert!(handed == whole, "{format}: bytes differ");
+    // TextRun::Numbered inside a nested list streams element by element too.
+    let texts = Value::Texts(vec![super::TextRun::Numbered {
+        prefix: b"ACC".to_vec(),
+        first: 1,
+        count: 3_000,
+        digits: 6,
+    }]);
+    let list_ty = super::members(named::GB_BLOCK)
+        .iter()
+        .find(|m| m.name() == "extra-accessions")
+        .expect("extra-accessions")
+        .ty;
+    let mut whole = Vec::new();
+    let mut enc = AsnTextEncoder::new(&mut whole);
+    write_document(&mut enc, list_ty, &texts);
+    drop(enc);
+    let mut buf = Vec::new();
+    let mut handed = Vec::new();
+    let most = written_handing_on(
+        AsnTextEncoder::new(&mut buf),
+        list_ty,
+        &texts,
+        512,
+        &mut handed,
+    );
+    assert!(
+        whole.len() > 20 * most,
+        "whole {} vs most {most}",
+        whole.len()
+    );
+    assert!(most <= 2048, "most {most}");
+    assert!(handed == whole, "TextRun bytes differ");
 }

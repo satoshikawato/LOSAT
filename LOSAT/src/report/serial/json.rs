@@ -31,6 +31,14 @@ pub struct JsonEncoder<'b> {
     root: String,
     /// NCBI's throw at a NaN or an infinity (`real`), after which the stream writes nothing.
     thrown: Option<Box<JsonThrow>>,
+    /// Bytes already dropped via `drop_held` (streamed `Traced` pass): when non-zero and no
+    /// streaming scanner is attached, `throw` leaves `thrown` unset so the caller runs the
+    /// streaming `json_throw` pass instead of scanning a truncated buffer.
+    dropped: u64,
+    /// Incremental stack/line/byte scanner enabled only by `JsonEncoder::scanning` (cold
+    /// `json_throw` path) so throwing at a NaN/Inf in a deeply nested document uses O(depth)
+    /// memory instead of buffering every byte from the start.
+    scan: Option<Box<JsonStackScan>>,
 }
 
 // NCBI reference (598d8ae6): c++/src/serial/objostrjson.cpp:210-217
@@ -46,6 +54,8 @@ pub struct JsonThrow {
     pub error: super::real::JsonDoubleError,
     /// The bytes of the document before the value (from the encoder's start).
     pub at: usize,
+    /// The exact 64-bit byte offset before the value (for streamed hand-on past 4 GiB on 32-bit targets).
+    at_bytes: u64,
     /// `GetPosition()`: the stream's line (1 at its start and one more for each end of line).
     pub line: u64,
     /// `GetStackTrace()` (`encoder::object_stack_trace`).
@@ -55,6 +65,10 @@ pub struct JsonThrow {
 }
 
 impl JsonThrow {
+    /// Exact 64-bit byte offset of the throw from the document's start.
+    pub fn at_bytes(&self) -> u64 {
+        self.at_bytes
+    }
     /// The error code of the post (`Serial_OStream`, include/serial/error_codes.hpp:46).
     pub const ERR_CODE: &'static str = "802.5";
 
@@ -92,87 +106,142 @@ impl JsonThrow {
     }
 }
 
-/// NCBI's object stack where its JSON stream stands (`JsonThrow`), rebuilt from the bytes
-/// `written` of the document of type `root`: the encoder keeps no stack while it writes (the
-/// documents without a throw pay nothing for it), and its bytes name every frame of NCBI's stack.
-/// An object `{` is a SEQUENCE or a CHOICE, whose last key is its member or variant frame (a
-/// member's frame closes before the next member's key); the keys are written with `_` for each `-`
-/// (`write_key`), and an ASN.1 identifier has no `_`, so a key maps back to its name exactly. An
-/// array `[` is a container frame, whose element frame opens at the end of line that starts each
-/// element (`next_element`) and closes with the array. A string's bytes never hold an end of line,
-/// a quote or a bracket unescaped (`write_encoded`). `wrapped`: the document's own object around
-/// the root (`begin_document` outside a 15 document), whose one key is the root's type, no frame.
-#[cold]
-#[inline(never)]
-fn written_stack(root: &str, written: &[u8], wrapped: bool) -> super::encoder::ObjectStack {
-    enum Open {
-        Object { named: bool },
-        Array,
-    }
-    let mut stack = super::encoder::ObjectStack::default();
-    stack.set_root(root);
-    let mut open = Vec::new();
-    let mut wrapper_key = wrapped;
-    let mut at = 0;
-    while let Some(&byte) = written.get(at) {
-        at += 1;
-        match byte {
-            b'"' => {
-                let from = at;
-                while let Some(&byte) = written.get(at) {
-                    at += 1;
-                    match byte {
-                        b'\\' => at += 1,
-                        b'"' => break,
-                        _ => {}
-                    }
-                }
-                // A key is followed by the name separator `: `, a string value by `,`, an end of
-                // line, `}` or `]`.
-                if written.get(at) != Some(&b':') {
-                    continue;
-                }
-                let Some(Open::Object { named }) = open.last_mut() else {
-                    continue;
-                };
-                if std::mem::take(&mut wrapper_key) {
-                    continue;
-                }
-                if *named {
-                    stack.pop();
-                }
-                let key = &written[from..at - 1];
-                let name: String = key
-                    .iter()
-                    .map(|&byte| if byte == b'_' { '-' } else { char::from(byte) })
-                    .collect();
-                stack.push_named(&name);
-                *named = true;
-            }
-            b'{' => open.push(Open::Object { named: false }),
-            b'}' => {
-                if let Some(Open::Object { named: true }) = open.pop() {
-                    stack.pop();
-                }
-            }
-            b'[' => {
-                open.push(Open::Array);
-                stack.push_list();
-            }
-            b']' => {
-                open.pop();
-                stack.end_element();
-                stack.pop();
-            }
-            b'\n' => {
-                if matches!(open.last(), Some(Open::Array)) {
-                    stack.element();
-                }
-            }
-            _ => {}
+/// Incremental state machine rebuilding NCBI's object stack, line count, and byte offset from
+/// JSON chunks (`JsonThrow`), identical across arbitrary chunk boundaries to scanning the whole
+/// buffer at once.
+enum ScanOpen {
+    Object { named: bool },
+    Array,
+}
+
+enum ScanState {
+    Normal,
+    InString { escaped: bool },
+    AfterString,
+}
+
+struct JsonStackScan {
+    stack: super::encoder::ObjectStack,
+    open: Vec<ScanOpen>,
+    wrapper_key: bool,
+    state: ScanState,
+    key: Vec<u8>,
+    at: u64,
+    line: u64,
+}
+
+impl JsonStackScan {
+    fn new() -> Self {
+        Self {
+            stack: super::encoder::ObjectStack::default(),
+            open: Vec::new(),
+            wrapper_key: true,
+            state: ScanState::Normal,
+            key: Vec::new(),
+            at: 0,
+            line: 1,
         }
     }
-    stack
+
+    fn reset(&mut self, root: &str, wrapped: bool) {
+        self.stack = super::encoder::ObjectStack::default();
+        self.stack.set_root(root);
+        self.open.clear();
+        self.wrapper_key = wrapped;
+        self.state = ScanState::Normal;
+        self.key.clear();
+        self.at = 0;
+        self.line = 1;
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn feed(&mut self, bytes: &[u8]) {
+        self.at += bytes.len() as u64;
+        for &byte in bytes {
+            if byte == b'\n' {
+                self.line += 1;
+            }
+            match self.state {
+                ScanState::InString { escaped } => {
+                    if escaped {
+                        self.key.push(byte);
+                        self.state = ScanState::InString { escaped: false };
+                    } else if byte == b'\\' {
+                        self.key.push(byte);
+                        self.state = ScanState::InString { escaped: true };
+                    } else if byte == b'"' {
+                        self.state = ScanState::AfterString;
+                    } else {
+                        self.key.push(byte);
+                    }
+                    continue;
+                }
+                ScanState::AfterString => {
+                    self.state = ScanState::Normal;
+                    if byte == b':' {
+                        if let Some(ScanOpen::Object { named }) = self.open.last_mut() {
+                            if !std::mem::take(&mut self.wrapper_key) {
+                                if *named {
+                                    self.stack.pop();
+                                }
+                                let name: String = self
+                                    .key
+                                    .iter()
+                                    .map(|&b| if b == b'_' { '-' } else { char::from(b) })
+                                    .collect();
+                                self.stack.push_named(&name);
+                                *named = true;
+                            }
+                        }
+                        self.key.clear();
+                        continue;
+                    }
+                    self.key.clear();
+                    // Fall through to process `byte` in Normal state.
+                }
+                ScanState::Normal => {}
+            }
+            match byte {
+                b'"' => {
+                    self.key.clear();
+                    self.state = ScanState::InString { escaped: false };
+                }
+                b'{' => self.open.push(ScanOpen::Object { named: false }),
+                b'}' => {
+                    if let Some(ScanOpen::Object { named: true }) = self.open.pop() {
+                        self.stack.pop();
+                    }
+                }
+                b'[' => {
+                    self.open.push(ScanOpen::Array);
+                    self.stack.push_list();
+                }
+                b']' => {
+                    self.open.pop();
+                    self.stack.end_element();
+                    self.stack.pop();
+                }
+                b'\n' => {
+                    if matches!(self.open.last(), Some(ScanOpen::Array)) {
+                        self.stack.element();
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn into_throw(self, error: super::real::JsonDoubleError) -> Box<JsonThrow> {
+        Box::new(JsonThrow {
+            error,
+            at: self.at as usize,
+            at_bytes: self.at,
+            line: self.line,
+            trace: self.stack.stack_trace(),
+            frames: self.stack.frame_names(false),
+        })
+    }
 }
 
 impl<'b> JsonEncoder<'b> {
@@ -194,8 +263,20 @@ impl<'b> JsonEncoder<'b> {
             start: out.len(),
             root: String::new(),
             thrown: None,
+            dropped: 0,
+            scan: None,
             out,
         }
+    }
+
+    /// An encoder that incrementally tracks NCBI's object stack, line count, and byte offset
+    /// across `flush_to` calls so a `JsonThrow` on a deeply nested document needs O(depth) memory.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn scanning(out: &'b mut Vec<u8>) -> Self {
+        let mut encoder = Self::new(out);
+        encoder.scan = Some(Box::new(JsonStackScan::new()));
+        encoder
     }
 
     /// An encoder for one report of a 15 document (`CBlastOStreamJson`,
@@ -216,19 +297,23 @@ impl<'b> JsonEncoder<'b> {
     }
 
     /// The throw at a NaN or an infinity (`JsonThrow`) where the stream stands: NCBI's object
-    /// stack there rebuilt from the document's bytes (`written_stack`).
+    /// stack there rebuilt from the document's bytes (`JsonStackScan`).
     #[cold]
     #[inline(never)]
     fn throw(&mut self, error: super::real::JsonDoubleError) {
         let held = &self.out[self.start..];
-        let stack = written_stack(&self.root, held, !self.array_element);
-        self.thrown = Some(Box::new(JsonThrow {
-            error,
-            at: held.len(),
-            line: 1 + held.iter().filter(|&&byte| byte == b'\n').count() as u64,
-            trace: stack.stack_trace(),
-            frames: stack.frame_names(false),
-        }));
+        if let Some(mut scan) = self.scan.take() {
+            scan.feed(held);
+            self.thrown = Some(scan.into_throw(error));
+            return;
+        }
+        if self.dropped > 0 {
+            return;
+        }
+        let mut scan = JsonStackScan::new();
+        scan.reset(&self.root, !self.array_element);
+        scan.feed(held);
+        self.thrown = Some(scan.into_throw(error));
     }
 
     /// The length of the output written so far (`XmlEncoder::written`).
@@ -351,12 +436,16 @@ impl Encoder for JsonEncoder<'_> {
 
     fn drop_held(&mut self, count: usize) {
         self.out.drain(..count);
+        self.dropped += count as u64;
     }
 
     /// NCBI reference (598d8ae6): c++/src/serial/objostrjson.cpp:137-150
     fn begin_document(&mut self, type_name: &str) {
         self.root.clear();
         self.root.push_str(type_name);
+        if let Some(scan) = self.scan.as_deref_mut() {
+            scan.reset(type_name, !self.array_element);
+        }
         if self.array_element {
             return;
         }
@@ -511,6 +600,10 @@ impl Encoder for JsonEncoder<'_> {
     /// The JSON stream never looks back at what it wrote: every byte is final, and all of them
     /// go (with what preceded the document in `out`).
     fn flush_to(&mut self, sink: &mut dyn std::io::Write, _all: bool) -> std::io::Result<()> {
+        if let Some(scan) = self.scan.as_deref_mut() {
+            scan.feed(&self.out[self.start..]);
+            self.start = 0;
+        }
         sink.write_all(self.out)?;
         self.out.clear();
         Ok(())

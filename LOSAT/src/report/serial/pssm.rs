@@ -17,9 +17,10 @@
 //! (`asn_types::write`, line RG item D3-2).
 
 use super::asn_types::table::named;
-use super::asn_types::write::write_value as write_generic;
+use super::asn_types::write::ValueWriter;
 use super::asn_types::Value;
 use super::encoder::Encoder;
+use crate::report::archive::writer::FLUSH_BYTES;
 
 /// `PssmWithParameters`.
 // NCBI reference (598d8ae6): c++/src/objects/scoremat/scoremat.asn:345-366
@@ -402,6 +403,16 @@ impl PssmWithParameters {
     }
 }
 
+/// Writes a generic ASN.1 value of type `ty`, handing finalized bytes on through `flush`.
+fn write_generic<E: Encoder>(
+    enc: &mut E,
+    ty: u16,
+    value: &Value,
+    flush: &mut dyn FnMut(&mut E) -> bool,
+) -> bool {
+    ValueWriter::new().write(enc, ty, value, FLUSH_BYTES, |enc| flush(enc))
+}
+
 /// The document of a PSSM (`WriteFileHeader`, the object, `EndOfWrite` and the separator), with
 /// `karlin` in place of the six values of `finalData`.
 fn write_document<E: Encoder>(
@@ -410,7 +421,7 @@ fn write_document<E: Encoder>(
     karlin: Option<FinalKarlin>,
 ) {
     enc.begin_document("PssmWithParameters");
-    write_sequence(enc, value, karlin);
+    write_sequence(enc, value, karlin, &mut |_| true);
     enc.end_document();
 }
 
@@ -419,14 +430,15 @@ fn write_sequence<E: Encoder>(
     enc: &mut E,
     value: &PssmWithParameters,
     karlin: Option<FinalKarlin>,
+    flush: &mut dyn FnMut(&mut E) -> bool,
 ) {
     enc.begin_sequence("PssmWithParameters");
     enc.member("pssm", 0);
-    write_pssm(enc, &value.pssm, karlin);
+    write_pssm(enc, &value.pssm, karlin, flush);
     enc.end_member();
     if let Some(params) = &value.params {
         enc.member("params", 1);
-        write_params(enc, params);
+        write_params(enc, params, flush);
         enc.end_member();
     }
     enc.end_sequence();
@@ -439,7 +451,17 @@ fn write_sequence<E: Encoder>(
 /// (`report::archive::writer`, `queries pssm`), and its strings and octets wrap at the depth where
 /// they stand, as NCBI's object stream writes them.
 pub fn write_value<E: Encoder>(enc: &mut E, value: &PssmWithParameters) {
-    write_sequence(enc, value, None);
+    write_sequence(enc, value, None, &mut |_| true);
+}
+
+/// [`write_value`] streaming generic nested values (descriptors, annotations, constraints, sites)
+/// through `flush` (`FLUSH_BYTES`) so deep nests inside a PSSM query stay in O(depth) memory.
+pub(crate) fn write_value_spilling<E: Encoder>(
+    enc: &mut E,
+    value: &PssmWithParameters,
+    flush: &mut dyn FnMut(&mut E) -> bool,
+) {
+    write_sequence(enc, value, None, flush);
 }
 
 fn write_ints<E: Encoder>(enc: &mut E, values: &[i32]) {
@@ -460,7 +482,12 @@ fn write_reals<E: Encoder>(enc: &mut E, values: &[f64]) {
     enc.end_list();
 }
 
-fn write_pssm<E: Encoder>(enc: &mut E, pssm: &Pssm, karlin: Option<FinalKarlin>) {
+fn write_pssm<E: Encoder>(
+    enc: &mut E,
+    pssm: &Pssm,
+    karlin: Option<FinalKarlin>,
+    flush: &mut dyn FnMut(&mut E) -> bool,
+) {
     enc.begin_sequence("Pssm");
     if let Some(is_protein) = pssm.is_protein {
         enc.member("isProtein", 0);
@@ -498,13 +525,13 @@ fn write_pssm<E: Encoder>(enc: &mut E, pssm: &Pssm, karlin: Option<FinalKarlin>)
         match query {
             SeqEntry::Seq(query) => {
                 enc.variant("Seq-entry", "seq", 0);
-                write_query(enc, query);
+                write_query(enc, query, flush);
             }
             // NCBI stops a search of such a query (`in_pssm::psi_search_and_object`) before it
             // writes a PSSM file or a request; the writer writes it as read.
             SeqEntry::Set(set) => {
                 enc.variant("Seq-entry", "set", 1);
-                write_generic(enc, named::BIOSEQ_SET, set);
+                write_generic(enc, named::BIOSEQ_SET, set, flush);
             }
         }
         enc.end_variant();
@@ -525,7 +552,7 @@ fn write_pssm<E: Encoder>(enc: &mut E, pssm: &Pssm, karlin: Option<FinalKarlin>)
 
 /// The query's Bioseq (`CPsiBlastInputData::x_ExtractQueryForPssm` makes psiblast's).
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:144-175
-fn write_query<E: Encoder>(enc: &mut E, query: &PssmQuery) {
+fn write_query<E: Encoder>(enc: &mut E, query: &PssmQuery, flush: &mut dyn FnMut(&mut E) -> bool) {
     enc.begin_sequence("Bioseq");
     enc.member("id", 0);
     enc.begin_list(true);
@@ -549,7 +576,7 @@ fn write_query<E: Encoder>(enc: &mut E, query: &PssmQuery) {
                 }
                 Seqdesc::Other(value) => {
                     enc.element();
-                    write_generic(enc, named::SEQDESC, value);
+                    write_generic(enc, named::SEQDESC, value, flush);
                 }
                 // NCBI's throw (`encoder::NullElement`), before the element's separator.
                 Seqdesc::Empty => enc.null_element("Seqdesc"),
@@ -578,7 +605,7 @@ fn write_query<E: Encoder>(enc: &mut E, query: &PssmQuery) {
     }
     if let Some(fuzz) = &query.inst.fuzz {
         enc.member("fuzz", 3);
-        write_generic(enc, named::INT_FUZZ, fuzz);
+        write_generic(enc, named::INT_FUZZ, fuzz, flush);
         enc.end_member();
     }
     for (name, tag, value) in [
@@ -591,6 +618,7 @@ fn write_query<E: Encoder>(enc: &mut E, query: &PssmQuery) {
                 enc,
                 super::asn_types::members(named::SEQ_INST)[usize::from(tag)].ty,
                 &Value::Enum(value),
+                flush,
             );
             enc.end_member();
         }
@@ -601,7 +629,9 @@ fn write_query<E: Encoder>(enc: &mut E, query: &PssmQuery) {
             // NCBI stops a search of such a query (`in_pssm::psi_search_and_object`) before it
             // writes a PSSM file or a request; the writer writes it as read. (So does it for a
             // nucleotide coding, which only makeprofiledb reads.)
-            SeqData::Other(value) => write_generic(enc, named::SEQ_DATA, value),
+            SeqData::Other(value) => {
+                write_generic(enc, named::SEQ_DATA, value, flush);
+            }
             SeqData::Iupacna(letters)
             | SeqData::Iupacaa(letters)
             | SeqData::Ncbieaa(letters)
@@ -629,7 +659,7 @@ fn write_query<E: Encoder>(enc: &mut E, query: &PssmQuery) {
     ] {
         if let (ty, Some(value)) = value {
             enc.member(name, tag);
-            write_generic(enc, ty, value);
+            write_generic(enc, ty, value, flush);
             enc.end_member();
         }
     }
@@ -640,7 +670,9 @@ fn write_query<E: Encoder>(enc: &mut E, query: &PssmQuery) {
         enc.begin_list(true);
         for annot in annots {
             enc.element();
-            write_generic(enc, named::SEQ_ANNOT, annot);
+            if !write_generic(enc, named::SEQ_ANNOT, annot, flush) {
+                break;
+            }
         }
         enc.end_list();
         enc.end_member();
@@ -740,7 +772,11 @@ fn write_final_data<E: Encoder>(enc: &mut E, data: &PssmFinalData, karlin: Optio
     enc.end_sequence();
 }
 
-fn write_params<E: Encoder>(enc: &mut E, params: &PssmParameters) {
+fn write_params<E: Encoder>(
+    enc: &mut E,
+    params: &PssmParameters,
+    flush: &mut dyn FnMut(&mut E) -> bool,
+) {
     enc.begin_sequence("PssmParameters");
     if let Some(pseudocount) = params.pseudocount {
         enc.member("pseudocount", 0);
@@ -768,7 +804,7 @@ fn write_params<E: Encoder>(enc: &mut E, params: &PssmParameters) {
     }
     if let Some(constraints) = &params.constraints {
         enc.member("constraints", 2);
-        write_generic(enc, named::COREDEF, constraints);
+        write_generic(enc, named::COREDEF, constraints, flush);
         enc.end_member();
     }
     for (name, tag, value) in [
@@ -787,7 +823,7 @@ fn write_params<E: Encoder>(enc: &mut E, params: &PssmParameters) {
     }
     if let Some(sites) = &params.annotated_sites {
         enc.member("annotatedSites", 5);
-        write_generic(enc, named::SITE_ANNOT_SET, sites);
+        write_generic(enc, named::SITE_ANNOT_SET, sites, flush);
         enc.end_member();
     }
     enc.end_sequence();

@@ -7,6 +7,11 @@ use std::ffi::OsString;
 
 use super::*;
 use crate::ncbi_exception::ThrowSite;
+use crate::report::serial::asn_input::Names;
+use crate::report::serial::asn_types::read::read_document;
+use crate::report::serial::asn_types::table::named;
+use crate::report::serial::asn_types::Value;
+use crate::report::serial::seqalign::write_document;
 
 /// An exception of NCBI's of the class and code `kind` with the message `msg`.
 fn exception(kind: &'static str, msg: &str) -> NcbiException {
@@ -470,4 +475,285 @@ fn next_request_matches_each_object_for_archive_databases() {
     }
     assert!(summarize_req(&null_results).is_empty());
     assert!(summarize_req(&null_messages).is_empty());
+}
+
+/// A Seq-align nested `depth` deep: a `disc` of one Seq-align at each level, a Dense-seg inside
+/// (whose ASN.1 text and JSON grow with depth^2).
+fn deep_seq_align(depth: usize) -> Value {
+    let mut text = String::from("Seq-align ::= ");
+    text.push_str(&"{ type partial, segs disc { ".repeat(depth));
+    text.push_str(
+        "{ type partial, dim 2, segs denseg { dim 2, numseg 1, \
+         ids { local id 1, local id 2 }, starts { 0, 0 }, lens { 10 } } }",
+    );
+    text.push_str(&" } }".repeat(depth));
+    let (value, posts) = read_document(text.as_bytes(), named::SEQ_ALIGN, Names::TEST);
+    assert!(posts.is_empty(), "{posts:?}");
+    value.expect("a Seq-align")
+}
+
+/// A writer that keeps what it is given and the largest single write.
+#[derive(Default)]
+struct Chunks {
+    bytes: Vec<u8>,
+    largest: usize,
+}
+
+impl Write for Chunks {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        self.largest = self.largest.max(data.len());
+        self.bytes.extend_from_slice(data);
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The most lines that one step of the Seq-align's writer writes here: a step is one call of the
+/// encoder (at most one line), or the start of a member or an element (at most one line) and what
+/// its value starts with: at most a Seq-id whole (`SeqId::write`, `Value::SeqId`), whose JSON of a
+/// `local` id has 4 lines. A step's lines are so bounded by the Seq-id type, whatever the depth.
+const STEP_LINES: usize = 5;
+
+/// One Seq-align of a Seq-annot is handed on as it is written (`Spill` before a step of its writer
+/// once the encoder holds `FLUSH_BYTES`, `ArchiveDocument::write_aligns`), not held whole: a
+/// Seq-align nested 1,000 deep (some 12 MB of ASN.1 text, 24 MB of JSON) reaches the output in
+/// pieces of at most `FLUSH_BYTES` and 2 + `STEP_LINES` of its longest lines (the two that the
+/// ASN.1 text encoder keeps and one step's), the encoder holding as little, with the bytes of the
+/// document written whole. Before, the Seq-align went in one piece of all its bytes.
+#[test]
+fn a_deep_seq_align_is_handed_on_while_it_is_written() {
+    let value = deep_seq_align(1_000);
+    let aligns = [V::new(named::SEQ_ALIGN, &value)];
+    let desc = AnnotDesc {
+        task: "blastn",
+        program: 1,
+        database: DatabaseDesc::None,
+    };
+    for format in [
+        SerialFormat::AsnText,
+        SerialFormat::AsnBinary,
+        SerialFormat::Json,
+    ] {
+        let mut whole = Vec::new();
+        let document = ArchiveDocument {
+            desc,
+            aligns: &aligns,
+            spill: None,
+        };
+        write_document(format, &document, &mut whole).expect("written");
+        let mut chunks = Chunks::default();
+        let mut buf = Vec::new();
+        let spill = RefCell::new(Spill::new(&mut chunks));
+        let document = ArchiveDocument {
+            desc,
+            aligns: &aligns,
+            spill: Some(&spill),
+        };
+        write_document(format, &document, &mut buf).expect("written");
+        let error = spill.into_inner().into_error();
+        assert!(error.is_none(), "{format:?}");
+        let longest = whole
+            .split(|&byte| byte == b'\n')
+            .map(<[u8]>::len)
+            .max()
+            .unwrap_or(0);
+        let bound = FLUSH_BYTES + (2 + STEP_LINES) * (longest + 1) + 64;
+        if format != SerialFormat::AsnBinary {
+            assert!(
+                whole.len() > 100 * bound,
+                "{format:?}: {} bytes",
+                whole.len()
+            );
+        }
+        assert!(chunks.largest <= bound, "{format:?}: {}", chunks.largest);
+        assert!(buf.len() <= bound, "{format:?}: {}", buf.len());
+        chunks.bytes.extend_from_slice(&buf);
+        assert!(
+            chunks.bytes == whole,
+            "{format:?}: the bytes handed on differ"
+        );
+    }
+}
+
+/// A failing output stops `ValueWriter::write` through `Spill::after_step` on the first write
+/// error so a deep Seq-align does not accumulate in memory after the failure.
+#[test]
+fn spill_stops_writing_a_deep_seq_align_after_first_output_error() {
+    struct FailFirst {
+        calls: usize,
+    }
+    impl Write for FailFirst {
+        fn write(&mut self, _data: &[u8]) -> std::io::Result<usize> {
+            self.calls += 1;
+            Err(std::io::Error::new(
+                std::io::ErrorKind::StorageFull,
+                "simulated full device",
+            ))
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let value = deep_seq_align(1_000);
+    let aligns = [V::new(named::SEQ_ALIGN, &value)];
+    let desc = AnnotDesc {
+        task: "blastn",
+        program: 1,
+        database: DatabaseDesc::None,
+    };
+    let mut failing = FailFirst { calls: 0 };
+    let mut buf = Vec::new();
+    let spill = RefCell::new(Spill::new(&mut failing));
+    let document = ArchiveDocument {
+        desc,
+        aligns: &aligns,
+        spill: Some(&spill),
+    };
+    write_document(SerialFormat::AsnText, &document, &mut buf).expect("encoded");
+    let err = spill
+        .into_inner()
+        .into_error()
+        .expect("captured write error");
+    assert_eq!(err.kind(), std::io::ErrorKind::StorageFull);
+    assert_eq!(failing.calls, 1);
+    assert!(
+        buf.len() < 256 * 1024,
+        "encoder kept {} bytes after output failure",
+        buf.len()
+    );
+}
+
+/// A NaN score inside a deeply nested Seq-align in JSON (`-outfmt 12`) throws with the exact
+/// offset, line number, and stack trace of the unspilled encoding while keeping `json_throw`
+/// memory O(depth) via `JsonEncoder::scanning` + `Spill`.
+#[test]
+fn deep_json_nan_throw_streams_with_exact_position_and_trace() {
+    let depth = 500;
+    let mut text = String::from("Seq-align ::= ");
+    text.push_str(&"{ type partial, segs disc { ".repeat(depth));
+    text.push_str(
+        "{ type partial, dim 2, score { { id str \"e_value\", value real NOT-A-NUMBER } }, \
+         segs denseg { dim 2, numseg 1, ids { local id 1, local id 2 }, starts { 0, 0 }, lens { 10 } } }",
+    );
+    text.push_str(&" } }".repeat(depth));
+    let (value, posts) = read_document(text.as_bytes(), named::SEQ_ALIGN, Names::TEST);
+    assert!(posts.is_empty(), "{posts:?}");
+    let value = value.expect("a Seq-align");
+    let aligns = [V::new(named::SEQ_ALIGN, &value)];
+    let desc = AnnotDesc {
+        task: "blastn",
+        program: 1,
+        database: DatabaseDesc::None,
+    };
+    // Unspilled ground truth
+    let unspilled_doc = ArchiveDocument {
+        desc,
+        aligns: &aligns,
+        spill: None,
+    };
+    let mut whole_buf = Vec::new();
+    let expected = crate::report::serial::seqalign::write_document_thrown(
+        SerialFormat::Json,
+        &unspilled_doc,
+        &mut whole_buf,
+    )
+    .expect("json throw")
+    .expect("thrown");
+    // Streamed json_throw through Spill
+    let mut sink_chunks = Chunks::default();
+    let spill = RefCell::new(Spill::new(&mut sink_chunks));
+    let spilled_doc = ArchiveDocument {
+        desc,
+        aligns: &aligns,
+        spill: Some(&spill),
+    };
+    let streamed = json_throw(&spilled_doc).expect("streamed throw");
+    assert_eq!(streamed, expected);
+    assert!(
+        sink_chunks.largest < whole_buf.len() / 10,
+        "largest chunk {} vs whole {}",
+        sink_chunks.largest,
+        whole_buf.len()
+    );
+    assert!(
+        sink_chunks.bytes.len() > whole_buf.len() / 2,
+        "spilled {} of {} bytes",
+        sink_chunks.bytes.len(),
+        whole_buf.len()
+    );
+}
+
+/// `-outfmt 11` streams both deeply nested Seq-aligns and deeply nested query Bioseq descriptors
+/// through `Spill` (`archive_out`) in bounded pieces rather than holding the whole object in memory.
+#[test]
+fn outfmt_11_streams_deep_query_and_alignment_nests_in_bounded_pieces() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/blast_formatter/in/");
+    let seed = std::fs::read_to_string(format!("{dir}bn.asn")).unwrap();
+    // 1. Deeply nested User-object inside the query Bioseq's descr (request side).
+    let depth = 400;
+    let user_open = "{ label str \"x\", data object { type str \"t\", data { ".repeat(depth);
+    let user_close = " } } }".repeat(depth);
+    let user_desc = format!(
+        "user {{ type str \"t\", data {{ {user_open}{{ label str \"k\", data int 1 }}{user_close} }} }}"
+    );
+    let needle = "title \"q1 query one\"";
+    assert_eq!(seed.matches(needle).count(), 1);
+    let deep_req = seed.replacen(needle, &format!("{needle},\n{user_desc}"), 1);
+    let run_chunks = |input: &[u8], outfmt: &str| {
+        let line: Vec<OsString> = vec![
+            "-archive".into(),
+            "-".into(),
+            "-outfmt".into(),
+            outfmt.into(),
+        ];
+        let mut chunks = Chunks::default();
+        let mut err = Vec::new();
+        let status = super::super::run_with(&line, &mut &input[..], &mut chunks, &mut err);
+        (status, chunks, String::from_utf8(err).unwrap())
+    };
+    let (status, chunks_req, err) = run_chunks(deep_req.as_bytes(), "11");
+    assert_eq!(status, 0, "{err}");
+    assert!(err.is_empty(), "{err}");
+    assert!(
+        chunks_req.bytes.len() > 2_000_000,
+        "expected large request output, got {}",
+        chunks_req.bytes.len()
+    );
+    assert!(
+        chunks_req.largest < chunks_req.bytes.len() / 10,
+        "request side did not stream: largest {} of {}",
+        chunks_req.largest,
+        chunks_req.bytes.len()
+    );
+    // 2. Deeply nested Seq-align inside results (results side) in -outfmt 11 and -outfmt 8.
+    let align_needle = "alignments {\n";
+    let align_end = "\n    },\n    masks";
+    let s_idx = seed.find(align_needle).unwrap() + align_needle.len();
+    let e_idx = seed.find(align_end).unwrap();
+    let inner = &seed[s_idx..e_idx];
+    let wrapped = format!(
+        "{}{inner}{}",
+        "{ type partial, segs disc { ".repeat(depth),
+        " } }".repeat(depth)
+    );
+    let deep_align = format!("{}{wrapped}{}", &seed[..s_idx], &seed[e_idx..]);
+    for outfmt in ["11", "8", "12"] {
+        let (st, ch, er) = run_chunks(deep_align.as_bytes(), outfmt);
+        assert_eq!(st, 0, "outfmt {outfmt}: {er}");
+        assert!(er.is_empty(), "outfmt {outfmt}: {er}");
+        assert!(
+            ch.bytes.len() > 1_500_000,
+            "outfmt {outfmt}: got {}",
+            ch.bytes.len()
+        );
+        assert!(
+            ch.largest < ch.bytes.len() / 10,
+            "outfmt {outfmt} did not stream: largest {} of {}",
+            ch.largest,
+            ch.bytes.len()
+        );
+    }
 }

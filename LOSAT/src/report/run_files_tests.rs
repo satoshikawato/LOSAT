@@ -2184,6 +2184,60 @@ fn pssm_file(files: &RunFiles, name: &str) -> RunFile {
     }
 }
 
+/// A PSSM file that is the standard output or the standard
+/// error is the run's file named `/dev/stdout` or `/dev/stderr` (as `-logfile /dev/stdout`), to
+/// which every save appends, as the command line's pipe gets them; the *start* names it so
+/// (`pssm_host_name`, where `output_host_name` has no file). A device or a file of procfs stays
+/// LOSAT Web's refusal.
+#[test]
+fn a_pssm_file_of_a_standard_stream_is_the_run_s_file_of_the_stream() {
+    let labeled = Arc::new(Labeled::default());
+    let files = RunFiles::receiver(labeled.clone());
+    let stream = |name: &str| match files.pssm_target("-out_pssm", OsStr::new(name)) {
+        PssmTarget::Stream(file) => file,
+        _ => panic!("{name}: a standard stream"),
+    };
+    for (name, file) in [
+        ("/dev/stdout", "/dev/stdout"),
+        ("/dev/fd/1", "/dev/stdout"),
+        ("/proc/self/fd/1", "/dev/stdout"),
+        ("/dev/stderr", "/dev/stderr"),
+        ("/dev/fd/2", "/dev/stderr"),
+    ] {
+        assert_eq!(stream(name).name(), file.as_bytes(), "{name}");
+        assert_eq!(
+            RunFiles::pssm_host_name(OsStr::new(name)).as_deref(),
+            Some(file.as_bytes()),
+            "{name}"
+        );
+        assert_eq!(RunFiles::output_host_name(OsStr::new(name)), None, "{name}");
+    }
+    for save in [b"first".as_slice(), b" second"] {
+        files
+            .open_file(
+                &stream("/dev/stdout"),
+                Opening::Append,
+                RunFileOption::OutPssm,
+            )
+            .unwrap()
+            .write_all(save)
+            .unwrap();
+    }
+    files.end().unwrap();
+    assert_eq!(
+        labeled.files(),
+        [("out_pssm", "/dev/stdout".into(), "first second".into())]
+    );
+    assert!(matches!(
+        files.pssm_target("-out_pssm", OsStr::new("/proc/self/comm")),
+        PssmTarget::Refused(_)
+    ));
+    assert_eq!(
+        RunFiles::pssm_host_name(OsStr::new("./s.asn")).as_deref(),
+        Some(b"s.asn".as_slice())
+    );
+}
+
 /// One path is one file of a run's table (line RG item F1w-r3; NCBI BLAST+ 2.17.0 and LOSAT's
 /// command line, line RG item F1w-r3's probes): the log appends (`Opening::Append`, made first, never
 /// emptied); a strategy file or a numbered PSSM file empties the file and writes from 0
@@ -2673,58 +2727,4 @@ fn shared_opening_debug_does_not_deadlock_while_locked() {
     let _guard = opening.file.lock().unwrap();
     let locked = format!("{opening:?}");
     assert!(locked.contains("name: \"<locked>\""), "{locked}");
-}
-
-/// A PSSM file that is the standard output or the standard
-/// error is the run's file named `/dev/stdout` or `/dev/stderr` (as `-logfile /dev/stdout`), to
-/// which every save appends, as the command line's pipe gets them; the *start* names it so
-/// (`pssm_host_name`, where `output_host_name` has no file). A device or a file of procfs stays
-/// LOSAT Web's refusal.
-#[test]
-fn a_pssm_file_of_a_standard_stream_is_the_run_s_file_of_the_stream() {
-    let labeled = Arc::new(Labeled::default());
-    let files = RunFiles::receiver(labeled.clone());
-    let stream = |name: &str| match files.pssm_target("-out_pssm", OsStr::new(name)) {
-        PssmTarget::Stream(file) => file,
-        _ => panic!("{name}: a standard stream"),
-    };
-    for (name, file) in [
-        ("/dev/stdout", "/dev/stdout"),
-        ("/dev/fd/1", "/dev/stdout"),
-        ("/proc/self/fd/1", "/dev/stdout"),
-        ("/dev/stderr", "/dev/stderr"),
-        ("/dev/fd/2", "/dev/stderr"),
-    ] {
-        assert_eq!(stream(name).name(), file.as_bytes(), "{name}");
-        assert_eq!(
-            RunFiles::pssm_host_name(OsStr::new(name)).as_deref(),
-            Some(file.as_bytes()),
-            "{name}"
-        );
-        assert_eq!(RunFiles::output_host_name(OsStr::new(name)), None, "{name}");
-    }
-    for save in [b"first".as_slice(), b" second"] {
-        files
-            .open_file(
-                &stream("/dev/stdout"),
-                Opening::Append,
-                RunFileOption::OutPssm,
-            )
-            .unwrap()
-            .write_all(save)
-            .unwrap();
-    }
-    files.end().unwrap();
-    assert_eq!(
-        labeled.files(),
-        [("out_pssm", "/dev/stdout".into(), "first second".into())]
-    );
-    assert!(matches!(
-        files.pssm_target("-out_pssm", OsStr::new("/proc/self/comm")),
-        PssmTarget::Refused(_)
-    ));
-    assert_eq!(
-        RunFiles::pssm_host_name(OsStr::new("./s.asn")).as_deref(),
-        Some(b"s.asn".as_slice())
-    );
 }

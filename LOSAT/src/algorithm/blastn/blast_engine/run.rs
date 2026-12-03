@@ -8552,11 +8552,11 @@ fn run_in_pool(
     // sequences that the final hit lists of the batches name (`database::read_titles`).
     let shown = ShownSubjects::new(&args, source);
     let mut titles = database::DatabaseTitles::new();
-    // Whether each batch's prefetch loads its subjects where LOSAT writes the run's reads of
-    // their titles (`shared::TitleReads::Prefetched`; `DatabaseTitles::batch_titles`).
     // What the reports show of the reported database sequences (`database::parsed_shown`), made
     // once for the run: its batches and reports take it (`ReportSubjects::parsed`).
     let parsed_shown = database::parsed_shown(&output_formats);
+    // Whether each batch's prefetch loads its subjects where LOSAT writes the run's reads of
+    // their titles (`shared::TitleReads::Prefetched`; `DatabaseTitles::batch_titles`).
     let title_prefetch =
         parsed_shown.titles == crate::algorithm::common::database::TitleReads::Prefetched;
     // Under `-parse_deflines`, the scopes of the batches' queries (`QueryScopes`), added as the
@@ -8570,6 +8570,18 @@ fn run_in_pool(
     // The query Bioseqs that NCBI's scope finds for reported sequences (`report::query_bioseq`),
     // noted at each batch's refusal of a sequence with the id of a query of its scope (below).
     let mut query_bioseqs = crate::report::query_bioseq::QueryBioseqs::default();
+    // The run's subjects as each report takes them (`ReportSubjects`).
+    macro_rules! report_subjects {
+        () => {
+            ReportSubjects {
+                source,
+                shown: &shown,
+                parsed: parsed_shown,
+                titles: &titles,
+                seen: &query_bioseqs,
+            }
+        };
+    }
     let intro = blastn_intro(&args);
     // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:258-261
     // NCBI writes the outfmt 0 prolog before it reads the first query batch, and its stream
@@ -8606,13 +8618,7 @@ fn run_in_pool(
         return write_batch_reports(
             &args,
             x_query_stream::ReportQueries::default(),
-            ReportSubjects {
-                source,
-                shown: &shown,
-                parsed: parsed_shown,
-                titles: &titles,
-                seen: &query_bioseqs,
-            },
+            report_subjects!(),
             &ReportRanges {
                 queries: query_input,
                 subjects: subject_ranges,
@@ -8844,13 +8850,7 @@ fn run_in_pool(
                     write_before_failed_batch(
                         &args,
                         queries.before(&kept, start),
-                        ReportSubjects {
-                            source,
-                            shown: &shown,
-                            parsed: parsed_shown,
-                            titles: &titles,
-                            seen: &query_bioseqs,
-                        },
+                        report_subjects!(),
                         &report_ranges,
                         outputs,
                         &output_formats,
@@ -9881,13 +9881,7 @@ fn run_in_pool(
                 write_reports(
                     &args,
                     batch_records.report_queries(input_start),
-                    ReportSubjects {
-                        source,
-                        shown: &shown,
-                        parsed: parsed_shown,
-                        titles: &titles,
-                        seen: &query_bioseqs,
-                    },
+                    report_subjects!(),
                     &batch_ranges,
                     outputs,
                     &output_formats,
@@ -9954,13 +9948,7 @@ fn run_in_pool(
         write_batch_reports(
             &args,
             queries.all(&kept),
-            ReportSubjects {
-                source,
-                shown: &shown,
-                parsed: parsed_shown,
-                titles: &titles,
-                seen: &query_bioseqs,
-            },
+            report_subjects!(),
             &report_ranges,
             outputs,
             &output_formats,
@@ -9991,13 +9979,7 @@ fn run_in_pool(
         write_reports(
             &args,
             x_query_stream::ReportQueries::default(),
-            ReportSubjects {
-                source,
-                shown: &shown,
-                parsed: parsed_shown,
-                titles: &titles,
-                seen: &query_bioseqs,
-            },
+            report_subjects!(),
             &report_ranges,
             outputs,
             &output_formats,

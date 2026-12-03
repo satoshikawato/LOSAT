@@ -862,6 +862,46 @@ fn str_number(text: &[u8]) -> Option<i64> {
     }
 }
 
+/// Exact upper bound on the byte length of [`ordered_key`] for `id`, so `ordered_key` allocates
+/// once without oversizing the buffer.
+fn ordered_key_capacity(id: &ParsedSeqId) -> usize {
+    fn tag_cap(tag: &ObjectId) -> usize {
+        match tag {
+            ObjectId::Id(_) => 9,
+            ObjectId::Str(string) => 9 + string.len(),
+        }
+    }
+    1 + match id {
+        ParsedSeqId::Local(local) => tag_cap(local),
+        ParsedSeqId::Gibbsq(_) | ParsedSeqId::Gibbmt(_) | ParsedSeqId::Giim(_) => 4,
+        ParsedSeqId::Gi(_) => 8,
+        ParsedSeqId::General(dbtag) => 8 + dbtag.db.len() + tag_cap(&dbtag.tag),
+        ParsedSeqId::Patent(patent) => {
+            let num_len = match &patent.cit.id {
+                PatentNumber::Number(number) | PatentNumber::AppNumber(number) => number.len(),
+            };
+            4 + 8 + patent.cit.country.len() + 1 + 8 + num_len
+        }
+        ParsedSeqId::Pdb(pdb) => {
+            let chain_len = pdb
+                .chain_id
+                .as_ref()
+                .map_or(usize::from(pdb.chain.is_some()), Vec::len);
+            8 + pdb.mol.len() + 8 + chain_len
+        }
+        _ => id.textseq().map_or(0, |textseq| {
+            let acc_len = textseq.accession.as_ref().map_or(1, |s| 9 + s.len());
+            let ver_len = if textseq.version.is_some() { 5 } else { 1 };
+            let name_len = if textseq.accession.is_none() || textseq.version.is_none() {
+                textseq.name.as_ref().map_or(1, |s| 9 + s.len())
+            } else {
+                0
+            };
+            acc_len + ver_len + name_len
+        }),
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:486-522
 // NCBI reference (598d8ae6): c++/src/objects/seqloc/Textseq_id.cpp:178-224
 // NCBI reference (598d8ae6): c++/src/objects/general/Object_id.cpp:145-161
@@ -912,8 +952,7 @@ pub(crate) fn ordered_key(id: &ParsedSeqId) -> Vec<u8> {
             }
         }
     }
-    // Room for a usual key from the start: grown from one byte, it moves two or three times.
-    let mut key = Vec::with_capacity(64);
+    let mut key = Vec::with_capacity(ordered_key_capacity(id));
     key.push(id.alternative());
     match id {
         ParsedSeqId::Local(local) => tag(&mut key, local),

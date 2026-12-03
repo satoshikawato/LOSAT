@@ -349,7 +349,7 @@ fn row_masks_by_rank_are_those_of_the_seq_id_map() {
 
 // Line RG-KB item 12e (cited at `DbRowMasks`): when every rank is alone with its own Seq-align id
 // as its first Seq-id, `DbRowMasks::new` keeps no Seq-id map and skips scanning the HSP iterator;
-// `shown` and `rank_masks` still return the same masks as `shown_db_subject_masks`.
+// `shown` still returns the same masks as `shown_db_subject_masks`.
 #[test]
 fn all_own_ranks_skip_the_hsp_scan_and_match_the_seq_id_map() {
     let stored = vec![vec![(10, 40), (60, 70)], vec![(100, 130)]];

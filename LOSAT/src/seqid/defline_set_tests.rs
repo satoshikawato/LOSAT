@@ -66,6 +66,90 @@ fn ordered_keys_are_equal_where_compare_ordered_is() {
     assert!(!same(&ParsedSeqId::Gi(5), &ParsedSeqId::Gibbsq(5)));
 }
 
+#[test]
+fn ordered_key_capacity_fits_every_variant_without_reallocation() {
+    use crate::seqid::model::{GiimportId, IdPat};
+    let ids = [
+        ParsedSeqId::Local(ObjectId::Id(42)),
+        ParsedSeqId::Local(ObjectId::Str(b"p5".to_vec())),
+        ParsedSeqId::Local(ObjectId::Str(b"12345".to_vec())),
+        ParsedSeqId::Gibbsq(7),
+        ParsedSeqId::Gibbmt(8),
+        ParsedSeqId::Giim(GiimportId {
+            id: 9,
+            db: None,
+            release: None,
+        }),
+        ParsedSeqId::Gi(123456),
+        ParsedSeqId::General(Dbtag {
+            db: b"BL_ORD_ID".to_vec(),
+            tag: ObjectId::Id(123),
+        }),
+        ParsedSeqId::General(Dbtag {
+            db: b"db".to_vec(),
+            tag: ObjectId::Str(b"tag_name_long_enough".to_vec()),
+        }),
+        ParsedSeqId::Patent(PatentSeqId {
+            seqid: 1,
+            cit: IdPat {
+                country: b"US".to_vec(),
+                id: PatentNumber::Number(b"1234567".to_vec()),
+                doc_type: None,
+            },
+        }),
+        ParsedSeqId::Patent(PatentSeqId {
+            seqid: 2,
+            cit: IdPat {
+                country: b"EP".to_vec(),
+                id: PatentNumber::AppNumber(b"9876543".to_vec()),
+                doc_type: None,
+            },
+        }),
+        ParsedSeqId::Pdb(PdbSeqId {
+            mol: b"1ABC".to_vec(),
+            chain: Some(65),
+            rel: None,
+            chain_id: None,
+        }),
+        ParsedSeqId::Pdb(PdbSeqId {
+            mol: b"1ABC".to_vec(),
+            chain: None,
+            rel: None,
+            chain_id: Some(b"AA".to_vec()),
+        }),
+        ParsedSeqId::Pdb(PdbSeqId {
+            mol: b"1ABC".to_vec(),
+            chain: None,
+            rel: None,
+            chain_id: None,
+        }),
+        ParsedSeqId::Genbank(TextseqId {
+            name: Some(b"NAME".to_vec()),
+            accession: Some(b"AB123456".to_vec()),
+            release: None,
+            version: Some(1),
+        }),
+        ParsedSeqId::Other(TextseqId {
+            name: Some(b"LONG_NAME".to_vec()),
+            accession: Some(b"NP_000001".to_vec()),
+            release: None,
+            version: None,
+        }),
+        ParsedSeqId::Embl(TextseqId {
+            name: None,
+            accession: None,
+            release: None,
+            version: None,
+        }),
+    ];
+    for id in &ids {
+        let cap = ordered_key_capacity(id);
+        let key = ordered_key(id);
+        assert!(key.len() <= cap, "{id:?}: len {} > cap {cap}", key.len());
+        assert_eq!(key.capacity(), cap, "{id:?}: reallocated");
+    }
+}
+
 // `CObject_id::GetIdType` (Object_id.cpp:93-161): the strings that are integers, and those
 // that stay strings (an error of `StringToInt8`, a `+`, leading zeros, `-0`). The conversion
 // ends at a 0 byte, so `5\0x` is the integer 5 (the string's size is still 3).

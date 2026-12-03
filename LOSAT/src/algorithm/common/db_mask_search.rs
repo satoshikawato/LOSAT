@@ -279,7 +279,7 @@ pub(crate) fn shown_subject_masks(
 
 /// The masks of `masks` that [`shown_subject_masks`] shows with the HSPs whose subject ranges
 /// are `hsp_ranges`, as `[start, end)`, in the order stored.
-pub(crate) fn masks_meeting<'m>(
+fn masks_meeting<'m>(
     masks: &'m [(u32, u32)],
     hsp_ranges: impl Iterator<Item = (usize, usize)> + Clone + 'm,
 ) -> impl Iterator<Item = (usize, usize)> + 'm {
@@ -383,8 +383,8 @@ pub(crate) fn shown_db_subject_masks<'a>(
 ) -> HashMap<(u32, u32), Vec<(i32, i32)>> {
     // Each query's subject ranks in the order of the HSPs, and the HSP ranges of each pair.
     let mut queries: Vec<(u32, Vec<u32>)> = Vec::new();
-    let mut query_at: HashMap<u32, usize> = HashMap::new();
-    let mut hsp_ranges: HashMap<(u32, u32), Vec<(usize, usize)>> = HashMap::new();
+    let mut query_at: FxHashMap<u32, usize> = FxHashMap::default();
+    let mut hsp_ranges: FxHashMap<(u32, u32), Vec<(usize, usize)>> = FxHashMap::default();
     for (query, rank, range) in hsps {
         let ranges = hsp_ranges.entry((query, rank)).or_insert_with(|| {
             let at = *query_at.entry(query).or_insert_with(|| {
@@ -396,10 +396,10 @@ pub(crate) fn shown_db_subject_masks<'a>(
         });
         ranges.push(range);
     }
-    let mut keys: HashMap<u32, (Option<Vec<u8>>, Vec<u8>)> = HashMap::new();
+    let mut keys: FxHashMap<u32, (Option<Vec<u8>>, Vec<u8>)> = FxHashMap::default();
     let mut shown = HashMap::new();
     for (query, ranks) in &queries {
-        let mut by_id: HashMap<Vec<u8>, Vec<(i32, i32)>> = HashMap::new();
+        let mut by_id: FxHashMap<Vec<u8>, Vec<(i32, i32)>> = FxHashMap::default();
         for &rank in ranks {
             let Some(masks) = stored(rank) else {
                 continue;
@@ -424,14 +424,6 @@ pub(crate) fn shown_db_subject_masks<'a>(
         }
     }
     shown
-}
-
-/// How [`DbRowMasks`] answers one `(query, rank)`: the sequence's own stored masks `[start, end)`
-/// (filtered against the pair's HSPs by [`masks_meeting`]), or precomputed inclusive runs
-/// `[start, last]` from the Seq-id map.
-pub(crate) enum RankMasks<'a> {
-    Own(&'a [(u32, u32)]),
-    BySeqId(&'a [(i32, i32)]),
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1568-1601
@@ -525,19 +517,6 @@ impl DbRowMasks {
         }
     }
 
-    /// The stored masks or precomputed Seq-id runs of `(query, rank)`.
-    pub(crate) fn rank_masks(&self, query: u32, rank: u32) -> RankMasks<'_> {
-        if self.own.get(rank as usize) == Some(&true) {
-            RankMasks::Own(&self.stored[rank as usize])
-        } else {
-            RankMasks::BySeqId(
-                self.by_seq_id
-                    .get(&(query, rank))
-                    .map_or(&[], Vec::as_slice),
-            )
-        }
-    }
-
     /// The masks `[start, end)` that the rows of `query` with the sequence of rank `rank` show,
     /// whose HSPs' subject ranges `[offset, end)` are `hsp_ranges`, in their order (those of
     /// [`shown_db_subject_masks`]).
@@ -547,15 +526,23 @@ impl DbRowMasks {
         rank: u32,
         hsp_ranges: impl Iterator<Item = (usize, usize)> + Clone + 's,
     ) -> impl Iterator<Item = (usize, usize)> + 's {
-        let (own_masks, by_seq_id) = match self.rank_masks(query, rank) {
-            RankMasks::Own(stored) => (Some(masks_meeting(stored, hsp_ranges)), None),
-            RankMasks::BySeqId(runs) => (
+        let (own_masks, by_seq_id) = if self.own.get(rank as usize) == Some(&true) {
+            (
+                Some(masks_meeting(&self.stored[rank as usize], hsp_ranges)),
+                None,
+            )
+        } else {
+            let runs = self
+                .by_seq_id
+                .get(&(query, rank))
+                .map_or(&[][..], Vec::as_slice);
+            (
                 None,
                 Some(
                     runs.iter()
                         .map(|&(start, last)| (start as usize, last as usize + 1)),
                 ),
-            ),
+            )
         };
         own_masks
             .into_iter()

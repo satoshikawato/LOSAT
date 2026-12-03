@@ -209,9 +209,12 @@ fn a_name_with_an_accession_and_a_display_id_find_weakly() {
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1356-1394
-// Review 1 of line XT item X7-2a-1, B1: the weak keys are a superset of NCBI's weak match (the
-// release of a name: `sp|` sets one, `gb||NAMEA_HUMAN` has none, and `x_FindMatchByName` does not
-// match them), so only a find by the id itself is sure (`QueryIndex::surely_finds`, which the
+// Review 1 of line XT item X7-2a-1, B1, and line RG item X7-1w: the weak keys follow NCBI's rule
+// of releases (`sp|` sets one, `gb||NAMEA_HUMAN` has none, and `x_FindMatchByName` does not match
+// them: NCBI 2.17.0's psiblast on the fixture `xt/x7/x72a/b1row` loads the `sp|` subject, so its
+// scope did not find the query; decision XT-X7-2a1-11), so that pair is not found at all. They
+// stay a superset of NCBI's weak match elsewhere (the lookup NCBI skips for an accession that
+// packs), so only a find by the id itself is sure (`QueryIndex::surely_finds`, which the
 // prefetch's hide and leave-out ask), one query or several alike.
 #[test]
 fn only_a_find_by_the_id_itself_is_sure() {
@@ -223,15 +226,20 @@ fn only_a_find_by_the_id_itself_is_sure() {
         id("gb|AAQ00001.1|"),
     ];
     let index = QueryIndex::of_shown(queries.iter().enumerate());
-    let superset = reported("sp|P0C000|NAMEA_HUMAN", None);
+    // A name with another release is not found, weakly or otherwise.
+    let released = reported("sp|P0C000|NAMEA_HUMAN", None);
+    assert_eq!(index.found(&released), None);
+    assert!(!index.surely_finds(&released));
+    // A name with an accession finds the name alone weakly (a weak find that NCBI makes).
+    let weak = reported("gb|AAQ00007.1|NAMEA_HUMAN", None);
     assert_eq!(
-        index.found(&superset),
+        index.found(&weak),
         Some(Found::Query {
             item: 0,
             weak: true
         })
     );
-    assert!(!index.surely_finds(&superset));
+    assert!(!index.surely_finds(&weak));
     // A weak find that NCBI makes too is not sure either (an accession without a version).
     assert!(!index.surely_finds(&reported("gb|AAQ00001|", None)));
     assert!(index.surely_finds(&reported("sp|P0C001|NAMEB_HUMAN", None)));

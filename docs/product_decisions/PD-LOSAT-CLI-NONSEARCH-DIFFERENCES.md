@@ -1,7 +1,7 @@
 # Product Decision: CLI behaviour outside the search results
 
 - Decision ID: `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES`
-- Version: 1.44 (pending: the Owner's review of exception 14 and of exception 12's prefixes, line NW2's pull request)
+- Version: 1.45 (pending: the Owner's review of exception 14 and of exception 12's prefixes, line NW2's pull request)
 - Date: 2026-10-02 (1.0); 1.1 the same day (exception 5, Session S07+++b); 1.2 the same day
   (the timing of a closed pipe, exceptions 3 and 5, Session S07+++b); 1.3 2026-10-03
   (exception 6, a standard output closed at the start, Session S08b); 1.4 2026-10-05 (NCBI
@@ -122,7 +122,14 @@
   numbered after line RG item F3's 1.42);
   1.44 2026-11-30 (exception 12: a message body that names NCBI's C++ Toolkit reads in LOSAT's
   words, one table of NCBI's texts and LOSAT's; the Owner's answer Q-O3F-TAG = C of 2026-11-30;
-  line RG-F3 item TAG-A; numbered after line PS's 1.43)
+  line RG-F3 item TAG-A; numbered after line PS's 1.43);
+  1.45 2026-12-02, first 1.40 of 2026-11-29 (exception 5: the search programs and blast_formatter
+  make each of NCBI's writes of the report as one write of the device, where NCBI makes it, and an
+  object stream's write again at its close, so a closed pipe fails the write that NCBI's run is
+  ended at; the timing of version 1.2 restated; line RG item T8e; Owner-delegated, the same
+  standing instruction; blast_formatter's cost above dev accepted by the Owner, 2026-12-01 16:36
+  JST, verbatim 「推奨通り」 to line RG's question Q-T8e-P4b, option A (task-clock +1.41 % with
+  outfmt 8 and +2.19 % with outfmt 11); numbered after line RG-F3 item TAG-A's 1.44, first 1.40)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++ (E2g), on the items
   that the BLASTN inventory (`docs/evidence/losat_web_e2g/INVENTORY.tsv`, moved to a release
   asset on 2026-10-23: [ARCHIVED.md](../evidence/losat_web_e2g/ARCHIVED.md); actions `S08` and
@@ -219,13 +226,30 @@ BLAST+.
    libstdc++'s `terminate` text and an abort (exit status 134); SAM (17) with exit code 0. A pipe
    that only the writes after the formatter reach (`~CBlastFormat`'s flush and the exit's) is not
    reported (exit code 0), as NCBI does not report a failed device there.
-   The timing of version 1.2, as it happens since version 1.30: a write to the pipe fails only
-   when it comes after the reader has closed, in LOSAT as in NCBI. LOSAT keeps up to 8,192 bytes
-   of NCBI's writes before it makes them together (where one fails, the run ends where NCBI's
-   failed write ends it), so a short report reaches the pipe in one write at the end of the run;
-   when that write lands before the reader closes, the run sees no failure and exits with code
-   0 (`head -c 0` on a one-query BLASTN outfmt 0 report: LOSAT 0 in 2 of 40 runs, code 6 in the
-   others; NCBI 2.17.0 141 in 40 of 40; line RG item T6a, review 2 N1, 2026-11-18).
+   The timing of version 1.2, as it happens since version 1.45 (line RG item T8e): a write to the
+   pipe fails only when it comes after the reader has closed, in LOSAT as in NCBI, and LOSAT makes
+   each of NCBI's writes of the report to standard output where NCBI's stream makes it, as one
+   write of the same bytes, in every format (standard output's buffer of `st_blksize` bytes, 4,096
+   on a pipe, written when it fills and at each flush; an object of outfmt 8, 9, 11, 12, 15 and
+   16, which NCBI's object stream inserts in pieces of at most 4,096 bytes, is written a block at
+   a time, as NCBI's pieces write it). In a `-out` file (NCBI's file buffer of 8,191 bytes) the
+   same holds for outfmt 5, 8, 9, 11, 12, 15, 16 and 17, for outfmt 6 and 7 with their default
+   fields and for each side file of outfmt 13 and 14, and for blast_formatter's outfmt 5, 8, 9,
+   11, 12, 15 and 16 and side files: the archive of outfmt 11, the Seq-align documents of outfmt
+   8, 9 and 12, the report of outfmt 15 and 16 and each side file of outfmt 13 and 14 are inserted
+   piece by piece as NCBI's object stream inserts them, and a tabular row field by field and
+   delimiter by delimiter as NCBI's `CBlastTabularInfo::Print` inserts it, so that the file's
+   buffer writes where NCBI's does (the writes around LOSAT's own program and version words differ
+   from NCBI's by the length of those words). The text formats 0 to 4 (and `-html`), outfmt 10
+   and other fields of outfmt 6 and 7 write the same bytes to a `-out` file in writes whose sizes
+   can differ from NCBI's (until line RG item T8s). So the first write that meets the closed pipe is the one that ends NCBI's run, and LOSAT ends there as
+   described above. A report whose writes all land before the reader closes ends with code 0 in
+   LOSAT as in NCBI.
+   When the reader closes while the run goes on, which write comes first after the close depends
+   on how the two processes run (`head -c 0` on a one-query BLASTN outfmt 0 report, 40 runs each:
+   LOSAT 0 in 3 and code 6 in 37, before version 1.45 0 in 2 and code 6 in 38; NCBI 2.17.0 141 in
+   40 of 40; line RG items T6a, review 2 N1, 2026-11-18, and T8e, 2026-11-28). Until version 1.45
+   LOSAT kept up to 8,192 bytes of NCBI's writes before it made them together.
    A closed pipe on standard error (version 1.30) is a failed write of standard error, which
    NCBI's run survives: NCBI's `cerr` that cannot write (`2>/dev/full`) takes no later message,
    and the run goes on to the end of its report and its exit code (0 for a search that ends

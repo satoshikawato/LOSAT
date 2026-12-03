@@ -77,9 +77,11 @@ fn a_round_may_make_a_pssm_only_where_a_round_follows_or_the_last_is_saved() {
             fasta_query: true,
             silent: false,
             extra_result: false,
+            later_subject: false,
             pssm_letters: None,
             first_round_ancillary: None,
             outcome: std::sync::Mutex::new(None),
+            follows_query: false,
             phi_handle: None,
         }
     };

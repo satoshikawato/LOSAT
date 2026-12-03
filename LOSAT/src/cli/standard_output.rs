@@ -18,7 +18,9 @@
 //! bytes of the failed write and write nothing after it. Where that cuts the output follows
 //! each writer's own write sizes; NCBI's for the tools' records are item T8a's (line RG-T5).
 //! A `std::io::BufWriter` keeps the bytes. The search programs' report stream
-//! (`crate::report::ostream::ReportStream`) holds NCBI's buffer of `cout` over this device.
+//! (`crate::report::ostream::ReportStream`) holds NCBI's buffer of `cout` over this device; the
+//! pairwise writers' buffer before it (`crate::report::ostream::ReportChunks`) keeps nothing of a
+//! failed insertion, whose loss the stream decides.
 //!
 //! On Unix the Rust runtime opens `/dev/null` on a standard descriptor that is closed when the
 //! process starts, before `main`; [`closed_at_start`] tells which of descriptors 1 and 2 were

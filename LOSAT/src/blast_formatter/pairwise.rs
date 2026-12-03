@@ -91,6 +91,24 @@ fn refused(what: &str) -> anyhow::Error {
     super::tabular::refused_in(PAIRWISE_FORMATS, what)
 }
 
+// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:4092-4095
+/// Refuses a subject Bioseq shown as a record whose protein title of punctuation NCBI's
+/// `x_CleanAndCompress` reads past the end of (NCBI BLAST+ 2.17.0 crashes in outfmt 0).
+pub(crate) fn check_bioseq_record_title(title: &[u8], protein: bool) -> Result<()> {
+    let reads_past_end = protein
+        && [false, true].into_iter().any(|leave_prefix| {
+            crate::report::defline::generate_defline(title, true, leave_prefix)
+                .is_ok_and(|defline| defline.reads_past_end)
+        });
+    if reads_past_end {
+        return Err(refused(concat!(
+            "a subject Bioseq with a title ",
+            crate::report::defline::punctuation_title!("NCBI BLAST+ 2.17.0 crashes in outfmt 0"),
+        )));
+    }
+    Ok(())
+}
+
 /// The end of a read of a sequence's letters (`LetterEnd`): NCBI's exception is refused, as the
 /// alignment display reads the letters after the report's first bytes.
 fn unread_letters(end: LetterEnd) -> anyhow::Error {
@@ -513,7 +531,17 @@ pub(super) fn print_object(
     let cell = SinkCell::new(sink);
     let mut out = StreamOut(&cell);
     let mut posts = PostOut(&cell);
-    let mut warnings = QueryWarnings::of_posts(&[], None, &mut posts);
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1587-1589
+    // Where the prefetch does not run, the report's first look-up of a subject by its Seq-id is
+    // its first load: the first description line or, without one, the first alignment's heading
+    // (probe O4-21, `PRE_FETCH_SEQS_LIMIT=0`, outfmt 0 to 4 and `-html`).
+    let mut first_load = || {
+        let result = cell.sink.borrow_mut().lookup(&mut Vec::new());
+        cell.keep(result)
+    };
+    let mut warnings = QueryWarnings::of_posts(&[], None, &mut posts).with_first_load(
+        (!prefetched).then_some(&mut first_load as &mut dyn FnMut() -> io::Result<()>),
+    );
     let loads = HitLoads::default();
     let gapped_karlin = ancillary.gapped.unwrap_or(KarlinParams {
         lambda: 0.0,
@@ -623,6 +651,13 @@ pub(super) fn print_object(
     prefetch_limit?;
     if prefetches && !prefetched {
         cell.post(&prefetch_warning_of(None));
+    }
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:658-690
+    // The prefetch's first look-up of a subject by its Seq-id builds the OID list of a
+    // database whose constructor did not (`tabular`'s rule).
+    if prefetched {
+        let result = cell.sink.borrow_mut().lookup(&mut Vec::new());
+        cell.keep(result).map_err(|error| cell.error_of(error))?;
     }
     cell.post(&load_texts);
     if psi_task && inputs.iteration.is_err() && !sets.is_empty() {
@@ -1665,19 +1700,7 @@ fn source_shown(
                     PROGRAM,
                 )?,
                 true => {
-                    // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:4092-4095
-                    let reads_past_end = protein
-                        && [false, true].into_iter().any(|leave_prefix| {
-                            crate::report::defline::generate_defline(title, true, leave_prefix)
-                                .is_ok_and(|defline| defline.reads_past_end)
-                        });
-                    if reads_past_end {
-                        return Err(refused(
-                            "a subject Bioseq whose title of punctuation NCBI BLAST+'s \
-                             x_CleanAndCompress reads past the end of (NCBI BLAST+ 2.17.0 \
-                             crashes in outfmt 0)",
-                        ));
-                    }
+                    check_bioseq_record_title(title, protein)?;
                 }
             }
             Ok(SourceShown {

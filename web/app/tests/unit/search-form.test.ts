@@ -981,16 +981,23 @@ describe('estimateKind', () => {
     expect(estimateKind({ AC: 100, L: 10 })).toBe('protein');
   });
 
+  it('counts the letters of every case and the keys of the bytes outside 0x21-0x7E as the scan names them', () => {
+    expect(estimateKind({ a: 5, C: 4, '0x20': 50, '0xc3': 50, '0x41': 50, '`': 50, '@': 50, '[': 50, '{': 50, Á: 50 })).toBe('nucleotide');
+    expect(estimateKind({ n: 9, x: 1 })).toBe('nucleotide');
+    expect(estimateKind({ n: 8, x: 2 })).toBe('protein');
+  });
+
   it('looks for a kind other than the expected one', () => {
-    expect(looksLikeOtherKind({ A: 10, C: 10 }, 'protein')).toBe(true);
-    expect(looksLikeOtherKind({ A: 10, C: 10 }, 'nucleotide')).toBe(false);
-    expect(looksLikeOtherKind({ M: 10, L: 10 }, 'nucleotide')).toBe(true);
-    expect(looksLikeOtherKind({ M: 10, L: 10 }, 'protein')).toBe(false);
+    expect(looksLikeOtherKind(estimateKind({ A: 10, C: 10 }), 'protein')).toBe(true);
+    expect(looksLikeOtherKind(estimateKind({ A: 10, C: 10 }), 'nucleotide')).toBe(false);
+    expect(looksLikeOtherKind(estimateKind({ M: 10, L: 10 }), 'nucleotide')).toBe(true);
+    expect(looksLikeOtherKind(estimateKind({ M: 10, L: 10 }), 'protein')).toBe(false);
   });
 
   it('does not warn about a record without letters', () => {
-    expect(looksLikeOtherKind({}, 'protein')).toBe(false);
-    expect(looksLikeOtherKind({ '*': 4 }, 'nucleotide')).toBe(false);
+    expect(looksLikeOtherKind(estimateKind({}), 'protein')).toBe(false);
+    expect(looksLikeOtherKind(estimateKind({ '*': 4 }), 'nucleotide')).toBe(false);
+    expect(looksLikeOtherKind(undefined, 'protein')).toBe(false);
   });
 });
 

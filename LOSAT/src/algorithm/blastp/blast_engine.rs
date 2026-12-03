@@ -5055,13 +5055,17 @@ pub fn check_options(args: &BlastpArgs) -> Result<()> {
 
 /// What `search_cli` and `run_local_database` do after the options are processed and before the
 /// query: the opening of the database of `-db` (`list`: its taxid or seqid list, `None` for a
-/// search without `-db`), and what the requested reports ask of it.
+/// search without `-db`), and what the requested reports ask of it. The open's lines that NCBI
+/// writes to its standard error stream are no messages of the run's BLAST archive
+/// (`diagnostics_archive`, the handle that saves what `outputs.diagnostics` writes: the run's,
+/// also for deltablast's domain database).
 fn open_search_database(
     args: &BlastpArgs,
     resolved: &mut ResolvedBlastpArgs,
     list: Option<&crate::seqdb::DbList>,
     settings: &crate::blastinput::ncbi_environment::ApplicationSettings,
     outputs: &mut ReportOutputs<'_>,
+    diagnostics_archive: Option<&crate::report::archive::ArchiveHandle>,
 ) -> Result<Option<database::BlastpDatabase>> {
     // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:194-199
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:213-219
@@ -5082,7 +5086,14 @@ fn open_search_database(
                 program,
                 list,
                 resolved.db_mask.as_ref(),
-                outputs.diagnostics,
+                &mut crate::report::archive::RunDiagnostics::new(
+                    &mut *outputs.diagnostics,
+                    diagnostics_archive,
+                ),
+                !resolved
+                    .rps_search
+                    .as_deref()
+                    .is_some_and(|rps| rps.domain_search),
             )?
             .showing_gis(args.show_gis)
             .after_calls(args.first_query_ordinal > 0)
@@ -5289,7 +5300,14 @@ fn search_cli(
     if resolved.rps_search.is_some() {
         rps_hooks::check_freq_ratio_file(&mut resolved, &settings, outputs.diagnostics)?;
     }
-    let database = open_search_database(&args, &mut resolved, list.as_ref(), &settings, outputs)?;
+    let database = open_search_database(
+        &args,
+        &mut resolved,
+        list.as_ref(),
+        &settings,
+        outputs,
+        args.archive.as_ref(),
+    )?;
     // rpsblast `-num_threads 0`: one thread for each volume of the database.
     if let (Some(rps), Some(database)) = (resolved.rps_search.as_deref(), database.as_ref()) {
         if rps.auto_threads {
@@ -5828,8 +5846,15 @@ fn search_database(
     outputs.open_out()?;
     args.matrix_search = Some(settings.matrix_search.clone());
     let mut resolved = resolve_for_formats(&args, outputs)?;
-    let database = open_search_database(&args, &mut resolved, list.as_ref(), &settings, outputs)?
-        .ok_or_else(crate::blastinput::app::missing_subject_error)?;
+    let database = open_search_database(
+        &args,
+        &mut resolved,
+        list.as_ref(),
+        &settings,
+        outputs,
+        args.archive.as_ref(),
+    )?
+    .ok_or_else(crate::blastinput::app::missing_subject_error)?;
     let xinclude = xinclude_format(&args, outputs)?;
     let no_subjects = SubjectSet {
         records: std::borrow::Cow::Borrowed(&[]),
@@ -5887,7 +5912,7 @@ fn xinclude_format(
 /// only (DW-17), so LOSAT's BLASTP keeps the rejection.
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:4092-4095
-fn check_shown_subject_titles(
+pub(crate) fn check_shown_subject_titles(
     shown: impl IntoIterator<Item = usize>,
     subject_records: &[FastaRecord],
 ) -> Result<()> {
@@ -5899,7 +5924,13 @@ fn check_shown_subject_titles(
         });
         if reads_past_end {
             bail!(
-                "subject record {} has a title of punctuation that NCBI BLAST+'s x_CleanAndCompress reads past the end of (NCBI BLAST+ 2.17.0 crashes in outfmt 0); this is not supported by LOSAT's BLASTP",
+                concat!(
+                    "subject record {} has a title ",
+                    crate::report::defline::punctuation_title!(
+                        "NCBI BLAST+ 2.17.0 crashes in outfmt 0"
+                    ),
+                    "; this is not supported by LOSAT's BLASTP"
+                ),
                 index + 1
             );
         }
@@ -6015,7 +6046,19 @@ impl<'a> BlastpSubjectSource<'a> {
                     )
                 }),
             Self::Database(database) => {
-                let longest = database.seqdb().max_length() as usize;
+                let db = database.seqdb();
+                // A volume whose longest length lies past NCBI's mapping of its index file
+                // (`SeqDb::max_length`) has its offset arrays past it too: none of its sequences
+                // is searched (their reads are refused), so the other volumes' longest decides
+                // (as `SeqDb::max_length`, an `int` per volume). NCBI BLAST+ 2.17.0 `-ungapped`
+                // on such a volume of one page writes what it writes for one whose arrays alone
+                // pass the page (line RG item T8t).
+                let longest = db.max_length().unwrap_or_else(|_| {
+                    db.volumes()
+                        .iter()
+                        .filter_map(|volume| volume.index().max_length().ok())
+                        .fold(0, |max, longest| max.max(longest as i32)) as u64
+                }) as usize;
                 (longest > crate::core::subject_split::MAX_DBSEQ_LEN)
                     .then(|| ("a database sequence".to_string(), longest))
             }
@@ -6721,7 +6764,13 @@ fn search(
         .as_deref()
         .filter(|delta| delta.show_domain_hits())
     {
-        delta.open_shown_database()?;
+        delta.open_shown_database(
+            args.db.as_deref(),
+            &mut crate::report::archive::RunDiagnostics::new(
+                &mut *outputs.diagnostics,
+                args.archive.as_ref(),
+            ),
+        )?;
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:140-153 (cited at
     // `blastinput::db_mask::DbMaskOption::resolve`)
@@ -7645,6 +7694,21 @@ fn search(
     if let Some((warnings, error)) = batches.stop {
         outputs.diagnostics.write_all(&warnings)?;
         write_request_posts(&args, &mut *outputs.diagnostics)?;
+        // NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:250-262
+        // rpsblast's batch whose set-up fails (`stop_batch`: its queries all without letters, or
+        // the query splitter's environment) opens the database for its RPS search first: its
+        // lines where that open builds the OID list (`common::database::RpsBatchPosts::start`),
+        // the first batch or a later one (NCBI 2.17.0, probes `e3e`, `e3ae`, `e3c` of O4-9 and
+        // O4-10 of line RG-F3).
+        if let Some(database) = database.filter(|database| {
+            batches.stop_batch.is_some()
+                && args.domain_formatter.is_none()
+                && database.rps_units().is_some()
+        }) {
+            crate::algorithm::common::database::rps_batch_posts(database.seqdb(), false, false)
+                .start
+                .write(&mut *outputs.diagnostics, args.archive.as_ref())?;
+        }
         return Err(error);
     }
     Ok(())
@@ -11583,7 +11647,19 @@ fn prefetch_call<'a>(
         unlisted: &rps_unlisted,
         phi: phi_call.as_ref(),
     };
-    report_prep::refuse_prefetch_environment(&setup, outputs, reads.utf8())?;
+    let first_batch_hits = query_batches.first().is_some_and(|batch| {
+        blastp_seq_aligns(&hit_lists[batch.searched.clone()], !args.ungapped) > 0
+    });
+    // Whether NCBI searches the call's first batch (not one of invalid queries only).
+    let first_batch_searched = split_steps::searched_batches(&query_batches, &query_batch_skipped)
+        .next()
+        .is_some_and(|(_, searched)| searched);
+    report_prep::refuse_prefetch_environment(
+        &setup,
+        outputs,
+        reads.utf8(),
+        (first_batch_hits, first_batch_searched),
+    )?;
     resolve_seen_queries(
         listed_titles.as_mut(),
         &hit_lists,
@@ -12269,10 +12345,25 @@ fn report_call(
         reports
             .call_requests
             .filter(|_| subject_start_batch.is_none())
-            .map_or_else(Vec::new, CallRequests::take_posts),
+            .map_or_else(Vec::new, CallRequests::take_posts)
+            .into_iter()
+            .chain(prefetched.search_posts)
+            .collect(),
         prefetched.posts,
         |query| reports.reader_warnings.get(query).map_or(0, Vec::len),
         reads.header_read(args.formatter_app().ncbi_name()),
+        // The search's first request of the database's OIDs, in the call's first searched batch
+        // (NCBI does not search a batch of invalid queries only; none where the call searches
+        // no batch): NCBI's lines of the alias files' id lists where it builds the OID list there
+        // (none after). rpsblast's search asks no OIDs (`ReportedPrefetch::search_posts` instead).
+        database
+            .filter(|database| database.rps_units().is_none())
+            .and_then(|database| {
+                crate::algorithm::common::database::first_search_start(
+                    database.seqdb(),
+                    split_steps::searched_batches(&query_batches, &query_batch_skipped),
+                )
+            }),
     );
     for (query, mut posts) in pssm_posts_before.into_iter().enumerate() {
         if let Some(after) = query_posts.get_mut(query).filter(|_| !posts.is_empty()) {

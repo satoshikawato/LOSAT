@@ -268,9 +268,11 @@ impl Diagnostics {
         )
     }
 
-    /// `LOG_POST_X`: rpsbproc's messages are its text alone (the old post format).
+    /// `LOG_POST_X`: rpsbproc's messages are its text alone (the old post format). NCBI's texts
+    /// that name NCBI's C++ Toolkit are written in LOSAT's words
+    /// (`crate::wording::internal_names_text`, `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 12).
     fn post(&mut self, text: &str) {
-        self.post_line_bytes(text.as_bytes());
+        self.post_line_bytes(crate::wording::internal_names_text(text).as_bytes());
     }
 
     /// `LOG_POST_X` of raw bytes (adds the trailing newline).

@@ -172,6 +172,12 @@ The other items are rare cases in which NCBI BLAST+ crashes, reads outside its m
 - **When.** A damaged `taxdb.btd` whose record ends past NCBI's mapping, where the output does not write the bytes read there. Output that would write those bytes is refused (see [What LOSAT refuses](refusals.md)).
 - **Record.** [The decision record on NCBI BLAST+ defects](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md).
 
+### An index file whose header runs past NCBI's mapping
+
+- **What you see.** LOSAT writes what NCBI writes (apart from the version line, which names LOSAT) when NCBI completes. Whether NCBI completes depends on its memory map: it may crash, or fail with "Could not construct all volumes.", on the same files.
+- **When.** A damaged database whose index file (`.pin`, `.nin`) has a header that passes the end of the file's last 4,096-byte page (a title longer than the file), where the output uses only the fields inside the page: for example `blastdbcmd -list` with `%f %p %t` when the title holds a NUL inside the page. Output that uses a field past the page is refused: every program but `blastdbcmd -list` when a count (of sequences or letters) lies past the page, `blastdbcmd -info` (it prints the longest length, the header's last field), `-list` with a letter whose field lies past the page, and a version 5 database whose title passes the page (the name of its LMDB file follows the title).
+- **Record.** [The decision record on NCBI BLAST+ defects](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md).
+
 ### `blastx -use_sw_tback` in e-value mode
 
 - **What you see.** LOSAT writes a report where NCBI BLAST+ 2.17.0 crashes, and the same report in every run and at every `-num_threads`. Where NCBI ends, LOSAT's report is NCBI's in the cases we ran, except that NCBI's rows can change from one run to the next.
@@ -258,8 +264,8 @@ These cases are about what the program prints around the search, not the search 
 
 ### Wording of messages
 
-- **What you see.** Messages refer to LOSAT, not to NCBI's product: the last line of a query or options error reads `Please refer to the LOSAT user manual.`, and an error that NCBI reports as a C++ exception shows its message only, without NCBI's `NCBI C++ Exception:` header, source file, line, class name and function (`Error: Cannot convert string 'abc' to Int8 (position 0)`).
-- **What does not change.** The message texts, NCBI's diagnostic codes such as `(106.15)`, the exit statuses and every search result. The error prefixes name LOSAT, as [the version line and the error prefixes](#the-version-line-and-the-error-prefixes-name-losat) describes.
+- **What you see.** Messages refer to LOSAT, not to NCBI's product: the last line of a query or options error reads `Please refer to the LOSAT user manual.`, and an error that NCBI reports as a C++ exception shows its message only, without NCBI's `NCBI C++ Exception:` header, source file, line, class name and function (`Error: Cannot convert string 'abc' to Int8 (position 0)`). Some message texts that name a class, a function or another internal part of NCBI's C++ Toolkit say it in LOSAT's words (`Empty sequence list` where NCBI writes `Empty CBlastQueryVector`); the others, such as `CSeq_align::GetSeqRange(): Row is empty`, keep NCBI's words until later changes of this release.
+- **What does not change.** The other words of the message texts, NCBI's diagnostic codes such as `(106.15)`, the exit statuses and every search result. The error prefixes name LOSAT, as [the version line and the error prefixes](#the-version-line-and-the-error-prefixes-name-losat) describes.
 - **Record.** [The decision record on command-line behavior outside the search results](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-CLI-NONSEARCH-DIFFERENCES.md), exception 12.
 
 ### Version text
@@ -333,6 +339,13 @@ Record: [The decision record on blastdbcmd output that NCBI gets wrong](https://
 - **When.** `windowmasker` with an `-ids` or `-exclude_ids` file matched as text (without `-text_match F`), in masking or with `-mk_counts`, when a line gives an empty id: a line that starts with a space or a tab, or a line `>`, `|`, `>|`, `>>` or `>>|` (alone or before a space or a tab).
 - **Why.** NCBI's error says that it ignores the id, but NCBI then stores the id far past the end of its list of ids, which is undefined in C++. LOSAT does what the error says.
 - **Record.** [The decision record on NCBI BLAST+ defects](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md).
+
+### `blast_formatter`: queries in a set inside the archive's set of queries
+
+- **What you see.** LOSAT writes the report of the same archive with every query at the top level of its set of queries, at every output format it writes. NCBI BLAST+ 2.17.0 crashes (exit status 139) without output.
+- **When.** `blast_formatter -archive` of an archive whose set of queries holds a set of queries (more queries than entries at its top level) and whose query masks name no more queries than those top-level entries (including archives without masks). No BLAST+ program writes such an archive; a hand-made one can. Archives whose masks name more queries than the top-level entries are refused.
+- **Why.** NCBI counts the queries of the archive by the entries at the top level and its results by every query, and reads past the end of its list of the queries' masks, which is undefined in C++. LOSAT reads every query of the nested sets in order.
+- **Record.** [The decision record on NCBI BLAST+ defects](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md), approved exception 41.
 
 ### `blastdbcheck`: alias count checks and `-ends` near 2^31
 

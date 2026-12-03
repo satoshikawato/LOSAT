@@ -479,22 +479,25 @@ impl SearchPath {
     // ("exact"). A file exists when it is a regular file (`exists`).
     /// The first directory of the path that holds `dbname`, joined with it.
     fn find(&self, dbname: &[u8], seqtype: Option<SeqType>) -> Option<Vec<u8>> {
-        self.find_recording(dbname, seqtype, None)
+        self.find_recording(dbname, seqtype, None, None)
     }
 
-    /// [`Self::find`], optionally recording every candidate file path tested (`record`).
-    /// When `record` is `None` (the default engine path), nothing is recorded or allocated.
+    /// [`Self::find`], optionally recording every candidate file path tested (`record`), with
+    /// the alias file `written` there before it is written ([`WrittenAlias`]). When `record` and
+    /// `written` are `None` (the default engine path), nothing is recorded or allocated.
     fn find_recording(
         &self,
         dbname: &[u8],
         seqtype: Option<SeqType>,
         mut record: Option<&mut Vec<Vec<u8>>>,
+        written: Option<&WrittenAlias<'_>>,
     ) -> Option<Vec<u8>> {
         let mut record_path = |path: &Path| {
             if let Some(log) = record.as_deref_mut() {
                 push_unique(log, path_bytes(path).into_owned());
             }
         };
+        let present = |path: &Path| written.is_some_and(|file| file.is(path, self)) || exists(path);
         for road in split_search_dirs(&self.path) {
             let attempt = combine_path(&fix_delimiters(road), dbname);
             let base = path_of_bytes(&attempt);
@@ -502,11 +505,11 @@ impl SearchPath {
                 Some(seqtype) => DB_LOOKUP_EXTNS.iter().any(|ext| {
                     let candidate = with_extension(&base, seqtype, ext);
                     record_path(&candidate);
-                    exists(&candidate)
+                    present(&candidate)
                 }),
                 None => {
                     record_path(&base);
-                    exists(&base)
+                    present(&base)
                 }
             };
             if found {
@@ -534,6 +537,16 @@ impl SearchPath {
     /// empty string).
     pub(crate) fn resolve_db(&self, dbname: &[u8], seqtype: SeqType) -> Option<Vec<u8>> {
         self.find(dbname, Some(seqtype))
+    }
+
+    /// [`Self::resolve_db`], recording each path that it checks into `record` (once each).
+    pub(crate) fn resolve_db_recording(
+        &self,
+        dbname: &[u8],
+        seqtype: SeqType,
+        record: &mut Vec<Vec<u8>>,
+    ) -> Option<Vec<u8>> {
+        self.find_recording(dbname, Some(seqtype), Some(record), None)
     }
 }
 
@@ -667,6 +680,147 @@ fn gi_mask_list(root: &AliasNode, names: usize) -> Option<Vec<Vec<u8>>> {
     )
 }
 
+// No NCBI counterpart: the `-logfile` check (`report::log_inputs`, line WQA D26) counts the files
+// that `blastdb_aliastool` reads when it opens the alias file that it has just written
+// (`writedb::alias_file::create_alias_file`), before the file is there. The run writes the file
+// into the folder of its name and then opens its name on the search path, whose first folder is
+// the current one: the resolution then finds and reads the new file.
+/// The alias files that a run writes before it opens its database: the resolution finds each,
+/// and reads its bytes from it, wherever it looks for that file (`resolve_in_recording`).
+pub(crate) struct WrittenAlias<'a> {
+    /// Each file's path with its folder normalised (`written_identity`), and what the run writes
+    /// into it.
+    files: Vec<(Vec<u8>, &'a [u8])>,
+    /// Whether the databases that the files' `DBLIST` names are not known (those of a list that
+    /// the run reads once, which the `-logfile` check does not read): the resolution then reads
+    /// each file without expanding its `DBLIST`, so what the file's own values name (its id
+    /// list, `ComputeMasks`) is found, and none of its databases.
+    names_unknown: bool,
+}
+
+impl<'a> WrittenAlias<'a> {
+    /// The alias file `path` (relative to the current folder of `search`, as the run names it)
+    /// holding `bytes` ([`Self::of_files`]), whose `DBLIST` names databases that are not known
+    /// where `names_unknown`.
+    pub(crate) fn new(
+        path: &[u8],
+        bytes: &'a [u8],
+        names_unknown: bool,
+        search: &SearchPath,
+    ) -> Option<Self> {
+        let written = Self::of_files(&[(path, bytes)], search)?;
+        Some(Self {
+            names_unknown,
+            ..written
+        })
+    }
+
+    /// The alias files `files` (paths relative to the current folder of `search`, as the run
+    /// names them, and their bytes) that the run's write makes ([`run_creates`]): one that it
+    /// cannot write is left out, and its reading finds what is on the disk. `None`: none.
+    pub(crate) fn of_files(files: &[(&[u8], &'a [u8])], search: &SearchPath) -> Option<Self> {
+        let files: Vec<(Vec<u8>, &'a [u8])> = files
+            .iter()
+            .filter(|(path, _)| {
+                run_creates(&path_of_bytes(&combine_path(
+                    &search.cwd,
+                    &fix_delimiters(path),
+                )))
+            })
+            .map(|&(path, bytes)| (written_identity(path, search), bytes))
+            .collect();
+        (!files.is_empty()).then_some(Self {
+            files,
+            names_unknown: false,
+        })
+    }
+
+    /// What the run writes into the file `path`: `None` when it is none of these files.
+    fn bytes_of(&self, path: &Path, search: &SearchPath) -> Option<&'a [u8]> {
+        let path = path_bytes(path);
+        self.files
+            .iter()
+            .find(|(identity, _)| {
+                base_name(&path) == base_name(identity)
+                    && written_identity(&path, search) == *identity
+            })
+            .map(|&(_, bytes)| bytes)
+    }
+
+    /// Whether `path` names one of these files.
+    fn is(&self, path: &Path, search: &SearchPath) -> bool {
+        self.bytes_of(path, search).is_some()
+    }
+}
+
+// No NCBI counterpart: NCBI writes the alias files with an `ofstream` whose failure it does not
+// check (writedb.cpp:374, :612-616); LOSAT's run ignores the failure likewise
+// (`writedb::alias_file`). `File::create` opens an existing file to write it, through its links,
+// and makes a missing one in its folder, also at the target of a link that names no file.
+/// Whether the run's `File::create` of `at` succeeds, without writing anything: an existing file
+/// that is not a folder and that the process may write, or a new file in a folder that the
+/// process may write. An existing regular file is opened to write here as the run opens it, but
+/// not truncated, which changes nothing in it (on every system: WASI's `Permissions::readonly` is
+/// always false); the other files are asked of the system ([`may_write`]).
+fn run_creates(at: &Path) -> bool {
+    let mut at = at.to_path_buf();
+    // The kernel follows at most 40 links (`ELOOP`).
+    for _ in 0..40 {
+        match std::fs::symlink_metadata(&at) {
+            Ok(meta) if meta.file_type().is_symlink() && std::fs::metadata(&at).is_err() => {
+                let Ok(target) = std::fs::read_link(&at) else {
+                    return false;
+                };
+                at = match at.parent() {
+                    Some(folder) => folder.join(target),
+                    None => target,
+                };
+            }
+            Ok(_) if at.is_file() => {
+                return std::fs::OpenOptions::new().write(true).open(&at).is_ok()
+            }
+            Ok(_) => return !at.is_dir() && may_write(&at, false),
+            Err(_) => {
+                return at
+                    .parent()
+                    .is_some_and(|folder| folder.is_dir() && may_write(folder, true))
+            }
+        }
+    }
+    false
+}
+
+/// Whether the process may write the file `path`, which is not a regular file (a pipe would wait
+/// for its reader if it were opened), or make a file in it (a `folder`), as the operating system
+/// decides it (`access`).
+#[cfg(unix)]
+fn may_write(path: &Path, folder: bool) -> bool {
+    use rustix::fs::Access;
+    let mode = match folder {
+        true => Access::WRITE_OK | Access::EXEC_OK,
+        false => Access::WRITE_OK,
+    };
+    rustix::fs::access(path, mode).is_ok()
+}
+
+/// Whether the process may write the file `path`, which is not a regular file, or make a file in
+/// it (a folder): outside Unix the system does not tell it without a write, so it is taken as
+/// writable (a new alias file is then read as the run writes it).
+#[cfg(not(unix))]
+fn may_write(_path: &Path, _folder: bool) -> bool {
+    true
+}
+
+/// `path` (relative to the current folder of `search`) with its folder normalised
+/// (`normalize_path`, links followed): one text for the names of a file in a folder that exists.
+fn written_identity(path: &[u8], search: &SearchPath) -> Vec<u8> {
+    let path = combine_path(&search.cwd, &fix_delimiters(path));
+    let mut identity = normalize_path(dir_name(&path));
+    identity.push(SEPARATOR);
+    identity.extend_from_slice(base_name(&path));
+    identity
+}
+
 struct Resolver<'a, 'r> {
     seqtype: SeqType,
     /// Alias files being expanded, outermost first.
@@ -687,6 +841,9 @@ struct Resolver<'a, 'r> {
     /// (with trailing separator) to NCBI's database folder prefix for every diagnostic emitted
     /// while walking the alias tree.
     display_dir: Option<(Vec<u8>, Vec<u8>)>,
+    /// The alias file that the run writes before it opens the database, which the resolution
+    /// finds and reads as its bytes (`resolve_in_recording`); `None` on the engine's path.
+    written: Option<&'a WrittenAlias<'a>>,
 }
 
 /// Where the volumes that an alias file names are looked for.
@@ -748,7 +905,15 @@ impl Resolver<'_, '_> {
     #[inline]
     fn exists_recorded(&mut self, path: &Path) -> bool {
         self.record_path(path);
-        exists(path)
+        self.is_written(path) || exists(path)
+    }
+
+    /// Whether `path` names the alias file that the run writes first ([`WrittenAlias`]).
+    fn is_written(&self, path: &Path) -> bool {
+        match (self.written, self.search) {
+            (Some(file), Some(search)) => file.is(path, search),
+            _ => false,
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:851-862
@@ -784,7 +949,9 @@ impl Resolver<'_, '_> {
     fn reject_group_alias(&mut self, base: &[u8]) -> Result<(), SeqDbError> {
         let aset_path = combine_path(dir_name(base), GROUP_ALIAS_FILE);
         let found = match self.search {
-            Some(search) => search.find_recording(&aset_path, None, self.record.as_deref_mut()),
+            Some(search) => {
+                search.find_recording(&aset_path, None, self.record.as_deref_mut(), self.written)
+            }
             None => self
                 .exists_recorded(&path_of_bytes(&aset_path))
                 .then_some(aset_path),
@@ -801,16 +968,27 @@ impl Resolver<'_, '_> {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:169-176
-    /// Reads the alias file of `base` and expands its `DBLIST`.
+    /// Reads the alias file of `base` and expands its `DBLIST` (not that of a file that the run
+    /// writes with names that are not known: [`WrittenAlias`]).
     fn alias_node(&mut self, base: &[u8]) -> Result<AliasNode, SeqDbError> {
         let path = self.alias_path(base);
         self.record_path(&path);
         // NCBI maps the alias file (`CSeqDBFileMemMap` made from `m_Atlas` and `path.GetPathS()`,
         // seqdbalias.cpp:662-667); a file that cannot be opened gives the
         // errors of `DbFile::open`.
-        let bytes = DbFile::open(&path)
-            .and_then(|file| file.read_all())
-            .map_err(|error| self.display_error(error))?;
+        let written = self
+            .written
+            .zip(self.search)
+            .and_then(|(file, search)| Some((file.bytes_of(&path, search)?, file.names_unknown)));
+        let (bytes, names_unknown) = match written {
+            Some((bytes, names_unknown)) => (bytes.to_vec(), names_unknown),
+            None => (
+                DbFile::open(&path)
+                    .and_then(|file| file.read_all())
+                    .map_err(|error| self.display_error(error))?,
+                false,
+            ),
+        };
         let values = read_values(&bytes);
         let dblist = values
             .iter()
@@ -823,14 +1001,17 @@ impl Resolver<'_, '_> {
             .collect();
 
         let this_name = path_bytes(&path).into_owned();
-        self.recurse.push(this_name.clone());
         let dir = dir_name(base);
         let mut node = AliasNode {
-            this_name: Some(this_name),
+            this_name: Some(this_name.clone()),
             values,
             db_path: dir.to_vec(),
             ..AliasNode::default()
         };
+        if names_unknown {
+            return Ok(node);
+        }
+        self.recurse.push(this_name);
         let result = self.expand(&mut node, dir, base, &entries, false);
         self.recurse.pop();
         result.map(|()| node)
@@ -925,8 +1106,14 @@ impl Resolver<'_, '_> {
                 continue;
             }
 
+            let written = self.written;
             if let Some(result) = self.search.and_then(|s| {
-                s.find_recording(entry, Some(self.seqtype), self.record.as_deref_mut())
+                s.find_recording(
+                    entry,
+                    Some(self.seqtype),
+                    self.record.as_deref_mut(),
+                    written,
+                )
             }) {
                 let new_alias = self.alias_path(&result);
                 if self.exists_recorded(&new_alias) {
@@ -1004,35 +1191,69 @@ pub(super) fn strip_dir_prefix<'a>(path: &'a [u8], dir: &[u8]) -> Option<&'a [u8
     }
 }
 
-// No NCBI counterpart: LOSAT Web reads `-logfile` and `windowmasker -out` against the file names
-// that `resolve_in` checks or opens for `dbname`, so a write name equal to a missing
-// alias/index/group-alias file is refused instead of diverging from the command line, which
-// creates the file and then reads it back (line WQA D19b).
-/// File names that [`resolve_in`] and [`compute_masks`] check or open for `dbname` (`seqtype`),
-/// using the engine's own [`SearchPath::from_environment`], [`resolve_in_recording`] (on both `Ok`
-/// and `Err`) and [`compute_masks_recording`] (on `Ok`). Paths inside the working directory are
-/// returned relative to it so `run_files` matches them without making missing parent folders
-/// present.
+// No NCBI counterpart: LOSAT Web reads `-logfile` and `windowmasker -out` against the files that
+// reading `dbname` checks or opens, so a write name equal to a missing alias/index/group-alias or
+// component file is refused instead of diverging from the command line, which creates the file
+// and then reads it back (line WQA D19b); the command line refuses the same files for `-logfile`
+// (line WQA D23, `report::log_inputs`), both from `SeqDb::read_paths` (line WQA D26).
+/// The files that reading a BLAST database checks or opens ([`database_files`]), each once.
+#[derive(Debug, Default)]
+pub(crate) struct DatabaseFiles {
+    /// The files whose presence the resolution and `ComputeMasks` check, a file made there
+    /// changing what the opening reads (`DbReadPaths::looked_up`).
+    pub(crate) looked_up: Vec<Vec<u8>>,
+    /// The other files that reading the database opens: those of the alias files, the GI masks
+    /// and the volumes found.
+    pub(crate) found: Vec<Vec<u8>>,
+}
+
+/// The files that reading `dbname` (`seqtype`) along the engine's own
+/// [`SearchPath::from_environment`] checks or opens for a run of `db_use`
+/// ([`super::SeqDb::read_paths`]), with the paths
+/// inside the working directory relative to it so `run_files` matches them without making missing
+/// parent folders present.
+pub(crate) fn database_files(
+    dbname: &[u8],
+    seqtype: SeqType,
+    blastdb: Option<&[u8]>,
+    db_use: super::DbUse,
+) -> DatabaseFiles {
+    let search = SearchPath::from_environment(blastdb);
+    let read = super::SeqDb::read_paths(dbname, seqtype, &search, db_use);
+    let cwd = fix_delimiters(&search.cwd);
+    let norm_cwd = normalize_path(&cwd);
+    let mut seen = std::collections::HashSet::with_capacity(read.files.len());
+    let mut files = DatabaseFiles::default();
+    for (index, path) in read.files.iter().enumerate() {
+        let relative = strip_dir_prefix(path, &norm_cwd)
+            .or_else(|| strip_dir_prefix(path, &cwd))
+            .unwrap_or(path.as_slice())
+            .to_vec();
+        if !seen.insert(relative.clone()) {
+            continue;
+        }
+        if index < read.looked_up {
+            files.looked_up.push(relative);
+        } else {
+            files.found.push(relative);
+        }
+    }
+    files
+}
+
+/// Every file of [`database_files`] for `dbname`, the looked-up ones first.
 pub(crate) fn database_lookup_files(
     dbname: &[u8],
     seqtype: SeqType,
     blastdb: Option<&[u8]>,
+    db_use: super::DbUse,
 ) -> Vec<Vec<u8>> {
-    let search = SearchPath::from_environment(blastdb);
-    let mut raw = Vec::new();
-    if let Ok(mut tree) = resolve_in_recording(dbname, seqtype, &search, Some(&mut raw)) {
-        let _ = compute_masks_recording(&mut tree.root, Some(&mut raw));
-    }
-    let cwd = fix_delimiters(&search.cwd);
-    let norm_cwd = normalize_path(&cwd);
-    let mut out = Vec::with_capacity(raw.len());
-    for path in raw {
-        let stripped = strip_dir_prefix(&path, &norm_cwd)
-            .or_else(|| strip_dir_prefix(&path, &cwd))
-            .unwrap_or(path.as_slice());
-        push_unique(&mut out, stripped.to_vec());
-    }
-    out
+    let DatabaseFiles {
+        mut looked_up,
+        found,
+    } = database_files(dbname, seqtype, blastdb, db_use);
+    looked_up.extend(found);
+    looked_up
 }
 
 fn collect_volumes(node: &AliasNode, out: &mut Vec<Vec<u8>>) {
@@ -1096,16 +1317,19 @@ pub(super) fn resolve_in(
     seqtype: SeqType,
     search: &SearchPath,
 ) -> Result<AliasTree, SeqDbError> {
-    resolve_in_recording(dbname, seqtype, search, None)
+    resolve_in_recording(dbname, seqtype, search, None, None)
 }
 
 /// [`resolve_in`], optionally recording every file path checked or opened (`record`) for
-/// [`database_lookup_files`]. When `record` is `None`, behavior and cost are unchanged.
-fn resolve_in_recording(
+/// [`super::SeqDb::read_paths`], on `Ok` and on `Err` (the files checked up to the error), with
+/// the alias file `written` there as its bytes ([`WrittenAlias`]). When `record` and `written`
+/// are `None`, behavior and cost are unchanged.
+pub(super) fn resolve_in_recording(
     dbname: &[u8],
     seqtype: SeqType,
     search: &SearchPath,
     record: Option<&mut Vec<Vec<u8>>>,
+    written: Option<&WrittenAlias<'_>>,
 ) -> Result<AliasTree, SeqDbError> {
     if dbname.is_empty() {
         return Err(SeqDbError::NotFound(
@@ -1128,6 +1352,7 @@ fn resolve_in_recording(
         search: Some(search),
         record,
         display_dir: None,
+        written,
     };
 
     // Every name is resolved before any is expanded; the first one not found
@@ -1147,6 +1372,7 @@ fn resolve_in_recording(
             remove_extn(&db_path),
             Some(seqtype),
             resolver.record.as_deref_mut(),
+            written,
         ) else {
             return Err(not_found(seqtype, &name, search));
         };
@@ -1273,6 +1499,7 @@ pub(super) fn resolve_one_name_as(
         search: None,
         record: None,
         display_dir: host_display_dir(&db_base, &shown),
+        written: None,
     };
     if !exists(&resolver.alias_path(&db_base)) && !exists(&resolver.index_path(&db_base)) {
         return Err(not_found(seqtype, &shown, search));
@@ -1283,6 +1510,17 @@ pub(super) fn resolve_one_name_as(
     Ok(volumes_in_order(root))
 }
 
+/// Calls `visit` with the kind of each id list of the alias files of the tree `node`
+/// (`AliasNode::lists`, as `ComputeMasks` read them).
+pub(super) fn for_each_list_kind(node: &AliasNode, visit: &mut dyn FnMut(IdListKind)) {
+    for list in &node.lists {
+        visit(list.kind);
+    }
+    for subnode in &node.subnodes {
+        for_each_list_kind(subnode, visit);
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:970-984
 pub(super) fn collect_alias_files(node: &AliasNode, out: &mut std::collections::BTreeSet<Vec<u8>>) {
     if let Some(name) = &node.this_name {
@@ -1290,36 +1528,6 @@ pub(super) fn collect_alias_files(node: &AliasNode, out: &mut std::collections::
     }
     for subnode in &node.subnodes {
         collect_alias_files(subnode, out);
-    }
-}
-
-// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:1999-2090
-/// Collects the filter list file paths referenced by `PATH_KEYS` (`OIDLIST`, `GILIST`, `TILIST`,
-/// `SEQIDLIST`, `TAXIDLIST`) across the alias tree under `node`, resolved against each alias
-/// file's directory (and, for `OIDLIST`, also the directory of the node's first volume, matching
-/// `compute_masks`).
-pub(super) fn collect_alias_list_files(
-    node: &AliasNode,
-    out: &mut std::collections::BTreeSet<Vec<u8>>,
-) {
-    for &key in &PATH_KEYS {
-        let Some(value) = node.value(key) else {
-            continue;
-        };
-        if value.is_empty() {
-            continue;
-        }
-        if key == "OIDLIST" || !value.contains(&b' ') {
-            out.insert(combine_path(&node.db_path, value));
-        }
-        if key == "OIDLIST" {
-            if let Some(first) = node.vol_names.first() {
-                out.insert(combine_path(dir_name(first), value));
-            }
-        }
-    }
-    for subnode in &node.subnodes {
-        collect_alias_list_files(subnode, out);
     }
 }
 
@@ -1568,9 +1776,10 @@ pub(super) fn compute_masks(node: &mut AliasNode) -> Result<(), SeqDbError> {
 }
 
 /// [`compute_masks`], optionally recording every `OIDLIST` (primary and first-volume fallback when
-/// primary is missing) and id-list path checked or resolved (`record`). When `record` is `None`
-/// (the default engine path), nothing is recorded or allocated.
-fn compute_masks_recording(
+/// primary is missing) and id-list path checked or resolved (`record`, for
+/// [`super::SeqDb::read_paths`]). When `record` is `None` (the default engine path), nothing is
+/// recorded or allocated.
+pub(super) fn compute_masks_recording(
     node: &mut AliasNode,
     mut record: Option<&mut Vec<Vec<u8>>>,
 ) -> Result<(), SeqDbError> {
@@ -1728,7 +1937,10 @@ pub(super) struct TreeVolume<'a> {
 /// Pass 2 reads its Seq-ids and taxids ([`super::filter::DeflineRule`]), and `lmdb` the database's
 /// LMDB entries (opened only when version 5 Pass 2 reads a `SEQIDLIST` or `TAXIDLIST`). The OID
 /// list files and the id lists are read once each (`files`, [`ListSet`]), in NCBI's order
-/// ([`volume_set`], then Pass 2 [`v5_list_filters`]): the first that fails is the error.
+/// ([`volume_set`], then Pass 2 [`v5_list_filters`]): the first that fails is the error. The lines
+/// that NCBI's reader of a `SEQIDLIST` writes to its standard error stream while it reads one (a token it drops,
+/// `seqidlist::read_memory_si_list`) go to `cerr` in NCBI's order, each with its line feed, before
+/// an error too.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn alias_oids(
     root: &AliasNode,
@@ -1739,6 +1951,7 @@ pub(super) fn alias_oids(
     user: UserList<'_>,
     user_rule: Option<&super::filter::DeflineRule>,
     lmdb: &dyn Fn() -> Result<Vec<super::filter::LmdbEntry>, SeqDbError>,
+    cerr: &mut Vec<Vec<u8>>,
 ) -> Result<AliasOids, OidListError> {
     let mut words = has_filters(root).then(|| vec![0u64; (num_oids as usize).div_ceil(64)]);
     let mut all = Shape::new(0, u64::from(num_oids), Special::None);
@@ -1777,6 +1990,7 @@ pub(super) fn alias_oids(
             mask_type,
             memb_bit,
             attached,
+            cerr: &mut *cerr,
         };
         let set = volume_set(&node, frame, &mut reach)?;
         all = match all.union_with(set.shape) {
@@ -1811,6 +2025,7 @@ pub(super) fn alias_oids(
                 lmdb,
                 words,
                 &mut vol_lists,
+                cerr,
             )? {
                 all.special = Special::None;
             }
@@ -1827,7 +2042,8 @@ pub(super) fn alias_oids(
 
 /// What the walk of one volume ([`volume_set`]) reads and leaves: the OID list files read so far,
 /// the id lists, the volume's `OID_MASK_TYPE`, its `MEMB_BIT` and the id lists it attaches
-/// (indexes of `ListSet::loaded`).
+/// (indexes of `ListSet::loaded`), and the lines that the reads of its id lists write
+/// (`alias_oids`).
 struct VolumeReach<'a, 'u, 'r> {
     volume: &'r TreeVolume<'a>,
     files: &'r mut std::collections::HashMap<&'a [u8], OidListFile>,
@@ -1835,6 +2051,7 @@ struct VolumeReach<'a, 'u, 'r> {
     mask_type: &'r mut u32,
     memb_bit: &'r mut u32,
     attached: &'r mut Vec<usize>,
+    cerr: &'r mut Vec<Vec<u8>>,
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbgilistset.cpp:394-466
@@ -2001,10 +2218,16 @@ impl<'a> ListSet<'a, '_> {
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbgilistset.cpp:86-131
     // The file is mapped as an OID list file is (`not_a_file`), then read as its kind's list
     // (`id_list`; a seqid list as text, `seqidlist::read_memory_si_list`, its ids as the file
-    // gives them, not in order). LOSAT refuses a token that NCBI's text reader reports (it writes
-    // a warning).
-    /// The index in `loaded` of the list of `kind` at `path`, read at its first use.
-    fn load(&mut self, kind: IdListKind, path: &'a [u8]) -> Result<usize, OidListError> {
+    // gives them, not in order). A token that NCBI's text reader drops is written at this read
+    // (`cerr`, `seqidlist::cerr_lines`), once per list file, and the other ids are read.
+    /// The index in `loaded` of the list of `kind` at `path`, read at its first use; the lines
+    /// of the read go to `cerr` ([`alias_oids`]).
+    fn load(
+        &mut self,
+        kind: IdListKind,
+        path: &'a [u8],
+        cerr: &mut Vec<Vec<u8>>,
+    ) -> Result<usize, OidListError> {
         if let Some(at) = self
             .loaded
             .iter()
@@ -2055,16 +2278,7 @@ impl<'a> ListSet<'a, '_> {
             IdListKind::Si => {
                 let mut warnings = Vec::new();
                 let read = super::seqidlist::read_memory_si_list(&bytes, &mut warnings);
-                if let Some(warning) = warnings.first() {
-                    return Err(OidListError::reader(SeqDbError::Unsupported {
-                        path: at.to_path_buf(),
-                        message: format!(
-                            "the seqid list of an alias file's SEQIDLIST has a token NCBI reports \
-                             (`{}`)",
-                            warning.trim()
-                        ),
-                    }));
-                }
+                super::seqidlist::cerr_lines(warnings, cerr);
                 let ids: Vec<super::isam::SiOid> =
                     read.into_iter().map(super::isam::SiOid::new).collect();
                 let count = ids.len();
@@ -2276,7 +2490,7 @@ fn volume_set<'a>(
         if !read {
             continue;
         }
-        let at = reach.lists.load(list.kind, &list.path)?;
+        let at = reach.lists.load(list.kind, &list.path, reach.cerr)?;
         let bits = reach.lists.volume_bits(at, reach.volume)?;
         reach.attached.push(at);
         filter = filter.intersect_with(OidSet::array(frame, bits), frame);
@@ -2827,6 +3041,7 @@ fn process_seqid_filters(
     entries_slot: &mut Option<Vec<super::filter::LmdbEntry>>,
     f_bits: &mut [u64],
     vol_lists: &mut [Vec<std::sync::Arc<AliasIdList>>],
+    cerr: &mut Vec<Vec<u8>>,
 ) -> Result<(), OidListError> {
     if fnames.is_empty() {
         return Ok(());
@@ -2870,19 +3085,12 @@ fn process_seqid_filters(
         let file = {
             let bytes = super::seqidlist::read_memory_file(fname).map_err(OidListError::reader)?;
             let mut warnings = Vec::new();
-            let file = super::seqidlist::read_si_list_packed(&bytes, &mut warnings)
-                .map_err(|text| OidListError::reader(SeqDbError::NotFound(text.into_bytes())))?;
-            if let Some(warning) = warnings.first() {
-                return Err(OidListError::reader(SeqDbError::Unsupported {
-                    path: path_from_bytes(*fname),
-                    message: format!(
-                        "the seqid list of an alias file's SEQIDLIST has a token NCBI reports \
-                         (`{}`)",
-                        warning.trim()
-                    ),
-                }));
-            }
-            file
+            let file = super::seqidlist::read_si_list_packed(&bytes, &mut warnings);
+            // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:1314-1318
+            // The text reader writes a dropped token's line as it reads, before a binary list's
+            // error too.
+            super::seqidlist::cerr_lines(warnings, cerr);
+            file.map_err(|text| OidListError::reader(SeqDbError::NotFound(text.into_bytes())))?
         };
         let is_v4 = file.info.is_v4;
         let mut ids = file.ids;
@@ -3060,6 +3268,7 @@ fn v5_list_filters<'a>(
     lmdb: &dyn Fn() -> Result<Vec<super::filter::LmdbEntry>, SeqDbError>,
     words: &mut [u64],
     vol_lists: &mut [Vec<std::sync::Arc<AliasIdList>>],
+    cerr: &mut Vec<Vec<u8>>,
 ) -> Result<bool, OidListError> {
     let mut seqid_fnames: Vec<&'a [u8]> = Vec::new();
     let mut seqid_vols: Vec<Vec<&'a [u8]>> = Vec::new();
@@ -3104,6 +3313,7 @@ fn v5_list_filters<'a>(
         &mut entries_slot,
         &mut f_bits,
         vol_lists,
+        cerr,
     )?;
     process_taxid_filters(
         &taxid_fnames,

@@ -8,7 +8,7 @@
 // results (PSI-BLAST searches one query at a time: the records before the error keep theirs), outfmt 0 keeps its prolog
 // (-html its page's head, outfmt 15 the start of its JSON), and outfmt 5, 6 and 7 are empty. Under -parse_deflines an
 // error of an earlier batch (two records of one id) comes first, as on the command line. A query of comment lines only is a batch without a query: the
-// card says that it has no sequence, and the run ends with NCBI's `Empty CBlastQueryVector`.
+// card says that it has no sequence, and the run ends with NCBI's error (`Empty CBlastQueryVector`, `Empty sequence list` in LOSAT's words).
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -302,12 +302,12 @@ test('a query of comment lines only has no sequence, and the run ends as the com
   await expect(check).toHaveAttribute('data-sequence', 'none');
   if (!BUILD_HAS_ENGINE) return;
   const status = await failedRun(page, 1);
-  await expect(status).toContainText('LOSAT engine error: Empty CBlastQueryVector');
+  await expect(status).toContainText('LOSAT engine error: Empty sequence list');
   if (NATIVE === undefined) {
     testInfo.annotations.push({ type: 'skip', description: `The CLI's error: ${NO_NATIVE_REASON}` });
     return;
   }
   const cli = nativeRun(['blastn', '-outfmt', '6'], query, SUBJECT);
   expect(cli.status).toBe(3);
-  expect(cli.stderr).toBe('LOSAT engine error: Empty CBlastQueryVector\n');
+  expect(cli.stderr).toBe('LOSAT engine error: Empty sequence list\n');
 });

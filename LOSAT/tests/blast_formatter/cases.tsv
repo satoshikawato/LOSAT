@@ -1500,6 +1500,43 @@ of6_loc_ps1	-archive in/loc_ps1.asn -outfmt 6
 refused_tabular_locations_ord	-archive in/loc_ord.asn -outfmt 6
 refused_tabular_locations_lcl	-archive in/loc_lcl_c.asn -outfmt 6
 refused_tabular_locations_lcl7	-archive in/loc_lcl_c.asn -outfmt 7
+# Rows from aff_g4_6 on (line RG-F3 item O-4, agent O4-10 of ad-RG-F3-20, 2026-11-30): NCBI BLAST+ 2.17.0, the official release build on the local machine (ws was down), every NCBI run under unshare -rn, twice identical. The archives by NCBI's blastp and blastn -outfmt 11 with the alias files of ../db_search/idlist whose SEQIDLIST holds a token NCBI drops (make_idlist.py): in/aff_g4.asn (q.faa against g4_sqff, the totals scan), in/aff_g4n.asn (g4_sqffn, NSEQ and LENGTH), in/aff_g4x2.asn (-db with g4_sqff twice), in/aff_gnbad.asn (qbad.faa against g_sqffn), in/aff_n4.asn (blastn, nq.fna against n4_sqff), in/aff_g4nohit.asn (g4_sqff at -evalue 1e-300), each -evalue 1e-10 otherwise. blast_formatter writes the line at its open of the database and at each reopen of a name where that builds the OID list (BLAST XML before each query's report).
+aff_g4_6	-archive in/aff_g4.asn -outfmt '6 qseqid sallseqid evalue bitscore'
+aff_g4_0	-archive in/aff_g4.asn -outfmt 0
+aff_g4_5	-archive in/aff_g4.asn -outfmt 5
+aff_g4n_6	-archive in/aff_g4n.asn -outfmt '6 qseqid sallseqid evalue bitscore'
+aff_g4n_0	-archive in/aff_g4n.asn -outfmt 0
+aff_g4n_5	-archive in/aff_g4n.asn -outfmt 5
+aff_g4x2_6	-archive in/aff_g4x2.asn -outfmt '6 qseqid sallseqid evalue bitscore'
+aff_g4x2_0	-archive in/aff_g4x2.asn -outfmt 0
+aff_gnbad_6	-archive in/aff_gnbad.asn -outfmt '6 qseqid sallseqid evalue bitscore'
+aff_n4_6	-archive in/aff_n4.asn -outfmt '6 qseqid sallseqid evalue bitscore'
+aff_n4_0	-archive in/aff_n4.asn -outfmt 0
+aff_g4nohit_6	-archive in/aff_g4nohit.asn -outfmt '6 qseqid sallseqid evalue bitscore'
+aff_g4nohit_0	-archive in/aff_g4nohit.asn -outfmt 0
+# Rows from aff_g4n_7 on, and ncbi/<name>.merged (NCBI's standard output and error in one file, 2>&1) of aff_g4n_6 and aff_g4n_0 (line RG-F3 item O-4, agent O4-22 of ad-RG-F3-27, 2026-12-01): NCBI BLAST+ 2.17.0, the official release build on the local machine, every NCBI run under unshare -rn, twice identical (and identical to the conda build). The WARNING line falls where NCBI's report first reads a subject: tabular formats at the open (line 1; outfmt 20 after its first line), outfmt 0 after the report's heading; with PRE_FETCH_SEQS_LIMIT=0 before the first description line (with -num_descriptions 0 before the first alignment), and the tabular formats before the first row that reads a subject.
+aff_g4n_7	-archive in/aff_g4n.asn -outfmt '7 qseqid sallseqid evalue bitscore'
+aff_g4n_10	-archive in/aff_g4n.asn -outfmt '10 qseqid sallseqid evalue bitscore'
+aff_g4n_20	-archive in/aff_g4n.asn -outfmt 20
+aff_g4n_0pf	PRE_FETCH_SEQS_LIMIT=0 -archive in/aff_g4n.asn -outfmt 0
+aff_g4n_0pfh	PRE_FETCH_SEQS_LIMIT=0 -archive in/aff_g4n.asn -outfmt 0 -html
+aff_g4n_0pfnd	PRE_FETCH_SEQS_LIMIT=0 -archive in/aff_g4n.asn -outfmt 0 -num_descriptions 0
+aff_g4n_3pf	PRE_FETCH_SEQS_LIMIT=0 -archive in/aff_g4n.asn -outfmt 3
+aff_g4n_7pf	PRE_FETCH_SEQS_LIMIT=0 -archive in/aff_g4n.asn -outfmt '7 qseqid sallseqid evalue bitscore'
+# Rows from aff_g4n_15 on, and ncbi/aff_g4n_5.merged (line RG-F3 item O-4, agent O4-27 of ad-RG-F3-32, 2026-12-01, review R-O4-1f H3 and M1): NCBI BLAST+ 2.17.0, the official release build on the local machine, every NCBI run under unshare -rn, twice identical. The structured formats write the WARNING line where NCBI's prefetch builds the OID list: outfmt 5 at line 1 (before the XML), 15 after the document's head line `"BlastOutput2": [`, 16 after the head's `>`; with PRE_FETCH_SEQS_LIMIT=0 at the first Hit's load (outfmt 5: after `<Iteration_hits>`). With PRE_FETCH_SEQS_LIMIT=0 and neither descriptions nor alignments, NCBI's report reads no subject and writes no WARNING line.
+aff_g4n_15	-archive in/aff_g4n.asn -outfmt 15
+aff_g4n_16	-archive in/aff_g4n.asn -outfmt 16
+aff_g4n_5pf	PRE_FETCH_SEQS_LIMIT=0 -archive in/aff_g4n.asn -outfmt 5
+aff_g4n_0pfnd0	PRE_FETCH_SEQS_LIMIT=0 -archive in/aff_g4n.asn -outfmt 0 -num_descriptions 0 -num_alignments 0
+# Rows from aff_g4n_6pfe on (line RG-F3 item O-4, agent O4-29 of ad-RG-F3-33, 2026-12-01, review R-O4-1g/1h M1 and L2): NCBI BLAST+ 2.17.0, the official release build on the local machine, every NCBI run under unshare -rn, twice identical. With PRE_FETCH_SEQS_LIMIT=0 a tabular report writes the WARNING line before the first row that looks its subject up (slen, or a field that reads the subject's Bioseq or letters) and none where no row does (6 qseqid evalue, 7 qseqid evalue); outfmt 15 and 16 write it before the report of the query that holds the first Hit (here the first query: 15 after `"BlastOutput2": [`, 16 after the head's `>`), where the prefetch writes it.
+aff_g4n_6pfe	PRE_FETCH_SEQS_LIMIT=0 -archive in/aff_g4n.asn -outfmt '6 qseqid evalue'
+aff_g4n_7pfe	PRE_FETCH_SEQS_LIMIT=0 -archive in/aff_g4n.asn -outfmt '7 qseqid evalue'
+aff_g4n_6pfsl	PRE_FETCH_SEQS_LIMIT=0 -archive in/aff_g4n.asn -outfmt '6 qseqid slen'
+aff_g4n_15pf	PRE_FETCH_SEQS_LIMIT=0 -archive in/aff_g4n.asn -outfmt 15
+aff_g4n_16pf	PRE_FETCH_SEQS_LIMIT=0 -archive in/aff_g4n.asn -outfmt 16
+# The archive in/aff_txn4n.asn by NCBI's tblastx -db ../db_search/idlist/n4_sqffn -query ../db_search/idlist/nq.fna -evalue 1e-10 -outfmt 11 (the same build, unshare -rn): a translated search's row also looks its subject up for its frame (sframe with a field of the counts' block), so 6 qseqid sstart sframe writes the WARNING line before its first row and 6 qseqid sstart none.
+aff_txn4n_6pfsf	PRE_FETCH_SEQS_LIMIT=0 -archive in/aff_txn4n.asn -outfmt '6 qseqid sstart sframe'
+aff_txn4n_6pfs	PRE_FETCH_SEQS_LIMIT=0 -archive in/aff_txn4n.asn -outfmt '6 qseqid sstart'
 # Rows from of6_bx_empty_s0_seqs on (line DBID item hr2dl, review 4, 2026-11-30): NCBI BLAST+ 2.17.0 on ws (blast_formatter: env_blast, the conda build, as the rows of6_bx on), every NCBI run under unshare -rn as tests/masker_fixtures.rs runs the row (of6_bx_empty, rerun with them, gave its frozen bytes). in/bx_empty_s0.asn and in/bx_empty_q0.asn: in/bx_empty.asn with the subject's (the query's) interval of its HSP of length 0 at position 0, from 0 to 4294967295 (the unsigned TSeqPos of from - 1): GetSeqString reads GetSeqData(0, 0), no letter (a saturating to + 1 had read the whole sequence).
 of6_bx_empty_s0_seqs	-archive in/bx_empty_s0.asn -outfmt '6 qseq sseq'
 of6_bx_empty_q0_seqs	-archive in/bx_empty_q0.asn -outfmt '6 qseq sseq'
@@ -1525,3 +1562,63 @@ of18_t5b_throw1_offset_pf1	PRE_FETCH_SEQS_LIMIT=1 BLASTDB=../seqdb/taxdb/offset_
 of18_t5b_skip_notax	BLASTDB=../db_search/t5b -archive in/t5b_vn_skip.asn -outfmt 18
 of17_t5b_skip_good	BLASTDB=../seqdb/taxdb/good:../db_search/t5b -archive in/t5b_vn_skip.asn -outfmt 17
 of6_t5b_skip_good	BLASTDB=../seqdb/taxdb/good:../db_search/t5b -archive in/t5b_vn_skip.asn -outfmt 6
+# Rows from nest_pw_default_db on (line WQA item D51, 2026-12-01/02): archives whose query Bioseq-set holds more Bioseqs than top-level entries. NCBI BLAST+ 2.17.0 blast_formatter, the official release build (md5 64db907ecd46a0b7e2743d4682e84c27), every NCBI run under unshare -cn, by web-qa-20261119/fix-d51/e/freeze.py. New inputs: in/nest_db.asn (the two queries of in/db.asn in one `set { seq-set { .. } }`, by web-qa-20261119/fix-d51/ev/mkshapes.py in NCBI's ASN.1 text writer indentation and hex-wrapping layout, shape all_d1), in/nest_mask_n.asn (the two queries of in/mask_n.asn, only Query_1 masked, in one `set { seq-set { .. } }`, shape all_d1), in/qmask2.fa (qm1 of in/qmask.fa and qm3, a query whose letters 51-110 are a dinucleotide repeat that dust masks), in/mask_n2.asn (blastn -query in/qmask2.fa -subject in/smask.fa -outfmt 11 of NCBI's search program: a DUST mask on each query) and in/nest_mask_n2.asn (its all_d1). NCBI crashes on every nested archive (SIGSEGV, exit status 139, nothing written) and completes the flat ones. The rows nest_*: PD-LOSAT-NCBI-DEFECTS approved exception 41 (Owner 2026-12-01 21:41 JST 「Q-D51=A」 and 2026-12-01 23:11 JST 「すべて推奨通り」 for Q-D51M=A): for unmasked archives (nest_*_db, nest_of13_out_ext, nest_of14_out_ext) and partially masked archives whose masked queries do not outnumber the top-level entries (nest_*_mask_n, nest_of13_mask_n_out_ext, nest_of14_mask_n_out_ext), LOSAT writes the flat archive's bytes at -outfmt 0 to 18 and 20 (at 17, with the nested archive's name in the @PG CL: tag; tests/masker_fixtures.rs NESTED_QUERY_ROWS). The rows refused_nest_mask_n2_*: masks that name more queries (2) than the top-level entries (1), which LOSAT refuses (REFUSED_ROWS, NESTED_MASKED_ROWS, rule 3).
+nest_pw_default_db	-archive in/nest_db.asn
+nest_qa1_db	-archive in/nest_db.asn -outfmt 1
+nest_qa2_db	-archive in/nest_db.asn -outfmt 2
+nest_qa3_db	-archive in/nest_db.asn -outfmt 3
+nest_qa4_db	-archive in/nest_db.asn -outfmt 4
+nest_of5_db	-archive in/nest_db.asn -outfmt 5
+nest_of6_db	-archive in/nest_db.asn -outfmt 6
+nest_of7_db	-archive in/nest_db.asn -outfmt 7
+nest_of8_db	-archive in/nest_db.asn -outfmt 8
+nest_of9_db	-archive in/nest_db.asn -outfmt 9
+nest_of10_db	-archive in/nest_db.asn -outfmt 10
+nest_of11_db	-archive in/nest_db.asn -outfmt 11
+nest_of12_db	-archive in/nest_db.asn -outfmt 12
+nest_of13_out_ext	-archive in/nest_db.asn -outfmt 13 -out @OUT@/o.json
+nest_of14_out_ext	-archive in/nest_db.asn -outfmt 14 -out @OUT@/o.xml
+nest_of15_db	-archive in/nest_db.asn -outfmt 15
+nest_of16_db	-archive in/nest_db.asn -outfmt 16
+nest_of17_db	-archive in/nest_db.asn -outfmt 17
+nest_of18_db	-archive in/nest_db.asn -outfmt 18
+nest_of20_db	-archive in/nest_db.asn -outfmt 20
+of6_mask_n	-archive in/mask_n.asn -outfmt 6
+of7_mask_n	-archive in/mask_n.asn -outfmt 7
+of8_mask_n	-archive in/mask_n.asn -outfmt 8
+of9_mask_n	-archive in/mask_n.asn -outfmt 9
+of10_mask_n	-archive in/mask_n.asn -outfmt 10
+of11_mask_n	-archive in/mask_n.asn -outfmt 11
+of12_mask_n	-archive in/mask_n.asn -outfmt 12
+of13_mask_n_out_ext	-archive in/mask_n.asn -outfmt 13 -out @OUT@/o.json
+of14_mask_n_out_ext	-archive in/mask_n.asn -outfmt 14 -out @OUT@/o.xml
+of18_mask_n	-archive in/mask_n.asn -outfmt 18
+of20_mask_n	-archive in/mask_n.asn -outfmt 20
+nest_pw0_mask_n	-archive in/nest_mask_n.asn
+nest_qa1_mask_n	-archive in/nest_mask_n.asn -outfmt 1
+nest_qa2_mask_n	-archive in/nest_mask_n.asn -outfmt 2
+nest_qa3_mask_n	-archive in/nest_mask_n.asn -outfmt 3
+nest_qa4_mask_n	-archive in/nest_mask_n.asn -outfmt 4
+nest_of5_mask_n	-archive in/nest_mask_n.asn -outfmt 5
+nest_of6_mask_n	-archive in/nest_mask_n.asn -outfmt 6
+nest_of7_mask_n	-archive in/nest_mask_n.asn -outfmt 7
+nest_of8_mask_n	-archive in/nest_mask_n.asn -outfmt 8
+nest_of9_mask_n	-archive in/nest_mask_n.asn -outfmt 9
+nest_of10_mask_n	-archive in/nest_mask_n.asn -outfmt 10
+nest_of11_mask_n	-archive in/nest_mask_n.asn -outfmt 11
+nest_of12_mask_n	-archive in/nest_mask_n.asn -outfmt 12
+nest_of13_mask_n_out_ext	-archive in/nest_mask_n.asn -outfmt 13 -out @OUT@/o.json
+nest_of14_mask_n_out_ext	-archive in/nest_mask_n.asn -outfmt 14 -out @OUT@/o.xml
+nest_of15_mask_n	-archive in/nest_mask_n.asn -outfmt 15
+nest_of16_mask_n	-archive in/nest_mask_n.asn -outfmt 16
+nest_of17_mask_n	-archive in/nest_mask_n.asn -outfmt 17
+nest_of18_mask_n	-archive in/nest_mask_n.asn -outfmt 18
+nest_of20_mask_n	-archive in/nest_mask_n.asn -outfmt 20
+pw0_mask_n2	-archive in/mask_n2.asn
+of5_mask_n2	-archive in/mask_n2.asn -outfmt 5
+of6_mask_n2	-archive in/mask_n2.asn -outfmt 6
+of11_mask_n2	-archive in/mask_n2.asn -outfmt 11
+refused_nest_mask_n2_0	-archive in/nest_mask_n2.asn
+refused_nest_mask_n2_5	-archive in/nest_mask_n2.asn -outfmt 5
+refused_nest_mask_n2_6	-archive in/nest_mask_n2.asn -outfmt 6
+refused_nest_mask_n2_11	-archive in/nest_mask_n2.asn -outfmt 11

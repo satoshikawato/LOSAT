@@ -19,15 +19,15 @@
 
 use super::{
     early_termination, frame_range, frame_windows, link_redone, old_test_near_identical,
-    preliminary_test_near_identical, reap_contained, score_compare, window_composition, Align,
-    FrameSubject, PssmRedo1, RedoMatch, RedoRun, Redone, SCALING_FACTOR,
+    preliminary_test_near_identical, reap_contained, score_compare, take_preliminary_matches,
+    window_composition, Align, FrameSubject, PssmRedo1, RedoMatch, RedoRun, Redone, SCALING_FACTOR,
 };
 use crate::algorithm::blastp::gapalign::BlastpPreliminaryHsp;
 use crate::algorithm::blastp::hsp::{
     fill_results_from_compo_heaps, BlastCompoHeap, BlastpHitList, BlastpHspList,
 };
 use crate::algorithm::blastp::x_prelim_compact::XPrelimHsp;
-use crate::algorithm::pssm_search::gapalign::{pssm_sw_xdrop_traceback, PssmGapScratch};
+use crate::algorithm::pssm_search::gapalign::pssm_sw_xdrop_traceback;
 use crate::algorithm::pssm_search::traceback0::final_hsp;
 use crate::core::composition_adjustment::adjust_scores::read_aa_composition;
 use crate::core::composition_adjustment::compo_scale::{
@@ -40,8 +40,6 @@ use crate::core::composition_adjustment::smith_waterman::{
 use crate::core::composition_adjustment::smith_waterman_match::{
     SwBatchStatus, SwRedoEndless, SwRedoFailed,
 };
-use crate::stats::KarlinParams;
-use crate::utils::glibc_fma_libm::GlibcLibm;
 
 /// What psiblast's Smith-Waterman redo of a PSSM (`-use_sw_tback`) asks of the search besides the
 /// redo: the batch's status after each query (the subjects that NCBI's fetch excludes) and its
@@ -134,62 +132,17 @@ impl PssmSwRedo<'_> {
         compact_hit_lists: &mut [Option<BlastpHitList<XPrelimHsp>>],
     ) -> anyhow::Result<Vec<Option<BlastpHitList>>> {
         debug_assert_eq!(preliminary_hit_lists.len(), 1, "one PSSM query");
-        let ctx = self.redo.context;
-        let query = &ctx.aa_seq[1..ctx.aa_seq.len() - 1];
-        let query_nomask_full = ctx.aa_seq_nomask.as_deref().unwrap_or(&ctx.aa_seq);
-        let query_nomask = &query_nomask_full[1..query_nomask_full.len() - 1];
-        let lambda = self.redo.karlin.lambda / self.scale.factor;
-        let mut run = RedoRun::new_with_scale(
-            query,
-            query_nomask,
-            KarlinParams {
-                lambda,
-                k: self.redo.info.gapped_k,
-                ..*self.redo.karlin
-            },
-            self.redo.info.gapped_k.glibc_ln(),
-            (self.redo.gap_open, self.redo.gap_extend),
-            (self.redo.x_drop_final_bits, self.redo.x_drop_final),
-            self.redo.pssm.clone(),
-            PssmGapScratch::new(),
-            self.scale,
-        );
+        let mut run = self.redo.redo_run_with_scale(self.scale);
         let mut step = PssmSwStep::new(&self.sw, self.scale);
         let mut heaps: Vec<BlastCompoHeap> = preliminary_hit_lists
             .iter()
             .map(|_| BlastCompoHeap::new(self.redo.hitlist_size, self.redo.inclusion_ethresh))
             .collect();
         for q_idx in 0..preliminary_hit_lists.len() {
-            let matches: Vec<(u32, f64, Vec<BlastpPreliminaryHsp>)> =
-                if let Some(hit_list) = compact_hit_lists[q_idx].take() {
-                    let count = hit_list.hsplist_count;
-                    hit_list
-                        .hsplist_array
-                        .into_iter()
-                        .take(count)
-                        .map(|list| {
-                            let hsps = list.hsps.iter().map(|hsp| hsp.hsp).collect();
-                            (list.oid, list.best_evalue, hsps)
-                        })
-                        .collect()
-                } else if let Some(hit_list) = preliminary_hit_lists[q_idx].take() {
-                    let count = hit_list.hsplist_count;
-                    hit_list
-                        .hsplist_array
-                        .into_iter()
-                        .take(count)
-                        .map(|list| {
-                            let hsps = list
-                                .hsps
-                                .iter()
-                                .map(super::super::traceback0::preliminary_hsp)
-                                .collect();
-                            (list.oid, list.best_evalue, hsps)
-                        })
-                        .collect()
-                } else {
-                    Vec::new()
-                };
+            let matches = take_preliminary_matches(
+                &mut preliminary_hit_lists[q_idx],
+                &mut compact_hit_lists[q_idx],
+            );
             for (position, (oid, best_evalue, hsps)) in matches.into_iter().enumerate() {
                 if hsps.is_empty() {
                     continue;

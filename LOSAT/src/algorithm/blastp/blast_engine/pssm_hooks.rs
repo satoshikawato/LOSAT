@@ -718,6 +718,67 @@ fn seqalign_scores_of_lists(mut lists: Vec<Option<BlastpHitList>>) -> Vec<Option
     lists
 }
 
+/// Prepares the position-based matrix information (`PosMatrixInfo`) for `pssm_redo` and
+/// `pssm_redo_sw`: returns `Ok(None)` when no preliminary hit list has entries to redo, and
+/// builds the scaled matrix information at `factor` (`redo1::SCALING_FACTOR` for the X-drop redo,
+/// `scale.factor` for `-use_sw_tback`) otherwise.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1486-1497
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3254-3258
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn pssm_redo_matrix_info(
+    args: &ResolvedBlastpArgs,
+    psi: &PsiSearch,
+    context: &QueryContext,
+    gapped_params: &KarlinParams,
+    karlin: &PsiKarlin,
+    preliminary_hit_lists: &[Option<BlastpHitList>],
+    compact_hit_lists: &[Option<BlastpHitList<XPrelimHsp>>],
+    factor: f64,
+    no_ka_reason: &str,
+) -> Result<Option<PosMatrixInfo>> {
+    let has_lists = preliminary_hit_lists
+        .iter()
+        .zip(compact_hit_lists.iter())
+        .any(|(full, compact)| {
+            full.as_ref().is_some_and(|list| list.hsplist_count > 0)
+                || compact.as_ref().is_some_and(|list| list.hsplist_count > 0)
+        });
+    if !has_lists {
+        return Ok(None);
+    }
+    let sbp = crate::algorithm::pssm_search::in_pssm::score_block(
+        args.scoring.matrix,
+        crate::core::psi::KarlinBlk {
+            lambda: gapped_params.lambda,
+            k: gapped_params.k,
+            h: gapped_params.h,
+        },
+    )?;
+    let query = &context.aa_seq[1..context.aa_seq.len() - 1];
+    let zero_ratios;
+    let freq_ratios: &[[f64; crate::core::blast_util::BLASTAA_SIZE]] = if psi.freq_ratios.is_empty()
+    {
+        zero_ratios = vec![[0.0; crate::core::blast_util::BLASTAA_SIZE]; query.len()];
+        &zero_ratios
+    } else {
+        &psi.freq_ratios
+    };
+    let kbp_psi = crate::core::psi::KarlinBlk {
+        lambda: karlin.ungapped.lambda,
+        k: karlin.ungapped.k,
+        h: karlin.ungapped.h,
+    };
+    let Some(info) = PosMatrixInfo::new(query, freq_ratios, &sbp, factor, kbp_psi) else {
+        anyhow::bail!(
+            "a PSSM whose position-based scaling for {no_ka_reason} gives no Karlin-Altschul parameters (NCBI BLAST+ 2.17.0 goes on with a Lambda of -1) is not supported by LOSAT's {}",
+            args.app.name()
+        );
+    };
+    Ok(Some(info))
+}
+
 /// The position-based redo of a PSSM search (`pssm_search::redo1`, modes 1 to 3): the matrix
 /// information of the PSSM (`PosMatrixInfo`, built when a preliminary list is there to redo),
 /// then the redo of every list.
@@ -743,44 +804,19 @@ fn pssm_redo(
     compact_hit_lists: &mut [Option<BlastpHitList<XPrelimHsp>>],
     redone: &dyn Fn(&[crate::algorithm::blastp::hsp::BlastCompoHeap]) -> anyhow::Result<()>,
 ) -> Result<Vec<Option<BlastpHitList>>> {
-    let has_lists = preliminary_hit_lists
-        .iter()
-        .zip(compact_hit_lists.iter())
-        .any(|(full, compact)| {
-            full.as_ref().is_some_and(|list| list.hsplist_count > 0)
-                || compact.as_ref().is_some_and(|list| list.hsplist_count > 0)
-        });
-    if !has_lists {
-        return Ok(preliminary_hit_lists.iter().map(|_| None).collect());
-    }
-    let sbp = crate::algorithm::pssm_search::in_pssm::score_block(
-        args.scoring.matrix,
-        crate::core::psi::KarlinBlk {
-            lambda: gapped_params.lambda,
-            k: gapped_params.k,
-            h: gapped_params.h,
-        },
-    )?;
-    let query = &context.aa_seq[1..context.aa_seq.len() - 1];
-    let zero_ratios;
-    let freq_ratios: &[[f64; crate::core::blast_util::BLASTAA_SIZE]] = if psi.freq_ratios.is_empty()
-    {
-        zero_ratios = vec![[0.0; crate::core::blast_util::BLASTAA_SIZE]; query.len()];
-        &zero_ratios
-    } else {
-        &psi.freq_ratios
-    };
-    let kbp_psi = crate::core::psi::KarlinBlk {
-        lambda: karlin.ungapped.lambda,
-        k: karlin.ungapped.k,
-        h: karlin.ungapped.h,
-    };
-    let Some(info) = PosMatrixInfo::new(query, freq_ratios, &sbp, redo1::SCALING_FACTOR, kbp_psi)
+    let Some(info) = pssm_redo_matrix_info(
+        args,
+        psi,
+        context,
+        gapped_params,
+        karlin,
+        preliminary_hit_lists,
+        compact_hit_lists,
+        redo1::SCALING_FACTOR,
+        "the composition-based statistics",
+    )?
     else {
-        anyhow::bail!(
-            "a PSSM whose position-based scaling for the composition-based statistics gives no Karlin-Altschul parameters (NCBI BLAST+ 2.17.0 goes on with a Lambda of -1) is not supported by LOSAT's {}",
-            args.app.name()
-        );
+        return Ok(preliminary_hit_lists.iter().map(|_| None).collect());
     };
     redo1::PssmRedo1 {
         pssm: &psi.pssm,
@@ -832,43 +868,19 @@ fn pssm_redo_sw(
     fetch_excluded: &[database::FetchExcludedMatch],
     fetch_notes: &database::FetchNotes<'_>,
 ) -> Result<Vec<Option<BlastpHitList>>> {
-    let has_lists = preliminary_hit_lists
-        .iter()
-        .zip(compact_hit_lists.iter())
-        .any(|(full, compact)| {
-            full.as_ref().is_some_and(|list| list.hsplist_count > 0)
-                || compact.as_ref().is_some_and(|list| list.hsplist_count > 0)
-        });
-    if !has_lists {
+    let Some(info) = pssm_redo_matrix_info(
+        args,
+        psi,
+        context,
+        gapped_params,
+        karlin,
+        preliminary_hit_lists,
+        compact_hit_lists,
+        scale.factor,
+        "the redo of its alignments (composition-based statistics or -use_sw_tback)",
+    )?
+    else {
         return Ok(preliminary_hit_lists.iter().map(|_| None).collect());
-    }
-    let sbp = crate::algorithm::pssm_search::in_pssm::score_block(
-        args.scoring.matrix,
-        crate::core::psi::KarlinBlk {
-            lambda: gapped_params.lambda,
-            k: gapped_params.k,
-            h: gapped_params.h,
-        },
-    )?;
-    let query = &context.aa_seq[1..context.aa_seq.len() - 1];
-    let zero_ratios;
-    let freq_ratios: &[[f64; crate::core::blast_util::BLASTAA_SIZE]] = if psi.freq_ratios.is_empty()
-    {
-        zero_ratios = vec![[0.0; crate::core::blast_util::BLASTAA_SIZE]; query.len()];
-        &zero_ratios
-    } else {
-        &psi.freq_ratios
-    };
-    let kbp_psi = crate::core::psi::KarlinBlk {
-        lambda: karlin.ungapped.lambda,
-        k: karlin.ungapped.k,
-        h: karlin.ungapped.h,
-    };
-    let Some(info) = PosMatrixInfo::new(query, freq_ratios, &sbp, scale.factor, kbp_psi) else {
-        anyhow::bail!(
-            "a PSSM whose position-based scaling for the redo of its alignments (composition-based statistics or -use_sw_tback) gives no Karlin-Altschul parameters (NCBI BLAST+ 2.17.0 goes on with a Lambda of -1) is not supported by LOSAT's {}",
-            args.app.name()
-        );
     };
     let on_query_done = |status_position: Option<usize>,
                          heaps: &[crate::algorithm::blastp::hsp::BlastCompoHeap],

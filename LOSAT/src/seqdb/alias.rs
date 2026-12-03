@@ -1593,7 +1593,7 @@ pub(crate) fn output_db_read_paths(
     }
     if opens_after_build {
         let aset_path = combine_path(dir_name(&db_base), GROUP_ALIAS_FILE);
-        resolver.record_path(&aset_path);
+        resolver.record_path(&path_of_bytes(&aset_path));
     }
     recorded
 }

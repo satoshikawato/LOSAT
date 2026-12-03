@@ -46,14 +46,21 @@
 // first (its observer looks as the document changes), and AlignmentsView's keeping then finds the Range at its place and has
 // nothing to do; when the element does not move (the section comes in below it), AlignmentsView keeps the Range as without a press.
 
+/**
+ * The padding and border of an element with `style` across its height (`height`) or across its width: what its box has
+ * besides the height or width of its style (what min-height and min-width set); none when its box includes them.
+ */
+function edgesOf(style: CSSStyleDeclaration, height: boolean): number {
+  if (style.boxSizing === 'border-box') return 0;
+  const edges = height
+    ? [style.paddingTop, style.paddingBottom, style.borderTopWidth, style.borderBottomWidth]
+    : [style.paddingLeft, style.paddingRight, style.borderLeftWidth, style.borderRightWidth];
+  return edges.reduce((sum, value) => sum + (parseFloat(value) || 0), 0);
+}
+
 /** The height that `element` has now, without its padding and border unless its box includes them (what min-height sets). */
 function contentHeight(element: HTMLElement): number {
-  const style = getComputedStyle(element);
-  const edges =
-    style.boxSizing === 'border-box'
-      ? 0
-      : [style.paddingTop, style.paddingBottom, style.borderTopWidth, style.borderBottomWidth].reduce((sum, value) => sum + (parseFloat(value) || 0), 0);
-  return element.getBoundingClientRect().height - edges;
+  return element.getBoundingClientRect().height - edgesOf(getComputedStyle(element), true);
 }
 
 /** How long after its release a press whose click has not come still holds. */
@@ -86,13 +93,22 @@ interface Point {
 
 /**
  * The box of `element` in the window, as shown (`shown`) and as it is in the layout (`laid`): without the scale of its
- * transform, which a pressed button has about its middle (scale(0.97)).
+ * transform, which a pressed button has about its middle (scale(0.97)). That scale does not move the middle, so the box
+ * in the layout is the one around the shown box's middle with the size that the layout gives the element: the width and
+ * height of its style, with its padding and border where its box does not include them (the shown size where its style
+ * gives none in px). The scale itself is not read: while the pressed look comes (its transition, 0.1 s), WebKit gave the
+ * shown box and the style's transform from two instants of it (one read in ten of both in one task), and the size that
+ * the transform's scale took back out of the shown box made the box in the layout up to 0.02 px higher than it was: the
+ * page scrolled by as much, which WebKit takes as a whole px up, and the page moved under the press (tabs.spec.ts in
+ * app (webkit) on CI, 2026-12-02 and 2026-12-03). The size of the layout does not change with the transition.
  */
 function boxesOf(element: HTMLElement): { shown: DOMRect; laid: { top: number; bottom: number; left: number; right: number } } {
   const shown = element.getBoundingClientRect();
-  const scale = /^matrix\(([^,]+),[^,]+,[^,]+,([^,]+),/.exec(getComputedStyle(element).transform ?? '');
-  const width = shown.width / (Math.abs(Number(scale?.[1])) || 1);
-  const height = shown.height / (Math.abs(Number(scale?.[2])) || 1);
+  const style = getComputedStyle(element);
+  if (!style.transform || style.transform === 'none') return { shown, laid: shown };
+  const size = (value: string, edges: number, otherwise: number): number => (value.endsWith('px') ? parseFloat(value) + edges : otherwise);
+  const width = size(style.width, edgesOf(style, false), shown.width);
+  const height = size(style.height, edgesOf(style, true), shown.height);
   const x = shown.left + shown.width / 2;
   const y = shown.top + shown.height / 2;
   return { shown, laid: { top: y - height / 2, bottom: y + height / 2, left: x - width / 2, right: x + width / 2 } };
@@ -198,7 +214,8 @@ export function holdWhilePressed(
     const now = placeOf(kept.element);
     if (now === undefined) return true;
     let moved = now - kept.place;
-    // Less than the layout's unit (1/64 px) is no move of the layout, only the arithmetic of a scale.
+    // Less than the layout's unit (1/64 px) is no move of the layout, only the arithmetic of a scale: Firefox gives the
+    // shown box of a scaled element to its own unit (1/60 px), and the middle of that box is up to 1/120 px off.
     if (Math.abs(moved) < 1 / 64) return true;
     const page = target.scrollingElement ?? target.documentElement;
     // The held element when space above what it shows takes the pressed element down: the pressed element is in it.

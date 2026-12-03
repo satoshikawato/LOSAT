@@ -148,7 +148,17 @@ describe('a press that ends without a click ends the hold', () => {
  * space that the hold may put above what the main area shows): the window's scroll, its height and the page's, a
  * MutationObserver and frames that the test runs, what the hold set on the styles, and a pointer.
  */
-function laidOut(options: { top: number; scroll: number; window: number; height: number; position?: string; resize?: string; control?: boolean }) {
+function laidOut(options: {
+  top: number;
+  scroll: number;
+  window: number;
+  height: number;
+  position?: string;
+  resize?: string;
+  control?: boolean;
+  /** The button's style gives the size of its content, without its padding (6 px and 12 px) and border, as the page's buttons. */
+  contentBox?: boolean;
+}) {
   const style = () => {
     const values = new Map<string, string>();
     return {
@@ -180,8 +190,11 @@ function laidOut(options: { top: number; scroll: number; window: number; height:
     getBoundingClientRect: () => ({ top: -page.scrollTop, height: options.height }),
     contains: (other: unknown) => other === button,
   };
-  /** The button's box in the layout (its top in the page, under the main area's space) and the scale that it is shown at. */
-  const at = { top: options.top, height: 40, scale: 1 };
+  /**
+   * The button's box in the layout (its top in the page, under the main area's space), the scale that it is shown at, and
+   * the scale that its style's transform says.
+   */
+  const at = { top: options.top, height: 40, scale: 1, said: 1 };
   const space = () => parseFloat(main.values.get('padding-top') ?? '0') || 0;
   const button = {
     ...style(),
@@ -201,13 +214,29 @@ function laidOut(options: { top: number; scroll: number; window: number; height:
       return { top, height, bottom: top + height, left, width, right: left + width };
     },
   };
+  /** What the button's padding and border take of its box across its width and its height, where its style leaves them out. */
+  const edges = options.contentBox ? { width: 26, height: 14 } : { width: 0, height: 0 };
+  /** The button's style: its width and height are those of its box in the layout, as a browser resolves them. */
   const buttonStyle = {
     position: options.position ?? 'static',
     resize: options.resize ?? 'none',
-    width: '120px',
-    height: '40px',
+    boxSizing: options.contentBox ? 'content-box' : 'border-box',
+    paddingTop: '6px',
+    paddingBottom: '6px',
+    paddingLeft: '12px',
+    paddingRight: '12px',
+    borderTopWidth: '1px',
+    borderBottomWidth: '1px',
+    borderLeftWidth: '1px',
+    borderRightWidth: '1px',
+    get width() {
+      return `${120 - edges.width}px`;
+    },
+    get height() {
+      return `${at.height - edges.height}px`;
+    },
     get transform() {
-      return at.scale === 1 ? 'none' : `matrix(${at.scale}, 0, 0, ${at.scale}, 0, 0)`;
+      return at.said === 1 ? 'none' : `matrix(${at.said}, 0, 0, ${at.said}, 0, 0)`;
     },
   };
   const styles = new Map<unknown, object>([
@@ -277,9 +306,13 @@ function laidOut(options: { top: number; scroll: number; window: number; height:
       frames.clear();
       for (const frame of now) frame();
     },
-    /** The button is shown at `scale` about its middle (its pressed look); the next frame comes. */
-    scale: (scale: number) => {
+    /**
+     * The button is shown at `scale` about its middle (its pressed look), and its style's transform says `said` (WebKit
+     * gave the two from two instants of the look's transition); the next frame comes.
+     */
+    scale: (scale: number, said = scale) => {
       at.scale = scale;
+      at.said = said;
       const now = [...frames.values()];
       frames.clear();
       for (const frame of now) frame();
@@ -360,6 +393,26 @@ describe('the pressed control stays under the pointer until its click (line WQA,
     p.move(1334, 74);
     expect(p.scrolls).toEqual([34]);
   });
+
+  // 2026-12-02 and 2026-12-03 (tabs.spec.ts in app (webkit) on CI): WebKit gave the shown box of the pressed tab and its
+  // style's transform from two instants of the pressed look's transition, and the box in the layout that the transform's
+  // scale took back out of the shown one was up to 0.02 px higher than it was. The page scrolled by as much, which WebKit
+  // takes as a whole px, and the page moved under the press.
+  for (const contentBox of [false, true]) {
+    it(`keeps that box when the shown box and the style's transform are from two instants of the pressed look (${contentBox ? 'a style that leaves out the padding and border' : 'a style that includes them'})`, () => {
+      const p = laidOut({ top: 1300, scroll: 1000, window: 700, height: 3000, contentBox });
+      p.press();
+      p.scale(0.99, 0.98);
+      p.scale(0.98, 0.99);
+      p.scale(0.975, 0.97);
+      p.move(1300, 74);
+      p.scale(0.97);
+      expect(p.scrolls).toEqual([]);
+      p.move(1334, 74);
+      p.scale(0.98, 0.97);
+      expect(p.scrolls).toEqual([34]);
+    });
+  }
 
   it('follows a scroll during the press: the element moves with it, and the page does not undo it', () => {
     const p = laidOut({ top: 1500, scroll: 1000, window: 700, height: 3000 });

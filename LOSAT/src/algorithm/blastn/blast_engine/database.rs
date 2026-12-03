@@ -557,6 +557,7 @@ impl BlastnDatabase {
         self.db.set_formatter_keeps_scope(keeps);
         self.taxdb.set_separate_xml2(separate_xml2);
         self.taxdb.set_record_keeps_scope(record_keeps);
+        self.taxdb.set_single_round_scope(true);
         self
     }
 
@@ -921,7 +922,7 @@ impl BlastnDatabase {
     /// sequence than the lookup's (`held`, `HitLoads::held_loads`), which the record takes instead
     /// of those subjects' own (review 2 of line DBID hr2b, M-2, finding A), and whose `m_Ids`
     /// (`walk`, dropped here: no report reads it) tells which of the batch's sequences registered
-    /// a handle last (`WalkIds::order`; line DBID ord-hold): one note for a batch whose prefetch
+    /// a handle last (`WalkIds`; line DBID ord-hold): one note for a batch whose prefetch
     /// is on and one whose reports load one by one. Nothing where no batch is set (the loop's
     /// single call without the stream, the epilogs). Where outfmt 5 is the first format, the
     /// batch's reports that NCBI's XML stream cuts before their hits load nothing
@@ -973,10 +974,7 @@ impl BlastnDatabase {
                 )
                 .map(|(_, subject)| subject)
             },
-            (
-                held,
-                walk.as_ref().map(crate::report::db_subject::WalkIds::order),
-            ),
+            (held, walk),
         );
     }
 

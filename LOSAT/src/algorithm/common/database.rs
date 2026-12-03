@@ -6207,8 +6207,8 @@ pub(crate) fn library_subjects(
 // the volume's cache of header records, `SeqDb::read_header_record`; `seq_align_title_posts`), at
 // each load of the subject's Bioseq (the prefetch, or the first read of a formatter: the header
 // through that cache, and the registration of its ids, `prefetch_title_posts`), and at each read of
-// the formatters ([`FormatterTitleReads`]). Probes of lines RG-KB 9(b) and 9b-2,
-// `K/kb/i9b/agent1/probe` (1,368 cases, 5 programs) and `K/kb/i9b2/probe`.
+// the formatters (the formatter reads, at [`check_reported_title`]). Probes of lines RG-KB 9(b)
+// and 9b-2, `K/kb/i9b/agent1/probe` (1,368 cases, 5 programs) and `K/kb/i9b2/probe`.
 /// What the reports of a run read of a reported database sequence's definition line besides
 /// NCBI's Seq-aligns of its batch ([`check_reported_title`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -6220,11 +6220,12 @@ pub(crate) enum TitleReads {
     /// `tblastn`, `tblastx`; not `psiblast`, `rpsblast` or `rpstblastn`).
     SeqAligns,
     /// Each batch's prefetch loads the subjects (`PRE_FETCH_SEQS_LIMIT` turns it off for no
-    /// batch: [`prefetch_may_be_off`]; `prefetch_title_posts`), and the run's one format reads the
-    /// definition line where LOSAT writes NCBI's posts of it ([`FormatterTitleReads::written`]).
+    /// batch: [`prefetch_may_be_off`]; `prefetch_title_posts`), and the run has one format, whose
+    /// formatter's reads LOSAT writes NCBI's posts of (the formatter reads, at
+    /// [`check_reported_title`]).
     Prefetched,
-    /// A formatter that LOSAT does not write the posts of, a prefetch that may be off, several
-    /// formats, `psiblast`, `rpsblast`, or `rpstblastn` reads it too.
+    /// A prefetch that may be off, several formats, `psiblast`, `rpsblast`, or `rpstblastn` reads
+    /// it too.
     #[default]
     Reports,
 }
@@ -6276,12 +6277,14 @@ impl TitleReads {
             return TitleReads::Reports;
         };
         let second = outfmts.next();
-        // `s_IsPrefetchFormat` takes the tables 10 and 20 as 6 (cited at `PrefetchFormat`).
+        // `s_IsPrefetchFormat` takes the tables 10 and 20 and the organism report 18 as 6 (cited at
+        // `PrefetchFormat`), as each program's prefetch does.
         let prefetch = PrefetchFormat::of(
             match ReportFormat::from_number(first) {
                 Some(
                     ReportFormat::CommaSeparatedValues
-                    | ReportFormat::CommaSeparatedValuesWithHeader,
+                    | ReportFormat::CommaSeparatedValuesWithHeader
+                    | ReportFormat::TaxFormat,
                 ) => crate::blastinput::app::output_format::TABULAR,
                 _ => first,
             },
@@ -6297,9 +6300,11 @@ impl TitleReads {
         if seq_aligns(first) && second.into_iter().chain(outfmts).all(seq_aligns) && !prefetches {
             return TitleReads::SeqAligns;
         }
-        let written = ReportFormat::from_number(first)
-            .is_some_and(|format| FormatterTitleReads::of(format).written());
-        if second.is_none() && written && prefetches && !prefetch_may_be_off(prefetch, limit) {
+        if second.is_none()
+            && ReportFormat::from_number(first).is_some()
+            && prefetches
+            && !prefetch_may_be_off(prefetch, limit)
+        {
             TitleReads::Prefetched
         } else {
             TitleReads::Reports
@@ -6309,57 +6314,31 @@ impl TitleReads {
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:809-842
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1231-1268
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:375-385
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:360-388
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:997-1019
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4735-4736
 // Every read of a formatter decodes the header that the subject's Bioseq holds
 // (`CSeqDB::ExtractBlastDefline`), not through the volume's cache: one that holds the stored bytes
 // posts each time (`SeqDb::rewrites_header_at`). Counted by the probes of line RG-KB 9(b) (the
 // 05:31 entry of `K/kb/i9b/agent1/logs/progress.log`) and 9b-2, the same in the five programs,
 // with and without `-html`.
-/// The reads of a reported subject's definition line that NCBI's formatter of one format makes:
-/// the one table of them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum FormatterTitleReads {
-    /// None: SAM (17), and the formats that write the Seq-aligns as they are (8, 9, 11, 12).
-    None,
-    /// One at each row whose fields read the definition line (`TabularSpec::reads_defline`): the
-    /// tables 6, 7, 10 and 20.
-    Rows,
-    /// Two at each description line, and one at each alignment heading where `headings`: outfmt
-    /// 0 (`headings`), 1 to 4.
-    Pairwise { headings: bool },
-    /// One at each `Hit`: BLAST XML (5), and the XML2 and JSON formats (13 to 16), which read
-    /// all of a query's before its report.
-    Hits,
-    /// Two at each Seq-align of a subject: the organism report (18).
-    Hsps,
-}
-
-impl FormatterTitleReads {
-    /// The reads of the formatter of `format`.
-    pub(crate) fn of(format: crate::blastinput::app::ReportFormat) -> Self {
-        use crate::blastinput::app::ReportFormat::*;
-        match format {
-            Pairwise => FormatterTitleReads::Pairwise { headings: true },
-            QueryAnchoredIdentities
-            | QueryAnchoredNoIdentities
-            | FlatQueryAnchoredIdentities
-            | FlatQueryAnchoredNoIdentities => FormatterTitleReads::Pairwise { headings: false },
-            Xml | Json | Xml2 | JsonS | Xml2S => FormatterTitleReads::Hits,
-            Tabular
-            | TabularWithComments
-            | CommaSeparatedValues
-            | CommaSeparatedValuesWithHeader => FormatterTitleReads::Rows,
-            TaxFormat => FormatterTitleReads::Hsps,
-            AsnText | AsnBinary | ArchiveFormat | JsonSeqalign | Sam => FormatterTitleReads::None,
-        }
-    }
-
-    /// Whether LOSAT writes NCBI's posts of these reads ([`TitleReads::Prefetched`]): the tables'
-    /// rows, and the formats that read nothing.
-    pub(crate) fn written(self) -> bool {
-        matches!(self, FormatterTitleReads::None | FormatterTitleReads::Rows)
-    }
-}
-
+// The formatter reads: the reads of a reported subject's definition line that NCBI's formatter of
+// each format makes, and the writer of LOSAT that posts for them.
+// - None: SAM (17), and the formats that write the Seq-aligns as they are (8, 9, 11, 12).
+// - One at each row whose fields read the definition line (`TabularSpec::reads_defline`): the
+//   tables 6, 7, 10 and 20 (`TabularWriter::title_posts`).
+// - Two at each description line, and one at each alignment heading of outfmt 0 (none in 1 to
+//   4): the pairwise reports (`QueryWarnings::title_posts`, `ReportPlace::Titles`).
+// - One at each `Hit` that loads its subject, after the load (`GetBioseqHandle`), before the
+//   taxonomy lookups of its definition lines: BLAST XML (5), and the XML2 and JSON formats (13 to
+//   16), which read all of a query's before its report (`HitPosts::hit`).
+// - Two at each Seq-align that the organism report (18) does not skip (it skips one whose subject
+//   is that of the last Seq-align it took without an exception of a title or a taxonomy lookup
+//   and whose walk met no definition line without a Seq-id, so none where every lookup throws:
+//   without a taxonomy database, as in the rows `db.tchar.*.18` and `.18h`):
+//   `ExtractBlastDefline` after the load, then `GetDisplayIds` at its first definition line,
+//   before that line's lookup, unless its title throws first (`report::tax_report`).
 /// LOSAT's refusal of a reported database sequence `ordinal` of `db` whose stored title held a
 /// byte outside ' ' ..= '~' (`replaced_bytes`, `StoredTitle`) where the run's reports read its
 /// definition line where LOSAT does not write NCBI's posts of it (`reads`, [`TitleReads`]; with
@@ -6617,7 +6596,8 @@ fn prefetch_title_posts(
 }
 
 /// NCBI's posts of each read of the definition lines of the reported database subjects that a
-/// formatter makes ([`FormatterTitleReads`]), as [`crate::report::query_warnings::TitleDecodes`]
+/// formatter makes (the formatter reads, at [`check_reported_title`]), as
+/// [`crate::report::query_warnings::TitleDecodes`]
 /// by rank, the key of every program's report writers: `ordinals` are the ordinal ids in `db` of
 /// the reported subjects, by rank (the ranks that the final hit lists name them by). Only those
 /// whose read posts (a title with a byte outside ' ' ..= '~', in a Bioseq that holds the stored
@@ -11402,6 +11382,27 @@ impl<'a> XmlCuts<'a> {
         Self {
             cut: xml_first.then_some(cut),
         }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:372-375 (cited at
+    // `report::query_warnings::ReadCursor::cut`)
+    /// Whether NCBI's XML stream cuts the outfmt 5 `Iteration` of `query` before its first `Hit`,
+    /// looking up the shown record in `records` via `scopes` (`query_batch::xml_shown_of`).
+    pub(crate) fn record_cut(
+        records: &[crate::blastinput::fasta_reader::FastaRecord],
+        scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'_>>,
+        query: usize,
+    ) -> bool {
+        let shown = crate::blastinput::query_batch::xml_shown_of(scopes, query);
+        records.get(shown).is_some_and(|record| {
+            crate::report::blast_xml::names::iteration_cut_before_hits(
+                record.local_id.as_bytes(),
+                record.warning_id(),
+                record.believed(),
+                &record.title,
+                false,
+            )
+        })
     }
 
     /// Whether NCBI's XML stream cuts the report of query `query` before its first `Hit`.

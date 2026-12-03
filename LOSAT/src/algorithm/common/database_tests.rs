@@ -1042,9 +1042,8 @@ fn a_parsed_title_made_from_a_null_mapped_source_fails_its_batch() {
 // format writes them as they are (outfmt 8, 9, 11, 12) and the first does not prefetch the
 // subjects (8, 9 and 12 prefetch with a PRE_FETCH_SEQS_LIMIT of INT_MAX, which the test process
 // may set), for the five search programs (not psiblast, rpsblast or rpstblastn); a run of one
-// format whose formatter reads it where LOSAT writes NCBI's posts (the tables, SAM, the
-// Seq-annots) and whose batches all prefetch is `TitleReads::Prefetched`; the others read it
-// again (`TitleReads::Reports`, LOSAT's refusal).
+// format (any: LOSAT writes NCBI's posts of every formatter's reads) whose batches all prefetch
+// is `TitleReads::Prefetched`; the others read it again (`TitleReads::Reports`, LOSAT's refusal).
 #[test]
 fn only_the_seq_align_formats_read_titles_at_the_seq_aligns_alone() {
     use crate::report::archive::options::RequestKind;
@@ -1062,52 +1061,37 @@ fn only_the_seq_align_formats_read_titles_at_the_seq_aligns_alone() {
     .flat_map(|app| limits.map(|limit| (app, limit)))
     {
         let of = |outfmts: &[i32]| TitleReads::of_outfmts(app, outfmts.iter().copied(), limit);
-        let prefetched = |as_outfmt: i32| {
-            let format = PrefetchFormat::of(as_outfmt, false);
-            prefetches_subjects_at(Some(format), limit) && !prefetch_may_be_off(format, limit)
-        };
         assert_eq!(of(&[11]), TitleReads::SeqAligns, "{app:?}");
         assert_eq!(of(&[11, 11]), TitleReads::SeqAligns, "{app:?}");
-        for outfmts in [
-            &[][..],
-            &[0],
-            &[3],
-            &[5],
-            &[13],
-            &[18],
-            &[11, 6],
-            &[11, 0],
-            &[6, 6],
-            &[6, 11],
-        ] {
+        for outfmts in [&[][..], &[11, 6], &[11, 0], &[6, 6], &[6, 11], &[0, 0]] {
             assert_eq!(of(outfmts), TitleReads::Reports, "{app:?} {outfmts:?}");
         }
-        // The tables 10 and 20 prefetch as 6 does.
-        for (outfmt, as_outfmt) in [(6, 6), (7, 7), (10, 6), (20, 6), (17, 17)] {
-            let expected = if prefetched(as_outfmt) {
-                TitleReads::Prefetched
-            } else {
-                TitleReads::Reports
-            };
-            assert_eq!(of(&[outfmt]), expected, "{app:?} {outfmt}");
+        // Every batch prefetches where the limit is unset or `INT_MAX`; a positive count or 0 may
+        // turn a batch's prefetch off. The tables 10 and 20 and the organism report 18 prefetch as
+        // 6 does; the pairwise reports read at their lines, the structured ones at their `Hit`s
+        // (the expected values are written out, not made by the helpers under test: review 5 of
+        // line RG-KB item 9b-2, R5b-N2).
+        let every_batch = match limit {
+            None | Some(i32::MAX) => TitleReads::Prefetched,
+            Some(_) => TitleReads::Reports,
+        };
+        for outfmt in [6, 7, 10, 20, 18, 17, 0, 1, 2, 3, 4, 5, 13, 14, 15, 16] {
+            assert_eq!(of(&[outfmt]), every_batch, "{app:?} {outfmt} {limit:?}");
         }
-        // Only `INT_MAX` prefetches them, and every batch then.
-        assert_eq!(of(&[8]) == TitleReads::Prefetched, limit == Some(i32::MAX));
-        // A positive count or 0 may turn a batch's prefetch off.
-        assert_eq!(
-            of(&[6]) == TitleReads::Prefetched,
-            matches!(limit, None | Some(i32::MAX)),
-            "{app:?} {limit:?}"
-        );
+        // Only `INT_MAX` prefetches the Seq-aligns 8, 9 and 12, and every batch then; alone they
+        // read the titles there, with the archive 11 (written without the prefetch) again; at any
+        // other limit only their Seq-aligns read them.
+        let (alone, with_archive) = match limit {
+            Some(i32::MAX) => (TitleReads::Prefetched, TitleReads::Reports),
+            _ => (TitleReads::SeqAligns, TitleReads::SeqAligns),
+        };
         for outfmt in [8, 9, 12] {
-            let prefetch = prefetches_subjects_at(Some(PrefetchFormat::of(outfmt, false)), limit);
-            let (alone, with_archive) = match (prefetch, prefetched(outfmt)) {
-                (false, _) => (TitleReads::SeqAligns, TitleReads::SeqAligns),
-                (true, true) => (TitleReads::Prefetched, TitleReads::Reports),
-                (true, false) => (TitleReads::Reports, TitleReads::Reports),
-            };
-            assert_eq!(of(&[outfmt]), alone, "{app:?} {outfmt}");
-            assert_eq!(of(&[outfmt, 11]), with_archive, "{app:?} {outfmt}");
+            assert_eq!(of(&[outfmt]), alone, "{app:?} {outfmt} {limit:?}");
+            assert_eq!(
+                of(&[outfmt, 11]),
+                with_archive,
+                "{app:?} {outfmt} {limit:?}"
+            );
         }
     }
     // psiblast, deltablast, rpsblast and rpstblastn always stay `TitleReads::Reports`.

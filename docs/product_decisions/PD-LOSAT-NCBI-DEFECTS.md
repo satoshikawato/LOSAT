@@ -1,7 +1,7 @@
 # Product Decision: NCBI BLAST+ behaviour that is a defect
 
 - Decision ID: `PD-LOSAT-NCBI-DEFECTS`
-- Version: 1.153
+- Version: 1.155
 - Date: 2026-10-02 (1.0); 1.1 the same day (the three confirmations below, Session S07+++b);
   1.2 2026-10-03 (exception 2 for TBLASTX and TBLASTN, Session S08b); 1.3 2026-10-05
   (BLASTP, TBLASTN and TBLASTX of stage E2e: exception 3 and the items below, Session S08+b);
@@ -1298,19 +1298,43 @@
   merge of dev 7f9a7ef34 that brought line RG-KB item 18b's 1.123, then 1.127 at the merge of dev
   74f94b820 that brought line RG-D2's 1.124 and 1.125 (exceptions 35 and 36) and line RG item
   T4b-f's 1.126, then 1.129 on 2026-11-28, then 1.137 at the merge of dev 5d360f851b that brought 1.127 to 1.136);
-  1.153 2026-12-01 (approved exception 40 extended to the subject rows of a BLAST archive's
+  1.154 2026-11-27 / 2026-11-30 (1.147's narrowing extended to the pairwise reports, BLAST XML, XML2 and JSON and
+  the organism report: BLASTN, BLASTP, BLASTX, TBLASTN and TBLASTX with `-outfmt` 0 to 4, with and
+  without `-html`, 5, 13 to 16 and 18 write NCBI's output and `Error: (803.7)` messages, rule 2,
+  with the posts of the formatter's reads of the definition line after those of the Seq-aligns and
+  of the prefetch's loads: two at each description line (with `-html` the links' registry between
+  the two) and one at each alignment heading of outfmt 0, one at each Hit of outfmt 5 and 13 to 16
+  before its taxonomy lookups, two at each Seq-align that the organism report (outfmt 18) does not
+  skip (it skips one whose subject is that of the last Seq-align it took without an exception, so
+  none where every taxonomy lookup throws, as without a taxonomy database), the second at its first
+  shown definition line before its taxonomy lookup (a sequence whose walk meets a definition line
+  without a Seq-id is read again at each of its next Seq-aligns, as NCBI reads it, while 1.137's
+  exception keeps its rows once and covers the rows only; such a sequence is one of a database with
+  parsed Seq-ids, whose titles with such a byte stay refused until line RG-KB item 9b-3, so no
+  message of those reads is written yet); outfmt 5 keeps its scope across the query batches,
+  so a subject that a batch's prefetch loaded is not loaded again; the cases that 1.147 rejects
+  stay rejected; line RG-KB item 9b-2, Owner-delegated,
+  standing instruction 2026-09-29, restated 2026-10-07; numbered 1.154 after PR #1861 merged as
+  1.147, PR #1871 merged as 1.148, PR #1877 merged as 1.149, PR #1865 merged as 1.152 and the 1.150
+  and 1.153 of open pull requests; first
+  1.125, then 1.127, then 1.128, then 1.139 (the first merge brought dev's 1.138 and 1.139 and
+  renumbered the first part's entry 1.140), then 1.141 (the second merge brought dev's 1.140 and
+  renumbered the first part's entry 1.141), then 1.142, then 1.144 (the merge of dev e1c5731827
+  brought dev's 1.142 and renumbered the first part's entry 1.143), then 1.145, then 1.146, then
+  1.147, then 1.149, then 1.150, then 1.151, then 1.154);
+  1.155 2026-12-01 (approved exception 40 extended to the subject rows of a BLAST archive's
   Seq-aligns: `blast_formatter` reads a subject position past NCBI's `Int4` or `Uint4` and prints
   and writes it at its true value, where NCBI's reader throws its overflow exception, and a
   subject row that starts inside `Int4` and ends at 2^31 or past is written with its true end,
   where NCBI reads the archive and writes a negative end (the pairwise (`-outfmt` 0 to 4), XML and
-  JSON (5, 13 to 16) formats change with version 1.153; the tabular formats (6, 7, 10) already
-  wrote the true end, a difference that no exception recorded before 1.153); a query row that ends
+  JSON (5, 13 to 16) formats change with version 1.155; the tabular formats (6, 7, 10) already
+  wrote the true end, a difference that no exception recorded before 1.155); a query row that ends
   at 2^31 or past now ends at NCBI's negative int in `-outfmt` 6, 7 and 10, as in the other
   formats; every other position is read as NCBI reads it; the refusal of the length and the letters of a sequence of
   2^31 bases or more stays, also in `blast_formatter` where it reads them from the database; line RG-D2 item ls, its first step: the Owner's answers of 2026-11-30 20:55 JST
-  「Q-D2T-LONGSEQ=A」 and 23:20 JST 「Q-LS-OUT=A」; numbered after dev's 1.152 (line PS-SW)
-  at the merge of dev 9beaed6cc6; first 1.143, then 1.144,
-  1.145, 1.146, 1.147 and 1.150)
+  「Q-D2T-LONGSEQ=A」 and 23:20 JST 「Q-LS-OUT=A」; numbered after dev's 1.154 (line RG-KB item 9b-2)
+  at the merge of dev ef07596ee9; first 1.143, then 1.144,
+  1.145, 1.146, 1.147, 1.150 and 1.153)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++b (E2g), on the
   NCBI BLAST+ 2.17.0 behaviours that the BLASTN inventory
   (`docs/evidence/losat_web_e2g/INVENTORY.tsv`; moved to a release asset on 2026-10-23:
@@ -6170,7 +6194,7 @@ every output format).
     `a_subject_with_a_line_without_a_seq_id_gives_its_rows_once`
     (`LOSAT/src/report/tax_report_tests.rs`).
 
-## Approved exception 40 (a nucleotide length of 2^31 bases or more, counted in 64 bits, versions 1.139 and 1.153)
+## Approved exception 40 (a nucleotide length of 2^31 bases or more, counted in 64 bits, versions 1.139 and 1.155)
 
 Version 1.139, line RG-D2 item i64. Decided by the Owner on 2026-11-28 at 21:46 JST
 (`qbatch-20261128/ANSWERS.md`, `remaining-gaps-20261112/D/d2/Q-D2T-APPROX.md`;
@@ -6180,7 +6204,7 @@ length in 64 bits; a new approved exception of PD-LOSAT-NCBI-DEFECTS"), for the 
 exact length alike (one rule for one kind of overflow, `OWNER_DECISIONS` 58). Not taken: option A
 (writing NCBI's wrapped values, byte-identical to NCBI).
 
-Version 1.153, line RG-D2 item ls, its first step. On 2026-11-30 at 20:55 JST the Owner chose that
+Version 1.155, line RG-D2 item ls, its first step. On 2026-11-30 at 20:55 JST the Owner chose that
 LOSAT search a sequence of 2^31 bases or more (`qbatch-20261130/ANSWERS.md`,
 `remaining-gaps-20261112/D/d2/Q-D2T-LONGSEQ.md`), with the words 「Q-D2T-LONGSEQ=A」, whose option
 text began 「その配列も検索する（B の文どおり）。subject の位置を 64 bit にします。」 ("search such a sequence too, as the text
@@ -6227,10 +6251,10 @@ position wrapped to a negative number or cut at 2^32).
       (`the sequence is longer than a signed 32-bit length`, as before this exception): LOSAT's
       readers of the letters and its search engines hold a subject position in 32 bits, as NCBI's
       do (`docs/manual/src/refusals.md`).
-      Version 1.153 keeps this refusal: the search of such a sequence that the Owner chose
+      Version 1.155 keeps this refusal: the search of such a sequence that the Owner chose
       (Q-D2T-LONGSEQ=A, above) is not yet in LOSAT, so no archive that LOSAT's or NCBI's search
       programs write holds the positions of the next item.
-    - Version 1.153: `blast_formatter` reads the subject positions of a BLAST archive's Seq-aligns
+    - Version 1.155: `blast_formatter` reads the subject positions of a BLAST archive's Seq-aligns
       past NCBI's 32-bit types and prints them at their true values. In a Seq-align of the archive's
       results (`Blast4-archive.results.alignments`), the subject row's Dense-seg starts, which NCBI
       reads as `TSignedSeqPos` (`Int4`), and its Dense-diag starts and Std-seg Seq-interval `from`
@@ -6252,7 +6276,7 @@ position wrapped to a negative number or cut at 2^32).
       reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:516-526); a Dense-diag start from
       2^31 to 2^32 - 1, which its reader takes, ends in its alignment manager's `Invalid Dense-seg`
       (exit status 255, in `-outfmt 6`).
-    - Version 1.153: a subject start that fits NCBI's `Int4` and whose aligned row ends at 2^31 or
+    - Version 1.155: a subject start that fits NCBI's `Int4` and whose aligned row ends at 2^31 or
       past is an archive NCBI reads. NCBI BLAST+ 2.17.0 exits with status 0 and writes the end of
       the row as a negative number: the end is an unsigned position (`TSeqPos`) that its writer
       stores in an `int` (NCBI reference (598d8ae6):
@@ -6267,9 +6291,9 @@ position wrapped to a negative number or cut at 2^32).
       code; the probed LOSAT binary has no `-outfmt 5`). A start of 2147483048, whose row ends at
       2^31, gives the end -2147483648 in NCBI and 2147483648 in LOSAT in `-outfmt` 0, 1, 3 and 6.
       The pairwise (`-outfmt` 0 to 4), XML and JSON (5, 13 to 16) formats change with version
-      1.153: before it LOSAT wrote NCBI's negative end there, as in the probe. The tabular formats
-      (6, 7, 10) already wrote the true end before version 1.153 (a difference that no exception
-      recorded before 1.153). A query row that ends at 2^31 or past now ends at NCBI's negative
+      1.155: before it LOSAT wrote NCBI's negative end there, as in the probe. The tabular formats
+      (6, 7, 10) already wrote the true end before version 1.155 (a difference that no exception
+      recorded before 1.155). A query row that ends at 2^31 or past now ends at NCBI's negative
       int in `-outfmt` 6, 7 and 10, as in the other formats.
     - Every other position is read as NCBI reads it, with NCBI's error past its type: the query
       row's positions, the masks, the request, every ASN.1 document other than a BLAST archive's
@@ -6511,11 +6535,11 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   stops nor fails the batch and nothing is loaded for it (rows `db.ldo.bn.query.6`, `db.ldo.ps.query.6`,
   `db.ldo.*.drop.6`, `db.hr2.bp.zpA.qsh.6`).
 - A stored Seq-id with a byte outside ' ' to '~', and a stored title with such a byte in the
-  cases narrowed by versions 1.120 and 1.147 (line RG-KB items 9(b) and 9b-2, Owner-delegated:
-  `psiblast`, `rpsblast` and `rpstblastn`; `-outfmt` 0 to 5, 13 to 16 and 18, and more than one
-  format unless each writes the Seq-aligns as they are without the prefetch; with `-outfmt` 6, 7, 10, 17 and 20, or 8, 9 and 12 with
-  `PRE_FETCH_SEQS_LIMIT=2147483647`: rule 3, a subject whose blob NCBI's data source may hold or
-  not from an earlier batch, or whose header cache slot such a subject takes, and a query batch
+  cases narrowed by versions 1.120, 1.147 and 1.154 (line RG-KB items 9(b) and 9b-2, Owner-delegated:
+  `psiblast`, `rpsblast` and `rpstblastn`; more than one format unless each writes the Seq-aligns
+  as they are without the prefetch; with `-outfmt` 0 to 7, 10, 13 to 18 and 20, or 8, 9 and 12
+  with `PRE_FETCH_SEQS_LIMIT=2147483647`: rule 3, a subject whose blob NCBI's data source may hold
+  or not from an earlier batch, or whose header cache slot such a subject takes, and a query batch
   whose prefetch's loads look a taxid up where NCBI faults (`taxdb.btd` mapped as a null pointer,
   a taxid whose lookup reads a record of it); not modelled yet
   (line RG-KB item 9b-3), a prefetch that may be off, a database with parsed Seq-ids, a query
@@ -6526,8 +6550,9 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   read, which writes NCBI's `Error: (803.7)` messages for the titles read before it, then NCBI's
   error, in any format of all eight search programs): NCBI prints `#` and an error message each
   time it reads the definition line. Otherwise BLASTN, BLASTP, BLASTX, TBLASTN and TBLASTX write
-  NCBI's output and `Error: (803.7)` messages, of the Seq-aligns, of the prefetch's loads and of the
-  table rows that read the definition line.
+  NCBI's output and `Error: (803.7)` messages, of the Seq-aligns, of the prefetch's loads, of the
+  table rows that read the definition line, of the pairwise reports' description lines and
+  headings, of the Hits of BLAST XML, XML2 and JSON, and of the organism report's Seq-aligns.
 - psiblast and tblastn `-in_pssm` with `-subject` (version 1.45, line RG item D3-1,
   Owner-delegated, standing instruction 2026-09-29, restated 2026-10-07): a Seq-id twice in the
   PSSM query's entry whose `duplicate Bioseq id` message may spell a subject record's Seq-id (NCBI

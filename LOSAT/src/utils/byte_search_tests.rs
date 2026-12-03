@@ -176,3 +176,24 @@ fn the_mask_of_a_byte_is_the_bytes_equal_to_it() {
         }
     }
 }
+
+#[test]
+fn count_byte_is_the_number_of_equal_bytes() {
+    // Every length around the 255-byte chunks, the byte everywhere, nowhere and in between.
+    for len in [0, 1, 2, 15, 16, 254, 255, 256, 509, 510, 511, 766, 4096] {
+        for every in [1, 2, 3, 7, 254, 255, 256, usize::MAX] {
+            let text: Vec<u8> = (0..len)
+                .map(|k| if k % every == 0 { b'\n' } else { b'a' })
+                .collect();
+            let expected = text.iter().filter(|&&b| b == b'\n').count();
+            assert_eq!(count_byte(&text, b'\n'), expected, "{len} {every}");
+            assert_eq!(count_byte(&text, b'a'), len - expected, "{len} {every}");
+        }
+    }
+    for text in search_texts() {
+        for byte in [b'\n', b'>', 0, u8::MAX] {
+            let expected = text.iter().filter(|&&b| b == byte).count();
+            assert_eq!(count_byte(&text, byte), expected);
+        }
+    }
+}

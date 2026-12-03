@@ -103,10 +103,8 @@ fn fasta_letters_masked_by_line_equal_the_per_letter_walk() {
                 mask[0] = (b + 1, a);
             }
             for hard_masking in [false, true] {
-                let mut out = CutBuffer {
-                    bytes: b">x\n".to_vec(),
-                    cuts: Default::default(),
-                };
+                let mut out = CutBuffer::default();
+                out.bytes.extend_from_slice(b">x\n");
                 fasta_letters(b">x", &iupac, &mask, hard_masking, &mut out).unwrap();
                 let out = out.bytes;
                 let want = [

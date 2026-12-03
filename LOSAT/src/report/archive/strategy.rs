@@ -276,9 +276,6 @@ struct Shared {
     /// LOSAT's refusal of the file (`create_strategy_file`, `create_strategy_file_in`,
     /// `check_report_stream`).
     refusal: Option<String>,
-    /// The run's report stream (`report::ostream::ReportStream::of_cli`), whose writes of NCBI's
-    /// before its first request `check_report_stream` makes: only for a file that LOSAT refuses.
-    report: Mutex<Option<RequestPoint>>,
     state: Mutex<State>,
     /// The strategy sink and its encoded requests held until the run reaches each batch's start
     /// (`release_through`). Its own lock, taken after `state`'s where both are, so that the panic
@@ -528,31 +525,20 @@ pub fn create_strategy_file_in(
 /// (`SaveSearchStrategy`). Every stop of NCBI's before that point (an empty query, a database or
 /// option error, a query that cannot be read, a bad `BATCH_SIZE`, psiblast's `-in_pssm` with
 /// `-subject`, a device that fails at the prolog's flush) comes first with NCBI's own bytes,
-/// because the run's report stream is NCBI's until here. Here the stream makes NCBI's writes so far
-/// while the formatter lives (`RequestPoint::make_writes`): a write that fails ends the run as
-/// NCBI's failed write ends it (`BLAST failed to write output`, exit code 6, on `/dev/full`),
-/// before any request. Otherwise the run refuses; what the stream holds then is written before the
-/// refusal, as at LOSAT's other refusals (NCBI's prolog, which NCBI writes before its request too).
-/// The programs call it where they make the first batch's request (`StrategyExport::write_with`
-/// calls it too, so no request is ever written to such a file) and, where they write that request
-/// after searching, at NCBI's point (BLASTP's `search`).
+/// because the run's report stream is NCBI's until here: its writes so far were made where NCBI
+/// made them, and one that failed ended the run as NCBI's failed write ends it (`BLAST failed to
+/// write output`, exit code 6, on `/dev/full`), before any request (`report::ostream::ReportStream`).
+/// Otherwise the run refuses; what the stream holds then is written before the refusal, as at
+/// LOSAT's other refusals (NCBI's prolog, which NCBI writes before its request too). The programs
+/// call it where they make the first batch's request (`StrategyExport::write_with` calls it too,
+/// so no request is ever written to such a file) and, where they write that request after
+/// searching, at NCBI's point (BLASTP's `search`).
 pub fn check_report_stream(strategy: Option<&StrategyExport>) -> Result<()> {
     let Some(strategy) = strategy else {
         return Ok(());
     };
     match strategy.0.refusal.as_deref() {
-        Some(refusal) => {
-            let report = strategy
-                .0
-                .report
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .take();
-            if let Some(report) = report {
-                report.make_writes()?;
-            }
-            Err(anyhow::anyhow!("{refusal}"))
-        }
+        Some(refusal) => Err(anyhow::anyhow!("{refusal}")),
         None => Ok(()),
     }
 }
@@ -566,17 +552,9 @@ impl StrategyExport {
     }
 
     /// The run's report stream (`report::ostream::ReportStream::of_cli`): the stream that `-`
-    /// writes into where the report is standard output (`StrategySink::attach`), and whose writes
-    /// before NCBI's first request `check_report_stream` makes where LOSAT refuses the file.
+    /// writes into where the report is standard output (`StrategySink::attach`).
     pub(crate) fn attach_report(&self, report: RequestPoint) {
         hook_lock(&self.0.held).sink.attach(&report);
-        if self.0.refusal.is_some() {
-            *self
-                .0
-                .report
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(report);
-        }
     }
 }
 
@@ -678,7 +656,6 @@ impl StrategyExport {
         let export = Self(Arc::new(Shared {
             request: ArchiveRequest::for_inputs(inputs, database),
             options,
-            report: Mutex::new(None),
             refusal,
             state: Mutex::new(State {
                 carry: HandleCarry::default(),

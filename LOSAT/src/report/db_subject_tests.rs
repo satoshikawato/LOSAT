@@ -605,8 +605,9 @@ fn a_seq_align_id_by_which_ncbi_finds_another_sequence_or_none() {
 fn a_utf8string_header_that_the_scope_reads_is_no_refusal() {
     let subject = ParsedSubject::new(one_defline(vec![gb("AAA00001", 0)])).unwrap();
     assert_eq!(subject.scope_utf8_read(), None);
-    let read = subject.scope_utf8(Some(DbSequence::of_unrestricted(3)));
-    assert_eq!(read.scope_utf8_read(), Some(DbSequence::of_unrestricted(3)));
+    let record = crate::seqdb::VolumeRecord::of_one_volume(3);
+    let read = subject.scope_utf8(Some(record));
+    assert_eq!(read.scope_utf8_read(), Some(record));
     assert_eq!(read.fetched(true, HitLoad::Loaded), Ok(()));
     assert_eq!(read.fetched(false, HitLoad::Loaded), Ok(()));
     assert_eq!(read.pssm_read(), Ok(()));

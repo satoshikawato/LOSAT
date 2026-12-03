@@ -168,6 +168,12 @@ pub(crate) fn open_search_database(
     // The errors of the alias files' counts depend on the list, and those of the headers come
     // after them (`restrict_database`).
     let mut db = SeqDb::open_search_in(name, seqtype, &path)?;
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdboidlist.cpp:80-82
+    // A search builds the OID bitset on its first chunk request even when the signed OID count
+    // is negative, where allocating the bitset either runs out of memory or crashes.
+    if db.volume_signed_oids() < 0 {
+        db.build_oid_list()?;
+    }
     db.fail_search_reads_with_oid_list();
     Ok(db)
 }
@@ -3790,14 +3796,16 @@ impl<'a> HeaderReader<'a> {
 
     /// The first read of the lookup `lookup` that took a UTF8String for a VisibleString
     /// (`SeqidLookup::take_utf8`: the version check of an accession), where the run has not
-    /// posted NCBI's warning: the sequence read, which the load of the looked-up Seq-align id
-    /// reads with the warning (`ParsedSubject::scope_utf8`).
+    /// posted NCBI's warning: the record read, which the load of the looked-up Seq-align id
+    /// reads with the warning (`ParsedSubject::scope_utf8`). The record is a candidate of the
+    /// volume's ISAM, which no OID of the database need name: the warning names its own member
+    /// (`SeqDb::record_utf8_string_path`), not that of a sequence of its OID or ordinal id.
     fn lookup_utf8(
         &self,
         lookup: &crate::seqdb::lookup::SeqidLookup<'_>,
-    ) -> Option<crate::seqdb::DbSequence> {
+    ) -> Option<crate::seqdb::VolumeRecord> {
         let note = lookup.take_utf8()?;
-        (!self.db.utf8_posted()).then(|| self.scoped_utf8(self.db.sequence_at(note.at)))
+        (!self.db.utf8_posted()).then(|| self.scoped_utf8(note.at.record()))
     }
 
     /// The taxonomy database of the search path (`taxdb`), opened at the first call.
@@ -4364,20 +4372,20 @@ impl<'a> HeaderReader<'a> {
     /// prefetch, or a report, or psiblast's PSSM, that reads the subject.
     #[cold]
     #[inline(never)]
-    fn scope_read(&self, other: u32) -> Option<crate::seqdb::DbSequence> {
+    fn scope_read(&self, other: u32) -> Option<crate::seqdb::VolumeRecord> {
         if self.db.utf8_posted() {
             return None;
         }
         let at = self.db.location_of(other)?;
         self.db.utf8_string_path_at(at)?;
-        Some(self.scoped_utf8(self.db.sequence(other)))
+        Some(self.scoped_utf8(at.record()))
     }
 
-    /// `other`, a sequence whose header the load of a reported sequence's Seq-align id reads with
+    /// `other`, a record whose header the load of a reported sequence's Seq-align id reads with
     /// NCBI's warning, noted for the run (`SeqDb::note_scope_utf8`: its loads then look for it).
     #[cold]
     #[inline(never)]
-    fn scoped_utf8(&self, other: crate::seqdb::DbSequence) -> crate::seqdb::DbSequence {
+    fn scoped_utf8(&self, other: crate::seqdb::VolumeRecord) -> crate::seqdb::VolumeRecord {
         self.db.note_scope_utf8();
         other
     }
@@ -6199,8 +6207,8 @@ pub(crate) fn library_subjects(
 // the volume's cache of header records, `SeqDb::read_header_record`; `seq_align_title_posts`), at
 // each load of the subject's Bioseq (the prefetch, or the first read of a formatter: the header
 // through that cache, and the registration of its ids, `prefetch_title_posts`), and at each read of
-// the formatters ([`FormatterTitleReads`]). Probes of lines RG-KB 9(b) and 9b-2,
-// `K/kb/i9b/agent1/probe` (1,368 cases, 5 programs) and `K/kb/i9b2/probe`.
+// the formatters (the formatter reads, at [`check_reported_title`]). Probes of lines RG-KB 9(b)
+// and 9b-2, `K/kb/i9b/agent1/probe` (1,368 cases, 5 programs) and `K/kb/i9b2/probe`.
 /// What the reports of a run read of a reported database sequence's definition line besides
 /// NCBI's Seq-aligns of its batch ([`check_reported_title`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -6212,11 +6220,12 @@ pub(crate) enum TitleReads {
     /// `tblastn`, `tblastx`; not `psiblast`, `rpsblast` or `rpstblastn`).
     SeqAligns,
     /// Each batch's prefetch loads the subjects (`PRE_FETCH_SEQS_LIMIT` turns it off for no
-    /// batch: [`prefetch_may_be_off`]; `prefetch_title_posts`), and the run's one format reads the
-    /// definition line where LOSAT writes NCBI's posts of it ([`FormatterTitleReads::written`]).
+    /// batch: [`prefetch_may_be_off`]; `prefetch_title_posts`), and the run has one format, whose
+    /// formatter's reads LOSAT writes NCBI's posts of (the formatter reads, at
+    /// [`check_reported_title`]).
     Prefetched,
-    /// A formatter that LOSAT does not write the posts of, a prefetch that may be off, several
-    /// formats, `psiblast`, `rpsblast`, or `rpstblastn` reads it too.
+    /// A prefetch that may be off, several formats, `psiblast`, `rpsblast`, or `rpstblastn` reads
+    /// it too.
     #[default]
     Reports,
 }
@@ -6268,12 +6277,14 @@ impl TitleReads {
             return TitleReads::Reports;
         };
         let second = outfmts.next();
-        // `s_IsPrefetchFormat` takes the tables 10 and 20 as 6 (cited at `PrefetchFormat`).
+        // `s_IsPrefetchFormat` takes the tables 10 and 20 and the organism report 18 as 6 (cited at
+        // `PrefetchFormat`), as each program's prefetch does.
         let prefetch = PrefetchFormat::of(
             match ReportFormat::from_number(first) {
                 Some(
                     ReportFormat::CommaSeparatedValues
-                    | ReportFormat::CommaSeparatedValuesWithHeader,
+                    | ReportFormat::CommaSeparatedValuesWithHeader
+                    | ReportFormat::TaxFormat,
                 ) => crate::blastinput::app::output_format::TABULAR,
                 _ => first,
             },
@@ -6289,9 +6300,11 @@ impl TitleReads {
         if seq_aligns(first) && second.into_iter().chain(outfmts).all(seq_aligns) && !prefetches {
             return TitleReads::SeqAligns;
         }
-        let written = ReportFormat::from_number(first)
-            .is_some_and(|format| FormatterTitleReads::of(format).written());
-        if second.is_none() && written && prefetches && !prefetch_may_be_off(prefetch, limit) {
+        if second.is_none()
+            && ReportFormat::from_number(first).is_some()
+            && prefetches
+            && !prefetch_may_be_off(prefetch, limit)
+        {
             TitleReads::Prefetched
         } else {
             TitleReads::Reports
@@ -6301,57 +6314,31 @@ impl TitleReads {
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:809-842
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1231-1268
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:375-385
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:360-388
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:997-1019
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4735-4736
 // Every read of a formatter decodes the header that the subject's Bioseq holds
 // (`CSeqDB::ExtractBlastDefline`), not through the volume's cache: one that holds the stored bytes
 // posts each time (`SeqDb::rewrites_header_at`). Counted by the probes of line RG-KB 9(b) (the
 // 05:31 entry of `K/kb/i9b/agent1/logs/progress.log`) and 9b-2, the same in the five programs,
 // with and without `-html`.
-/// The reads of a reported subject's definition line that NCBI's formatter of one format makes:
-/// the one table of them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum FormatterTitleReads {
-    /// None: SAM (17), and the formats that write the Seq-aligns as they are (8, 9, 11, 12).
-    None,
-    /// One at each row whose fields read the definition line (`TabularSpec::reads_defline`): the
-    /// tables 6, 7, 10 and 20.
-    Rows,
-    /// Two at each description line, and one at each alignment heading where `headings`: outfmt
-    /// 0 (`headings`), 1 to 4.
-    Pairwise { headings: bool },
-    /// One at each `Hit`: BLAST XML (5), and the XML2 and JSON formats (13 to 16), which read
-    /// all of a query's before its report.
-    Hits,
-    /// Two at each Seq-align of a subject: the organism report (18).
-    Hsps,
-}
-
-impl FormatterTitleReads {
-    /// The reads of the formatter of `format`.
-    pub(crate) fn of(format: crate::blastinput::app::ReportFormat) -> Self {
-        use crate::blastinput::app::ReportFormat::*;
-        match format {
-            Pairwise => FormatterTitleReads::Pairwise { headings: true },
-            QueryAnchoredIdentities
-            | QueryAnchoredNoIdentities
-            | FlatQueryAnchoredIdentities
-            | FlatQueryAnchoredNoIdentities => FormatterTitleReads::Pairwise { headings: false },
-            Xml | Json | Xml2 | JsonS | Xml2S => FormatterTitleReads::Hits,
-            Tabular
-            | TabularWithComments
-            | CommaSeparatedValues
-            | CommaSeparatedValuesWithHeader => FormatterTitleReads::Rows,
-            TaxFormat => FormatterTitleReads::Hsps,
-            AsnText | AsnBinary | ArchiveFormat | JsonSeqalign | Sam => FormatterTitleReads::None,
-        }
-    }
-
-    /// Whether LOSAT writes NCBI's posts of these reads ([`TitleReads::Prefetched`]): the tables'
-    /// rows, and the formats that read nothing.
-    pub(crate) fn written(self) -> bool {
-        matches!(self, FormatterTitleReads::None | FormatterTitleReads::Rows)
-    }
-}
-
+// The formatter reads: the reads of a reported subject's definition line that NCBI's formatter of
+// each format makes, and the writer of LOSAT that posts for them.
+// - None: SAM (17), and the formats that write the Seq-aligns as they are (8, 9, 11, 12).
+// - One at each row whose fields read the definition line (`TabularSpec::reads_defline`): the
+//   tables 6, 7, 10 and 20 (`TabularWriter::title_posts`).
+// - Two at each description line, and one at each alignment heading of outfmt 0 (none in 1 to
+//   4): the pairwise reports (`QueryWarnings::title_posts`, `ReportPlace::Titles`).
+// - One at each `Hit` that loads its subject, after the load (`GetBioseqHandle`), before the
+//   taxonomy lookups of its definition lines: BLAST XML (5), and the XML2 and JSON formats (13 to
+//   16), which read all of a query's before its report (`HitPosts::hit`).
+// - Two at each Seq-align that the organism report (18) does not skip (it skips one whose subject
+//   is that of the last Seq-align it took without an exception of a title or a taxonomy lookup
+//   and whose walk met no definition line without a Seq-id, so none where every lookup throws:
+//   without a taxonomy database, as in the rows `db.tchar.*.18` and `.18h`):
+//   `ExtractBlastDefline` after the load, then `GetDisplayIds` at its first definition line,
+//   before that line's lookup, unless its title throws first (`report::tax_report`).
 /// LOSAT's refusal of a reported database sequence `ordinal` of `db` whose stored title held a
 /// byte outside ' ' ..= '~' (`replaced_bytes`, `StoredTitle`) where the run's reports read its
 /// definition line where LOSAT does not write NCBI's posts of it (`reads`, [`TitleReads`]; with
@@ -6609,7 +6596,8 @@ fn prefetch_title_posts(
 }
 
 /// NCBI's posts of each read of the definition lines of the reported database subjects that a
-/// formatter makes ([`FormatterTitleReads`]), as [`crate::report::query_warnings::TitleDecodes`]
+/// formatter makes (the formatter reads, at [`check_reported_title`]), as
+/// [`crate::report::query_warnings::TitleDecodes`]
 /// by rank, the key of every program's report writers: `ordinals` are the ordinal ids in `db` of
 /// the reported subjects, by rank (the ranks that the final hit lists name them by). Only those
 /// whose read posts (a title with a byte outside ' ' ..= '~', in a Bioseq that holds the stored
@@ -10339,7 +10327,8 @@ fn scope_utf8_prefetch_loads(
             return Err(parsed_refusal(
                 db.oid(ordinal),
                 &format!(
-                    "has a Seq-align id by which NCBI BLAST+'s lookup gives database sequence {other} first, whose header holds a UTF8String where a VisibleString is expected: NCBI BLAST+ 2.17.0's prefetch writes its warning (803.10) at the load of that id, and the load of database sequence {} ({}) may come before it or after it ({why}), which changes what the prefetch writes before the warning",
+                    "has a Seq-align id by which NCBI BLAST+'s lookup gives {} first, whose header holds a UTF8String where a VisibleString is expected: NCBI BLAST+ 2.17.0's prefetch writes its warning (803.10) at the load of that id, and the load of database sequence {} ({}) may come before it or after it ({why}), which changes what the prefetch writes before the warning",
+                    db.record_name(other),
                     db.oid(subjects[read.subject as usize].0),
                     if scoped {
                         "whose lookup reads such a header with another member"
@@ -11013,17 +11002,16 @@ fn scope_utf8_lead(
 }
 
 /// The member of the UTF8String that the lookup of `parsed`'s Seq-align id reads in the header of
-/// the sequence it gives first (`ParsedSubject::scope_utf8`, `SeqDb::utf8_string_path_at`): what
-/// NCBI's warning of that load names. `None` where it reads none.
+/// a candidate of its version check or of the sequence it gives first (`ParsedSubject::scope_utf8`,
+/// `SeqDb::record_utf8_string_path`): what NCBI's warning of that load names. `None` where it reads
+/// none.
 #[cold]
 #[inline(never)]
 fn scope_utf8_path(
     db: &SeqDb,
     parsed: Option<&crate::report::db_subject::ParsedSubject>,
 ) -> Option<String> {
-    let other = parsed.and_then(|subject| subject.scope_utf8_read())?;
-    db.location_of(other.ordinal())
-        .and_then(|at| db.utf8_string_path_at(at))
+    db.record_utf8_string_path(parsed.and_then(|subject| subject.scope_utf8_read())?)
 }
 
 /// [`load_read_texts`] without `taxdb.bti` on the search path, in a run whose reader met a subject
@@ -11407,6 +11395,27 @@ impl<'a> XmlCuts<'a> {
         Self {
             cut: xml_first.then_some(cut),
         }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:372-375 (cited at
+    // `report::query_warnings::ReadCursor::cut`)
+    /// Whether NCBI's XML stream cuts the outfmt 5 `Iteration` of `query` before its first `Hit`,
+    /// looking up the shown record in `records` via `scopes` (`query_batch::xml_shown_of`).
+    pub(crate) fn record_cut(
+        records: &[crate::blastinput::fasta_reader::FastaRecord],
+        scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'_>>,
+        query: usize,
+    ) -> bool {
+        let shown = crate::blastinput::query_batch::xml_shown_of(scopes, query);
+        records.get(shown).is_some_and(|record| {
+            crate::report::blast_xml::names::iteration_cut_before_hits(
+                record.local_id.as_bytes(),
+                record.warning_id(),
+                record.believed(),
+                &record.title,
+                false,
+            )
+        })
     }
 
     /// Whether NCBI's XML stream cuts the report of query `query` before its first `Hit`.
@@ -12179,9 +12188,11 @@ fn scope_utf8_before_failure(
         return Ok(true);
     };
     let (ordinal, parsed) = loaded[index];
-    let other = parsed
-        .and_then(|subject| subject.scope_utf8_read())
-        .expect("a subject whose lookup reads such a header");
+    let other = db.record_name(
+        parsed
+            .and_then(|subject| subject.scope_utf8_read())
+            .expect("a subject whose lookup reads such a header"),
+    );
     let failure = fails
         .iter()
         .zip(failing)
@@ -12192,7 +12203,7 @@ fn scope_utf8_before_failure(
         Some(why) => Err(parsed_refusal(
             db.oid(ordinal),
             &format!(
-                "has a Seq-align id by which NCBI BLAST+'s lookup gives database sequence {other} first, whose header holds a UTF8String where a VisibleString is expected: NCBI BLAST+ 2.17.0's prefetch writes its warning (803.10) at the load of that id where it loads that id before the lookup of {}, which throws and ends its loads, and no warning where it loads it after ({why})",
+                "has a Seq-align id by which NCBI BLAST+'s lookup gives {other} first, whose header holds a UTF8String where a VisibleString is expected: NCBI BLAST+ 2.17.0's prefetch writes its warning (803.10) at the load of that id where it loads that id before the lookup of {}, which throws and ends its loads, and no warning where it loads it after ({why})",
                 String::from_utf8_lossy(
                     &failure
                         .1
@@ -13160,12 +13171,14 @@ fn prefetch_stop(
         }
     }
     if let Some((index, why)) = unknown_utf8 {
-        let other = subjects[index]
-            .parsed
-            .and_then(|parsed| parsed.scope_utf8_read())
-            .expect("a load whose lookup reads such a header");
+        let other = db.record_name(
+            subjects[index]
+                .parsed
+                .and_then(|parsed| parsed.scope_utf8_read())
+                .expect("a load whose lookup reads such a header"),
+        );
         return refuse(&format!(
-            "the lookup of another of its subjects' Seq-align id gives database sequence {other} first, whose header holds a UTF8String where a VisibleString is expected, and LOSAT does not know NCBI's prefetch to make that load before the stop ({why}), where it writes its warning (803.10)"
+            "the lookup of another of its subjects' Seq-align id gives {other} first, whose header holds a UTF8String where a VisibleString is expected, and LOSAT does not know NCBI's prefetch to make that load before the stop ({why}), where it writes its warning (803.10)"
         ));
     }
     if let Some(why) = unknown {

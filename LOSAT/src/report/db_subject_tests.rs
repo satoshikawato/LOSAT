@@ -6287,7 +6287,7 @@ fn a_subject_that_the_batch_scope_finds_as_a_query_loads_nothing_in_the_walk() {
             };
             vec![(read, vec![Some(2)]), (read, vec![Some(3)])]
         },
-        |one_by_one, found, case, loads, walk| {
+        |_one_by_one, found, case, loads, walk| {
             assert_eq!(loads.load(2), HitLoad::Loaded, "{case}");
             // The found key, by its report (the record of the batch's loads leaves it out).
             assert_eq!(loads.found(0, 2), found, "{case}");

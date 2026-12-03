@@ -2859,11 +2859,14 @@ fn write_blastp_tabular_hit_lists(
         for hsp_list in hit_list.hsplist_array.iter().take(hit_list.hsplist_count) {
             // The query Bioseq that the scope of the rows' query finds for the subject, looked
             // up once for its rows (`SubjectIdFields::shown`).
-            let found = match (finding, hsp_list.hsps.first()) {
-                (Some(titles), Some(first)) => {
-                    titles.found_at(first.q_idx as usize, first.s_idx as usize)
-                }
-                _ => None,
+            let found_acc = if let Some(titles) = finding {
+                hsp_list
+                    .hsps
+                    .first()
+                    .and_then(|first| titles.found_at(first.q_idx as usize, first.s_idx as usize))
+                    .map(|found| &found.tabular_ids()[2][..])
+            } else {
+                None
             };
             // The subject's load throws where the query's batch has its prefetch off
             // (`report::db_subject::HitLoads`): each row is written as the catch leaves it.
@@ -2950,12 +2953,12 @@ fn write_blastp_tabular_hit_lists(
                     continue;
                 }
                 rows.found(hsp.s_idx as usize);
-                let subject_id = SubjectIdFields::shown(
-                    found,
-                    subject_ids,
-                    subject_accessions,
-                    hsp.s_idx as usize,
-                );
+                let subject_id = match found_acc {
+                    Some(acc) => SubjectIdFields::same(acc),
+                    None => {
+                        SubjectIdFields::of(subject_ids, subject_accessions, hsp.s_idx as usize)
+                    }
+                };
                 // The columns inside the query row's range (a Smith-Waterman alignment's end gaps
                 // in the query's row, and any trailing all-gap segment of a remapped `-subject`
                 // PHI-BLAST HSP, are left out), as every table counts them.
@@ -3772,12 +3775,9 @@ fn recount_shown_identities<const PHI: bool>(
                     .map(move |(hsp_index, hsp)| (list_index, hsp_index, hsp))
             })
         {
-            let (subject, q_offset) = match held {
-                Some((held, offsets)) => (
-                    held.letters(q_idx, hsp.s_idx as usize),
-                    offsets.offset(hsp.q_idx as usize),
-                ),
-                None => (subjects.letters(hsp.s_idx as usize), 0),
+            let subject = match held {
+                Some((held, _)) => held.letters(q_idx, hsp.s_idx as usize),
+                None => subjects.letters(hsp.s_idx as usize),
             };
             let (Some(query), Some(subject)) = (queries.letters(hsp.q_idx as usize), subject)
             else {
@@ -3802,6 +3802,7 @@ fn recount_shown_identities<const PHI: bool>(
             let mut query_row = String::new();
             let mut subject_row = String::new();
             // The HSPs of the holders' recount are in the records' coordinates (above).
+            let q_offset = held.map_or(0, |(_, offsets)| offsets.offset(hsp.q_idx as usize));
             let mut q_index = hsp.q_start.saturating_sub(q_offset).saturating_sub(1);
             let mut s_index = hsp.s_start.saturating_sub(1);
             let mut complete = true;

@@ -290,7 +290,6 @@ pub(super) fn write_sam(
                     // RG item X7-2b).
                     SamFinds {
                         of: &|q_idx, rank| report.database_seen.of(q_idx, ordinals[rank]),
-                        database: Some(&reader.db),
                     },
                 ),
                 &mut sam::BlastnSamLetters {
@@ -325,10 +324,7 @@ pub(super) fn write_sam(
                                 .length(s_idx, report.subjects.len(s_idx))
                         },
                     },
-                    SamFinds {
-                        of: &|_, _| None,
-                        database: None,
-                    },
+                    SamFinds { of: &|_, _| None },
                 ),
                 &mut sam::BlastnSamLetters {
                     queries: report.query_records,

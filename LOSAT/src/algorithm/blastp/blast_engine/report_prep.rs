@@ -1774,7 +1774,7 @@ impl<'p, 'a, 'o> GeneratedIdCheck<'p, 'a, 'o> {
             crate::blastinput::query_batch::GeneratedQueries::new(
                 &scope,
                 None,
-                prep.batch_scopes().prefetch_end(&batch.searched),
+                batch_scopes.prefetch_end(&batch.searched),
             )
             .with_records(&record, true),
         );
@@ -2070,7 +2070,17 @@ impl HeldLetters {
 
     /// The residues (between two sentinels) and length that the reports of the call's query
     /// `q_idx` read for the subject `s_idx`, if they read a found query's or a holder's.
+    #[inline]
     pub(super) fn subject(&self, q_idx: usize, s_idx: usize) -> Option<&EncodedProtein> {
+        if self.held.is_empty() && self.found.is_empty() {
+            return None;
+        }
+        self.subject_nonempty(q_idx, s_idx)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn subject_nonempty(&self, q_idx: usize, s_idx: usize) -> Option<&EncodedProtein> {
         if !self.found.is_empty() {
             if let Ok(index) = self
                 .found
@@ -2102,6 +2112,7 @@ impl HeldLetters {
     /// The letters that the reports of the call's query `q_idx` read for the subject `s_idx` where
     /// they read a found query's or a holder's: its residues as the rows read them
     /// (`ShownLetters::Stored`, past its end the gap residue).
+    #[inline]
     pub(super) fn letters(&self, q_idx: usize, s_idx: usize) -> Option<ShownLetters<'_>> {
         self.subject(q_idx, s_idx)
             .map(|holder| ShownLetters::Stored(&holder.aa_seq[1..holder.aa_seq.len() - 1]))

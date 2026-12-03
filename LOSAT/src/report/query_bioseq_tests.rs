@@ -226,13 +226,12 @@ fn keeps_the_refusal_where_the_holder_is_not_determined() {
     assert!(seen.is_empty());
 }
 
-// Review 1 of line XT item X7-2a-1, S3: a query that the scope finds only weakly is no holder
 // Review 1 of line XT item X7-2a-1, S3; updated by line RG item X7-2b (decision XT-X7-2b-2):
 // `note` takes a weak find where NCBI's pair rule holds (`gb|AAQ00001|` for `gb|AAQ00001.1|`) and
 // refuses one that only LOSAT's weak keys match (a name with the release of `sp|` for one without);
 // the id itself is noted.
 #[test]
-fn a_query_found_weakly_is_not_noted() {
+fn a_query_found_weakly_is_noted_when_pair_rule_holds() {
     let queries = [
         (believed("gb|AAQ00001.1|"), &b"one"[..], 10),
         (believed("gb||NAMEA_HUMAN"), &b"two"[..], 12),
@@ -330,6 +329,7 @@ fn check_notes_a_query_found_by_the_id_itself_and_refuses_a_weak_find() {
     // NCBI 2.17.0 psiblast on the fixture `xt/x7/x72a/b1row` loads that subject; decision
     // XT-X7-2a1-11): no refusal.
     assert_eq!(checked("sp|P0C000|NAMEA_HUMAN"), Ok(()));
+    assert_eq!(checked("gb|AAQ00007.1|NAMEA_HUMAN"), Ok(()));
     assert_eq!(checked("gb|AAQ00001|"), Ok(()));
     assert_eq!(checked("gb|AAQ00001.1|"), Ok(()));
     assert_eq!(seen.of(0, 1).map(FoundBioseq::length), Some(3));
@@ -1654,18 +1654,21 @@ fn a_generated_id_find_carries_the_found_querys_bioseq() {
         &bare
     ));
     assert!(seen.of(0, 7).is_none());
-    // A later batch's query of outfmt 5 (`Found::Later`) and several queries alike
-    // (`Found::Several`) have no record here (`GeneratedQueries::found_record`): noted without a
-    // Bioseq, `check` keeps the comparison of `FoundWriters::generated_effect`.
+    // A later batch's query of outfmt 5 (Query_4 is past prefetch_end 2) is not held at the prefetch
+    // (`held_at_prefetch` is false), so `note_generated_find` notes nothing (the `Found::Later`
+    // arm of `found_record` is not reached from `note_generated_find`); `check` keeps the
+    // comparison of `FoundWriters::generated_effect`.
     let later = GeneratedQueries::new(&make, Some(3..5), 2).with_records(&records, true);
     let mut seen = FoundShown::default();
-    assert!(note_generated_find(
+    assert!(!note_generated_find(
         &mut seen,
         &subject("lcl|Query_4"),
         (0, 7),
         &later
     ));
-    assert!(seen.of(0, 7).is_none());
+    assert!(seen.is_empty());
+    // Several queries alike (`Found::Several`) have no record here (`GeneratedQueries::found_record`):
+    // noted without a Bioseq, `check` keeps the comparison of `FoundWriters::generated_effect`.
     let make_alike = || index_of_generated_ids(["Query_1", "query_1"]);
     let alike = GeneratedQueries::new(&make_alike, None, 2).with_records(&records, true);
     let mut seen = FoundShown::default();
@@ -1940,8 +1943,10 @@ fn the_writers_of_a_found_bioseq() {
 
 /// The program's rule of which finds its reports write (`WrittenFinds`, review 1 of X7-2b, A-B1
 /// and A-S1) is read by both predicates: `shows_shown` (own and weak ids under
-/// `-parse_deflines`) and `writes_found` (generated ids). psiblast's `-phi_pattern` writes no find
-/// of either kind (decision XT-X7-2b-12), RPSBLAST and psiblast's `-in_pssm` a generated one only.
+/// `-parse_deflines`) and `writes_found` (generated ids). psiblast's `-phi_pattern` writes
+/// non-letter-reading tables and the organism report only (`WithoutRows`, item PS8b; decision
+/// XT-X7-2b-12), an `-in_pssm` with lower-case letters writes none (`Refused`), and RPSBLAST and
+/// psiblast's `-in_pssm` a generated one only.
 #[test]
 fn the_program_rule_of_written_finds_holds_for_own_and_generated_ids() {
     use crate::blastinput::app::Program;
@@ -1952,20 +1957,39 @@ fn the_program_rule_of_written_finds_holds_for_own_and_generated_ids() {
         finds,
     };
     let tables = || vec![FoundWriter::Table(None), FoundWriter::Annots];
+    let meta_choice =
+        crate::blastinput::app::parse_formatting_string("6 qseqid sseqid slen stitle").unwrap();
+    let meta = crate::report::tabular::TabularSpec::of_app(
+        crate::blastinput::app::ReportFormat::from_number(meta_choice.number).unwrap(),
+        &meta_choice,
+        crate::report::archive::options::RequestKind::Psiblast,
+    )
+    .unwrap();
     // Every find.
     assert!(writers(WrittenFinds::All, tables()).writes_found());
     assert!(writers(WrittenFinds::All, tables()).shows_shown());
     // Generated ids only: a generated find is written, an own or weak one refused.
     assert!(writers(WrittenFinds::GeneratedOnly, tables()).writes_found());
     assert!(!writers(WrittenFinds::GeneratedOnly, tables()).shows_shown());
+    // Non-letter-reading reports only (`-phi_pattern`, item PS8b): own finds pass for tables
+    // without letters, organism report and annots; default/letter tables and generated finds keep
+    // LOSAT's refusal.
+    assert!(!writers(WrittenFinds::WithoutRows, tables()).writes_found());
+    assert!(!writers(WrittenFinds::WithoutRows, tables()).shows_shown());
+    assert!(writers(
+        WrittenFinds::WithoutRows,
+        vec![FoundWriter::Table(Some(&meta)), FoundWriter::TaxReport]
+    )
+    .shows_shown());
+    assert!(!writers(WrittenFinds::WithoutRows, vec![FoundWriter::Pairwise]).shows_shown());
     // No find: the generated find takes the comparison of `generated_effect`, the own one is
     // refused, also where the tables would read only ids (`tabular_shows`).
     assert!(!writers(WrittenFinds::Refused, tables()).writes_found());
     assert!(!writers(WrittenFinds::Refused, tables()).shows_shown());
     assert!(!writers(WrittenFinds::Refused, vec![FoundWriter::Annots]).shows_shown());
     assert!(writers(WrittenFinds::All, vec![FoundWriter::Annots]).shows_shown());
-    // Under no find, a generated find whose found letters differ from the sequence's over an
-    // HSP keeps LOSAT's refusal in the default table (whose counts would be the pattern's
+    // Under WithoutRows/Refused, a generated find whose found letters differ from the sequence's
+    // over an HSP keeps LOSAT's refusal in the default table (whose counts would be the pattern's
     // occurrence lists', the sequence's), and is written where they are the same (`check`).
     let found = subject("lcl|Query_1");
     let differs = FoundMatch::default;
@@ -1974,7 +1998,7 @@ fn the_program_rule_of_written_finds_holds_for_own_and_generated_ids() {
         aligned: true,
         unstraddled: true,
     };
-    let phi = writers(WrittenFinds::Refused, tables());
+    let phi = writers(WrittenFinds::WithoutRows, tables());
     assert_eq!(
         phi.generated_effect(&found, 1, (false, true, false), &differs),
         Some(TABLE_EFFECT)

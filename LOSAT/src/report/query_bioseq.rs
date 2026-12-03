@@ -29,7 +29,7 @@
 //!
 //! NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:836-866
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use crate::blastinput::fasta_reader::believed::BelievedIds;
@@ -118,7 +118,7 @@ pub struct FoundShown {
     generated: rustc_hash::FxHashSet<(usize, u32)>,
     /// The Bioseqs made of queries found by a generated id, by that local id (`Query_N`, unique
     /// in the run; or the PSSM query's): one per found query, shared by its pairs.
-    made_generated: HashMap<Box<str>, Arc<FoundBioseq>>,
+    made_generated: rustc_hash::FxHashMap<Box<str>, Arc<FoundBioseq>>,
     /// Every noted pair of both kinds (`pairs` and `generated`) by the database sequence's
     /// ordinal id, which answers in O(1) expected time which queries find a sequence without a
     /// walk of all pairs ([`FoundShown::finds`], [`FoundShown::finds_in`]).

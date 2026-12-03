@@ -4294,7 +4294,8 @@ fn a_subject_that_the_batch_scope_finds_as_a_query_is_left_out_of_its_prefetch()
         ),
         Ok(())
     );
-    let weak_ok_finding = PrefetchQueries::new(1, &none).finding(weak_ok.numbered_from(0), 1..3);
+    let weak_ok_finding =
+        PrefetchQueries::new(1, Some(1), &none).finding(weak_ok.numbered_from(0), 1..3);
     assert!(weak_ok_finding.finds(ordinal));
     assert!(!batch_stops(&db, batch(200), &weak_ok_finding));
     for weak in ["pir|AB12|", "sp|P0C000|NAMEA_HUMAN"] {

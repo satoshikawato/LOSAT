@@ -27,8 +27,8 @@ use crate::ncbi_exception::{NcbiException, ThrowSite};
 use crate::report::query_warnings::QueryWarnings;
 use crate::report::record::{HspRecord, QueryRecord, RunRecord, SubjectRecord};
 use crate::report::sam::{
-    database_reference, fasta_sam_id, DatabaseHandles, FoundLetters, SamDocument, SamFinds, SamId,
-    SamKey, SamLetters, SamRow, SamSequence, SamSpec,
+    database_reference, fasta_sam_id, FoundLetters, SamDocument, SamFinds, SamId, SamKey,
+    SamLetters, SamRow, SamSequence, SamSpec,
 };
 use crate::report::shown_bioseq::FoundBioseq;
 
@@ -157,7 +157,6 @@ pub(crate) fn write_tblastx_sam(
         subjects,
         subject_letters,
     };
-    let handles = DatabaseHandles::new(finds.database);
     let mut subject_records: Vec<SubjectRecord<'_>> = Vec::new();
     let mut hsp_records: Vec<HspRecord<'_>> = Vec::new();
     let mut found_subjects: Vec<(usize, &FoundBioseq)> = Vec::new();
@@ -218,7 +217,6 @@ pub(crate) fn write_tblastx_sam(
                         seen,
                         *oids,
                         ordinals[s_idx],
-                        &handles,
                     ),
                     record.searched_length as u32,
                 ),

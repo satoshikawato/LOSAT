@@ -17,8 +17,8 @@ use crate::blastinput::app::Program;
 use crate::blastinput::seq_range::Placements;
 use crate::report::record::{HspRecord, QueryNames, RunRecord, SubjectNames, SubjectRecord};
 use crate::report::sam::{
-    database_reference, fasta_sam_id, DatabaseHandles, FoundLetters, SamDocument, SamFinds, SamId,
-    SamKey, SamLetters, SamRow, SamSequence,
+    database_reference, fasta_sam_id, FoundLetters, SamDocument, SamFinds, SamId, SamKey,
+    SamLetters, SamRow, SamSequence,
 };
 use crate::report::shown_bioseq::FoundBioseq;
 
@@ -56,7 +56,6 @@ pub(crate) fn add_blastn_sam<'s>(
         gapped: !ungapped,
         program_type: None,
     };
-    let handles = DatabaseHandles::new(finds.database);
     let mut sam_subjects: Vec<SamSequence<'_>> = Vec::new();
     let mut hsp_records: Vec<HspRecord<'_>> = Vec::new();
     let mut found_subjects: Vec<(usize, &FoundBioseq)> = Vec::new();
@@ -92,7 +91,6 @@ pub(crate) fn add_blastn_sam<'s>(
                         seen,
                         oids,
                         ordinals[s_idx],
-                        &handles,
                     ),
                     0,
                 ),

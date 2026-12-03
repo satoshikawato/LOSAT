@@ -398,7 +398,9 @@ pub(crate) const MATCH_FORMS_ACCESSION: u8 = 0b11;
 pub(crate) const MATCH_FORMS_PDB: u8 = 0b11_1100;
 
 /// What [`ScopeIndex`] finds for an id: one Bioseq (its number), or several, alike (NCBI takes
-/// the better weak match or throws its conflict of TSEs; the callers refuse them).
+/// the better weak match, `IsBetter`, else the later handle, or throws its conflict of TSEs:
+/// `blast_formatter`'s loaded database sequences take NCBI's choice,
+/// `QueryLookups::loaded_sequence`; the other callers refuse them).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Finds {
     One(usize),
@@ -609,6 +611,17 @@ impl ScopeIndex {
     /// only: a weak key (`kind_keys`), in the same store, gives its first Bioseq too.
     pub(crate) fn first_holder(&self, key: u64) -> Option<usize> {
         self.get(key).map(|held| (held >> 1) as usize)
+    }
+
+    /// The first Bioseq that holds `id` itself (an own key, `defline_set::scope_keys`): the least
+    /// of its own keys' first Bioseqs, as `blast_formatter`'s record of the loaded database
+    /// sequences takes the first load of an id that one resolved (`x_IsBetter`).
+    pub(crate) fn first_holding(&self, id: &ParsedSeqId) -> Option<usize> {
+        let mut own = Vec::new();
+        scope_keys(id, &mut own);
+        own.into_iter()
+            .filter_map(|key| self.first_holder(key))
+            .min()
     }
 
     /// What NCBI's scope finds for `id` in this data source: a Bioseq with an id that the scope

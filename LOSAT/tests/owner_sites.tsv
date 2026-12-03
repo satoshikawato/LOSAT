@@ -176,7 +176,7 @@ db-u32	LOSAT/src/blast_formatter/archive.rs	as u32	4	4
 db-u32	LOSAT/src/blast_formatter/archive_out.rs	as i32	3	3	
 db-u32	LOSAT/src/blast_formatter/archive_out.rs	as u32	4	4	
 db-u32	LOSAT/src/blast_formatter/pairwise.rs	as i32	1	1	
-db-u32	LOSAT/src/blast_formatter/pairwise.rs	as u32	9	9	
+db-u32	LOSAT/src/blast_formatter/pairwise.rs	as u32	10	9	feature/rg-ff3-6c (PR 6c of line RG-F3): the key of a database subject's first load in the query's list of subjects (an index in memory, not a database length or position), which the shared subject_read_texts takes as u32
 db-u32	LOSAT/src/blast_formatter/structured.rs	as i32	9	9	
 db-u32	LOSAT/src/blast_formatter/tabular.rs	as u32	3	3	
 db-u32	LOSAT/src/blastdbcheck/volume.rs	as i32	1	1	
@@ -454,14 +454,13 @@ scope	LOSAT/src/algorithm/tblastx/database.rs	lookup	15	10	#1851 scope step 0: s
 scope	LOSAT/src/algorithm/tblastx/database.rs	scope_walk	2	2	
 scope	LOSAT/src/algorithm/tblastx/report.rs	lookup	1	1	
 scope	LOSAT/src/api/batches.rs	lookup	4	4	
-scope	LOSAT/src/blast_formatter/archive_out.rs	scope_walk	1	1	
 scope	LOSAT/src/blast_formatter/organism.rs	lookup	1	1	
 scope	LOSAT/src/blast_formatter/pairwise.rs	lookup	1	1	
 scope	LOSAT/src/blast_formatter/sam_archive.rs	lookup	1	1	
 scope	LOSAT/src/blast_formatter/structured.rs	lookup	4	4	
 scope	LOSAT/src/blast_formatter/structured.rs	query_index_new	5	5	
-scope	LOSAT/src/blast_formatter/tabular.rs	lookup	12	12	
-scope	LOSAT/src/blast_formatter/tabular.rs	scope_index	9	7	#1853 ScopeBioseqs::query_scope_index skips equal repeated query Bioseqs in blast_formatter (c++/src/app/blast/blast_formatter.cpp:150-166, 211-219; LOSAT/src/scope/ does not yet own archive scopes)
+scope	LOSAT/src/blast_formatter/tabular.rs	lookup	27	12	#1854 blast_formatter tabular row/query scope and unresolved local-id checks before LOSAT/src/scope/ lands (c++/src/objmgr/scope_impl.cpp:1769-1785, c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:393-449)
+scope	LOSAT/src/blast_formatter/tabular.rs	scope_index	11	7	#1854 blast_formatter tabular ScopeBioseqs/QueryLookups ScopeIndex fields before LOSAT/src/scope/ lands (c++/src/objmgr/scope_impl.cpp:1769-1785); #1853 ScopeBioseqs::add_query_bioseq skips equal repeated query Bioseqs in blast_formatter (c++/src/app/blast/blast_formatter.cpp:150-166, 211-219; LOSAT/src/scope/ does not yet own archive scopes)
 scope	LOSAT/src/blast_formatter/tabular.rs	scope_walk	1	1	
 scope	LOSAT/src/blastinput/query_batch.rs	lookup	11	11	
 scope	LOSAT/src/blastinput/query_batch.rs	subject_keys	3	2	#1851 scope step 0: GeneratedQueries::held_at_prefetch checks generated finds held at batch prefetch (c++/src/objmgr/scope_impl.cpp:3288-3297)

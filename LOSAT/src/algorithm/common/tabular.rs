@@ -292,6 +292,14 @@ impl<'a> SubjectValues<'a> {
         })
     }
 
+    /// These values with the `sall` ids of `other` (blast_formatter's subject Bioseq whose
+    /// local ids `s_ReplaceLocalId` replaces with another flag for `sall` than for the subject
+    /// id; the `sall` ids of such a record, `ParsedSubject::of_record`, never fail).
+    pub(crate) fn with_all_ids_of(mut self, other: SubjectValues<'a>) -> Self {
+        self.all_ids = other.all_ids;
+        self
+    }
+
     /// The values of the database sequence `oid` without parsed Seq-ids (subject index `index`)
     /// that blast_formatter shows: [`SubjectValues::stored`] of the id that its stored title
     /// `title` gives (`common::database::tabular_subject_id`).

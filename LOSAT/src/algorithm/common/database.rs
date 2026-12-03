@@ -3826,8 +3826,29 @@ impl<'a> HeaderReader<'a> {
         let Some(taxid) = taxid else {
             return SourceTaxname::Unnamed;
         };
+        match self.source_names(taxid) {
+            Ok(Some(names)) => SourceTaxname::of_names(&names),
+            Ok(None) => SourceTaxname::Unnamed,
+            Err(refused) => refused,
+        }
+    }
+
+    /// The names that the taxonomy database gives the taxid `taxid` of a source of a Bioseq of
+    /// the database (`CSeqDBVol::x_GetTaxonomy`'s Org-ref: the title's first source,
+    /// [`HeaderReader::source_taxname`], and each source of the database loader's Bioseq of a
+    /// query location, `blast_formatter::loader_bioseq`); `None` where the reader has no taxonomy
+    /// database. Err: a lookup that NCBI faults on or whose result depends on its memory map, as
+    /// the title's refusal.
+    pub(crate) fn source_names(
+        &self,
+        taxid: i32,
+    ) -> std::result::Result<
+        Option<std::sync::Arc<crate::seqdb::taxdb::SourceNames>>,
+        crate::report::defline::SourceTaxname,
+    > {
+        use crate::report::defline::SourceTaxname;
         let Some(taxdb) = self.taxdb() else {
-            return SourceTaxname::Unnamed;
+            return Ok(None);
         };
         use crate::seqdb::taxdb::TaxLookup;
         let lookup = |messages: &mut Vec<String>| {
@@ -3849,10 +3870,9 @@ impl<'a> HeaderReader<'a> {
             )),
         }
         };
-        match self.source_names.names(taxid, &mut Vec::new(), lookup) {
-            Ok(names) => SourceTaxname::of_names(&names),
-            Err(refused) => refused,
-        }
+        self.source_names
+            .names(taxid, &mut Vec::new(), lookup)
+            .map(Some)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:497-498
@@ -4527,6 +4547,7 @@ pub(crate) fn read_header(
         headers.db.read_header(ordinal),
         ordinal,
         (query, None),
+        false,
         program,
     )
 }
@@ -4548,11 +4569,14 @@ pub(crate) fn holder_lines(
 
 /// [`read_header`] of a sequence that NCBI's data loader loads by the Seq-id `id`, which can be
 /// another definition line's than the Seq-align id of NCBI's search programs
-/// (`ParsedSubject::of_seq_align_id`: blast_formatter's loads by the ids of an archive).
+/// (`ParsedSubject::of_seq_align_id`: blast_formatter's loads by the ids of an archive). With
+/// `mapped`, the loader's map of ids holds `id` for the sequence (`x_GetOid` returns it before the
+/// database's lookup): the lookup is not made, and gives nothing else.
 pub(crate) fn read_header_of_id(
     headers: &HeaderReader<'_>,
     ordinal: u32,
     id: &crate::seqid::ParsedSeqId,
+    mapped: bool,
     program: &str,
 ) -> Result<ReportedHeader> {
     reported_header(
@@ -4560,17 +4584,20 @@ pub(crate) fn read_header_of_id(
         headers.db.read_header(ordinal),
         ordinal,
         (0, Some(id)),
+        mapped,
         program,
     )
 }
 
 /// The `read_header` of the header `header` of the sequence `ordinal` of the database of
-/// `headers`, for the query `query` and the Seq-id of the load (`None`: the Seq-align id).
+/// `headers`, for the query `query` and the Seq-id of the load (`None`: the Seq-align id); `mapped`:
+/// the loader's map of ids gave the sequence, no lookup is made ([`read_header_of_id`]).
 fn reported_header(
     headers: &HeaderReader<'_>,
     header: std::result::Result<crate::seqdb::SequenceHeader, SeqDbError>,
     ordinal: u32,
     (query, id): (usize, Option<&crate::seqid::ParsedSeqId>),
+    mapped: bool,
     program: &str,
 ) -> Result<ReportedHeader> {
     let db = headers.db;
@@ -4590,7 +4617,11 @@ fn reported_header(
             crate::report::db_subject::ParsedSubject::of_seq_align_id(set, id)
                 .map_err(|reason| parsed_refusal(db.oid(ordinal), &reason, program))
                 .map(|subject| {
-                    let resolution = headers.resolution(&subject, ordinal);
+                    let resolution = if mapped {
+                        crate::report::db_subject::ScopeResolution::default()
+                    } else {
+                        headers.resolution(&subject, ordinal)
+                    };
                     ReportedHeader::Parsed(std::sync::Arc::new(
                         database_record(db, subject, ordinal, |taxid| {
                             headers.source_taxname(Some(taxid))
@@ -6709,6 +6740,8 @@ struct PrefetchTexts {
     maps_null: bool,
     /// Whether opening the database writes texts (`TaxDb::open_messages`).
     opening: bool,
+    /// Whether `taxdb.bti` is on the search path and `TaxDb::open` failed (`TaxdbRun::prefetch_texts`).
+    open_failed: bool,
 }
 
 impl PrefetchTexts {
@@ -6729,7 +6762,13 @@ impl PrefetchTexts {
                 .filter(|&taxid| taxid > 0),
             maps_null: taxdb.maps_null(),
             opening: !taxdb.open_messages().is_empty(),
+            open_failed: false,
         }
+    }
+
+    /// Whether an opened taxonomy database has any text or fault to report.
+    fn has_texts(self) -> bool {
+        self.offset_error_taxid.is_some() || self.maps_null || self.opening
     }
 }
 
@@ -7971,7 +8010,8 @@ fn unordered_boundary_misses(held_last: bool, loads: UnorderedLoads) -> (usize, 
 
 impl TaxdbRun {
     /// The run of the application `app` (NCBI's lower-case name), whose posts all carry its
-    /// prefix, also where the search it runs is another program's.
+    /// prefix, also where the search it runs is another program's; an empty `app`, one that sets
+    /// no prefix (blast_formatter), whose posts carry none (`ncbi_exception::post_line`).
     pub(crate) fn running(app: &'static str) -> Self {
         TaxdbRun {
             app: RunPrefix::App(app),
@@ -8325,7 +8365,21 @@ impl TaxdbRun {
     /// such a run shows no query for a database sequence, `SeenRun::shows`), after the batch's
     /// prefetch.
     pub(crate) fn loads_write_texts(&self, db: &SeqDb) -> bool {
-        self.prefetch_texts(db) != PrefetchTexts::default() || self.load_throws(db)
+        self.prefetch_texts(db).has_texts() || self.load_throws(db)
+    }
+
+    /// Whether [`subject_read_texts`] on `db` can write any text or fail: `db` has a UTF8String
+    /// scope load (`db.scope_utf8_loads()`), or `taxdb.bti` is on `db`'s search path and opening
+    /// it fails or yields a non-empty [`PrefetchTexts`].
+    pub(crate) fn subject_reads_can_post(&self, db: &SeqDb) -> bool {
+        if db.scope_utf8_loads() {
+            return true;
+        }
+        if !self.found(db) {
+            return false;
+        }
+        let texts = self.prefetch_texts(db);
+        texts.has_texts() || texts.open_failed
     }
 
     /// The taxonomy database of `db`'s search path opened apart from the run's handle, whose first
@@ -8353,7 +8407,10 @@ impl TaxdbRun {
             };
             // A database that does not open fails at the run's first lookup, through its handle.
             let Ok(taxdb) = crate::seqdb::taxdb::TaxDb::open(search_path) else {
-                return PrefetchTexts::default();
+                return PrefetchTexts {
+                    open_failed: true,
+                    ..PrefetchTexts::default()
+                };
             };
             PrefetchTexts::of(&taxdb)
         })
@@ -8438,7 +8495,8 @@ impl TaxdbRun {
     /// after the batch's prefetch ([`prefetch_messages`]) and before the next batch's: NCBI writes
     /// a batch's rows before it fetches the next batch, and a plural name looks taxid 0 up, which
     /// the prefetch does not, so the run's first lookup can be such a row's. The texts of opening,
-    /// when this call opens the database, are kept for the rows ([`tabular_names`]). Nothing
+    /// when this call opens the database, are kept for the rows ([`tabular_names`]). blast_formatter
+    /// calls it at the first row that looks a name up, after the loads before that row. Nothing
     /// without `taxdb.bti` on the search path.
     pub(crate) fn open_for_rows(&self, db: &SeqDb, program: &str) -> Result<()> {
         if !self.found(db) {

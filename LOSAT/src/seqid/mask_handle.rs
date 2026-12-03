@@ -286,6 +286,47 @@ pub(crate) fn mask_info_key(id: &ParsedSeqId) -> Result<Option<Vec<u8>>, TreeHan
     mask_handle_key(id)
 }
 
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:244-275
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1161-1185
+/// The shared info family of a packed GenBank, EMBL or DDBJ accession (`mask_info_key` for the
+/// three alternatives that share one tree, `handle_tree`): lower-cased prefix (at most 7 bytes),
+/// prefix length, packed digit count and optional version. Fixed-size so callers test whether a
+/// run mixes these three alternatives without heap allocation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct PackedGenbankFamily {
+    prefix: [u8; 7],
+    prefix_len: u8,
+    digits: u8,
+    version: Option<i32>,
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:244-275
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1161-1185
+/// Returns the [`PackedGenbankFamily`] of `id` when `id` is a GenBank, EMBL or DDBJ id whose
+/// accession packs (`textseq_packs`); `None` for every other Seq-id (no other Seq-id can share
+/// a `mask_info_key` across two alternatives).
+pub(crate) fn packed_genbank_family(id: &ParsedSeqId) -> Option<PackedGenbankFamily> {
+    let text = match id {
+        ParsedSeqId::Genbank(text) | ParsedSeqId::Embl(text) | ParsedSeqId::Ddbj(text) => text,
+        _ => return None,
+    };
+    if text.name.is_some() || text.release.is_some() {
+        return None;
+    }
+    let acc = text.accession.as_deref()?;
+    let (prefix_len, digits) = textseq_packed_split(acc)?;
+    let mut prefix = [0u8; 7];
+    for (dst, &src) in prefix.iter_mut().zip(&acc[..prefix_len]) {
+        *dst = src.to_ascii_lowercase();
+    }
+    Some(PackedGenbankFamily {
+        prefix,
+        prefix_len: prefix_len as u8,
+        digits: digits as u8,
+        version: text.version,
+    })
+}
+
 /// The key of a Textseq-id written to `key` (which holds its tree): `false` for one with neither
 /// accession nor name.
 fn textseq_key(id: &ParsedSeqId, text: &TextseqId, key: &mut impl KeySink) -> bool {

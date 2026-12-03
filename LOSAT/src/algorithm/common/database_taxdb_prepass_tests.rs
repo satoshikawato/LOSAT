@@ -2581,6 +2581,7 @@ fn the_search_and_the_readers_refuse_a_null_mapping_whose_last_lookup_faults() {
         offset_error_taxid: None,
         maps_null: true,
         opening: false,
+        open_failed: false,
     };
     let search = TaxdbRun::default();
     // The database stores parsed Seq-ids: each subject with its parsed definition lines.

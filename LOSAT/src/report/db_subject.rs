@@ -3255,6 +3255,16 @@ impl ScopeWalk {
         &mut self,
         subjects: impl IntoIterator<Item = (usize, &'p ParsedSubject)>,
     ) -> std::collections::HashMap<usize, HitLoad> {
+        self.bulk_in_order(subjects).1
+    }
+
+    /// [`ScopeWalk::bulk`] with the keys in the order of NCBI's pass, which is the order in which
+    /// its blobs are loaded (a scope that keeps the loads in order reads it, `blast_formatter`'s
+    /// prefetch).
+    pub fn bulk_in_order<'p>(
+        &mut self,
+        subjects: impl IntoIterator<Item = (usize, &'p ParsedSubject)>,
+    ) -> (Vec<usize>, std::collections::HashMap<usize, HitLoad>) {
         let mut keyed: Vec<BulkEntry<'_>> = subjects
             .into_iter()
             .map(|(key, subject)| {
@@ -3264,7 +3274,8 @@ impl ScopeWalk {
             .collect();
         pass_places(&mut keyed);
         keyed.sort_unstable_by_key(|&(place, _, key, _)| (place, key));
-        self.bulk_sorted(&keyed)
+        let order = keyed.iter().map(|&(_, _, key, _)| key).collect();
+        (order, self.bulk_sorted(&keyed))
     }
 
     /// Non-generic core of [`ScopeWalk::bulk`] over pre-keyed, sorted subjects.

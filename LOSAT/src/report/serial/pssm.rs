@@ -885,7 +885,7 @@ pub fn asn_text_pieces(
     let mut out = Vec::new();
     let mut enc = super::encoder::Traced::new(super::asn_text::AsnTextEncoder::new(&mut out), 0);
     write_document(&mut enc, value, karlin);
-    enc.pieces()
+    enc.pieces().to_vec()
 }
 
 /// `asn_text_written` through `Traced`.

@@ -496,8 +496,13 @@ where
                 // Set when the loop is over, also when it unwinds: the scope
                 // waits for the helpers.
                 let _finish = Finish(ahead);
+                let mut spawned = false;
                 for mut scratch in scratches {
                     scope.spawn(move |_| ahead.work(&mut scratch, compute));
+                    spawned = true;
+                }
+                if spawned {
+                    crate::utils::threading::x_flow_wake();
                 }
                 body()
             });

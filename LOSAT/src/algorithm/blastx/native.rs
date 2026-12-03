@@ -2445,7 +2445,12 @@ pub(super) fn run_query_batches(
                     // The places (`XUnit::places`) scanning at a time: K with the cap, else the
                     // threads, at one place a thread.
                     let (x_bound, x_lookahead, x_max_live, x_max_places) = match x_cap {
-                        Some(k) => (super::search::x_bx_mem::flow_bound(k), 1, k, k),
+                        Some(k) => (
+                            super::search::x_bx_mem::flow_bound(k),
+                            1,
+                            super::search::x_bx_mem::flow_live(k),
+                            k,
+                        ),
                         None => (x_wave, pool.threads(), usize::MAX, pool.threads()),
                     };
                     let x_ahead =
@@ -2466,7 +2471,7 @@ pub(super) fn run_query_batches(
                     &|queries: &[super::input::FastaRecord],
                       layout: Option<&std::sync::Arc<ReaderBatchShape>>| match layout {
                         Some(layout) => prepare_unit(queries, layout, options, search_subjects),
-                        None => prepare_lone_unit(queries, options, false),
+                        None => prepare_lone_unit(queries, options, true),
                     },
                     &|unit: &XUnit, alone: bool, scan_end: &dyn Fn()| {
                         let queries = unit.queries();
@@ -3234,8 +3239,10 @@ fn x_flow(
 
         // Spawns the held units beyond the newest `lookahead` (all of them at the end of the
         // input, then searched alone) while fewer than `max_live` are spawned and unsearched,
-        // and a unit of several places (`XUnit::places`) while its places and those of the
-        // spawned units still scanning are at most `max_places`, or none is scanning: a reader
+        // and a unit (`XUnit::places`: one, or several) while its places and those of the
+        // spawned units still scanning are at most `max_places`, or none is scanning, so that
+        // a unit of one place too waits while `max_places` are scanning (under the cap, `max_live`
+        // counts the units in their batch ends beside the scans, which hold no table): a reader
         // batch searched whole takes the places of the units the split would make of it, so
         // that the letters scanned at a time (each scan holds a lookup table and diagonal tables
         // of its letters) stay those of the split's units (one place each), and one of more
@@ -3253,9 +3260,7 @@ fn x_flow(
                     let mut held = self.held();
                     let keep = if held.ended { 0 } else { self.lookahead };
                     let fits = held.batches.front().is_some_and(|(_, unit)| {
-                        unit.places <= 1
-                            || held.places == 0
-                            || held.places + unit.places <= self.max_places
+                        held.places == 0 || held.places + unit.places <= self.max_places
                     });
                     if !held.stopped
                         && held.batches.len() > keep
@@ -3333,8 +3338,10 @@ fn x_flow(
                 }
                 // The receiver is gone only when the run already ended at an error.
                 let _ = sender.send((index, searched));
+                crate::utils::threading::x_flow_wake();
                 self.release(scope, &sender);
             });
+            crate::utils::threading::x_flow_wake();
         }
     }
     debug_assert!(rayon::current_thread_index().is_some());
@@ -3424,23 +3431,27 @@ fn x_flow(
                     }
                 }
                 let x_t = super::x_timing::lap();
+                let seen = crate::utils::threading::x_flow_seq();
                 if let Some(rayon::Yield::Executed) = rayon::yield_now() {
                     let x_ns = super::x_timing::run(XRun::FlowJobTime, x_t);
                     super::x_timing::run_add(XRun::FlowJobs, 1);
                     super::x_timing::run_add(XRun::Search, x_ns);
                 } else {
                     // No task is pending now: the unwritten batches are searched on other
-                    // threads (each sends its result once). Wait for a result, but look for
-                    // pending work again soon: a batch searched alone hands out parts of its
-                    // search as it goes.
-                    match receiver.recv_timeout(std::time::Duration::from_millis(1)) {
-                        Ok((index, searched)) => {
-                            state.borrow_mut().searched.insert(index, searched);
+                    // threads (each sends its result once). Wait on the flow wakeup signal so
+                    // newly spawned build/scan/prepare work or a finished batch wakes this
+                    // worker immediately instead of polling on a 1 ms timer.
+                    let mut got = None;
+                    crate::utils::threading::x_flow_wait(seen, || {
+                        if let Ok(item) = receiver.try_recv() {
+                            got = Some(item);
+                            true
+                        } else {
+                            false
                         }
-                        Err(mpsc::RecvTimeoutError::Timeout) => {}
-                        Err(mpsc::RecvTimeoutError::Disconnected) => {
-                            unreachable!("the reading thread keeps a sender")
-                        }
+                    });
+                    if let Some((index, searched)) = got {
+                        state.borrow_mut().searched.insert(index, searched);
                     }
                     let x_ns = super::x_timing::run(XRun::FlowBlocked, x_t);
                     super::x_timing::run_add(XRun::Search, x_ns);
@@ -3469,6 +3480,7 @@ fn x_flow(
                             }
                         });
                     }
+                    crate::utils::threading::x_flow_wake();
                 }
                 for unit in units {
                     {

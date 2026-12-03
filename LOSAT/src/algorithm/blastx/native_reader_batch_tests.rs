@@ -137,6 +137,18 @@ fn the_units_results_are_the_reader_batchs() {
 /// it), and the reports are written in the reader's order.
 #[test]
 fn a_unit_gives_back_its_places_when_its_scan_ends() {
+    units_scan_one_at_a_time(4, usize::MAX, 4);
+}
+
+/// The same for units of one place under the capped flow's bounds at K = 1 (`flow_live`: two live,
+/// one place): the places bound the scans (each holds a lookup table) of units of one place too,
+/// and the next unit's scan starts during the batch end of the one before it.
+#[test]
+fn units_of_one_place_scan_one_at_a_time_under_the_cap() {
+    units_scan_one_at_a_time(1, 2, 1);
+}
+
+fn units_scan_one_at_a_time(places: usize, max_live: usize, max_places: usize) {
     use std::sync::{Condvar, Mutex};
     const UNITS: usize = 3;
     let pool = rayon::ThreadPoolBuilder::new()
@@ -159,7 +171,7 @@ fn a_unit_gives_back_its_places_when_its_scan_ends() {
                 batch: std::sync::Arc::new(queries.to_vec()),
                 range: 0..queries.len(),
                 last: true,
-                places: 4,
+                places,
                 prep: None,
             }]
         };
@@ -205,8 +217,8 @@ fn a_unit_gives_back_its_places_when_its_scan_ends() {
         x_flow(
             2 * UNITS,
             0,
-            usize::MAX,
-            4,
+            max_live,
+            max_places,
             None,
             &mut read,
             &split,
@@ -224,4 +236,114 @@ fn a_unit_gives_back_its_places_when_its_scan_ends() {
     result.expect("the flow's run");
     assert_eq!(*written.lock().unwrap(), [0, 1, 2]);
     assert_eq!(started.0.lock().unwrap().0, [0, 1, 2]);
+}
+
+/// Under the capped K = 1 flow bounds (`flow_bound(1) = 4`, `lookahead = 1`, `flow_live(1) = 2`,
+/// `max_places = 1`), many units with ahead preparation and inner pool work keep at most one scan
+/// active at a time, overlap the next unit's scan with the previous unit's batch end, wake the
+/// bounded reader without waiting for a fixed timer, and write every unit in reader order.
+#[test]
+fn capped_k1_flow_overlaps_batch_ends_and_wakes_reader_in_order() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Condvar, Mutex};
+
+    const UNITS: usize = 12;
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(4)
+        .build()
+        .expect("a pool of 4 threads");
+    let batches: Vec<Vec<FastaRecord>> = (0..UNITS)
+        .map(|index| {
+            let mut query = record(30);
+            query.internal_id = index.to_string();
+            vec![query]
+        })
+        .collect();
+    let active_scans = AtomicUsize::new(0);
+    let max_scans = AtomicUsize::new(0);
+    let active_live = AtomicUsize::new(0);
+    let max_live_seen = AtomicUsize::new(0);
+    let started = (Mutex::new(Vec::<usize>::new()), Condvar::new());
+    let written = Mutex::new(Vec::<usize>::new());
+    let result = pool.install(|| {
+        let split = |queries: &[FastaRecord]| {
+            vec![XUnit {
+                batch: std::sync::Arc::new(queries.to_vec()),
+                range: 0..queries.len(),
+                last: true,
+                places: 1,
+                prep: None,
+            }]
+        };
+        let prepare = |_: &[FastaRecord],
+                       _: Option<&std::sync::Arc<ReaderBatchShape>>|
+         -> Result<UnitPrep> { unreachable!("no unit is prepared ahead") };
+        let search = |unit: &XUnit, _alone: bool, scan_end: &dyn Fn()| {
+            let index: usize = unit.batch[0].internal_id.parse().expect("a unit's number");
+            let live_now = active_live.fetch_add(1, Ordering::AcqRel) + 1;
+            max_live_seen.fetch_max(live_now, Ordering::AcqRel);
+            let scans_now = active_scans.fetch_add(1, Ordering::AcqRel) + 1;
+            max_scans.fetch_max(scans_now, Ordering::AcqRel);
+            assert_eq!(scans_now, 1, "unit {index} scanned beside another");
+            // Exercise inner pool work + flow wakeup on every unit.
+            let sums: Vec<usize> = crate::utils::xitems::x_map(8, |i| index + i);
+            assert_eq!(sums.len(), 8);
+            {
+                let (lock, wake) = &started;
+                lock.lock().expect("started").push(index);
+                wake.notify_all();
+            }
+            active_scans.fetch_sub(1, Ordering::AcqRel);
+            scan_end();
+            // Wait for the next unit to enter its scan during this batch end so overlap is proven.
+            if index + 1 < UNITS {
+                let (lock, wake) = &started;
+                let state = lock.lock().expect("started");
+                let (state, waited) = wake
+                    .wait_timeout_while(state, std::time::Duration::from_secs(30), |s| {
+                        !s.contains(&(index + 1))
+                    })
+                    .expect("started");
+                drop(state);
+                assert!(
+                    !waited.timed_out(),
+                    "unit {} waited for batch end of unit {index}",
+                    index + 1
+                );
+            }
+            active_live.fetch_sub(1, Ordering::AcqRel);
+            Ok(unit_results(1, false))
+        };
+        let mut read = |deliver: &mut dyn FnMut(&[FastaRecord]) -> Result<()>,
+                        _: &mut dyn FnMut(&[u8]) -> Result<()>|
+         -> Result<()> {
+            for batch in &batches {
+                deliver(batch)?;
+            }
+            Ok(())
+        };
+        x_flow(
+            super::super::search::x_bx_mem::flow_bound(1),
+            1,
+            super::super::search::x_bx_mem::flow_live(1),
+            1,
+            None,
+            &mut read,
+            &split,
+            &prepare,
+            &search,
+            &mut |batch: &[FastaRecord], _, _, results: Result<Vec<BatchResults>>| {
+                results?;
+                let index = batch[0].internal_id.parse().expect("a unit's number");
+                written.lock().expect("written").push(index);
+                Ok(())
+            },
+            &mut |_: &[u8]| Ok(()),
+        )
+    });
+    result.expect("the flow's run");
+    assert_eq!(max_scans.load(Ordering::Acquire), 1);
+    assert_eq!(max_live_seen.load(Ordering::Acquire), 2);
+    let expected: Vec<usize> = (0..UNITS).collect();
+    assert_eq!(*written.lock().unwrap(), expected);
 }

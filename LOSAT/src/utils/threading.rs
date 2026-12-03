@@ -445,6 +445,97 @@ pub(crate) fn probe_write(message: String) {
         .expect("diagnostic worker log write");
 }
 
+// No NCBI counterpart: scheduling wakeup for a pool worker waiting in `blastx::native::x_flow`.
+// `seq` advances whenever a batch finishes or pool work is spawned; `sleepers` counts threads
+// parked on the condvar, so `x_flow_wake` does one atomic add + load when nobody is sleeping.
+#[cfg(feature = "parallel")]
+mod x_flow_signal {
+    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+    use std::sync::{Condvar, Mutex, PoisonError};
+    use std::time::Duration;
+
+    struct Signal {
+        seq: AtomicU64,
+        sleepers: AtomicUsize,
+        mu: Mutex<()>,
+        cv: Condvar,
+    }
+
+    static SIGNAL: Signal = Signal {
+        seq: AtomicU64::new(0),
+        sleepers: AtomicUsize::new(0),
+        mu: Mutex::new(()),
+        cv: Condvar::new(),
+    };
+
+    const WAIT_SPINS: u32 = 1 << 11;
+    const FALLBACK_TIMEOUT: Duration = Duration::from_millis(5);
+
+    #[inline(always)]
+    pub(super) fn seq() -> u64 {
+        SIGNAL.seq.load(Ordering::Acquire)
+    }
+
+    #[inline(always)]
+    pub(super) fn wake() {
+        SIGNAL.seq.fetch_add(1, Ordering::SeqCst);
+        if SIGNAL.sleepers.load(Ordering::SeqCst) > 0 {
+            let _guard = SIGNAL.mu.lock().unwrap_or_else(PoisonError::into_inner);
+            SIGNAL.cv.notify_all();
+        }
+    }
+
+    pub(super) fn wait(seen: u64, mut has_ready: impl FnMut() -> bool) {
+        for _ in 0..WAIT_SPINS {
+            if SIGNAL.seq.load(Ordering::Acquire) != seen {
+                return;
+            }
+            std::hint::spin_loop();
+        }
+        if has_ready() {
+            return;
+        }
+        struct Sleeper;
+        impl Drop for Sleeper {
+            fn drop(&mut self) {
+                SIGNAL.sleepers.fetch_sub(1, Ordering::SeqCst);
+            }
+        }
+        let guard = SIGNAL.mu.lock().unwrap_or_else(PoisonError::into_inner);
+        SIGNAL.sleepers.fetch_add(1, Ordering::SeqCst);
+        let _sleeper = Sleeper;
+        if SIGNAL.seq.load(Ordering::SeqCst) != seen || has_ready() {
+            return;
+        }
+        let _ = SIGNAL
+            .cv
+            .wait_timeout(guard, FALLBACK_TIMEOUT)
+            .unwrap_or_else(PoisonError::into_inner);
+    }
+}
+
+/// No NCBI counterpart (scheduling only): the current wakeup generation of `x_flow_wake`.
+#[cfg(feature = "parallel")]
+#[inline(always)]
+pub(crate) fn x_flow_seq() -> u64 {
+    x_flow_signal::seq()
+}
+
+/// No NCBI counterpart (scheduling only): wakes any pool worker waiting in `x_flow_wait` after a
+/// batch completes or new pool tasks are spawned.
+#[cfg(feature = "parallel")]
+#[inline(always)]
+pub(crate) fn x_flow_wake() {
+    x_flow_signal::wake();
+}
+
+/// No NCBI counterpart (scheduling only): waits for `x_flow_wake` to advance past `seen` or for
+/// `has_ready` to report an arrived batch result.
+#[cfg(feature = "parallel")]
+pub(crate) fn x_flow_wait(seen: u64, has_ready: impl FnMut() -> bool) {
+    x_flow_signal::wait(seen, has_ready);
+}
+
 #[cfg(test)]
 #[path = "threading_tests.rs"]
 mod tests;

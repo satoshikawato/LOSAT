@@ -28,7 +28,9 @@
 //! the preliminary stage (`SeqDb::x_read_sequence_pooled`: the composition-based redo, the
 //! traceback and the reports' reads again; `X_BYTES` too), TBLASTN's `-db` reads
 //! and, while a `-db` stream is open, its large frames (`X_BYTES` too, `tblastn/x_db_stream.rs`),
-//! and the scratch of the ungapped hits' sort (`blastn` `X_SORT`, its own bound); a buffer that
+//! the scratch of the ungapped hits' sort (`blastn` `X_SORT`, its own bound) and the arenas of
+//! BLASTX's bucket fill, done after each build (`tblastx/lookup/x_clut_direct.rs` `X_BX_ARENAS`,
+//! its own pool with the bound of `X_BYTES`); a buffer that
 //! its thread keeps from one subject to the next (the ungapped hits) is mapped but not pooled,
 //! since idle copies of it would only add to those in use. A worker that keeps its own buffer
 //! below `X_MAPPED_FROM` from one read to the next (the database blocks of BLASTN and BLASTP,

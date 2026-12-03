@@ -111,15 +111,18 @@ fn a_refusal_of_two_queries_with_one_id_stops_the_read_at_its_batch() {
         .unwrap()
         .into_iter()
         .map(|read| FastaRecord {
+            internal_id: "Query_1".to_string(),
             title: read.title,
-            source: read.source,
             sequence: letters.to_vec(),
-            ..record("x", 0)
+            lowercase_masks: Vec::new(),
+            source: read.source,
+            around: None,
+            skipped: None,
         })
         .collect()
     };
     let options = super::super::stage_c_tests::options();
-    let letters = record("x", 300).sequence;
+    let letters = record("x", 300).sequence.clone();
     let first = parsed(&["q1", "q2"], &letters);
     // The second `q1`, with a title that the documents refuse: a repeat, read on.
     let mut repeat = parsed(&["q1"], &letters);
@@ -292,7 +295,7 @@ fn prescan_queries_handles_cross_batch_repeats_and_isolates_subject_id_scope() {
         crate::utils::test_dir::process_id()
     ));
     std::fs::create_dir_all(&dir).unwrap();
-    let seq_a = record("", 300).sequence;
+    let seq_a = record("", 300).sequence.clone();
     let seq_b: Vec<u8> = seq_a
         .iter()
         .map(|&b| if b == b'A' { b'C' } else { b'A' })

@@ -29,6 +29,25 @@ pub struct FastaRecord {
     pub skipped: Option<Box<[SkippedRecord]>>,
 }
 
+impl Drop for FastaRecord {
+    // Keep optional box drops out of the default-path record drop glue: `source`, `around`, and
+    // `skipped` are all `None` on runs without `-parse_deflines`, `-outfmt 11`, or `-query_loc`.
+    #[inline]
+    fn drop(&mut self) {
+        #[cold]
+        #[inline(never)]
+        fn drop_extras(
+            _source: Option<Box<RecordSource>>,
+            _around: Option<Box<LettersAround>>,
+            _skipped: Option<Box<[SkippedRecord]>>,
+        ) {
+        }
+        if self.source.is_some() || self.around.is_some() || self.skipped.is_some() {
+            drop_extras(self.source.take(), self.around.take(), self.skipped.take());
+        }
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:146-155 (cited at
 // `BatchCutter::add`: the batch drops a record whose range starts past its end) after the
 // reader added it to its scope (blast_fasta_input.cpp:395, cited at
@@ -55,6 +74,8 @@ pub struct SkippedRecord {
 impl SkippedRecord {
     /// What NCBI's scope holds of `record`, which the range skips after `kept_before` records of
     /// its batch; `hold`: the record itself too (`held`).
+    #[cold]
+    #[inline(never)]
     pub fn of(record: &FastaRecord, kept_before: usize, hold: bool) -> Self {
         Self {
             internal_id: record.internal_id.clone(),
@@ -319,9 +340,20 @@ impl FastaRecord {
     /// at `seq_range::record_frame`): the record's own (`placement`), or for a query whose ids
     /// repeat an earlier record's (`repeat_query`) the earlier record's (`RepeatQuery::
     /// first_length`). The one producer of it for BLASTX's and RPSTBLASTN's reports.
+    #[inline]
     pub(crate) fn bioseq_length(&self) -> usize {
-        self.repeat_query()
-            .map_or_else(|| self.placement().length, |repeat| repeat.first_length)
+        self.bioseq_length_with(self.placement().length)
+    }
+
+    /// `bioseq_length` reusing an already-computed `placement().length`.
+    #[inline]
+    pub(crate) fn bioseq_length_with(&self, place_length: usize) -> usize {
+        match self.around.as_deref() {
+            Some(around) => around
+                .repeat
+                .map_or(place_length, |repeat| repeat.first_length),
+            None => place_length,
+        }
     }
 
     /// The record's lower-case runs `[left, right]` in the whole record: those of its whole

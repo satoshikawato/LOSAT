@@ -301,7 +301,7 @@ impl MappedRows {
         let place = query.placement();
         // The Bioseq that NCBI's mapper reads for the query's ids: an earlier record's for a
         // repeat of its ids (`FastaRecord::bioseq_length`).
-        let record_length = query.bioseq_length();
+        let record_length = query.bioseq_length_with(place.length);
         let searched = query.sequence.len();
         // The query row's start in the record: `RemapToQueryLoc` moves the row first.
         let start = usize::try_from(

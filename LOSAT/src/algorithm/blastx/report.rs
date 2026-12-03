@@ -124,9 +124,10 @@ pub(crate) fn alignment(
     hsp: &Hsp,
     subject: &FastaRecord,
     query_record: &FastaRecord,
+    query_place: (usize, usize),
     code: &crate::utils::genetic_code::GeneticCode,
 ) -> Result<DisplayAlignment> {
-    Ok(display_alignment(hsp, subject, query_record, code, None)?.0)
+    Ok(display_alignment(hsp, subject, query_record, query_place, code, None)?.0)
 }
 
 /// `alignment` and the counts of its rows (`RowCounts`), the positives by `matrix` (the
@@ -135,21 +136,23 @@ pub(crate) fn counted_alignment(
     hsp: &Hsp,
     subject: &FastaRecord,
     query_record: &FastaRecord,
+    query_place: (usize, usize),
     code: &crate::utils::genetic_code::GeneticCode,
     matrix: crate::config::ScoringMatrix,
 ) -> Result<(DisplayAlignment, RowCounts)> {
-    display_alignment(hsp, subject, query_record, code, Some(matrix))
+    display_alignment(hsp, subject, query_record, query_place, code, Some(matrix))
 }
 
 /// The display alignment of `alignment`, with the counts of its rows where `counts` gives the
 /// matrix (`counted_alignment`; none, zeros that `alignment` drops, otherwise). One function out
 /// of line for both, as before the counts were split off (no NCBI counterpart: code placement
-/// only).
+/// only). `query_place` is `(offset, bioseq_length)`, computed once per query by the caller.
 #[inline(never)]
 fn display_alignment(
     hsp: &Hsp,
     subject: &FastaRecord,
     query_record: &FastaRecord,
+    query_place: (usize, usize),
     code: &crate::utils::genetic_code::GeneticCode,
     counts: Option<crate::config::ScoringMatrix>,
 ) -> Result<(DisplayAlignment, RowCounts)> {
@@ -209,10 +212,7 @@ fn display_alignment(
     // `seq_range::record_frame`).
     // A query whose ids repeat an earlier record's: in the length of that record, whose Bioseq
     // NCBI's scope finds (`FastaRecord::bioseq_length`).
-    let (offset, record_length) = (
-        query_record.placement().offset,
-        query_record.bioseq_length(),
-    );
+    let (offset, record_length) = query_place;
     let frame = if offset == 0 && record_length == query_length {
         raw.frame
     } else {
@@ -791,6 +791,7 @@ fn write_pairwise(
     // The texts of the subjects that each query's report reads one by one, which the writer
     // places where it reads each (`ShownSubjects::query_reads`).
     let mut reads = Vec::new();
+    let repeats = crate::blastinput::query_batch::repeat_slice_from(query_scopes);
     for batch in batches {
         for qidx in 0..batch.queries.len() {
             let absolute = batch.query_ordinal + qidx;
@@ -798,8 +799,13 @@ fn write_pairwise(
             let first = (qidx * 6..qidx * 6 + 6).find(|&c| batch.parameters[c].valid);
             let stat = first.map(|c| &batch.parameters[c]);
             // A query read past its earlier record (`RepeatQuery`; the scopes number the
-            // batch's queries as `queries`).
-            let past_first = query_scopes.and_then(|scopes| scopes.repeat(absolute));
+            // batch's queries as `queries`), looked up only when the run has repeats.
+            let past_first = repeats.get(absolute);
+            let query_length = if repeats.is_empty() {
+                query.placement().length
+            } else {
+                query.bioseq_length()
+            };
             qinfo.push(BlastpPairwiseQuery {
                 // The footer's Karlin blocks (`write_translated_query_footer`).
                 valid: first.is_some(),
@@ -809,7 +815,7 @@ fn write_pairwise(
                 query_name: query.query_line().into_owned(),
                 // The query record's length, also with `-query_loc`; of the earlier record whose
                 // Bioseq the scope finds for a query read past it.
-                query_length: query.bioseq_length(),
+                query_length,
                 ungapped_karlin: stat.map_or(batch.parameters[qidx * 6].ungapped, |p| p.ungapped),
                 effective_search_space: stat.map_or(0, |p| p.search_space),
             });
@@ -1115,6 +1121,12 @@ pub(super) fn pairwise_hits(
         for (qidx, lists) in batch.queries.iter().enumerate() {
             let absolute = batch.query_ordinal + qidx;
             let query = &queries[absolute];
+            // Computed once per query so HSPs reuse both the `-query_loc` offset and the Bioseq
+            // length without per-HSP lookups.
+            let query_place = {
+                let place = query.placement();
+                (place.offset, query.bioseq_length_with(place.length))
+            };
             // The query's masks (as the query-anchored reports read them), by frame.
             let query_masks = if lists.is_empty() {
                 Vec::new()
@@ -1134,8 +1146,14 @@ pub(super) fn pairwise_hits(
                     if !has_seqalign(hsp, options.gapped) {
                         continue;
                     }
-                    let (a, counts) =
-                        counted_alignment(hsp, subject, query, &code, options.scoring)?;
+                    let (a, counts) = counted_alignment(
+                        hsp,
+                        subject,
+                        query,
+                        query_place,
+                        &code,
+                        options.scoring,
+                    )?;
                     let raw = &hsp.hsp;
                     // The report's hit is the HSP's Seq-align, so its offsets end where the
                     // Seq-align does (`Hsp::seqalign_ends`); their one reader here is
@@ -1156,7 +1174,7 @@ pub(super) fn pairwise_hits(
                         num_ident: counts.identity,
                         query_frame: i32::from(a.frame),
                         // The Bioseq's, which the frame is read in.
-                        query_length: query.bioseq_length(),
+                        query_length: query_place.1,
                         q_idx: u32::try_from(absolute)?,
                         s_idx: u32::try_from(list.oid)?,
                         raw_score: raw.score,
@@ -1572,7 +1590,26 @@ pub(crate) fn write_epilog(
 /// for every query, this one too, and it stays first: its id is below the query's, and the last
 /// sort of the query's messages, where the batch's search is skipped, meets it after the query's
 /// own message (`TSearchMessages::Combine`; `CSearchMessage::operator<` orders by any field).
+#[inline]
 pub(super) fn query_warning(
+    options: &ResolvedOptions,
+    query: &FastaRecord,
+    search_skipped: bool,
+    past_first: Option<crate::blastinput::query_batch::RepeatQuery>,
+) -> Vec<u8> {
+    if !query.sequence.is_empty()
+        && !search_skipped
+        && !options.filtered_empty
+        && past_first.is_none()
+    {
+        return Vec::new();
+    }
+    query_warning_cold(options, query, search_skipped, past_first)
+}
+
+#[cold]
+#[inline(never)]
+fn query_warning_cold(
     options: &ResolvedOptions,
     query: &FastaRecord,
     search_skipped: bool,

@@ -243,6 +243,8 @@ pub(super) fn observe_query_stats(
 /// `report::query_warning`): the Karlin-Altschul message of a batch NCBI did not search, and
 /// the message of a record without letters, or in its place that of a query whose set-up read
 /// passes its earlier record's end (`past_first`, `query_batch::RepeatQuery::message`).
+#[cold]
+#[inline(never)]
 fn query_messages(
     query: &FastaRecord,
     past_first: Option<crate::blastinput::query_batch::RepeatQuery>,
@@ -1112,13 +1114,10 @@ impl<S: Write> Write for HeldFormatWriter<S> {
 /// The `QueryText` of a query, refused as the writer refuses it. `search_skipped`: NCBI did not
 /// search the query's batch (its message then carries the query's id, made of its title).
 /// `labelled`: no written result shows the query's names (`query_batch::names_unshown_in`), so it
-/// has its message alone (`names::labelled_query_text`). `past_first`: the query's set-up read
-/// passes its earlier record's end (`query_messages`).
-#[allow(clippy::too_many_arguments)]
+/// has its message alone (`names::labelled_query_text`).
 fn query_text(
     program: &str,
     query: &FastaRecord,
-    past_first: Option<crate::blastinput::query_batch::RepeatQuery>,
     search_skipped: bool,
     filtered_empty: bool,
     has_hits: bool,
@@ -1126,16 +1125,47 @@ fn query_text(
     labelled: bool,
 ) -> Result<QueryText> {
     // RPSTBLASTN's results of several volumes keep no warning (`report::query_warning`).
+    let messages =
+        if merged_volumes || (!search_skipped && !filtered_empty && !query.sequence.is_empty()) {
+            Vec::new()
+        } else {
+            query_messages(query, None, search_skipped, filtered_empty)
+        };
+    query_text_with_messages(program, query, &messages, has_hits, labelled)
+}
+
+/// `query_text` for a query whose ids repeat an earlier record's (`past_first`, whose set-up read
+/// may pass that record's end, `query_messages`), kept out of the default no-repeat path.
+#[cold]
+#[inline(never)]
+fn query_text_repeat(
+    program: &str,
+    query: &FastaRecord,
+    past_first: crate::blastinput::query_batch::RepeatQuery,
+    flags: (bool, bool, bool, bool, bool),
+) -> Result<QueryText> {
+    let (search_skipped, filtered_empty, has_hits, merged_volumes, labelled) = flags;
     let messages = if merged_volumes {
         Vec::new()
     } else {
-        query_messages(query, past_first, search_skipped, filtered_empty)
+        query_messages(query, Some(past_first), search_skipped, filtered_empty)
     };
+    query_text_with_messages(program, query, &messages, has_hits, labelled)
+}
+
+#[inline(always)]
+fn query_text_with_messages(
+    program: &str,
+    query: &FastaRecord,
+    messages: &[String],
+    has_hits: bool,
+    labelled: bool,
+) -> Result<QueryText> {
     if labelled {
         return Ok(names::labelled_query_text(
             query.warning_id(),
             &query.title,
-            &messages,
+            messages,
             has_hits,
         ));
     }
@@ -1146,7 +1176,7 @@ fn query_text(
         query.believed(),
         &query.title,
         false,
-        &messages,
+        messages,
         has_hits,
     )
     .map_err(|error| anyhow::Error::new(XmlRefusal(error.to_string())))
@@ -1328,23 +1358,21 @@ pub(super) fn scan_queries(
             written += batch.len();
             return Ok(());
         }
+        let scopes = query_scopes.as_ref();
+        let repeats = crate::blastinput::query_batch::repeat_slice(scopes);
         for (index, query) in batch.iter().enumerate() {
-            let show = crate::blastinput::query_batch::QueryScopes::xml_show(
-                query_scopes.as_ref(),
-                written + index,
-            );
+            let show = match scopes {
+                Some(_) => {
+                    crate::blastinput::query_batch::QueryScopes::xml_show(scopes, written + index)
+                }
+                None => crate::blastinput::query_batch::XmlShow::default(),
+            };
             // Check the record whose title this result actually shows: a result that joins a held
             // report shows the held report's lead, not its own record; one with a batch label
             // shows that earlier record of the batch when this result is written.
             let check = if holds_back && show.joins_held {
                 Ok(())
-            } else if show.label.is_none()
-                && crate::blastinput::query_batch::QueryScopes::repeat(
-                    query_scopes.as_ref(),
-                    written + index,
-                )
-                .is_some()
-            {
+            } else if show.label.is_none() && repeats.get(written + index).is_some() {
                 // A query read past its earlier record shows that record's title
                 // (`RepeatQuery`), which the batch does not hold (an earlier batch's record,
                 // checked by its own result, or one that `-query_loc` skips).
@@ -1354,7 +1382,6 @@ pub(super) fn scan_queries(
                 query_text(
                     options.program().refusal,
                     shown,
-                    None,
                     false,
                     false,
                     true,
@@ -1629,6 +1656,7 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
     // (`TrimSeqAlign` counts following Seq-aligns of matching subject ids as one, as
     // `PruneSeqalign`): RPSTBLASTN's merged lists of several volumes, cut once per query
     // (`BatchResults::shown_lists`); every list otherwise.
+    let repeats = crate::blastinput::query_batch::repeat_slice_from(query_scopes);
     'batches: for batch in batches {
         for qidx in 0..batch.queries.len() {
             if texts.len() == reports {
@@ -1637,23 +1665,38 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
             let lists = batch.shown_lists(qidx, options);
             let query = &queries[batch.query_ordinal + qidx];
             let has_hits = lists.iter().any(|list| reported(list, options.gapped));
-            texts.push(query_text(
-                options.program().refusal,
-                query,
-                // A query read past its earlier record (`RepeatQuery`; the scopes number the
-                // batch's queries as `queries`).
-                query_scopes.and_then(|scopes| scopes.repeat(batch.query_ordinal + qidx)),
-                batch.search_skipped,
-                options.filtered_empty,
-                has_hits,
-                options.merged_volumes(),
-                crate::blastinput::query_batch::names_unshown_in(
-                    query_scopes,
-                    reports,
-                    document.holds_back(),
-                    batch.query_ordinal + qidx,
-                ),
-            )?);
+            let labelled = crate::blastinput::query_batch::names_unshown_in(
+                query_scopes,
+                reports,
+                document.holds_back(),
+                batch.query_ordinal + qidx,
+            );
+            // A query read past its earlier record (`RepeatQuery`; the scopes number the batch's
+            // queries as `queries`), looked up only when the run has repeats.
+            let text = match repeats.get(batch.query_ordinal + qidx) {
+                Some(past_first) => query_text_repeat(
+                    options.program().refusal,
+                    query,
+                    past_first,
+                    (
+                        batch.search_skipped,
+                        options.filtered_empty,
+                        has_hits,
+                        options.merged_volumes(),
+                        labelled,
+                    ),
+                )?,
+                None => query_text(
+                    options.program().refusal,
+                    query,
+                    batch.search_skipped,
+                    options.filtered_empty,
+                    has_hits,
+                    options.merged_volumes(),
+                    labelled,
+                )?,
+            };
+            texts.push(text);
             for list in lists.iter().filter(|list| reported(list, options.gapped)) {
                 if let std::collections::hash_map::Entry::Vacant(slot) =
                     subject_cache.entry(list.oid)
@@ -1726,6 +1769,11 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
             // A record cut to `-query_loc`: `query-len` is the interval's, the coordinates and
             // frames the record's (`RemapToQueryLoc`, `report::alignment`).
             let place = query.placement();
+            let query_bioseq_len = if repeats.is_empty() {
+                place.length
+            } else {
+                query.bioseq_length_with(place.length)
+            } as i32;
             let masks = query_masks(batch, qidx, query);
             let xml_query = XmlQuery {
                 id: label_text.query_id(queries[label].internal_id.as_bytes()),
@@ -1852,7 +1900,7 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
                                         plus,
                                         query_from,
                                         query_to,
-                                        query.bioseq_length() as i32,
+                                        query_bioseq_len,
                                     ),
                                     hit_frame: 0,
                                     qrow: &qrow,

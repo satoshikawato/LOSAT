@@ -2299,18 +2299,25 @@ impl QueryScopes {
         }
     }
 
+    #[cold]
+    #[inline(never)]
+    fn find_repeat(&self, query: usize) -> Option<RepeatQuery> {
+        self.repeats
+            .binary_search_by_key(&query, |&(searched, _)| searched)
+            .ok()
+            .map(|at| self.repeats[at].1)
+    }
+
     /// Whether the searched query `query` of the batches added repeats an earlier record's ids in
     /// a batch that NCBI searches (`RepeatQuery`; `scopes`: the run's scopes, `None` without
     /// `-parse_deflines`).
+    #[inline]
     pub(crate) fn repeat(scopes: Option<&Self>, query: usize) -> Option<RepeatQuery> {
-        let repeats = &scopes?.repeats;
-        if repeats.is_empty() {
+        let scopes = scopes?;
+        if scopes.repeats.is_empty() {
             return None;
         }
-        repeats
-            .binary_search_by_key(&query, |&(searched, _)| searched)
-            .ok()
-            .map(|at| repeats[at].1)
+        scopes.find_repeat(query)
     }
 
     /// Whether a later batch's query can repeat the ids of an earlier batch's record that the
@@ -2756,8 +2763,71 @@ impl<'a> QueryScopesFrom<'a> {
     }
 
     /// `QueryScopes::repeat` of the call's query `query`.
+    #[inline]
     pub(crate) fn repeat(&self, query: usize) -> Option<RepeatQuery> {
         QueryScopes::repeat(Some(self.scopes), self.first + query)
+    }
+}
+
+/// Borrowed slice of repeated queries for a call (`repeat_slice`, `repeat_slice_from`):
+/// empty on runs without repeats so output loops hoist `!repeats.is_empty()` outside query loops.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RepeatSlice<'a> {
+    repeats: &'a [(usize, RepeatQuery)],
+    first: usize,
+}
+
+impl<'a> RepeatSlice<'a> {
+    pub(crate) const EMPTY: Self = Self {
+        repeats: &[],
+        first: 0,
+    };
+
+    #[inline]
+    pub(crate) fn is_empty(self) -> bool {
+        self.repeats.is_empty()
+    }
+
+    #[inline]
+    pub(crate) fn get(self, query: usize) -> Option<RepeatQuery> {
+        if self.repeats.is_empty() {
+            return None;
+        }
+        self.binary_search_repeat(self.first + query)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn binary_search_repeat(self, query: usize) -> Option<RepeatQuery> {
+        self.repeats
+            .binary_search_by_key(&query, |&(searched, _)| searched)
+            .ok()
+            .map(|at| self.repeats[at].1)
+    }
+}
+
+/// Borrowed slice of repeated queries of `scopes` (`None` without `-parse_deflines`).
+#[inline]
+pub(crate) fn repeat_slice(scopes: Option<&QueryScopes>) -> RepeatSlice<'_> {
+    match scopes {
+        Some(scopes) => RepeatSlice {
+            repeats: &scopes.repeats,
+            first: 0,
+        },
+        None => RepeatSlice::EMPTY,
+    }
+}
+
+/// Borrowed slice of repeated queries for a call's `QueryScopesFrom` (`None` without
+/// `-parse_deflines`).
+#[inline]
+pub(crate) fn repeat_slice_from(scopes: Option<QueryScopesFrom<'_>>) -> RepeatSlice<'_> {
+    match scopes {
+        Some(scopes) => RepeatSlice {
+            repeats: &scopes.scopes.repeats,
+            first: scopes.first,
+        },
+        None => RepeatSlice::EMPTY,
     }
 }
 

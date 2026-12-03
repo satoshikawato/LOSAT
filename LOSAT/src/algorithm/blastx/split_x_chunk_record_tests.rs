@@ -139,7 +139,7 @@ fn a_cut_records_chunks_restrict_the_runs_in_the_record() {
     whole.lowercase_masks.remove(0);
     let plain: Vec<_> = [(9_705, 19_707), (29_000, 30_000)]
         .iter()
-        .map(|&(start, end)| x_chunk_record(&whole, start, end).lowercase_masks)
+        .map(|&(start, end)| x_chunk_record(&whole, start, end).lowercase_masks.clone())
         .collect();
     let whole = cut_whole(whole, 2_500, 3);
     let mut runs_cut_only = whole.clone();

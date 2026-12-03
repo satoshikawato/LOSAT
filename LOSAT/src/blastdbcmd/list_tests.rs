@@ -46,7 +46,7 @@ fn the_opening_letters_are_the_ones_write_line_reads_from_the_database() {
     };
     for kind in (0..=u8::MAX).filter(|&kind| kind != b'%') {
         let format = ListFormat::parse(&[b'%', kind]).unwrap();
-        let line = write_line(&format, &db, &path);
+        let line = write_line(&format, &db, &path, &mut None);
         match letter_opens(kind) {
             Some(false) => assert!(line.is_ok(), "%{}", kind as char),
             Some(true) => assert!(

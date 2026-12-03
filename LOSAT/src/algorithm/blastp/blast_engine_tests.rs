@@ -543,7 +543,6 @@ fn make_blastp_args() -> BlastpArgs {
         sum_stats: false,
         first_query_ordinal: 0,
         scope_refusal: None,
-        scope_repeats: Vec::new(),
         psiblast_pssm: None,
         formatting: Default::default(),
         rps: None,

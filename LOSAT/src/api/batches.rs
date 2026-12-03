@@ -29,8 +29,7 @@ use super::view::{self, QueryHits};
 use crate::algorithm::blastn::blast_engine::QueryBatchSizes;
 use crate::blastinput::app::query_batch_size;
 use crate::blastinput::fasta_reader::FastaRecord;
-use crate::blastinput::query_batch::ScopeRefusal;
-use crate::blastinput::query_batch::{BatchCount, LoopBatchSizes};
+use crate::blastinput::query_batch::{BatchCount, BatchScope, LoopBatchSizes, ScopeRefusal};
 use crate::blastinput::seq_range::{record_interval, RecordInterval};
 use crate::cli::Commands;
 use crate::report::blast_xml::XmlStats;
@@ -546,34 +545,34 @@ impl Batches<'_> {
                 ..self.inputs
             },
         };
+        let batch_scope = match scope_refusal {
+            Some(refusal) => Some(BatchScope::Refusal(refusal)),
+            None if !scope_repeats.is_empty() => Some(BatchScope::Repeats(scope_repeats)),
+            None => None,
+        };
         match &mut command {
             Commands::Blastn(args) => {
                 args.one_query_batch = true;
                 args.first_query_ordinal = range.start;
-                args.scope_refusal = scope_refusal;
-                args.scope_repeats = scope_repeats;
+                args.scope_refusal = batch_scope;
             }
             Commands::Blastp(args) => {
                 args.first_query_ordinal = range.start;
-                args.scope_refusal = scope_refusal;
-                args.scope_repeats = scope_repeats;
+                args.scope_refusal = batch_scope;
             }
             Commands::Tblastn(args) => {
                 args.first_query_ordinal = range.start;
-                args.scope_refusal = scope_refusal;
-                args.scope_repeats = scope_repeats;
+                args.scope_refusal = batch_scope;
             }
             Commands::Tblastx(args) => {
                 args.one_query_batch = true;
                 args.first_query_ordinal = range.start;
-                args.scope_refusal = scope_refusal;
-                args.scope_repeats = scope_repeats;
+                args.scope_refusal = batch_scope;
             }
             Commands::Psiblast(args) => {
                 use crate::algorithm::psiblast::pssm::PssmCheckScope;
                 args.first_query_ordinal = range.start;
-                args.scope_refusal = scope_refusal;
-                args.scope_repeats = scope_repeats;
+                args.scope_refusal = batch_scope;
                 args.pssm_versions = self.pssm_versions.clone();
                 // The command line checks the PSSM files of all its queries before its first
                 // byte: the first batch checks the run's, where the command line does.
@@ -589,8 +588,7 @@ impl Batches<'_> {
             // call comes after others (`common::database::TaxdbRun::note_calls_before`).
             Commands::Blastx(args) => {
                 args.first_query_ordinal = range.start;
-                args.scope_refusal = scope_refusal;
-                args.scope_repeats = scope_repeats;
+                args.scope_refusal = batch_scope;
             }
             // rpsblast and rpstblastn are refused by `Program::parse`.
             Commands::Rpsblast(_)

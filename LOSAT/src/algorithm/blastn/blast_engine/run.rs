@@ -8513,7 +8513,7 @@ fn blastn_query_scopes(
     })
     .map(|scopes| {
         scopes
-            .with_batch_scope(args.scope_refusal.clone(), args.scope_repeats.clone())
+            .with_batch_scope(args.scope_refusal.clone())
             .with_query_range(query_range)
             .with_strand(QueryStrand::from_option(&args.strand))
             .with_query_masks(args.query_masks())

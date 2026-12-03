@@ -150,10 +150,7 @@ pub struct DeltablastArgs {
     /// of its own (`api::run_batches`): the call's add of its batch gives it, so that the batch
     /// stops in the command line's form (line WQA D10 round 5, 2026-11-20). `None` on the command
     /// line. Not a public option.
-    pub(crate) scope_refusal: Option<crate::blastinput::query_batch::ScopeRefusal>,
-    /// Pre-applied query repeats for a single-batch library call (`api::run_batches`,
-    /// `QueryScopes::with_batch_repeats`). Empty on the command line. Not a public option.
-    pub(crate) scope_repeats: Vec<(usize, crate::blastinput::query_batch::RepeatQuery)>,
+    pub(crate) scope_refusal: Option<crate::blastinput::query_batch::BatchScope>,
     /// The run's numbers of the files of `-save_each_pssm` (`pssm::PssmVersions`, NCBI's
     /// `CAutoOutputFileReset` of the run): a command line's run makes them; the library's query
     /// batches, each a call of its own, share the run's (`api::batches`).
@@ -230,7 +227,6 @@ impl DeltablastArgs {
             save_each_pssm: args.flag("save_each_pssm"),
             first_query_ordinal: Default::default(),
             scope_refusal: Default::default(),
-            scope_repeats: Default::default(),
             pssm_versions: Default::default(),
             pssm_check: Default::default(),
             domain_inclusion_ethresh: args.option_or_default("domain_inclusion_ethresh")?,
@@ -321,7 +317,6 @@ impl DeltablastArgs {
             phi_pattern: None,
             first_query_ordinal: self.first_query_ordinal,
             scope_refusal: self.scope_refusal,
-            scope_repeats: self.scope_repeats,
             pssm_versions: self.pssm_versions,
             pssm_check: self.pssm_check,
         };

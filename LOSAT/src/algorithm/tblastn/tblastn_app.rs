@@ -1939,7 +1939,7 @@ fn tblastn_query_scopes(
     )
     .map(|scopes| {
         scopes
-            .with_batch_scope(args.scope_refusal.clone(), args.scope_repeats.clone())
+            .with_batch_scope(args.scope_refusal.clone())
             .with_query_range(resolved.query_range)
             .with_xml_matrix_failure(super::stage_e_report::xml_matrix_failure(
                 &outputs.formats,

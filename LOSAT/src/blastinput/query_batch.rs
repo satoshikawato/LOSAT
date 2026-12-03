@@ -2031,6 +2031,15 @@ pub(crate) fn refused_batch_error(
     }
 }
 
+/// Single-batch library hand-off (`api::run_batches`): either a batch refusal (`Refusal`) or
+/// pre-applied repeats (`Repeats`, including repeats referencing an earlier batch whose views are
+/// already set on the batch's records).
+#[derive(Clone, Debug)]
+pub(crate) enum BatchScope {
+    Refusal(ScopeRefusal),
+    Repeats(Vec<(usize, RepeatQuery)>),
+}
+
 impl QueryScopes {
     /// No scope yet: the batches add theirs (`add_batch`).
     pub(crate) fn new(span: QueryScopeSpan, program: &'static str) -> Self {
@@ -2086,22 +2095,21 @@ impl QueryScopes {
         self
     }
 
-    /// Single-batch library hand-off (`api::run_batches`): attaches either a batch `refusal`
-    /// (`ScopeRefusal`) or pre-applied `repeats` (including repeats referencing an earlier batch
-    /// outside the single-batch call, whose views are already set on the batch's records).
-    pub(crate) fn with_batch_scope(
-        mut self,
-        refusal: Option<ScopeRefusal>,
-        repeats: Vec<(usize, RepeatQuery)>,
-    ) -> Self {
-        self.refusals_ahead = refusal
-            .map(|refusal| (0, refusal.into()))
-            .into_iter()
-            .collect();
-        if !repeats.is_empty() {
-            self.repeats = repeats;
-            self.views_applied = true;
-            self.read_ahead = true;
+    /// Single-batch library hand-off (`api::run_batches`): attaches either a batch refusal
+    /// (`BatchScope::Refusal`) or pre-applied repeats (`BatchScope::Repeats`, including repeats
+    /// referencing an earlier batch outside the single-batch call, whose views are already set on
+    /// the batch's records).
+    pub(crate) fn with_batch_scope(mut self, scope: Option<BatchScope>) -> Self {
+        match scope {
+            Some(BatchScope::Refusal(refusal)) => {
+                self.refusals_ahead = std::iter::once((0, refusal.into())).collect();
+            }
+            Some(BatchScope::Repeats(repeats)) if !repeats.is_empty() => {
+                self.repeats = repeats;
+                self.views_applied = true;
+                self.read_ahead = true;
+            }
+            Some(BatchScope::Repeats(_)) | None => {}
         }
         self
     }

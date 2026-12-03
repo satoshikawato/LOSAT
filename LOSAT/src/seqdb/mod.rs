@@ -382,6 +382,12 @@ impl std::fmt::Display for SeqDbError {
     }
 }
 
+/// The text of LOSAT's refusal of an id list or alias filter over a database with a volume of
+/// 2^31 sequences or more where NCBI BLAST+ 2.17.0 crashes, runs out of memory, or writes outside
+/// its OID bit set (`PD-LOSAT-NCBI-DEFECTS`, rule 3).
+pub(crate) const NEGATIVE_OID_LIST_REFUSAL: &str = "an id list or alias filter over a database \
+    with a volume of 2^31 sequences or more reaches a negative OID or goes outside the OID bit set";
+
 /// The end of the text of LOSAT's refusal of a database file that NCBI BLAST+ crashes on where it
 /// reads it ([`SeqDbError::NcbiCrashes`]).
 pub const NCBI_CRASHES_ON_IT: &str = "(NCBI crashes on it)";
@@ -1276,6 +1282,41 @@ pub struct SeqLocation {
     id: u32,
 }
 
+impl SeqLocation {
+    /// The header record at this place.
+    pub(crate) fn record(self) -> VolumeRecord {
+        VolumeRecord {
+            volume: u32::try_from(self.volume).expect("a database of fewer than 2^32 volumes"),
+            vol_oid: self.vol_oid,
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2768-2770
+/// One record of a volume, by its volume and its OID in the volume, as NCBI's volume reads it:
+/// also where no OID of the database names it (a volume beside a count of 2^32 - 1, line RG
+/// item T8m-MIX: `VolumeRange::locals`) or where a list or the alias files' ranges leave its OID
+/// out. An id lookup's version check of an accession reads the header of every candidate that
+/// the volume's ISAM gives (`x_CheckVersions`), so NCBI's warning of a UTF8String read there
+/// names such a record's member (`SeqDb::record_utf8_string_path`). In 8 bytes: a subject's
+/// `report::db_subject::ScopeResolution` holds one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VolumeRecord {
+    volume: u32,
+    vol_oid: u32,
+}
+
+impl VolumeRecord {
+    /// The record of OID `oid` of a test's database of one volume.
+    #[cfg(test)]
+    pub(crate) fn of_one_volume(oid: u32) -> Self {
+        VolumeRecord {
+            volume: 0,
+            vol_oid: oid,
+        }
+    }
+}
+
 /// A database resolved with only the headers of its volumes read
 /// ([`SeqDb::locate_one_name_metadata`]).
 #[derive(Debug)]
@@ -1407,13 +1448,151 @@ struct ListedTree {
     names: Vec<Vec<u8>>,
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvolset.hpp:97-101
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvolset.hpp:245-275
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvolset.hpp:556-562
+// NCBI gives each volume the OIDs `[start, start + count)` of `int`s, `start` the sum of the
+// counts of the volumes before it (`OIDStart`), and iterates the OIDs `0..` the sum of every
+// count (the last volume's `OIDEnd`). A count of 2^31 or more is negative as NCBI's `int`: its
+// volume holds no OID and the volumes after it start that much lower, so that a volume can hold
+// fewer OIDs than its sequences, at either end, and the sum can be 0 or less (no OID; line RG
+// items T8m and T8m-MIX). Where no two of the ranges share an OID inside the iteration, every
+// OID is in one range (`VolumeRange::partition`).
+/// The OIDs of one volume as NCBI's volume set gives them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct VolumeRange {
+    /// NCBI's `OIDStart`: the OID of the volume's local OID `l` is `start + l`, which NCBI's id
+    /// lookups compute for any `l` the volume's files give (`VolumeRange::found_oid`).
+    start: i32,
+    /// The OIDs of the volume that the iteration reaches, `first..end`: its range inside the
+    /// iteration; an empty one sits at the end of the volumes before it.
+    first: u32,
+    end: u32,
+    /// The local OID of `first`, `first - start` (0 for an empty range): the volume's local
+    /// OIDs `skip..` are its OIDs `first..` (`VolumeRange::locals`).
+    skip: u32,
+}
+
+impl VolumeRange {
+    /// The ranges of the volumes of NCBI's counts `counts` (each partial sum an `int`), whose
+    /// OIDs run from 0 to the last one's end. `Err(at)` names the volume whose range shares an OID
+    /// with the range of a volume before it inside the iteration.
+    fn partition(counts: &[i32]) -> Result<Vec<Self>, usize> {
+        let starts: Vec<i64> = counts
+            .iter()
+            .scan(0i64, |sum, &count| {
+                let start = *sum;
+                *sum += i64::from(count);
+                Some(start)
+            })
+            .collect();
+        let bound = (counts.iter().map(|&count| i64::from(count)).sum::<i64>()).max(0);
+        let mut ranges = Vec::with_capacity(counts.len());
+        let mut reached = 0i64;
+        for (at, (&start, &count)) in starts.iter().zip(counts).enumerate() {
+            let first = start.clamp(0, bound);
+            let end = (start + i64::from(count)).clamp(first, bound);
+            let first = if end > first {
+                // The OIDs `0..reached` are those of the volumes before: a range that starts
+                // below shares them, and none starts above (the starts step by the counts).
+                if first < reached {
+                    return Err(at);
+                }
+                debug_assert_eq!(first, reached);
+                std::mem::replace(&mut reached, end)
+            } else {
+                reached
+            };
+            // Each partial sum of the counts is an `int` (`SeqDb::open_tree` refuses a database
+            // whose sums pass one), so `start` is one, `first` and `reached` are OIDs of
+            // `0..=i32::MAX`, and `first - start` (where the range holds an OID, `start <=
+            // first`) is a local OID of the volume.
+            let unsigned = |value: i64| u32::try_from(value).expect("an OID or a local OID");
+            ranges.push(Self {
+                start: i32::try_from(start).expect("a partial sum of int counts"),
+                first: unsigned(first),
+                end: unsigned(reached),
+                skip: if reached > first {
+                    unsigned(first - start)
+                } else {
+                    0
+                },
+            });
+        }
+        debug_assert_eq!(reached, bound);
+        Ok(ranges)
+    }
+
+    /// The first OID of the volume (its end when it holds none).
+    pub(crate) fn first(self) -> u32 {
+        self.first
+    }
+
+    /// The OID after the volume's last.
+    pub(crate) fn end(self) -> u32 {
+        self.end
+    }
+
+    /// The number of the volume's OIDs.
+    pub(crate) fn len(self) -> u32 {
+        self.end - self.first
+    }
+
+    /// Whether the volume holds no OID.
+    pub(crate) fn is_empty(self) -> bool {
+        self.first == self.end
+    }
+
+    /// NCBI's `OIDStart`.
+    pub(crate) fn start(self) -> i32 {
+        self.start
+    }
+
+    /// The local OIDs of the volume's OIDs.
+    pub(crate) fn locals(self) -> std::ops::Range<u32> {
+        self.skip..self.skip + (self.end - self.first)
+    }
+
+    /// The OID of the volume's local OID `local` (of `locals`, or its end).
+    pub(crate) fn oid(self, local: u32) -> u32 {
+        self.first + (local - self.skip)
+    }
+
+    /// The local OID of the volume's OID `oid` (of `first..=end`).
+    pub(crate) fn local(self, oid: u32) -> u32 {
+        self.skip + (oid - self.first)
+    }
+
+    /// The volume index and local OID of an in-range `oid` (`oid < ranges.last().end`).
+    #[inline]
+    pub(crate) fn locate(ranges: &[Self], oid: u32) -> (usize, u32) {
+        // The last volume whose first OID is not above `oid`; empty volumes share their
+        // start with the next volume. For every non-empty range, `local(oid)` equals `oid - start`.
+        let volume = ranges.partition_point(|range| range.first() <= oid) - 1;
+        (
+            volume,
+            oid.wrapping_sub(ranges[volume].start.cast_unsigned()),
+        )
+    }
+
+    /// NCBI's id lookups (`CSeqDBImpl::AccessionToOids` and the others): the OID `start +
+    /// local` of a local OID that the volume's files give, whether the volume holds it or not;
+    /// `None` below 0, which NCBI's check of the OID refuses.
+    pub(crate) fn found_oid(self, local: i64) -> Option<u32> {
+        u32::try_from(i64::from(self.start) + local).ok()
+    }
+}
+
 /// An open database: one volume, or the volumes of an alias file.
 #[derive(Debug)]
 pub struct SeqDb {
     seqtype: SeqType,
     volumes: Vec<Volume>,
-    /// Ordinal id of the first sequence of each volume, then the total.
-    volume_starts: Vec<u32>,
+    /// The OIDs of each volume (`VolumeRange`): their firsts ascend and their ends are the next
+    /// firsts, the last one's end the number of OIDs.
+    volume_ranges: Vec<VolumeRange>,
+    /// The number of OIDs across the volumes (the last volume range's `end`, 0 if empty).
+    num_oids: u32,
     title: Vec<u8>,
     date: String,
     /// The number of included OIDs: ordinal ids run from 0 to it (the OIDs of the alias files'
@@ -1442,10 +1621,10 @@ pub struct SeqDb {
     /// The walks of the alias tree, with the exception of each one whose value does not
     /// convert (`check_alias_values`).
     alias_totals: alias::AliasTotals,
-    /// Whether NCBI's OID bit set is the special all-set one after the alias files' OID ranges
-    /// (`alias::AliasOids`): a positive list left with no id then keeps every OID
-    /// (`SeqDb::restrict_seqids`).
-    all_bits_special_set: bool,
+    /// The shape of NCBI's `m_AllBits` after the alias tree's filters (`alias::AliasOids`): its
+    /// range, special-case kind, and allocated byte count govern how a user list intersects or
+    /// clears bits (`SeqDb::apply_filter`).
+    all_bits_shape: alias::BitSetShape,
     /// NCBI's `m_OidListSetup`: whether its OID list was built, which a database opened
     /// without a list does at its first use (`SeqDb::check_or_find_oid`).
     oid_list_set_up: AtomicBool,
@@ -2479,11 +2658,8 @@ impl SeqDb {
         uses: Option<index::HeaderField>,
     ) -> Result<Self, SeqDbError> {
         let mut volumes = Vec::with_capacity(tree.volumes.len());
-        let mut volume_starts = Vec::with_capacity(tree.volumes.len() + 1);
-        let mut num_oids: u64 = 0;
+        let mut counts = Vec::with_capacity(tree.volumes.len());
         let mut ncbi_num_oids: i64 = 0;
-        let mut negative: Option<PathBuf> = None;
-        let mut holding: Option<PathBuf> = None;
         let mut total_length: u64 = 0;
         let mut max_length: Option<i32> = Some(0);
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:1189-1192
@@ -2498,8 +2674,7 @@ impl SeqDb {
         for volume_name in &tree.volumes {
             let volume = Volume::open(&path_of_bytes(volume_name), seqtype)?;
             volume.index().require_open(uses)?;
-            volume_starts.push(num_oids as u32);
-            num_oids += u64::from(volume.num_oids());
+            counts.push(volume.ncbi_num_oids());
             // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvolset.cpp:101-116
             // NCBI holds the number of sequences in a signed 32-bit `int`
             // (seqdbimpl.cpp:948-949): each volume's range ends at its start plus its `int` count
@@ -2509,22 +2684,6 @@ impl SeqDb {
                 return Err(SeqDbError::Unsupported {
                     path: volume.base().to_path_buf(),
                     message: "the database holds more sequences than a signed 32-bit count"
-                        .to_string(),
-                });
-            }
-            // A volume of a negative count (2^31 or more stored) ends before it starts, and the
-            // volumes after it start there: beside a volume that holds sequences, NCBI reads
-            // fewer OIDs than the volumes hold, or OIDs of two volumes at once (line RG item T8m).
-            if volume.ncbi_num_oids() < 0 {
-                negative.get_or_insert_with(|| volume.base().to_path_buf());
-            } else if volume.num_oids() > 0 {
-                holding.get_or_insert_with(|| volume.base().to_path_buf());
-            }
-            if let (Some(path), Some(_)) = (&negative, &holding) {
-                return Err(SeqDbError::Unsupported {
-                    path: path.clone(),
-                    message: "a volume of 2^31 sequences or more beside a volume that holds \
-                              sequences"
                         .to_string(),
                 });
             }
@@ -2547,7 +2706,17 @@ impl SeqDb {
             };
             volumes.push(volume);
         }
-        volume_starts.push(num_oids as u32);
+        // Where a volume of a negative count makes two volumes' ranges share OIDs, NCBI reads
+        // either volume for them (`FindVol`'s cache of the last volume used, which its threads
+        // share): its searches vary from run to run (line RG item T8m-MIX).
+        let volume_ranges =
+            VolumeRange::partition(&counts).map_err(|at| SeqDbError::Unsupported {
+                path: volumes[at].base().to_path_buf(),
+                message: "a volume of 2^31 sequences or more before it makes its OIDs overlap \
+                          those of an earlier volume"
+                    .to_string(),
+            })?;
+        let num_oids = volume_ranges.last().map_or(0, |range| range.end());
 
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdblmdbset.cpp:217-233
         let bases: Vec<(PathBuf, Option<&[u8]>)> = volumes
@@ -2598,10 +2767,11 @@ impl SeqDb {
         let mut db = Self {
             seqtype,
             volumes,
-            volume_starts,
+            volume_ranges,
+            num_oids,
             title,
             date,
-            num_seqs: num_oids as u32,
+            num_seqs: num_oids,
             counts,
             stats_num_seqs: 0,
             stats_total_length: 0,
@@ -2611,11 +2781,15 @@ impl SeqDb {
             #[cfg(any(test, feature = "parallel"))]
             included_length: OnceLock::new(),
             alias_totals: alias::AliasTotals::default(),
-            all_bits_special_set: false,
+            all_bits_shape: alias::BitSetShape::new(
+                0,
+                u64::from(num_oids),
+                alias::BitSetSpecial::None,
+            ),
             oid_list_set_up: AtomicBool::new(false),
             list_applied: false,
             alias_scanned: false,
-            alias_range: (0, num_oids as u32),
+            alias_range: (0, num_oids),
             oid_list_error: None,
             oid_list_fails_scan: false,
             listed_tree: None,
@@ -2713,7 +2887,11 @@ impl SeqDb {
                 self.oid_list_fails_scan = scan;
                 alias::AliasOids {
                     words: None,
-                    all_bits_special_set: false,
+                    all_bits_shape: alias::BitSetShape::new(
+                        0,
+                        u64::from(num_oids),
+                        alias::BitSetSpecial::None,
+                    ),
                     mask_types: Vec::new(),
                     memb_bits: Vec::new(),
                     lists: Vec::new(),
@@ -2746,7 +2924,9 @@ impl SeqDb {
         if let Some(words) = oids.words {
             let range = alias::top_iteration_range(root, num_oids).unwrap_or((0, num_oids));
             self.alias_range = range;
-            let filter = filter::OidFilter::new(words, num_oids).with_range(range);
+            let bitset_end = oids.all_bits_shape.bitset_end(num_oids);
+            let filter = filter::OidFilter::new_with_bitset_end(words, num_oids, bitset_end)
+                .with_range(range);
             if scan {
                 return self.scan_alias(filter);
             }
@@ -2755,6 +2935,16 @@ impl SeqDb {
             self.set_included_length(None);
         }
         Ok(())
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvolset.hpp:556-562
+    // `CSeqDBVolSet::GetNumOIDs`: the signed sum of every volume's `int` count (last volume's
+    // `OIDEnd`, 0 if empty), which `CSeqDBOIDList` passes as the upper bound of `CSeqDB_BitSet`.
+    pub(crate) fn volume_signed_oids(&self) -> i32 {
+        self.volume_ranges
+            .last()
+            .zip(self.volumes.last())
+            .map_or(0, |(range, volume)| range.start() + volume.ncbi_num_oids())
     }
 
     /// NCBI's OID list of the alias tree `tree` ([`alias::alias_oids`]) under the search's
@@ -2773,14 +2963,15 @@ impl SeqDb {
             .enumerate()
             .map(|(at, name)| alias::TreeVolume {
                 name: name.as_slice(),
-                start: self.volume_starts[at],
-                end: self.volume_starts[at + 1],
+                range: self.volume_ranges[at],
+                count: self.volumes[at].ncbi_num_oids(),
             })
             .collect();
         alias::alias_oids(
             &tree.root,
             &volumes,
             self.num_oids(),
+            self.volume_signed_oids(),
             self.seqtype,
             self.is_version5(),
             user,
@@ -2800,10 +2991,10 @@ impl SeqDb {
             volume.set_memb_bit(memb_bit);
         }
         for (at, lists) in std::mem::take(&mut oids.lists).into_iter().enumerate() {
-            let start = self.volume_starts[at];
+            let start = self.volume_ranges[at].start();
             self.volumes[at].set_alias_lists(lists, start);
         }
-        self.all_bits_special_set = oids.all_bits_special_set;
+        self.all_bits_shape = oids.all_bits_shape;
         oids
     }
 
@@ -2838,9 +3029,11 @@ impl SeqDb {
                     let num_oids = self.num_oids();
                     let range =
                         alias::top_iteration_range(&tree.root, num_oids).unwrap_or((0, num_oids));
+                    let bitset_end = oids.all_bits_shape.bitset_end(num_oids);
                     self.alias_range = range;
                     self.filter = Some(Box::new(
-                        filter::OidFilter::new(words, num_oids).with_range(range),
+                        filter::OidFilter::new_with_bitset_end(words, num_oids, bitset_end)
+                            .with_range(range),
                     ));
                 }
             }
@@ -2864,17 +3057,20 @@ impl SeqDb {
         if self.statistics_total_length() > 0 {
             return Ok(None);
         }
-        // OID 0 is the first OID of the first volume that has any.
-        let Some(volume) = self.volumes.iter().find(|volume| volume.num_oids() > 0) else {
+        let Ok(SeqLocation {
+            volume, vol_oid, ..
+        }) = self.locate_oid(0)
+        else {
             return Ok(None);
         };
+        let volume = &self.volumes[volume];
         Ok(Some(match self.seqtype {
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:932-938
             // `BlastSeqSrcGetSeqLen` returns NCBI's signed 32-bit `GetSeqLengthProt`, or a
             // nucleotide's `GetSeqLengthExact` (without its 32-bit overflow, approved
             // exception 40); any negative length becomes `-1`.
-            SeqType::Protein => i64::from(volume.protein_length_i32(0)?).max(-1),
-            SeqType::Nucleotide => volume.nucleotide_length_i64(0, 0)?.max(-1),
+            SeqType::Protein => i64::from(volume.protein_length_i32(vol_oid)?).max(-1),
+            SeqType::Nucleotide => volume.nucleotide_length_i64(vol_oid, 0)?.max(-1),
         }))
     }
 
@@ -2896,8 +3092,8 @@ impl SeqDb {
     /// report reads it, so the volume is classified by its next header (`first_deflines`).
     pub fn has_parsed_seqids(&self) -> Result<bool, SeqDbError> {
         let mut parsed = false;
-        for (at, volume) in self.volumes.iter().enumerate() {
-            if volume.num_oids() > 0 {
+        for (at, range) in self.volume_ranges.iter().enumerate() {
+            if !range.is_empty() {
                 match self.first_deflines(at) {
                     Ok(_)
                     | Err(
@@ -2922,8 +3118,9 @@ impl SeqDb {
     /// header of the volume (each report of them fails).
     fn first_deflines(&self, at: usize) -> Result<Vec<OrdinalDefline>, SeqDbError> {
         let volume = &self.volumes[at];
-        for vol_oid in 0..volume.num_oids() {
-            let oid = self.volume_starts[at] + vol_oid;
+        let range = self.volume_ranges[at];
+        for vol_oid in range.locals() {
+            let oid = range.oid(vol_oid);
             match self.ordinal_deflines(at, oid, volume.stored_deflines(vol_oid)) {
                 Err(SeqDbError::Ncbi(_)) => {}
                 other => return other,
@@ -2962,13 +3159,14 @@ impl SeqDb {
     /// The OIDs of the volumes (`CSeqDB::GetNumOIDs`), included or not: the volume set holds
     /// no sequence when it is 0.
     pub fn num_oids(&self) -> u32 {
-        self.volume_starts[self.volumes.len()]
+        self.num_oids
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvolset.hpp:97-101
-    /// `CSeqDB::GetNumOIDs` as NCBI's `int`: the end of the last volume's range, the sum of the
-    /// volumes' counts ([`Volume::ncbi_num_oids`]), negative for a volume of a stored count of
-    /// 2^31 or more (whose set holds no OID: [`SeqDb::num_oids`] is 0).
+    /// `CSeqDB::GetNumOIDs` as NCBI's `int`: the end of the last volume's range, the signed sum
+    /// of the volumes' counts ([`Volume::ncbi_num_oids`], negative for a stored count of 2^31 or
+    /// more); [`SeqDb::num_oids`] is its part above 0, which the volumes' ranges share out
+    /// (`VolumeRange`).
     pub fn ncbi_num_oids(&self) -> i32 {
         let sum: i64 = self
             .volumes
@@ -3254,19 +3452,40 @@ impl SeqDb {
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:416-425
     /// The place of NCBI's OID `oid` (`FindVol`), whether the alias files' ranges and a list
     /// include it or not: NCBI's reads by OID do not ask them. `OID not found` (`kOidNotFound`,
-    /// seqdb.cpp:53) for an OID past the volumes.
+    /// seqdb.cpp:53) when no volume covers `oid`.
     pub fn locate_oid(&self, oid: u32) -> Result<SeqLocation, SeqDbError> {
-        if oid >= self.num_oids() {
-            return Err(SeqDbError::Range("OID not found".to_string()));
+        if oid < self.num_oids {
+            let (volume, vol_oid) = VolumeRange::locate(&self.volume_ranges, oid);
+            return Ok(SeqLocation {
+                volume,
+                vol_oid,
+                id: oid,
+            });
         }
-        // The last volume whose first OID is not above `oid`; empty volumes share their
-        // start with the next volume.
-        let volume = self.volume_starts[..self.volumes.len()].partition_point(|&s| s <= oid) - 1;
-        Ok(SeqLocation {
-            volume,
-            vol_oid: oid - self.volume_starts[volume],
-            id: oid,
-        })
+        self.locate_raw_oid_past_end(oid)
+            .ok_or_else(|| SeqDbError::Range("OID not found".to_string()))
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvolset.hpp:262-275
+    /// Cold fallback for `locate_oid` when `oid` is at or past `self.num_oids`: when a later
+    /// negative-count volume cuts `m_NumOIDs` below an earlier volume's `OIDEnd`, `FindVol` still
+    /// finds the first volume whose `[OIDStart, OIDEnd)` contains `oid` (such as `x_ScanTotals`
+    /// or `blastdbcmd -entry all` visiting `m_RestrictEnd`).
+    #[cold]
+    fn locate_raw_oid_past_end(&self, oid: u32) -> Option<SeqLocation> {
+        let oid_i32 = i32::try_from(oid).ok()?;
+        for (volume, (vol, range)) in self.volumes.iter().zip(&self.volume_ranges).enumerate() {
+            let start = range.start();
+            let end = start + vol.ncbi_num_oids();
+            if start <= oid_i32 && oid_i32 < end {
+                return Some(SeqLocation {
+                    volume,
+                    vol_oid: u32::try_from(oid_i32 - start).ok()?,
+                    id: oid,
+                });
+            }
+        }
+        None
     }
 
     /// The place of the ordinal id `ordinal`: the place of its OID ([`SeqDb::locate_oid`]),
@@ -3297,7 +3516,9 @@ impl SeqDb {
     /// The OID in the database of the sequence at `at`, which the readers' messages name (the id
     /// that `at` was found by can be an ordinal id).
     fn location_oid(&self, at: &SeqLocation) -> u32 {
-        self.volume_starts[at.volume] + at.vol_oid
+        self.volume_ranges[at.volume]
+            .found_oid(i64::from(at.vol_oid))
+            .unwrap_or(at.id)
     }
 
     /// `end` cut at the first OID of `volume` from `first` on that a taxid list excludes:
@@ -3305,8 +3526,8 @@ impl SeqDb {
     fn included_end(&self, volume: usize, first: u32, end: u32) -> u32 {
         match &self.filter {
             Some(filter) => {
-                let start = self.volume_starts[volume];
-                filter.run_end(start + first, start + end) - start
+                let range = self.volume_ranges[volume];
+                range.local(filter.run_end(range.oid(first), range.oid(end)))
             }
             None => end,
         }
@@ -3316,11 +3537,13 @@ impl SeqDb {
     // NCBI hands its search threads chunks of consecutive ordinal ids of a
     // fixed count. A LOSAT block is such a chunk cut by bytes instead: it
     // ends before the sequence that would pass `max_bytes`, and at the end of
-    // its volume, because one block is one read of one file. The cut does not
+    // its volume's OIDs, because one block is one read of one file. The cut does not
     // change which sequences are searched or their order.
     /// The block that starts at `first_ordinal`: as many following sequences
     /// of the same volume as fit `max_bytes` of the sequence file, at least
-    /// one. `None` when `first_ordinal` is past the last sequence.
+    /// one, up to the end of the volume's OIDs (`VolumeRange`, which a volume before one of a
+    /// negative count ends short of its sequences). `None` when `first_ordinal` is past the last
+    /// sequence.
     ///
     /// When the index file cannot be read here (`LOSAT_X_DBIDXREAD`), the
     /// block is the one sequence `first_ordinal`: reading it
@@ -3334,7 +3557,8 @@ impl SeqDb {
         } = self.find_volume(first_ordinal).ok()?;
         let end = self.volumes[volume]
             .block_end(first, max_bytes)
-            .unwrap_or(first + 1);
+            .unwrap_or(first + 1)
+            .min(self.volume_ranges[volume].locals().end);
         let end = self.included_end(volume, first, end);
         Some(BlockRange {
             volume,
@@ -3397,7 +3621,8 @@ impl SeqDb {
             }
             let end = self.volumes[volume]
                 .x_listed_block_end(first, max_bytes, &mut window, entries)
-                .unwrap_or(first + 1);
+                .unwrap_or(first + 1)
+                .min(self.volume_ranges[volume].locals().end);
             let end = self.included_end(volume, first, end);
             let range = BlockRange {
                 volume,
@@ -3424,8 +3649,9 @@ impl SeqDb {
             vol_oid: first,
             ..
         } = self.find_volume(first_ordinal).ok()?;
-        let end = self.volumes[volume]
-            .num_oids()
+        let end = self.volume_ranges[volume]
+            .locals()
+            .end
             .min(first.saturating_add(end_ordinal - first_ordinal));
         let end = self.included_end(volume, first, end);
         Some(BlockRange {
@@ -3489,7 +3715,7 @@ impl SeqDb {
             range.first,
             range.end,
             range.first_ordinal,
-            self.volume_starts[range.volume] + range.first,
+            self.volume_ranges[range.volume].oid(range.first),
         )
     }
 
@@ -3501,7 +3727,7 @@ impl SeqDb {
                 self.volumes.len()
             )));
         };
-        Ok((volume, self.volume_starts[range.volume] + range.first))
+        Ok((volume, self.volume_ranges[range.volume].oid(range.first)))
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:699-707
@@ -3530,20 +3756,19 @@ impl SeqDb {
             return Ok(false);
         }
         let first_vol = self
-            .volume_starts
-            .partition_point(|&start| start <= start_oid)
+            .volume_ranges
+            .partition_point(|range| range.first() <= start_oid)
             .saturating_sub(1);
         for (vol_idx, volume) in self.volumes.iter().enumerate().skip(first_vol) {
-            let vol_start = self.volume_starts[vol_idx];
-            let vol_end = vol_start + volume.num_oids();
-            if vol_end <= start_oid {
+            let range = self.volume_ranges[vol_idx];
+            if range.is_empty() || range.end() <= start_oid {
                 continue;
             }
-            if vol_start >= end_oid {
+            if range.first() >= end_oid {
                 break;
             }
-            let mut cur = start_oid.max(vol_start) - vol_start;
-            let stop = end_oid.min(vol_end) - vol_start;
+            let mut cur = range.local(start_oid.max(range.first()));
+            let stop = range.local(end_oid.min(range.end()));
             // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1783-1785
             // The scan's first read of an OID of the volume opens its sequence file, whose error
             // (a missing file) ends the search; a protein's length then comes from the index.
@@ -3555,7 +3780,7 @@ impl SeqDb {
                 let found = match self.seqtype {
                     SeqType::Protein => volume.x_first_negative_protein_in(cur, hi)?,
                     SeqType::Nucleotide => {
-                        volume.x_first_negative_nucleotide_in(cur, hi, vol_start + cur)?
+                        volume.x_first_negative_nucleotide_in(cur, hi, range.oid(cur))?
                     }
                 };
                 if found.is_some() {
@@ -3669,8 +3894,8 @@ impl SeqDb {
         }
         let included = self.oid_map();
         self.volumes.iter().enumerate().find_map(|(at, volume)| {
-            let start = self.volume_starts[at];
-            if !included.any_in(start, start + volume.num_oids()) {
+            let range = self.volume_ranges[at];
+            if !included.any_in(range.first(), range.end()) {
                 return None;
             }
             volume.open_sequence_file().err()
@@ -3689,16 +3914,16 @@ impl SeqDb {
             return Ok(());
         }
         for (at, volume) in self.volumes.iter().enumerate() {
-            let vol_start = self.volume_starts[at];
-            if vol_start >= scan_end {
+            let range = self.volume_ranges[at];
+            if range.first() >= scan_end {
                 break;
             }
             // NCBI's scan never reads in a volume of no OIDs (`FindVol`).
-            if volume.num_oids() == 0 || vol_start + volume.num_oids() <= from_oid {
+            if range.is_empty() || range.end() <= from_oid {
                 continue;
             }
             if let Err(error) = volume.open_sequence_file() {
-                let first = from_oid.max(vol_start);
+                let first = from_oid.max(range.first());
                 if self.x_has_negative_in_oid_range(from_oid, first)? {
                     return Ok(());
                 }
@@ -3908,7 +4133,7 @@ impl SeqDb {
             range.first,
             range.end,
             range.first_ordinal,
-            self.volume_starts[range.volume] + range.first,
+            self.volume_ranges[range.volume].oid(range.first),
         )
     }
 
@@ -4009,7 +4234,7 @@ impl SeqDb {
             range.first,
             range.end,
             range.first_ordinal,
-            self.volume_starts[range.volume] + range.first,
+            self.volume_ranges[range.volume].oid(range.first),
             kept,
         )
     }
@@ -4467,14 +4692,13 @@ impl SeqDb {
     #[cold]
     #[inline(never)]
     pub fn rewrites_header_at(&self, at: SeqLocation) -> bool {
-        if self.volume_starts[at.volume] == 0 {
+        let start = self.volume_ranges[at.volume].start();
+        if start == 0 {
             return false;
         }
         self.volumes[at.volume]
             .defline_set(at.vol_oid)
-            .is_ok_and(|mut set| {
-                adjust_ordinal_tags(&mut set, self.volume_starts[at.volume]).unwrap_or(false)
-            })
+            .is_ok_and(|mut set| adjust_ordinal_tags(&mut set, start).unwrap_or(false))
     }
 
     /// The slot of NCBI's cache of header records (`read_header_record`) that the record at `at`
@@ -4561,11 +4785,6 @@ impl SeqDb {
         modelled
     }
 
-    /// The sequence at `at` (by its ordinal id).
-    pub(crate) fn sequence_at(&self, at: SeqLocation) -> DbSequence {
-        self.sequence(self.ordinal_of(self.location_oid(&at)))
-    }
-
     /// Whether a reader noted such a sequence (`note_scope_utf8`): only then do the batches'
     /// prefetches look for it among their subjects (`prefetch_messages`).
     pub fn scope_utf8_seen(&self) -> bool {
@@ -4588,8 +4807,40 @@ impl SeqDb {
     /// [`SeqDb::utf8_string_path`] of the sequence at `at`.
     #[cold]
     pub fn utf8_string_path_at(&self, at: SeqLocation) -> Option<String> {
-        let record = self.volumes[at.volume].header_bytes(at.vol_oid).ok()?;
-        crate::seqid::ber::utf8_string_path(&record)
+        self.record_utf8_string_path(at.record())
+    }
+
+    /// [`SeqDb::utf8_string_path`] of the header record `record`, which no OID of the database
+    /// need name (an id lookup's candidate).
+    #[cold]
+    pub fn record_utf8_string_path(&self, record: VolumeRecord) -> Option<String> {
+        let bytes = self.volumes[record.volume as usize]
+            .header_bytes(record.vol_oid)
+            .ok()?;
+        crate::seqid::ber::utf8_string_path(&bytes)
+    }
+
+    /// The OID of the header record `record`, `None` where no OID of the database names it
+    /// (`VolumeRange::locals`).
+    pub fn record_oid(&self, record: VolumeRecord) -> Option<u32> {
+        let range = self.volume_ranges[record.volume as usize];
+        range
+            .locals()
+            .contains(&record.vol_oid)
+            .then(|| range.oid(record.vol_oid))
+    }
+
+    /// How LOSAT's refusals name the header record `record`: `database sequence <OID>`, or where
+    /// no OID of the database names it, its OID in its volume and the volume (counted from 1).
+    pub fn record_name(&self, record: VolumeRecord) -> String {
+        match self.record_oid(record) {
+            Some(oid) => format!("database sequence {oid}"),
+            None => format!(
+                "the sequence of local OID {} in volume {} of the database (no OID names it)",
+                record.vol_oid,
+                u64::from(record.volume) + 1
+            ),
+        }
     }
 
     /// The place of the sequence `ordinal` (`None` outside the database).
@@ -4639,7 +4890,7 @@ impl SeqDb {
         {
             return Ok(false);
         }
-        self.adjust_ordinals(volume, self.location_oid(&at), set)?;
+        self.adjust_ordinals_at(at, set)?;
         Ok(true)
     }
 
@@ -4665,7 +4916,7 @@ impl SeqDb {
         else {
             return Ok(None);
         };
-        let adjusted = self.adjust_ordinals(volume, self.location_oid(&at), set)?;
+        let adjusted = self.adjust_ordinals_at(at, set)?;
         if dropped || adjusted {
             record = crate::writedb::header::encode_defline_set(set, &mut Vec::new());
         }
@@ -4686,6 +4937,22 @@ impl SeqDb {
     }
 
     /// Makes the tag of each `general` id `BL_ORD_ID` of `set`, the definition lines of the
+    /// sequence at `at`, its OID in the database, computing the OID only on error.
+    fn adjust_ordinals_at(
+        &self,
+        at: SeqLocation,
+        set: &mut DeflineSet,
+    ) -> Result<bool, SeqDbError> {
+        let volume = at.volume;
+        adjust_ordinal_tags(set, self.volume_ranges[volume].start()).map_err(|error| {
+            error.error(
+                self.volumes[volume].base(),
+                i64::from(self.location_oid(&at)),
+            )
+        })
+    }
+
+    /// Makes the tag of each `general` id `BL_ORD_ID` of `set`, the definition lines of the
     /// sequence `oid` in `volume`, its OID in the database (`adjust_ordinal_tags`, with the
     /// reader's error naming `oid`); whether a tag changed.
     fn adjust_ordinals(
@@ -4694,8 +4961,8 @@ impl SeqDb {
         oid: u32,
         set: &mut DeflineSet,
     ) -> Result<bool, SeqDbError> {
-        adjust_ordinal_tags(set, self.volume_starts[volume])
-            .map_err(|error| error.error(self.volumes[volume].base(), oid))
+        adjust_ordinal_tags(set, self.volume_ranges[volume].start())
+            .map_err(|error| error.error(self.volumes[volume].base(), i64::from(oid)))
     }
 
     /// The Blast-def-line `taxid` of each definition line of `ordinal`, 0 for none: read
@@ -4714,13 +4981,13 @@ impl SeqDb {
         oid: u32,
         deflines: Result<Vec<Defline>, SeqDbError>,
     ) -> Result<Vec<OrdinalDefline>, SeqDbError> {
-        let volume_start = self.volume_starts[volume];
+        let volume_start = self.volume_ranges[volume].start();
         let vol = &self.volumes[volume];
         deflines?
             .into_iter()
             .map(|defline| {
-                let bl_ord_id = u64::from(volume_start) + u64::from(defline.volume_ordinal);
-                if bl_ord_id > i32::MAX as u64 {
+                let bl_ord_id = i64::from(volume_start) + i64::from(defline.volume_ordinal);
+                if !(0..=i64::from(i32::MAX)).contains(&bl_ord_id) {
                     return Err(SeqDbError::Format {
                         path: vol.base().to_path_buf(),
                         message: format!("BL_ORD_ID of sequence {oid} passes a signed 32-bit id"),
@@ -4748,10 +5015,11 @@ impl SeqDb {
     pub fn header_ranges(&self, max_seqs: u32) -> Vec<BlockRange> {
         let max_seqs = max_seqs.max(1);
         let mut ranges = Vec::new();
-        for (volume, vol) in self.volumes.iter().enumerate() {
-            let mut first = 0;
-            while first < vol.num_oids() {
-                let end = first + max_seqs.min(vol.num_oids() - first);
+        for (volume, range) in self.volume_ranges.iter().enumerate() {
+            let locals = range.locals();
+            let mut first = locals.start;
+            while first < locals.end {
+                let end = first + max_seqs.min(locals.end - first);
                 let range = self.oid_range(volume, first, end);
                 if !self.excludes_all(range) {
                     ranges.push(range);
@@ -4764,7 +5032,7 @@ impl SeqDb {
 
     /// The range of the OIDs `first..end` of `volume` (`header_ranges`).
     fn oid_range(&self, volume: usize, first: u32, end: u32) -> BlockRange {
-        let oid = self.volume_starts[volume] + first;
+        let oid = self.volume_ranges[volume].oid(first);
         BlockRange {
             volume,
             first,
@@ -4781,10 +5049,10 @@ impl SeqDb {
         let Some(filter) = &self.filter else {
             return false;
         };
-        let Some(&start) = self.volume_starts.get(range.volume) else {
+        let Some(volume) = self.volume_ranges.get(range.volume) else {
             return false;
         };
-        filter.rank(start + range.end) == range.first_ordinal
+        filter.rank(volume.oid(range.end)) == range.first_ordinal
     }
 
     /// The ordinal id of the sequence `oid` (volume-relative) of `range` (a range of
@@ -4793,7 +5061,7 @@ impl SeqDb {
         match &self.filter {
             None => Some(range.first_ordinal + (oid - range.first)),
             Some(filter) => {
-                let oid = self.volume_starts[range.volume] + oid;
+                let oid = self.volume_ranges[range.volume].oid(oid);
                 filter.contains(oid).then(|| filter.rank(oid))
             }
         }
@@ -4802,9 +5070,9 @@ impl SeqDb {
     /// EXPERIMENT (LOSAT_X_BPDBKEEP): the number of ranges of `header_ranges(max_seqs)`.
     pub fn x_header_range_count(&self, max_seqs: u32) -> usize {
         let max_seqs = max_seqs.max(1);
-        self.volumes
+        self.volume_ranges
             .iter()
-            .map(|vol| vol.num_oids().div_ceil(max_seqs) as usize)
+            .map(|range| range.len().div_ceil(max_seqs) as usize)
             .sum()
     }
 
@@ -4813,11 +5081,12 @@ impl SeqDb {
     pub fn x_header_range(&self, max_seqs: u32, index: usize) -> BlockRange {
         let max_seqs = max_seqs.max(1);
         let mut index = index;
-        for (volume, vol) in self.volumes.iter().enumerate() {
-            let count = vol.num_oids().div_ceil(max_seqs) as usize;
+        for (volume, range) in self.volume_ranges.iter().enumerate() {
+            let locals = range.locals();
+            let count = range.len().div_ceil(max_seqs) as usize;
             if index < count {
-                let first = index as u32 * max_seqs;
-                let end = first + max_seqs.min(vol.num_oids() - first);
+                let first = locals.start + index as u32 * max_seqs;
+                let end = first + max_seqs.min(locals.end - first);
                 return self.oid_range(volume, first, end);
             }
             index -= count;
@@ -4858,7 +5127,7 @@ impl SeqDb {
                 };
                 let deflines = self.ordinal_deflines(
                     range.volume,
-                    self.volume_starts[range.volume] + oid,
+                    self.volume_ranges[range.volume].oid(oid),
                     deflines,
                 );
                 visit(ordinal, deflines)
@@ -4967,7 +5236,7 @@ pub(super) fn has_ordinal_tag(set: &DeflineSet) -> bool {
 /// `changed`, which makes `x_GetFilteredBinaryHeader` serialize the set again).
 pub(super) fn adjust_ordinal_tags(
     set: &mut DeflineSet,
-    volume_start: u32,
+    volume_start: i32,
 ) -> Result<bool, OrdinalTagError> {
     let mut changed = false;
     if volume_start == 0 {
@@ -5009,9 +5278,9 @@ pub(super) enum OrdinalTagError {
 }
 
 impl OrdinalTagError {
-    /// The reader's error for the sequence `oid` (its OID in the database, which the message
-    /// names) of the volume `path`.
-    pub(super) fn error(self, path: &Path, oid: u32) -> SeqDbError {
+    /// The reader's error for the sequence `oid` (its OID in the database, NCBI's `int` start
+    /// plus the volume's local OID, which the message names) of the volume `path`.
+    pub(super) fn error(self, path: &Path, oid: i64) -> SeqDbError {
         let message = match self {
             OrdinalTagError::StringTag => format!("BL_ORD_ID of sequence {oid} has a string tag"),
             OrdinalTagError::PastSigned32 => {

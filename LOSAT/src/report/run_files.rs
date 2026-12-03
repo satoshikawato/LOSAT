@@ -809,7 +809,7 @@ impl OpenFiles {
             return disk_can_create(name);
         };
         match receiver_output_name(table.receiver.as_ref(), name.as_encoded_bytes()) {
-            OutputName::Unopened => Err(Unopened),
+            OutputName::Unopened(_) => Err(Unopened),
             OutputName::File { .. }
             | OutputName::Stdout
             | OutputName::Discard

@@ -9436,7 +9436,7 @@ fn scan_descriptors_into<'a>(
                                 }
                             }
                             inp.unreviewed_prefix = unreviewed_prefix_from_unannotated(unannot);
-                        } else if MAY_HAVE_AUTODEF && ty == b"AutodefOptions" {
+                        } else if may_have_autodef && ty == b"AutodefOptions" {
                             if let Some(fields) = inner
                                 .member(member::user_object::DATA.index())
                                 .and_then(as_list)

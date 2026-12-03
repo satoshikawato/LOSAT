@@ -239,6 +239,24 @@ fn choice_selection_messages() {
         )),
         "CSeq_loc::GetPacked_int(): Invalid choice selection: NCBI-Seqloc::Seq-loc.int"
     );
+    // The CHOICE type of a member (a `.` in its name), as NCBI's rpsbproc printed it for a
+    // `CFastaReader` `DefLine` whose value is not a string.
+    assert_eq!(
+        message(choice_selection(
+            "NCBI-General",
+            "User-field.data",
+            "str",
+            "int"
+        )),
+        "CUser_field::C_Data::GetStr(): Invalid choice selection: NCBI-General::User-field.data.int"
+    );
+    // `SPrintIdentifier`'s `.E` rule (the element type of a SET OF / SEQUENCE OF member).
+    assert_eq!(identifier("Seq-descr.E"), "Seq_descr::C_E");
+    assert_eq!(
+        identifier("Blast4-request.body.E"),
+        "Blast4_request::C_E_Body"
+    );
+    assert_eq!(identifier("e-value"), "E_value");
 }
 
 // serialobject.cpp:266-306 (cited at `unassigned_member`); NCBI's rpsbproc printed it for a

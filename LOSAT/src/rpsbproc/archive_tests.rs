@@ -101,7 +101,7 @@ fn ncbi_archive_is_read() {
         .as_ref()
         .unwrap()
         .starts_with(b"NP_414783.1 protein YkfF"));
-    assert!(query.unread_descriptor.is_none());
+    assert!(query.defline_error.is_none());
     let aligns = archive.results.alignments.as_ref().unwrap();
     assert_eq!(aligns.len(), 1);
     let Segs::Denseg(seg) = &aligns[0].segs else {
@@ -1233,4 +1233,101 @@ fn pointers_to_a_value_of_another_type() {
     };
     posted(id(":Seq-id local str \"a\x01b\""), "id.E.pdb.rel.local.str");
     silent(id(":Nope str \"2026\""));
+}
+
+// NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/common/biodata_core.cpp:504-523
+// NCBI reference (598d8ae6): c++/src/serial/exception.cpp:86-150
+// A `DefLine` field of a `CFastaReader` `User-object` whose `User-field.data` is not a `str`
+// (each of the 11 other variants): for a query with a local id, NCBI's `GetStr()` throws
+// `CInvalidChoiceSelection::eFail` naming the variant; a query without a local id is processed.
+// The first problem in document order decides: a `str` `DefLine` before it does not stop it, a
+// non-string `DefLine` before a `NULL` `User-field` throws, a `NULL` `User-field` before it is
+// refused (NCBI stops with a NULL pointer stack trace there).
+#[test]
+fn non_string_cfasta_defline_produces_ncbi_choice_selection_for_all_variants() {
+    use crate::rpsbproc::data::CddData;
+    use crate::rpsbproc::query::{process_blast_results, DomQuery, ProcessError};
+
+    let text = String::from_utf8(ONE.to_vec()).unwrap();
+    let old_defline = "                    label str \"DefLine\",\n                    \
+                       data str \">NP_414783.1 protein YkfF [Escherichia coli str.\n \
+                       K-12 substr. MG1655]\"";
+    assert!(text.contains(old_defline));
+    let defline = |data: &str| {
+        text.replacen(
+            old_defline,
+            &format!("                    label str \"DefLine\",\n                    data {data}"),
+            1,
+        )
+    };
+    let process = |input: &str| -> Result<Vec<DomQuery>, ProcessError> {
+        let mut archives = read_all(input.as_bytes());
+        assert_eq!(archives.len(), 1);
+        let RequestBody::QueueSearch(mut search) = archives.remove(0).unwrap().body else {
+            panic!("queue-search");
+        };
+        let Queries::BioseqSet(entries) = &mut search.queries else {
+            panic!("bioseq-set");
+        };
+        process_blast_results(entries, &[], &CddData::default())
+    };
+    let thrown = |input: &str| -> String {
+        let Err(ProcessError::Exception(exc)) = process(input) else {
+            panic!("expected CInvalidChoiceSelection");
+        };
+        assert_eq!(exc.site().kind, "CInvalidChoiceSelection::eFail");
+        String::from_utf8_lossy(exc.get_msg()).into_owned()
+    };
+    let message = |variant: &str| {
+        format!(
+            "CUser_field::C_Data::GetStr(): Invalid choice selection: \
+             NCBI-General::User-field.data.{variant}"
+        )
+    };
+
+    let variants: [(&str, &str); 11] = [
+        ("int", "int 42"),
+        ("real", "real { 1, 10, 0 }"),
+        ("bool", "bool TRUE"),
+        ("os", "os '01'H"),
+        (
+            "object",
+            "object { type str \"X\", data { { label str \"k\", data int 1 } } }",
+        ),
+        ("strs", "strs { \"a\" }"),
+        ("ints", "ints { 1 }"),
+        ("reals", "reals { { 1, 10, 0 } }"),
+        ("oss", "oss { '01'H }"),
+        ("fields", "fields { { label str \"k\", data str \"v\" } }"),
+        (
+            "objects",
+            "objects { { type str \"X\", data { { label str \"k\", data int 1 } } } }",
+        ),
+    ];
+    for (variant, data) in variants {
+        assert_eq!(thrown(&defline(data)), message(variant), "{variant}");
+    }
+
+    // A query without a local id: `ObtainUserDeflineFromBioseq` is not reached.
+    let not_local = defline("int 7").replacen(
+        "            id {\n              local str \"Query_1\"\n            },",
+        "            id {\n              gi 5\n            },",
+        1,
+    );
+    assert!(matches!(process(&not_local), Ok(queries) if queries.len() == 1));
+
+    // The first problem in document order.
+    let str_then_int = defline("str \">x\"\n                  },\n                  {\n                    label str \"DefLine\",\n                    data int 7");
+    assert_eq!(thrown(&str_then_int), message("int"));
+    let int_then_null = defline("int 7\n                  },\n                  NULL,\n                  {\n                    label str \"Other\",\n                    data int 1");
+    assert_eq!(thrown(&int_then_null), message("int"));
+    let null_then_int = text.replacen(
+        old_defline,
+        "                    label str \"Other\",\n                    data int 1\n                  },\n                  NULL,\n                  {\n                    label str \"DefLine\",\n                    data int 7",
+        1,
+    );
+    assert!(matches!(
+        process(&null_then_int),
+        Err(ProcessError::Unsupported(_))
+    ));
 }

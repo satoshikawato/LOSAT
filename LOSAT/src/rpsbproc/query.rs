@@ -4,7 +4,9 @@
 //! (`FillSequenceFromBioseq`), and the masks of the results
 //! (`ConvertBlastMaskListToSeqLocInfoVector`, which rpsbproc reads but does not print).
 
-use super::archive::{Align, AnnotTitle, Mask, MaskLocation, Query, QueryRowId, Segs, SeqEntry};
+use super::archive::{
+    Align, AnnotTitle, DeflineError, Mask, MaskLocation, Query, QueryRowId, Segs, SeqEntry,
+};
 use super::data::{compute_pseudo_pssm_id, CddData};
 use super::domains::{
     calculate, parse_align, parse_std_align, sort_reading_frames, AlignIndex, DomAlign,
@@ -54,19 +56,42 @@ pub(crate) fn choice_selection(
     ))
 }
 
-/// `SPrintIdentifier` of a type or member name without `.`: `-` read as `_`, the first letter
-/// upper-cased.
+/// `SPrintIdentifier`: the C++ name of a type or member name. `-` is read as `_`, the first
+/// letter and the one after each `.` are upper-cased, and each `.` is `::C_` (the class of a
+/// member's own type, as `User-field.data` is `User_field::C_Data`). A name that ends in `.E`
+/// after another `.` drops the `.E` and marks the last `.` before it `::C_E_`.
+// NCBI reference (598d8ae6): c++/src/serial/exception.cpp:86-118
 fn identifier(name: &str) -> String {
+    let bytes = name.as_bytes();
+    let e_pos = if bytes.len() > 2 && name.ends_with(".E") {
+        bytes[..=bytes.len() - 3].iter().rposition(|&c| c == b'.')
+    } else {
+        None
+    };
+    let size = if e_pos.is_some() {
+        bytes.len() - 2
+    } else {
+        bytes.len()
+    };
     let mut out = String::new();
     let mut capitalize = true;
-    for c in name.chars() {
-        let c = if c == '-' { '_' } else { c };
-        if capitalize {
-            out.extend(c.to_uppercase());
-            capitalize = false;
-        } else {
-            out.push(c);
+    for (i, &c) in bytes[..size].iter().enumerate() {
+        if c == b'.' {
+            out.push_str("::C_");
+            if e_pos == Some(i) {
+                out.push_str("E_");
+            }
+            capitalize = true;
+            continue;
         }
+        let c = if c == b'-' { b'_' } else { c };
+        let c = if capitalize {
+            c.to_ascii_uppercase()
+        } else {
+            c
+        };
+        out.push(char::from(c));
+        capitalize = false;
     }
     out
 }
@@ -219,8 +244,9 @@ fn query_title(query: &mut Query) -> Result<Vec<u8>, ProcessError> {
 // does (exit 3, after the `SESSION` line). The residues serve the site output (PS16b; a
 // nucleotide query's are translated, PS16c). A query without a title descriptor takes its title
 // from `annot` (`query_title`), refusing only a `NULL` `Seq-annot` or `Seq-feat` reached before a
-// match (where NCBI prints a host-dependent stack trace), and a `CFastaReader` DefLine that is not
-// a string is refused (`Query::unread_descriptor`).
+// match (where NCBI prints a host-dependent stack trace). For a query with a local id, the first
+// problem in its `CFastaReader` objects (`Query::defline_error`) ends it: a `DefLine` that is not a
+// string throws NCBI's `CInvalidChoiceSelection`, a `NULL` `User-field` is refused.
 // `GetTaxId` (biodata_core.cpp:977) reads the `org` and `source` descriptors but never throws,
 // and the taxid is not printed, so those descriptors are only read past.
 // The title and the residues, where there are any, are taken out of `query`, which nothing reads
@@ -254,21 +280,30 @@ fn fill_sequence(query: &mut Query) -> Result<(Vec<u8>, Vec<u8>, u32, Vec<u8>), 
         )));
     }
     let title = query_title(query)?;
+    // `ObtainUserDeflineFromBioseq` runs for a query with a local id only: a non-string `DefLine`
+    // throws `CInvalidChoiceSelection::eFail` (`CUser_field::C_Data::GetStr()`), and a `NULL`
+    // `User-field` is refused cleanly where NCBI prints a NULL pointer stack trace.
     let local = query
         .ids
         .iter()
         .any(|id| matches!(id, ParsedSeqId::Local(_)));
-    if query.cfasta_null && local {
-        return Err(ProcessError::Unsupported(
-            "a query Bioseq whose defline User-object reaches a NULL User-field (NCBI stops with a NULL pointer stack trace) is not supported by LOSAT's rpsbproc".to_string(),
-        ));
-    }
-    if let Some(what) = query.unread_descriptor {
-        // `ObtainUserDeflineFromBioseq` runs for a query with a local id only.
-        if local {
-            return Err(ProcessError::Unsupported(format!(
-                "a query Bioseq with {what} is not supported by LOSAT's rpsbproc"
-            )));
+    if local {
+        match query.defline_error {
+            None => {}
+            Some(DeflineError::NonString(variant)) => {
+                // `CUser_field::C_Data::GetStr()`.
+                return Err(choice_selection(
+                    "NCBI-General",
+                    "User-field.data",
+                    "str",
+                    variant,
+                ));
+            }
+            Some(DeflineError::NullField) => {
+                return Err(ProcessError::Unsupported(
+                    "a query Bioseq whose defline User-object reaches a NULL User-field (NCBI stops with a NULL pointer stack trace) is not supported by LOSAT's rpsbproc".to_string(),
+                ));
+            }
         }
     }
     let mut residues = residues;

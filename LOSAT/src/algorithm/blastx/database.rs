@@ -224,6 +224,23 @@ impl BlastxDatabase {
         self.taxdb.found(&self.db)
     }
 
+    /// NCBI's posts of the titles that a batch's Seq-aligns of the subjects `aligned` read and,
+    /// where its prefetch loads them (`prefetch`), of those loads (`shared::batch_title_posts`).
+    pub(crate) fn batch_title_posts(
+        &self,
+        aligned: impl IntoIterator<Item = u32> + Clone,
+        utf8_posted: bool,
+        prefetch: bool,
+    ) -> Result<crate::report::diag_log::Posts> {
+        shared::batch_title_posts(
+            &self.db,
+            aligned,
+            utf8_posted,
+            prefetch.then_some(&self.taxdb),
+            self.program,
+        )
+    }
+
     /// Whether a load of a sequence with a positive taxid can write a text or throw in this run
     /// (`shared::TaxdbRun::loads_write_texts`).
     pub(crate) fn loads_write_texts(&self) -> bool {
@@ -556,9 +573,12 @@ pub(crate) struct ReportedSubjects {
     /// The query Bioseqs that NCBI's scope finds for the reported sequences
     /// (`report::query_bioseq`, filled by `refuse_ids_of_queries`), by the run's searched query
     /// and the ordinal id.
-    seen: crate::report::query_bioseq::QueryBioseqs,
+    seen: crate::report::query_bioseq::FoundShown,
     /// The run's searched query of the reader batch's first query (`refuse_ids_of_queries`).
     seen_first: usize,
+    /// NCBI's posts of each read of a reported sequence's definition line by a custom table's
+    /// rows, by rank (`shared::title_decodes`; `title_decodes`).
+    title_decodes: crate::report::query_warnings::TitleDecodes,
 }
 
 /// The values of a custom tabular report's fields that read more of the reported sequences than
@@ -632,7 +652,7 @@ fn shown_records(
             // which refuses a holder that they find); the writers write the query's record for each
             // query whose scope finds the subject (`ReportedSubjects::seen_of`), as NCBI's BLASTX
             // does (review 2 of line DBID hr-2a phase B, L1).
-            crate::report::query_bioseq::SeenFrom::default(),
+            crate::report::query_bioseq::FoundFrom::default(),
         )?
         else {
             continue;
@@ -1206,6 +1226,13 @@ impl ReportedSubjects {
                     .collect(),
             );
         }
+        // NCBI's posts of each read of a reported sequence's definition line by a table's rows,
+        // by rank (`shared::title_decodes`, made where the database has a title that posts; each
+        // row asks whether its read posts, `TabularWriter::title_posts`).
+        if reports {
+            reported.title_decodes =
+                shared::title_decodes(&database.db, &reported.ordinals, database.program);
+        }
         Ok(reported)
     }
 
@@ -1371,11 +1398,12 @@ impl ReportedSubjects {
                 let subjects = ranks
                     .into_iter()
                     .map(|rank| (rank as u32, self.ordinals[rank], self.parsed_subject(rank)));
+                // BLASTX's found subjects are of the other molecule, refused (line RG item X7-4).
                 let reads = shared::subject_read_texts(
                     &database.db,
                     &database.taxdb,
                     subjects,
-                    row_lookups,
+                    (row_lookups, &shared::nothing_found),
                     database.program,
                 )?;
                 if reads.is_empty() {
@@ -1397,6 +1425,12 @@ impl ReportedSubjects {
     /// batch prefetched).
     pub(crate) fn query_fetches(&self, ordinal: usize) -> &[u8] {
         self.query_fetches.get(&ordinal).map_or(&[], Vec::as_slice)
+    }
+
+    /// NCBI's posts of each read of a reported sequence's definition line by a custom table's
+    /// rows, by rank (empty where none posts).
+    pub(crate) fn title_decodes(&self) -> &crate::report::query_warnings::TitleDecodes {
+        &self.title_decodes
     }
 
     /// The texts of the subjects that the query `ordinal`'s report reads one by one, where its
@@ -1726,12 +1760,12 @@ impl ReportedSubjects {
     }
 
     /// The query Bioseq that NCBI's scope finds for the sequence of rank `rank` in the report of
-    /// the reader batch's query `ordinal` (`report::query_bioseq::SeenFrom::of`).
+    /// the reader batch's query `ordinal` (`report::query_bioseq::FoundFrom::of`).
     pub(crate) fn seen_of(
         &self,
         ordinal: usize,
         rank: usize,
-    ) -> Option<&crate::report::query_bioseq::QueryBioseq> {
+    ) -> Option<&crate::report::shown_bioseq::FoundBioseq> {
         if self.seen.is_empty() {
             return None;
         }

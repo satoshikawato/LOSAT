@@ -87,7 +87,7 @@ databases of the inflated directory, not paths. `freeze` and `check` refuse to s
   crashes, with the near input the range's letters as a query of their own, in fields that read no query letter;
   exception 39: the organism report (`-outfmt 18`) for a sequence with a definition line without a Seq-id and two or
   more HSPs, where NCBI repeats the lines before it once per HSP, with the near `-max_hsps 1` run;
-  exception 41 (Q-BANK, row `db.xs.blastx.qbank.C.6`): the compressed lookup table of a query batch that needs more than 1024
+  exception 42 (Q-BANK, row `db.xs.blastx.qbank.C.6`): the compressed lookup table of a query batch that needs more than 1024
   overflow banks, past which NCBI writes outside its array of bank pointers and crashes (SIGABRT, exit 134), with the
   near row the same file with `BATCH_SIZE=1`, each query's table fitting in NCBI's banks: LOSAT searches to the end and
   writes the bytes NCBI writes with `BATCH_SIZE=1`; the rows `db.xs.*.qbank.S.6`, whose one query needs exactly 1025 banks

@@ -10,4 +10,4 @@
   NCBI 1,857 MiB), 2,130 to 1,103 MiB (`blastp`, 0.51x wall; NCBI 1,006 MiB) and 2,005 to 1,039 MiB (`tblastn`,
   0.51x wall; NCBI 1,649 MiB); and `blastp -task blastp-fast -threshold 8` drops from 1,060 to 595 MiB at 4
   threads and 1,062 to 592 MiB at 16 threads. Very low-threshold `-word_size 6 -threshold 0.1` searches peak at
-  3,433 MiB (`blastp`, `tblastn`) and 5,122 MiB (`blastx`), below NCBI BLAST+'s 5,245 MiB.
+  3,433-3,525 MiB (`blastp`, `tblastn`) and 5,122 MiB (`blastx`), below NCBI BLAST+'s 5,245 MiB.

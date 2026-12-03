@@ -5866,7 +5866,7 @@ fn xinclude_format(
 /// only (DW-17), so LOSAT's BLASTP keeps the rejection.
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:4092-4095
-fn check_shown_subject_titles(
+pub(crate) fn check_shown_subject_titles(
     shown: impl IntoIterator<Item = usize>,
     subject_records: &[FastaRecord],
 ) -> Result<()> {
@@ -5878,7 +5878,13 @@ fn check_shown_subject_titles(
         });
         if reads_past_end {
             bail!(
-                "subject record {} has a title of punctuation that NCBI BLAST+'s x_CleanAndCompress reads past the end of (NCBI BLAST+ 2.17.0 crashes in outfmt 0); this is not supported by LOSAT's BLASTP",
+                concat!(
+                    "subject record {} has a title ",
+                    crate::report::defline::punctuation_title!(
+                        "NCBI BLAST+ 2.17.0 crashes in outfmt 0"
+                    ),
+                    "; this is not supported by LOSAT's BLASTP"
+                ),
                 index + 1
             );
         }
@@ -10427,6 +10433,9 @@ fn resolve_seen_queries(
         protein: true,
         writers: None,
         taxdb: false,
+        // A next or saved PSSM reads a found sequence after the round's report (X7-2d); `shows`
+        // is then false.
+        loads_found: psi_reads,
         load_texts: true,
         // `-parse_deflines` ids only: the generated ids are `report_prep`'s.
         found: crate::report::query_bioseq::NOT_COMPARED,
@@ -11550,7 +11559,7 @@ fn prefetch_call<'a>(
     let first_batch_searched = split_steps::searched_batches(&query_batches, &query_batch_skipped)
         .next()
         .is_some_and(|(_, searched)| searched);
-    report_prep::refuse_prefetch_environment(
+    let prefetch_limit = report_prep::refuse_prefetch_environment(
         &setup,
         outputs,
         reads.utf8(),
@@ -11563,8 +11572,7 @@ fn prefetch_call<'a>(
         &args,
         &requested_formats,
         reports,
-        ranges.query_input.range_length.is_none()
-            && database.is_some_and(|database| !database.loads_write_texts()),
+        ranges.query_input.range_length.is_none(),
     )?;
     report_prep::note_generated_ids(
         listed_titles.as_mut(),
@@ -11615,6 +11623,7 @@ fn prefetch_call<'a>(
         &listed_titles,
         shown_subjects,
         &mut hit_lists,
+        prefetch_limit,
     )?;
 
     let report_prep::ReportLabels {
@@ -12391,6 +12400,7 @@ fn report_call(
         let own = format.later_warnings(kept.is_some(), &mut outputs.later_warnings, format_index);
         let mut warnings = (first_lines.is_some()
             || own.is_some()
+            || !prefetched.title_decodes.is_empty()
             || crate::report::query_warnings::report_posts(
                 format.report_format(),
                 args.html.is_some(),
@@ -12413,7 +12423,8 @@ fn report_call(
                     .html_posts
                     .as_deref_mut()
                     .map(|posts| posts as &mut dyn std::io::Write),
-            );
+            )
+            .with_title_decodes(Some(&prefetched.title_decodes));
             match first_lines {
                 Some(_) => warnings.with_subject_reads(prefetched.subject_reads.queries()),
                 None => warnings,

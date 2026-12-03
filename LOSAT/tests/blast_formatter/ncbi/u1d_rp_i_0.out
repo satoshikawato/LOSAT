@@ -1,0 +1,113 @@
+RPSBLAST 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: rps_mini
+           3 sequences; 560 total letters
+
+
+
+Query= same title
+
+Length=208
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+CDD:103 f103 DNA polymerase [White spot syndrome virus] residues ...  15.1    2.9  
+CDD:101 f101 TK-TMK, chimeric thymidine and thymidylate kinase [W...  13.9    6.2  
+CDD:103 f103 DNA polymerase [White spot syndrome virus] residues ...  15.1    2.9  
+CDD:101 f101 TK-TMK, chimeric thymidine and thymidylate kinase [W...  13.9    6.2  
+
+
+>CDD:103 f103 DNA polymerase [White spot syndrome virus] residues 1101-1290
+Length=190
+
+ Score = 15.1 bits (28),  Expect = 2.9, Method: Composition-based stats.
+ Identities = 5/21 (24%), Positives = 9/21 (43%), Gaps = 0/21 (0%)
+
+Query  127  NNTKRDITVDSVSLSPGLNAT  147
+            +N+ R   +  +  S GL   
+Sbjct  54   SNSNRQTPITRIEESLGLRFI  74
+
+
+>CDD:101 f101 TK-TMK, chimeric thymidine and thymidylate kinase [White 
+spot syndrome virus] residues 1-190
+Length=190
+
+ Score = 13.9 bits (25),  Expect = 6.2, Method: Composition-based stats.
+ Identities = 9/30 (30%), Positives = 14/30 (47%), Gaps = 1/30 (3%)
+
+Query  46  SEIINLTINGVARGNHFNFVNGTLQTRNYG  75
+           + + N+         H  FV  +L+TR YG
+Sbjct  28  TYLKNIYQQENGGNKHCLFVKHSLETR-YG  56
+
+
+>CDD:103 f103 DNA polymerase [White spot syndrome virus] residues 1101-1290
+Length=190
+
+ Score = 15.1 bits (28),  Expect = 2.9, Method: Composition-based stats.
+ Identities = 5/21 (24%), Positives = 9/21 (43%), Gaps = 0/21 (0%)
+
+Query  127  NNTKRDITVDSVSLSPGLNAT  147
+            +N+ R   +  +  S GL   
+Sbjct  54   SNSNRQTPITRIEESLGLRFI  74
+
+
+>CDD:101 f101 TK-TMK, chimeric thymidine and thymidylate kinase [White 
+spot syndrome virus] residues 1-190
+Length=190
+
+ Score = 13.9 bits (25),  Expect = 6.2, Method: Composition-based stats.
+ Identities = 9/30 (30%), Positives = 14/30 (47%), Gaps = 1/30 (3%)
+
+Query  46  SEIINLTINGVARGNHFNFVNGTLQTRNYG  75
+           + + N+         H  FV  +L+TR YG
+Sbjct  28  TYLKNIYQQENGGNKHCLFVKHSLETR-YG  56
+
+
+
+Lambda      K        H
+   0.317    0.136    0.382 
+
+Gapped
+Lambda      K        H
+   0.267   0.0500    0.140 
+
+Effective search space used: 85680
+
+
+Query= same title
+
+Length=208
+
+
+***** No hits found *****
+
+
+
+Lambda      K        H
+   0.317    0.136    0.382 
+
+Gapped
+Lambda      K        H
+   0.267   0.0500    0.140 
+
+Effective search space used: 85680
+
+
+  Database: rps_mini
+    Posted date:  Nov 7, 2026  10:01 PM
+  Number of letters in database: 560
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Window for multiple hits: 40

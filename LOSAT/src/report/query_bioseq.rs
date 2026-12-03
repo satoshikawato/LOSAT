@@ -183,6 +183,14 @@ impl FoundShown {
                 .is_some_and(|found| found.any_in(queries))
     }
 
+    /// Notes the pair of the run's searched query `query` and the database sequence `ordinal`
+    /// whose Bioseq the scope finds as `found` ([`FoundShown::note`], and the occurrences of
+    /// psiblast `-phi_pattern`, [`FoundFrom::of_occurrences`]).
+    fn add_pair(&mut self, query: usize, ordinal: u32, found: Arc<FoundBioseq>) {
+        self.pairs.insert((query, ordinal), found);
+        self.note_ordinal(ordinal, query);
+    }
+
     fn note_ordinal(&mut self, ordinal: u32, query: usize) {
         self.by_ordinal
             .entry(ordinal)
@@ -340,8 +348,7 @@ impl FoundShown {
             })
             .clone()
             .ok_or(NotNoted::Refused)?;
-        self.pairs.insert((query, ordinal), made);
-        self.note_ordinal(ordinal, query);
+        self.add_pair(query, ordinal, made);
         Ok(())
     }
 }
@@ -426,6 +433,26 @@ impl<'a> FoundFrom<'a> {
     /// `ordinal` in its scope (`ScopeFinds::every`).
     pub fn hides_ordinal(&self, queries: impl IntoIterator<Item = usize>, ordinal: u32) -> bool {
         self.scope_finds(queries, ordinal).every
+    }
+
+    /// psiblast `-phi_pattern`: the query Bioseqs of the call's query `query` as the reports of
+    /// its `results` pattern occurrences ask them, each occurrence a result of its own numbered
+    /// from 0 (`FoundShown::numbered_from(0)` of the value): the scope of the query's batch
+    /// finds the same query for a sequence in the report of every occurrence.
+    #[cold]
+    pub fn of_occurrences(&self, query: usize, results: usize) -> FoundShown {
+        let mut occurrences = FoundShown::default();
+        let Some(seen) = self.seen else {
+            return occurrences;
+        };
+        for (&(of, ordinal), bioseq) in &seen.pairs {
+            if of == self.first + query {
+                for occurrence in 0..results {
+                    occurrences.add_pair(occurrence, ordinal, Arc::clone(bioseq));
+                }
+            }
+        }
+        occurrences
     }
 
     /// How the scopes of the reporting queries (in the call's numbering) in `queries` find a
@@ -608,15 +635,19 @@ pub(crate) enum WrittenFinds {
     /// first, whose one query is the PSSM's, found by its id through the generated path;
     /// `Refused` where the PSSM query's Bioseq letters are not its record's).
     GeneratedOnly,
-    /// No find is written: psiblast's `-phi_pattern`, whose reports read the counts of the
-    /// pattern's occurrence lists, cloned from the hit lists before `HeldLetters::recounted`
-    /// counts them on the found query's letters (decision XT-X7-2b-12: refused as before X7-2b
-    /// until line DBID's item phirc recounts the occurrence lists), and psiblast's `-in_pssm` of
-    /// a PSSM query whose Bioseq letters hold a lower-case iupacaa letter, which NCBI's found
-    /// Bioseq shows and counts as it is (decision XT-115-6: refused as before X7-2b; the PSSM's
-    /// letters in the found Bioseq are a later item). A find by a generated id
-    /// then takes the comparison of [`FoundWriters::generated_effect`] (LOSAT's refusal where a
-    /// report differs).
+    /// Only reports that read no letters of the found query (`tabular_shows`, the organism report
+    /// and Seq-annots) write an own or weak find; letter-reading tables and generated-id finds
+    /// keep LOSAT's refusal (`writes_found` is false): psiblast's `-phi_pattern`, whose
+    /// non-letter-reading occurrence tables and organism report show the query
+    /// (`TabularSubjects::of_occurrences`, item PS8b), while its letter-reading occurrence lists
+    /// are cloned before `HeldLetters::recounted` counts them on the found query's letters
+    /// (decision XT-X7-2b-12: refused until line DBID's item phirc recounts the occurrence lists).
+    WithoutRows,
+    /// No find is written: psiblast's `-in_pssm` of a PSSM query whose Bioseq letters hold a
+    /// lower-case iupacaa letter, which NCBI's found Bioseq shows and counts as it is (decision
+    /// XT-115-6: refused as before X7-2b; the PSSM's letters in the found Bioseq are a later
+    /// item). A find by a generated id then takes the comparison of
+    /// [`FoundWriters::generated_effect`] (LOSAT's refusal where a report differs).
     Refused,
 }
 
@@ -742,7 +773,7 @@ impl FoundWriters<'_> {
     /// `SeenRun::found` is [`NOT_COMPARED`]). The callers add the run's conditions
     /// (`-query_loc`, the taxonomy database's texts of a load).
     pub(crate) fn shows_shown(&self) -> bool {
-        self.finds == WrittenFinds::All
+        matches!(self.finds, WrittenFinds::All | WrittenFinds::WithoutRows)
             && !self.search_reads.reads()
             && (self.writes_found()
                 || self.writers.iter().all(|writer| match *writer {
@@ -766,7 +797,7 @@ impl FoundWriters<'_> {
     /// are checked apart ([`first_rows_throw`]). Never where the program writes no find
     /// ([`WrittenFinds::Refused`]).
     pub(crate) fn writes_found(&self) -> bool {
-        self.finds != WrittenFinds::Refused
+        matches!(self.finds, WrittenFinds::All | WrittenFinds::GeneratedOnly)
             && rows_read_found(self.program)
             && self.writers.iter().all(|writer| {
                 matches!(

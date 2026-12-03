@@ -4655,7 +4655,9 @@ fn run_batch_loop(
                         end - start,
                         &[],
                     )
-                    .report_read(0, 0);
+                    // Numbered by the batch's first query in the run, as the walk names it
+                    // (`database::walk`'s base; RG-D pf-batch D3).
+                    .report_read(0, start);
                     if !prefetch_off(prefetch_format, seq_aligns) && !ordered.is_empty() {
                         // Outfmt 5 first: whether NCBI's XML stream cut a report of the batches
                         // before (`shared::XmlCuts`), asked only where the batch's prefetch stops, by
@@ -4692,7 +4694,7 @@ fn run_batch_loop(
                         // (`report::query_bioseq::FoundShown`, by the run's searched query) is
                         // neither looked up nor loaded by its prefetch.
                         let seen = reports.seen.borrow();
-                        let queries = PrefetchQueries::new(start, &scope)
+                        let queries = PrefetchQueries::new(start, batch_read.batch, &scope)
                             .after_xml_reports(xml_before.as_ref())
                             .where_reports_unchanged_by_load_throws(
                                 reports_unchanged_by_load_throws,

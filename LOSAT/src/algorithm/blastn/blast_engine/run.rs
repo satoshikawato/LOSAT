@@ -9637,12 +9637,6 @@ fn run_in_pool(
             // finds as a query (`query_bioseqs`, by the run's searched query) is neither looked up
             // nor loaded there.
             let scope = || batch_scope(input_end);
-            let prefetch_queries =
-                crate::algorithm::common::database::PrefetchQueries::new(start, &scope)
-                    .where_reports_unchanged_by_load_throws(
-                        database::reports_unchanged_by_load_throws(&output_formats),
-                    )
-                    .finding(query_bioseqs.numbered_from(0), start..end);
             let prefetch = if run_loads.ended() {
                 None
             } else if output_formats
@@ -9728,7 +9722,16 @@ fn run_in_pool(
                     &[],
                     !args.ungapped,
                 )
-                .report_read(0, 0);
+                // Numbered by the batch's first query in the run, as the walk names it
+                // (`database::walk`; RG-D pf-batch D3).
+                .report_read(0, start);
+                let prefetch_queries = crate::algorithm::common::database::PrefetchQueries::new(
+                    start, read.batch, &scope,
+                )
+                .where_reports_unchanged_by_load_throws(database::reports_unchanged_by_load_throws(
+                    &output_formats,
+                ))
+                .finding(query_bioseqs.numbered_from(0), start..end);
                 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:768-772
                 // A batch without Seq-aligns prefetches no sequence.
                 let prefetch =

@@ -5,7 +5,7 @@ use anyhow::{Context, Result};
 use std::io::Write;
 
 use super::args::{search_settings, ResolvedTblastnArgs, SearchSettings, TblastnArgs};
-use super::database::{CallReads, TblastnDatabase};
+use super::database::{prefetch_queries, CallReads, TblastnDatabase};
 use super::stage_d_pipeline::{
     run_local_for_report_threads, LocalStageDProfile, SubjectSetNumbers,
 };
@@ -14,7 +14,7 @@ use super::stage_d_stats::LocalSubjectParameters;
 use super::stage_e_report::{render, ShownSubjects};
 use super::x_subject_store::SubjectLetters;
 use crate::algorithm::blastn::blast_engine::QueryReading;
-use crate::algorithm::common::database::{prefetch_warning, PrefetchQueries, PreliminaryReadError};
+use crate::algorithm::common::database::{prefetch_warning, PreliminaryReadError};
 use crate::algorithm::common::x_db_stream::XReadError;
 use crate::api::local_blast::{OutputSink, ReportOutputs};
 use crate::api::QueryEnd;
@@ -3046,7 +3046,7 @@ fn search(
                                         xml_cuts,
                                     ),
                                     hitlists,
-                                    &PrefetchQueries::new(span.start, &scope)
+                                    &prefetch_queries(Some(reported), span.start, &scope)
                                     .after_xml_reports(xml_before.as_ref())
                                     .where_reports_unchanged_by_load_throws(
                                         crate::report::db_subject::unchanged_by_load_throws_outfmts(
@@ -3164,7 +3164,7 @@ fn search(
                 reported.as_ref(),
                 prefetch.loaded_before((&results, &batch_spans), first_rows, xml_cuts),
                 &subjects,
-                &crate::algorithm::common::database::PrefetchQueries::new(span.start, &scope)
+                &prefetch_queries(reported.as_ref(), span.start, &scope)
                     .after_xml_reports(xml_before.as_ref()),
             );
             match error.downcast::<crate::blastinput::app::ErrorAfterBatchReports>() {

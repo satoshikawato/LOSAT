@@ -24,7 +24,9 @@ stderr and exit status against the frozen NCBI `<program> -db -num_threads 1` by
 thread count; a row with no such freeze at the run's thread count, min(4, online CPUs), is `threads-skip`,
 counted in the output and listed in summary.json's `threads_skipped`), with --library-example the `-subject`
 and `-db` rows through the library API (at 1 thread); and, whenever a program is selected, the command lines of the downstream tools and
-the common forms of each program (dropin_corpus.py `check`: every row).
+the common forms of each program (dropin_corpus.py `check`: every row). The fixture scripts run
+--jobs at a time; the `-db` rows that take several GiB (a `mem: N GiB` part of their covers cell,
+db_search_fixtures.py) run after them, one check at a time (`mem_row_tasks`).
 
 Programs are selected from the changed paths (--changed-from): a program's own
 directory selects it and every program that imports it; any other engine or
@@ -63,6 +65,7 @@ sys.path.insert(0, str(TESTS))
 
 import capture_outputs  # noqa: E402
 import certify_platform_native_v010 as certify  # noqa: E402
+import db_search_fixtures  # noqa: E402  (the `-db` rows with a `mem: N GiB` part, `mem_row_tasks`)
 from frozen_allowlist import Allowlist  # noqa: E402
 
 # psiblast (line PS) has no capture case: its fixtures are rows of outfmt0_manifest.tsv and
@@ -306,12 +309,15 @@ def outfmt0_task(name: str, losat: Path, selected: list[str], log: Path, threads
                 lambda result: [] if result.returncode == 0 else [message], cwd=FIXTURE_DIR, log=log)
 
 
-def db_search_task(losat: Path, program: str, out: Path, threads: int | None) -> Task:
+def db_search_task(losat: Path, program: str, out: Path, threads: int | None, mem_rows: str = "skip") -> Task:
     """db_search_fixtures.py check of one program's `-db` rows, at `threads` threads, or through the library
-    API (`threads` None: `examples/library_command_line` at its one thread)."""
+    API (`threads` None: `examples/library_command_line` at its one thread): with `mem_rows` `skip` the rows
+    without a `mem: N GiB` part (the fixture phase), with `only` those with one (`mem_row_tasks`)."""
+    mem = "-mem" if mem_rows == "only" else ""
     if threads is None:
-        log = out / f"db-search-library-{program}.tsv"
-        argv = ["check", "--library", "--losat", str(losat), "--program", program, "--out", str(log)]
+        log = out / f"db-search-library-{program}{mem}.tsv"
+        argv = ["check", "--library", "--losat", str(losat), "--program", program, "--mem-rows", mem_rows,
+                "--out", str(log)]
 
         def failures(result) -> list[str]:
             if result.returncode == 0:
@@ -319,9 +325,11 @@ def db_search_task(losat: Path, program: str, out: Path, threads: int | None) ->
             return [f"{program.upper()} -db fixture through the library {line}"
                     for line in result.stdout.splitlines() if "\tdiffers\t" in line][:20] + \
                 [f"{program.upper()} -db fixtures differ through the library: see {log.name}"]
-        return Task(f"db {program} library", [sys.executable, str(TESTS / "db_search_fixtures.py"), *argv], failures)
-    log = out / f"db-search-fixtures-{program}-n{threads}.tsv"
-    argv = ["check", "--losat", str(losat), "--program", program, "--threads", str(threads), "--out", str(log)]
+        return Task(f"db {program} library{mem}", [sys.executable, str(TESTS / "db_search_fixtures.py"), *argv],
+                    failures)
+    log = out / f"db-search-fixtures-{program}-n{threads}{mem}.tsv"
+    argv = ["check", "--losat", str(losat), "--program", program, "--threads", str(threads), "--mem-rows", mem_rows,
+            "--out", str(log)]
 
     def failures(result) -> list[str]:
         if result.returncode == 0:
@@ -337,8 +345,26 @@ def db_search_task(losat: Path, program: str, out: Path, threads: int | None) ->
         # online CPUs than a freeze's N does not compare them.
         return [line.split("\t")[0] for line in result.stdout.splitlines()
                 if "\t" in line and line.split("\t")[1] == "threads-skip"]
-    return Task(f"db {program} n{threads}", [sys.executable, str(TESTS / "db_search_fixtures.py"), *argv], failures,
+    return Task(f"db {program} n{threads}{mem}", [sys.executable, str(TESTS / "db_search_fixtures.py"), *argv], failures,
                 skipped=skipped)
+
+
+def mem_row_tasks(losat: Path, programs: set[str], out: Path, library_example: Path | None) -> list[Task]:
+    """The checks of the `-db` rows with a `mem: N GiB` part (db_search_fixtures.py `mem_gib`), which the fixture
+    phase leaves out: for each selected program that has such rows, at 1 and 4 threads and, with
+    `library_example`, through the library API, as the fixture phase checks its other rows. `main` runs them
+    after that phase, one at a time: each row takes several GiB (the rows `db.xs.*.qbank.*`, 5.3 to 7.0 GB), and
+    the 4-vCPU runner of ci.yml has 16 GB, where `--jobs` checks at once could run two or more of them together."""
+    with_rows = {row["program"] for row in db_search_fixtures.read_manifest()[1]
+                 if db_search_fixtures.mem_gib(row) is not None}
+    tasks = []
+    for program in DB_SEARCH_PROGRAMS:
+        if program not in programs or program not in with_rows:
+            continue
+        tasks += [db_search_task(losat, program, out, 1, "only"), db_search_task(losat, program, out, 4, "only")]
+        if library_example is not None:
+            tasks.append(db_search_task(library_example, program, out, None, "only"))
+    return tasks
 
 
 def fixture_tasks(losat: Path, programs: set[str], out: Path, library_example: Path | None) -> list[Task]:
@@ -451,6 +477,13 @@ def main() -> int:
         task_failures, task_seconds, summary["threads_skipped"] = run_tasks(tasks, args.jobs)
         failures += task_failures
         summary["fixture_seconds"] = round(time.perf_counter() - started, 1)
+        # The rows that take several GiB, after the fixture phase and one check at a time (`mem_row_tasks`).
+        started = time.perf_counter()
+        mem_failures, mem_seconds, mem_skipped = run_tasks(mem_row_tasks(losat, programs, out, example), 1)
+        failures += mem_failures
+        task_seconds.update(mem_seconds)
+        summary["threads_skipped"].update(mem_skipped)
+        summary["mem_row_seconds"] = round(time.perf_counter() - started, 1)
         summary["fasta_input_seconds"] = {name.removeprefix("fasta-input "): seconds
                                           for name, seconds in task_seconds.items() if name.startswith("fasta-input ")}
         summary["task_seconds"] = task_seconds

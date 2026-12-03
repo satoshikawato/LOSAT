@@ -91,27 +91,28 @@ batch-driver	LOSAT/src/algorithm/blastn/blast_engine/x_rpt_stream.rs	loop	1	1
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine.rs	loop	3	3	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine.rs	prolog	7	7	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine.rs	reader	7	7	
-batch-driver	LOSAT/src/algorithm/blastp/blast_engine.rs	wrap	8	8	
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine.rs	wrap	6	6	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/call_setup.rs	loop	1	1	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/call_setup.rs	reader	2	2	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/call_setup.rs	wrap	1	1	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/database.rs	loop	1	1	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/database.rs	wrap	2	2	
-batch-driver	LOSAT/src/algorithm/blastp/blast_engine/phi_hooks.rs	loop	2	2	
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine/phi_hooks.rs	loop	4	2	#1841 (PS8b: PhiCall::library_rows and PhiCall::first_hsp walk collected per-occurrence PHI batches inside one call, not the outer query-batch driver; c++/src/algo/blast/format/blast_format.cpp:2044-2246)
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/psi_round.rs	loop	1	1	
-batch-driver	LOSAT/src/algorithm/blastp/blast_engine/psi_round.rs	prolog	3	3	
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine/psi_round.rs	prolog	2	2	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/redo_run.rs	loop	2	2	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/redo_run.rs	wrap	4	4	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	loop	4	3	#1855 rpsblast's alias id-list lines of each batch's RPS search and of its scope's first read (NCBI rpsblast_local.cpp:250-262), `for batch in query_batches` in prefetch_reported_subjects: no program runs its batches on LOSAT/src/blastinput/batch_run.rs yet, and the prefetch loop of the same function runs only where the reports read titles and stops at the last prefetched batch
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	prolog	1	1	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	wrap	2	2	
-batch-driver	LOSAT/src/algorithm/blastp/blast_engine/report_write.rs	loop	3	2	#1709 (PS15b-4: adds `for batch in &call.batches`)
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine/report_write.rs	loop	4	2	#1709 (PS15b-4: adds `for batch in &call.batches`); #1841 (PS8b: write_phi_xml walks PhiCall::batches to emit one XML Iteration per pattern occurrence, which the per-query batch driver does not model; c++/src/algo/blast/format/blast_format.cpp:2112-2150)
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/rps_hooks.rs	loop	3	3	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/rps_hooks.rs	wrap	1	1	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/split_steps.rs	wrap	5	5	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/sw_c0.rs	loop	4	4	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/x_lookup_ahead.rs	reader	2	2	
 batch-driver	LOSAT/src/algorithm/blastp/kappa.rs	wrap	1	1	
+batch-driver	LOSAT/src/algorithm/blastp/tabular.rs	loop	2	0	#1841 (PS8b: write_phi_tax_report walks PhiTaxBatches to build and emit one PrintPhiResult organism report per occurrence with QueryWarnings::phi_batch, which the per-query batch driver does not model; c++/src/algo/blast/format/blast_format.cpp:2059-2075)
 batch-driver	LOSAT/src/algorithm/blastp/x_query_blocks.rs	loop	1	1	
 batch-driver	LOSAT/src/algorithm/blastx/anchored.rs	loop	1	1	
 batch-driver	LOSAT/src/algorithm/blastx/archive.rs	loop	2	2	
@@ -133,7 +134,6 @@ batch-driver	LOSAT/src/algorithm/blastx/native.rs	wrap	3	3
 batch-driver	LOSAT/src/algorithm/blastx/report.rs	loop	3	3	
 batch-driver	LOSAT/src/algorithm/blastx/runtime.rs	loop	2	2	
 batch-driver	LOSAT/src/algorithm/blastx/runtime/kappa_batch.rs	wrap	1	1	
-batch-driver	LOSAT/src/algorithm/blastx/seed.rs	wrap	1	1	
 batch-driver	LOSAT/src/algorithm/blastx/seqalign.rs	loop	1	1	
 batch-driver	LOSAT/src/algorithm/blastx/tabular.rs	loop	2	2	
 batch-driver	LOSAT/src/algorithm/blastx/web.rs	prolog	1	1	
@@ -147,7 +147,6 @@ batch-driver	LOSAT/src/algorithm/tblastn/database.rs	loop	1	1
 batch-driver	LOSAT/src/algorithm/tblastn/database.rs	wrap	1	1	
 batch-driver	LOSAT/src/algorithm/tblastn/match_redo.rs	wrap	4	4	
 batch-driver	LOSAT/src/algorithm/tblastn/search_gapped.rs	wrap	4	4	
-batch-driver	LOSAT/src/algorithm/tblastn/search_seed.rs	wrap	1	1	
 batch-driver	LOSAT/src/algorithm/tblastn/stage_d_pipeline.rs	wrap	6	6	
 batch-driver	LOSAT/src/algorithm/tblastn/stage_e_report.rs	prolog	1	1	
 batch-driver	LOSAT/src/algorithm/tblastn/tabular.rs	prolog	1	1	
@@ -396,7 +395,7 @@ os-text	LOSAT/src/writedb/mask_info/reader.rs	display	3	3
 os-text	LOSAT/src/writedb/mdb/mod.rs	display	1	1	
 scope	LOSAT/src/algorithm/blastn/blast_engine/database.rs	lookup	20	14	#1851 scope step 0: skip loading subjects found as queries in batch prefetch, reports, and loaded_subjects (c++/src/objmgr/scope_impl.cpp:3288-3297)
 scope	LOSAT/src/algorithm/blastn/blast_engine/database.rs	scope_walk	2	2	
-scope	LOSAT/src/algorithm/blastn/blast_engine/report_write.rs	lookup	4	3	feature/rg-xt-x72b reads report.database_seen.of for found queries in BLASTN SAM output (NCBI sam_formatter.cpp:122-132,445-452)
+scope	LOSAT/src/algorithm/blastn/blast_engine/report_write.rs	lookup	4	3	#1887 reads report.database_seen.of for found queries in BLASTN SAM output (NCBI sam_formatter.cpp:122-132,445-452)
 scope	LOSAT/src/algorithm/blastn/blast_engine/report_write.rs	query_refusal	1	1	
 scope	LOSAT/src/algorithm/blastn/blast_engine/run.rs	lookup	26	21	#1851 scope step 0: pass FoundFrom to batch prefetch and row taxdb checks (c++/src/objmgr/scope_impl.cpp:3288-3297); #1853 blastn attaches the query IdScope to QueryScopes on -subject runs (c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395; LOSAT/src/scope/ does not yet own query-batch scopes)
 scope	LOSAT/src/algorithm/blastn/blast_engine/run.rs	query_index_new	3	3	
@@ -404,17 +403,17 @@ scope	LOSAT/src/algorithm/blastn/blast_engine/run.rs	query_refusal	1	1
 scope	LOSAT/src/algorithm/blastn/blast_engine/run.rs	scope_walk	1	1	
 scope	LOSAT/src/algorithm/blastn/hsp.rs	lookup	1	1	
 scope	LOSAT/src/algorithm/blastn/x_tab_par.rs	lookup	1	1	
-scope	LOSAT/src/algorithm/blastp/blast_engine.rs	lookup	10	8	feature/rg-xt-x72b checks listed_titles.seen().any() before reading found-query letters and tabular saccver (NCBI tabular.cpp:836-866,1006-1020)
+scope	LOSAT/src/algorithm/blastp/blast_engine.rs	lookup	10	8	#1887 checks listed_titles.seen().any() before reading found-query letters and tabular saccver (NCBI tabular.cpp:836-866,1006-1020)
 scope	LOSAT/src/algorithm/blastp/blast_engine.rs	query_refusal	2	2	
-scope	LOSAT/src/algorithm/blastp/blast_engine/database.rs	lookup	22	17	#1851 scope step 0; feature/rg-xt-x72b reads FoundFrom::of for found query Bioseqs (NCBI tabular.cpp:836-866, scope_impl.cpp:3288-3297)
+scope	LOSAT/src/algorithm/blastp/blast_engine/database.rs	lookup	22	17	#1851 scope step 0; #1887 reads FoundFrom::of for found query Bioseqs (NCBI tabular.cpp:836-866, scope_impl.cpp:3288-3297)
 scope	LOSAT/src/algorithm/blastp/blast_engine/database.rs	query_refusal	5	5	
 scope	LOSAT/src/algorithm/blastp/blast_engine/database.rs	scope_walk	1	1	
 scope	LOSAT/src/algorithm/blastp/blast_engine/psi_round.rs	lookup	2	2	
-scope	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	lookup	23	15	#1851 scope step 0; feature/rg-xt-x72b reads BatchScopes::found_record for generated-id found query Bioseqs (NCBI tabular.cpp:474-507, scope_impl.cpp:3288-3297); #1855 hit_loads.reaches in rpsblast loop
+scope	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	lookup	23	15	#1851 scope step 0; #1887 reads BatchScopes::found_record for generated-id found query Bioseqs (NCBI tabular.cpp:474-507, scope_impl.cpp:3288-3297); #1855 hit_loads.reaches in rpsblast loop
 scope	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	query_index_new	2	2	
 scope	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	query_refusal	2	2	
-scope	LOSAT/src/algorithm/blastp/blast_engine/report_write.rs	lookup	1	1	
-scope	LOSAT/src/algorithm/blastp/tabular.rs	lookup	4	4	
+scope	LOSAT/src/algorithm/blastp/blast_engine/report_write.rs	lookup	2	1	#1841 (PS8b: the PHI library rows read the occurrences of a query through `seen.of_occurrences`, the answer of the scope owner, and decide nothing of their own; c++/src/algo/blast/format/blast_format.cpp:2044-2246)
+scope	LOSAT/src/algorithm/blastp/tabular.rs	lookup	6	4	#1841 (PS8b: write_phi_tax_report and the PHI tabular rows read `seen.of_occurrences`, `seen.of` and `loads.thrown` per occurrence, the answers of the scope owner, and decide nothing of their own; c++/src/algo/blast/format/blast_format.cpp:2059-2075)
 scope	LOSAT/src/algorithm/blastx/blast_xml.rs	lookup	3	3	
 scope	LOSAT/src/algorithm/blastx/database.rs	lookup	12	12	
 scope	LOSAT/src/algorithm/blastx/database.rs	query_refusal	2	2	
@@ -452,7 +451,7 @@ scope	LOSAT/src/algorithm/tblastx/blast_engine/run_impl.rs	scope_walk	1	1
 scope	LOSAT/src/algorithm/tblastx/blast_engine/run_impl.rs	subject_keys	1	1	
 scope	LOSAT/src/algorithm/tblastx/database.rs	lookup	15	10	#1851 scope step 0: skip found subjects in hit_loads, report_loads, and note_loaded (c++/src/objmgr/scope_impl.cpp:3288-3297)
 scope	LOSAT/src/algorithm/tblastx/database.rs	scope_walk	2	2	
-scope	LOSAT/src/algorithm/tblastx/report.rs	lookup	3	1	feature/rg-xt-x72b reads FoundFrom::any and FoundFrom::of to translate found query letters for TBLASTX tabular rows (NCBI tabular.cpp:836-866,1006-1020)
+scope	LOSAT/src/algorithm/tblastx/report.rs	lookup	3	1	#1887 reads FoundFrom::any and FoundFrom::of to translate found query letters for TBLASTX tabular rows (NCBI tabular.cpp:836-866,1006-1020)
 scope	LOSAT/src/api/batches.rs	lookup	4	4	
 scope	LOSAT/src/blast_formatter/organism.rs	lookup	1	1	
 scope	LOSAT/src/blast_formatter/pairwise.rs	lookup	2	1	#1876 scope.display_holding(subject) in described_by_query (NCBI showdefline.cpp:432-433, 497-498); LOSAT/src/scope/ is not on dev yet, moves to Scope::find_display
@@ -472,7 +471,7 @@ scope	LOSAT/src/report/db_subject.rs	scope_walk	6	6
 scope	LOSAT/src/report/db_subject.rs	subject_keys	3	3	
 scope	LOSAT/src/report/pairwise.rs	lookup	7	7	
 scope	LOSAT/src/report/psiblast_round.rs	lookup	1	1	
-scope	LOSAT/src/report/query_bioseq.rs	lookup	12	8	#1851 scope step 0; feature/rg-xt-x72b reads GeneratedQueries::found/found_record and FoundShown::of/note_generated to carry generated-id found query Bioseqs (NCBI tabular.cpp:474-507,836-866)
+scope	LOSAT/src/report/query_bioseq.rs	lookup	12	8	#1851 scope step 0; #1887 reads GeneratedQueries::found/found_record and FoundShown::of/note_generated to carry generated-id found query Bioseqs (NCBI tabular.cpp:474-507,836-866)
 scope	LOSAT/src/report/query_bioseq.rs	query_index_new	1	1	
 scope	LOSAT/src/report/query_bioseq.rs	query_refusal	2	2	
 scope	LOSAT/src/report/query_bioseq.rs	subject_keys	1	1	

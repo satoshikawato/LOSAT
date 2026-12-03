@@ -310,6 +310,14 @@ fn a_reader_error_ends_the_search_in_its_batch_as_on_the_command_line() {
     }
 }
 
+/// `sequence` with another first letter (`A` or `C`, of both alphabets): the letters of a repeat
+/// that is not the earlier record again.
+fn other_letters(sequence: &[u8]) -> Vec<u8> {
+    let mut other = sequence.to_vec();
+    other[0] = if other[0] == b'A' { b'C' } else { b'A' };
+    other
+}
+
 /// FASTA of records named `names`, each of `sequence`, 60 letters a line.
 fn fasta_named(names: &[String], sequence: &[u8]) -> Vec<u8> {
     let mut text = Vec::new();
@@ -324,16 +332,14 @@ fn fasta_named(names: &[String], sequence: &[u8]) -> Vec<u8> {
 }
 
 // Under `-parse_deflines` with `-subject` a scope holds the batches that the reader delivers: a
-// query repeating the Seq-id of an earlier query is searched as NCBI searches it on the command
-// line and in `run`, in outfmt 6 and 5 (line RG-KB item 7d); a batch that a reader error ends
-// adds none, so its error is the run's after the reports of the batches before (review M3,
-// 2026-11-20). `run_batches` searches a repeat within its batch and refuses a repeat whose
-// earlier record is in an earlier batch (`api::batches::repeat_before_call`), after the rows of
-// the batches before.
+// query repeating the Seq-id of an earlier query (with the same letters or other letters, in the
+// same batch or an earlier batch) is searched as NCBI searches it on the command line, in `run`,
+// and in `run_batches` (outfmt 6 and 5; line RG-KB item 7d and line DBID item U1d); a batch that
+// a reader error ends adds none, so its error is the run's after the reports of the batches before
+// (review M3, 2026-11-20).
 #[test]
 fn a_scope_holds_the_batches_that_the_reader_delivers() {
     let options = ["-parse_deflines"];
-    let cross_batch_refusal = "not supported by LOSAT's run_batches";
     for case in cases() {
         let subject = fasta_named(&["s1".to_string()], &case.subject);
         // One record more than `cases`, so that the last batch holds two.
@@ -341,62 +347,60 @@ fn a_scope_holds_the_batches_that_the_reader_delivers() {
         let mut names: Vec<String> = (1..=count).map(|index| format!("q{index}")).collect();
         for (variant, other) in [("in its batch", count - 2), ("in the first batch", 0)] {
             names[count - 1] = names[other].clone();
-            let duplicate = fasta_named(&names, &case.query);
-            let name = format!("{} {variant}", case.program.name());
-            for outfmt in ["6", "5"] {
-                // The second id alone: searched as in NCBI on the command line and in `run`.
-                let (cli_report, cli_error) =
-                    command_line_with(case.program, &duplicate, &subject, &options, outfmt);
-                assert_eq!(cli_error, None, "{name} {outfmt}: no error");
-                assert!(!cli_report.is_empty(), "{name} {outfmt}: full report");
-                let (report, error) =
-                    library_with(case.program, &duplicate, &subject, &options, outfmt);
-                assert_eq!(error, None, "{name} {outfmt}");
-                assert!(report == cli_report, "{name} {outfmt}: the reports");
-                // Then a record that the reader fails on, in the batch of the second id.
-                let failing = with_bad_record(duplicate.clone());
-                let (cli_report, cli_error) =
-                    command_line_with(case.program, &failing, &subject, &options, outfmt);
-                let cli_error = cli_error.unwrap_or_else(|| panic!("{name}: the reader's error"));
-                assert!(
-                    cli_error.starts_with(&bad_line()),
-                    "{name} {outfmt}: {cli_error}"
-                );
-                assert!(!cli_report.is_empty(), "{name} {outfmt}: the first batch");
-                let (report, error) =
-                    library_with(case.program, &failing, &subject, &options, outfmt);
-                assert_eq!(
-                    error.as_deref(),
-                    Some(cli_error.as_str()),
-                    "{name} {outfmt}"
-                );
-                assert!(report == cli_report, "{name} {outfmt}: the reports");
-            }
-            // `run_batches`: in its batch matches the command line; across batches refuses after
-            // the rows of the earlier batches.
-            let (dup_report, dup_error) =
-                command_line_with(case.program, &duplicate, &subject, &options, "6");
-            assert_eq!(dup_error, None, "{name}: cli");
-            let dup_rows = dup_report.split(|&byte| byte == b'\n').count() - 1;
-            let failing = with_bad_record(duplicate.clone());
-            let (fail_report, fail_error) =
-                command_line_with(case.program, &failing, &subject, &options, "6");
-            let fail_rows = fail_report.split(|&byte| byte == b'\n').count() - 1;
-            let (rows, error) = batches_with(case.program, &duplicate, &subject, &options);
-            if other == 0 {
-                let error = error.unwrap_or_else(|| panic!("{name}: run_batches refusal"));
-                assert!(
-                    error.contains(cross_batch_refusal),
-                    "{name}: run_batches: {error}"
-                );
-                assert_eq!(rows, fail_rows, "{name}: run_batches rows before refusal");
-            } else {
+            // Pin both exact repeats and repeats with other letters against NCBI's behavior.
+            for (shape, repeat_seq) in [
+                ("exact", case.query.clone()),
+                ("other", other_letters(&case.query)),
+            ] {
+                let mut duplicate = fasta_named(&names[..count - 1], &case.query);
+                duplicate.extend_from_slice(&fasta_named(&names[count - 1..], &repeat_seq));
+                let name = format!("{} {variant} ({shape})", case.program.name());
+                for outfmt in ["6", "5"] {
+                    // The second id alone: searched as in NCBI on the command line and in `run`.
+                    let (cli_report, cli_error) =
+                        command_line_with(case.program, &duplicate, &subject, &options, outfmt);
+                    assert_eq!(cli_error, None, "{name} {outfmt}: no error");
+                    assert!(!cli_report.is_empty(), "{name} {outfmt}: full report");
+                    let (report, error) =
+                        library_with(case.program, &duplicate, &subject, &options, outfmt);
+                    assert_eq!(error, None, "{name} {outfmt}");
+                    assert!(report == cli_report, "{name} {outfmt}: the reports");
+                    // Then a record that the reader fails on, in the batch of the second id.
+                    let failing = with_bad_record(duplicate.clone());
+                    let (cli_report, cli_error) =
+                        command_line_with(case.program, &failing, &subject, &options, outfmt);
+                    let cli_error =
+                        cli_error.unwrap_or_else(|| panic!("{name}: the reader's error"));
+                    assert!(
+                        cli_error.starts_with(&bad_line()),
+                        "{name} {outfmt}: {cli_error}"
+                    );
+                    assert!(!cli_report.is_empty(), "{name} {outfmt}: the first batch");
+                    let (report, error) =
+                        library_with(case.program, &failing, &subject, &options, outfmt);
+                    assert_eq!(
+                        error.as_deref(),
+                        Some(cli_error.as_str()),
+                        "{name} {outfmt}"
+                    );
+                    assert!(report == cli_report, "{name} {outfmt}: the reports");
+                }
+                // `run_batches` matches the command line both within a batch and across batches.
+                let (dup_report, dup_error) =
+                    command_line_with(case.program, &duplicate, &subject, &options, "6");
+                assert_eq!(dup_error, None, "{name}: cli");
+                let dup_rows = dup_report.split(|&byte| byte == b'\n').count() - 1;
+                let (rows, error) = batches_with(case.program, &duplicate, &subject, &options);
                 assert_eq!(error, None, "{name}: run_batches");
                 assert_eq!(rows, dup_rows, "{name}: run_batches");
+                let failing = with_bad_record(duplicate.clone());
+                let (fail_report, fail_error) =
+                    command_line_with(case.program, &failing, &subject, &options, "6");
+                let fail_rows = fail_report.split(|&byte| byte == b'\n').count() - 1;
+                let (rows, error) = batches_with(case.program, &failing, &subject, &options);
+                assert_eq!(error, fail_error, "{name}: run_batches bad record");
+                assert_eq!(rows, fail_rows, "{name}: run_batches bad record");
             }
-            let (rows, error) = batches_with(case.program, &failing, &subject, &options);
-            assert_eq!(error, fail_error, "{name}: run_batches bad record");
-            assert_eq!(rows, fail_rows, "{name}: run_batches bad record");
         }
     }
 }
@@ -491,11 +495,10 @@ fn a_batch_that_ncbi_fails_adds_nothing_to_the_scope() {
     );
 }
 
-// TBLASTX searches two queries with one id across batches on the command line and in `run`
-// (line RG-KB item 7d; NCBI BLAST+ 2.17.0 writes 744 rows for `q1`..`q5` and repeated `q1`),
-// while `run_batches` refuses the second batch's repeat after the first batch's 496 rows
-// (`api::batches::repeat_before_call`); NCBI's error of the first batch's set-up for an empty
-// subject comes first on the command line and in `run_batches`.
+// TBLASTX searches two queries with one id across batches on the command line, in `run`, and in
+// `run_batches` (line RG-KB item 7d and line DBID item U1d; NCBI BLAST+ 2.17.0 writes 744 rows
+// for `q1`..`q5` and repeated `q1`, both exact and with other letters); NCBI's error of the first
+// batch's set-up for an empty subject comes first on the command line and in `run_batches`.
 #[test]
 fn tblastx_searches_two_queries_of_one_id_across_batches() {
     let protein = |length| letters(b"ACDEFGHIKLMNPQRSTVWY", length, 7);
@@ -505,36 +508,34 @@ fn tblastx_searches_two_queries_of_one_id_across_batches() {
         .iter()
         .map(|name| name.to_string())
         .collect();
-    let text = fasta_named(&names, &query);
-    // Subjects with letters: CLI and `run` report all 744 rows; `run_batches` reports the first
-    // batch's 496 rows (`q1` to `q4`) and refuses the second batch's cross-batch repeat.
     let subject = fasta_named(&["s1".to_string()], &coding(&protein(1100)));
-    let (cli_report, cli_error) =
-        command_line_with(Program::Tblastx, &text, &subject, &options, "6");
-    assert_eq!(cli_error, None, "tblastx: no error");
-    assert_eq!(
-        cli_report.split(|&byte| byte == b'\n').count() - 1,
-        744,
-        "tblastx: all rows"
-    );
-    let (report, error) = library_with(Program::Tblastx, &text, &subject, &options, "6");
-    assert_eq!(error, None, "tblastx: library");
-    assert!(report == cli_report, "tblastx: library report");
-    let (rows, error) = batches_with(Program::Tblastx, &text, &subject, &options);
-    let error = error.expect("tblastx: run_batches refusal");
-    assert!(
-        error.contains("not supported by LOSAT's run_batches"),
-        "tblastx: run_batches: {error}"
-    );
-    assert_eq!(rows, 496, "tblastx: run_batches first batch rows");
-    // A subject without letters: NCBI's error of the first batch's search comes first.
     let empty = b">s1\n".to_vec();
-    let (cli_report, cli_error) = command_line_with(Program::Tblastx, &text, &empty, &options, "6");
-    let cli_error = cli_error.expect("the search's error");
-    assert!(cli_error.contains("average subject length"), "{cli_error}");
-    assert!(cli_report.is_empty());
-    let (rows, error) = batches_with(Program::Tblastx, &text, &empty, &options);
-    assert_eq!((rows, error.as_deref()), (0, Some(cli_error.as_str())));
+    for (shape, repeat_seq) in [("exact", query.clone()), ("other", other_letters(&query))] {
+        let mut text = fasta_named(&names[..5], &query);
+        text.extend_from_slice(&fasta_named(&names[5..], &repeat_seq));
+        let (cli_report, cli_error) =
+            command_line_with(Program::Tblastx, &text, &subject, &options, "6");
+        assert_eq!(cli_error, None, "tblastx ({shape}): no error");
+        assert_eq!(
+            cli_report.split(|&byte| byte == b'\n').count() - 1,
+            744,
+            "tblastx ({shape}): all rows"
+        );
+        let (report, error) = library_with(Program::Tblastx, &text, &subject, &options, "6");
+        assert_eq!(error, None, "tblastx ({shape}): library");
+        assert!(report == cli_report, "tblastx ({shape}): library report");
+        let (rows, error) = batches_with(Program::Tblastx, &text, &subject, &options);
+        assert_eq!(error, None, "tblastx ({shape}): run_batches");
+        assert_eq!(rows, 744, "tblastx ({shape}): run_batches all rows");
+        // A subject without letters: NCBI's error of the first batch's search comes first.
+        let (cli_report, cli_error) =
+            command_line_with(Program::Tblastx, &text, &empty, &options, "6");
+        let cli_error = cli_error.expect("the search's error");
+        assert!(cli_error.contains("average subject length"), "{cli_error}");
+        assert!(cli_report.is_empty());
+        let (rows, error) = batches_with(Program::Tblastx, &text, &empty, &options);
+        assert_eq!((rows, error.as_deref()), (0, Some(cli_error.as_str())));
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:2783-2799 (a query whose letters
@@ -568,31 +569,42 @@ fn an_error_of_ncbi_before_the_refusal_comes_first() {
     assert_eq!((report.is_empty(), error.as_deref()), (true, Some(ncbi)));
     let (rows, error) = batches_with(Program::Psiblast, &text, &subject, &options);
     assert_eq!((rows, error.as_deref()), (0, Some(ncbi)));
-    // `q1` with letters: CLI and `run` search the repeated `q1` within its earlier record's
-    // letters (3 rows, exit 0, as in NCBI BLAST+ 2.17.0); `run_batches` (1 query per psiblast
-    // batch) reports the first two batches (2 rows) and refuses the third batch's cross-batch
-    // repeat (`api::batches::repeat_before_call`).
-    let mut text = named("q1", protein);
-    text.extend_from_slice(&named("q2", protein));
-    text.extend_from_slice(&named("q1", protein));
-    let (cli_report, cli_error) =
-        command_line_with(Program::Psiblast, &text, &subject, &options, "6");
-    assert_eq!(cli_error, None, "psiblast: no error");
-    assert_eq!(
-        cli_report.split(|&byte| byte == b'\n').count() - 1,
-        3,
-        "psiblast: 3 rows"
+    // `q1` with letters: CLI, `run`, and `run_batches` search both an exact repeat and a repeat
+    // with other letters within the earlier record's length (3 rows, exit 0, as in NCBI BLAST+
+    // 2.17.0); a repeat passing the earlier record's end stays refused (NCBI `psiblast` crashes).
+    for (shape, repeat_seq) in [
+        ("exact", protein.to_vec()),
+        ("other", other_letters(protein)),
+    ] {
+        let mut text = named("q1", protein);
+        text.extend_from_slice(&named("q2", protein));
+        text.extend_from_slice(&named("q1", &repeat_seq));
+        let (cli_report, cli_error) =
+            command_line_with(Program::Psiblast, &text, &subject, &options, "6");
+        assert_eq!(cli_error, None, "psiblast ({shape}): no error");
+        assert_eq!(
+            cli_report.split(|&byte| byte == b'\n').count() - 1,
+            3,
+            "psiblast ({shape}): 3 rows"
+        );
+        let (report, error) = library_with(Program::Psiblast, &text, &subject, &options, "6");
+        assert_eq!(error, None, "psiblast ({shape}): library");
+        assert!(report == cli_report, "psiblast ({shape}): library report");
+        let (rows, error) = batches_with(Program::Psiblast, &text, &subject, &options);
+        assert_eq!(error, None, "psiblast ({shape}): run_batches");
+        assert_eq!(rows, 3, "psiblast ({shape}): run_batches rows");
+    }
+    let mut past_end = named("q1", &protein[..30]);
+    past_end.extend_from_slice(&named("q2", protein));
+    past_end.extend_from_slice(&named("q1", protein));
+    ends_as_the_command_line(
+        "psiblast: past-end refusal after the batches before",
+        Program::Psiblast,
+        &past_end,
+        &subject,
+        &options,
+        "two query records have the Seq-id lcl|q1",
     );
-    let (report, error) = library_with(Program::Psiblast, &text, &subject, &options, "6");
-    assert_eq!(error, None, "psiblast: library");
-    assert!(report == cli_report, "psiblast: library report");
-    let (rows, error) = batches_with(Program::Psiblast, &text, &subject, &options);
-    let error = error.expect("psiblast: run_batches refusal");
-    assert!(
-        error.contains("not supported by LOSAT's run_batches"),
-        "psiblast: run_batches: {error}"
-    );
-    assert_eq!(rows, 2, "psiblast: run_batches rows before refusal");
     // NCBI's error of the first batch's search (subjects of 2, 0 and 0 letters with `-searchsp
     // 1000`: `The average subject length is too short`, exit 3, no report; NCBI BLAST+ 2.17.0, probe
     // `fix-reader-error/r4-probe` `bp_avg`, `nuc_avg`): BLASTP before the second `q1` of the next

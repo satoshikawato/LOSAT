@@ -238,6 +238,7 @@ impl RpsblastArgs {
             sum_stats: false,
             first_query_ordinal: 0,
             scope_refusal: None,
+            scope_repeats: Vec::new(),
             psiblast_pssm: None,
             formatting: self.formatting,
             rps: Some(RpsSearch {

@@ -671,6 +671,7 @@ fn test_args_of(task: &str, matrix: Option<&str>) -> ResolvedBlastpArgs {
         sum_stats: false,
         first_query_ordinal: 0,
         scope_refusal: None,
+        scope_repeats: Vec::new(),
         psiblast_pssm: None,
         formatting: Default::default(),
         rps: None,

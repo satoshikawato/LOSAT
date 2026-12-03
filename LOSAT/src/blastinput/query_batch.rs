@@ -952,7 +952,9 @@ pub(crate) fn believed_queries(
 /// NCBI's scope finds a sequence by its id, so two queries of one scope with one id show as one
 /// (the first: its letters are searched for both), and a reported database sequence with the id
 /// of a query of its scope shows as that query (`DI7/DECISIONS.md` 8, 12 of the drop-in survey;
-/// `common::database::refuse_id_of_a_query`). LOSAT refuses both.
+/// `common::database::refuse_id_of_a_query`). Full-id query repeats are searched in the earlier
+/// record's letters (`RepeatQuery`); partial or split id matches and `psiblast` past-end repeats
+/// stay refused.
 #[derive(Debug)]
 pub(crate) struct QueryScopes {
     span: QueryScopeSpan,
@@ -977,6 +979,10 @@ pub(crate) struct QueryScopes {
     whole_run: Option<crate::seqid::relation::QueryIndex>,
     /// Whether a read before the search added every batch (`read_ahead`).
     read_ahead: bool,
+    /// Whether the batch's input records already hold the views of `repeats` (`with_batch_repeats`,
+    /// used by `api::run_batches` for cross-batch repeats whose earlier records live in an earlier
+    /// batch outside the single-batch call).
+    views_applied: bool,
     /// The batches that the search has added, and LOSAT's refusals that a reading before the
     /// search met (`read_ahead`, `with_refusal`), each with the number of batches added before
     /// the refusal's: the search's add of that batch gives it (`add_batch_records`).
@@ -1332,8 +1338,14 @@ impl XmlFailingQuery {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct XmlShow {
     /// The earlier searched query of the result's batch whose id, title and length the result
-    /// shows (the run's number; the call's with `QueryScopesFrom::xml_show`); `None`: its own.
+    /// shows (the run's number; the call's with `QueryScopesFrom::xml_show`); `None`: its own,
+    /// or the query of `before`.
     pub(crate) label: Option<usize>,
+    /// With `QueryScopesFrom::xml_show`, the label where it stands before the call's first query
+    /// (the run's number): a call of psiblast's rounds searches and reports one query of a
+    /// deltablast batch (`psi_round`), whose label may be an earlier query of the batch, which
+    /// the call reads from the run's searched queries (`blast_xml::BlastpXml::run_queries`).
+    pub(crate) before: Option<usize>,
     /// Whether the result joins the held report of the queries before it where the XML2 and JSON
     /// documents hold their reports (`blast_xml::XmlQuery::joins_held`).
     pub(crate) joins_held: bool,
@@ -1642,10 +1654,11 @@ pub(crate) fn repeat_views(
     ordinal: impl Fn(usize) -> usize,
     nucleotide: bool,
 ) -> Option<Vec<FastaRecord>> {
-    let repeats = &scopes?.repeats;
-    if repeats.is_empty() {
+    let scopes = scopes?;
+    if scopes.views_applied || scopes.repeats.is_empty() {
         return None;
     }
+    let repeats = &scopes.repeats;
     let mut views = records.to_vec();
     for &(query, repeat) in repeats {
         let (Some(first), Some(view)) = (
@@ -1674,6 +1687,9 @@ pub(crate) fn add_repeat_views(
     range: Option<&crate::blastinput::seq_range::SequenceRange>,
     (queries, nucleotide): (std::ops::Range<usize>, bool),
 ) {
+    if scopes.is_some_and(QueryScopes::views_applied) {
+        return;
+    }
     let repeats = QueryScopes::repeats_in(scopes, queries);
     if repeats.is_empty() {
         return;
@@ -2027,6 +2043,7 @@ impl QueryScopes {
             starts: Vec::new(),
             whole_run: None,
             read_ahead: false,
+            views_applied: false,
             added: 0,
             refusals_ahead: Default::default(),
             xml_matrix: None,
@@ -2060,12 +2077,38 @@ impl QueryScopes {
     /// `refusal` is LOSAT's refusal of the batch that the library's scope of the run's batches
     /// met (`ScopeRefusal`, with the batches before the call's), which the call's add of its batch
     /// gives, as the command line's add of that batch gives it (line WQA D10 round 5, 2026-11-20).
+    #[cfg(test)]
     pub(crate) fn with_refusal(mut self, refusal: Option<ScopeRefusal>) -> Self {
         self.refusals_ahead = refusal
             .map(|refusal| (0, refusal.into()))
             .into_iter()
             .collect();
         self
+    }
+
+    /// Single-batch library hand-off (`api::run_batches`): attaches either a batch `refusal`
+    /// (`ScopeRefusal`) or pre-applied `repeats` (including repeats referencing an earlier batch
+    /// outside the single-batch call, whose views are already set on the batch's records).
+    pub(crate) fn with_batch_scope(
+        mut self,
+        refusal: Option<ScopeRefusal>,
+        repeats: Vec<(usize, RepeatQuery)>,
+    ) -> Self {
+        self.refusals_ahead = refusal
+            .map(|refusal| (0, refusal.into()))
+            .into_iter()
+            .collect();
+        if !repeats.is_empty() {
+            self.repeats = repeats;
+            self.views_applied = true;
+            self.read_ahead = true;
+        }
+        self
+    }
+
+    /// Whether the batch records already hold the views of `repeats` (`with_batch_scope`).
+    pub(crate) fn views_applied(&self) -> bool {
+        self.views_applied
     }
 
     /// With `failure`, where the run's BLAST XML family formats fail for a matrix name that NCBI's
@@ -2225,6 +2268,7 @@ impl QueryScopes {
             .map(|at| held.labels[at].shown);
         XmlShow {
             label,
+            before: None,
             joins_held: held.joins.binary_search(&query).is_ok(),
         }
     }
@@ -2595,39 +2639,18 @@ impl<'a> QueryScopesFrom<'a> {
     }
 
     /// `QueryScopes::xml_show` of the call's query `query`, its label numbered as the call numbers
-    /// its queries, for a call that holds whole batches, so that the label is one of its queries
-    /// (every program's but the BLASTP engine's, whose psiblast and deltablast rounds search one
-    /// query per call: `xml_shown`, `joins_held`).
+    /// its queries where it is one of them (a call that holds whole batches), else in `before`.
     pub(crate) fn xml_show(&self, query: usize) -> XmlShow {
-        let show = self.run_show(query);
+        let show = QueryScopes::xml_show(Some(self.scopes), self.first + query);
+        let (label, before) = match show.label {
+            Some(label) if label < self.first => (None, Some(label)),
+            label => (label.map(|label| label - self.first), None),
+        };
         XmlShow {
-            label: show.label.map(|label| {
-                debug_assert!(label >= self.first, "a call holds whole batches");
-                label.saturating_sub(self.first)
-            }),
+            label,
+            before,
             ..show
         }
-    }
-
-    /// The query whose id, title and length NCBI's XML family formats show for the result of the
-    /// call's query `query` (`XmlShow::label`, else the query itself), where it lies (`XmlShown`).
-    pub(crate) fn xml_shown(&self, query: usize) -> XmlShown {
-        match self.run_show(query).label {
-            Some(label) if label < self.first => XmlShown::Run(label),
-            Some(label) => XmlShown::Call(label - self.first),
-            None => XmlShown::Call(query),
-        }
-    }
-
-    /// Whether the result of the call's query `query` joins the held report of the queries before
-    /// it (`XmlShow::joins_held`).
-    pub(crate) fn joins_held(&self, query: usize) -> bool {
-        self.run_show(query).joins_held
-    }
-
-    /// `QueryScopes::xml_show` of the call's query `query`, its label the run's number.
-    fn run_show(&self, query: usize) -> XmlShow {
-        QueryScopes::xml_show(Some(self.scopes), self.first + query)
     }
 
     /// `QueryScopes::repeat` of the call's query `query`.
@@ -2642,47 +2665,33 @@ pub(crate) fn xml_show_of(scopes: Option<QueryScopesFrom<'_>>, query: usize) -> 
     scopes.map_or_else(XmlShow::default, |scopes| scopes.xml_show(query))
 }
 
-/// The query whose id, title and length NCBI's XML family formats show for the result of a call's
-/// query (`QueryScopesFrom::xml_shown`; `XmlShow::label` resolved where it lies).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum XmlShown {
-    /// The call's query of this number: the result's own query, or an earlier one of its batch
-    /// that the call holds.
-    Call(usize),
-    /// The run's searched query of this number, an earlier one of the result's batch before the
-    /// call's first query, which a call of part of a batch does not hold (psiblast's and
-    /// deltablast's rounds search one query per call while NCBI's scope holds the batch's; the
-    /// call's `BlastpReports::all_searched_queries` hold the run's).
-    Run(usize),
-}
-
-impl XmlShown {
-    /// The shown query's record: of the call's records `call` (`Call`), or of the run's searched
-    /// queries `run` (`Run`; `None` where the call holds whole batches, none of whose results
-    /// shows a query before the call).
-    pub(crate) fn record_in<'r>(
-        self,
-        call: &'r [FastaRecord],
-        run: Option<&'r [FastaRecord]>,
-    ) -> Option<&'r FastaRecord> {
-        match self {
-            XmlShown::Call(query) => call.get(query),
-            XmlShown::Run(query) => run?.get(query),
-        }
-    }
-}
-
-/// `QueryScopesFrom::xml_shown` of the call's query `query` where the call has the run's scopes
-/// (`None` without `-parse_deflines`: the query itself).
-pub(crate) fn xml_shown_in(scopes: Option<QueryScopesFrom<'_>>, query: usize) -> XmlShown {
-    scopes.map_or(XmlShown::Call(query), |scopes| scopes.xml_shown(query))
-}
-
 /// The call's query whose id, title and length NCBI's XML family formats show for the call's query
-/// `query` (`XmlShow::label`, else the query itself): the record whose texts decide where NCBI's
-/// XML stream cuts the result's outfmt 5 report (`blast_xml::names::iteration_cut_before_hits`).
+/// `query` (`XmlShow::label`, else the query itself) in a call that holds whole batches (every
+/// call but those of psiblast's rounds, `xml_shown_record`): the record whose texts decide where
+/// NCBI's XML stream cuts the result's outfmt 5 report
+/// (`blast_xml::names::iteration_cut_before_hits`).
 pub(crate) fn xml_shown_of(scopes: Option<QueryScopesFrom<'_>>, query: usize) -> usize {
-    xml_show_of(scopes, query).label.unwrap_or(query)
+    let show = xml_show_of(scopes, query);
+    debug_assert!(show.before.is_none(), "a call that holds whole batches");
+    show.label.unwrap_or(query)
+}
+
+/// The record whose id, title and length NCBI's XML family formats show for the call's query
+/// `query` (`XmlShow`): the call's record of its label, else its own (`call`: the call's searched
+/// queries), or the run's searched query of `XmlShow::before` (`run`: the run's searched queries,
+/// which the calls of psiblast's rounds have, `psi_round`). `None` where that record is not in
+/// hand.
+pub(crate) fn xml_shown_record<'r, R>(
+    scopes: Option<QueryScopesFrom<'_>>,
+    query: usize,
+    call: &'r [R],
+    run: Option<&'r [R]>,
+) -> Option<&'r R> {
+    let show = xml_show_of(scopes, query);
+    match show.before {
+        Some(before) => run?.get(before),
+        None => call.get(show.label.unwrap_or(query)),
+    }
 }
 
 /// Where the held report of the last of a call's `queries` starts (`blast_xml::written_queries`):
@@ -2692,7 +2701,7 @@ pub(crate) fn xml_shown_of(scopes: Option<QueryScopesFrom<'_>>, query: usize) ->
 pub(crate) fn held_start_of(scopes: Option<QueryScopesFrom<'_>>, queries: usize) -> usize {
     let mut start = queries.saturating_sub(1);
     if let Some(scopes) = scopes {
-        while start > 0 && scopes.joins_held(start) {
+        while start > 0 && scopes.xml_show(start).joins_held {
             start -= 1;
         }
     }
@@ -2720,8 +2729,8 @@ pub(crate) fn names_unshown_in(
     if held.labels.is_empty() && held.joins.is_empty() {
         return false;
     }
-    let show = scopes.run_show(query);
-    if show.label.is_none() && !(holds_back && show.joins_held) {
+    let show = scopes.xml_show(query);
+    if show.label.is_none() && show.before.is_none() && !(holds_back && show.joins_held) {
         return false;
     }
     let abs = scopes.first + query;

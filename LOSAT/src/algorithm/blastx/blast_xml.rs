@@ -1300,10 +1300,11 @@ pub(super) fn scan_queries(
             anyhow::bail!("NCBI stops the run at this batch");
         }
         if let Some(scopes) = query_scopes.as_mut() {
+            let ordered = super::input::scope_records(batch);
             let added = scopes.add_batch_records(
-                super::input::scope_records(batch)
-                    .into_iter()
-                    .map(|(believed, length, place)| (believed, length, place.kept().is_some())),
+                ordered
+                    .iter()
+                    .map(|&(believed, length, place)| (believed, length, place.kept().is_some())),
                 written,
             );
             if let Err(error) = added {

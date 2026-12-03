@@ -173,6 +173,9 @@ pub struct PsiblastArgs {
     /// stops in the command line's form (line WQA D10 round 5, 2026-11-20). `None` on the command
     /// line. Not a public option.
     pub(crate) scope_refusal: Option<crate::blastinput::query_batch::ScopeRefusal>,
+    /// Pre-applied query repeats for a single-batch library call (`api::run_batches`,
+    /// `QueryScopes::with_batch_repeats`). Empty on the command line. Not a public option.
+    pub(crate) scope_repeats: Vec<(usize, crate::blastinput::query_batch::RepeatQuery)>,
     /// The run's numbers of the files of `-save_each_pssm` (`pssm::PssmVersions`, NCBI's
     /// `CAutoOutputFileReset` of the run): a command line's run makes them; the library's query
     /// batches, each a call of its own, share the run's (`api::batches`).
@@ -250,6 +253,7 @@ impl PsiblastArgs {
             phi_pattern: args.given_option("phi_pattern")?,
             first_query_ordinal: Default::default(),
             scope_refusal: Default::default(),
+            scope_repeats: Default::default(),
             pssm_versions: Default::default(),
             pssm_check: Default::default(),
         })
@@ -349,6 +353,7 @@ impl PsiblastArgs {
             inclusion_ethresh: Some(self.inclusion_ethresh),
             first_query_ordinal: self.first_query_ordinal,
             scope_refusal: self.scope_refusal.clone(),
+            scope_repeats: self.scope_repeats.clone(),
             psiblast_pssm: Some(crate::algorithm::psiblast::pssm::PsiblastPssmOptions {
                 save_pssm_after_last_round: self.save_pssm_after_last_round,
                 save_each_pssm: self.save_each_pssm,

@@ -158,8 +158,10 @@ fn run_inner(
     // An RPSTBLASTN run (`BlastxArgs::rpstblastn`) is the NCBI application rpstblastn: its
     // settings, messages and query batches are that program's (`args::ProgramName`).
     let program = args.program();
+    // `IdScope` is only needed for `-subject` searches (query-vs-subject sharing and `-subject`
+    // query-repeat checks); skipping it on `-db` avoids unused per-query hashing and map growth.
     let id_scope: Option<std::sync::Arc<crate::seqid::id_scope::IdScope>> =
-        args.parse_deflines.then(Default::default);
+        (args.parse_deflines && args.db.is_none()).then(Default::default);
     // Diagnostic (LOSAT_TIMING): the clock of the run (x_timing.rs). No NCBI counterpart.
     let x_t_run = super::x_timing::lap();
     use super::x_timing::Run as XRun;
@@ -546,7 +548,7 @@ fn run_inner(
         super::blast_xml::xml_matrix_failure(std::slice::from_ref(&options), database.is_none());
     let reads_ahead = held
         .as_ref()
-        .filter(|_| xml_matrix.is_none() || query_scopes_of().is_some());
+        .filter(|_| xml_matrix.is_none() || args.parse_deflines);
     // Whether the query input had no stream position before it was copied (`reads_ahead`): NCBI's
     // `IsIStreamEmpty` never calls such an input empty, as the copy (which has a position) would be.
     let mut no_position = false;
@@ -2046,16 +2048,20 @@ pub(super) fn add_batch_scope(
         return Ok(None);
     }
     taken.set(Some(queries_before));
+    let mut borrowed = query_scopes.borrow_mut();
+    let Some(scopes) = borrowed.as_mut() else {
+        return Ok(None);
+    };
     // Every record read, those that the range skipped among them (`input::scope_records`).
     let ordered = super::input::scope_records(queries);
-    let Some(Err(refusal)) = query_scopes.borrow_mut().as_mut().map(|scopes| {
-        scopes.add_batch_records(
-            ordered
-                .iter()
-                .map(|&(believed, length, place)| (believed, length, place.kept().is_some())),
-            queries_before,
-        )
-    }) else {
+    let added = scopes.add_batch_records(
+        ordered
+            .iter()
+            .map(|&(believed, length, place)| (believed, length, place.kept().is_some())),
+        queries_before,
+    );
+    drop(borrowed);
+    let Err(refusal) = added else {
         return Ok(None);
     };
     // BLASTX's and RPSTBLASTN's searches follow every repeat of a batch that NCBI sets up

@@ -3846,7 +3846,7 @@ fn tblastx_query_scopes(
         } else {
             scopes
         }
-        .with_refusal(args.scope_refusal.clone())
+        .with_batch_scope(args.scope_refusal.clone(), args.scope_repeats.clone())
         .with_query_range(query_runs.query_range)
         .with_strand(strand)
         .with_xml_matrix_failure(xml_matrix)

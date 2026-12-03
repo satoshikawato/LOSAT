@@ -1570,24 +1570,31 @@ fn xml_results_show_and_join_the_queries_whose_seq_ids_match() {
     scopes.add_batch(&records[2..], &[false; 2], 2).unwrap();
     let call = scopes.numbered_from(2);
     let show = call.xml_show(1);
-    assert_eq!((show.label, show.joins_held), (Some(0), true));
-    assert_eq!(call.xml_shown(1), super::XmlShown::Call(0));
-    assert_eq!(call.xml_shown(0), super::XmlShown::Call(0));
+    assert_eq!(
+        (show.label, show.before, show.joins_held),
+        (Some(0), None, true)
+    );
+    assert_eq!(super::xml_shown_of(Some(call), 1), 0);
+    assert_eq!(super::xml_shown_of(Some(call), 0), 0);
     // A call of part of the batch (psiblast's and deltablast's rounds, one query per call) does
-    // not hold the label: the result shows the run's query (NCBI BLAST+ 2.17.0, probe 5 of line
-    // RG-KB item 7d: deltablast `-num_iterations 1 -outfmt 5`), and its own names are unshown.
+    // not hold the label: the result shows the run's query (`XmlShow::before`; NCBI BLAST+ 2.17.0,
+    // probe 5 of line RG-KB item 7d and line DBID U1d: deltablast `-num_iterations 1 -outfmt 5`),
+    // and its own names are unshown.
     let part = scopes.numbered_from(3);
-    assert_eq!(part.xml_shown(0), super::XmlShown::Run(2));
-    let shown = part.xml_shown(0).record_in(&records[3..], Some(&records));
+    let part_show = part.xml_show(0);
+    assert_eq!(
+        (part_show.label, part_show.before, part_show.joins_held),
+        (None, Some(2), true)
+    );
+    let shown = super::xml_shown_record(Some(part), 0, &records[3..], Some(&records));
     assert!(shown.is_some_and(|record| std::ptr::eq(record, &records[2])));
-    assert!(super::XmlShown::Run(2).record_in(&records, None).is_none());
-    assert!(part.joins_held(0));
+    assert!(super::xml_shown_record(Some(part), 0, &records[3..], None).is_none());
     assert!(super::names_unshown_in(Some(part), 1, false, 0));
     // The held report of a call that starts at the run's query 1 reaches d (the call's 2) and its
     // join c (the call's 1), which does not join the report before it: the call's 1, where the
     // numbering from the call's start would read the run's 2 (c, joining nothing) and give 2.
     assert_eq!(super::held_start_of(Some(scopes.numbered_from(1)), 3), 1);
-    assert_eq!(super::xml_shown_in(None, 3), super::XmlShown::Call(3));
+    assert_eq!(super::xml_shown_of(None, 3), 3);
     assert_eq!(super::held_start_of(Some(call), 2), 0);
     assert_eq!(super::held_start_of(Some(scopes.numbered_from(0)), 4), 2);
     assert_eq!(super::held_start_of(None, 4), 3);

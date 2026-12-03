@@ -11,6 +11,9 @@
 //! outfmt 5) and finds a sequence again by its id, so of two queries with one id there it searches
 //! the first's letters twice, and it shows a database sequence with the id of such a query as that
 //! query (probe of 2026-10-30; per batch: series Q of line RG, Q1c, `query_batch::QueryScopes`).
+//! A query whose Seq-ids repeat an earlier query of its scope (`query_batch::RepeatQuery`) is
+//! searched in that earlier record's letters (or invalidated past its end), as NCBI BLAST+ does;
+//! partial or split id matches and `psiblast` past-end repeats stay refused.
 //! When an id's accession names the other molecule (`named_molecule`), LOSAT reproduces NCBI's
 //! deterministic reading (`fasta_reader::reader::FastaReader::parse_data_line`, line RG-XT item X7-5).
 
@@ -53,6 +56,11 @@ pub struct BelievedIds {
     /// `CFastaReader::xSetSeqMol`: whether the defline's ids named protein (`Some(true)`),
     /// nucleotide (`Some(false)`), or neither (`None`) when the record was read.
     pub named_molecule: Option<bool>,
+    /// Whether the ids were written on the record's defline (not generated for a blank or ranged
+    /// defline, not a `-subject` local id `Subject_N`, and not a PSSM Bioseq's ids): a later query
+    /// of the scope with these ids may repeat this record (`query_batch::QueryScope::add`). Fits
+    /// in the existing trailing padding of `BelievedIds`.
+    pub written_ids: bool,
 }
 
 impl BelievedIds {
@@ -107,6 +115,7 @@ impl BelievedIds {
             shared: None,
             shown: true,
             named_molecule: None,
+            written_ids: false,
         }
     }
 
@@ -265,7 +274,9 @@ impl SeenIds for HashSet<u64> {
 }
 
 /// LOSAT's refusal of the ids of a record, or `None`: an id that a record of the role read before
-/// has: the subjects of a reader, the queries of a scope (`query_batch::QueryScopes`). The readers
+/// has: the subjects of a reader, the queries of a scope (`query_batch::QueryScopes`, which follows
+/// full-id repeats via `RepeatQuery` and refuses partial or split id matches and `psiblast`
+/// past-end repeats). The readers
 /// refuse what `refused_id` refuses first. An accession with a version and the same accession without one
 /// count as one id for two subjects, and in BLASTN two queries (`dropin-survey-20261029/DI7/
 /// DECISIONS.md` 11, 12). Adds the ids to `seen`, each after its checks (its own keys answer none

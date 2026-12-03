@@ -309,6 +309,7 @@ fn parse_blastn_args(
         db_reader_one_thread: false,
         first_query_ordinal: 0,
         scope_refusal: None,
+        scope_repeats: Vec::new(),
     };
 
     let mut index = 0;
@@ -448,6 +449,7 @@ fn parse_tblastx_args(
         first_query_ordinal: 0,
         one_query_batch: false,
         scope_refusal: None,
+        scope_repeats: Vec::new(),
         matrix_file: None,
         command_line: None,
     };
@@ -591,6 +593,7 @@ fn parse_blastp_args(
         sum_stats: false,
         first_query_ordinal: 0,
         scope_refusal: None,
+        scope_repeats: Vec::new(),
         psiblast_pssm: None,
         formatting: Default::default(),
         rps: None,

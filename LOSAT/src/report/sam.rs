@@ -18,6 +18,7 @@
 //! it), and a record has no score tags (the Seq-align holds no scores).
 
 use std::collections::HashSet;
+use std::hash::{DefaultHasher, Hasher};
 use std::io::{self, Write};
 
 use anyhow::Result;
@@ -54,39 +55,6 @@ impl SamSpec {
         }
         parsed
     }
-}
-
-// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:181-187
-// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:445-452
-/// The reference key of a query record (`SamSequence::key`) in every program: NCBI lists a
-/// reference in `@SQ` once per `CSeq_id_Handle` of its Seq-align id in the whole run
-/// (`CSAM_Headers::AddSequence` drops a later line of the same handle), so a query whose Seq-id an
-/// earlier query has (a repeat of an earlier record's ids: `RepeatQuery`, in a later batch too) is
-/// not listed again. The key is that
-/// of the handle (`seqid::mask_handle::mask_handle_key`) of the record's Seq-id
-/// (`FastaRecord::seq_id`: the best of its ids, else its local id); a Seq-id whose handle depends
-/// on the tree's state (`TreeHandle::Giim`) or that gets a new handle on every call (a Textseq-id
-/// with neither accession nor name) is keyed by `query`, the run's query number, alone.
-pub(crate) fn query_reference_key(
-    record: &crate::blastinput::fasta_reader::FastaRecord,
-    query: usize,
-) -> u64 {
-    use crate::seqid::mask_handle::{mask_handle_key, TreeHandle};
-    use crate::seqid::model::{ObjectId, ParsedSeqId};
-    use std::hash::{Hash, Hasher};
-    let names = record.names();
-    let handle = match names.believed.or(names.bioseq_ids) {
-        Some(ids) => mask_handle_key(&ids.best),
-        None => mask_handle_key(&ParsedSeqId::Local(ObjectId::Str(
-            names.local_id.as_bytes().to_vec(),
-        ))),
-    };
-    let mut hasher = std::hash::DefaultHasher::new();
-    match handle {
-        Ok(Some(key)) => (b"handle".as_slice(), key).hash(&mut hasher),
-        Ok(None) | Err(TreeHandle::Giim { .. }) => (b"own".as_slice(), query).hash(&mut hasher),
-    }
-    hasher.finish()
 }
 
 /// The Seq-id that SAM names a FASTA record (a query, or a `-subject` record) by: the local id, or
@@ -142,6 +110,13 @@ pub enum SamId<'a> {
 }
 
 impl SamId<'_> {
+    fn id(&self) -> SeqId<'_> {
+        match self {
+            SamId::Query(query) => query.id,
+            SamId::Subject(subject) => subject.id,
+        }
+    }
+
     fn name(&self, out: &mut Vec<u8>) {
         match self {
             SamId::Query(query) => query.id.sam_name(out),
@@ -318,6 +293,10 @@ pub struct SamDocument {
     /// The `@SQ` lines, one per reference in order of first appearance.
     sq: Vec<u8>,
     seen: HashSet<u64>,
+    /// Hashed `CSeq_id_Handle` keys of parsed reference Seq-ids already listed in `@SQ`
+    /// (`CSAM_Headers::AddSequence`), computed through `mask_handle::with_handle_key` with no
+    /// per-reference heap allocation. Empty when references have generated local or ordinal ids.
+    seen_handles: HashSet<u64>,
     body: ChunkedBytes,
     scratch: Scratch,
 }
@@ -336,6 +315,7 @@ impl SamDocument {
             command_line: command_line.filter(|line| !line.is_empty()),
             sq: Vec::new(),
             seen: HashSet::new(),
+            seen_handles: HashSet::new(),
             body: ChunkedBytes::default(),
             scratch: Scratch::default(),
         }
@@ -538,13 +518,13 @@ impl SamDocument {
                 )
             });
         }
+        if !self.spec.subject_as_reference && !scratch.rows.is_empty() {
+            self.list_reference(query, &mut scratch.name);
+        }
         for row in &scratch.rows {
-            let reference = if self.spec.subject_as_reference {
-                &subjects[row.subject]
-            } else {
-                query
-            };
-            self.list_reference(reference, &mut scratch.name);
+            if self.spec.subject_as_reference {
+                self.list_reference(&subjects[row.subject], &mut scratch.name);
+            }
             if let Some(stop) = row.stop() {
                 return Err(stops.swap_remove(stop));
             }
@@ -557,8 +537,46 @@ impl SamDocument {
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:181-187, :445-452
     fn list_reference(&mut self, reference: &SamSequence<'_>, name: &mut Vec<u8>) {
-        if !self.seen.insert(reference.key) {
-            return;
+        // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:445-452
+        // `CSAM_Headers::AddSequence` skips a reference whose `CSeq_id_Handle` is already listed
+        // across the whole run (for example two query records with one parsed Seq-id in one batch
+        // or across batches). Generated local ids (`Query_N`, `Subject_N`) and database ordinal
+        // ids (`BL_ORD_ID`) are already distinct per `reference.key`.
+        //
+        // For `SeqId::Db(parsed)`:
+        // - In default query-reference mode, `list_reference` is called once per query, so we
+        //   check `seen_handles` directly (keeping `seen` empty and avoiding double storage).
+        // - In `SR` mode, `seen` short-circuits repeated hits to the same subject OID before
+        //   hashing its handle.
+        // - `with_handle_key` returns `None` only for:
+        //   (1) `Ok(false)` (`Textseq-id` with neither accession nor name): NCBI's
+        //       `CSeq_id_Textseq_Tree` allocates a fresh `CSeq_id_Handle` on every call
+        //       (`seq_id_tree.cpp:1187-1198`), so two references never deduplicate.
+        //   (2) `Err(TreeHandle::Giim)` (`giim` id, `seq_id_tree.cpp:2926-2941`): refused by
+        //       `believed::refused_id` for `-parse_deflines` inputs; its handle depends on
+        //       process-wide `GiimTree` state and passes through by `reference.key`.
+        match reference.record.id() {
+            SeqId::Db(parsed) => {
+                if self.spec.subject_as_reference && !self.seen.insert(reference.key) {
+                    return;
+                }
+                if let Some(hash) = crate::seqid::mask_handle::with_handle_key(parsed, |key| {
+                    let mut hasher = DefaultHasher::new();
+                    hasher.write(key);
+                    hasher.finish()
+                }) {
+                    if !self.seen_handles.insert(hash) {
+                        return;
+                    }
+                } else if !self.spec.subject_as_reference && !self.seen.insert(reference.key) {
+                    return;
+                }
+            }
+            SeqId::Local(_) | SeqId::BlOrdId(_) => {
+                if !self.seen.insert(reference.key) {
+                    return;
+                }
+            }
         }
         name.clear();
         reference.record.name(name);
@@ -928,6 +946,7 @@ impl SamDocument {
             out.write_all(&block)?;
         }
         self.seen.clear();
+        self.seen_handles.clear();
         Ok(())
     }
 

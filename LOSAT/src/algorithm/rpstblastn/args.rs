@@ -270,6 +270,7 @@ impl RpstblastnArgs {
             // records searches take it here, and they do not run RPSTBLASTN.
             strategy: None,
             scope_refusal: None,
+            scope_repeats: Vec::new(),
         })
     }
 

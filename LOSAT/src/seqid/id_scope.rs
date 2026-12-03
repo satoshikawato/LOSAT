@@ -11,6 +11,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::num::NonZeroU64;
 use std::sync::Mutex;
 
 use super::defline_set::scope_keys;
@@ -30,13 +31,27 @@ pub(crate) use super::relation::{
 pub struct RecordMark {
     /// Of its molecule, its defline as written (the archive shows the query's for both: `>a` and
     /// `>lcl|a` are one id, not one record) and its letters in upper case (`U` as `T` in a
-    /// nucleotide record: NCBI's packed letters do not tell them apart).
-    digest: u64,
+    /// nucleotide record: NCBI's packed letters do not tell them apart). Non-zero so
+    /// `Option<RecordMark>` stays 8 bytes.
+    digest: NonZeroU64,
 }
 
 impl RecordMark {
+    fn finish(hasher: DefaultHasher) -> Self {
+        Self {
+            digest: NonZeroU64::new(hasher.finish() | 1).expect("low bit is set"),
+        }
+    }
+
     /// The mark of the record with the defline `defline`, whose letters are `letters` in upper case
     /// and `gaps` (position, length) between them.
+    ///
+    /// Used by [`IdScope`] for `-subject` searches (both query-vs-subject sharing and `-subject`
+    /// query-repeat checks in BLASTN and BLASTX): stricter than [`RecordMark::of_query`] /
+    /// `query_batch::ScopeRecord::same` because query-vs-subject sharing refuses differing raw
+    /// deflines (for example `>lcl|q1 t` vs `>q1 t`, which differ in the archive's `CFastaReader`
+    /// `DefLine` user object) and reusing this single mark per record avoids a second hash pass or
+    /// second map in `-subject` runs.
     pub fn new(
         defline: &[u8],
         protein: bool,
@@ -61,9 +76,7 @@ impl RecordMark {
             }
             hasher.write(&piece[..part.len()]);
         }
-        Self {
-            digest: hasher.finish(),
-        }
+        Self::finish(hasher)
     }
 }
 
@@ -186,7 +199,9 @@ impl IdScope {
                 }
                 shared = Some(SharedRecord);
             }
-            own.extend(keys.iter().chain(&kinds).map(|&key| (key, mark)));
+            for &key in keys.iter().chain(&kinds) {
+                own.entry(key).or_insert(mark);
+            }
             subjects_find.extend(finds);
         }
         Ok(shared)

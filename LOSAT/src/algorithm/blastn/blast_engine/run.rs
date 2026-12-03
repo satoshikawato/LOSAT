@@ -6786,7 +6786,9 @@ fn search_cli(
     let x_keeps_repeated =
         x_store_acts && x_again.is_none() && args.parse_deflines && database.is_none();
     let mut query_source = FastaInputSource::from_file(query_file, query_config);
-    query_source.set_id_scope(args.id_scope.clone());
+    if subjects.is_some() {
+        query_source.set_id_scope(args.id_scope.clone());
+    }
     if !shared_standard_input && query_source.stream_is_empty() {
         outputs.diagnostics.write_all(
             format!("Warning: [{}] Query is Empty!\n", args.app().ncbi_name()).as_bytes(),
@@ -8511,7 +8513,7 @@ fn blastn_query_scopes(
     })
     .map(|scopes| {
         scopes
-            .with_refusal(args.scope_refusal.clone())
+            .with_batch_scope(args.scope_refusal.clone(), args.scope_repeats.clone())
             .with_query_range(query_range)
             .with_strand(QueryStrand::from_option(&args.strand))
             .with_query_masks(args.query_masks())
@@ -8580,6 +8582,9 @@ fn add_batch_to_scopes<'a>(
         .clone()
         .map(|query| QueryScopes::repeat(Some(&*scopes), query))
         .collect();
+    if scopes.views_applied() {
+        return (None, repeats);
+    }
     match queries.repeat_views(
         batch,
         &repeats,

@@ -119,7 +119,18 @@ impl BatchTake<'_> {
         if repeats.is_empty() {
             return Ok(None);
         }
-        let views = self.repeat_views(queries, queries_before, input_before, repeats)?;
+        let views = if scopes.as_ref().is_some_and(QueryScopes::views_applied) {
+            let mut views = queries.to_vec();
+            for &(query, repeat) in repeats {
+                views[query - queries_before]
+                    .around
+                    .get_or_insert_with(Default::default)
+                    .repeat = Some(repeat);
+            }
+            views
+        } else {
+            self.repeat_views(queries, queries_before, input_before, repeats)?
+        };
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:154-156
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:170-184
         // NCBI's error of a batch whose score block cannot load the `-matrix` of an ungapped

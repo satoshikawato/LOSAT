@@ -64,7 +64,6 @@ use crate::report::serial::seqalign_read::{read_set, AlnScores, PairDenseg, Read
 use crate::report::tabular_seqalign::{GeneticCodes, RowLetters};
 use crate::seqdb::{RebuildDna, SeqType};
 use crate::seqid::defline_set::{compare, Sic};
-use crate::seqid::id_scope::Finds;
 use crate::seqid::ParsedSeqId;
 use crate::stats::tables::KarlinParams;
 
@@ -89,6 +88,24 @@ pub(super) fn pairwise_covered(program: EProgram) -> bool {
 /// The refusal of a form that the pairwise format does not write yet.
 fn refused(what: &str) -> anyhow::Error {
     super::tabular::refused_in(PAIRWISE_FORMATS, what)
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:4092-4095
+/// Refuses a subject Bioseq shown as a record whose protein title of punctuation NCBI's
+/// `x_CleanAndCompress` reads past the end of (NCBI BLAST+ 2.17.0 crashes in outfmt 0).
+pub(crate) fn check_bioseq_record_title(title: &[u8], protein: bool) -> Result<()> {
+    let reads_past_end = protein
+        && [false, true].into_iter().any(|leave_prefix| {
+            crate::report::defline::generate_defline(title, true, leave_prefix)
+                .is_ok_and(|defline| defline.reads_past_end)
+        });
+    if reads_past_end {
+        return Err(refused(concat!(
+            "a subject Bioseq with a title ",
+            crate::report::defline::punctuation_title!("NCBI BLAST+ 2.17.0 crashes in outfmt 0"),
+        )));
+    }
+    Ok(())
 }
 
 /// The end of a read of a sequence's letters (`LetterEnd`): NCBI's exception is refused, as the
@@ -293,7 +310,8 @@ pub(super) fn print_object(
                     break 'queries;
                 }
             };
-            if scope.queries_holding(query_id) != Some(Finds::One(q)) {
+            // The query's Bioseq, or the earlier one equal to it that the scope finds for both.
+            if !scope.query_matches_bioseq(query_id, q) {
                 return Err(refused(
                     "a query id that names another query Bioseq of the request, or none, or \
                      several",
@@ -1682,19 +1700,7 @@ fn source_shown(
                     PROGRAM,
                 )?,
                 true => {
-                    // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:4092-4095
-                    let reads_past_end = protein
-                        && [false, true].into_iter().any(|leave_prefix| {
-                            crate::report::defline::generate_defline(title, true, leave_prefix)
-                                .is_ok_and(|defline| defline.reads_past_end)
-                        });
-                    if reads_past_end {
-                        return Err(refused(
-                            "a subject Bioseq whose title of punctuation NCBI BLAST+'s \
-                             x_CleanAndCompress reads past the end of (NCBI BLAST+ 2.17.0 \
-                             crashes in outfmt 0)",
-                        ));
-                    }
+                    check_bioseq_record_title(title, protein)?;
                 }
             }
             Ok(SourceShown {

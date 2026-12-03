@@ -177,6 +177,7 @@ fn search_records(
         xml_matrix,
         args.parse_deflines,
         args.scope_refusal.as_ref(),
+        &args.scope_repeats,
     )?;
     write_empty_subject_warnings(&subjects, args.app_name(), &mut **diagnostics)?;
     // NCBI's error of an XInclude format without a file name, where the command line gives it
@@ -233,6 +234,7 @@ fn search_records(
             serial_batches: args.parse_deflines,
             parse_deflines: args.parse_deflines,
             scope_refusal: args.scope_refusal.as_ref(),
+            scope_repeats: &args.scope_repeats,
             database: None,
             archive,
             strategy: args.strategy.as_ref(),
@@ -292,6 +294,8 @@ struct RunReports<'a> {
     parse_deflines: bool,
     /// `BlastxArgs::scope_refusal`: the library's refusal of the call's batch.
     scope_refusal: Option<&'a crate::blastinput::query_batch::ScopeRefusal>,
+    /// `BlastxArgs::scope_repeats`: pre-applied repeats of the call's batch.
+    scope_repeats: &'a [(usize, crate::blastinput::query_batch::RepeatQuery)],
     database: Option<DatabaseReports<'a>>,
     /// The BLAST archive (outfmt 11), when it is requested.
     archive: Option<&'a crate::report::archive::ArchiveHandle>,
@@ -343,6 +347,7 @@ fn scan_xml_titles(
     xml_matrix: Option<crate::report::blast_xml::matrix::XmlMatrixFailure>,
     parse_deflines: bool,
     scope_refusal: Option<&crate::blastinput::query_batch::ScopeRefusal>,
+    scope_repeats: &[(usize, crate::blastinput::query_batch::RepeatQuery)],
 ) -> Result<super::blast_xml::QueryScan> {
     let structured: Vec<u8> = resolved
         .iter()
@@ -363,7 +368,7 @@ fn scan_xml_titles(
             None => scopes,
         };
         scopes
-            .with_refusal(scope_refusal.cloned())
+            .with_batch_scope(scope_refusal.cloned(), scope_repeats.to_vec())
             .with_query_range(query_range)
             .with_strand(strand)
             .with_xml_matrix_failure(xml_matrix)
@@ -675,6 +680,7 @@ fn write_run(
         serial_batches,
         parse_deflines,
         scope_refusal,
+        scope_repeats,
         ref database,
         archive,
         strategy,
@@ -713,7 +719,7 @@ fn write_run(
                 Some(options) => scopes.named(options.app.name()),
                 None => scopes,
             }
-            .with_refusal(scope_refusal.cloned())
+            .with_batch_scope(scope_refusal.cloned(), scope_repeats.to_vec())
             .with_query_range(query_range)
             .with_strand(strand)
         })
@@ -1410,6 +1416,7 @@ fn search_database(
         xml_matrix,
         args.parse_deflines,
         args.scope_refusal.as_ref(),
+        &args.scope_repeats,
     )?;
     report_batches(
         RunReports {
@@ -1426,6 +1433,7 @@ fn search_database(
             serial_batches: args.parse_deflines,
             parse_deflines: args.parse_deflines,
             scope_refusal: args.scope_refusal.as_ref(),
+            scope_repeats: &args.scope_repeats,
             database: Some(DatabaseReports {
                 database: &database,
                 pairwise: &pairwise,

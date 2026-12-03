@@ -785,11 +785,15 @@ pub(super) fn prefetch_reported_subjects(
     // that the cut reports left (`shared::XmlReportsBefore`, from the reads of the queries'
     // reports modelled here).
     let xml_first = first_report == Some(crate::blastinput::app::ReportFormat::Xml);
-    // The record that the report shows (`query_batch::XmlShown`).
+    // The record that the report shows (`query_batch::xml_shown_record`).
     let xml_cut = |query: usize| {
-        let shown = crate::blastinput::query_batch::xml_shown_in(reports.query_scopes, query);
-        let record = shown.record_in(query_records, reports.all_searched_queries);
-        record.is_some_and(|record| {
+        crate::blastinput::query_batch::xml_shown_record(
+            reports.query_scopes,
+            query,
+            query_records,
+            reports.all_searched_queries,
+        )
+        .is_some_and(|record| {
             crate::report::blast_xml::names::iteration_cut_before_hits(
                 record.local_id.as_bytes(),
                 record.warning_id(),

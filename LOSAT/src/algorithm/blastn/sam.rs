@@ -18,8 +18,7 @@ use crate::blastinput::query_batch::QueryScopesFrom;
 use crate::blastinput::seq_range::Placements;
 use crate::report::record::{HspRecord, QueryNames, RunRecord, SubjectNames, SubjectRecord};
 use crate::report::sam::{
-    database_sam_id, fasta_sam_id, query_reference_key, SamDocument, SamId, SamLetters, SamRow,
-    SamSequence,
+    database_sam_id, fasta_sam_id, SamDocument, SamId, SamLetters, SamRow, SamSequence,
 };
 
 /// The lengths of the subjects the hit lists name, by index (rank for a database).
@@ -31,12 +30,11 @@ pub(crate) struct SubjectLengths<'a> {
 }
 
 /// Adds the records of the queries of `hit_lists` (indexed by query) to `document`.
-/// `queries_before` is the number of queries earlier calls added (the run's query number of the
-/// call's first query, `query_reference_key`); `query_scopes`: the run's query scopes from the
-/// call's first query (`-parse_deflines`), by which a repeat's `@SQ` length is that of its
-/// earlier record (`RepeatQuery::first_length`: NCBI's `GetBioseqLength` of the Bioseq the scope
-/// finds for the id); `ungapped`: an `-ungapped` search, whose Seq-align of a subject holds all
-/// its HSPs (one record per subject).
+/// `queries_before` is the number of queries earlier calls added (a query's reference key);
+/// `query_scopes`: the run's query scopes from the call's first query (`-parse_deflines`), by
+/// which a repeat's `@SQ` length is that of its earlier record (`RepeatQuery::first_length`:
+/// NCBI's `GetBioseqLength` of the Bioseq the scope finds for the id); `ungapped`: an `-ungapped`
+/// search, whose Seq-align of a subject holds all its HSPs (one record per subject).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn add_blastn_sam(
     document: &mut SamDocument,
@@ -139,7 +137,7 @@ pub(crate) fn add_blastn_sam(
         };
         let query = SamSequence {
             record: SamId::Query(query_record),
-            key: query_reference_key(&queries.records[q_idx], queries_before + q_idx),
+            key: (queries_before + q_idx) as u64,
             index: q_idx,
             length: length as u32,
         };

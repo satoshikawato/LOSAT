@@ -77,6 +77,7 @@ fn local_args(query: &Path, subject: &Path, out: &Path) -> TblastxArgs {
         first_query_ordinal: 0,
         one_query_batch: false,
         scope_refusal: None,
+        scope_repeats: Vec::new(),
         matrix_file: None,
         command_line: None,
     }

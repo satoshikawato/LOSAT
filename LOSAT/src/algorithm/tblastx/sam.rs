@@ -226,7 +226,7 @@ pub(crate) fn write_tblastx_sam(
         };
         let query_sequence = SamSequence {
             record: SamId::Query(query_record),
-            key: crate::report::sam::query_reference_key(query, queries_before + q_idx),
+            key: (queries_before + q_idx) as u64,
             index: q_idx,
             length: query_placements.length(q_idx, query.seq().len()) as u32,
         };

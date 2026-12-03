@@ -16,8 +16,6 @@ use anyhow::{bail, Context, Result};
 
 use super::blast_engine::query_rows::QueryRows;
 use super::hsp::BlastpHitList;
-use crate::blastinput::fasta_reader::FastaRecord;
-use crate::blastinput::query_batch::XmlShown;
 use crate::report::blast_xml::names;
 use crate::report::blast_xml::{
     hit_ranges, written_queries, QueryMask, StructuredXml, SubjectNameCache, XmlHit, XmlHsp,
@@ -66,12 +64,12 @@ pub(crate) struct BlastpXml<'a> {
     /// for deltablast's CDD PSSM whose query Bioseq has no title).
     pub warning_title: Option<&'a [u8]>,
     /// Under `-parse_deflines`, the run's scopes of the call's queries: how NCBI shows each
-    /// query's result (`query_batch::QueryScopesFrom::xml_shown`).
+    /// query's result (`query_batch::QueryScopesFrom::xml_show`).
     pub query_scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'a>>,
-    /// The run's searched queries where the call searches part of a batch (psiblast's and
-    /// deltablast's rounds, `BlastpReports::all_searched_queries`), whose earlier queries a result
-    /// may show (`query_batch::XmlShown::Run`); `None` where the call holds whole batches.
-    pub run_queries: Option<&'a [FastaRecord]>,
+    /// The run's searched queries where the call holds part of a batch (a call of psiblast's
+    /// rounds, `BlastpReports::all_searched_queries`): a result may show an earlier query of its
+    /// batch that the call does not hold (`query_batch::XmlShow::before`). `None` elsewhere.
+    pub run_queries: Option<&'a [crate::blastinput::fasta_reader::FastaRecord]>,
     /// psiblast's round after the query's first (`psi_round`): its result joins the held report
     /// of the query's rounds before (`XmlQuery::joins_held`), as NCBI's accumulated results of
     /// one Seq-id (blast_format.cpp:2362-2389; the XML2 and JSON documents of an iterative
@@ -114,6 +112,7 @@ fn result_show(
         label: show
             .label
             .and_then(|label| results.iter().position(|result| result.query == label)),
+        before: show.before,
         joins_held: show.joins_held || (index > 0 && results[index - 1].query == query),
     }
 }
@@ -197,6 +196,46 @@ pub(crate) fn write_blastp_xml<W: StructuredXml>(
             },
         )?
     };
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:291-293,370-381
+    // The texts of the earlier queries of their batch that the results show from before the call
+    // (`XmlShow::before`: a deltablast batch's queries, each reported by a call of its own, show
+    // the first query of the batch with a matching Seq-id, as NCBI's formatter of the batch finds
+    // it in the batch's scope), made before the first byte as the call's own.
+    let mut before_texts: Vec<(
+        usize,
+        &crate::blastinput::fasta_reader::FastaRecord,
+        names::QueryText,
+    )> = Vec::new();
+    for q_idx in 0..reports {
+        let Some(before) = shows(q_idx).before else {
+            continue;
+        };
+        if before_texts.iter().any(|(query, ..)| *query == before) {
+            continue;
+        }
+        let record = crate::blastinput::query_batch::xml_shown_record(
+            xml.query_scopes,
+            query_of(q_idx),
+            xml.queries.records,
+            xml.run_queries,
+        )
+        .context("the earlier query that a result shows is not among the run's searched queries")?;
+        let text = if document.drops_queries() {
+            names::dropped_query_text(record, &[], true)
+        } else {
+            names::query_text(
+                program,
+                record.local_id.as_bytes(),
+                record.warning_id(),
+                record.believed(),
+                &record.title,
+                true,
+                &[],
+                true,
+            )?
+        };
+        before_texts.push((before, record, text));
+    }
     // The names of the subjects with hits in the written reports, made once each; a title NCBI
     // crashes on is refused here, before the first byte.
     let mut subjects = SubjectNameCache::new(&xml.subjects);
@@ -249,33 +288,24 @@ pub(crate) fn write_blastp_xml<W: StructuredXml>(
             }
             break;
         }
-        // The query whose id, title and length the result shows (`XmlShown` / `result_show`).
-        let run_text;
-        let (text, record, len) = match xml.results {
-            Some(_) => {
+        // The query whose id, title and length the result shows (`XmlShow::label`, or before
+        // the call: `before_texts`).
+        let (record, text, len) = match show.before {
+            Some(before) => {
+                let (_, record, text) = before_texts
+                    .iter()
+                    .find(|(query, ..)| *query == before)
+                    .context("the earlier query that a result shows")?;
+                (*record, text, record.seq().len())
+            }
+            None => {
                 let label = show.label.unwrap_or(q_idx);
                 (
-                    &texts[label],
                     &xml.queries.records[label],
+                    &texts[label],
                     xml.queries.searched_lengths[label],
                 )
             }
-            None => match crate::blastinput::query_batch::xml_shown_in(xml.query_scopes, q_idx) {
-                XmlShown::Call(label) => (
-                    &texts[label],
-                    &xml.queries.records[label],
-                    xml.queries.searched_lengths[label],
-                ),
-                shown @ XmlShown::Run(_) => {
-                    let record = shown
-                        .record_in(xml.queries.records, xml.run_queries)
-                        .context(
-                            "BLASTP's XML shows a query of the run that the call does not have",
-                        )?;
-                    run_text = run_query_text(program, record)?;
-                    (&run_text, record, record.seq().len())
-                }
-            },
         };
         let query = XmlQuery {
             id: text.query_id(record.local_id.as_bytes()),
@@ -417,22 +447,6 @@ pub(crate) fn write_blastp_xml<W: StructuredXml>(
         )?;
     }
     Ok(())
-}
-
-/// The `QueryText` of the run's searched query `record` that a result of the call shows
-/// (`XmlShown::Run`; `names::query_text`, of which the document reads the id and title): the
-/// query's own result generated and checked them in its call, so a refusal there came first.
-fn run_query_text(program: &str, record: &FastaRecord) -> Result<names::QueryText> {
-    names::query_text(
-        program,
-        record.local_id.as_bytes(),
-        record.warning_id(),
-        record.believed(),
-        &record.title,
-        true,
-        &[],
-        false,
-    )
 }
 
 #[cfg(test)]

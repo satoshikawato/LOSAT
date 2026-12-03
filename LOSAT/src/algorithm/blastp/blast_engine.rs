@@ -5929,7 +5929,7 @@ fn xinclude_format(
 /// only (DW-17), so LOSAT's BLASTP keeps the rejection.
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:4092-4095
-fn check_shown_subject_titles(
+pub(crate) fn check_shown_subject_titles(
     shown: impl IntoIterator<Item = usize>,
     subject_records: &[FastaRecord],
 ) -> Result<()> {
@@ -5941,7 +5941,13 @@ fn check_shown_subject_titles(
         });
         if reads_past_end {
             bail!(
-                "subject record {} has a title of punctuation that NCBI BLAST+'s x_CleanAndCompress reads past the end of (NCBI BLAST+ 2.17.0 crashes in outfmt 0); this is not supported by LOSAT's BLASTP",
+                concat!(
+                    "subject record {} has a title ",
+                    crate::report::defline::punctuation_title!(
+                        "NCBI BLAST+ 2.17.0 crashes in outfmt 0"
+                    ),
+                    "; this is not supported by LOSAT's BLASTP"
+                ),
                 index + 1
             );
         }

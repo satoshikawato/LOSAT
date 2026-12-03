@@ -1,0 +1,126 @@
+<?xml version="1.0" encoding="US-ASCII"?>
+<BlastOutput2
+    xmlns="http://www.ncbi.nlm.nih.gov"
+    xmlns:xs="http://www.w3.org/2001/XMLSchema-instance"
+    xs:schemaLocation="http://www.ncbi.nlm.nih.gov http://www.ncbi.nlm.nih.gov/data_specs/schema_alt/NCBI_BlastOutput2.xsd"
+>
+  <report>
+    <Report>
+      <program>deltablast</program>
+      <version>DELTABLAST 2.17.0+</version>
+      <reference>Grzegorz M. Boratyn, Alejandro A. Schaffer, Richa Agarwala, Stephen F. Altschul, David J. Lipman and Thomas L. Madden (2012) &quot;Domain enhanced lookup time accelerated BLAST&quot;, Biology Direct 7:12.</reference>
+      <search-target>
+        <Target>
+          <subjects>Subject_1</subjects>
+          <subjects>Subject_2</subjects>
+        </Target>
+      </search-target>
+      <params>
+        <Parameters>
+          <matrix>BLOSUM62</matrix>
+          <expect>10</expect>
+          <gap-open>11</gap-open>
+          <gap-extend>1</gap-extend>
+          <filter>F</filter>
+          <cbs>1</cbs>
+        </Parameters>
+      </params>
+      <results>
+        <Results>
+          <bl2seq>
+            <Search>
+              <query-id>Query_1</query-id>
+              <query-title>qserp mutated serpin consensus</query-title>
+              <query-len>364</query-len>
+              <hits>
+                <Hit>
+                  <num>1</num>
+                  <description>
+                    <HitDescr>
+                      <id>s1</id>
+                      <title>s1 serpin variant a</title>
+                    </HitDescr>
+                  </description>
+                  <len>369</len>
+                  <hsps>
+                    <Hsp>
+                      <num>1</num>
+                      <bit-score>393.071</bit-score>
+                      <score>1010</score>
+                      <evalue>1.00797e-140</evalue>
+                      <identity>157</identity>
+                      <positive>204</positive>
+                      <query-from>2</query-from>
+                      <query-to>364</query-to>
+                      <hit-from>3</hit-from>
+                      <hit-to>366</hit-to>
+                      <align-len>365</align-len>
+                      <gaps>3</gaps>
+                      <qseq>NNDFELDLYNQLAKWEPDERVVFSSLSIAWALALPYLGAKGETRHQLRKALGLPWLDDEGVHQAIKSLLWSLKDWEKGVHLKLARRLFVTKGLTAKEDFPDLAKNYYDAHVESVGFANPHAAAATINNWAEEKTRGKIKGLLSPGALDPGTRLVPVNAIDFKGKCKTPFGPELTVKRPFDVSEGHSVQVSMMYQYGKFRDAEDEHLDAQALELPDKGSDPSMLIMLPKEATGLAHLEEKPSAEKPDDLLWNLKEVEV--EVYLPKFNIESSPDLKEALQALKITDLISPSAGLSSIWSDEPPYVSKAIHKAIIEVNHEGTEEAAATEVSIVSRRPSSPVEFNADRPILFLIVDDTTKTILFPGRV</qseq>
+                      <hseq>NNIFAFILYKWLSKKSPDQNIFLSPLAISTGLAMRYLGGRGECAEQRLSVRGFPKLDDKEIHKGFQALLSALNKVDKGFTLKPANRRFVDQGLKRKPDLLQLRKKYFGAEDESVIFSDVAEAYKQITSWVKKKTTGKIQDLLVEGSRDPDCRLVRVNAPYFKMKWKCPFDVELTQEEPLHVDTGTTDKVPSMSQKGTFYYAEIEELMCKVRELPFKGNR-SMLPILPIEGGMLEEREKSRTAERLEEELSSRKPRQVREKLYLVKFKPESSFDLKKVLKQLGICDAFASKAIFSGPSSSKPLYDSKVDHKALIEVTEEGCEAAGATGDVIVVRAPVPPPKFVAIRPFRFLIYDNSCGSIRFMGYV</hseq>
+                      <midline>NN F   LY  L+K  PD+ +  S L+I+  LA+ YLG +GE   Q     G P LDD+ +H+  ++LL +L   +KG  LK A R FV +GL  K D   L K Y+ A  ESV F++   A   I +W ++KT GKI+ LL  G+ DP  RLV VNA  FK K K PF  ELT + P  V  G + +V  M Q G F  AE E L  +  ELP KG+  SML +LP E   L   E+  +AE+ ++ L + K  +V  ++YL KF  ESS DLK+ L+ L I D  +  A  S   S +P Y SK  HKA+IEV  EG E A AT   IV R P  P +F A RP  FLI D++  +I F G V</midline>
+                    </Hsp>
+                  </hsps>
+                </Hit>
+              </hits>
+              <stat>
+                <Statistics>
+                  <hsp-len>34</hsp-len>
+                  <eff-space>217800</eff-space>
+                  <kappa>0.0614651420748347</kappa>
+                  <lambda>0.267</lambda>
+                  <entropy>0.14</entropy>
+                </Statistics>
+              </stat>
+            </Search>
+            <Search>
+              <query-id>Query_1</query-id>
+              <query-title>qserp mutated serpin consensus</query-title>
+              <query-len>364</query-len>
+              <hits>
+                <Hit>
+                  <num>1</num>
+                  <description>
+                    <HitDescr>
+                      <id>s2</id>
+                      <title>s2 serpin variant b</title>
+                    </HitDescr>
+                  </description>
+                  <len>359</len>
+                  <hsps>
+                    <Hsp>
+                      <num>1</num>
+                      <bit-score>237.065</bit-score>
+                      <score>605</score>
+                      <evalue>1.07831e-79</evalue>
+                      <identity>120</identity>
+                      <positive>158</positive>
+                      <query-from>8</query-from>
+                      <query-to>364</query-to>
+                      <hit-from>2</hit-from>
+                      <hit-to>356</hit-to>
+                      <align-len>361</align-len>
+                      <gaps>10</gaps>
+                      <qseq>DLYNQLAKWEPDERVVFSSLSIAWALALPYLGAKGETRHQLRKALGL--PWLDDEGVHQAIKSLLWSLKDWEKGVHLKLARRLFVTKGLTAKEDFPDLAKNYYDAHVESVGFA-NPHAAAATINNWAEEKTRGKIKGLLSPGALDPGTRLVPVNAIDFKGKCKTPFGPELTVKRPFDVSEGHSVQVSMMYQYG-KFRDAEDEHLDAQALELPDKGSDPSMLIMLPKEATGLAHLEEKPSAEKPDDLLWNLKEVEVEVYLPKFNIESSPDLKEALQALKITDLISPSAGLSSIWSDEPPYVSKAIHKAIIEVNHEGTEEAAATEVSIVSRRPSSPVEFNADRPILFLIVDDTTKTILFPGRV</qseq>
+                      <hseq>DLHKETAKMSPLKNRFFDPVDISDALIMLDLGIKGDTAEQITEVTGFWLTMTSMADRHQPFQQLLQLLWRPLSQTELSTAWALNVDSSLSLKLSFTEDRKKTYGIEVASVLFSLKAMEASKQRNDGVESKTAGKRKDTLS--LLDDDTCLVTVNIIYNKGSWKEPFLPETTRMEDNHVLETETVSVPVMSATGCTFWYGQDEMLNKQVTELYYK-PNADMLRIL-YDEPGLMKLMKATTPMTLSKWVKSTTKCSVMLYTPKNKIMGTHDLSDVTEKTGIEDLNSNSADTSGRSELKDTKVDKVTHKIVLMVNMEGEEAIAAEGVRAV--YRSTPPMFKINRYFLNLICDNSTGDILNMGSV</hseq>
+                      <midline>DL+ + AK  P +   F  + I+ AL +  LG KG+T  Q+ +  G           HQ  + LL  L        L  A  L V   L+ K  F +  K  Y   V SV F+     A+   N+  E KT GK K  LS   LD  T LV VN I  KG  K PF PE T      V E  +V V +M   G  F   +DE L+ Q  EL  K  +  ML +L  +  GL  L +  +       + +  +  V +Y PK  I  + DL +  +   I DL S SA  S     +   V K  HK ++ VN EG E  AA  V  V    S+P  F  +R  L LI D++T  IL  G V</midline>
+                    </Hsp>
+                  </hsps>
+                </Hit>
+              </hits>
+              <stat>
+                <Statistics>
+                  <hsp-len>34</hsp-len>
+                  <eff-space>217800</eff-space>
+                  <kappa>0.0614651420748347</kappa>
+                  <lambda>0.267</lambda>
+                  <entropy>0.14</entropy>
+                </Statistics>
+              </stat>
+            </Search>
+          </bl2seq>
+        </Results>
+      </results>
+    </Report>
+  </report>
+</BlastOutput2>

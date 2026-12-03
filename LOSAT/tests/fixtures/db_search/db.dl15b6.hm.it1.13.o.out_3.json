@@ -1,0 +1,450 @@
+{
+  "BlastOutput2": {
+    "report": {
+      "program": "deltablast",
+      "version": "DELTABLAST 2.17.0+",
+      "reference": "Grzegorz M. Boratyn, Alejandro A. Schaffer, Richa Agarwala, Stephen F. Altschul, David J. Lipman and Thomas L. Madden (2012) \"Domain enhanced lookup time accelerated BLAST\", Biology Direct 7:12.",
+      "search_target": {
+        "db": "tests/db_search/delta/dbs"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 1
+      },
+      "results": {
+        "iterations": [
+          {
+            "iter_num": 1,
+            "search": {
+              "query_id": "lcl|Query_3",
+              "query_len": 1094,
+              "hits": [
+                {
+                  "num": 1,
+                  "description": [
+                    {
+                      "id": "gnl|CDD|29117",
+                      "accession": "29117",
+                      "title": "cd00172, SERPIN, SERine Proteinase INhibitors (serpins) exhibit conformational polymorphism shifting from native to cleaved, latent, delta, or polymorphic forms. Many serpins, such as antitrypsin and antichymotrypsin, function as serine protease inhibitors which regulate blood coagulation cascades. Non-inhibitory serpins perform many diverse functions such as chaperoning proteins or transporting hormones. Serpins are of medical interest because mutants have been associated with blood clotting disorders, emphysema, cirrhosis, and dementia."
+                    }
+                  ],
+                  "len": 364,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 463.648,
+                      "score": 1194,
+                      "evalue": 1.1916e-158,
+                      "identity": 291,
+                      "query_from": 0,
+                      "query_to": 0,
+                      "hit_from": 0,
+                      "hit_to": 0,
+                      "qseq": "",
+                      "hseq": ""
+                    }
+                  ]
+                },
+                {
+                  "num": 2,
+                  "description": [
+                    {
+                      "id": "gnl|CDD|200983",
+                      "accession": "200983",
+                      "title": "pfam00079, Serpin, Structure is a multi-domain fold containing a bundle of helices and a beta sandwich."
+                    }
+                  ],
+                  "len": 369,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 434.728,
+                      "score": 1119,
+                      "evalue": 2.19296e-147,
+                      "identity": 214,
+                      "query_from": 0,
+                      "query_to": 0,
+                      "hit_from": 0,
+                      "hit_to": 0,
+                      "qseq": "",
+                      "hseq": ""
+                    }
+                  ]
+                },
+                {
+                  "num": 3,
+                  "description": [
+                    {
+                      "id": "gnl|CDD|197513",
+                      "accession": "197513",
+                      "title": "smart00093, SERPIN"
+                    }
+                  ],
+                  "len": 359,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 367.276,
+                      "score": 944,
+                      "evalue": 7.72307e-122,
+                      "identity": 177,
+                      "query_from": 0,
+                      "query_to": 0,
+                      "hit_from": 0,
+                      "hit_to": 0,
+                      "qseq": "",
+                      "hseq": ""
+                    }
+                  ]
+                }
+              ],
+              "stat": {
+                "db_num": 492,
+                "db_len": 341132,
+                "hsp_len": 45,
+                "eff_space": 1003893,
+                "kappa": 0.041,
+                "lambda": 0.267,
+                "entropy": 0.14
+              }
+            }
+          },
+          {
+            "iter_num": 2,
+            "search": {
+              "query_id": "lcl|Query_3",
+              "query_len": 1094,
+              "hits": [
+                {
+                  "num": 1,
+                  "description": [
+                    {
+                      "id": "gnl|BL_ORD_ID|318",
+                      "accession": "318",
+                      "title": "BDV50182.1 wsv423-like protein [Chiromantes dehaani nimavirus]"
+                    }
+                  ],
+                  "len": 958,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 554.452,
+                      "score": 1428,
+                      "evalue": 0,
+                      "identity": 288,
+                      "query_from": 0,
+                      "query_to": 0,
+                      "hit_from": 0,
+                      "hit_to": 0,
+                      "qseq": "",
+                      "hseq": ""
+                    }
+                  ]
+                },
+                {
+                  "num": 2,
+                  "description": [
+                    {
+                      "id": "gnl|BL_ORD_ID|55",
+                      "accession": "55",
+                      "title": "BDT63551.1 wsv423-like protein [Pasiphaea japonica whispovirus]"
+                    }
+                  ],
+                  "len": 815,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 516.702,
+                      "score": 1330,
+                      "evalue": 4.3864e-170,
+                      "identity": 273,
+                      "query_from": 0,
+                      "query_to": 0,
+                      "hit_from": 0,
+                      "hit_to": 0,
+                      "qseq": "",
+                      "hseq": ""
+                    }
+                  ]
+                },
+                {
+                  "num": 3,
+                  "description": [
+                    {
+                      "id": "gnl|BL_ORD_ID|396",
+                      "accession": "396",
+                      "title": "BDU62129.1 wsv423-like protein [Chionoecetes opilio bacilliform virus]"
+                    }
+                  ],
+                  "len": 617,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 475.101,
+                      "score": 1222,
+                      "evalue": 7.81066e-157,
+                      "identity": 252,
+                      "query_from": 0,
+                      "query_to": 0,
+                      "hit_from": 0,
+                      "hit_to": 0,
+                      "qseq": "",
+                      "hseq": ""
+                    }
+                  ]
+                },
+                {
+                  "num": 4,
+                  "description": [
+                    {
+                      "id": "gnl|BL_ORD_ID|98",
+                      "accession": "98",
+                      "title": "BDT63084.1 wsv423-like protein [Sicyonia whispovirus]"
+                    }
+                  ],
+                  "len": 932,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 454.3,
+                      "score": 1168,
+                      "evalue": 6.02107e-145,
+                      "identity": 246,
+                      "query_from": 0,
+                      "query_to": 0,
+                      "hit_from": 0,
+                      "hit_to": 0,
+                      "qseq": "",
+                      "hseq": ""
+                    }
+                  ]
+                },
+                {
+                  "num": 5,
+                  "description": [
+                    {
+                      "id": "gnl|BL_ORD_ID|0",
+                      "accession": "0",
+                      "title": "s1 serpin variant a"
+                    }
+                  ],
+                  "len": 369,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 403.839,
+                      "score": 1037,
+                      "evalue": 4.10456e-133,
+                      "identity": 157,
+                      "query_from": 0,
+                      "query_to": 0,
+                      "hit_from": 0,
+                      "hit_to": 0,
+                      "qseq": "",
+                      "hseq": ""
+                    }
+                  ]
+                },
+                {
+                  "num": 6,
+                  "description": [
+                    {
+                      "id": "gnl|BL_ORD_ID|1",
+                      "accession": "1",
+                      "title": "s2 serpin variant b"
+                    }
+                  ],
+                  "len": 359,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 247.833,
+                      "score": 632,
+                      "evalue": 4.47848e-75,
+                      "identity": 120,
+                      "query_from": 0,
+                      "query_to": 0,
+                      "hit_from": 0,
+                      "hit_to": 0,
+                      "qseq": "",
+                      "hseq": ""
+                    }
+                  ]
+                },
+                {
+                  "num": 7,
+                  "description": [
+                    {
+                      "id": "gnl|BL_ORD_ID|219",
+                      "accession": "219",
+                      "title": "BDT61690.1 wsv423-like protein [Marsupenaeus japonicus endogenous nimavirus]"
+                    }
+                  ],
+                  "len": 422,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 111.858,
+                      "score": 279,
+                      "evalue": 1.52553e-27,
+                      "identity": 91,
+                      "query_from": 0,
+                      "query_to": 0,
+                      "hit_from": 0,
+                      "hit_to": 0,
+                      "qseq": "",
+                      "hseq": ""
+                    }
+                  ]
+                },
+                {
+                  "num": 8,
+                  "description": [
+                    {
+                      "id": "gnl|BL_ORD_ID|182",
+                      "accession": "182",
+                      "title": "BDT61653.1 reverse transcriptase [Marsupenaeus japonicus endogenous nimavirus]"
+                    }
+                  ],
+                  "len": 534,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 31.3509,
+                      "score": 70,
+                      "evalue": 0.0998433,
+                      "identity": 10,
+                      "query_from": 0,
+                      "query_to": 0,
+                      "hit_from": 0,
+                      "hit_to": 0,
+                      "qseq": "",
+                      "hseq": ""
+                    }
+                  ]
+                },
+                {
+                  "num": 9,
+                  "description": [
+                    {
+                      "id": "gnl|BL_ORD_ID|156",
+                      "accession": "156",
+                      "title": "BDT63142.1 wsv137-like protein [Sicyonia whispovirus]"
+                    }
+                  ],
+                  "len": 316,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 29.8101,
+                      "score": 66,
+                      "evalue": 0.24371,
+                      "identity": 17,
+                      "query_from": 0,
+                      "query_to": 0,
+                      "hit_from": 0,
+                      "hit_to": 0,
+                      "qseq": "",
+                      "hseq": ""
+                    }
+                  ]
+                },
+                {
+                  "num": 10,
+                  "description": [
+                    {
+                      "id": "gnl|BL_ORD_ID|138",
+                      "accession": "138",
+                      "title": "BDT63124.1 wsv343-like protein [Sicyonia whispovirus]"
+                    }
+                  ],
+                  "len": 4245,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 27.1137,
+                      "score": 59,
+                      "evalue": 2.13467,
+                      "identity": 11,
+                      "query_from": 0,
+                      "query_to": 0,
+                      "hit_from": 0,
+                      "hit_to": 0,
+                      "qseq": "",
+                      "hseq": ""
+                    }
+                  ]
+                },
+                {
+                  "num": 11,
+                  "description": [
+                    {
+                      "id": "gnl|BL_ORD_ID|20",
+                      "accession": "20",
+                      "title": "BDT63516.1 wsv143-like protein [Pasiphaea japonica whispovirus]"
+                    }
+                  ],
+                  "len": 2526,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 26.7285,
+                      "score": 58,
+                      "evalue": 2.8273,
+                      "identity": 10,
+                      "query_from": 0,
+                      "query_to": 0,
+                      "hit_from": 0,
+                      "hit_to": 0,
+                      "qseq": "",
+                      "hseq": ""
+                    }
+                  ]
+                },
+                {
+                  "num": 12,
+                  "description": [
+                    {
+                      "id": "gnl|BL_ORD_ID|375",
+                      "accession": "375",
+                      "title": "BDV50239.1 wsv161-like protein [Chiromantes dehaani nimavirus]"
+                    }
+                  ],
+                  "len": 718,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 25.5729,
+                      "score": 55,
+                      "evalue": 6.58506,
+                      "identity": 20,
+                      "query_from": 0,
+                      "query_to": 0,
+                      "hit_from": 0,
+                      "hit_to": 0,
+                      "qseq": "",
+                      "hseq": ""
+                    }
+                  ]
+                }
+              ],
+              "stat": {
+                "db_num": 492,
+                "db_len": 341132,
+                "hsp_len": 86,
+                "eff_space": 301210560,
+                "kappa": 0.0480849766441288,
+                "lambda": 0.267,
+                "entropy": 0.14
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+}

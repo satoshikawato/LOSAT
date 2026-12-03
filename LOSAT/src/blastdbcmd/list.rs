@@ -182,6 +182,32 @@ fn disk_usage(db: &FoundDb, version5: bool, path: &SearchPath) -> Result<u64, Li
     Ok(total)
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/blast/blastdb_format/blastdb_formatter.cpp:68-161
+/// The letters [`write_line`] knows: `Some(true)` for one whose value it reads from the opened
+/// database, `Some(false)` for `%f` and `%p` (from the name), `None` for any other (NCBI's
+/// `Unrecognized format specification`).
+fn letter_opens(kind: u8) -> Option<bool> {
+    match kind {
+        b'f' | b'p' => Some(false),
+        b't' | b'n' | b'l' | b'd' | b'U' | b'v' => Some(true),
+        _ => None,
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/blastdb_format/blastdb_formatter.cpp:42-64
+/// Whether `-list` with the `-list_outfmt` `fmt` opens the databases it lists (the `-logfile`
+/// check, line WQA D40): a letter that opens one comes before the first letter [`write_line`]
+/// does not know. The other files that `%U` sizes are not read.
+pub(crate) fn list_outfmt_opens(fmt: &[u8]) -> bool {
+    ListFormat::parse(fmt).is_ok_and(|format| {
+        format
+            .types
+            .iter()
+            .map_while(|&kind| letter_opens(kind))
+            .any(|opens| opens)
+    })
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/blast/blastdb_format/blastdb_formatter.cpp:68-162
 // The database opens at its first letter that reads it (`CSeqDB` of the name in its quotes and
 // `type`: one name, looked for on the search path as written), so an unknown letter after one

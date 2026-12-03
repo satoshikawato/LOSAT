@@ -220,8 +220,8 @@ pub fn search_database_read_files(
 /// strategies (`import::imports_strategies`), where the `-logfile` of `arguments` (the words after
 /// the program's name) names no file (`special_log_target`: none, `-`, empty, `/dev/null`), so
 /// that a run without one reads nothing more, as on the command line
-/// (`report::log_inputs::check_disk_logfile`), and for bytes that do not read as a strategy (the
-/// run's import reports them).
+/// (`report::log_inputs::check_disk_logfile_with`), and for bytes that do not read as a strategy
+/// (the run's import reports them).
 pub fn strategy_reads(
     program: &str,
     arguments: &[&str],

@@ -61,6 +61,12 @@ fn same_file_target_matches_aliases_and_missing_targets() {
     // Two spellings of the same missing file match.
     assert!(same_file_target(&missing, &dir.join("sub/../missing.fa")));
     assert!(!same_file_target(&missing, &dir.join("other_missing.fa")));
+    assert_eq!(
+        created_file_name(&missing).as_deref(),
+        Some(std::ffi::OsStr::new("missing.fa"))
+    );
+    assert_eq!(created_file_name(&a), None);
+    assert_eq!(created_file_name(&dir.join("sub")), None);
 
     #[cfg(unix)]
     {
@@ -89,6 +95,12 @@ fn same_file_target_matches_aliases_and_missing_targets() {
         symlink(&missing, &dangling).unwrap();
         assert!(same_file_target(&dangling, &missing));
         assert!(same_file_target(&missing, &dangling));
+        // The file that opening a missing name creates is its target's (line WQA D40).
+        assert_eq!(
+            created_file_name(&dangling).as_deref(),
+            Some(std::ffi::OsStr::new("missing.fa"))
+        );
+        assert_eq!(created_file_name(&sym_a), None);
 
         // Character devices such as /dev/null are never matched.
         assert!(!same_file_target(

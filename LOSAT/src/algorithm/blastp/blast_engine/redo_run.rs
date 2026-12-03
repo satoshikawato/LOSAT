@@ -48,7 +48,7 @@ use crate::core::composition_adjustment::adjust_scores::{
     build_matrix_info, BlastCompositionWorkspace, BlastMatrixInfo,
 };
 use crate::core::composition_adjustment::redo_alignment::BlastCompoGappingParams;
-use crate::core::composition_adjustment::smith_waterman_match::SwBatchStatus;
+use crate::core::composition_adjustment::smith_waterman_match::{SwBatchStatus, SwSearchUnit};
 use crate::report::record::ReportNeeds;
 use crate::stats::search_space::SearchSpace;
 use crate::stats::{BlastGumbelBlk, KarlinParams};
@@ -1075,13 +1075,16 @@ where
 }
 
 /// What the errors of a BLASTP search's Smith-Waterman redo (`-use_sw_tback`) name: NCBI's
-/// application (`program`, `BlastpApp::ncbi_name`: `blastp` or `psiblast`) and what makes the
-/// score of 0 of a redo that does not end significant (`sw_endless`): the cutoff score with sum
-/// statistics (`do_link_hsps`, `-sum_stats true`), its e-value without them. The search's
+/// application (`program`, `BlastpApp::ncbi_name`: `blastp`, `psiblast` or `deltablast`), what
+/// one search holds (`unit`, `SwSearchUnit`: a query batch in BLASTP, one query in PSIBLAST and
+/// DELTABLAST, `BlastpApp::is_psi`), which the crash refusal names (`sw_batch_failed`), and what
+/// makes the score of 0 of a redo that does not end significant (`sw_endless`): the cutoff score
+/// with sum statistics (`do_link_hsps`, `-sum_stats true`), its e-value without them. The search's
 /// `FetchNotes` carry it to every error of the redo (`FetchNotes::sw_text`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::algorithm::blastp) struct SwErrorText {
     program: &'static str,
+    unit: SwSearchUnit,
     do_link_hsps: bool,
 }
 
@@ -1090,6 +1093,11 @@ impl SwErrorText {
     pub(super) fn of(args: &ResolvedBlastpArgs) -> Self {
         Self {
             program: args.app.ncbi_name(),
+            unit: if args.app.is_psi() {
+                SwSearchUnit::Query
+            } else {
+                SwSearchUnit::Batch
+            },
             do_link_hsps: args.sum_stats,
         }
     }
@@ -1103,6 +1111,7 @@ impl SwErrorText {
     ))]
     pub(in crate::algorithm::blastp) const BLASTP: Self = Self {
         program: "blastp",
+        unit: SwSearchUnit::Batch,
         do_link_hsps: false,
     };
 }
@@ -1206,7 +1215,9 @@ fn sw_matrix_failed(program: &str, batch_start: usize) -> anyhow::Error {
     crate::blastinput::app::ErrorAfterBatchReports::of_batch(
         batch_start,
         crate::core::composition_adjustment::smith_waterman_match::sw_batch_failed_error(
-            program, false,
+            program,
+            SwSearchUnit::Batch,
+            false,
         ),
     )
     .into()
@@ -1293,11 +1304,14 @@ pub(in crate::algorithm::blastp) fn sw_endless_after(
 /// the batch's first query (`batch_start`), as the error of a header file that a batch reaches does
 /// (`ErrorAfterBatchReports`). In BLASTP that is a query of the search of all queries (the only
 /// call that runs `-use_sw_tback`, `x_query_block_plan`), whose batches before `search` searches
-/// again and reports alone. In PSIBLAST each round of a query is one search of that query alone
-/// (`pssm_hooks::pssm_traceback`, `batch_start` 0), and `psi_round` writes the error after the
-/// reports of the queries and rounds before: NCBI's application saves the round's PSSM
-/// (`-save_each_pssm`) before the round's search, and the exception of that search leaves the
-/// rounds' loop before the round's formatting and `PrintEpilog`.
+/// again and reports alone. In PSIBLAST and DELTABLAST each round of a query is one search of that
+/// query alone (`pssm_hooks::pssm_traceback`, `batch_start` 0; DELTABLAST's round 1 of a batch
+/// searches each query's PSSM in turn, as `CDeltaBlast::Run` does; PSIBLAST's round 1 of a FASTA
+/// query is the BLASTP redo of its batch of one query, psiblast_app.cpp:468), and
+/// `psi_round` writes the error after the reports of the queries and rounds before (DELTABLAST:
+/// of the query batches and rounds before, `search_delta_batch`): NCBI's application saves the
+/// round's PSSM (`-save_each_pssm`) before the round's search, and the exception of that search
+/// leaves the rounds' loop before the round's formatting and `PrintEpilog`.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3775-3779
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/traceback_stage.cpp:251-253
@@ -1307,6 +1321,8 @@ pub(in crate::algorithm::blastp) fn sw_endless_after(
 /// saved before its search)
 /// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:562-572 (`PrintEpilog` is
 /// skipped)
+/// NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:114-170 (one PSSM search per
+/// query of the batch)
 ///
 /// NCBI ends such a batch by `Traceback failed` only when the batch's first query holds no redone
 /// match (`first_query`, the heap of `batch_start`). With a status other than 0 the clean-up frees
@@ -1320,8 +1336,9 @@ pub(in crate::algorithm::blastp) fn sw_endless_after(
 /// pop; the heaps of the function's own `redoneMatches` (blast_kappa.c:3006, 3119-3130), which its
 /// clean-up empties at 3807-3813, receive no match (the loop inserts into its block's
 /// `redoneMatches`, :3472 and :3496, that thread's heaps), so they pop nothing. LOSAT refuses that
-/// batch (rule 3: NCBI crashes; PD-LOSAT-NCBI-DEFECTS 1.53, and 1.152 for PSIBLAST), in the place
-/// of NCBI's error and after the same reports (the S1 form of 2026-11-18: what NCBI formats before
+/// batch (rule 3: NCBI crashes; PD-LOSAT-NCBI-DEFECTS 1.53, 1.152 for PSIBLAST and 1.155 for
+/// DELTABLAST, whose refusal names the query, `SwErrorText::unit`), in the place of NCBI's error
+/// and after the same reports (the S1 form of 2026-11-18: what NCBI formats before
 /// its failing step, not the part of its stdio buffer that its crash loses). Exit status 1, its
 /// message.
 ///
@@ -1338,6 +1355,7 @@ pub(in crate::algorithm::blastp) fn sw_batch_failed(
 ) -> anyhow::Error {
     let error = crate::core::composition_adjustment::smith_waterman_match::sw_batch_failed_error(
         text.program,
+        text.unit,
         first_query.n > 0,
     );
     crate::blastinput::app::ErrorAfterBatchReports {
@@ -1380,11 +1398,12 @@ pub(in crate::algorithm::blastp) fn sw_list_without_hsps(
 }
 
 /// LOSAT's refusal of a match whose Smith-Waterman redo does not end in NCBI
-/// (`smith_waterman_match::SwRedoEndless`; PD-LOSAT-NCBI-DEFECTS 1.53, and 1.152 for PSIBLAST, rule
-/// 3, within the class of RPS-BLAST's refusal of 1.30). NCBI's search of the match's batch (in
-/// PSIBLAST, the round) never ends after NCBI has printed the reports of the batches (queries and
-/// rounds) before (`blastp_app.cpp:257-276` and `psiblast_app.cpp:246-262`, cited at
-/// [`sw_batch_failed`]): the refusal fails that batch as NCBI's own error of a batch's search
+/// (`smith_waterman_match::SwRedoEndless`; PD-LOSAT-NCBI-DEFECTS 1.53, 1.152 for PSIBLAST and
+/// 1.155 for DELTABLAST, rule 3, within the class of RPS-BLAST's refusal of 1.30). NCBI's search
+/// of the match's batch (in PSIBLAST, the round; in DELTABLAST, a round of the batch's queries)
+/// never ends after NCBI has printed the reports of the batches (queries and rounds) before
+/// (`blastp_app.cpp:257-276` and `psiblast_app.cpp:246-262`, cited at [`sw_batch_failed`]): the
+/// refusal fails that batch as NCBI's own error of a batch's search
 /// does, after those reports (without the epilog), as TBLASTX's and TBLASTN's refusals of a step
 /// where NCBI's search of a batch does not finish do (`blastinput::app::ErrorAfterBatchReports`;
 /// drop-in survey DECISIONS 44, the Owner's 2026-11-03 (b): no check before the search, extended

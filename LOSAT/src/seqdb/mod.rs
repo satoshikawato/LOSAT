@@ -2452,16 +2452,29 @@ impl SeqDb {
         }
         let (volume_read, lmdb_read) = (read(&VOLUME_EXTENSIONS), read(&LMDB_EXTENSIONS));
         for volume in volumes {
-            push_mol_extensions(&mut files, volume, mol, &volume_read);
             let lmdb_file = Self::volume_lmdb_file(volume, seqtype);
             let version5 = matches!(lmdb_file, Ok(Some(_)));
             let has = |ext: &str| {
                 let file = [volume.as_slice(), b".", mol, ext.as_bytes()].concat();
                 std::fs::metadata(path_of_bytes(&file)).is_ok_and(|meta| meta.is_file())
             };
+            let yields = db_use.volume_can_yield_entries(version5, lmdb_file.is_ok(), &has);
+            if yields {
+                push_mol_extensions(&mut files, volume, mol, &volume_read);
+            } else {
+                let filtered: Vec<&str> = volume_read
+                    .iter()
+                    .copied()
+                    .filter(|ext| !matches!(*ext, "hr" | "sq"))
+                    .collect();
+                push_mol_extensions(&mut files, volume, mol, &filtered);
+            }
+            let mut held_cache: Option<db_use::HeldIdKinds> = None;
+            let mut held =
+                || *held_cache.get_or_insert_with(|| Self::volume_held_id_kinds(volume, seqtype));
             let id_indexes: Vec<&str> = ["si", "sd", "ni", "nd", "ti", "td"]
                 .into_iter()
-                .filter(|ext| db_use.reads_id_index(ext, version5, has))
+                .filter(|ext| db_use.reads_id_index(ext, version5, &has, &mut held))
                 .collect();
             push_mol_extensions(&mut files, volume, mol, &id_indexes);
             match lmdb_file {
@@ -2491,6 +2504,41 @@ impl SeqDb {
             }
         }
         files
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2805-2817
+    /// Scans a volume's `.nhr`/`.phr` headers to find which id-ISAM kinds (`string`, `gi`, `ti`)
+    /// its sequences actually hold. Called lazily only when a volume has a half id-ISAM pair
+    /// (`!has(ext) && has(mate)`) under `IdLookups::Held`, and exits early once all three kinds
+    /// have been observed. Falls back to [`db_use::HeldIdKinds::ALL`] if the volume or a header
+    /// cannot be read.
+    fn volume_held_id_kinds(volume: &[u8], seqtype: SeqType) -> db_use::HeldIdKinds {
+        let base = path_of_bytes(volume);
+        let Ok(vol) = volume::Volume::open(&base, seqtype) else {
+            return db_use::HeldIdKinds::ALL;
+        };
+        let mut kinds = db_use::HeldIdKinds::default();
+        for oid in 0..vol.num_oids() {
+            let Ok(set) = vol.defline_set(oid) else {
+                return db_use::HeldIdKinds::ALL;
+            };
+            for defline in &set.deflines {
+                for id in &defline.ids {
+                    if let Ok(simplified) = isam::seqdb_simplify_seqid(id) {
+                        match simplified.id_type {
+                            isam::SeqDbIdType::String => kinds.string = true,
+                            isam::SeqDbIdType::Gi => kinds.gi = true,
+                            isam::SeqDbIdType::Ti => kinds.ti = true,
+                            isam::SeqDbIdType::Pig | isam::SeqDbIdType::Oid => {}
+                        }
+                    }
+                }
+            }
+            if kinds.string && kinds.gi && kinds.ti {
+                break;
+            }
+        }
+        kinds
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdblmdbset.cpp:217-233
@@ -2746,6 +2794,41 @@ impl SeqDb {
                     .to_string(),
             })?;
         let num_oids = volume_ranges.last().map_or(0, |range| range.end());
+
+        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2805-2817
+        /// Scans a volume's `.nhr`/`.phr` headers to find which id-ISAM kinds (`string`, `gi`, `ti`)
+        /// its sequences actually hold. Called lazily only when a volume has a half id-ISAM pair
+        /// (`!has(ext) && has(mate)`) under `IdLookups::Held`, and exits early once all three kinds
+        /// have been observed. Falls back to [`db_use::HeldIdKinds::ALL`] if the volume or a header
+        /// cannot be read.
+        fn volume_held_id_kinds(volume: &[u8], seqtype: SeqType) -> db_use::HeldIdKinds {
+            let base = path_of_bytes(volume);
+            let Ok(vol) = volume::Volume::open(&base, seqtype) else {
+                return db_use::HeldIdKinds::ALL;
+            };
+            let mut kinds = db_use::HeldIdKinds::default();
+            for oid in 0..vol.num_oids() {
+                let Ok(set) = vol.defline_set(oid) else {
+                    return db_use::HeldIdKinds::ALL;
+                };
+                for defline in &set.deflines {
+                    for id in &defline.ids {
+                        if let Ok(simplified) = isam::seqdb_simplify_seqid(id) {
+                            match simplified.id_type {
+                                isam::SeqDbIdType::String => kinds.string = true,
+                                isam::SeqDbIdType::Gi => kinds.gi = true,
+                                isam::SeqDbIdType::Ti => kinds.ti = true,
+                                isam::SeqDbIdType::Pig | isam::SeqDbIdType::Oid => {}
+                            }
+                        }
+                    }
+                }
+                if kinds.string && kinds.gi && kinds.ti {
+                    break;
+                }
+            }
+            kinds
+        }
 
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdblmdbset.cpp:217-233
         let bases: Vec<(PathBuf, Option<&[u8]>)> = volumes

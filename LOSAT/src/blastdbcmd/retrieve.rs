@@ -16,7 +16,7 @@ use crate::ncbi_app::args::Args;
 use crate::ncbi_app::files::{input_lines, read_input_file, Cin, LineEnds, OutputFile};
 use crate::ncbi_str::string_to_non_negative_int;
 use crate::report::ostream::{with_stream_inserter, CutBuffer, ReportWrite, StreamInserter};
-use crate::seqdb::isam::{seqdb_simplify_accession, SimplifyError};
+use crate::seqdb::isam::{seqdb_simplify_accession, SeqDbIdType, SimplifyError};
 use crate::seqdb::lookup::{IdLookup, ID_OVERFLOWS};
 use crate::seqdb::tax_files::NO_ACCESSION_INFO;
 use crate::seqdb::taxdb::{SourceNames, TaxCache};
@@ -1269,20 +1269,12 @@ fn accession_to_oids_v4(lookup: &IdLookup, id: &[u8]) -> Result<Vec<u32>, Stop> 
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:382-386
-/// The lines of an `-entry_batch` (`-ipg_batch`) file (`args::input_lines`): the id and the
-/// rest of the line (`NStr::SplitInTwo` of `line` at a space or a tab, giving `id` and `format`,
-/// with the flags `fSplit_MergeDelimiters` and `fSplit_Truncate`), lines without an id left out.
-/// A `\r` that the platform's reading leaves in a line stays (Linux: every `\r`), as in NCBI's
-/// reading.
-fn read_batch(
-    argument: &str,
-    file: &OsStr,
-    stdin: &mut Cin<'_>,
-) -> Result<Vec<(Vec<u8>, Vec<u8>)>, Stop> {
-    let bytes = read_input_file(argument, file, stdin).map_err(Stop::NcbiBytes)?;
+/// Splits the raw bytes of an `-entry_batch` or `-ipg_batch` file into `(id, format)` pairs
+/// (`NStr::SplitInTwo` on spaces and tabs, skipping blank lines and keeping any platform `\r`).
+fn split_batch_lines(bytes: &[u8]) -> Vec<(Vec<u8>, Vec<u8>)> {
     let delimiter = |c: &u8| *c == b' ' || *c == b'\t';
     let mut lines = Vec::new();
-    for line in input_lines(&bytes, LineEnds::HOST) {
+    for line in input_lines(bytes, LineEnds::HOST) {
         let Some(start) = line.iter().position(|c| !delimiter(c)) else {
             continue;
         };
@@ -1304,7 +1296,128 @@ fn read_batch(
         };
         lines.push((id.to_vec(), format.to_vec()));
     }
-    Ok(lines)
+    lines
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:382-386
+/// The lines of an `-entry_batch` (`-ipg_batch`) file (`args::input_lines`): the id and the
+/// rest of the line (`NStr::SplitInTwo` of `line` at a space or a tab, giving `id` and `format`,
+/// with the flags `fSplit_MergeDelimiters` and `fSplit_Truncate`), lines without an id left out.
+/// A `\r` that the platform's reading leaves in a line stays (Linux: every `\r`), as in NCBI's
+/// reading.
+fn read_batch(
+    argument: &str,
+    file: &OsStr,
+    stdin: &mut Cin<'_>,
+) -> Result<Vec<(Vec<u8>, Vec<u8>)>, Stop> {
+    let bytes = read_input_file(argument, file, stdin).map_err(Stop::NcbiBytes)?;
+    Ok(split_batch_lines(&bytes))
+}
+
+/// The id kinds that a `blastdbcmd` `-entry` or `-entry_batch` request looks up in volume ISAMs
+/// (`get_oids_v4`, `get_oids_v5`, `batch_entry_no_dup`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct EntryKinds {
+    /// String ISAM (`.nsi`/`.nsd`, `.psi`/`.psd`) on version 4 volumes.
+    pub(crate) string: bool,
+    /// GI ISAM (`.nni`/`.nnd`, `.pni`/`.pnd`) on version 4 and 5 volumes.
+    pub(crate) gi: bool,
+    /// Trace-id ISAM (`.nti`/`.ntd`, `.pti`/`.ptd`) on version 4 volumes.
+    pub(crate) ti: bool,
+    /// PIG ISAM (`.npi`/`.npd`, `.ppi`/`.ppd`).
+    pub(crate) pig: bool,
+    /// Direct ordinal id (`gnl|BL_ORD_ID|n`), which reads no ISAM.
+    pub(crate) oid: bool,
+    /// A bare numeric id (`numeric_target`), which tries GI first and falls back to the version 4
+    /// string ISAM when no GI lookup succeeds (or before GI in `-entry_batch` without `-get_dups`).
+    pub(crate) numeric: bool,
+    /// A trace id (`SeqDbIdType::Ti`), which falls back to the version 4 string ISAM when no TI
+    /// ISAM exists on the volume.
+    pub(crate) ti_string_fallback: bool,
+}
+
+impl EntryKinds {
+    /// Conservative set for a batch input that cannot be pre-read (stdin or non-regular file).
+    pub(crate) const ALL: Self = Self {
+        string: true,
+        gi: true,
+        ti: true,
+        pig: true,
+        oid: true,
+        numeric: true,
+        ti_string_fallback: true,
+    };
+
+    pub(crate) fn merge(&mut self, other: Self) {
+        self.string |= other.string;
+        self.gi |= other.gi;
+        self.ti |= other.ti;
+        self.pig |= other.pig;
+        self.oid |= other.oid;
+        self.numeric |= other.numeric;
+        self.ti_string_fallback |= other.ti_string_fallback;
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:183-210
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:870-893
+/// Records the ISAM kinds that looking up `id` in `blastdbcmd` may consult.
+fn note_entry_id(kinds: &mut EntryKinds, id: &[u8]) {
+    if numeric_target(id).is_some() {
+        kinds.gi = true;
+        kinds.numeric = true;
+        return;
+    }
+    if numeric_target(&preprocess_accession_for_v5(id)).is_some() {
+        kinds.gi = true;
+    }
+    if let Ok(simplified) = seqdb_simplify_accession(id) {
+        match simplified.id_type {
+            SeqDbIdType::String => kinds.string = true,
+            SeqDbIdType::Gi => kinds.gi = true,
+            SeqDbIdType::Ti => {
+                kinds.ti = true;
+                kinds.ti_string_fallback = true;
+            }
+            SeqDbIdType::Pig => kinds.pig = true,
+            SeqDbIdType::Oid => kinds.oid = true,
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:213-220
+/// The id kinds of a comma-separated `-entry` argument (excluding `-entry all`).
+pub(crate) fn entry_kinds(entry: &[u8]) -> EntryKinds {
+    let mut kinds = EntryKinds::default();
+    for query in entry.split(|&byte| byte == b',') {
+        note_entry_id(&mut kinds, query);
+    }
+    kinds
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:375-386
+/// The id kinds of an `-entry_batch` file when it is a regular file on disk; returns
+/// [`EntryKinds::ALL`] for stdin or non-regular files (read once), and empty when the path does
+/// not exist (the run stops before any lookup).
+pub(crate) fn entry_batch_kinds(file: &OsStr) -> EntryKinds {
+    if file.is_empty() || file == "-" {
+        return EntryKinds::ALL;
+    }
+    let path = std::path::Path::new(file);
+    let Ok(meta) = std::fs::metadata(path) else {
+        return EntryKinds::default();
+    };
+    if !meta.is_file() {
+        return EntryKinds::ALL;
+    }
+    let Ok(bytes) = std::fs::read(path) else {
+        return EntryKinds::ALL;
+    };
+    let mut kinds = EntryKinds::default();
+    for (id, _) in split_batch_lines(&bytes) {
+        note_entry_id(&mut kinds, &id);
+    }
+    kinds
 }
 
 /// The retrieval in progress.

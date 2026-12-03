@@ -620,22 +620,21 @@ fn database_files_follow_what_the_run_asks_for() {
     ] {
         assert!(!has(&plain, name), "{name} in {plain:?}");
     }
-    // The lookups of a search's hits open the id indexes that a volume has (traced): its string
-    // index and its GI index, and the trace-id index where the volume has a string index too,
-    // since a trace id of the string index is looked up in the trace-id index first.
+    // The lookups of a search's hits open complete id-index pairs that a volume has, without
+    // counting absent pairs (e.g. a volume with `.nsi`/`.nsd` and no `.nti`/`.ntd` does not count
+    // `.nti`/`.ntd`).
     for (base, exts) in [("x", ["nsi", "nsd"]), ("y", ["nni", "nnd"])] {
         for ext in ["nin", "nhr", "nsq"].into_iter().chain(exts) {
             std::fs::write(dir.join(format!("{base}.{ext}")), b"x").unwrap();
         }
     }
     let strings = files(b"x", SeqType::Nucleotide, DbUse::of_program("blastn"));
-    for name in ["x.nsi", "x.nsd", "x.nti", "x.ntd"] {
+    for name in ["x.nsi", "x.nsd"] {
         assert!(has(&strings, name), "{name} in {strings:?}");
     }
-    assert!(
-        !has(&strings, "x.nni") && !has(&strings, "x.nnd"),
-        "{strings:?}"
-    );
+    for name in ["x.nti", "x.ntd", "x.nni", "x.nnd"] {
+        assert!(!has(&strings, name), "{name} in {strings:?}");
+    }
     let gis = files(b"y", SeqType::Nucleotide, DbUse::of_program("blastn"));
     assert!(has(&gis, "y.nni") && has(&gis, "y.nnd"), "{gis:?}");
     for name in ["y.nsi", "y.nsd", "y.nti", "y.ntd"] {
@@ -661,36 +660,43 @@ fn database_files_follow_what_the_run_asks_for() {
             assert!(!has(&columns, name), "{option}: {name} in {columns:?}");
         }
     }
-    // An imported search strategy may hold any of the options, so it asks for all of them.
+    // An imported search strategy may hold any of the options, so it asks for all of them
+    // (id-ISAM pairs only where the mate file exists).
     let imported = files(b"m", SeqType::Nucleotide, with("import_search_strategy"));
-    for name in ["mk.gni", "v.nog", "v.nnd", "v.nos", "v.nto", "v.nti"] {
+    for name in ["mk.gni", "v.nog", "v.nos", "v.nto"] {
         assert!(has(&imported, name), "{name} in {imported:?}");
     }
-    assert!(!has(&imported, "v.naa"), "{imported:?}");
+    for name in ["v.naa", "v.nnd", "v.nti"] {
+        assert!(!has(&imported, name), "{name} in {imported:?}");
+    }
     let imported = files(b"v", SeqType::Nucleotide, with("import_search_strategy"));
     assert!(
         has(&imported, "v.naa") && !has(&imported, "v.nog"),
         "{imported:?}"
     );
     // An id list or a taxonomy filter: the lookup files of its kind, not the masks nor the
-    // lookup files of another kind.
+    // lookup files of another kind (id-ISAM files only when the mate exists on disk).
     for (option, asked, others) in [
         (
             "gilist",
-            &["v.nni", "v.nnd"][..],
-            &["v.nos", "v.nto", "v.npi"][..],
+            &[][..],
+            &["v.nni", "v.nnd", "v.nos", "v.nto", "v.npi"][..],
         ),
-        ("negative_gilist", &["v.nni", "v.nnd"], &["v.nos", "v.nto"]),
+        (
+            "negative_gilist",
+            &[],
+            &["v.nni", "v.nnd", "v.nos", "v.nto"],
+        ),
         ("ipglist", &["v.npi", "v.npd"], &["v.nos", "v.nto"]),
         (
             "seqidlist",
-            &["v.nos", "v.nti", "v.ntd"],
-            &["v.nto", "v.ntf"],
+            &["v.nos"],
+            &["v.nti", "v.ntd", "v.nto", "v.ntf"],
         ),
         (
             "negative_seqidlist",
-            &["v.nos", "v.nti", "v.ntd"],
-            &["v.nto"],
+            &["v.nos"],
+            &["v.nti", "v.ntd", "v.nto"],
         ),
         ("taxids", &["v.not", "v.ntf", "v.nto"], &["v.nos", "v.npi"]),
         ("negative_taxids", &["v.not", "v.ntf", "v.nto"], &["v.nos"]),
@@ -712,6 +718,17 @@ fn database_files_follow_what_the_run_asks_for() {
             assert!(!has(&filtered, name), "{option}: {name} in {filtered:?}");
         }
     }
+    // When a volume has a GI pair, `-gilist` and `-import_search_strategy` count both files.
+    let imported_gi = files(b"y", SeqType::Nucleotide, with("import_search_strategy"));
+    assert!(
+        has(&imported_gi, "y.nni") && has(&imported_gi, "y.nnd"),
+        "{imported_gi:?}"
+    );
+    let gilist_gi = files(b"y", SeqType::Nucleotide, with("gilist"));
+    assert!(
+        has(&gilist_gi, "y.nni") && has(&gilist_gi, "y.nnd"),
+        "{gilist_gi:?}"
+    );
     // The RPS files belong to the RPS searches only.
     let prot_core = ["w.pin", "w.phr", "w.psq", "w.pdb"];
     let blastp = files(b"w", SeqType::Protein, DbUse::of_program("blastp"));
@@ -855,9 +872,19 @@ fn version_5_volumes_look_string_ids_up_in_lmdb() {
     assert!(!has(&seqids, "s3gb.nsi"), "{seqids:?}");
     let mut trace_ids = DbUse::of_program("blastn");
     trace_ids.note_list(crate::seqdb::id_list::IdListKind::Ti);
-    let trace_ids = files(trace_ids);
-    assert!(has(&trace_ids, "s3gb.nti"), "{trace_ids:?}");
-    assert!(!has(&trace_ids, "s3gb.nsi"), "{trace_ids:?}");
+    // Absent TI pair on both sides: neither `.nti` nor `.ntd` is counted.
+    let trace_absent = files(trace_ids);
+    assert!(
+        !has(&trace_absent, "s3gb.nti") && !has(&trace_absent, "s3gb.ntd"),
+        "{trace_absent:?}"
+    );
+    // Half TI pair (`.ntd` present, `.nti` absent): an alias `TILIST` counts `.nti` (its mate
+    // exists), not `.ntd` (its mate is absent).
+    std::fs::write(dir.join("s3gb.ntd"), b"x").unwrap();
+    let trace_half = files(trace_ids);
+    assert!(has(&trace_half, "s3gb.nti"), "{trace_half:?}");
+    assert!(!has(&trace_half, "s3gb.ntd"), "{trace_half:?}");
+    assert!(!has(&trace_half, "s3gb.nsi"), "{trace_half:?}");
     let tool = files(DbUse::TOOL);
     assert!(has(&tool, "s3gb.nsi") && has(&tool, "s3gb.nti"), "{tool:?}");
 }
@@ -969,8 +996,33 @@ fn each_tool_reads_what_its_options_ask_for() {
         &["v.nhr"],
         &["v.nsq"],
     );
-    check("blastdbcmd", "-entry n3", "v", &ids, &taxids);
-    check("blastdbcmd", "-entry_batch b.txt", "v", &ids, &taxids);
+    // `-entry` / `-entry_batch` ask only for the kinds present in the request (and only for pairs
+    // whose mate exists on disk).
+    check(
+        "blastdbcmd",
+        "-entry n3",
+        "v",
+        &["v.nsi", "v.nsd"],
+        &[
+            "v.nni", "v.nnd", "v.nti", "v.ntd", "v.ntf", "v.nto", "v.not",
+        ],
+    );
+    check(
+        "blastdbcmd",
+        "-entry 1001",
+        "v",
+        &["v.nni", "v.nnd"],
+        &[
+            "v.nsi", "v.nsd", "v.nti", "v.ntd", "v.ntf", "v.nto", "v.not",
+        ],
+    );
+    check(
+        "blastdbcmd",
+        "-entry_batch -",
+        "v",
+        &["v.nsi", "v.nsd", "v.nni", "v.nnd"],
+        &["v.nti", "v.ntd", "v.ntf", "v.nto", "v.not"],
+    );
     check("blastdbcmd", "-ipg 7", "v", &["v.npi", "v.npd"], &ids);
     check(
         "blastdbcmd",

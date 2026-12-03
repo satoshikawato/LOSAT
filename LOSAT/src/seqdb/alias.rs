@@ -1560,6 +1560,44 @@ pub(crate) fn find_volume_paths(
     Ok((tree.volumes, alias_files.into_iter().collect()))
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:1517-1532
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:203-222
+/// The paths that resolving an output database path `db_base` checks or reads during
+/// `delete_blast_db` (`makeblastdb`, `makeprofiledb`) and, when `opens_after_build` is true
+/// (`makeblastdb`), during its post-build `locate_one_name_metadata` open: the target alias file
+/// (`<db_base>.nal`/`.pal`), any existing nested alias files and `index.alx` encountered while
+/// removing an existing database at `db_base`, and the directory's `index.alx` checked after a
+/// build creates the new volume.
+pub(crate) fn output_db_read_paths(
+    db_base: &[u8],
+    seqtype: SeqType,
+    opens_after_build: bool,
+) -> Vec<Vec<u8>> {
+    let db_base = fix_delimiters(db_base);
+    let mut recorded = Vec::new();
+    let mut resolver = Resolver {
+        seqtype,
+        recurse: Vec::new(),
+        local_dir: None,
+        search: None,
+        record: Some(&mut recorded),
+        display_dir: None,
+        written: None,
+    };
+    let alias_path = resolver.alias_path(&db_base);
+    let index_path = resolver.index_path(&db_base);
+    resolver.record_path(&alias_path);
+    if exists(&alias_path) || exists(&index_path) {
+        let mut root = AliasNode::default();
+        let _ = resolver.expand(&mut root, b"", b"-", std::slice::from_ref(&db_base), true);
+    }
+    if opens_after_build {
+        let aset_path = combine_path(dir_name(&db_base), GROUP_ALIAS_FILE);
+        resolver.record_path(&aset_path);
+    }
+    recorded
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:1578-1592
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:480-506
 // `CSeqDB_TitleWalker` (seqdbalias.cpp:1011-1026) passes a volume's title and

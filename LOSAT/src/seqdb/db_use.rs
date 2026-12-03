@@ -105,14 +105,38 @@ enum Reader {
     Tool,
 }
 
+/// The id kinds held by the sequences of a volume whose headers were inspected for a half-pair
+/// id-ISAM check (`SeqDb::volume_held_id_kinds`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct HeldIdKinds {
+    pub(super) string: bool,
+    pub(super) gi: bool,
+    pub(super) ti: bool,
+}
+
+impl HeldIdKinds {
+    pub(super) const ALL: Self = Self {
+        string: true,
+        gi: true,
+        ti: true,
+    };
+}
+
 /// What the options of a `blastdbcmd` run ask for, of which its mode decides
 /// ([`DbUse::resolved`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct CmdRequest {
     /// What `-outfmt` reads of each sequence written (the FASTA formatter without it).
     output: crate::blastdbcmd::OutputReads,
-    /// `-entry` other than `all`, `-entry_batch`: the lookups of ids.
-    entries: bool,
+    /// `-entry all`: every sequence in OID order without ISAM lookups.
+    all_entries: bool,
+    /// The id kinds named by `-entry` (other than `all`) and `-entry_batch`.
+    entries: crate::blastdbcmd::EntryKinds,
+    /// A bare numeric id appeared in `-entry_batch` (which looks up the string ISAM before the GI
+    /// ISAM on version 4 volumes unless `-get_dups` is set).
+    batch_numeric: bool,
+    /// `-get_dups`.
+    get_dups: bool,
     /// `-ipg`, `-ipg_batch`: the lookups of PIGs.
     pigs: bool,
     /// `-taxids`, `-taxidlist`: the OIDs of taxids.
@@ -135,7 +159,18 @@ struct CmdRequest {
 impl CmdRequest {
     const NONE: Self = Self {
         output: crate::blastdbcmd::OutputReads::FASTA,
-        entries: false,
+        all_entries: false,
+        entries: crate::blastdbcmd::EntryKinds {
+            string: false,
+            gi: false,
+            ti: false,
+            pig: false,
+            oid: false,
+            numeric: false,
+            ti_string_fallback: false,
+        },
+        batch_numeric: false,
+        get_dups: false,
         pigs: false,
         taxids: false,
         retrieves: false,
@@ -147,6 +182,7 @@ impl CmdRequest {
     };
 
     fn note(&mut self, name: &str, value: Option<&OsStr>) {
+        let raw = value;
         let value = value.map(OsStr::as_encoded_bytes);
         match name {
             "outfmt" => {
@@ -156,12 +192,22 @@ impl CmdRequest {
             }
             "entry" => {
                 self.retrieves = true;
-                self.entries |= value != Some(b"all".as_slice());
+                if value == Some(b"all".as_slice()) {
+                    self.all_entries = true;
+                } else if let Some(entry) = value {
+                    self.entries.merge(crate::blastdbcmd::entry_kinds(entry));
+                }
             }
             "entry_batch" => {
                 self.retrieves = true;
-                self.entries = true;
+                let kinds = match raw {
+                    Some(file) => crate::blastdbcmd::entry_batch_kinds(file),
+                    None => crate::blastdbcmd::EntryKinds::ALL,
+                };
+                self.batch_numeric |= kinds.numeric;
+                self.entries.merge(kinds);
             }
+            "get_dups" => self.get_dups = true,
             "ipg" | "ipg_batch" => {
                 self.retrieves = true;
                 self.pigs = true;
@@ -207,6 +253,21 @@ pub(crate) struct DbUse {
     /// The trace-id index (`.nti`/`.ntd`): a search's lookups of a database with trace ids, a
     /// trace-id list.
     trace_index: IdLookups,
+    /// Whether an alias file's `TILIST` asked for the trace-id ISAM (which opens `.nti`/`.ntd`
+    /// even on version 5 volumes, unlike `-entry` and hit lookups).
+    ti_list: bool,
+    /// Bare numeric `-entry` lookup that falls back to the version 4 string ISAM only when the
+    /// volume lacks a complete GI ISAM.
+    numeric_fallback: bool,
+    /// Trace-id `-entry` lookup that falls back to the version 4 string ISAM only when the volume
+    /// lacks a complete TI ISAM.
+    ti_fallback: bool,
+    /// `blastdbcmd` retrieving solely by `-entry` (not `all`) or `-entry_batch`: a volume with no
+    /// complete lookup index for any asked kind yields no OIDs and opens neither `.hr` nor `.sq`.
+    entry_only: bool,
+    /// Direct OID entry (`gnl|BL_ORD_ID|n`) in `blastdbcmd -entry`/`-entry_batch`, which needs no
+    /// ISAM index.
+    entry_oid: bool,
     /// The IPG index (`.npi`/`.npd`): `-ipglist` or `-negative_ipglist`, `blastdbcmd -ipg`.
     ipg_index: bool,
     /// The LMDB file of the sequence ids of a version 5 volume that a negative seqid list reads
@@ -253,6 +314,11 @@ impl DbUse {
         string_index: IdLookups::None,
         gi_index: IdLookups::None,
         trace_index: IdLookups::None,
+        ti_list: false,
+        numeric_fallback: false,
+        ti_fallback: false,
+        entry_only: false,
+        entry_oid: false,
         ipg_index: false,
         seqid_lmdb: false,
         taxids: false,
@@ -306,10 +372,21 @@ impl DbUse {
         ..Self::SEQUENCES
     };
 
-    /// The use of `deltablast`'s domain database (`-rpsdb`, default `cdd_delta`): a search with
-    /// the four RPS files and the two CDD delta files (`.wcounts`, `.obsr`), without `-db`'s
-    /// filter or mask options.
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:250-259
+    /// The use of `deltablast`'s domain database (`-rpsdb`, default `cdd_delta`) without
+    /// `-show_domain_hits`: domain sequences, RPS files and CDD delta files without loading the
+    /// domain database into scope for id-ISAM lookups.
     pub(crate) const CDD_DELTA_SEARCH: Self = Self {
+        rps: true,
+        cdd_delta: true,
+        ..Self::SEQUENCES
+    };
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:250-259
+    /// The use of `deltablast`'s domain database (`-rpsdb`, default `cdd_delta`) with
+    /// `-show_domain_hits`: adds hit id-ISAM lookups because the domain database is loaded into
+    /// scope to format domain hits.
+    pub(crate) const CDD_DELTA_DOMAIN_HITS: Self = Self {
         rps: true,
         cdd_delta: true,
         ..Self::SEARCH
@@ -472,7 +549,10 @@ impl DbUse {
     pub(super) fn note_list(&mut self, kind: IdListKind) {
         match kind {
             IdListKind::Gi => self.gi_index = IdLookups::Asked,
-            IdListKind::Ti => self.trace_index = IdLookups::Asked,
+            IdListKind::Ti => {
+                self.trace_index = IdLookups::Asked;
+                self.ti_list = true;
+            }
             IdListKind::Si => {
                 self.string_index = IdLookups::Asked;
                 self.gi_index = IdLookups::Asked;
@@ -525,11 +605,15 @@ impl DbUse {
             return self;
         }
         let output = request.output;
-        let entries = if request.entries {
-            IdLookups::Asked
-        } else {
-            IdLookups::None
+        let asked = |flag: bool| {
+            if flag {
+                IdLookups::Asked
+            } else {
+                IdLookups::None
+            }
         };
+        let entry_only = !request.all_entries && !request.pigs && !request.taxids;
+        let batch_string = request.batch_numeric && !request.get_dups;
         let masks = if output.masks || (request.mask_with && output.masked_letters) {
             MaskUse::Ranges
         } else if request.mask_with {
@@ -541,10 +625,14 @@ impl DbUse {
             headers: output.headers,
             letters: output.letters,
             lengths: output.lengths,
-            string_index: entries,
-            gi_index: entries,
-            trace_index: entries,
-            ipg_index: request.pigs,
+            string_index: asked(request.entries.string || batch_string),
+            gi_index: asked(request.entries.gi),
+            trace_index: asked(request.entries.ti),
+            numeric_fallback: request.entries.numeric && !batch_string,
+            ti_fallback: request.entries.ti_string_fallback,
+            entry_only,
+            entry_oid: request.entries.oid,
+            ipg_index: request.pigs || request.entries.pig,
             taxids: request.taxids,
             taxid_oids: request.taxids,
             masks,
@@ -587,37 +675,104 @@ impl DbUse {
         self.resolved().opens
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbisam.cpp:1201-1209
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:161-224
     /// Whether the run can open the id index file `.<mol><ext>` (`ext` one of `si`, `sd`, `ni`,
     /// `nd`, `ti`, `td`) of a volume of version 5 (`version5`) or 4, where `has(ext)` tells whether
-    /// the volume has the file `.<mol><ext>` ([`IdLookups`]): an index that an id list or an
-    /// option asks for, whether the volume has it or not; for the lookups of the ids that the
-    /// database holds, an index that the volume has (the trace-id index also where the volume
-    /// has a string index, whose trace ids are looked up in the trace-id index first). A version
-    /// 5 volume keeps its string ids, its trace ids among them, in its LMDB file: it opens no
-    /// string index, except for a tool that opens every file, and no trace-id index for the
-    /// lookups of its own ids.
+    /// the volume has the file `.<mol><ext>` as a regular file and `held()` lazily inspects the
+    /// volume's headers for the id kinds its sequences hold.
+    ///
+    /// An id-ISAM pair is opened only when the mate file of `ext` exists (`has(mate)`): if both
+    /// files are absent, creating `ext` as `-logfile` leaves `mate` absent so the lookup never
+    /// reads it; if `ext` exists without `mate`, the half pair is ignored. For `IdLookups::Held`,
+    /// a complete pair (`has(ext) && has(mate)`) is accepted without reading headers, while a half
+    /// pair (`!has(ext) && has(mate)`) reads headers lazily via `held()` to check whether the
+    /// volume actually holds an id of that kind. Version 5 volumes keep string and trace ids in
+    /// LMDB and never read `.Xsi`/`.Xsd`, nor `.Xti`/`.Xtd` except for an alias `TILIST`.
     pub(super) fn reads_id_index(
         self,
         ext: &str,
         version5: bool,
-        has: impl Fn(&str) -> bool,
+        has: &dyn Fn(&str) -> bool,
+        held: &mut dyn FnMut() -> HeldIdKinds,
     ) -> bool {
-        let lookups = match ext {
-            "si" | "sd" if version5 && !self.tool => IdLookups::None,
-            "si" | "sd" => self.string_index,
-            "ni" | "nd" => self.gi_index,
-            "ti" | "td" => self.trace_index,
-            _ => IdLookups::None,
+        if self.tool {
+            return true;
+        }
+        let (mate, lookups) = match ext {
+            "si" | "sd" if version5 => return false,
+            "si" | "sd" => {
+                let mate = if ext == "si" { "sd" } else { "si" };
+                let mut lookups = self.string_index;
+                if lookups == IdLookups::None
+                    && ((self.numeric_fallback && !(has("ni") && has("nd")))
+                        || (self.ti_fallback && !(has("ti") && has("td"))))
+                {
+                    lookups = IdLookups::Asked;
+                }
+                (mate, lookups)
+            }
+            "ni" | "nd" => {
+                let mate = if ext == "ni" { "nd" } else { "ni" };
+                (mate, self.gi_index)
+            }
+            "ti" | "td" if version5 && !self.ti_list => return false,
+            "ti" | "td" => {
+                let mate = if ext == "ti" { "td" } else { "ti" };
+                (mate, self.trace_index)
+            }
+            _ => return false,
         };
         match lookups {
             IdLookups::None => false,
-            IdLookups::Asked => true,
-            IdLookups::Held => match ext {
-                "si" | "sd" => has("si"),
-                "ni" | "nd" => has("ni"),
-                _ => !version5 && (has("ti") || has("si")),
-            },
+            IdLookups::Asked => has(mate),
+            IdLookups::Held => {
+                if !has(mate) {
+                    return false;
+                }
+                if has(ext) {
+                    return true;
+                }
+                let kinds = held();
+                match ext {
+                    "si" | "sd" => kinds.string || kinds.ti,
+                    "ni" | "nd" => kinds.gi,
+                    "ti" | "td" => kinds.ti,
+                    _ => false,
+                }
+            }
         }
+    }
+
+    /// Whether a `blastdbcmd -entry`/`-entry_batch` lookup can yield an OID from this volume (and
+    /// thus open its `.hr` or `.sq` files). Always true outside `entry_only` mode or when the
+    /// volume's index header could not be read (`!lmdb_known`).
+    pub(super) fn volume_can_yield_entries(
+        self,
+        version5: bool,
+        lmdb_known: bool,
+        has: &dyn Fn(&str) -> bool,
+    ) -> bool {
+        if !self.entry_only || !lmdb_known || self.entry_oid {
+            return true;
+        }
+        if self.gi_index == IdLookups::Asked && has("ni") && has("nd") {
+            return true;
+        }
+        if self.ipg_index && has("pi") && has("pd") {
+            return true;
+        }
+        let asks_string_or_ti = self.string_index == IdLookups::Asked
+            || self.trace_index == IdLookups::Asked
+            || self.numeric_fallback
+            || self.ti_fallback;
+        if version5 {
+            return asks_string_or_ti;
+        }
+        ((self.string_index == IdLookups::Asked || self.numeric_fallback || self.ti_fallback)
+            && has("si")
+            && has("sd"))
+            || (self.trace_index == IdLookups::Asked && has("ti") && has("td"))
     }
 
     /// Whether the run can open the RPS file `ext` (one of `rps::RPS_EXTENSIONS`) of a volume:

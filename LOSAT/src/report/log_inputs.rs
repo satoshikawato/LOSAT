@@ -66,6 +66,10 @@ pub(crate) struct RunInputs {
     pub(crate) db_use: DbUse,
     /// The alias file that `blastdb_aliastool` writes and then opens (`None`: it makes none).
     new_alias: Option<NewAlias>,
+    /// Output database paths (`(db_base, seqtype, opens_after_build)`) whose existing alias files
+    /// or directory group alias file `delete_blast_db` (`makeblastdb`, `makeprofiledb`) and
+    /// `makeblastdb`'s post-build metadata open check.
+    output_dbs: Vec<(Vec<u8>, SeqType, bool)>,
 }
 
 /// A database that the run reads with a sequence type and a use of its own: BLASTN's
@@ -105,6 +109,7 @@ impl RunInputs {
             dbtype: None,
             db_use,
             new_alias: None,
+            output_dbs: Vec::new(),
         }
     }
 }
@@ -352,10 +357,12 @@ fn collect_windowmasker_inputs<S: AsRef<OsStr>>(words: &[S], inputs: &mut RunInp
 }
 
 /// Collects input files for `makeblastdb`: `-in` (quoted-space split or BLAST DB when
-/// `-input_type blastdb`), `-taxid_map`, and comma-separated `-mask_data`.
+/// `-input_type blastdb`), `-taxid_map`, comma-separated `-mask_data`, and the output database
+/// path whose alias files `delete_blast_db` and the post-build metadata open check.
 fn collect_makeblastdb_inputs<S: AsRef<OsStr>>(words: &[S], inputs: &mut RunInputs) {
     let mut input_type_blastdb = false;
     let mut raw_in: Vec<OsString> = Vec::new();
+    let mut out_val: Option<OsString> = None;
     scan_argv_kinds("makeblastdb", words, |name, _, value| {
         let Some(value) = value else {
             return;
@@ -364,6 +371,7 @@ fn collect_makeblastdb_inputs<S: AsRef<OsStr>>(words: &[S], inputs: &mut RunInpu
             "input_type" => input_type_blastdb = value == "blastdb",
             "dbtype" => inputs.set_dbtype(value),
             "in" => raw_in.push(value.to_os_string()),
+            "out" => out_val = Some(value.to_os_string()),
             "taxid_map" => push_non_stdin_file(&mut inputs.files, value),
             "mask_data" => {
                 for part in split_os_byte(value, b',') {
@@ -374,12 +382,32 @@ fn collect_makeblastdb_inputs<S: AsRef<OsStr>>(words: &[S], inputs: &mut RunInpu
             _ => {}
         }
     });
+    let last_in = raw_in.last().cloned();
     for val in raw_in {
         if input_type_blastdb {
             inputs.add_db(&val);
         } else {
             for part in split_quoted_os(&val) {
                 inputs.add_non_stdin(&part);
+            }
+        }
+    }
+    // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1146-1201
+    // `makeblastdb` removes any existing database at `-out` (defaulting to `-in`) before writing,
+    // and resolves the newly built database afterward for metadata.
+    if let Some(seqtype) = inputs.dbtype {
+        let target = out_val.as_deref().or(last_in.as_deref()).map(os_str_bytes);
+        if let Some(dbname) = target {
+            let same_as_blastdb_in = input_type_blastdb
+                && last_in
+                    .as_deref()
+                    .is_some_and(|in_val| os_str_bytes(in_val).as_ref() == dbname.as_ref());
+            if !dbname.is_empty()
+                && dbname.as_ref() != b"-"
+                && !dbname.contains(&b' ')
+                && !same_as_blastdb_in
+            {
+                inputs.output_dbs.push((dbname.into_owned(), seqtype, true));
             }
         }
     }
@@ -594,6 +622,7 @@ fn collect_general_inputs<S: AsRef<OsStr>>(
 ) {
     let is_blastn = program == "blastn";
     let is_deltablast = program == "deltablast";
+    let is_makeprofiledb = program == "makeprofiledb";
     let CommandLine {
         strategy: strategy_run,
         mb_index,
@@ -601,7 +630,10 @@ fn collect_general_inputs<S: AsRef<OsStr>>(
         db_given,
     } = CommandLine::of(program, words, supplied);
     let mut reads_formatter_rc = false;
-    let mut saw_rpsdb = false;
+    let mut rpsdbs: Vec<OsString> = Vec::new();
+    let mut show_domain_hits = false;
+    let mut mp_in: Option<OsString> = None;
+    let mut mp_out: Option<OsString> = None;
     let mut kept_dbs: Vec<OsString> = Vec::new();
     // `blastdb_aliastool -seqid_db`: opened as `-seqid_dbtype` says, as both types without it
     // (`convert_seqid_file`), once the scan has read it.
@@ -616,10 +648,18 @@ fn collect_general_inputs<S: AsRef<OsStr>>(
             reads_formatter_rc = true;
             return;
         }
+        if is_deltablast && name == "show_domain_hits" {
+            show_domain_hits = true;
+            return;
+        }
         let Some(value) = value else {
             return;
         };
         if name == "conffile" || name == "logfile" {
+            return;
+        }
+        if is_makeprofiledb && name == "out" {
+            mp_out = Some(value.to_os_string());
             return;
         }
         if name == "outfmt" {
@@ -641,6 +681,9 @@ fn collect_general_inputs<S: AsRef<OsStr>>(
             }
         }
         if kind == Kind::InputFile {
+            if is_makeprofiledb && name == "in" {
+                mp_in = Some(value.to_os_string());
+            }
             push_non_stdin_file(&mut inputs.files, value);
             if name == "archive"
                 && program == "blast_formatter"
@@ -691,20 +734,16 @@ fn collect_general_inputs<S: AsRef<OsStr>>(
                 });
             }
             "rpsdb" if is_deltablast => {
-                saw_rpsdb = true;
-                push_named_database(
-                    &mut inputs.named_databases,
-                    value,
-                    &[SeqType::Protein],
-                    DbUse::CDD_DELTA_SEARCH,
-                );
+                rpsdbs.push(value.to_os_string());
             }
             "filtering_db" if is_blastn => {
+                // NCBI reference (598d8ae6): c++/src/algo/blast/api/repeats_filter_cxx.cpp:342-366
+                // The repeat search runs without formatting hits or looking up subject Seq-ids.
                 push_named_database(
                     &mut inputs.named_databases,
                     value,
                     &[SeqType::Nucleotide],
-                    DbUse::of_program(program),
+                    DbUse::SEQUENCES,
                 );
             }
             _ => {}
@@ -729,13 +768,42 @@ fn collect_general_inputs<S: AsRef<OsStr>>(
             inputs.db_use,
         );
     }
-    if is_deltablast && !saw_rpsdb {
-        push_named_database(
-            &mut inputs.named_databases,
-            OsStr::new("cdd_delta"),
-            &[SeqType::Protein],
-            DbUse::CDD_DELTA_SEARCH,
-        );
+    if is_deltablast {
+        let rps_use = if show_domain_hits {
+            DbUse::CDD_DELTA_DOMAIN_HITS
+        } else {
+            DbUse::CDD_DELTA_SEARCH
+        };
+        if rpsdbs.is_empty() {
+            push_named_database(
+                &mut inputs.named_databases,
+                OsStr::new("cdd_delta"),
+                &[SeqType::Protein],
+                rps_use,
+            );
+        } else {
+            for rpsdb in &rpsdbs {
+                push_named_database(
+                    &mut inputs.named_databases,
+                    rpsdb,
+                    &[SeqType::Protein],
+                    rps_use,
+                );
+            }
+        }
+    }
+    if is_makeprofiledb {
+        // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:515-518
+        // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:689-715
+        // `makeprofiledb` calls `DeleteBlastDb` on `-out` (defaulting to `-in`) as a protein DB.
+        if let Some(target) = mp_out.as_deref().or(mp_in.as_deref()) {
+            let bytes = os_str_bytes(target);
+            if !bytes.is_empty() {
+                inputs
+                    .output_dbs
+                    .push((bytes.into_owned(), SeqType::Protein, false));
+            }
+        }
     }
     if let Some(run) = strategy_run {
         // Library calls (`Supplied::strategy`) carry no `-import_search_strategy` on argv.
@@ -1165,8 +1233,17 @@ fn matches_any_input(
         && inputs.named_databases.is_empty()
         && inputs.mb_index.is_none()
         && inputs.new_alias.is_none()
+        && inputs.output_dbs.is_empty()
     {
         return false;
+    }
+    for (db_base, seqtype, opens_after_build) in &inputs.output_dbs {
+        if crate::seqdb::alias::output_db_read_paths(db_base, *seqtype, *opens_after_build)
+            .iter()
+            .any(|file| matches_bytes_path(candidates, file))
+        {
+            return true;
+        }
     }
     let registry_blastdb = start.settings().ok().and_then(|s| s.blastdb);
     let search_path = SearchPath::from_environment(registry_blastdb.as_deref());
@@ -1396,7 +1473,7 @@ impl RunInputs {
                 &mut self.named_databases,
                 OsStr::new(database),
                 &[SeqType::Nucleotide],
-                DbUse::of_program("blastn"),
+                DbUse::SEQUENCES,
             );
         }
         if let Some(taxid) = reads.window_masker_taxid {

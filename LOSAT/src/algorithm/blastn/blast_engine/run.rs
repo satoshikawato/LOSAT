@@ -9416,18 +9416,22 @@ fn run_in_pool(
             (_, Some(kept)) => kept.clone(),
             _ => crate::blastinput::query_batch::index_of_shown_records(batch_records.input()),
         };
+        // NCBI reference (598d8ae6): c++/src/algo/blast/api/repeats_filter_cxx.cpp:342-366
         // Without `-parse_deflines`, only for a batch that reports a sequence with parsed Seq-ids
-        // (`reports_parsed`).
+        // (`reports_parsed`). Repeat-filtering runs (`hits_only`) produce only masked ranges and
+        // never format alignments or look up subject Seq-ids in the database's ISAMs.
         let found_check = match source {
             SubjectSource::Database(database)
-                if query_scopes.is_some()
-                    || crate::algorithm::common::database::reports_parsed(
-                        &titles,
-                        batch_hit_lists.iter().flatten().flat_map(|hit_list| {
-                            let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
-                            hit_list.hsplist_array[..count].iter().map(|list| list.oid)
-                        }),
-                    ) =>
+                if !args.hits_only
+                    && (query_scopes.is_some()
+                        || crate::algorithm::common::database::reports_parsed(
+                            &titles,
+                            batch_hit_lists.iter().flatten().flat_map(|hit_list| {
+                                let count =
+                                    hit_list.hsplist_count.min(hit_list.hsplist_array.len());
+                                hit_list.hsplist_array[..count].iter().map(|list| list.oid)
+                            }),
+                        )) =>
             {
                 Some(database)
             }

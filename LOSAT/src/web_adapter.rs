@@ -195,10 +195,10 @@ pub fn search_database_read_files(
             out.push(tax_file.to_vec());
         }
     }
-    // The repeat search opens `-filtering_db` (and a strategy's repeat filter database) with the
-    // program's use alone: the options that filter or mask a database are `-db`'s
-    // (`log_inputs::NamedDatabase`).
-    let filtering_use = crate::seqdb::DbUse::of_program(program.name());
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/repeats_filter_cxx.cpp:342-366
+    // The repeat search runs CLocalBlast directly for mask coordinates without formatting hits or
+    // looking up subject Seq-ids in ISAMs.
+    let filtering_use = crate::seqdb::DbUse::SEQUENCES;
     for fdb in filtering_dbs.iter().copied().chain(strategy_filtering_db) {
         push_db(
             &mut out,

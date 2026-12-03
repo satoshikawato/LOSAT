@@ -166,8 +166,14 @@ pub(crate) fn write_phi_round_report(
     // NCBI loads each subject that the query's batch did not prefetch at its description line,
     // or one the tables do not show at its alignment's heading (`QueryWarnings::subject_read`);
     // with `-html` its formatter reads its registries (`ReportPlace::Html`).
+    let loads = warnings
+        .as_deref()
+        .is_some_and(|warnings| warnings.reads_loads(q_idx));
+    let titles = warnings
+        .as_deref()
+        .is_some_and(crate::report::query_warnings::QueryWarnings::reads_titles);
     let links = sections.html_links();
-    let mut place =
+    let mut at =
         |place: ReportPlace, writer: &mut crate::report::ostream::ReportChunks<RoundWriter<'_>>| {
             crate::report::x_pairwise_par::at_place(
                 warnings.as_deref_mut(),
@@ -177,6 +183,8 @@ pub(crate) fn write_phi_round_report(
                 writer,
             )
         };
+    let mut place =
+        crate::report::query_warnings::ReportHooks::new(&mut at, titles).with_loads(loads);
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2118-2128
     for group in &groups {
         match group {

@@ -1,7 +1,7 @@
 # Product Decision: NCBI BLAST+ behaviour that is a defect
 
 - Decision ID: `PD-LOSAT-NCBI-DEFECTS`
-- Version: 1.153
+- Version: 1.154
 - Date: 2026-10-02 (1.0); 1.1 the same day (the three confirmations below, Session S07+++b);
   1.2 2026-10-03 (exception 2 for TBLASTX and TBLASTN, Session S08b); 1.3 2026-10-05
   (BLASTP, TBLASTN and TBLASTX of stage E2e: exception 3 and the items below, Session S08+b);
@@ -1306,7 +1306,31 @@
   refused is narrowed in that item; inside the class accepted 2026-11-02, as 1.24, 1.28 and 1.39;
   decisions XT-X7-2b-1 to XT-X7-2b-25 and XT-115-4 to XT-115-6, Owner-delegated,
   standing instruction 2026-09-29, restated 2026-10-07; numbered after dev's 1.152 (line PS-SW, PR #1865) at the merge of dev 3e45a5ed5c; first 1.142, then 1.145, then 1.147,
-  then 1.148, now 1.153)
+  then 1.148, now 1.153);
+  1.154 2026-11-27 / 2026-11-30 (1.147's narrowing extended to the pairwise reports, BLAST XML, XML2 and JSON and
+  the organism report: BLASTN, BLASTP, BLASTX, TBLASTN and TBLASTX with `-outfmt` 0 to 4, with and
+  without `-html`, 5, 13 to 16 and 18 write NCBI's output and `Error: (803.7)` messages, rule 2,
+  with the posts of the formatter's reads of the definition line after those of the Seq-aligns and
+  of the prefetch's loads: two at each description line (with `-html` the links' registry between
+  the two) and one at each alignment heading of outfmt 0, one at each Hit of outfmt 5 and 13 to 16
+  before its taxonomy lookups, two at each Seq-align that the organism report (outfmt 18) does not
+  skip (it skips one whose subject is that of the last Seq-align it took without an exception, so
+  none where every taxonomy lookup throws, as without a taxonomy database), the second at its first
+  shown definition line before its taxonomy lookup (a sequence whose walk meets a definition line
+  without a Seq-id is read again at each of its next Seq-aligns, as NCBI reads it, while 1.137's
+  exception keeps its rows once and covers the rows only; such a sequence is one of a database with
+  parsed Seq-ids, whose titles with such a byte stay refused until line RG-KB item 9b-3, so no
+  message of those reads is written yet); outfmt 5 keeps its scope across the query batches,
+  so a subject that a batch's prefetch loaded is not loaded again; the cases that 1.147 rejects
+  stay rejected; line RG-KB item 9b-2, Owner-delegated,
+  standing instruction 2026-09-29, restated 2026-10-07; numbered 1.154 after PR #1861 merged as
+  1.147, PR #1871 merged as 1.148, PR #1877 merged as 1.149, PR #1865 merged as 1.152 and the 1.150
+  and 1.153 of open pull requests; first
+  1.125, then 1.127, then 1.128, then 1.139 (the first merge brought dev's 1.138 and 1.139 and
+  renumbered the first part's entry 1.140), then 1.141 (the second merge brought dev's 1.140 and
+  renumbered the first part's entry 1.141), then 1.142, then 1.144 (the merge of dev e1c5731827
+  brought dev's 1.142 and renumbered the first part's entry 1.143), then 1.145, then 1.146, then
+  1.147, then 1.149, then 1.150, then 1.151, then 1.154)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++b (E2g), on the
   NCBI BLAST+ 2.17.0 behaviours that the BLASTN inventory
   (`docs/evidence/losat_web_e2g/INVENTORY.tsv`; moved to a release asset on 2026-10-23:
@@ -6453,11 +6477,11 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   TBLASTX's tables of a field that reads the rows where an HSP on the plus strand passes the found query's end
   with a part inside it whose length is not a multiple of 3 (NCBI stops with `eTranslateFailure`, exit 255; row `db.x7.tx.q2t.f6.reject`).
 - A stored Seq-id with a byte outside ' ' to '~', and a stored title with such a byte in the
-  cases narrowed by versions 1.120 and 1.147 (line RG-KB items 9(b) and 9b-2, Owner-delegated:
-  `psiblast`, `rpsblast` and `rpstblastn`; `-outfmt` 0 to 5, 13 to 16 and 18, and more than one
-  format unless each writes the Seq-aligns as they are without the prefetch; with `-outfmt` 6, 7, 10, 17 and 20, or 8, 9 and 12 with
-  `PRE_FETCH_SEQS_LIMIT=2147483647`: rule 3, a subject whose blob NCBI's data source may hold or
-  not from an earlier batch, or whose header cache slot such a subject takes, and a query batch
+  cases narrowed by versions 1.120, 1.147 and 1.154 (line RG-KB items 9(b) and 9b-2, Owner-delegated:
+  `psiblast`, `rpsblast` and `rpstblastn`; more than one format unless each writes the Seq-aligns
+  as they are without the prefetch; with `-outfmt` 0 to 7, 10, 13 to 18 and 20, or 8, 9 and 12
+  with `PRE_FETCH_SEQS_LIMIT=2147483647`: rule 3, a subject whose blob NCBI's data source may hold
+  or not from an earlier batch, or whose header cache slot such a subject takes, and a query batch
   whose prefetch's loads look a taxid up where NCBI faults (`taxdb.btd` mapped as a null pointer,
   a taxid whose lookup reads a record of it); not modelled yet
   (line RG-KB item 9b-3), a prefetch that may be off, a database with parsed Seq-ids, a query
@@ -6468,8 +6492,9 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   read, which writes NCBI's `Error: (803.7)` messages for the titles read before it, then NCBI's
   error, in any format of all eight search programs): NCBI prints `#` and an error message each
   time it reads the definition line. Otherwise BLASTN, BLASTP, BLASTX, TBLASTN and TBLASTX write
-  NCBI's output and `Error: (803.7)` messages, of the Seq-aligns, of the prefetch's loads and of the
-  table rows that read the definition line.
+  NCBI's output and `Error: (803.7)` messages, of the Seq-aligns, of the prefetch's loads, of the
+  table rows that read the definition line, of the pairwise reports' description lines and
+  headings, of the Hits of BLAST XML, XML2 and JSON, and of the organism report's Seq-aligns.
 - psiblast and tblastn `-in_pssm` with `-subject` (version 1.45, line RG item D3-1,
   Owner-delegated, standing instruction 2026-09-29, restated 2026-10-07): a Seq-id twice in the
   PSSM query's entry whose `duplicate Bioseq id` message may spell a subject record's Seq-id (NCBI

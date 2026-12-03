@@ -457,7 +457,12 @@ fn read_isams(dir: &Path, stem: &str, seqtype: SeqType, queries: &IsamQueries, t
         trace.note(&ids);
         let mut negative_ids = keys.to_vec();
         let mut negative = NegativeOids::new();
-        trace.read(isam.negative_scan(0, *vol_end, &mut negative_ids, &mut negative));
+        trace.read(isam.negative_scan(
+            0,
+            i32::try_from(*vol_end).unwrap(),
+            &mut negative_ids,
+            &mut negative,
+        ));
         trace.note(&negative);
         // The search programs look ids up in the index kept in memory (`lookup.rs`).
         if let Some(kept) = trace.open(isam.keep_index()) {

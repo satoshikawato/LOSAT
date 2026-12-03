@@ -1022,7 +1022,8 @@ impl<E: Encoder, P> Traced<E, P> {
 
     /// The writes of NCBI's buffer of the document to its output so far (`OutBuffer::pieces`):
     /// NCBI's insertions of it into its output stream with the bytes left behind in the buffer;
-    /// none for a stream without a model of its buffer.
+    /// none for a stream without a model of its buffer. A streaming `Traced` (`posting`) drops
+    /// pieces as `flush_to` and `hand_before_throw` hand them on, keeping bounded memory.
     pub fn pieces(&self) -> &[BufferPiece] {
         self.buffer.as_ref().map_or(&[], OutBuffer::pieces)
     }
@@ -1247,16 +1248,28 @@ impl<E: Encoder, P> Traced<E, P> {
             self.posted.is_empty(),
             "a JSON document posts no replaced byte"
         );
-        let at = at as u64;
+        let mut done = 0;
+        let handed = self.hand_pieces_before_throw(sink, at as u64, &mut done);
+        self.drop_handed(done);
+        handed
+    }
+
+    /// `hand_before_throw`'s per-piece hand-ons, adding the bytes handed on from `held` to `done`.
+    fn hand_pieces_before_throw(
+        &mut self,
+        sink: &mut dyn std::io::Write,
+        at: u64,
+        done: &mut usize,
+    ) -> std::io::Result<()> {
         while let Some(piece) = self.pieces().get(self.next_piece.0) {
             let end = self.next_piece.1 + piece.size as u64;
             if end > at {
                 break;
             }
-            self.next_piece = (self.next_piece.0 + 1, end);
             if end > self.handed {
-                self.hand_piece(sink, end)?;
+                self.hand_on(sink, end, done)?;
             }
+            self.next_piece = (self.next_piece.0 + 1, end);
         }
         Ok(())
     }
@@ -1283,6 +1296,7 @@ impl<E: Encoder, P> Traced<E, P> {
         handed
     }
 
+    // NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:880-898
     /// `hand_to`'s hand-ons, which add the bytes of `held` that they hand on to `done`.
     fn hand_pieces_to(
         &mut self,
@@ -1292,13 +1306,13 @@ impl<E: Encoder, P> Traced<E, P> {
     ) -> std::io::Result<()> {
         while let Some(piece) = self.pieces().get(self.next_piece.0) {
             let end = self.next_piece.1 + piece.size as u64;
-            if end >= target {
+            if end > target {
                 break;
             }
-            self.next_piece = (self.next_piece.0 + 1, end);
             if end > self.handed {
                 self.hand_on(sink, end, done)?;
             }
+            self.next_piece = (self.next_piece.0 + 1, end);
         }
         self.hand_on(sink, target, done)
     }
@@ -1337,10 +1351,19 @@ impl<E: Encoder, P> Traced<E, P> {
         Ok(())
     }
 
-    /// The encoder drops the `done` bytes that it held and `hand_on` handed on.
+    // NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:880-898
+    /// The encoder drops the `done` bytes that it held and `hand_on` handed on; a streaming
+    /// `Traced` (`posting`) also drops the `OutBuffer` pieces already handed on so long documents
+    /// stay in bounded memory.
     fn drop_handed(&mut self, done: usize) {
         if done > 0 {
             self.inner.drop_held(done);
+        }
+        if self.post.is_some() && self.next_piece.0 > 0 {
+            if let Some(buffer) = self.buffer.as_mut() {
+                buffer.drop_pieces(self.next_piece.0);
+            }
+            self.next_piece.0 = 0;
         }
     }
 }

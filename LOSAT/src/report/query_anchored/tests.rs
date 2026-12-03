@@ -1097,3 +1097,178 @@ fn html_spans_cover_a_query_mask_and_its_gaps() {
     );
     assert_eq!(got.matches(OPEN).count(), 1);
 }
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4302-4329
+// `x_FillLocList`'s row for a mask (`HspMasks::set_row`): the first row, 0 then 1, whose id
+// matches the mask's (the other row is given where the two rows' ids match) and whose range meets
+// it (review 1 of line RG-X item X7-1w, F1: the query mask at 300-320 of an HSP q1-107 / s290-396
+// is drawn at the subject row's columns 11-31; a subject mask inside the query row's range at the
+// query row's).
+#[test]
+fn a_mask_takes_the_first_row_whose_id_matches_and_range_meets_it() {
+    // Rows without gaps, a position's column its count from the row's first position: the query
+    // row at 0..=106, the subject row at 289..=395.
+    let (q_letters, s_letters) = ([b'A'; 107], [b'K'; 107]);
+    let residue = |_: usize| true;
+    let query = LocRow {
+        letters: &q_letters,
+        residue,
+        seq_range: (0, 106),
+        plus: true,
+        width: 1,
+    };
+    let subject = LocRow {
+        letters: &s_letters,
+        residue,
+        seq_range: (289, 395),
+        plus: true,
+        width: 1,
+    };
+    let mut masks = HspMasks::default();
+    // Row `row`'s list of the one mask `from..=to`, the other row given where `matching`.
+    let mut placed = |row: usize, matching: bool, (from, to): (u32, u32)| {
+        let (own, other) = if row == 0 {
+            (query, subject)
+        } else {
+            (subject, query)
+        };
+        masks.set_row(row, 0, own, matching.then_some(other), [(from, to, 0)]);
+        masks.row(row).map(|(list, _)| list.to_vec())
+    };
+    // A query mask (row 0's list).
+    assert_eq!(placed(0, false, (299, 319)), None);
+    assert_eq!(placed(0, true, (299, 319)), Some(vec![(10, 30, 0)]));
+    assert_eq!(placed(0, true, (10, 20)), Some(vec![(10, 20, 0)]));
+    assert_eq!(placed(0, false, (10, 20)), Some(vec![(10, 20, 0)]));
+    assert_eq!(placed(0, true, (500, 520)), None);
+    // A subject mask (row 1's list): row 0 is tried first.
+    assert_eq!(placed(1, false, (80, 99)), None);
+    assert_eq!(placed(1, true, (80, 99)), Some(vec![(80, 99, 0)]));
+    assert_eq!(placed(1, true, (300, 310)), Some(vec![(11, 21, 0)]));
+    assert_eq!(placed(1, false, (300, 310)), Some(vec![(11, 21, 0)]));
+    // Both ends of a range meet it; an end outside the row takes its first or last residue's
+    // column.
+    assert_eq!(placed(0, true, (106, 200)), Some(vec![(106, 106, 0)]));
+    assert_eq!(placed(0, true, (200, 289)), Some(vec![(0, 0, 0)]));
+
+    // The columns: a query row of 10 residues at 0..=9 with a gap column after its 5th, a subject
+    // row of 11 residues at 20..=30.
+    let q_letters = b"ABCDE-FGHIJ";
+    let s_letters = b"KLMNOPQRSTU";
+    let query = LocRow {
+        letters: q_letters,
+        residue: |column: usize| q_letters[column] != b'-',
+        seq_range: (0, 9),
+        plus: true,
+        width: 1,
+    };
+    let subject = LocRow {
+        letters: s_letters,
+        residue: |column: usize| s_letters[column] != b'-',
+        seq_range: (20, 30),
+        plus: true,
+        width: 1,
+    };
+    let mut masks = HspMasks::default();
+    // Row 0's list in its order: 22-23 at the subject row's columns 2-3, 4-6 at the query row's
+    // 4 and 7 (past the gap), 40-50 on no row.
+    masks.set_row(
+        0,
+        0,
+        query,
+        Some(subject),
+        [(22, 23, 0), (40, 50, 0), (4, 6, 0)],
+    );
+    assert_eq!(masks.row(0), Some((&[(2, 3, 0), (4, 7, 0)][..], 0)));
+    // Row 1's list: 8-25 meets row 0 first (columns of 8 and of its last residue, 9).
+    masks.set_row(1, 0, subject, Some(query), [(8, 25, 0), (29, 30, 0)]);
+    assert_eq!(masks.row(1), Some((&[(9, 10, 0), (9, 10, 0)][..], 0)));
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4302-4329
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1244-1250
+// `x_FillLocList` of the query-anchored sections (`fill_loc_list`; review 2 of line RG-X item
+// X7-1w, D1: outfmt 1 to 4 of `tr||NAMEA_HUMAN` against `sp||NAMEA_HUMAN` draw the query mask
+// that misses the query's row at the subject row's columns): a mask takes the columns of the
+// first row, 0 to the last, whose Seq-id `Match`es the mask's and whose range meets it. Three rows
+// of one segment of 30 columns: the query at 0..=29, Subject_1 at 40..=69, Subject_2 at 55..=84.
+#[test]
+fn a_query_anchored_mask_takes_the_first_row_whose_id_matches_and_range_meets_it() {
+    let ds = Denseg {
+        ids: vec![SeqKey::Query, SeqKey::Subject(0), SeqKey::Subject(1)],
+        lens: vec![30],
+        starts: vec![0, 40, 55],
+        plus: vec![true; 3],
+        widths: Vec::new(),
+    };
+    let mut buffers = aln_vec::MapBuffers::default();
+    let map = aln_vec::AlnMap::new_in(&ds, &mut buffers).expect("a Dense-seg with a segment");
+    // The list of `key`'s masks where the ids of `matching` (and `key`'s own) match `key`'s.
+    let placed = |key: SeqKey, matching: &[SeqKey], masks: &[Mask]| {
+        fill_loc_list(
+            &map,
+            key,
+            |a, b| a == b || (a == key && matching.contains(&b)),
+            masks,
+        )
+    };
+    let (query, first, second) = (SeqKey::Query, SeqKey::Subject(0), SeqKey::Subject(1));
+    // A query mask that misses the query's row: on no row without a match; at the columns of the
+    // matching later row only (Subject_2: 60 - 55 = 5), though Subject_1's row meets it too; at
+    // Subject_1's where both match (the first row).
+    let masks = [(60, 64, 0)];
+    assert!(placed(query, &[], &masks).is_empty());
+    assert_eq!(placed(query, &[second], &masks), [(5, 9, 0)]);
+    assert_eq!(placed(query, &[first], &masks), [(20, 24, 0)]);
+    assert_eq!(placed(query, &[first, second], &masks), [(20, 24, 0)]);
+    // In the masks' order: one on the query's own row first, one past Subject_2's last position
+    // (its last residue's column), one on no row.
+    assert_eq!(
+        placed(query, &[second], &[(10, 12, 0), (70, 90, 0), (85, 90, 0)]),
+        [(10, 12, 0), (15, 29, 0)]
+    );
+    // A subject's mask that misses its own row: at the query row's columns where the query's id
+    // matches; at an earlier matching subject's row before its own.
+    assert!(placed(first, &[], &[(5, 9, 0)]).is_empty());
+    assert_eq!(placed(first, &[query], &[(5, 9, 0)]), [(5, 9, 0)]);
+    assert_eq!(placed(second, &[first], &[(45, 50, 0)]), [(5, 10, 0)]);
+    assert_eq!(placed(second, &[first], &[(60, 62, 0)]), [(20, 22, 0)]);
+    assert_eq!(placed(second, &[], &[(60, 62, 0)]), [(5, 7, 0)]);
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4302-4329
+// The translated programs' rows (fix round 1 of line RG-X item X7-1w, probe fix1/tr): a BLASTX
+// query row of 100 residues on nucleotides 0..=299 (width 3) and a subject row of 100 residues at
+// 289..=388. A mask's positions go as they are to the row that meets them first.
+#[test]
+fn set_row_met_places_each_met_mask_once_in_list_order() {
+    let q_letters = [b'A'; 100];
+    let s_letters = [b'K'; 100];
+    let residue = |_: usize| true;
+    let query = LocRow {
+        letters: &q_letters,
+        residue,
+        seq_range: (0, 299),
+        plus: true,
+        width: 3,
+    };
+    let subject = LocRow {
+        letters: &s_letters,
+        residue,
+        seq_range: (289, 388),
+        plus: true,
+        width: 1,
+    };
+    // 318-380 meets the subject row only, 10-20 the query row only, 295-300 both (once).
+    let seek = MaskSeek::new([(318u32, 380u32), (10, 20), (295, 300)]);
+    let mut masks = HspMasks::default();
+    masks.add_meeting(&seek, 0, 299, Some((289, 388)), |from, to| (from, to, 1));
+    masks.set_row_met(0, 1, query, Some(subject));
+    assert_eq!(
+        masks.row(0),
+        Some((&[(29, 91, 1), (3, 6, 1), (98, 99, 1)][..], 1))
+    );
+    // The next row starts with no met masks.
+    masks.set_row_met(0, 1, query, Some(subject));
+    assert_eq!(masks.row(0), None);
+}

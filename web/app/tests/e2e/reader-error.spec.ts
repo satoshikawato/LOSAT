@@ -105,11 +105,12 @@ test("a query whose reader fails on a later record runs, and the run ends with t
 test('under -parse_deflines an error of an earlier query batch comes before the reader\'s error of a later one', async ({ page }, testInfo) => {
   test.skip(!BUILD_HAS_ENGINE, 'the FakeEngine reads no ids of the deflines: the engine build runs this test');
   const protein = letters('ACDEFGHIKLMNPQRSTVWY', 11, 1100);
-  const names = ['q1', 'q1', ...Array.from({ length: 9 }, (_, i) => `q${i + 3}`), 'gnl|BL_ORD_ID|1'];
+  // The second q1 has another defline: a record repeated as written (defline and letters) is searched as read.
+  const names = ['q1', 'q1 other', ...Array.from({ length: 9 }, (_, i) => `q${i + 3}`), 'gnl|BL_ORD_ID|1'];
   const query = names.map((name) => `>${name}\n${protein}\n`).join('');
   const subject = `>s1\n${protein.slice(0, 300)}\n`;
   const message =
-    "two query records have the Seq-id lcl|q1 under -parse_deflines in one query batch, or in any with -subject or outfmt 5 (NCBI BLAST+'s scope holds both and searches the letters of the first for both); this is not supported by LOSAT's BLASTP";
+    "two query records have the Seq-id lcl|q1 under -parse_deflines in one query batch, or in any with -subject or outfmt 5, but other letters or another defline (NCBI BLAST+'s scope holds both and searches the letters of the first for both); this is not supported by LOSAT's BLASTP";
   await program(page, 'blastp');
   await paste(page, 'subject', subject);
   await paste(page, 'query', query);

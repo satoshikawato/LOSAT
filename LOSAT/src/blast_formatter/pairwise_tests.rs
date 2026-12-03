@@ -139,3 +139,112 @@ fn stream_out_forwards_regions_flushes_and_badbit_to_the_sink() {
         vec!["site:alignments", "write", "flush", "site:report", "badbit"]
     );
 }
+
+fn kcd8_gi_subject() -> Arc<ParsedSubject> {
+    use crate::seqid::{model::ObjectId, BlastDefline, DeflineSet};
+    let set = DeflineSet {
+        deflines: vec![BlastDefline {
+            title: Some(b"db own title".to_vec()),
+            ids: vec![
+                ParsedSeqId::Gi(91008),
+                ParsedSeqId::Local(ObjectId::Str(b"kcd8".to_vec())),
+            ],
+            ..BlastDefline::default()
+        }],
+        utf8: false,
+    };
+    Arc::new(ParsedSubject::of_seq_align_id(set, None).unwrap())
+}
+
+fn query_seq(id: &str, title: &str, protein: bool) -> String {
+    let inst = if protein {
+        "repr raw, mol aa, length 4, seq-data iupacaa \"ACDE\""
+    } else {
+        "repr raw, mol na, length 4, seq-data iupacna \"ACGT\""
+    };
+    format!(
+        "seq {{ id {{ local str \"{id}\" }}, descr {{ title \"{title}\" }}, inst {{ {inst} }} }}"
+    )
+}
+
+fn parse_query_bioseqs(seqs: &[String]) -> (crate::report::serial::asn_types::Value, usize) {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    let text = format!("Bioseq-set ::= {{ seq-set {{ {} }} }}", seqs.join(", "));
+    let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ_SET, Names::STRATEGY);
+    assert!(posts.is_empty(), "{posts:?}");
+    (value.unwrap(), seqs.len())
+}
+
+fn query_entries_of<'a>(
+    value: &'a crate::report::serial::asn_types::Value,
+    count: usize,
+) -> Vec<QueryEntry<'a>> {
+    use crate::report::archive::read::request::Bioseq;
+    use crate::report::serial::asn_types::table::{member, named};
+    use crate::report::serial::asn_types::view::V;
+    let set = V::new(named::BIOSEQ_SET, value);
+    (0..count)
+        .map(|n| {
+            let bioseq = Bioseq::of(
+                set.field(member::bioseq_set::SEQ_SET)
+                    .item(n)
+                    .unwrap()
+                    .choice()
+                    .1,
+            );
+            QueryEntry::new(bioseq, true)
+        })
+        .collect()
+}
+
+// In a blastn archive, a database sequence whose display id names a nucleotide query with a
+// punctuation-only title `, ,` is not refused and stops at the end of the title (`, `,
+// PD-LOSAT-NCBI-DEFECTS exception 2); the same punctuation title on a protein query is refused.
+#[test]
+fn blastn_described_punctuation_query_title_stops_at_end_without_refusal() {
+    let oid = || crate::seqdb::Oid::of_unrestricted(0);
+    let (nucl_value, nucl_count) = parse_query_bioseqs(&[query_seq("kcd8", ", ,", false)]);
+    let nucl_queries = query_entries_of(&nucl_value, nucl_count);
+    let nucl_scope = ScopeBioseqs::new(&nucl_queries, &[]);
+    let mut nucl_subject = kcd8_gi_subject();
+    described_by_query(&mut nucl_subject, &nucl_scope).unwrap();
+    assert!(nucl_subject.described_by_other());
+    assert!(!nucl_subject.description_protein(false));
+    check_pairwise_parsed(&nucl_subject, HitLoad::Loaded, false, false, oid, PROGRAM).unwrap();
+    let (_, title, caught) = nucl_subject.description_line(false);
+    assert!(!caught);
+    assert_eq!(title.text, b", ");
+
+    let (prot_value, prot_count) = parse_query_bioseqs(&[query_seq("kcd8", ", ,", true)]);
+    let prot_queries = query_entries_of(&prot_value, prot_count);
+    let prot_scope = ScopeBioseqs::new(&prot_queries, &[]);
+    let mut prot_subject = kcd8_gi_subject();
+    described_by_query(&mut prot_subject, &prot_scope).unwrap();
+    let err = check_pairwise_parsed(&prot_subject, HitLoad::Loaded, true, false, oid, PROGRAM)
+        .unwrap_err();
+    let message = format!("{err:#}");
+    assert!(
+        message.contains("definition line generator reads past the end of"),
+        "{message}"
+    );
+}
+
+// Where two query Bioseqs of the request share the handle of a database sequence's display id
+// (for example `lcl|kcd8` and `lcl|KCD8`), `described_by_query` refuses the ambiguity explicitly.
+#[test]
+fn described_by_query_refuses_display_id_naming_several_query_bioseqs() {
+    let (value, count) = parse_query_bioseqs(&[
+        query_seq("kcd8", "first", true),
+        query_seq("KCD8", "second", true),
+    ]);
+    let queries = query_entries_of(&value, count);
+    let scope = ScopeBioseqs::new(&queries, &[]);
+    let mut subject = kcd8_gi_subject();
+    let err = described_by_query(&mut subject, &scope).unwrap_err();
+    let message = format!("{err:#}");
+    assert!(
+        message.contains("a display id that names several query Bioseqs of the request"),
+        "{message}"
+    );
+}

@@ -1984,6 +1984,54 @@ fn a_table_reads_the_length_apart_and_prints_identities_by_its_fields() {
     assert!(!prints_identities(Some(&spec("qseqid nident btop"))));
 }
 
+// RG-KB 9b-2 (probe `K/kb/i9b2/probe`, NCBI BLAST+ 2.17.0): a row reads the subject's definition
+// line again, which posts each byte outside ' ' ..= '~' of its title once, only for its `sall*`
+// ids, taxonomy and title fields, whatever their number; not for `sseqid`, `sacc` or `sgi`.
+#[test]
+fn rows_read_the_definition_line_for_their_ids_taxonomy_and_titles() {
+    let spec = |kind: TabularKind, fields: &str| TabularSpec {
+        kind,
+        fields: parse_fields(fields),
+        delimiter: "\t".into(),
+    };
+    for fields in [
+        "std",
+        "qseqid sseqid sacc saccver sgi evalue",
+        "qseqid sstart send slen sseq",
+    ] {
+        assert!(
+            !spec(TabularKind::Tabular, fields).reads_defline(),
+            "{fields}"
+        );
+    }
+    for fields in [
+        "std stitle",
+        "qseqid salltitles",
+        "qseqid sallseqid",
+        "qseqid sallgi",
+        "qseqid sallacc",
+        "qseqid staxid",
+        "qseqid ssciname",
+        "qseqid scomname",
+        "qseqid sblastname",
+        "qseqid sskingdom",
+        "qseqid staxids",
+        "qseqid sscinames",
+        "qseqid scomnames",
+        "qseqid sblastnames",
+        "qseqid sskingdoms",
+        "stitle salltitles staxids",
+    ] {
+        for kind in [TabularKind::Tabular, TabularKind::Commented] {
+            assert!(spec(kind, fields).reads_defline(), "{fields}");
+        }
+        assert!(
+            !spec(TabularKind::TaxReport, fields).reads_defline(),
+            "{fields}"
+        );
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:836-877 (the subject block: `SetSubjectId`, then `GetBioseqLength`, whose throw the catch takes)
 // A -subject Bioseq of 4294967295 letters whose map BL2SEQ_LEGACY's prefetch made (probes
 // of6_t_huge1, of6_t_huge1_all of agent E3 and of6_l_huge1x2_ids of agent E3L, 2026-11-27): the

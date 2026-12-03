@@ -71,7 +71,7 @@ use std::io;
 use std::sync::{Arc, OnceLock};
 
 use super::pairwise::PairwiseHit;
-use super::query_warnings::{QueryWarnings, ReportHook, ReportPlace};
+use super::query_warnings::{QueryWarnings, ReportHook, ReportHooks, ReportPlace};
 use crate::api::local_blast::{FormatProbe, HspIndex};
 use crate::report::ostream::{DisplaySeqalign, ReportWrite};
 use crate::utils::threading::SearchPool;
@@ -615,7 +615,7 @@ pub(crate) trait QuerySections: Sync {
         writer: &mut W,
         q_idx: usize,
         group: Option<&QueryGroup<'_>>,
-        place: ReportHook<'_, W>,
+        place: ReportHook<'_, '_, W>,
     ) -> io::Result<()>;
 
     /// The alignments of the HSPs `part` of subject `s_idx` of the query (`group`), the
@@ -629,7 +629,7 @@ pub(crate) trait QuerySections: Sync {
         group: &QueryGroup<'_>,
         s_idx: u32,
         part: std::ops::Range<usize>,
-        place: ReportHook<'_, W>,
+        place: ReportHook<'_, '_, W>,
     ) -> io::Result<()>;
 
     /// The run's `-html` links (`PairwiseConfig::html_links`), whose reads of NCBI's formatter
@@ -774,7 +774,7 @@ pub(crate) fn write<S: QuerySections, W: ReportWrite>(
 /// view does after a throw, with `-html` where the report has its links,
 /// `PairwiseView::after_throw`, the answer that the model of the loads takes too,
 /// `FormatThrow::of`, and of the loads of its aligned subjects, `QuerySections::thrown`).
-fn alignment_end<'s, S: QuerySections>(
+pub(crate) fn alignment_end<'s, S: QuerySections>(
     sections: &'s S,
     group: &QueryGroup<'_>,
 ) -> Option<(usize, &'s crate::ncbi_exception::NcbiException)> {
@@ -830,29 +830,29 @@ pub(super) fn end_here(
 /// makes the Dense-segs of the HSPs of the aligned subjects that `html_links_densegs` does not
 /// pass over, for its links (`x_PreProcessSeqAlign`, `QuerySections::subject_densegs`), which
 /// can throw, before any alignment. One order for both writers (line RG T4b review a B1, N3).
-fn alignment_start<S: QuerySections, W: ReportWrite>(
+pub(crate) fn alignment_start<S: QuerySections, W: ReportWrite>(
     sections: &S,
     group: &QueryGroup<'_>,
     end: Option<(usize, &crate::ncbi_exception::NcbiException)>,
     position: usize,
     s_idx: u32,
     writer: &mut W,
-    place: ReportHook<'_, W>,
+    place: ReportHook<'_, '_, W>,
 ) -> io::Result<()> {
     if position > 0 || sections.html_links().is_none() {
         end_here(end, position)?;
-        return place(ReportPlace::Load(s_idx), writer);
+        return place.load(s_idx, writer);
     }
     let ncbirc = ReportPlace::Html(super::html_ids::HtmlPost::Ncbirc);
     if sections.alignment_id_is_local(s_idx) {
-        place(ncbirc, writer)?;
+        place.at(ncbirc, writer)?;
         html_links_densegs(sections, group, writer)?;
         end_here(end, position)?;
-        place(ReportPlace::Load(s_idx), writer)
+        place.load(s_idx, writer)
     } else {
         end_here(end, position)?;
-        place(ReportPlace::Load(s_idx), writer)?;
-        place(ncbirc, writer)?;
+        place.load(s_idx, writer)?;
+        place.at(ncbirc, writer)?;
         html_links_densegs(sections, group, writer)
     }
 }
@@ -891,11 +891,14 @@ fn html_links_densegs<S: QuerySections, W: ReportWrite>(
 }
 
 /// What the report of query `query` writes to the run's diagnostics at `place`, after the report
-/// written so far (`writer`, flushed first): a load's text (`QueryWarnings::subject_read`) or what
-/// a `-html` read of NCBI's formatter registries posts (`html_at_place`). Inlined at each hook of
-/// the writers: the plain report's places are the loads that it reads alone (line RG T4a2 fix
-/// round 2, review c C5: an out-of-line call at each load of a plain run).
-#[inline]
+/// written so far (`writer`, flushed first): a load's text (`QueryWarnings::subject_read`), the
+/// posts of the formatter's reads of a definition line (`title_reads`) or what a `-html` read of
+/// NCBI's formatter registries posts (`html_at_place`). Always inlined at each hook of the
+/// writers: the plain report's places are the loads that it reads alone (line RG T4a2 fix round 2,
+/// review c C5: an out-of-line call at each load of a plain run), and with the arm of the reads of
+/// the definition lines the hint alone left it out of line (line RG-KB item 9b-2, PR2's cost run
+/// fx3f: +2.4k instructions in BLASTN's outfmt 0 run, +18.8k in TBLASTX's).
+#[inline(always)]
 pub(crate) fn at_place<W: io::Write>(
     warnings: Option<&mut QueryWarnings<'_>>,
     links: Option<&super::html_ids::HtmlLinks>,
@@ -908,8 +911,29 @@ pub(crate) fn at_place<W: io::Write>(
             Some(warnings) => warnings.subject_read(query, s_idx, writer),
             None => Ok(()),
         },
+        ReportPlace::Titles(s_idx, reads) => match warnings {
+            Some(warnings) => title_reads(warnings, s_idx, reads, writer),
+            None => Ok(()),
+        },
         ReportPlace::Html(post) => html_at_place(warnings, links, post, writer),
     }
+}
+
+/// `at_place` of `reads` reads of the definition line of subject `s_idx` (`ReportPlace::Titles`),
+/// out of line: the hooks call it only where a read of some subject's posts
+/// (`ReportHooks::takes_titles`), and `at_place` stays small enough to inline at each load.
+#[cold]
+#[inline(never)]
+fn title_reads<W: io::Write>(
+    warnings: &mut QueryWarnings<'_>,
+    s_idx: u32,
+    reads: u8,
+    writer: &mut W,
+) -> io::Result<()> {
+    if !warnings.title_posts(s_idx) {
+        return Ok(());
+    }
+    (0..reads).try_for_each(|_| warnings.title_read(s_idx, writer))
 }
 
 /// `at_place` of a `-html` read `post`: what it writes (`HtmlLinks::posts_of` of the run's `links`
@@ -960,9 +984,14 @@ fn write_serial<S: QuerySections, W: ReportWrite>(
         // (`QueryWarnings::subject_read`); with `-html` its formatter reads its registries
         // (`ReportPlace::Html`).
         let links = sections.html_links();
-        let mut place = |place: ReportPlace, writer: &mut W| {
+        let loads = warnings
+            .as_deref()
+            .is_some_and(|warnings| warnings.reads_loads(q_idx));
+        let titles = warnings.as_deref().is_some_and(QueryWarnings::reads_titles);
+        let mut at = |place: ReportPlace, writer: &mut W| {
             at_place(warnings.as_deref_mut(), links, q_idx, place, writer)
         };
+        let mut place = ReportHooks::new(&mut at, titles).with_loads(loads);
         sections.head(writer, q_idx, group.as_ref(), &mut place)?;
         if let Some(group) = &group {
             let mut display = DisplaySeqalign::default();
@@ -1216,23 +1245,27 @@ fn pieces<S: QuerySections>(
 
 /// One piece into its own buffer, by the serial writer's calls; with the places in the buffer
 /// where the serial writer writes to the diagnostics (`ReportPlace`, `at_place`; only when
-/// `marks`), what a failed call left in the buffer (the serial writer has written it before the
-/// error) and the error.
+/// `marks`, those of the reads of the definition lines only when `titles` too), what a failed
+/// call left in the buffer (the serial writer has written it before the error) and the error.
 fn format_piece<S: QuerySections>(
     sections: &S,
     group: Option<&QueryGroup<'_>>,
     piece: Piece,
-    marks: bool,
+    (marks, titles): (bool, bool),
 ) -> Formatted {
     // Each write is one of NCBI's insertions, as `ReportChunks` takes the serial writer's.
     let mut buffer = crate::report::ostream::CutBuffer::of_writes(0);
     let mut places: Vec<(usize, ReportPlace)> = Vec::new();
-    let mut mark = |place: ReportPlace, buffer: &mut crate::report::ostream::CutBuffer| {
+    let mut at = |place: ReportPlace, buffer: &mut crate::report::ostream::CutBuffer| {
         if marks {
             places.push((buffer.bytes.len(), place));
         }
         Ok(())
     };
+    // The reads of the definition lines are marked only where some subject's read posts
+    // (`titles`, `QueryWarnings::reads_titles`): a piece marked for its texts or its `-html`
+    // posts alone makes no call for them (`ReportHooks`; review 5 of line RG-KB item 9b-2, R5b-N1).
+    let mut mark = ReportHooks::new(&mut at, marks && titles).with_loads(marks);
     let result = (|| match piece.part {
         Part::Head => sections.head(&mut buffer, piece.query, group, &mut mark),
         Part::Alignments((first, first_hsp), (last, end_hsp)) => {
@@ -1419,22 +1452,26 @@ fn write_parallel_with<S: QuerySections, W: ReportWrite>(
                 to += 1;
             }
             let chunk = &planned[at..to];
-            // The pieces of a query whose reads write texts, and of a `-html` report, mark where
+            // The pieces of a query whose reads write texts, of a report whose reads of the
+            // titles post (`QueryWarnings::reads_titles`), and of a `-html` report, mark where
             // the serial writer writes to the diagnostics; the texts are written there
             // (`at_place`).
             let links = sections.html_links();
+            let titles = warnings.as_deref().is_some_and(QueryWarnings::reads_titles);
             let marked: Vec<bool> = chunk
                 .iter()
                 .map(|piece| {
                     links.is_some()
+                        || titles
                         || warnings
                             .as_deref()
-                            .is_some_and(|warnings| warnings.reads_with_texts(piece.query))
+                            .is_some_and(|warnings| warnings.reads_loads(piece.query))
                 })
                 .collect();
             let indexed: Vec<(Piece, bool)> = chunk.iter().copied().zip(marked).collect();
             let buffers = map(pool, &indexed, |&(piece, marks)| {
-                format_piece(sections, groups[piece.query - first].as_ref(), piece, marks)
+                let group = groups[piece.query - first].as_ref();
+                format_piece(sections, group, piece, (marks, titles))
             });
             for (piece, formatted) in chunk.iter().zip(buffers) {
                 match piece.part {

@@ -30,12 +30,14 @@
 //! search's own hit list size for these formats, so it keeps every Seq-align of the search's
 //! hit lists (outfmt-20261019 S/DESIGN_OF3.md §2.1).
 
+use std::cell::RefCell;
 use std::io::Write;
 
 use crate::blastinput::app::Program;
 use crate::common::GapEditOp;
 use crate::ncbi_exception::{NcbiException, ThrowSite};
 use crate::report::archive::options::RequestKind;
+use crate::report::archive::writer::FLUSH_BYTES;
 use crate::report::ostream::{ReportWrite, Site};
 use crate::report::query_warnings::QueryWarnings;
 use crate::report::record::{HspRecord, QueryNames, QueryRecord, RunRecord, SubjectRecord};
@@ -1499,6 +1501,90 @@ pub(crate) fn std_seg_lengths_not_accurate() -> NcbiException {
     )
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1540-1546,1630-1637
+// NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:1403-1436
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_align_mapper_base.cpp:453-478
+/// `-subject`'s remap of a BLASTX or TBLASTN Seq-align (`s_RemapToSubjectLoc`, `RemapAlignToLoc`)
+/// whose query and subject ids the mapper takes for one sequence
+/// (`seqid::relation::mapper_synonyms`): the mapper, which has no scope, gives the subject's
+/// molecule type to the query row too, whose segment lengths, of the other molecule type,
+/// contradict it, and `CSeq_align_Mapper_Base::x_Init` throws `CAnnotMapperException::
+/// eBadAlignment` (`subject_remap_stop`).
+pub(crate) fn subject_remap_exception() -> NcbiException {
+    NcbiException::new(
+        ThrowSite {
+            file: "src/objects/seq/seq_align_mapper_base.cpp",
+            line: 478,
+            kind: "CAnnotMapperException::eBadAlignment",
+            function: Some("ncbi::objects::CSeq_align_Mapper_Base::x_Init"),
+        },
+        "Segment lengths in std-seg alignment are inconsistent with sequence types",
+    )
+}
+
+/// The Seq-align id of record `index` of `records` (queries, or `-subject`'s records) read with
+/// `-parse_deflines`, whose `CSeq_loc_Mapper_Base::CollectSynonyms` `subject_remap_stop` asks
+/// (`seqid::relation::mapper_synonyms`): its best id (`FindBestChoice` with `BestRank`; a PSSM's
+/// first id). `None` without the option (a generated id): the batch goes on.
+fn record_alignment_id<R: crate::blastinput::fasta_reader::NamedRecord>(
+    records: &[R],
+    index: usize,
+) -> Option<&crate::seqid::model::ParsedSeqId> {
+    records
+        .get(index)
+        .and_then(|record| record.names().believed)
+        .map(|ids| &ids.best)
+}
+
+/// The stop of a BLASTX or TBLASTN query batch searched against `-subject`'s records
+/// (`subject_remap_exception`): `aligned_by_query` names each query (index of `queries`) and the
+/// subjects (indices of `subjects`) of its hit lists that get a Seq-align, and the batch stops
+/// where one of them has a query and a subject whose Seq-align ids (`record_alignment_id`) the
+/// remap's mapper takes for one sequence (`seqid::relation::mapper_synonyms`; not every pair that
+/// `CSeq_id::Match`es: `tr||N` and `sp||N` run). Each aligned pair is screened without heap
+/// allocation by `handle_tree` equality and stack-only `MapperHandleHashes::may_match`, and every
+/// flagged pair is confirmed by exact `mapper_synonyms`. NCBI makes a batch's Seq-aligns at the
+/// end of its search, so the run ends there, rc 255, before any byte of the batch's reports, after
+/// those of the batches before (no epilog). A pair that NCBI's scope takes for one sequence is
+/// refused before (`seqid::id_scope::IdScope::add_record`). `None`: the batch goes on.
+pub(crate) fn subject_remap_stop<R, S>(
+    queries: &[R],
+    subjects: &[R],
+    aligned_by_query: impl IntoIterator<Item = (usize, S)>,
+) -> Option<anyhow::Error>
+where
+    R: crate::blastinput::fasta_reader::NamedRecord,
+    S: IntoIterator<Item = usize>,
+{
+    for (query, aligned_subjects) in aligned_by_query {
+        let Some(query_id) = record_alignment_id(queries, query) else {
+            continue;
+        };
+        let query_tree = crate::seqid::mask_handle::handle_tree(query_id);
+        let mut query_hashes: Option<Option<crate::seqid::relation::MapperHandleHashes>> = None;
+        for subject in aligned_subjects {
+            let Some(subject_id) = record_alignment_id(subjects, subject) else {
+                continue;
+            };
+            if crate::seqid::mask_handle::handle_tree(subject_id) != query_tree {
+                continue;
+            }
+            let Some(qh) = *query_hashes
+                .get_or_insert_with(|| crate::seqid::relation::mapper_handle_hashes(query_id))
+            else {
+                break;
+            };
+            if crate::seqid::relation::mapper_handle_hashes(subject_id)
+                .is_some_and(|sh| qh.may_match(&sh))
+                && crate::seqid::relation::mapper_synonyms(query_id, subject_id)
+            {
+                return Some(crate::cli::NativeError::exception(&subject_remap_exception()).into());
+            }
+        }
+    }
+    None
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:895-900
 /// `CAlnVec::TranslateNAToAA(): NA size expected to be divisible by 3` (alnvec.cpp:898): thrown
 /// when a translated alignment extends past the end of its nucleotide sequence and the clamped
@@ -2490,6 +2576,7 @@ pub fn write_query(
         query,
         subjects,
         hsps,
+        spill: None,
     };
     write_document(format, &document, buf).map_err(SeqAlignError::Serial)?;
     Ok(true)
@@ -2593,6 +2680,7 @@ pub(crate) fn write_query_to(
         query,
         subjects,
         hsps,
+        spill: None,
     };
     buf.clear();
     let post = |replaced: &ReplacedChar| {
@@ -2638,29 +2726,65 @@ pub(crate) fn write_query_to(
     Ok(())
 }
 
+/// Finalized pieces of a query's Seq-annot handed to `writer` during `write_seq_aligns` once the
+/// encoder holds `FLUSH_BYTES`, keeping single-query output memory bounded like NCBI's streaming
+/// `COStreamBuffer`.
+struct QuerySpill<'w> {
+    writer: &'w mut dyn ReportWrite,
+    error: Option<std::io::Error>,
+}
+
+impl<'w> QuerySpill<'w> {
+    fn flush<E: Encoder>(&mut self, enc: &mut E) {
+        if self.error.is_some() || enc.error().is_some() {
+            return;
+        }
+        if let Err(error) = enc.flush_to(&mut *self.writer, false) {
+            self.error = Some(error);
+        }
+    }
+}
+
 /// One query's document written through `enc` (`Traced` with its post function): nothing on an
 /// error of the encoder (the error); else the object's site, then each write of NCBI's object
 /// stream's buffer (its pieces) handed to `writer` by itself, one insertion into the report's
 /// stream, with the posts where NCBI posts them, and `~CObjectOStream`'s flush (the write's
-/// result). NCBI writes each query's Seq-annot with an object stream of its own, so the positions
-/// of its posts (`line N`, `byte N`) and its buffer start again with each query's document; the
-/// JSON stream escapes such a byte (objostrjson.cpp:731-760) and posts nothing. Where the JSON
-/// stream threw at a NaN or an infinity (`json_throw`), the bytes before the value are written as
-/// NCBI writes them (`hand_on_thrown`), and the throw is returned with the write's result.
+/// result). Finalized pieces are spilled every `FLUSH_BYTES` during `write_seq_aligns` so a large
+/// single-query Seq-annot uses bounded memory. NCBI writes each query's Seq-annot with an object
+/// stream of its own, so the positions of its posts (`line N`, `byte N`) and its buffer start
+/// again with each query's document; the JSON stream escapes such a byte (objostrjson.cpp:731-760)
+/// and posts nothing. Where the JSON stream threw at a NaN or an infinity (`json_throw`), the
+/// bytes before the value are written as NCBI writes them (`hand_on_thrown`), and the throw is
+/// returned with the write's result.
 ///
 /// NCBI reference (598d8ae6): c++/src/serial/objostrasn.cpp:413-444
 /// NCBI reference (598d8ae6): c++/src/serial/objostrasnb.cpp:843-861
-fn write_query_object<E, P, D>(
+/// NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:880-898
+fn write_query_object<E, P>(
     mut enc: Traced<E, P>,
-    document: &D,
+    document: &QueryDocument<'_, '_, '_, '_>,
     writer: &mut dyn ReportWrite,
 ) -> anyhow::Result<(std::io::Result<()>, Option<Box<JsonThrow>>)>
 where
     E: Encoder,
     P: FnMut(&ReplacedChar) -> std::io::Result<()>,
-    D: SeqAnnotDocument,
 {
-    write_seq_annot(&mut enc, document);
+    writer.site(Site::Serial)?;
+    let spill = RefCell::new(QuerySpill {
+        writer: &mut *writer,
+        error: None,
+    });
+    let streamed = QueryDocument {
+        run: document.run,
+        query: document.query,
+        subjects: document.subjects,
+        hsps: document.hsps,
+        spill: Some(&spill),
+    };
+    write_seq_annot(&mut enc, &streamed);
+    if let Some(error) = spill.into_inner().error {
+        return Ok((Err(error), None));
+    }
     let thrown = match enc.error() {
         None => None,
         Some(error @ SerialError::JsonDouble(_)) => match json_throw(document) {
@@ -2669,7 +2793,6 @@ where
         },
         Some(error) => return Err(SeqAlignError::Serial(error).into()),
     };
-    writer.site(Site::Serial)?;
     let written = match &thrown {
         None => enc
             .flush_to(&mut *writer, true)
@@ -2701,32 +2824,36 @@ where
     F: FnMut(&ReplacedChar) -> std::io::Result<()>,
     D: SeqAnnotDocument,
 {
-    use crate::report::ostream::is_undecided_report_write_failure;
-    if let Err(error) = enc.hand_before_throw(&mut *writer, at) {
-        if !is_undecided_report_write_failure(&error) {
+    let resolve = |writer: &mut dyn ReportWrite,
+                   res: std::io::Result<()>,
+                   tail_only: bool|
+     -> std::io::Result<()> {
+        let Err(error) = res else {
+            return Ok(());
+        };
+        if !crate::report::ostream::is_undecided_report_write_failure(&error) {
             return Err(error);
         }
         let (pieces, object) = document_pieces(SerialFormat::Json, document);
-        writer.resolve_object(&pieces, &object)?;
-    }
+        if tail_only {
+            let from = pieces
+                .iter()
+                .map(|piece| piece.size)
+                .sum::<usize>()
+                .min(object.len());
+            let rest = &object[from..];
+            writer.resolve_object(&[BufferPiece::new(rest.len(), 0)], rest)
+        } else {
+            writer.resolve_object(&pieces, &object)
+        }
+    };
+    let before = enc.hand_before_throw(&mut *writer, at);
+    resolve(writer, before, false)?;
     writer.site(Site::SerialThrow)?;
     let flushed = enc
         .flush_before_throw(&mut *writer, at)
         .and_then(|()| writer.ncbi_flush());
-    if let Err(error) = flushed {
-        if !is_undecided_report_write_failure(&error) {
-            return Err(error);
-        }
-        let (pieces, object) = document_pieces(SerialFormat::Json, document);
-        let from = pieces
-            .iter()
-            .map(|piece| piece.size)
-            .sum::<usize>()
-            .min(object.len());
-        let rest = &object[from..];
-        writer.resolve_object(&[BufferPiece::new(rest.len(), 0)], rest)?;
-    }
-    Ok(())
+    resolve(writer, flushed, true)
 }
 
 // NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:338-354
@@ -2787,6 +2914,7 @@ pub(super) fn query_pieces(
             query,
             subjects,
             hsps,
+            spill: None,
         },
     )
 }
@@ -2832,14 +2960,15 @@ pub(crate) fn document_pieces<D: SeqAnnotDocument>(
 }
 
 /// The records of one query's Seq-annot.
-struct QueryDocument<'r, 'a> {
+struct QueryDocument<'r, 'a, 's, 'w> {
     run: &'r RunRecord<'a>,
     query: &'r QueryRecord<'a>,
     subjects: &'r [SubjectRecord<'a>],
     hsps: &'r [HspRecord<'a>],
+    spill: Option<&'s RefCell<QuerySpill<'w>>>,
 }
 
-impl SeqAnnotDocument for QueryDocument<'_, '_> {
+impl SeqAnnotDocument for QueryDocument<'_, '_, '_, '_> {
     fn desc(&self) -> AnnotDesc<'_> {
         AnnotDesc::of_run(self.run)
     }
@@ -2849,15 +2978,31 @@ impl SeqAnnotDocument for QueryDocument<'_, '_> {
     /// search).
     fn write_aligns<E: Encoder>(&self, enc: &mut E) {
         let mut segments = Segments::default();
-        write_seq_aligns(
-            enc,
-            self.run,
-            self.query,
-            self.subjects,
-            self.hsps,
-            &mut segments,
-            |_| {},
-        );
+        if let Some(spill) = self.spill {
+            write_seq_aligns(
+                enc,
+                self.run,
+                self.query,
+                self.subjects,
+                self.hsps,
+                &mut segments,
+                |enc| {
+                    if enc.buffered() >= FLUSH_BYTES {
+                        spill.borrow_mut().flush(enc);
+                    }
+                },
+            );
+        } else {
+            write_seq_aligns(
+                enc,
+                self.run,
+                self.query,
+                self.subjects,
+                self.hsps,
+                &mut segments,
+                |_| {},
+            );
+        }
     }
 }
 

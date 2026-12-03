@@ -1,11 +1,12 @@
 //! The one writer of NCBI's `Bioseq` (NCBI-Sequence) for the Bioseqs that LOSAT makes: the FASTA
 //! record of a BLAST archive (`report::archive::bioseq`, NCBI's `CFastaReader`) and a database
-//! sequence (blastdbcmd `-outfmt %b`, NCBI's `CSeqDB::GetBioseq`). Each caller gives the ids, the
+//! sequence (blastdbcmd `-outfmt %b`, NCBI's `CSeqDB::GetBioseq`; a query location's in
+//! blast_formatter `-outfmt 11`, NCBI's database loader). Each caller gives the ids, the
 //! descriptors and the instance its Bioseq holds; this module makes the object stream's calls
 //! (`Encoder`) for them, members in module order and only those that are set.
 //!
 //! NCBI reference (598d8ae6): c++/src/objects/seq/seq.asn:36-73
-//! NCBI reference (598d8ae6): c++/src/objects/seq/seq.asn:262-307
+//! NCBI reference (598d8ae6): c++/src/objects/seq/seq.asn:262-329
 //! NCBI reference (598d8ae6): c++/src/objects/seq/seq.asn:346-358
 //! NCBI reference (598d8ae6): c++/src/objects/general/general.asn:71-80
 //! NCBI reference (598d8ae6): c++/src/objects/general/general.asn:128-148
@@ -56,6 +57,18 @@ pub struct OrgSource<'a> {
     pub taxid: i32,
 }
 
+impl<'a> OrgSource<'a> {
+    /// The source of the taxid `taxid` with the names `names` of the taxonomy database (`None`
+    /// where its lookup found none): `x_GetTaxonomy` sets both names of a lookup that finds them.
+    pub fn of(taxid: i32, names: Option<&'a crate::seqdb::taxdb::TaxNames>) -> Self {
+        OrgSource {
+            taxname: names.map(|names| names.scientific_name.as_slice()),
+            common: names.map(|names| names.common_name.as_slice()),
+            taxid,
+        }
+    }
+}
+
 /// The `Seq-data` of a `Seq-inst`.
 #[derive(Clone, Copy, Debug)]
 pub enum SeqData<'a> {
@@ -66,14 +79,55 @@ pub enum SeqData<'a> {
     Ncbistdaa(&'a [u8]),
 }
 
-/// The `Seq-inst` of a Bioseq: `repr` `raw`, or `virtual` without data; `mol` `aa` or `na`; the
-/// `length`.
+/// The `Seq-inst` of a Bioseq: its `repr` (with the data or the extension it holds); `mol` `aa`
+/// or `na`; the `length`.
 #[derive(Clone, Copy, Debug)]
 pub struct SeqInst<'a> {
     pub protein: bool,
     pub length: u32,
-    /// `seq-data`; `None` for a `virtual` instance.
-    pub data: Option<SeqData<'a>>,
+    pub repr: SeqRepr<'a>,
+}
+
+/// The `repr` of a `Seq-inst` and what it holds.
+#[derive(Clone, Copy, Debug)]
+pub enum SeqRepr<'a> {
+    /// `virtual`, without data.
+    Virtual,
+    /// `raw`, with its `seq-data` where one is given (the database loader's Bioseq of a sequence
+    /// whose letters it splits off holds none).
+    Raw(Option<SeqData<'a>>),
+    /// `delta`: an `ext` `delta` of a `Seq-literal` without data for each of these lengths (the
+    /// database loader's slices of a longer sequence).
+    Delta(&'a [u32]),
+}
+
+/// `kAsnDeflineObjLabel`, the type and the field label of the user object that holds a database
+/// sequence's definition lines.
+pub const ASN_DEFLINE_LABEL: &[u8] = b"ASN1_BlastDefLine";
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1306-1473
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1269-1303
+/// The descriptors of `CSeqDB::GetBioseq`'s Bioseq of a database sequence, the one owner of them
+/// for each reader (blastdbcmd `-outfmt %b`, the database loader's Bioseq of a query location):
+/// the `title`, the user object of the stored definition lines `header` (`x_GetAsnDefline`, an
+/// OCTET STRING; a Bioseq is made of a stored header with bytes, so it is always written), then a
+/// `source` for each of `sources` (`x_GetTaxonomy`).
+pub fn database_descr<'a>(
+    title: &'a [u8],
+    header: &'a [u8],
+    sources: impl IntoIterator<Item = OrgSource<'a>>,
+) -> Vec<Seqdesc<'a>> {
+    let mut descr = vec![
+        Seqdesc::Title(title),
+        Seqdesc::User(UserObject {
+            type_str: ASN_DEFLINE_LABEL,
+            label: ASN_DEFLINE_LABEL,
+            num: Some(1),
+            data: UserData::Oss(header),
+        }),
+    ];
+    descr.extend(sources.into_iter().map(Seqdesc::Source));
+    descr
 }
 
 /// Writes the Bioseq of the ids `ids`, the descriptors `descr` (in their order; no `descr` member
@@ -214,9 +268,10 @@ fn write_org_ref<E: Encoder>(enc: &mut E, source: &OrgSource<'_>) {
 fn write_seq_inst<E: Encoder>(enc: &mut E, inst: &SeqInst<'_>) {
     enc.begin_sequence("Seq-inst");
     enc.member("repr", 0);
-    match inst.data {
-        Some(_) => enc.enumerated("raw", 2),
-        None => enc.enumerated("virtual", 1),
+    match inst.repr {
+        SeqRepr::Virtual => enc.enumerated("virtual", 1),
+        SeqRepr::Raw(_) => enc.enumerated("raw", 2),
+        SeqRepr::Delta(_) => enc.enumerated("delta", 8),
     }
     enc.end_member();
     enc.member("mol", 1);
@@ -233,7 +288,7 @@ fn write_seq_inst<E: Encoder>(enc: &mut E, inst: &SeqInst<'_>) {
         Err(_) => enc.big_int(i64::from(inst.length)),
     }
     enc.end_member();
-    if let Some(data) = inst.data {
+    if let SeqRepr::Raw(Some(data)) = inst.repr {
         enc.member("seq-data", 6);
         match data {
             SeqData::Ncbi2na(bytes) => {
@@ -257,6 +312,30 @@ fn write_seq_inst<E: Encoder>(enc: &mut E, inst: &SeqInst<'_>) {
                 enc.octets(bytes);
             }
         }
+        enc.end_named();
+        enc.end_variant();
+        enc.end_member();
+    }
+    if let SeqRepr::Delta(literals) = inst.repr {
+        enc.member("ext", 7);
+        enc.variant("Seq-ext", "delta", 3);
+        enc.begin_named("Delta-ext");
+        enc.begin_list(false);
+        for &length in literals {
+            enc.element();
+            enc.variant("Delta-seq", "literal", 1);
+            enc.begin_sequence("Seq-literal");
+            enc.member("length", 0);
+            // `TSeqPos`, as the instance's length.
+            match i32::try_from(length) {
+                Ok(length) => enc.int(length),
+                Err(_) => enc.big_int(i64::from(length)),
+            }
+            enc.end_member();
+            enc.end_sequence();
+            enc.end_variant();
+        }
+        enc.end_list();
         enc.end_named();
         enc.end_variant();
         enc.end_member();

@@ -183,38 +183,6 @@ fn a_domain_database_of_several_volumes_is_refused() {
     assert_refused_after(&run, "delta2", "several volumes", &prolog(&[]));
 }
 
-#[test]
-fn a_subject_set_larger_than_max_target_seqs_is_refused_before_the_search() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let output = Command::new(env!("CARGO_BIN_EXE_losat"))
-        .current_dir(root)
-        .env_remove("BLASTDB")
-        .args([
-            "deltablast",
-            "-query",
-            "tests/db_search/delta/q_serpin.faa",
-            "-subject",
-            "tests/db_search/delta/subj_mix.faa",
-            "-rpsdb",
-            "tests/db_search/delta/deltatest",
-            "-max_target_seqs",
-            "2",
-        ])
-        .output()
-        .expect("runs losat");
-    let run = Run {
-        rc: output.status.code().unwrap_or(-1),
-        stdout: output.stdout,
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-    };
-    assert_refused_after(
-        &run,
-        "subject set",
-        "-max_target_seqs",
-        &prolog(&["-subject", "tests/db_search/delta/subj_mix.faa"]),
-    );
-}
-
 // --- PS13a fix round 1: NCBI 2.17.0 probes of `PR/ps13/fix1_probe` (x2, xs, none1) ---
 
 #[test]
@@ -281,7 +249,9 @@ fn a_pssm_file_that_is_the_standard_output_is_refused_in_deltablasts_name() {
     }
 }
 
-// --- PR #1664 R2: error order (c1..c5), short/zero-count delta files, A3, D7 ---
+// --- PR #1664 R2: error order (c1..c5), short/zero-count delta files, A3 (D7's subject-set
+// refusal by -num_descriptions / -num_alignments was lifted by item DL-SW PR 1: row
+// db.dl.sset.nd1.c0.0) ---
 
 fn run_raw(args: &[&str], envs: &[(&str, &str)]) -> Run {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -595,7 +565,7 @@ fn short_and_corrupt_wcounts_and_obsr_match_ncbi_open_and_refuse_on_hit() {
 }
 
 #[test]
-fn domain_search_refusal_and_subject_limit_by_num_descriptions_name_deltablast() {
+fn domain_search_refusal_names_deltablast() {
     let temp =
         TempDir(std::env::temp_dir().join(format!("losat-deltablast-a3d7-{}", std::process::id())));
     let delta_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/delta");
@@ -613,28 +583,5 @@ fn domain_search_refusal_and_subject_limit_by_num_descriptions_name_deltablast()
         !run.stderr.contains("RPSBLAST"),
         "A3 must not name RPSBLAST: {}",
         run.stderr
-    );
-
-    // D7: -subject refusal when the limit comes from -num_descriptions / -num_alignments.
-    let run = run_raw(
-        &[
-            "-query",
-            "tests/db_search/delta/q_serpin.faa",
-            "-subject",
-            "tests/db_search/delta/subj_mix.faa",
-            "-rpsdb",
-            "tests/db_search/delta/deltatest",
-            "-num_descriptions",
-            "1",
-            "-num_alignments",
-            "1",
-        ],
-        &[],
-    );
-    assert_refused_after(
-        &run,
-        "D7 num_descriptions/num_alignments",
-        "-num_descriptions",
-        &prolog(&["-subject", "tests/db_search/delta/subj_mix.faa"]),
     );
 }

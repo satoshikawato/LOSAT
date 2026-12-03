@@ -332,7 +332,7 @@ fn a_subject_range_past_the_letters_is_an_error_unless_held() {
 fn masked_positions_are_lowercase_in_the_row_direction() {
     let mut row = b"AC-GT".to_vec();
     let mut masks = crate::report::query_anchored::HspMasks::default();
-    let shown = subject_mask_seek([MaskedInterval { start: 7, end: 9 }].into_iter());
+    let shown = subject_mask_seek([(7, 9)].into_iter());
     set_subject_row_masks(
         &mut masks,
         &row,

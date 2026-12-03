@@ -339,6 +339,36 @@ impl Rows<'_> {
         self.query_masks.get(q_idx).map_or(&[], Vec::as_slice)
     }
 
+    /// The half-open subject mask ranges `[start, end)` that the rows of the HSPs `hsps` (one
+    /// subject's list of a query) show, in NCBI's order and unmerged: of a subject set's record,
+    /// those NCBI's `GetSubjectMasks` gives with them (`subject_mask_regions`); of a database
+    /// sequence, those of its Seq-id (`SubjectMasks::Database`).
+    fn subject_mask_ranges<'a>(
+        &'a self,
+        hsps: &'a [BlastnHsp],
+    ) -> impl Iterator<Item = (usize, usize)> + 'a {
+        let (records, database) = match (&self.subject_masks, hsps.first()) {
+            (Some(SubjectMasks::Records(records)), Some(hsp)) => (
+                Some(
+                    subject_mask_regions(&records[hsp.s_idx as usize], hsps)
+                        .map(|mask| (mask.start, mask.end)),
+                ),
+                None,
+            ),
+            (Some(SubjectMasks::Database(database)), Some(hsp)) => {
+                let ranges = hsps
+                    .iter()
+                    .map(|hsp| (hsp.internal_s_offset_0, hsp.internal_s_end_0));
+                (None, Some(database.shown(hsp.q_idx, hsp.s_idx, ranges)))
+            }
+            _ => (None, None),
+        };
+        records
+            .into_iter()
+            .flatten()
+            .chain(database.into_iter().flatten())
+    }
+
     /// The masks that the rows of the HSPs `hsps` (one subject's list of a query) show: of a
     /// subject set's record, those NCBI's `GetSubjectMasks` gives with them
     /// (`subject_mask_regions`); of a database sequence, those of its Seq-id
@@ -346,21 +376,9 @@ impl Rows<'_> {
     /// reports place each one on the first row that meets it (`query_anchored::fill_loc_list`).
     /// None without subject masks.
     pub(crate) fn subject_masks(&self, hsps: &[BlastnHsp]) -> Vec<MaskedInterval> {
-        match (&self.subject_masks, hsps.first()) {
-            (Some(SubjectMasks::Records(records)), Some(hsp)) => {
-                subject_mask_regions(&records[hsp.s_idx as usize], hsps).collect()
-            }
-            (Some(SubjectMasks::Database(database)), Some(hsp)) => {
-                let ranges = hsps
-                    .iter()
-                    .map(|hsp| (hsp.internal_s_offset_0, hsp.internal_s_end_0));
-                database
-                    .shown(hsp.q_idx, hsp.s_idx, ranges)
-                    .map(|(start, end)| MaskedInterval::new(start, end))
-                    .collect()
-            }
-            _ => Vec::new(),
-        }
+        self.subject_mask_ranges(hsps)
+            .map(|(start, end)| MaskedInterval::new(start, end))
+            .collect()
     }
 
     /// The rows of every HSP of one subject's list, appended to `hits` in the list's order;
@@ -377,7 +395,7 @@ impl Rows<'_> {
         let list_subject_masks = self
             .subject_masks
             .as_ref()
-            .map(|_| subject_mask_seek(self.subject_masks(&hsp_list.hsps).into_iter()));
+            .map(|_| subject_mask_seek(self.subject_mask_ranges(&hsp_list.hsps)));
         // Whether the rows' Seq-ids match (`seqid::relation::row_matches`, the query's record and
         // the subject's Seq-align id): `x_FillLocList` then places a mask that misses its own row
         // through the other (`set_query_row_masks`), asked only of a list with masks.
@@ -854,12 +872,12 @@ fn set_query_row_masks<R: Fn(usize) -> bool>(
     );
 }
 
-/// The subject masks `regions` shown with the HSPs of one subject (`subject_mask_regions`: in
-/// NCBI's order, not merged, each of one letter or more) arranged for the scans of its rows
-/// (`MaskSeek`, inclusive positions): `set_subject_row_masks` then reads only the masks that can
-/// meet a row, not the whole list for every HSP.
-fn subject_mask_seek(regions: impl Iterator<Item = MaskedInterval>) -> MaskSeek<usize> {
-    MaskSeek::new(regions.map(|mask| (mask.start, mask.end - 1)))
+/// The subject mask ranges `ranges` shown with the HSPs of one subject (`subject_mask_ranges`:
+/// half-open `[start, end)`, in NCBI's order, not merged, each of one letter or more) arranged
+/// for the scans of its rows (`MaskSeek`, inclusive positions): `set_subject_row_masks` then
+/// reads only the masks that can meet a row, not the whole list for every HSP.
+fn subject_mask_seek(ranges: impl Iterator<Item = (usize, usize)>) -> MaskSeek<usize> {
+    MaskSeek::new(ranges.map(|(start, end)| (start, end - 1)))
 }
 
 /// Sets the subject's row of `masks` (`HspMasks::set_row`) to the masks of `shown`

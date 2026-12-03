@@ -1298,11 +1298,11 @@ fn database_rows_show_the_masks_of_their_seq_id() {
     // Ranks 0 and 1 share the Seq-id p5; rank 2's Seq-align id gi9 is not its first Seq-id p7;
     // rank 3 is alone with p8.
     let stored = vec![vec![(7, 9)], vec![(2, 6)], vec![(0, 4)], vec![(4, 5)]];
-    let keys = |rank: u32| -> (Vec<u8>, Vec<u8>) {
+    let keys = |rank: u32| -> (Option<Vec<u8>>, Vec<u8>) {
         match rank {
-            0 | 1 => (b"p5".to_vec(), b"p5".to_vec()),
-            2 => (b"p7".to_vec(), b"gi9".to_vec()),
-            _ => (b"p8".to_vec(), b"p8".to_vec()),
+            0 | 1 => (None, b"p5".to_vec()),
+            2 => (Some(b"p7".to_vec()), b"gi9".to_vec()),
+            _ => (None, b"p8".to_vec()),
         }
     };
     let ranges = hit_lists[0]

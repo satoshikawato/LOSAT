@@ -1,0 +1,50 @@
+Seq-entry ::= seq {
+  id { local str "h1" },
+  descr { source { org { taxname "Human immunodeficiency virus 1", orgname { mod { { subtype isolate, subname "ISO1" } } } }, subtype { { subtype clone, name "CL1" }, { subtype country, name "Kenya" } } }, user { type str "AutodefOptions", data { { label str "HIVRule", data str "PreferClone" }, { label str "UseLabels", data bool TRUE } } } },
+  inst {
+    repr raw,
+    mol dna,
+    length 120,
+    seq-data iupacna "ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT"
+  }
+}
+Seq-entry ::= seq {
+  id { local str "h2" },
+  descr { source { org { taxname "Human immunodeficiency virus type 2", orgname { mod { { subtype isolate, subname "ROD" } } } }, subtype { { subtype clone, name "C9" }, { subtype country, name "Senegal: Dakar" } } }, user { type str "AutodefOptions", data { { label str "HIVRule", data str "PreferIsolate" }, { label str "UseLabels", data bool TRUE } } } },
+  inst {
+    repr raw,
+    mol dna,
+    length 120,
+    seq-data iupacna "ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT"
+  }
+}
+Seq-entry ::= seq {
+  id { local str "flu1" },
+  descr { source { org { taxname "Influenza A virus", orgname { mod { { subtype strain, subname "A/PR/8/34" }, { subtype serotype, subname "H1N1" } } } }, subtype { { subtype segment, name "1" } } }, user { type str "AutodefOptions", data {} } },
+  inst {
+    repr raw,
+    mol dna,
+    length 120,
+    seq-data iupacna "ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT"
+  }
+}
+Seq-entry ::= seq {
+  id { local str "ts1" },
+  descr { source { org { taxname "Bacillus subtilis", orgname { mod { { subtype strain, subname "DSM 10" } } } }, subtype { { subtype other, name "type strain of Bacillus subtilis" } } }, user { type str "AutodefOptions", data { { label str "ModifierList", data fields { { label str "OrgMods", data strs { "strain" } } } } } } },
+  inst {
+    repr raw,
+    mol dna,
+    length 120,
+    seq-data iupacna "ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT"
+  }
+}
+Seq-entry ::= seq {
+  id { local str "mc1" },
+  descr { source { genome kinetoplast, org { taxname "Trypanosoma brucei" }, subtype { { subtype other, name "minicircle" } } }, user { type str "AutodefOptions", data { { label str "FeatureListType", data str "Complete Sequence" } } } },
+  inst {
+    repr raw,
+    mol dna,
+    length 120,
+    seq-data iupacna "ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT"
+  }
+}

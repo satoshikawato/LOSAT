@@ -6961,17 +6961,7 @@ fn search(
                 reading,
                 query_scopes,
                 // PHI-BLAST's one round (`phi_hooks::PhiBatch`), or its rounds against `-subject`.
-                match (
-                    args.phi.is_some(),
-                    args.psi_rounds.is_some(),
-                    database.is_some(),
-                ) {
-                    (true, false, _) => crate::blastinput::query_batch::PsiblastPhi::Local,
-                    (true, true, false) => {
-                        crate::blastinput::query_batch::PsiblastPhi::SubjectRounds
-                    }
-                    _ => crate::blastinput::query_batch::PsiblastPhi::None,
-                },
+                args.psiblast_phi(database.is_some()),
             ),
         ),
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:83-156

@@ -1793,6 +1793,100 @@ of18_t5b_throw1_offset_pf1	PRE_FETCH_SEQS_LIMIT=1 BLASTDB=../seqdb/taxdb/offset_
 of18_t5b_skip_notax	BLASTDB=../db_search/t5b -archive in/t5b_vn_skip.asn -outfmt 18
 of17_t5b_skip_good	BLASTDB=../seqdb/taxdb/good:../db_search/t5b -archive in/t5b_vn_skip.asn -outfmt 17
 of6_t5b_skip_good	BLASTDB=../seqdb/taxdb/good:../db_search/t5b -archive in/t5b_vn_skip.asn -outfmt 6
+# Rows from kbx73_bp_disp1_pd_0 on (line RG-KB item X7-3 PR-A, 2026-12-01): NCBI BLAST+ 2.17.0 (blastp, blastn, psiblast, blast_formatter: the conda build, same 2.17.0 build as env_blast), every NCBI run under unshare -rn and prlimit, by remaining-gaps-20261112/K/kb/ix73/a1/rowgen_a1.py: archives made by blastp/blastn/psiblast -db ../db_search/kbx73/kcp|kcn -query ../db_search/kbx73/q_<p>_<k>.<fa> -evalue 1e-10 -parse_deflines -num_threads 1 -outfmt 11 run in tests/blast_formatter (the archive keeps that database path; p = bp|bn|ps, k = disp1|disp2|own1). Class `disp`: the database sequence `gi|91008|lcl|kcd8` (title `kc12c disp subject`) is found as the query `lcl|kcd8 q disp pos1|2` by its display id only: NCBI's description table writes that display id and the QUERY's title (second lookup by the display id), the heading `>` and Length= stay the database sequence's; each with -parse_deflines (pd) and without (np), outfmt 0, 0 -html, 0 -show_gis, 1, 2, 3, 4. Class `own1`: 3 EQUAL controls (the query is the database sequence itself, pd, outfmt 0).
+kbx73_bp_disp1_pd_0	-archive in/kbx73_bp_disp1.asn -parse_deflines -outfmt 0
+kbx73_bp_disp1_pd_0h	-archive in/kbx73_bp_disp1.asn -parse_deflines -outfmt 0 -html
+kbx73_bp_disp1_pd_0g	-archive in/kbx73_bp_disp1.asn -parse_deflines -outfmt 0 -show_gis
+kbx73_bp_disp1_pd_1	-archive in/kbx73_bp_disp1.asn -parse_deflines -outfmt 1
+kbx73_bp_disp1_pd_2	-archive in/kbx73_bp_disp1.asn -parse_deflines -outfmt 2
+kbx73_bp_disp1_pd_3	-archive in/kbx73_bp_disp1.asn -parse_deflines -outfmt 3
+kbx73_bp_disp1_pd_4	-archive in/kbx73_bp_disp1.asn -parse_deflines -outfmt 4
+kbx73_bp_disp1_np_0	-archive in/kbx73_bp_disp1.asn -outfmt 0
+kbx73_bp_disp1_np_0h	-archive in/kbx73_bp_disp1.asn -outfmt 0 -html
+kbx73_bp_disp1_np_0g	-archive in/kbx73_bp_disp1.asn -outfmt 0 -show_gis
+kbx73_bp_disp1_np_1	-archive in/kbx73_bp_disp1.asn -outfmt 1
+kbx73_bp_disp1_np_2	-archive in/kbx73_bp_disp1.asn -outfmt 2
+kbx73_bp_disp1_np_3	-archive in/kbx73_bp_disp1.asn -outfmt 3
+kbx73_bp_disp1_np_4	-archive in/kbx73_bp_disp1.asn -outfmt 4
+kbx73_bp_disp2_pd_0	-archive in/kbx73_bp_disp2.asn -parse_deflines -outfmt 0
+kbx73_bp_disp2_pd_0h	-archive in/kbx73_bp_disp2.asn -parse_deflines -outfmt 0 -html
+kbx73_bp_disp2_pd_0g	-archive in/kbx73_bp_disp2.asn -parse_deflines -outfmt 0 -show_gis
+kbx73_bp_disp2_pd_1	-archive in/kbx73_bp_disp2.asn -parse_deflines -outfmt 1
+kbx73_bp_disp2_pd_2	-archive in/kbx73_bp_disp2.asn -parse_deflines -outfmt 2
+kbx73_bp_disp2_pd_3	-archive in/kbx73_bp_disp2.asn -parse_deflines -outfmt 3
+kbx73_bp_disp2_pd_4	-archive in/kbx73_bp_disp2.asn -parse_deflines -outfmt 4
+kbx73_bp_disp2_np_0	-archive in/kbx73_bp_disp2.asn -outfmt 0
+kbx73_bp_disp2_np_0h	-archive in/kbx73_bp_disp2.asn -outfmt 0 -html
+kbx73_bp_disp2_np_0g	-archive in/kbx73_bp_disp2.asn -outfmt 0 -show_gis
+kbx73_bp_disp2_np_1	-archive in/kbx73_bp_disp2.asn -outfmt 1
+kbx73_bp_disp2_np_2	-archive in/kbx73_bp_disp2.asn -outfmt 2
+kbx73_bp_disp2_np_3	-archive in/kbx73_bp_disp2.asn -outfmt 3
+kbx73_bp_disp2_np_4	-archive in/kbx73_bp_disp2.asn -outfmt 4
+kbx73_bp_own1_pd_0	-archive in/kbx73_bp_own1.asn -parse_deflines -outfmt 0
+kbx73_ps_disp1_pd_0	-archive in/kbx73_ps_disp1.asn -parse_deflines -outfmt 0
+kbx73_ps_disp1_pd_0h	-archive in/kbx73_ps_disp1.asn -parse_deflines -outfmt 0 -html
+kbx73_ps_disp1_pd_0g	-archive in/kbx73_ps_disp1.asn -parse_deflines -outfmt 0 -show_gis
+kbx73_ps_disp1_pd_1	-archive in/kbx73_ps_disp1.asn -parse_deflines -outfmt 1
+kbx73_ps_disp1_pd_2	-archive in/kbx73_ps_disp1.asn -parse_deflines -outfmt 2
+kbx73_ps_disp1_pd_3	-archive in/kbx73_ps_disp1.asn -parse_deflines -outfmt 3
+kbx73_ps_disp1_pd_4	-archive in/kbx73_ps_disp1.asn -parse_deflines -outfmt 4
+kbx73_ps_disp1_np_0	-archive in/kbx73_ps_disp1.asn -outfmt 0
+kbx73_ps_disp1_np_0h	-archive in/kbx73_ps_disp1.asn -outfmt 0 -html
+kbx73_ps_disp1_np_0g	-archive in/kbx73_ps_disp1.asn -outfmt 0 -show_gis
+kbx73_ps_disp1_np_1	-archive in/kbx73_ps_disp1.asn -outfmt 1
+kbx73_ps_disp1_np_2	-archive in/kbx73_ps_disp1.asn -outfmt 2
+kbx73_ps_disp1_np_3	-archive in/kbx73_ps_disp1.asn -outfmt 3
+kbx73_ps_disp1_np_4	-archive in/kbx73_ps_disp1.asn -outfmt 4
+kbx73_ps_disp2_pd_0	-archive in/kbx73_ps_disp2.asn -parse_deflines -outfmt 0
+kbx73_ps_disp2_pd_0h	-archive in/kbx73_ps_disp2.asn -parse_deflines -outfmt 0 -html
+kbx73_ps_disp2_pd_0g	-archive in/kbx73_ps_disp2.asn -parse_deflines -outfmt 0 -show_gis
+kbx73_ps_disp2_pd_1	-archive in/kbx73_ps_disp2.asn -parse_deflines -outfmt 1
+kbx73_ps_disp2_pd_2	-archive in/kbx73_ps_disp2.asn -parse_deflines -outfmt 2
+kbx73_ps_disp2_pd_3	-archive in/kbx73_ps_disp2.asn -parse_deflines -outfmt 3
+kbx73_ps_disp2_pd_4	-archive in/kbx73_ps_disp2.asn -parse_deflines -outfmt 4
+kbx73_ps_disp2_np_0	-archive in/kbx73_ps_disp2.asn -outfmt 0
+kbx73_ps_disp2_np_0h	-archive in/kbx73_ps_disp2.asn -outfmt 0 -html
+kbx73_ps_disp2_np_0g	-archive in/kbx73_ps_disp2.asn -outfmt 0 -show_gis
+kbx73_ps_disp2_np_1	-archive in/kbx73_ps_disp2.asn -outfmt 1
+kbx73_ps_disp2_np_2	-archive in/kbx73_ps_disp2.asn -outfmt 2
+kbx73_ps_disp2_np_3	-archive in/kbx73_ps_disp2.asn -outfmt 3
+kbx73_ps_disp2_np_4	-archive in/kbx73_ps_disp2.asn -outfmt 4
+kbx73_ps_own1_pd_0	-archive in/kbx73_ps_own1.asn -parse_deflines -outfmt 0
+kbx73_bn_disp1_pd_0	-archive in/kbx73_bn_disp1.asn -parse_deflines -outfmt 0
+kbx73_bn_disp1_pd_0h	-archive in/kbx73_bn_disp1.asn -parse_deflines -outfmt 0 -html
+kbx73_bn_disp1_pd_0g	-archive in/kbx73_bn_disp1.asn -parse_deflines -outfmt 0 -show_gis
+kbx73_bn_disp1_pd_1	-archive in/kbx73_bn_disp1.asn -parse_deflines -outfmt 1
+kbx73_bn_disp1_pd_2	-archive in/kbx73_bn_disp1.asn -parse_deflines -outfmt 2
+kbx73_bn_disp1_pd_3	-archive in/kbx73_bn_disp1.asn -parse_deflines -outfmt 3
+kbx73_bn_disp1_pd_4	-archive in/kbx73_bn_disp1.asn -parse_deflines -outfmt 4
+kbx73_bn_disp1_np_0	-archive in/kbx73_bn_disp1.asn -outfmt 0
+kbx73_bn_disp1_np_0h	-archive in/kbx73_bn_disp1.asn -outfmt 0 -html
+kbx73_bn_disp1_np_0g	-archive in/kbx73_bn_disp1.asn -outfmt 0 -show_gis
+kbx73_bn_disp1_np_1	-archive in/kbx73_bn_disp1.asn -outfmt 1
+kbx73_bn_disp1_np_2	-archive in/kbx73_bn_disp1.asn -outfmt 2
+kbx73_bn_disp1_np_3	-archive in/kbx73_bn_disp1.asn -outfmt 3
+kbx73_bn_disp1_np_4	-archive in/kbx73_bn_disp1.asn -outfmt 4
+kbx73_bn_disp2_pd_0	-archive in/kbx73_bn_disp2.asn -parse_deflines -outfmt 0
+kbx73_bn_disp2_pd_0h	-archive in/kbx73_bn_disp2.asn -parse_deflines -outfmt 0 -html
+kbx73_bn_disp2_pd_0g	-archive in/kbx73_bn_disp2.asn -parse_deflines -outfmt 0 -show_gis
+kbx73_bn_disp2_pd_1	-archive in/kbx73_bn_disp2.asn -parse_deflines -outfmt 1
+kbx73_bn_disp2_pd_2	-archive in/kbx73_bn_disp2.asn -parse_deflines -outfmt 2
+kbx73_bn_disp2_pd_3	-archive in/kbx73_bn_disp2.asn -parse_deflines -outfmt 3
+kbx73_bn_disp2_pd_4	-archive in/kbx73_bn_disp2.asn -parse_deflines -outfmt 4
+kbx73_bn_disp2_np_0	-archive in/kbx73_bn_disp2.asn -outfmt 0
+kbx73_bn_disp2_np_0h	-archive in/kbx73_bn_disp2.asn -outfmt 0 -html
+kbx73_bn_disp2_np_0g	-archive in/kbx73_bn_disp2.asn -outfmt 0 -show_gis
+kbx73_bn_disp2_np_1	-archive in/kbx73_bn_disp2.asn -outfmt 1
+kbx73_bn_disp2_np_2	-archive in/kbx73_bn_disp2.asn -outfmt 2
+kbx73_bn_disp2_np_3	-archive in/kbx73_bn_disp2.asn -outfmt 3
+kbx73_bn_disp2_np_4	-archive in/kbx73_bn_disp2.asn -outfmt 4
+kbx73_bn_own1_pd_0	-archive in/kbx73_bn_own1.asn -parse_deflines -outfmt 0
+# Rows from kbx73_bp_xq_pd_0 on (line RG-KB item X7-3 PR-A fix rounds 1-2, review A1 N3 and M2, 2026-12-01): NCBI BLAST+ 2.17.0 (blastp, blast_formatter: the conda build, as the rows above), every NCBI run under unshare -rn and prlimit. kbx73_bp_xq (remaining-gaps-20261112/K/kb/ix73/a5/probe_a5.py and freeze_a5.py): blastp -db ../db_search/kbx73/kcp of ../db_search/kbx73/q_bp_xq.faa (lcl|kcz9 then lcl|kcd8, one object; -evalue 1e-10 -parse_deflines -num_threads 1 -outfmt 11, run in tests/blast_formatter): the line of query 1's report writes query 2's title. kbx73_bp_t6w (ix73/a7/freeze_a7.py): the same search of ../db_search/kbx73/q_bp_t6w.faa, the query lcl|kcd8 (the display id of the database sequence gi|91008|lcl|kcd8) titled `, ,`: NCBI's description line takes that title, which its x_CleanAndCompress reads past the end of, and NCBI crashes (SIGSEGV, rc -11) in outfmt 0 to 4; LOSAT refuses it (refused/). The tblastn and blastx forms of these titles (NCBI writes the query's title by the rules of the query's molecule) have no row: blast_formatter's pairwise formats refuse translated searches.
+kbx73_bp_xq_pd_0	-archive in/kbx73_bp_xq.asn -parse_deflines -outfmt 0
+kbx73_bp_xq_pd_3	-archive in/kbx73_bp_xq.asn -parse_deflines -outfmt 3
+kbx73_bp_xq_np_0	-archive in/kbx73_bp_xq.asn -outfmt 0
+kbx73_bp_xq_np_3	-archive in/kbx73_bp_xq.asn -outfmt 3
+kbx73_bp_t6w_pd_0	-archive in/kbx73_bp_t6w.asn -parse_deflines -outfmt 0
 # Rows from u1d_rp_i_0 on (line DBID item U1d, 2026-12-01): NCBI BLAST+ 2.17.0, the official release build on the local machine, every NCBI run under unshare -rn: a query record repeated exactly (-parse_deflines, ../db_search/q1c/u1d_i_*.faa|fna: the same defline and letters twice; u1d_i3_dl.faa: the repeat after another record) in one archive, whose request holds two equal query Bioseqs; NCBI's scope finds the first for both (rc 0), where LOSAT refused the archive. in/u1d_rp_i.asn, in/u1d_rt_i.asn: rpsblast and rpstblastn -parse_deflines -db in/rps/rps_mini -outfmt 11 (a full copy of rps_mini with its .aux, .loo, .rps and .freq under that path); in/u1d_dl_i.asn, in/u1d_dl_i3.asn: deltablast -parse_deflines -db ../db_search/delta/dbs -rpsdb ../db_search/delta/deltatest -outfmt 11 (rpstblastn's pairwise report stays LOSAT's refusal of a translated search).
 u1d_rp_i_0	-archive in/u1d_rp_i.asn -outfmt 0
 u1d_rp_i_6c	-archive in/u1d_rp_i.asn -outfmt '6 qseqid qacc qlen qseq sseqid evalue bitscore qstart qend qcovs qcovhsp'

@@ -192,6 +192,23 @@ impl TblastxDatabase {
         self.taxdb.found(&self.db)
     }
 
+    /// NCBI's posts of the titles that a batch's Seq-aligns of the subjects `aligned` read and,
+    /// where its prefetch loads them (`prefetch`), of those loads (`shared::batch_title_posts`).
+    pub(crate) fn batch_title_posts(
+        &self,
+        aligned: impl IntoIterator<Item = u32> + Clone,
+        utf8_posted: bool,
+        prefetch: bool,
+    ) -> Result<crate::report::diag_log::Posts> {
+        shared::batch_title_posts(
+            &self.db,
+            aligned,
+            utf8_posted,
+            prefetch.then_some(&self.taxdb),
+            self.program,
+        )
+    }
+
     /// The names of the taxonomy database that the rows of `spec` look up for the subjects
     /// `taxonomy` (`shared::tabular_names`).
     pub(crate) fn tabular_names(
@@ -341,6 +358,16 @@ impl TblastxDatabase {
             parsed_taxonomy,
             notes,
         })
+    }
+
+    /// NCBI's posts of each read of a reported sequence's definition line by a formatter
+    /// (`shared::title_decodes`), by rank (the key of TBLASTX's report writers), of the ranks of
+    /// `reported`.
+    pub(crate) fn title_decodes(
+        &self,
+        reported: &ReportedSubjects,
+    ) -> crate::report::query_warnings::TitleDecodes {
+        shared::title_decodes(&self.db, &reported.ordinals, self.program)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:844-851
@@ -742,9 +769,9 @@ pub(crate) fn batch_prefetch(
 
 /// The run's record of the sequences that NCBI's BLAST database data loader loaded for a query
 /// batch whose reported hits are `ordered` (`shared::TaxdbRun::note_loaded_with`;
-/// [`loaded_subjects`] of the batch alone, `format` and `rows`: the first format's), for a later
-/// batch's stop and the walks of the later batches' reports: where each batch's reports are a
-/// call of their own
+/// [`loaded_subjects`] of the batch alone, `format` and `rows`: the first format's, `limit`: the
+/// run's `PRE_FETCH_SEQS_LIMIT`, `BatchReports::prefetch_limit`), for a later batch's stop and the
+/// walks of the later batches' reports: where each batch's reports are a call of their own
 /// ([`BatchBefore`]; the stream drops the batch's hits, so that `batch_prefetch`'s `before`
 /// no longer holds them). Those calls never write outfmt 5 (`report_stream::Off::Format`), so no
 /// report of the batch is cut (`shared::XmlCuts::NONE`); `queries` are the batch's queries as its
@@ -761,7 +788,7 @@ fn note_loaded(
     ordered: &[TblastxHsp],
     (start, queries): (usize, std::ops::Range<usize>),
     (titles, seen): (&DatabaseTitles, crate::report::query_bioseq::FoundFrom<'_>),
-    (format, rows): (shared::PrefetchFormat, SubjectFetch),
+    (format, limit, rows): (shared::PrefetchFormat, Option<i32>, SubjectFetch),
     (held, walk): (
         &[&crate::report::db_subject::HeldLoad],
         Option<&crate::report::db_subject::WalkIds>,
@@ -777,6 +804,7 @@ fn note_loaded(
                         hits: ordered,
                         spans: &batch,
                         format,
+                        limit,
                         rows,
                         cuts: shared::XmlCuts::NONE,
                     },
@@ -791,11 +819,12 @@ fn note_loaded(
 
 /// The loads of NCBI's data loader before the reports of one call of the batch loop
 /// ([`batch_loads_before`]), and where each batch's reports are a call of their own, the rows of
-/// the first format by which the call records its batch for the next call and the later batches'
-/// stops after its walk (`note`, [`note_loaded`], made by [`reported_subjects`]).
+/// the first format, with the run's `PRE_FETCH_SEQS_LIMIT`, by which the call records its batch
+/// for the next call and the later batches' stops after its walk (`note`, [`note_loaded`], made
+/// by [`reported_subjects`]).
 pub(crate) struct BatchBefore {
     loads: crate::report::db_subject::LoadsBefore,
-    note: Option<SubjectFetch>,
+    note: Option<(Option<i32>, SubjectFetch)>,
 }
 
 /// The loads of NCBI's data loader before the reports of one call of the batch loop, the call's
@@ -807,11 +836,12 @@ pub(crate) struct BatchBefore {
 /// run's first call, a database without parsed Seq-ids (which loads nothing that a later load
 /// finds) and the one call of every batch start from the calls before
 /// (`shared::TaxdbRun::calls_before`: the one call's walk holds the loads of all its batches).
-/// `rows`: the first format's (for the record).
+/// `limit` and `rows`: the run's `PRE_FETCH_SEQS_LIMIT` (`BatchReports::prefetch_limit`) and the
+/// first format's rows (for the record).
 pub(crate) fn batch_loads_before(
     database: &TblastxDatabase,
     start: usize,
-    rows: SubjectFetch,
+    (limit, rows): (Option<i32>, SubjectFetch),
     per_batch: bool,
 ) -> BatchBefore {
     if !per_batch {
@@ -827,13 +857,14 @@ pub(crate) fn batch_loads_before(
     };
     BatchBefore {
         loads,
-        note: Some(rows),
+        note: Some((limit, rows)),
     }
 }
 
 /// The query batches of the run before a batch's prefetch that the loop holds
 /// (`shared::LoadedBefore`, read by [`loaded_subjects`]): their reported hits in report order
-/// (`hits`, by query of the run), the queries of each batch (`spans`), which rows of the first
+/// (`hits`, by query of the run), the queries of each batch (`spans`), the run's
+/// `PRE_FETCH_SEQS_LIMIT` (`limit`, `BatchReports::prefetch_limit`), which rows of the first
 /// format read a subject where a batch's prefetch is off (`rows`), and the outfmt 5 reports cut
 /// before their hits (`cuts`).
 pub(crate) type LoadedBefore<'a> = shared::LoadedBefore<'a, TblastxHsp>;
@@ -1184,6 +1215,20 @@ pub(crate) fn prefetch_format(
     )
 }
 
+/// Whether each batch's prefetch loads its subjects where LOSAT writes the run's reads of their
+/// titles (`common::database::TitleReads::Prefetched`, `batch_title_posts`), for the reports
+/// `formats` at the run's `PRE_FETCH_SEQS_LIMIT` `limit` ([`parsed_shown`]).
+pub(crate) fn titles_prefetched(
+    formats: &[crate::api::local_blast::FormatOutput<'_>],
+    limit: Option<i32>,
+) -> bool {
+    let shown: Vec<_> = formats
+        .iter()
+        .map(|format| super::report::output_format(format.outfmt))
+        .collect();
+    parsed_shown(&shown, prefetch_format(formats), limit).titles == shared::TitleReads::Prefetched
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753 (cited at
 // `common::database::prefetch_may_be_off`: `s_PreFetchSeqs` counts the Seq-aligns of one batch's
 // results against `PRE_FETCH_SEQS_LIMIT`)
@@ -1217,11 +1262,14 @@ pub(crate) fn batches_prefetch(
 }
 
 /// What the reports `formats` show of a reported sequence with parsed Seq-ids
-/// (`reported_subjects`, the batches' refusal of a subject with the id of a query): the batches prefetch the subjects for the first format, as
-/// NCBI's prefetch asks it (`prefetch_format`).
+/// (`reported_subjects`, the batches' refusal of a subject with the id of a query): the batches
+/// prefetch the subjects for the first format, as NCBI's prefetch asks it (`prefetch_format`), at
+/// the run's `PRE_FETCH_SEQS_LIMIT` `limit` (`shared::prefetch_seqs_limit`, read once by the run:
+/// review 3 of line RG-KB item 9b-2, R3-L2).
 pub(crate) fn parsed_shown(
     formats: &[super::report::TblastxOutputFormat],
     prefetch_format: shared::PrefetchFormat,
+    limit: Option<i32>,
 ) -> ParsedShown {
     let pairwise = formats.iter().any(|format| format.is_pairwise());
     ParsedShown {
@@ -1249,13 +1297,14 @@ pub(crate) fn parsed_shown(
         ),
         prefetched: formats
             .first()
-            .is_some_and(|format| format.prefetches_subjects())
-            && !shared::prefetch_always_off(prefetch_format),
+            .is_some_and(|format| format.prefetches_subjects(limit))
+            && !shared::prefetch_always_off_at(prefetch_format, limit),
         titles: shared::TitleReads::of_outfmts(
             crate::report::archive::options::RequestKind::Tblastx,
             formats
                 .iter()
                 .map(|format| format.report_format().map_or(-1, |format| format as i32)),
+            limit,
         ),
     }
 }
@@ -1415,13 +1464,13 @@ pub(crate) fn reported_subjects(
         titles,
         identities,
     );
-    if let Some(rows) = before.note {
+    if let Some((limit, rows)) = before.note {
         note_loaded(
             database,
             ordered,
             (base, 0..queries),
             (titles, seen),
-            (format, rows),
+            (format, limit, rows),
             (&loads.held_loads(0..queries), walk.as_ref()),
         );
     }

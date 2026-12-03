@@ -962,6 +962,7 @@ impl BlastnDatabase {
                         hits: hit_lists,
                         spans: &batch,
                         format,
+                        limit: shared::prefetch_seqs_limit(),
                         rows,
                         cuts,
                     },
@@ -1927,6 +1928,17 @@ pub(super) fn fetch_refusal(
 }
 
 impl BlastnDatabase {
+    /// NCBI's posts of each read of a reported subject's definition line by a formatter
+    /// (`shared::title_decodes`), by rank (the key of BLASTN's report writers, which
+    /// `reported_subjects` gives the hit lists), of the reported subjects, whose ordinal ids
+    /// `ordinals` lists by rank (`ReportedSubjects::ordinals`).
+    pub(super) fn title_decodes(
+        &self,
+        ordinals: &[u32],
+    ) -> crate::report::query_warnings::TitleDecodes {
+        shared::title_decodes(&self.db, ordinals, self.program)
+    }
+
     /// Whether a load of a sequence with a positive taxid can write a text or throw in this run
     /// (`shared::TaxdbRun::loads_write_texts`).
     pub(super) fn loads_write_texts(&self) -> bool {
@@ -1940,13 +1952,15 @@ impl BlastnDatabase {
     /// first read of such a header goes to the posts of `reads` (the batch's reader messages and
     /// request posts, before its prefetch), also where the read fails after it
     /// (`shared::Utf8Read::of_read`), then NCBI's posts of the titles that its Seq-aligns read
-    /// (`shared::batch_title_posts`, or those before a failed read,
+    /// and, where its prefetch loads the subjects (`prefetch`: `shared::TitleReads::Prefetched`),
+    /// those of the loads (`shared::batch_title_posts`, or those before a failed read,
     /// `blastinput::app::ErrorAfterBatchReports::title_posts`). The error is `read_titles`'.
     pub(super) fn batch_titles(
         &self,
         fetched: Option<crate::seqdb::SeqLocation>,
         hit_lists: &mut [Option<BlastnHitList>],
         (titles, posts): (&mut DatabaseTitles, &mut crate::report::diag_log::Posts),
+        prefetch: bool,
     ) -> Result<()> {
         let aligned = drop_unaligned(self, hit_lists);
         let earlier = shared::EarlierUtf8::of_batch(0, fetched, aligned);
@@ -1980,6 +1994,7 @@ impl BlastnDatabase {
             &self.db,
             aligned,
             warning.is_some(),
+            prefetch.then_some(&self.taxdb),
             self.program,
         )?);
         Ok(())
@@ -2048,9 +2063,13 @@ pub(super) fn read_titles(
 
 /// What the reports `output_formats` show of a reported sequence with parsed Seq-ids
 /// (`reported_subjects`); outfmt 13 to 16 and the tabular reports of taxonomy fields write its
-/// taxids; the first format's batches prefetch the subjects.
+/// taxids; the first format's batches prefetch the subjects. It reads `PRE_FETCH_SEQS_LIMIT` once
+/// (`shared::prefetch_seqs_limit`); the run makes it once and hands it to its batches
+/// (`ReportSubjects::parsed`; review 3 of line RG-KB item 9b-2, R3-L2).
 pub(super) fn parsed_shown(output_formats: &[BlastnOutputFormat]) -> ParsedShown {
     let pairwise = output_formats.iter().any(|format| format.is_pairwise());
+    let limit = shared::prefetch_seqs_limit();
+    let prefetch = prefetch_format(output_formats);
     ParsedShown {
         holder_tables: shared::HolderTables::of(
             crate::blastinput::app::Program::Blastn,
@@ -2088,15 +2107,16 @@ pub(super) fn parsed_shown(output_formats: &[BlastnOutputFormat]) -> ParsedShown
             .fold(PrintedIds::default(), |words, format| {
                 words.or(PrintedIds::of(format.tabular_spec()))
             }),
-        prefetched: output_formats
-            .first()
-            .is_some_and(|format| format.prefetches_subjects())
-            && !shared::prefetch_always_off(prefetch_format(output_formats)),
+        // `prefetch` is the first format's (`BlastnOutputFormat::prefetches_subjects`).
+        prefetched: !output_formats.is_empty()
+            && shared::prefetches_subjects_at(Some(prefetch), limit)
+            && !shared::prefetch_always_off_at(prefetch, limit),
         titles: shared::TitleReads::of_outfmts(
             crate::report::archive::options::RequestKind::Blastn,
             output_formats
                 .iter()
                 .map(|format| format.report_format() as i32),
+            limit,
         ),
     }
 }
@@ -2116,7 +2136,8 @@ pub(super) fn prefetch_format(output_formats: &[BlastnOutputFormat]) -> shared::
 /// for each subject of an ungapped one (`shared::subject_seq_aligns`).
 /// The query batches of a call before a batch's prefetch that the loop holds
 /// (`shared::LoadedBefore`, read by `BlastnDatabase::loaded_subjects`): their final hit lists by
-/// query (`hits`), the queries of each batch (`spans`; those past `hits` are not held), and which
+/// query (`hits`), the queries of each batch (`spans`; those past `hits` are not held), the
+/// `PRE_FETCH_SEQS_LIMIT` read where it is made (`limit`, `shared::prefetch_seqs_limit`), and which
 /// rows of the first format read a subject where a batch's prefetch is off (`rows`).
 pub(super) type LoadedBefore<'a> = shared::LoadedBefore<'a, Option<BlastnHitList>>;
 

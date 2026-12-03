@@ -1755,11 +1755,11 @@ fn the_record_before_a_stop_holds_only_what_ncbis_reports_and_prefetches_loaded(
             hits: std::slice::from_ref(query),
             spans: &[0..1],
             format: PrefetchFormat::of(6, false),
+            limit,
             rows: Every,
             cuts,
         }
-        .subjects_at(
-            limit,
+        .subjects(
             |hits, span| hits.get(span),
             |_, hits| hits.iter().map(|query| query.traceback.len()).sum(),
             |_, hits, loads| {
@@ -5093,6 +5093,97 @@ fn one_by_one_query_reads_stops_at_throw_and_collapses_joined_copies() {
     );
 }
 
+// Review 4 of line RG-KB item 9b-2, R4-N2: NCBI's taxonomy cache is a volume's (`m_TaxCache`, cited
+// at `SlotHolds::walk`), so the model of the prefetch loads' lookups
+// (`TaxdbRun::title_loads_write_texts`) trusts the slot of the offset error's taxid that a load
+// before filled only in a volume where no other taxid of the volume takes that slot, and it finds
+// every such volume (`taxonomy_cache_collisions`), not only the first.
+#[test]
+fn a_volume_where_another_taxid_takes_the_offset_taxids_slot_never_keeps_it() {
+    // The volumes tc_h1 (99990: a clean title, then one that posts), tc_h3 (99990 and 100246, one
+    // slot) and its copy tc_h3b, in the order of their names (as NCBI opens an alias's volumes),
+    // with the taxonomy database whose last entry, 99990, begins past the end of taxdb.btd (its
+    // lookup writes the offset error).
+    let dir = TempDir::unique("collision-volumes");
+    let tchar = root().join("db_search/tchar");
+    for (from, to) in [
+        ("tc_h3_p", "tc_h3_p"),
+        ("tc_h1_p", "tc_h1_p"),
+        ("tc_h3_p", "tc_h3b_p"),
+    ] {
+        for extension in ["phr", "pin", "psq"] {
+            std::fs::copy(
+                tchar.join(format!("{from}.{extension}")),
+                dir.join(format!("{to}.{extension}")),
+            )
+            .unwrap();
+        }
+    }
+    std::fs::write(
+        dir.join("tc_h313_p.pal"),
+        "TITLE tc h3 h1 h3b alias\nDBLIST tc_h3_p tc_h1_p tc_h3b_p\n",
+    )
+    .unwrap();
+    let cwd = empty_cwd("collision-volumes");
+    let taxdb = variant("offset_last_past_end");
+    let search = SearchPath::new(&cwd, Some(taxdb.as_os_str()), None);
+    let path = dir.join("tc_h313_p");
+    let db = SeqDb::open_in(path.to_str().unwrap().as_bytes(), SeqType::Protein, &search).unwrap();
+    assert_eq!(db.num_seqs(), 6);
+    let run = TaxdbRun::default();
+    assert_eq!(
+        (0..3)
+            .map(|volume| db.volume_index(2 * volume).unwrap())
+            .collect::<Vec<_>>(),
+        [0, 1, 2]
+    );
+    assert!(!run.collision_volume(&db, 0));
+    assert!(run.collision_volume(&db, 1));
+    assert!(run.collision_volume(&db, 2));
+    // No load looked 99990 up in tc_h1 yet: the load of its title that posts writes the error.
+    assert!(run.title_loads_write_texts(&db, [1]));
+    // A batch's prefetch loads every subject, each volume's 99990 among them.
+    run.note_title_loads(&db, 0..6);
+    // tc_h1's slot holds 99990 from then on; in either copy of tc_h3, 100246 takes it.
+    assert!(!run.title_loads_write_texts(&db, [0, 1]));
+    assert!(run.title_loads_write_texts(&db, [2]));
+    assert!(run.title_loads_write_texts(&db, [4]));
+}
+
+// The merge of dev d43d28c439 (line DBID item pcnc) into line RG-KB item 9b-2: the check of a
+// batch's prefetch loads among the posts of their titles (`TaxdbRun::title_loads_write_texts`)
+// asks the one rule of a fault where `taxdb.btd` is mapped as a null pointer
+// (`TaxdbRun::load_faults`): a lookup faults only where it reads a record, so a load of a taxid
+// whose record is empty writes nothing there.
+#[test]
+fn a_prefetch_load_on_an_empty_btd_faults_only_where_its_lookup_reads_a_record() {
+    // tc_tax_p: the subjects of tc, each with taxid 9606.
+    let cwd = empty_cwd("title-load-faults");
+    // `btd_empty`: the record of 9606 has a positive size in a `taxdb.btd` of no byte (a read).
+    let db = db_search("tchar/tc_tax_p", Some(&variant("btd_empty")), &cwd);
+    let run = TaxdbRun::default();
+    assert!(run.prefetch_texts(&db).maps_null);
+    assert!(run.load_faults(&db, &[9606]));
+    run.note_title_loads(&db, [0]);
+    assert!(run.title_loads_write_texts(&db, [1]));
+    // `taxdb.bti` of `offsets_equal`, whose record of 9606 is empty (no read), with a
+    // `taxdb.btd` of no byte: after a batch whose load opened the database, a later batch's load
+    // of 9606 writes nothing.
+    let dir = TempDir::unique("title-load-faults-taxdb");
+    std::fs::copy(
+        variant("offsets_equal").join("taxdb.bti"),
+        dir.join("taxdb.bti"),
+    )
+    .unwrap();
+    std::fs::write(dir.join("taxdb.btd"), b"").unwrap();
+    let db = db_search("tchar/tc_tax_p", Some(&dir), &cwd);
+    let run = TaxdbRun::default();
+    assert!(run.prefetch_texts(&db).maps_null);
+    assert!(!run.load_faults(&db, &[9606]));
+    run.note_title_loads(&db, [0]);
+    assert!(!run.title_loads_write_texts(&db, [1]));
+}
+
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297 (cited at
 // `ParsedSubject::hidden_by_query`)
 /// Line RG item X7-2a-2, step 0: a subject that the scope of its report's batch finds as a query
@@ -5556,12 +5647,14 @@ fn a_holder_whose_lookup_reads_no_record_of_an_empty_btd_is_answered() {
     let texts = LookupTexts::of(&db);
     assert!(!texts.unknown && run.prefetch_texts(&db).maps_null);
     assert!(run.cache_collision(&db).is_none());
+    // The one rule of a fault (`TaxdbRun::load_faults`), which the record of the lookups does not
+    // change.
+    assert!(!run.load_faults(&db, &[9606]));
+    assert!(!run.load_faults(&db, &[99990]));
+    assert!(!run.load_faults(&db, &[777, 9606, 99990]));
+    assert!(run.load_faults(&db, &[10090]));
+    assert!(run.load_faults(&db, &[9606, 10090]));
     for lookups in [PrefetchLookups::unknown(&run), PrefetchLookups::now(&run)] {
-        assert!(!lookups.load_faults(&db, &[9606]));
-        assert!(!lookups.load_faults(&db, &[99990]));
-        assert!(!lookups.load_faults(&db, &[777, 9606, 99990]));
-        assert!(lookups.load_faults(&db, &[10090]));
-        assert!(lookups.load_faults(&db, &[9606, 10090]));
         assert!(!lookups.differ(&db, texts, [(0, &[777]), (0, &[9606])]));
         // 99990 is the offset error's taxid: `differ` is true by the offset error's rule (written
         // once per volume), not by a fault.

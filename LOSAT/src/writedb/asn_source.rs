@@ -101,8 +101,16 @@ impl<'a> AsnStream<'a> {
     pub(crate) fn new(input: &'a mut dyn Read, format: AsnFormat) -> Self {
         let src = StreamSource::new(input, &[]);
         match format {
-            AsnFormat::Text => AsnStream::Text(ObjectStream::text(src, Names::BIOSEQ)),
-            AsnFormat::Binary => AsnStream::Binary(ObjectStream::binary(src, Names::BIOSEQ)),
+            AsnFormat::Text => {
+                let mut stream = ObjectStream::text(src, Names::BIOSEQ);
+                stream.track_autodef();
+                AsnStream::Text(stream)
+            }
+            AsnFormat::Binary => {
+                let mut stream = ObjectStream::binary(src, Names::BIOSEQ);
+                stream.track_autodef();
+                AsnStream::Binary(stream)
+            }
         }
     }
 
@@ -132,9 +140,9 @@ impl<'a> AsnStream<'a> {
         } else {
             named::SEQ_ENTRY
         };
-        let (result, posts) = match self {
-            AsnStream::Text(stream) => stream.read_object(root),
-            AsnStream::Binary(stream) => stream.read_object(root),
+        let ((result, posts), saw_autodef) = match self {
+            AsnStream::Text(stream) => (stream.read_object(root), stream.saw_autodef()),
+            AsnStream::Binary(stream) => (stream.read_object(root), stream.saw_autodef()),
         };
         write_serial_posts(posts, warn, utf8_once);
         let value = match result {
@@ -147,7 +155,7 @@ impl<'a> AsnStream<'a> {
             Err(ReadError::Std(what)) => return Err(WriteDbError::Std(what.to_string())),
             Err(ReadError::Unsupported(what)) => return Err(WriteDbError::Unsupported(what)),
         };
-        SeqEntrySource::from_root(value, is_set, skip_unver, warn).map(Some)
+        SeqEntrySource::from_root(value, is_set, skip_unver, saw_autodef, warn).map(Some)
     }
 }
 
@@ -219,15 +227,7 @@ impl AsnBioseq {
 #[derive(Debug)]
 struct SetNode {
     parent: Option<usize>,
-    class: i32,
     descr: Vec<Value>,
-}
-
-/// Owner of one `Seq-annot` list collected during `collect_tree` and drained into
-/// [`TseFeatureIndex`] immediately after the tree walk (before `build_indices`).
-enum AnnotOwner {
-    Bioseq(usize),
-    Set(usize),
 }
 
 /// One `Bioseq` discovered during the depth-first pre-order walk of a top-level `Seq-entry`.
@@ -256,6 +256,7 @@ impl SeqEntrySource {
         root: Value,
         is_set: bool,
         skip_unver: bool,
+        saw_autodef: bool,
         warn: Warn<'_>,
     ) -> Result<Self, WriteDbError> {
         let ty = if is_set {
@@ -268,24 +269,26 @@ impl SeqEntrySource {
         let mut sets = Vec::new();
         let mut bioseqs = Vec::new();
         let mut features = need_features.then(|| Box::new(TseFeatureIndex::default()));
-        let mut annots = Vec::new();
-        let (segset_master, has_autodef) = collect_tree(
-            root,
-            is_set,
-            skip_unver,
-            &mut sets,
-            &mut bioseqs,
-            features.as_deref_mut(),
-            need_features.then_some(&mut annots),
-        );
+        let segset_master = if need_features && saw_autodef {
+            collect_tree_autodef(
+                root,
+                is_set,
+                skip_unver,
+                &mut sets,
+                &mut bioseqs,
+                features.as_deref_mut(),
+            )
+        } else {
+            collect_tree::<false>(
+                root,
+                is_set,
+                skip_unver,
+                &mut sets,
+                &mut bioseqs,
+                features.as_deref_mut(),
+            )
+        };
         if let Some(features) = features.as_deref_mut() {
-            if has_autodef {
-                populate_autodef_features(features, &sets, &bioseqs, annots);
-            } else {
-                for (_, annot_val) in annots {
-                    features.scan_annots(&annot_val);
-                }
-            }
             populate_bioseq_ids(&bioseqs, features);
             if let Some(master) = segset_master {
                 features.note_segset_master(master);
@@ -602,49 +605,29 @@ fn bioseq_needs_feature_index(bio: &Value, anc_has_source: bool) -> bool {
     first_title_nonempty != Some(true)
 }
 
-/// Cold path that populates `CAutoDef` metadata and annotations when `collect_tree` saw an
-/// `AutodefOptions` `User-object` anywhere in the entry.
+/// Cold path for entries carrying an `AutodefOptions` descriptor: enables `AutoDefTseData`
+/// capture during the single `collect_tree` walk without adding work to non-AutoDef entries.
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3974-3991
 #[cold]
 #[inline(never)]
-fn populate_autodef_features(
-    features: &mut TseFeatureIndex,
-    sets: &[SetNode],
-    bioseqs: &[BioseqSlot],
-    annots: Vec<(AnnotOwner, Value)>,
-) {
-    features.enable_autodef();
-    for set in sets {
-        features.record_autodef_set(set.parent, set.class);
+fn collect_tree_autodef(
+    root: Value,
+    is_set: bool,
+    skip_unver: bool,
+    sets: &mut Vec<SetNode>,
+    bioseqs: &mut Vec<BioseqSlot>,
+    mut features: Option<&mut TseFeatureIndex>,
+) -> Option<usize> {
+    if let Some(features) = features.as_deref_mut() {
+        features.enable_autodef();
     }
-    for (bio_idx, slot) in bioseqs.iter().enumerate() {
-        let inst_repr = match slot.inst.member(member::seq_inst::REPR.index()) {
-            Some(Value::Enum(r)) => *r,
-            _ => 0,
-        };
-        let inst_len = match slot.inst.member(member::seq_inst::LENGTH.index()) {
-            Some(Value::Int(n)) => *n as u64,
-            _ => 0,
-        };
-        features.record_autodef_bioseq(bio_idx, slot.parent_set, inst_repr, inst_len);
-    }
-    for (owner, annot_val) in annots {
-        features.scan_annots(&annot_val);
-        match owner {
-            AnnotOwner::Bioseq(bio_idx) => {
-                features.scan_autodef_annots(&annot_val, Some(bio_idx), None);
-            }
-            AnnotOwner::Set(set_idx) => {
-                features.scan_autodef_annots(&annot_val, None, Some(set_idx));
-            }
-        }
-    }
+    collect_tree::<true>(root, is_set, skip_unver, sets, bioseqs, features)
 }
 
 /// Walks a parsed `Seq-entry` or `Bioseq-set` iteratively (no recursion) to collect all Bioseqs,
-/// ancestor descriptor chains, `Unverified` flags, and (when `annots` is `Some`) deferred
-/// `Seq-annot` values plus whether any descriptor carries `AutodefOptions`.
+/// ancestor descriptor chains, `Unverified` flags, and (when `features` is `Some`) compact TSE
+/// defline features.
 ///
 /// NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:466-496
 ///
@@ -653,15 +636,14 @@ fn populate_autodef_features(
 /// a set.
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/tse_info.cpp:782-800
-fn collect_tree(
+fn collect_tree<const HAS_AUTODEF: bool>(
     root: Value,
     is_set: bool,
     skip_unver: bool,
     sets: &mut Vec<SetNode>,
     bioseqs: &mut Vec<BioseqSlot>,
     mut features: Option<&mut TseFeatureIndex>,
-    mut annots: Option<&mut Vec<(AnnotOwner, Value)>>,
-) -> (Option<usize>, bool) {
+) -> Option<usize> {
     /// Where an entry is on the first entries from the top (`GetSegSetMaster`).
     #[derive(Clone, Copy, PartialEq)]
     enum Chain {
@@ -686,9 +668,7 @@ fn collect_tree(
     // `CBioseq_set::eClass_segset`.
     const SEGSET: i32 = 2;
 
-    let need_features = annots.is_some();
     let mut segset_master = None;
-    let mut has_autodef = false;
     let mut stack = vec![if is_set {
         Work::Set {
             val: root,
@@ -721,24 +701,19 @@ fn collect_tree(
                     let mut bio = inner;
                     let ids = extract_bioseq_ids(bio.take_member(member::bioseq::ID.index()));
                     let descr = extract_descr_list(bio.take_member(member::bioseq::DESCR.index()));
-                    let bio_idx = bioseqs.len();
-                    if let Some(annots) = annots.as_deref_mut() {
-                        if let Some(annot_val) = bio.take_member(member::bioseq::ANNOT.index()) {
-                            annots.push((AnnotOwner::Bioseq(bio_idx), annot_val));
+                    if let Some(features) = features.as_deref_mut() {
+                        if let Some(annot_val) = bio.member(member::bioseq::ANNOT.index()) {
+                            features.scan_annots(annot_val);
+                            if HAS_AUTODEF {
+                                features.scan_autodef_annots(annot_val, Some(bioseqs.len()), None);
+                            }
                         }
                     }
-                    let check_unver = skip_unver && !inherited_unver;
-                    let check_autodef = need_features && !has_autodef;
-                    let own_unver = if check_unver || check_autodef {
-                        let (u, a) = scan_node_descr(&descr, check_unver, check_autodef);
-                        has_autodef |= a;
-                        u
-                    } else {
-                        false
-                    };
+                    let own_unver = skip_unver && !inherited_unver && is_unverified_descr(&descr);
                     let inst = bio
                         .take_member(member::bioseq::INST.index())
                         .unwrap_or(Value::Null);
+                    let bio_idx = bioseqs.len();
                     if chain == Chain::SegsetFirst {
                         segset_master = Some(bio_idx);
                     }
@@ -748,6 +723,18 @@ fn collect_tree(
                             _ => None,
                         };
                         features.record_bioseq(bio_idx, inst_len, &inst);
+                        if HAS_AUTODEF {
+                            let inst_repr = match inst.member(member::seq_inst::REPR.index()) {
+                                Some(Value::Enum(r)) => *r,
+                                _ => 0,
+                            };
+                            features.record_autodef_bioseq(
+                                bio_idx,
+                                parent_set,
+                                inst_repr,
+                                inst_len.unwrap_or(0),
+                            );
+                        }
                     }
                     bioseqs.push(BioseqSlot {
                         parent_set,
@@ -780,26 +767,24 @@ fn collect_tree(
                     _ => 0,
                 };
                 let descr = extract_descr_list(val.take_member(member::bioseq_set::DESCR.index()));
-                let set_idx = sets.len();
-                if let Some(annots) = annots.as_deref_mut() {
-                    if let Some(annot_val) = val.take_member(member::bioseq_set::ANNOT.index()) {
-                        annots.push((AnnotOwner::Set(set_idx), annot_val));
+                if let Some(features) = features.as_deref_mut() {
+                    if HAS_AUTODEF {
+                        features.record_autodef_set(parent_set, class);
+                    }
+                    if let Some(annot_val) = val.member(member::bioseq_set::ANNOT.index()) {
+                        features.scan_annots(annot_val);
+                        if HAS_AUTODEF {
+                            features.scan_autodef_annots(annot_val, None, Some(sets.len()));
+                        }
                     }
                 }
                 // `CBioseq_set::eClass_nuc_prot` (1): Unverified on a nuc-prot set marks all
                 // Bioseqs beneath it (makeblastdb.cpp:474-480).
-                let check_unver = skip_unver && !inherited_unver && class == 1;
-                let check_autodef = need_features && !has_autodef;
-                let nuc_prot_unver = if check_unver || check_autodef {
-                    let (u, a) = scan_node_descr(&descr, check_unver, check_autodef);
-                    has_autodef |= a;
-                    u
-                } else {
-                    false
-                };
+                let nuc_prot_unver =
+                    skip_unver && !inherited_unver && class == 1 && is_unverified_descr(&descr);
+                let set_idx = sets.len();
                 sets.push(SetNode {
                     parent: parent_set,
-                    class,
                     descr,
                 });
                 let first_chain = match chain {
@@ -822,7 +807,7 @@ fn collect_tree(
             }
         }
     }
-    (segset_master, has_autodef)
+    segset_master
 }
 
 /// How LOSAT's refusals of the object manager's step, and of an element stated as NULL that
@@ -927,6 +912,7 @@ impl PhaseI {
     }
 }
 
+#[inline(always)]
 fn extract_bioseq_ids(val: Option<Value>) -> Vec<ParsedSeqId> {
     let Some(items) = take_list(val) else {
         return Vec::new();
@@ -948,44 +934,18 @@ fn extract_descr_list(val: Option<Value>) -> Vec<Value> {
     take_list(val).unwrap_or_default()
 }
 
-/// Scans one node's `Seq-descr` list for `CSeqEntrySource::IsUnverified` (`"Unverified"`,
-/// case-insensitive) and/or `AutodefOptions` (case-insensitive) in a single pass.
+/// `CSeqEntrySource::IsUnverified`: whether `descr` holds a `User-object` whose `type` is a
+/// string matching `"Unverified"` without ASCII case.
 ///
 /// NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:413-435
-/// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3974-3991
-fn scan_node_descr(descr: &[Value], check_unver: bool, check_autodef: bool) -> (bool, bool) {
-    let mut unver = false;
-    let mut autodef = false;
-    for desc in descr {
-        let Value::Choice(c, inner) = desc else {
-            continue;
-        };
-        if usize::from(*c) != member::seqdesc::USER.index() {
-            continue;
-        }
-        let Some(name) = inner
-            .member(member::user_object::TYPE.index())
+fn is_unverified_descr(descr: &[Value]) -> bool {
+    descr.iter().any(|desc| {
+        as_choice(desc)
+            .filter(|(c, _)| *c == member::seqdesc::USER.index())
+            .and_then(|(_, inner)| inner.member(member::user_object::TYPE.index()))
             .and_then(object_id_str)
-        else {
-            continue;
-        };
-        if check_unver && !unver && name.len() == 10 && name.eq_ignore_ascii_case(b"Unverified") {
-            unver = true;
-            if !check_autodef || autodef {
-                break;
-            }
-        } else if check_autodef
-            && !autodef
-            && name.len() == 14
-            && name.eq_ignore_ascii_case(b"AutodefOptions")
-        {
-            autodef = true;
-            if !check_unver || unver {
-                break;
-            }
-        }
-    }
-    (unver, autodef)
+            .is_some_and(|name| name.eq_ignore_ascii_case(b"Unverified"))
+    })
 }
 
 /// Populates `features.id_to_bioseq` (and `features.interner` for `Giim` handles) from all Bioseqs

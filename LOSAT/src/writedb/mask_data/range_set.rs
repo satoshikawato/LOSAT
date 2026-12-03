@@ -738,32 +738,31 @@ fn add_locs(tree: &mut GiimTree, l1: &Loc, l2: &Loc) -> Loc {
             } else {
                 sort_ranges(ranges, reverse);
                 let id = id_index[index];
-                let mut push = |rg: Range| {
-                    pushed.push(if rg.is_whole() {
-                        Part {
-                            id,
-                            range: Some(Range::WHOLE),
-                            reverse: false,
-                        }
-                    } else if rg.is_empty() {
-                        Part {
-                            id,
-                            range: None,
-                            reverse: false,
-                        }
-                    } else {
-                        Part {
-                            id,
-                            range: Some(rg),
-                            reverse,
-                        }
-                    });
-                };
                 merge_sorted_ranges::<(), true, false>(
                     ranges.iter().map(|&rg| (rg, ())),
                     reverse,
                     |_, _, _, _, _| {},
-                    |rg, ()| push(rg),
+                    |rg, ()| {
+                        pushed.push(if rg.is_whole() {
+                            Part {
+                                id,
+                                range: Some(Range::WHOLE),
+                                reverse: false,
+                            }
+                        } else if rg.is_empty() {
+                            Part {
+                                id,
+                                range: None,
+                                reverse: false,
+                            }
+                        } else {
+                            Part {
+                                id,
+                                range: Some(rg),
+                                reverse,
+                            }
+                        });
+                    },
                 );
             }
             written.push((index, pushed));

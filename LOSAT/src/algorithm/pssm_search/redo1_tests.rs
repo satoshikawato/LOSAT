@@ -78,19 +78,23 @@ fn the_preliminary_near_identical_test_is_ncbis() {
 #[test]
 fn a_raw_list_keeps_the_scaled_score_and_a_bit_score_of_0() {
     use super::Kept;
-    assert_eq!(Kept::Normalized.score(880, 32.0), 28);
-    assert_eq!(Kept::Raw.score(880, 32.0), 880);
-    assert_eq!(Kept::Raw.bit_score(880, 0.267, -3.34, 32.0), 0.0);
-    let bits = Kept::Normalized.bit_score(28, 0.267 / 32.0, -3.34, 32.0);
+    assert_eq!(Kept::Normalized.score(880), 28);
+    assert_eq!(Kept::Raw.score(880), 880);
+    assert_eq!(Kept::Raw.bit_score(880, 0.267, -3.34), 0.0);
+    let bits = Kept::Normalized.bit_score(28, 0.267 / 32.0, -3.34);
     assert_eq!(
         bits,
         (28.0 * (0.267 / 32.0) * 32.0 - -3.34) / std::f64::consts::LN_2
     );
     // psiblast's Smith-Waterman redo at `-comp_based_stats 0` runs at the scale 1
-    // (`RedoScale::UNADJUSTED`): the score is the redo's and the bit score is unscaled.
-    assert_eq!(Kept::Normalized.score(28, 1.0), 28);
+    // (`smith_waterman::RedoScale::UNADJUSTED`): the score is the redo's and the bit score is
+    // unscaled.
+    assert_eq!(Kept::Normalized.score_at(880, 32.0), 28);
+    assert_eq!(Kept::Raw.score_at(880, 32.0), 880);
+    assert_eq!(Kept::Raw.bit_score_at(880, 0.267, -3.34, 32.0), 0.0);
+    assert_eq!(Kept::Normalized.score_at(28, 1.0), 28);
     assert_eq!(
-        Kept::Normalized.bit_score(28, 0.267, -3.34, 1.0),
+        Kept::Normalized.bit_score_at(28, 0.267, -3.34, 1.0),
         (28.0 * 0.267 - -3.34) / std::f64::consts::LN_2
     );
 }

@@ -593,12 +593,13 @@ pub(super) fn pssm_traceback(
         .sum_stats
         .then(|| psi_link_context(&karlin, &contexts[0], &search_spaces[0]));
     // The redo runs with composition-based statistics or with `-use_sw_tback` (then also at
-    // `-comp_based_stats 0`), at the scale that composition-based statistics decide.
+    // `-comp_based_stats 0`). `-use_sw_tback` goes to its own `pssm_redo_sw` so that the default
+    // `pssm_redo` keeps its exact types, closure count and machine code.
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1486-1487
-    let scale = redo1::RedoScale::of(
-        args.comp_based_stats.mode != BlastpCompositionMode::NoCompositionBasedStats,
-    );
-    if scale.compo_adjust || args.use_sw_tback {
+    if args.use_sw_tback {
+        let scale = redo1::smith_waterman::RedoScale::of(
+            args.comp_based_stats.mode != BlastpCompositionMode::NoCompositionBasedStats,
+        );
         let link = link_context.map(|context| {
             let (_, cutoff_score_min) = psi_hit_cutoffs(
                 args,
@@ -608,9 +609,9 @@ pub(super) fn pssm_traceback(
                 cutoff_subject_length,
                 prelim_evalue,
             );
-            redo1::RedoLink::new(cutoff_score_min, context, scale)
+            redo1::RedoLink::new_with_scale(cutoff_score_min, context, scale)
         });
-        return pssm_redo(
+        return pssm_redo_sw(
             args,
             psi,
             &contexts[0],
@@ -625,6 +626,36 @@ pub(super) fn pssm_traceback(
             compact_hit_lists,
             fetch_excluded,
             fetch_notes,
+        )
+        .map(seqalign_scores_of_lists);
+    }
+    if args.comp_based_stats.mode != BlastpCompositionMode::NoCompositionBasedStats {
+        let link = link_context.map(|context| {
+            let (_, cutoff_score_min) = psi_hit_cutoffs(
+                args,
+                contexts,
+                &karlin,
+                &stats,
+                cutoff_subject_length,
+                prelim_evalue,
+            );
+            redo1::RedoLink::new(cutoff_score_min, context)
+        });
+        let redone =
+            |heaps: &[crate::algorithm::blastp::hsp::BlastCompoHeap]| fetch_notes.pssm_redo(heaps);
+        return pssm_redo(
+            args,
+            psi,
+            &contexts[0],
+            subjects,
+            gapped_params,
+            &karlin,
+            x_drop_final,
+            stats,
+            link,
+            preliminary_hit_lists,
+            compact_hit_lists,
+            &redone,
         )
         .map(seqalign_scores_of_lists);
     }
@@ -668,17 +699,14 @@ fn seqalign_scores_of_lists(mut lists: Vec<Option<BlastpHitList>>) -> Vec<Option
     lists
 }
 
-/// The position-based redo of a PSSM search (`pssm_search::redo1`: modes 1 to 3, and with
-/// `-use_sw_tback` mode 0): the matrix information of the PSSM (`PosMatrixInfo`, built at `scale`
-/// when a preliminary list is there to redo), then the redo of every list.
+/// The position-based redo of a PSSM search (`pssm_search::redo1`, modes 1 to 3): the matrix
+/// information of the PSSM (`PosMatrixInfo`, built when a preliminary list is there to redo),
+/// then the redo of every list.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1486-1497
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3254-3258
 /// The copy's matrix information reads its frequency ratios (zero where the PSSM has none: then
-/// every column takes the matrix's), its ideal block and `kbp_gap_std[0]`'s K. Without
-/// composition-based statistics the scale is 1 (`RedoScale::UNADJUSTED`), and the matrix
-/// information is still made at it (`s_ScalePosMatrix` with a factor of 1, which recomputes the
-/// gapped K and logK).
+/// every column takes the matrix's), its ideal block and `kbp_gap_std[0]`'s K.
 #[cold]
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
@@ -691,7 +719,94 @@ fn pssm_redo(
     karlin: &PsiKarlin,
     x_drop_final: i32,
     stats: EvalueStats<'_>,
-    scale: redo1::RedoScale,
+    link: Option<redo1::RedoLink>,
+    preliminary_hit_lists: &mut [Option<BlastpHitList>],
+    compact_hit_lists: &mut [Option<BlastpHitList<XPrelimHsp>>],
+    redone: &dyn Fn(&[crate::algorithm::blastp::hsp::BlastCompoHeap]) -> anyhow::Result<()>,
+) -> Result<Vec<Option<BlastpHitList>>> {
+    let has_lists = preliminary_hit_lists
+        .iter()
+        .zip(compact_hit_lists.iter())
+        .any(|(full, compact)| {
+            full.as_ref().is_some_and(|list| list.hsplist_count > 0)
+                || compact.as_ref().is_some_and(|list| list.hsplist_count > 0)
+        });
+    if !has_lists {
+        return Ok(preliminary_hit_lists.iter().map(|_| None).collect());
+    }
+    let sbp = crate::algorithm::pssm_search::in_pssm::score_block(
+        args.scoring.matrix,
+        crate::core::psi::KarlinBlk {
+            lambda: gapped_params.lambda,
+            k: gapped_params.k,
+            h: gapped_params.h,
+        },
+    )?;
+    let query = &context.aa_seq[1..context.aa_seq.len() - 1];
+    let zero_ratios;
+    let freq_ratios: &[[f64; crate::core::blast_util::BLASTAA_SIZE]] = if psi.freq_ratios.is_empty()
+    {
+        zero_ratios = vec![[0.0; crate::core::blast_util::BLASTAA_SIZE]; query.len()];
+        &zero_ratios
+    } else {
+        &psi.freq_ratios
+    };
+    let kbp_psi = crate::core::psi::KarlinBlk {
+        lambda: karlin.ungapped.lambda,
+        k: karlin.ungapped.k,
+        h: karlin.ungapped.h,
+    };
+    let Some(info) = PosMatrixInfo::new(query, freq_ratios, &sbp, redo1::SCALING_FACTOR, kbp_psi)
+    else {
+        anyhow::bail!(
+            "a PSSM whose position-based scaling for the composition-based statistics gives no Karlin-Altschul parameters (NCBI BLAST+ 2.17.0 goes on with a Lambda of -1) is not supported by LOSAT's {}",
+            args.app.name()
+        );
+    };
+    redo1::PssmRedo1 {
+        pssm: &psi.pssm,
+        info: &info,
+        context,
+        subjects,
+        gap_open: args.scoring.gap_open,
+        gap_extend: args.scoring.gap_extend,
+        matrix: args.scoring.matrix,
+        karlin: &karlin.gapped,
+        x_drop_final,
+        x_drop_final_bits: args.x_drop_final_bits,
+        stats,
+        expect_value: args.evalue,
+        hitlist_size: args.traceback_hitlist_size(),
+        inclusion_ethresh: args.inclusion_ethresh,
+        link,
+        redone,
+    }
+    .run(preliminary_hit_lists, compact_hit_lists)
+}
+
+/// The position-based Smith-Waterman redo of a PSSM search (`-use_sw_tback`, modes 0 to 3;
+/// `pssm_search::redo1::smith_waterman::PssmSwRedo`): the matrix information of the PSSM
+/// (`PosMatrixInfo`, built at `scale` when a preliminary list is there to redo), then the
+/// Smith-Waterman redo of every list.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1486-1497
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3254-3258
+/// Without composition-based statistics the scale is 1 (`RedoScale::UNADJUSTED`), and the matrix
+/// information is still made at it (`s_ScalePosMatrix` with a factor of 1, which recomputes the
+/// gapped K and logK).
+#[cold]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn pssm_redo_sw(
+    args: &ResolvedBlastpArgs,
+    psi: &PsiSearch,
+    context: &QueryContext,
+    subjects: XRedoSubjects<'_>,
+    gapped_params: &KarlinParams,
+    karlin: &PsiKarlin,
+    x_drop_final: i32,
+    stats: EvalueStats<'_>,
+    scale: redo1::smith_waterman::RedoScale,
     link: Option<redo1::RedoLink>,
     preliminary_hit_lists: &mut [Option<BlastpHitList>],
     compact_hit_lists: &mut [Option<BlastpHitList<XPrelimHsp>>],
@@ -760,30 +875,32 @@ fn pssm_redo(
     let on_list_without_hsps = |heaps: &[crate::algorithm::blastp::hsp::BlastCompoHeap]| {
         fetch_notes.pssm_list_without_hsps(heaps, args.evalue)
     };
-    redo1::PssmRedo1 {
-        pssm: &psi.pssm,
-        info: &info,
-        context,
-        subjects,
-        gap_open: args.scoring.gap_open,
-        gap_extend: args.scoring.gap_extend,
-        matrix: args.scoring.matrix,
-        karlin: &karlin.gapped,
-        x_drop_final,
-        x_drop_final_bits: args.x_drop_final_bits,
-        stats,
-        expect_value: args.evalue,
-        hitlist_size: args.traceback_hitlist_size(),
-        inclusion_ethresh: args.inclusion_ethresh,
-        link,
-        redone: &redone,
+    redo1::smith_waterman::PssmSwRedo {
+        redo: redo1::PssmRedo1 {
+            pssm: &psi.pssm,
+            info: &info,
+            context,
+            subjects,
+            gap_open: args.scoring.gap_open,
+            gap_extend: args.scoring.gap_extend,
+            matrix: args.scoring.matrix,
+            karlin: &karlin.gapped,
+            x_drop_final,
+            x_drop_final_bits: args.x_drop_final_bits,
+            stats,
+            expect_value: args.evalue,
+            hitlist_size: args.traceback_hitlist_size(),
+            inclusion_ethresh: args.inclusion_ethresh,
+            link,
+            redone: &redone,
+        },
         scale,
-        sw: args.use_sw_tback.then_some(redo1::PssmSwOptions {
+        sw: redo1::smith_waterman::PssmSwOptions {
             on_query_done: &on_query_done,
             on_batch_failed: &on_batch_failed,
             on_endless: &on_endless,
             on_list_without_hsps: &on_list_without_hsps,
-        }),
+        },
     }
     .run(preliminary_hit_lists, compact_hit_lists)
 }

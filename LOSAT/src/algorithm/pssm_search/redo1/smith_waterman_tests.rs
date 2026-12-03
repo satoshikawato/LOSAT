@@ -2,9 +2,7 @@
 //! frequency ratios 0 (BLOSUM62's rows of its letters), the redo's scaled block, and RPS-BLAST's
 //! roles (the profile is the redo's query, the user's query its subject).
 
-use super::super::{
-    FrameSubject, ProteinSubject, PssmRedo1, PssmSwOptions, RedoLink, RedoScale, SCALING_FACTOR,
-};
+use super::super::{FrameSubject, ProteinSubject, PssmRedo1, RedoLink, SCALING_FACTOR};
 use super::*;
 use crate::algorithm::blastp::encoding::EncodedProtein;
 use crate::algorithm::blastp::hsp::{BlastpHitList, BlastpHsp};
@@ -144,7 +142,15 @@ fn several_hsps_give_several_alignments() {
     ];
     let matching = redo_match(&info, consensus.len(), 20_000, 10.0);
     let alignments = matching
-        .redo_one_match_smith_waterman(&mut run, &mut sw, &mut heap, 7, &hsps, &subject)
+        .redo_one_match_smith_waterman(
+            &mut run,
+            RedoScale::COMPO,
+            &mut sw,
+            &mut heap,
+            7,
+            &hsps,
+            &subject,
+        )
         .unwrap();
     assert_eq!(alignments.len(), 2, "{alignments:?}");
     assert!(
@@ -179,7 +185,7 @@ fn several_hsps_give_several_alignments() {
 /// psiblast's `-sum_stats true` link of the redo (`RedoLink`) at the cutoff score `cutoff`, on a
 /// search space of `search_space`, at the scale `scale`.
 fn link_at(cutoff: i32, query_length: i32, search_space: i64, scale: RedoScale) -> RedoLink {
-    RedoLink::new(
+    RedoLink::new_with_scale(
         cutoff,
         LinkContext {
             lambda: 0.267,
@@ -216,7 +222,8 @@ fn the_evaluation_is_the_x_drop_redos() {
                     cutoff.map(|cutoff| link_at(cutoff, n, search_space, RedoScale::COMPO));
                 let mut run = run_of(&consensus);
                 let alignments = matching.redo_one_match(&mut run, &hsps, &subject);
-                let copied = matching.evaluate(&run, 7, &hsps, &subject, alignments);
+                let copied =
+                    matching.evaluate(&run, RedoScale::COMPO, 7, &hsps, &subject, alignments);
                 let original = matching.redo_match(&mut run_of(&consensus), 7, &hsps, &subject);
                 assert_eq!(format!("{copied:?}"), format!("{original:?}"));
             }
@@ -302,6 +309,7 @@ fn one_hsp_gives_one_alignment() {
     let alignments = redo_match(&info, consensus.len(), 20_000, 10.0)
         .redo_one_match_smith_waterman(
             &mut run,
+            RedoScale::COMPO,
             &mut PssmSwScratch::new(),
             &mut BlastCompoHeap::new(500, 0.002),
             7,
@@ -330,6 +338,7 @@ fn the_first_alignment_must_be_significant_and_wanted_by_the_heap() {
         redo_match(&info, consensus.len(), 20_000, expect)
             .redo_one_match_smith_waterman(
                 &mut run,
+                RedoScale::COMPO,
                 &mut PssmSwScratch::new(),
                 heap,
                 7,
@@ -370,6 +379,7 @@ fn alignments_of_score_zero_fail_or_never_end() {
     let subject = encode("A");
     let outcome = matching.redo_one_match_smith_waterman(
         &mut run_of(&consensus),
+        RedoScale::COMPO,
         &mut PssmSwScratch::new(),
         &mut BlastCompoHeap::new(500, 0.002),
         0,
@@ -382,6 +392,7 @@ fn alignments_of_score_zero_fail_or_never_end() {
     let hsps = [hsp((0, 1), (0, 1), 11), hsp((0, 1), (0, 1), 11)];
     let outcome = matching.redo_one_match_smith_waterman(
         &mut run_of(&consensus),
+        RedoScale::COMPO,
         &mut PssmSwScratch::new(),
         &mut BlastCompoHeap::new(500, 0.002),
         0,
@@ -393,6 +404,7 @@ fn alignments_of_score_zero_fail_or_never_end() {
     // With one HSP the loop stops after the first alignment.
     let outcome = matching.redo_one_match_smith_waterman(
         &mut run_of(&consensus),
+        RedoScale::COMPO,
         &mut PssmSwScratch::new(),
         &mut BlastCompoHeap::new(500, 0.002),
         0,
@@ -415,6 +427,7 @@ fn a_significant_score_zero_is_decided_by_the_first_cell() {
         redo_match(&info, consensus.len(), search_space, 10.0)
             .redo_one_match_smith_waterman(
                 &mut run_of(&consensus),
+                RedoScale::COMPO,
                 &mut PssmSwScratch::new(),
                 &mut BlastCompoHeap::new(500, 0.002),
                 0,
@@ -496,16 +509,14 @@ fn a_translated_subject_of_one_frame_is_redone_as_the_protein_subject() {
                 [(20_000, 10.0), (20_000, 1e-60), (1_000_000_000_000, 10.0)]
             {
                 let matching = redo_match(&info, consensus.len(), search_space, expect);
-                let original = matching
-                    .redo_match_smith_waterman(
-                        &mut run_of(&consensus),
-                        &mut PssmSwScratch::new(),
-                        &mut BlastCompoHeap::new(500, 0.002),
-                        7,
-                        &hsps,
-                        protein,
-                    )
-                    .or_else(SwMatchFailure::for_rps);
+                let original = matching.redo_match_smith_waterman(
+                    &mut run_of(&consensus),
+                    &mut PssmSwScratch::new(),
+                    &mut BlastCompoHeap::new(500, 0.002),
+                    7,
+                    &hsps,
+                    protein,
+                );
                 let framed = matching
                     .redo_windows_smith_waterman(
                         &mut run_of(&consensus),
@@ -720,8 +731,9 @@ fn psiblast_cbs0_skips_seg_and_the_adjustment() {
     let redo = |scale: RedoScale, first_score: i32| {
         let mut run = run_at_scale(&consensus, rows.clone(), info.gapped_k, scale);
         let (list, best_score, _) = psiblast_match(&info, n, 20_000, 1e-3, None)
-            .redo_match_smith_waterman(
+            .redo_match_smith_waterman_pssm(
                 &mut run,
+                scale,
                 &mut PssmSwScratch::new(),
                 &mut BlastCompoHeap::new(500, 0.002),
                 7,
@@ -772,8 +784,9 @@ fn psiblast_sum_stats_links_the_smith_waterman_alignments() {
         let matching = psiblast_match(&info, n, 20_000, 10.0, Some(link));
         let run = || run_at_scale(&consensus, blosum62_rows(&consensus), info.gapped_k, scale);
         let (list, _, best_evalue) = matching
-            .redo_match_smith_waterman(
+            .redo_match_smith_waterman_pssm(
                 &mut run(),
+                scale,
                 &mut PssmSwScratch::new(),
                 &mut BlastCompoHeap::new(500, 0.002),
                 7,
@@ -786,6 +799,7 @@ fn psiblast_sum_stats_links_the_smith_waterman_alignments() {
         let alignments = matching
             .redo_one_match_smith_waterman(
                 &mut window_run,
+                scale,
                 &mut PssmSwScratch::new(),
                 &mut BlastCompoHeap::new(500, 0.002),
                 7,
@@ -803,7 +817,8 @@ fn psiblast_sum_stats_links_the_smith_waterman_alignments() {
             .collect();
         redone.sort_by(|a, b| score_compare(&a.align, &b.align));
         reap_contained::<SwRedo>(&mut redone);
-        let linked = link_redone(&mut redone, &link, &window_run, subject.len() as i32).unwrap();
+        let linked =
+            link_redone::<SwRedo>(&mut redone, &link, &window_run, subject.len() as i32).unwrap();
         assert_eq!(best_evalue, linked);
         assert_eq!(list.hsps.len(), redone.len());
         assert!(!list.hsps.is_empty());
@@ -824,8 +839,9 @@ fn psiblast_redo_fails_or_never_ends_at_both_scales() {
             let consensus = encode(profile);
             let info = info_of(&consensus);
             psiblast_match(&info, consensus.len() as i32, 1, 10.0, None)
-                .redo_match_smith_waterman(
+                .redo_match_smith_waterman_pssm(
                     &mut run_at_scale(&consensus, blosum62_rows(&consensus), info.gapped_k, scale),
+                    scale,
                     &mut PssmSwScratch::new(),
                     &mut BlastCompoHeap::new(500, 0.002),
                     0,
@@ -948,30 +964,32 @@ fn psiblast_loop_keeps_the_last_matchs_status() {
             num_hits: 0,
         })];
         let mut compact: Vec<Option<BlastpHitList<XPrelimHsp>>> = vec![None];
-        let result = PssmRedo1 {
-            pssm: &pssm,
-            info: &info,
-            context: &context,
-            subjects: XRedoSubjects::Encoded(&subjects),
-            gap_open: 11,
-            gap_extend: 1,
-            matrix: ScoringMatrix::Blosum62,
-            karlin: &karlin,
-            x_drop_final: 0,
-            x_drop_final_bits: 25.0,
-            stats: EvalueStats::new(None, 1),
-            expect_value,
-            hitlist_size: 500,
-            inclusion_ethresh: 0.002,
-            link: None,
-            redone: &|_: &[BlastCompoHeap]| Ok(()),
+        let result = PssmSwRedo {
+            redo: PssmRedo1 {
+                pssm: &pssm,
+                info: &info,
+                context: &context,
+                subjects: XRedoSubjects::Encoded(&subjects),
+                gap_open: 11,
+                gap_extend: 1,
+                matrix: ScoringMatrix::Blosum62,
+                karlin: &karlin,
+                x_drop_final: 0,
+                x_drop_final_bits: 25.0,
+                stats: EvalueStats::new(None, 1),
+                expect_value,
+                hitlist_size: 500,
+                inclusion_ethresh: 0.002,
+                link: None,
+                redone: &|_: &[BlastCompoHeap]| Ok(()),
+            },
             scale: RedoScale::UNADJUSTED,
-            sw: Some(PssmSwOptions {
+            sw: PssmSwOptions {
                 on_query_done: &on_query_done,
                 on_batch_failed: &on_batch_failed,
                 on_endless: &on_endless,
                 on_list_without_hsps: &on_list_without_hsps,
-            }),
+            },
         }
         .run(&mut preliminary, &mut compact)
         .map(|lists| {
@@ -1054,7 +1072,7 @@ fn a_failed_status_comes_before_the_list_without_hsps() {
     let heaps = [heap];
     assert!(heaps[0].holds_list_without_hsps());
     let batch_done = |failed: bool| {
-        let mut step = PssmSwStep::new(&options);
+        let mut step = PssmSwStep::new(&options, RedoScale::UNADJUSTED);
         if failed {
             let redone = step.status.redone::<()>(Err(SwRedoFailed.into()), || {
                 unreachable!("a failed redo is not endless")

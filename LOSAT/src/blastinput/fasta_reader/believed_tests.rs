@@ -312,8 +312,12 @@ fn read_in(
     read_all(&mut source, &mut |_| Ok(())).map_err(|error| format!("{error:#}"))
 }
 
-// A query and a subject share no id, nor one accession with and without a version, unless they
-// are one record: defline and letters (DECISIONS 12, 15, 19).
+// A query and a subject share no id, unless they are one record: defline and letters (DECISIONS
+// 12, 15, 19), nor does a subject's id find a query's weakly: an accession without a version finds
+// its versions, a name alone and an accession with that name find each other. A subject's version
+// beside the query's accession without one is the subject's own record (NCBI BLAST+ 2.17.0's
+// BLASTN and BLASTP: rc 0, the subject shown as itself, and the reverse shown as the query; probe
+// of fix round 1 of line RG-X item X7-1w, fix1/tests_probe).
 #[test]
 fn a_query_and_a_subject_share_an_id_only_as_one_record() {
     const QUERY: &[u8] =
@@ -331,7 +335,7 @@ fn a_query_and_a_subject_share_an_id_only_as_one_record() {
         (b">q1 other\nACGT\n", true),
         (b">q1\nACGT\n", true),
         (b">q1 t\nACGA\n", true),
-        (b">NM_000001.1 t\nACGT\n", true),
+        (b">NM_000001.1 t\nACGT\n", false),
         (b">NM_000002 t\nACGT\n", true),
         (b">NM_000002.1 t\nACGT\n", true),
         (b">NM_000003 t\nACGT\n", true),

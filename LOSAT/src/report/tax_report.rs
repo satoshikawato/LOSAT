@@ -364,11 +364,11 @@ pub trait TaxSubjects {
 
 /// The subjects of one query's report where NCBI's scope finds a query's Bioseq for some of them
 /// (`report::query_bioseq`, `seen(subject)`): such a subject's one line is the query record's
-/// (`QueryBioseq::tax_deflines`), its read loads nothing and does not throw; its Seq-align id,
+/// (`FoundBioseq::tax_deflines`), its read loads nothing and does not throw; its Seq-align id,
 /// which `same` compares, and its name in LOSAT's refusals are its own.
 struct SeenSubjects<'s> {
     inner: &'s dyn TaxSubjects,
-    seen: &'s dyn Fn(usize) -> Option<&'s crate::report::query_bioseq::QueryBioseq>,
+    seen: &'s dyn Fn(usize) -> Option<&'s crate::report::shown_bioseq::FoundBioseq>,
 }
 
 impl TaxSubjects for SeenSubjects<'_> {
@@ -1217,9 +1217,9 @@ pub fn report_batch<'a, 'q>(
 }
 
 /// The query Bioseq that NCBI's scope finds for a subject in the report of a query, by the
-/// batch's query and the subject's index (`report::query_bioseq::SeenFrom`).
+/// batch's query and the subject's index (`report::query_bioseq::FoundFrom`).
 pub type SeenBioseqs<'s, 'q> =
-    &'s dyn Fn(usize, usize) -> Option<&'q crate::report::query_bioseq::QueryBioseq>;
+    &'s dyn Fn(usize, usize) -> Option<&'q crate::report::shown_bioseq::FoundBioseq>;
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:979-1034
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:1040-1055

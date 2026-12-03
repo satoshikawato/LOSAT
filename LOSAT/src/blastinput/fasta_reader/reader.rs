@@ -330,7 +330,7 @@ pub(crate) struct FastaReader<R: Read> {
     /// Whether the ids of the record name a protein (`believed::named_molecule`).
     believed_molecule: Option<bool>,
     /// The keys of the ids of the subjects read so far (`believed::duplicate_id`).
-    believed_keys: std::collections::HashSet<u64>,
+    believed_keys: super::believed::SeenIdSet,
     /// The ids of the other role's records of the search (`set_id_scope`).
     id_scope: Option<std::sync::Arc<crate::seqid::id_scope::IdScope>>,
     /// The defline of the record, as written, when its ids are too, for the mark of a query record
@@ -370,7 +370,7 @@ impl<R: Read> FastaReader<R> {
             local_id: None,
             believed: None,
             believed_molecule: None,
-            believed_keys: std::collections::HashSet::new(),
+            believed_keys: super::believed::SeenIdSet::default(),
             id_scope: None,
             believed_written: Vec::new(),
             defline: Vec::new(),

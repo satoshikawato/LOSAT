@@ -137,6 +137,32 @@ pub(super) fn report_error(error: anyhow::Error) -> anyhow::Error {
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3468-3468
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3479-3479
 // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:198-200
+// NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:717-735
+// NCBI reference (598d8ae6): c++/src/util/line_reader.cpp:100-104
+/// Opens `-subject` (or an imported strategy's subject Bioseqs) for `run_inner`, forwarding open
+/// errors through `early_archive_error`.
+fn open_subject_input(
+    args: &BlastxArgs,
+    program: super::args::ProgramName,
+    early_archive_error: &impl Fn(anyhow::Error) -> anyhow::Error,
+) -> Result<Option<crate::blastinput::input_files::InputFile>> {
+    let imported = args.import.as_ref().and_then(|run| run.subjects.as_ref());
+    match (&args.db, args.subject.as_deref()) {
+        (Some(_), _) => Ok(None),
+        (None, _) if imported.is_some() => Ok(Some(
+            crate::report::archive::read::import::ImportRun::input_of(
+                "subject",
+                imported.expect("imported subjects"),
+            )?,
+        )),
+        (None, Some(path)) => Ok(Some(
+            crate::blastinput::input_files::open_input(path, "subject", program.refusal)
+                .map_err(early_archive_error)?,
+        )),
+        (None, None) => Err(crate::blastinput::app::missing_subject_error()),
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:213-217
 // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:254-254
 // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:260-297
@@ -184,22 +210,7 @@ fn run_inner(
     };
     // `-subject -` is `cin` (ncbiargs.cpp:717-721, cited at `input_files::open_input`), the
     // stream that `-query -` names too: one owner opens both (`open_input`).
-    // An imported strategy's subject Bioseqs (`import::apply`) stand for `-subject`.
-    let imported = args.import.as_ref().and_then(|run| run.subjects.as_ref());
-    let subject_file = match (&args.db, subject_path) {
-        (Some(_), _) => None,
-        (None, _) if imported.is_some() => {
-            Some(crate::report::archive::read::import::ImportRun::input_of(
-                "subject",
-                imported.expect("imported subjects"),
-            )?)
-        }
-        (None, Some(path)) => Some(
-            crate::blastinput::input_files::open_input(path, "subject", program.refusal)
-                .map_err(early_archive_error)?,
-        ),
-        (None, None) => return Err(crate::blastinput::app::missing_subject_error()),
-    };
+    let subject_file = open_subject_input(args, program, &early_archive_error)?;
     // With 2+ threads batches are searched on other threads while this function runs. A diagnostic
     // or a panic message written there must not wait for a lock this thread keeps for the whole
     // run, so the handle is used unlocked: the same bytes, the lock taken for each write.
@@ -885,6 +896,11 @@ fn run_inner(
         // The batch's set-up has written its `EffectiveSearchSpace` option, which the next batch's
         // search strategy request holds (`take` below).
         batch_take.note_searched(queries, results, queries_before)?;
+        // `-subject`: the remap of the batch's Seq-aligns, in NCBI's search, may stop the run
+        // before the batch's archive or reports (`subject_remap_stop`).
+        if database.is_none() {
+            subject_remap_stop(queries, &subjects, results, options.gapped)?;
+        }
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:374-386
         // rpstblastn: the lines of the batch's RPS search where its reads of its hits' Seq-ids
         // build its OID list, after the search (`common::database::RpsBatchPosts::read`), and those
@@ -1415,6 +1431,36 @@ pub(super) fn batch_titles(
     Ok(Some(titles))
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1630-1637
+/// `-subject`: NCBI's stop of the query batch `results` (of the reader batch `queries`) where the
+/// remap of its Seq-aligns throws (`serial::seqalign::subject_remap_stop`), in NCBI's search: after
+/// the reports of the batches before, before the batch's archive, prefetch and reports.
+pub(super) fn subject_remap_stop(
+    queries: &[FastaRecord],
+    subjects: &[FastaRecord],
+    results: &[BatchResults],
+    gapped: bool,
+) -> Result<()> {
+    let aligned_by_query = results.iter().flat_map(|batch| {
+        batch
+            .queries
+            .iter()
+            .enumerate()
+            .filter(|(_, lists)| !lists.is_empty())
+            .map(move |(qidx, lists)| {
+                let subjects = lists
+                    .iter()
+                    .filter(move |list| report::reported(list, gapped))
+                    .map(|list| list.oid);
+                (batch.query_ordinal + qidx, subjects)
+            })
+    });
+    match crate::report::serial::seqalign::subject_remap_stop(queries, subjects, aligned_by_query) {
+        Some(stop) => Err(stop),
+        None => Ok(()),
+    }
+}
+
 /// What NCBI's prefetch (`BlastFormatter_PreFetchSequenceData`, cited at `reported_batch`) does
 /// with a query batch.
 pub(super) struct BatchPrefetch {
@@ -1714,6 +1760,8 @@ pub(super) fn reported_batch(
             protein: false,
             writers: Some(&writers),
             taxdb: database.taxdb_found(),
+            // Its walk loads a found sequence (X7-4).
+            loads_found: true,
             load_texts: database.loads_write_texts(),
             // A nucleotide query is never compared with the protein sequence.
             found: crate::report::query_bioseq::NOT_COMPARED,
@@ -1723,6 +1771,7 @@ pub(super) fn reported_batch(
             query_scopes.map(|scopes| scopes.run()),
             prefetch_queries.scope(),
             (options.outfmt == 5).then(|| 1..run_queries.map_or(usize::MAX, |queries| queries + 1)),
+            queries_before + queries.len(),
         );
         queries.held(reported.refuse_ids_of_queries(
             results,

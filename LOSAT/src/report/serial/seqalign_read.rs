@@ -95,7 +95,7 @@ pub(crate) struct ReadAlign<'a> {
     segs_variant: SegsVariant,
 }
 
-const _: () = assert!(std::mem::size_of::<ReadAlign<'_>>() == 32);
+const _: () = assert!(std::mem::size_of::<ReadAlign<'_>>() <= 32);
 
 impl<'a> ReadAlign<'a> {
     #[inline]

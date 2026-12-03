@@ -12,8 +12,9 @@ use std::collections::HashMap;
 
 use super::asn_defline::{
     as_choice, as_list, compare_sub_loc, extract_loc, for_each_packed_point, idx_u32,
-    is_reverse_strand, local_feat_id, obj_id_str, reverse_strand, seq_loc_strand, CompactLoc,
-    FeatObjId, IdRef, LocThrow, SegMapping, SeqIdInterner, Thrown, TseFeatureIndex,
+    is_autodef_options_user, is_reverse_strand, local_feat_id, obj_id_str, reverse_strand,
+    seq_loc_strand, CompactLoc, FeatObjId, IdRef, LocThrow, SegMapping, SeqIdInterner, Thrown,
+    TseFeatureIndex,
 };
 use crate::report::defline::autodef::feature_label::{
     feat_subtype, gene_ref_label, imp_key_to_subtype, prot_ref_label, trna_aa_product,
@@ -291,12 +292,7 @@ pub(super) fn find_autodef_options_user<'a>(
 ) -> Option<&'a Value> {
     for level in std::iter::once(bio_descr).chain(ancestors.iter().copied()) {
         for (c, inner) in level.iter().filter_map(as_choice) {
-            if c == member::seqdesc::USER.index()
-                && inner
-                    .member(member::user_object::TYPE.index())
-                    .and_then(obj_id_str)
-                    .is_some_and(|ty| ty.eq_ignore_ascii_case(b"AutodefOptions"))
-            {
+            if c == member::seqdesc::USER.index() && is_autodef_options_user(inner) {
                 return Some(inner);
             }
         }

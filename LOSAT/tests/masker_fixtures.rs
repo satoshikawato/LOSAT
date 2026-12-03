@@ -726,7 +726,7 @@ struct RefusedRow {
 }
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 47] = [
+const REFUSED_ROWS: [RefusedRow; 66] = [
     // NCBI's database reader does not open it: NCBI then asks its servers (its remote loader's
     // failure under `unshare -rn`).
     RefusedRow {
@@ -1098,6 +1098,176 @@ const REFUSED_ROWS: [RefusedRow; 47] = [
         ncbi_status: 0,
         ncbi_err: "",
         losat_err: "under another of these three types",
+    },
+    // A discontinuous Seq-align (Disc-seg) past the subjects of the description table
+    // (`-num_descriptions 0`): only NCBI's alignment display reads it, and shows it.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_pw_disc_display",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a discontinuous Seq-align that NCBI BLAST+'s description table does not read",
+    },
+    // A Disc-seg under `-sorthits 1` with more subjects than `-num_descriptions`: the sort's order
+    // decides whether NCBI's description table reads it (here it does: NCBI's error).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_pw_disc_sort_past_table",
+        kind: "NotCovered",
+        ncbi_status: 1,
+        ncbi_err: "Invalid input format for BLAST Archive.",
+        losat_err: "more subjects than -num_descriptions",
+    },
+    // A Disc-seg under blastn's matrix-only scoring (reward and penalty 0) or a first Seq-align of
+    // `type global`, where NCBI writes no description table, and one whose subject's first
+    // Seq-align has a `seq_hspnum` score other than 0, from which the table takes its values:
+    // only NCBI's alignment display reads it, and shows it.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_pw_disc_matrix_only",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a discontinuous Seq-align that NCBI BLAST+'s description table does not read",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_pw_disc_matrix_only_sorthits1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a discontinuous Seq-align that NCBI BLAST+'s description table does not read",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_qa1_disc_matrix_only",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a discontinuous Seq-align that NCBI BLAST+'s description table does not read",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_pw_disc_global",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a discontinuous Seq-align that NCBI BLAST+'s description table does not read",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_pw_disc_global_sorthits1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a discontinuous Seq-align that NCBI BLAST+'s description table does not read",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_pw_disc_hspnum",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a discontinuous Seq-align that NCBI BLAST+'s description table does not read",
+    },
+    // The same under `-sorthits 1`: a sort may put a Seq-align whose scores give the table its
+    // values first.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_pw_disc_hspnum_sorthits1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "from which the table takes its values",
+    },
+    // A subject's Seq-align with a seq_hspnum score, another subject's, then the first subject's
+    // in a Disc-seg: `-sorthits` puts the first subject's hits next to each other, and the sort's
+    // order decides whether the seq_hspnum comes first in the table's run (NCBI writes the
+    // report) or the Disc-seg does (NCBI's invalid archive).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_pw_disc_hspnum_apart_sorthits1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "may put first in the description table's run of its subject",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_pw_disc_hspnum_apart_sorthits2",
+        kind: "NotCovered",
+        ncbi_status: 1,
+        ncbi_err: "Invalid input format for BLAST Archive.",
+        losat_err: "may put first in the description table's run of its subject",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_pw_disc_hspnum_apart_sorthits3",
+        kind: "NotCovered",
+        ncbi_status: 1,
+        ncbi_err: "Invalid input format for BLAST Archive.",
+        losat_err: "may put first in the description table's run of its subject",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_pw_disc_hspnum_apart_sorthits4",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "may put first in the description table's run of its subject",
+    },
+    // A gi: score that NCBI cannot convert, in a Seq-align that the description table reads
+    // before or with a Disc-seg: NCBI's exception names its own source file.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_pw_disc_gi_before",
+        kind: "NotCovered",
+        ncbi_status: 255,
+        ncbi_err: "Cannot convert string 'abc'",
+        losat_err: "a gi: score whose name NCBI BLAST+ cannot convert to a GI",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_pw_disc_gi_before_sorthits1",
+        kind: "NotCovered",
+        ncbi_status: 255,
+        ncbi_err: "Cannot convert string 'abc'",
+        losat_err: "a gi: score whose name NCBI BLAST+ cannot convert to a GI",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_pw_disc_gi_in_run",
+        kind: "NotCovered",
+        ncbi_status: 255,
+        ncbi_err: "Cannot convert string 'abc'",
+        losat_err: "a gi: score whose name NCBI BLAST+ cannot convert to a GI",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_pw_disc_gi_in_run_sorthsps1",
+        kind: "NotCovered",
+        ncbi_status: 255,
+        ncbi_err: "Cannot convert string 'abc'",
+        losat_err: "a gi: score whose name NCBI BLAST+ cannot convert to a GI",
+    },
+    // The same where the table reads the run when the Seq-ids of the next run's first Seq-align are
+    // read, before a Seq-align whose Seq-ids do not read (with and without a Disc-seg).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_pw_disc_gi_then_bad",
+        kind: "NotCovered",
+        ncbi_status: 255,
+        ncbi_err: "Cannot convert string 'abc'",
+        losat_err: "a gi: score whose name NCBI BLAST+ cannot convert to a GI",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_pw_gi_then_bad",
+        kind: "NotCovered",
+        ncbi_status: 255,
+        ncbi_err: "Cannot convert string 'abc'",
+        losat_err: "a gi: score whose name NCBI BLAST+ cannot convert to a GI",
     },
     // A BLASTX archive after a BLASTP one at outfmt 5: NCBI writes the BLASTX HSPs, their query
     // rows translated with the formatter's query genetic code; LOSAT refuses a translated (Std-seg)

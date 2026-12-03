@@ -1,0 +1,1 @@
+Error: the pairwise and query-anchored output formats (0 to 4) of a BLAST archive with a discontinuous Seq-align with -sorthits or -sorthsps above 0 and more subjects than -num_descriptions are not supported by LOSAT's BLAST_FORMATTER

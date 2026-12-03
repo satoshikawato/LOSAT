@@ -1,0 +1,1 @@
+Error: the pairwise and query-anchored output formats (0 to 4) of a BLAST archive with a gi: score whose name NCBI BLAST+ cannot convert to a GI, where it throws are not supported by LOSAT's BLAST_FORMATTER

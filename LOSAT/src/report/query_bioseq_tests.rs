@@ -1043,7 +1043,7 @@ fn only_a_noted_find_leaves_a_subjects_rows_without_a_lookup() {
         // `PrefetchQueries::finds`), not a weak, several or later one.
         assert_eq!(seen.narrow(0..1).finds_in_batch(1), found, "{case}");
         let none = crate::seqid::relation::QueryIndex::default;
-        let prefetch = crate::algorithm::common::database::PrefetchQueries::new(0, &none);
+        let prefetch = crate::algorithm::common::database::PrefetchQueries::new(0, Some(0), &none);
         assert_eq!(prefetch.finding(seen, 0..1).finds(1), found, "{case}");
         let call = CallReads {
             found: [(0, 1)]
@@ -1574,7 +1574,7 @@ fn a_later_batchs_parsed_query_is_not_noted_for_the_first_batch() {
         Err(NotNoted::NoHolder)
     );
     assert!(!seen.finds_in(0..1, 1));
-    assert!(!PrefetchQueries::new(0, &none)
+    assert!(!PrefetchQueries::new(0, Some(0), &none)
         .finding(seen.numbered_from(0), 0..1)
         .finds(1));
     assert_eq!(
@@ -1623,7 +1623,7 @@ fn a_later_batchs_parsed_query_is_not_noted_for_the_first_batch() {
     .to_string();
     assert!(refusal.contains("has the Seq-id of"), "{refusal}");
     assert!(seen.is_empty());
-    assert!(!PrefetchQueries::new(0, &none)
+    assert!(!PrefetchQueries::new(0, Some(0), &none)
         .finding(seen.numbered_from(0), 0..1)
         .finds(1));
 }

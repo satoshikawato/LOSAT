@@ -553,7 +553,7 @@ pub(super) fn prefetch_reported_subjects(
             titles.prefetch_stop(
                 database?,
                 batch_ranges,
-                batch_prefetch,
+                (batch_prefetch, ranges.x_ordinal_base),
                 prefetched_ranks,
                 &batch_scope,
             )
@@ -957,9 +957,15 @@ pub(super) fn prefetch_reported_subjects(
                     database::ListedTitles::reported_ranks(&hit_lists[span.clone()]),
                     None,
                 ),
-                &crate::algorithm::common::database::PrefetchQueries::new(span.start, &scope)
-                    .where_reports_unchanged_by_load_throws(reports_unchanged_by_load_throws)
-                    .finding(titles.seen(), span.clone()),
+                &crate::algorithm::common::database::PrefetchQueries::new(
+                    span.start,
+                    batch_prefetch
+                        .report_read(span.start, ranges.x_ordinal_base)
+                        .batch,
+                    &scope,
+                )
+                .where_reports_unchanged_by_load_throws(reports_unchanged_by_load_throws)
+                .finding(titles.seen(), span.clone()),
             )?;
         }
         // What the batches' prefetches and reports load is modelled here where it can write a
@@ -1050,10 +1056,16 @@ pub(super) fn prefetch_reported_subjects(
                         let xml_before =
                             xml_cuts.reports_before(subject_reads.queries(), &prefetched);
                         let scope = || batch_scope(&batch.searched);
+                        // The batch's number in the run's record, as the walk names it (the
+                        // writer's and every reader's, RG-D pf-batch D2/D3).
+                        let number = batch_prefetch
+                            .report_read(batch.searched.start, ranges.x_ordinal_base)
+                            .batch;
                         // A subject that the batch's scope finds as a query
                         // (`ListedTitles::seen`) is neither looked up nor loaded by its prefetch.
                         let queries = crate::algorithm::common::database::PrefetchQueries::new(
                             batch.searched.start,
+                            number,
                             &scope,
                         )
                         .after_xml_reports(xml_before.as_ref())
@@ -1087,7 +1099,7 @@ pub(super) fn prefetch_reported_subjects(
                                         database,
                                         batch.searched.start,
                                         lists,
-                                        &hit_loads,
+                                        (number, &hit_loads),
                                     )?;
                                 }
                                 titles.batch_prefetch(

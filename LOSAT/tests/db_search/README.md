@@ -3398,3 +3398,24 @@ nothing of the subject, NCBI's prefetch of `q2_A`'s batch reads C (the holder th
 `gi|7001`) and writes the offset error again; LOSAT refuses there (`db.bptg.{pc,cp}.q1?.b1.reject`, three holders
 `db.bptg.pbc.q1B.b1.reject`), and writes NCBI's bytes where the holder's texts equal A's (`pa pb`) or the queries share
 one batch.
+
+Rows `db.pfb.*` (`tests/db_search_manifest/blastp.pfb.tsv`; line RG series D, item pf-batch, 2026-11-30) add `pb2.faa`
+(B2 `gi|7008|ref|XI_000001.1|`, its own letters, whose second line holds A's ids), the database files of `pb2` (the
+same twelve extensions), and the queries `h2.faa` (records `b1_C`, `b2_D`, `b3_A`, `b4_B2`, `b5_A`) and `h2ctl.faa`
+(`b1_C`, `b2_D`, `b3_A`), each record one subject's letters, so that with `BATCH_SIZE=1` and `-max_target_seqs 1` each
+batch's best hit is that subject. `gen.py` writes them too (B2's letters from seed 108); `pb2` was made with
+`makeblastdb -in pb2.faa -dbtype prot -parse_seqids -taxid 9606 -out pb2` of NCBI BLAST+ 2.17.0 (version 5). With
+`-db "…/pa …/pc …/pb2"` the volumes are opened in the order of their names (`pa`, `pb2`, `pc`), so the OIDs are A 0, E 1,
+B2 2, C 3, D 4. NCBI's places give C for A's `gi|7001` at `b3_A`'s prefetch (the offset error again, as above) and B2
+at `b5_A`'s; LOSAT checks each batch with its own prefetch's holder and refuses at `b3_A`
+(`db.pfb.bp.h2.6.reject`, `db.pfb.bp.h2ctl.6.reject`), and with `BLASTDB=tests/seqdb/taxdb/good`, where no lookup
+writes a text, writes NCBI's bytes (`db.pfb.bp.h2.ok.6`).
+
+`pcn` (the database files `pcn.*`, the same twelve extensions) is `pc_noD.faa` of `gen.py bptg L1` (C only, taxid 99990), made with
+`makeblastdb -dbtype prot -parse_seqids -taxid_map pc.taxmap` of NCBI BLAST+ 2.17.0 (`mkdb_L1.log` of the survey). Rows
+`db.pfb.bp.pcn.q1B.6` (`pa pb pcn`) and `db.pfb.bp.pcn.q1A.6` (`pcn pa pb`), `BATCH_SIZE=1`, `BLASTDB=tests/seqdb/taxdb/offset_last_past_end`,
+freeze NCBI's bytes of two of the 36 survey cells (BLASTP, databases `pa pb pcn` in every order, queries `q1A`, `q1B`, `q1C`) that an
+earlier LOSAT refused: with each batch's own prefetch answer, batch 1's check of A reads batch 1's answer, so LOSAT writes NCBI's
+bytes (the offset error once on stderr) in both orders and at `-num_threads 1` and 4.
+
+The nucleotide counterparts `na`, `nb`, `nc`, `ncn`, `nb2` (the twelve nucleotide extensions `.ndb .nhr .nin .njs .nnd .nni .nog .nos .not .nsq .ntf .nto` plus `.fna` sources `na.fna`, `nb.fna`, `nc.fna`, `nb2.fna`, and nucleotide queries `q1A.fna`, `q1B.fna`, `h2.fna`, `h2ctl.fna`) are written by the same `gen.py` via `nuc(...)` and built with NCBI BLAST+ 2.17.0 `makeblastdb -dbtype nucl -parse_seqids` (`-taxid 9606` for `na`, `nb`, `nb2`; `-taxid_map pc.taxmap` for `nc` and `ncn`, built from `nc_noD.fna`). Rows `db.pfb.tx.*` (`tblastx.pfb.tsv`), `db.pfb.tn.*` (`tblastn.pfb.tsv`) and `db.pfb.bn.*` (`blastn.pfb.tsv`) freeze NCBI 2.17.0's bytes and LOSAT's `h2` refusals for TBLASTX (36/36 `ncn` cells REFUSED -> SAME, 12/12 `h2` cells silent DIFF -> REFUSED), TBLASTN (12/12 `h2` cells silent DIFF -> REFUSED; 36/36 `ncn` cells stay REFUSED because `reported_subjects` runs before the batch prefetch loop) and BLASTN (default streaming path unchanged; non-streaming `LOSAT_X_RPTSTREAM=0` 36/36 `ncn` REFUSED -> SAME and 12/12 `h2` silent DIFF -> REFUSED, also checked in `tests/blastn_batch_refusal.rs`).

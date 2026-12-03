@@ -1134,23 +1134,37 @@ fn query_text(
     query_text_with_messages(program, query, &messages, has_hits, labelled)
 }
 
-/// `query_text` for a query whose ids repeat an earlier record's (`past_first`, whose set-up read
-/// may pass that record's end, `query_messages`), kept out of the default no-repeat path.
+/// `query_text` when the run has repeats, kept out of the default no-repeat path so the default
+/// loop does not allocate stack space for `Option<RepeatQuery>`.
 #[cold]
 #[inline(never)]
-fn query_text_repeat(
+fn query_text_with_repeats(
     program: &str,
     query: &FastaRecord,
-    past_first: crate::blastinput::query_batch::RepeatQuery,
+    repeats: crate::blastinput::query_batch::RepeatSlice<'_>,
+    ordinal: usize,
     flags: (bool, bool, bool, bool, bool),
 ) -> Result<QueryText> {
     let (search_skipped, filtered_empty, has_hits, merged_volumes, labelled) = flags;
-    let messages = if merged_volumes {
-        Vec::new()
-    } else {
-        query_messages(query, Some(past_first), search_skipped, filtered_empty)
-    };
-    query_text_with_messages(program, query, &messages, has_hits, labelled)
+    match repeats.get(ordinal) {
+        Some(past_first) => {
+            let messages = if merged_volumes {
+                Vec::new()
+            } else {
+                query_messages(query, Some(past_first), search_skipped, filtered_empty)
+            };
+            query_text_with_messages(program, query, &messages, has_hits, labelled)
+        }
+        None => query_text(
+            program,
+            query,
+            search_skipped,
+            filtered_empty,
+            has_hits,
+            merged_volumes,
+            labelled,
+        ),
+    }
 }
 
 #[inline(always)]
@@ -1673,20 +1687,8 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
             );
             // A query read past its earlier record (`RepeatQuery`; the scopes number the batch's
             // queries as `queries`), looked up only when the run has repeats.
-            let text = match repeats.get(batch.query_ordinal + qidx) {
-                Some(past_first) => query_text_repeat(
-                    options.program().refusal,
-                    query,
-                    past_first,
-                    (
-                        batch.search_skipped,
-                        options.filtered_empty,
-                        has_hits,
-                        options.merged_volumes(),
-                        labelled,
-                    ),
-                )?,
-                None => query_text(
+            let text = if repeats.is_empty() {
+                query_text(
                     options.program().refusal,
                     query,
                     batch.search_skipped,
@@ -1694,7 +1696,21 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
                     has_hits,
                     options.merged_volumes(),
                     labelled,
-                )?,
+                )?
+            } else {
+                query_text_with_repeats(
+                    options.program().refusal,
+                    query,
+                    repeats,
+                    batch.query_ordinal + qidx,
+                    (
+                        batch.search_skipped,
+                        options.filtered_empty,
+                        has_hits,
+                        options.merged_volumes(),
+                        labelled,
+                    ),
+                )?
             };
             texts.push(text);
             for list in lists.iter().filter(|list| reported(list, options.gapped)) {

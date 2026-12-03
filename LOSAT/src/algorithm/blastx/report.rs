@@ -118,13 +118,31 @@ pub(super) fn display_query_residue(
     });
     display_codon(masks, code)
 }
+/// Query `-query_loc` offset and Bioseq length, packed into 8 bytes so `display_alignment`
+/// receives them in one register without spilling an argument to the stack.
+#[derive(Clone, Copy)]
+pub(crate) struct QueryPlace {
+    pub(crate) offset: u32,
+    pub(crate) length: u32,
+}
+
+impl QueryPlace {
+    #[inline]
+    pub(crate) fn new(offset: usize, length: usize) -> Self {
+        Self {
+            offset: offset as u32,
+            length: length as u32,
+        }
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:200-244
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:996-1028
 pub(crate) fn alignment(
     hsp: &Hsp,
     subject: &FastaRecord,
     query_record: &FastaRecord,
-    query_place: (usize, usize),
+    query_place: QueryPlace,
     code: &crate::utils::genetic_code::GeneticCode,
 ) -> Result<DisplayAlignment> {
     Ok(display_alignment(hsp, subject, query_record, query_place, code, None)?.0)
@@ -136,7 +154,7 @@ pub(crate) fn counted_alignment(
     hsp: &Hsp,
     subject: &FastaRecord,
     query_record: &FastaRecord,
-    query_place: (usize, usize),
+    query_place: QueryPlace,
     code: &crate::utils::genetic_code::GeneticCode,
     matrix: crate::config::ScoringMatrix,
 ) -> Result<(DisplayAlignment, RowCounts)> {
@@ -146,13 +164,13 @@ pub(crate) fn counted_alignment(
 /// The display alignment of `alignment`, with the counts of its rows where `counts` gives the
 /// matrix (`counted_alignment`; none, zeros that `alignment` drops, otherwise). One function out
 /// of line for both, as before the counts were split off (no NCBI counterpart: code placement
-/// only). `query_place` is `(offset, bioseq_length)`, computed once per query by the caller.
+/// only). `query_place` is computed once per query by the caller.
 #[inline(never)]
 fn display_alignment(
     hsp: &Hsp,
     subject: &FastaRecord,
     query_record: &FastaRecord,
-    query_place: (usize, usize),
+    query_place: QueryPlace,
     code: &crate::utils::genetic_code::GeneticCode,
     counts: Option<crate::config::ScoringMatrix>,
 ) -> Result<(DisplayAlignment, RowCounts)> {
@@ -212,7 +230,8 @@ fn display_alignment(
     // `seq_range::record_frame`).
     // A query whose ids repeat an earlier record's: in the length of that record, whose Bioseq
     // NCBI's scope finds (`FastaRecord::bioseq_length`).
-    let (offset, record_length) = query_place;
+    let offset = query_place.offset as usize;
+    let record_length = query_place.length as usize;
     let frame = if offset == 0 && record_length == query_length {
         raw.frame
     } else {
@@ -798,9 +817,6 @@ fn write_pairwise(
             let query = &queries[absolute];
             let first = (qidx * 6..qidx * 6 + 6).find(|&c| batch.parameters[c].valid);
             let stat = first.map(|c| &batch.parameters[c]);
-            // A query read past its earlier record (`RepeatQuery`; the scopes number the
-            // batch's queries as `queries`), looked up only when the run has repeats.
-            let past_first = repeats.get(absolute);
             let query_length = if repeats.is_empty() {
                 query.placement().length
             } else {
@@ -820,8 +836,15 @@ fn write_pairwise(
                 effective_search_space: stat.map_or(0, |p| p.search_space),
             });
             // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1450-1452
-            let mut query_warnings =
-                query_warning(options, query, batch.search_skipped, past_first);
+            let mut query_warnings = if repeats.is_empty()
+                && !batch.search_skipped
+                && !options.filtered_empty
+                && !query.sequence.is_empty()
+            {
+                Vec::new()
+            } else {
+                query_warning_cold(options, query, batch.search_skipped, repeats.get(absolute))
+            };
             query_warnings.extend_from_slice(shown.query_fetches(batch.query_ordinal + qidx));
             warnings.push(crate::report::diag_log::Posts::of_lines(query_warnings));
             reads.push(shown.query_reads(batch.query_ordinal + qidx).clone());
@@ -1125,7 +1148,7 @@ pub(super) fn pairwise_hits(
             // length without per-HSP lookups.
             let query_place = {
                 let place = query.placement();
-                (place.offset, query.bioseq_length_with(place.length))
+                QueryPlace::new(place.offset, query.bioseq_length_with(place.length))
             };
             // The query's masks (as the query-anchored reports read them), by frame.
             let query_masks = if lists.is_empty() {
@@ -1174,7 +1197,7 @@ pub(super) fn pairwise_hits(
                         num_ident: counts.identity,
                         query_frame: i32::from(a.frame),
                         // The Bioseq's, which the frame is read in.
-                        query_length: query_place.1,
+                        query_length: query_place.length as usize,
                         q_idx: u32::try_from(absolute)?,
                         s_idx: u32::try_from(list.oid)?,
                         raw_score: raw.score,
@@ -1590,26 +1613,9 @@ pub(crate) fn write_epilog(
 /// for every query, this one too, and it stays first: its id is below the query's, and the last
 /// sort of the query's messages, where the batch's search is skipped, meets it after the query's
 /// own message (`TSearchMessages::Combine`; `CSearchMessage::operator<` orders by any field).
-#[inline]
-pub(super) fn query_warning(
-    options: &ResolvedOptions,
-    query: &FastaRecord,
-    search_skipped: bool,
-    past_first: Option<crate::blastinput::query_batch::RepeatQuery>,
-) -> Vec<u8> {
-    if !query.sequence.is_empty()
-        && !search_skipped
-        && !options.filtered_empty
-        && past_first.is_none()
-    {
-        return Vec::new();
-    }
-    query_warning_cold(options, query, search_skipped, past_first)
-}
-
 #[cold]
 #[inline(never)]
-fn query_warning_cold(
+pub(super) fn query_warning_cold(
     options: &ResolvedOptions,
     query: &FastaRecord,
     search_skipped: bool,

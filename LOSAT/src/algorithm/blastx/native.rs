@@ -2312,12 +2312,17 @@ impl<'a> BatchTake<'a> {
         }
         // NCBI's set-up error of the batch that its delivery found (`Delivered::setup_error`),
         // after the batch's request, as NCBI writes the request before the search.
-        let error = self
-            .delivered
-            .setup_error
-            .borrow_mut()
-            .remove(&queries_before);
-        error.map_or(Ok(()), Err)
+        if self.delivered.has_setup_error.get() {
+            let mut errors = self.delivered.setup_error.borrow_mut();
+            let error = errors.remove(&queries_before);
+            if errors.is_empty() {
+                self.delivered.has_setup_error.set(false);
+            }
+            if let Some(error) = error {
+                return Err(error);
+            }
+        }
+        Ok(())
     }
 
     /// With `-export_search_strategy`, the request of the batch `queries` (after `queries_before`

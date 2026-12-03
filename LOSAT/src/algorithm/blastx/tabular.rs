@@ -26,7 +26,9 @@ use super::empty_rows::{
     AlignQueryIds, MappedRows, SubjectLoc, TabularEmptyRow,
 };
 use super::input::FastaRecord;
-use super::report::{alignment, has_seqalign, query_endpoints, query_warning, ShownSubjects};
+use super::report::{
+    alignment, has_seqalign, query_endpoints, query_warning_cold, QueryPlace, ShownSubjects,
+};
 use super::runtime::BatchResults;
 use crate::algorithm::common::tabular::FailedValues;
 use crate::cli::NativeError;
@@ -451,13 +453,21 @@ pub(super) fn write_blastx_tabular(
     for batch in batches {
         for (qidx, lists) in batch.queries.iter().enumerate() {
             let query = &queries[batch.query_ordinal + qidx];
-            // A query read past its earlier record (`RepeatQuery`; the scopes number the
-            // batch's queries as `queries`), looked up only when the run has repeats.
-            let past_first = repeats.get(batch.query_ordinal + qidx);
             // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1450-1452
-            let warning = query_warning(options, query, batch.search_skipped, past_first);
-            if !warning.is_empty() {
-                stderr.write_all(&warning)?;
+            if !repeats.is_empty()
+                || batch.search_skipped
+                || options.filtered_empty
+                || query.sequence.is_empty()
+            {
+                let warning = query_warning_cold(
+                    options,
+                    query,
+                    batch.search_skipped,
+                    repeats.get(batch.query_ordinal + qidx),
+                );
+                if !warning.is_empty() {
+                    stderr.write_all(&warning)?;
+                }
             }
             stderr.write_all(shown.query_fetches(batch.query_ordinal + qidx))?;
             // The texts of the subjects that the query's rows read one by one, written where they
@@ -515,7 +525,7 @@ pub(super) fn write_blastx_tabular(
                 } else {
                     query.bioseq_length_with(place.length)
                 };
-                let query_place = (place.offset, bioseq_length);
+                let query_place = QueryPlace::new(place.offset, bioseq_length);
                 let query_length = options
                     .query_range
                     .map_or(bioseq_length, |range| range.length());
@@ -1103,12 +1113,22 @@ fn write_blastx_tax_report(
             let query = &queries[batch.query_ordinal + qidx];
             // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1450-1452
             // `cerr` is tied to `cout`: the report before the texts reaches the output first.
-            let past_first = repeats.get(batch.query_ordinal + qidx);
-            let warning = query_warning(options, query, batch.search_skipped, past_first);
-            if !warning.is_empty() {
-                writer.flush()?;
+            if !repeats.is_empty()
+                || batch.search_skipped
+                || options.filtered_empty
+                || query.sequence.is_empty()
+            {
+                let warning = query_warning_cold(
+                    options,
+                    query,
+                    batch.search_skipped,
+                    repeats.get(batch.query_ordinal + qidx),
+                );
+                if !warning.is_empty() {
+                    writer.flush()?;
+                    stderr.write_all(&warning)?;
+                }
             }
-            stderr.write_all(&warning)?;
             // The texts of the subjects that the query's report reads one by one, written where
             // it reads each (`ReadCursor`, the query's only).
             let mut reads = crate::report::query_warnings::ReadCursor::new(std::slice::from_ref(

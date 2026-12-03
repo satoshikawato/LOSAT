@@ -31,6 +31,9 @@ pub(super) struct Delivered<'a> {
     /// Each batch's error is kept apart: RPSTBLASTN's window delivers the batches read behind a
     /// batch before its take (finding B-F2 of review rv1 of line RG-KB item 7d).
     pub(super) setup_error: std::cell::RefCell<BTreeMap<usize, anyhow::Error>>,
+    /// Fast guard so `BatchTake::take` skips `setup_error.borrow_mut().remove(...)` when no
+    /// batch delivery stored an error.
+    pub(super) has_setup_error: std::cell::Cell<bool>,
     /// The input records of delivered batches that a later batch's repeat reads
     /// (`BatchTake::with_earlier_records`, the one owner of them: `EarlierRecords`): those that the
     /// scopes knew such a query of when the record was delivered (read ahead,
@@ -92,6 +95,7 @@ impl BatchTake<'_> {
                     .setup_error
                     .borrow_mut()
                     .insert(queries_before, error);
+                self.delivered.has_setup_error.set(true);
                 views
             }
         };
@@ -147,6 +151,7 @@ impl BatchTake<'_> {
                 .setup_error
                 .borrow_mut()
                 .insert(queries_before, error);
+            self.delivered.has_setup_error.set(true);
         }
         Ok(Some(views))
     }

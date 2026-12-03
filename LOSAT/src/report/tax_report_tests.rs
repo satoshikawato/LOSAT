@@ -101,7 +101,7 @@ fn looked_up(steps: &[Step]) -> Vec<i32> {
         .iter()
         .filter_map(|step| match step {
             Step::LookUp(taxid) => Some(*taxid),
-            Step::Read(_) => None,
+            Step::Read { .. } => None,
         })
         .collect()
 }
@@ -218,9 +218,15 @@ fn rows_group_by_taxid_in_first_seen_order_with_ncbi_widths() {
         looked_up(&steps),
         [9606, 8888, 10090, 32630, 777, 4932, 12908]
     );
+    // Each read of a subject reads its definition lines again at the first (`title_again`).
     assert_eq!(
         steps.iter().step_by(2).copied().collect::<Vec<_>>(),
-        (0..7).map(Step::Read).collect::<Vec<_>>()
+        (0..7)
+            .map(|subject| Step::Read {
+                subject,
+                title_again: true
+            })
+            .collect::<Vec<_>>()
     );
 }
 
@@ -260,10 +266,16 @@ fn a_subject_whose_lookup_throws_feeds_every_hsp_and_keeps_earlier_rows() {
     assert_eq!(
         steps,
         [
-            Step::Read(0),
+            Step::Read {
+                subject: 0,
+                title_again: true
+            },
             Step::LookUp(9606),
             Step::LookUp(777),
-            Step::Read(0),
+            Step::Read {
+                subject: 0,
+                title_again: true
+            },
             Step::LookUp(777)
         ]
     );
@@ -308,10 +320,10 @@ fn consecutive_hsps_of_a_found_subject_give_one_row() {
 /// A database sequence with a definition line without a Seq-id (x1 OID6 of line RG D1c-1c-b:
 /// `NP_000110 g1`, then a line without a Seq-id; 3 HSPs, NCBI BLAST+ 2.17.0 probe `x.bp.x1.o18`
 /// shows `NP_000110 g1` three times): its walk ends before that line and the sequence is taken as
-/// shown, so its row comes once, with its first HSP's scores, and its later HSPs read nothing
-/// (approved exception 39 of PD-LOSAT-NCBI-DEFECTS). A sequence whose first line has no Seq-id
-/// (x1 OID3) writes no row and is also read once across multiple HSPs. Both text and HTML forms
-/// follow the same rule.
+/// shown, so its row comes once, with its first HSP's scores (approved exception 39 of
+/// PD-LOSAT-NCBI-DEFECTS); its later HSPs read it again, as NCBI's do. A sequence whose first
+/// line has no Seq-id (x1 OID3) writes no row and is read again at each HSP. Both text and HTML
+/// forms follow the same rule.
 #[test]
 fn a_subject_with_a_line_without_a_seq_id_gives_its_rows_once() {
     use crate::report::db_subject::ParsedSubject;
@@ -382,14 +394,37 @@ fn a_subject_with_a_line_without_a_seq_id_gives_its_rows_once() {
         b" NP_000101 alpha                                                                       15.0  3.0     ",
     ];
     assert_eq!(rows, want, "{}", String::from_utf8_lossy(&out));
-    // The taxid of a line without a Seq-id is never looked up, and each subject is read once.
+    // The taxid of a line without a Seq-id is never looked up. NCBI reads a subject whose walk
+    // meets such a line again at each of its next HSPs, its definition lines too where the
+    // report shows a line of it (probe `K/kb/i9b2/lbprobe`); the rows are written once.
     assert_eq!(
         steps,
         [
-            Step::Read(0),
+            Step::Read {
+                subject: 0,
+                title_again: true
+            },
             Step::LookUp(9606),
-            Step::Read(1),
-            Step::Read(2)
+            Step::Read {
+                subject: 0,
+                title_again: true
+            },
+            Step::Read {
+                subject: 0,
+                title_again: true
+            },
+            Step::Read {
+                subject: 1,
+                title_again: false
+            },
+            Step::Read {
+                subject: 1,
+                title_again: false
+            },
+            Step::Read {
+                subject: 2,
+                title_again: true
+            }
         ]
     );
     // HTML form shows the same two rows once each and lists both accessions once in accList.
@@ -430,7 +465,16 @@ fn a_description_width_that_wraps_pads_with_ncbis_runs() {
         false,
     )
     .unwrap();
-    assert_eq!(steps, [Step::Read(0), Step::LookUp(0)]);
+    assert_eq!(
+        steps,
+        [
+            Step::Read {
+                subject: 0,
+                title_again: true
+            },
+            Step::LookUp(0)
+        ]
+    );
     let row = format!(" {label} {title}<SP*4294967262>180   7e-63   \n");
     assert_eq!(
         String::from_utf8(squeezed(&text)).unwrap(),
@@ -515,7 +559,13 @@ fn bl_taxid_in_a_name_is_refused() {
         line("s1", "t", 8889),
     ]]);
     let (out, steps) = report(&unreached, &[hsp(0, 1e-5, 50.0)], Some(&names));
-    assert_eq!(steps, [Step::Read(0)]);
+    assert_eq!(
+        steps,
+        [Step::Read {
+            subject: 0,
+            title_again: false
+        }]
+    );
     assert!(out.ends_with(b"Accession...  Description... Score... E-value... \n"));
     let reached = Subjects(vec![vec![line("s1", "t", 8889)]]);
     let error = report_of(
@@ -567,10 +617,25 @@ fn a_title_that_throws_drops_its_subject_before_it_widens() {
         String::from_utf8_lossy(&out),
         String::from_utf8_lossy(&want)
     );
-    // Each HSP of the first subject reads it again.
+    // Each HSP of the first subject reads it again; its title throws before the read again of
+    // its definition lines (`title_again: false`).
     assert_eq!(
         steps,
-        [Step::Read(0), Step::Read(0), Step::Read(1), Step::LookUp(0)]
+        [
+            Step::Read {
+                subject: 0,
+                title_again: false
+            },
+            Step::Read {
+                subject: 0,
+                title_again: false
+            },
+            Step::Read {
+                subject: 1,
+                title_again: true
+            },
+            Step::LookUp(0)
+        ]
     );
 }
 
@@ -619,6 +684,7 @@ fn the_texts_of_a_subjects_read_come_before_its_lookups() {
                 .unwrap(),
             &mut merged.clone(),
             Some((&mut cursor, 0)),
+            None,
             b"q",
             250,
         )
@@ -631,6 +697,63 @@ fn the_texts_of_a_subjects_read_come_before_its_lookups() {
     assert_eq!(
         &merged[start..end],
         "read A\nread B\nError: [blastp] Error: Offset error at end of taxdb file.\n"
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:997-1019
+#[test]
+fn a_subjects_definition_lines_are_read_twice_at_each_seq_align_before_its_lookups() {
+    // RG-KB 9b-2 (probe `K/kb/i9b2/probe`, `blastp.base.f18`): each read of a subject (its load,
+    // `ExtractBlastDefline`) and the read again at its first line (`GetDisplayIds`) post the title's
+    // replaced bytes, after the load's texts and before the line's lookup; A's HSP after B's reads
+    // A again (B is not A); C's titles come before the lookup of its taxid (99990, whose lookup in
+    // `offset_last_past_end` writes the offset error).
+    let subjects = Subjects(vec![
+        vec![line("AAA00001", "a_title", 9606)],
+        vec![line("BBB00001", "b_title", 9606)],
+        vec![line("CCC00001", "c_title", 99990)],
+    ]);
+    let names = names(Some("offset_last_past_end"));
+    let queries = [TaxQuery {
+        title: b"q",
+        length: 250,
+        hsps: Some(vec![
+            hsp(0, 3e-171, 461.0),
+            hsp(1, 1e-3, 30.0),
+            hsp(0, 1e-2, 28.0),
+            hsp(2, 2e-2, 27.0),
+        ]),
+    }];
+    let report = TaxReport::new(&queries, &subjects, lookups(names.as_ref()), false).unwrap();
+    let reads = vec![vec![crate::report::query_warnings::SubjectRead::of_text(
+        0,
+        b"read A\n",
+    )]];
+    let mut cursor = ReadCursor::new(&reads).unwrap();
+    let mut titles = crate::report::query_warnings::TitleDecodes::default();
+    titles.insert(0, b"title A\n".to_vec());
+    titles.insert(2, b"title C\n".to_vec());
+    let merged = Merged::default();
+    report
+        .write_query(
+            0,
+            &mut crate::cli::NcbiOstream::sink(&mut OutputSink::Writer(&mut merged.clone()))
+                .unwrap(),
+            &mut merged.clone(),
+            Some((&mut cursor, 0)),
+            Some(&titles),
+            b"q",
+            250,
+        )
+        .unwrap();
+    let merged = String::from_utf8(std::mem::take(&mut *merged.0.lock().unwrap())).unwrap();
+    let start = merged.find("Length=250\n").unwrap() + "Length=250\n".len();
+    let end = merged
+        .find(&format!("\n{}Organism Report", " ".repeat(43)))
+        .unwrap();
+    assert_eq!(
+        &merged[start..end],
+        "read A\ntitle A\ntitle A\ntitle A\ntitle A\ntitle C\ntitle C\nError: [blastp] Error: Offset error at end of taxdb file.\n"
     );
 }
 
@@ -743,6 +866,7 @@ fn a_query_that_ncbi_did_not_search_is_refused_after_its_query_block() {
             &mut crate::cli::NcbiOstream::sink(&mut sink).unwrap(),
             &mut io::sink(),
             None,
+            None,
             queries[q_idx].title,
             queries[q_idx].length,
         );
@@ -792,6 +916,7 @@ fn the_refusal_of_an_unsearched_phi_query_names_ncbis_message() {
             0,
             &mut crate::cli::NcbiOstream::sink(&mut sink).unwrap(),
             &mut io::sink(),
+            None,
             None,
             queries[0].title,
             queries[0].length,
@@ -847,7 +972,16 @@ fn the_hsps_of_a_subject_whose_load_throws_are_left_out() {
     let (steps, _) = report_of(&hsps, &subjects, &mut lookups(names.as_ref()), false).unwrap();
     // 0's HSPs read and look nothing up and leave the previous id (1) as it was, so 1's second
     // HSP is skipped as the previous id's.
-    assert_eq!(steps, [Step::Read(1), Step::LookUp(10090)]);
+    assert_eq!(
+        steps,
+        [
+            Step::Read {
+                subject: 1,
+                title_again: true
+            },
+            Step::LookUp(10090)
+        ]
+    );
 }
 
 /// The HTML organism report (`-html`) of `subjects`' `hsps` read through `lookups`.
@@ -1047,14 +1181,29 @@ fn loads_that_throw_at_a_positive_taxid_leave_its_subjects_out() {
     };
     let hsps = queries[0].hsps.as_deref().unwrap();
     let (steps, _) = report_of(hsps, &table(true), &mut lookups(None), false).unwrap();
-    assert_eq!(steps, [Step::Read(1), Step::LookUp(0)]);
+    assert_eq!(
+        steps,
+        [
+            Step::Read {
+                subject: 1,
+                title_again: true
+            },
+            Step::LookUp(0)
+        ]
+    );
     let (steps, _) = report_of(hsps, &table(false), &mut lookups(None), false).unwrap();
     assert_eq!(
         steps,
         [
-            Step::Read(0),
+            Step::Read {
+                subject: 0,
+                title_again: true
+            },
             Step::LookUp(9606),
-            Step::Read(1),
+            Step::Read {
+                subject: 1,
+                title_again: true
+            },
             Step::LookUp(0)
         ]
     );

@@ -1510,7 +1510,7 @@ fn a_run_that_loads_no_found_sequence_notes_what_its_load_would_refuse() {
     let oid = || crate::seqdb::Oid::of_unrestricted(5);
     // The query's own id; NCBI's load would read the header of sequence 3 with its warning.
     let utf8 = db_record(&[("gb|AAQ00001.1|", "subject", None)])
-        .scope_utf8(Some(crate::seqdb::DbSequence::of_unrestricted(3)));
+        .scope_utf8(Some(crate::seqdb::VolumeRecord::of_one_volume(3)));
     let make = || index_of_generated_ids(["Query_1"]);
     let taxid = db_record(&[("lcl|Query_1", "subject", Some(9606))]);
     for loads_found in [true, false] {

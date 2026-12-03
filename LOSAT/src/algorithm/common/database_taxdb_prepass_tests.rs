@@ -4241,6 +4241,7 @@ fn a_subject_that_the_batch_scope_finds_as_a_query_is_left_out_of_its_prefetch()
         believed("pdb|1AB1|A"),
         believed("gb|AAQ00001.1|"),
         believed("gb||NAMEA_HUMAN"),
+        believed("pir||AB12"),
     ];
     let record = |h: usize| {
         holders
@@ -4260,8 +4261,8 @@ fn a_subject_that_the_batch_scope_finds_as_a_query_is_left_out_of_its_prefetch()
             1,
             ordinal,
             (keys, parsed.alignment_id()),
-            0..4,
-            0..4,
+            0..5,
+            0..5,
             record,
             true
         ),
@@ -4278,8 +4279,8 @@ fn a_subject_that_the_batch_scope_finds_as_a_query_is_left_out_of_its_prefetch()
             1,
             ordinal,
             (&weak_ok_keys, &weak_ok_id),
-            0..4,
-            0..4,
+            0..5,
+            0..5,
             record,
             true
         ),
@@ -4288,12 +4289,12 @@ fn a_subject_that_the_batch_scope_finds_as_a_query_is_left_out_of_its_prefetch()
     let weak_ok_finding = PrefetchQueries::new(1, &none).finding(weak_ok.numbered_from(0), 1..3);
     assert!(weak_ok_finding.finds(ordinal));
     assert!(!batch_stops(&db, batch(200), &weak_ok_finding));
-    for weak in ["gb|AAQ00007.1|NAMEA_HUMAN", "sp|P0C000|NAMEA_HUMAN"] {
+    for weak in ["pir|AB12|", "sp|P0C000|NAMEA_HUMAN"] {
         let reported = believed(weak).ids.into_iter().next().unwrap();
         let keys = crate::seqid::relation::ReportedKeys::of(&reported, None);
         let mut weakly = crate::report::query_bioseq::FoundShown::default();
         assert!(weakly
-            .note(1, ordinal, (&keys, &reported), 0..4, 0..4, record, true)
+            .note(1, ordinal, (&keys, &reported), 0..5, 0..5, record, true)
             .is_err());
         let weak_finding = PrefetchQueries::new(1, &none).finding(weakly.numbered_from(0), 1..3);
         assert!(!weak_finding.finds(ordinal), "{weak}");

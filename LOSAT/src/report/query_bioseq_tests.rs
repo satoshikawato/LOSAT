@@ -236,6 +236,7 @@ fn a_query_found_weakly_is_not_noted() {
     let queries = [
         (believed("gb|AAQ00001.1|"), &b"one"[..], 10),
         (believed("gb||NAMEA_HUMAN"), &b"two"[..], 12),
+        (believed("pir||AB12"), &b"three"[..], 12),
     ];
     let note = |seen: &mut FoundShown, reported: &str| {
         let reported = believed(reported).ids.into_iter().next().unwrap();
@@ -272,7 +273,7 @@ fn check_notes_a_query_found_by_the_id_itself_and_refuses_a_weak_find() {
     use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
     use crate::seqid::relation::Found;
     let fasta: &[u8] =
-        b">gb|AAQ00001.1| one\nMKV\n>gb|AAQ00002.1| two\nMKV\n>gb|AAQ00002.2| three\nMKV\n>gb||NAMEA_HUMAN four\nMKV\n";
+        b">gb|AAQ00001.1| one\nMKV\n>gb|AAQ00002.1| two\nMKV\n>gb|AAQ00002.2| three\nMKV\n>gb||NAMEA_HUMAN four\nMKV\n>pir||AB12 five\nMKV\n";
     let input = {
         use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
         let config = ReaderConfig::query("BLASTP", true, false).with_parse_deflines(true);
@@ -280,12 +281,13 @@ fn check_notes_a_query_found_by_the_id_itself_and_refuses_a_weak_find() {
         read_all(&mut source, &mut |_| Ok(())).unwrap()
     };
     let mut scopes = QueryScopes::new(QueryScopeSpan::Batch, "BLASTP");
-    scopes.add_batch(&input, &[false; 4], 0).unwrap();
+    scopes.add_batch(&input, &[false; 5], 0).unwrap();
     let queries = [
         (believed("gb|AAQ00001.1|"), &b"one"[..], 3),
         (believed("gb|AAQ00002.1|"), &b"two"[..], 3),
         (believed("gb|AAQ00002.2|"), &b"three"[..], 3),
         (believed("gb||NAMEA_HUMAN"), &b"four"[..], 3),
+        (believed("pir||AB12"), &b"five"[..], 3),
     ];
     let record = records(&queries);
     let run = SeenRun {
@@ -320,7 +322,7 @@ fn check_notes_a_query_found_by_the_id_itself_and_refuses_a_weak_find() {
         )
         .map_err(|refusal| refusal.to_string())
     };
-    for weak in ["gb|AAQ00002|", "gb|AAQ00007.1|NAMEA_HUMAN"] {
+    for weak in ["gb|AAQ00002|", "pir|AB12|"] {
         let refusal = checked(weak).unwrap_err();
         assert!(refusal.contains("can match weakly"), "{weak}: {refusal}");
     }
@@ -1107,6 +1109,7 @@ fn only_a_noted_find_leaves_a_subjects_rows_without_a_lookup() {
     let queries = [
         (believed("gb|AAQ00001.1|"), &b"one"[..], 10),
         (believed("gb||NAMEA_HUMAN"), &b"two"[..], 12),
+        (believed("pir||AB12"), &b"three"[..], 12),
     ];
     let twice = [
         (believed("gb|AAQ00001.1|"), &b"one"[..], 10),
@@ -1146,12 +1149,7 @@ fn only_a_noted_find_leaves_a_subjects_rows_without_a_lookup() {
         ("own", "gb|AAQ00001.1|", &queries[..], true),
         ("generated", "lcl|Query_2", &queries[..], true),
         ("weak noted", "gb|AAQ00001|", &queries[..], true),
-        (
-            "weak refused",
-            "gb|AAQ00007.1|NAMEA_HUMAN",
-            &queries[..],
-            false,
-        ),
+        ("weak refused", "pir|AB12|", &queries[..], false),
         (
             "weak keys only",
             "sp|P0C000|NAMEA_HUMAN",

@@ -554,7 +554,7 @@ impl DecimalI32 {
 /// `i32::MIN` is written as its digits. NCBI's `-n` overflows there and its build writes `-8`
 /// (the archive's `WordThreshold` of a `-threshold` past `Int4`, NCBI BLAST+ 2.17.0); LOSAT does
 /// not reproduce that overflow. Positions, lengths, counts and scores of BLAST do not reach it.
-#[inline]
+#[inline(never)]
 pub(crate) fn itoa_i32(value: i32) -> DecimalI32 {
     let mut buffer = [0u8; 11];
     let mut pos = buffer.len();
@@ -600,7 +600,7 @@ impl DecimalI64 {
 
 /// NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:951-975
 /// `COStreamBuffer::PutInt8`, NStr's `Int8ToString` (two decimal digits per division).
-#[inline]
+#[inline(never)]
 pub(crate) fn format_i64(value: i64, buffer: &mut [u8; 20]) -> &[u8] {
     let mut pos = buffer.len();
     let mut n = value.unsigned_abs();
@@ -628,7 +628,6 @@ pub(crate) fn format_i64(value: i64, buffer: &mut [u8; 20]) -> &[u8] {
 }
 
 /// `COStreamBuffer::PutInt8`, NStr's `Int8ToString`.
-#[inline]
 pub(crate) fn itoa_i64(value: i64) -> DecimalI64 {
     let mut buffer = [0u8; 20];
     let len = format_i64(value, &mut buffer).len();

@@ -179,19 +179,26 @@ fn seq_descr_post_read(value: Value, track_autodef: bool, saw_autodef: &mut bool
             "empty Seq-descr is not allowed",
         ))),
         Value::List(items) if track_autodef && !*saw_autodef => {
+            const USER: u16 = member::seqdesc::USER.at;
+            const TYPE: u16 = member::user_object::TYPE.at;
+            const STR: u16 = member::object_id::STR.at;
             for desc in items {
                 if let Value::Choice(c, inner) = desc {
-                    if usize::from(*c) == member::seqdesc::USER.index() {
-                        if let Some(Value::Choice(oc, ov)) =
-                            inner.member(member::user_object::TYPE.index())
-                        {
-                            if usize::from(*oc) == member::object_id::STR.index() {
-                                if let Value::Str(bytes) = ov.as_ref() {
-                                    if bytes.len() == 14
-                                        && bytes.eq_ignore_ascii_case(b"AutodefOptions")
-                                    {
-                                        *saw_autodef = true;
-                                        break;
+                    if *c == USER {
+                        if let Value::Sequence(members) = inner.as_ref() {
+                            let ty = match members.first() {
+                                Some((pos, v)) if *pos == TYPE => Some(v),
+                                _ => members.iter().find(|(pos, _)| *pos == TYPE).map(|(_, v)| v),
+                            };
+                            if let Some(Value::Choice(oc, ov)) = ty {
+                                if *oc == STR {
+                                    if let Value::Str(bytes) = ov.as_ref() {
+                                        if bytes.len() == 14
+                                            && bytes.eq_ignore_ascii_case(b"AutodefOptions")
+                                        {
+                                            *saw_autodef = true;
+                                            break;
+                                        }
                                     }
                                 }
                             }

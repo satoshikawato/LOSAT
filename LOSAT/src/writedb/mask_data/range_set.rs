@@ -727,7 +727,11 @@ fn add_locs(tree: &mut GiimTree, l1: &Loc, l2: &Loc) -> Loc {
             if ranges.is_empty() {
                 continue;
             }
-            let mut pushed = Vec::new();
+            let mut pushed = Vec::with_capacity(if group.handle == GroupHandle::Null {
+                1
+            } else {
+                ranges.len()
+            });
             if group.handle == GroupHandle::Null {
                 // "All NULLs merged".
                 pushed.push(Part {

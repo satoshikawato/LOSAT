@@ -401,8 +401,8 @@ fn all_frozen_ncbi_2_17_0_asn1_cases_match_byte_for_byte() {
         checked += 1;
     }
     assert!(
-        checked >= 395,
-        "expected >= 395 frozen cases, got {checked}"
+        checked >= 412,
+        "expected >= 412 frozen cases, got {checked}"
     );
 }
 
@@ -859,7 +859,7 @@ fn text_and_binary_asn1_produce_identical_databases() {
 }
 
 #[test]
-fn d3c6_autodef_and_ub_cases_are_refused_cleanly() {
+fn asn1_ub_cases_are_refused_cleanly() {
     let (_fix_a, fix_m, _, _) = asn1_fixture_paths();
     let env_default = MakedbEnv {
         skip_unverified: false,
@@ -905,16 +905,6 @@ fn d3c6_autodef_and_ub_cases_are_refused_cleanly() {
         }
     }
 
-    // D3c-6 boundary: untitled nucleotide sequence with AutodefOptions (not TLS, not RefSeq contig).
-    let autodef_nucl = br#"Seq-entry ::= seq {
-  id { other { accession "NZ_000001", version 1 } },
-  descr {
-    source { org { taxname "Escherichia coli" } },
-    user { type str "AutodefOptions", data {} }
-  },
-  inst { repr raw, mol dna, length 4, seq-data iupacna "ACGT" }
-}
-"#;
     let empty_delta = br#"Seq-entry ::= seq {
   id { local str "ed" },
   descr { title "t" },
@@ -928,12 +918,6 @@ fn d3c6_autodef_and_ub_cases_are_refused_cleanly() {
 }
 "#;
     for (label, bytes, env, substr) in [
-        (
-            "autodef_nucl",
-            autodef_nucl.as_slice(),
-            env_default,
-            "AutoDef",
-        ),
         (
             "empty_delta",
             empty_delta.as_slice(),

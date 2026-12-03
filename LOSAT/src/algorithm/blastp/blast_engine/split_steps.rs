@@ -29,8 +29,8 @@ use crate::blastinput::seq_range;
 // `psi_round::run_queries`: a query factory that is not `CObjMgr_QueryFactory` makes one chunk)
 /// Whether the searches of `args` split their query batches (`search_split_query_batches`), by the
 /// one rule of BLASTP's, psiblast's and TBLASTN's (`splits_query_batches`): an RPS-BLAST query
-/// batch is never split; an ungapped search splits none (and so builds one compressed lookup table
-/// for each batch, `ncbi_compressed_lookup_tables`); a PSSM search splits only the rounds of a
+/// batch is never split; an ungapped search splits none (and so keeps the lookup segments of every
+/// batch in its compressed lookup table, `call_table_segments`); a PSSM search splits only the rounds of a
 /// FASTA query (`PsiSearch::split_setup`), never a PSSM query (`-in_pssm`,
 /// `CObjMgrFree_QueryFactory`); PHI-BLAST (`-phi_pattern`) splits none.
 pub(super) fn splits_batches(args: &ResolvedBlastpArgs) -> bool {

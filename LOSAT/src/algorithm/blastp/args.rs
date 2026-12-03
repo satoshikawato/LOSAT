@@ -381,6 +381,13 @@ pub struct BlastpArgs {
     /// `-subject`, the call's (`api::run`, from its application start); `None` in LOSAT Web, which
     /// has no file system. Not a public option.
     pub matrix_search: Option<crate::blastinput::ncbi_environment::MatrixSearch>,
+    /// The writes of the database handler's reading of the taxid or seqid list of `-db`
+    /// (`DbFilterArgs::resolve`: the posts of a missing taxonomy file, the standard error line of
+    /// a dropped token of a seqid list), with their kinds, set where the run reads the list
+    /// (`blast_engine::resolve_db_list`): psiblast's second `SetOptions` of a PHI-BLAST search
+    /// with rounds runs that handler again and writes them again (`PhiRounds::db_handler`). Empty
+    /// elsewhere. Not a public option.
+    pub(crate) db_handler_writes: crate::report::archive::DiagnosticWrites,
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:1117-1119
     /// psiblast's `-inclusion_ethresh`; `None` keeps the options' default
     /// (`PSI_INCLUSION_ETHRESH`, which blastp's options have too).
@@ -497,6 +504,7 @@ impl BlastpArgs {
             app: Default::default(),
             taxdb_setting: Default::default(),
             matrix_search: Default::default(),
+            db_handler_writes: Default::default(),
             inclusion_ethresh: Default::default(),
             gap_trigger: Default::default(),
             sum_stats: Default::default(),
@@ -748,6 +756,25 @@ pub struct ResolvedBlastpArgs {
             >,
         >,
     >,
+    /// Whether NCBI's formatter is PHI-BLAST's (`phiblastp`) for the whole run: psiblast's
+    /// `-phi_pattern` (item PS8a). NCBI's psiblast makes its formatter from the first options
+    /// handle, so the rounds after a PHI-BLAST round 1, which search with the PSI-BLAST handle
+    /// (`phi_rounds`, `phi` then `None`), are reported under `phiblastp` too (item PS8b), with
+    /// round 1's pattern (`report_pattern`; `None` inside where the files are not read).
+    #[allow(clippy::type_complexity)]
+    pub(crate) phi_report: Option<
+        Option<
+            std::sync::Arc<
+                Result<
+                    std::sync::Arc<crate::algorithm::phi_search::pattern::PhiPattern>,
+                    crate::algorithm::phi_search::pattern::PhiError,
+                >,
+            >,
+        >,
+    >,
+    /// psiblast `-phi_pattern` with `-num_iterations` other than 1 (item PS8b): NCBI's second
+    /// `SetOptions` (`PhiRounds`), whose PSI-BLAST options search the rounds after round 1.
+    pub(crate) phi_rounds: Option<std::sync::Arc<PhiRounds>>,
     /// `traceback_hitlist_size`, computed once (psiblast's reads `ADAPTIVE_CBS`).
     traceback_hitlist: usize,
     /// Whether `taxdb.bti` is on NCBI's search path for a `-subject` search whose custom tabular
@@ -831,24 +858,37 @@ impl ResolvedBlastpArgs {
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_options_cxx.cpp:862-872
     /// The program type of the search's XML2 and JSON documents (`blast_xml2::Xml2Run::program_type`):
     /// the formatter's (`formatter_app`, `BlastpApp::program_type`), but none for psiblast's
-    /// `-phi_pattern`, whose search is PHI-BLAST's (`phiblastp`), not an iterative one
+    /// `-phi_pattern` (`phi_report`, the rounds after round 1 too: NCBI's formatter takes the
+    /// first options handle's), whose search is PHI-BLAST's (`phiblastp`), not an iterative one
     /// (`IsIterativeSearch`): its reports are not held but for `-subject`, its results are a
     /// `search`, and its queries stay in the scope.
     pub(crate) fn xml2_program_type(&self) -> Option<crate::report::record::ProgramType> {
         self.formatter_app()
             .program_type()
-            .filter(|_| self.phi.is_none())
+            .filter(|_| self.phi_report.is_none())
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:638-656
+    /// The pattern that the reports show (XML2's and JSON's `pattern`): the formatter's, round
+    /// 1's, also in the rounds after it (`phi_report`).
+    pub(crate) fn report_pattern(&self) -> Option<&[u8]> {
+        self.phi_report
+            .as_ref()?
+            .as_deref()?
+            .as_ref()
+            .ok()
+            .map(|phi| &phi.as_read[..])
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:94
     /// The program that the reports name (the formatter's program): the application's, or
     /// `phiblastp` for psiblast's `-phi_pattern` (`PHIBLASTP` in the prolog and in outfmt 7's
-    /// header, item PS8a).
+    /// header, item PS8a), also in the rounds after its round 1 (`phi_report`, item PS8b).
     ///
     /// A domain section of deltablast's `-show_domain_hits` (`domain_formatter`) is deltablast's
     /// formatter's: `deltablast` (outfmt 7's `# DELTABLAST` line).
     pub(crate) fn report_program(&self) -> &'static str {
-        if self.phi.is_some() {
+        if self.phi_report.is_some() {
             "phiblastp"
         } else {
             self.formatter_app().ncbi_name()
@@ -946,6 +986,27 @@ impl ResolvedBlastpArgs {
                 .as_ref()
                 .is_some_and(|plan| plan.num_iterations != 1),
             BlastpApp::Blastp | BlastpApp::Rpsblast => false,
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:211-229
+    /// How psiblast's `-phi_pattern` sets up each query batch (`query_batch::PsiblastPhi`), where
+    /// `searches_database` says whether the run searches `-db`: PHI-BLAST's one round
+    /// (`PsiblastPhi::Local`), its rounds against `-subject` (`PsiblastPhi::SubjectRounds`), and
+    /// `PsiblastPhi::None` without a pattern or for the rounds against a database.
+    pub(crate) fn psiblast_phi(
+        &self,
+        searches_database: bool,
+    ) -> crate::blastinput::query_batch::PsiblastPhi {
+        use crate::blastinput::query_batch::PsiblastPhi;
+        match (
+            self.phi.is_some(),
+            self.psi_rounds.is_some(),
+            searches_database,
+        ) {
+            (true, false, _) => PsiblastPhi::Local,
+            (true, true, false) => PsiblastPhi::SubjectRounds,
+            _ => PsiblastPhi::None,
         }
     }
 }
@@ -1308,10 +1369,18 @@ impl BlastpArgs {
         // (`ResolvedBlastpArgs::phi`).
         let phi = match phi_file.filter(|_| read_files) {
             Some(path) => {
-                let bytes = crate::algorithm::pssm_search::in_pssm::read_input_argument(
-                    "phi_pattern",
-                    path,
-                )?;
+                // The library API gives the file's bytes (`api::Inputs::phi_pattern`).
+                let given = self
+                    .psiblast_pssm
+                    .as_ref()
+                    .and_then(|pssm| pssm.phi_pattern_bytes.as_deref());
+                let bytes = match given {
+                    Some(bytes) => bytes.to_vec(),
+                    None => crate::algorithm::pssm_search::in_pssm::read_input_argument(
+                        "phi_pattern",
+                        path,
+                    )?,
+                };
                 let raw = crate::algorithm::phi_search::file::read_pattern(&bytes)
                     .map_err(crate::algorithm::phi_search::file::PatternFileError::into_error)?;
                 Some(std::sync::Arc::new(
@@ -1322,6 +1391,8 @@ impl BlastpArgs {
             None => None,
         };
         let has_phi = phi_file.is_some();
+        // The formatter's PHI-BLAST (`phi_report`), kept in the rounds after round 1.
+        let phi_report = has_phi.then(|| phi.clone());
         // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:825-880
         // The composition-based statistics handler sets the mode of the programs it lists, and
         // PHI-BLAST is not one of them: round 1 runs without composition-based statistics and
@@ -1549,6 +1620,8 @@ impl BlastpArgs {
             inclusion_ethresh: self
                 .inclusion_ethresh
                 .unwrap_or(super::blast_engine::PSI_INCLUSION_ETHRESH),
+            phi_report,
+            phi_rounds: None,
             whole_subject_set: None,
             domain_formatter: None,
             traceback_hitlist: 0,
@@ -1561,7 +1634,119 @@ impl BlastpArgs {
             resolved.threshold = 0.0;
         }
         resolved.traceback_hitlist = resolved.compute_traceback_hitlist_size();
+        // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:213-229
+        // psiblast `-phi_pattern` with rounds (item PS8b): the options of the later rounds.
+        if has_phi && resolved.psi_rounds.is_some() {
+            resolved.phi_rounds =
+                Some(std::sync::Arc::new(self.phi_second_set_options(read_files)));
+        }
         Ok(resolved)
+    }
+
+    /// NCBI's second `SetOptions` of a PHI-BLAST search with rounds (item PS8b): psiblast removes
+    /// the pattern from the arguments and makes the PSI-BLAST options handle of the rounds after
+    /// round 1 with every argument handler again, which posts the handlers' warnings again and
+    /// validates the options as PSI-BLAST's (the lookup table's checks that PHI-BLAST skips): the
+    /// database handler's reading of the taxid or seqid list first (its writes as the first
+    /// reading made them, `db_handler_writes`), then the others (`check_options_with` of the
+    /// arguments without `-phi_pattern`). The options differ from PHI-BLAST's in what the PHI-BLAST handle
+    /// leaves out (`PhiLaterOptions`).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2464-2512
+    #[cold]
+    #[inline(never)]
+    fn phi_second_set_options(&self, read_files: bool) -> PhiRounds {
+        let mut psi = self.clone();
+        if let Some(pssm) = psi.psiblast_pssm.as_mut() {
+            pssm.phi_pattern = None;
+        }
+        let mut posts = Vec::new();
+        let later = psi
+            .check_options_with(read_files, &mut posts)
+            .map(|resolved| PhiLaterOptions {
+                comp_based_stats: resolved.comp_based_stats,
+                identity_cbs_reset: resolved.identity_cbs_reset,
+                use_sw_tback: resolved.use_sw_tback,
+                traceback_hitlist: resolved.traceback_hitlist,
+            })
+            .map_err(|error| match error.downcast::<crate::cli::NativeError>() {
+                Ok(native) => PhiRoundsError::Native(native),
+                Err(other) => PhiRoundsError::Other(format!("{other:#}")),
+            });
+        PhiRounds {
+            db_handler: self.db_handler_writes.clone(),
+            posts,
+            later,
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:213-229
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3629-3640
+/// psiblast `-phi_pattern` with rounds (item PS8b): NCBI calls `SetOptions` a second time for
+/// each query, before its round 1, with the pattern removed from the arguments, for the
+/// PSI-BLAST options handle of the rounds after round 1. Every argument handler runs again: their
+/// writes come again (`db_handler`, `posts`), and the handle's `Validate` can fail where PHI-BLAST's passed
+/// (`later`'s error; `-word_size` above 4: `Word-size must be less than 5 for psiblast`). The
+/// database handler reads `-subject` again from its stream, which round 1's reading left at its
+/// end, and fails first (`psi_round::run_queries`).
+#[derive(Debug, Clone)]
+pub(crate) struct PhiRounds {
+    /// The second `SetOptions`' writes of the database handler (`BlastpArgs::db_handler_writes`),
+    /// written first, each as its kind (a post saved in the archive, a standard error line not).
+    pub(crate) db_handler: crate::report::archive::DiagnosticWrites,
+    /// The second `SetOptions`' posts of the other handlers (the formatting handler's warnings),
+    /// written after the database handler's.
+    pub(crate) posts: Vec<u8>,
+    /// The PSI-BLAST options of the later rounds, or the second `SetOptions`' error.
+    pub(crate) later: std::result::Result<PhiLaterOptions, PhiRoundsError>,
+}
+
+/// The options in which the PSI-BLAST handle of the rounds after a PHI-BLAST round 1 differs
+/// from the PHI-BLAST handle (`BlastpArgs::check_options_with`'s branches of `-phi_pattern`):
+/// the composition-based statistics, the Smith-Waterman traceback and the traceback's hit list
+/// size, which PHI-BLAST's handle does not take.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PhiLaterOptions {
+    comp_based_stats: BlastpCompBasedStats,
+    identity_cbs_reset: bool,
+    pub(crate) use_sw_tback: bool,
+    traceback_hitlist: usize,
+}
+
+/// The error of NCBI's second `SetOptions` (`PhiRounds`): NCBI's (an options error, exit status
+/// 1), or LOSAT's.
+#[derive(Debug, Clone)]
+pub(crate) enum PhiRoundsError {
+    Native(crate::cli::NativeError),
+    Other(String),
+}
+
+impl PhiRoundsError {
+    /// The error as the run returns it.
+    pub(crate) fn to_error(&self) -> anyhow::Error {
+        match self {
+            Self::Native(native) => native.clone().into(),
+            Self::Other(message) => anyhow::anyhow!("{message}"),
+        }
+    }
+}
+
+impl ResolvedBlastpArgs {
+    /// The options of a round after PHI-BLAST's round 1 (item PS8b): these options without the
+    /// pattern, with the PSI-BLAST handle's options (`later`); the reports keep `phiblastp`
+    /// (`phi_report`).
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn phi_later_round(&self, later: &PhiLaterOptions) -> Self {
+        let mut round = self.clone();
+        round.phi = None;
+        round.phi_rounds = None;
+        round.comp_based_stats = later.comp_based_stats;
+        round.identity_cbs_reset = later.identity_cbs_reset;
+        round.use_sw_tback = later.use_sw_tback;
+        round.traceback_hitlist = later.traceback_hitlist;
+        round
     }
 }
 

@@ -1,7 +1,7 @@
 # Product Decision: NCBI BLAST+ behaviour that is a defect
 
 - Decision ID: `PD-LOSAT-NCBI-DEFECTS`
-- Version: 1.148
+- Version: 1.152
 - Date: 2026-10-02 (1.0); 1.1 the same day (the three confirmations below, Session S07+++b);
   1.2 2026-10-03 (exception 2 for TBLASTX and TBLASTN, Session S08b); 1.3 2026-10-05
   (BLASTP, TBLASTN and TBLASTX of stage E2e: exception 3 and the items below, Session S08+b);
@@ -1262,14 +1262,23 @@
   1.141 (dev 03a1144626 brought line RG item X-evalue-nan's 1.140), then 1.143 (dev e1c5731827 brought line PS item
   PSP1's 1.142), then 1.144 (dev 1a5cc4843f brought line RG-F3 item O-4's 1.143), then 1.145 (dev 5c0cc204ff
   brought line RG item T8t's 1.144), then 1.146 (dev 64294e4d36 brought line WQA item D51's 1.145), then 1.147 (dev bf3b6c2891 brought line RG item X7-2a-2's 1.146));
-  1.148 2026-11-27 (PSIBLAST `-use_sw_tback`, line PS-SW (row PS12c): the explicit rejections of
+  1.148 2026-11-30 / 2026-12-02 (approved exception 42, the compressed lookup table of a query batch that
+  needs more than 1024 overflow banks, line RG item Q-BANK=B: the Owner's answer 「Q-BANK:B」 of 2026-11-28
+  21:46 JST, confirmed for v0.2.0 on 2026-11-28 22:06 JST with 「v0.2.0に入れる。」; BLASTP, BLASTX and
+  TBLASTN no longer refuse the thresholds that exhaust NCBI's banks, decision D3 and the refusals of versions
+  1.97, 1.108 and 1.110 are removed; numbered after dev's 1.147 (line RG-KB item 9b-2, PR #1861)
+  at the merge of dev 619c76a2a2; first 1.139, then 1.140, then 1.141, then 1.142, then 1.143, then 1.144, now 1.148;
+  exception 41 first, now 42, after the D51 exception 41 of version 1.145);
+  1.152 2026-11-27 (PSIBLAST `-use_sw_tback`, line PS-SW (row PS12c): the explicit rejections of
   1.53 and 1.73, a Smith-Waterman redo that NCBI repeats without end and a failed round whose
   query holds a redone match, on which NCBI's clean-up crashes, extended to PSIBLAST's first round
   and PSSM rounds, rule 3, within the class of 1.30, after the reports of the queries and rounds
   before; a failed last match, the status that a subject excluded at the redo's fetch clears, and
   the OID order of the redo at `-comp_based_stats 0` reproduced, rule 2; Owner-delegated, standing
-  instruction 2026-09-29, restated 2026-10-07; numbered 1.148 on 2026-12-03 at the merge of
-  dev 619c76a2a2 that brought line RG item X7-2a-2's 1.146 and line RG-KB item 9b-2's 1.147; 1.146 on 2026-12-03 at the merge of
+  instruction 2026-09-29, restated 2026-10-07; numbered 1.152 on 2026-12-03 at the merge of
+  dev d49b2e0821 that brought line RG item Q-BANK=B's 1.148, after the reserved 1.149 to 1.151;
+  1.148 on 2026-12-03 at the merge of dev 619c76a2a2 that brought line RG item X7-2a-2's 1.146 and
+  line RG-KB item 9b-2's 1.147; 1.146 on 2026-12-03 at the merge of
   dev 64294e4d36 that brought line RG item T8t's 1.144 and line WQA item D51's 1.145; 1.144 on
   2026-12-02 at the merge of dev da0d017ff2 that brought line RG-F3 item O-4's 1.143; 1.143 on
   2026-12-01 at the merge of dev 6462272908 that brought line PS item PSP1's 1.142; 1.142 on 2026-11-30 at the merge of
@@ -1484,7 +1493,7 @@ Explicit rejections (rule 3):
   which. `1.7976931348623156e308` and below run and match NCBI. Without the composition-based redo
   NCBI puts an empty list into the hit list only in PSIBLAST's Smith-Waterman redo at
   `-comp_based_stats 0`, for a match whose redo keeps no alignment, where LOSAT refuses the round
-  at the redo's end if the heap still holds the list (1.148); otherwise LOSAT runs these values:
+  at the redo's end if the heap still holds the list (1.152); otherwise LOSAT runs these values:
   DBL_MAX since line O4c's review D1 (2026-11-21), an infinite value since line RG item
   X-evalue-nan (version 1.140; it was refused in every mode, BLASTX's and RPSTBLASTN's too, though
   NCBI's cutoff of it is the cutoff of any e-value that no score reaches: `BLAST_Cutoffs` keeps 1,
@@ -1559,9 +1568,10 @@ Explicit rejections (rule 3):
   reports, only where the batch has subjects in hand whose sequences can be read.
 - Settings on which NCBI crashes (decision D3): an IDENTITY word size of 5 or 6,
   `-use_sw_tback -ungapped -comp_based_stats 0` (since version 1.87 at the first query batch NCBI searches), compressed-lookup thresholds that
-  exhaust its overflow bank (in BLASTP since version 1.108, as in TBLASTN since 1.97, in the query
-  batch whose table exhausts it, after the reports of the batches before; in BLASTX since version
-  1.110, after the reports of the query batches before, exit status 1). (`-max_target_seqs` values that make NCBI's preliminary hit
+  exhaust its overflow banks (no longer refused since version 1.148: approved exception 42 searches
+  to the end in BLASTP, BLASTX and TBLASTN; before, BLASTP since version 1.108, TBLASTN since 1.97 and
+  BLASTX since version 1.110 refused them in the query batch whose table exhausts the banks, after
+  the reports of the batches before, exit status 1). (`-max_target_seqs` values that make NCBI's preliminary hit
   list size not positive were rejected before version 1.66, approved exception 19.) A query length plus `-window_size` in (2^30, 2^31 - 1], where
   NCBI does not finish (decision D8).
 
@@ -3976,7 +3986,7 @@ file would differ, and NCBI's programs still could not open the database).
   `-strand minus` inputs on which NCBI ends, `db.rpstbn.sw.tksm.minus.6`,
   `db.rpstbn.sw.tksw.minus.6` and `db.rpstbn.sw.s5e.minus.*`).
 
-- PSIBLAST `-use_sw_tback` (version 1.148, 2026-11-27, line PS-SW, row PS12c, Owner-delegated,
+- PSIBLAST `-use_sw_tback` (version 1.152, 2026-11-27, line PS-SW, row PS12c, Owner-delegated,
   standing instruction 2026-09-29, restated 2026-10-07, within the class of 1.30 and the rules of
   1.53; P2, P3: the same match body and round loop as BLASTP's,
   `core::composition_adjustment::smith_waterman_match`, and one redo loop for PSIBLAST's X-drop and
@@ -4412,8 +4422,7 @@ file would differ, and NCBI's programs still could not open the database).
   `tests/tblastn_batch_refusal.rs`, rows `db.xs.tblastn.bat.*`). TBLASTN's other rejections of a
   step where NCBI's search of a batch crashes, does not finish or stops take the same form,
   TBLASTX's (version 1.40): two `-window_size 0` one-hit alignments at the end of their subject
-  chunk or past it, which NCBI's interval tree splits without end; the overflow banks of the seed
-  search; a query chunk split again or holding no query (the latter also where a negative
+  chunk or past it, which NCBI's interval tree splits without end; a query chunk split again or holding no query (the latter also where a negative
   `CHUNK_SIZE`'s first wrapped range covers the batch; both also on a database left without a subject: a
   seqid list that keeps none, an alias over volumes without sequences; D13); and with `-in_pssm` (one batch: the prologs) a
   query whose letters give no Karlin-Altschul parameters (one that `-seg` masks completely: NCBI's
@@ -6216,6 +6225,52 @@ Q-D51 and Q-D51M (writing the flat result even where masks name more queries tha
     rejected: refusing nested archives at `-outfmt` 17 and 18, which would require changing code and
     altering current dev behaviour, or leaving `-outfmt` 17, 18 and 20 without rows and leaving an
     unrecorded difference).
+
+## Approved exception 42 (the compressed lookup table of a query batch that needs more than 1024 overflow banks, version 1.148)
+
+Version 1.148, line RG item `Q-BANK=B` (name in the code comments: "approved exception Q-BANK"). Decided by the
+Owner on 2026-11-28 at 21:46 JST with 「Q-BANK:B」 (`qbatch-20261128/ANSWERS.md`;
+`remaining-gaps-20261112/DECISIONS.md` OQ-1128-2) and confirmed for v0.2.0 on 2026-11-28 at 22:06 JST with
+「v0.2.0に入れる。」 (`release-v020-20261025/DECISIONS.md` 111). Option B of the question
+(`remaining-gaps-20261112/X/x2/xsb2nf/Q_BANK.md`) read 「bank の上限を外して最後まで検索する（4 program、LOSAT の参照の builder は上限なしで作れる）。NCBI が通る所は NCBI と同じ bytes、NCBI が落ちる所は「配列が足りていれば NCBI が書いたはずの結果」」
+("remove the bank limit and search to the end; where NCBI gets through, NCBI's bytes; where NCBI crashes,
+the result NCBI would have written with enough banks"). Not taken: (A) keeping decision D3's refusal, which also
+refused the narrow range where NCBI survives; (C) refusing from the 1026th bank, a limit that follows glibc's
+allocator.
+
+42. **The compressed lookup table of a query batch whose neighbouring words need more than 1024 overflow banks
+    (Owner 2026-11-28 21:46 JST, Q-BANK:B, version 1.148).** With `-task blastp-fast` and in BLASTX and TBLASTN, a
+    low `-threshold` with a large word size (the probes use `-word_size 6 -threshold 0.1`) makes NCBI BLAST+ 2.17.0
+    keep a query batch's words in its compressed lookup table, whose overflow cells come from banks of 209,710
+    cells that `s_CompressedListGetNewCell` allocates one at a time into an array of 1024 bank pointers (NCBI
+    reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:757-774, the backbone at :1316-1320 and the array of bank pointers at :1321-1323; the cells of a
+    word hit are added at :782-849; one table per query chunk, c++/src/algo/blast/api/lookup_wrap.c:104-105). The
+    count is not tested: the 1025th bank's pointer is written one slot past the array's 8,192 bytes.
+    - Where the batch needs exactly 1025 banks, the write lands in the 8 spare bytes of glibc's block, which
+      memcheck reports as one invalid 8-byte write, and NCBI runs to its end with exit 0 and its complete report
+      (one query of 714 letters in BLASTP and TBLASTN, of 647 bases in BLASTX, about 5.4 GB; probe files
+      `remaining-gaps-20261112/X/x2/qbank/probe/files/qb_<program>_S.fa`). One bank fewer is clean; 1 to 16 banks
+      more end NCBI with `malloc(): corrupted top size` (SIGABRT, exit 134).
+    - Where a batch of two queries needs more banks together than 1024 while each query alone fits (675 and 51
+      letters in BLASTP and TBLASTN, 472 and 153 bases in BLASTX, files `qb_<program>_C.fa`), NCBI
+      crashes (exit 134); with `BATCH_SIZE=1` it searches each query on its own table and exits 0. When the
+      first query is 60 letters shorter so that the batch fits, NCBI's default run and its `BATCH_SIZE=1` run are
+      byte-identical in outfmt 0, 6 and 7 in all three programs.
+    LOSAT's tables take as many overflow banks as their words need (one form in the three builders of the
+    table, no capacity), and BLASTP, BLASTX and TBLASTN search to the end where they refused before
+    (decision D3, versions 1.97, 1.108 and 1.110). Where NCBI survives, LOSAT writes NCBI's bytes (the `S`
+    rows); where NCBI crashes, LOSAT writes the bytes NCBI would write with enough banks (option B), which for
+    a batch whose queries each fit on their own are the bytes NCBI writes with `BATCH_SIZE=1` (BLASTX's `C` row;
+    where a batch fits, NCBI's report is the same whether its queries share a table or not:
+    the probe's control above). TBLASTX has no compressed table (NCBI refuses `-word_size` above 4 for it, c++/src/algo/blast/core/blast_options.c:1312-1325),
+    so the exception does not reach it. Rows (kind `ncbi`; the `C` row with `ncbi-near` the `C.b1` row, the same
+    file with `BATCH_SIZE=1`): `db.xs.blastp.qbank.S.6`, `db.xs.blastx.qbank.{S,C.b1,C}.6`,
+    `db.xs.tblastn.qbank.S.6` in `LOSAT/tests/db_search_manifest/`, files
+    `LOSAT/tests/fasta/outfmt0/xsb_qb_pS.faa` and `xsb_qb_{xS,xC}.fna` (README in `LOSAT/tests/db_search/`, which
+    says why only BLASTX has `C` rows; each row carries `mem: 7 GiB`, so that the runners run them one at a time);
+    `db.xs.blastx.bat.bank.t2.6` (`-threshold 2`, whose words fit) stays as a plain `ncbi` row. The rows
+    `db.xs.blastx.bat.bank.{0,6,7}` and their near rows `.bank.na.{0,6,7}`, which pinned LOSAT's refusal, are
+    removed.
 
 ## Explicit rejections of deterministic results (rule 2, version 1.10)
 

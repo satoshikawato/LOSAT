@@ -844,6 +844,7 @@ impl HitPosts {
     /// `QueryWarnings::title_decodes`), then `post` writes the texts that the writer makes there (the
     /// lookups of the line's taxids). A `Hit` whose subject's lookup throws
     /// (`XmlHit::lookup_throws`) loads nothing: no read and no text of it (`post` is not called).
+    #[inline(always)]
     pub fn hit(
         &mut self,
         at: usize,
@@ -857,13 +858,14 @@ impl HitPosts {
         }
         self.mark(at, subject, |texts| {
             if let Some(titles) = titles {
-                texts.extend_from_slice(titles.of(subject));
+                push_title_posts(texts, titles, subject);
             }
             post(texts)
         })
     }
 
     /// `hit` of a `Hit` that loads its subject.
+    #[inline(always)]
     fn mark(
         &mut self,
         at: usize,
@@ -957,6 +959,16 @@ impl HitPosts {
         }
         cuts.write(writer, report, written, report.len())
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:375-385
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:360-388
+/// Cold out-of-line helper for `HitPosts::hit` so the default path (no non-ASCII titles) keeps
+/// the per-Hit loop compact without spilling title-decode work across the hit writer.
+#[cold]
+#[inline(never)]
+fn push_title_posts(texts: &mut Vec<u8>, titles: &TitleDecodes, subject: u32) {
+    texts.extend_from_slice(titles.of(subject));
 }
 
 /// Writes `report`, a part of a structured document that holds no `Hit` of its own (the end of the

@@ -5472,9 +5472,9 @@ fn search_cli(
         }
     }
     // psiblast sets its subjects up here, before the query (`psiblast_check_subject_letters`);
-    // deltablast's subjects are its round 1's per-subject searches (`CPsiBl2Seq`), which warn of
-    // each subject without letters and run (NCBI 2.17.0 probes `se1`, `se1_0`, `se2`, `se1_e1` of
-    // PS13a's fix round 2a).
+    // deltablast's subjects are searched together in its round 1 (`CPsiBl2Seq`'s one search of the
+    // set), which warns of each subject without letters and runs (NCBI 2.17.0 probes `se1`,
+    // `se1_0`, `se2`, `se1_e1` of PS13a's fix round 2a).
     if resolved.app == BlastpApp::Psiblast && database.is_none() {
         psiblast_check_subject_letters(&subjects.records)?;
     }

@@ -38,7 +38,10 @@
 //! writes; the order of the final list is not changed (chunks are disjoint slices; the map is
 //! collected by index); the rows of a query are the serial rows, concatenated in chunk order.
 //! No floating-point value is summed across HSPs. The same bytes go to the writer in the same
-//! order, in larger writes; a failed write stops the run as before.
+//! order and in the same insertions: each write of `report::write_tabular_row` into a chunk's
+//! buffer is one insertion into the stream, as where the serial stage writes into the stream
+//! (`CutBuffer::of_writes`, `query_warnings::write_marked`), so the stream's buffer writes where
+//! the serial stage's does; a failed write stops the run as before.
 //!
 //! Off (the serial stage): the switch off (`LOSAT_X_TBXRPTPAR=0`);
 //! a pool of one thread or none (`-num_threads 1`, builds without the `parallel`
@@ -46,12 +49,14 @@
 //!
 //! Memory: the outfmt 0 rows are one list of the final list's length in both forms; the tabular
 //! windows hold at most `CHUNK` x `WINDOW_CHUNKS` x threads rows formatted (~13 MB at 16
-//! threads for rows of ~100 bytes).
+//! threads for rows of ~100 bytes), and the ends of their writes, one byte for each of the ~25
+//! writes of a row (`CutBuffer::of_writes`), about a quarter more.
 
 use std::io;
 use std::sync::{Arc, OnceLock};
 
 use crate::blastinput::fasta_reader::FastaRecord;
+use crate::report::ostream::CutBuffer;
 use crate::report::pairwise::PairwiseHit;
 use crate::utils::genetic_code::GeneticCode;
 use crate::utils::threading::SearchPool;
@@ -163,12 +168,12 @@ pub(crate) fn write_tabular<W: crate::report::ostream::ReportWrite>(
             let buffers = format_rows(pool, window, query_ids, subject_ids, &config)?;
             for (rows, buffer) in window.chunks(CHUNK).zip(buffers) {
                 let reads = if marks {
-                    first_rows(rows, &buffer, &mut previous)
+                    first_rows(rows, &buffer.bytes, &mut previous)
                 } else {
                     Vec::new()
                 };
                 crate::report::query_warnings::write_marked(
-                    &buffer,
+                    buffer,
                     &reads,
                     q_idx,
                     &mut *writer,
@@ -191,14 +196,15 @@ pub(crate) fn write_tabular<W: crate::report::ostream::ReportWrite>(
     Ok(())
 }
 
-/// The rows of `rows` into one buffer (`report::write_tabular_row`).
+/// The rows of `rows` into one buffer (`report::write_tabular_row`), each of its writes one
+/// insertion as the serial stage's writes into the stream (`CutBuffer::of_writes`).
 fn format_chunk(
     rows: &[&TblastxHsp],
     query_ids: &[Arc<[u8]>],
     subject_ids: &[crate::algorithm::common::tabular::SubjectId],
     config: &crate::report::outfmt6::OutputConfig,
-) -> io::Result<Vec<u8>> {
-    let mut buffer = Vec::with_capacity(rows.len() * 96);
+) -> io::Result<CutBuffer> {
+    let mut buffer = CutBuffer::of_writes(rows.len() * 96);
     for hsp in rows {
         report::write_tabular_row(
             &mut buffer,
@@ -404,7 +410,7 @@ fn format_rows(
     query_ids: &[Arc<[u8]>],
     subject_ids: &[crate::algorithm::common::tabular::SubjectId],
     config: &crate::report::outfmt6::OutputConfig,
-) -> io::Result<Vec<Vec<u8>>> {
+) -> io::Result<Vec<CutBuffer>> {
     pool.install(|| {
         window
             .par_chunks(CHUNK)
@@ -424,9 +430,17 @@ fn format_rows(
     query_ids: &[Arc<[u8]>],
     subject_ids: &[crate::algorithm::common::tabular::SubjectId],
     config: &crate::report::outfmt6::OutputConfig,
-) -> io::Result<Vec<Vec<u8>>> {
+) -> io::Result<Vec<CutBuffer>> {
     window
         .chunks(CHUNK)
         .map(|rows| format_chunk(rows, query_ids, subject_ids, config))
         .collect()
 }
+
+#[cfg(all(
+    test,
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+#[path = "x_rpt_par_tests.rs"]
+mod tests;

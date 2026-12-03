@@ -94,7 +94,7 @@ pub(crate) fn write_psiblast_round_report(
     round: ReportRound<'_>,
     anchored: Option<&dyn crate::report::query_anchored::ReportSequences>,
 ) -> io::Result<()> {
-    let mut buffered = io::BufWriter::new(RoundWriter(writer));
+    let mut buffered = crate::report::ostream::ReportChunks::new(RoundWriter(writer));
     let writer = &mut buffered;
     let mut hits_by_query: Vec<Vec<(HspIndex, &PairwiseHit)>> = vec![Vec::new(); query_range.len()];
     for (hsp_index, hit) in hits.iter().enumerate() {
@@ -580,7 +580,7 @@ pub(crate) fn write_psiblast_epilog(
     database: Option<&PairwiseDatabase>,
     html: bool,
 ) -> io::Result<()> {
-    let mut buffered = io::BufWriter::new(RoundWriter(writer));
+    let mut buffered = crate::report::ostream::ReportChunks::new(RoundWriter(writer));
     let writer = &mut buffered;
     // The blank lines before the epilog (blast_format.cpp:2249), each a flush.
     crate::report::ostream::ncbi_endl(writer)?;

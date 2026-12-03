@@ -123,8 +123,8 @@ pub fn side_file_open_error() -> anyhow::Error {
 }
 
 /// A write to a side file that fails after it was opened (a full disk) where no stream of NCBI's
-/// is modelled: a caller's receiver that fails, and a library call's side files
-/// (`ostream::write_side_file` writes the command line's as NCBI does: an 802.5 post and exit
+/// is modelled: a caller's receiver that fails, a library call's side files and blast_formatter's
+/// (`ostream::write_side_file` ends the command line's search as NCBI does: an 802.5 post and exit
 /// status 0). The run stops with the message and the exit status of a failed write to `-out` in
 /// outfmt 0 (`BLAST failed to write output`, exit status 6; the side files written before stay,
 /// the master file stays empty).
@@ -745,11 +745,20 @@ impl<F: SideFiles> Xml2Document<F> {
             Xml2Kind::Single16 | Xml2Kind::Single15 => {
                 // The report is one object of NCBI's stream inside the report function's `try`
                 // (`ostream::Site::Xml2Report`), then `Close`'s flush; what follows is outside.
-                use crate::report::ostream::{Cut, Site};
+                // Each write of its object stream's buffer (`ostream::report_pieces`) is one
+                // insertion into the report's stream, whose buffer writes as NCBI's does (the
+                // `-out` file's writes each piece of 1,024 bytes or more with what it holds).
+                use crate::report::ostream::{report_pieces, Cut, Site};
                 let json = self.kind == Xml2Kind::Single15;
-                self.posts
-                    .cuts
-                    .push(base, Cut::Site(Site::Xml2Report { json }));
+                let site = Site::Xml2Report { json };
+                self.posts.cuts.push(base, Cut::Site(site));
+                let mut end = base;
+                for piece in report_pieces(site, report) {
+                    end += piece.size;
+                    if end < base + report.len() {
+                        self.posts.cuts.push(end, Cut::Insertion);
+                    }
+                }
                 out.extend_from_slice(report);
                 self.posts.cuts.push(out.len(), Cut::Flush);
                 self.posts.cuts.push(out.len(), Cut::Site(Site::Report));

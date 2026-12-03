@@ -1009,10 +1009,11 @@ impl<'a> BatchQueries<'a> {
         scopes: Option<&'a QueryScopes>,
         make: &'a dyn Fn() -> crate::seqid::relation::QueryIndex,
         later: Option<std::ops::Range<usize>>,
+        prefetch_end: usize,
     ) -> Self {
         match scopes {
             Some(scopes) => BatchQueries::Shown(scopes),
-            None => BatchQueries::Generated(GeneratedQueries::new(make, later)),
+            None => BatchQueries::Generated(GeneratedQueries::new(make, later, prefetch_end)),
         }
     }
 
@@ -1022,9 +1023,9 @@ impl<'a> BatchQueries<'a> {
     /// error or refusal comes first, as NCBI's prefetch (`LoadSequencesToScope`) runs before the
     /// formatter that takes the query for the sequence: a lookup that fails on a file there stops
     /// the run with NCBI's error (`db.ldo.*.q1two.6`), and LOSAT's refusal of a stop that NCBI may
-    /// not make keeps its place (`db.ldo.*.query.6`). A `-parse_deflines` refusal comes at once,
-    /// in its place before the prefetch (line RG-KB item 12), whose notes (`QueryBioseqs`) the
-    /// batch's later checks read.
+    /// not make keeps its place (`db.ldo.bx.query.6`, `db.ldo.tn.query.6`). A `-parse_deflines`
+    /// refusal comes at once, in its place before the prefetch (line RG-KB item 12), whose notes
+    /// (`FoundShown`) the batch's later checks read.
     pub(crate) fn held(
         &self,
         checked: anyhow::Result<()>,
@@ -1046,24 +1047,30 @@ impl<'a> BatchQueries<'a> {
 /// not have the later records, the numbers `N` of their generated ids `Query_N` (to `usize::MAX`
 /// where the caller does not know how many follow): such a sequence is a later batch's query,
 /// which NCBI's kept scope then searches as that sequence (probe `b1.bp.q2x.f5` of line RG item
-/// X7-1, 2026-11-27); LOSAT refuses it as a query of the scope.
+/// X7-1, 2026-11-27); LOSAT refuses it as a query of the scope. `prefetch_end`: the number `N` of
+/// the last generated id `Query_N` that NCBI's scope holds at the batch's prefetch, that of the
+/// batch's last input record (`usize::MAX` where the scope is a PSSM's query, whose id has no
+/// number of the run): a later batch's query is not in it yet ([`GeneratedQueries::held_at_prefetch`]).
 pub(crate) struct GeneratedQueries<'a> {
     make: &'a dyn Fn() -> crate::seqid::relation::QueryIndex,
     /// Boxed where it is made (at most once per batch, beside the allocations of its maps), so
     /// that `BatchQueries`, which holds this or a reference, stays small.
     scope: std::cell::OnceCell<Box<crate::seqid::relation::QueryIndex>>,
     later: Option<std::ops::Range<usize>>,
+    prefetch_end: usize,
 }
 
 impl<'a> GeneratedQueries<'a> {
     pub(crate) fn new(
         make: &'a dyn Fn() -> crate::seqid::relation::QueryIndex,
         later: Option<std::ops::Range<usize>>,
+        prefetch_end: usize,
     ) -> Self {
         Self {
             make,
             scope: std::cell::OnceCell::new(),
             later,
+            prefetch_end,
         }
     }
 
@@ -1079,6 +1086,25 @@ impl<'a> GeneratedQueries<'a> {
     /// keys).
     pub(crate) fn finds(&self, subject: &crate::report::db_subject::ParsedSubject) -> bool {
         subject.alignment_id_is_local() && self.scope().found(subject.reported_keys()).is_some()
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395, 458-460
+    // (the reader adds a batch's records to the scope as it reads them, before the batch's
+    // search and prefetch)
+    /// Whether NCBI's scope at the batch's prefetch holds the query that the scope finds for
+    /// `subject` (`finds`): a query of the batch or, in outfmt 5, of a batch before it, not a later
+    /// batch's, which NCBI's reader has not read yet, so that its prefetch looks the sequence up
+    /// and loads it (probe `x72a2/p1` of line RG item X7-2a-2, 2026-12-01: NCBI stops at its
+    /// lookup, `db.ldo.bn.later.5`; review 2 of X7-2a-1, N1). Only such a find is noted for the
+    /// prefetch (`report::query_bioseq::note_generated_find`).
+    pub(crate) fn held_at_prefetch(
+        &self,
+        subject: &crate::report::db_subject::ParsedSubject,
+    ) -> bool {
+        subject
+            .reported_keys()
+            .generated
+            .is_none_or(|number| number <= self.prefetch_end)
     }
 
     /// Whether the query that the scope finds for `subject` (`finds`) has the Seq-align id's local
@@ -2249,7 +2275,7 @@ impl QueryScopes {
     /// The searched queries of the scope of the searched query `query` (`of_query`): those of its
     /// batch, from the batch's first to the next batch's first (the last batch's to no end), or
     /// every query with `whole_run` or one scope of the run (`QueryScopeSpan::Run`). The owner of
-    /// the query Bioseqs that the scope finds walks them (`report::query_bioseq::QueryBioseqs`).
+    /// the query Bioseqs that the scope finds walks them (`report::query_bioseq::FoundShown`).
     pub(crate) fn span_of(&self, query: usize) -> std::ops::Range<usize> {
         if self.whole_run.is_some() {
             return 0..usize::MAX;

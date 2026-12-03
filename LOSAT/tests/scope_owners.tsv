@@ -51,6 +51,7 @@ owner	BlobName	the taxonomy prepass's scope model: whether the scope gives a Bio
 not-a-site	algorithm/blastn/blast_engine/x_query_drop.rs:BatchQueries	blastn's own BatchQueries (a batch's query records and letters), another type of an owner's name	-
 not-a-site	algorithm/tblastn/database.rs:CallReads	tblastn's own CallReads (the title reads and fetches of a call), another type of an owner's name	-
 not-a-site	QueryBioseqs::is_empty	a getter; std's name (about 2000 calls of other types)	-
+not-a-site	FoundShown::is_empty	a getter; std's name (FoundShown is QueryBioseqs renamed)	#1851
 not-a-site	QueryScope::add	a builder of an owner's keys; std's name (about 940 calls of other types)	-
 not-a-site	ScopeIndex::add	a builder of an owner's keys; std's name (about 940 calls of other types)	-
 not-a-site	QueryIndex::add	a builder of an owner's keys; std's name (about 940 calls of other types)	-

@@ -615,7 +615,13 @@ pub(super) fn first_read_texts(
         let (ordinal, parsed) = database_load(&sources[subject])?;
         Some((u32::try_from(subject).ok()?, ordinal, parsed))
     });
-    crate::algorithm::common::database::subject_read_texts(db, taxdb, loads, rows, PROGRAM)
+    crate::algorithm::common::database::subject_read_texts(
+        db,
+        taxdb,
+        loads,
+        (rows, &crate::algorithm::common::database::nothing_found),
+        PROGRAM,
+    )
 }
 
 /// The object's subjects in the order of their first Seq-align, with the Seq-align subject ids

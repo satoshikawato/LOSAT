@@ -97,7 +97,7 @@ pub(crate) enum TabularSubjects<'a> {
         /// The queries whose Bioseqs NCBI's scope finds for reported sequences, by the call's
         /// query and the ordinal id (`report::query_bioseq`): such a row shows the query's
         /// (`TabularSubjects::values_for`).
-        seen: crate::report::query_bioseq::SeenFrom<'a>,
+        seen: crate::report::query_bioseq::FoundFrom<'a>,
     },
 }
 
@@ -384,11 +384,11 @@ impl<'a> SubjectValues<'a> {
     }
 
     /// The values of the query Bioseq `bioseq` that NCBI's scope finds for the reported sequence
-    /// of subject index `index` (`report::query_bioseq::QueryBioseq`): the query's ids (its one
+    /// of subject index `index` (`report::shown_bioseq::FoundBioseq`): the query's ids (its one
     /// line for `sall*` where `all_deflines`), no title (`N/A`), the query record's length, no
     /// taxonomy, as a `-subject` record of those ids.
     pub(crate) fn of_query_bioseq(
-        bioseq: &'a crate::report::query_bioseq::QueryBioseq,
+        bioseq: &'a crate::report::shown_bioseq::FoundBioseq,
         all_deflines: bool,
         index: usize,
     ) -> Self {
@@ -563,12 +563,12 @@ impl<'a> TabularSubjects<'a> {
     }
 
     /// The query Bioseq that NCBI's scope finds for subject `s_idx` in the report of the call's
-    /// query `q_idx` (`report::query_bioseq::SeenFrom::of`; none for a subject set).
+    /// query `q_idx` (`report::query_bioseq::FoundFrom::of`; none for a subject set).
     pub(crate) fn seen_at(
         &self,
         q_idx: usize,
         s_idx: usize,
-    ) -> Option<&'a crate::report::query_bioseq::QueryBioseq> {
+    ) -> Option<&'a crate::report::shown_bioseq::FoundBioseq> {
         match *self {
             TabularSubjects::Records { .. } => None,
             TabularSubjects::Database { ordinals, seen, .. } => {
@@ -758,7 +758,8 @@ impl<'a> TabularSubjects<'a> {
 /// the ranks `ranks` (the subjects of the report's rows) that a report loads (`loads`, by rank);
 /// the others are left empty: NCBI reads no definition line of a subject whose load throws (its
 /// rows keep the taxonomy of the rows before) nor of one that no report reaches, and looks none
-/// of their taxids up (review 1 of line DBID pfoff-2, H1 and M1). A header that does not decode
+/// of their taxids up (review 1 of line DBID pfoff-2, H1 and M1), nor of one that the scope of
+/// each report finds as a query, whose rows are the query's (`HitLoads::loaded`). A header that does not decode
 /// is refused before the report (`program` names the program).
 pub(crate) fn tabular_taxonomy(
     db: &SeqDb,

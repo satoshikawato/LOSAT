@@ -475,7 +475,14 @@ impl TblastnDatabase {
                 reported.parsed_subject(rank),
             )
         });
-        shared::subject_read_texts(&self.db, &self.taxdb, subjects, row_lookups, PROGRAM)
+        // TBLASTN's found subjects are of the other molecule, refused (line RG item X7-4).
+        shared::subject_read_texts(
+            &self.db,
+            &self.taxdb,
+            subjects,
+            (row_lookups, &shared::nothing_found),
+            PROGRAM,
+        )
     }
 
     /// The stop of the prefetch of the batch of `queries` whose reported
@@ -1959,7 +1966,7 @@ pub(super) struct ReportReading<'a, 'f> {
     /// Whether the search is gapped (`shared::subject_seq_aligns`).
     pub(super) gapped: bool,
     /// The queries' scopes that find a query for a subject (`scope_finds`).
-    pub(super) seen: crate::report::query_bioseq::SeenFrom<'a>,
+    pub(super) seen: crate::report::query_bioseq::FoundFrom<'a>,
 }
 
 /// What the query batches `batches` of the final hit lists `hitlists` (subjects named by ordinal
@@ -2055,10 +2062,10 @@ fn report_loads(
 }
 
 /// How the scopes of the queries of the final hit lists `hitlists` (subjects named by ordinal id)
-/// that report the sequence `ordinal` find a query for it (`SeenFrom::scope_finds`; none where
+/// that report the sequence `ordinal` find a query for it (`FoundFrom::scope_finds`; none where
 /// `seen` asks nothing).
 fn scope_finds(
-    seen: crate::report::query_bioseq::SeenFrom<'_>,
+    seen: crate::report::query_bioseq::FoundFrom<'_>,
     hitlists: &[KappaResultHitList],
     ordinal: u32,
 ) -> crate::report::query_bioseq::ScopeFinds {
@@ -2194,7 +2201,7 @@ impl ReportedSubjects {
 fn rank_hit_lists(
     hitlists: &mut [KappaResultHitList],
     ordinals: &[u32],
-    seen: crate::report::query_bioseq::SeenFrom<'_>,
+    seen: crate::report::query_bioseq::FoundFrom<'_>,
 ) -> Result<std::collections::HashMap<u32, crate::report::query_bioseq::ScopeFinds>> {
     let hidden = ordinals
         .iter()

@@ -394,11 +394,11 @@ os-text	LOSAT/src/writedb/build_db.rs	to_string_lossy	1	1
 os-text	LOSAT/src/writedb/gi_mask.rs	to_string_lossy	1	1	
 os-text	LOSAT/src/writedb/mask_info/reader.rs	display	3	3	
 os-text	LOSAT/src/writedb/mdb/mod.rs	display	1	1	
-scope	LOSAT/src/algorithm/blastn/blast_engine/database.rs	lookup	14	14	
+scope	LOSAT/src/algorithm/blastn/blast_engine/database.rs	lookup	20	14	#1851 scope step 0: skip loading subjects found as queries in batch prefetch, reports, and loaded_subjects (c++/src/objmgr/scope_impl.cpp:3288-3297)
 scope	LOSAT/src/algorithm/blastn/blast_engine/database.rs	scope_walk	2	2	
 scope	LOSAT/src/algorithm/blastn/blast_engine/report_write.rs	lookup	3	3	
 scope	LOSAT/src/algorithm/blastn/blast_engine/report_write.rs	query_refusal	1	1	
-scope	LOSAT/src/algorithm/blastn/blast_engine/run.rs	lookup	22	21	#1853 blastn attaches the query IdScope to QueryScopes on -subject runs (c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395; LOSAT/src/scope/ does not yet own query-batch scopes)
+scope	LOSAT/src/algorithm/blastn/blast_engine/run.rs	lookup	26	21	#1851 scope step 0: pass FoundFrom to batch prefetch and row taxdb checks (c++/src/objmgr/scope_impl.cpp:3288-3297); #1853 blastn attaches the query IdScope to QueryScopes on -subject runs (c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395; LOSAT/src/scope/ does not yet own query-batch scopes)
 scope	LOSAT/src/algorithm/blastn/blast_engine/run.rs	query_index_new	3	3	
 scope	LOSAT/src/algorithm/blastn/blast_engine/run.rs	query_refusal	1	1	
 scope	LOSAT/src/algorithm/blastn/blast_engine/run.rs	scope_walk	1	1	
@@ -406,11 +406,11 @@ scope	LOSAT/src/algorithm/blastn/hsp.rs	lookup	1	1
 scope	LOSAT/src/algorithm/blastn/x_tab_par.rs	lookup	1	1	
 scope	LOSAT/src/algorithm/blastp/blast_engine.rs	lookup	8	8	
 scope	LOSAT/src/algorithm/blastp/blast_engine.rs	query_refusal	2	2	
-scope	LOSAT/src/algorithm/blastp/blast_engine/database.rs	lookup	17	17	
-scope	LOSAT/src/algorithm/blastp/blast_engine/database.rs	query_refusal	6	6	
+scope	LOSAT/src/algorithm/blastp/blast_engine/database.rs	lookup	21	17	#1851 scope step 0: skip found subjects in batch prefetch, reports, and taxdb loads (c++/src/objmgr/scope_impl.cpp:3288-3297)
+scope	LOSAT/src/algorithm/blastp/blast_engine/database.rs	query_refusal	5	5	
 scope	LOSAT/src/algorithm/blastp/blast_engine/database.rs	scope_walk	1	1	
 scope	LOSAT/src/algorithm/blastp/blast_engine/psi_round.rs	lookup	2	2	
-scope	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	lookup	16	15	#1855 `hit_loads.reaches` in that loop: no batch after the run's end makes the RPS search's lines (NCBI rpsblast_local.cpp:250-262); it reads the answer of HitLoads and decides nothing of its own
+scope	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	lookup	21	15	#1851 scope step 0: note found subjects for HitLoads::of_noted and skip row taxdb loads (c++/src/objmgr/scope_impl.cpp:3288-3297); #1855 `hit_loads.reaches` in that loop (NCBI rpsblast_local.cpp:250-262)
 scope	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	query_index_new	2	2	
 scope	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	query_refusal	2	2	
 scope	LOSAT/src/algorithm/blastp/blast_engine/report_write.rs	lookup	1	1	
@@ -429,7 +429,7 @@ scope	LOSAT/src/algorithm/blastx/report.rs	lookup	5	5
 scope	LOSAT/src/algorithm/blastx/report.rs	query_refusal	1	1	
 scope	LOSAT/src/algorithm/blastx/tabular.rs	lookup	1	1	
 scope	LOSAT/src/algorithm/blastx/web.rs	lookup	1	1	
-scope	LOSAT/src/algorithm/common/database.rs	lookup	16	16	
+scope	LOSAT/src/algorithm/common/database.rs	lookup	18	16	#1851 scope step 0: PrefetchQueries::hides and walk_prefetch skip subjects found as queries (c++/src/objmgr/scope_impl.cpp:3288-3297)
 scope	LOSAT/src/algorithm/common/database.rs	query_refusal	10	10	
 scope	LOSAT/src/algorithm/common/database.rs	scope_walk	1	1	
 scope	LOSAT/src/algorithm/common/database.rs	subject_keys	4	4	
@@ -445,12 +445,12 @@ scope	LOSAT/src/algorithm/tblastn/tblastn_app.rs	query_index_new	1	1
 scope	LOSAT/src/algorithm/tblastn/tblastn_app.rs	query_refusal	1	1	
 scope	LOSAT/src/algorithm/tblastx/anchored.rs	lookup	3	3	
 scope	LOSAT/src/algorithm/tblastx/anchored.rs	query_refusal	1	1	
-scope	LOSAT/src/algorithm/tblastx/blast_engine/run_impl.rs	lookup	28	28	
+scope	LOSAT/src/algorithm/tblastx/blast_engine/run_impl.rs	lookup	33	28	#1851 scope step 0: pass FoundFrom to batch prefetch, reports, and row taxdb checks (c++/src/objmgr/scope_impl.cpp:3288-3297)
 scope	LOSAT/src/algorithm/tblastx/blast_engine/run_impl.rs	query_index_new	1	1	
 scope	LOSAT/src/algorithm/tblastx/blast_engine/run_impl.rs	query_refusal	4	4	
 scope	LOSAT/src/algorithm/tblastx/blast_engine/run_impl.rs	scope_walk	1	1	
 scope	LOSAT/src/algorithm/tblastx/blast_engine/run_impl.rs	subject_keys	1	1	
-scope	LOSAT/src/algorithm/tblastx/database.rs	lookup	10	10	
+scope	LOSAT/src/algorithm/tblastx/database.rs	lookup	15	10	#1851 scope step 0: skip found subjects in hit_loads, report_loads, and note_loaded (c++/src/objmgr/scope_impl.cpp:3288-3297)
 scope	LOSAT/src/algorithm/tblastx/database.rs	scope_walk	2	2	
 scope	LOSAT/src/algorithm/tblastx/report.rs	lookup	1	1	
 scope	LOSAT/src/api/batches.rs	lookup	4	4	
@@ -464,16 +464,16 @@ scope	LOSAT/src/blast_formatter/tabular.rs	lookup	12	12
 scope	LOSAT/src/blast_formatter/tabular.rs	scope_index	9	7	#1853 ScopeBioseqs::query_scope_index skips equal repeated query Bioseqs in blast_formatter (c++/src/app/blast/blast_formatter.cpp:150-166, 211-219; LOSAT/src/scope/ does not yet own archive scopes)
 scope	LOSAT/src/blast_formatter/tabular.rs	scope_walk	1	1	
 scope	LOSAT/src/blastinput/query_batch.rs	lookup	11	11	
-scope	LOSAT/src/blastinput/query_batch.rs	subject_keys	2	2	
+scope	LOSAT/src/blastinput/query_batch.rs	subject_keys	3	2	#1851 scope step 0: GeneratedQueries::held_at_prefetch checks generated finds held at batch prefetch (c++/src/objmgr/scope_impl.cpp:3288-3297)
 scope	LOSAT/src/report/blast_xml/subjects.rs	lookup	2	2	
-scope	LOSAT/src/report/db_subject.rs	lookup	4	4	
+scope	LOSAT/src/report/db_subject.rs	lookup	7	4	#1851 scope step 0: batch_prefetch_set and found_only_unordered check CallReads::found (c++/src/objmgr/scope_impl.cpp:3288-3297)
 scope	LOSAT/src/report/db_subject.rs	query_refusal	1	1	
 scope	LOSAT/src/report/db_subject.rs	scope_index	5	5	
 scope	LOSAT/src/report/db_subject.rs	scope_walk	6	6	
 scope	LOSAT/src/report/db_subject.rs	subject_keys	3	3	
 scope	LOSAT/src/report/pairwise.rs	lookup	7	7	
 scope	LOSAT/src/report/psiblast_round.rs	lookup	1	1	
-scope	LOSAT/src/report/query_bioseq.rs	lookup	8	8	
+scope	LOSAT/src/report/query_bioseq.rs	lookup	9	8	#1851 scope step 0: note generated finds held at prefetch on FoundShown (c++/src/objmgr/scope_impl.cpp:3288-3297)
 scope	LOSAT/src/report/query_bioseq.rs	query_index_new	1	1	
 scope	LOSAT/src/report/query_bioseq.rs	query_refusal	2	2	
 scope	LOSAT/src/report/query_bioseq.rs	subject_keys	1	1	

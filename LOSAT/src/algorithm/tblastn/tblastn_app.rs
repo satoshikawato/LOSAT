@@ -1734,7 +1734,7 @@ impl FoundCheck<'_, '_> {
         batch: (std::ops::Range<usize>, std::ops::Range<usize>),
         queries: &[FastaRecord],
         batch_results: &[super::stage_d_results::KappaResultHitList],
-        query_bioseqs: &mut crate::report::query_bioseq::QueryBioseqs,
+        query_bioseqs: &mut crate::report::query_bioseq::FoundShown,
     ) -> Result<Option<anyhow::Error>> {
         let (range, batch_input) = batch;
         let database = self.database;
@@ -1772,6 +1772,8 @@ impl FoundCheck<'_, '_> {
             protein: true,
             writers: Some(&writers),
             taxdb: database.taxdb_found(),
+            // Its walk loads a found sequence (X7-4).
+            loads_found: true,
             load_texts: database.loads_write_texts(),
             // A protein query is never compared with the nucleotide sequence.
             found: crate::report::query_bioseq::NOT_COMPARED,
@@ -1787,8 +1789,13 @@ impl FoundCheck<'_, '_> {
                 xml.then_some(usize::MAX),
             )
         };
-        let batch_queries =
-            crate::blastinput::query_batch::BatchQueries::of(self.scopes, &generated, None);
+        let batch_queries = crate::blastinput::query_batch::BatchQueries::of(
+            self.scopes,
+            &generated,
+            None,
+            // The PSSM's query has no number of the run.
+            self.pssm.map_or(batch_input.end, |_| usize::MAX),
+        );
         let checked = crate::algorithm::common::database::refuse_reported_ids_of_queries(
             self.titles,
             batch_results
@@ -2302,7 +2309,7 @@ fn search(
         // The query Bioseqs that NCBI's scope finds for reported sequences
         // (`report::query_bioseq`), noted at each batch's refusal of a sequence with the id of a
         // query of its scope (below).
-        let mut query_bioseqs = crate::report::query_bioseq::QueryBioseqs::default();
+        let mut query_bioseqs = crate::report::query_bioseq::FoundShown::default();
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/data4xmlformat.cpp:213-218 (the BLAST
         // XML report data of the first result NCBI formats: the matrix of its formatting table,
         // found by the name as typed)

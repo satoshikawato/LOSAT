@@ -1,7 +1,7 @@
 # Product Decision: NCBI BLAST+ behaviour that is a defect
 
 - Decision ID: `PD-LOSAT-NCBI-DEFECTS`
-- Version: 1.150
+- Version: 1.151
 - Date: 2026-10-02 (1.0); 1.1 the same day (the three confirmations below, Session S07+++b);
   1.2 2026-10-03 (exception 2 for TBLASTX and TBLASTN, Session S08b); 1.3 2026-10-05
   (BLASTP, TBLASTN and TBLASTX of stage E2e: exception 3 and the items below, Session S08+b);
@@ -1277,7 +1277,7 @@
   decided by the Owner on 2026-12-01 at 16:36 JST, question Q-T8m-MIX, words 「推奨通り」 to the batch that listed
   Q-T8m-MIX: A; numbered after dev's 1.147 (line RG item KB-9b2) and the 1.148 of an open pull request at the merge
   of dev 619c76a2a2; first 1.143, then 1.144, 1.145 and 1.146);
-  1.150 2026-11-27 / 2026-11-30 (1.147's narrowing extended to the pairwise reports, BLAST XML, XML2 and JSON and
+  1.151 2026-11-27 / 2026-11-30 (1.147's narrowing extended to the pairwise reports, BLAST XML, XML2 and JSON and
   the organism report: BLASTN, BLASTP, BLASTX, TBLASTN and TBLASTX with `-outfmt` 0 to 4, with and
   without `-html`, 5, 13 to 16 and 18 write NCBI's output and `Error: (803.7)` messages, rule 2,
   with the posts of the formatter's reads of the definition line after those of the Seq-aligns and
@@ -1293,13 +1293,13 @@
   message of those reads is written yet); outfmt 5 keeps its scope across the query batches,
   so a subject that a batch's prefetch loaded is not loaded again; the cases that 1.147 rejects
   stay rejected; line RG-KB item 9b-2, Owner-delegated,
-  standing instruction 2026-09-29, restated 2026-10-07; numbered 1.150 after PR #1861 merged as
-  1.147, PR #1871 merged as 1.148 and PR #1877 merged as 1.149; first
+  standing instruction 2026-09-29, restated 2026-10-07; numbered 1.151 after PR #1861 merged as
+  1.147, PR #1871 merged as 1.148, PR #1877 merged as 1.149 and the 1.150 of an open pull request; first
   1.125, then 1.127, then 1.128, then 1.139 (the first merge brought dev's 1.138 and 1.139 and
   renumbered the first part's entry 1.140), then 1.141 (the second merge brought dev's 1.140 and
   renumbered the first part's entry 1.141), then 1.142, then 1.144 (the merge of dev e1c5731827
   brought dev's 1.142 and renumbered the first part's entry 1.143), then 1.145, then 1.146, then
-  1.147, then 1.149, then 1.150)
+  1.147, then 1.149, then 1.150, then 1.151)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++b (E2g), on the
   NCBI BLAST+ 2.17.0 behaviours that the BLASTN inventory
   (`docs/evidence/losat_web_e2g/INVENTORY.tsv`; moved to a release asset on 2026-10-23:
@@ -6346,7 +6346,7 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   stops nor fails the batch and nothing is loaded for it (rows `db.ldo.bn.query.6`, `db.ldo.ps.query.6`,
   `db.ldo.*.drop.6`, `db.hr2.bp.zpA.qsh.6`).
 - A stored Seq-id with a byte outside ' ' to '~', and a stored title with such a byte in the
-  cases narrowed by versions 1.120, 1.147 and 1.150 (line RG-KB items 9(b) and 9b-2, Owner-delegated:
+  cases narrowed by versions 1.120, 1.147 and 1.151 (line RG-KB items 9(b) and 9b-2, Owner-delegated:
   `psiblast`, `rpsblast` and `rpstblastn`; more than one format unless each writes the Seq-aligns
   as they are without the prefetch; with `-outfmt` 0 to 7, 10, 13 to 18 and 20, or 8, 9 and 12
   with `PRE_FETCH_SEQS_LIMIT=2147483647`: rule 3, a subject whose blob NCBI's data source may hold

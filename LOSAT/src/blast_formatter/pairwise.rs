@@ -804,9 +804,10 @@ pub(super) fn print_object(
                 &codes,
                 &mut letters,
                 &mut scratch,
-                nucleotide,
+                (nucleotide, rows_nucleotide),
+                rows,
                 matrix,
-                false,
+                (usize::MAX, 0),
                 &mut hits,
             )?;
             let parsed: Vec<Option<Arc<ParsedSubject>>> = pq
@@ -837,7 +838,10 @@ pub(super) fn print_object(
                 db,
                 inputs.taxdb,
                 loads,
-                RowLookups::None,
+                (
+                    RowLookups::None,
+                    &crate::algorithm::common::database::nothing_found,
+                ),
                 PROGRAM,
             )?);
         }

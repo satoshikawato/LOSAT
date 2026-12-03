@@ -2139,8 +2139,8 @@ impl<'a, 'r> QueryArchiveSequences<'a, 'r> {
             query_masks,
             query_framed,
             rebased: matches!(translated, Some(Translated::Blastx | Translated::Tblastn)),
-            query_code: codes.display(0).filter(|_| query_framed),
-            subject_code: codes.display(1).filter(|_| subject_framed),
+            query_code: query_framed.then(|| codes.display(0)).flatten(),
+            subject_code: subject_framed.then(|| codes.display(1)).flatten(),
             show_gis,
         })
     }

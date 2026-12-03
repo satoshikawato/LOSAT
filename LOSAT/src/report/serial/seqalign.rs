@@ -1535,6 +1535,90 @@ pub(crate) fn std_seg_lengths_not_accurate() -> NcbiException {
     )
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1540-1546,1630-1637
+// NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:1403-1436
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_align_mapper_base.cpp:453-478
+/// `-subject`'s remap of a BLASTX or TBLASTN Seq-align (`s_RemapToSubjectLoc`, `RemapAlignToLoc`)
+/// whose query and subject ids the mapper takes for one sequence
+/// (`seqid::relation::mapper_synonyms`): the mapper, which has no scope, gives the subject's
+/// molecule type to the query row too, whose segment lengths, of the other molecule type,
+/// contradict it, and `CSeq_align_Mapper_Base::x_Init` throws `CAnnotMapperException::
+/// eBadAlignment` (`subject_remap_stop`).
+pub(crate) fn subject_remap_exception() -> NcbiException {
+    NcbiException::new(
+        ThrowSite {
+            file: "src/objects/seq/seq_align_mapper_base.cpp",
+            line: 478,
+            kind: "CAnnotMapperException::eBadAlignment",
+            function: Some("ncbi::objects::CSeq_align_Mapper_Base::x_Init"),
+        },
+        "Segment lengths in std-seg alignment are inconsistent with sequence types",
+    )
+}
+
+/// The Seq-align id of record `index` of `records` (queries, or `-subject`'s records) read with
+/// `-parse_deflines`, whose `CSeq_loc_Mapper_Base::CollectSynonyms` `subject_remap_stop` asks
+/// (`seqid::relation::mapper_synonyms`): its best id (`FindBestChoice` with `BestRank`; a PSSM's
+/// first id). `None` without the option (a generated id): the batch goes on.
+fn record_alignment_id<R: crate::blastinput::fasta_reader::NamedRecord>(
+    records: &[R],
+    index: usize,
+) -> Option<&crate::seqid::model::ParsedSeqId> {
+    records
+        .get(index)
+        .and_then(|record| record.names().believed)
+        .map(|ids| &ids.best)
+}
+
+/// The stop of a BLASTX or TBLASTN query batch searched against `-subject`'s records
+/// (`subject_remap_exception`): `aligned_by_query` names each query (index of `queries`) and the
+/// subjects (indices of `subjects`) of its hit lists that get a Seq-align, and the batch stops
+/// where one of them has a query and a subject whose Seq-align ids (`record_alignment_id`) the
+/// remap's mapper takes for one sequence (`seqid::relation::mapper_synonyms`; not every pair that
+/// `CSeq_id::Match`es: `tr||N` and `sp||N` run). Each aligned pair is screened without heap
+/// allocation by `handle_tree` equality and stack-only `MapperHandleHashes::may_match`, and every
+/// flagged pair is confirmed by exact `mapper_synonyms`. NCBI makes a batch's Seq-aligns at the
+/// end of its search, so the run ends there, rc 255, before any byte of the batch's reports, after
+/// those of the batches before (no epilog). A pair that NCBI's scope takes for one sequence is
+/// refused before (`seqid::id_scope::IdScope::add_record`). `None`: the batch goes on.
+pub(crate) fn subject_remap_stop<R, S>(
+    queries: &[R],
+    subjects: &[R],
+    aligned_by_query: impl IntoIterator<Item = (usize, S)>,
+) -> Option<anyhow::Error>
+where
+    R: crate::blastinput::fasta_reader::NamedRecord,
+    S: IntoIterator<Item = usize>,
+{
+    for (query, aligned_subjects) in aligned_by_query {
+        let Some(query_id) = record_alignment_id(queries, query) else {
+            continue;
+        };
+        let query_tree = crate::seqid::mask_handle::handle_tree(query_id);
+        let mut query_hashes: Option<Option<crate::seqid::relation::MapperHandleHashes>> = None;
+        for subject in aligned_subjects {
+            let Some(subject_id) = record_alignment_id(subjects, subject) else {
+                continue;
+            };
+            if crate::seqid::mask_handle::handle_tree(subject_id) != query_tree {
+                continue;
+            }
+            let Some(qh) = *query_hashes
+                .get_or_insert_with(|| crate::seqid::relation::mapper_handle_hashes(query_id))
+            else {
+                break;
+            };
+            if crate::seqid::relation::mapper_handle_hashes(subject_id)
+                .is_some_and(|sh| qh.may_match(&sh))
+                && crate::seqid::relation::mapper_synonyms(query_id, subject_id)
+            {
+                return Some(crate::cli::NativeError::exception(&subject_remap_exception()).into());
+            }
+        }
+    }
+    None
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:895-900
 /// `CAlnVec::TranslateNAToAA(): NA size expected to be divisible by 3` (alnvec.cpp:898): thrown
 /// when a translated alignment extends past the end of its nucleotide sequence and the clamped

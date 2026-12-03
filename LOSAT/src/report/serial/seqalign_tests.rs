@@ -1870,3 +1870,55 @@ fn subject_starts_past_int4_are_written_as_their_values() {
         }
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_align_mapper_base.cpp:453-478 (cited at
+// `subject_remap_exception`)
+// Probes of fix round 2 of line RG-X item X7-1w (fix2/probe/fw_ncbi, mq_ncbi): BLASTX and TBLASTN
+// against `-subject` stop (rc 255) where a Seq-align's query and subject ids, each record's best
+// id, `CSeq_id::Match`: the query `ref|NP_000001|` beside the subject `ref|NP_000001.1|`; not where
+// the query's best id is another (`gb|AB000002.1|` of `gb|AB000002.1|ref|NP_000001.1|`), nor
+// where the pair has no Seq-align (`-evalue 1e-200`). Review 3 of X7-1w (H1): not where the ids
+// `Match` without being one sequence to the remap's mapper (`tr||NAMEA_HUMAN` beside
+// `sp||NAMEA_HUMAN`, NCBI rc 0).
+#[test]
+fn a_subject_remap_stops_where_the_mapper_takes_a_seq_align_s_ids_for_one() {
+    use crate::blastinput::fasta_reader::{FastaInputSource, FastaRecord, ReaderConfig};
+    let record = |defline: &str, config: ReaderConfig| -> FastaRecord {
+        let fasta = format!(">{defline}\nMKVLAAGIVALLLAAGCSSSKEE\n");
+        FastaInputSource::from_bytes(fasta.as_bytes(), config.with_parse_deflines(true))
+            .next_sequence(&mut |_| Ok(()))
+            .expect("a record")
+    };
+    let query = |defline: &str| record(defline, ReaderConfig::query("TBLASTN", true, false));
+    let subject = |defline: &str| record(defline, ReaderConfig::subject("TBLASTN", true, false));
+    let queries = [
+        query("lcl|other a"),
+        query("ref|NP_000001| b"),
+        query("gb|AB000002.1|ref|NP_000001.1| c"),
+        query("tr||NAMEA_HUMAN d"),
+    ];
+    let subjects = [subject("ref|NP_000001.1| s"), subject("sp||NAMEA_HUMAN t")];
+    let stop = |aligned: &[(usize, usize)]| {
+        crate::report::serial::seqalign::subject_remap_stop(
+            &queries,
+            &subjects,
+            aligned.iter().map(|&(q, s)| (q, [s])),
+        )
+    };
+    let error = stop(&[(0, 0), (1, 0)]).expect("the stop");
+    let native = error
+        .downcast_ref::<crate::cli::NativeError>()
+        .expect("NCBI's error");
+    assert_eq!(native.exit, 255);
+    // NCBI's `CAnnotMapperException::eBadAlignment` report (seq_align_mapper_base.cpp:478) in
+    // LOSAT's words.
+    let text = String::from_utf8_lossy(&native.message);
+    assert_eq!(
+        text.trim_end(),
+        "Error: Segment lengths in std-seg alignment are inconsistent with sequence types"
+    );
+    assert!(stop(&[(0, 0), (2, 0)]).is_none());
+    assert!(stop(&[(3, 1), (1, 1)]).is_none());
+    assert!(stop(&[(3, 0), (0, 1)]).is_none());
+    assert!(stop(&[]).is_none());
+}

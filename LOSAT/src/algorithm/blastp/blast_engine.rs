@@ -10531,6 +10531,9 @@ fn resolve_seen_queries(
         protein: true,
         writers: None,
         taxdb: false,
+        // A next or saved PSSM reads a found sequence after the round's report (X7-2d); `shows`
+        // is then false.
+        loads_found: psi_reads,
         load_texts: true,
         // `-parse_deflines` ids only: the generated ids are `report_prep`'s.
         found: crate::report::query_bioseq::NOT_COMPARED,
@@ -11667,8 +11670,7 @@ fn prefetch_call<'a>(
         &args,
         &requested_formats,
         reports,
-        ranges.query_input.range_length.is_none()
-            && database.is_some_and(|database| !database.loads_write_texts()),
+        ranges.query_input.range_length.is_none(),
     )?;
     report_prep::note_generated_ids(
         listed_titles.as_mut(),

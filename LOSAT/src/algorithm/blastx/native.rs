@@ -558,8 +558,9 @@ fn run_inner(
         // (DECISIONS 22, superseded 2026-12-01). One rule, decided by whether the open input is
         // seekable: a regular file (a path, an imported strategy's queries, `-query -` from
         // `< file`) is read in place at no cost. The copy is read as the stream is read
-        // (`InputFile::into_seekable_copy`); where it cannot be made (no temporary directory, no
-        // room) the run is refused before the search.
+        // (`InputFile::into_seekable_copy`, in the directory of `temporary_output`: the current
+        // directory on WASI); where it cannot be made (the directory refuses it, no room) the run is
+        // refused before the search.
         no_position = !crate::blastinput::input_files::has_stream_position(&query_file);
         if no_position || !query_file.metadata().is_ok_and(|m| m.is_file()) {
             query_file = match query_file.into_seekable_copy() {
@@ -877,6 +878,11 @@ fn run_inner(
         // The batch's set-up has written its `EffectiveSearchSpace` option, which the next batch's
         // search strategy request holds (`take` below).
         batch_take.note_searched(queries, results, queries_before)?;
+        // `-subject`: the remap of the batch's Seq-aligns, in NCBI's search, may stop the run
+        // before the batch's archive or reports (`subject_remap_stop`).
+        if database.is_none() {
+            subject_remap_stop(queries, &subjects, results, options.gapped)?;
+        }
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:374-386
         // rpstblastn: the lines of the batch's RPS search where its reads of its hits' Seq-ids
         // build its OID list, after the search (`common::database::RpsBatchPosts::read`), and those
@@ -1406,6 +1412,36 @@ pub(super) fn batch_titles(
     Ok(Some(titles))
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1630-1637
+/// `-subject`: NCBI's stop of the query batch `results` (of the reader batch `queries`) where the
+/// remap of its Seq-aligns throws (`serial::seqalign::subject_remap_stop`), in NCBI's search: after
+/// the reports of the batches before, before the batch's archive, prefetch and reports.
+pub(super) fn subject_remap_stop(
+    queries: &[FastaRecord],
+    subjects: &[FastaRecord],
+    results: &[BatchResults],
+    gapped: bool,
+) -> Result<()> {
+    let aligned_by_query = results.iter().flat_map(|batch| {
+        batch
+            .queries
+            .iter()
+            .enumerate()
+            .filter(|(_, lists)| !lists.is_empty())
+            .map(move |(qidx, lists)| {
+                let subjects = lists
+                    .iter()
+                    .filter(move |list| report::reported(list, gapped))
+                    .map(|list| list.oid);
+                (batch.query_ordinal + qidx, subjects)
+            })
+    });
+    match crate::report::serial::seqalign::subject_remap_stop(queries, subjects, aligned_by_query) {
+        Some(stop) => Err(stop),
+        None => Ok(()),
+    }
+}
+
 /// What NCBI's prefetch (`BlastFormatter_PreFetchSequenceData`, cited at `reported_batch`) does
 /// with a query batch.
 pub(super) struct BatchPrefetch {
@@ -1705,6 +1741,8 @@ pub(super) fn reported_batch(
             protein: false,
             writers: Some(&writers),
             taxdb: database.taxdb_found(),
+            // Its walk loads a found sequence (X7-4).
+            loads_found: true,
             load_texts: database.loads_write_texts(),
             // A nucleotide query is never compared with the protein sequence.
             found: crate::report::query_bioseq::NOT_COMPARED,
@@ -1714,6 +1752,7 @@ pub(super) fn reported_batch(
             query_scopes.map(|scopes| scopes.run()),
             prefetch_queries.scope(),
             (options.outfmt == 5).then(|| 1..run_queries.map_or(usize::MAX, |queries| queries + 1)),
+            queries_before + queries.len(),
         );
         queries.held(reported.refuse_ids_of_queries(
             results,

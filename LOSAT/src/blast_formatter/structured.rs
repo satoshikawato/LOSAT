@@ -389,6 +389,9 @@ pub(super) struct ObjectArgs<'a> {
     pub(super) options: &'a BuiltOptions,
     pub(super) database: Option<&'a SeqDb>,
     pub(super) taxdb: &'a TaxdbRun,
+    /// What the archive's earlier objects left in NCBI's database loaders
+    /// (`tabular::ObjectInputs::loaders`).
+    pub(super) loaders: &'a super::tabular::LoaderRun,
     pub(super) iteration: std::result::Result<Option<u32>, ()>,
     /// The run's index of outfmt 7's subjects (`tabular::ObjectInputs::subject_index`), which the
     /// scope's inputs carry.
@@ -694,6 +697,7 @@ impl Document {
             hitlist: self.head.hitlist,
             database: args.database.map(|db| (self.head.db_name.as_slice(), db)),
             taxdb: args.taxdb,
+            loaders: args.loaders,
             iteration: args.iteration,
             subject_index: args.subject_index,
         };
@@ -1639,8 +1643,9 @@ impl<'r> HspMaker<'_, '_, 'r> {
             ds.first_minus,
         );
         let aln = AlnMap::new_in(&denseg, &mut self.map_bufs).map_err(refused)?;
+        let query = (q_idx, &self.scope.queries[q_idx]);
         self.letters
-            .read_rows(&aln, self.scope, q_idx, source, &mut self.made)
+            .read_rows(&aln, self.scope, query, source, &mut self.made)
             .map_err(letter_failure)?;
         let span = subject_range(&ds);
         let plus = crate::report::query_anchored::pair_plus(ds.strands, ds.first_minus);
@@ -1653,7 +1658,7 @@ impl<'r> HspMaker<'_, '_, 'r> {
                 self.scope,
                 self.inputs,
                 source,
-                q_idx,
+                query,
             )
             .map_err(letter_failure)?;
         let scores = HspScores {

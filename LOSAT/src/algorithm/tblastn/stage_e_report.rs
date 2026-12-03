@@ -53,7 +53,7 @@ pub(super) enum ShownSubjects<'a> {
         hard_masked: bool,
         /// The query Bioseqs that NCBI's scope finds for the reported sequences
         /// (`report::query_bioseq`), by the run's searched query and the ordinal id.
-        seen: crate::report::query_bioseq::SeenFrom<'a>,
+        seen: crate::report::query_bioseq::FoundFrom<'a>,
     },
 }
 

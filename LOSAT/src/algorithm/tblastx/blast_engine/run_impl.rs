@@ -2075,7 +2075,7 @@ pub(crate) struct ReportDatabase<'a> {
     pub oids: crate::seqdb::OidMap<'a>,
     /// The query Bioseqs that NCBI's scope finds for the reported sequences
     /// (`report::query_bioseq`), by the report's query and the ordinal id.
-    pub seen: crate::report::query_bioseq::SeenFrom<'a>,
+    pub seen: crate::report::query_bioseq::FoundFrom<'a>,
 }
 
 /// The `# Database:` text of the tabular reports of a local `-subject` search: `(Input: )` stays
@@ -3586,8 +3586,9 @@ fn found_writers(
 /// `-query_loc` range cuts the searched ones) whose hits are `ordered`,
 /// against the queries that NCBI's scope holds for the batch: under `-parse_deflines` the run's
 /// scopes (`BatchReports::query_scopes`), then `refuse_tblastx_qseq_past_seen_query_len`; else the
-/// generated ids of the batch's input records (`generated`), whose refusal is held (`Ok(Some)`)
-/// for the caller to give after the batch's prefetch (`BatchQueries::held`).
+/// generated ids of the batch's input records (`generated`, with the number of the last that the
+/// scope at the batch's prefetch holds, `GeneratedQueries::new`), whose refusal is held
+/// (`Ok(Some)`) for the caller to give after the batch's prefetch (`BatchQueries::held`).
 fn check_found_queries(
     database: &super::super::database::TblastxDatabase,
     outputs: &[crate::api::local_blast::FormatOutput<'_>],
@@ -3599,7 +3600,7 @@ fn check_found_queries(
         &[FastaRecord],
         bool,
     ),
-    generated: &dyn Fn() -> crate::seqid::relation::QueryIndex,
+    (generated, prefetch_end): (&dyn Fn() -> crate::seqid::relation::QueryIndex, usize),
     ordered: &[super::TblastxHsp],
     prefetch_format: crate::algorithm::common::database::PrefetchFormat,
 ) -> Result<Option<anyhow::Error>> {
@@ -3659,7 +3660,7 @@ fn check_found_queries(
         )
     };
     let run = crate::report::query_bioseq::SeenRun {
-        shows: writers.shows_shown() && !ranged && !database.loads_write_texts(),
+        shows: writers.shows_shown() && !ranged,
         known: start..match scopes {
             Some(scopes) if scopes.span_of(start).end != usize::MAX => end,
             _ => usize::MAX,
@@ -3668,10 +3669,13 @@ fn check_found_queries(
         protein: false,
         writers: Some(&writers),
         taxdb: database.taxdb_found(),
+        // The walk leaves a found sequence out (`CallReads::found`).
+        loads_found: false,
         load_texts: database.loads_write_texts(),
         found: &found,
     };
-    let queries = crate::blastinput::query_batch::BatchQueries::of(scopes, generated, None);
+    let queries =
+        crate::blastinput::query_batch::BatchQueries::of(scopes, generated, None, prefetch_end);
     let held = queries.held(
         crate::algorithm::common::database::refuse_reported_ids_of_queries(
             &reports.titles.borrow(),
@@ -3840,6 +3844,117 @@ fn batch_error_before_setup(
     scope_refusal
         .and_then(crate::blastinput::query_batch::ScopeRefusal::of)
         .and_then(crate::blastinput::query_batch::ScopeRefusal::setup_queries_error)
+}
+
+/// `-db`: the definition lines of the batch's reported sequences (`batch`, of the queries from
+/// `start`), read where NCBI makes the batch's Seq-aligns (`database::read_titles`, in report
+/// order), and NCBI's posts of those reads, added to the posts before the batch's first report
+/// (`warnings[start]`) and to the batch's own (`batch_warnings`). A header file that NCBI cannot
+/// read fails this batch, after the reports of the batches before (`done`, taken there); LOSAT's
+/// refusals come after them too (`BatchReports::write_before_refusal`), as the batch loop's
+/// `refused!` writes them. A part of `run_batch_loop`, whose length the function size limit caps.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:283-293
+fn read_batch_titles(
+    args: &TblastxArgs,
+    database: &super::super::database::TblastxDatabase,
+    (batch, start): (&mut TblastxBatch, usize),
+    reports: &BatchReports<'_>,
+    outputs: &mut ReportOutputs<'_>,
+    done: &mut SearchedBatches,
+    warnings: &mut [Posts],
+    batch_warnings: &mut Posts,
+) -> Result<()> {
+    let refused = |outputs: &mut ReportOutputs<'_>,
+                   done: &mut SearchedBatches,
+                   warnings: &[Posts],
+                   error: anyhow::Error|
+     -> Result<()> {
+        reports.write_before_refusal(outputs, std::mem::take(done), warnings)?;
+        Err(error)
+    };
+    let aligned = super::super::database::drop_unaligned(database, &mut batch.hits);
+    let earlier = crate::algorithm::common::database::EarlierUtf8::of_batch(
+        start,
+        batch.fetched_utf8,
+        aligned,
+    );
+    let ordered = batch.hits.as_slice();
+    let read = super::super::database::read_titles(
+        database,
+        ordered,
+        start,
+        earlier,
+        &mut reports.titles.borrow_mut(),
+    );
+    // NCBI's reads of the titles where it makes the batch's Seq-aligns: each run of HSPs
+    // of one query and subject is one Seq-align set's subject, in `read_titles`' order.
+    let aligned = || {
+        let mut previous = None;
+        ordered.iter().filter_map(move |hsp| {
+            let key = (hsp.hit.q_idx, hsp.hit.s_idx);
+            (previous.replace(key) != Some(key)).then_some(hsp.hit.s_idx)
+        })
+    };
+    match read {
+        // NCBI's warning of its first read of a UTF8String header follows the batch's
+        // reader messages and request posts (`warnings[start]`), before its prefetch.
+        Ok(read) => {
+            let utf8 = crate::algorithm::common::database::Utf8Read::post_of(
+                read.as_ref(),
+                &database.db,
+                Some(args.app().ncbi_name()),
+            );
+            if let Some(posts) = &utf8 {
+                warnings[start].append(posts);
+                batch_warnings.append(posts);
+            }
+            // NCBI's posts of the titles that the batch's Seq-aligns read.
+            let titled = match crate::algorithm::common::database::batch_title_posts(
+                &database.db,
+                aligned(),
+                utf8.is_some(),
+                args.app().name(),
+            ) {
+                Ok(titled) => titled,
+                Err(error) => return refused(outputs, done, warnings, error),
+            };
+            warnings[start].append(&titled);
+            batch_warnings.append(&titled);
+            Ok(())
+        }
+        Err(error) => {
+            use crate::blastinput::app::ErrorAfterBatchReports;
+            match ErrorAfterBatchReports::after_seq_aligns(error, aligned())
+                .downcast::<ErrorAfterBatchReports>()
+            {
+                Ok(failure) => {
+                    // NCBI's warning of its first read of a UTF8String header, then the
+                    // posts of the titles that the Seq-aligns read before the failure.
+                    let utf8 = crate::algorithm::common::database::Utf8Read::post_of(
+                        failure.utf8.as_ref(),
+                        &database.db,
+                        Some(args.app().ncbi_name()),
+                    );
+                    let titled = match failure.title_posts(
+                        &database.db,
+                        utf8.is_some(),
+                        args.app().name(),
+                    ) {
+                        Ok(titled) => titled,
+                        Err(error) => return refused(outputs, done, warnings, error),
+                    };
+                    reports.write_before_failed_batch(outputs, std::mem::take(done), warnings)?;
+                    batch_warnings.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
+                    for posts in utf8.iter().chain([&titled]) {
+                        posts.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
+                    }
+                    Err(failure.error)
+                }
+                Err(error) => refused(outputs, done, warnings, error),
+            }
+        }
+    }
 }
 
 /// The posts of the search start of a batch taken by `run_batch_loop` (`taken`): the search's
@@ -4323,93 +4438,21 @@ fn run_batch_loop(
                 }
             }};
         }
-        // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:283-293
-        // `-db`: the definition lines of the batch's reported sequences are read where NCBI
-        // makes the batch's Seq-aligns (`database::read_titles`, in report order); a header file
-        // that NCBI cannot read fails this batch, after the reports of the batches before.
-        // The taxonomy database's messages of each query's own fetches, where the batch's
-        // prefetch is off (below), by query of the batch.
+        // `-db`: the definition lines of the batch's reported sequences and NCBI's posts of their
+        // reads (`read_batch_titles`). The taxonomy database's messages of each query's own
+        // fetches, where the batch's prefetch is off (below), by query of the batch.
         let mut query_fetches: Vec<Vec<u8>> = Vec::new();
         if let ShownSubjects::Database { database, .. } = &subjects.shown {
-            let aligned = super::super::database::drop_unaligned(database, &mut batch.hits);
-            let earlier = crate::algorithm::common::database::EarlierUtf8::of_batch(
-                start,
-                batch.fetched_utf8,
-                aligned,
-            );
-            let ordered = batch.hits.as_slice();
-            let read = super::super::database::read_titles(
+            read_batch_titles(
+                args,
                 database,
-                ordered,
-                start,
-                earlier,
-                &mut reports.titles.borrow_mut(),
-            );
-            // NCBI's reads of the titles where it makes the batch's Seq-aligns: each run of HSPs
-            // of one query and subject is one Seq-align set's subject, in `read_titles`' order.
-            let aligned = || {
-                let mut previous = None;
-                ordered.iter().filter_map(move |hsp| {
-                    let key = (hsp.hit.q_idx, hsp.hit.s_idx);
-                    (previous.replace(key) != Some(key)).then_some(hsp.hit.s_idx)
-                })
-            };
-            match read {
-                // NCBI's warning of its first read of a UTF8String header follows the batch's
-                // reader messages and request posts (`warnings[start]`), before its prefetch.
-                Ok(read) => {
-                    let utf8 = crate::algorithm::common::database::Utf8Read::post_of(
-                        read.as_ref(),
-                        &database.db,
-                        Some(args.app().ncbi_name()),
-                    );
-                    if let Some(posts) = &utf8 {
-                        warnings[start].append(posts);
-                        batch_warnings.append(posts);
-                    }
-                    // NCBI's posts of the titles that the batch's Seq-aligns read.
-                    let titled = refused!(crate::algorithm::common::database::batch_title_posts(
-                        &database.db,
-                        aligned(),
-                        utf8.is_some(),
-                        args.app().name(),
-                    ));
-                    warnings[start].append(&titled);
-                    batch_warnings.append(&titled);
-                }
-                Err(error) => {
-                    use crate::blastinput::app::ErrorAfterBatchReports;
-                    match ErrorAfterBatchReports::after_seq_aligns(error, aligned())
-                        .downcast::<ErrorAfterBatchReports>()
-                    {
-                        Ok(failure) => {
-                            // NCBI's warning of its first read of a UTF8String header, then the
-                            // posts of the titles that the Seq-aligns read before the failure.
-                            let utf8 = crate::algorithm::common::database::Utf8Read::post_of(
-                                failure.utf8.as_ref(),
-                                &database.db,
-                                Some(args.app().ncbi_name()),
-                            );
-                            let titled = refused!(failure.title_posts(
-                                &database.db,
-                                utf8.is_some(),
-                                args.app().name(),
-                            ));
-                            reports.write_before_failed_batch(outputs, done, &warnings)?;
-                            batch_warnings
-                                .write(&mut *outputs.diagnostics, args.archive.as_ref())?;
-                            for posts in utf8.iter().chain([&titled]) {
-                                posts.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
-                            }
-                            return Err(failure.error);
-                        }
-                        Err(error) => {
-                            reports.write_before_refusal(outputs, done, &warnings)?;
-                            return Err(error);
-                        }
-                    }
-                }
-            }
+                (&mut batch, start),
+                reports,
+                outputs,
+                &mut done,
+                &mut warnings,
+                &mut batch_warnings,
+            )?;
         }
         // NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:197-202
         // The prefetch before the batch's reports reads `PRE_FETCH_SEQS_LIMIT` before it reads any
@@ -4440,13 +4483,16 @@ fn run_batch_loop(
                     query_runs.input_records,
                     input.placements.ranged(),
                 ),
-                &|| {
-                    batch_scope(if xml_scope {
-                        0..query_runs.input_records.len()
-                    } else {
-                        input_start..input_end
-                    })
-                },
+                (
+                    &|| {
+                        batch_scope(if xml_scope {
+                            0..query_runs.input_records.len()
+                        } else {
+                            input_start..input_end
+                        })
+                    },
+                    input_end,
+                ),
                 ordered,
                 prefetch_format,
             ));
@@ -4582,6 +4628,16 @@ fn run_batch_loop(
                         );
                         let xml_before = xml_cuts.reports_before(&reads, &prefetched);
                         let scope = || batch_scope(input_start..input_end);
+                        // A subject that the batch's scope finds as a query
+                        // (`report::query_bioseq::FoundShown`, by the run's searched query) is
+                        // neither looked up nor loaded by its prefetch.
+                        let seen = reports.seen.borrow();
+                        let queries = PrefetchQueries::new(start, &scope)
+                            .after_xml_reports(xml_before.as_ref())
+                            .where_reports_unchanged_by_load_throws(
+                                reports_unchanged_by_load_throws,
+                            )
+                            .finding(seen.numbered_from(0), start..end);
                         let prefetch = super::super::database::batch_prefetch(
                             (database, &run_loads),
                             super::super::database::LoadedBefore {
@@ -4593,24 +4649,22 @@ fn run_batch_loop(
                             },
                             ordered,
                             &reports.titles.borrow(),
-                            &PrefetchQueries::new(start, &scope)
-                                .after_xml_reports(xml_before.as_ref())
-                                .where_reports_unchanged_by_load_throws(
-                                    reports_unchanged_by_load_throws,
-                                ),
+                            &queries,
                         );
-                        drop(reads);
                         let messages = prefetch?;
                         // The rows of a batch whose reports load one by one open it with each
-                        // query's reads (below).
+                        // query's reads (below); the row of a subject that the batch's scope
+                        // finds as a query, which the prefetch left out, is the query's and
+                        // looks nothing up.
                         if !batch_read.one_by_one {
                             super::super::database::open_for_rows(
                                 database,
                                 row_lookups,
-                                ordered.iter(),
+                                ordered.iter().filter(|hsp| !queries.finds(hsp.hit.s_idx)),
                                 &reports.titles.borrow(),
                             )?;
                         }
+                        drop((reads, seen));
                         warnings[start].append(&messages);
                     }
                     if batch_read.one_by_one {
@@ -4638,8 +4692,11 @@ fn run_batch_loop(
                                 // Not a subject that no report reaches after one whose load throws
                                 // (`HitLoads::reached`; `database::report_loads`, after the reports
                                 // before it).
+                                // The scope of the batch finds a reported subject as a query
+                                // (`report::query_bioseq::FoundShown`, by the run's searched query).
+                                let seen = reports.seen.borrow();
                                 let loads = super::super::database::report_loads(
-                                    (database, &run_loads),
+                                    (database, &run_loads, seen.numbered_from(start)),
                                     &ordered[from..to],
                                     &reports.titles.borrow(),
                                     (pairwise, start, batch_read.prefetch_fails),
@@ -4683,7 +4740,7 @@ fn run_batch_loop(
                                     );
                                     let texts = super::super::database::subject_read_texts(
                                         database,
-                                        ordinals,
+                                        (ordinals, &loads),
                                         &titles,
                                         row_lookups,
                                     )?;
@@ -4696,9 +4753,13 @@ fn run_batch_loop(
                                     reads[index] = texts;
                                     Vec::new()
                                 } else {
+                                    // A subject that the scope finds as a query loads nothing
+                                    // (`HitLoads::found`).
                                     super::super::database::prefetch_messages(
                                         database,
-                                        shown,
+                                        shown.into_iter().filter(|hsp| {
+                                            !loads.found(0, hsp.hit.s_idx as usize)
+                                        }),
                                         &reports.titles.borrow(),
                                     )?
                                 });
@@ -4958,7 +5019,7 @@ struct BatchReports<'a> {
     /// `-db`: the query Bioseqs that NCBI's scope finds for reported sequences, by the run's
     /// searched query (`report::query_bioseq`), noted at each batch's refusal of a sequence with
     /// the id of a query of its scope.
-    seen: std::cell::RefCell<crate::report::query_bioseq::QueryBioseqs>,
+    seen: std::cell::RefCell<crate::report::query_bioseq::FoundShown>,
     /// Under `-parse_deflines`, the scopes of the batches' queries, which the loop adds to as it
     /// reads the batches (`run_batch_loop`) and the reports read (`TblastxReportRun::query_scopes`).
     query_scopes: std::cell::RefCell<Option<crate::blastinput::query_batch::QueryScopes>>,

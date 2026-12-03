@@ -118,34 +118,15 @@ pub(super) fn display_query_residue(
     });
     display_codon(masks, code)
 }
-/// Query `-query_loc` offset and Bioseq length, packed into 8 bytes so `display_alignment`
-/// receives them in one register without spilling an argument to the stack.
-#[derive(Clone, Copy)]
-pub(crate) struct QueryPlace {
-    pub(crate) offset: u32,
-    pub(crate) length: u32,
-}
-
-impl QueryPlace {
-    #[inline]
-    pub(crate) fn new(offset: usize, length: usize) -> Self {
-        Self {
-            offset: offset as u32,
-            length: length as u32,
-        }
-    }
-}
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:200-244
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:996-1028
 pub(crate) fn alignment(
     hsp: &Hsp,
     subject: &FastaRecord,
     query_record: &FastaRecord,
-    query_place: QueryPlace,
     code: &crate::utils::genetic_code::GeneticCode,
 ) -> Result<DisplayAlignment> {
-    Ok(display_alignment(hsp, subject, query_record, query_place, code, None)?.0)
+    Ok(display_alignment(hsp, subject, query_record, code, None)?.0)
 }
 
 /// `alignment` and the counts of its rows (`RowCounts`), the positives by `matrix` (the
@@ -154,23 +135,21 @@ pub(crate) fn counted_alignment(
     hsp: &Hsp,
     subject: &FastaRecord,
     query_record: &FastaRecord,
-    query_place: QueryPlace,
     code: &crate::utils::genetic_code::GeneticCode,
     matrix: crate::config::ScoringMatrix,
 ) -> Result<(DisplayAlignment, RowCounts)> {
-    display_alignment(hsp, subject, query_record, query_place, code, Some(matrix))
+    display_alignment(hsp, subject, query_record, code, Some(matrix))
 }
 
 /// The display alignment of `alignment`, with the counts of its rows where `counts` gives the
 /// matrix (`counted_alignment`; none, zeros that `alignment` drops, otherwise). One function out
 /// of line for both, as before the counts were split off (no NCBI counterpart: code placement
-/// only). `query_place` is computed once per query by the caller.
+/// only).
 #[inline(never)]
 fn display_alignment(
     hsp: &Hsp,
     subject: &FastaRecord,
     query_record: &FastaRecord,
-    query_place: QueryPlace,
     code: &crate::utils::genetic_code::GeneticCode,
     counts: Option<crate::config::ScoringMatrix>,
 ) -> Result<(DisplayAlignment, RowCounts)> {
@@ -230,16 +209,16 @@ fn display_alignment(
     // `seq_range::record_frame`).
     // A query whose ids repeat an earlier record's: in the length of that record, whose Bioseq
     // NCBI's scope finds (`FastaRecord::bioseq_length`).
-    let offset = query_place.offset as usize;
-    let record_length = query_place.length as usize;
-    let frame = if offset == 0 && record_length == query_length {
-        raw.frame
-    } else {
-        crate::blastinput::seq_range::record_frame(
-            raw.frame > 0,
-            (qstart - 1) as usize + offset,
-            record_length,
-        ) as i8
+    let (frame, query_offset) = match query_record.display_place() {
+        None => (raw.frame, 0),
+        Some((offset, record_length)) => (
+            crate::blastinput::seq_range::record_frame(
+                raw.frame > 0,
+                (qstart - 1) as usize + offset,
+                record_length,
+            ) as i8,
+            offset as i32,
+        ),
     };
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3563-3581
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1003-1022 (its
@@ -262,7 +241,6 @@ fn display_alignment(
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1520-1534
     // The coordinates of records cut to `-query_loc` / `-subject_loc` move into the records by the
     // starts of their intervals (the subject's alike, `s_RemapToSubjectLoc`).
-    let query_offset = offset as i32;
     let subject_offset = subject.placement().offset as i32;
     Ok((
         DisplayAlignment {
@@ -1144,12 +1122,9 @@ pub(super) fn pairwise_hits(
         for (qidx, lists) in batch.queries.iter().enumerate() {
             let absolute = batch.query_ordinal + qidx;
             let query = &queries[absolute];
-            // Computed once per query so HSPs reuse both the `-query_loc` offset and the Bioseq
-            // length without per-HSP lookups.
-            let query_place = {
-                let place = query.placement();
-                QueryPlace::new(place.offset, query.bioseq_length_with(place.length))
-            };
+            let query_bioseq_length = query
+                .display_place()
+                .map_or(query.sequence.len(), |(_, length)| length);
             // The query's masks (as the query-anchored reports read them), by frame.
             let query_masks = if lists.is_empty() {
                 Vec::new()
@@ -1169,14 +1144,8 @@ pub(super) fn pairwise_hits(
                     if !has_seqalign(hsp, options.gapped) {
                         continue;
                     }
-                    let (a, counts) = counted_alignment(
-                        hsp,
-                        subject,
-                        query,
-                        query_place,
-                        &code,
-                        options.scoring,
-                    )?;
+                    let (a, counts) =
+                        counted_alignment(hsp, subject, query, &code, options.scoring)?;
                     let raw = &hsp.hsp;
                     // The report's hit is the HSP's Seq-align, so its offsets end where the
                     // Seq-align does (`Hsp::seqalign_ends`); their one reader here is
@@ -1197,7 +1166,7 @@ pub(super) fn pairwise_hits(
                         num_ident: counts.identity,
                         query_frame: i32::from(a.frame),
                         // The Bioseq's, which the frame is read in.
-                        query_length: query_place.length as usize,
+                        query_length: query_bioseq_length,
                         q_idx: u32::try_from(absolute)?,
                         s_idx: u32::try_from(list.oid)?,
                         raw_score: raw.score,

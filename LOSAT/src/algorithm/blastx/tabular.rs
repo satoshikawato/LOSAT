@@ -26,9 +26,7 @@ use super::empty_rows::{
     AlignQueryIds, MappedRows, SubjectLoc, TabularEmptyRow,
 };
 use super::input::FastaRecord;
-use super::report::{
-    alignment, has_seqalign, query_endpoints, query_warning_cold, QueryPlace, ShownSubjects,
-};
+use super::report::{alignment, has_seqalign, query_endpoints, query_warning_cold, ShownSubjects};
 use super::runtime::BatchResults;
 use crate::algorithm::common::tabular::FailedValues;
 use crate::cli::NativeError;
@@ -519,13 +517,11 @@ pub(super) fn write_blastx_tabular(
                 // `qlen` and the `qcovs` of the subjects: the length of the `-query_loc` range as
                 // given (even where it ends past the record), else the query's Bioseq's
                 // (`FastaRecord::bioseq_length`).
-                let place = query.placement();
                 let bioseq_length = if repeats.is_empty() {
-                    place.length
+                    query.placement().length
                 } else {
-                    query.bioseq_length_with(place.length)
+                    query.bioseq_length()
                 };
-                let query_place = QueryPlace::new(place.offset, bioseq_length);
                 let query_length = options
                     .query_range
                     .map_or(bioseq_length, |range| range.length());
@@ -844,7 +840,7 @@ pub(super) fn write_blastx_tabular(
                         } else {
                             // The writer counts the rows' identities and positives
                             // (`TabularWriter::row`); `alignment` makes no counts.
-                            a = alignment(hsp, subject, query, query_place, &code)?;
+                            a = alignment(hsp, subject, query, &code)?;
                             // NCBI reads the alignment's rows when a field reads its counts
                             // (`COUNTS_FIELDS`, or `nident` with the engine's identities above 0;
                             // BLASTX fetches the sequences, so `nident`, `mismatch` and `pident`

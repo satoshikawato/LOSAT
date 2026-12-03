@@ -1013,6 +1013,18 @@ impl BlastCompoHeap {
             .unwrap_or(&[])
     }
 
+    /// Whether one of the heap's records holds a list without HSPs (psiblast's Smith-Waterman redo
+    /// under an `-evalue` of DBL_MAX or an infinite one, `pssm_search::redo1`), on which NCBI's
+    /// clean-up crashes.
+    pub(crate) fn holds_list_without_hsps(&self) -> bool {
+        self.records().iter().any(|record| {
+            record
+                .hsplist
+                .as_ref()
+                .is_some_and(|list| list.hsps.is_empty())
+        })
+    }
+
     /// Whether `more` insertions can fill the heap to its cutoff (`filled_to_cutoff`): the bound
     /// that the window redo's look ahead uses (`x_redo_par::x_end_above`). No NCBI counterpart.
     #[cfg_attr(
@@ -1224,6 +1236,23 @@ impl<H: HitListHsp> BlastpHitList<H> {
     pub(crate) fn sort_by_evalue(&mut self) {
         if self.hsplist_count > 1 {
             self.hsplist_array[..self.hsplist_count].sort_unstable_by(compare_hsp_lists);
+        }
+        self.purge();
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hspstream.c:196-203
+    /// Ascending subject OID order (empty lists purged): the order in which `BlastHSPStreamRead`
+    /// pops lists closed without `sort_by_score` (`-comp_based_stats 0 -use_sw_tback`).
+    pub(crate) fn sort_by_oid(&mut self) {
+        if self.hsplist_count > 1 {
+            self.hsplist_array[..self.hsplist_count].sort_unstable_by(|a, b| {
+                match (a.hsps.is_empty(), b.hsps.is_empty()) {
+                    (true, true) => Ordering::Equal,
+                    (true, false) => Ordering::Greater,
+                    (false, true) => Ordering::Less,
+                    (false, false) => a.oid.cmp(&b.oid),
+                }
+            });
         }
         self.purge();
     }

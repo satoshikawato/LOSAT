@@ -86,6 +86,17 @@ fn a_raw_list_keeps_the_scaled_score_and_a_bit_score_of_0() {
         bits,
         (28.0 * (0.267 / 32.0) * 32.0 - -3.34) / std::f64::consts::LN_2
     );
+    // psiblast's Smith-Waterman redo at `-comp_based_stats 0` runs at the scale 1
+    // (`smith_waterman::RedoScale::UNADJUSTED`): the score is the redo's and the bit score is
+    // unscaled.
+    assert_eq!(Kept::Normalized.score_at(880, 32.0), 28);
+    assert_eq!(Kept::Raw.score_at(880, 32.0), 880);
+    assert_eq!(Kept::Raw.bit_score_at(880, 0.267, -3.34, 32.0), 0.0);
+    assert_eq!(Kept::Normalized.score_at(28, 1.0), 28);
+    assert_eq!(
+        Kept::Normalized.bit_score_at(28, 0.267, -3.34, 1.0),
+        (28.0 * 0.267 - -3.34) / std::f64::consts::LN_2
+    );
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3724-3733 (cited at
@@ -137,4 +148,150 @@ fn a_raw_list_hands_back_no_counts() {
         (hsp.num_ident, hsp.num_positives, hsp.engine_uncounted),
         (0, 0, true)
     );
+}
+
+// DECISIONS 63 S3: at `RedoScale::COMPO` (`SCALING_FACTOR`), the scaled helpers
+// (`Kept::{score_at, bit_score_at}`, `RedoLink::new_with_scale`, `RedoRun::new_with_scale`)
+// produce the exact same values as the default X-drop constructors and scorers.
+#[test]
+fn scaled_helpers_match_default_at_compo_scale() {
+    use super::smith_waterman::RedoScale;
+    use super::{Kept, RedoLink, RedoRun, SCALING_FACTOR};
+
+    for kept in [Kept::Normalized, Kept::Raw] {
+        for scaled in [-33, -16, 0, 15, 16, 17, 880, 1024] {
+            assert_eq!(kept.score_at(scaled, SCALING_FACTOR), kept.score(scaled));
+        }
+        for score in [0, 1, 28, 320] {
+            let lambda = 0.267 / SCALING_FACTOR;
+            let log_k = -3.34;
+            assert_eq!(
+                kept.bit_score_at(score, lambda, log_k, SCALING_FACTOR)
+                    .to_bits(),
+                kept.bit_score(score, lambda, log_k).to_bits()
+            );
+        }
+    }
+
+    let link_ctx = LinkContext {
+        lambda: 0.267,
+        log_k: -3.1941832122778293,
+        query_length: 120,
+        length_adjustment: 14,
+        eff_searchsp: 500_000,
+    };
+    for cutoff in [0, 1, 25, 47] {
+        let default = RedoLink::new(cutoff, link_ctx);
+        let scaled = RedoLink::new_with_scale(cutoff, link_ctx, RedoScale::COMPO);
+        assert_eq!(scaled.cutoff_s, default.cutoff_s);
+        assert_eq!(
+            scaled.params.gap_prob.to_bits(),
+            default.params.gap_prob.to_bits()
+        );
+        assert_eq!(
+            scaled.params.gap_decay_rate.to_bits(),
+            default.params.gap_decay_rate.to_bits()
+        );
+        assert_eq!(
+            scaled.params.cutoff_small_gap,
+            default.params.cutoff_small_gap
+        );
+        assert_eq!(scaled.params.cutoff_big_gap, default.params.cutoff_big_gap);
+        assert_eq!(
+            scaled.params.query_translated,
+            default.params.query_translated
+        );
+        assert_eq!(
+            scaled.params.subject_translated,
+            default.params.subject_translated
+        );
+        assert_eq!(
+            scaled.context.lambda.to_bits(),
+            default.context.lambda.to_bits()
+        );
+        assert_eq!(
+            scaled.context.log_k.to_bits(),
+            default.context.log_k.to_bits()
+        );
+        assert_eq!(scaled.context.query_length, default.context.query_length);
+        assert_eq!(
+            scaled.context.length_adjustment,
+            default.context.length_adjustment
+        );
+        assert_eq!(scaled.context.eff_searchsp, default.context.eff_searchsp);
+    }
+
+    let query = [
+        ncbistdaa::M,
+        ncbistdaa::A,
+        ncbistdaa::U,
+        ncbistdaa::W,
+        ncbistdaa::C,
+        ncbistdaa::X,
+    ];
+    let query_nomask = [
+        ncbistdaa::M,
+        ncbistdaa::A,
+        ncbistdaa::U,
+        ncbistdaa::W,
+        ncbistdaa::C,
+        ncbistdaa::K,
+    ];
+    let karlin = KarlinParams {
+        lambda: 0.267 / SCALING_FACTOR,
+        k: 0.041,
+        h: 0.14,
+        alpha: 1.9,
+        beta: -30.0,
+    };
+    let log_k = 0.041f64.glibc_ln();
+    let rows = vec![[1i32; crate::core::blast_util::BLASTAA_SIZE]; query.len()];
+    let default_run = RedoRun::new(
+        &query,
+        &query_nomask,
+        karlin,
+        log_k,
+        (11, 1),
+        (25.0, 50),
+        QueryPssm::new(rows.clone()),
+        PssmGapScratch::new(),
+    );
+    let scaled_run = RedoRun::new_with_scale(
+        &query,
+        &query_nomask,
+        karlin,
+        log_k,
+        (11, 1),
+        (25.0, 50),
+        QueryPssm::new(rows),
+        PssmGapScratch::new(),
+        RedoScale::COMPO,
+    );
+    assert_eq!(scaled_run.query, default_run.query);
+    assert_eq!(scaled_run.query_nomask, default_run.query_nomask);
+    assert_eq!(scaled_run.query_data.data(), default_run.query_data.data());
+    assert_eq!(scaled_run.query_data.length, default_run.query_data.length);
+    assert_eq!(scaled_run.query_words, default_run.query_words);
+    assert_eq!(
+        scaled_run.query_true_amino_acids,
+        default_run.query_true_amino_acids
+    );
+    assert_eq!(
+        scaled_run.karlin.lambda.to_bits(),
+        default_run.karlin.lambda.to_bits()
+    );
+    assert_eq!(
+        scaled_run.karlin.k.to_bits(),
+        default_run.karlin.k.to_bits()
+    );
+    assert_eq!(scaled_run.log_k.to_bits(), default_run.log_k.to_bits());
+    assert_eq!(scaled_run.gap_open, default_run.gap_open);
+    assert_eq!(scaled_run.gap_extend, default_run.gap_extend);
+    assert_eq!(scaled_run.x_dropoff, default_run.x_dropoff);
+    assert_eq!(
+        scaled_run.near_identical_cutoff.to_bits(),
+        default_run.near_identical_cutoff.to_bits()
+    );
+    assert_eq!(scaled_run.bound_check, default_run.bound_check);
+    assert_eq!(scaled_run.bound_exceeded, default_run.bound_exceeded);
 }

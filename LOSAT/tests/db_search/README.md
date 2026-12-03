@@ -3345,6 +3345,31 @@ query's (layout `a` puts the mask where only the subject row can show it).
   ../db_search/kb12d/db_<program> -query ../db_search/kb12d/q_<program>_G_ap_<M>.fa -evalue 1e-5 -outfmt 11` run in
   `../blast_formatter` (the archive keeps that database path).
 
+## `kbx73/`: a database sequence whose display id only is a query's id, in blast_formatter (line RG-KB item X7-3 PR-A)
+
+The blast_formatter rows `kbx73_*` of `../blast_formatter/cases.tsv` (92 rows; NCBI BLAST+ 2.17.0, 2026-12-01, by
+`remaining-gaps-20261112/K/kb/ix73/a1/rowgen_a1.py`, inputs of the probe `K/kb/ix73` (`probe73.py`)). They cover NCBI's
+description table, which looks the title of a subject up a second time by its display id: the database sequence
+`gi|91008|lcl|kcd8` (title `kc12c disp subject`) found as the query `lcl|kcd8 q disp pos1` writes the display id and the
+query's title on its line; the heading `>`, `Length=` and the rows stay the sequence's.
+
+- `kcp` (with `kcp.fa`, 20 sequences) and `kcn` (with `kcn.fa`): the protein and the nucleotide database, made by item
+  12c's `makeblastdb -parse_seqids` (the sequence with `gi|91008|lcl|kcd8` is one of the 20).
+- `q_<p>_<k>.faa|fna`: one query each; `p` = `bp` (blastp), `ps` (psiblast), `bn` (blastn); `k` = `disp1`, `disp2`
+  (`>lcl|kcd8 q disp pos1|2`: the display id of the database sequence, not its Seq-align id) or `own1` (the database
+  sequence itself, an EQUAL control).
+- `../blast_formatter/in/kbx73_<p>_<k>.asn`: NCBI `blastp|psiblast|blastn -db ../db_search/kbx73/kcp|kcn -query
+  ../db_search/kbx73/q_<p>_<k>.<ext> -evalue 1e-10 -parse_deflines -num_threads 1 -outfmt 11` run in
+  `../blast_formatter` (the archive keeps that database path).
+- Rows `kbx73_<p>_<k>_<pd|np>_<fmt>`: `pd` = `-parse_deflines`, `np` = without; `fmt` = `0`, `0h` (`-html`), `0g`
+  (`-show_gis`), `1`, `2`, `3`, `4` (84 rows of the `disp` cells), and `kbx73_<p>_own1_pd_0` (3 controls).
+- Fix rounds 1-2 (review A1, 2026-12-01; `K/kb/ix73/a5/probe_a5.py`, `freeze_a5.py`, `K/kb/ix73/a7/freeze_a7.py`):
+  `q_bp_xq.faa` (`lcl|kcz9` then `lcl|kcd8`, blastp on `kcp`, one object): query 1's line writes query 2's title (rows
+  `kbx73_bp_xq_*`). `q_bp_t6w.faa` (`>lcl|kcd8 , ,`, blastp on `kcp`): NCBI's description line takes the title `, ,`,
+  which its x_CleanAndCompress reads past the end of, and NCBI crashes; LOSAT's refusal (row `kbx73_bp_t6w_pd_0`,
+  `refused/`). tblastn and blastx archives of these titles (NCBI writes the query's title by the rules of the query's
+  molecule) have no row: blast_formatter's pairwise formats refuse translated searches.
+
 ## `bptg/`: BLASTP's holder check with `taxdb.bti` found (line RG series D, item bp-taxgate)
 
 Rows `db.bptg.*` (`tests/db_search_manifest/blastp.bptg.tsv`). Committed under `tests/db_search/bptg/`: `gen.py`; the FASTA

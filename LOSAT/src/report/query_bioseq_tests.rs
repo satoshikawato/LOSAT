@@ -608,10 +608,16 @@ fn a_dropped_query_whose_lookup_throws_is_refused_only_where_a_database_holds_it
         ),
         "{found}"
     );
-    // A query of the batch whose result makes the report (the scope then) holds the id: that
-    // query is found before the database (review of line PS item PS15b-6, `C.dup.it1.15`); a
-    // version tells two text ids apart there.
-    let scope = crate::blastinput::query_batch::index_of_bioseq_ids(&[id("ref|NP_999999.1|")]);
+    // A query of the batch whose result makes the report (the scope then) holds the id or matches
+    // it weakly: that query is found before the database (review of line PS item PS15b-6,
+    // `C.dup.it1.15`; weak match probes of PR #1875 R2). A versioned accession does not match
+    // another version or an unversioned accession.
+    let scope = crate::blastinput::query_batch::index_of_bioseq_ids(&[
+        id("ref|NP_999999.1|"),
+        id("gb|AB111111|"),
+        id("sp|P01003.1|NAMEC_HUMAN"),
+        id("sp||NAMED_HUMAN"),
+    ]);
     let later = |text: &str| {
         let lookup = indexed.seqid_lookup().ok();
         let databases = [ScopeDatabase {
@@ -636,7 +642,25 @@ fn a_dropped_query_whose_lookup_throws_is_refused_only_where_a_database_holds_it
         ),
         "{shown}"
     );
+    // Weak matches found by NCBI's scope (`GetMatchingHandles` with `eAllowWeakMatch`): unversioned
+    // accession -> versioned accession (same or other type), Swiss-Prot name <-> accession+name.
+    for weak in [
+        "ref|NP_999999|",
+        "gb|NP_999999|",
+        "sp||NAMEC_HUMAN",
+        "sp|P01004.1|NAMED_HUMAN",
+    ] {
+        let msg = later(weak).unwrap_or_else(|| panic!("expected weak match refusal for {weak}"));
+        assert!(
+            msg.contains(
+                "has a Seq-id that NCBI BLAST+'s scope matches with a query read in a later batch"
+            ),
+            "{weak}: {msg}"
+        );
+    }
     assert_eq!(later("ref|NP_999999.2|"), None);
+    // Versioned accession does not weakly match an unversioned accession in scope.
+    assert_eq!(later("gb|AB111111.1|"), None);
     assert!(later("ref|NP_100001.1|")
         .unwrap()
         .contains("the database sequence 1"));

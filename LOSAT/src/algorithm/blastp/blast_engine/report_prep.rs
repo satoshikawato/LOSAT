@@ -814,7 +814,6 @@ pub(super) fn prefetch_reported_subjects(
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:331-380
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1066-1133 (cited at
     // `shared::PrefetchFormat::report_rows`)
-    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:250-258
     // Which rows of the first format's report read the subjects' Bioseqs, which NCBI's
     // formatters fetch one by one where a batch's prefetch does not run: a custom tabular
     // report's only for fields that read them (`TabularSpec::subject_fetch`); none of the

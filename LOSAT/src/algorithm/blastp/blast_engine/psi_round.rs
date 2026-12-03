@@ -559,23 +559,41 @@ struct RoundResults<'s> {
 }
 
 impl<'s> RoundResults<'s> {
-    /// The results of round `round` against `subject_source`.
-    fn of(args: &ResolvedBlastpArgs, round: u32, subject_source: BlastpSubjectSource<'s>) -> Self {
+    /// The results of round `round` against `subject_source`. Builds XML2/JSON subject names only
+    /// when `outputs` includes an XML2 or JSON format (`-outfmt 13..16`), so non-XML2 runs do no
+    /// extra work.
+    fn of(
+        args: &ResolvedBlastpArgs,
+        round: u32,
+        subject_source: BlastpSubjectSource<'s>,
+        outputs: &ReportOutputs<'_>,
+    ) -> Self {
         let subject_records = subject_source.fasta_records();
         let count = if args.delta.is_some() && round == 1 && subject_source.database().is_none() {
             subject_records.len().max(1)
         } else {
             1
         };
+        let xml2 = count > 1
+            && outputs.formats.iter().any(|format| {
+                format
+                    .report_format()
+                    .and_then(crate::report::blast_xml2::Xml2Kind::of)
+                    .is_some()
+            });
         let whole_subject_set = (count > 1).then(|| WholeSubjectSet {
             letters: subject_records
                 .iter()
                 .map(|record| record.seq().len() as i64)
                 .sum::<i64>(),
             count: i32::try_from(subject_records.len()).unwrap_or(i32::MAX),
-            names: crate::report::blast_xml2::subject_names(
-                subject_records.iter().map(FastaRecord::believed),
-            ),
+            names: xml2
+                .then(|| {
+                    crate::report::blast_xml2::subject_names(
+                        subject_records.iter().map(FastaRecord::believed),
+                    )
+                })
+                .flatten(),
         });
         Self {
             count,
@@ -1214,7 +1232,7 @@ fn search_delta_batch(
     } else {
         delta.domain_reports(args, subject_source.database(), &domains, one_round)
     };
-    let results = RoundResults::of(args, 1, subject_source);
+    let results = RoundResults::of(args, 1, subject_source, outputs);
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:357-378
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:404-416
     // The results that the batch formats, in NCBI's order: with one round each query's domain
@@ -1956,7 +1974,7 @@ fn run_queries(
                             round_args.strategy = None;
                             ran_later_round = true;
                         }
-                        let results = RoundResults::of(args, round, subject_source);
+                        let results = RoundResults::of(args, round, subject_source, outputs);
                         let mut first_outcome: Option<RoundOutcome> = None;
                         for result_index in 0..results.count {
                             let mut io = round_io(

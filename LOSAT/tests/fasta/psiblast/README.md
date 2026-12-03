@@ -160,4 +160,6 @@ The oracle is NCBI BLAST+ 2.17.0 `psiblast ... -num_threads 1`.
 
 PS15b-6 (2026-12-01) adds `ps15b6_alt.faa` (the serpin `gb|AB000001.1|`, then the kinase `ref|AB000001.1|` of
 `../../db_search/delta/q_dup.faa`: two Seq-ids that do not match, which NCBI's scope finds as one; with `-parse_deflines`
-NCBI shows the second query in the first query's XML2 and JSON report against a database, which LOSAT refuses).
+NCBI shows the second query in the first query's XML2 and JSON report against a database, which LOSAT refuses) and
+`ps15b6_weak.faa` (`gb|AB000001|`, then `ref|AB000001.1|`: NCBI's scope weakly matches the unversioned first query against
+the versioned second query and shows the second query in the first query's report, which LOSAT refuses).

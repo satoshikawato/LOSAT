@@ -1271,6 +1271,7 @@ pub(crate) fn check(
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:903-916
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2160-2173
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1494-1507
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:230-330
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:586-594
 /// The other side of a database sequence with the id of a query (module docs): the XML2 and JSON
@@ -1279,17 +1280,20 @@ pub(crate) fn check(
 /// (`blast_xml2::Xml2Run::query_dropped`), with the queries of the batch whose result makes the
 /// report in it (`scope`; `None` where the epilog makes it). A lookup of the query's Seq-id
 /// (`query_id`, the Seq-id of its Seq-loc: the generated `lcl|Query_N` or the best of the ids that
-/// `-parse_deflines` read) finds a query of that scope by it (`QueryFinds::found` of its
-/// `defline_set::scope_keys`), else reaches the BLAST database data loaders (`databases`, in the
-/// scope's order), each of which serves the database sequence that its database's lookup gives
-/// (`ScopeDatabase::lookup`, `SeqidLookup::seqid_to_oid`): deltablast's `-show_domain_hits` puts
-/// the domain database's loader ahead of `-db`'s (probes `x.q2.nd0.15` and `x.qpd.16` of the
-/// second review of line PS item PS15b-6). NCBI's report shows the found sequence's id, title and
-/// letters for the query, and the report of
-/// the query before shows its hit with that id as this query (NCBI BLAST+ 2.17.0, probes
-/// `x.ps.qid`, `x.ps.q2n`, `x.pd.nohitE` of line PS item PS15b-4; a query of a later batch with
-/// the id: `C.dup.it1.15` and `C2.gap.it1.15` of the review of item PS15b-6). LOSAT refuses such a
-/// query (`Err` with the refusal); a query that neither lookup finds is `Ok`.
+/// `-parse_deflines` read) finds a query of that scope by it or weakly (`QueryFinds::found` of
+/// `ReportedKeys::of`: own keys and `weak_keys`, as NCBI's `GetMatchingHandles` with
+/// `eAllowWeakMatch`),
+/// else reaches the BLAST database data loaders (`databases`, in the scope's order), each of which
+/// serves the database sequence that its database's lookup gives (`ScopeDatabase::lookup`,
+/// `SeqidLookup::seqid_to_oid`): deltablast's `-show_domain_hits` puts the domain database's
+/// loader ahead of `-db`'s (probes `x.q2.nd0.15` and `x.qpd.16` of the second review of line PS
+/// item PS15b-6). NCBI's report shows the found sequence's id, title and letters for the query,
+/// and the report of the query before shows its hit with that id as this query (NCBI BLAST+
+/// 2.17.0, probes `x.ps.qid`, `x.ps.q2n`, `x.pd.nohitE` of line PS item PS15b-4; a query of a
+/// later batch with the id: `C.dup.it1.15` and `C2.gap.it1.15` of the review of item PS15b-6; a
+/// weak match in a later batch such as `gb|AB000001|` finding `gb|AB000001.1|` or
+/// `ref|AB000001.1|`, or `sp||NAMEC_HUMAN` <-> `sp|P01003.1|NAMEC_HUMAN`: probes of PR #1875 R2).
+/// LOSAT refuses such a query (`Err` with the refusal); a query that neither lookup finds is `Ok`.
 ///
 /// Where the list puts version 5 databases with and without the accession table side by side,
 /// NCBI's lookup of a text id throws (`DB contains no accession info.`) and the report's `catch`
@@ -1318,10 +1322,12 @@ pub(crate) fn refuse_found_dropped_query(
     let mut id = Vec::new();
     crate::seqid::label::fasta(query_id, &mut id);
     let id = String::from_utf8_lossy(&id);
-    // By the id itself (its own keys), as LOSAT asked the scope before its keys-alone form
-    // (`QueryFinds`, line XT item X7-2a-1).
-    let mut keys = crate::seqid::relation::ReportedKeys::default();
-    crate::seqid::defline_set::scope_keys(query_id, &mut keys.own);
+    // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1494-1507
+    // Own keys and weak keys (`ReportedKeys::of`), as NCBI's scope matches the dropped query's
+    // Seq-id against the batch in scope (`GetMatchingHandles` with `eAllowWeakMatch`, e.g. an
+    // unversioned accession finding a versioned one or a Swiss-Prot name matching an accession
+    // with that name).
+    let keys = crate::seqid::relation::ReportedKeys::of(query_id, None);
     if scope.is_some_and(|scope| scope.found(&keys).is_some()) {
         anyhow::bail!(
             "the query {id} has a Seq-id that NCBI BLAST+'s scope matches with a query read in a \

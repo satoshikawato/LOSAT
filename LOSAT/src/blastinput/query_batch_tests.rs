@@ -1288,7 +1288,7 @@ fn a_stopped_psiblast_batch_views_its_repeats() {
         &input,
         QueryReading::Records,
         Some(QueryScopes::new(super::QueryScopeSpan::Run, "PSIBLAST")),
-        false,
+        super::PsiblastPhi::None,
     );
     assert_eq!(batches.starts, vec![(0, 0)]);
     assert_eq!(batches.stop_batch, Some(1..3));

@@ -224,8 +224,9 @@ struct MixSeq {
     ref_by: Option<SeqIx>,
     /// `m_MatchList`: the matches of other refseqs that hold this sequence.
     match_list: Vec<usize>,
-    /// `m_Starts`: the sequence's 64-bit positions, each the start of a segment.
-    starts: BTreeMap<u64, SegIx>,
+    /// `m_Starts`: the sequence's 64-bit positions, each the start of a segment (`SegIx` stored
+    /// as `u32` so each `BTreeMap` leaf node stays the same size as `BTreeMap<u32, usize>`).
+    starts: BTreeMap<u64, u32>,
     /// `m_Starts.current` (`Build`).
     current: It,
 }
@@ -326,23 +327,23 @@ struct Mix {
 }
 
 /// The first key of `map` (`begin()`), `None` (`end()`) when it is empty.
-fn begin(map: &BTreeMap<u64, SegIx>) -> It {
+fn begin(map: &BTreeMap<u64, u32>) -> It {
     map.keys().next().copied()
 }
 
 /// Moves `it` on by one (`it` is not `end()`).
-fn next(map: &BTreeMap<u64, SegIx>, it: It) -> It {
+fn next(map: &BTreeMap<u64, u32>, it: It) -> It {
     let key = it?;
     map.range(key.checked_add(1)?..).next().map(|(&key, _)| key)
 }
 
 /// The last key of `map` (`--end()`), `None` when it is empty.
-fn last(map: &BTreeMap<u64, SegIx>) -> It {
+fn last(map: &BTreeMap<u64, u32>) -> It {
     map.keys().next_back().copied()
 }
 
 /// `--it` (`it` is not `begin()`): from `end()` the last key.
-fn prev(map: &BTreeMap<u64, SegIx>, it: It) -> It {
+fn prev(map: &BTreeMap<u64, u32>, it: It) -> It {
     match it {
         None => map.keys().next_back().copied(),
         Some(key) => map.range(..key).next_back().map(|(&key, _)| key),
@@ -350,7 +351,7 @@ fn prev(map: &BTreeMap<u64, SegIx>, it: It) -> It {
 }
 
 /// `lower_bound(key)`.
-fn lower_bound(map: &BTreeMap<u64, SegIx>, key: u64) -> It {
+fn lower_bound(map: &BTreeMap<u64, u32>, key: u64) -> It {
     map.range(key..).next().map(|(&key, _)| key)
 }
 
@@ -374,7 +375,9 @@ impl Mix {
             len,
             start_its: BTreeMap::new(),
         });
-        self.segs.len() - 1
+        let seg = self.segs.len() - 1;
+        assert!(u32::try_from(seg).is_ok(), "segment count exceeds u32::MAX");
+        seg
     }
 
     /// The new `CAlnMixSegment` that `x_Merge` gives to `seg` (alnmerger.cpp:492, 528, 589, 654, cited at
@@ -409,11 +412,12 @@ impl Mix {
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmerger.cpp:161,822-830
     fn held(&self, seg: SegIx) -> bool {
+        let seg_u32 = seg as u32;
         self.merge_seg == Some(seg)
             || self
                 .seqs
                 .iter()
-                .any(|seq| seq.starts.values().any(|&held| held == seg))
+                .any(|seq| seq.starts.values().any(|&held| held == seg_u32))
     }
 
     // NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnsegments.hpp:108-115
@@ -696,7 +700,7 @@ impl Mix {
                 AddFlags::PreserveRows => true,
             };
             let seg = self.merge_segment(len);
-            self.seqs[seq1].starts.insert(start1, seg);
+            self.seqs[seq1].starts.insert(start1, seg as u32);
             self.set_start_iterator(seg, seq1, start1);
             lo_start_i = Some(start1);
             hi_start_i = Some(start1);
@@ -713,12 +717,12 @@ impl Mix {
             }
             if start_i != lo_start_i {
                 let lo_key = lo_start_i.expect("a start before the match's");
-                let prev_seg = self.seqs[seq1].starts[&lo_key];
+                let prev_seg = self.seqs[seq1].starts[&lo_key] as usize;
                 if lo_key + span(self.segs[prev_seg].len, width1) > start1 {
                     let len1 = letters_in(start1 - lo_key, width1);
                     let len2 = self.segs[prev_seg].len - len1;
                     let seg = self.merge_segment(len2);
-                    self.seqs[seq1].starts.insert(start1, seg);
+                    self.seqs[seq1].starts.insert(start1, seg as u32);
                     self.split_rows(seq1, prev_seg, seg, len1, len2);
                     self.segs[prev_seg].len = len1;
                     if start_i != begin(&self.seqs[seq1].starts) {
@@ -734,7 +738,7 @@ impl Mix {
         while hi_start_i.is_none() {
             match start_i {
                 Some(key) if key == start => {
-                    let prev_seg = self.seqs[seq1].starts[&key];
+                    let prev_seg = self.seqs[seq1].starts[&key] as usize;
                     let prev_len = self.segs[prev_seg].len;
                     if prev_len > curr_len && curr_len == 0 {
                         // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmerger.cpp:598-606
@@ -768,7 +772,7 @@ impl Mix {
                 }
                 _ => {
                     let seg = self.merge_segment(0);
-                    self.seqs[seq1].starts.insert(start, seg);
+                    self.seqs[seq1].starts.insert(start, seg as u32);
                     let starts = &self.seqs[seq1].starts;
                     let mut tmp_start_i = start_i;
                     if tmp_start_i != begin(starts) {
@@ -815,13 +819,13 @@ impl Mix {
             let width = self.seqs[seq].width;
             if self.seqs[seq].positive_strand == plus1 {
                 let at = tmp_start + span(len1, width);
-                self.seqs[seq].starts.insert(at, seg);
+                self.seqs[seq].starts.insert(at, seg as u32);
                 let after = next(&self.seqs[seq].starts, Some(tmp_start)).expect("the new start");
                 self.set_start_iterator(seg, seq, after);
             } else {
                 let at = tmp_start + span(len2, width);
-                self.seqs[seq].starts.insert(at, prev_seg);
-                self.seqs[seq].starts.insert(tmp_start, seg);
+                self.seqs[seq].starts.insert(at, prev_seg as u32);
+                self.seqs[seq].starts.insert(tmp_start, seg as u32);
                 self.set_start_iterator(seg, seq, tmp_start);
                 let after = next(&self.seqs[seq].starts, Some(tmp_start)).expect("the new start");
                 self.set_start_iterator(prev_seg, seq, after);
@@ -1082,23 +1086,23 @@ impl Mix {
             // the match's); `end()` here would be NCBI's dereference of `end()`.
             let seg = self.seqs[seq1].starts[&start_i.ok_or(MixError::Internal(
                 "the second row's walk passed the first row's segments",
-            ))?];
+            ))?] as usize;
             if start2_i == Some(start) {
                 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmerger.cpp:753-771
                 // (Only a row of the query's own Bioseq has the start: the query's row, whose
                 // walk meets the starts of the query's matches. The segment left without rows
                 // is in no list.)
-                let existing = self.seqs[row].starts[&start];
+                let existing = self.seqs[row].starts[&start] as usize;
                 if existing != seg {
                     let rows: Vec<(SeqIx, u64)> =
                         self.segs[existing].start_its.values().copied().collect();
                     for (tmp_seq, at) in rows {
-                        self.seqs[tmp_seq].starts.insert(at, seg);
+                        self.seqs[tmp_seq].starts.insert(at, seg as u32);
                         self.set_start_iterator(seg, tmp_seq, at);
                     }
                 }
             } else {
-                self.seqs[row].starts.insert(start, seg);
+                self.seqs[row].starts.insert(start, seg as u32);
                 start2_i = Some(start);
                 let key = (self.seqs[row].seq_idx, self.seqs[row].child_idx);
                 if self.segs[seg].start_its.contains_key(&key) {
@@ -1217,7 +1221,7 @@ impl Mix {
                 break;
             };
             while let Some(current) = self.seqs[refseq].current {
-                let first = self.seqs[refseq].starts[&current];
+                let first = self.seqs[refseq].starts[&current] as usize;
                 let mut stack = vec![first];
                 let mut on_stack = BTreeSet::from([first]);
                 while let Some(&top) = stack.last() {
@@ -1230,7 +1234,8 @@ impl Mix {
                             // (The push of `current`'s segment, alnsegments.cpp:161, cited above,
                             // takes a reference to it: past the row's end, `NcbiReadsPastEnd`.)
                             let left = self.seqs[row].starts
-                                [&current.ok_or(MixError::NcbiReadsPastEnd)?];
+                                [&current.ok_or(MixError::NcbiReadsPastEnd)?]
+                                as usize;
                             stack.push(left);
                             if !on_stack.insert(left) {
                                 // NCBI's throw (cited above), which only the query's own Bioseq
@@ -1336,7 +1341,7 @@ impl Mix {
                                 orig_len - len_so_far - self.segs[seg].len
                             };
                             let this_start = orig_start + span(offset, width);
-                            self.seqs[seq].starts.insert(this_start, seg);
+                            self.seqs[seq].starts.insert(this_start, seg as u32);
                             self.set_start_iterator(seg, seq, this_start);
                             len_so_far += self.segs[seg].len;
                         }
@@ -1409,10 +1414,11 @@ impl Mix {
                             MixError::Internal("an unaligned region of 2^32 letters or more")
                         })?;
                         let seg = self.new_segment(seg_len);
-                        if let Some(old) = self.seqs[row].starts.insert(new_start, seg) {
+                        if let Some(old) = self.seqs[row].starts.insert(new_start, seg as u32) {
                             // The map's `CRef` of `old` goes (`MixError::NcbiFreesSegment`): its
                             // last one frees it, which `x_CreateDenseg` reads where `m_Segments`
                             // lists it.
+                            let old = old as usize;
                             if !self.held(old) && self.segments.contains(&old) {
                                 return Err(MixError::NcbiFreesSegment);
                             }

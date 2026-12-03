@@ -90,6 +90,7 @@ fn push_wide_coord(wide: &mut Option<Box<WideRowCoords>>, slot: WideSlot, val: u
 /// Sink for per-line `(left, right)` screen coordinates emitted by `AlnMap::aln_seq_string`.
 trait ScreenSink {
     fn emit(&mut self, left: u64, right: u64);
+    fn emit_repeat(&mut self, left: u64, right: u64, count: usize);
 }
 
 struct RowScreens<'a> {
@@ -118,6 +119,27 @@ impl ScreenSink for RowScreens<'_> {
             WideSlot::Right,
         ));
     }
+
+    #[inline(always)]
+    fn emit_repeat(&mut self, left: u64, right: u64, count: usize) {
+        if count == 0 {
+            return;
+        }
+        let enc_l = encode_screen_pos(self.row, self.base, left, self.wide, WideSlot::Left);
+        let enc_r = encode_screen_pos(self.row, self.base, right, self.wide, WideSlot::Right);
+        if self.row == 0 || (enc_l != SCREEN_WIDE && enc_r != SCREEN_WIDE) {
+            let new_l = self.lefts.len() + count;
+            self.lefts.resize(new_l, enc_l);
+            let new_r = self.rights.len() + count;
+            self.rights.resize(new_r, enc_r);
+        } else {
+            self.lefts.push_back(enc_l);
+            self.rights.push_back(enc_r);
+            for _ in 1..count {
+                self.emit(left, right);
+            }
+        }
+    }
 }
 
 struct FnScreenSink<F>(F);
@@ -126,6 +148,13 @@ impl<F: FnMut(u64, u64)> ScreenSink for FnScreenSink<F> {
     #[inline(always)]
     fn emit(&mut self, left: u64, right: u64) {
         (self.0)(left, right);
+    }
+
+    #[inline(always)]
+    fn emit_repeat(&mut self, left: u64, right: u64, count: usize) {
+        for _ in 0..count {
+            (self.0)(left, right);
+        }
     }
 }
 
@@ -971,15 +1000,17 @@ impl<'d> AlnMap<'d> {
                     }
                 }
                 let nscrns = (aln_pos.wrapping_sub(scrn_pos) / scrn_width) as i32;
-                for i in 0..nscrns {
-                    emit_screen!(scrn_lft_seq_pos, scrn_rgt_seq_pos);
-                    if i == 0 {
-                        scrn_lft_seq_pos = near;
-                    }
-                    scrn_pos = scrn_pos.wrapping_add(scrn_width);
-                }
                 if nscrns > 0 {
+                    emit_screen!(scrn_lft_seq_pos, scrn_rgt_seq_pos);
                     scrn_lft_seq_pos = near;
+                    if nscrns > 1 {
+                        sink.emit_repeat(
+                            kind.seq_pos(near as u64),
+                            kind.seq_pos(scrn_rgt_seq_pos as u64),
+                            (nscrns - 1) as usize,
+                        );
+                    }
+                    scrn_pos = scrn_pos.wrapping_add(scrn_width.wrapping_mul(nscrns as u32));
                 }
                 let nscrns = (aln_pos.wrapping_add(len).wrapping_sub(scrn_pos) / scrn_width) as i32;
                 let step = if plus { -1 } else { 1 };
@@ -1028,12 +1059,12 @@ impl<'d> AlnMap<'d> {
                 if pos_diff % scrn_width != 0 {
                     nscrns += 1;
                 }
-                for i in 0..nscrns {
+                if nscrns > 0 {
                     emit_screen!(scrn_lft_seq_pos, scrn_rgt_seq_pos);
-                    if i == 0 {
-                        scrn_lft_seq_pos = scrn_rgt_seq_pos;
+                    if nscrns > 1 {
+                        let rgt = kind.seq_pos(scrn_rgt_seq_pos as u64);
+                        sink.emit_repeat(rgt, rgt, (nscrns - 1) as usize);
                     }
-                    scrn_pos = scrn_pos.wrapping_add(scrn_width);
                 }
             }
         }

@@ -509,22 +509,75 @@ pub type SubjectReadHook<'r, W> = &'r mut dyn FnMut(u32, &mut W) -> io::Result<(
 
 /// A place of a pairwise report (outfmt 0 to 4) where NCBI writes to the run's diagnostics between
 /// the report's bytes, after the report written before it (`cerr`, tied to `cout`): the load of a
-/// subject (`Load`: its read's text, `QueryWarnings::subject_read`) or, with `-html`, a read of
-/// NCBI's formatter registries (`Html`: `report::html_ids::HtmlPost`, whose text the run's
-/// `-html` links give, `HtmlLinks::posts_of`). The writers call their `ReportHook` at each, in the
-/// report's order; one that formats into a buffer keeps them with their offsets
-/// (`x_pairwise_par::format_piece`).
+/// subject (`Load`: its read's text, `QueryWarnings::subject_read`), the formatter's reads of a
+/// subject's definition line (`Titles`: the subject and the number of reads, each with its posts,
+/// `QueryWarnings::title_read`) or, with `-html`, a read of NCBI's formatter registries (`Html`:
+/// `report::html_ids::HtmlPost`, whose text the run's `-html` links give, `HtmlLinks::posts_of`).
+/// The writers call their `ReportHooks` at each, in the report's order; one that formats into a
+/// buffer keeps them with their offsets (`x_pairwise_par::format_piece`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReportPlace {
     Load(u32),
+    Titles(u32, u8),
     Html(crate::report::html_ids::HtmlPost),
 }
 
-/// The pairwise writers' call at each `ReportPlace` of a query's report, with the report written so
-/// far (`x_pairwise_par::at_place`, or a writer's own marks).
-pub type ReportHook<'r, W> = &'r mut dyn FnMut(ReportPlace, &mut W) -> io::Result<()>;
+/// The pairwise writers' calls at the `ReportPlace`s of a query's report (`ReportHooks`).
+pub type ReportHook<'r, 'h, W> = &'r mut ReportHooks<'h, W>;
 
-/// A [`ReportHook`] that writes nothing, for the tests of the writers.
+/// The pairwise writers' call at each `ReportPlace` of a query's report, with the report written so
+/// far (`at`: `x_pairwise_par::at_place`, or a writer's own marks), whether it takes subject loads
+/// (`loads`, `QueryWarnings::reads_loads`), and whether it takes the reads of the definition lines
+/// (`titles`, `QueryWarnings::reads_titles`): a report whose loads or reads post nothing, the
+/// default, makes no call for them.
+pub struct ReportHooks<'h, W> {
+    at: &'h mut dyn FnMut(ReportPlace, &mut W) -> io::Result<()>,
+    loads: bool,
+    titles: bool,
+}
+
+impl<'h, W> ReportHooks<'h, W> {
+    /// The calls `at`, which take subject loads and, where `titles`, the reads of the definition
+    /// lines (`with_loads` disables subject loads where none writes).
+    pub fn new(at: &'h mut dyn FnMut(ReportPlace, &mut W) -> io::Result<()>, titles: bool) -> Self {
+        ReportHooks {
+            at,
+            loads: true,
+            titles,
+        }
+    }
+
+    /// These calls with subject loads enabled only where `loads`.
+    pub fn with_loads(mut self, loads: bool) -> Self {
+        self.loads = loads;
+        self
+    }
+
+    /// The call at `place`, after the report written so far (`writer`).
+    #[inline]
+    pub fn at(&mut self, place: ReportPlace, writer: &mut W) -> io::Result<()> {
+        (self.at)(place, writer)
+    }
+
+    /// The load of subject `subject` (`ReportPlace::Load`): no call where these calls do not take
+    /// subject loads.
+    #[inline]
+    pub fn load(&mut self, subject: u32, writer: &mut W) -> io::Result<()> {
+        if self.loads {
+            (self.at)(ReportPlace::Load(subject), writer)
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Whether these calls take the reads of the definition lines (`ReportPlace::Titles`).
+    #[inline]
+    pub fn takes_titles(&self) -> bool {
+        self.titles
+    }
+}
+
+/// The call of a [`ReportHooks`] that writes nothing, for the tests of the writers.
 #[cfg(test)]
 pub fn no_places<W>(_place: ReportPlace, _writer: &mut W) -> io::Result<()> {
     Ok(())
@@ -707,58 +760,45 @@ impl<'a> ReadCursor<'a> {
     }
 }
 
-/// Writes the part `report` of query `query`'s report, formatted into a buffer, with the texts of
-/// the subjects it reads one by one at its `reads` (the buffer's length where the serial writer
-/// reads each, and the subject; `QueryWarnings::subject_read`): `write_hit_posts` of those marks
-/// alone (no texts of the writer's own).
+/// Writes the part `part` of query `query`'s report, formatted into a buffer with NCBI's
+/// insertions, regions and flushes (`CutBuffer`; the serial writer's insertions, `of_writes`),
+/// with the texts of the subjects it reads one by one at its `reads` (the buffer's length where
+/// the serial writer reads each, and the subject; `QueryWarnings::subject_read`): `write_hit_posts`
+/// of those marks alone (no texts of the writer's own).
 pub fn write_marked(
-    report: &[u8],
+    mut part: crate::report::ostream::CutBuffer,
     reads: &[(usize, u32)],
     query: usize,
     writer: &mut dyn crate::report::ostream::ReportWrite,
     warnings: Option<&mut QueryWarnings<'_>>,
 ) -> io::Result<()> {
-    write_marked_cuts(
-        report,
-        &crate::report::ostream::Cuts::default(),
-        reads,
-        query,
-        writer,
-        warnings,
-    )
-}
-
-/// `write_marked` of a part with NCBI's regions and flushes `cuts`.
-pub fn write_marked_cuts(
-    report: &[u8],
-    cuts: &crate::report::ostream::Cuts,
-    reads: &[(usize, u32)],
-    query: usize,
-    writer: &mut dyn crate::report::ostream::ReportWrite,
-    warnings: Option<&mut QueryWarnings<'_>>,
-) -> io::Result<()> {
+    if reads.is_empty() {
+        return part.write_to(writer);
+    }
+    let (bytes, cuts) = part.into_parts();
     match warnings {
         Some(warnings) => {
             let posts = HitPosts {
                 every: true,
                 marks: reads.to_vec(),
                 ends: vec![0; reads.len()],
-                cuts: cuts.clone(),
+                cuts,
                 ..HitPosts::default()
             };
             let QueryWarnings { reads, sink, .. } = warnings;
-            write_reads(report, &posts, query, writer, &mut **sink, reads.as_mut())
+            write_reads(&bytes, &posts, query, writer, &mut **sink, reads.as_mut())
         }
         // Marks alone post nothing of their own.
-        None => cuts.cursor().write(writer, report, 0, report.len()),
+        None => cuts.cursor().write(writer, &bytes, 0, bytes.len()),
     }
 }
 
 /// The places in a query's report, formatted into a buffer, where NCBI loads a subject and posts
 /// texts: a structured report's `Hit` (BLAST XML, XML2, JSON; `HitSink::position`) or a tabular
 /// row's or pairwise line's read (`write_marked`). At each, the text of the subject's read in the
-/// program's model (`ReadCursor::subject_read`) and the texts that the report's writer makes there
-/// (the taxonomy database's messages of the XML2 and JSON documents' `Hit`s, `TaxdbPrinter`).
+/// program's model (`ReadCursor::subject_read`), then the posts of the formatter's read of its
+/// definition line (`TitleDecodes`) and the texts that the report's writer makes there (the
+/// taxonomy database's messages of the XML2 and JSON documents' `Hit`s, `TaxdbPrinter`).
 /// NCBI posts them on `cerr`, which flushes the report written before them (`QueryWarnings`);
 /// `write` writes them so. Dropping it loses them and the exception that ends the run, so it is
 /// `must_use`.
@@ -798,23 +838,35 @@ impl HitPosts {
         }
     }
 
-    /// The `Hit` `hit` of subject `subject` loads it at `at` (`HitSink::position`); `post` writes
-    /// the texts that the writer makes there. A `Hit` whose subject's lookup throws
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:375-385
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:360-388
+    /// The `Hit` `hit` of subject `subject` loads it at `at` (`HitSink::position`), then reads its
+    /// definition line (the posts of that read: `titles`, by the key of the report's writer,
+    /// `QueryWarnings::title_decodes`), then `post` writes the texts that the writer makes there (the
+    /// lookups of the line's taxids). A `Hit` whose subject's lookup throws
     /// (`XmlHit::lookup_throws`) loads nothing: no read and no text of it (`post` is not called).
+    #[inline(always)]
     pub fn hit(
         &mut self,
         at: usize,
         hit: &crate::report::blast_xml::XmlHit<'_>,
         subject: u32,
+        titles: Option<&TitleDecodes>,
         post: impl FnOnce(&mut Vec<u8>) -> io::Result<()>,
     ) -> io::Result<()> {
         if hit.lookup_throws.is_some() || hit.unloaded {
             return Ok(());
         }
-        self.mark(at, subject, post)
+        self.mark(at, subject, |texts| {
+            if let Some(titles) = titles {
+                push_title_posts(texts, titles, subject);
+            }
+            post(texts)
+        })
     }
 
     /// `hit` of a `Hit` that loads its subject.
+    #[inline(always)]
     fn mark(
         &mut self,
         at: usize,
@@ -908,6 +960,16 @@ impl HitPosts {
         }
         cuts.write(writer, report, written, report.len())
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:375-385
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:360-388
+/// Cold out-of-line helper for `HitPosts::hit` so the default path (no non-ASCII titles) keeps
+/// the per-Hit loop compact without spilling title-decode work across the hit writer.
+#[cold]
+#[inline(never)]
+fn push_title_posts(texts: &mut Vec<u8>, titles: &TitleDecodes, subject: u32) {
+    texts.extend_from_slice(titles.of(subject));
 }
 
 /// Writes `report`, a part of a structured document that holds no `Hit` of its own (the end of the
@@ -1221,6 +1283,12 @@ impl<'a> QueryWarnings<'a> {
             .is_some_and(|cursor| cursor.has_texts(query))
     }
 
+    /// Whether a subject load of query `query` (`subject_read`) can run `first_load` or write
+    /// read texts.
+    pub fn reads_loads(&self, query: usize) -> bool {
+        self.first_load.is_some() || self.reads_with_texts(query)
+    }
+
     /// The texts of the subjects' reads (`with_subject_reads`; `None` without a read that writes
     /// one) and the sink, apart: a writer that writes texts of its own to the sink between the
     /// reads places them with the cursor (`tax_report::write_report`).
@@ -1291,11 +1359,26 @@ impl<'a> QueryWarnings<'a> {
         self
     }
 
+    /// Whether a read of the definition line of some subject posts (`with_title_decodes`): a
+    /// writer that formats into buffers marks where it reads them only then.
+    pub fn reads_titles(&self) -> bool {
+        self.titles.is_some()
+    }
+
     /// The posts of the formatter's reads of the reported subjects' definition lines
-    /// (`with_title_decodes`; `None` where none posts), which a table's row asks whether its read
-    /// posts (`report::tabular::TabularWriter::title_posts`).
+    /// (`with_title_decodes`; `None` where none posts), for a writer that places them itself
+    /// (`HitPosts::hit`, `tax_report::TaxReport::write_query`) and for a table's row, which asks
+    /// whether its read posts (`report::tabular::TabularWriter::title_posts`).
     pub fn title_decodes(&self) -> Option<&'a TitleDecodes> {
         self.titles
+    }
+
+    /// Whether a read of the definition line of the subject `subject` (the key of the report's
+    /// writer) posts (`with_title_decodes`): a writer that formats into buffers writes them out
+    /// before `title_read` only then.
+    pub fn title_posts(&self, subject: u32) -> bool {
+        self.titles
+            .is_some_and(|titles| !titles.of(subject).is_empty())
     }
 
     /// The report's formatter reads the definition line of the subject `subject` (the key of its

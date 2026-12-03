@@ -280,6 +280,7 @@ pub(super) fn query_warning_lines(
     // PHI-BLAST's report writes them on its output (`phi_result_warnings`).
     let result_warnings = outputs.first_writes_query_warnings() && args.phi.is_none();
     let later = outputs.keeps_later_query_warnings() && args.phi.is_none();
+    let later_subject = reports.psi_round.is_some_and(|io| io.later_subject);
     let mut later_lines = Vec::new();
     let lines = query_records
         .iter()
@@ -303,7 +304,11 @@ pub(super) fn query_warning_lines(
                 .cloned()
                 .unwrap_or_default();
             if result_warnings || later {
-                let text = if let Some(psi) = args.psi_search.as_deref() {
+                // A later subject's result of deltablast's round 1 of a subject set has no
+                // message of its query (`PsiRoundIo::later_subject`).
+                let text = if later_subject {
+                    Vec::new()
+                } else if let Some(psi) = args.psi_search.as_deref() {
                     // psiblast `-in_pssm`: the label is the PSSM's Seq-id, the record's local id;
                     // the messages add those of `PsiBlastSetupScoreBlock`.
                     pssm_hooks::pssm_query_warning(

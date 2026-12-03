@@ -85,7 +85,7 @@ pub(super) use {
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
-pub(super) use redo_run::{sw_batch_failed, sw_endless};
+pub(super) use redo_run::{sw_batch_failed, sw_endless, SwErrorText};
 // The kernel of one subject (`BlastpPrelimKernel::search_subject`): its scan and ungapped
 // extensions, then its gapped half, from the subject's letters to its HSP lists.
 mod prelim_kernel;
@@ -2121,22 +2121,24 @@ fn validate_requested_blastp_support(args: &ResolvedBlastpArgs) -> Result<()> {
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1486-1487
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hspstream.c:678-686
-    // `-use_sw_tback` (items X4 and X4-c0): BLASTP runs NCBI's Smith-Waterman redo in modes 1 to 3
-    // (`kappa::smith_waterman`) and in mode 0 (`sw_c0`, including `-matrix IDENTITY`'s reset,
-    // `identity_cbs_reset`). With `-ungapped` (allowed only in mode 0), NCBI crashes at the redo's
-    // set-up of every searched batch, and LOSAT refuses there (`redo_run::sw_ungapped_check`).
-    // psiblast keeps its refusal (the position-based Smith-Waterman redo).
-    // PHI-BLAST's round 1 takes no Smith-Waterman traceback, the rounds after it would
+    // `-use_sw_tback` (items X4, X4-c0, line PS-SW): BLASTP and PSIBLAST (round 1 and the PSSM
+    // rounds) run NCBI's Smith-Waterman redo in modes 0 to 3 (`kappa::smith_waterman`, `sw_c0`
+    // and `pssm_search::redo1::smith_waterman`); rpsblast's redo reads its own flag
+    // (`RpsSearch::use_sw_tback`) and leaves this one off. With `-ungapped` (allowed only in
+    // mode 0), NCBI crashes at the redo's set-up of every searched batch, and LOSAT refuses there
+    // (`redo_run::sw_ungapped_check`). deltablast keeps its refusal: its round 1 and later rounds
+    // are psiblast's PSSM search, but its bytes with `-use_sw_tback` are not checked against NCBI
+    // yet (the next item of line PS-SW). PHI-BLAST's round 1 takes no Smith-Waterman traceback,
+    // and the rounds after it keep their refusal until checked against NCBI
     // (`PhiLaterOptions::use_sw_tback`, item PS8b).
     let later_sw = args
         .phi_rounds
         .as_deref()
         .is_some_and(|rounds| rounds.later.as_ref().is_ok_and(|later| later.use_sw_tback));
-    if (args.use_sw_tback || later_sw)
-        && (args.app != BlastpApp::Blastp || args.psi_search.is_some())
-    {
+    if (args.use_sw_tback && args.app == BlastpApp::Deltablast) || later_sw {
         bail!("{}", crate::cli::run_refusal(program, "use_sw_tback"));
     }
+    debug_assert!(!(args.use_sw_tback && args.app == BlastpApp::Rpsblast));
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_options.c:1389-1392
     // The compressed lookup table runs at each of its word sizes, 5 to 7
     // (`validate_protein_options` has refused the others), and so does the lookup table at 2
@@ -5308,9 +5310,9 @@ fn search_cli(
         }
     }
     // psiblast sets its subjects up here, before the query (`psiblast_check_subject_letters`);
-    // deltablast's subjects are its round 1's per-subject searches (`CPsiBl2Seq`), which warn of
-    // each subject without letters and run (NCBI 2.17.0 probes `se1`, `se1_0`, `se2`, `se1_e1` of
-    // PS13a's fix round 2a).
+    // deltablast's subjects are searched together in its round 1 (`CPsiBl2Seq`'s one search of the
+    // set), which warns of each subject without letters and runs (NCBI 2.17.0 probes `se1`,
+    // `se1_0`, `se2`, `se1_e1` of PS13a's fix round 2a).
     if resolved.app == BlastpApp::Psiblast && database.is_none() {
         psiblast_check_subject_letters(&subjects.records)?;
     }
@@ -11328,14 +11330,11 @@ fn search_call<'a>(
     ))]
     let x_win_expand = false;
     // `-comp_based_stats 0` without `-use_sw_tback`: the ordinary traceback below reads the
-    // compact lists as they are. With `-use_sw_tback` (item X4-c0), NCBI runs the Smith-Waterman
-    // redo without composition adjustment in batch OID order (`sw_c0`). psiblast `-in_pssm` and
-    // rpsblast take their own paths and leave the redo unused.
-    let sw_c0_redo = !args.ungapped
-        && args.use_sw_tback
-        && args.psi_search.is_none()
-        && args.rps_search.is_none()
-        && args.comp_based_stats.mode == BlastpCompositionMode::NoCompositionBasedStats;
+    // compact lists as they are. With `-use_sw_tback` (item X4-c0; psiblast round 1: line PS-SW),
+    // NCBI runs the Smith-Waterman redo without composition adjustment in batch OID order
+    // (`sw_c0`, `ResolvedBlastpArgs::sw_redo_in_oid_order`). psiblast `-in_pssm` / rounds 2+
+    // redo their lists in that order in `pssm_hooks::pssm_traceback`.
+    let sw_c0_redo = args.sw_redo_in_oid_order() && args.psi_search.is_none();
     let ordinary_traceback = (args.comp_based_stats.mode
         == BlastpCompositionMode::NoCompositionBasedStats
         && !sw_c0_redo)
@@ -11357,7 +11356,12 @@ fn search_call<'a>(
     let lookup =
         lookup.and_then(|lookup| x_lookup_after_prelim(lookup, blastp_parallel_pool, &x_ahead));
     let kappa_redo_start = blastp_timing_start(timing_enabled);
-    let fetch_notes = database::FetchNotes::new(listed_subjects.as_ref(), database, sw_c0_redo);
+    let fetch_notes = database::FetchNotes::new(
+        listed_subjects.as_ref(),
+        database,
+        args.sw_redo_in_oid_order(),
+        redo_run::SwErrorText::of(&args),
+    );
     // `-comp_based_stats 0`: the ordinary traceback (blast_traceback.c:1500-1723) takes every
     // preliminary list here, so the composition-based redo below finds none; its hit lists
     // replace the redo's after it.
@@ -11375,8 +11379,12 @@ fn search_call<'a>(
         // rpsblast: the RPS engine's final hit lists (`rps_hooks::rps_search`).
         Some(preliminary_hit_lists.iter_mut().map(Option::take).collect())
     } else if ordinary_traceback && args.psi_search.is_some() {
-        // psiblast `-in_pssm`: the PSSM's traceback (`pssm_hooks::pssm_traceback`: mode 0's, or
-        // the position-based redo of modes 1 to 3, `FetchNotes::pssm_redo`).
+        // psiblast `-in_pssm` / rounds 2+: the PSSM's traceback (`pssm_hooks::pssm_traceback`:
+        // mode 0's ordinary traceback, or the position-based redo of modes 1 to 3 and
+        // `-use_sw_tback`, `FetchNotes::pssm_redo`).
+        let fetch_excluded = listed_subjects
+            .as_ref()
+            .map_or(&[][..], |listed| listed.fetch_excluded.as_slice());
         Some(pssm_hooks::pssm_traceback(
             &args,
             &contexts,
@@ -11390,7 +11398,8 @@ fn search_call<'a>(
             &mut preliminary_hit_lists,
             &mut x_compact_hit_lists,
             blastp_parallel_pool,
-            &|heaps: &[_]| fetch_notes.pssm_redo(heaps),
+            fetch_excluded,
+            &fetch_notes,
             sorts_results,
         )?)
     } else if args.ungapped {
@@ -11431,7 +11440,12 @@ fn search_call<'a>(
         )?)
     } else {
         if sw_c0_redo {
-            redo_run::sw_matrix_check(args.scoring.matrix, &query_batches, &query_batch_skipped)?;
+            redo_run::sw_matrix_check(
+                args.app.ncbi_name(),
+                args.scoring.matrix,
+                &query_batches,
+                &query_batch_skipped,
+            )?;
         }
         None
     };

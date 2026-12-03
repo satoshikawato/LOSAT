@@ -5741,9 +5741,10 @@ fn post_process_hits_and_write(
         // that NCBI's stream replaces (`seqalign::write_query_to`).
         // NCBI reference (598d8ae6): blast_format.cpp:1450-1452 (at `QueryWarnings::with_later`).
         let later = format.later_warnings(keeps_later, &mut outputs.later_warnings, format_index);
-        // NCBI's posts of each read of a subject's definition line by a table's rows
-        // (`BlastnDatabase::title_decodes`), made where the database has a title that posts; each
-        // row asks whether its read posts (`TabularWriter::title_posts`).
+        // NCBI's posts of each read of a subject's definition line by a table's rows or the
+        // pairwise report (`BlastnDatabase::title_decodes`), made where the database has a title that
+        // posts; each reader asks whether its read posts (`TabularWriter::title_posts`,
+        // `QueryWarnings::title_read`).
         let title_decodes = match report.database_reader.zip(report.database_ordinals) {
             Some((database, ordinals)) => database.title_decodes(ordinals),
             None => Default::default(),
@@ -9821,21 +9822,11 @@ fn run_in_pool(
                         // The record that the report shows (`query_batch::xml_shown_of`).
                         let shown_scopes = query_scopes.as_ref().map(|s| s.numbered_from(0));
                         let xml_cut = |query: usize| {
-                            let shown =
-                                crate::blastinput::query_batch::xml_shown_of(shown_scopes, query);
-                            queries
-                                .before(&kept, start)
-                                .searched
-                                .get(shown)
-                                .is_some_and(|record| {
-                                    crate::report::blast_xml::names::iteration_cut_before_hits(
-                                        record.local_id.as_bytes(),
-                                        record.warning_id(),
-                                        record.believed(),
-                                        &record.title,
-                                        false,
-                                    )
-                                })
+                            crate::algorithm::common::database::XmlCuts::record_cut(
+                                queries.before(&kept, start).searched,
+                                shown_scopes,
+                                query,
+                            )
                         };
                         // The posts before each query's report: those of the prefetch of the
                         // batch it begins (`warnings`, the batches before this one).

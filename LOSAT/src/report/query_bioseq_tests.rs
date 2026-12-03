@@ -274,7 +274,7 @@ fn check_notes_a_query_found_by_the_id_itself_and_refuses_a_weak_find() {
         writers: None,
         taxdb: false,
         loads_found: true,
-        load_texts: false,
+        load_texts: &no_load_texts,
         found: NOT_COMPARED,
     };
     let hsps = ReportedHsps {
@@ -1598,7 +1598,7 @@ fn a_run_that_loads_no_found_sequence_notes_what_its_load_would_refuse() {
         writers: Some(&writers),
         taxdb: true,
         loads_found,
-        load_texts: true,
+        load_texts: &yes_load_texts,
         found: NOT_COMPARED,
     };
     let hsps = ReportedHsps {
@@ -1704,7 +1704,7 @@ fn a_later_batchs_parsed_query_is_not_noted_for_the_first_batch() {
         writers: Some(&xml),
         taxdb: false,
         loads_found: false,
-        load_texts: false,
+        load_texts: &no_load_texts,
         found: NOT_COMPARED,
     };
     let hsps = ReportedHsps {

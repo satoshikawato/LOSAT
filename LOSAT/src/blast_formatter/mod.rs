@@ -128,7 +128,7 @@ pub(crate) fn check_in(
 }
 
 pub(crate) use archive::{archive_databases, ArchiveDatabases};
-pub(crate) use formatting::{formats_before_database, reads_subject_sequences};
+pub(crate) use formatting::{formats_before_database, outfmt_taxonomy, reads_subject_sequences};
 
 // No NCBI counterpart: LOSAT Web checks `-logfile` against the input names the run opens for
 // reading, so a `-logfile` naming `-archive` (even when missing) or a file of a database that the

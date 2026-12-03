@@ -6990,9 +6990,6 @@ pub(crate) struct TaxdbRun {
     found: std::sync::OnceLock<bool>,
     /// What the lookups of the run can write ([`TaxdbRun::prefetch_texts`]).
     texts: std::sync::OnceLock<PrefetchTexts>,
-    /// The taxonomy database opened apart from the run's handle for the checks of NCBI's loads
-    /// that fault ([`TaxdbRun::apart_taxdb`]), at the first of them; `None` where it does not open.
-    apart: std::sync::OnceLock<Option<crate::seqdb::taxdb::TaxDb>>,
     /// The volumes where NCBI's cache can make the fetches write the offset error more than once,
     /// with the refusal of the reads of such a run as a reader's refusal
     /// ([`TaxdbRun::cache_collision`]); boxed, as only a damaged taxonomy database has them.
@@ -8485,6 +8482,18 @@ impl TaxdbRun {
     /// could take a load that NCBI's order writes again (line DBID item pcnc, review of session 5,
     /// F3).
     fn note_prefetch(&self, db: &SeqDb, batch: usize) {
+        if !self.found(db) {
+            return;
+        }
+        {
+            let mut guard = self.volume_lookups.lock().expect("the volume lookups");
+            if guard.offset_slots.is_empty() {
+                // No volume slot has recorded the offset-error taxid yet, so the snapshot is empty
+                // without opening the taxonomy database (`slot_holds` defaults to `Other`).
+                guard.before_prefetch.entry(batch).or_default();
+                return;
+            }
+        }
         if self.prefetch_texts(db).offset_error_taxid.is_none() {
             return;
         }
@@ -8712,8 +8721,8 @@ impl TaxdbRun {
             self.found(db)
                 && db.search_path().is_some_and(|search_path| {
                     matches!(
-                        crate::seqdb::taxdb::TaxDb::open(search_path),
-                        Err(SeqDbError::TaxdbThrows { .. })
+                        self.lazy_taxdb(search_path).inspect(),
+                        Err(crate::seqdb::taxdb::OpenFailureKind::Throws)
                     )
                 })
         })
@@ -8765,11 +8774,10 @@ impl TaxdbRun {
     /// where no load before looked it up, or where another taxid of that volume can take its slot
     /// ([`TaxdbRun::collision_volume`]; R3-N1: NCBI's cache is the volume's).
     fn title_loads_write_texts(&self, db: &SeqDb, loads: impl IntoIterator<Item = u32>) -> bool {
-        if !self.loads_write_texts(db) {
+        if !self.found(db) {
             return false;
         }
-        let texts = self.prefetch_texts(db);
-        let throws = self.load_throws(db);
+        let mut cached: Option<(bool, PrefetchTexts, bool)> = None;
         let lookups = self.title_lookups.lock().expect("the title lookups");
         let before = lookups.as_deref();
         let opened = before.is_some_and(|before| before.opened);
@@ -8779,6 +8787,17 @@ impl TaxdbRun {
                 .as_ref()
                 .is_none_or(|taxids| taxids.iter().any(|&taxid| taxid > 0))
             {
+                return false;
+            }
+            let (writes, texts, throws) = *cached.get_or_insert_with(|| {
+                let writes = self.loads_write_texts(db);
+                if writes {
+                    (true, self.prefetch_texts(db), self.load_throws(db))
+                } else {
+                    (false, PrefetchTexts::default(), false)
+                }
+            });
+            if !writes {
                 return false;
             }
             let faults = taxids
@@ -8803,19 +8822,30 @@ impl TaxdbRun {
     /// ([`TaxdbRun::title_loads_write_texts`]): a positive taxid opens the database, the offset
     /// error's taxid fills its slot of the volume. Nothing where no load writes a text.
     pub(crate) fn note_title_loads(&self, db: &SeqDb, ordinals: impl IntoIterator<Item = u32>) {
-        if !self.loads_write_texts(db) {
+        if !self.found(db) {
             return;
         }
-        let last = self.prefetch_texts(db).offset_error_taxid;
-        let mut lookups = self.title_lookups.lock().expect("the title lookups");
-        let seen = lookups.get_or_insert_with(Box::default);
+        let mut cached: Option<(bool, Option<i32>)> = None;
         for ordinal in ordinals {
             let Ok(taxids) = db.defline_taxids(ordinal) else {
                 continue;
             };
-            if taxids.iter().any(|&taxid| taxid > 0) {
-                seen.opened = true;
+            if !taxids.iter().any(|&taxid| taxid > 0) {
+                continue;
             }
+            let (writes, last) = *cached.get_or_insert_with(|| {
+                let writes = self.loads_write_texts(db);
+                let last = writes
+                    .then(|| self.prefetch_texts(db).offset_error_taxid)
+                    .flatten();
+                (writes, last)
+            });
+            if !writes {
+                return;
+            }
+            let mut lookups = self.title_lookups.lock().expect("the title lookups");
+            let seen = lookups.get_or_insert_with(Box::default);
+            seen.opened = true;
             if let (Some(last), Ok(volume)) = (last, db.volume_index(ordinal)) {
                 if taxids.contains(&last) {
                     seen.offset_volumes.insert(volume);
@@ -8824,17 +8854,13 @@ impl TaxdbRun {
         }
     }
 
-    /// The taxonomy database of `db`'s search path opened apart from the run's handle, whose first
-    /// use writes the texts of opening, once per run: `None` where it does not open. Its lookups
-    /// keep no state (`TaxDb::lookup`), so every check asks the same answers of it
-    /// ([`TaxdbRun::load_faults`]; review 3 of line DBID item pcnc, N-b).
+    /// The taxonomy database of `db`'s search path inspected through the run's shared handle
+    /// (`LazyTaxDb::inspect`), whose first real lookup still emits the texts of opening: `None`
+    /// where it does not open. Its lookups keep no state (`TaxDb::lookup`), so every check asks
+    /// the same answers of it ([`TaxdbRun::load_faults`]).
     fn apart_taxdb(&self, db: &SeqDb) -> Option<&crate::seqdb::taxdb::TaxDb> {
-        self.apart
-            .get_or_init(|| {
-                db.search_path()
-                    .and_then(|search_path| crate::seqdb::taxdb::TaxDb::open(search_path).ok())
-            })
-            .as_ref()
+        db.search_path()
+            .and_then(|search_path| self.lazy_taxdb(search_path).inspect().ok())
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbtax.cpp:217-300
@@ -8875,13 +8901,13 @@ impl TaxdbRun {
                 return PrefetchTexts::default();
             };
             // A database that does not open fails at the run's first lookup, through its handle.
-            let Ok(taxdb) = crate::seqdb::taxdb::TaxDb::open(search_path) else {
+            let Ok(taxdb) = self.lazy_taxdb(search_path).inspect() else {
                 return PrefetchTexts {
                     open_failed: true,
                     ..PrefetchTexts::default()
                 };
             };
-            PrefetchTexts::of(&taxdb)
+            PrefetchTexts::of(taxdb)
         })
     }
 
@@ -10677,11 +10703,18 @@ fn load_read_texts<'s>(
         LoadsOrder::Prefetch(planned) => (planned, false),
     };
     let taxdb = run.taxdb(search_path);
-    let texts = run.load_texts(db);
-    let offset_taxid = run.prefetch_texts(db).offset_error_taxid;
-    // On a database whose volume holds the offset error's taxid and another of its slot, the
-    // taxid whose slot a load's lookups take, if they take it ([`slot_load_checks`]).
-    let collision = offset_taxid.filter(|_| run.cache_collision(db).is_some());
+    // Inspect the taxonomy database lazily only when a load actually looks up a positive taxid
+    // (or checks a cache collision on an `Instead` load), matching NCBI's `x_GetTaxonomy` which
+    // never opens `taxdb.bti`/`taxdb.btd` when all reported subjects have taxid 0.
+    let texts_cell: std::cell::OnceCell<
+        Option<std::sync::Arc<crate::report::query_warnings::LoadTexts>>,
+    > = std::cell::OnceCell::new();
+    let offset_cell: std::cell::OnceCell<Option<i32>> = std::cell::OnceCell::new();
+    let collision_cell: std::cell::OnceCell<Option<i32>> = std::cell::OnceCell::new();
+    let get_offset = || *offset_cell.get_or_init(|| run.prefetch_texts(db).offset_error_taxid);
+    let get_collision = || {
+        *collision_cell.get_or_init(|| get_offset().filter(|_| run.cache_collision(db).is_some()))
+    };
     let mut reads = Vec::new();
     // NCBI's blobs read (the sequence with the subject whose Seq-align id reads it, `blob_name`):
     // a load that a stopping id is given instead is another blob than the sequence's own read.
@@ -10719,8 +10752,10 @@ fn load_read_texts<'s>(
         // A load that a stopping id is given instead is NCBI's blob of that id's handle, not the
         // one of the sequence's own read, at a place that LOSAT does not know: on such a database
         // it is refused where it takes the slot, also after the sequence's own load.
-        if let (SubjectLoad::Instead { stop, by }, Some(last)) = (load, collision) {
-            instead_slot_check(db, ordinal, stop, by, last, program)?;
+        if let SubjectLoad::Instead { stop, by } = load {
+            if let Some(last) = get_collision() {
+                instead_slot_check(db, ordinal, stop, by, last, program)?;
+            }
         }
         let by = match load {
             SubjectLoad::Read(_) | SubjectLoad::Found => ordinal,
@@ -10761,44 +10796,56 @@ fn load_read_texts<'s>(
                     Some((stop, by)) => blob_taxids(db, stop, Some(by), blob, program)?,
                     None => blob_taxids(db, ordinal, parsed, blob, program)?,
                 };
-                let slot = collision.filter(|&last| {
-                    lookups
-                        .iter()
-                        .any(|&taxid| tax_cache_slot(taxid) == tax_cache_slot(last))
-                });
-                let cut_refusal = match slot {
-                    Some(last) => {
-                        slot_load_checks(db, ordinal, blob, last, report_reads, planned, program)?
-                    }
-                    None => None,
-                };
-                let misses = planned.map(|planned| planned.misses(ordinal, lookups.len()));
-                // The subject whose Seq-align id asks for the blob (`blob_name`).
-                let (text, opening) = run.load_text(
-                    db,
-                    &taxdb,
-                    (blob, by),
-                    &lookups,
-                    misses.as_deref(),
-                    lower,
-                    program,
-                )?;
-                let load = texts.as_ref().map(|texts| {
-                    Ok::<_, anyhow::Error>(ReadLoad {
-                        texts: std::sync::Arc::clone(texts),
-                        volume: db
-                            .volume_index(blob)
-                            .map_err(|error| database_error(error, program))?
-                            as u32,
-                        looks_up: !lookups.is_empty(),
-                        offset: offset_taxid.is_some_and(|taxid| lookups.contains(&taxid)),
-                        lead: 0,
-                        opening,
-                        scope_utf8: scoped,
-                        cut_refusal: cut_refusal.clone(),
-                    })
-                });
-                (text, load.transpose()?)
+                if lookups.is_empty() {
+                    (Vec::new(), None)
+                } else {
+                    let offset_taxid = get_offset();
+                    let slot = get_collision().filter(|&last| {
+                        lookups
+                            .iter()
+                            .any(|&taxid| tax_cache_slot(taxid) == tax_cache_slot(last))
+                    });
+                    let cut_refusal = match slot {
+                        Some(last) => slot_load_checks(
+                            db,
+                            ordinal,
+                            blob,
+                            last,
+                            report_reads,
+                            planned,
+                            program,
+                        )?,
+                        None => None,
+                    };
+                    let misses = planned.map(|planned| planned.misses(ordinal, lookups.len()));
+                    // The subject whose Seq-align id asks for the blob (`blob_name`).
+                    let (text, opening) = run.load_text(
+                        db,
+                        &taxdb,
+                        (blob, by),
+                        &lookups,
+                        misses.as_deref(),
+                        lower,
+                        program,
+                    )?;
+                    let texts = texts_cell.get_or_init(|| run.load_texts(db));
+                    let load = texts.as_ref().map(|texts| {
+                        Ok::<_, anyhow::Error>(ReadLoad {
+                            texts: std::sync::Arc::clone(texts),
+                            volume: db
+                                .volume_index(blob)
+                                .map_err(|error| database_error(error, program))?
+                                as u32,
+                            looks_up: true,
+                            offset: offset_taxid.is_some_and(|taxid| lookups.contains(&taxid)),
+                            lead: 0,
+                            opening,
+                            scope_utf8: scoped,
+                            cut_refusal: cut_refusal.clone(),
+                        })
+                    });
+                    (text, load.transpose()?)
+                }
             }
             None => (Vec::new(), None),
         };
@@ -11661,7 +11708,11 @@ pub(crate) fn batch_prefetch_reading<'s, 'b>(
         subject.parsed.is_some_and(|parsed| {
             !subject.stops()
                 && !parsed.prefetch_fails()
-                && parsed.load_writes_text(*load_texts.get_or_init(|| run.loads_write_texts(db)))
+                && (parsed.scope_utf8_read().is_some()
+                    || (parsed.first_source_taxid().is_some()
+                        && parsed.load_writes_text(
+                            *load_texts.get_or_init(|| run.loads_write_texts(db)),
+                        )))
                 && query_scope
                     .get_or_init(|| (queries.scope)())
                     .surely_finds(parsed.reported_keys())
@@ -12025,7 +12076,22 @@ fn prefetch_slot_plan(
     map: Option<&'static str>,
     program: &str,
 ) -> Result<Option<PrefetchSlots>> {
-    if !run.found(db) || db.search_path().is_none() || run.cache_collision(db).is_none() {
+    if loaded.is_empty() || !run.found(db) || db.search_path().is_none() {
+        return Ok(None);
+    }
+    let any_positive_taxid = loaded.iter().any(|&(ordinal, parsed)| {
+        let blob = parsed.map_or(Some(ordinal), |subject| {
+            prefetch_reads(db, ordinal, subject, true, false, program)
+                .ok()
+                .and_then(std::result::Result::ok)
+                .flatten()
+        });
+        blob.is_some_and(|blob| {
+            db.defline_taxids(blob)
+                .map_or(true, |taxids| taxids.iter().any(|&taxid| taxid > 0))
+        })
+    });
+    if !any_positive_taxid || run.cache_collision(db).is_none() {
         return Ok(None);
     }
     let Some(last) = run.prefetch_texts(db).offset_error_taxid else {

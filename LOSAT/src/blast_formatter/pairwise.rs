@@ -456,7 +456,17 @@ pub(super) fn print_object(
     // (`QueryGroup::read_order` of the writer's rows, groups and sort; `subject_read_texts`).
     let mut query_reads = Vec::new();
     if let Some(db) = db.filter(|db| {
-        subjects.sources.len() > prefetched_subjects && inputs.taxdb.subject_reads_can_post(db)
+        subjects.sources.len() > prefetched_subjects
+            && (db.scope_utf8_loads()
+                || (inputs.taxdb.found(db)
+                    && subjects.sources[prefetched_subjects..]
+                        .iter()
+                        .any(|source| {
+                            matches!(source, SubjectSource::Database { ordinal, .. } if db
+                            .defline_taxids(*ordinal)
+                            .map_or(true, |ids| ids.iter().any(|&taxid| taxid > 0)))
+                        })
+                    && inputs.taxdb.subject_reads_can_post(db)))
     }) {
         let reading = view.reading(
             formatting.formatting.report_sort(),

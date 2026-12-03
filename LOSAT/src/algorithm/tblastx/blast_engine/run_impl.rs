@@ -3672,7 +3672,7 @@ fn check_found_queries(
         taxdb: database.taxdb_found(),
         // The walk leaves a found sequence out (`CallReads::found`).
         loads_found: false,
-        load_texts: database.loads_write_texts(),
+        load_texts: &crate::report::query_bioseq::no_load_texts,
         found: &found,
     };
     let queries =

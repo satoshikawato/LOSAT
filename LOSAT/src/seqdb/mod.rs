@@ -1966,6 +1966,9 @@ pub(crate) struct DbReadPaths {
     /// rest are the files of what they found, which a run that only reads the sequences may
     /// never open (`windowmasker -out`, `windowmasker::read_files`).
     pub(crate) looked_up: usize,
+    /// Whether at least one resolved volume can yield entries under the requested [`DbUse`]
+    /// (`DbUse::volume_can_yield_entries`).
+    pub(crate) yields_entries: bool,
     /// The error that ends the opening: that of the resolution, when the name does not resolve
     /// (`files` then holds what the resolution checked up to it, and `volumes` is empty), or that
     /// of `ComputeMasks`, which comes after the volumes are read.
@@ -2380,6 +2383,7 @@ impl SeqDb {
                     volumes: Vec::new(),
                     looked_up: recorded.len(),
                     files: recorded,
+                    yields_entries: false,
                     error: Some(error),
                 }
             }
@@ -2387,7 +2391,7 @@ impl SeqDb {
         let masks = alias::compute_masks_recording(&mut tree.root, Some(&mut recorded));
         let volumes =
             Self::sort_volume_set(std::mem::take(&mut tree.volumes).into_iter().collect());
-        let found = Self::found_files(&tree, &volumes, seqtype, path, db_use);
+        let (found, yields_entries) = Self::found_files(&tree, &volumes, seqtype, path, db_use);
         let seen: std::collections::HashSet<Vec<u8>> = recorded.iter().cloned().collect();
         let looked_up = recorded.len();
         let mut files = recorded;
@@ -2396,6 +2400,7 @@ impl SeqDb {
             volumes,
             files,
             looked_up,
+            yields_entries,
             error: masks.err(),
         }
     }
@@ -2417,7 +2422,7 @@ impl SeqDb {
         seqtype: SeqType,
         path: &SearchPath,
         mut db_use: DbUse,
-    ) -> std::collections::BTreeSet<Vec<u8>> {
+    ) -> (std::collections::BTreeSet<Vec<u8>>, bool) {
         use crate::writedb::build_db::{LMDB_EXTENSIONS, VOLUME_EXTENSIONS};
         db_use = db_use.resolved();
         alias::for_each_list_kind(&tree.root, &mut |kind| db_use.note_list(kind));
@@ -2451,6 +2456,7 @@ impl SeqDb {
             }
         }
         let (volume_read, lmdb_read) = (read(&VOLUME_EXTENSIONS), read(&LMDB_EXTENSIONS));
+        let mut any_yields = false;
         for volume in volumes {
             let lmdb_file = Self::volume_lmdb_file(volume, seqtype);
             let version5 = matches!(lmdb_file, Ok(Some(_)));
@@ -2459,6 +2465,7 @@ impl SeqDb {
                 std::fs::metadata(path_of_bytes(&file)).is_ok_and(|meta| meta.is_file())
             };
             let yields = db_use.volume_can_yield_entries(version5, lmdb_file.is_ok(), &has);
+            any_yields |= yields;
             if yields {
                 push_mol_extensions(&mut files, volume, mol, &volume_read);
             } else {
@@ -2503,7 +2510,7 @@ impl SeqDb {
                 }
             }
         }
-        files
+        (files, any_yields)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2805-2817

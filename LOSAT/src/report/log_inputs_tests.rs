@@ -1466,8 +1466,6 @@ fn cdd_delta_and_filtering_db_refuse_what_they_read() {
             filtering_dbs: &[dir.join("f").to_str().unwrap()],
             strategy: None,
         },
-        "0",
-        false,
     );
     let has = |name: &str| {
         read.iter()
@@ -2139,5 +2137,162 @@ fn a_gi_file_out_that_cannot_be_made_reads_no_gi_file_in() {
         );
     }
     assert!(!dir.join("o.bgl").exists(), "the check made -gi_file_out");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn taxonomy_files_are_refused_only_when_the_run_reads_them() {
+    let dir = fresh_dir("tax-logfile");
+    write_volume_files(&dir, "n5", &["nin", "nhr", "nsq", "ndb"]);
+    let taxdir = dir.join("tax");
+    std::fs::create_dir_all(&taxdir).unwrap();
+    let bti = taxdir.join("taxdb.bti");
+    let btd = taxdir.join("taxdb.btd");
+    let tree = taxdir.join("taxonomy4blast.sqlite3");
+    std::fs::write(&bti, [0u8; 32]).unwrap();
+    std::fs::write(&btd, [0u8; 16]).unwrap();
+    std::fs::write(&tree, [0u8; 16]).unwrap();
+    let q = dir.join("q.fa");
+    let s = dir.join("s.fa");
+    std::fs::write(&q, b">q\nACGTACGTACGTACGT\n").unwrap();
+    std::fs::write(&s, b">s\nACGTACGTACGTACGT\n").unwrap();
+    let ini = dir.join("tax.ini");
+    std::fs::write(&ini, format!("[BLAST]\nBLASTDB={}\n", taxdir.display())).unwrap();
+
+    let is_refused = |program: &str, extra: &[&str], log: &std::path::Path| -> bool {
+        let mut words: Vec<OsString> = vec![
+            "-conffile".into(),
+            ini.clone().into_os_string(),
+            "-logfile".into(),
+            log.as_os_str().to_os_string(),
+        ];
+        words.extend(extra.iter().map(OsString::from));
+        let start = ApplicationStart::of_process(program, &words);
+        check_disk_logfile(program, &words, &start, Some(log.as_os_str())).is_err()
+    };
+
+    let db = dir.join("n5").to_string_lossy().into_owned();
+    let q_str = q.to_string_lossy().into_owned();
+    let s_str = s.to_string_lossy().into_owned();
+
+    // Database search with outfmt 6 reads taxdb.bti and taxdb.btd, not taxonomy4blast.sqlite3.
+    assert!(is_refused(
+        "blastn",
+        &["-db", &db, "-query", &q_str, "-outfmt", "6"],
+        &bti
+    ));
+    assert!(is_refused(
+        "blastn",
+        &["-db", &db, "-query", &q_str, "-outfmt", "6"],
+        &btd
+    ));
+    assert!(!is_refused(
+        "blastn",
+        &["-db", &db, "-query", &q_str, "-outfmt", "6"],
+        &tree
+    ));
+
+    // outfmt 8 does not open taxdb; adding -taxids opens taxonomy4blast.sqlite3 unless
+    // -no_taxid_expansion is set.
+    assert!(!is_refused(
+        "blastn",
+        &["-db", &db, "-query", &q_str, "-outfmt", "8"],
+        &bti
+    ));
+    assert!(!is_refused(
+        "blastn",
+        &["-db", &db, "-query", &q_str, "-outfmt", "8"],
+        &btd
+    ));
+    assert!(is_refused(
+        "blastn",
+        &["-db", &db, "-query", &q_str, "-outfmt", "8", "-taxids", "9606"],
+        &tree
+    ));
+    assert!(!is_refused(
+        "blastn",
+        &[
+            "-db",
+            &db,
+            "-query",
+            &q_str,
+            "-outfmt",
+            "8",
+            "-taxids",
+            "9606",
+            "-no_taxid_expansion",
+        ],
+        &tree
+    ));
+
+    // -subject search without plural taxonomy columns reads neither; with sscinames reads taxdb.
+    assert!(!is_refused(
+        "blastn",
+        &["-subject", &s_str, "-query", &q_str, "-outfmt", "6"],
+        &bti
+    ));
+    assert!(is_refused(
+        "blastn",
+        &[
+            "-subject",
+            &s_str,
+            "-query",
+            &q_str,
+            "-outfmt",
+            "6 sseqid sscinames",
+        ],
+        &bti
+    ));
+    assert!(is_refused(
+        "blastn",
+        &[
+            "-subject",
+            &s_str,
+            "-query",
+            &q_str,
+            "-outfmt",
+            "6 sseqid sscinames",
+        ],
+        &btd
+    ));
+
+    // blastdbcmd: -taxids -outfmt %a reads taxonomy4blast.sqlite3 only; -outfmt %S reads both;
+    // -tax_info reads taxdb only; -info reads neither.
+    assert!(!is_refused(
+        "blastdbcmd",
+        &["-db", &db, "-taxids", "9606", "-outfmt", "%a"],
+        &bti
+    ));
+    assert!(is_refused(
+        "blastdbcmd",
+        &["-db", &db, "-taxids", "9606", "-outfmt", "%a"],
+        &tree
+    ));
+    assert!(is_refused(
+        "blastdbcmd",
+        &["-db", &db, "-taxids", "9606", "-outfmt", "%S"],
+        &btd
+    ));
+    assert!(is_refused("blastdbcmd", &["-db", &db, "-tax_info"], &btd));
+    assert!(!is_refused("blastdbcmd", &["-db", &db, "-tax_info"], &tree));
+    assert!(!is_refused("blastdbcmd", &["-db", &db, "-info"], &bti));
+
+    // makeblastdb -input_type blastdb reads neither taxdb nor taxonomy4blast.sqlite3.
+    let mk_out = dir.join("mk").to_string_lossy().into_owned();
+    assert!(!is_refused(
+        "makeblastdb",
+        &[
+            "-in",
+            &db,
+            "-input_type",
+            "blastdb",
+            "-dbtype",
+            "nucl",
+            "-out",
+            &mk_out,
+        ],
+        &bti
+    ));
+
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -141,6 +141,8 @@ struct CmdRequest {
     pigs: bool,
     /// `-taxids`, `-taxidlist`: the OIDs of taxids.
     taxids: bool,
+    /// `-no_taxid_expansion`: skip `taxonomy4blast.sqlite3` descendant expansion.
+    no_taxid_expansion: bool,
     /// One of `-entry`, `-entry_batch`, `-ipg`, `-ipg_batch`, `-taxids` and `-taxidlist`: the
     /// retrieval of sequences.
     retrieves: bool,
@@ -176,6 +178,7 @@ impl CmdRequest {
         get_dups: false,
         pigs: false,
         taxids: false,
+        no_taxid_expansion: false,
         retrieves: false,
         mask_with: false,
         info: false,
@@ -220,6 +223,7 @@ impl CmdRequest {
                 self.retrieves = true;
                 self.taxids = true;
             }
+            "no_taxid_expansion" => self.no_taxid_expansion = true,
             "mask_sequence_with" => self.mask_with = true,
             "info" => self.info = true,
             "metadata" => self.metadata = true,
@@ -306,6 +310,16 @@ pub(crate) struct DbUse {
     cdd_delta: bool,
     /// The run is a tool that none of the others is: the lock files of the LMDB files too.
     tool: bool,
+    /// Whether reading a database with this use looks up taxonomy names (`taxdb.bti`/`taxdb.btd`).
+    db_taxonomy: bool,
+    /// Whether the run looks up taxonomy names even without a database (for example a `-subject`
+    /// search with plural taxonomy columns or `-outfmt 18`).
+    subject_taxonomy: bool,
+    /// Whether the run's options filter by taxid (`-taxids`, `-negative_taxids`, `-taxidlist`,
+    /// `-negative_taxidlist`, or a strategy carrying a taxid filter).
+    taxid_filter: bool,
+    /// `-no_taxid_expansion`: skip `taxonomy4blast.sqlite3` descendant expansion.
+    no_taxid_expansion: bool,
 }
 
 impl DbUse {
@@ -337,6 +351,10 @@ impl DbUse {
         imports_strategy: false,
         cdd_delta: false,
         tool: false,
+        db_taxonomy: false,
+        subject_taxonomy: false,
+        taxid_filter: false,
+        no_taxid_expansion: false,
     };
 
     /// The use of a tool that none of [`DbUse::of_program`]'s programs is: every file of the
@@ -357,6 +375,7 @@ impl DbUse {
         masks: MaskUse::Every,
         listing: true,
         tool: true,
+        db_taxonomy: true,
         ..Self::OPENING
     };
 
@@ -375,6 +394,7 @@ impl DbUse {
         string_index: IdLookups::Held,
         gi_index: IdLookups::Held,
         trace_index: IdLookups::Held,
+        db_taxonomy: true,
         ..Self::SEQUENCES
     };
 
@@ -415,7 +435,11 @@ impl DbUse {
                 rps: true,
                 ..Self::SEARCH
             },
-            "dustmasker" | "segmasker" | "windowmasker" | "makembindex" => Self::SEQUENCES,
+            "dustmasker" | "segmasker" | "windowmasker" => Self {
+                db_taxonomy: true,
+                ..Self::SEQUENCES
+            },
+            "makembindex" => Self::SEQUENCES,
             "makeblastdb" => Self {
                 masks: MaskUse::Every,
                 ..Self::SEQUENCES
@@ -480,6 +504,8 @@ impl DbUse {
                 if name == "outfmt" {
                     let outfmt = value.map_or(&[][..], OsStr::as_encoded_bytes);
                     let shows = crate::blast_formatter::reads_subject_sequences(outfmt);
+                    let (db_taxonomy, subject_taxonomy) =
+                        crate::blast_formatter::outfmt_taxonomy(outfmt);
                     let lookups = if shows {
                         IdLookups::Held
                     } else {
@@ -491,6 +517,8 @@ impl DbUse {
                     self.string_index = lookups;
                     self.gi_index = lookups;
                     self.trace_index = lookups;
+                    self.db_taxonomy = db_taxonomy;
+                    self.subject_taxonomy = subject_taxonomy;
                 }
             }
             Reader::Search | Reader::Tool => self.note_search_option(name, value),
@@ -508,7 +536,9 @@ impl DbUse {
             "seqidlist" | "negative_seqidlist" => self.note_list(IdListKind::Si),
             "taxids" | "negative_taxids" | "taxidlist" | "negative_taxidlist" => {
                 self.note_list(IdListKind::TaxId);
+                self.taxid_filter = true;
             }
+            "no_taxid_expansion" => self.no_taxid_expansion = true,
             // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:549-575
             // rpsblast and rpstblastn open `.freq` for composition-based statistics only.
             "comp_based_stats" => {
@@ -604,6 +634,7 @@ impl DbUse {
         if request.tax_info {
             return Self {
                 taxids: true,
+                db_taxonomy: true,
                 ..self
             };
         }
@@ -642,6 +673,9 @@ impl DbUse {
             taxids: request.taxids,
             taxid_oids: request.taxids,
             masks,
+            db_taxonomy: output.taxonomy_names,
+            taxid_filter: request.taxids,
+            no_taxid_expansion: request.no_taxid_expansion,
             ..self
         }
     }
@@ -812,5 +846,52 @@ impl DbUse {
     /// Whether the run can open the metadata file `.<mol>js` of an alias file.
     pub(super) fn reads_alias_metadata(self) -> bool {
         self.listing
+    }
+
+    /// Takes in the `-outfmt` value of a search program (`program`) for taxonomy lookup decisions.
+    pub(crate) fn note_search_outfmt(&mut self, program: &str, value: &OsStr) {
+        use crate::algorithm::common::database::{
+            outfmt_prefetches_taxdb, outfmt_taxdb_use, outfmts_need_subject_taxdb, OutfmtTaxdbUse,
+        };
+        use crate::report::archive::options::RequestKind;
+        let kind = match program {
+            "blastn" => RequestKind::Blastn,
+            "blastp" => RequestKind::Blastp,
+            "blastx" => RequestKind::Blastx,
+            "tblastn" => RequestKind::Tblastn,
+            "tblastx" => RequestKind::Tblastx,
+            "psiblast" => RequestKind::Psiblast,
+            "rpsblast" => RequestKind::Rpsblast,
+            "rpstblastn" => RequestKind::Rpstblastn,
+            "deltablast" => RequestKind::Deltablast,
+            _ => return,
+        };
+        let bytes = value.as_encoded_bytes();
+        self.db_taxonomy = outfmt_prefetches_taxdb(bytes)
+            || outfmt_taxdb_use(bytes, kind, true) != OutfmtTaxdbUse::None;
+        self.subject_taxonomy = outfmts_need_subject_taxdb([bytes], kind);
+    }
+
+    /// Marks that an imported search strategy carries a taxonomy filter (`taxonomy4blast.sqlite3`).
+    pub(crate) fn note_taxid_filter(&mut self) {
+        self.taxid_filter = true;
+    }
+
+    /// Whether reading a database under this use looks for `taxdb.bti` / `taxdb.btd`.
+    pub(crate) fn database_looks_for_taxonomy(self) -> bool {
+        self.resolved().db_taxonomy
+    }
+
+    /// Whether the run looks for `taxdb.bti` / `taxdb.btd` on its search path.
+    pub(crate) fn reads_taxonomy_names(self, reads_database: bool) -> bool {
+        let resolved = self.resolved();
+        (reads_database && resolved.db_taxonomy) || resolved.subject_taxonomy
+    }
+
+    /// Whether the run looks for `taxonomy4blast.sqlite3` on its search path to expand a
+    /// taxonomy filter over a database it reads.
+    pub(crate) fn reads_taxonomy_tree(self, reads_database: bool) -> bool {
+        let resolved = self.resolved();
+        reads_database && resolved.taxid_filter && !resolved.no_taxid_expansion
     }
 }

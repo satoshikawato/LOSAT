@@ -626,6 +626,7 @@ fn a_strategy_names_what_its_run_reads() {
         window_masker_db: None,
         mb_index: None,
         template: false,
+        taxid_filter: false,
     };
     assert_eq!(
         read("blastp.db.ss", false),

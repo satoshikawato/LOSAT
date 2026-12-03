@@ -132,6 +132,9 @@ pub struct StrategyReads {
     /// looks for none (`blast_engine::mb_index::megablast_index`), and the import refuses one
     /// alone before the search. The import drops the command line's template.
     pub template: bool,
+    /// Whether the strategy carries a positive or negative taxid list, so the run looks up
+    /// `taxonomy4blast.sqlite3` unless `-no_taxid_expansion` is set.
+    pub taxid_filter: bool,
 }
 
 impl StrategyReads {
@@ -204,6 +207,8 @@ impl StrategyReads {
             window_masker_db,
             template: collected.template_type.is_some() || collected.template_length.is_some(),
             mb_index: collected.index,
+            taxid_filter: options.options.taxid_list.is_some()
+                || options.options.negative_taxid_list.is_some(),
         }
     }
 }

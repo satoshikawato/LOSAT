@@ -2869,11 +2869,25 @@ impl ListedTitles<'_> {
         let keeps_loads = |query: usize| taxids && prefetch.loads_one_by_one(query);
         let any_loads = (0..hit_lists.len()).any(keeps_loads);
         // Every load of a sequence with a positive taxid throws (`shared::TaxdbRun::load_throws`):
-        // the read of such a subject gets no letters, with parsed Seq-ids or without.
-        let throws = database.taxdb.load_throws(&database.db);
-        if self.parsed.is_empty() && !any_loads && !throws {
+        // the read of such a subject gets no letters, with parsed Seq-ids or without. Inspect
+        // `taxdb` lazily only when an unparsed included subject actually carries a positive taxid.
+        let taxdb_found = database.taxdb.found(&database.db);
+        if self.parsed.is_empty() && !any_loads && !taxdb_found {
             return Ok(reads);
         }
+        let throws_cell: std::cell::OnceCell<bool> = std::cell::OnceCell::new();
+        let load_throws = |rank: usize| -> bool {
+            if !taxdb_found {
+                return false;
+            }
+            let has_taxid = self.listed.ordinals.get(rank).is_none_or(|&ordinal| {
+                database
+                    .db
+                    .defline_taxids(ordinal)
+                    .map_or(true, |ids| ids.iter().any(|&taxid| taxid > 0))
+            });
+            has_taxid && *throws_cell.get_or_init(|| database.taxdb.load_throws(&database.db))
+        };
         // The included subjects with parsed Seq-ids, and of each query whose loads are made the
         // included subjects that the formatter's cut drops from its hit list, in its order (each
         // subject once: its HSPs follow each other).
@@ -2914,7 +2928,7 @@ impl ListedTitles<'_> {
                     order.push((hsp_list.oid as usize, reach));
                 }
                 if self.parsed_subject(hsp_list.oid as usize).is_none() {
-                    if throws {
+                    if load_throws(hsp_list.oid as usize) {
                         by_ordinal.insert(hsp_list.oid as usize);
                     }
                 } else {
@@ -2987,7 +3001,7 @@ impl ListedTitles<'_> {
                     continue;
                 }
                 let scope = shared::scope_bioseq(&database.db, ordinal, subject, self.program)?;
-                if let Some(blob) = scope.taxonomy().filter(|_| throws) {
+                if let Some(blob) = scope.taxonomy().filter(|_| taxdb_found) {
                     if !shared::blob_taxids(
                         &database.db,
                         ordinal,
@@ -2996,6 +3010,7 @@ impl ListedTitles<'_> {
                         self.program,
                     )?
                     .is_empty()
+                        && *throws_cell.get_or_init(|| database.taxdb.load_throws(&database.db))
                     {
                         reads.read.insert(rank, None);
                         if any_loads {
@@ -3234,9 +3249,12 @@ impl ListedTitles<'_> {
                 )
                 .map(|lookups| !lookups.is_empty())
             };
+            if !database.taxdb.found(&database.db) || !taxids()? {
+                return Ok(None);
+            }
             let throws = database.taxdb.load_throws(&database.db);
             let texts = database.loads_write_texts() && prefetch.loads_one_by_one(query);
-            if !(throws || texts) || !taxids()? {
+            if !(throws || texts) {
                 return Ok(None);
             }
             if throws {

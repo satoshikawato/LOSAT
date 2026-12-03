@@ -124,6 +124,24 @@ pub(crate) fn reads_subject_sequences(outfmt: &[u8]) -> bool {
     })
 }
 
+/// Whether a `blast_formatter` `-outfmt` value looks up NCBI's taxonomy name database:
+/// `(db_taxonomy, subject_taxonomy)` for database-backed objects and `-subject` objects.
+pub(crate) fn outfmt_taxonomy(outfmt: &[u8]) -> (bool, bool) {
+    let Ok(choice) = parse_formatting_string(outfmt) else {
+        return (false, false);
+    };
+    let tabular = crate::report::tabular::TabularSpec::of_formatter(&choice);
+    let db_taxonomy = tabular.is_some()
+        || matches!(
+            choice.number,
+            output_format::PAIRWISE..=output_format::FLAT_QUERY_ANCHORED_NO_IDENTITIES
+                | output_format::XML
+                | output_format::JSON..=output_format::SAM
+        );
+    let subject_taxonomy = tabular.is_some_and(|spec| spec.looks_up_every_taxid());
+    (db_taxonomy, subject_taxonomy)
+}
+
 /// Whether a run of the `-outfmt` value `outfmt` opens the archive's databases (no NCBI
 /// counterpart: line WQA D26, `seqdb::DbUse`; traced): blast_formatter reads the formatting
 /// (`extract_formatting`) before it opens them, so a value that reads as no format or that the

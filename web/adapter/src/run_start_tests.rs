@@ -1171,26 +1171,9 @@ fn the_search_receiver_reads_logfile_against_registered_files() {
         };
         assert_eq!(run_err, want, "{label}: run");
     }
-    // Finding 1: formats that do not read `taxdb.bti` when absent (`-outfmt 6`, `0`, `5`,
-    // `6 ... staxids`, `6 ... ssciname`, `18`) pass `validate` and `run` with `-logfile taxdb.bti`
-    // and return the exact same hits as `-logfile run.log`.
-    let prot_ctrl = [
-        "blastp",
-        "-query",
-        "q.fa",
-        "-db",
-        prot_db,
-        "-outfmt",
-        "6",
-        "-num_threads",
-        "1",
-        "-logfile",
-        "run.log",
-    ];
-    let (ctrl_res, ctrl_streams) = run_db_of(&prot_ctrl);
-    ctrl_res.unwrap();
-    let prot_ctrl_hits = stream_text(&ctrl_streams, 6);
-    assert!(!prot_ctrl_hits.is_empty(), "prot db control returns hits");
+    // A database search whose report looks up taxonomy names refuses `-logfile taxdb.bti`, matching
+    // the command line; formats that never consult `taxdb` (`8`, `11`) and `-subject` searches
+    // without plural taxonomy columns or `-outfmt 18` run with `-logfile taxdb.bti`.
     for fmt in [
         "6",
         "0",
@@ -1212,13 +1195,86 @@ fn the_search_receiver_reads_logfile_against_registered_files() {
             "-logfile",
             "taxdb.bti",
         ];
-        validate(&words).unwrap_or_else(|e| panic!("outfmt {fmt} validate: {e}"));
-        let (res, streams) = run_db_of(&words);
-        res.unwrap_or_else(|e| panic!("outfmt {fmt} run: {e}"));
+        let want = refusal("blastp", "taxdb.bti");
+        assert_eq!(
+            validate(&words).unwrap_err(),
+            want,
+            "db outfmt {fmt}: validate"
+        );
+        assert_eq!(
+            run_db_of(&words).0.unwrap_err(),
+            want,
+            "db outfmt {fmt}: run"
+        );
+    }
+    for fmt in ["8", "11"] {
+        let words = [
+            "blastp",
+            "-query",
+            "q.fa",
+            "-db",
+            prot_db,
+            "-outfmt",
+            fmt,
+            "-num_threads",
+            "1",
+            "-logfile",
+            "taxdb.bti",
+        ];
+        validate(&words).unwrap_or_else(|e| panic!("db outfmt {fmt} validate: {e}"));
+    }
+    let subject_18 = [
+        "blastp",
+        "-query",
+        "q.fa",
+        "-subject",
+        "s.fa",
+        "-outfmt",
+        "18",
+        "-num_threads",
+        "1",
+        "-logfile",
+        "taxdb.bti",
+    ];
+    let want = refusal("blastp", "taxdb.bti");
+    assert_eq!(
+        validate(&subject_18).unwrap_err(),
+        want,
+        "subject 18: validate"
+    );
+    assert_eq!(run_of(&subject_18).0.unwrap_err(), want, "subject 18: run");
+    let subject_with = |fmt: &'static str, log: &'static str| {
+        vec![
+            "blastp",
+            "-query",
+            "q.fa",
+            "-subject",
+            "s.fa",
+            "-outfmt",
+            fmt,
+            "-num_threads",
+            "1",
+            "-logfile",
+            log,
+        ]
+    };
+    for fmt in [
+        "6",
+        "0",
+        "5",
+        "6 qseqid sseqid staxids",
+        "6 qseqid sseqid ssciname",
+    ] {
+        let (ctrl, ctrl_streams) = run_of(&subject_with(fmt, "run.log"));
+        ctrl.unwrap();
+        let words = subject_with(fmt, "taxdb.bti");
+        validate(&words).unwrap_or_else(|e| panic!("subject outfmt {fmt} validate: {e}"));
+        let (res, streams) = run_of(&words);
+        res.unwrap_or_else(|e| panic!("subject outfmt {fmt} run: {e}"));
         assert_eq!(
             stream_text(&streams, 6),
-            prot_ctrl_hits,
-            "outfmt {fmt} with -logfile taxdb.bti returns the same hits as CLI"
+            stream_text(&ctrl_streams, 6),
+            "subject outfmt {fmt} with -logfile taxdb.bti returns the hits of -logfile run.log"
         );
     }
     // Control: `-db` with `-logfile run.log` succeeds and returns hits.

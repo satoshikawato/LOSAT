@@ -974,42 +974,65 @@ fn a_taxonomy_file_that_does_not_open_throws_at_every_lookup() {
 }
 
 #[test]
-fn lookup_files_includes_bti_and_paired_btd_when_bti_exists() {
-    use crate::algorithm::common::database::OutfmtTaxdbUse;
+fn lookup_files_includes_bti_paired_btd_and_tree_by_db_use() {
+    use crate::report::log_inputs::db_use;
     let dir = TempDir::unique("taxdb-lookup-files");
     let dir_bytes = dir.as_os_str().as_encoded_bytes();
     let has_path = |list: &[Vec<u8>], path: &std::path::Path| {
         let want = path.as_os_str().as_encoded_bytes();
         list.iter().any(|p| p.as_slice() == want)
     };
-    let lookup = |u, btd| super::lookup_files_for_use(Some(dir_bytes), u, btd);
-    // Without taxdb.bti in `dir`, Always lists taxdb.bti (not taxdb.btd), while WhenPresent and
-    // None return empty (when no taxdb exists on disk).
-    let without = super::lookup_files(Some(dir_bytes));
     let dir_bti = dir.join("taxdb.bti");
     let dir_btd = dir.join("taxdb.btd");
+    let dir_tree = dir.join("taxonomy4blast.sqlite3");
+
+    // A database search with default outfmt checks taxdb.bti along the search path; without
+    // taxdb.bti on disk, taxdb.btd is not included.
+    let search = db_use("blastp", &["-outfmt", "6"]);
+    let without = super::lookup_files(Some(dir_bytes), search, true);
     assert!(without.iter().any(|p| p == b"taxdb.bti"));
     assert!(has_path(&without, &dir_bti));
     assert!(!has_path(&without, &dir_btd));
-    assert!(lookup(OutfmtTaxdbUse::WhenPresent, true).is_empty());
-    assert!(lookup(OutfmtTaxdbUse::None, true).is_empty());
-    // When only taxdb.btd exists in `dir`, prefetch / WhenPresent lists its paired taxdb.bti.
-    std::fs::write(&dir_btd, [0u8; 32]).unwrap();
-    let with_btd_only = lookup(OutfmtTaxdbUse::None, true);
-    assert!(has_path(&with_btd_only, &dir_bti));
-    assert!(!with_btd_only.iter().any(|p| p == b"taxdb.bti"));
-    assert!(lookup(OutfmtTaxdbUse::None, false).is_empty());
-    std::fs::remove_file(&dir_btd).unwrap();
-    // Once taxdb.bti exists in `dir`, both Always and WhenPresent list cwd taxdb.bti (shadow) and
-    // dir's paired taxdb.btd, while None remains empty.
-    std::fs::write(&dir_bti, [0u8; 32]).unwrap();
-    let with = super::lookup_files(Some(dir_bytes));
-    assert!(has_path(&with, &dir_btd));
-    let when_present = lookup(OutfmtTaxdbUse::WhenPresent, false);
-    assert!(when_present.iter().any(|p| p == b"taxdb.bti"));
-    assert!(has_path(&when_present, &dir_btd));
-    assert!(
-        lookup(OutfmtTaxdbUse::None, true).is_empty(),
-        "None stays empty when taxdb.bti exists"
+    assert!(!has_path(&without, &dir_tree));
+
+    // A -subject search with outfmt 6 checks neither taxdb nor taxonomy4blast.sqlite3; plural
+    // taxonomy columns check taxdb.bti even without a database.
+    assert!(super::lookup_files(Some(dir_bytes), search, false).is_empty());
+    let plural = db_use("blastp", &["-outfmt", "6 sseqid sscinames"]);
+    let plural_subject = super::lookup_files(Some(dir_bytes), plural, false);
+    assert!(plural_subject.iter().any(|p| p == b"taxdb.bti"));
+    assert!(has_path(&plural_subject, &dir_bti));
+
+    // outfmt 8 opens neither taxdb.bti nor taxdb.btd; adding -taxids opens taxonomy4blast.sqlite3
+    // unless -no_taxid_expansion is set.
+    let asn = db_use("blastn", &["-outfmt", "8"]);
+    assert!(super::lookup_files(Some(dir_bytes), asn, true).is_empty());
+    let asn_tax = db_use("blastn", &["-outfmt", "8", "-taxids", "9606"]);
+    let tree_only = super::lookup_files(Some(dir_bytes), asn_tax, true);
+    assert!(!tree_only.iter().any(|p| p == b"taxdb.bti"));
+    assert!(tree_only.iter().any(|p| p == b"taxonomy4blast.sqlite3"));
+    assert!(has_path(&tree_only, &dir_tree));
+    let asn_noexp = db_use(
+        "blastn",
+        &["-outfmt", "8", "-taxids", "9606", "-no_taxid_expansion"],
     );
+    assert!(super::lookup_files(Some(dir_bytes), asn_noexp, true).is_empty());
+
+    // Once taxdb.bti exists in `dir`, lookup_files includes the checked taxdb.bti candidates and
+    // dir's paired taxdb.btd.
+    std::fs::write(&dir_bti, [0u8; 32]).unwrap();
+    let with = super::lookup_files(Some(dir_bytes), search, true);
+    assert!(with.iter().any(|p| p == b"taxdb.bti"));
+    assert!(has_path(&with, &dir_bti));
+    assert!(has_path(&with, &dir_btd));
+
+    // blastdbcmd -taxids -outfmt %a checks taxonomy4blast.sqlite3 only; -outfmt %S checks both.
+    let cmd_acc = db_use("blastdbcmd", &["-taxids", "9606", "-outfmt", "%a"]);
+    let acc_files = super::lookup_files(Some(dir_bytes), cmd_acc, true);
+    assert!(acc_files.iter().any(|p| p == b"taxonomy4blast.sqlite3"));
+    assert!(!has_path(&acc_files, &dir_btd));
+    let cmd_sci = db_use("blastdbcmd", &["-taxids", "9606", "-outfmt", "%S"]);
+    let sci_files = super::lookup_files(Some(dir_bytes), cmd_sci, true);
+    assert!(sci_files.iter().any(|p| p == b"taxonomy4blast.sqlite3"));
+    assert!(has_path(&sci_files, &dir_btd));
 }

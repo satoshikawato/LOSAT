@@ -1650,7 +1650,6 @@ struct GeneratedIdCheck<'p, 'a, 'o> {
     writers: crate::report::query_bioseq::FoundWriters<'static>,
     taxdb: bool,
     loads_found: bool,
-    load_texts: bool,
     compares: bool,
     /// The letters of the sequence compared last: the check runs HSP by HSP (review 2 of X7-1,
     /// N2), and a sequence's HSPs are checked one after another.
@@ -1673,7 +1672,6 @@ impl<'p, 'a, 'o> GeneratedIdCheck<'p, 'a, 'o> {
         // or saved PSSM of psiblast and deltablast reads it after the round's report (X7-2d), and
         // its loads can then write taxonomy database texts.
         let loads_found = writers.search_reads.reads();
-        let load_texts = database.is_some_and(database::BlastpDatabase::loads_write_texts);
         // The found query's record is compared with the sequence where it is a FASTA query's (not
         // the PSSM's of `-in_pssm`): the scope's records are the input records, whole under
         // `-query_loc` too, as NCBI's reader adds the whole record to its scope and searches its
@@ -1685,7 +1683,6 @@ impl<'p, 'a, 'o> GeneratedIdCheck<'p, 'a, 'o> {
             writers,
             taxdb,
             loads_found,
-            load_texts,
             compares,
             letters: std::cell::RefCell::new(None),
         })
@@ -1740,6 +1737,10 @@ impl<'p, 'a, 'o> GeneratedIdCheck<'p, 'a, 'o> {
             )
         };
         let no_record = |_: usize| None;
+        let load_texts = || {
+            prep.database
+                .is_some_and(database::BlastpDatabase::loads_write_texts)
+        };
         let run = crate::report::query_bioseq::SeenRun {
             shows: false,
             known: 0..0,
@@ -1748,7 +1749,7 @@ impl<'p, 'a, 'o> GeneratedIdCheck<'p, 'a, 'o> {
             writers: Some(&self.writers),
             taxdb: self.taxdb,
             loads_found: self.loads_found,
-            load_texts: self.load_texts,
+            load_texts: &load_texts,
             found: &found,
         };
         let scope = || prep.batch_scope(&batch.searched, true);

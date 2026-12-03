@@ -1763,8 +1763,9 @@ impl FoundCheck<'_, '_> {
             self.formats.all.iter().map(|format| format.outfmt),
         );
         let writers = super::stage_e_report::found_writers(&formats);
+        let load_texts = || database.loads_write_texts();
         let run = crate::report::query_bioseq::SeenRun {
-            shows: writers.shows_shown() && !self.ranged && !database.loads_write_texts(),
+            shows: writers.shows_shown() && !self.ranged,
             known: range.start..match self.scopes {
                 Some(scopes) if scopes.span_of(range.start).end != usize::MAX => range.end,
                 _ => usize::MAX,
@@ -1775,7 +1776,7 @@ impl FoundCheck<'_, '_> {
             taxdb: database.taxdb_found(),
             // Its walk loads a found sequence (X7-4).
             loads_found: true,
-            load_texts: database.loads_write_texts(),
+            load_texts: &load_texts,
             // A protein query is never compared with the nucleotide sequence.
             found: crate::report::query_bioseq::NOT_COMPARED,
         };

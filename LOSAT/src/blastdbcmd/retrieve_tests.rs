@@ -180,6 +180,7 @@ fn the_output_reads_what_its_format_writes() {
         lengths: false,
         masks: false,
         masked_letters: false,
+        taxonomy_names: false,
     };
     let reads = |outfmt: &str| OutputReads::of_outfmt(outfmt.as_bytes());
     assert_eq!(reads("%f"), OutputReads::FASTA);

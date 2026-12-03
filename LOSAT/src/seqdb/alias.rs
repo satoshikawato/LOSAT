@@ -531,6 +531,14 @@ impl SearchPath {
         self.find(filename, None)
     }
 
+    /// [`Self::resolve_file`], also returning every path checked along the search path up to the
+    /// first regular file found (or every directory if none exists).
+    pub(crate) fn resolve_file_checking(&self, filename: &[u8]) -> (Vec<Vec<u8>>, Option<Vec<u8>>) {
+        let mut checked = Vec::new();
+        let found = self.find_recording(filename, None, Some(&mut checked), None);
+        (checked, found)
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:464-470
     /// `SeqDB_ResolveDbPathNoExtension` of `dbname` and the type's letter: the first directory of
     /// the path that holds its alias file or its index file, joined with it (`None`: NCBI's

@@ -1752,8 +1752,9 @@ pub(super) fn reported_batch(
             })
         };
         let writers = super::report::found_writers(options);
+        let load_texts = || database.loads_write_texts();
         let run = crate::report::query_bioseq::SeenRun {
-            shows: super::report::shows_query_bioseqs(options) && !database.loads_write_texts(),
+            shows: super::report::shows_query_bioseqs(options),
             known: first..match query_scopes {
                 Some(scopes) if scopes.run().span_of(first).end != usize::MAX => {
                     first + queries.len()
@@ -1766,7 +1767,7 @@ pub(super) fn reported_batch(
             taxdb: database.taxdb_found(),
             // Its walk loads a found sequence (X7-4).
             loads_found: true,
-            load_texts: database.loads_write_texts(),
+            load_texts: &load_texts,
             // A nucleotide query is never compared with the protein sequence.
             found: crate::report::query_bioseq::NOT_COMPARED,
         };

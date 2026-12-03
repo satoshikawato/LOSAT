@@ -113,6 +113,14 @@ impl FormatSpec {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/blastdb_format/seq_formatter.cpp:315-358
+    /// Whether any specifier consults the taxonomy name database (`%L`, `%B`, `%K`, `%S`, `%C`, `%N`).
+    pub fn reads_taxonomy_names(&self) -> bool {
+        self.types
+            .iter()
+            .any(|spec| matches!(spec, b'L' | b'B' | b'K' | b'S' | b'C' | b'N'))
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/blastdb_format/seq_formatter.cpp:315-358
     /// Writes the lines of sequence `oid` to `out`: one per definition line (the one of
     /// `target` alone with `-target_only`), or one line when no specifier reads them. The
     /// line NCBI has written up to an unknown specifier, or up to a `%l` whose length read throws,

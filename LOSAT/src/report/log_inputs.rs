@@ -141,6 +141,9 @@ pub(crate) fn db_use<S: AsRef<OsStr>>(program: &str, words: &[S]) -> DbUse {
     scan_argv_kinds(program, words, |name, kind, value| {
         if (value.is_some() || kind == Kind::Flag) && !unread.contains(&name) {
             db_use.note_option(name, value);
+            if let ("outfmt", Some(value)) = (name, value) {
+                db_use.note_search_outfmt(program, value);
+            }
         }
     });
     db_use
@@ -600,6 +603,11 @@ pub(crate) fn tool_read_files<S: AsRef<OsStr> + Clone>(
             }
             for_log.extend(files.found.into_iter().filter(|path| !path.is_empty()));
         }
+        for_log.extend(crate::seqdb::taxdb::lookup_files(
+            blastdb.as_deref(),
+            use_of_run,
+            true,
+        ));
     }
     (for_log, for_out)
 }
@@ -624,11 +632,12 @@ pub(crate) fn tool_database_files<S: AsRef<OsStr> + Clone>(
     databases: &[(Vec<u8>, SeqType)],
     use_of_run: DbUse,
 ) -> Vec<Vec<u8>> {
-    if databases.is_empty() {
+    let has_db = !databases.is_empty();
+    if !has_db && !use_of_run.reads_taxonomy_names(false) {
         return Vec::new();
     }
     let blastdb = run_blastdb(program, words);
-    databases
+    let mut out: Vec<Vec<u8>> = databases
         .iter()
         .flat_map(|(name, seqtype)| {
             crate::seqdb::alias::database_lookup_files(
@@ -639,7 +648,13 @@ pub(crate) fn tool_database_files<S: AsRef<OsStr> + Clone>(
             )
         })
         .filter(|path| !path.is_empty())
-        .collect()
+        .collect();
+    out.extend(crate::seqdb::taxdb::lookup_files(
+        blastdb.as_deref(),
+        use_of_run,
+        has_db,
+    ));
+    out
 }
 
 /// Collects input files for search programs (`blastn`, `blastp`, `blastx`, `tblastn`, `tblastx`,
@@ -864,6 +879,9 @@ fn collect_general_inputs<S: AsRef<OsStr>>(
             }
         }
         if let Some(reads) = &reads {
+            if reads.taxid_filter {
+                inputs.db_use.note_taxid_filter();
+            }
             inputs.add_strategy(reads, start);
         }
         if reads.as_ref().is_none_or(|reads| reads.blastn_task) {
@@ -914,13 +932,15 @@ impl DirWalk {
     /// Whether the walk reads a file that one of `candidates` (the files of `-logfile`) names:
     /// an alias file of `-remove_redundant_dbs`, or a file of a database that it finds, of the
     /// `dbtype` of the run, read as the run's use `db_use` walked ([`DbUse::walked`]) says.
+    /// Returns `(matched, reads_taxonomy_db)` where `reads_taxonomy_db` is true when at least one
+    /// walked database yields entries under a use that looks up taxonomy names.
     fn reads_any(
         &self,
         candidates: &[PathBuf],
         dbtype: Option<SeqType>,
         db_use: DbUse,
         search_path: &SearchPath,
-    ) -> bool {
+    ) -> (bool, bool) {
         let dbtype = match dbtype {
             Some(SeqType::Protein) => "prot",
             Some(SeqType::Nucleotide) => "nucl",
@@ -938,17 +958,25 @@ impl DirWalk {
             .iter()
             .any(|file| matches_bytes_path(candidates, file))
         {
-            return true;
+            return (true, false);
         }
         let db_use = db_use.walked();
-        walk.dbs.iter().any(|db| {
+        let mut reads_taxonomy_db = false;
+        for db in &walk.dbs {
             let name = crate::utils::os_bytes::os_string_from_bytes(db.quoted.clone());
-            let (files, _) =
+            let (files, volumes, yields) =
                 database_read_paths(&name, seqtype_slice(db.seqtype), search_path, db_use);
-            files
+            if files
                 .iter()
                 .any(|file| matches_bytes_path(candidates, file))
-        })
+            {
+                return (true, reads_taxonomy_db);
+            }
+            if !volumes.is_empty() && yields && db_use.database_looks_for_taxonomy() {
+                reads_taxonomy_db = true;
+            }
+        }
+        (false, reads_taxonomy_db)
     }
 }
 
@@ -1333,6 +1361,7 @@ fn matches_any_input(
         && inputs.new_alias.is_none()
         && inputs.output_dbs.is_empty()
         && inputs.walk.is_none()
+        && !inputs.db_use.reads_taxonomy_names(false)
     {
         return false;
     }
@@ -1358,13 +1387,19 @@ fn matches_any_input(
                 .map(|db| (db.name.as_os_str(), db.seqtypes, db.db_use)),
         );
     let mut volumes_of: Vec<(&OsStr, Vec<Vec<u8>>)> = Vec::new();
+    let mut reads_taxdb_db = false;
+    let mut reads_taxtree_db = false;
     for (db, seqtypes, db_use) in databases {
-        let (files, volumes) = database_read_paths(db, seqtypes, &search_path, db_use);
+        let (files, volumes, yields) = database_read_paths(db, seqtypes, &search_path, db_use);
         if files
             .iter()
             .any(|file| matches_bytes_path(candidates, file))
         {
             return true;
+        }
+        if !volumes.is_empty() {
+            reads_taxdb_db |= db_use.database_looks_for_taxonomy() && yields;
+            reads_taxtree_db |= db_use.reads_taxonomy_tree(true);
         }
         volumes_of.push((db, volumes));
     }
@@ -1377,9 +1412,22 @@ fn matches_any_input(
         return true;
     }
     if let Some(walk) = &inputs.walk {
-        if walk.reads_any(candidates, inputs.dbtype, inputs.db_use, &search_path) {
+        let (matched, walk_taxdb) =
+            walk.reads_any(candidates, inputs.dbtype, inputs.db_use, &search_path);
+        if matched {
             return true;
         }
+        reads_taxdb_db |= walk_taxdb;
+    }
+    if crate::seqdb::taxdb::read_paths(
+        &search_path,
+        inputs.db_use,
+        reads_taxdb_db || reads_taxtree_db,
+    )
+    .iter()
+    .any(|file| matches_bytes_path(candidates, file))
+    {
+        return true;
     }
     inputs
         .mb_index
@@ -1416,19 +1464,19 @@ fn database_read_paths(
     seqtypes: &[SeqType],
     search_path: &SearchPath,
     db_use: DbUse,
-) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
+) -> (Vec<Vec<u8>>, Vec<Vec<u8>>, bool) {
     let db_bytes = crate::utils::os_bytes::os_str_bytes(db_name);
     let mut files = Vec::new();
-    let volumes = SeqDb::open_guessing(seqtypes, |seqtype| {
+    let (volumes, yields) = SeqDb::open_guessing(seqtypes, |seqtype| {
         let read = SeqDb::read_paths(db_bytes.as_ref(), seqtype, search_path, db_use);
         files.extend(read.files);
         match read.error {
-            None => Ok(read.volumes),
+            None => Ok((read.volumes, read.yields_entries)),
             Some(error) => Err(error),
         }
     })
     .unwrap_or_default();
-    (files, volumes)
+    (files, volumes, yields)
 }
 
 /// Whether any candidate `-logfile` path matches a file of the MegaBLAST index that the loader

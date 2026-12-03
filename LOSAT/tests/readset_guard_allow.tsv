@@ -1,2 +1,10 @@
 rows	path	ncbi	condition
 # Over-predictions readset_guard.py allows: files a row's prediction names that the corpus run does not open, because NCBI 2.17.0 opens them only under a condition. rows, path: globs; ncbi: the NCBI 2.17.0 source file:line that opens the file; condition: when it does. The guard stops on a row without both.
+blastn-db4	taxdb.bt[id]	c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1306-1324	NCBI opens taxdb.bti and taxdb.btd when a reported database subject carries a positive taxid; corpus database n4 has taxid 0.
+blastn-seqidlist4	taxdb.bt[id]	c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1306-1324	NCBI opens taxdb.bti and taxdb.btd when a reported database subject carries a positive taxid; corpus database n4 has taxid 0.
+blastn-gilist4	taxdb.bt[id]	c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1306-1324	NCBI opens taxdb.bti and taxdb.btd when the database opens and a reported subject carries a positive taxid; n4 lacks a GI index and exits 2 at open.
+rpsblast-db	taxdb.bt[id]	c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1306-1324	NCBI opens taxdb.bti and taxdb.btd when a reported domain subject carries a positive taxid; corpus database deltatest has taxid 0.
+rpstblastn-db	taxdb.bt[id]	c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1306-1324	NCBI opens taxdb.bti and taxdb.btd when a reported domain subject carries a positive taxid; corpus database deltatest has taxid 0.
+half4-blastn	taxdb.bt[id]	c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1306-1324	NCBI opens taxdb.bti and taxdb.btd when a reported subject carries a positive taxid; corpus database h4 has taxid 0.
+blastdbcmd-batch4	taxdb.bt[id]	c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1306-1324	NCBI opens taxdb.bti and taxdb.btd during FASTA Bioseq retrieval when a retrieved sequence carries a positive taxid; corpus database n4 has taxid 0.
+half4-all	taxdb.bt[id]	c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1306-1324	NCBI opens taxdb.bti and taxdb.btd during FASTA Bioseq retrieval when a retrieved sequence carries a positive taxid; corpus database h4 has taxid 0.

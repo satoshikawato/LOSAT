@@ -1099,8 +1099,18 @@ pub(crate) struct SeenRun<'s, 'r> {
     /// the walks of BLASTX, TBLASTN and RPSTBLASTN (X7-4). Its load's texts of the taxonomy
     /// database (`load_texts`) and its warning of a UTF8String header then keep LOSAT's refusal.
     pub loads_found: bool,
-    pub load_texts: bool,
+    pub load_texts: &'s dyn Fn() -> bool,
     pub found: &'s FoundCompare<'s>,
+}
+
+/// `SeenRun::load_texts` that never opens the taxonomy database (`false`).
+pub(crate) fn no_load_texts() -> bool {
+    false
+}
+
+/// `SeenRun::load_texts` that always reports load texts (`true`, [`SeenRun::REFUSED`]).
+pub(crate) fn yes_load_texts() -> bool {
+    true
 }
 
 /// `SeenRun::found`: how the query record found by the generated id of a reported sequence
@@ -1145,7 +1155,7 @@ impl SeenRun<'static, 'static> {
         writers: None,
         taxdb: false,
         loads_found: true,
-        load_texts: true,
+        load_texts: &yes_load_texts,
         found: NOT_COMPARED,
     };
 }
@@ -1222,8 +1232,10 @@ pub(crate) fn check(
             let report_effect = effect
                 .filter(|&effect| Some(effect) != search_effect)
                 .or_else(|| {
-                    (run.loads_found && run.load_texts && subject.first_source_taxid().is_some())
-                        .then_some(LOAD_EFFECT)
+                    (run.loads_found
+                        && subject.first_source_taxid().is_some()
+                        && (run.load_texts)())
+                    .then_some(LOAD_EFFECT)
                 })
                 .or_else(|| {
                     (run.loads_found && subject.scope_utf8_read().is_some()).then_some(
@@ -1250,6 +1262,7 @@ pub(crate) fn check(
     if run.shows
         && found.is_some_and(|found| !found.weak())
         && (!run.loads_found || subject.scope_utf8_read().is_none())
+        && (!run.loads_found || !(run.load_texts)())
         && seen
             .note(
                 query,

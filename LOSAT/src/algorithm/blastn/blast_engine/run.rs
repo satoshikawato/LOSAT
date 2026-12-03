@@ -9506,7 +9506,7 @@ fn run_in_pool(
                 taxdb: database.taxdb_found(),
                 // The walk leaves a found sequence out (`CallReads::found`).
                 loads_found: false,
-                load_texts: database.loads_write_texts(),
+                load_texts: &crate::report::query_bioseq::no_load_texts,
                 found: &found,
             };
             // Without `-parse_deflines`, the generated ids of the batch's input records, in outfmt

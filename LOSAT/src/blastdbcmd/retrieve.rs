@@ -1048,6 +1048,9 @@ pub(crate) struct OutputReads {
     pub(crate) masks: bool,
     /// Letters that `-mask_sequence_with` masks: the FASTA formatter, `%s`.
     pub(crate) masked_letters: bool,
+    /// Taxonomy name database (`taxdb.bti`/`taxdb.btd`): FASTA and Bioseq formatters (`GetBioseq`),
+    /// or `%L`, `%B`, `%K`, `%S`, `%C`, `%N`.
+    pub(crate) taxonomy_names: bool,
 }
 
 impl OutputReads {
@@ -1058,6 +1061,7 @@ impl OutputReads {
         lengths: false,
         masks: false,
         masked_letters: true,
+        taxonomy_names: true,
     };
 
     /// What the request of the `-outfmt` value `given` reads; nothing for a format the request
@@ -1069,6 +1073,7 @@ impl OutputReads {
             lengths: false,
             masks: false,
             masked_letters: false,
+            taxonomy_names: false,
         };
         match requested_output(given) {
             Ok((_, OutputKind::Fasta)) => Self::FASTA,
@@ -1083,6 +1088,7 @@ impl OutputReads {
                     lengths: spec.writes_lengths(),
                     masks: first_mask_specifier(&text).is_some(),
                     masked_letters: spec.writes_letters(),
+                    taxonomy_names: spec.reads_taxonomy_names(),
                 },
                 Err(_) => nothing,
             },

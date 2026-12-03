@@ -2425,3 +2425,187 @@ fn a_logfile_of_a_run_that_its_configuration_load_ends_is_the_run_s_log() {
     }
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn taxonomy_files_refused_on_cli_when_opened_and_allowed_otherwise() {
+    let dir = fresh_dir("tax-cli");
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let tax_src = manifest.join("tests/seqdb/taxdb/good");
+    let tree_src = manifest.join("tests/db_search/taxfilter/taxonomy4blast.sqlite3");
+    let taxdir = dir.join("tax");
+    fs::create_dir_all(&taxdir).unwrap();
+    fs::copy(tax_src.join("taxdb.bti"), taxdir.join("taxdb.bti")).unwrap();
+    fs::copy(tax_src.join("taxdb.btd"), taxdir.join("taxdb.btd")).unwrap();
+    fs::copy(&tree_src, taxdir.join("taxonomy4blast.sqlite3")).unwrap();
+    fs::write(
+        dir.join("n.fa"),
+        b">gnl|x|n1 seq\nACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT\n",
+    )
+    .unwrap();
+    fs::write(dir.join("map.txt"), b"gnl|x|n1 9606\n").unwrap();
+    let mk = run_in(
+        &dir,
+        &[
+            "makeblastdb",
+            "-in",
+            "n.fa",
+            "-dbtype",
+            "nucl",
+            "-out",
+            "n5",
+            "-parse_seqids",
+            "-taxid_map",
+            "map.txt",
+        ],
+        &[],
+    );
+    assert_eq!(mk.status.code(), Some(0));
+
+    let env = [("BLASTDB", taxdir.to_str().unwrap())];
+    // Refused: shadowing cwd taxdb.bti, existing tax/taxdb.btd, and tax/taxonomy4blast.sqlite3.
+    for (args, label) in [
+        (
+            &[
+                "blastn",
+                "-db",
+                "n5",
+                "-query",
+                "n.fa",
+                "-outfmt",
+                "6",
+                "-logfile",
+                "taxdb.bti",
+            ][..],
+            "cwd taxdb.bti shadow",
+        ),
+        (
+            &[
+                "blastn",
+                "-db",
+                "n5",
+                "-query",
+                "n.fa",
+                "-outfmt",
+                "6",
+                "-logfile",
+                "tax/taxdb.btd",
+            ][..],
+            "found taxdb.btd",
+        ),
+        (
+            &[
+                "blastn",
+                "-db",
+                "n5",
+                "-query",
+                "n.fa",
+                "-outfmt",
+                "6",
+                "-taxids",
+                "9606",
+                "-logfile",
+                "tax/taxonomy4blast.sqlite3",
+            ][..],
+            "found taxonomy4blast.sqlite3",
+        ),
+        (
+            &[
+                "blastdbcmd",
+                "-db",
+                "n5",
+                "-taxids",
+                "9606",
+                "-outfmt",
+                "%a",
+                "-logfile",
+                "taxonomy4blast.sqlite3",
+            ][..],
+            "blastdbcmd cwd taxonomy4blast.sqlite3 shadow",
+        ),
+        (
+            &[
+                "blastn",
+                "-subject",
+                "n.fa",
+                "-query",
+                "n.fa",
+                "-outfmt",
+                "6 sseqid sscinames",
+                "-logfile",
+                "tax/taxdb.bti",
+            ][..],
+            "-subject plural taxonomy names",
+        ),
+    ] {
+        let out = run_in(&dir, args, &env);
+        assert_eq!(out.status.code(), Some(1), "{label}: {:?}", out.stderr);
+        assert!(
+            String::from_utf8_lossy(&out.stderr)
+                .contains("that is also an input file read by this run"),
+            "{label}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    assert!(!dir.join("taxdb.bti").exists());
+    assert!(!dir.join("taxonomy4blast.sqlite3").exists());
+
+    // Allowed: outfmt 8 with -logfile taxdb.bti, and blastdbcmd -taxids -outfmt %a with -logfile taxdb.bti.
+    for (args, label) in [
+        (
+            &[
+                "blastn",
+                "-db",
+                "n5",
+                "-query",
+                "n.fa",
+                "-outfmt",
+                "8",
+                "-logfile",
+                "taxdb.bti",
+            ][..],
+            "outfmt 8 allows taxdb.bti",
+        ),
+        (
+            &[
+                "blastdbcmd",
+                "-db",
+                "n5",
+                "-taxids",
+                "9606",
+                "-outfmt",
+                "%a",
+                "-logfile",
+                "taxdb.bti",
+            ][..],
+            "blastdbcmd %a allows taxdb.bti",
+        ),
+        (
+            &[
+                "blastn",
+                "-db",
+                "n5",
+                "-query",
+                "n.fa",
+                "-outfmt",
+                "6",
+                "-taxids",
+                "9606",
+                "-no_taxid_expansion",
+                "-logfile",
+                "taxonomy4blast.sqlite3",
+            ][..],
+            "-no_taxid_expansion allows taxonomy4blast.sqlite3",
+        ),
+    ] {
+        let _ = fs::remove_file(dir.join("taxdb.bti"));
+        let _ = fs::remove_file(dir.join("taxonomy4blast.sqlite3"));
+        let out = run_in(&dir, args, &env);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{label}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    let _ = fs::remove_dir_all(&dir);
+}

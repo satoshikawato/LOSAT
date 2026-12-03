@@ -10625,7 +10625,7 @@ fn resolve_seen_queries(
         // A next or saved PSSM reads a found sequence after the round's report (X7-2d); `shows`
         // is then false.
         loads_found: psi_reads,
-        load_texts: true,
+        load_texts: &crate::report::query_bioseq::yes_load_texts,
         // `-parse_deflines` ids only: the generated ids are `report_prep`'s.
         found: crate::report::query_bioseq::NOT_COMPARED,
     };

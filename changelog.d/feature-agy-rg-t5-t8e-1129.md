@@ -10,6 +10,10 @@
   stream` only where that write fails too. When the reader of a pipe closes it while the run goes on (`| head`), the
   run meets the closed pipe at the first of NCBI's writes after the close; a short report could reach the pipe whole
   in one write before and end with status 0.
+- A query's large outfmt 8, 9 or 12 document (search programs and blast_formatter) is now handed to the output as it
+  is written instead of being held whole: in a tblastx run whose one query writes 238 MB of outfmt 8 or 547 MB of
+  outfmt 12, the peak memory falls from 322 MiB to 112 MiB (35 %) and from 615 MiB to 115 MiB (19 %); blast_formatter
+  writing the same reports falls from 972 MiB to 520 MiB (53 %) and from 1,040 MiB to 519 MiB (50 %).
 - With `-export_search_strategy`, a report that cannot be written (standard output or `-out` on a full device) leaves
   the strategy file as NCBI does: empty where NCBI's first write of the report fails before its first request, and
   without the requests of the batches after the batch whose report failed.

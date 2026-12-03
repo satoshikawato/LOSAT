@@ -82,9 +82,16 @@ lines (some records carry a second one) stay as they are, the taxids come from t
   `lcl|myprot` with the letters of `ldp`'s first record. `ldo_short.faa`: the first 40 letters of `qp1`, then the
   letters of ../taxfilter/q.faa, so that `-query_loc 50-140` drops the first record (which keeps `Query_1`);
   `ldo_short.fna` and `ldo_shortx.fna`: the first 120 letters of glob1 (of qp1 back-translated), then
-  ../taxfilter/q.fna, for `-query_loc 150-420`. `ldo_my.asn`: ../../fixtures/pssm/q1_tfp.asn.gz with the query's
-  local id `Query_1` changed to `myprot` (the PSSM of the globin of ../taxfilter/q.faa). `make_multidb.py
-  --loadord3-only MAKEBLASTDB` builds only these (the databases before keep their dates).
+  ../taxfilter/q.fna, for `-query_loc 150-420`; `ldo_later.faa` and `ldo_later.fna` (line RG item X7-2a-2): the
+  records of `ldo_short.faa` and `ldo_short.fna` in the other order, so that with BATCH_SIZE=1 and outfmt 5 the scope
+  of the first batch finds `lcl|Query_2` of `ldq2` (`ldq2n`) as a later batch's query; `ldo_found.fna` (review 1 of
+  X7-2a-2, B1): the letters of `ldgn` as `gi|1|ref|NP_000002.1|`, which the scope of its batch finds for `ldgn`'s
+  `gi|1|ref|NM_000002.1|` with `-parse_deflines`, then as `ref|XM_999999.1|`, which it does not, and `ldo_found1.fna`
+  its first record alone, `ldo_found2.fna` (review 1 of X7-2a-2, the open probe) its two records in the other order, so
+  that with BATCH_SIZE=1 the holder is a later batch's query. `ldo_my.asn`:
+  ../../fixtures/pssm/q1_tfp.asn.gz with the query's local id `Query_1` changed to `myprot` (the PSSM of the globin of
+  ../taxfilter/q.faa). `make_multidb.py --loadord3-only MAKEBLASTDB` builds only these (the databases before keep
+  their dates).
 - Review 3 of line DBID loadord (DECISIONS 60 (10)): version 5, `-parse_seqids`, taxid 9606, the letters of `ldp`'s
   first record, the stopping accessions beside it in one batch: `ldr` (`ldrn`) `ref|NP_000001.1|` (`NM_`, packed 1,
   before `ldp`'s 2), `lds` (`ldsn`) `ref|NP_000003.1|` (packed 3, after it), and `ldi` (`ldin`)
@@ -445,7 +452,8 @@ def make_loadord2(binary):
 
 def make_loadord3(binary):
     """Builds ldq2, ldx, ldd, ldmy and the nucleotide ldq2n, ldxn, lddn, the queries ldo_short.faa, ldo_short.fna and
-    ldo_shortx.fna, and the PSSM ldo_my.asn (review 2 of line DBID loadord)."""
+    ldo_shortx.fna, and the PSSM ldo_my.asn (review 2 of line DBID loadord), and the queries ldo_later.faa,
+    ldo_later.fna, ldo_found.fna, ldo_found1.fna and ldo_found2.fna (line RG item X7-2a-2)."""
     import gzip
     rng = random.Random(20261116 + 3)
 
@@ -484,6 +492,14 @@ def make_loadord3(binary):
                             (">ldo_g the letters of taxfilter/q.fna", globin_x)])
     write("ldo_shortx.fna", [(">ldo_s the first 120 letters of qp1 back-translated", qp1_x[:120]),
                              (">ldo_g the letters of taxfilter/q.fna", globin_x)])
+    write("ldo_later.faa", [(">ldo_g the letters of taxfilter/q.faa", globin),
+                            (">ldo_s the first 40 letters of qp1", qp1[:40])])
+    write("ldo_later.fna", [(">ldo_g the letters of taxfilter/q.fna", globin_x),
+                            (">ldo_s the first 120 letters of glob1", glob1[:120])])
+    found = (">gi|1|ref|NP_000002.1| query as the holder", globin_x)
+    write("ldo_found.fna", [found, (">ref|XM_999999.1| the other query", globin_x)])
+    write("ldo_found1.fna", [found])
+    write("ldo_found2.fna", [(">ref|XM_999999.1| the other query", globin_x), found])
     with gzip.open(os.path.join(os.path.dirname(os.path.dirname(HERE)), "fixtures", "pssm", "q1_tfp.asn.gz"), "rt") as f:
         pssm = f.read()
     assert pssm.count('local str "Query_1"') == 1

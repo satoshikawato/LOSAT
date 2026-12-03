@@ -283,7 +283,7 @@ fn the_prefetch_looks_up_the_reported_sequences_once_per_run() {
 #[test]
 fn the_sequences_a_query_hides_are_taken_by_ordinal_id_before_the_ranks() {
     use crate::blastinput::fasta_reader::believed::BelievedIds;
-    use crate::report::query_bioseq::{QueryBioseqs, QueryRecordRef};
+    use crate::report::query_bioseq::{FoundShown, QueryRecordRef};
     let id = crate::seqid::parse::parse_ids(b"gb|AAQ00001.1|", 0, &mut |_| {})
         .unwrap()
         .into_iter()
@@ -301,7 +301,7 @@ fn the_sequences_a_query_hides_are_taken_by_ordinal_id_before_the_ranks() {
             length: 10,
         })
     };
-    let mut seen = QueryBioseqs::default();
+    let mut seen = FoundShown::default();
     let keys = crate::seqid::relation::ReportedKeys {
         own: keys,
         ..Default::default()

@@ -337,7 +337,7 @@ fn a_range_cuts_the_records_and_skips_the_short_ones() {
     // whole letters between `a` and `c` (`scope_records`; line WQA D10 round 6).
     let order: Vec<(usize, Option<usize>)> = scope_records(&batches[0])
         .into_iter()
-        .map(|(_, length, place)| (length, place))
+        .map(|(record, place)| (record.length, place))
         .collect();
     assert_eq!(order, [(10, Some(0)), (3, None), (8, Some(1))]);
 }

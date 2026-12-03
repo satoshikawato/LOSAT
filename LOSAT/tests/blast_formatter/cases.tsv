@@ -1656,6 +1656,31 @@ kbx73_bp_xq_pd_3	-archive in/kbx73_bp_xq.asn -parse_deflines -outfmt 3
 kbx73_bp_xq_np_0	-archive in/kbx73_bp_xq.asn -outfmt 0
 kbx73_bp_xq_np_3	-archive in/kbx73_bp_xq.asn -outfmt 3
 kbx73_bp_t6w_pd_0	-archive in/kbx73_bp_t6w.asn -parse_deflines -outfmt 0
+# Rows from u1d_rp_i_0 on (line DBID item U1d, 2026-12-01): NCBI BLAST+ 2.17.0, the official release build on the local machine, every NCBI run under unshare -rn: a query record repeated exactly (-parse_deflines, ../db_search/q1c/u1d_i_*.faa|fna: the same defline and letters twice; u1d_i3_dl.faa: the repeat after another record) in one archive, whose request holds two equal query Bioseqs; NCBI's scope finds the first for both (rc 0), where LOSAT refused the archive. in/u1d_rp_i.asn, in/u1d_rt_i.asn: rpsblast and rpstblastn -parse_deflines -db in/rps/rps_mini -outfmt 11 (a full copy of rps_mini with its .aux, .loo, .rps and .freq under that path); in/u1d_dl_i.asn, in/u1d_dl_i3.asn: deltablast -parse_deflines -db ../db_search/delta/dbs -rpsdb ../db_search/delta/deltatest -outfmt 11 (rpstblastn's pairwise report stays LOSAT's refusal of a translated search).
+u1d_rp_i_0	-archive in/u1d_rp_i.asn -outfmt 0
+u1d_rp_i_6c	-archive in/u1d_rp_i.asn -outfmt '6 qseqid qacc qlen qseq sseqid evalue bitscore qstart qend qcovs qcovhsp'
+u1d_rt_i_6c	-archive in/u1d_rt_i.asn -outfmt '6 qseqid qacc qlen qseq sseqid evalue bitscore qstart qend qcovs qcovhsp'
+u1d_dl_i_0	-archive in/u1d_dl_i.asn -outfmt 0
+u1d_dl_i_5	-archive in/u1d_dl_i.asn -outfmt 5
+u1d_dl_i_6c	-archive in/u1d_dl_i.asn -outfmt '6 qseqid qacc qlen qseq sseqid evalue bitscore qstart qend qcovs qcovhsp'
+u1d_dl_i3_0	-archive in/u1d_dl_i3.asn -outfmt 0
+u1d_dl_i3_6c	-archive in/u1d_dl_i3.asn -outfmt '6 qseqid qacc qlen qseq sseqid evalue bitscore qstart qend qcovs qcovhsp'
+# Rows from u1d_bn_i_db_17 on (line DBID item U1d, review R3 F2, 2026-12-02): NCBI BLAST+ 2.17.0 on ws (archives by ncbi-official-2.17.0 blastn -parse_deflines -outfmt 11, blast_formatter by env_blast, every run twice identical under unshare -rn with empty NCBI_CONFIG_PATH and BLAST_USAGE_REPORT=false): blastn archives with an exact repeated query record (../db_search/q1c/u1d_i_bn.fna and u1d_i3_bn.fna against -db ../db_search/nslice, u1d_i3_bn.fna with BATCH_SIZE=1, and both against -subject ../db_search/nslice.fna) formatted as SAM (-outfmt 17 and '17 SR') and organism report (-outfmt 18); LOSAT refused these repeat archives in outfmt 17/18 before U1d.
+u1d_bn_i_db_17	-archive in/u1d_bn_i_db.asn -outfmt 17
+u1d_bn_i_db_17_sr	-archive in/u1d_bn_i_db.asn -outfmt '17 SR'
+u1d_bn_i_db_18	-archive in/u1d_bn_i_db.asn -outfmt 18
+u1d_bn_i3_db_17	-archive in/u1d_bn_i3_db.asn -outfmt 17
+u1d_bn_i3_db_17_sr	-archive in/u1d_bn_i3_db.asn -outfmt '17 SR'
+u1d_bn_i3_db_18	-archive in/u1d_bn_i3_db.asn -outfmt 18
+u1d_bn_i3_db_b1_17	-archive in/u1d_bn_i3_db_b1.asn -outfmt 17
+u1d_bn_i3_db_b1_17_sr	-archive in/u1d_bn_i3_db_b1.asn -outfmt '17 SR'
+u1d_bn_i3_db_b1_18	-archive in/u1d_bn_i3_db_b1.asn -outfmt 18
+u1d_bn_i_subj_17	-archive in/u1d_bn_i_subj.asn -outfmt 17
+u1d_bn_i_subj_17_sr	-archive in/u1d_bn_i_subj.asn -outfmt '17 SR'
+u1d_bn_i_subj_18	-archive in/u1d_bn_i_subj.asn -outfmt 18
+u1d_bn_i3_subj_17	-archive in/u1d_bn_i3_subj.asn -outfmt 17
+u1d_bn_i3_subj_17_sr	-archive in/u1d_bn_i3_subj.asn -outfmt '17 SR'
+u1d_bn_i3_subj_18	-archive in/u1d_bn_i3_subj.asn -outfmt 18
 # Rows from nest_pw_default_db on (line WQA item D51, 2026-12-01/02): archives whose query Bioseq-set holds more Bioseqs than top-level entries. NCBI BLAST+ 2.17.0 blast_formatter, the official release build (md5 64db907ecd46a0b7e2743d4682e84c27), every NCBI run under unshare -cn, by web-qa-20261119/fix-d51/e/freeze.py. New inputs: in/nest_db.asn (the two queries of in/db.asn in one `set { seq-set { .. } }`, by web-qa-20261119/fix-d51/ev/mkshapes.py in NCBI's ASN.1 text writer indentation and hex-wrapping layout, shape all_d1), in/nest_mask_n.asn (the two queries of in/mask_n.asn, only Query_1 masked, in one `set { seq-set { .. } }`, shape all_d1), in/qmask2.fa (qm1 of in/qmask.fa and qm3, a query whose letters 51-110 are a dinucleotide repeat that dust masks), in/mask_n2.asn (blastn -query in/qmask2.fa -subject in/smask.fa -outfmt 11 of NCBI's search program: a DUST mask on each query) and in/nest_mask_n2.asn (its all_d1). NCBI crashes on every nested archive (SIGSEGV, exit status 139, nothing written) and completes the flat ones. The rows nest_*: PD-LOSAT-NCBI-DEFECTS approved exception 41 (Owner 2026-12-01 21:41 JST 「Q-D51=A」 and 2026-12-01 23:11 JST 「すべて推奨通り」 for Q-D51M=A): for unmasked archives (nest_*_db, nest_of13_out_ext, nest_of14_out_ext) and partially masked archives whose masked queries do not outnumber the top-level entries (nest_*_mask_n, nest_of13_mask_n_out_ext, nest_of14_mask_n_out_ext), LOSAT writes the flat archive's bytes at -outfmt 0 to 18 and 20 (at 17, with the nested archive's name in the @PG CL: tag; tests/masker_fixtures.rs NESTED_QUERY_ROWS). The rows refused_nest_mask_n2_*: masks that name more queries (2) than the top-level entries (1), which LOSAT refuses (REFUSED_ROWS, NESTED_MASKED_ROWS, rule 3).
 nest_pw_default_db	-archive in/nest_db.asn
 nest_qa1_db	-archive in/nest_db.asn -outfmt 1

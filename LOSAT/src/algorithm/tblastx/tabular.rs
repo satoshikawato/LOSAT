@@ -354,6 +354,13 @@ pub(super) fn write_tblastx_tabular(
                 i32::try_from(searched_length)?,
                 i32::try_from(query_length)?,
             );
+            // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:839-842
+            // Whether the rows' reads of the subject's definition line post for the bytes of its
+            // title that NCBI replaces (`TabularWriter::title_posts`): the subject's gate, taken
+            // once for its rows.
+            let row_title_posts = warnings.as_deref().is_some_and(|warnings| {
+                table.title_posts(&subject, warnings.title_decodes(), s_idx as u32)
+            });
             for &hsp_index in group {
                 let hsp = &hits[hsp_index];
                 let hit = &hsp.hit;
@@ -396,6 +403,11 @@ pub(super) fn write_tblastx_tabular(
                             warnings.end_run();
                         }
                     }));
+                }
+                // The row's read of the subject's definition line posts
+                // (`QueryWarnings::title_read`), before the texts of the row's lookups.
+                if let (true, Some(warnings)) = (row_title_posts, warnings.as_deref_mut()) {
+                    warnings.title_read(hit.s_idx, &mut *writer)?;
                 }
                 // The texts of the row's lookups of the taxonomy database (`x_SetTaxInfoAll`,
                 // `x_SetTaxInfo`) follow the rows before it.

@@ -29,7 +29,7 @@ use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::{
     x_bp_build_compressed_lookup, x_bp_build_compressed_lookup_of, x_bpclut_on, XCompressedLookup,
     XFlatCompressedLookup, X_BLASTP, X_BLASTP_MATRIX,
 };
-use crate::algorithm::tblastx::lookup::compressed::{BanksFilled, BlastCompressedAaLookupTable};
+use crate::algorithm::tblastx::lookup::compressed::BlastCompressedAaLookupTable;
 use crate::algorithm::tblastx::lookup::{
     x_bp_build_ncbi_lookup, x_bp_build_ncbi_lookup_as, BackboneCell16, BlastAaLookupTable,
     QueryContext, TableWords, XBpLookup,
@@ -1623,42 +1623,31 @@ fn blastp_context_lookup_bounds(contexts: &[QueryContext]) -> BlastpContextLooku
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:206-213
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/split_query_aux_priv.cpp:192-201
-// The compressed lookup tables that NCBI builds for the queries of this search, as ranges of
-// `locations` (the lookup segments of the queries in query order): one for each query batch
-// (`query_batch_size`: GetQueryBatchSize's 10000 letters, or the environment variable
-// BATCH_SIZE) that NCBI does not split, none for a split batch, and one for each query chunk
-// of a split batch, which is a search of its own here (`search_split_query_batches`,
-// `query_chunk`) whose queries make that one table. `locations` keeps the segments of those
-// tables' queries only (`CallTableWords`), which the ranges then cover in order.
-fn ncbi_compressed_lookup_tables(
+// The lookup segments of the compressed table's queries (`locations`, the lookup segments of the
+// queries in query order): a query chunk's call (`query_chunk`, a search of its own here,
+// `search_split_query_batches`) keeps them all, another call those of the queries of the batches
+// that NCBI does not split (`CallTableWords`). One table holds the words of all those batches
+// where NCBI builds one for each batch, which bounded only its overflow banks; LOSAT takes as many
+// banks as the words need (approved exception Q-BANK, `compressed_list_get_new_cell`).
+fn call_table_segments(
     args: &ResolvedBlastpArgs,
     query_batches: &[seq_range::RangedBatch],
     query_lengths: &[usize],
     contexts: &[QueryContext],
     locations: &mut Vec<(i32, i32)>,
     query_chunk: bool,
-) -> Result<Vec<std::ops::Range<usize>>> {
-    if query_chunk {
-        return Ok(vec![0..locations.len()]);
+) -> Result<()> {
+    if !query_chunk {
+        CallTableWords::of(args, query_batches, query_lengths, false)?
+            .words()
+            .keep_segments(locations, contexts);
     }
-    CallTableWords::of(args, query_batches, query_lengths, false)?
-        .words()
-        .keep_segments(locations, contexts);
-    // The first lookup segment of query `q_idx` or of a query after it.
-    let first_segment = |q_idx: usize| {
-        let context = contexts.partition_point(|context| (context.q_idx as usize) < q_idx);
-        contexts.get(context).map_or(locations.len(), |context| {
-            locations.partition_point(|&(left, _)| left < context.frame_base)
-        })
-    };
-    Ok(ncbi_table_batches(args, query_batches, query_lengths)?
-        .map(|searched| first_segment(searched.start)..first_segment(searched.end))
-        .collect())
+    Ok(())
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/split_query_aux_priv.cpp:192-201
 /// The searched queries of each query batch that has a table of its own in
-/// `ncbi_compressed_lookup_tables` (a call of the search, not a query chunk's), in order: a
+/// `call_table_segments` (a call of the search, not a query chunk's), in order: a
 /// batch with searched queries that NCBI does not split (`split_steps::splits_batches`: an
 /// ungapped search splits none, `search_split_query_batches`).
 fn ncbi_table_batches<'a>(
@@ -1686,7 +1675,7 @@ fn ncbi_table_batches<'a>(
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:219-283
 /// The queries whose words the lookup table of a call holds (`TableWords`), for either table
 /// (`call_setup::call_lookup`; the build of a block's table ahead of the block,
-/// `x_lookup_ahead.rs`; the compressed table's segments, `ncbi_compressed_lookup_tables`): a query
+/// `x_lookup_ahead.rs`; the compressed table's segments, `call_table_segments`): a query
 /// chunk's call (`query_chunk`) all of its queries', its one table; another call those of the
 /// searched queries of each batch that has a table of NCBI's own (`ncbi_table_batches`), all where
 /// no searched batch is split. NCBI builds no table for a batch that it splits and searches only
@@ -1739,41 +1728,6 @@ impl CallTableWords {
                 .binary_search_by_key(&searched.start, |table| table.start)
                 .is_ok()
         })
-    }
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:759-768
-// NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:257-276
-/// LOSAT's refusal of a compressed table whose words fill NCBI's overflow banks, past which NCBI
-/// writes and corrupts its heap: `filled` is the first of NCBI's tables that fills them
-/// (`ncbi_compressed_lookup_tables`, the builders' `BanksFilled`). NCBI builds each batch's table in
-/// the batch's search, after it has printed the reports of the batches before, so the refusal is
-/// that batch's (`split_steps::batch_failure`, of its first searched query). A query chunk's call
-/// has its batch's chunk as its one table: its refusal names the call's first query, and
-/// `search_split_query_batches` makes it its batch's. Cold: only a refused build comes here.
-#[cold]
-#[inline(never)]
-fn banks_filled_refusal(
-    args: &ResolvedBlastpArgs,
-    query_batches: &[seq_range::RangedBatch],
-    query_lengths: &[usize],
-    query_chunk: bool,
-    filled: BanksFilled,
-) -> anyhow::Error {
-    let refusal = anyhow::anyhow!(
-        "-threshold {} with the compressed lookup table of -word_size {} is not supported by LOSAT's BLASTP: the neighboring words of a query batch fill NCBI BLAST+'s 1024 overflow banks, past which NCBI BLAST+ 2.17.0 writes and corrupts its heap",
-        args.threshold,
-        args.word_size
-    );
-    if query_chunk {
-        return split_steps::batch_failure(args, 0, refusal);
-    }
-    match ncbi_table_batches(args, query_batches, query_lengths)
-        .map(|mut batches| batches.nth(filled.0))
-    {
-        Ok(Some(searched)) => split_steps::batch_failure(args, searched.start, refusal),
-        // The tables are those batches' (`ncbi_compressed_lookup_tables` made them).
-        _ => refusal,
     }
 }
 
@@ -7277,7 +7231,6 @@ fn search(
                     &query_input,
                     batch_size,
                     &blocks,
-                    true,
                     pool,
                 )
                 .filter(|(blocks, _)| blocks.len() > 1) else {
@@ -7587,8 +7540,7 @@ fn search(
             // messages; so do LOSAT's refusals of a step where NCBI's search of the batch stops or
             // never ends or crashes (`redo_run::sw_endless`, `redo_run::sw_batch_failed` where the
             // batch's first query holds a redone match, a query chunk split again or without a
-            // query in `search_split_query_batches`, a compressed table that fills NCBI's overflow
-            // banks, `banks_filled_refusal`), as TBLASTX's and TBLASTN's
+            // query in `search_split_query_batches`), as TBLASTX's and TBLASTN's
             // (`blastinput::app::ErrorAfterBatchReports`). LOSAT searches all batches together: the
             // batches before are searched again alone. A failure that the first search meets
             // before its redo (unified P-values refused for a batch,
@@ -7987,17 +7939,13 @@ fn x_batch_blocks(
 // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:215-219
 // EXPERIMENT (LOSAT_X_BPQBLOCK): the blocks of the preliminary stage of the search of all queries
 // (`run_call`'s `x_blocks`): the blocks of whole batches of `x_batch_blocks`, closed on their words
-// on the search's pool (`x_word_blocks`, which leaves a compressed table that could fill NCBI's
-// overflow banks to the one table of all queries, where the refusal is made), where there is more
-// than one. Any report: the blocks write nothing, and the hit lists of all queries are joined
-// before the redo and the reports, so the reports, their order and every error after the set-up
-// are those of one table. The set-up's errors and refusals come before the first block: the call
-// of all queries makes them, but it builds no table, so a refusal of a table's build (a compressed
-// table that fills NCBI's overflow banks) cannot come first in a block only because
-// `x_word_blocks` plans no blocks wherever a batch's table could fill them. A split batch's chunks
-// are searched after the blocks, in the call of all queries, as without blocks
-// (`search_split_query_batches`), so the refusal of a chunk's table comes where it comes without
-// blocks and the plan does not test the chunks (`x_word_blocks`' `chunks_in_blocks`). Only blastp:
+// on the search's pool (`x_word_blocks`), where there is more than one. Any report: the blocks
+// write nothing, and the hit lists of all queries are joined before the redo and the reports, so
+// the reports, their order and every error after the set-up are those of one table. The set-up's
+// errors and refusals come before the first block: the call of all queries makes them, and a
+// table's build refuses nothing (a compressed table takes as many overflow banks as its words
+// need: approved exception Q-BANK). A split batch's chunks are searched after the blocks, in the
+// call of all queries, as without blocks (`search_split_query_batches`). Only blastp:
 // psiblast searches one query per batch (its `-in_pssm`, `-sum_stats` and rounds), and rpsblast
 // scans with the database's table.
 // No NCBI counterpart: chooses LOSAT's blocks; it does not change any value NCBI computes.
@@ -8026,7 +7974,7 @@ fn x_prelim_block_plan(
         return (blocks.len() > 1).then_some(blocks);
     }
     let blocks = x_batch_blocks(args, queries, &query_batches)?;
-    let (blocks, _) = x_word_blocks(args, queries, query_input, batch_size, &blocks, false, pool)?;
+    let (blocks, _) = x_word_blocks(args, queries, query_input, batch_size, &blocks, pool)?;
     (blocks.len() > 1).then_some(blocks)
 }
 
@@ -8056,11 +8004,7 @@ fn x_block_input(
 // the cause, after the rows of the blocks before:
 // - the diagonal table of all queries (`check_diag_table_window` in `call_setup::scan_shape`, with
 //   the concatenated length of all queries; a block's is shorter);
-// - the split of a long query batch (the refusals of `search_split_query_batches`);
-// - with the compressed lookup table, a table of one of NCBI's query batches (or of a query
-//   chunk of a split batch) that fills NCBI's overflow banks: `x_word_blocks`, which the block
-//   search tests on its pool before the first block (and leaves the search to the reference path
-//   when it fails).
+// - the split of a long query batch (the refusals of `search_split_query_batches`).
 // A search that passes them is refused by none of them in any block either: a block's batches are
 // those of the whole input (`x_query_blocks.rs`).
 // No NCBI counterpart: chooses LOSAT's path; it does not change any value NCBI computes.
@@ -8111,24 +8055,12 @@ fn x_block_search_refuses_nothing(
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:206-215
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/traceback_stage.cpp:208-211
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_aalookup.h:189,221-231
-// EXPERIMENT (LOSAT_X_BPQBLOCK): the last check of `x_block_search_refuses_nothing`, made on the
-// search's pool before the first block, and the blocks' ends. With the compressed lookup table:
-// - whether no table of one of NCBI's query batches can fill NCBI's overflow banks
-//   (`try_build_blosum62_compressed_lookup`). A table takes at most a quarter of its words as
-//   overflow cells, and a batch's table has no more words than the batch's offsets add
-//   (`CompressedWordCount`): a batch whose words are at most four times the banks' cells cannot
-//   fill them; a batch with more leaves the search to the reference path (`None`), which tests the
-//   batch exactly. A batch that NCBI splits has no table and no block's table holds its words, but
-//   each of its query chunks has a table (`search_split_query_batches`), whose words are at most
-//   those of the chunk's letters. Where the chunks run decides whether they are tested here
-//   (`chunks_in_blocks`): in the block search (`x_query_block_plan`) a block is a whole call, its
-//   split batches' chunks are searched in it, and a chunk's refusal there would leave out the
-//   reports of the block's batches before it, so each chunk is tested as a batch is (a chunk that
-//   could fill the banks leaves the search to the search of all queries); in the preliminary-stage
-//   plan (`x_prelim_block_plan`) the chunks are searched after the blocks, in the call of all
-//   queries, where a chunk's refusal comes after the reports of the batches before it, so the
-//   chunks' builds test their own tables and the plan does not count their words.
-// - the blocks closed also on their words (`x_query_blocks`). NCBI builds the table of one batch,
+// EXPERIMENT (LOSAT_X_BPQBLOCK): the blocks' ends, found on the search's pool before the first
+// block. With the compressed lookup table the blocks are closed also on their words
+// (`x_query_blocks`; a batch's table has no more words than the batch's offsets add,
+// `CompressedWordCount`, and takes as many overflow banks as they need: approved exception
+// Q-BANK). A batch that NCBI splits has no table, and no block's table holds its words; each of
+// its query chunks has a table of its own (`search_split_query_batches`). NCBI builds the table of one batch,
 //   searches the batch and frees the table before the next batch (above), so its largest table is
 //   that of the batch with the most words (of those it does not split, which have no table:
 //   `CallTableWords`): a backbone cell has slots for four offsets whatever the
@@ -8157,10 +8089,8 @@ fn x_word_blocks(
     query_input: &seq_range::QueryInput,
     batch_size: u32,
     blocks: &[std::ops::Range<usize>],
-    chunks_in_blocks: bool,
     pool: &crate::utils::threading::SearchPool<'_>,
 ) -> Option<(Vec<std::ops::Range<usize>>, Vec<u64>)> {
-    use crate::algorithm::blastp::protein_query_split::split_protein_batch;
     use crate::algorithm::tblastx::lookup::compressed::{
         CompressedWordCount, COMPRESSED_HITS_PER_BACKBONE_CELL,
     };
@@ -8180,12 +8110,8 @@ fn x_word_blocks(
     let query_batches = query_input.batches(batch_size);
     let lengths: Vec<usize> = queries.iter().map(|record| record.seq().len()).collect();
     // A batch that NCBI splits has no table, and no block's table holds its words
-    // (`CallTableWords`): it counts no word. In the block search each of its chunks is tested
-    // (the chunks of `split_protein_batch` with the sizes that `CallTableWords::of` read; a
-    // chunk's letters are pieces of the batch's queries, `split_steps::chunk_parts`); in the
-    // preliminary-stage plan none is (above).
+    // (`CallTableWords`): it counts no word.
     let tabled = CallTableWords::of(args, &query_batches, &lengths, false).ok()?;
-    let sizes = protein_query_split_sizes(10000).ok()?;
     // The words of all letters of the queries: the lookup query
     // (`encode_protein_query_frame_with_seg`) has the same letters, and its lookup segments
     // (`build_lookup_segments_for_context`) leave out those that SEG or `-lcase_masking` mask, so
@@ -8196,30 +8122,16 @@ fn x_word_blocks(
         &query.aa_seq[1..query.aa_seq.len() - 1]
     }
     let words = |searched: &std::ops::Range<usize>| {
-        let held = tabled.holds_batch(searched);
-        if !held && !chunks_in_blocks {
-            return Some(0);
+        if !tabled.holds_batch(searched) {
+            return 0;
         }
         let encoded: Vec<EncodedProtein> = queries[searched.clone()]
             .iter()
             .map(|record| encode_protein_sequence(record.seq()))
             .collect();
-        if held {
-            return counter.batch_words(&mut encoded.iter().map(letters));
-        }
-        for chunk in split_protein_batch(&lengths[searched.clone()], sizes)? {
-            counter.batch_words(
-                &mut chunk
-                    .queries
-                    .iter()
-                    .map(|part| &letters(&encoded[part.query])[part.from..part.to]),
-            )?;
-        }
-        Some(0)
+        counter.batch_words(&mut encoded.iter().map(letters))
     };
-    let batch_words: Vec<u64> = x_each_batch_on(&query_batches, pool, &words)
-        .into_iter()
-        .collect::<Option<_>>()?;
+    let batch_words: Vec<u64> = x_each_batch_on(&query_batches, pool, &words);
     let most = (COMPRESSED_HITS_PER_BACKBONE_CELL as u64)
         .saturating_mul(counter.backbone_cells())
         .saturating_add(batch_words.iter().copied().max().unwrap_or(0));
@@ -9676,10 +9588,10 @@ fn search_split_query_batches(
             // longer than a chunk, a query whose second chunk is all X, an empty database and one
             // without its sequence file, 28 cases equal to NCBI). Such an error would write no
             // reader messages of its batch, and the reports of the batches before it would be
-            // missing. A stop of the chunk's own search (its table fills NCBI's overflow banks,
-            // `banks_filled_refusal`, which names the chunk's call's first query) is the batch's:
-            // NCBI builds the chunk's table in the batch's search, after the reports of the
-            // batches before.
+            // missing. A stop of the chunk's own search that is a batch's
+            // (`ErrorAfterBatchReports`, naming the chunk's call's first query) is the batch's:
+            // NCBI searches the chunk in the batch's search, after the reports of the batches
+            // before.
             if let Err(error) = searched {
                 if error.is::<crate::blastinput::app::ErrorAfterBatchReports>() {
                     let refusal = crate::blastinput::app::ErrorAfterBatchReports::held(error);
@@ -10024,11 +9936,10 @@ fn blastp_compressed_lookup(
             x_for,
         );
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1292
-    // One table for the query batches that have tables of NCBI's (`ncbi_compressed_lookup_tables`,
-    // which keeps their lookup segments only), which only bound the overflow cells. With
-    // LOSAT_X_BPQBLOCK the queries are a block of whole batches, and `query_batches` are the
-    // block's batches of the whole input, as ranges of the block's lookup segments.
-    let ncbi_tables = ncbi_compressed_lookup_tables(
+    // One table for the query batches that have tables of NCBI's (`call_table_segments`, which
+    // keeps their lookup segments only). With LOSAT_X_BPQBLOCK the queries are a block of whole
+    // batches, and `query_batches` are the block's batches of the whole input.
+    call_table_segments(
         args,
         query_batches,
         query_lengths,
@@ -10037,22 +9948,18 @@ fn blastp_compressed_lookup(
         query_chunk,
     )?;
     // EXPERIMENT (LOSAT_X_BPCLUT; BPCLUT is a strict-set switch): the same table built
-    // flat, each cell's hits in one slice in NCBI's scan order, with the same refusal
-    // (lookup/x_clut_direct.rs), by the search's pool when it has more than one thread
-    // (lookup/x_clut_par.rs); without the switch `try_build_blosum62_compressed_lookup`.
+    // flat, each cell's hits in one slice in NCBI's scan order (lookup/x_clut_direct.rs), by
+    // the search's pool when it has more than one thread (lookup/x_clut_par.rs); without the
+    // switch `try_build_blosum62_compressed_lookup`.
     let lookup = x_bp_build_compressed_lookup(
         args.word_size,
         crate::core::blast_util::ncbi_int4_from_double(100.0 * args.threshold),
         &query,
         &locations,
-        &ncbi_tables,
         blastp_parallel_pool,
         x_flat.build_args(x_appends),
     )
-    .context("failed to build NCBI compressed amino-acid lookup table")?
-    .map_err(|filled| {
-        banks_filled_refusal(args, query_batches, query_lengths, query_chunk, filled)
-    })?;
+    .context("failed to build NCBI compressed amino-acid lookup table")?;
     let lookup = match lookup {
         XCompressedLookup::Reference(lookup) => {
             // The flat build declined (a backbone past its stripes): the reference builder ran.
@@ -10074,11 +9981,10 @@ fn blastp_compressed_lookup(
 /// [`blastp_compressed_lookup`] of a matrix other than BLOSUM62 (items SC2b, SC2d-2): the contexts
 /// with the Karlin blocks of the matrix's scores (`XLookupFlat::lookup_query`:
 /// `prepare_matrix_lookup_query_for_word_size`, on the search's pool where it has more than one
-/// thread), NCBI's tables of the query batches (`ncbi_compressed_lookup_tables`) and the compressed
+/// thread), the lookup segments of NCBI's tables of the query batches (`call_table_segments`) and the compressed
 /// table of the matrix's words (`x_bp_build_compressed_lookup_of`: the flat table, by the search's
 /// pool where it has more than one thread, on the spare vectors of `x_for` as BLOSUM62's; the
-/// reference one where the flat builders decline or with `LOSAT_X_BPCLUT=0`), with the refusals of
-/// the BLOSUM62 table. `x_appends` goes to the build as BLOSUM62's (only BLOSUM62's serial builder
+/// reference one where the flat builders decline or with `LOSAT_X_BPCLUT=0`). `x_appends` goes to the build as BLOSUM62's (only BLOSUM62's serial builder
 /// reserves it, `x_build_flat_in_pool`).
 #[inline(never)]
 fn blastp_matrix_compressed_lookup(
@@ -10099,7 +10005,7 @@ fn blastp_matrix_compressed_lookup(
             blastp_parallel_pool,
             x_for,
         );
-    let ncbi_tables = ncbi_compressed_lookup_tables(
+    call_table_segments(
         args,
         query_batches,
         query_lengths,
@@ -10113,7 +10019,6 @@ fn blastp_matrix_compressed_lookup(
         crate::core::blast_util::ncbi_int4_from_double(100.0 * args.threshold),
         &query,
         &locations,
-        &ncbi_tables,
         blastp_parallel_pool,
         x_flat.build_args(x_appends),
     )
@@ -10122,9 +10027,6 @@ fn blastp_matrix_compressed_lookup(
             "-word_size {} (the compressed lookup table) is not supported by LOSAT's BLASTP",
             args.word_size
         )
-    })?
-    .map_err(|filled| {
-        banks_filled_refusal(args, query_batches, query_lengths, query_chunk, filled)
     })?;
     let lookup = match lookup {
         XCompressedLookup::Reference(lookup) => {

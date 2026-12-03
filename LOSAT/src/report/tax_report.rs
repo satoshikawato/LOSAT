@@ -1140,7 +1140,10 @@ impl TaxReport {
             }
             diagnostics.flush()?;
         }
-        let mut write_lookup = |taxid: i32, out: &mut crate::cli::NcbiOstream<'_>| -> Result<()> {
+        let write_lookup = |taxid: i32,
+                            out: &mut crate::cli::NcbiOstream<'_>,
+                            diagnostics: &mut dyn Write|
+         -> Result<()> {
             let text = lookups.messages(taxid, !self.wrote_first.replace(true));
             if !text.is_empty() {
                 out.flush()?;
@@ -1152,7 +1155,7 @@ impl TaxReport {
         if reads.is_none() && titles.is_none() {
             for step in steps {
                 if let Step::LookUp(taxid) = *step {
-                    write_lookup(taxid, out)?;
+                    write_lookup(taxid, out, diagnostics)?;
                 }
             }
         } else {
@@ -1171,7 +1174,7 @@ impl TaxReport {
                             }
                         }
                     }
-                    Step::LookUp(taxid) => write_lookup(taxid, out)?,
+                    Step::LookUp(taxid) => write_lookup(taxid, out, diagnostics)?,
                 }
             }
         }

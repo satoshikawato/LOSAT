@@ -182,10 +182,10 @@ impl Listed {
                 match reference.record.id() {
                     SeqId::Db(parsed) => match handle_hash(parsed) {
                         Some(hash) => self.seen_handles.insert(hash),
-                        None => own_number.map_or(true, |number| self.numbers.insert(number)),
+                        None => own_number.is_none_or(|number| self.numbers.insert(number)),
                     },
                     SeqId::Local(_) | SeqId::BlOrdId(_) => {
-                        own_number.map_or(true, |number| self.numbers.insert(number))
+                        own_number.is_none_or(|number| self.numbers.insert(number))
                     }
                 }
             }

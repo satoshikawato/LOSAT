@@ -1,0 +1,34 @@
+Seq-entry ::= seq {
+  id { local str "e1" },
+  descr { source { org { taxname "Escherichia coli" } }, user { type str "AutodefOptions", data { { label str "KeepExons", data bool TRUE } } } },
+  inst {
+    repr raw,
+    mol dna,
+    length 120,
+    seq-data iupacna "ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT"
+  },
+  annot { { data ftable { 
+            { data gene { locus "BRCA1" }, location int { from 0, to 119, id local str "e1" } },
+            { data imp { key "exon" }, location int { from 0, to 19, id local str "e1" }, qual { { qual "number", val "1" } } },
+            { data imp { key "exon" }, location int { from 25, to 44, id local str "e1" }, qual { { qual "number", val "2" } } },
+            { data imp { key "exon" }, location int { from 50, to 69, id local str "e1" }, qual { { qual "number", val "3" } } },
+            { data imp { key "exon" }, location int { from 75, to 94, id local str "e1" }, qual { { qual "number", val "4" } } }
+             } } }
+}
+Seq-entry ::= seq {
+  id { local str "e2" },
+  descr { source { org { taxname "Escherichia coli" } }, user { type str "AutodefOptions", data { { label str "KeepExons", data bool TRUE }, { label str "KeepIntrons", data bool TRUE }, { label str "Keep5UTRs", data bool TRUE }, { label str "Keep3UTRs", data bool TRUE } } } },
+  inst {
+    repr raw,
+    mol dna,
+    length 120,
+    seq-data iupacna "ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT"
+  },
+  annot { { data ftable { 
+            { data gene { locus "REV1" }, location int { from 0, to 119, strand minus, id local str "e2" } },
+            { data cdregion {}, partial TRUE, location mix { int { from 70, to 119, strand minus, id local str "e2", fuzz-to lim gt }, int { from 0, to 49, strand minus, id local str "e2", fuzz-from lim lt } }, xref { { data prot { name { "rev protein" } } } } },
+            { data imp { key "exon" }, location int { from 70, to 119, strand minus, id local str "e2" }, qual { { qual "number", val "1" } } },
+            { data imp { key "intron" }, location int { from 50, to 69, strand minus, id local str "e2" }, qual { { qual "number", val "1" } } },
+            { data imp { key "exon" }, location int { from 0, to 49, strand minus, id local str "e2" }, qual { { qual "number", val "2" } } }
+             } } }
+}

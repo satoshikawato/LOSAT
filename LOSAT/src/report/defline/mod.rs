@@ -10,6 +10,7 @@
 //! `clean_and_compress` stops at the end of the string there (approved exception 2 of
 //! PD-LOSAT-NCBI-DEFECTS).
 
+pub(crate) mod autodef;
 pub(crate) mod flags;
 mod html;
 mod prefix_suffix;
@@ -460,6 +461,14 @@ fn build_main_title_before_decoding<'a>(
 
     if inp.is_aa && !main_title.is_empty() && !inp.leave_prefix_suffix {
         adjust_protein_title_suffix_full(&mut main_title, inp, feats);
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3974-3991
+    if inp.has_autodef && main_title.is_empty() && inp.is_na && !inp.is_tls && !inp.is_nz {
+        if let Some(title) = feats.and_then(DeflineFeatures::autodef_title) {
+            main_title = Cow::Owned(title);
+            trim_end_of(&mut main_title, b".,;~ ");
+        }
     }
 
     let mut organelle: &'static [u8] = b"";

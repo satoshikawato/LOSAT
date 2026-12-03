@@ -387,3 +387,40 @@ fn a_negative_algorithm_id_is_refused() {
     let error = set.insert(-1, lid(1), plain(&[(1, 2)])).unwrap_err();
     assert!(matches!(error, WriteDbError::Unsupported(_)), "{error:?}");
 }
+
+/// `merge_and_sort_ranges` initializes `last_rg = Range::EMPTY` and passes even the first item
+/// through `merge_ranges` (`x_RangesToSeq_loc`), matching `add_locs`.
+#[test]
+fn merge_and_sort_ranges_passes_first_item_through_empty_merge() {
+    // Leading `Range::EMPTY` merges into initial `Range::EMPTY` (`ContainedInFirst`) and stays
+    // `Range::EMPTY` with `have_range = true`.
+    let mut items = vec![(Range::EMPTY, 7u32), (Range::new(10, 20), 9u32)];
+    let mut kinds = Vec::new();
+    let out = merge_and_sort_ranges(&mut items, false, true, |d1, _, d2, _, kind| {
+        kinds.push(kind);
+        if kind == RangeMergeKind::ContainedInSecond {
+            *d1 = *d2;
+        }
+    });
+    assert_eq!(kinds, vec![RangeMergeKind::ContainedInFirst]);
+    assert_eq!(out, vec![(Range::EMPTY, 0), (Range::new(10, 20), 9)]);
+
+    // Leading `Range::WHOLE` contains initial `Range::EMPTY` (`ContainedInSecond`), adopting its
+    // payload via `on_merge` and absorbing following intervals.
+    let mut whole_items = vec![(Range::new(5, 14), 1u32), (Range::WHOLE, 42u32)];
+    let mut whole_kinds = Vec::new();
+    let whole_out = merge_and_sort_ranges(&mut whole_items, false, true, |d1, _, d2, _, kind| {
+        whole_kinds.push(kind);
+        if kind == RangeMergeKind::ContainedInSecond {
+            *d1 = *d2;
+        }
+    });
+    assert_eq!(
+        whole_kinds,
+        vec![
+            RangeMergeKind::ContainedInSecond,
+            RangeMergeKind::ContainedInFirst
+        ]
+    );
+    assert_eq!(whole_out, vec![(Range::WHOLE, 42)]);
+}

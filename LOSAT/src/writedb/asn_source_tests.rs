@@ -401,3 +401,102 @@ Bioseq-set ::= {
         );
     }
 }
+
+/// AutoDef `GetOverlappingGene` propagates `CSeq_loc::GetStrand()` throws (`equiv`, `mix` with
+/// `equiv`) instead of swallowing `Thrown`, and resolves multi-Bioseq gene overlaps cleanly.
+#[test]
+fn autodef_equiv_cds_throws_get_strand_unsupported() {
+    let dna = "ATGAAACGCATTAGCACCACCATTACCACCACCATCACCATTACCACAGGTAACGGTGCGGGCTGACGCGTACAGGAAACACAGAAAAAAGCCCGCACCTGACAGTGCGGGCTTTTTTTT";
+    let gene =
+        r#"{ data gene { locus "TP53" }, location int { from 0, to 119, id local str "s1" } }"#;
+    let prot = r#"xref { { data prot { name { "tumor protein p53" } } } }"#;
+    let make_entry = |cds_feat: &str| {
+        format!(
+            r#"Seq-entry ::= seq {{
+  id {{ local str "s1" }},
+  descr {{
+    source {{ org {{ taxname "Escherichia coli" }} }},
+    user {{ type str "AutodefOptions", data {{}} }}
+  }},
+  inst {{ repr raw, mol dna, length 120, seq-data iupacna "{dna}" }},
+  annot {{ {{ data ftable {{
+    {gene},
+    {cds_feat}
+  }} }} }}
+}}
+"#
+        )
+    };
+    let i1 = r#"int { from 10, to 109, id local str "s1" }"#;
+    let equiv_cases = [
+        (
+            "equiv1",
+            format!(r#"{{ data cdregion {{}}, location equiv {{ {i1} }}, {prot} }}"#),
+        ),
+        (
+            "equiv2",
+            format!(r#"{{ data cdregion {{}}, location equiv {{ {i1}, {i1} }}, {prot} }}"#),
+        ),
+        (
+            "mix_equiv",
+            format!(
+                r#"{{ data cdregion {{}}, location mix {{ int {{ from 10, to 49, id local str "s1" }}, equiv {{ int {{ from 60, to 109, id local str "s1" }} }} }}, {prot} }}"#
+            ),
+        ),
+        (
+            "equiv_noprot",
+            format!(r#"{{ data cdregion {{}}, location equiv {{ {i1}, {i1} }} }}"#),
+        ),
+    ];
+    for (name, cds_feat) in &equiv_cases {
+        let input = make_entry(cds_feat);
+        let mut src = SeqEntrySource::from_asn1_txt(input.as_bytes(), false, &mut |_| {}).unwrap();
+        let err = src.next_bioseq(&mut |_| {}).unwrap_err();
+        let msg = format!("{err}");
+        assert!(
+            msg.contains("CSeq_loc::GetStrand(): unsupported location typeequiv"),
+            "{name}: expected GetStrand equiv exception, got: {msg}"
+        );
+    }
+
+    // Plain interval baseline matches NCBI title.
+    let base = make_entry(&format!(
+        r#"{{ data cdregion {{}}, location {i1}, {prot} }}"#
+    ));
+    let mut src = SeqEntrySource::from_asn1_txt(base.as_bytes(), false, &mut |_| {}).unwrap();
+    let bio = src.next_bioseq(&mut |_| {}).unwrap().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&bio.title),
+        "Escherichia coli tumor protein p53 (TP53) gene, complete cds"
+    );
+
+    // Multi-Bioseq gene & CDS overlap (both orderings) resolves through unified
+    // `best_contained_gene_idx`.
+    let set_input = format!(
+        r#"Seq-entry ::= set {{
+  class genbank,
+  descr {{
+    source {{ org {{ taxname "Escherichia coli" }} }},
+    user {{ type str "AutodefOptions", data {{}} }}
+  }},
+  seq-set {{
+    seq {{ id {{ local str "s1" }}, inst {{ repr raw, mol dna, length 120, seq-data iupacna "{dna}" }} }},
+    seq {{ id {{ local str "s2" }}, inst {{ repr raw, mol dna, length 120, seq-data iupacna "{dna}" }} }}
+  }},
+  annot {{ {{ data ftable {{
+    {{ data gene {{ locus "TP53" }}, location mix {{ int {{ from 0, to 119, id local str "s1" }}, int {{ from 0, to 119, id local str "s2" }} }} }},
+    {{ data cdregion {{}}, location mix {{ int {{ from 0, to 49, id local str "s2" }}, int {{ from 10, to 59, id local str "s1" }} }}, {prot} }}
+  }} }} }}
+}}
+"#
+    );
+    let mut src = SeqEntrySource::from_asn1_txt(set_input.as_bytes(), false, &mut |_| {}).unwrap();
+    for expected_id in ["lcl|s1", "lcl|s2"] {
+        let bio = src.next_bioseq(&mut |_| {}).unwrap().unwrap();
+        assert_eq!(bio.first_id_fasta(), expected_id);
+        assert_eq!(
+            String::from_utf8_lossy(&bio.title),
+            "Escherichia coli tumor protein p53 (TP53) gene, complete cds"
+        );
+    }
+}

@@ -259,20 +259,24 @@ impl SeqEntrySource {
         let need_features = entry_needs_feature_index(&root, is_set);
         let mut sets = Vec::new();
         let mut bioseqs = Vec::new();
-        let mut features = need_features.then(|| {
-            let mut idx = Box::new(TseFeatureIndex::default());
-            if phase_i.has_autodef {
-                idx.enable_autodef();
-            }
-            idx
-        });
-        let segset_master = collect_tree(
-            root,
-            is_set,
-            &mut sets,
-            &mut bioseqs,
-            features.as_deref_mut(),
-        );
+        let mut features = need_features.then(|| Box::new(TseFeatureIndex::default()));
+        let segset_master = if phase_i.has_autodef {
+            collect_tree_autodef(
+                root,
+                is_set,
+                &mut sets,
+                &mut bioseqs,
+                features.as_deref_mut(),
+            )
+        } else {
+            collect_tree::<false>(
+                root,
+                is_set,
+                &mut sets,
+                &mut bioseqs,
+                features.as_deref_mut(),
+            )
+        };
         if let Some(features) = features.as_deref_mut() {
             populate_bioseq_ids(&bioseqs, features);
             if let Some(master) = segset_master {
@@ -605,7 +609,22 @@ fn bioseq_needs_feature_index(bio: &Value, anc_has_source: bool) -> bool {
 /// a set.
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/tse_info.cpp:782-800
-fn collect_tree(
+#[cold]
+#[inline(never)]
+fn collect_tree_autodef(
+    root: Value,
+    is_set: bool,
+    sets: &mut Vec<SetNode>,
+    bioseqs: &mut Vec<BioseqSlot>,
+    mut features: Option<&mut TseFeatureIndex>,
+) -> Option<usize> {
+    if let Some(features) = features.as_deref_mut() {
+        features.enable_autodef();
+    }
+    collect_tree::<true>(root, is_set, sets, bioseqs, features)
+}
+
+fn collect_tree<const HAS_AUTODEF: bool>(
     root: Value,
     is_set: bool,
     sets: &mut Vec<SetNode>,
@@ -637,9 +656,6 @@ fn collect_tree(
     const SEGSET: i32 = 2;
 
     let mut segset_master = None;
-    let has_autodef = features
-        .as_deref()
-        .is_some_and(TseFeatureIndex::has_autodef);
     let mut stack = vec![if is_set {
         Work::Set {
             val: root,
@@ -672,12 +688,11 @@ fn collect_tree(
                     let mut bio = inner;
                     let ids = extract_bioseq_ids(bio.take_member(member::bioseq::ID.index()));
                     let descr = extract_descr_list(bio.take_member(member::bioseq::DESCR.index()));
-                    let bio_idx = bioseqs.len();
                     if let Some(features) = features.as_deref_mut() {
                         if let Some(annot_val) = bio.member(member::bioseq::ANNOT.index()) {
                             features.scan_annots(annot_val);
-                            if has_autodef {
-                                features.scan_autodef_annots(annot_val, Some(bio_idx), None);
+                            if HAS_AUTODEF {
+                                features.scan_autodef_annots(annot_val, Some(bioseqs.len()), None);
                             }
                         }
                     }
@@ -685,6 +700,7 @@ fn collect_tree(
                     let inst = bio
                         .take_member(member::bioseq::INST.index())
                         .unwrap_or(Value::Null);
+                    let bio_idx = bioseqs.len();
                     if chain == Chain::SegsetFirst {
                         segset_master = Some(bio_idx);
                     }
@@ -694,7 +710,7 @@ fn collect_tree(
                             _ => None,
                         };
                         features.record_bioseq(bio_idx, inst_len, &inst);
-                        if has_autodef {
+                        if HAS_AUTODEF {
                             let inst_repr = match inst.member(member::seq_inst::REPR.index()) {
                                 Some(Value::Enum(r)) => *r,
                                 _ => 0,
@@ -738,21 +754,21 @@ fn collect_tree(
                     _ => 0,
                 };
                 let descr = extract_descr_list(val.take_member(member::bioseq_set::DESCR.index()));
-                let set_idx = sets.len();
                 if let Some(features) = features.as_deref_mut() {
-                    if has_autodef {
+                    if HAS_AUTODEF {
                         features.record_autodef_set(parent_set, class);
                     }
                     if let Some(annot_val) = val.member(member::bioseq_set::ANNOT.index()) {
                         features.scan_annots(annot_val);
-                        if has_autodef {
-                            features.scan_autodef_annots(annot_val, None, Some(set_idx));
+                        if HAS_AUTODEF {
+                            features.scan_autodef_annots(annot_val, None, Some(sets.len()));
                         }
                     }
                 }
                 // `CBioseq_set::eClass_nuc_prot` (1): Unverified on a nuc-prot set marks all
                 // Bioseqs beneath it (makeblastdb.cpp:474-480).
                 let nuc_prot_unver = class == 1 && is_unverified_descr(&descr);
+                let set_idx = sets.len();
                 sets.push(SetNode {
                     parent: parent_set,
                     descr,

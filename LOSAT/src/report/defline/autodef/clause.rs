@@ -2173,8 +2173,8 @@ impl ClauseArena {
             let suppress_locus_tag =
                 matches!(self.get(gene).kind, ClauseKind::Gene) && opts.suppress_locus_tags;
             if let Some(fi) = self.get(target).feat_idx {
-                if let Some(gene_for_feat) = ctx.feats[fi].gene_for_feature.as_ref() {
-                    let gname = gene_name_from_ref(gene_for_feat, suppress_locus_tag);
+                if let Some(gene_for_feat) = (ctx.resolve_gene)(&ctx.feats[fi])? {
+                    let gname = gene_name_from_ref(&gene_for_feat, suppress_locus_tag);
                     if gname == self.get(gene).gene_name {
                         let gn = self.get(gene).gene_name.clone();
                         let al = self.get(gene).allele_name.clone();

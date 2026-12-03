@@ -47,6 +47,8 @@ pub(crate) enum AutoDefError {
     /// `COrg_ref::GetTaxname()` called on a `BioSource` whose `Org-ref.taxname` is unset
     /// (`autodef_mod_combo.cpp:791`).
     TaxnameUnset,
+    /// External feature lookup callback aborted after recording its own exception on the caller.
+    Aborted,
 }
 
 /// Label of an ASN.1 `User-field`.
@@ -163,7 +165,9 @@ pub(crate) struct AutoDefFeature {
     pub(crate) content_label: Vec<u8>,
     /// Precomputed `s_GetTypeLabel` fallback when `content_label` is empty.
     pub(crate) type_label: Vec<u8>,
-    /// `sequence::GetGeneForFeature` gene ref, if found.
+    /// Index into `AutoDefTseData::feats` for lazy `sequence::GetGeneForFeature` lookup.
+    pub(crate) raw_feat_idx: usize,
+    /// `sequence::GetGeneForFeature` gene ref, used by unit tests without a live TSE index.
     pub(crate) gene_for_feature: Option<AutoDefGeneRef>,
     /// `dbSNP` dbxref tags for `eSubtype_variation` (used by `x_GetHumanSTRFeatureClauses`).
     pub(crate) dbsnp_tags: Vec<Vec<u8>>,
@@ -219,13 +223,30 @@ pub(crate) struct AutoDefContext<'a> {
     pub(crate) bio_len: u32,
     pub(crate) biomol: i32,
     pub(crate) feats: &'a [AutoDefFeature],
+    pub(crate) resolve_gene:
+        &'a dyn Fn(&AutoDefFeature) -> Result<Option<AutoDefGeneRef>, AutoDefError>,
 }
 
-/// Runs `CAutoDef::GetOneDefLine` as invoked by `CDeflineGenerator::GenerateDefline`.
+/// Runs `CAutoDef::GetOneDefLine` as invoked by `CDeflineGenerator::GenerateDefline`, using each
+/// feature's pre-populated `gene_for_feature` field.
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3981-3990
 /// NCBI reference (598d8ae6): c++/src/objmgr/util/autodef.cpp:1095-1143
+#[cfg(test)]
 pub(crate) fn generate_autodef_title(input: &AutoDefBioseqInput) -> Result<Vec<u8>, AutoDefError> {
+    generate_autodef_title_with(input, &|f| Ok(f.gene_for_feature.clone()))
+}
+
+/// Runs `CAutoDef::GetOneDefLine` with a lazy `sequence::GetGeneForFeature` resolver invoked only
+/// when `CAutoDefFeatureClause::AddGene` requests a feature's associated gene.
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3981-3990
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/autodef.cpp:1095-1143
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/autodef_feature_clause.cpp:1244-1255
+pub(crate) fn generate_autodef_title_with(
+    input: &AutoDefBioseqInput,
+    resolve_gene: &dyn Fn(&AutoDefFeature) -> Result<Option<AutoDefGeneRef>, AutoDefError>,
+) -> Result<Vec<u8>, AutoDefError> {
     let opts = AutoDefOptions::init_from_user_object(&input.options_user)?;
     let mod_combo = AutoDefModifierCombo::from_options(&opts);
 
@@ -238,7 +259,7 @@ pub(crate) fn generate_autodef_title(input: &AutoDefBioseqInput) -> Result<Vec<u
         }
     }
 
-    let feature_clauses = get_one_feature_clause_list(input, &opts, genome_val)?;
+    let feature_clauses = get_one_feature_clause_list(input, &opts, genome_val, resolve_gene)?;
 
     if let Some(first) = org_desc.first_mut() {
         if first.is_ascii_alphabetic() {
@@ -383,6 +404,7 @@ fn get_one_feature_clause_list(
     input: &AutoDefBioseqInput,
     opts: &AutoDefOptions,
     genome_val: i32,
+    resolve_gene: &dyn Fn(&AutoDefFeature) -> Result<Option<AutoDefGeneRef>, AutoDefError>,
 ) -> Result<Vec<u8>, AutoDefError> {
     let list_all = opts.feature_list_type == FeatureListType::ListAllFeatures;
     if list_all && input.annot_genes_plus_cdss > 100 {
@@ -392,7 +414,7 @@ fn get_one_feature_clause_list(
         return Ok(get_one_non_feature_clause(input, opts, genome_val));
     }
     if list_all || (is_bioseq_mrna(input) && input.is_in_gen_prod_set) {
-        let clauses = get_feature_clauses(input, opts)?;
+        let clauses = get_feature_clauses(input, opts, resolve_gene)?;
         if is_blank(&clauses) {
             Ok(get_one_non_feature_clause(input, opts, genome_val))
         } else {
@@ -748,6 +770,7 @@ fn remove_optional_features(
 fn get_feature_clauses(
     input: &AutoDefBioseqInput,
     opts: &AutoDefOptions,
+    resolve_gene: &dyn Fn(&AutoDefFeature) -> Result<Option<AutoDefGeneRef>, AutoDefError>,
 ) -> Result<Vec<u8>, AutoDefError> {
     if !is_blank(&opts.custom_feature_clause) {
         return Ok(opts.custom_feature_clause.clone());
@@ -784,6 +807,7 @@ fn get_feature_clauses(
         bio_len: input.bio_len,
         biomol,
         feats,
+        resolve_gene,
     };
 
     let mut arena = ClauseArena::default();

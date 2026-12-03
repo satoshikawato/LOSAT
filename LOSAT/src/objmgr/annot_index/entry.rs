@@ -165,9 +165,15 @@ impl<'a> Tse<'a> {
     /// the set where phase C stopped before, and ends at the first element stated as `NULL`
     /// among them (`walk_reads_null`).
     fn add_set(&mut self, set: V<'a>, construction: &mut Vec<Made>, walk: bool) {
-        if walk && set_walk_reads_null(set, &mut self.has_autodef) {
-            self.walk_reads_null = true;
-            return;
+        if walk {
+            let w = set_walk_reads_null(set);
+            if w != 0 {
+                if w & WALK_NULL != 0 {
+                    self.walk_reads_null = true;
+                    return;
+                }
+                self.has_autodef = true;
+            }
         }
         // Whether phase C goes on (it stops at an element stated as `NULL`).
         let mut making = true;
@@ -201,18 +207,25 @@ impl<'a> Tse<'a> {
                     }
                 }
                 ("seq", bioseq) => {
-                    if unverified_reads_null(
-                        bioseq.get(member::bioseq::DESCR),
-                        &mut self.has_autodef,
-                    ) {
-                        self.walk_reads_null = true;
-                        return;
+                    let w = unverified_reads_null(bioseq.get(member::bioseq::DESCR));
+                    if w != 0 {
+                        if w & WALK_NULL != 0 {
+                            self.walk_reads_null = true;
+                            return;
+                        }
+                        self.has_autodef = true;
                     }
                 }
                 (_, set) => {
-                    if walk && set_walk_reads_null(set, &mut self.has_autodef) {
-                        self.walk_reads_null = true;
-                        return;
+                    if walk {
+                        let w = set_walk_reads_null(set);
+                        if w != 0 {
+                            if w & WALK_NULL != 0 {
+                                self.walk_reads_null = true;
+                                return;
+                            }
+                            self.has_autodef = true;
+                        }
                     }
                     let entered = match making {
                         true => self.enter_set(set),
@@ -244,9 +257,15 @@ impl<'a> Tse<'a> {
             member::bioseq::DESCR,
             member::bioseq::ANNOT,
         ]);
-        if walk && unverified_reads_null(descr, &mut self.has_autodef) {
-            self.walk_reads_null = true;
-            return true;
+        if walk {
+            let w = unverified_reads_null(descr);
+            if w != 0 {
+                if w & WALK_NULL != 0 {
+                    self.walk_reads_null = true;
+                    return true;
+                }
+                self.has_autodef = true;
+            }
         }
         let ids = mandatory(ids);
         if ids.items().any(|id| id.is_null()) {
@@ -375,72 +394,87 @@ impl<'a> Tse<'a> {
     }
 }
 
+const WALK_NULL: u8 = 1;
+const WALK_AUTODEF: u8 = 2;
+
 /// Whether makeblastdb's walks read an element stated as `NULL` at the Bioseq-set `set` itself:
 /// the descriptors of a nuc-prot set (`CBioseq_set::eClass_nuc_prot`), which the check for
-/// `Unverified` reads (`unverified_reads_null`).
-fn set_walk_reads_null(set: V<'_>, has_autodef: &mut bool) -> bool {
+/// `Unverified` reads (`unverified_reads_null`), plus `WALK_AUTODEF` when any descriptor on the
+/// set carries an `AutodefOptions` `User-object`.
+fn set_walk_reads_null(set: V<'_>) -> u8 {
     let [class, descr] = set.pick([member::bioseq_set::CLASS, member::bioseq_set::DESCR]);
     if class.map(V::int) == Some(1) {
-        unverified_reads_null(descr, has_autodef)
+        unverified_reads_null(descr)
+    } else if let Some(d) = descr {
+        non_nuc_prot_set_has_autodef(d)
     } else {
-        if !*has_autodef {
-            for desc in descr.into_iter().flat_map(V::items) {
-                if !desc.is_null() && desc_is_autodef_options(desc) {
-                    *has_autodef = true;
-                    break;
-                }
-            }
-        }
-        false
+        0
     }
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/general/User_object.cpp:414-420
-fn desc_is_autodef_options(desc: V<'_>) -> bool {
-    if let ("user", user) = desc.choice() {
-        let ty = user.field(member::user_object::TYPE);
-        if !ty.is_null() {
-            if let ("str", name) = ty.choice() {
-                return name.str().eq_ignore_ascii_case(b"AutodefOptions");
-            }
-        }
-    }
-    false
-}
-
-// NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:413-435
-/// Whether `IsUnverified` of the descriptors `descr` (of a Bioseq or a Bioseq-set) reads one
-/// stated as `NULL`: it reads them in order up to the first `Unverified` user object.
-fn unverified_reads_null(descr: Option<V<'_>>, has_autodef: &mut bool) -> bool {
-    let mut iter = descr.into_iter().flat_map(V::items);
-    while let Some(desc) = iter.next() {
-        if desc.is_null() {
-            return true;
-        }
-        if let ("user", user) = desc.choice() {
-            let ty = user.field(member::user_object::TYPE);
-            if !ty.is_null() {
-                if let ("str", name) = ty.choice() {
-                    let s = name.str();
-                    if s.eq_ignore_ascii_case(b"Unverified") {
-                        if !*has_autodef {
-                            for rest in iter {
-                                if !rest.is_null() && desc_is_autodef_options(rest) {
-                                    *has_autodef = true;
-                                    break;
-                                }
-                            }
+#[cold]
+#[inline(never)]
+fn non_nuc_prot_set_has_autodef(descr: V<'_>) -> u8 {
+    for desc in descr.items() {
+        if !desc.is_null() {
+            if let ("user", user) = desc.choice() {
+                let ty = user.field(member::user_object::TYPE);
+                if !ty.is_null() {
+                    if let ("str", name) = ty.choice() {
+                        if name.str().eq_ignore_ascii_case(b"AutodefOptions") {
+                            return WALK_AUTODEF;
                         }
-                        return false;
-                    }
-                    if !*has_autodef && s.eq_ignore_ascii_case(b"AutodefOptions") {
-                        *has_autodef = true;
                     }
                 }
             }
         }
     }
-    false
+    0
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:413-435
+// NCBI reference (598d8ae6): c++/src/objects/general/User_object.cpp:414-420
+#[cold]
+#[inline(never)]
+fn check_user_desc(user: V<'_>, descr: Option<V<'_>>, flags: &mut u8) -> Option<u8> {
+    let ty = user.field(member::user_object::TYPE);
+    if !ty.is_null() {
+        if let ("str", name) = ty.choice() {
+            let s = name.str();
+            if s.eq_ignore_ascii_case(b"Unverified") {
+                if *flags & WALK_AUTODEF == 0 {
+                    if let Some(d) = descr {
+                        *flags |= non_nuc_prot_set_has_autodef(d);
+                    }
+                }
+                return Some(*flags);
+            }
+            if s.eq_ignore_ascii_case(b"AutodefOptions") {
+                *flags |= WALK_AUTODEF;
+            }
+        }
+    }
+    None
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:413-435
+/// Whether `IsUnverified` of the descriptors `descr` (of a Bioseq or a Bioseq-set) reads one
+/// stated as `NULL`: it reads them in order up to the first `Unverified` user object, and notes
+/// `WALK_AUTODEF` if any `AutodefOptions` user object is present.
+fn unverified_reads_null(descr: Option<V<'_>>) -> u8 {
+    let mut flags = 0u8;
+    for desc in descr.into_iter().flat_map(V::items) {
+        if desc.is_null() {
+            return WALK_NULL;
+        }
+        if let ("user", user) = desc.choice() {
+            if let Some(done) = check_user_desc(user, descr, &mut flags) {
+                return done;
+            }
+        }
+    }
+    flags
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/tse_info.cpp:891-905

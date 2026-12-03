@@ -12,8 +12,8 @@ use std::collections::HashMap;
 
 use super::asn_defline::{
     as_choice, as_list, compare_sub_loc, extract_loc, for_each_packed_point, idx_u32,
-    is_reverse_strand, local_feat_id, obj_id_str, reverse_strand, CompactLoc, FeatObjId, IdRef,
-    SegMapping, SeqIdInterner, TseFeatureIndex,
+    is_reverse_strand, local_feat_id, obj_id_str, reverse_strand, seq_loc_strand, CompactLoc,
+    FeatObjId, IdRef, LocThrow, SegMapping, SeqIdInterner, Thrown, TseFeatureIndex,
 };
 use crate::report::defline::autodef::feature_label::{
     feat_subtype, gene_ref_label, imp_key_to_subtype, prot_ref_label, trna_aa_product,
@@ -123,6 +123,8 @@ struct RawAutoDefFeat {
     is_trans_spliced: bool,
     cds_frame: i32,
     loc: CompactLoc,
+    /// `CSeq_loc::GetStrand` of the feature's location (`sequence.cpp:1373`).
+    loc_strand: Result<i32, LocThrow>,
     raw_loc: RawAutoDefLoc,
     product: Option<CompactLoc>,
     has_product: bool,
@@ -519,8 +521,6 @@ fn collect_bioseq_feats(
                 (None, None, None)
             };
 
-        let gene_for_feature = resolve_gene_for_feature(index, ad, f);
-
         out.push(AutoDefFeature {
             subtype: f.subtype,
             is_rna: f.is_rna,
@@ -540,7 +540,8 @@ fn collect_bioseq_feats(
             cds_single_mat_peptide_no_sig,
             content_label: f.content_label.clone(),
             type_label: f.type_label.clone(),
-            gene_for_feature,
+            raw_feat_idx: fi,
+            gene_for_feature: None,
             dbsnp_tags: f.dbsnp_tags.clone(),
         });
     }
@@ -761,28 +762,31 @@ fn resolve_cds_product_info(
 /// `TseFeatureIndex::get_overlapping_gene_for_autodef`.
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:1366-1425,1462-1569
-fn resolve_gene_for_feature(
+pub(super) fn resolve_gene_for_feature(
     index: &TseFeatureIndex,
     ad: &AutoDefTseData,
-    feat: &RawAutoDefFeat,
-) -> Option<AutoDefGeneRef> {
+    feat_idx: usize,
+) -> Result<Option<AutoDefGeneRef>, Thrown> {
+    let feat = &ad.feats[feat_idx];
     if !feat.xrefs.is_empty() {
-        let bsh = index.bioseq_from_seqloc(&feat.loc)?;
+        let Some(bsh) = index.bioseq_from_seqloc(&feat.loc) else {
+            return Ok(None);
+        };
         for xr in &feat.xrefs {
             if let Some(ref g) = xr.gene_ref {
                 if g.is_suppressed() {
-                    return None;
+                    return Ok(None);
                 }
             }
             if let Some(ref fid) = xr.local_id {
                 if !xr.has_other_data {
                     if let Some(gids) = ad.gene_by_feat_id.get(fid) {
                         if let Some(&fi) = gids.first() {
-                            return ad.feats[fi].gene.clone();
+                            return Ok(ad.feats[fi].gene.clone());
                         }
                     }
                     if xr.is_gene_data {
-                        return None;
+                        return Ok(None);
                     }
                 }
             } else if let Some(ref g) = xr.gene_ref {
@@ -797,7 +801,7 @@ fn resolve_gene_for_feature(
                                 == Some(lt)
                                 && index.gene_is_on_bioseq(gi, bsh)
                             {
-                                return ad.feats[fi].gene.clone();
+                                return Ok(ad.feats[fi].gene.clone());
                             }
                         }
                     }
@@ -809,19 +813,28 @@ fn resolve_gene_for_feature(
                                 == Some(loc)
                                 && index.gene_is_on_bioseq(gi, bsh)
                             {
-                                return ad.feats[fi].gene.clone();
+                                return Ok(ad.feats[fi].gene.clone());
                             }
                         }
                     }
                 }
-                return None;
+                return Ok(None);
             }
         }
     }
 
-    let gi = index.get_overlapping_gene_for_autodef(&feat.loc, feat.is_trans_spliced)?;
-    let &fi = ad.gene_feat_indices.get(gi)?;
-    ad.feats[fi].gene.clone()
+    let Some(gi) = index.get_overlapping_gene_for_autodef(
+        &feat.loc,
+        feat.loc_strand,
+        feat.is_trans_spliced,
+    )?
+    else {
+        return Ok(None);
+    };
+    let Some(&fi) = ad.gene_feat_indices.get(gi) else {
+        return Ok(None);
+    };
+    Ok(ad.feats[fi].gene.clone())
 }
 
 fn resolve_raw_interval_on(
@@ -1202,6 +1215,7 @@ fn extract_autodef_feat(
         .and_then(as_choice)?;
     let loc_val = feat.member(member::seq_feat::LOCATION.index())?;
     let loc = extract_loc(loc_val, interner);
+    let loc_strand = seq_loc_strand(loc_val, false);
     let raw_loc = extract_raw_autodef_loc(loc_val, interner);
 
     let partial = matches!(
@@ -1345,6 +1359,7 @@ fn extract_autodef_feat(
         is_trans_spliced,
         cds_frame,
         loc,
+        loc_strand,
         raw_loc,
         product,
         has_product,

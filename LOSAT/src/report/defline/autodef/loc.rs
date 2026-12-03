@@ -398,7 +398,7 @@ pub(crate) fn merge_sorted_locs(
     loc2: &AutoDefLoc,
     merge_all: bool,
 ) -> AutoDefLoc {
-    #[derive(Clone)]
+    #[derive(Clone, Default)]
     struct FuzzData {
         from: Option<LocFuzz>,
         to: Option<LocFuzz>,

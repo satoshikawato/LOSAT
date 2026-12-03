@@ -226,45 +226,66 @@ fn merge_ranges(
     None
 }
 
-/// `x_RangesToSeq_loc` sort-and-merge pass for one `(id, orientation)` group.
+/// `x_RangesToSeq_loc` merge pass over already-sorted `(Range, T)` items for one
+/// `(id, orientation)` group: initializes `last_rg = Range::EMPTY` and passes every item
+/// (including the first) through `merge_ranges`.
 ///
-/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:4283-4389,4564-4593
-pub(crate) fn merge_and_sort_ranges<T: Clone>(
-    items: &mut [(Range, T)],
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:4573-4593
+fn merge_sorted_ranges<T: Clone + Default>(
+    items: impl IntoIterator<Item = (Range, T)>,
     reverse: bool,
     merge_abutting: bool,
     mut on_merge: impl FnMut(&mut T, Range, &T, Range, RangeMergeKind),
-) -> Vec<(Range, T)> {
-    let mut order: Vec<usize> = (0..items.len()).collect();
-    sort_as_observed(&mut order, &mut |&a, &b| {
-        range_less(&items[a].0, &items[b].0, reverse)
-    });
-    let mut out = Vec::with_capacity(order.len());
-    let mut cur: Option<(Range, T)> = None;
-    for idx in order {
-        let (rg, ref data) = items[idx];
-        match cur {
-            Some((ref mut last_rg, ref mut last_data)) => {
-                let old_rg = *last_rg;
-                if let Some(kind) = merge_ranges(last_rg, rg, reverse, merge_abutting) {
-                    on_merge(last_data, old_rg, data, rg, kind);
-                    continue;
-                }
-                let finished = cur.replace((rg, data.clone())).expect("Some");
-                out.push(finished);
-            }
-            None => {
-                // `x_RangesToSeq_loc` initializes `last_rg = Empty` and tests `x_MergeRanges`
-                // before pushing: an empty first range merges into `Empty` and stays `Empty`
-                // with `have_range = true`; any non-empty range fails merge with `Empty` and
-                // becomes `last_rg`.
-                cur = Some((rg, data.clone()));
-            }
+    mut push: impl FnMut(Range, T),
+) {
+    let mut last_rg = Range::EMPTY;
+    let mut last_data = T::default();
+    let mut have_range = false;
+    for (rg, data) in items {
+        let old_rg = last_rg;
+        if let Some(kind) = merge_ranges(&mut last_rg, rg, reverse, merge_abutting) {
+            on_merge(&mut last_data, old_rg, &data, rg, kind);
+            have_range = true;
+            continue;
         }
+        if have_range {
+            push(last_rg, last_data);
+        }
+        last_rg = rg;
+        last_data = data;
+        have_range = true;
     }
-    if let Some(finished) = cur {
-        out.push(finished);
+    if have_range {
+        push(last_rg, last_data);
     }
+}
+
+/// `x_RangesToSeq_loc` sort-and-merge pass for one `(id, orientation)` group.
+///
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:4283-4389,4564-4593
+pub(crate) fn merge_and_sort_ranges<T: Clone + Default>(
+    items: &mut [(Range, T)],
+    reverse: bool,
+    merge_abutting: bool,
+    on_merge: impl FnMut(&mut T, Range, &T, Range, RangeMergeKind),
+) -> Vec<(Range, T)> {
+    if reverse {
+        sort_as_observed(items, &mut |a: &(Range, T), b: &(Range, T)| {
+            range_less(&a.0, &b.0, true)
+        });
+    } else {
+        sort_as_observed(items, &mut |a: &(Range, T), b: &(Range, T)| {
+            range_less(&a.0, &b.0, false)
+        });
+    }
+    let mut out = Vec::with_capacity(items.len());
+    merge_sorted_ranges(
+        items.iter().cloned(),
+        reverse,
+        merge_abutting,
+        on_merge,
+        |rg, data| out.push((rg, data)),
+    );
     out
 }
 
@@ -722,22 +743,13 @@ fn add_locs(tree: &mut GiimTree, l1: &Loc, l2: &Loc) -> Loc {
                         }
                     });
                 };
-                let mut last = Range::EMPTY;
-                let mut have_range = false;
-                for &rg in ranges.iter() {
-                    if merge_ranges(&mut last, rg, reverse, true).is_some() {
-                        have_range = true;
-                        continue;
-                    }
-                    if have_range {
-                        push(last);
-                    }
-                    last = rg;
-                    have_range = true;
-                }
-                if have_range {
-                    push(last);
-                }
+                merge_sorted_ranges(
+                    ranges.iter().map(|&rg| (rg, ())),
+                    reverse,
+                    true,
+                    |_, _, _, _, _| {},
+                    |rg, ()| push(rg),
+                );
             }
             written.push((index, pushed));
         }

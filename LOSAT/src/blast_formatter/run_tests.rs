@@ -360,3 +360,93 @@ fn a_std_seg_interval_that_runs_backwards_matches_ncbi_in_tabular_and_xml() {
         "{err}"
     );
 }
+
+// No NCBI counterpart (Owner 2026-11-30 Q-LS-OUT=A, PD-LOSAT-NCBI-DEFECTS exception 40):
+// `blast_formatter` formats exact 64-bit subject coordinates without u32 truncation for:
+// (a) two non-overlapping Dense-segs on the same subject spanning >= 2^32 (`-outfmt 1` to `4`,
+//     in both orders);
+// (b) a single Dense-seg whose subject starts jump by >= 2^32 (`-outfmt 0` and `6`).
+// NCBI BLAST+ 2.17.0 rejects both archives with `number overflow` (exit status 255).
+#[test]
+fn blast_formatter_keeps_true_subject_positions_across_u32_jumps_in_pairwise_and_query_anchored() {
+    let text = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/archive_read/blastn_subject_mixnh.asn"
+    ))
+    .expect("the fixture");
+    let start = text.find("segs denseg {").expect("first denseg");
+    let end = start
+        + text[start..]
+            .find("\n        }\n      }")
+            .expect("denseg end")
+        + "\n        }".len();
+
+    // Single Dense-seg jumping from subject 0 to 5_000_000_000 (outfmt 0 and 6).
+    let jumping = "segs denseg {\n          dim 2,\n          numseg 2,\n          ids {\n            \
+                   local str \"Query_2\",\n            local str \"Subject_9\"\n          },\n          \
+                   starts {\n            0,\n            0,\n            100,\n            \
+                   5000000000\n          },\n          lens {\n            60,\n            \
+                   60\n          },\n          strands {\n            plus,\n            plus,\n            \
+                   plus,\n            plus\n          }\n        }";
+    let edited_jump = format!("{}{jumping}{}", &text[..start], &text[end..]);
+    let (status, out0, err0) =
+        run_words(&["-archive", "-", "-outfmt", "0"], edited_jump.as_bytes());
+    assert_eq!(status, 0, "{err0}");
+    assert!(
+        out0.contains("Sbjct  1           ") && out0.contains("  60\n"),
+        "expected first segment 1..60 in outfmt 0:\n{out0}"
+    );
+    assert!(
+        out0.contains("Sbjct  5000000001  ") && out0.contains("  5000000060\n"),
+        "expected jumped segment 5000000001..5000000060 in outfmt 0:\n{out0}"
+    );
+    let (status, out6, err6) = run_words(
+        &["-archive", "-", "-outfmt", "6 qstart qend sstart send"],
+        edited_jump.as_bytes(),
+    );
+    assert_eq!(status, 0, "{err6}");
+    assert_eq!(out6.lines().next(), Some("1\t160\t1\t5000000060"), "{out6}");
+
+    // Two non-overlapping Dense-segs on the same subject (`Subject_9`): one at 50, one at
+    // 5_000_000_050. Replace the first Seq-align with two Seq-aligns in both orders and check
+    // query-anchored formats 1 to 4.
+    let align_start = text[..start]
+        .rfind("\n      {")
+        .expect("first seq-align start");
+    let align_end = end + "\n      }".len();
+    let template = &text[align_start..align_end];
+    let make_align = |q_start: i64, s_start: i64| {
+        let seg = format!(
+            "segs denseg {{\n          dim 2,\n          numseg 1,\n          ids {{\n            \
+             local str \"Query_2\",\n            local str \"Subject_9\"\n          }},\n          \
+             starts {{\n            {q_start},\n            {s_start}\n          }},\n          \
+             lens {{\n            60\n          }},\n          strands {{\n            plus,\n            \
+             plus\n          }}\n        }}"
+        );
+        let rel_start = start - align_start;
+        let rel_end = end - align_start;
+        format!("{}{seg}{}", &template[..rel_start], &template[rel_end..])
+    };
+    let low = make_align(0, 50);
+    let high = make_align(200, 5_000_000_050);
+    for pair in [format!("{low},{high}"), format!("{high},{low}")] {
+        let archive = format!("{}{pair}{}", &text[..align_start], &text[align_end..]);
+        for fmt in ["1", "2", "3", "4"] {
+            let (status, out, err) =
+                run_words(&["-archive", "-", "-outfmt", fmt], archive.as_bytes());
+            assert_eq!(status, 0, "outfmt {fmt}: {err}");
+            assert!(
+                out.contains("51") && out.contains("110"),
+                "outfmt {fmt} missing low subject coords:\n{out}"
+            );
+            assert!(
+                out.contains("5000000051") && out.contains("5000000110"),
+                "outfmt {fmt} missing high subject coords:\n{out}"
+            );
+            assert!(
+                !out.contains("705032755"),
+                "outfmt {fmt} truncated 5000000051 mod 2^32:\n{out}"
+            );
+        }
+    }
+}

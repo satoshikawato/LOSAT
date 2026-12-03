@@ -525,17 +525,21 @@ impl<'a> ReadAlign<'a> {
                 "CreateDensegFromStdseg(): Std-seg segment lengths not accurate!".into(),
             )
         };
+        #[derive(Default)]
+        struct StdRow {
+            width: u32,
+            strand: i64,
+            // An interval that runs backwards, a position of 2^32 or more.
+            wrapped: bool,
+            wide: bool,
+        }
         let segs = self.std_segs();
         let mut lens: Vec<u32> = Vec::with_capacity(segs.len());
         let mut starts: Vec<i64> = Vec::new();
-        let mut strands: Vec<i64> = Vec::new();
-        let mut widths: Vec<u32> = Vec::new();
+        let mut rows: Vec<StdRow> = Vec::new();
         let mut determined: Vec<bool> = Vec::with_capacity(segs.len());
         let mut ids: Vec<&ParsedSeqId> = Vec::new();
         let mut row_lens: Vec<u32> = Vec::new();
-        // By row: an interval that runs backwards, a position of 2^32 or more.
-        let mut wrapped: Vec<bool> = Vec::new();
-        let mut wide: Vec<bool> = Vec::new();
         let mut dim = 0usize;
         for (seg, ss) in segs.iter().enumerate() {
             lens.push(0);
@@ -544,10 +548,7 @@ impl<'a> ReadAlign<'a> {
             let mut row = 0usize;
             for loc in ss.field(member::std_seg::LOC).items() {
                 if seg == 0 {
-                    widths.push(0);
-                    strands.push(0);
-                    wrapped.push(false);
-                    wide.push(false);
+                    rows.push(StdRow::default());
                 } else if row >= dim {
                     return Err(ReadStop::Unsupported(
                         "a Std-seg of more rows than the first, which NCBI BLAST+ reads past its \
@@ -576,9 +577,9 @@ impl<'a> ReadAlign<'a> {
                         // `AlignRow::seq_stop`): in a row whose positions are all below 2^32,
                         // the interval's `to`. A row that also holds a position of 2^32 or more,
                         // which NCBI does not read, has no such stop.
-                        wrapped[row] |= to < from;
-                        wide[row] |= from.max(to) > u64::from(u32::MAX);
-                        if wrapped[row] && wide[row] {
+                        rows[row].wrapped |= to < from;
+                        rows[row].wide |= from.max(to) > u64::from(u32::MAX);
+                        if rows[row].wrapped && rows[row].wide {
                             return Err(ReadStop::Unsupported(
                                 "a Std-seg row with an interval that runs backwards and a \
                                  position past 2^32 - 1",
@@ -600,16 +601,16 @@ impl<'a> ReadAlign<'a> {
                         }
                         if width > 0 {
                             determined[seg] = true;
-                            if widths[row] > 0 && widths[row] != width {
+                            if rows[row].width > 0 && rows[row].width != width {
                                 return Err(lengths_not_accurate(809));
                             }
-                            widths[row] = width;
+                            rows[row].width = width;
                         }
                         if let Some(strand) = value.get(member::seq_interval::STRAND) {
                             let strand = strand.int();
-                            if seg == 0 || strands[row] == 0 {
-                                strands[row] = strand;
-                            } else if strands[row] != strand {
+                            if seg == 0 || rows[row].strand == 0 {
+                                rows[row].strand = strand;
+                            } else if rows[row].strand != strand {
                                 return Err(thrown(
                                     827,
                                     "CreateDensegFromStdseg(): Inconsistent strands!".into(),
@@ -621,7 +622,7 @@ impl<'a> ReadAlign<'a> {
                     "empty" => {
                         starts.push(-1);
                         if seg == 0 {
-                            strands[row] = 0;
+                            rows[row].strand = 0;
                         }
                         row_lens.push(0);
                         value.seq_id()
@@ -676,10 +677,10 @@ impl<'a> ReadAlign<'a> {
                         } else {
                             0
                         };
-                        if widths[row] > 0 && widths[row] != width {
+                        if rows[row].width > 0 && rows[row].width != width {
                             return Err(lengths_not_accurate(889));
                         }
-                        widths[row] = width;
+                        rows[row].width = width;
                     }
                 }
             }
@@ -692,7 +693,7 @@ impl<'a> ReadAlign<'a> {
                 continue;
             }
             if let Some(row) = (0..dim).find(|&row| starts[seg * dim + row] >= 0) {
-                match widths[row] {
+                match rows[row].width {
                     3 => lens[seg] /= 3,
                     0 => failure = true,
                     _ => {}
@@ -736,23 +737,23 @@ impl<'a> ReadAlign<'a> {
             }
             pair_widths = [3, 3];
         } else if has_widths {
-            if widths.contains(&0) {
+            if rows.iter().any(|r| r.width == 0) {
                 return Err(ReadStop::Unsupported(
                     "a Std-seg Seq-align whose rows have no letters in the segments that decide \
                      the widths",
                 ));
             }
-            pair_widths = [widths[0], widths[1]];
+            pair_widths = [rows[0].width, rows[1].width];
         }
         let mut ds = pair_of(
             starts,
             lens.into_iter().map(i64::from).collect(),
-            [strand(strands[0]), strand(strands[1])],
+            [strand(rows[0].strand), strand(rows[1].strand)],
             pair_widths,
             true,
             false,
         )?;
-        ds.wrapped = [wrapped[0], wrapped[1]];
+        ds.wrapped = [rows[0].wrapped, rows[1].wrapped];
         Ok(ds)
     }
 }

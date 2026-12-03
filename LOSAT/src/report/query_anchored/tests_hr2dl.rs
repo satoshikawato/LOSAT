@@ -54,6 +54,7 @@ fn denseg(plus: bool) -> Denseg {
         origins: vec![0, 0],
         lens: vec![4, 1, 4],
         starts: vec![0, subject[0], 4, subject[1], 5, subject[2]],
+        wide_starts: Vec::new(),
         plus: vec![true, plus],
         widths: Vec::new(),
     }
@@ -96,6 +97,7 @@ fn empty_subject_row(plus: bool, size: Option<u64>) -> Vec<u8> {
         origins: vec![0, 0],
         lens: vec![0],
         starts: vec![0, 0],
+        wide_starts: Vec::new(),
         plus: vec![true, plus],
         widths: Vec::new(),
     };

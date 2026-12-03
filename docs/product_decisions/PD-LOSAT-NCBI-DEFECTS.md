@@ -1228,9 +1228,11 @@
   Seq-aligns: `blast_formatter` reads a subject position past NCBI's `Int4` or `Uint4` and prints
   and writes it at its true value, where NCBI's reader throws its overflow exception, and a
   subject row that starts inside `Int4` and ends at 2^31 or past is written with its true end,
-  where NCBI reads the archive and writes a negative end (the pairwise formats, `-outfmt` 0 to 4,
-  change with this version; the tabular formats and XML already wrote the true end); every other
-  position is read as NCBI reads it; the refusal of the length and the letters of a sequence of
+  where NCBI reads the archive and writes a negative end (the pairwise (`-outfmt` 0 to 4), XML and
+  JSON (5, 13 to 16) formats change with version 1.150; the tabular formats (6, 7, 10) already
+  wrote the true end, a difference that no exception recorded before 1.150); a query row that ends
+  at 2^31 or past now ends at NCBI's negative int in `-outfmt` 6, 7 and 10, as in the other
+  formats; every other position is read as NCBI reads it; the refusal of the length and the letters of a sequence of
   2^31 bases or more stays, also in `blast_formatter` where it reads them from the database; line RG-D2 item ls, its first step: the Owner's answers of 2026-11-30 20:55 JST
   「Q-D2T-LONGSEQ=A」 and 23:20 JST 「Q-LS-OUT=A」; numbered after dev's 1.146 (line RG item X7-2a-2) and the 1.147, 1.148 and 1.149 of
   line RG-KB item 9b-2, line RG item Q-BANK and line RG item T8m-MIX at the merge of dev bf3b6c2891; first 1.143, then 1.144,
@@ -6058,9 +6060,11 @@ position wrapped to a negative number or cut at 2^32).
       `<Hsp_hit-to>-2147483096</Hsp_hit-to>` in NCBI and the true value in LOSAT (read from the
       code; the probed LOSAT binary has no `-outfmt 5`). A start of 2147483048, whose row ends at
       2^31, gives the end -2147483648 in NCBI and 2147483648 in LOSAT in `-outfmt` 0, 1, 3 and 6.
-      The pairwise formats (`-outfmt` 0 to 4) change with version 1.150: before it LOSAT wrote
-      NCBI's negative end there, as in the probe. The tabular formats (6, 7, 10) and XML already
-      wrote the true end before version 1.150 (this exception, version 1.139).
+      The pairwise (`-outfmt` 0 to 4), XML and JSON (5, 13 to 16) formats change with version
+      1.150: before it LOSAT wrote NCBI's negative end there, as in the probe. The tabular formats
+      (6, 7, 10) already wrote the true end before version 1.150 (a difference that no exception
+      recorded before 1.150). A query row that ends at 2^31 or past now ends at NCBI's negative
+      int in `-outfmt` 6, 7 and 10, as in the other formats.
     - Every other position is read as NCBI reads it, with NCBI's error past its type: the query
       row's positions, the masks, the request, every ASN.1 document other than a BLAST archive's
       results (a PSSM, a search strategy, `makeblastdb -input_type asn1_*`), a subject position

@@ -8,37 +8,65 @@
 //! A row is on the plus or the minus strand and has a width of 1, or of 3 (a TBLASTN subject's
 //! nucleotides, translated: `GetSeqString`, `TranslateNAToAA`); `aln_mix` module doc.
 
+use std::collections::VecDeque;
 use std::io;
 
 use super::{Denseg, SeqKey, Sequences, DENSEG_GAP};
 use crate::core::subject_pos::AlignRow;
 
-/// Decodes a `u32` screen coordinate stored relative to `base` for row `row` back into the row's
-/// 0-based sequence position (`u32::MAX` is `-1` / `u64::MAX` for subject rows; query rows store
-/// `TSeqPos` directly with `base == 0`).
+/// Sentinel in [`RowString::lefts`] / [`RowString::rights`] for a subject row's `-1` (`u64::MAX`).
+const SCREEN_NONE: u32 = u32::MAX;
+
+/// Sentinel in [`RowString::lefts`], [`RowString::rights`], and [`RowString::inserts`] when a
+/// subject coordinate does not fit in `< SCREEN_WIDE` relative to `RowString::base`; the full
+/// 64-bit position is stored in FIFO order in [`WideRowCoords`].
+const SCREEN_WIDE: u32 = u32::MAX - 1;
+
+/// Full 64-bit overflow queues for a [`RowString`] whose subject coordinates span `>= 2^32 - 1`
+/// from `RowString::base`. Never allocated on ordinary inputs.
+#[derive(Default)]
+struct WideRowCoords {
+    lefts: VecDeque<u64>,
+    rights: VecDeque<u64>,
+    inserts: VecDeque<u64>,
+}
+
+/// Encodes a 64-bit screen position `val` for row `row` into a `u32` relative to `base`, pushing
+/// to `wide` only when a subject position lies outside `base..base + SCREEN_WIDE`.
 #[inline(always)]
-pub(super) fn decode_screen_pos(row: usize, base: u64, rel: u32) -> u64 {
+fn encode_screen_pos(
+    row: usize,
+    base: u64,
+    val: u64,
+    wide: &mut Option<Box<WideRowCoords>>,
+    pick: impl FnOnce(&mut WideRowCoords) -> &mut VecDeque<u64>,
+) -> u32 {
     if row == 0 {
-        u64::from(rel)
-    } else if rel == u32::MAX {
-        u64::MAX
+        val as u32
+    } else if val == u64::MAX {
+        SCREEN_NONE
+    } else if let Some(delta) = val.checked_sub(base) {
+        if delta < u64::from(SCREEN_WIDE) {
+            delta as u32
+        } else {
+            push_wide_coord(wide, val, pick);
+            SCREEN_WIDE
+        }
     } else {
-        base + u64::from(rel)
+        push_wide_coord(wide, val, pick);
+        SCREEN_WIDE
     }
 }
 
-/// Encodes a signed position `pos` of `aln_seq_string` into a compact `u32` relative to `base`
-/// (`IS_QUERY == true` keeps NCBI's `TSeqPos` low 32 bits; `IS_QUERY == false` stores `u32::MAX`
-/// for `-1` and `(pos as u64 - base) as u32` otherwise).
-#[inline(always)]
-fn encode_screen_pos<const IS_QUERY: bool>(base: u64, pos: i64) -> u32 {
-    if IS_QUERY {
-        pos as u32
-    } else if pos < 0 {
-        u32::MAX
-    } else {
-        (pos as u64 - base) as u32
-    }
+#[cold]
+#[inline(never)]
+fn push_wide_coord(
+    wide: &mut Option<Box<WideRowCoords>>,
+    val: u64,
+    pick: impl FnOnce(&mut WideRowCoords) -> &mut VecDeque<u64>,
+) {
+    let slot = wide.get_or_insert_with(Default::default);
+    pick(slot).push_back(val);
 }
 
 /// NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnmap.hpp:321-325
@@ -82,7 +110,9 @@ pub(crate) struct MapBuffers {
 struct Letters<'a> {
     sequences: &'a dyn Sequences,
     buffer: &'a mut Vec<u8>,
-    inserts: &'a mut std::collections::VecDeque<(u32, u32, u32)>,
+    base: u64,
+    inserts: &'a mut VecDeque<(u32, u32, u32)>,
+    wide: &'a mut Option<Box<WideRowCoords>>,
 }
 
 /// The letters, insertions and per-line coordinates of one row (`GetWholeAlnSeqString`).
@@ -91,15 +121,115 @@ pub(crate) struct RowString {
     /// 64-bit base position subtracted from subject-row entries of `inserts`, `lefts`, `rights`
     /// (`0` for row 0, the query).
     pub(crate) base: u64,
-    /// `insert_aln_starts`, `insert_starts` (relative to `base`) and `insert_lens`: each
-    /// insertion's alignment position (the anchor's columns before it), its first letter and its
-    /// length.
-    pub(crate) inserts: std::collections::VecDeque<(u32, u32, u32)>,
+    /// `insert_aln_starts`, `insert_starts` (relative to `base`, or `SCREEN_WIDE` in `wide`) and
+    /// `insert_lens`: each insertion's alignment position (the anchor's columns before it), its
+    /// first letter and its length.
+    pub(crate) inserts: VecDeque<(u32, u32, u32)>,
     /// `scrn_lefts` and `scrn_rights`: the row's first and last position on each line, stored as
-    /// `u32` offsets relative to `base` (`u32::MAX` is `-1` for subject rows; decoded by
-    /// `decode_screen_pos`).
-    pub(crate) lefts: std::collections::VecDeque<u32>,
-    pub(crate) rights: std::collections::VecDeque<u32>,
+    /// `u32` offsets relative to `base` (`SCREEN_NONE` is `-1`, `SCREEN_WIDE` is stored in
+    /// `wide`).
+    pub(crate) lefts: VecDeque<u32>,
+    pub(crate) rights: VecDeque<u32>,
+    /// Overflow 64-bit coordinates for rows whose subject span reaches `2^32 - 1` or more.
+    wide: Option<Box<WideRowCoords>>,
+}
+
+impl RowString {
+    /// Decodes the current line's left coordinate without removing it.
+    #[inline(always)]
+    pub(crate) fn front_left(&self, row: usize) -> Option<u64> {
+        let &rel = self.lefts.front()?;
+        Some(self.decode_coord(row, rel, |w| w.lefts.front().copied()))
+    }
+
+    /// Decodes the current line's right coordinate without removing it.
+    #[inline(always)]
+    pub(crate) fn front_right(&self, row: usize) -> Option<u64> {
+        let &rel = self.rights.front()?;
+        Some(self.decode_coord(row, rel, |w| w.rights.front().copied()))
+    }
+
+    /// Removes the current line's left and right coordinates.
+    #[inline(always)]
+    pub(crate) fn pop_line(&mut self, row: usize) {
+        let left = self.lefts.pop_front();
+        let right = self.rights.pop_front();
+        if row > 0 && (left == Some(SCREEN_WIDE) || right == Some(SCREEN_WIDE)) {
+            self.pop_wide_line(left == Some(SCREEN_WIDE), right == Some(SCREEN_WIDE));
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn pop_wide_line(&mut self, left_wide: bool, right_wide: bool) {
+        if let Some(wide) = self.wide.as_mut() {
+            if left_wide {
+                wide.lefts.pop_front();
+            }
+            if right_wide {
+                wide.rights.pop_front();
+            }
+        }
+    }
+
+    /// Pops the next insertion if its alignment position is `< line_aln_stop`, returning
+    /// `(aln_pos, full_seq_start, insert_len)`.
+    #[inline(always)]
+    pub(crate) fn pop_insert_before(
+        &mut self,
+        row: usize,
+        line_aln_stop: i64,
+    ) -> Option<(u32, u64, u32)> {
+        let &(aln, rel, insert_len) = self.inserts.front()?;
+        if i64::from(aln as i32) >= line_aln_stop {
+            return None;
+        }
+        self.inserts.pop_front();
+        let seq_start = if row == 0 {
+            u64::from(rel)
+        } else if rel == SCREEN_WIDE {
+            self.pop_wide_insert()
+        } else {
+            self.base + u64::from(rel)
+        };
+        Some((aln, seq_start, insert_len))
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn pop_wide_insert(&mut self) -> u64 {
+        self.wide
+            .as_mut()
+            .and_then(|w| w.inserts.pop_front())
+            .expect("wide insert position recorded")
+    }
+
+    #[inline(always)]
+    fn decode_coord(
+        &self,
+        row: usize,
+        rel: u32,
+        pick: impl FnOnce(&WideRowCoords) -> Option<u64>,
+    ) -> u64 {
+        if row == 0 {
+            u64::from(rel)
+        } else if rel < SCREEN_WIDE {
+            self.base + u64::from(rel)
+        } else if rel == SCREEN_NONE {
+            u64::MAX
+        } else {
+            self.decode_wide_coord(pick)
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn decode_wide_coord(&self, pick: impl FnOnce(&WideRowCoords) -> Option<u64>) -> u64 {
+        self.wide
+            .as_deref()
+            .and_then(pick)
+            .expect("wide screen position recorded")
+    }
 }
 
 impl<'d> AlnMap<'d> {
@@ -637,28 +767,19 @@ impl<'d> AlnMap<'d> {
     /// false) and no letter is read: the coordinates do not depend on them. Inlined into its two
     /// callers, so that the one without letters (`screen_coords`) has no code of theirs.
     #[inline(always)]
-    fn aln_seq_string<const IS_QUERY: bool>(
+    fn aln_seq_string(
         &self,
         row: usize,
-        base: u64,
         scrn_width: u32,
         mut letters: Option<Letters<'_>>,
-        mut emit: impl FnMut(u32, u32),
+        mut emit: impl FnMut(u64, u64),
     ) -> io::Result<()> {
         let (mut aln_pos, mut scrn_pos, mut prev_len, mut ttl_len) = (0u32, 0u32, 0u32, 0u32);
         let (mut scrn_lft_seq_pos, mut scrn_rgt_seq_pos) = (-1i64, -1i64);
         let (mut prev_aln_pos, mut prev_start) = (-1i32, -1i64);
-        let kind = if IS_QUERY {
-            AlignRow::Query
-        } else {
-            AlignRow::Subject
-        };
-        let mut emit = |left: i64, right: i64| {
-            emit(
-                encode_screen_pos::<IS_QUERY>(base, left),
-                encode_screen_pos::<IS_QUERY>(base, right),
-            )
-        };
+        let kind = AlignRow::of(row);
+        let mut emit =
+            |left: i64, right: i64| emit(kind.seq_pos(left as u64), kind.seq_pos(right as u64));
         let plus = self.is_positive_strand(row);
         let width = self.width(row);
         let scrn_width = scrn_width.wrapping_mul(width);
@@ -685,17 +806,37 @@ impl<'d> AlnMap<'d> {
                     } else {
                         prev_start.wrapping_sub(i64::from(len))
                     };
-                    let rel_start = (start as u64 - base) as u32;
+                    let abs_start = kind.seq_pos(start as u64);
                     if prev_aln_pos == (aln_pos / width) as i32 && start == adjacent {
                         ttl_len = ttl_len.wrapping_add(len);
                         let last = letters.inserts.back_mut().expect("the insert before");
                         last.2 = ttl_len;
                         if !plus {
-                            last.1 = rel_start;
+                            if row == 0 {
+                                last.1 = abs_start as u32;
+                            } else if last.1 == SCREEN_WIDE {
+                                *letters
+                                    .wide
+                                    .as_mut()
+                                    .and_then(|w| w.inserts.back_mut())
+                                    .expect("wide insert position recorded") = abs_start;
+                            } else if let Some(delta) = abs_start
+                                .checked_sub(letters.base)
+                                .filter(|&d| d < u64::from(SCREEN_WIDE))
+                            {
+                                last.1 = delta as u32;
+                            } else {
+                                push_wide_coord(letters.wide, abs_start, |w| &mut w.inserts);
+                                last.1 = SCREEN_WIDE;
+                            }
                         }
                     } else {
                         prev_aln_pos = (aln_pos / width) as i32;
                         ttl_len = len;
+                        let rel_start =
+                            encode_screen_pos(row, letters.base, abs_start, letters.wide, |w| {
+                                &mut w.inserts
+                            });
                         letters
                             .inserts
                             .push_back((prev_aln_pos as u32, rel_start, len));
@@ -821,29 +962,48 @@ impl<'d> AlnMap<'d> {
         } else {
             self.ds.origins[row].saturating_sub(1)
         };
-        let mut out = RowString {
-            buffer: Vec::new(),
-            base,
-            inserts: std::collections::VecDeque::new(),
-            lefts: std::collections::VecDeque::new(),
-            rights: std::collections::VecDeque::new(),
-        };
+        let mut buffer = Vec::new();
+        let mut inserts = VecDeque::new();
+        let mut lefts = VecDeque::new();
+        let mut rights = VecDeque::new();
+        let mut wide_inserts: Option<Box<WideRowCoords>> = None;
+        let mut wide_screens: Option<Box<WideRowCoords>> = None;
         let letters = Letters {
             sequences,
-            buffer: &mut out.buffer,
-            inserts: &mut out.inserts,
+            buffer: &mut buffer,
+            base,
+            inserts: &mut inserts,
+            wide: &mut wide_inserts,
         };
-        let (lefts, rights) = (&mut out.lefts, &mut out.rights);
-        let mut emit = |left, right| {
-            lefts.push_back(left);
-            rights.push_back(right);
+        let mut emit = |left: u64, right: u64| {
+            lefts.push_back(encode_screen_pos(row, base, left, &mut wide_screens, |w| {
+                &mut w.lefts
+            }));
+            rights.push_back(encode_screen_pos(
+                row,
+                base,
+                right,
+                &mut wide_screens,
+                |w| &mut w.rights,
+            ));
         };
-        if row == 0 {
-            self.aln_seq_string::<true>(row, base, scrn_width, Some(letters), &mut emit)?;
-        } else {
-            self.aln_seq_string::<false>(row, base, scrn_width, Some(letters), &mut emit)?;
-        }
-        Ok(out)
+        self.aln_seq_string(row, scrn_width, Some(letters), &mut emit)?;
+        let wide = match (wide_screens, wide_inserts) {
+            (None, None) => None,
+            (Some(w), None) | (None, Some(w)) => Some(w),
+            (Some(mut ws), Some(wi)) => {
+                ws.inserts = wi.inserts;
+                Some(ws)
+            }
+        };
+        Ok(RowString {
+            buffer,
+            base,
+            inserts,
+            lefts,
+            rights,
+            wide,
+        })
     }
 
     /// The reads of `GetWholeAlnSeqString` of row `row` of a map without an anchor (the tabular
@@ -871,22 +1031,16 @@ impl<'d> AlnMap<'d> {
     }
 
     /// The per-line coordinates of row `row` alone (`aln_seq_string` without the letters): each
-    /// screen's `scrn_lefts` and `scrn_rights` entries of `GetWholeAlnSeqString`, encoded relative
-    /// to `base` (`decode_screen_pos`), given in order to `emit(left, right)`. Outfmt 0 reads them
-    /// (`x_PrepareRowData` calls `GetWholeAlnSeqString` with the same `m_LineLen` cast to `int`,
-    /// showalign.cpp:1281-1283; `super::HspAlnVec`).
+    /// screen's `scrn_lefts` and `scrn_rights` entries of `GetWholeAlnSeqString`, given in order
+    /// to `emit(left, right)`. Outfmt 0 reads them (`x_PrepareRowData` calls `GetWholeAlnSeqString`
+    /// with the same `m_LineLen` cast to `int`, showalign.cpp:1281-1283; `super::HspAlnVec`).
     pub(crate) fn screen_coords(
         &self,
         row: usize,
-        base: u64,
         scrn_width: u32,
-        mut emit: impl FnMut(u32, u32),
+        emit: impl FnMut(u64, u64),
     ) -> io::Result<()> {
-        if row == 0 {
-            self.aln_seq_string::<true>(row, base, scrn_width, None, &mut emit)
-        } else {
-            self.aln_seq_string::<false>(row, base, scrn_width, None, &mut emit)
-        }
+        self.aln_seq_string(row, scrn_width, None, emit)
     }
 
     /// `GetSeqString` of `buffer`, `row`, `seq_from` and `seq_to`: the letters `seq_from..=seq_to` of the row's

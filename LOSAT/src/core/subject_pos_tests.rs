@@ -123,10 +123,11 @@ fn align_rows_hold_the_query_in_ncbis_int_and_the_subject_at_its_value() {
 // padding; Segments' starts grow from 4 to 8 bytes each in its `Vec`); SequenceBlock 136 -> 152
 // (`checked_length`, once per block, not per sequence); XChecked 24 -> 32 (once per search).
 // The query-anchored reports (outfmt 1-4): Segment stays 20 (subject offsets relative to the
-// HSP's 64-bit `subject_origin`), Mask stays 12 (`(u32, u32, i8)` with an origin on the list),
-// `aln_mix::MixMatch` shrinks from 48 to 36 (query_anchored/tests.rs); per-line and
-// per-insertion entries of a row (`scrn_lefts` / `scrn_rights` 4, `HspRow` screens 8, inserts 12
-// bytes) and `Denseg::starts` (4 bytes per cell plus one `u64` origin per row) keep dev sizes.
+// HSP's 64-bit `subject_origin`, wide jumps in `Hsps::wide_subjects`), Mask stays 12 (`(u32, u32,
+// i8)` as in dev; query and database masks are 32-bit positions), `aln_mix::MixMatch` shrinks from
+// 48 to 36 (query_anchored/tests.rs); per-line and per-insertion entries of a row (`scrn_lefts` /
+// `scrn_rights` 4, inserts 12 bytes, with cold 64-bit overflow queues) and `Denseg::starts` (4
+// bytes per cell plus one `u64` origin per row and cold `wide_starts`) keep dev sizes.
 #[cfg(target_pointer_width = "64")]
 #[test]
 fn widened_types_have_the_measured_sizes() {

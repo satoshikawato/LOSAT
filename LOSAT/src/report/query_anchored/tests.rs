@@ -1305,6 +1305,7 @@ fn a_query_anchored_mask_takes_the_first_row_whose_id_matches_and_range_meets_it
         lens: vec![30],
         origins: vec![0, 0, 0],
         starts: vec![0, 40, 55],
+        wide_starts: Vec::new(),
         plus: vec![true; 3],
         widths: Vec::new(),
     };
@@ -1316,7 +1317,6 @@ fn a_query_anchored_mask_takes_the_first_row_whose_id_matches_and_range_meets_it
             &map,
             key,
             |a, b| a == b || (a == key && matching.contains(&b)),
-            0,
             masks,
         )
     };
@@ -1379,4 +1379,149 @@ fn set_row_met_places_each_met_mask_once_in_list_order() {
     // The next row starts with no met masks.
     masks.set_row_met(0, 1, query, Some(subject));
     assert_eq!(masks.row(0), None);
+}
+
+// No NCBI counterpart (Owner 2026-11-30 Q-LS-OUT=A, PD-LOSAT-NCBI-DEFECTS exception 40):
+// `Denseg::set_pair`, `Denseg::reverse`, `HspAlnVec`, `Hsps::push_dense_seg`, `aln_mix::merge`,
+// and `RowString` keep exact 64-bit subject coordinates without u32 truncation or sentinel
+// collision when a single HSP jumps by >= 2^32 (or hits offset 2^32 - 1 / 2^32 - 2) and when
+// two HSPs of one subject span >= 2^32 in either score/input order.
+#[test]
+fn wide_subject_jumps_and_boundary_offsets_do_not_truncate_or_collide() {
+    use crate::report::serial::seqalign::Strand;
+
+    // 1. Single Dense-seg with a subject jump > 2^32 (0 -> 5_000_000_000) and boundary offsets
+    //    2^32 - 2 (`DENSEG_WIDE`) and 2^32 - 1 (`DENSEG_GAP`): `set_pair` (plus & reversed) and
+    //    `HspAlnVec` preserve the exact starts and per-line screen coordinates.
+    let jump_starts: [i64; 8] = [
+        0,
+        0,
+        60,
+        (u32::MAX - 1) as i64,
+        120,
+        u32::MAX as i64,
+        180,
+        5_000_000_000,
+    ];
+    let jump_lens = [60i32, 60, 60, 60];
+    let jump_strands = [Strand::Plus; 8];
+    let mut vec = HspAlnVec::default();
+    vec.set(&jump_starts, &jump_lens, &jump_strands, [1, 1], 60)
+        .unwrap();
+    assert_eq!(vec.ds.full_starts(), jump_starts);
+    assert_eq!(vec.line(1, 0, 0, 59).unwrap(), Some((0, 59)));
+    assert_eq!(
+        vec.line(1, 1, 60, 119).unwrap(),
+        Some(((u32::MAX - 1) as u64, (u32::MAX - 1) as u64 + 59))
+    );
+    assert_eq!(
+        vec.line(1, 2, 120, 179).unwrap(),
+        Some((u32::MAX as u64, u32::MAX as u64 + 59))
+    );
+    assert_eq!(
+        vec.line(1, 3, 180, 239).unwrap(),
+        Some((5_000_000_000, 5_000_000_059))
+    );
+
+    // Reversed pair (`reverse = true`): wide starts remap to the reversed segment slots.
+    let reversed = Denseg::pair(
+        [SeqKey::Query, SeqKey::Subject(0)],
+        &jump_starts,
+        &[60, 60, 60, 60],
+        [Strand::Minus, Strand::Plus],
+        [1, 1],
+        true,
+    );
+    assert_eq!(
+        reversed.full_starts(),
+        vec![
+            180,
+            5_000_000_000,
+            120,
+            u32::MAX as i64,
+            60,
+            (u32::MAX - 1) as i64,
+            0,
+            0,
+        ]
+    );
+
+    // 2. Two non-overlapping Dense-segs on the same subject spanning >= 2^32 in both orders
+    //    (low then high, and high then low): merged rows keep exact 64-bit starts and line
+    //    coordinates in `RowString`.
+    struct StubSeqs;
+    impl Sequences for StubSeqs {
+        fn letters(&self, _seq: SeqKey, from: u64, to: u64, out: &mut Vec<u8>) {
+            let n = (to - from + 1) as usize;
+            out.extend(std::iter::repeat_n(b'A', n));
+        }
+        fn label(&self, seq: SeqKey, out: &mut Vec<u8>) {
+            match seq {
+                SeqKey::Query => out.extend_from_slice(b"Query_1"),
+                SeqKey::Subject(i) => out.extend_from_slice(format!("Subject_{i}").as_bytes()),
+            }
+        }
+        fn masks(&self, _seq: SeqKey, _out: &mut Vec<Mask>) {}
+        fn rows_match(&self, a: SeqKey, b: SeqKey) -> bool {
+            a == b
+        }
+    }
+    for reversed_order in [false, true] {
+        let mut hsps = Hsps::default();
+        let low = ([0i64, 50], [60i32]);
+        let high = ([200i64, 5_000_000_050], [60i32]);
+        let pair = if reversed_order {
+            [high, low]
+        } else {
+            [low, high]
+        };
+        for (starts, lens) in pair {
+            hsps.push_dense_seg(0, &starts, &lens, 0, 0, HspStrands::default());
+        }
+        let mut out = Vec::new();
+        write_section(
+            &mut out,
+            View {
+                anchored: false,
+                identity: true,
+                html: false,
+            },
+            60,
+            &hsps,
+            &StubSeqs,
+        )
+        .unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(
+            text.contains("51") && text.contains("110"),
+            "missing low subject coords (reversed={reversed_order}):\n{text}"
+        );
+        assert!(
+            text.contains("5000000051") && text.contains("5000000110"),
+            "missing high subject coords (reversed={reversed_order}):\n{text}"
+        );
+    }
+
+    // 3. Single translated-subject HSP (width 3) whose two segments jump by 4_500_000_000 nt
+    //    (> u32::MAX, but gap / 3 < 2^32 so `fill_unaligned_regions` succeeds): `Hsps`,
+    //    `aln_mix::merge`, `Denseg`, and `RowString` preserve the exact 64-bit positions.
+    let mut hsps = Hsps::of_translated_subjects();
+    hsps.push_dense_seg(
+        0,
+        &[0, 0, 20, 4_500_000_000],
+        &[10, 10],
+        0,
+        0,
+        HspStrands::default(),
+    );
+    let ds = aln_mix::merge(&hsps, &[0]).unwrap().unwrap();
+    let full = ds.full_starts();
+    assert!(
+        full.contains(&0) && full.contains(&4_500_000_000),
+        "wide width-3 Denseg starts lost: {full:?}"
+    );
+    let mut buffers = aln_vec::MapBuffers::default();
+    let map = aln_vec::AlnMap::new_in(&ds, &mut buffers).unwrap();
+    assert_eq!(map.seq_start(1), 0);
+    assert_eq!(map.seq_stop(1), 4_500_000_029);
 }

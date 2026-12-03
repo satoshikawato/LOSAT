@@ -237,8 +237,7 @@ fn blastp_fast_blocks_write_the_rows_of_the_search_of_all_queries() {
 // chunks, each with its own lookup table, after the block's batch before it; the block's own
 // table holds no word of the split batch and is freed before the chunks (`CallTableWords`). The
 // rows are the rows of the search of all queries, from one search per block. Each lookup table:
-// exact blastp at one thread, blastp-fast at four (whose plan also tests each chunk's words
-// against NCBI's overflow banks, `x_word_blocks`, and which builds the next block's table ahead).
+// exact blastp at one thread, blastp-fast at four (which builds the next block's table ahead).
 #[test]
 fn a_split_batch_in_a_block_writes_the_rows_of_the_search_of_all_queries() {
     let subject = fixture("MejoMJNV.faa");

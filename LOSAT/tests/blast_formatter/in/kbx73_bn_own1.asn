@@ -1,0 +1,136 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "blastn",
+      service "megablast",
+      queries bioseq-set {
+        seq-set {
+          seq {
+            id {
+              local str "kco1"
+            },
+            descr {
+              user {
+                type str "CFastaReader",
+                data {
+                  {
+                    label str "DefLine",
+                    data str ">lcl|kco1 q own_lcl pos1"
+                  }
+                }
+              },
+              title "q own_lcl pos1"
+            },
+            inst {
+              repr raw,
+              mol na,
+              length 480,
+              seq-data ncbi2na '34D8675BD451151DC1ACD9C58214456FDDCEC6B5857B9A
+FAC6B16B3A7845067BC1AFDC6039BEA0C7D167379DFA37DAF9BCDE92011EB1DCE06FF5B0415BAA
+DEE52BC04806E16DE9D66F7DCDC60ACE44D9E139159E9CD38D00E9FA845AC5DEB4A13409D6821F
+45E8D5A7E51021AD638DEBA6E1DCD85E15685E'H
+            }
+          }
+        }
+      },
+      subject database "../db_search/kbx73/kcn",
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, -10 }
+        },
+        {
+          name "MaskAtHash",
+          value boolean TRUE
+        },
+        {
+          name "UngappedMode",
+          value boolean FALSE
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 4343120
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 360
+          },
+          {
+            id str "blast_score",
+            value int 360
+          },
+          {
+            id str "e_value",
+            value real { 0, 10, 0 }
+          },
+          {
+            id str "bit_score",
+            value real { 665914169075352, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 360
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 755, 10, -1 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            local str "kco1",
+            local str "kco1"
+          },
+          starts {
+            0,
+            0
+          },
+          lens {
+            360
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      }
+    },
+    masks {
+    },
+    ka-blocks {
+      {
+        lambda { 133270576282382, 10, -14 },
+        k { 620991117264206, 10, -15 },
+        h { 112409184650114, 10, -14 },
+        gapped FALSE
+      },
+      {
+        lambda { 128, 10, -2 },
+        k { 46, 10, -2 },
+        h { 85, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 4343120",
+      "Effective search space used: 4343120",
+      "Length adjustment: 14"
+    }
+  }
+}

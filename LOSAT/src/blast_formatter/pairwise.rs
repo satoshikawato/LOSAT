@@ -26,15 +26,15 @@ use anyhow::Result;
 
 use super::refusals::{Refusal, PAIRWISE_FORMATS};
 use super::tabular::{
-    formatter_matrix, load_texts_of, prefetch_object, prefetches, query_sets_taxon, read_bioseq,
-    read_bioseq_map, set_titles, BioseqRecords, LetterCache, LetterEnd, LoadsAt, ObjectInputs,
-    QueryEntry, ReportSink, ScopeBioseqs, SubjectSource, Subjects,
+    database_load, formatter_matrix, load_texts_of, prefetch_object, prefetches, query_sets_taxon,
+    read_bioseq, read_bioseq_map, set_titles, BioseqRecords, LetterCache, LetterEnd, LoadsAt,
+    ObjectInputs, QueryEntry, ReportSink, ScopeBioseqs, SubjectSource, Subjects,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
     check_pairwise_parsed, check_reported_title, check_shown_protein_title, pairwise_database,
     pairwise_database_masked, prefetch_warning_of, refuse_described_lines,
-    refuse_described_records, ReportedHeader, TitleReads,
+    refuse_described_records, subject_read_texts, ReportedHeader, RowLookups, TitleReads,
 };
 use crate::blastinput::app::ReportFormat;
 use crate::common::{GapEditOp, Hit};
@@ -43,7 +43,7 @@ use crate::report::archive::read::options::EProgram;
 use crate::report::archive::read::request::{Queries, Request};
 use crate::report::archive::read::results::{MaskRange, Results};
 use crate::report::archive::read::Stop;
-use crate::report::db_subject::{HitLoad, HitLoads, ParsedSubject};
+use crate::report::db_subject::{rank_joins_as_copy, HitLoad, HitLoads, ParsedSubject};
 use crate::report::defline::SourceTaxname;
 use crate::report::ostream::{ReportWrite, Site};
 use crate::report::pairwise::psiblast_round::{
@@ -64,6 +64,7 @@ use crate::report::serial::seqalign_read::{read_set, AlnScores, PairDenseg, Read
 use crate::report::tabular_seqalign::{GeneticCodes, RowLetters};
 use crate::seqdb::{RebuildDna, SeqType};
 use crate::seqid::defline_set::{compare, Sic};
+use crate::seqid::id_scope::Finds;
 use crate::seqid::ParsedSeqId;
 use crate::stats::tables::KarlinParams;
 
@@ -354,7 +355,7 @@ pub(super) fn print_object(
 
     // The values of each source as the writers show them, checked as the search programs check
     // the subjects that their reports show.
-    let records = BioseqRecords::of(
+    let mut records = BioseqRecords::of(
         &subjects.sources,
         &scope,
         inputs.believe,
@@ -366,11 +367,11 @@ pub(super) fn print_object(
     let db = inputs.database.map(|(_, db)| db);
     let taxdb_found = db.is_some_and(|db| inputs.taxdb.found(db));
     let mut shown: Vec<SourceShown> = Vec::with_capacity(subjects.sources.len());
-    for (at, source) in subjects.sources.iter().enumerate() {
+    for (at, source) in subjects.sources.iter_mut().enumerate() {
         shown.push(source_shown(
             source,
             at,
-            &records,
+            &mut records,
             &scope,
             db,
             protein_subjects,
@@ -411,26 +412,14 @@ pub(super) fn print_object(
         }
     }
 
-    // The texts of the loads of the database subjects at the prefetch (`tabular`'s rule).
+    // The texts of the loads of the database subjects at the prefetch (`tabular`'s rule); the
+    // subjects that it does not load (PRE_FETCH_SEQS_LIMIT, or Seq-aligns that NCBI BLAST+'s
+    // prefetch cannot read) write theirs where the report reads them (`query_reads`).
     let load_texts = load_texts_of(
         inputs,
         &subjects.sources[..prefetched_subjects],
         LoadsAt::Prefetch,
     )?;
-    if subjects.sources.len() != prefetched_subjects
-        && !load_texts_of(
-            inputs,
-            &subjects.sources[prefetched_subjects..],
-            LoadsAt::Reads,
-        )?
-        .is_empty()
-    {
-        return Err(refused(
-            "texts of the taxonomy database at the loads of the subjects, which the report \
-             makes where the prefetch does not load them (PRE_FETCH_SEQS_LIMIT, or Seq-aligns \
-             that NCBI BLAST+'s prefetch cannot read)",
-        ));
-    }
 
     // Pre-pass validation of all HSPs, Bioseq/database letter reads, and query-anchored abort
     // conditions before writing the object's first byte, without holding all queries' row strings
@@ -458,6 +447,76 @@ pub(super) fn print_object(
         ungapped,
         matrix,
     )?;
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1587-1589
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1947-1955
+    // A subject that the prefetch does not load is loaded where the report reads it first in the
+    // run (its description line, else its alignment's heading), after the prefetch's loads and
+    // the reports before: the texts of those loads, by query, as the search programs place them
+    // (`QueryGroup::read_order` of the writer's rows, groups and sort; `subject_read_texts`).
+    let mut query_reads = Vec::new();
+    if let Some(db) = db.filter(|db| {
+        subjects.sources.len() > prefetched_subjects && inputs.taxdb.subject_reads_can_post(db)
+    }) {
+        let reading = view.reading(
+            formatting.formatting.report_sort(),
+            formatting.counts.shown(),
+        );
+        let mut loaded = vec![false; subjects.sources.len()];
+        let mut hits = Vec::new();
+        for (q, pq) in planned.iter().enumerate() {
+            build_query_hits(
+                q,
+                pq,
+                &queries,
+                &subjects.sources,
+                &shown,
+                &scope,
+                inputs,
+                &codes,
+                &mut letters,
+                &mut scratch,
+                nucleotide,
+                matrix,
+                false,
+                &mut hits,
+            )?;
+            let parsed: Vec<Option<Arc<ParsedSubject>>> = pq
+                .runs
+                .iter()
+                .map(|&at| shown[at as usize].parsed.clone())
+                .collect();
+            let reads = crate::report::x_pairwise_par::QueryGroup::read_order(
+                hits.iter().map(|hit| (hit.hit.s_idx, hit)),
+                |hit| crate::report::hit_sort::HspScores::of(hit),
+                |previous, s_idx| rank_joins_as_copy(&parsed, previous as usize, s_idx as usize),
+                reading,
+                false,
+                None,
+            )
+            .subjects();
+            let loads: Vec<_> = reads
+                .into_iter()
+                .filter_map(|key| {
+                    let at = pq.runs[key] as usize;
+                    let first =
+                        at >= prefetched_subjects && !std::mem::replace(&mut loaded[at], true);
+                    let (ordinal, parsed) = database_load(&subjects.sources[at])?;
+                    first.then_some((key as u32, ordinal, parsed))
+                })
+                .collect();
+            query_reads.push(subject_read_texts(
+                db,
+                inputs.taxdb,
+                loads,
+                (
+                    RowLookups::None,
+                    &crate::algorithm::common::database::nothing_found,
+                ),
+                PROGRAM,
+            )?);
+        }
+    }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:90, 224
     let html = formatting.html;
@@ -539,9 +598,11 @@ pub(super) fn print_object(
         let result = cell.sink.borrow_mut().lookup(&mut Vec::new());
         cell.keep(result)
     };
-    let mut warnings = QueryWarnings::of_posts(&[], None, &mut posts).with_first_load(
-        (!prefetched).then_some(&mut first_load as &mut dyn FnMut() -> io::Result<()>),
-    );
+    let mut warnings = QueryWarnings::of_posts(&[], None, &mut posts)
+        .with_subject_reads(&query_reads)
+        .with_first_load(
+            (!prefetched).then_some(&mut first_load as &mut dyn FnMut() -> io::Result<()>),
+        );
     let loads = HitLoads::default();
     let gapped_karlin = ancillary.gapped.unwrap_or(KarlinParams {
         lambda: 0.0,
@@ -1071,7 +1132,15 @@ fn validate_object_hits<'r>(
             if core.aln.width(0) == 3 || core.aln.width(1) == 3 {
                 let plus = pair_plus(ds.strands, ds.first_minus);
                 let row_letters = letters
-                    .letters(range, Some(plus), codes, scope, inputs, source, q)
+                    .letters(
+                        range,
+                        Some(plus),
+                        codes,
+                        scope,
+                        inputs,
+                        source,
+                        (q, &scope.queries[q]),
+                    )
                     .map_err(unread_letters)?;
                 for row in [0usize, 1] {
                     read_aln_row(&core.aln, row, &row_letters).map_err(read_stop)?;
@@ -1180,7 +1249,15 @@ fn build_query_hits<'r>(
             let range = subject_range(&ds);
             let plus = pair_plus(ds.strands, ds.first_minus);
             let row_letters = letters
-                .letters(range, Some(plus), codes, scope, inputs, source, q)
+                .letters(
+                    range,
+                    Some(plus),
+                    codes,
+                    scope,
+                    inputs,
+                    source,
+                    (q, &scope.queries[q]),
+                )
                 .map_err(unread_letters)?;
             pairwise_hit(
                 align,
@@ -1592,17 +1669,19 @@ fn query_masks(
 /// (`ReportedHeader`, with their refusals of what outfmt 0 shows), a Bioseq's record
 /// (`BioseqRecords`).
 fn source_shown(
-    source: &SubjectSource,
+    source: &mut SubjectSource,
     at: usize,
-    records: &BioseqRecords,
+    records: &mut BioseqRecords,
     scope: &ScopeBioseqs<'_, '_>,
     db: Option<&crate::seqdb::SeqDb>,
     protein: bool,
     taxdb_found: bool,
     show_gis: bool,
 ) -> Result<SourceShown> {
-    let shown_parsed = |subject: &Arc<ParsedSubject>| {
-        Arc::new(ParsedSubject::clone(subject).showing_gis(show_gis))
+    let set_shown_gis = |subject: &mut Arc<ParsedSubject>| {
+        if subject.shows_gis() != show_gis {
+            Arc::make_mut(subject).set_show_gis(show_gis);
+        }
     };
     match source {
         SubjectSource::Database {
@@ -1651,6 +1730,7 @@ fn source_shown(
                         TitleReads::Reports,
                         PROGRAM,
                     )?;
+                    described_by_query(subject, scope)?;
                     check_pairwise_parsed(
                         subject,
                         HitLoad::Loaded,
@@ -1659,9 +1739,10 @@ fn source_shown(
                         || oid,
                         PROGRAM,
                     )?;
+                    set_shown_gis(subject);
                     Ok(SourceShown {
                         title: Arc::from(subject.first_title()),
-                        parsed: Some(shown_parsed(subject)),
+                        parsed: Some(Arc::clone(subject)),
                         source: SourceTaxname::default(),
                         length,
                         oid: Some(oid),
@@ -1676,8 +1757,11 @@ fn source_shown(
             // `BioseqRecords::ids`) shows the id before its title in the description line and
             // the heading unless it is `lcl|Subject_N`, as a `-subject` record of
             // `-parse_deflines` in the search programs (`ParsedSubject::of_record`).
-            let subject = match &records.parsed[at] {
-                Some(subject) => shown_parsed(subject),
+            let subject = match records.parsed[at].take() {
+                Some(mut subject) => {
+                    set_shown_gis(&mut subject);
+                    subject
+                }
                 None => {
                     let bioseq = match *source {
                         SubjectSource::Bioseq(index) => scope.subjects[index],
@@ -1690,7 +1774,7 @@ fn source_shown(
                         bioseq.ids().cloned().collect(),
                         crate::report::archive::bioseq::SeqLocStrand::Unknown,
                     );
-                    shown_parsed(&Arc::new(ParsedSubject::of_record(&ids, title)))
+                    Arc::new(ParsedSubject::of_record(&ids, title).showing_gis(show_gis))
                 }
             };
             match subject.shown_as_record() {
@@ -1711,6 +1795,37 @@ fn source_shown(
                 oid: None,
             })
         }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498
+/// The database sequence `subject` as the description table shows it: where the second lookup of
+/// its display id finds a query of the request (`ScopeBioseqs::display_holding`: the scope holds
+/// the queries before the database), the line has the sequence's display id and that query's
+/// title, made by the rules of the query's molecule (`QueryEntry::nucleotide`; every program
+/// that this format writes searches a database of its query's molecule, a tblastn or blastx query
+/// is not of the database's; `ParsedSubject::set_described_as`), and the heading, `Length=` and rows
+/// stay the sequence's.
+fn described_by_query(
+    subject: &mut Arc<ParsedSubject>,
+    scope: &ScopeBioseqs<'_, '_>,
+) -> Result<()> {
+    match scope.display_holding(subject) {
+        None => Ok(()),
+        Some(Finds::One(query)) => {
+            let query = &scope.queries[query];
+            let bioseq = query.bioseq().expect("a query Bioseq");
+            let ids = crate::blastinput::fasta_reader::believed::BelievedIds::new(
+                bioseq.ids().cloned().collect(),
+                crate::report::archive::bioseq::SeqLocStrand::Unknown,
+            );
+            let record = ParsedSubject::of_record(&ids, bioseq.title().unwrap_or_default());
+            Arc::make_mut(subject).set_described_as(record, !query.nucleotide);
+            Ok(())
+        }
+        Some(Finds::Several) => Err(refused(
+            "a display id that names several query Bioseqs of the request",
+        )),
     }
 }
 

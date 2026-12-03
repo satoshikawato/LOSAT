@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::io::Write;
 
-use super::files::{self, OutputFile};
+use super::files::{self, OutputFile, PreOpen};
 use super::Tool;
 use crate::report::run_files::OpenFiles;
 
@@ -661,6 +661,15 @@ impl Args {
         self.given.iter().map(|&name| (name, self.os_value(name)))
     }
 
+    /// The keys not given that hold their default (`x_PostCheck` gives it to a key that no given
+    /// argument excludes), each with its value's bytes.
+    pub(crate) fn defaults(&self) -> impl Iterator<Item = (&'static str, &OsStr)> + '_ {
+        self.values
+            .keys()
+            .filter(|name| !self.given(name))
+            .filter_map(|&name| Some((name, self.os_value(name)?)))
+    }
+
     // NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:509-516
     /// `args[name]` (and `AsBoolean`) of the flag `name`: whether its word was given.
     pub(crate) fn flag(&self, name: &'static str) -> bool {
@@ -950,26 +959,55 @@ pub(crate) fn parse(tool: &Tool, words: &[OsString]) -> Result<Args, ArgsError> 
     parse_in(tool, words, &OpenFiles::disk())
 }
 
-// NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:2856-2932
-// NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:744-752
-/// Reads `words` (the command line after the program's name, without the words NCBI's
-/// application takes before the reader: `ncbi_environment::preparse`) as NCBI's
-/// `CArgDescriptions::CreateArgs` reads `tool`'s: each word in its order, then the dependencies
-/// and the defaults (`x_PostCheck`). NCBI's programs on this reader have no positional argument,
-/// so a word that is not an option, and every word after `--`, is one too many. The words are
-/// read as their bytes, as NCBI reads `argv`: a name is the bytes after the dash up to `=`, and
-/// a name that is not ASCII is not an argument's name (`is_argument_name`).
-///
-/// The run's files go to `files`: the file of an `fPreOpen` key (blastdb_aliastool's
-/// `-gi_file_out`) is made or emptied there as its word is read, before the reader looks at the
-/// next word and at the dependencies (NCBI 2.17.0: `-gi_file_out x.bgl` alone leaves an empty
-/// `x.bgl` and the error that it requires `-gi_file_in`, probe G10 of row RG-D2a).
+/// The run's reading of `tool`'s arguments `words` ([`read_in`] of its descriptions, ordered by
+/// its usage), whose files go to `files` (`ncbi_app::read`).
 pub(crate) fn parse_in(
     tool: &Tool,
     words: &[OsString],
     files: &OpenFiles,
 ) -> Result<Args, ArgsError> {
-    let arguments = tool_arguments(tool);
+    read_in(tool_arguments(tool), tool.help, words, PreOpen::Open(files))
+}
+
+// No NCBI counterpart: NCBI's application opens `-logfile` before its reader reads the arguments
+// and reads its inputs only once the reader has accepted them; LOSAT checks the file of
+// `-logfile` against the run's inputs before it opens it (`report::log_inputs`).
+/// The arguments that the run's reader gives the run of `program` with `words` (the words that
+/// the application leaves to the reader, `ncbi_environment::preparse`) where it accepts them
+/// ([`read_in`] of the program's descriptions) with the run's files `files`; `None` where it ends
+/// the run before the run reads an input: an argument error, `-h`, `-help`, `-help-full` or
+/// `-xmlhelp`. An argument error includes the file of an
+/// `fPreOpen` key that the run's reader cannot open (blastdb_aliastool's `-gi_file_out` in a
+/// folder that is missing or read-only: NCBI 2.17.0 ends in its usage and reads nothing, probe
+/// NCBI 2.17.0); this reading asks `files` whether it opens (`PreOpen::Check`) and opens,
+/// makes and empties no file.
+pub(crate) fn accepted(program: &str, words: &[OsString], files: &OpenFiles) -> Option<Args> {
+    read_in(arguments(program)?, "", words, PreOpen::Check(files)).ok()
+}
+
+// NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:2856-2932
+// NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:744-752
+/// Reads `words` (the command line after the program's name, without the words NCBI's
+/// application takes before the reader: `ncbi_environment::preparse`) as NCBI's
+/// `CArgDescriptions::CreateArgs` reads the descriptions `arguments`: each word in its order, then
+/// the dependencies and the defaults (`x_PostCheck`, whose errors the usage `help` orders:
+/// [`post_check`]). NCBI's programs on this reader have no positional argument, so a word that is
+/// not an option, and every word after `--`, is one too many. The words are read as their bytes,
+/// as NCBI reads `argv`: a name is the bytes after the dash up to `=`, and a name that is not
+/// ASCII is not an argument's name (`is_argument_name`).
+///
+/// The run's files are `pre_open`'s: the file of an `fPreOpen` key (blastdb_aliastool's
+/// `-gi_file_out`) is made or emptied there as its word is read, before the reader looks at the
+/// next word and at the dependencies (NCBI 2.17.0: `-gi_file_out x.bgl` alone leaves an empty
+/// `x.bgl` and the error that it requires `-gi_file_in`, probe G10 of row RG-D2a); the reading of
+/// [`accepted`] (`PreOpen::Check`) asks whether it opens, and the same error ends the reading
+/// where it does not.
+fn read_in(
+    arguments: Arguments,
+    help: &str,
+    words: &[OsString],
+    pre_open: PreOpen<'_>,
+) -> Result<Args, ArgsError> {
     let mut values: BTreeMap<&'static str, Option<Value>> = BTreeMap::new();
     let mut numbers: BTreeMap<&'static str, Number> = BTreeMap::new();
     let mut given: Vec<&'static str> = Vec::new();
@@ -1012,7 +1050,7 @@ pub(crate) fn parse_in(
         } = create_arg(arguments, arg1, name, arg2)?;
         if desc.pre_open {
             if let Some(value) = &value {
-                files::pre_open_output(desc.name(), value, files).map_err(ArgsError::Invalid)?;
+                files::pre_open_output(desc.name(), value, pre_open).map_err(ArgsError::Invalid)?;
             }
         }
         if values.contains_key(desc.name()) {
@@ -1032,14 +1070,14 @@ pub(crate) fn parse_in(
         given.push(desc.name());
         at += if used { 2 } else { 1 };
     }
-    let excluded = post_check(tool, arguments, &mut values, &mut numbers, &given)?;
+    let excluded = post_check(help, arguments, &mut values, &mut numbers, &given)?;
     Ok(Args {
         arguments,
         values,
         numbers,
         given,
         excluded,
-        files: files.clone(),
+        files: pre_open.files().clone(),
         #[cfg(test)]
         read: Default::default(),
     })
@@ -1368,9 +1406,10 @@ fn boolean_value(desc: &Desc, value: &[u8]) -> Result<bool, ArgsError> {
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:3162-3296
 /// `x_PostCheck`: the dependencies of the given arguments, then the defaults of the keys that
-/// were not given and that no given argument excludes.
+/// were not given and that no given argument excludes; of the errors, the one of the argument
+/// first in the usage `help`.
 fn post_check(
-    tool: &Tool,
+    help: &str,
     arguments: Arguments,
     values: &mut BTreeMap<&'static str, Option<Value>>,
     numbers: &mut BTreeMap<&'static str, Number>,
@@ -1408,7 +1447,7 @@ fn post_check(
         } else {
             continue;
         };
-        let position = usage_position(tool.help, desc.name());
+        let position = usage_position(help, desc.name());
         if first
             .as_ref()
             .is_none_or(|(earlier, _)| position < *earlier)

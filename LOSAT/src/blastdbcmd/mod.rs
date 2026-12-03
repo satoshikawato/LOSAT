@@ -22,6 +22,7 @@ mod range;
 mod retrieve;
 mod taxonomy;
 
+pub(crate) use list::list_outfmt_opens;
 pub(crate) use retrieve::{entry_batch_kinds, entry_kinds, EntryKinds, OutputReads};
 
 use std::ffi::OsString;
@@ -48,7 +49,7 @@ const HELP: &str = include_str!("help.txt");
 /// blastdbcmd as NCBI's application runs it (`ncbi_app`): its `-version` states LOSAT's version
 /// where NCBI's states BLAST+'s (`CBlastDBCmdApp` sets `CBlastVersion`), its diagnostics carry the
 /// prefix `[blastdbcmd]`.
-static TOOL: Tool = Tool {
+pub(crate) static TOOL: Tool = Tool {
     program: "blastdbcmd",
     refusal_name: PROGRAM,
     help: HELP,
@@ -115,10 +116,11 @@ fn run_body(
             return diag.refuse(&output_refusal(reason));
         }
         let path = SearchPath::from_environment(settings.blastdb.as_deref());
-        let name = args
-            .bytes("db")
-            .unwrap_or(std::borrow::Cow::Borrowed(b"nr"));
         let dbtype = args.value("dbtype").unwrap_or("guess");
+        let name = match args.as_bytes("db") {
+            Ok(name) => name,
+            Err(error) => return arg_error(diag, error),
+        };
         let (db, _) = match open_database(&name, dbtype, &path, &|_| Ok(())) {
             Ok(opened) => opened,
             Err(error) => return database_error(diag, error),
@@ -164,10 +166,13 @@ fn run_body(
     if args.given("list") {
         return list::list(args, &path, diag, out);
     }
-    // The database's name is the bytes of NCBI's `std::string`.
-    let name = args
-        .bytes("db")
-        .unwrap_or(std::borrow::Cow::Borrowed(b"nr"));
+    // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:524-530
+    // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:360-370
+    // The database's name is the bytes of NCBI's `std::string` (its default `nr`), read where
+    // NCBI's `x_InitBlastDB` reads it: an option that excludes `-db` (`-recursive`,
+    // `-remove_redundant_dbs`, `-list_outfmt` without `-list`) is then NCBI's
+    // `eExcludedValue`.
+    let db_name = |diag: &mut Diag| args.as_bytes("db").map_err(|error| arg_error(diag, error));
     let dbtype = args.value("dbtype").unwrap_or("guess");
     let selected = ["info", "metadata", "tax_info"]
         .into_iter()
@@ -181,6 +186,10 @@ fn run_body(
         let tax_ids = match taxonomy::tax_id_list(args, &path, diag, stdin) {
             Ok(tax_ids) => tax_ids,
             Err(taxonomy::Ended(status)) => return status,
+        };
+        let name = match db_name(diag) {
+            Ok(name) => name,
+            Err(status) => return status,
         };
         let target_only = args.given("target_only");
         let list = TaxidList::Positive(tax_ids.clone());
@@ -198,6 +207,10 @@ fn run_body(
         let dbtype_protein = dbtype == "prot";
         return retrieve::process(&db, args, diag, stdin, out, Some(&tax_ids), dbtype_protein);
     }
+    let name = match db_name(diag) {
+        Ok(name) => name,
+        Err(status) => return status,
+    };
     let (db, volumes) = match open_database(&name, dbtype, &path, &|_| Ok(())) {
         Ok(opened) => opened,
         Err(error) => return database_error(diag, error),

@@ -2674,3 +2674,355 @@ fn shared_opening_debug_does_not_deadlock_while_locked() {
     let locked = format!("{opening:?}");
     assert!(locked.contains("name: \"<locked>\""), "{locked}");
 }
+
+// The -logfile check's question
+// (`can_create`) has `create`'s answer and opens, makes and empties nothing. On `Disk`, on every
+// platform: a new name, a missing folder, a file as a folder, a directory, a name ending in `/`
+// (new and a file's), a name ending in `\` (Windows' separator, a plain name elsewhere), a file.
+// For a `Receiver`: the names of `a_receiver_s_output_file_goes_to_the_receiver_when_the_run_ends`,
+// of which the receiver gets no file from the questions.
+#[test]
+fn can_create_answers_as_create_without_opening() {
+    let dir = can_create_dir("losat-can-create");
+    std::fs::create_dir_all(dir.join("d")).unwrap();
+    std::fs::write(dir.join("f"), b"kept").unwrap();
+    let at = |name: &str| std::ffi::OsString::from(format!("{}/{name}", dir.display()));
+    assert_can_create_as_create(
+        &dir,
+        [
+            at("new"),
+            at("nodir/x"),
+            at("f/x"),
+            at("d"),
+            at("new2/"),
+            at("f/"),
+            at("new3\\"),
+            at("f"),
+        ],
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    let kept = Arc::new(Kept::default());
+    let files = OpenFiles::new(&RunFiles::receiver(kept.clone()));
+    for name in [
+        "ww3a-can-create.counts",
+        "Cargo.toml",
+        "src",
+        "ww3a-no-such-folder/c",
+        "/dev/stdout",
+        "/dev/null",
+        "/dev/full",
+        "/var/run/../tmp/ww3a-can-create.counts",
+    ] {
+        let other = OpenFiles::new(&RunFiles::receiver(Arc::new(Kept::default())));
+        assert_eq!(
+            files.can_create(name),
+            other.create(name).map(drop),
+            "{name}"
+        );
+    }
+    drop(files);
+    assert!(
+        kept.files.lock().unwrap().is_empty(),
+        "a question made a file"
+    );
+}
+
+// As `can_create_answers_as_create_without_opening`
+// for the names of Unix's file modes and links: a read-only folder and file, links that point
+// nowhere (in a folder that is there and in one that is not), a loop of links, a name longer than
+// the file system's.
+#[cfg(unix)]
+#[test]
+fn can_create_answers_as_create_for_modes_and_links() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    let dir = can_create_dir("losat-can-create-unix");
+    std::fs::create_dir_all(dir.join("ro")).unwrap();
+    std::fs::write(dir.join("rofile"), b"kept").unwrap();
+    std::fs::set_permissions(dir.join("ro"), std::fs::Permissions::from_mode(0o555)).unwrap();
+    std::fs::set_permissions(dir.join("rofile"), std::fs::Permissions::from_mode(0o444)).unwrap();
+    symlink(dir.join("made"), dir.join("to-made")).unwrap();
+    symlink("nodir/x", dir.join("to-nodir")).unwrap();
+    symlink("new/", dir.join("to-new-folder")).unwrap();
+    symlink("loop", dir.join("loop")).unwrap();
+    let at = |name: &str| std::ffi::OsString::from(format!("{}/{name}", dir.display()));
+    let long = "x".repeat(256);
+    assert_can_create_as_create(
+        &dir,
+        [
+            at("ro/x"),
+            at("rofile"),
+            at("to-nodir"),
+            at("to-new-folder"),
+            at("to-made"),
+            at("loop"),
+            at(&long),
+        ],
+    );
+    assert!(
+        dir.join("made").exists(),
+        "create follows the link that points nowhere"
+    );
+    std::fs::set_permissions(dir.join("ro"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Linux's rule of sticky folders for an existing
+// FIFO (`may_create_in_sticky`, fs/namei.c; sysctl `fs.protected_fifos`) from fake `stat`s, as a
+// second user to own a FIFO is not there: (folder mode, folder owner, FIFO owner, process, level;
+// `None`: an owner or a process that `stat` cannot tell from the FIFO's owner).
+#[cfg(any(target_os = "linux", target_os = "android"))]
+#[test]
+fn the_rule_of_sticky_folders_refuses_a_fifo_as_linux() {
+    for (mode, folder, fifo, fsuid, level, refused) in [
+        (0o1777, Some(0), 2, Some(1), 1, true),
+        (0o1777, Some(0), 2, Some(1), 0, false),
+        (0o0777, Some(0), 2, Some(1), 2, false),
+        (0o1777, Some(2), 2, Some(1), 2, false),
+        (0o1777, Some(0), 1, Some(1), 2, false),
+        (0o1777, Some(0), 2, Some(0), 1, true),
+        (0o1770, Some(0), 2, Some(1), 1, false),
+        (0o1770, Some(0), 2, Some(1), 2, true),
+        (0o1707, Some(0), 2, Some(1), 1, true),
+        (0o1755, Some(0), 2, Some(1), 2, false),
+        (0o1777, None, 65534, Some(1), 1, true),
+        (0o1777, None, 1, Some(1), 1, false),
+        (0o1777, Some(0), 65534, None, 1, true),
+        (0o1777, Some(65534), 65534, None, 1, false),
+    ] {
+        assert_eq!(
+            sticky_rule_refuses_fifo(mode, folder, fifo, fsuid, level),
+            refused,
+            "{mode:o} {folder:?} {fifo} {fsuid:?} {level}"
+        );
+    }
+}
+
+// The rule's folder is the one that holds the FIFO after the links of
+// the name's last part, and a FIFO of the user's own in a sticky folder everyone may write is one
+// `create` opens: `can_create` says so without opening it, and so does the kernel's answer.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+#[test]
+fn a_fifo_of_one_s_own_in_a_sticky_folder_is_one_create_opens() {
+    use std::os::unix::fs::{symlink, MetadataExt, PermissionsExt};
+    let dir = can_create_dir("losat-can-create-sticky");
+    std::fs::create_dir(dir.join("s")).unwrap();
+    std::fs::set_permissions(dir.join("s"), std::fs::Permissions::from_mode(0o1777)).unwrap();
+    rustix::fs::mknodat(
+        rustix::fs::CWD,
+        dir.join("s/p"),
+        rustix::fs::FileType::Fifo,
+        rustix::fs::Mode::from_raw_mode(0o666),
+        0,
+    )
+    .unwrap();
+    symlink("s/p", dir.join("l")).unwrap();
+    symlink(dir.join("l"), dir.join("s/l2")).unwrap();
+    for name in ["s/p", "l", "s/l2"] {
+        let held = holding_folder(&dir.join(name)).unwrap();
+        assert_eq!(held.mode() & 0o7777, 0o1777, "{name}");
+        let at = std::ffi::OsString::from(format!("{}/{name}", dir.display()));
+        assert_eq!(OpenFiles::disk().can_create(&at), Ok(()), "{name}");
+        assert_eq!(kernel_sticky_answer(&dir.join(name)), Ok(()), "{name}");
+    }
+    assert_eq!(
+        holding_folder(&dir.join("d-no-link")).unwrap().ino(),
+        std::fs::metadata(&dir).unwrap().ino()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// `kernel_sticky_answer` from the kernel's answers given
+// (`kernel_sticky_answer_with`), as a FIFO of an owner that the user namespace does not map, in a
+// sticky folder of another, is not there in a test: `ENOTDIR` (Linux up to 6.3) and `EACCES`
+// answer without another question; after `EINVAL` (6.4 and later), where the user may read and
+// write the FIFO, the opening with access mode 3: its `EACCES` (the rule refuses) and the errors
+// that `create` gets too refuse, its `EINVAL` lets the FIFO open; a success of an opening (the
+// rule let it open) and a FIFO the user may not read and write count as opened.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+#[test]
+fn the_kernel_s_answer_reads_its_openings() {
+    use rustix::fs::OFlags;
+    use rustix::io::Errno;
+    let fifo = std::path::Path::new("dir/p");
+    for (directory, rights, mode3, answer, asked) in [
+        (Err(Errno::NOTDIR), None, None, Ok(()), "directory"),
+        (Err(Errno::ACCESS), None, None, Err(Unopened), "directory"),
+        (Ok(()), None, None, Ok(()), "directory"),
+        (
+            Err(Errno::INVAL),
+            Some(Err(Errno::ACCESS)),
+            None,
+            Ok(()),
+            "directory rights",
+        ),
+        (
+            Err(Errno::INVAL),
+            Some(Ok(())),
+            Some(Err(Errno::INVAL)),
+            Ok(()),
+            "directory rights mode3",
+        ),
+        (
+            Err(Errno::INVAL),
+            Some(Ok(())),
+            Some(Err(Errno::ACCESS)),
+            Err(Unopened),
+            "directory rights mode3",
+        ),
+        (
+            Err(Errno::INVAL),
+            Some(Ok(())),
+            Some(Err(Errno::PERM)),
+            Err(Unopened),
+            "directory rights mode3",
+        ),
+        (
+            Err(Errno::INVAL),
+            Some(Ok(())),
+            Some(Err(Errno::NOMEM)),
+            Err(Unopened),
+            "directory rights mode3",
+        ),
+        (
+            Err(Errno::INVAL),
+            Some(Ok(())),
+            Some(Ok(())),
+            Ok(()),
+            "directory rights mode3",
+        ),
+    ] {
+        let questions = std::cell::RefCell::new(Vec::new());
+        let got = kernel_sticky_answer_with(
+            fifo,
+            |path| {
+                assert_eq!(path, fifo);
+                questions.borrow_mut().push("rights");
+                rights.expect("rights asked")
+            },
+            |path, access| {
+                assert_eq!(path, fifo);
+                if access == OFlags::WRONLY | OFlags::DIRECTORY {
+                    questions.borrow_mut().push("directory");
+                    directory
+                } else {
+                    assert_eq!(access, OFlags::RDWR | OFlags::WRONLY);
+                    questions.borrow_mut().push("mode3");
+                    mode3.expect("access mode 3 asked")
+                }
+            },
+        );
+        let row = format!("{directory:?} {rights:?} {mode3:?}");
+        assert_eq!(got, answer, "{row}");
+        assert_eq!(questions.into_inner().join(" "), asked, "{row}");
+    }
+}
+
+// The openings of `kernel_sticky_answer` on a FIFO of the user's own
+// that a reader, then a writer, waits for in `open`: the one with `O_DIRECTORY` fails (`ENOTDIR`
+// up to Linux 6.3, `EINVAL` since 6.4), the one with access mode 3 with `EINVAL`, the answer is
+// that `create` opens the FIFO, and the one that waits still sleeps in the same `open` (as
+// /proc shows it) until an opening for writing, or for reading, lets it go.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+#[test]
+fn the_kernel_s_answer_wakes_no_one_that_waits_for_the_fifo() {
+    use rustix::fs::{Mode, OFlags};
+    use rustix::io::Errno;
+    let dir = can_create_dir("losat-can-create-waits");
+    let fifo = dir.join("p");
+    rustix::fs::mknodat(
+        rustix::fs::CWD,
+        &fifo,
+        rustix::fs::FileType::Fifo,
+        Mode::from_raw_mode(0o600),
+        0,
+    )
+    .unwrap();
+    for (side, waits, lets_go) in [
+        ("reader", OFlags::RDONLY, OFlags::WRONLY | OFlags::NONBLOCK),
+        ("writer", OFlags::WRONLY, OFlags::RDONLY | OFlags::NONBLOCK),
+    ] {
+        let name = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
+        let (task_sender, task) = std::sync::mpsc::channel();
+        let waiting = std::thread::spawn(move || {
+            task_sender
+                .send(std::fs::read_link("/proc/thread-self").unwrap())
+                .unwrap();
+            rustix::fs::open(name.as_c_str(), waits | OFlags::CLOEXEC, Mode::empty()).map(drop)
+        });
+        let task = std::path::Path::new("/proc").join(task.recv().unwrap());
+        let start = std::time::Instant::now();
+        let call = loop {
+            if let Some(call) = sleeping_call(&task) {
+                break call;
+            }
+            assert!(
+                start.elapsed() < std::time::Duration::from_secs(60),
+                "the {side} never waited in open"
+            );
+            std::thread::yield_now();
+        };
+        assert!(
+            matches!(
+                open_as_create(&fifo, OFlags::WRONLY | OFlags::DIRECTORY),
+                Err(Errno::NOTDIR | Errno::INVAL)
+            ),
+            "{side}"
+        );
+        assert_eq!(
+            open_as_create(&fifo, OFlags::RDWR | OFlags::WRONLY),
+            Err(Errno::INVAL),
+            "{side}"
+        );
+        assert_eq!(kernel_sticky_answer(&fifo), Ok(()), "{side}");
+        assert_eq!(sleeping_call(&task), Some(call), "the {side} was let go");
+        drop(rustix::fs::open(&fifo, lets_go | OFlags::CLOEXEC, Mode::empty()).unwrap());
+        assert_eq!(waiting.join().unwrap(), Ok(()), "{side}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The line of /proc's `syscall` file of the thread `task` (a /proc/<pid>/task/<tid> folder)
+/// while it sleeps (`S` in its `stat`) in a system call, else `None`.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn sleeping_call(task: &std::path::Path) -> Option<String> {
+    let stat = std::fs::read_to_string(task.join("stat")).ok()?;
+    let state = stat.rsplit_once(')')?.1.split_whitespace().next()?;
+    let call = std::fs::read_to_string(task.join("syscall")).ok()?;
+    let number: i64 = call.split_whitespace().next()?.parse().ok()?;
+    (state == "S" && number >= 0).then_some(call)
+}
+
+/// A fresh folder `<name>-<process id>` in the tests' temporary folder.
+fn can_create_dir(name: &str) -> std::path::PathBuf {
+    let dir = crate::utils::test_dir::temp_dir()
+        .join(format!("{name}-{}", crate::utils::test_dir::process_id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// Asserts, for each name of `names` in order, that `can_create` on `Disk` leaves the folder
+/// `dir` as it was (its names and their files' bytes) and answers as `create` of the name.
+fn assert_can_create_as_create(
+    dir: &std::path::Path,
+    names: impl IntoIterator<Item = std::ffi::OsString>,
+) {
+    let listing = || {
+        let mut names: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| {
+                let entry = entry.unwrap();
+                (entry.file_name(), std::fs::read(entry.path()).ok())
+            })
+            .collect();
+        names.sort();
+        names
+    };
+    let disk = OpenFiles::disk();
+    for name in names {
+        let before = listing();
+        let asked = disk.can_create(&name);
+        assert_eq!(listing(), before, "{name:?}");
+        assert_eq!(asked, disk.create(&name).map(drop), "{name:?}");
+    }
+}

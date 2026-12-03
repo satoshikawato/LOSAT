@@ -50,7 +50,8 @@ pub(crate) struct Tool {
     pub(crate) short_description: Option<&'static str>,
     /// What runs in place of `Run` with `-dryrun` (`DryRun`, after `Init`): the work of the
     /// program's `Init` that LOSAT does in its `Run` (makeprofiledb's parameters and files), or
-    /// nothing (`None`: exit status 0).
+    /// nothing (`None`: exit status 0). The one owner of whether a program on this reader reads
+    /// inputs with `-dryrun` (`ncbi_environment::dry_run_reads_inputs`).
     pub(crate) dry_run: Option<Body>,
     /// Whether a text that meets a pipe whose reader has closed it, a post to the file of
     /// `-logfile` (`Diag::write_log_file`) or a write to the standard error itself (`Diag::cerr`,
@@ -59,6 +60,27 @@ pub(crate) struct Tool {
     /// 10 names. Otherwise the failed write is dropped and the run goes on (blast_formatter and the
     /// search programs' reader, whose closed standard error exception 5 names).
     pub(crate) closed_pipe_ends_run: bool,
+}
+
+/// The programs on this reader, each with its `Tool` (the command line's entry runs each through
+/// its module's `run`, `cli::main_entry`); every other program of `cli::ENTRY_NAMES` but NCBI's
+/// `cleanup-blastdb-volumes.py` is on `cli::reader`.
+static TOOLS: [&Tool; 10] = [
+    &crate::blastdbcmd::TOOL,
+    &crate::dustmasker::TOOL,
+    &crate::segmasker::TOOL,
+    &crate::windowmasker::TOOL,
+    &crate::convert2blastmask::TOOL,
+    &crate::makembindex::TOOL,
+    &crate::makeprofiledb::TOOL,
+    &crate::blastdb_aliastool::TOOL,
+    &crate::blastdbcheck::TOOL,
+    &crate::blast_formatter::TOOL,
+];
+
+/// The `Tool` of `program`, if it is one of the programs on this reader.
+pub(crate) fn tool(program: &str) -> Option<&'static Tool> {
+    TOOLS.iter().copied().find(|tool| tool.program == program)
 }
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:3829-3834

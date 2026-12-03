@@ -4,7 +4,8 @@
 //! Verifies that across search programs and tools, specifying `-logfile` pointing to an input
 //! file read by the run (query, subject, `.ncbirc`, `-conffile`, `<program>.ini`, `-in`,
 //! `-ustat`, `-in_pssm`, `-in_msa`, `-seqidlist`, `-gilist`, `-taxidlist`,
-//! `-import_search_strategy`, `-mask_data`, `-entry_batch`, `-db` component, or via relative path
+//! `-import_search_strategy`, `-mask_data`, `-entry_batch`, `-db` component, blastdbcmd's default
+//! `-db`, a database that `blastdbcmd -list` or `blastdbcheck -dir` opens, or via relative path
 //! / symlink / hard link / leading space / trailing slash) is refused with exit code 1 before
 //! creating or modifying the file, leaving existing inputs' bytes and mtime unchanged, while
 //! non-self-referencing `-logfile` runs work as before.
@@ -748,7 +749,17 @@ fn tools_refuse_self_referencing_logfile() {
         ),
         (
             "convert2blastmask -in",
-            vec!["convert2blastmask", "-in", "in.fa", "-logfile", "in.fa"],
+            vec![
+                "convert2blastmask",
+                "-in",
+                "in.fa",
+                "-masking_algorithm",
+                "dust",
+                "-masking_options",
+                "default",
+                "-logfile",
+                "in.fa",
+            ],
             (&fa, &fa_snap),
         ),
         (
@@ -2007,5 +2018,410 @@ fn id_isam_half_pair_and_output_db_logfile_rules() {
         );
     }
 
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// `blastdbcmd -list` with a `-list_outfmt` letter that opens the databases it lists,
+// `blastdbcheck -dir` and blastdbcmd's default `-db` (`nr`) read the files of the databases they
+// find: a `-logfile` that names one is refused before the log is opened. The default `%f %p`
+// opens none: the file is then the run's log.
+#[test]
+fn a_logfile_that_a_directory_walk_or_the_default_database_reads_is_refused() {
+    let dir = fresh_dir("d40-walk");
+    fs::create_dir_all(dir.join("T")).unwrap();
+    fs::write(dir.join("prot.fa"), PROT_FASTA).unwrap();
+    let build = run_in(
+        &dir,
+        &[
+            "makeblastdb",
+            "-in",
+            "prot.fa",
+            "-dbtype",
+            "prot",
+            "-out",
+            "T/p1",
+            "-logfile",
+            "mk.log",
+        ],
+        &[],
+    );
+    assert_eq!(
+        build.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    fs::write(dir.join("nr.pal"), b"TITLE nr\nDBLIST T/p1\n").unwrap();
+    let pin = dir.join("T").join("p1.pin");
+    let pin_snap = snapshot(&pin);
+    let pal = dir.join("nr.pal");
+    let pal_snap = snapshot(&pal);
+    let rows: [(&[&str], &Path, &(Vec<u8>, SystemTime), &str); 3] = [
+        (
+            &[
+                "blastdbcmd",
+                "-list",
+                "T",
+                "-list_outfmt",
+                "%t",
+                "-logfile",
+                "T/p1.pin",
+            ],
+            &pin,
+            &pin_snap,
+            "blastdbcmd -list T -list_outfmt %t",
+        ),
+        (
+            &["blastdbcheck", "-dir", "T", "-logfile", "T/p1.pin"],
+            &pin,
+            &pin_snap,
+            "blastdbcheck -dir T",
+        ),
+        (
+            &["blastdbcmd", "-entry", "all", "-logfile", "nr.pal"],
+            &pal,
+            &pal_snap,
+            "blastdbcmd -entry all (default -db nr)",
+        ),
+    ];
+    for (args, path, snap, label) in rows {
+        let out = run_in(&dir, args, &[]);
+        assert_refused_and_unchanged(&out, &[(path, snap)], label);
+    }
+    let out = run_in(
+        &dir,
+        &["blastdbcmd", "-list", "T", "-logfile", "T/p1.pin"],
+        &[],
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "blastdbcmd -list T: {stderr}");
+    assert!(
+        !stderr.contains("-logfile file"),
+        "blastdbcmd -list T: {stderr}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// Where the program's reader ends the run (NCBI 2.17.0; an argument
+// error, `-h`), the run reads no input, so a -logfile that names one is not refused: the argument
+// error goes to the file, as NCBI's does, and `-h` writes the usage and leaves the file as it was.
+#[test]
+fn a_logfile_of_a_command_line_that_the_reader_ends_is_the_run_s_log() {
+    let dir = fresh_dir("d40-reader");
+    fs::create_dir_all(dir.join("T")).unwrap();
+    fs::write(dir.join("prot.fa"), PROT_FASTA).unwrap();
+    let build = run_in(
+        &dir,
+        &[
+            "makeblastdb",
+            "-in",
+            "prot.fa",
+            "-dbtype",
+            "prot",
+            "-out",
+            "T/p1",
+        ],
+        &[],
+    );
+    assert_eq!(
+        build.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let pin = dir.join("T").join("p1.pin");
+    let rows: [&[&str]; 2] = [
+        &[
+            "blastdbcmd",
+            "-list",
+            "T",
+            "-list_outfmt",
+            "%t",
+            "-dbtype",
+            "bogus",
+            "-logfile",
+            "T/p1.pin",
+        ],
+        &[
+            "blastdbcheck",
+            "-dir",
+            "T",
+            "-dbtype",
+            "bogus",
+            "-logfile",
+            "T/p1.pin",
+        ],
+    ];
+    for args in rows {
+        let before = fs::read(&pin).unwrap();
+        let out = run_in(&dir, args, &[]);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {stderr}");
+        assert!(!stderr.contains("-logfile file"), "{args:?}: {stderr}");
+        let after = fs::read(&pin).unwrap();
+        assert!(after.starts_with(&before), "{args:?}");
+        let appended = String::from_utf8_lossy(&after[before.len()..]);
+        assert!(appended.contains("\"dbtype\""), "{args:?}: {appended}");
+    }
+    fs::write(dir.join("q.fa"), PROT_FASTA).unwrap();
+    fs::write(dir.join("nr.pal"), b"TITLE nr\nDBLIST T/p1\n").unwrap();
+    let rows: [(&[&str], &str); 2] = [
+        (
+            &["blastp", "-h", "-query", "q.fa", "-logfile", "q.fa"],
+            "q.fa",
+        ),
+        (&["blastdbcmd", "-h", "-logfile", "nr.pal"], "nr.pal"),
+    ];
+    for (args, name) in rows {
+        let path = dir.join(name);
+        let snap = snapshot(&path);
+        let out = run_in(&dir, args, &[]);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(0), "{args:?}: {stderr}");
+        assert!(
+            String::from_utf8_lossy(&out.stdout).starts_with("USAGE"),
+            "{args:?}"
+        );
+        assert_eq!(snapshot(&path), snap, "{args:?}");
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// `-dryrun` of a program that keeps NCBI's (NCBI 2.17.0)
+// default `DryRun` reads no input after the reader, so a -logfile that names one is the run's log:
+// exit status 0, no output, the file as it was.
+#[test]
+fn a_logfile_of_a_dry_run_that_reads_nothing_is_the_run_s_log() {
+    let dir = fresh_dir("d40-dryrun");
+    fs::create_dir_all(dir.join("T")).unwrap();
+    fs::write(dir.join("q.fa"), PROT_FASTA).unwrap();
+    let build = run_in(
+        &dir,
+        &[
+            "makeblastdb",
+            "-in",
+            "q.fa",
+            "-dbtype",
+            "prot",
+            "-out",
+            "T/p1",
+        ],
+        &[],
+    );
+    assert_eq!(
+        build.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let rows: [(&[&str], &str); 2] = [
+        (
+            &[
+                "blastp", "-query", "q.fa", "-db", "T/p1", "-dryrun", "-logfile", "q.fa",
+            ],
+            "q.fa",
+        ),
+        (
+            &[
+                "blastdbcmd",
+                "-list",
+                "T",
+                "-list_outfmt",
+                "%t",
+                "-dryrun",
+                "-logfile",
+                "T/p1.pin",
+            ],
+            "T/p1.pin",
+        ),
+    ];
+    for (args, name) in rows {
+        let path = dir.join(name);
+        let snap = snapshot(&path);
+        let out = run_in(&dir, args, &[]);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(0), "{args:?}: {stderr}");
+        assert!(
+            out.stdout.is_empty() && out.stderr.is_empty(),
+            "{args:?}: {stderr}"
+        );
+        assert_eq!(snapshot(&path), snap, "{args:?}");
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// A -gi_file_out that the reader (NCBI 2.17.0)
+// cannot open (`fPreOpen`: a missing folder, a directory, the empty name) is an argument error,
+// which ends the run before it reads -gi_file_in, so a -logfile that names that file is the run's
+// log: exit status 1, the usage on the standard error (NCBI's G08 with its error in the log), and
+// the error's two lines appended to the file.
+#[test]
+fn a_logfile_of_a_gi_file_out_that_cannot_be_made_is_the_run_s_log() {
+    let dir = fresh_dir("d40-gi-out");
+    fs::create_dir_all(dir.join("d")).unwrap();
+    // NCBI's bytes in LOSAT's words (`losat::wording`: LOSAT's version, the error lines without
+    // NCBI's exception class and code), for the standard error and the log alike.
+    let losat_words = |ncbi: &[u8]| {
+        String::from_utf8(losat::wording::losat_output_bytes(ncbi).into_owned()).unwrap()
+    };
+    let g08 = losat_words(
+        &fs::read(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/blastdb_aliastool/ncbi/G08.err"),
+        )
+        .unwrap(),
+    );
+    let help = "Use '-help' to print detailed descriptions of command line arguments\n";
+    let (usage, rest) = g08.split_at(g08.find(help).unwrap() + help.len());
+    let rule = &rest[..rest.find('\n').unwrap() + 1];
+    let stderr_want = format!(
+        "{usage}Error in command-line arguments. See error logs for more details.\n{rule}\n"
+    );
+    let rows: [(&[&str], &str); 4] = [
+        (
+            &["-gi_file_in", "g.txt", "-gi_file_out", "nodir/o.bgl"],
+            ":  `nodir/o.bgl'",
+        ),
+        (
+            &["-gi_file_out", "nodir/o.bgl", "-gi_file_in", "g.txt"],
+            ":  `nodir/o.bgl'",
+        ),
+        (&["-gi_file_in", "g.txt", "-gi_file_out", "d"], ":  `d'"),
+        (&["-gi_file_in", "g.txt", "-gi_file_out", ""], ""),
+    ];
+    for (line, quoted) in rows {
+        fs::write(dir.join("g.txt"), b"1\n2\n3\n").unwrap();
+        let mut args = vec!["blastdb_aliastool"];
+        args.extend_from_slice(line);
+        args.extend(["-logfile", "g.txt"]);
+        let out = run_in(&dir, &args, &[]);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{line:?}: {stderr}");
+        assert!(out.stdout.is_empty(), "{line:?}");
+        assert_eq!(stderr, stderr_want, "{line:?}");
+        let message = format!("Argument \"gi_file_out\". File is not accessible{quoted}");
+        let ncbi_log =
+            format!("1\n2\n3\nError: {message}\nError:  (CArgException::eNoFile) {message}\n");
+        assert_eq!(
+            String::from_utf8_lossy(&fs::read(dir.join("g.txt")).unwrap()),
+            losat_words(ncbi_log.as_bytes()),
+            "{line:?}"
+        );
+        assert!(!dir.join("nodir").exists(), "{line:?}");
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// Configuration load ending the run (NCBI 2.17.0): a
+// `-conffile` that names no file ends the run after NCBI opened the -logfile and before the
+// argument reader, so a -logfile that names one of the run's inputs is the run's log: NCBI's
+// `Critical` line appended to it, nothing on the standard output and error, exit status 255,
+// nothing else made.
+#[test]
+fn a_logfile_of_a_run_that_its_configuration_load_ends_is_the_run_s_log() {
+    let dir = fresh_dir("d40-conf");
+    fs::create_dir_all(dir.join("d")).unwrap();
+    let rows: [(&[&str], &str); 5] = [
+        (
+            &[
+                "blastp",
+                "-query",
+                "q.fa",
+                "-subject",
+                "q.fa",
+                "-conffile",
+                "missing.ini",
+                "-logfile",
+                "q.fa",
+            ],
+            "q.fa",
+        ),
+        (
+            &[
+                "blastp",
+                "-query",
+                "q.fa",
+                "-subject",
+                "q.fa",
+                "-conffile",
+                "d",
+                "-logfile",
+                "q.fa",
+            ],
+            "q.fa",
+        ),
+        (
+            &[
+                "dustmasker",
+                "-in",
+                "q.fa",
+                "-conffile",
+                "missing.ini",
+                "-logfile",
+                "q.fa",
+            ],
+            "q.fa",
+        ),
+        (
+            &[
+                "makeblastdb",
+                "-in",
+                "q.fa",
+                "-dbtype",
+                "prot",
+                "-conffile",
+                "missing.ini",
+                "-logfile",
+                "q.fa",
+            ],
+            "q.fa",
+        ),
+        (
+            &[
+                "blastdbcmd",
+                "-db",
+                "X",
+                "-entry",
+                "all",
+                "-conffile",
+                "missing.ini",
+                "-logfile",
+                "X.pal",
+            ],
+            "X.pal",
+        ),
+    ];
+    for (args, log) in rows {
+        fs::write(dir.join("q.fa"), b">q\nMKVLAAGIVALLLAAGCSS\n").unwrap();
+        fs::write(dir.join("X.pal"), b"keep\n").unwrap();
+        let before = fs::read(dir.join(log)).unwrap();
+        let out = run_in(&dir, args, &[]);
+        assert_eq!(
+            (
+                out.status.code(),
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            ),
+            (Some(255), "".into(), "".into()),
+            "{args:?}"
+        );
+        let conffile = args[args.iter().position(|&word| word == "-conffile").unwrap() + 1];
+        let mut want = before;
+        want.extend_from_slice(
+            format!("Critical: (106.23) Registry file \"{conffile}\" not found, aborting.\n")
+                .as_bytes(),
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&fs::read(dir.join(log)).unwrap()),
+            String::from_utf8_lossy(&want),
+            "{args:?}"
+        );
+        let mut names: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["X.pal", "d", "q.fa"], "{args:?}");
+    }
     let _ = fs::remove_dir_all(&dir);
 }

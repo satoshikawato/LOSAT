@@ -756,15 +756,36 @@ pub(crate) fn formatter_standard_output<'a>(
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:744-752
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:777-799
+/// How a reading of the arguments takes the file of an `fPreOpen` key (`pre_open_output`).
+#[derive(Clone, Copy)]
+pub(crate) enum PreOpen<'a> {
+    /// The run's reading: the file is made or emptied in the run's files (`OpenFiles::create`).
+    Open(&'a OpenFiles),
+    /// The reading of the -logfile check (`args::accepted`):
+    /// whether the run's reading would open the file in the run's files, which opens, makes and
+    /// empties none (`OpenFiles::can_create`).
+    Check(&'a OpenFiles),
+}
+
+impl PreOpen<'_> {
+    /// The run's files.
+    pub(crate) fn files(&self) -> &OpenFiles {
+        match self {
+            PreOpen::Open(files) | PreOpen::Check(files) => files,
+        }
+    }
+}
+
 /// The opening of the `fPreOpen` output key `name` whose value is `value` as the reader reads its
 /// word (`CArg_OutputFile`'s constructor): `-` is `stdout`, the empty name opens nothing (NCBI's
-/// `eNoFile`), and another name makes or empties the file in the run's files `files`; the stream
-/// is not written (blastdb_aliastool's `Run` writes the file by its name again). LOSAT Web's
-/// refusal of a name is left to that later opening.
+/// `eNoFile`), and another name makes or empties the file in the run's files (`PreOpen::Open`);
+/// the stream is not written (blastdb_aliastool's `Run` writes the file by its name again).
+/// LOSAT Web's refusal of a name is left to that later opening. The check's reading
+/// (`PreOpen::Check`) gives the same answer without opening the file.
 pub(crate) fn pre_open_output(
     name: &str,
     value: &OsStr,
-    files: &OpenFiles,
+    pre_open: PreOpen<'_>,
 ) -> Result<(), ArgException> {
     if value == "-" {
         return Ok(());
@@ -773,10 +794,11 @@ pub(crate) fn pre_open_output(
     if value.is_empty() {
         return Err(not_accessible(name, bytes));
     }
-    files
-        .create(value)
-        .map(drop)
-        .map_err(|Unopened| not_accessible(name, bytes))
+    match pre_open {
+        PreOpen::Open(files) => files.create(value).map(drop),
+        PreOpen::Check(files) => files.can_create(value),
+    }
+    .map_err(|Unopened| not_accessible(name, bytes))
 }
 
 /// The device of an `eOutputFile` argument before NCBI's stream (`open_output_device`): for a

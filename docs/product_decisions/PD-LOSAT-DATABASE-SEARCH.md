@@ -149,7 +149,7 @@
   Seq-id once per subject, at its first HSP, per the Owner's answer of 2026-11-28 to question
   Q-D1c1cb-18 (`PD-LOSAT-NCBI-DEFECTS` approved exception 39, version 1.137), removing that refusal
   across all search programs and profile databases; 2026-12-01 (line RG item X7-2a-2, `PD-LOSAT-NCBI-DEFECTS`
-  1.145: BLASTN, BLASTP, TBLASTX, RPSBLAST and psiblast's and deltablast's calls without PSSM reads load nothing
+  1.146: BLASTN, BLASTP, TBLASTX, RPSBLAST and psiblast's and deltablast's calls without PSSM reads load nothing
   of a sequence that NCBI's scope finds as a query, so the rows below no longer refuse its loads' texts of a
   damaged taxonomy database or a prefetch stop at its lookup in those programs); the rest of this history
   under the maintainer's standing delegation (Owner-delegated, standing instruction 2026-09-29,

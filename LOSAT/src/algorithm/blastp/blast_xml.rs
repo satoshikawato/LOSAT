@@ -334,7 +334,7 @@ fn write_documents<W: StructuredXml>(
         let show = shows(q_idx);
         if q_idx == reports {
             // The held report that is never written (`written_queries`).
-            document.unwritten(&mut buf, show.joins_held || xml.later_round)?;
+            document.unwritten(&mut buf, show.joins_held || xml.follows_query)?;
             crate::report::query_warnings::write_document_posts(
                 &buf,
                 document.take_posts(),

@@ -600,10 +600,10 @@ impl Denseg {
     pub(super) fn raw_start(&self, row: usize, seg: usize) -> i64 {
         let idx = seg * self.ids.len() + row;
         let rel = self.starts[idx];
-        if rel < DENSEG_WIDE {
-            (self.origins[row] + u64::from(rel)) as i64
-        } else if rel == DENSEG_GAP {
+        if rel == DENSEG_GAP {
             -1
+        } else if rel < DENSEG_WIDE {
+            (self.origins[row] + u64::from(rel)) as i64
         } else {
             self.wide_start(idx)
         }
@@ -611,7 +611,7 @@ impl Denseg {
 
     #[cold]
     #[inline(never)]
-    fn wide_start(&self, idx: usize) -> i64 {
+    pub(super) fn wide_start(&self, idx: usize) -> i64 {
         let pos = self
             .wide_starts
             .binary_search_by_key(&idx, |&(cell, _)| cell)

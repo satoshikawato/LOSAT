@@ -615,6 +615,8 @@ pub(crate) struct TypedReader<I: Input, P: PostSink = Vec<Post>> {
     /// The root type of the document being read (`document`), which scopes [`super::class_named`]
     /// to the classes that NCBI's reader builds for that root (`NO_TYPE` outside a document read).
     root: u16,
+    /// Whether the reader is currently inside `Blast4-archive.results.alignments`.
+    in_archive_alignments: bool,
     /// Whether the `Seq-interval` currently being read is the subject row's (element 1) of a
     /// two-row `Std-seg` in `Blast4-archive.results.alignments`: computed once on `Seq-interval`
     /// entry so `from` and `to` do not walk `open` on every integer.
@@ -776,6 +778,34 @@ fn in_archive_alignments(open: &[Open], mut cursor: usize) -> bool {
         && prev_held(open, &mut cursor).is_none()
 }
 
+/// Whether the frames open right before reading `Blast4-get-search-results-reply.alignments`
+/// belong to the top-level `Blast4-archive.results`.
+#[inline(never)]
+fn is_archive_results_reply(open: &[Open]) -> bool {
+    let mut cursor = open.len();
+    prev_held(open, &mut cursor)
+        .is_some_and(|archive| archive.reads(super::table::member::blast4_archive::RESULTS))
+        && prev_held(open, &mut cursor).is_none()
+}
+
+/// Reads a single position integer of a two-row Dense-seg (`dense_seg`) or Dense-diag (`!dense_seg`),
+/// parameterized only on `I` so `TypedReader<I, P>::position_integers` does not replicate four
+/// integer readers for every `(I, P)` pair.
+#[inline(never)]
+fn read_position_element<I: Input>(inp: &mut I, dense_seg: bool, subject: bool) -> R<i64> {
+    if dense_seg {
+        if subject {
+            inp.read_signed_position()
+        } else {
+            inp.read_i32().map(i64::from)
+        }
+    } else if subject {
+        inp.read_unsigned_position()
+    } else {
+        inp.read_u32().map(i64::from)
+    }
+}
+
 /// Whether the `Seq-interval` about to be opened is element 1 (subject row) of a two-row `Std-seg`
 /// inside `Blast4-archive.results.alignments`. Kept non-generic so every `TypedReader<I, P>`
 /// shares one copy.
@@ -927,6 +957,7 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
             utf8_once: Utf8TagOnce::default(),
             names,
             root: NO_TYPE,
+            in_archive_alignments: false,
             subject_interval: false,
             nest: Vec::new(),
             held_members: Vec::new(),
@@ -946,6 +977,7 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
         self.recent_ids = [None, None];
         self.null_element = false;
         self.root = NO_TYPE;
+        self.in_archive_alignments = false;
         self.subject_interval = false;
     }
 
@@ -1427,6 +1459,11 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
             unreachable!("the member's SEQUENCE")
         };
         self.subject_interval = false;
+        if ty == named::BLAST4_GET_SEARCH_RESULTS_REPLY
+            && reading == super::table::member::blast4_get_search_results_reply::ALIGNMENTS
+        {
+            self.in_archive_alignments = false;
+        }
         self.held_members.truncate(held.0);
         self.held_elements.truncate(held.1);
         while self.frames.len() > depth {
@@ -1448,6 +1485,7 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
         held: (usize, usize),
         mut fail: Fail,
     ) -> Fail {
+        self.in_archive_alignments = false;
         self.subject_interval = false;
         self.held_members.truncate(held.0);
         self.held_elements.truncate(held.1);
@@ -1500,9 +1538,31 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
                 Value::SeqId(self.shared_id(id))
             }
             Kind::Sequence(members) => {
-                if target == named::SEQ_INTERVAL && !skip && self.root == named::BLAST4_ARCHIVE {
-                    self.subject_interval =
-                        is_subject_interval(&self.open, &self.held_members, &self.held_elements);
+                if target == named::SEQ_INTERVAL && !skip && self.in_archive_alignments {
+                    self.subject_interval = match self.open.as_slice() {
+                        [.., Open::Sequence {
+                            ty: named::STD_SEG,
+                            base: seq_base,
+                            reading,
+                            ..
+                        }, Open::List {
+                            base: list_base, ..
+                        }, Open::Choice { index }] => {
+                            *index as usize == super::table::member::seq_loc::INT
+                                && self.held_elements.len() - *list_base == 1
+                                && *reading == super::table::member::std_seg::LOC
+                                && self.held_members[*seq_base..]
+                                    .iter()
+                                    .find(|&&(m, _)| {
+                                        m as usize == super::table::member::std_seg::DIM
+                                    })
+                                    .is_none_or(|(_, v)| matches!(v, Value::Int(2)))
+                        }
+                        [.., Open::Value { .. } | Open::Named { .. }] => {
+                            is_subject_interval(&self.open, &self.held_members, &self.held_elements)
+                        }
+                        _ => false,
+                    };
                 }
                 self.push(FrameKind::Class, target, skip);
                 self.inp.begin_class()?;
@@ -1604,6 +1664,11 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
                 if let Value::Int(rows) = &value {
                     self.frames[at].num_rows = Some(*rows as i32);
                 }
+            }
+            if ty == named::BLAST4_GET_SEARCH_RESULTS_REPLY
+                && reading == super::table::member::blast4_get_search_results_reply::ALIGNMENTS
+            {
+                self.in_archive_alignments = false;
             }
             if self.keep {
                 self.held_members.push((reading as u16, value));
@@ -1749,6 +1814,14 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
                 pos = index + 1;
                 continue;
             }
+            if ty == named::BLAST4_GET_SEARCH_RESULTS_REPLY
+                && index == super::table::member::blast4_get_search_results_reply::ALIGNMENTS
+                && !skip
+                && self.root == named::BLAST4_ARCHIVE
+                && is_archive_results_reply(&self.open)
+            {
+                self.in_archive_alignments = true;
+            }
             self.open.push(Open::Sequence {
                 ty,
                 members,
@@ -1785,6 +1858,8 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
         self.drop_frame();
         if ty == named::SEQ_INTERVAL {
             self.subject_interval = false;
+        } else if ty == named::BLAST4_GET_SEARCH_RESULTS_REPLY {
+            self.in_archive_alignments = false;
         }
         Ok(Step::Done(Value::Sequence(
             self.held_members.split_off(base),
@@ -1973,28 +2048,10 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
             index += 1;
             let value = if I::NAMED_TYPES {
                 let count = self.begin_names(element, false)?;
-                let number = if dense_seg {
-                    if subject {
-                        self.inp.read_signed_position()
-                    } else {
-                        self.inp.read_i32().map(i64::from)
-                    }
-                } else if subject {
-                    self.inp.read_unsigned_position()
-                } else {
-                    self.inp.read_u32().map(i64::from)
-                };
+                let number = read_position_element(&mut self.inp, dense_seg, subject);
                 self.end_names(count, number)?
-            } else if dense_seg {
-                if subject {
-                    self.inp.read_signed_position()?
-                } else {
-                    i64::from(self.inp.read_i32()?)
-                }
-            } else if subject {
-                self.inp.read_unsigned_position()?
             } else {
-                i64::from(self.inp.read_u32()?)
+                read_position_element(&mut self.inp, dense_seg, subject)?
             };
             if keep {
                 values.push(value);

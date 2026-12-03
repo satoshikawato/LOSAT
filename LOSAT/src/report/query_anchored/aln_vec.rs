@@ -11,7 +11,7 @@
 use std::collections::VecDeque;
 use std::io;
 
-use super::{Denseg, SeqKey, Sequences, DENSEG_GAP};
+use super::{Denseg, SeqKey, Sequences, DENSEG_GAP, DENSEG_WIDE};
 use crate::core::subject_pos::AlignRow;
 
 /// Sentinel in [`RowString::lefts`] / [`RowString::rights`] for a subject row's `-1` (`u64::MAX`).
@@ -859,62 +859,85 @@ impl<'d> AlnMap<'d> {
                 .reserve(self.aln_stop().wrapping_add(1) as usize);
         }
         let (left_seg, right_seg) = (self.b.left_segs[row], self.b.right_segs[row]);
+        let num_rows = self.num_rows;
+        let starts = &self.ds.starts[..self.num_segs * num_rows];
+        let lens = &self.ds.lens[..self.num_segs];
+        let row_origin = self.ds.origins[row];
+        let anchor = self.anchor;
         let mut buff = Vec::new();
         for seg in 0..self.num_segs {
-            let seg_len = self.ds.lens[seg];
-            let start = self.raw_start(row, seg);
+            let row_base = seg * num_rows;
+            let seg_len = lens[seg];
+            let rel = starts[row_base + row];
             let len = seg_len.wrapping_mul(width);
-            if self
-                .anchor
-                .is_some_and(|anchor| self.raw_start(anchor, seg) < 0)
-            {
-                if let (true, Some(letters)) = (start >= 0, letters.as_mut()) {
-                    let adjacent = if plus {
-                        prev_start.wrapping_add(i64::from(prev_len))
-                    } else {
-                        prev_start.wrapping_sub(i64::from(len))
-                    };
-                    let abs_start = kind.seq_pos(start as u64);
-                    if prev_aln_pos == (aln_pos / width) as i32 && start == adjacent {
-                        ttl_len = ttl_len.wrapping_add(len);
-                        let last = letters.inserts.back_mut().expect("the insert before");
-                        last.2 = ttl_len;
-                        if !plus {
-                            if row == 0 {
-                                last.1 = abs_start as u32;
-                            } else if last.1 == SCREEN_WIDE {
-                                *letters
-                                    .wide
-                                    .as_mut()
-                                    .and_then(|w| w.inserts.back_mut())
-                                    .expect("wide insert position recorded") = abs_start;
-                            } else if let Some(delta) = abs_start
-                                .checked_sub(letters.base)
-                                .filter(|&d| d < u64::from(SCREEN_WIDE))
-                            {
-                                last.1 = delta as u32;
-                            } else {
-                                push_wide_coord(letters.wide, WideSlot::Insert, abs_start);
-                                last.1 = SCREEN_WIDE;
+            if let Some(a) = anchor {
+                if starts[row_base + a] == DENSEG_GAP {
+                    if let (true, Some(letters)) = (rel != DENSEG_GAP, letters.as_mut()) {
+                        let start = if rel < DENSEG_WIDE {
+                            (row_origin + u64::from(rel)) as i64
+                        } else {
+                            self.ds.wide_start(row_base + row)
+                        };
+                        let adjacent = if plus {
+                            prev_start.wrapping_add(i64::from(prev_len))
+                        } else {
+                            prev_start.wrapping_sub(i64::from(len))
+                        };
+                        let abs_start = kind.seq_pos(start as u64);
+                        if prev_aln_pos == (aln_pos / width) as i32 && start == adjacent {
+                            ttl_len = ttl_len.wrapping_add(len);
+                            let last = letters.inserts.back_mut().expect("the insert before");
+                            last.2 = ttl_len;
+                            if !plus {
+                                if row == 0 {
+                                    last.1 = abs_start as u32;
+                                } else if last.1 == SCREEN_WIDE {
+                                    *letters
+                                        .wide
+                                        .as_mut()
+                                        .and_then(|w| w.inserts.back_mut())
+                                        .expect("wide insert position recorded") = abs_start;
+                                } else if let Some(delta) = abs_start
+                                    .checked_sub(letters.base)
+                                    .filter(|&d| d < u64::from(SCREEN_WIDE))
+                                {
+                                    last.1 = delta as u32;
+                                } else {
+                                    push_wide_coord(letters.wide, WideSlot::Insert, abs_start);
+                                    last.1 = SCREEN_WIDE;
+                                }
                             }
+                        } else {
+                            prev_aln_pos = (aln_pos / width) as i32;
+                            ttl_len = len;
+                            let rel_start = encode_screen_pos(
+                                row,
+                                letters.base,
+                                abs_start,
+                                letters.wide,
+                                WideSlot::Insert,
+                            );
+                            letters
+                                .inserts
+                                .push_back((prev_aln_pos as u32, rel_start, len));
                         }
-                    } else {
-                        prev_aln_pos = (aln_pos / width) as i32;
-                        ttl_len = len;
-                        let rel_start = encode_screen_pos(
-                            row,
-                            letters.base,
-                            abs_start,
-                            letters.wide,
-                            WideSlot::Insert,
-                        );
-                        letters
-                            .inserts
-                            .push_back((prev_aln_pos as u32, rel_start, len));
+                        prev_start = start;
+                        prev_len = len;
                     }
-                    prev_start = start;
-                    prev_len = len;
+                    continue;
                 }
+            }
+            if rel == DENSEG_GAP {
+                if let Some(letters) = letters.as_mut() {
+                    let fill_ch = if seg < left_seg || seg > right_seg {
+                        b' '
+                    } else {
+                        b'-'
+                    };
+                    let new_len = letters.buffer.len() + seg_len as usize;
+                    letters.buffer.resize(new_len, fill_ch);
+                }
+                aln_pos = aln_pos.wrapping_add(len);
                 continue;
             }
             let fill_ch = if seg < left_seg || seg > right_seg {
@@ -922,82 +945,79 @@ impl<'d> AlnMap<'d> {
             } else {
                 b'-'
             };
-            if start >= 0 {
-                let stop = seg_stop(kind, start, len);
-                if let Some(letters) = letters.as_mut() {
-                    buff.clear();
-                    let (from, to) = (kind.seq_pos(start as u64), kind.seq_pos(stop as u64));
-                    self.seq_string(row, from, to, letters.sequences, &mut buff)?;
-                    let buf_len = (buff.len() as u32).min(seg_len);
-                    letters.buffer.extend_from_slice(&buff);
-                    if buf_len < seg_len {
-                        letters
-                            .buffer
-                            .extend(std::iter::repeat_n(fill_ch, (seg_len - buf_len) as usize));
+            let start = if rel < DENSEG_WIDE {
+                (row_origin + u64::from(rel)) as i64
+            } else {
+                self.ds.wide_start(row_base + row)
+            };
+            let stop = seg_stop(kind, start, len);
+            if let Some(letters) = letters.as_mut() {
+                buff.clear();
+                let (from, to) = (kind.seq_pos(start as u64), kind.seq_pos(stop as u64));
+                self.seq_string(row, from, to, letters.sequences, &mut buff)?;
+                let buf_len = (buff.len() as u32).min(seg_len);
+                letters.buffer.extend_from_slice(&buff);
+                if buf_len < seg_len {
+                    let new_len = letters.buffer.len() + (seg_len - buf_len) as usize;
+                    letters.buffer.resize(new_len, fill_ch);
+                }
+            }
+            if record_coords {
+                let near = if plus { start } else { stop };
+                if scrn_lft_seq_pos < 0 {
+                    scrn_lft_seq_pos = near;
+                    if scrn_rgt_seq_pos < 0 {
+                        scrn_rgt_seq_pos = scrn_lft_seq_pos;
                     }
                 }
-                if record_coords {
-                    let near = if plus { start } else { stop };
-                    if scrn_lft_seq_pos < 0 {
-                        scrn_lft_seq_pos = near;
-                        if scrn_rgt_seq_pos < 0 {
-                            scrn_rgt_seq_pos = scrn_lft_seq_pos;
-                        }
-                    }
-                    let nscrns = (aln_pos.wrapping_sub(scrn_pos) / scrn_width) as i32;
-                    for i in 0..nscrns {
-                        emit_screen!(scrn_lft_seq_pos, scrn_rgt_seq_pos);
-                        if i == 0 {
-                            scrn_lft_seq_pos = near;
-                        }
-                        scrn_pos = scrn_pos.wrapping_add(scrn_width);
-                    }
-                    if nscrns > 0 {
+                let nscrns = (aln_pos.wrapping_sub(scrn_pos) / scrn_width) as i32;
+                for i in 0..nscrns {
+                    emit_screen!(scrn_lft_seq_pos, scrn_rgt_seq_pos);
+                    if i == 0 {
                         scrn_lft_seq_pos = near;
                     }
-                    let nscrns =
-                        (aln_pos.wrapping_add(len).wrapping_sub(scrn_pos) / scrn_width) as i32;
-                    let step = if plus { -1 } else { 1 };
-                    let mut curr_pos = aln_pos;
-                    for _ in 0..nscrns {
-                        let delta = if plus {
-                            scrn_width.wrapping_sub(curr_pos.wrapping_sub(scrn_pos))
-                        } else {
-                            curr_pos.wrapping_sub(scrn_pos).wrapping_sub(scrn_width)
-                        } as i32;
-                        let left = scrn_lft_seq_pos;
-                        if if plus {
-                            scrn_lft_seq_pos < start
-                        } else {
-                            scrn_lft_seq_pos > stop
-                        } {
-                            scrn_lft_seq_pos = kind.signed_pos(near.wrapping_add(i64::from(delta)));
-                            scrn_rgt_seq_pos = kind.signed_pos(scrn_lft_seq_pos.wrapping_add(step));
-                        } else {
-                            scrn_rgt_seq_pos = kind.signed_pos(
-                                scrn_lft_seq_pos
-                                    .wrapping_add(step)
-                                    .wrapping_add(i64::from(delta)),
-                            );
-                            scrn_lft_seq_pos =
-                                kind.signed_pos(scrn_lft_seq_pos.wrapping_add(i64::from(delta)));
-                        }
-                        if seg == left_seg && scrn_lft_seq_pos == scrn_rgt_seq_pos {
-                            scrn_rgt_seq_pos = kind.signed_pos(scrn_rgt_seq_pos.wrapping_add(step));
-                        }
-                        emit_screen!(left, scrn_rgt_seq_pos);
-                        scrn_pos = scrn_pos.wrapping_add(scrn_width);
-                        curr_pos = scrn_pos;
-                    }
-                    if aln_pos.wrapping_add(len) <= scrn_pos {
-                        scrn_lft_seq_pos = -1;
-                    }
-                    scrn_rgt_seq_pos = if plus { stop } else { start };
+                    scrn_pos = scrn_pos.wrapping_add(scrn_width);
                 }
-            } else if let Some(letters) = letters.as_mut() {
-                letters
-                    .buffer
-                    .extend(std::iter::repeat_n(fill_ch, seg_len as usize));
+                if nscrns > 0 {
+                    scrn_lft_seq_pos = near;
+                }
+                let nscrns = (aln_pos.wrapping_add(len).wrapping_sub(scrn_pos) / scrn_width) as i32;
+                let step = if plus { -1 } else { 1 };
+                let mut curr_pos = aln_pos;
+                for _ in 0..nscrns {
+                    let delta = if plus {
+                        scrn_width.wrapping_sub(curr_pos.wrapping_sub(scrn_pos))
+                    } else {
+                        curr_pos.wrapping_sub(scrn_pos).wrapping_sub(scrn_width)
+                    } as i32;
+                    let left = scrn_lft_seq_pos;
+                    if if plus {
+                        scrn_lft_seq_pos < start
+                    } else {
+                        scrn_lft_seq_pos > stop
+                    } {
+                        scrn_lft_seq_pos = kind.signed_pos(near.wrapping_add(i64::from(delta)));
+                        scrn_rgt_seq_pos = kind.signed_pos(scrn_lft_seq_pos.wrapping_add(step));
+                    } else {
+                        scrn_rgt_seq_pos = kind.signed_pos(
+                            scrn_lft_seq_pos
+                                .wrapping_add(step)
+                                .wrapping_add(i64::from(delta)),
+                        );
+                        scrn_lft_seq_pos =
+                            kind.signed_pos(scrn_lft_seq_pos.wrapping_add(i64::from(delta)));
+                    }
+                    if seg == left_seg && scrn_lft_seq_pos == scrn_rgt_seq_pos {
+                        scrn_rgt_seq_pos = kind.signed_pos(scrn_rgt_seq_pos.wrapping_add(step));
+                    }
+                    emit_screen!(left, scrn_rgt_seq_pos);
+                    scrn_pos = scrn_pos.wrapping_add(scrn_width);
+                    curr_pos = scrn_pos;
+                }
+                if aln_pos.wrapping_add(len) <= scrn_pos {
+                    scrn_lft_seq_pos = -1;
+                }
+                scrn_rgt_seq_pos = if plus { stop } else { start };
             }
             aln_pos = aln_pos.wrapping_add(len);
         }

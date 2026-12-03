@@ -554,8 +554,9 @@ fn run_inner(
         // (DECISIONS 22, superseded 2026-12-01). One rule, decided by whether the open input is
         // seekable: a regular file (a path, an imported strategy's queries, `-query -` from
         // `< file`) is read in place at no cost. The copy is read as the stream is read
-        // (`InputFile::into_seekable_copy`); where it cannot be made (no room; on WASI it is made in
-        // the current directory, as `temporary_output` does) the run is refused before the search.
+        // (`InputFile::into_seekable_copy`, in the directory of `temporary_output`: the current
+        // directory on WASI); where it cannot be made (the directory refuses it, no room) the run is
+        // refused before the search.
         no_position = !crate::blastinput::input_files::has_stream_position(&query_file);
         if no_position || !query_file.metadata().is_ok_and(|m| m.is_file()) {
             query_file = match query_file.into_seekable_copy() {

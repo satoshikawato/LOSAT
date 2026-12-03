@@ -39,6 +39,8 @@ struct Marks {
     joined: Option<(u32, u32)>,
     /// The alignments are one section (`merges_alignments`, the query-anchored reports).
     merged: bool,
+    /// NCBI flushes the stream after each query's footer (`endl`).
+    flushes: bool,
 }
 
 impl QuerySections for Marks {
@@ -129,7 +131,11 @@ impl QuerySections for Marks {
         writer: &mut W,
         q_idx: usize,
     ) -> io::Result<()> {
-        writeln!(writer, "foot {q_idx}")
+        writeln!(writer, "foot {q_idx}")?;
+        if self.flushes {
+            writer.ncbi_flush()?;
+        }
+        Ok(())
     }
 }
 
@@ -172,6 +178,7 @@ fn pieces_of_any_size_concatenate_to_the_serial_report() {
             fail_at: None,
             joined: None,
             merged: false,
+            flushes: false,
         };
         let mut serial = Vec::new();
         write_serial(&mut serial, &marks, 0, &by_query, &titles, None, None).unwrap();
@@ -238,6 +245,7 @@ fn the_parallel_writer_writes_the_serial_report_in_any_chunks() {
             fail_at: None,
             joined,
             merged: false,
+            flushes: false,
         };
         let mut serial = Vec::new();
         write_serial(&mut serial, &marks, 0, &by_query, &titles, None, None).unwrap();
@@ -284,6 +292,7 @@ fn the_texts_of_the_reads_come_where_the_serial_writer_reads_the_subjects() {
         fail_at: None,
         joined: None,
         merged: false,
+        flushes: false,
     };
     // Query 0 shows subjects 5, 2 and 7, query 2 subjects 1 and 5; subject 6's text is not
     // placed (no line reads it) and comes after query 2's report.
@@ -373,6 +382,7 @@ fn a_merged_section_is_one_piece_after_the_reads_of_its_subjects() {
             fail_at: None,
             joined: None,
             merged: true,
+            flushes: false,
         };
         let mut serial = Vec::new();
         write_serial(&mut serial, &marks, 0, &by_query, &titles, None, None).unwrap();
@@ -608,6 +618,7 @@ fn windows_of_queries_written_in_turn_write_the_whole_report() {
         fail_at: None,
         joined: None,
         merged: false,
+        flushes: false,
     };
     let mut serial = Vec::new();
     write_serial(&mut serial, &marks, 0, &by_query, &titles, None, None).unwrap();
@@ -699,6 +710,7 @@ fn a_failed_part_writes_its_bytes_before_the_error_as_the_serial_writer() {
         fail_at: Some(185),
         joined: None,
         merged: false,
+        flushes: false,
     };
     let mut serial = Vec::new();
     assert!(write_serial(&mut serial, &marks, 0, &by_query, &titles, None, None).is_err());
@@ -809,4 +821,127 @@ fn the_writers_end_the_run_at_an_aligned_subject_whose_load_throws() {
         carried.get_msg(),
         crate::seqdb::tax_files::NO_ACCESSION_INFO.as_bytes()
     );
+}
+
+/// What LOSAT's buffer before the stream (`ReportChunks`) passes to the stream: each insertion
+/// (`'i'` and its bytes), NCBI's flushes (`'f'`) and regions (`'s'`).
+#[derive(Default)]
+struct Insertions(Vec<(char, Vec<u8>)>);
+
+impl ReportWrite for Insertions {
+    fn site(&mut self, _site: crate::report::ostream::Site) -> io::Result<()> {
+        self.0.push(('s', Vec::new()));
+        Ok(())
+    }
+
+    fn ncbi_flush(&mut self) -> io::Result<()> {
+        self.0.push(('f', Vec::new()));
+        Ok(())
+    }
+}
+
+impl Write for Insertions {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.push(('i', bytes.to_vec()));
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Insertions {
+    /// Each event's kind and size.
+    fn sizes(&self) -> Vec<(char, usize)> {
+        self.0
+            .iter()
+            .map(|(kind, bytes)| (*kind, bytes.len()))
+            .collect()
+    }
+}
+
+/// Queries 0 and 2: 8 subjects of 120 HSPs each (each query's alignments more than 16 KiB).
+fn many_hits() -> Vec<PairwiseHit> {
+    let mut hits = Vec::new();
+    for q_idx in [0, 2] {
+        for s_idx in 0..8 {
+            for k in 0..120 {
+                hits.push(hit(q_idx, s_idx, 10 + 25 * (k % 40)));
+            }
+        }
+    }
+    hits
+}
+
+/// The serial and the parallel writer's reports reach the stream through LOSAT's buffer before
+/// it (`ReportChunks`) in the same insertions, at every number of threads and in chunks and
+/// pieces of any size: insertions of 8,192 bytes, and at each flush of NCBI's (a query's footer)
+/// what the buffer holds, then the flush.
+#[test]
+#[cfg_attr(
+    not(feature = "parallel"),
+    ignore = "needs threads: a build without the parallel feature has none"
+)]
+fn the_parallel_writer_inserts_into_the_stream_what_the_serial_writer_inserts() {
+    let hits = many_hits();
+    let by_query = by_query(&hits);
+    let titles = titles();
+    for merged in [false, true] {
+        let marks = Marks {
+            num_alignments: 10,
+            fail_at: None,
+            joined: None,
+            merged,
+            flushes: true,
+        };
+        let mut serial = Insertions::default();
+        {
+            let mut chunks = crate::report::ostream::ReportChunks::new(&mut serial);
+            write_serial(&mut chunks, &marks, 0, &by_query, &titles, None, None).unwrap();
+        }
+        let sizes = serial.sizes();
+        // Between flushes and regions every insertion but the last is a whole chunk.
+        for run in sizes.split(|&(kind, _)| kind != 'i') {
+            if let Some((last, whole)) = run.split_last() {
+                assert!(whole.iter().all(|&(_, size)| size == 8192), "{sizes:?}");
+                assert!(last.1 <= 8192, "{sizes:?}");
+            }
+        }
+        assert!(
+            sizes.iter().filter(|&&event| event == ('i', 8192)).count() >= 2,
+            "{sizes:?}"
+        );
+        // NCBI's flushes (each query's footer) pass after what the buffer held.
+        assert!(sizes.iter().any(|&(kind, _)| kind == 'f'), "{sizes:?}");
+        for threads in [1, 2, 4] {
+            crate::utils::threading::with_search_pool(threads, "test", |pool| {
+                for (budget, piece_bytes) in
+                    [(1, 1), (1_000, 500), (3_000, 900), (10_000, 5_000), (usize::MAX, 2_000)]
+                {
+                    let mut parallel = Insertions::default();
+                    {
+                        let mut chunks = crate::report::ostream::ReportChunks::new(&mut parallel);
+                        write_parallel_with(
+                            &mut chunks,
+                            &marks,
+                            0,
+                            &by_query,
+                            &titles,
+                            None,
+                            pool,
+                            budget,
+                            piece_bytes,
+                        )
+                        .unwrap();
+                    }
+                    let at = format!("merged {merged}, {threads} threads, budget {budget}, piece_bytes {piece_bytes}");
+                    assert_eq!(parallel.sizes(), sizes, "{at}");
+                    assert!(parallel.0 == serial.0, "{at}");
+                }
+                Ok(())
+            })
+            .unwrap();
+        }
+    }
 }

@@ -191,3 +191,97 @@ fn an_xml_value_attribute_takes_the_tag_end_back() {
     );
     assert_eq!(buffer.used, 22);
 }
+
+/// Calls of every piece of each stream as its encoder writes them, a long one among them (a
+/// string of 1024 bytes or more is a `Write`).
+fn sample_calls(stream: Stream) -> Vec<(Piece, Vec<u8>)> {
+    let long = vec![b'x'; 1500];
+    match stream {
+        Stream::AsnText => vec![
+            (Piece::Header, b"Blast4-archive ::= ".to_vec()),
+            (Piece::Markup, b",\n    query-id ".to_vec()),
+            (Piece::Markup, b"{\n  subject ".to_vec()),
+            (Piece::Number, b"12345".to_vec()),
+            (Piece::Bool, b"TRUE".to_vec()),
+            (Piece::Enum, b"plus".to_vec()),
+            (Piece::Real, b"{ 123456789, 10, -9 }".to_vec()),
+            (Piece::Real, b"{ -12, 10, 3 }".to_vec()),
+            (Piece::Real, b"{ 0, 10, 0 }".to_vec()),
+            (Piece::Str, b"\"a \"\"b\"\" c\"".to_vec()),
+            (Piece::Str, [&b"\""[..], &long, b"\""].concat()),
+            (Piece::Octets, b"'0A1B2C3D'H".to_vec()),
+            (Piece::Octets, b"'0A'H".to_vec()),
+            (Piece::Raw, b"{\n  id local str \"q\"\n}".to_vec()),
+            (Piece::Raw, long.clone()),
+        ],
+        Stream::AsnBinary => vec![
+            (Piece::Header, vec![0x30, 0x80]),
+            (Piece::Markup, vec![0xa0, 0x80]),
+            (Piece::Number, vec![0x02, 0x01, 0x05]),
+            (Piece::Bool, vec![0x01, 0x01, 0xff]),
+            (Piece::Enum, vec![0x0a, 0x01, 0x02]),
+            (Piece::Real, vec![0x09, 0x04, 0x00, b'1', b'2', b'3']),
+            (Piece::Str, vec![0x1a, 0x03, b'a', b'b', b'c']),
+            (Piece::Str, [&[0x1a, 0x82, 0x05, 0xdc][..], &long].concat()),
+            (Piece::Octets, [&[0x04, 0x81, 0x80][..], &[7; 128]].concat()),
+            (Piece::Raw, long.clone()),
+        ],
+        Stream::Xml => vec![
+            (
+                Piece::Header,
+                b"<?xml version=\"1.0\"?>\n<!DOCTYPE T>".to_vec(),
+            ),
+            (Piece::Markup, b"\n  <T_b>".to_vec()),
+            (Piece::Markup, b"</T_b>\n</T>".to_vec()),
+            (Piece::Number, b"\n    <T_n>12".to_vec()),
+            (Piece::Real, b"-INF".to_vec()),
+            (Piece::Real, b"\n<T_r>1.5e-3".to_vec()),
+            (Piece::Str, b"\n<T_s>a&amp;b&#x1;c&lt;".to_vec()),
+            (Piece::Str, [&b"<T_s>"[..], &long].concat()),
+            (Piece::Octets, b"\n<T_o>0A1B".to_vec()),
+        ],
+        Stream::Json => vec![
+            (Piece::Header, b"{\n".to_vec()),
+            (Piece::Markup, b",\n  \"key\": ".to_vec()),
+            (Piece::Markup, b"\n  }\n]".to_vec()),
+            (Piece::Str, b"\"a\\\"b\\u0001c\\\\u\"".to_vec()),
+            (Piece::Str, [b"\"".as_slice(), &long, b"\""].concat()),
+            (Piece::Enum, b"\"plus\"".to_vec()),
+            (Piece::Number, b"123".to_vec()),
+            (Piece::Real, b"1.5e-3".to_vec()),
+            (Piece::Bool, b"true".to_vec()),
+            (Piece::Number, long.clone()),
+        ],
+    }
+}
+
+#[test]
+fn a_call_in_the_room_puts_what_its_calls_put() {
+    // `put` adds the bytes of a call that ends before the end of the room; its calls one by one
+    // (`put_calls`) give the same buffer at every fill around that end and past it.
+    for stream in [
+        Stream::AsnText,
+        Stream::AsnBinary,
+        Stream::Xml,
+        Stream::Json,
+    ] {
+        for (piece, bytes) in sample_calls(stream) {
+            let edge = 4096usize.saturating_sub(bytes.len());
+            let fills = (0..4)
+                .chain(edge.saturating_sub(4)..edge + 4)
+                .chain(4094..4100);
+            for before in fills {
+                let mut fast = after(stream, before, Piece::Number, b"");
+                let mut calls = fast.clone();
+                fast.put(piece, &bytes, &[], &mut Vec::new());
+                calls.put_calls(piece, &bytes, &[], &mut Vec::new());
+                assert_eq!(
+                    (fast.pieces(), fast.used, fast.written, fast.capacity),
+                    (calls.pieces(), calls.used, calls.written, calls.capacity),
+                    "{stream:?} {piece:?} of {} bytes after {before}",
+                    bytes.len()
+                );
+            }
+        }
+    }
+}

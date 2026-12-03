@@ -3,12 +3,15 @@
 //! whose sequences have taxids, for blastp (a database with parsed Seq-ids, `tm_psi`, and one
 //! without, `put`), psiblast, blastx, blastn, tblastn and tblastx by output format, psiblast's
 //! rounds and PSSM files with a query that differs from the subjects it includes, blastp with
-//! `-subject`, batches whose prefetch is off, and blastdbcmd. The expected bytes and exit statuses
-//! are NCBI BLAST+ 2.17.0's, run as a user that is not the superuser
-//! (tests/seqdb/expected/taxdb_unreadable.tsv, frozen from probe 12 of D18b; NCBI is not run
-//! here). NCBI's every load of a sequence with a taxid throws there; the rows that LOSAT writes as
-//! NCBI (`same`) are compared byte for byte at 1 and 4 threads, the others (`refused`) are LOSAT's
-//! refusal, exit status 1, which says what the user can do. For those, the file keeps NCBI's exit
+//! `-subject`, batches whose prefetch is off, and blastdbcmd; blastn and tblastx with a query that
+//! the scope finds for the database's sequence (`ldgn`, `-parse_deflines`, rows `btd.*.found.*`
+//! of line RG item X7-2a-2, review 1 S1: the found query's row looks no taxid up, so nothing
+//! throws). The expected bytes and exit statuses are NCBI BLAST+ 2.17.0's, run as a user that is
+//! not the superuser (tests/seqdb/expected/taxdb_unreadable.tsv, frozen from probe 12 of D18b and,
+//! for the found rows, on 2026-12-01; NCBI is not run here). NCBI's every load of a sequence
+//! with a taxid throws there; the rows that LOSAT writes as NCBI (`same`) are compared byte for
+//! byte at 1 and 4 threads, the others (`refused`) are LOSAT's refusal, exit status 1, which
+//! says what the user can do. For those, the file keeps NCBI's exit
 //! status and the SHA-256 of its standard output and error with the addresses of a stack trace's
 //! frames masked (`addr=0x?`, which the system's address layout moves at each run), so that a
 //! new run of NCBI checks them. A superuser reads a file of mode 000, so there only the rows of a
@@ -44,6 +47,12 @@ fn files(db: &str, query: &str) -> Vec<String> {
         "nut" => (
             "db_search/multidb",
             &["ndb", "nhr", "nin", "nsq", "ntf", "nto", "not"],
+        ),
+        "ldgn" => (
+            "db_search/multidb",
+            &[
+                "ndb", "nhr", "nin", "nnd", "nni", "nog", "nos", "not", "nsq", "ntf", "nto",
+            ],
         ),
         other => panic!("db {other}"),
     };

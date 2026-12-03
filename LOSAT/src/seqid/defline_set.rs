@@ -578,13 +578,21 @@ fn tag_part<'b>(tag: &ObjectId, buf: &'b mut [u8; KEY_PART]) -> Cow<'b, [u8]> {
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1502
-// The handle of a text Seq-id is its accession and version in any alternative, in any case (probe
-// of the DI-7 review: `NM_1.1` and `NM_1.2`, `NM_1` and `NM_1.1`, `pdb|1ABC|A` and `|B` are two
-// sequences to NCBI's scope; `gb|X.1|` and `emb|X.1|`, `abc` and `ABC` are one). A PDB id is its
-// handle (`mask_handle_key`: the normalized id, in which `chain` 321 is `chain` 65 and `chain-id`
-// "A"; RG-KB item 12).
+// The handle of a text Seq-id with an accession is its accession and version in any alternative,
+// in any case (probe of the DI-7 review: `NM_1.1` and `NM_1.2`, `NM_1` and `NM_1.1`, `pdb|1ABC|A`
+// and `|B` are two sequences to NCBI's scope; `gb|X.1|` and `emb|X.1|`, `abc` and `ABC` are one). A
+// PDB id is its handle (`mask_handle_key`: the normalized id, in which `chain` 321 is `chain` 65
+// and `chain-id` "A"; RG-KB item 12).
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1064-1095 (`x_Equals`) and
+// 1099-1130 (`x_FindStrInfo`)
+// A name alone is found by its exact handle (`mask_handle_key`): its alternative (the same choice
+// of the Seq-id), its name in any case and its version and release as set: `sp||NAMEA` (release
+// "reviewed"), `tr||NAMEA` ("unreviewed") and `gb||NAMEA` (no release) are three handles (probe of
+// line RG-X item X7-1w, relations R4nrel and R4ngb: NCBI BLAST+ 2.17.0 writes the database
+// sequence's own record for each).
 /// Adds to `keys` the keys of `id` as NCBI's scope finds a sequence by it: two ids that the scope
-/// finds as one share a key. Other than `match_keys`, a version and a PDB chain tell ids apart.
+/// finds as one share a key. Other than `match_keys`, a version and a PDB chain tell ids apart, and
+/// a name alone keeps its alternative, version and release.
 pub fn scope_keys(id: &ParsedSeqId, keys: &mut Vec<u64>) {
     use std::hash::{Hash, Hasher};
     let mut key = |parts: &[&[u8]]| {
@@ -602,7 +610,10 @@ pub fn scope_keys(id: &ParsedSeqId, keys: &mut Vec<u64>) {
             (Some(accession), _) => {
                 key(&[b"accession", &upper_part(accession, &mut buf), version]);
             }
-            (None, Some(name)) => key(&[b"name", &upper_part(name, &mut buf)]),
+            // The exact handle of `mask_handle_key` (`x_FindStrInfo`, the plain key).
+            (None, Some(_)) => {
+                crate::seqid::mask_handle::with_handle_key(id, |handle| key(&[b"name", handle]));
+            }
             (None, None) => {}
         }
     } else {

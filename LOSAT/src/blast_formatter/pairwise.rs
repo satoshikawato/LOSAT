@@ -150,6 +150,12 @@ struct PlannedQuery<'a> {
     runs: Vec<u32>,
     query_id: Option<&'a ParsedSeqId>,
     run_ids: Vec<&'a ParsedSeqId>,
+    /// Whether `table_steps` held and `table_end` was deferred because the query had neither
+    /// discontinuous segments nor a `table_hsp_num` error (`validate_object_hits` validates every
+    /// `Dense-seg` and `scores` on normal queries; any stop or error replays `table_end`).
+    table_unchecked: bool,
+    /// `subjects.sources.len()` before this query was planned, for truncating on a deferred stop.
+    sources_before: usize,
 }
 
 impl PlannedQuery<'_> {
@@ -294,7 +300,9 @@ pub(super) fn print_object(
     // the queries before it.
     let mut planned: Vec<PlannedQuery<'_>> = Vec::with_capacity(sets.len());
     let mut stopped: Option<(usize, anyhow::Error)> = None;
+    let num_descriptions = formatting.counts.num_descriptions;
     'queries: for (q, set) in sets.iter().enumerate() {
+        let sources_before = subjects.sources.len();
         let all = read_set(&alignments[set.clone()], ungapped && !set.is_empty());
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1522-1541
         // Whether the description table runs: not under matrix-only scoring, nor where the first
@@ -318,24 +326,55 @@ pub(super) fn print_object(
         let mut has_disc = false;
         let mut display_disc = false;
         // The runs that the description table has read without a stop (`table_end`), where it
-        // runs and the sort does not read every Seq-align first.
+        // runs and the sort does not read every Seq-align first. On ordinary Dense-seg queries
+        // without discontinuous segments or a failing `table_hsp_num`, `table_end` is deferred:
+        // `validate_object_hits` checks every Dense-seg and score once, and any stop or error
+        // replays `table_end` in NCBI's order.
         let table_steps = table_runs && !sort.sorts();
+        let mut check_table_eager = false;
         let mut table_read = 0usize;
+        // Replays any deferred `table_end` on earlier queries and on already-completed runs of
+        // this query (`0..until`) before an error or stop in this query takes effect.
+        macro_rules! catch_up_tables {
+            ($until:expr) => {{
+                if let Some((q_stop, end)) = check_planned_tables(&mut planned, num_descriptions)? {
+                    subjects.sources.truncate(planned[q_stop].sources_before);
+                    planned.truncate(q_stop);
+                    stopped = Some((q_stop, end));
+                    break 'queries;
+                }
+                if table_steps {
+                    if let Some(end) = table_end(
+                        &aligns,
+                        &mut table_read,
+                        $until,
+                        num_descriptions,
+                        &mut display_disc,
+                    )? {
+                        subjects.sources.truncate(sources_before);
+                        stopped = Some((q, end));
+                        break 'queries;
+                    }
+                }
+            }};
+        }
         for align in all {
             if align.variant() == "std" {
+                catch_up_tables!(runs.len().saturating_sub(1));
                 return Err(refused("Std-seg Seq-aligns (those of a translated search)"));
             }
-            let read_by_table =
-                sort.sorts() || runs_before.saturating_sub(1) < formatting.counts.num_descriptions;
+            let read_by_table = sort.sorts() || runs_before.saturating_sub(1) < num_descriptions;
             let query_id = match align.seq_id(0) {
                 Ok(id) => id,
                 Err(stop) => {
+                    catch_up_tables!(runs.len().saturating_sub(1));
                     stopped = Some((q, ids_stop(stop, read_by_table)?));
                     break 'queries;
                 }
             };
             // The query's Bioseq, or the earlier one equal to it that the scope finds for both.
             if !scope.query_matches_bioseq(query_id, q) {
+                catch_up_tables!(runs.len().saturating_sub(1));
                 return Err(refused(
                     "a query id that names another query Bioseq of the request, or none, or \
                      several",
@@ -344,73 +383,85 @@ pub(super) fn print_object(
             let id = match align.seq_id(1) {
                 Ok(id) => id,
                 Err(stop) => {
+                    catch_up_tables!(runs.len().saturating_sub(1));
                     stopped = Some((q, ids_stop(stop, read_by_table)?));
                     break 'queries;
                 }
             };
-            let source = subjects.index_of(inputs, &scope, id)?;
-            let s_idx = match previous {
-                Some((previous_id, _)) if compare(previous_id, id) == Sic::Yes => runs.len() - 1,
+            let source = match subjects.index_of(inputs, &scope, id) {
+                Ok(source) => source,
+                Err(error) => {
+                    catch_up_tables!(runs.len().saturating_sub(1));
+                    return Err(error);
+                }
+            };
+            let (s_idx, new_run) = match previous {
+                Some((previous_id, _)) if compare(previous_id, id) == Sic::Yes => {
+                    (runs.len() - 1, false)
+                }
                 Some((_, previous_source)) if previous_source == source => {
+                    catch_up_tables!(runs.len().saturating_sub(1));
                     return Err(refused(
                         "consecutive Seq-aligns of one subject under different ids, which NCBI \
                          BLAST+ shows as two subjects",
-                    ))
+                    ));
                 }
                 _ => {
                     runs.push(source as u32);
                     run_ids.push(id);
                     runs_before += 1;
-                    runs.len() - 1
+                    (runs.len() - 1, true)
                 }
             };
             first_query_id.get_or_insert(query_id);
             previous = Some((id, source));
+            if align.variant() == "disc"
+                || (new_run
+                    && table_steps
+                    && !check_table_eager
+                    && s_idx < num_descriptions
+                    && align.table_hsp_num().is_err())
+            {
+                check_table_eager = true;
+            }
             // The table processes a run after the Seq-ids of the first Seq-align of the next
             // are read (`x_InitDeflineTable`), whatever the run holds; a sort reads every
             // Seq-align's first.
-            if table_steps {
-                if let Some(end) = table_end(
-                    &aligns,
-                    &mut table_read,
-                    s_idx,
-                    formatting.counts.num_descriptions,
-                    &mut display_disc,
-                )? {
-                    stopped = Some((q, end));
-                    break 'queries;
-                }
+            if table_steps && check_table_eager {
+                catch_up_tables!(s_idx);
             }
             if align.variant() == "disc" {
-                if !sort.sorts() && (!table_runs || s_idx >= formatting.counts.num_descriptions) {
+                if !sort.sorts() && (!table_runs || s_idx >= num_descriptions) {
+                    catch_up_tables!(s_idx);
                     return Err(disc_display_refusal());
                 }
                 has_disc = true;
             }
             aligns.push((align, s_idx as u32));
         }
-        if table_steps {
-            if let Some(end) = table_end(
-                &aligns,
-                &mut table_read,
-                runs.len(),
-                formatting.counts.num_descriptions,
-                &mut display_disc,
-            )? {
-                stopped = Some((q, end));
+        if table_steps && check_table_eager {
+            catch_up_tables!(runs.len());
+        } else if has_disc {
+            if let Some((q_stop, end)) = check_planned_tables(&mut planned, num_descriptions)? {
+                subjects.sources.truncate(planned[q_stop].sources_before);
+                planned.truncate(q_stop);
+                stopped = Some((q_stop, end));
                 break 'queries;
             }
-        } else if has_disc {
             if table_runs {
-                stopped = Some((
-                    q,
-                    disc_sorted_end(&aligns, &runs, formatting.counts.num_descriptions, sort)?,
-                ));
+                subjects.sources.truncate(sources_before);
+                stopped = Some((q, disc_sorted_end(&aligns, &runs, num_descriptions, sort)?));
                 break 'queries;
             }
             display_disc = true;
         }
         if display_disc {
+            if let Some((q_stop, end)) = check_planned_tables(&mut planned, num_descriptions)? {
+                subjects.sources.truncate(planned[q_stop].sources_before);
+                planned.truncate(q_stop);
+                stopped = Some((q_stop, end));
+                break 'queries;
+            }
             return Err(disc_display_refusal());
         }
         planned.push(PlannedQuery {
@@ -418,103 +469,121 @@ pub(super) fn print_object(
             runs,
             query_id: first_query_id,
             run_ids,
+            table_unchecked: table_steps && !check_table_eager && !has_disc,
+            sources_before,
         });
     }
 
     // The values of each source as the writers show them, checked as the search programs check
-    // the subjects that their reports show.
-    let mut records = BioseqRecords::of(
-        &subjects.sources,
-        &scope,
-        inputs.believe,
-        inputs.database.is_some(),
-        false,
-        query_sets_taxon(&request.queries),
-        inputs.formats(),
-    )?;
+    // the subjects that their reports show, and pre-pass validation of all HSPs, Bioseq/database
+    // letter reads, and query-anchored abort conditions before writing the object's first byte.
+    // On an error while any query's `table_end` was deferred, replay `table_end` in NCBI's order:
+    // if an earlier query's description table stops first, truncate to it and validate once more.
     let db = inputs.database.map(|(_, db)| db);
     let taxdb_found = db.is_some_and(|db| inputs.taxdb.found(db));
-    let mut shown: Vec<SourceShown> = Vec::with_capacity(subjects.sources.len());
-    for (at, source) in subjects.sources.iter_mut().enumerate() {
-        shown.push(source_shown(
-            source,
-            at,
-            &mut records,
-            &scope,
-            db,
-            protein_subjects,
-            taxdb_found,
-            formatting.show_gis,
-        )?);
-    }
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:913-917
-    // Every subject of a query may print a description line (a superset of those that the
-    // counts show: the refusal is the same); checked once per unique subject source.
-    {
-        let source_parsed: Vec<Option<Arc<ParsedSubject>>> =
-            shown.iter().map(|source| source.parsed.clone()).collect();
-        let reported = |q: usize| -> Vec<u32> {
-            let mut found = planned[q].runs.clone();
-            found.dedup();
-            found
-        };
-        match db {
-            Some(db) => refuse_described_lines(
-                planned.len(),
-                reported,
-                |q| Ok(reported(q)),
-                &source_parsed,
-                |_| HitLoad::Loaded,
-                |at| shown[at as usize].oid.unwrap_or_else(|| db.oid(0)),
-                protein_subjects,
-                PROGRAM,
-            )?,
-            None => refuse_described_records(
-                planned.len(),
-                reported,
-                |q| Ok(reported(q)),
-                &source_parsed,
-                protein_subjects,
-                PROGRAM,
-            )?,
-        }
-    }
-
-    // The texts of the loads of the database subjects at the prefetch (`tabular`'s rule); the
-    // subjects that it does not load (PRE_FETCH_SEQS_LIMIT, or Seq-aligns that NCBI BLAST+'s
-    // prefetch cannot read) write theirs where the report reads them (`query_reads`).
-    let load_texts = load_texts_of(
-        inputs,
-        &subjects.sources[..prefetched_subjects],
-        LoadsAt::Prefetch,
-    )?;
-
-    // Pre-pass validation of all HSPs, Bioseq/database letter reads, and query-anchored abort
-    // conditions before writing the object's first byte, without holding all queries' row strings
-    // or `PairwiseHit`s simultaneously (NCBI formats one query at a time in `PrintOneResultSet`).
-    let query_masks = query_masks(&queries, sets, pairwise.masks, &planned)?;
     let mut letters = LetterCache::new(inputs.formats());
     let mut scratch = HspScratch::new();
     let codes = GeneticCodes::new(1, 0);
-    validate_object_hits(
-        &planned,
-        &queries,
-        &subject_bioseqs,
-        &subjects.sources,
-        &shown,
-        &scope,
-        inputs,
-        db,
-        &mut letters,
-        &mut scratch,
-        &codes,
-        view,
-        formatting.formatting.report_sort(),
-        formatting.counts.num_alignments,
-        nucleotide,
-        ungapped,
-        matrix,
-    )?;
+    let (shown, load_texts, query_masks) = loop {
+        let validated = (|| -> Result<_> {
+            let mut records = BioseqRecords::of(
+                &subjects.sources,
+                &scope,
+                inputs.believe,
+                inputs.database.is_some(),
+                false,
+                query_sets_taxon(&request.queries),
+                inputs.formats(),
+            )?;
+            let mut shown: Vec<SourceShown> = Vec::with_capacity(subjects.sources.len());
+            for (at, source) in subjects.sources.iter_mut().enumerate() {
+                shown.push(source_shown(
+                    source,
+                    at,
+                    &mut records,
+                    &scope,
+                    db,
+                    protein_subjects,
+                    taxdb_found,
+                    formatting.show_gis,
+                )?);
+            }
+            // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:913-917
+            // Every subject of a query may print a description line (a superset of those that the
+            // counts show: the refusal is the same); checked once per unique subject source.
+            {
+                let source_parsed: Vec<Option<Arc<ParsedSubject>>> =
+                    shown.iter().map(|source| source.parsed.clone()).collect();
+                let reported = |q: usize| -> Vec<u32> {
+                    let mut found = planned[q].runs.clone();
+                    found.dedup();
+                    found
+                };
+                match db {
+                    Some(db) => refuse_described_lines(
+                        planned.len(),
+                        reported,
+                        |q| Ok(reported(q)),
+                        &source_parsed,
+                        |_| HitLoad::Loaded,
+                        |at| shown[at as usize].oid.unwrap_or_else(|| db.oid(0)),
+                        protein_subjects,
+                        PROGRAM,
+                    )?,
+                    None => refuse_described_records(
+                        planned.len(),
+                        reported,
+                        |q| Ok(reported(q)),
+                        &source_parsed,
+                        protein_subjects,
+                        PROGRAM,
+                    )?,
+                }
+            }
+            // The texts of the loads of the database subjects at the prefetch (`tabular`'s rule);
+            // the subjects that it does not load (PRE_FETCH_SEQS_LIMIT, or Seq-aligns that NCBI
+            // BLAST+'s prefetch cannot read) write theirs where the report reads them
+            // (`query_reads`).
+            let load_texts = load_texts_of(
+                inputs,
+                &subjects.sources[..prefetched_subjects],
+                LoadsAt::Prefetch,
+            )?;
+            let query_masks = query_masks(&queries, sets, pairwise.masks, &planned)?;
+            validate_object_hits(
+                &planned,
+                &queries,
+                &subject_bioseqs,
+                &subjects.sources,
+                &shown,
+                &scope,
+                inputs,
+                db,
+                &mut letters,
+                &mut scratch,
+                &codes,
+                view,
+                formatting.formatting.report_sort(),
+                formatting.counts.num_alignments,
+                nucleotide,
+                ungapped,
+                matrix,
+            )?;
+            Ok((shown, load_texts, query_masks))
+        })();
+        match validated {
+            Ok(ready) => break ready,
+            Err(error) => {
+                if let Some((q_stop, end)) = check_planned_tables(&mut planned, num_descriptions)? {
+                    subjects.sources.truncate(planned[q_stop].sources_before);
+                    planned.truncate(q_stop);
+                    stopped = Some((q_stop, end));
+                    continue;
+                }
+                return Err(error);
+            }
+        }
+    };
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1587-1589
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1947-1955
@@ -1434,6 +1503,31 @@ fn table_reads(run: &[(ReadAlign<'_>, u32)]) -> std::result::Result<bool, ReadSt
 /// for, or a form that LOSAT does not read as NCBI, is refused. A run that holds discontinuous
 /// segments and whose values the table takes from its scores alone (an `hspNum` that is not 0)
 /// sets `display_disc`: only the alignments' display reads them.
+/// Replays `table_end` on any earlier planned queries whose description-table check was deferred.
+fn check_planned_tables(
+    planned: &mut [PlannedQuery<'_>],
+    num_descriptions: usize,
+) -> Result<Option<(usize, anyhow::Error)>> {
+    for (q, pq) in planned.iter_mut().enumerate() {
+        if !pq.table_unchecked {
+            continue;
+        }
+        pq.table_unchecked = false;
+        let mut table_read = 0usize;
+        let mut display_disc = false;
+        if let Some(end) = table_end(
+            &pq.aligns,
+            &mut table_read,
+            pq.runs.len(),
+            num_descriptions,
+            &mut display_disc,
+        )? {
+            return Ok(Some((q, end)));
+        }
+    }
+    Ok(None)
+}
+
 fn table_end(
     aligns: &[(ReadAlign<'_>, u32)],
     table_read: &mut usize,

@@ -292,8 +292,7 @@ pub(crate) fn write_blastn_tabular(
                 if let Some(warnings) = warnings.as_deref_mut().filter(|warnings| {
                     table.title_posts(&subject, warnings.title_decodes(), hsp_list.oid)
                 }) {
-                    writer.write_all(&buf)?;
-                    buf.clear();
+                    buf.write_to(&mut *writer)?;
                     warnings.title_read(hsp_list.oid, &mut *writer)?;
                 }
                 // The texts of the row's lookups of the taxonomy database (`x_SetTaxInfoAll`,

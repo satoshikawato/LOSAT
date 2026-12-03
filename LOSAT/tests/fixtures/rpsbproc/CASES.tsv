@@ -450,3 +450,10 @@ merged.three	device	-	-	-i arch/three.asn -d data -t doms
 merged.three.full	device	-	-	-i arch/three.asn -d data -m full -f
 merged.three.o_stdout	device	-	-	-i arch/three.asn -d data -t doms -o /dev/stdout
 merged.mat_longdb	device	-	-	-i arch/bad/matrix_integer_longdb.asn -d data
+first_level_type_prefixes.doms	compare	-	-	-i arch/first_level_type_prefixes.asn -d data -t doms
+first_level_optional_nulls.doms	compare	-	-	-i arch/first_level_optional_nulls.asn -d data -t doms
+first_level_ignored_list_nulls.doms	compare	-	-	-i arch/first_level_ignored_list_nulls.asn -d data -t doms
+first_level_bad_type_stop.doms	compare	-	-	-i arch/first_level_bad_type_stop.asn -d data -t doms
+first_level_type_bad_char.doms	compare	-	-	-i arch/first_level_type_bad_char.asn -d data -t doms
+refuse_entry_null.doms	refuse	-	-	-i arch/refuse_entry_null.asn -d data -t doms
+refuse_field_null.doms	refuse	-	-	-i arch/refuse_field_null.asn -d data -t doms

@@ -964,3 +964,206 @@ fn query_sets_nest_to_any_depth() {
         assert!(read.is_empty() && posts.is_empty(), "{depth}");
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/serial/objistrasn.cpp:412-436
+// Bad-char diagnostic traces posted by the shared typed reader below the grammar's first level
+// (`User-field.data.object` nested two levels and `Seq-entry.set.release`) match NCBI rpsbproc
+// 0.5.1's exact frame path.
+#[test]
+fn bad_char_posts_below_first_level_keep_ncbi_trace() {
+    let text = String::from_utf8(ONE.to_vec()).unwrap();
+    let defline = "                  {\n                    label str \"DefLine\",";
+    let nested_obj = text.replacen(
+        defline,
+        "{ label str \"x\", data object { type str \"y\", data { { label str \"z\", \
+         data object { class \"a\x01b\", type str \"w\", data { { label str \"q\", data int 1 } } } } } } },\n\
+         { label str \"DefLine\",",
+        1,
+    );
+    let (_, posts) = read_with_posts(nested_obj.as_bytes());
+    assert_eq!(posts.len(), 1, "{posts:?}");
+    assert!(
+        posts[0].starts_with(
+            "Error: (803.7) Blast4-archive.request.body.queue-search.queries.bioseq-set.\
+             seq-set.E.seq.descr.E.user.data.E.data.object.data.E.data.object.class"
+        ),
+        "{:?}",
+        posts[0]
+    );
+
+    let (open, close) = (
+        "        seq-set {\n          seq {",
+        "          }\n        }\n      },\n      subject",
+    );
+    let nested_set = text
+        .replacen(
+            open,
+            "        seq-set {\nset { release \"a\x01b\", seq-set {           seq {",
+            1,
+        )
+        .replacen(
+            close,
+            "          } } }\n        }\n      },\n      subject",
+            1,
+        );
+    let (_, posts) = read_with_posts(nested_set.as_bytes());
+    assert_eq!(posts.len(), 1, "{posts:?}");
+    assert!(
+        posts[0].starts_with(
+            "Error: (803.7) Blast4-archive.request.body.queue-search.queries.bioseq-set.\
+             seq-set.E.set.release"
+        ),
+        "{:?}",
+        posts[0]
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/serial/objistrasn.cpp:699-725
+// NCBI reference (598d8ae6): c++/src/serial/stdtypes.cpp:747-755
+// First-level archive OPTIONAL|REF members and refs:true lists accept `:Type` prefixes (matching
+// the expected ASN.1 type, without adding an extra frame to Bad-char traces) and `NULL`, while
+// rejecting wrong `:Type` names, `@N` object references, and `NULL` on mandatory REF members.
+#[test]
+fn first_level_pointers_type_prefixes_and_nulls() {
+    let text = String::from_utf8(ONE.to_vec()).unwrap();
+
+    // `:Type` prefixes across optional/ref members and list elements read identically to plain ONE.
+    let typed = text
+        .replacen(
+            "algorithm-options {\n        {",
+            "algorithm-options {\n        :Blast4-parameter {",
+            1,
+        )
+        .replacen(
+            "seq-set {\n          seq {",
+            "seq-set {\n          :Seq-entry seq {",
+            1,
+        )
+        .replacen(
+            "id {\n              local str \"Query_1\"",
+            "id {\n              :Seq-id local str \"Query_1\"",
+            1,
+        )
+        .replacen(
+            "descr {\n              user {",
+            "descr {\n              :Seqdesc user {",
+            1,
+        )
+        .replacen("seq-data ncbieaa \"", "seq-data :Seq-data ncbieaa \"", 1)
+        .replacen(
+            "alignments {\n      {",
+            "alignments {\n      :Seq-align {",
+            1,
+        )
+        .replacen("score {\n          {", "score {\n          :Score {", 1)
+        .replacen("id str \"score\",", "id :Object-id str \"score\",", 1);
+    assert_eq!(read_all(typed.as_bytes()).len(), 1);
+
+    // Wrong known `:Type` on a `Seq-entry` list element and `@1` reference fail reading.
+    let wrong_type = text.replacen(
+        "seq-set {\n          seq {",
+        "seq-set {\n          :Bioseq seq {",
+        1,
+    );
+    assert!(read_all(wrong_type.as_bytes()).is_empty());
+    let at_ref = text.replacen("seq-set {\n          seq {", "seq-set {\n          @1,", 1);
+    assert!(read_all(at_ref.as_bytes()).is_empty());
+
+    // Mandatory REF member (`Bioseq.inst`) does not accept `:Seq-inst` or `NULL`.
+    let mandatory_typed = text.replacen("inst {\n", "inst :Seq-inst {\n", 1);
+    assert!(read_all(mandatory_typed.as_bytes()).is_empty());
+
+    // `NULL` on optional REF members (`Bioseq-set.descr`, `format-options`, `Score.id`,
+    // `Bioseq.descr`, `Seq-inst.seq-data`, `algorithm-options`, `results.alignments`) is accepted.
+    let opt_null = br#"Blast4-archive ::= {
+  request {
+    body queue-search {
+      program "blastp",
+      service "rpsblast",
+      queries bioseq-set {
+        descr NULL,
+        seq-set {
+          seq {
+            id { pdb { mol "1ABC", rel NULL } },
+            descr NULL,
+            inst { repr raw, mol aa, length 10, seq-data NULL }
+          }
+        }
+      },
+      subject database "Cdd",
+      algorithm-options NULL,
+      format-options NULL
+    }
+  },
+  results {
+    alignments NULL
+  }
+}
+"#;
+    let archives = read_all(opt_null);
+    assert_eq!(archives.len(), 1);
+    let archive = archives[0].as_ref().unwrap();
+    let RequestBody::QueueSearch(search) = &archive.body else {
+        panic!("queue-search");
+    };
+    assert!(!search.has_algorithm_options);
+    assert!(archive.results.alignments.is_none());
+    assert!(archive.results.masks.is_none());
+
+    // `results.masks` is a plain `SEQUENCE OF` (`OPTIONAL`, not `REF`), so `masks NULL` fails.
+    let masks_null = String::from_utf8(opt_null.to_vec()).unwrap().replacen(
+        "alignments NULL",
+        "alignments NULL,\n    masks NULL",
+        1,
+    );
+    assert!(read_all(masks_null.as_bytes()).is_empty());
+
+    // `PDB-seq-id.rel :Date` also reads cleanly.
+    let pdb_typed = String::from_utf8(opt_null.to_vec()).unwrap().replacen(
+        "rel NULL",
+        "rel :Date str \"2026\"",
+        1,
+    );
+    assert_eq!(read_all(pdb_typed.as_bytes()).len(), 1);
+
+    // `NULL` in `algorithm-options` before MatrixName sets `ParamValue::NullElement`; after both
+    // MatrixName and EvalueThreshold it is ignored.
+    let ao_before = text.replacen(
+        "algorithm-options {\n        {",
+        "algorithm-options {\n        NULL,\n        {",
+        1,
+    );
+    let archives = read_all(ao_before.as_bytes());
+    assert_eq!(archives.len(), 1);
+    let RequestBody::QueueSearch(search) = &archives[0].as_ref().unwrap().body else {
+        panic!("queue-search");
+    };
+    assert!(matches!(search.matrix_name, Some(ParamValue::NullElement)));
+    assert!(matches!(
+        search.evalue_threshold,
+        Some(ParamValue::NullElement)
+    ));
+
+    // `:Type` prefix does not add an extra frame to Bad-char 803.7 trace.
+    let typed_bc = text
+        .replacen(
+            "seq-set {\n          seq {",
+            "seq-set {\n          :Seq-entry seq {",
+            1,
+        )
+        .replacen(
+            "              title \"",
+            "              :Seqdesc title \"\x01",
+            1,
+        );
+    let (_, posts) = read_with_posts(typed_bc.as_bytes());
+    assert_eq!(posts.len(), 1, "{posts:?}");
+    assert!(
+        posts[0].starts_with(
+            "Error: (803.7) Blast4-archive.request.body.queue-search.queries.bioseq-set.\
+             seq-set.E.seq.descr.E.title"
+        ),
+        "{:?}",
+        posts[0]
+    );
+}

@@ -44,6 +44,7 @@ fn hit(from: u32, to: u32, strand: i32) -> DomAlign {
         bit_score: Some(40.5),
         num_ident: None,
         score_of_other_type: None,
+        null_score: false,
     };
     let seg = StdPair {
         query: StdLoc::Int {

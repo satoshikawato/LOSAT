@@ -143,6 +143,11 @@ pub(crate) fn check_masks(masks: &[Mask]) -> Result<(), ProcessError> {
                     "a mask location of the Seq-loc variant {name} is not supported by LOSAT's rpsbproc"
                 )));
             }
+            MaskLocation::NullElement(what) => {
+                return Err(ProcessError::Unsupported(format!(
+                    "a results mask that reaches {what} (NCBI stops with a NULL pointer stack trace) is not supported by LOSAT's rpsbproc"
+                )));
+            }
         }
     }
     Ok(())
@@ -235,15 +240,30 @@ fn fill_sequence(query: &mut Query) -> Result<(Vec<u8>, Vec<u8>, u32, Vec<u8>), 
             "a query whose {what} is {name} is not supported by LOSAT's rpsbproc"
         ))
     })?;
+    if query.seq_data.is_none() && query.delta_null {
+        return Err(ProcessError::Unsupported(
+            "a query Bioseq without seq-data whose ext delta reaches a NULL Delta-seq (NCBI stops with a NULL pointer stack trace) is not supported by LOSAT's rpsbproc".to_string(),
+        ));
+    }
     let Some(length) = query.length else {
         return Err(unassigned_member("NCBI-Sequence", "Seq-inst", "length"));
     };
+    if let Some(what) = query.null_element {
+        return Err(ProcessError::Unsupported(format!(
+            "a query Bioseq that reaches {what} (NCBI stops with a NULL pointer stack trace) is not supported by LOSAT's rpsbproc"
+        )));
+    }
     let title = query_title(query)?;
+    let local = query
+        .ids
+        .iter()
+        .any(|id| matches!(id, ParsedSeqId::Local(_)));
+    if query.cfasta_null && local {
+        return Err(ProcessError::Unsupported(
+            "a query Bioseq whose defline User-object reaches a NULL User-field (NCBI stops with a NULL pointer stack trace) is not supported by LOSAT's rpsbproc".to_string(),
+        ));
+    }
     if let Some(what) = query.unread_descriptor {
-        let local = query
-            .ids
-            .iter()
-            .any(|id| matches!(id, ParsedSeqId::Local(_)));
         // `ObtainUserDeflineFromBioseq` runs for a query with a local id only.
         if local {
             return Err(ProcessError::Unsupported(format!(
@@ -388,7 +408,12 @@ fn process_cd_query(
     for align in aligns {
         let (dom, hit) = match &align.segs {
             Segs::Denseg(seg) => {
-                // (`process_blast_results` refuses a Dense-seg without ids before this.)
+                // (`process_blast_results` refuses a Dense-seg without ids or with NULL id[0] before this.)
+                if seg.null_id.is_some() {
+                    return Err(ProcessError::Unsupported(
+                        "a Dense-seg whose subject id is NULL (NCBI stops with a NULL pointer stack trace) is not supported by LOSAT's rpsbproc".to_string(),
+                    ));
+                }
                 if seg.ids.len() < 2 || seg.starts.len() < 2 * seg.lens.len() {
                     return Err(ProcessError::Unsupported(
                         "a Dense-seg with fewer than 2 ids or fewer starts than 2 per segment (NCBI reads past them) is not supported by LOSAT's rpsbproc".to_string(),
@@ -399,6 +424,11 @@ fn process_cd_query(
             Segs::Std(std) => {
                 // (`process_blast_results` finds a first id in the segments before this, so
                 // there is at least one.)
+                if std.null_hit_id {
+                    return Err(ProcessError::Unsupported(
+                        "a Seq-align whose first Std-seg has a NULL subject id (NCBI stops with a NULL pointer stack trace) is not supported by LOSAT's rpsbproc".to_string(),
+                    ));
+                }
                 let Some(hit) = &std.hit_id else {
                     return Err(ProcessError::Unsupported(
                         "a Seq-align whose first Std-seg has fewer than 2 ids (NCBI reads past them) is not supported by LOSAT's rpsbproc".to_string(),
@@ -408,11 +438,18 @@ fn process_cd_query(
                     parse_std_align(&std.segs, align, 0).map_err(ProcessError::Unsupported)?;
                 (Some(dom), hit)
             }
-            Segs::Other(_) => unreachable!("the caller refuses other segments"),
+            Segs::Other(_) | Segs::NullElement(_) => {
+                unreachable!("the caller refuses other and NULL segments")
+            }
         };
         let pssm_id = pssm_id(hit)?;
         if pssm_id == 0 {
             continue;
+        }
+        if align.null_score {
+            return Err(ProcessError::Unsupported(
+                "a Seq-align whose score list reaches a NULL Score (NCBI stops with a NULL pointer stack trace) is not supported by LOSAT's rpsbproc".to_string(),
+            ));
         }
         if let Some(name) = align.score_of_other_type {
             return Err(ProcessError::Unsupported(format!(
@@ -478,15 +515,25 @@ fn query_row_id(align: &Align) -> Result<&ParsedSeqId, ProcessError> {
         ))
     };
     match &align.segs {
-        Segs::Denseg(seg) => seg.ids.first().ok_or_else(|| {
-            ProcessError::Unsupported(
-                "a Dense-seg without ids (NCBI's CSeq_align::GetSeq_id throws) is not supported by LOSAT's rpsbproc".to_string(),
-            )
-        }),
+        Segs::Denseg(seg) => {
+            if seg.null_id == Some(0) {
+                return Err(ProcessError::Unsupported(
+                    "a Dense-seg whose first id is NULL (NCBI stops with a NULL pointer stack trace) is not supported by LOSAT's rpsbproc".to_string(),
+                ));
+            }
+            seg.ids.first().ok_or_else(|| {
+                ProcessError::Unsupported(
+                    "a Dense-seg without ids (NCBI's CSeq_align::GetSeq_id throws) is not supported by LOSAT's rpsbproc".to_string(),
+                )
+            })
+        }
         Segs::Std(std) => match &std.query_id {
             QueryRowId::Id(id) => Ok(id),
             QueryRowId::Location(name) => Err(ProcessError::Unsupported(format!(
                 "a Std-seg without ids whose first location is a {name} is not supported by LOSAT's rpsbproc"
+            ))),
+            QueryRowId::NullElement(what) => Err(ProcessError::Unsupported(format!(
+                "a Std-seg alignment that reaches {what} while reading row 0 (NCBI stops with a NULL pointer stack trace) is not supported by LOSAT's rpsbproc"
             ))),
             QueryRowId::Missing => Err(seqalign_exception(
                 396,
@@ -501,6 +548,9 @@ fn query_row_id(align: &Align) -> Result<&ParsedSeqId, ProcessError> {
         )),
         Segs::Other(name) => Err(ProcessError::Unsupported(format!(
             "a Seq-align with {name} segments is not supported by LOSAT's rpsbproc"
+        ))),
+        Segs::NullElement(what) => Err(ProcessError::Unsupported(format!(
+            "a results alignment list that reaches {what} (NCBI stops with a NULL pointer stack trace) is not supported by LOSAT's rpsbproc"
         ))),
     }
 }
@@ -520,8 +570,16 @@ pub(crate) fn process_blast_results(
     let mut queries = Vec::with_capacity(entries.len());
     let mut next = 0usize;
     for entry in entries {
-        let SeqEntry::Seq(query) = entry else {
-            return Err(choice_selection("NCBI-Seqset", "Seq-entry", "seq", "set"));
+        let query = match entry {
+            SeqEntry::Seq(query) => query,
+            SeqEntry::Set => {
+                return Err(choice_selection("NCBI-Seqset", "Seq-entry", "seq", "set"));
+            }
+            SeqEntry::Null => {
+                return Err(ProcessError::Unsupported(
+                    "a query bioseq-set that reaches a NULL Seq-entry (NCBI stops with a NULL pointer stack trace) is not supported by LOSAT's rpsbproc".to_string(),
+                ));
+            }
         };
         let (accession, title, length, residues) = fill_sequence(query)?;
         let mut dom_query = DomQuery {

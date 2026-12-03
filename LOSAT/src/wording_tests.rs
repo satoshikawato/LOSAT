@@ -982,6 +982,7 @@ fn punctuation_title_refusals_name_no_internals_of_ncbis_toolkit() {
         2,
         10,
         None,
+        None,
         &mut noop_warn,
     ) {
         Err(WriteDbError::Unsupported(message)) => message,

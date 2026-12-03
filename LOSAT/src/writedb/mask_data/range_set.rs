@@ -192,35 +192,42 @@ fn range_less(rg1: &Range, rg2: &Range, reverse: bool) -> bool {
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:4333-4389
-fn merge_ranges(
+#[inline(always)]
+fn merge_ranges<const MERGE_ABUTTING: bool, const TRACK_KIND: bool>(
     rg1: &mut Range,
     rg2: Range,
     reverse: bool,
-    merge_abutting: bool,
 ) -> Option<RangeMergeKind> {
+    let hit = |kind: RangeMergeKind| {
+        if TRACK_KIND {
+            Some(kind)
+        } else {
+            Some(RangeMergeKind::ContainedInFirst)
+        }
+    };
     // Contained.
     if rg1.from <= rg2.from && rg1.to() >= rg2.to() {
-        return Some(RangeMergeKind::ContainedInFirst);
+        return hit(RangeMergeKind::ContainedInFirst);
     }
     if rg1.from >= rg2.from && rg1.to() <= rg2.to() {
         *rg1 = rg2;
-        return Some(RangeMergeKind::ContainedInSecond);
+        return hit(RangeMergeKind::ContainedInSecond);
     }
     // Overlapping: `rg1 += rg2` (`CombineWith`).
     if rg1.intersecting(rg2) {
         rg1.combine(rg2);
-        return Some(RangeMergeKind::Overlapping);
+        return hit(RangeMergeKind::Overlapping);
     }
     // Abutting: `CopyTo` sets `to_open` to one more than `rg2.GetTo()`, `CopyFrom` sets `from`.
-    if merge_abutting {
+    if MERGE_ABUTTING {
         if !reverse {
             if rg1.to_open == rg2.from {
                 rg1.to_open = rg2.to_open;
-                return Some(RangeMergeKind::AbuttingTo);
+                return hit(RangeMergeKind::AbuttingTo);
             }
         } else if rg1.from == rg2.to_open {
             rg1.from = rg2.from;
-            return Some(RangeMergeKind::AbuttingFrom);
+            return hit(RangeMergeKind::AbuttingFrom);
         }
     }
     None
@@ -231,10 +238,10 @@ fn merge_ranges(
 /// (including the first) through `merge_ranges`.
 ///
 /// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:4573-4593
-fn merge_sorted_ranges<T: Clone + Default>(
+#[inline(always)]
+fn merge_sorted_ranges<T: Clone + Default, const MERGE_ABUTTING: bool, const TRACK_KIND: bool>(
     items: impl IntoIterator<Item = (Range, T)>,
     reverse: bool,
-    merge_abutting: bool,
     mut on_merge: impl FnMut(&mut T, Range, &T, Range, RangeMergeKind),
     mut push: impl FnMut(Range, T),
 ) {
@@ -242,9 +249,14 @@ fn merge_sorted_ranges<T: Clone + Default>(
     let mut last_data = T::default();
     let mut have_range = false;
     for (rg, data) in items {
-        let old_rg = last_rg;
-        if let Some(kind) = merge_ranges(&mut last_rg, rg, reverse, merge_abutting) {
-            on_merge(&mut last_data, old_rg, &data, rg, kind);
+        if TRACK_KIND {
+            let old_rg = last_rg;
+            if let Some(kind) = merge_ranges::<MERGE_ABUTTING, true>(&mut last_rg, rg, reverse) {
+                on_merge(&mut last_data, old_rg, &data, rg, kind);
+                have_range = true;
+                continue;
+            }
+        } else if merge_ranges::<MERGE_ABUTTING, false>(&mut last_rg, rg, reverse).is_some() {
             have_range = true;
             continue;
         }
@@ -280,13 +292,16 @@ pub(crate) fn merge_and_sort_ranges<T: Clone + Default>(
         });
     }
     let mut out = Vec::with_capacity(order.len());
-    merge_sorted_ranges(
-        order.into_iter().map(|i| items[i].clone()),
-        reverse,
-        merge_abutting,
-        on_merge,
-        |rg, data| out.push((rg, data)),
-    );
+    let sorted = order.into_iter().map(|i| items[i].clone());
+    if merge_abutting {
+        merge_sorted_ranges::<T, true, true>(sorted, reverse, on_merge, |rg, data| {
+            out.push((rg, data));
+        });
+    } else {
+        merge_sorted_ranges::<T, false, true>(sorted, reverse, on_merge, |rg, data| {
+            out.push((rg, data));
+        });
+    }
     out
 }
 
@@ -744,10 +759,9 @@ fn add_locs(tree: &mut GiimTree, l1: &Loc, l2: &Loc) -> Loc {
                         }
                     });
                 };
-                merge_sorted_ranges(
+                merge_sorted_ranges::<(), true, false>(
                     ranges.iter().map(|&rg| (rg, ())),
                     reverse,
-                    true,
                     |_, _, _, _, _| {},
                     |rg, ()| push(rg),
                 );

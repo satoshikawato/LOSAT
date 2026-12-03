@@ -901,6 +901,152 @@ impl GiimTree {
     }
 }
 
+/// Reconstructs a Textseq or PDB `ParsedSeqId` from its [`mask_handle_key`] bytes so cold lazy
+/// resolution (e.g. `AutoDef` triggered after earlier Bioseqs were already yielded) can build
+/// accession/name/PDB lookup tables without retaining `ParsedSeqId` clones on the default path.
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:244-275,1064-1185,3408-3464
+#[cold]
+#[inline(never)]
+pub(crate) fn decode_handle_key_for_resolve(key: &[u8]) -> Option<ParsedSeqId> {
+    fn take_u8(cur: &mut &[u8]) -> Option<u8> {
+        let (&b, rest) = cur.split_first()?;
+        *cur = rest;
+        Some(b)
+    }
+    fn take_i32(cur: &mut &[u8]) -> Option<i32> {
+        let (head, rest) = cur.split_at_checked(4)?;
+        *cur = rest;
+        Some(i32::from_le_bytes(head.try_into().ok()?))
+    }
+    fn take_opt_i32(cur: &mut &[u8]) -> Option<Option<i32>> {
+        match take_u8(cur)? {
+            0 => Some(None),
+            1 => Some(Some(take_i32(cur)?)),
+            _ => None,
+        }
+    }
+    fn take_bytes(cur: &mut &[u8]) -> Option<Vec<u8>> {
+        let (head, rest) = cur.split_at_checked(4)?;
+        let len = usize::try_from(u32::from_le_bytes(head.try_into().ok()?)).ok()?;
+        let (data, tail) = rest.split_at_checked(len)?;
+        *cur = tail;
+        Some(data.to_vec())
+    }
+    fn take_opt_bytes(cur: &mut &[u8]) -> Option<Option<Vec<u8>>> {
+        match take_u8(cur)? {
+            0 => Some(None),
+            1 => Some(Some(take_bytes(cur)?)),
+            _ => None,
+        }
+    }
+    fn textseq_variant(alt: u8, text: TextseqId) -> Option<ParsedSeqId> {
+        Some(match alt {
+            4 => ParsedSeqId::Genbank(text),
+            5 => ParsedSeqId::Embl(text),
+            6 => ParsedSeqId::Pir(text),
+            7 => ParsedSeqId::Swissprot(text),
+            9 => ParsedSeqId::Other(text),
+            12 => ParsedSeqId::Ddbj(text),
+            13 => ParsedSeqId::Prf(text),
+            15 => ParsedSeqId::Tpg(text),
+            16 => ParsedSeqId::Tpe(text),
+            17 => ParsedSeqId::Tpd(text),
+            18 => ParsedSeqId::Gpipe(text),
+            19 => ParsedSeqId::NamedAnnotTrack(text),
+            _ => return None,
+        })
+    }
+
+    let mut cur = key;
+    let tree = take_u8(&mut cur)?;
+    match tree {
+        4 | 6 | 7 | 9 | 13 | 15 | 16 | 17 | 18 | 19 => match take_u8(&mut cur)? {
+            b'P' => {
+                let accession = Some(take_bytes(&mut cur)?);
+                let version = take_opt_i32(&mut cur)?;
+                textseq_variant(
+                    tree,
+                    TextseqId {
+                        name: None,
+                        accession,
+                        release: None,
+                        version,
+                    },
+                )
+            }
+            b'L' => {
+                let alt = take_u8(&mut cur)?;
+                let accession = take_opt_bytes(&mut cur)?;
+                let name = take_opt_bytes(&mut cur)?;
+                let release = take_opt_bytes(&mut cur)?;
+                let version = take_opt_i32(&mut cur)?;
+                textseq_variant(
+                    alt,
+                    TextseqId {
+                        name,
+                        accession,
+                        release,
+                        version,
+                    },
+                )
+            }
+            _ => None,
+        },
+        14 => match take_u8(&mut cur)? {
+            b'N' => {
+                let mol = take_bytes(&mut cur)?;
+                let chain = take_opt_i32(&mut cur)?;
+                let chain_id = take_opt_bytes(&mut cur)?;
+                Some(ParsedSeqId::Pdb(PdbSeqId {
+                    mol,
+                    chain,
+                    rel: None,
+                    chain_id,
+                }))
+            }
+            b'R' => {
+                let mol = take_bytes(&mut cur)?;
+                let chain = take_opt_i32(&mut cur)?;
+                let rel = match cur.first() {
+                    Some(b's') => {
+                        let _ = take_u8(&mut cur)?;
+                        Some(Date::Str(take_bytes(&mut cur)?))
+                    }
+                    Some(b'd') => {
+                        let _ = take_u8(&mut cur)?;
+                        let year = take_i32(&mut cur)?;
+                        let month = take_opt_i32(&mut cur)?;
+                        let day = take_opt_i32(&mut cur)?;
+                        let season = take_opt_bytes(&mut cur)?;
+                        let hour = take_opt_i32(&mut cur)?;
+                        let minute = take_opt_i32(&mut cur)?;
+                        let second = take_opt_i32(&mut cur)?;
+                        Some(Date::Std(DateStd {
+                            year,
+                            month,
+                            day,
+                            season,
+                            hour,
+                            minute,
+                            second,
+                        }))
+                    }
+                    _ => None,
+                };
+                let chain_id = take_opt_bytes(&mut cur)?;
+                Some(ParsedSeqId::Pdb(PdbSeqId {
+                    mol,
+                    chain,
+                    rel,
+                    chain_id,
+                }))
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 #[path = "mask_handle_tests.rs"]
 mod tests;

@@ -219,6 +219,7 @@ impl AsnBioseq {
 #[derive(Debug)]
 struct SetNode {
     parent: Option<usize>,
+    class: i32,
     descr: Vec<Value>,
 }
 
@@ -227,19 +228,28 @@ struct SetNode {
 struct BioseqSlot {
     parent_set: Option<usize>,
     unverified: bool,
+    repr: i32,
     ids: Vec<ParsedSeqId>,
     descr: Vec<Value>,
     inst: Value,
+}
+
+/// Owner of a retained raw `Seq-annot` list for cold lazy `AutoDef` initialization.
+#[derive(Debug)]
+enum AnnotOwner {
+    Bioseq(usize),
+    Set(usize),
 }
 
 /// `CSeqEntrySource`: holds one parsed top-level `Seq-entry` / `Bioseq-set` and yields its
 /// Bioseqs one at a time while moving large sequence buffers out without cloning.
 pub(crate) struct SeqEntrySource {
     sets: Vec<SetNode>,
-    bioseqs: Vec<Option<BioseqSlot>>,
+    bioseqs: Vec<BioseqSlot>,
     cursor: usize,
     skip_unver: bool,
     features: Option<Box<TseFeatureIndex>>,
+    raw_annots: Vec<(AnnotOwner, Value)>,
 }
 
 impl SeqEntrySource {
@@ -259,24 +269,16 @@ impl SeqEntrySource {
         let need_features = entry_needs_feature_index(&root, is_set);
         let mut sets = Vec::new();
         let mut bioseqs = Vec::new();
+        let mut raw_annots = Vec::new();
         let mut features = need_features.then(|| Box::new(TseFeatureIndex::default()));
-        let segset_master = if phase_i.has_autodef {
-            collect_tree_autodef(
-                root,
-                is_set,
-                &mut sets,
-                &mut bioseqs,
-                features.as_deref_mut(),
-            )
-        } else {
-            collect_tree::<false>(
-                root,
-                is_set,
-                &mut sets,
-                &mut bioseqs,
-                features.as_deref_mut(),
-            )
-        };
+        let segset_master = collect_tree(
+            root,
+            is_set,
+            &mut sets,
+            &mut bioseqs,
+            features.as_deref_mut(),
+            &mut raw_annots,
+        );
         if let Some(features) = features.as_deref_mut() {
             populate_bioseq_ids(&bioseqs, features);
             if let Some(master) = segset_master {
@@ -297,10 +299,11 @@ impl SeqEntrySource {
         phase_i.finish(warn)?;
         Ok(Self {
             sets,
-            bioseqs: bioseqs.into_iter().map(Some).collect(),
+            bioseqs,
             cursor: 0,
             skip_unver,
             features,
+            raw_annots,
         })
     }
 
@@ -313,31 +316,40 @@ impl SeqEntrySource {
     ) -> Result<Option<AsnBioseq>, WriteDbError> {
         while self.cursor < self.bioseqs.len() {
             let bio_idx = self.cursor;
-            let slot = self.bioseqs[bio_idx].take();
             self.cursor += 1;
-            let Some(slot) = slot else {
-                continue;
-            };
-            if self.skip_unver && slot.unverified {
+            if self.skip_unver && self.bioseqs[bio_idx].unverified {
+                let slot = &mut self.bioseqs[bio_idx];
+                slot.repr = match slot.inst.member(member::seq_inst::REPR.index()) {
+                    Some(Value::Enum(v)) => *v,
+                    _ => 0,
+                };
+                slot.ids = Vec::new();
+                slot.descr = Vec::new();
+                slot.inst = Value::Null;
                 continue;
             }
-            return Ok(Some(self.materialize_bioseq(bio_idx, slot, warn)?));
+            return Ok(Some(self.materialize_bioseq(bio_idx, warn)?));
         }
         Ok(None)
     }
 
     fn materialize_bioseq(
-        &self,
+        &mut self,
         bio_idx: usize,
-        mut slot: BioseqSlot,
         warn: Warn<'_>,
     ) -> Result<AsnBioseq, WriteDbError> {
+        let slot = &mut self.bioseqs[bio_idx];
+        let parent_set = slot.parent_set;
+        let ids = std::mem::take(&mut slot.ids);
+        let descr = std::mem::take(&mut slot.descr);
+        let mut inst = slot.inst.take();
+
         // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:729-733
         // `x_SetFlags` calls `bsh.GetInst_Length()` before returning to `AddSequences`, throwing
         // `CUnassignedMember::eGet` where `Seq-inst.length` is omitted, unless a sequence map of
         // the Bioseq was built before: it then gives the map's length, or the throw of resolving
         // it without a scope (`TseFeatureIndex::unset_length_turn`).
-        let (length, unset_length) = match slot.inst.member(member::seq_inst::LENGTH.index()) {
+        let (length, unset_length) = match inst.member(member::seq_inst::LENGTH.index()) {
             Some(Value::Int(length)) => (*length as u64, false),
             _ => match self.features.as_deref() {
                 Some(features) => match features.unset_length_turn(bio_idx)? {
@@ -347,33 +359,41 @@ impl SeqEntrySource {
                 None => return Err(unset_inst_length()),
             },
         };
-        let repr = match slot.inst.member(member::seq_inst::REPR.index()) {
+        let repr = match inst.member(member::seq_inst::REPR.index()) {
             Some(Value::Enum(v)) => *v,
             _ => 0,
         };
-        let mol = match slot.inst.member(member::seq_inst::MOL.index()) {
+        self.bioseqs[bio_idx].repr = repr;
+        let mol = match inst.member(member::seq_inst::MOL.index()) {
             Some(Value::Enum(v)) => *v,
             _ => 0,
         };
         let is_aa = mol == 3;
         let is_na = matches!(mol, 1 | 2 | 4);
 
-        let ancestors = self.ancestor_descrs(slot.parent_set);
+        let sets = &self.sets;
+        let bioseqs = &self.bioseqs;
+        let raw_annots = &mut self.raw_annots;
+        let ancestors = ancestor_descrs(sets, parent_set);
+        let mut init_autodef = |features: &mut TseFeatureIndex| {
+            init_autodef_lazy(features, sets, bioseqs, raw_annots, bio_idx, &ids);
+        };
         let AsnTitle {
             text: generated_title,
             alternatives: title_alternatives,
             pick_order: title_pick_order,
         } = generate_asn_bioseq_title(
             bio_idx,
-            &slot.ids,
-            &slot.descr,
+            &ids,
+            &descr,
             &ancestors,
-            &slot.inst,
+            &inst,
             is_aa,
             is_na,
             repr,
             length,
-            self.features.as_deref(),
+            self.features.as_deref_mut(),
+            Some(&mut init_autodef),
             warn,
         )?;
 
@@ -388,39 +408,36 @@ impl SeqEntrySource {
         // When the Bioseq's own taxid is zero, walk `s_GetTaxId` and append an `org` descriptor
         // when non-zero.
         let mut extra_taxid = None;
-        if bioseq_own_taxid(&slot.descr) == 0 {
-            let inherited = s_get_taxid(&slot.descr, &ancestors);
+        if bioseq_own_taxid(&descr) == 0 {
+            let inherited = s_get_taxid(&descr, &ancestors);
             if inherited != 0 {
                 extra_taxid = Some(inherited);
             }
         }
 
-        let binary_header = extract_binary_header(&slot.descr);
-        let cfastareader_defline = extract_cfastareader_defline(&slot.descr);
-        let mut descr_taxids = collect_descr_taxids(&slot.descr);
+        let binary_header = extract_binary_header(&descr);
+        let cfastareader_defline = extract_cfastareader_defline(&descr);
+        let mut descr_taxids = collect_descr_taxids(&descr);
         if let Some(taxid) = extra_taxid {
             descr_taxids.push(taxid);
         }
-        let hist_old_id = slot
-            .inst
+        let hist_old_id = inst
             .member(member::seq_inst::HIST.index())
-            .and_then(|hist| extract_hist_old_id(hist, &slot.ids));
+            .and_then(|hist| extract_hist_old_id(hist, &ids));
 
         // Move `Seq-data` / `Delta-ext` buffers out of `Value` without cloning.
-        let seq_data = slot
-            .inst
+        let seq_data = inst
             .take_member(member::seq_inst::SEQ_DATA.index())
             .map(value_to_seq_data);
         let delta = if seq_data.is_none() {
-            slot.inst
-                .take_member(member::seq_inst::EXT.index())
+            inst.take_member(member::seq_inst::EXT.index())
                 .and_then(extract_delta_ext)
         } else {
             None
         };
 
         Ok(AsnBioseq {
-            ids: slot.ids,
+            ids,
             hist_old_id,
             is_aa,
             is_na,
@@ -436,15 +453,64 @@ impl SeqEntrySource {
             descr_taxids,
         })
     }
+}
 
-    fn ancestor_descrs(&self, mut parent: Option<usize>) -> Vec<&[Value]> {
-        let mut out = Vec::new();
-        while let Some(idx) = parent {
-            out.push(self.sets[idx].descr.as_slice());
-            parent = self.sets[idx].parent;
-        }
-        out
+fn ancestor_descrs(sets: &[SetNode], mut parent: Option<usize>) -> Vec<&[Value]> {
+    let mut out = Vec::new();
+    while let Some(idx) = parent {
+        out.push(sets[idx].descr.as_slice());
+        parent = sets[idx].parent;
     }
+    out
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3974-3991
+/// Lazily populates `TseFeatureIndex`'s `AutoDef` structures on the first Bioseq whose title
+/// enters `CAutoDef`, so entries without `AutodefOptions` never pay for a descriptor pre-scan or
+/// full-feature AutoDef index.
+#[cold]
+#[inline(never)]
+fn init_autodef_lazy(
+    features: &mut TseFeatureIndex,
+    sets: &[SetNode],
+    bioseqs: &[BioseqSlot],
+    raw_annots: &mut Vec<(AnnotOwner, Value)>,
+    bio_idx: usize,
+    cur_ids: &[ParsedSeqId],
+) {
+    features.enable_autodef();
+    for set in sets {
+        features.record_autodef_set(set.parent, set.class);
+    }
+    for (i, slot) in bioseqs.iter().enumerate() {
+        let repr = if i <= bio_idx {
+            slot.repr
+        } else {
+            match slot.inst.member(member::seq_inst::REPR.index()) {
+                Some(Value::Enum(r)) => *r,
+                _ => 0,
+            }
+        };
+        let len = features
+            .bioseq_lengths
+            .get(i)
+            .copied()
+            .flatten()
+            .unwrap_or(0);
+        features.record_autodef_bioseq(i, slot.parent_set, repr, len);
+    }
+    let old_interned = features.prepare_autodef_interning();
+    for (owner, annot_val) in raw_annots.drain(..) {
+        match owner {
+            AnnotOwner::Bioseq(bi) => features.scan_autodef_annots(&annot_val, Some(bi), None),
+            AnnotOwner::Set(si) => features.scan_autodef_annots(&annot_val, None, Some(si)),
+        }
+    }
+    let trailing_ids: Vec<&[ParsedSeqId]> = bioseqs[bio_idx + 1..]
+        .iter()
+        .map(|s| s.ids.as_slice())
+        .collect();
+    features.finish_autodef_indices(old_interned, bio_idx, cur_ids, &trailing_ids);
 }
 
 /// Whether any Bioseq or segmented-set master in `root` can query [`TseFeatureIndex`]
@@ -609,27 +675,13 @@ fn bioseq_needs_feature_index(bio: &Value, anc_has_source: bool) -> bool {
 /// a set.
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/tse_info.cpp:782-800
-#[cold]
-#[inline(never)]
-fn collect_tree_autodef(
+fn collect_tree(
     root: Value,
     is_set: bool,
     sets: &mut Vec<SetNode>,
     bioseqs: &mut Vec<BioseqSlot>,
     mut features: Option<&mut TseFeatureIndex>,
-) -> Option<usize> {
-    if let Some(features) = features.as_deref_mut() {
-        features.enable_autodef();
-    }
-    collect_tree::<true>(root, is_set, sets, bioseqs, features)
-}
-
-fn collect_tree<const HAS_AUTODEF: bool>(
-    root: Value,
-    is_set: bool,
-    sets: &mut Vec<SetNode>,
-    bioseqs: &mut Vec<BioseqSlot>,
-    mut features: Option<&mut TseFeatureIndex>,
+    raw_annots: &mut Vec<(AnnotOwner, Value)>,
 ) -> Option<usize> {
     /// Where an entry is on the first entries from the top (`GetSegSetMaster`).
     #[derive(Clone, Copy, PartialEq)]
@@ -688,14 +740,6 @@ fn collect_tree<const HAS_AUTODEF: bool>(
                     let mut bio = inner;
                     let ids = extract_bioseq_ids(bio.take_member(member::bioseq::ID.index()));
                     let descr = extract_descr_list(bio.take_member(member::bioseq::DESCR.index()));
-                    if let Some(features) = features.as_deref_mut() {
-                        if let Some(annot_val) = bio.member(member::bioseq::ANNOT.index()) {
-                            features.scan_annots(annot_val);
-                            if HAS_AUTODEF {
-                                features.scan_autodef_annots(annot_val, Some(bioseqs.len()), None);
-                            }
-                        }
-                    }
                     let own_unver = is_unverified_descr(&descr);
                     let inst = bio
                         .take_member(member::bioseq::INST.index())
@@ -705,27 +749,20 @@ fn collect_tree<const HAS_AUTODEF: bool>(
                         segset_master = Some(bio_idx);
                     }
                     if let Some(features) = features.as_deref_mut() {
+                        if let Some(annot_val) = bio.take_member(member::bioseq::ANNOT.index()) {
+                            features.scan_annots(&annot_val);
+                            raw_annots.push((AnnotOwner::Bioseq(bio_idx), annot_val));
+                        }
                         let inst_len = match inst.member(member::seq_inst::LENGTH.index()) {
                             Some(Value::Int(n)) => Some(*n as u64),
                             _ => None,
                         };
                         features.record_bioseq(bio_idx, inst_len, &inst);
-                        if HAS_AUTODEF {
-                            let inst_repr = match inst.member(member::seq_inst::REPR.index()) {
-                                Some(Value::Enum(r)) => *r,
-                                _ => 0,
-                            };
-                            features.record_autodef_bioseq(
-                                bio_idx,
-                                parent_set,
-                                inst_repr,
-                                inst_len.unwrap_or(0),
-                            );
-                        }
                     }
                     bioseqs.push(BioseqSlot {
                         parent_set,
                         unverified: inherited_unver || own_unver,
+                        repr: 0,
                         ids,
                         descr,
                         inst,
@@ -754,23 +791,20 @@ fn collect_tree<const HAS_AUTODEF: bool>(
                     _ => 0,
                 };
                 let descr = extract_descr_list(val.take_member(member::bioseq_set::DESCR.index()));
+                let children = take_list(val.take_member(member::bioseq_set::SEQ_SET.index()));
+                let set_idx = sets.len();
                 if let Some(features) = features.as_deref_mut() {
-                    if HAS_AUTODEF {
-                        features.record_autodef_set(parent_set, class);
-                    }
-                    if let Some(annot_val) = val.member(member::bioseq_set::ANNOT.index()) {
-                        features.scan_annots(annot_val);
-                        if HAS_AUTODEF {
-                            features.scan_autodef_annots(annot_val, None, Some(sets.len()));
-                        }
+                    if let Some(annot_val) = val.take_member(member::bioseq_set::ANNOT.index()) {
+                        features.scan_annots(&annot_val);
+                        raw_annots.push((AnnotOwner::Set(set_idx), annot_val));
                     }
                 }
                 // `CBioseq_set::eClass_nuc_prot` (1): Unverified on a nuc-prot set marks all
                 // Bioseqs beneath it (makeblastdb.cpp:474-480).
                 let nuc_prot_unver = class == 1 && is_unverified_descr(&descr);
-                let set_idx = sets.len();
                 sets.push(SetNode {
                     parent: parent_set,
+                    class,
                     descr,
                 });
                 let first_chain = match chain {
@@ -778,9 +812,7 @@ fn collect_tree<const HAS_AUTODEF: bool>(
                     Chain::On => Chain::On,
                     _ => Chain::Off,
                 };
-                if let Some(children) =
-                    take_list(val.take_member(member::bioseq_set::SEQ_SET.index()))
-                {
+                if let Some(children) = children {
                     for (i, child) in children.into_iter().enumerate().rev() {
                         stack.push(Work::Entry {
                             val: child,
@@ -852,7 +884,6 @@ fn join_scope(object: V<'_>, is_set: bool, warn: Warn<'_>) -> Result<PhaseI, Wri
     let mut posts = indexed.posts;
     let (at, muted_at_phase_i) = indexed.phase_i.unwrap_or((posts.len(), indexed.muted));
     let phase_i_posts = posts.split_off(at);
-    let has_autodef = indexed.has_autodef;
     let mut end = indexed.end;
     PhaseI {
         posts,
@@ -862,14 +893,12 @@ fn join_scope(object: V<'_>, is_set: bool, warn: Warn<'_>) -> Result<PhaseI, Wri
         } else {
             None
         },
-        has_autodef: false,
     }
     .finish(warn)?;
     Ok(PhaseI {
         posts: phase_i_posts,
         muted: indexed.muted,
         end,
-        has_autodef,
     })
 }
 
@@ -879,7 +908,6 @@ struct PhaseI {
     posts: Posts,
     muted: bool,
     end: Option<End>,
-    has_autodef: bool,
 }
 
 impl PhaseI {
@@ -902,7 +930,6 @@ impl PhaseI {
     }
 }
 
-#[inline(always)]
 fn extract_bioseq_ids(val: Option<Value>) -> Vec<ParsedSeqId> {
     let Some(items) = take_list(val) else {
         return Vec::new();
@@ -917,7 +944,6 @@ fn extract_bioseq_ids(val: Option<Value>) -> Vec<ParsedSeqId> {
     ids
 }
 
-#[inline(always)]
 fn extract_descr_list(val: Option<Value>) -> Vec<Value> {
     // A descriptor stated as NULL stays: makeblastdb reads it when it makes the title
     // (`generate_asn_title`), or, before the first `Unverified` user object, in its walks
@@ -929,7 +955,6 @@ fn extract_descr_list(val: Option<Value>) -> Vec<Value> {
 /// string matching `"Unverified"` without ASCII case.
 ///
 /// NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:413-435
-#[inline(always)]
 fn is_unverified_descr(descr: &[Value]) -> bool {
     descr.iter().any(|desc| {
         as_choice(desc)

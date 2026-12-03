@@ -498,3 +498,50 @@ fn autodef_equiv_cds_throws_get_strand_unsupported() {
         );
     }
 }
+
+/// Lazy AutoDef initialization triggered only on a later Bioseq (after an earlier Bioseq has
+/// already been yielded) resolves newly interned AutoDef-only features and versionless accessions.
+#[test]
+fn lazy_autodef_on_later_bioseq_resolves_features_and_versionless_ids() {
+    let dna = "ATGAAACGCATTAGCACCACCATTACCACCACCATCACCATTACCACAGGTAACGGTGCGGGCTGACGCGTACAGGAAACACAGAAAAAAGCCCGCACCTGACAGTGCGGGCTTTTTTTT";
+    let input = format!(
+        r#"Seq-entry ::= set {{
+  class nuc-prot,
+  descr {{
+    source {{ org {{ taxname "Escherichia coli" }} }}
+  }},
+  seq-set {{
+    seq {{
+      id {{ genbank {{ accession "AAF12345", version 1 }} }},
+      descr {{ molinfo {{ biomol peptide }} }},
+      inst {{ repr raw, mol aa, length 10, seq-data ncbieaa "MKRISTTITT" }},
+      annot {{ {{ data ftable {{
+        {{ data prot {{ name {{ "lazy resolved protein" }} }}, location int {{ from 0, to 9, id genbank {{ accession "AAF12345" }} }} }}
+      }} }} }}
+    }},
+    seq {{
+      id {{ genbank {{ accession "AF123457", version 1 }} }},
+      descr {{
+        user {{ type str "AutodefOptions", data {{}} }}
+      }},
+      inst {{ repr raw, mol dna, length 120, seq-data iupacna "{dna}" }},
+      annot {{ {{ data ftable {{
+        {{ data cdregion {{}}, product whole genbank {{ accession "AAF12345" }}, location int {{ from 0, to 29, id genbank {{ accession "AF123457" }} }} }},
+        {{ data rna {{ type rRNA, ext name "16S ribosomal RNA" }}, location int {{ from 40, to 119, id genbank {{ accession "AF123457" }} }} }}
+      }} }} }}
+    }}
+  }}
+}}
+"#
+    );
+    let bios = read_text_ok(input.as_bytes());
+    assert_eq!(bios.len(), 2);
+    assert_eq!(
+        String::from_utf8_lossy(&bios[0].title),
+        "lazy resolved protein [Escherichia coli]"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&bios[1].title),
+        "Escherichia coli lazy resolved protein gene, complete cds; and 16S ribosomal RNA gene, complete sequence"
+    );
+}

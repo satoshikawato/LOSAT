@@ -359,8 +359,12 @@ pub(crate) struct QueryScope {
     index: crate::seqid::relation::QueryIndex,
     /// The letters of the scope's records by their number (0 for one without ids of its own), by
     /// which NCBI's reader counts a later record with an id of the first record with it
-    /// (`Meets::Repeat`).
-    letters: Vec<usize>,
+    /// (`Meets::Repeat`). Stored in 32 bits (`u32::MAX` overflows into `long_letters`) to halve
+    /// per-record memory across large `-subject` / outfmt 5 runs.
+    letters: Vec<u32>,
+    /// Rare overflow entries `(record, letters)` for records with `letters >= u32::MAX as usize`;
+    /// empty (zero heap allocation) in every normal run.
+    long_letters: Vec<(usize, usize)>,
     /// The records of the batches added to the scope before the one being added.
     records: usize,
     /// The forms of the scope's ids (`id_scope::match_form`), by which an earlier id may be one of
@@ -479,7 +483,40 @@ impl QueryScope {
         if self.letters.len() <= number {
             self.letters.resize(number + 1, 0);
         }
-        self.letters[number] = letters;
+        match u32::try_from(letters) {
+            Ok(small) if small != u32::MAX => self.letters[number] = small,
+            _ => self.note_long_letters(number, letters),
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn note_long_letters(&mut self, number: usize, letters: usize) {
+        self.letters[number] = u32::MAX;
+        if let Some((_, stored)) = self.long_letters.iter_mut().find(|(n, _)| *n == number) {
+            *stored = letters;
+        } else {
+            self.long_letters.push((number, letters));
+        }
+    }
+
+    /// The letters noted for `record` (`note_letters`).
+    fn letter_count(&self, record: usize) -> usize {
+        let len = self.letters[record];
+        if len != u32::MAX {
+            len as usize
+        } else {
+            self.long_letter_count(record)
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn long_letter_count(&self, record: usize) -> usize {
+        self.long_letters
+            .iter()
+            .find_map(|&(n, len)| (n == record).then_some(len))
+            .expect("long_letters holds every u32::MAX sentinel")
     }
 
     /// How the ids `ids` of a record meet those of the scope (`Meets`), by the kinds of
@@ -516,7 +553,9 @@ impl QueryScope {
                     .is_some_and(|(_, version)| self.index.holds(version));
         }
         // Each record added to `index` has its letters noted (`add`, `add_after_refusal`).
-        let first = first.flatten().map(|record| (record, self.letters[record]));
+        let first = first
+            .flatten()
+            .map(|record| (record, self.letter_count(record)));
         match (known, new, other) {
             (false, _, false) => Meets::New,
             (true, false, false) => Meets::Repeat { first },
@@ -537,7 +576,7 @@ impl QueryScope {
             for &key in &keys {
                 // Each record added to `index` has its letters noted (`add`, `add_after_refusal`).
                 if let Some(record) = self.index.first_holder(key) {
-                    let length = self.letters[record];
+                    let length = self.letter_count(record);
                     shortest = Some(shortest.map_or(length, |s| s.min(length)));
                 }
             }
@@ -1108,6 +1147,8 @@ impl RepeatQuery {
     /// (`message`) where it would write that of a context without a Karlin-Altschul block, and
     /// outfmt 0's `Length=` of the earlier record (`first_length`). The lower-case runs stay the
     /// record's own (`set_up_source`).
+    #[cold]
+    #[inline(never)]
     pub(crate) fn set_up_view(
         self,
         record: &mut crate::blastinput::fasta_reader::FastaRecord,
@@ -1157,6 +1198,8 @@ impl RepeatQuery {
     /// `set_up_source` of an earlier record held as its source's `defline` and `believed` ids
     /// (`first`; `None`: it has none), whose whole letters `first_letters` makes, only where they
     /// are read (a record with a defline).
+    #[cold]
+    #[inline(never)]
     pub(crate) fn set_up_source_of<'l>(
         source: Option<&mut crate::blastinput::fasta_reader::RecordSource>,
         first: Option<(
@@ -1187,6 +1230,8 @@ impl RepeatQuery {
     /// read within its earlier record's letters has those, in the case of its own (the lower case
     /// of `-lcase_masking` is the reader's mask of the query's own record), and beyond that
     /// record's end, outside the searched interval of a `-query_loc` range, the filler.
+    #[cold]
+    #[inline(never)]
     pub(crate) fn set_up_parts(
         self,
         title: &mut Vec<u8>,
@@ -1623,6 +1668,8 @@ impl QueryMasks {
 /// the messages of the batch (`report::query_warnings::push_search_message`) with exit 3, before
 /// the batch's `BLAST_MainSetUp` and the subjects' checks: that error, `None` where a context stays
 /// valid and the set-up goes on (`refused_batch_error`).
+#[cold]
+#[inline(never)]
 fn setup_queries_failure(
     reads: &[SetUpRead],
     masks: QueryMasks,
@@ -1808,6 +1855,8 @@ fn follows_repeats(program: &str, repeats: &[(usize, RepeatQuery)]) -> bool {
 /// the run's `first_searched`, the scope's first record the input record `scope_input`) whose ids
 /// repeat an earlier record's (`RepeatQuery`: read past that record's end or within its letters);
 /// `None` where there is none.
+#[cold]
+#[inline(never)]
 fn repeat_queries(
     reads: &[SetUpRead],
     first_searched: usize,

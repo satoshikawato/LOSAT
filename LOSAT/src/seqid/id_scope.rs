@@ -45,12 +45,10 @@ impl RecordMark {
     /// The mark of the record with the defline `defline`, whose letters are `letters` in upper case
     /// and `gaps` (position, length) between them.
     ///
-    /// Used by [`IdScope`] for `-subject` searches (both query-vs-subject sharing and `-subject`
-    /// query-repeat checks in BLASTN and BLASTX): stricter than [`RecordMark::of_query`] /
-    /// `query_batch::ScopeRecord::same` because query-vs-subject sharing refuses differing raw
-    /// deflines (for example `>lcl|q1 t` vs `>q1 t`, which differ in the archive's `CFastaReader`
-    /// `DefLine` user object) and reusing this single mark per record avoids a second hash pass or
-    /// second map in `-subject` runs.
+    /// Used by [`IdScope`] for query-vs-subject sharing in `-subject` searches: a query and a
+    /// subject record are one record only where their raw deflines match too (for example
+    /// `>lcl|q1 t` and `>q1 t` differ in the archive's `CFastaReader` `DefLine` user object), so the
+    /// mark holds the defline as written with the letters and the gaps.
     pub fn new(
         defline: &[u8],
         protein: bool,

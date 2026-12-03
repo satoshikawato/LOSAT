@@ -933,6 +933,11 @@ impl<'a, 'p> XLookupAhead<'a, 'p> {
         }
     }
 
+    /// Whether build-ahead is active for this block loop.
+    pub(super) fn acts(&self) -> bool {
+        self.acts
+    }
+
     // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:257-276 (module header)
     /// Searches a block with `run` (its `run_resolved_in_pool`), giving it the values built ahead for
     /// it (its search checks that they are its records', `XAheadBlock::take_prebuilt`); with `next`

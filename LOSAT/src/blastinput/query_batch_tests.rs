@@ -2587,3 +2587,28 @@ fn the_records_a_later_record_repeats_are_listed_once_in_order() {
     let records = read_all(&mut source, &mut |_| Ok(())).unwrap();
     assert!(repeated_earlier(&records, "BLASTP").is_empty());
 }
+
+/// Compact 32-bit `QueryScope::letters` storage preserves exact `usize` lengths including the
+/// `u32::MAX` sentinel boundary and larger 64-bit lengths without heap allocation on normal sizes.
+#[test]
+fn query_scope_compact_letters_preserves_small_and_overflow_lengths() {
+    let mut scope = super::QueryScope::default();
+    scope.note_letters((0, 0));
+    scope.note_letters((1, 60));
+    scope.note_letters((2, (u32::MAX - 1) as usize));
+    assert!(scope.long_letters.is_empty());
+    assert_eq!(scope.letter_count(0), 0);
+    assert_eq!(scope.letter_count(1), 60);
+    assert_eq!(scope.letter_count(2), (u32::MAX - 1) as usize);
+
+    scope.note_letters((3, u32::MAX as usize));
+    assert_eq!(scope.letter_count(3), u32::MAX as usize);
+    #[cfg(target_pointer_width = "64")]
+    {
+        let huge = (u32::MAX as usize) + 12345;
+        scope.note_letters((4, huge));
+        assert_eq!(scope.letter_count(4), huge);
+        scope.note_letters((4, huge + 1));
+        assert_eq!(scope.letter_count(4), huge + 1);
+    }
+}

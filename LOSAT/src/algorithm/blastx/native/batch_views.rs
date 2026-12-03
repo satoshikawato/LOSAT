@@ -154,6 +154,8 @@ impl BatchTake<'_> {
     /// The batch `queries` (the run's searched queries from `queries_before`, its input records
     /// from `input_before`) with each of its repeats `repeats` set up from its earlier record
     /// (`set_up_repeat`), which the delivery finds first (`Delivered::earlier_records`).
+    #[cold]
+    #[inline(never)]
     fn repeat_views(
         &self,
         queries: &[FastaRecord],
@@ -203,6 +205,8 @@ impl BatchTake<'_> {
 /// Bioseq (`set_up_around`). The lower-case runs stay the query's own (`RecordSource::own_runs`:
 /// the archive's `LCaseMask`, and the search's masks of a query read within the earlier record; one
 /// read past its end has none, `LettersAround::repeat`).
+#[cold]
+#[inline(never)]
 fn set_up_repeat(view: &mut FastaRecord, first: &HeldRecord, repeat: RepeatQuery, around: usize) {
     let from = view.placement().offset;
     let runs = view.whole_record_runs();
@@ -239,6 +243,8 @@ fn set_up_repeat(view: &mut FastaRecord, first: &HeldRecord, repeat: RepeatQuery
 /// (`FastaRecord::keep_around`, `empty_rows::query_letters_around`): the Bioseq that NCBI's
 /// Seq-loc mapper reads for the query's id is `first`'s. `first` holds them: read whole, or cut to
 /// an interval of the same start that ends at or after the view's, with its own letters around it.
+#[cold]
+#[inline(never)]
 fn set_up_around(view: &mut FastaRecord, first: &HeldRecord, around: usize) {
     if around == 0 {
         return;
@@ -297,6 +303,8 @@ impl Delivered<'_> {
     /// start at `input_before`, ordered as `ordered`) that the batch does not hold, by input
     /// record: kept, or read again (`EarlierRecords::records`); else LOSAT's error where the file
     /// read again no longer holds it.
+    #[cold]
+    #[inline(never)]
     fn earlier_records(
         &self,
         queries: &[FastaRecord],
@@ -416,6 +424,8 @@ pub(super) fn run_earlier_records<'a>(
 /// records that the batches no longer hold, which a repeat reads (`BatchTake::deliver_views`),
 /// where the input can be read again (`query_read_again`), as a repeat reads them (`HeldRecord`;
 /// `around`: the letters on each side of a `-query_loc` interval that the reader keeps).
+#[cold]
+#[inline(never)]
 pub(super) fn reread_query_records(
     args: &BlastxArgs,
     settings: &QueryStreamSettings,

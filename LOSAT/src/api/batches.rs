@@ -318,8 +318,9 @@ pub fn run_batches<'a>(search: &'a Search, inputs: Inputs<'a>) -> Result<Batches
 /// records alone: each batch joins it before its call (`Batches::search_batch`), with every record
 /// read, those that `-query_loc` skips too (BLASTX's too since line WQA D10 round 6,
 /// `blastx::input::scope_records`). Where a record of the batch has the id of a query of an
-/// earlier batch, the call gets LOSAT's refusal (`query_batch::ScopeRefusal`, the program's
-/// `scope_refusal` argument), which the program's add of the call's batch gives where the command
+/// earlier batch, the call gets the batch scope (`query_batch::BatchScope`, the program's
+/// `batch_scope` argument: either `BatchScope::Refusal` or `BatchScope::Repeats` for pre-applied
+/// repeat views), which the program's add of the call's batch gives where the command
 /// line's add of that batch gives it: the batch stops in the one form of every program, after its
 /// checks before the set-up, with NCBI's error of the set-up of its records that are first in the
 /// scope where that set-up fails, else with the refusal (`query_batch::refused_batch_error`; line
@@ -554,25 +555,25 @@ impl Batches<'_> {
             Commands::Blastn(args) => {
                 args.one_query_batch = true;
                 args.first_query_ordinal = range.start;
-                args.scope_refusal = batch_scope;
+                args.batch_scope = batch_scope;
             }
             Commands::Blastp(args) => {
                 args.first_query_ordinal = range.start;
-                args.scope_refusal = batch_scope;
+                args.batch_scope = batch_scope;
             }
             Commands::Tblastn(args) => {
                 args.first_query_ordinal = range.start;
-                args.scope_refusal = batch_scope;
+                args.batch_scope = batch_scope;
             }
             Commands::Tblastx(args) => {
                 args.one_query_batch = true;
                 args.first_query_ordinal = range.start;
-                args.scope_refusal = batch_scope;
+                args.batch_scope = batch_scope;
             }
             Commands::Psiblast(args) => {
                 use crate::algorithm::psiblast::pssm::PssmCheckScope;
                 args.first_query_ordinal = range.start;
-                args.scope_refusal = batch_scope;
+                args.batch_scope = batch_scope;
                 args.pssm_versions = self.pssm_versions.clone();
                 // The command line checks the PSSM files of all its queries before its first
                 // byte: the first batch checks the run's, where the command line does.
@@ -588,7 +589,7 @@ impl Batches<'_> {
             // call comes after others (`common::database::TaxdbRun::note_calls_before`).
             Commands::Blastx(args) => {
                 args.first_query_ordinal = range.start;
-                args.scope_refusal = batch_scope;
+                args.batch_scope = batch_scope;
             }
             // rpsblast and rpstblastn are refused by `Program::parse`.
             Commands::Rpsblast(_)

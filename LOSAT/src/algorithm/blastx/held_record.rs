@@ -208,6 +208,8 @@ impl HeldRecord {
 
     /// The record's source as `RepeatQuery::set_up_source_of` reads it: its defline and Seq-ids;
     /// `None` for a record that the reader gave none.
+    #[cold]
+    #[inline(never)]
     pub(crate) fn source(&self) -> Option<(&[u8], Option<Arc<BelievedIds>>)> {
         (self.flags & HAS_SOURCE != 0).then(|| {
             let from = self.title as usize;
@@ -236,6 +238,8 @@ impl HeldRecord {
     /// Up to `count` of the record's letters from its letter `from` (in the record) on, in upper
     /// case (`RepeatQuery::set_up_parts` reads their case from the query's own letters): none
     /// where the record holds none there (`letters_from`).
+    #[cold]
+    #[inline(never)]
     pub(crate) fn letters_from(&self, from: usize, count: usize) -> Vec<u8> {
         let Some(at) = from.checked_sub(self.start()) else {
             return Vec::new();
@@ -247,6 +251,8 @@ impl HeldRecord {
 
     /// The whole letters of the record as the shared reader holds them, lower case where the
     /// reader's masks lie (`whole_letters`).
+    #[cold]
+    #[inline(never)]
     pub(crate) fn whole_letters(&self) -> Vec<u8> {
         let mut letters = self.unpack(0..self.letters as usize);
         if let Some(extra) = self.extra.as_deref() {

@@ -535,3 +535,57 @@ fn current_object_loads_count_toward_map_handles_before_next_object() {
         .resolve_in(&database, &two, Some(5), format)
         .is_err());
 }
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:150-166, 211-219
+/// Probe 2 of line DBID item U1d (2026-12-01, NCBI BLAST+ 2.17.0 blast_formatter of the outfmt 11
+/// archives of rpsblast, rpstblastn and deltablast, `-outfmt 0` and `6`, rc 0): a query record
+/// repeated exactly is a second query Bioseq equal to the first, for whose ids the scope finds
+/// the first (its names and letters are the repeat's own); a Bioseq of the same id with other
+/// letters stays several.
+#[test]
+fn the_scope_finds_the_first_of_two_equal_query_bioseqs() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    let seq = |id: &str, title: &str, letters: &str| {
+        format!(
+            "seq {{ id {{ local str \"{id}\" }}, descr {{ title \"{title}\" }}, inst {{ repr raw, \
+             mol aa, length {}, seq-data ncbieaa \"{letters}\" }} }}",
+            letters.len()
+        )
+    };
+    let seqs = [
+        seq("a", "same title", "MKVL"),
+        seq("b", "other", "MKV"),
+        seq("a", "same title", "MKVL"),
+        seq("b", "other", "MKW"),
+        seq("a", "same title", "MKVL"),
+    ];
+    let text = format!("Bioseq-set ::= {{ seq-set {{ {} }} }}", seqs.join(", "));
+    let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ_SET, Names::STRATEGY);
+    assert!(posts.is_empty(), "{posts:?}");
+    let value = value.unwrap();
+    let set = V::new(named::BIOSEQ_SET, &value);
+    let queries: Vec<QueryEntry<'_>> = (0..seqs.len())
+        .map(|n| {
+            let bioseq = set
+                .field(member::bioseq_set::SEQ_SET)
+                .item(n)
+                .unwrap()
+                .choice()
+                .1;
+            QueryEntry::new(Bioseq::of(bioseq), true)
+        })
+        .collect();
+    let scope = ScopeBioseqs::new(&queries, &[]);
+    let id = |q: usize| queries[q].bioseq().unwrap().ids().next().unwrap();
+    // The repeats of the first (2 and 4) find it, as it finds itself.
+    assert_eq!(scope.queries_holding(id(0)), Some(Finds::One(0)));
+    assert_eq!(
+        [0, 2, 4].map(|q| scope.query_found(q)),
+        [0, 0, 0],
+        "the repeats find the first"
+    );
+    // The fourth has the second's id with other letters: several, each its own.
+    assert_eq!(scope.queries_holding(id(1)), Some(Finds::Several));
+    assert_eq!([1, 3].map(|q| scope.query_found(q)), [1, 3]);
+}

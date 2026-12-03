@@ -659,11 +659,19 @@ pub fn listed_subject_id(
     Ok(replaced.to_vec())
 }
 
-/// The words of LOSAT's refusal of a protein title of punctuation that NCBI BLAST+'s
-/// `x_CleanAndCompress` reads past the end of.
+/// The words of LOSAT's refusal of a title of punctuation that NCBI's `x_CleanAndCompress`
+/// reads past the end of, naming the step rather than NCBI's C++ function
+/// (`PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 12).
 macro_rules! punctuation_title {
     () => {
-        "of punctuation that NCBI BLAST+'s x_CleanAndCompress reads past the end of (NCBI BLAST+ 2.17.0 crashes)"
+        $crate::report::defline::punctuation_title!("NCBI BLAST+ 2.17.0 crashes")
+    };
+    ($outcome:literal) => {
+        concat!(
+            "of punctuation that NCBI BLAST+'s definition line generator reads past the end of (",
+            $outcome,
+            ")"
+        )
     };
 }
 pub(crate) use punctuation_title;

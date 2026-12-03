@@ -2813,6 +2813,78 @@ fn write_blastp_tabular_hit_lists(
     query_batch_skipped: &[bool],
     hits_found: Option<&[usize]>,
     context: &ReportContext,
+    probe: Option<&mut FormatProbe<'_>>,
+    warnings: Option<&mut crate::report::query_warnings::QueryWarnings<'_>>,
+    epilog: bool,
+    queries_before: usize,
+    iteration: Option<u32>,
+    query_other_coding: Option<i32>,
+    (stopped, application): (&dyn Fn(usize) -> String, &str),
+) -> Result<()> {
+    // The query Bioseqs that NCBI's scope finds for reported subjects (line RG item X7-2b);
+    // none in an ordinary run, which specializes with `HAS_FOUND = false` so the hot loop pays
+    // no found-subject checks or extra live registers.
+    let finding = listed_titles.filter(|titles| titles.seen().any());
+    if finding.is_some() {
+        write_blastp_tabular_hit_lists_with::<true>(
+            hit_lists,
+            outfmt,
+            writer,
+            query_ids,
+            query_titles,
+            subject_ids,
+            subject_accessions,
+            finding,
+            loads,
+            query_batch_skipped,
+            hits_found,
+            context,
+            probe,
+            warnings,
+            epilog,
+            queries_before,
+            iteration,
+            query_other_coding,
+            (stopped, application),
+        )
+    } else {
+        write_blastp_tabular_hit_lists_with::<false>(
+            hit_lists,
+            outfmt,
+            writer,
+            query_ids,
+            query_titles,
+            subject_ids,
+            subject_accessions,
+            None,
+            loads,
+            query_batch_skipped,
+            hits_found,
+            context,
+            probe,
+            warnings,
+            epilog,
+            queries_before,
+            iteration,
+            query_other_coding,
+            (stopped, application),
+        )
+    }
+}
+
+fn write_blastp_tabular_hit_lists_with<const HAS_FOUND: bool>(
+    hit_lists: &[Option<BlastpHitList>],
+    outfmt: OutputFormat,
+    writer: &mut impl crate::report::ostream::ReportWrite,
+    query_ids: &[Arc<[u8]>],
+    query_titles: &[Arc<[u8]>],
+    subject_ids: &[crate::algorithm::common::tabular::SubjectId],
+    subject_accessions: &[Option<[Arc<[u8]>; 2]>],
+    finding: Option<&database::ListedTitles<'_>>,
+    loads: &crate::report::db_subject::HitLoads,
+    query_batch_skipped: &[bool],
+    hits_found: Option<&[usize]>,
+    context: &ReportContext,
     mut probe: Option<&mut FormatProbe<'_>>,
     mut warnings: Option<&mut crate::report::query_warnings::QueryWarnings<'_>>,
     epilog: bool,
@@ -2822,9 +2894,6 @@ fn write_blastp_tabular_hit_lists(
     (stopped, application): (&dyn Fn(usize) -> String, &str),
 ) -> Result<()> {
     let config = OutputConfig::ncbi_compat();
-    // The query Bioseqs that NCBI's scope finds for reported subjects (line RG item X7-2b);
-    // none in an ordinary run, whose subjects each pay one test of this.
-    let finding = listed_titles.filter(|titles| titles.seen().any());
     // Index of the next HSP in the final hit list (collect_hits_from_hit_lists order).
     let mut hsp_index = 0;
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1264-1283,1322-1325
@@ -2861,12 +2930,16 @@ fn write_blastp_tabular_hit_lists(
         for hsp_list in hit_list.hsplist_array.iter().take(hit_list.hsplist_count) {
             // The query Bioseq that the scope of the rows' query finds for the subject, looked
             // up once for its rows (`SubjectIdFields::shown`).
-            let found_acc = if let Some(titles) = finding {
-                hsp_list
-                    .hsps
-                    .first()
-                    .and_then(|first| titles.found_at(first.q_idx as usize, first.s_idx as usize))
-                    .map(|found| &found.tabular_ids()[2][..])
+            let found_acc = if HAS_FOUND {
+                finding.and_then(|titles| {
+                    hsp_list
+                        .hsps
+                        .first()
+                        .and_then(|first| {
+                            titles.found_at(first.q_idx as usize, first.s_idx as usize)
+                        })
+                        .map(|found| &found.tabular_ids()[2][..])
+                })
             } else {
                 None
             };
@@ -2935,8 +3008,13 @@ fn write_blastp_tabular_hit_lists(
                         query_id,
                         |kept| {
                             SubjectIdFields::shown(
-                                finding
-                                    .and_then(|titles| titles.found_at(hsp.q_idx as usize, kept)),
+                                if HAS_FOUND {
+                                    finding.and_then(|titles| {
+                                        titles.found_at(hsp.q_idx as usize, kept)
+                                    })
+                                } else {
+                                    None
+                                },
                                 subject_ids,
                                 subject_accessions,
                                 kept,
@@ -2955,11 +3033,15 @@ fn write_blastp_tabular_hit_lists(
                     continue;
                 }
                 rows.found(hsp.s_idx as usize);
-                let subject_id = match found_acc {
-                    Some(acc) => SubjectIdFields::same(acc),
-                    None => {
-                        SubjectIdFields::of(subject_ids, subject_accessions, hsp.s_idx as usize)
+                let subject_id = if HAS_FOUND {
+                    match found_acc {
+                        Some(acc) => SubjectIdFields::same(acc),
+                        None => {
+                            SubjectIdFields::of(subject_ids, subject_accessions, hsp.s_idx as usize)
+                        }
                     }
+                } else {
+                    SubjectIdFields::of(subject_ids, subject_accessions, hsp.s_idx as usize)
                 };
                 // The columns inside the query row's range (a Smith-Waterman alignment's end gaps
                 // in the query's row, and any trailing all-gap segment of a remapped `-subject`
@@ -3745,7 +3827,7 @@ fn x_tested_once(memo: &mut Vec<u8>, index: usize, test: impl FnOnce() -> bool) 
 /// final HSP's counts, which compare the rows the same way (`phi_hooks::padded_final_hsp`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3687-3733
-fn recount_shown_identities<const PHI: bool>(
+fn recount_shown_identities<const PHI: bool, const HAS_HELD: bool>(
     hit_lists: &mut [Option<BlastpHitList>],
     queries: ShownQueries<'_>,
     subjects: ShownSubjects<'_>,
@@ -3777,9 +3859,13 @@ fn recount_shown_identities<const PHI: bool>(
                     .map(move |(hsp_index, hsp)| (list_index, hsp_index, hsp))
             })
         {
-            let subject = match held {
-                Some((held, _)) => held.letters(q_idx, hsp.s_idx as usize),
-                None => subjects.letters(hsp.s_idx as usize),
+            let subject = if HAS_HELD {
+                match held {
+                    Some((held, _)) => held.letters(q_idx, hsp.s_idx as usize),
+                    None => subjects.letters(hsp.s_idx as usize),
+                }
+            } else {
+                subjects.letters(hsp.s_idx as usize)
             };
             let (Some(query), Some(subject)) = (queries.letters(hsp.q_idx as usize), subject)
             else {
@@ -3787,7 +3873,7 @@ fn recount_shown_identities<const PHI: bool>(
             };
             // LOSAT_X_BPRECOUNTO: each query's and each subject's letters read once per call.
             let recounted = searched_other_letters
-                || held.is_some()
+                || HAS_HELD
                 || if x_once {
                     x_tested_once(&mut x_query_o, hsp.q_idx as usize, || query.recounted())
                         || x_tested_once(&mut x_subject_o, hsp.s_idx as usize, || {
@@ -3804,7 +3890,11 @@ fn recount_shown_identities<const PHI: bool>(
             let mut query_row = String::new();
             let mut subject_row = String::new();
             // The HSPs of the holders' recount are in the records' coordinates (above).
-            let q_offset = held.map_or(0, |(_, offsets)| offsets.offset(hsp.q_idx as usize));
+            let q_offset = if HAS_HELD {
+                held.map_or(0, |(_, offsets)| offsets.offset(hsp.q_idx as usize))
+            } else {
+                0
+            };
             let mut q_index = hsp.q_start.saturating_sub(q_offset).saturating_sub(1);
             let mut s_index = hsp.s_start.saturating_sub(1);
             let mut complete = true;
@@ -3928,6 +4018,7 @@ fn build_pairwise_hits(
     shown_subjects: ShownSubjects<'_>,
     x_pool: Option<&crate::utils::threading::SearchPool<'_>>,
 ) -> Result<Vec<PairwiseHit>> {
+    let held = (!held.is_empty()).then_some(held);
     let row = |(mut hit, comp_adjustment_method, seqalign_num_ident, num): (
         Hit,
         u8,
@@ -3938,7 +4029,8 @@ fn build_pairwise_hits(
         let q_idx = hit.q_idx as usize;
         let s_idx = hit.s_idx as usize;
         let query = query_nomask_sequence(&query_contexts[q_idx]);
-        let encoded = held.subject(q_idx, s_idx).unwrap_or(&subjects[s_idx]);
+        let held_subject = held.and_then(|held| held.subject(q_idx, s_idx));
+        let encoded = held_subject.unwrap_or(&subjects[s_idx]);
         let subject = &encoded.aa_seq[1..encoded.aa_seq.len() - 1];
 
         let (query_seq, subject_seq) = if render_alignment {
@@ -3975,7 +4067,8 @@ fn build_pairwise_hits(
         let query_seq = restore_displayed_o(query_seq, query_letters, &hit, RowSide::Query);
         let subject_seq = restore_displayed_o(
             subject_seq,
-            held.letters(q_idx, s_idx)
+            held_subject
+                .map(report_prep::HeldLetters::encoded_letters)
                 .or_else(|| shown_subjects.letters(s_idx))
                 .unwrap_or(ShownLetters::Ascii(&[])),
             &hit,

@@ -1862,24 +1862,39 @@ fn recount_of_call(
     ),
     engine_counts: &mut EngineCounts,
 ) {
-    if phi {
-        recount_shown_identities::<true>(
+    match (phi, counted.1.is_some()) {
+        (true, true) => recount_shown_identities::<true, true>(
             hit_lists,
             queries,
             subjects,
             matrix,
             counted,
             engine_counts,
-        );
-    } else {
-        recount_shown_identities::<false>(
+        ),
+        (true, false) => recount_shown_identities::<true, false>(
             hit_lists,
             queries,
             subjects,
             matrix,
             counted,
             engine_counts,
-        );
+        ),
+        (false, true) => recount_shown_identities::<false, true>(
+            hit_lists,
+            queries,
+            subjects,
+            matrix,
+            counted,
+            engine_counts,
+        ),
+        (false, false) => recount_shown_identities::<false, false>(
+            hit_lists,
+            queries,
+            subjects,
+            matrix,
+            counted,
+            engine_counts,
+        ),
     }
 }
 
@@ -2109,13 +2124,20 @@ impl HeldLetters {
             .map_or(own, |index| self.held[index].1.aa_len)
     }
 
+    /// The letters of one encoded holder or found query (`EncodedProtein` between two sentinels)
+    /// as the rows read them (`ShownLetters::Stored`).
+    #[inline]
+    pub(super) fn encoded_letters(holder: &EncodedProtein) -> ShownLetters<'_> {
+        ShownLetters::Stored(&holder.aa_seq[1..holder.aa_seq.len() - 1])
+    }
+
     /// The letters that the reports of the call's query `q_idx` read for the subject `s_idx` where
     /// they read a found query's or a holder's: its residues as the rows read them
     /// (`ShownLetters::Stored`, past its end the gap residue).
-    #[inline]
+    #[cold]
+    #[inline(never)]
     pub(super) fn letters(&self, q_idx: usize, s_idx: usize) -> Option<ShownLetters<'_>> {
-        self.subject(q_idx, s_idx)
-            .map(|holder| ShownLetters::Stored(&holder.aa_seq[1..holder.aa_seq.len() - 1]))
+        self.subject(q_idx, s_idx).map(Self::encoded_letters)
     }
 }
 

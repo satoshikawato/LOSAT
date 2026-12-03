@@ -3599,7 +3599,7 @@ fn the_recount_counts_an_uncounted_hsp_and_keeps_its_engine_counts_of_0() {
     });
     let mut hit_lists = vec![Some(hit_list)];
     let mut engine_counts = super::super::seqalign::EngineCounts::of_call(false);
-    recount_shown_identities::<false>(
+    recount_shown_identities::<false, false>(
         &mut hit_lists,
         ShownQueries {
             records: &queries,
@@ -3676,7 +3676,7 @@ fn the_holders_recount_reads_the_query_letters_of_its_interval() {
     });
     let mut hit_lists = vec![Some(hit_list)];
     let mut engine_counts = super::super::seqalign::EngineCounts::of_call(false);
-    recount_shown_identities::<false>(
+    recount_shown_identities::<false, true>(
         &mut hit_lists,
         ShownQueries {
             records: &queries,

@@ -2043,6 +2043,10 @@ pub(crate) struct TblastxReportRun<'a> {
     /// command line's one `-outfmt`) look up (`TblastxDatabase::tabular_names`); `None`: every
     /// lookup fails (no name field, no `taxdb.bti`, `-subject`).
     pub tabular_names: Option<&'a crate::report::tabular::TabularNames>,
+    /// `-db`, a custom tabular report whose fields read the definition line: NCBI's posts of each
+    /// read of a reported sequence's by a row, by rank (`TblastxDatabase::title_decodes`,
+    /// `QueryWarnings::title_read`).
+    pub title_decodes: &'a crate::report::query_warnings::TitleDecodes,
     /// The queries of each batch searched, in order (the documents of the BLAST archive).
     pub archive_spans: &'a [std::ops::Range<usize>],
     /// EXPERIMENT (LOSAT_X_TBXRPTPAR): the pool the report stage runs on (tblastx/x_rpt_par.rs),
@@ -2544,6 +2548,7 @@ fn write_tblastx_outputs(
         let later = format.later_warnings(keeps_later, &mut outputs.later_warnings, format_index);
         let mut warnings = (warning_lines.is_some()
             || later.is_some()
+            || !run.title_decodes.is_empty()
             || crate::report::query_warnings::report_posts(
                 format.report_format(),
                 args.html_links.is_some(),
@@ -2568,7 +2573,8 @@ fn write_tblastx_outputs(
                     .html_posts
                     .as_deref_mut()
                     .map(|posts| posts as &mut dyn std::io::Write),
-            );
+            )
+            .with_title_decodes(Some(run.title_decodes));
             // The first format's writer also writes the texts of the subjects that the reports
             // read one by one (`TblastxReportRun::query_reads`).
             match first {
@@ -3295,6 +3301,7 @@ fn run_in_pool(
         reads: std::cell::RefCell::default(),
         seen: std::cell::RefCell::default(),
         query_scopes: std::cell::RefCell::default(),
+        prefetch_limit: crate::algorithm::common::database::prefetch_seqs_limit(),
     };
     // NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:176-178
     // A reader at the end of its input reads no batch (its `End()` is true): the report of no
@@ -3725,7 +3732,7 @@ fn check_found_queries(
             }),
             database.oid_map(),
             &queries,
-            super::super::database::parsed_shown(&formats, prefetch_format),
+            super::super::database::parsed_shown(&formats, prefetch_format, reports.prefetch_limit),
             &mut reports.seen.borrow_mut(),
             &run,
             database.program,
@@ -3896,7 +3903,7 @@ fn batch_error_before_setup(
 fn read_batch_titles(
     args: &TblastxArgs,
     database: &super::super::database::TblastxDatabase,
-    (batch, start): (&mut TblastxBatch, usize),
+    (batch, start, title_prefetch): (&mut TblastxBatch, usize, bool),
     reports: &BatchReports<'_>,
     outputs: &mut ReportOutputs<'_>,
     done: &mut SearchedBatches,
@@ -3948,12 +3955,8 @@ fn read_batch_titles(
                 batch_warnings.append(posts);
             }
             // NCBI's posts of the titles that the batch's Seq-aligns read.
-            let titled = match crate::algorithm::common::database::batch_title_posts(
-                &database.db,
-                aligned(),
-                utf8.is_some(),
-                args.app().name(),
-            ) {
+            let titled = match database.batch_title_posts(aligned(), utf8.is_some(), title_prefetch)
+            {
                 Ok(titled) => titled,
                 Err(error) => return refused(outputs, done, warnings, error),
             };
@@ -4089,12 +4092,15 @@ fn run_batch_loop(
     // with the query warnings: the first format is outfmt 0, 5, 6 or 7, or with
     // `PRE_FETCH_SEQS_LIMIT=2147483647` 8, 9 or 12 (`TblastxOutputFormat::prefetches_subjects`;
     // see the batch's prefetch below).
-    let prefetches = outputs
-        .formats
-        .first()
-        .is_some_and(|format| report::output_format(format.outfmt).prefetches_subjects());
+    let prefetch_limit = reports.prefetch_limit;
+    let prefetches = outputs.formats.first().is_some_and(|format| {
+        report::output_format(format.outfmt).prefetches_subjects(prefetch_limit)
+    });
     // The first format, whose prefetch each batch asks (`database::prefetch_format`).
     let prefetch_format = super::super::database::prefetch_format(&outputs.formats);
+    // Whether a batch's prefetch loads the subjects where LOSAT writes the title reads.
+    let title_prefetch =
+        super::super::database::titles_prefetched(&outputs.formats, prefetch_limit);
     // The query records that NCBI's scope holds at the prefetch of the batch of the input records
     // `input` (`shared::PrefetchQueries`, made only where the batch stops): those that NCBI's
     // reader added for the batch (the records that `-query_loc` drops included, numbered in the
@@ -4515,7 +4521,7 @@ fn run_batch_loop(
             read_batch_titles(
                 args,
                 database,
-                (&mut batch, start),
+                (&mut batch, start, title_prefetch),
                 reports,
                 outputs,
                 &mut done,
@@ -4698,6 +4704,7 @@ fn run_batch_loop(
                                 hits: &done.hits,
                                 spans: &done.spans,
                                 format: prefetch_format,
+                                limit: reports.prefetch_limit,
                                 rows,
                                 cuts: xml_cuts,
                             },
@@ -5077,6 +5084,11 @@ struct BatchReports<'a> {
     /// Under `-parse_deflines`, the scopes of the batches' queries, which the loop adds to as it
     /// reads the batches (`run_batch_loop`) and the reports read (`TblastxReportRun::query_scopes`).
     query_scopes: std::cell::RefCell<Option<crate::blastinput::query_batch::QueryScopes>>,
+    /// The run's `PRE_FETCH_SEQS_LIMIT` (`common::database::prefetch_seqs_limit`), read once for
+    /// the run: the loaded-before record and the reports take it (review 3 of line RG-KB item
+    /// 9b-2, R3-L2; review 4, R4-N1). The readers that run at each batch (`BatchPrefetch::of`,
+    /// `prefetch_off`) still read the environment per batch, as dev does.
+    prefetch_limit: Option<i32>,
 }
 
 impl BatchReports<'_> {
@@ -5148,7 +5160,11 @@ impl BatchReports<'_> {
                     .collect();
                 // The first format, whose prefetch the batches ask (`database::prefetch_format`).
                 let prefetch_format = super::super::database::prefetch_format(&outputs.formats);
-                let shown = super::super::database::parsed_shown(&formats, prefetch_format);
+                let shown = super::super::database::parsed_shown(
+                    &formats,
+                    prefetch_format,
+                    self.prefetch_limit,
+                );
                 // The queries of each batch (`done.spans`, in the numbering of `hits`), whose
                 // prefetch decides the subjects that only the prefetch reads; the hits' engine
                 // identities tell which rows of `nident` alone read a subject.
@@ -5164,7 +5180,7 @@ impl BatchReports<'_> {
                 let before = super::super::database::batch_loads_before(
                     database,
                     first,
-                    first_format_rows(outputs),
+                    (self.prefetch_limit, first_format_rows(outputs)),
                     self.writes.get() != report_stream::Writes::Whole,
                 );
                 reported_subjects = super::super::database::reported_subjects(
@@ -5287,6 +5303,15 @@ impl BatchReports<'_> {
                 .map(|taxdb| taxdb.report_names(Some(self.args.app().ncbi_name()))),
             _ => None,
         };
+        // NCBI's posts of each read of a reported sequence's definition line by the rows.
+        // Made where the database has a title that posts (`shared::title_decodes`); each row asks
+        // whether its read posts (`TabularWriter::title_posts`).
+        let title_decodes = match (&self.subjects, &database) {
+            (ShownSubjects::Database { database, .. }, Some(shown)) => {
+                database.title_decodes(shown.reported)
+            }
+            _ => Default::default(),
+        };
         let query_scopes = self.query_scopes.borrow();
         let written = write_tblastx_outputs(
             hits,
@@ -5310,6 +5335,7 @@ impl BatchReports<'_> {
                 xml_taxa: &xml_taxa,
                 tabular_taxonomy: &tabular_taxonomy,
                 tabular_names: tabular_names.as_ref(),
+                title_decodes: &title_decodes,
                 archive_spans: &done.spans,
                 x_pool: crate::algorithm::tblastx::x_rpt_par::pool(self.x_search_pool),
                 x_pairwise_pool: crate::report::x_pairwise_par::pool(self.x_search_pool),

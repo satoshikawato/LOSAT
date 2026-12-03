@@ -5731,8 +5731,16 @@ fn post_process_hits_and_write(
         // that NCBI's stream replaces (`seqalign::write_query_to`).
         // NCBI reference (598d8ae6): blast_format.cpp:1450-1452 (at `QueryWarnings::with_later`).
         let later = format.later_warnings(keeps_later, &mut outputs.later_warnings, format_index);
+        // NCBI's posts of each read of a subject's definition line by a table's rows
+        // (`BlastnDatabase::title_decodes`), made where the database has a title that posts; each
+        // row asks whether its read posts (`TabularWriter::title_posts`).
+        let title_decodes = match report.database_reader.zip(report.database_ordinals) {
+            Some((database, ordinals)) => database.title_decodes(ordinals),
+            None => Default::default(),
+        };
         let mut format_warnings = (warning_lines.is_some()
             || later.is_some()
+            || !title_decodes.is_empty()
             || crate::report::query_warnings::report_posts(
                 format.report_format(),
                 report.html.is_some(),
@@ -5754,7 +5762,8 @@ fn post_process_hits_and_write(
                     .html_posts
                     .as_deref_mut()
                     .map(|posts| posts as &mut dyn std::io::Write),
-            );
+            )
+            .with_title_decodes(Some(&title_decodes));
             // The first format's writer also writes the texts of the subjects that the reports
             // read one by one (`BlastnReportInputs::query_reads`).
             match first {
@@ -8725,6 +8734,13 @@ fn run_in_pool(
     // sequences that the final hit lists of the batches name (`database::read_titles`).
     let shown = ShownSubjects::new(&args, source);
     let mut titles = database::DatabaseTitles::new();
+    // What the reports show of the reported database sequences (`database::parsed_shown`), made
+    // once for the run: its batches and reports take it (`ReportSubjects::parsed`).
+    let parsed_shown = database::parsed_shown(&output_formats);
+    // Whether each batch's prefetch loads its subjects where LOSAT writes the run's reads of
+    // their titles (`shared::TitleReads::Prefetched`; `DatabaseTitles::batch_titles`).
+    let title_prefetch =
+        parsed_shown.titles == crate::algorithm::common::database::TitleReads::Prefetched;
     // Under `-parse_deflines`, the scopes of the batches' queries (`QueryScopes`), added as the
     // loop cuts the batches.
     // With outfmt 5 against a database, every query's ids from the start (`with_whole_run_of`):
@@ -8736,6 +8752,18 @@ fn run_in_pool(
     // The query Bioseqs that NCBI's scope finds for reported sequences (`report::query_bioseq`),
     // noted at each batch's refusal of a sequence with the id of a query of its scope (below).
     let mut query_bioseqs = crate::report::query_bioseq::FoundShown::default();
+    // The run's subjects as each report takes them (`ReportSubjects`).
+    macro_rules! report_subjects {
+        () => {
+            ReportSubjects {
+                source,
+                shown: &shown,
+                parsed: parsed_shown,
+                titles: &titles,
+                seen: &query_bioseqs,
+            }
+        };
+    }
     let intro = blastn_intro(&args);
     // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:258-261
     // NCBI writes the outfmt 0 prolog before it reads the first query batch, and its stream
@@ -8772,12 +8800,7 @@ fn run_in_pool(
         return write_batch_reports(
             &args,
             x_query_stream::ReportQueries::default(),
-            ReportSubjects {
-                source,
-                shown: &shown,
-                titles: &titles,
-                seen: &query_bioseqs,
-            },
+            report_subjects!(),
             &ReportRanges {
                 queries: query_input,
                 subjects: subject_ranges,
@@ -9009,12 +9032,7 @@ fn run_in_pool(
                     write_before_failed_batch(
                         &args,
                         queries.before(&kept, start),
-                        ReportSubjects {
-                            source,
-                            shown: &shown,
-                            titles: &titles,
-                            seen: &query_bioseqs,
-                        },
+                        report_subjects!(),
                         &report_ranges,
                         outputs,
                         &output_formats,
@@ -9468,9 +9486,12 @@ fn run_in_pool(
                 }
             }
             let read = (&mut titles, &mut batch_warnings_slice!()[0]);
-            if let Err(error) =
-                database.batch_titles(batch.fetched_utf8, &mut batch_hit_lists, read)
-            {
+            if let Err(error) = database.batch_titles(
+                batch.fetched_utf8,
+                &mut batch_hit_lists,
+                read,
+                title_prefetch,
+            ) {
                 let error = match error.downcast::<crate::blastinput::app::ErrorAfterBatchReports>()
                 {
                     Ok(failure) => failure.error,
@@ -9759,6 +9780,7 @@ fn run_in_pool(
                                 hits: &hit_lists,
                                 spans: &batch_spans,
                                 format: database::prefetch_format(&output_formats),
+                                limit: crate::algorithm::common::database::prefetch_seqs_limit(),
                                 rows: first_rows,
                                 cuts: xml_cuts,
                             },
@@ -9960,12 +9982,7 @@ fn run_in_pool(
                 write_reports(
                     &args,
                     batch_records.report_queries(input_start),
-                    ReportSubjects {
-                        source,
-                        shown: &shown,
-                        titles: &titles,
-                        seen: &query_bioseqs,
-                    },
+                    report_subjects!(),
                     &batch_ranges,
                     outputs,
                     &output_formats,
@@ -10032,12 +10049,7 @@ fn run_in_pool(
         write_batch_reports(
             &args,
             queries.all(&kept),
-            ReportSubjects {
-                source,
-                shown: &shown,
-                titles: &titles,
-                seen: &query_bioseqs,
-            },
+            report_subjects!(),
             &report_ranges,
             outputs,
             &output_formats,
@@ -10068,12 +10080,7 @@ fn run_in_pool(
         write_reports(
             &args,
             x_query_stream::ReportQueries::default(),
-            ReportSubjects {
-                source,
-                shown: &shown,
-                titles: &titles,
-                seen: &query_bioseqs,
-            },
+            report_subjects!(),
             &report_ranges,
             outputs,
             &output_formats,
@@ -10319,6 +10326,9 @@ fn write_before_failed_batch(
 struct ReportSubjects<'a> {
     source: SubjectSource<'a>,
     shown: &'a ShownSubjects,
+    /// What the reports show of the reported database sequences, the run's
+    /// (`database::parsed_shown`, made once in `run_in_pool`).
+    parsed: crate::algorithm::common::database::ParsedShown,
     titles: &'a database::DatabaseTitles,
     /// The query Bioseqs that NCBI's scope finds for reported sequences, by the run's searched
     /// query (`report::query_bioseq`).
@@ -10463,7 +10473,7 @@ fn write_reports_untimed(
                 &mut hit_lists,
                 letters,
                 (
-                    database::parsed_shown(output_formats),
+                    subjects.parsed,
                     database::prefetch_format(output_formats),
                     &found_writers(output_formats),
                 ),

@@ -159,7 +159,7 @@ fn the_reach_of_a_minus_frame_counts_from_the_subjects_end() {
 /// What the reports of these tests read (`reported_subjects`): no format, a gapped search.
 fn reading() -> ReportReading<'static, 'static> {
     ReportReading {
-        formats: &[],
+        formats: RunPrefetch::at(&[], None).with(&[]),
         call: (&[], false),
         pairwise: None,
         gapped: true,
@@ -488,7 +488,7 @@ fn the_reports_fail_an_overrun_subject_where_its_loader_slices_pass_the_reach() 
             &mut hitlists,
             (SubjectLetters::Stream(&stream), letters),
             ReportReading {
-                formats: &formats,
+                formats: RunPrefetch::of(&formats).with(&formats),
                 ..reading()
             },
             &[],
@@ -611,4 +611,44 @@ fn the_held_batch_is_prefetched_on_the_run_cut_after_it() {
         assert_eq!(format!("{error:#}"), format!("{:#}", crash()));
     }
     std::fs::remove_dir_all(&cwd).unwrap();
+}
+
+// The run's prefetch answers each batch and the run at its own limit, which the run reads once
+// (`RunPrefetch::off`, `RunPrefetch::prefetches_subjects`; review 5 of line RG-KB item 9b-2,
+// R5a-N1), not at the environment's (unset here): a positive limit other than `INT_MAX` turns
+// off the prefetch of a batch of more Seq-aligns, the limit 0 that of every batch, the pairwise
+// report (no format) prefetches its subjects at any limit, and the Seq-aligns of outfmt 8 only at
+// `INT_MAX`, every batch then.
+#[test]
+fn the_run_prefetch_answers_at_its_own_limit() {
+    let unset = RunPrefetch::at(&[], None);
+    assert!(!unset.off(0) && !unset.off(usize::MAX));
+    let two = RunPrefetch::at(&[], Some(2));
+    assert!(!two.off(2) && two.off(3));
+    assert!(RunPrefetch::at(&[], Some(0)).off(0));
+    assert!(!RunPrefetch::at(&[], Some(i32::MAX)).off(usize::MAX));
+    for limit in [None, Some(0), Some(2), Some(i32::MAX)] {
+        assert!(
+            RunPrefetch::at(&[], limit).prefetches_subjects(),
+            "{limit:?}"
+        );
+        let seq_aligns = RunPrefetch {
+            format: shared::PrefetchFormat::of(8, false),
+            ..RunPrefetch::at(&[], limit)
+        };
+        let int_max = limit == Some(i32::MAX);
+        assert_eq!(seq_aligns.prefetches_subjects(), int_max, "{limit:?}");
+        assert_eq!(seq_aligns.off(0), !int_max, "{limit:?}");
+        assert_eq!(seq_aligns.off(usize::MAX), !int_max, "{limit:?}");
+    }
+    // The record of the batches before a batch's prefetch walks them at the run's limit too
+    // (`RunPrefetch::loaded_before`; review 6, R6-N1): a batch of 3 Seq-aligns (of no query
+    // here) is prefetched, which loads it whole, at the unset limit, and not at the limit 2.
+    let walked = |prefetch: RunPrefetch| {
+        prefetch
+            .loaded_before((&[], &[0..0]), SubjectFetch::Every, shared::XmlCuts::NONE)
+            .subjects(|hits, span| hits.get(span), |_, _| 3, |_, _, loads| [loads])
+            .count()
+    };
+    assert_eq!((walked(unset), walked(two)), (1, 0));
 }

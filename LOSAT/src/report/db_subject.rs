@@ -57,6 +57,12 @@ pub struct ParsedSubject {
     /// line of the Bioseq that its second lookup, by the display id, gives (`described_by`; the
     /// target but where a holder's record names another, [`HitLoads::described_line`]).
     described: u32,
+    /// The record of another Bioseq whose title the description line writes, and whether that
+    /// Bioseq is a protein, where its second lookup, by the display id, finds a Bioseq that LOSAT
+    /// holds as a record, not a line of this sequence (`set_described_as`: a query of the request,
+    /// in blast_formatter, whose molecule is not the database's in tblastn and blastx); `None` for
+    /// the lines' own title (`described`).
+    described_other: Option<std::sync::Arc<(ParsedSubject, bool)>>,
     /// Whether NCBI's formatters find no Bioseq by the Seq-align id whatever its lookup gives
     /// (`new`, `fetched`).
     unfetchable: bool,
@@ -385,20 +391,53 @@ fn handle_key(id: &ParsedSeqId) -> Option<HandleKey> {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433, 497-498
-/// The keys of the display id of a record of the definition lines `set` reported for the
-/// Seq-align id `alignment_id` (`DeflineSet::display_defline`: the best id of its first line that
-/// holds that id, else of its last line), by which the description table (outfmt 0 to 4) looks
-/// the title up again ([`ScopeWalk::display`], [`ScopeWalk::display_held`]); `None` where that
-/// lookup is the Seq-align id's own (the same handle, or no display id): the one producer of
-/// [`ParsedSubject::display_keys`] and of a holder's ([`described_line`]).
-fn display_keys_of(set: &crate::seqid::DeflineSet, alignment_id: &ParsedSeqId) -> Option<IdKeys> {
-    let shown = set.display_defline(alignment_id)?;
-    let display = set.deflines[shown.index].display_id()?;
+/// The display id of a record of the definition lines `set` reported for the Seq-align id
+/// `alignment_id` (`DeflineSet::display_defline`: the best id of its first line that holds that
+/// id, else of its last line), by which the description table (outfmt 0 to 4) looks the title up
+/// again ([`ScopeWalk::display`], [`ScopeWalk::display_held`]); `None` where that lookup is the
+/// Seq-align id's own (the same handle, or no display id): the one producer of
+/// [`ParsedSubject::display_other_id`], [`ParsedSubject::display_keys`] and of a holder's
+/// ([`described_line`]).
+fn display_other_id_of<'a>(
+    set: &'a crate::seqid::DeflineSet,
+    alignment_id: &ParsedSeqId,
+) -> Option<&'a ParsedSeqId> {
+    let defline = match set.deflines.as_slice() {
+        [] => return None,
+        [only] => only,
+        deflines => &deflines[set.display_defline(alignment_id)?.index],
+    };
+    let display = match defline.ids.as_slice() {
+        [] => return None,
+        [only] => only,
+        _ => defline.display_id()?,
+    };
+    if display == alignment_id {
+        return None;
+    }
+    if crate::seqid::mask_handle::handle_tree(display)
+        != crate::seqid::mask_handle::handle_tree(alignment_id)
+    {
+        // Different handle trees never share a handle (`seq_id_tree.cpp:244-275`); skip hashing
+        // both ids and check only whether `display` has a static handle key (neither Giim nor an
+        // empty Textseq-id).
+        let has_key = match display {
+            ParsedSeqId::Giim(_) => false,
+            _ => display
+                .textseq()
+                .is_none_or(|text| text.accession.is_some() || text.name.is_some()),
+        };
+        return has_key.then_some(display);
+    }
     let display_handle = handle_key(display)?;
     if Some(display_handle) == handle_key(alignment_id) {
         return None;
     }
-    Some(IdKeys::of(display))
+    Some(display)
+}
+
+fn display_keys_of(set: &crate::seqid::DeflineSet, alignment_id: &ParsedSeqId) -> Option<IdKeys> {
+    display_other_id_of(set, alignment_id).map(IdKeys::of)
 }
 
 /// The keys of a sequence with parsed Seq-ids that NCBI loads (`BlobKeys::of_deflines`): all exact
@@ -4160,6 +4199,7 @@ impl ParsedSubject {
             alignment_id,
             target: target as u32,
             described: target as u32,
+            described_other: None,
             unfetchable,
             resolution: ScopeResolution::default(),
             scope_finds_none: lookup == Some(HandleLookup::NoBioseq),
@@ -4204,6 +4244,7 @@ impl ParsedSubject {
             masks_id: subject.masks_id().cloned().map(Box::new),
             target: line as u32,
             described: line as u32,
+            described_other: None,
             unfetchable: false,
             resolution: ScopeResolution::default(),
             scope_finds_none: false,
@@ -4236,9 +4277,38 @@ impl ParsedSubject {
         Ok(self)
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498
+    /// Sets this record so its description line (outfmt 0 to 4) keeps the id of this sequence and
+    /// writes the title of `record`: the Bioseq that the description's second lookup, by the
+    /// display id, gives where that is not a Bioseq of this sequence (a query of the request that
+    /// has the display id: its title, the id and the heading, `Length=` and rows staying the
+    /// subject's). `protein`: whether that Bioseq is a protein, whose rules `GenerateDefline`
+    /// applies to its title ([`ParsedSubject::description_protein`]).
+    pub fn set_described_as(&mut self, record: ParsedSubject, protein: bool) {
+        self.described_other = Some(std::sync::Arc::new((record, protein)));
+    }
+
+    /// Whether the description line writes the title of another Bioseq
+    /// ([`ParsedSubject::set_described_as`]).
+    pub fn described_by_other(&self) -> bool {
+        self.described_other.is_some()
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:4075-4093
+    /// Whether the Bioseq whose title the description line writes is a protein: that of
+    /// [`ParsedSubject::set_described_as`], else this sequence's (`protein`, the database's).
+    pub fn description_protein(&self, protein: bool) -> bool {
+        self.described_other
+            .as_deref()
+            .map_or(protein, |&(_, described)| described)
+    }
+
     /// The record whose title the description line writes ([`ParsedSubject::described_by`]): this
     /// one, or its view by the described line.
     fn described_record(&self) -> std::borrow::Cow<'_, ParsedSubject> {
+        if let Some((record, _)) = self.described_other.as_deref() {
+            return std::borrow::Cow::Borrowed(record);
+        }
         if self.described == self.target {
             return std::borrow::Cow::Borrowed(self);
         }
@@ -4283,6 +4353,7 @@ impl ParsedSubject {
             alignment_id: ids.best.clone(),
             target: 0,
             described: 0,
+            described_other: None,
             unfetchable: false,
             resolution: ScopeResolution::default(),
             scope_finds_none: false,
@@ -4571,6 +4642,14 @@ impl ParsedSubject {
         display_keys_of(&self.set, &self.alignment_id)
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433, 497-498
+    /// The display id ([`ParsedSubject::display_id`]) where its handle is not the Seq-align id's,
+    /// as [`ParsedSubject::display_keys`] has it, without the keys (`None` where the second lookup
+    /// is the Seq-align id's own).
+    pub fn display_other_id(&self) -> Option<&ParsedSeqId> {
+        display_other_id_of(&self.set, &self.alignment_id)
+    }
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:411-451 (cited at
     // `algorithm::psiblast::pssm::input_msa`)
     /// The reason of LOSAT's refusal of psiblast's PSSM read of this subject where NCBI's places
@@ -4835,9 +4914,19 @@ impl ParsedSubject {
             || self.resolution.unrecorded.scope.unknown().is_some()
     }
 
+    /// Whether the outfmt 0 description line and heading show GIs (`-show_gis`).
+    pub fn shows_gis(&self) -> bool {
+        self.show_gis
+    }
+
+    /// Sets whether the outfmt 0 description line and heading show GIs (`-show_gis`).
+    pub fn set_show_gis(&mut self, show_gis: bool) {
+        self.show_gis = show_gis;
+    }
+
     /// The subject as the outfmt 0 report of a run with or without `-show_gis` shows it.
     pub fn showing_gis(mut self, show_gis: bool) -> Self {
-        self.show_gis = show_gis;
+        self.set_show_gis(show_gis);
         self
     }
 
@@ -5763,7 +5852,10 @@ impl ParsedSubject {
             let (start, title) = self.thrown_description();
             return (start, title, true);
         } else {
-            match self.described_record().bioseq_title(protein, true) {
+            match self
+                .described_record()
+                .bioseq_title(self.description_protein(protein), true)
+            {
                 Ok(title) if !self.description_meets_lineless_line(&title.text) => title,
                 _ => {
                     let (start, title) = self.thrown_description();
@@ -5792,20 +5884,22 @@ impl ParsedSubject {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1585-1604
     /// Whether `description_line` can take NCBI's `catch` branch (whose start is the Seq-align
     /// id's, not the display id's): a definition line without a Seq-id, or a non-ASCII byte in the
-    /// target's title, source name, or empty-title PDB/patent id fields (the only inputs for which
-    /// `html_decode` can return `UnknownEncoding`).
+    /// title, source name, or empty-title PDB/patent id fields of the Bioseq whose title the line
+    /// writes (`described_record`; the only inputs for which `html_decode` can return
+    /// `UnknownEncoding`).
     pub fn description_may_throw(&self) -> bool {
         if self.has_lineless_line() {
             return true;
         }
-        let title = self.target().title.as_deref().unwrap_or_default();
+        let described = self.described_record();
+        let title = described.target().title.as_deref().unwrap_or_default();
         if !title.is_ascii() {
             return true;
         }
         if !title.iter().all(|byte| b".,;~ ".contains(byte)) {
             return false;
         }
-        if self
+        if described
             .source
             .name()
             .ok()
@@ -5814,7 +5908,7 @@ impl ParsedSubject {
         {
             return true;
         }
-        self.target().ids.iter().any(|id| match id {
+        described.target().ids.iter().any(|id| match id {
             ParsedSeqId::Pdb(pdb) => pdb.chain_id.as_deref().is_some_and(|s| !s.is_ascii()),
             ParsedSeqId::Patent(patent) => {
                 let number = match &patent.cit.id {

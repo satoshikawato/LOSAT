@@ -81,7 +81,7 @@ fn a_row_of_the_minus_strand_counts_its_columns() {
             size: 20,
             protein: false,
         },
-        codes: &BLASTN_CODES,
+        codes: [None; 2],
     };
     let mut buffers = RowBuffers::default();
     let row = hsp(&read[0], &ctx, &letters, &mut buffers).unwrap();
@@ -105,7 +105,7 @@ fn a_row_without_counted_fields_reads_no_letters() {
     let empty = RowLetters {
         query: RowSequence::NONE,
         subject: RowSequence::NONE,
-        codes: &BLASTN_CODES,
+        codes: [None; 2],
     };
     let mut buffers = RowBuffers::default();
     let row = hsp(&read[0], &ctx, &empty, &mut buffers).unwrap();
@@ -184,7 +184,7 @@ fn a_blastx_std_seg_reads_its_query_translated_in_its_frame() {
             size: 4,
             protein: false,
         },
-        codes: &codes,
+        codes: codes.display_for_widths([3, 1]),
     };
     let mut buffers = RowBuffers::default();
     let row = hsp(&read[0], &ctx, &letters, &mut buffers).unwrap();
@@ -221,7 +221,7 @@ fn a_minus_strand_query_row_runs_down_in_a_negative_frame() {
             size: 4,
             protein: false,
         },
-        codes: &codes,
+        codes: codes.display_for_widths([3, 1]),
     };
     let mut buffers = RowBuffers::default();
     let row = hsp(&read[0], &ctx, &letters, &mut buffers).unwrap();
@@ -249,7 +249,7 @@ fn a_query_row_without_letters_ends_the_row_at_the_query_block() {
     let empty = RowLetters {
         query: RowSequence::NONE,
         subject: RowSequence::NONE,
-        codes: &codes,
+        codes: [None; 2],
     };
     let row = row_hsp(&plan, &ctx, &empty, &mut buffers).unwrap();
     assert_eq!((row.q_start, row.length, row.qcovhsp), (0, 0, -1));
@@ -358,7 +358,7 @@ fn a_minus_translated_row_past_its_sequence_reads_no_letters_without_throwing() 
                 size: 3,
                 protein: false,
             },
-            codes: &codes,
+            codes: codes.display_for_widths([3, 1]),
         };
         let mut buffers = RowBuffers::default();
         let row = row_hsp(&plan, &ctx, &letters, &mut buffers).unwrap();

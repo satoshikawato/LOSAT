@@ -57,7 +57,7 @@ use crate::report::tabular::{
 };
 use crate::report::tabular_seqalign::{
     caught_hsp, reads_letters, row_hsp, row_plan, row_reads, row_scores, subject_scores,
-    GeneticCodes, RowBuffers, RowContext, RowLetters, RowPlan, RowSequence, RowSource,
+    GeneticCodes, RowBuffers, RowCodes, RowContext, RowLetters, RowPlan, RowSequence, RowSource,
     SubjectScores,
 };
 use crate::seqdb::lookup::SeqidLookup;
@@ -4655,15 +4655,13 @@ impl<'r> LetterCache<'r> {
         source: &SubjectSource,
         (q_idx, query): (usize, &QueryEntry<'_>),
     ) -> std::result::Result<RowLetters<'c>, LetterEnd> {
-        self.letters(
-            plan.subject_range(ctx),
-            plan.rows_plus(),
-            ctx.codes,
-            scope,
-            inputs,
-            source,
-            (q_idx, query),
-        )
+        let range = plan.subject_range(ctx);
+        let plus = plan.rows_plus();
+        let codes = match (range, plus, plan.widths()) {
+            (Some(_), Some(_), Some(widths)) => ctx.codes.display_for_widths(widths),
+            _ => [None; 2],
+        };
+        self.letters(range, plus, codes, scope, inputs, source, (q_idx, query))
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:893-904
@@ -4710,7 +4708,7 @@ impl<'r> LetterCache<'r> {
         &'c mut self,
         range: Option<(u32, u32)>,
         plus: Option<[bool; 2]>,
-        codes: &'c GeneticCodes,
+        codes: RowCodes,
         scope: &ScopeBioseqs<'_, 'r>,
         inputs: &ObjectInputs<'_>,
         source: &SubjectSource,
@@ -4720,7 +4718,7 @@ impl<'r> LetterCache<'r> {
             return Ok(RowLetters {
                 query: RowSequence::NONE,
                 subject: RowSequence::NONE,
-                codes,
+                codes: [None; 2],
             });
         };
         let keys = row_keys((q_idx, query), source);

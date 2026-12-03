@@ -1968,7 +1968,7 @@ fn validate_object_hits<'r>(
                     .letters(
                         range,
                         Some(plus),
-                        codes,
+                        codes.display_for_widths(ds.widths),
                         scope,
                         inputs,
                         source,
@@ -2125,7 +2125,7 @@ fn build_query_hits<'r>(
                 .letters(
                     range,
                     Some(plus),
-                    codes,
+                    codes.display_for_widths(ds.widths),
                     scope,
                     inputs,
                     source,

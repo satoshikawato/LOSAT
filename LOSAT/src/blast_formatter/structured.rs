@@ -1640,7 +1640,7 @@ impl<'r> HspMaker<'_, '_, 'r> {
             .letters(
                 span,
                 Some(plus),
-                &self.codes,
+                self.codes.display_for_widths(ds.widths),
                 self.scope,
                 self.inputs,
                 source,

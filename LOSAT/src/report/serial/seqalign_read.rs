@@ -551,7 +551,7 @@ impl<'a> ReadAlign<'a> {
     #[inline]
     pub(crate) fn dense_seg(&self, both_nucleotide: bool) -> Result<PairDenseg, ReadStop> {
         match self.segs_variant {
-            SegsVariant::Std => self.std_dense_seg(both_nucleotide, true),
+            SegsVariant::Std => self.std_dense_seg::<true>(both_nucleotide),
             _ => self.pair_dense_seg(),
         }
     }
@@ -564,7 +564,7 @@ impl<'a> ReadAlign<'a> {
     /// a gap's Std-seg that `PrepareBlastUngappedSeqalign` makes, whose `GetSeqRange` of that row
     /// throws only where the description table reads it).
     pub(crate) fn std_alignment_length(&self) -> Result<usize, ReadStop> {
-        let ds = self.std_dense_seg(false, false)?;
+        let ds = self.std_dense_seg::<false>(false)?;
         Ok(ds.lens.iter().fold(0u32, |n, &len| n.wrapping_add(len)) as usize)
     }
 
@@ -673,11 +673,10 @@ impl<'a> ReadAlign<'a> {
     /// lengths, TBLASTX's). NCBI's exceptions (`CSeqalignException::eInvalidInputAlignment`) are
     /// its own; a location of another kind, which NCBI reads through a null Seq-id, and a
     /// Std-seg of more rows than the first, read past NCBI's vectors, are refused. A row may have
-    /// no letters when `check_letters` is false (`std_alignment_length`): `dense_seg` passes true.
-    fn std_dense_seg(
+    /// no letters when `CHECK_LETTERS` is false (`std_alignment_length`): `dense_seg` passes true.
+    fn std_dense_seg<const CHECK_LETTERS: bool>(
         &self,
         both_nucleotide: bool,
-        check_letters: bool,
     ) -> Result<PairDenseg, ReadStop> {
         let thrown = |line: u32, message: String| -> ReadStop {
             Stop::Exception(seq_align_exception(
@@ -695,7 +694,7 @@ impl<'a> ReadAlign<'a> {
         };
         let segs = self.std_segs();
         let mut lens: Vec<u32> = Vec::with_capacity(segs.len());
-        let mut starts: Vec<i64> = Vec::new();
+        let mut starts: Vec<i32> = Vec::with_capacity(segs.len().saturating_mul(2));
         let mut strands: Vec<i64> = Vec::new();
         let mut widths: Vec<u32> = Vec::new();
         let mut determined: Vec<bool> = Vec::with_capacity(segs.len());
@@ -727,7 +726,7 @@ impl<'a> ReadAlign<'a> {
                                 "a Std-seg interval that starts past 2^31 - 1",
                             ));
                         }
-                        starts.push(i64::from(from));
+                        starts.push(from as i32);
                         let row_len = to.wrapping_sub(from).wrapping_add(1);
                         row_lens.push(row_len);
                         let seg_len = &mut lens[seg];
@@ -888,14 +887,13 @@ impl<'a> ReadAlign<'a> {
             }
             pair_widths = [widths[0], widths[1]];
         }
-        pair_of_checked(
+        finish_pair::<CHECK_LETTERS>(
             starts,
-            lens.into_iter().map(i64::from).collect(),
+            lens,
             [strand(strands[0]), strand(strands[1])],
             pair_widths,
             true,
             false,
-            check_letters,
         )
     }
 }
@@ -920,32 +918,6 @@ fn pair_of(
     translated: bool,
     first_minus: bool,
 ) -> Result<PairDenseg, ReadStop> {
-    pair_of_checked(starts, lens, strands, widths, translated, first_minus, true)
-}
-
-/// That each row of `starts` (two per segment) has letters in a segment (`pair_of`).
-#[inline]
-fn starts_have_letters(starts: &[i32]) -> Result<(), ReadStop> {
-    let mut has = [false, false];
-    for pair in starts.chunks_exact(2) {
-        has[0] |= pair[0] >= 0;
-        has[1] |= pair[1] >= 0;
-        if has[0] && has[1] {
-            return Ok(());
-        }
-    }
-    Err(ReadStop::Unsupported("an alignment row without letters"))
-}
-
-fn pair_of_checked(
-    starts: Vec<i64>,
-    lens: Vec<i64>,
-    strands: [Strand; 2],
-    widths: [u32; 2],
-    translated: bool,
-    first_minus: bool,
-    check_letters: bool,
-) -> Result<PairDenseg, ReadStop> {
     let numseg = lens.len();
     if numseg == 0 {
         return Err(Stop::Undefined("the last segment of an alignment without one").into());
@@ -969,7 +941,57 @@ fn pair_of_checked(
         .ok_or(ReadStop::Unsupported(
             "a segment start outside -1 to 2^31 - 1",
         ))?;
-    if check_letters {
+    starts_have_letters(&starts)?;
+    Ok(PairDenseg {
+        starts,
+        lens,
+        strands,
+        widths,
+        translated,
+        first_minus,
+    })
+}
+
+/// That each row of `starts` (two per segment) has letters in a segment (`pair_of`).
+#[inline]
+fn starts_have_letters(starts: &[i32]) -> Result<(), ReadStop> {
+    let mut has = [false, false];
+    for pair in starts.chunks_exact(2) {
+        has[0] |= pair[0] >= 0;
+        has[1] |= pair[1] >= 0;
+        if has[0] && has[1] {
+            return Ok(());
+        }
+    }
+    Err(ReadStop::Unsupported("an alignment row without letters"))
+}
+
+/// Validates already-narrowed `starts` (`-1..=i32::MAX`) and `lens` from [`ReadAlign::std_dense_seg`]
+/// into a [`PairDenseg`].
+#[inline]
+fn finish_pair<const CHECK_LETTERS: bool>(
+    starts: Vec<i32>,
+    lens: Vec<u32>,
+    strands: [Strand; 2],
+    widths: [u32; 2],
+    translated: bool,
+    first_minus: bool,
+) -> Result<PairDenseg, ReadStop> {
+    let numseg = lens.len();
+    if numseg == 0 {
+        return Err(Stop::Undefined("the last segment of an alignment without one").into());
+    }
+    if starts.len() != 2 * numseg {
+        return Err(ReadStop::Unsupported(
+            "a Dense-seg whose starts or strands are not one per row and segment",
+        ));
+    }
+    if lens.iter().any(|&len| len >= i32::MAX as u32) {
+        return Err(ReadStop::Unsupported(
+            "a segment length outside 0 to 2^31 - 2",
+        ));
+    }
+    if CHECK_LETTERS {
         starts_have_letters(&starts)?;
     }
     Ok(PairDenseg {

@@ -615,6 +615,10 @@ pub(crate) struct TypedReader<I: Input, P: PostSink = Vec<Post>> {
     /// The root type of the document being read (`document`), which scopes [`super::class_named`]
     /// to the classes that NCBI's reader builds for that root (`NO_TYPE` outside a document read).
     root: u16,
+    /// Whether the `Seq-interval` currently being read is the subject row's (element 1) of a
+    /// two-row `Std-seg` in `Blast4-archive.results.alignments`: computed once on `Seq-interval`
+    /// entry so `from` and `to` do not walk `open` on every integer.
+    subject_interval: bool,
     /// The levels of the nest that `typed::nest` reads, outermost first: NCBI's recursion of
     /// `ReadChoiceSimple` and `ReadContainer` as a list on the heap (`NestLevel`).
     pub(super) nest: Vec<NestLevel>,
@@ -684,8 +688,6 @@ enum PositionRows {
     DenseSeg,
     /// A Dense-diag's starts, `dim` 2: the start `i` is row `i`'s.
     DenseDiag,
-    /// The `from` and `to` of the Seq-interval of a Std-seg's second location (row 1), `dim` 2.
-    SubjectInterval,
 }
 
 impl Open {
@@ -753,23 +755,56 @@ fn prev_held<'a>(open: &'a [Open], cursor: &mut usize) -> Option<&'a Open> {
     None
 }
 
-/// The rows of a Seq-align of a BLAST archive's results (`Blast4-archive.results.alignments`,
-/// or the Seq-aligns of a `disc` there at any depth) that the positions about to be read
-/// belong to, by the values being read (`open`, innermost first): the starts of a Dense-seg or
-/// a Dense-diag, or the `from` or `to` of the Seq-interval of a Std-seg's second location, in
-/// a Seq-align of two rows (the `dim` read before them, DEFAULT 2, is 2: `Open::two_rows`). Any
-/// other position (the request's queries, subjects and masks, the results' masks, a Seq-align
-/// of another dimension or anywhere else) is `PositionRows::Other`, read as NCBI's storage.
-/// Kept non-generic so every `TypedReader<I, P>` shares one copy.
+/// Whether the remaining frames above `cursor` form `Blast4-archive.results.alignments` (or a
+/// `disc` Seq-align-set inside it at any depth).
+fn in_archive_alignments(open: &[Open], mut cursor: usize) -> bool {
+    use super::table::member::{blast4_archive, blast4_get_search_results_reply as reply};
+    use super::table::member::{seq_align, seq_align::segs};
+    loop {
+        let in_set = prev_held(open, &mut cursor).is_some_and(|align| align.reads(seq_align::SEGS))
+            && Open::is_list(prev_held(open, &mut cursor));
+        if !in_set {
+            return false;
+        }
+        match prev_held(open, &mut cursor) {
+            Some(disc) if disc.is_choice(segs::DISC) => continue,
+            Some(results) if results.reads(reply::ALIGNMENTS) => break,
+            _ => return false,
+        }
+    }
+    prev_held(open, &mut cursor).is_some_and(|archive| archive.reads(blast4_archive::RESULTS))
+        && prev_held(open, &mut cursor).is_none()
+}
+
+/// Whether the `Seq-interval` about to be opened is element 1 (subject row) of a two-row `Std-seg`
+/// inside `Blast4-archive.results.alignments`. Kept non-generic so every `TypedReader<I, P>`
+/// shares one copy.
 #[inline(never)]
-fn walk_position_rows(
+fn is_subject_interval(
     open: &[Open],
     held_members: &[(u16, Value)],
     held_elements: &[Value],
-) -> PositionRows {
-    use super::table::member::{blast4_archive, blast4_get_search_results_reply as reply};
-    use super::table::member::{dense_diag, dense_seg, seq_align, seq_interval, seq_loc};
-    use super::table::member::{seq_align::segs, std_seg};
+) -> bool {
+    use super::table::member::{seq_align::segs, seq_loc, std_seg};
+    let mut cursor = open.len();
+    let subject_row = Open::is_variant(prev_held(open, &mut cursor), seq_loc::INT)
+        && Open::element(prev_held(open, &mut cursor), held_elements) == Some(1)
+        && prev_held(open, &mut cursor)
+            .is_some_and(|seg| seg.reads(std_seg::LOC) && seg.two_rows(std_seg::DIM, held_members))
+        && Open::is_list(prev_held(open, &mut cursor))
+        && Open::is_variant(prev_held(open, &mut cursor), segs::STD);
+    subject_row && in_archive_alignments(open, cursor)
+}
+
+/// The rows of a Seq-align of a BLAST archive's results (`Blast4-archive.results.alignments`,
+/// or the Seq-aligns of a `disc` there at any depth) that the starts list about to be read
+/// belongs to, by the values being read (`open`, innermost first): a Dense-seg's or a Dense-diag's
+/// starts in a Seq-align of two rows (the `dim` read before them, DEFAULT 2, is 2:
+/// `Open::two_rows`). Any other list is `PositionRows::Other`, read as NCBI's storage.
+/// Kept non-generic so every `TypedReader<I, P>` shares one copy.
+#[inline(never)]
+fn walk_position_rows(open: &[Open], held_members: &[(u16, Value)]) -> PositionRows {
+    use super::table::member::{dense_diag, dense_seg, seq_align::segs};
     let mut cursor = open.len();
     let rows = match prev_held(open, &mut cursor) {
         Some(starts) if starts.reads(dense_seg::STARTS) => {
@@ -789,37 +824,9 @@ fn walk_position_rows(
             }
             PositionRows::DenseDiag
         }
-        Some(int) if int.reads(seq_interval::FROM) || int.reads(seq_interval::TO) => {
-            let subject_row = Open::is_variant(prev_held(open, &mut cursor), seq_loc::INT)
-                && Open::element(prev_held(open, &mut cursor), held_elements) == Some(1)
-                && prev_held(open, &mut cursor).is_some_and(|seg| {
-                    seg.reads(std_seg::LOC) && seg.two_rows(std_seg::DIM, held_members)
-                })
-                && Open::is_list(prev_held(open, &mut cursor))
-                && Open::is_variant(prev_held(open, &mut cursor), segs::STD);
-            if !subject_row {
-                return PositionRows::Other;
-            }
-            PositionRows::SubjectInterval
-        }
         _ => return PositionRows::Other,
     };
-    // The Seq-align: one of the results' alignments, or of a `disc` of one at any depth.
-    loop {
-        let in_set = prev_held(open, &mut cursor).is_some_and(|align| align.reads(seq_align::SEGS))
-            && Open::is_list(prev_held(open, &mut cursor));
-        if !in_set {
-            return PositionRows::Other;
-        }
-        match prev_held(open, &mut cursor) {
-            Some(disc) if disc.is_choice(segs::DISC) => continue,
-            Some(results) if results.reads(reply::ALIGNMENTS) => break,
-            _ => return PositionRows::Other,
-        }
-    }
-    if prev_held(open, &mut cursor).is_some_and(|archive| archive.reads(blast4_archive::RESULTS))
-        && prev_held(open, &mut cursor).is_none()
-    {
+    if in_archive_alignments(open, cursor) {
         rows
     } else {
         PositionRows::Other
@@ -920,6 +927,7 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
             utf8_once: Utf8TagOnce::default(),
             names,
             root: NO_TYPE,
+            subject_interval: false,
             nest: Vec::new(),
             held_members: Vec::new(),
             held_elements: Vec::new(),
@@ -938,6 +946,7 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
         self.recent_ids = [None, None];
         self.null_element = false;
         self.root = NO_TYPE;
+        self.subject_interval = false;
     }
 
     // NCBI reference (598d8ae6): c++/src/serial/objstack.cpp:122-145
@@ -1417,6 +1426,7 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
         else {
             unreachable!("the member's SEQUENCE")
         };
+        self.subject_interval = false;
         self.held_members.truncate(held.0);
         self.held_elements.truncate(held.1);
         while self.frames.len() > depth {
@@ -1438,6 +1448,7 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
         held: (usize, usize),
         mut fail: Fail,
     ) -> Fail {
+        self.subject_interval = false;
         self.held_members.truncate(held.0);
         self.held_elements.truncate(held.1);
         while self.open.len() > open {
@@ -1489,6 +1500,10 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
                 Value::SeqId(self.shared_id(id))
             }
             Kind::Sequence(members) => {
+                if target == named::SEQ_INTERVAL && !skip && self.root == named::BLAST4_ARCHIVE {
+                    self.subject_interval =
+                        is_subject_interval(&self.open, &self.held_members, &self.held_elements);
+                }
                 self.push(FrameKind::Class, target, skip);
                 self.inp.begin_class()?;
                 self.push(FrameKind::ClassMember, NO_TYPE, skip);
@@ -1768,6 +1783,9 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
         }
         self.inp.end_class()?;
         self.drop_frame();
+        if ty == named::SEQ_INTERVAL {
+            self.subject_interval = false;
+        }
         Ok(Step::Done(Value::Sequence(
             self.held_members.split_off(base),
         )))
@@ -1937,9 +1955,10 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
     }
 
     /// The `starts` list of a two-row Dense-seg or Dense-diag in a BLAST archive's results
-    /// (`PositionRows::DenseSeg` / `PositionRows::DenseDiag`): row 0 is read as `Int4` and row 1
-    /// (subject) as a widened signed position (`Input::read_signed_position`). Kept separate from
-    /// [`integers`](Self::integers) so non-position lists stay monomorphic and branch-free.
+    /// (`PositionRows::DenseSeg` / `PositionRows::DenseDiag`): row 0 is read in NCBI's 32-bit
+    /// storage (`Int4` for Dense-seg, `Uint4` for Dense-diag) and row 1 (subject) as a widened
+    /// position (`Input::read_signed_position` / `Input::read_unsigned_position`). Kept separate
+    /// from [`integers`](Self::integers) so non-position lists stay monomorphic and branch-free.
     #[inline(never)]
     fn position_integers(&mut self, element: u16, rows: PositionRows) -> R<Vec<i64>> {
         let (mut values, keep) = (Vec::new(), self.keep);
@@ -1954,16 +1973,28 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
             index += 1;
             let value = if I::NAMED_TYPES {
                 let count = self.begin_names(element, false)?;
-                let number = if subject {
-                    self.inp.read_signed_position()
+                let number = if dense_seg {
+                    if subject {
+                        self.inp.read_signed_position()
+                    } else {
+                        self.inp.read_i32().map(i64::from)
+                    }
+                } else if subject {
+                    self.inp.read_unsigned_position()
                 } else {
-                    self.inp.read_i32().map(i64::from)
+                    self.inp.read_u32().map(i64::from)
                 };
                 self.end_names(count, number)?
+            } else if dense_seg {
+                if subject {
+                    self.inp.read_signed_position()?
+                } else {
+                    i64::from(self.inp.read_i32()?)
+                }
             } else if subject {
-                self.inp.read_signed_position()?
+                self.inp.read_unsigned_position()?
             } else {
-                i64::from(self.inp.read_i32()?)
+                i64::from(self.inp.read_u32()?)
             };
             if keep {
                 values.push(value);
@@ -2008,7 +2039,7 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
         {
             return PositionRows::Other;
         }
-        walk_position_rows(&self.open, &self.held_members, &self.held_elements)
+        walk_position_rows(&self.open, &self.held_members)
     }
 
     /// An INTEGER of storage `storage` (`ReadStd`), or its skip (`SkipSNumber`, `SkipUNumber`).
@@ -2017,32 +2048,12 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
     // `SkipSNumber` for the signed ones, `SkipUNumber` for the unsigned ones)
     #[inline(always)]
     fn integer_value(&mut self, storage: Storage, skip: bool) -> R<Value> {
-        if !skip
-            && matches!(storage, Storage::Position | Storage::UnsignedPosition)
-            && self.root == named::BLAST4_ARCHIVE
-        {
-            return self.read_archive_position_value(storage);
+        if !skip && matches!(storage, Storage::UnsignedPosition) && self.subject_interval {
+            return self.inp.read_unsigned_position().map(Value::Int);
         }
         Ok(self
             .integer_number(storage, skip)?
             .map_or(Value::Null, Value::Int))
-    }
-
-    /// Scalar `Storage::Position` / `Storage::UnsignedPosition` inside a `Blast4-archive`: reads
-    /// a subject-row `Seq-interval` `from`/`to` as a widened position and every other position as
-    /// NCBI's 32-bit storage.
-    #[inline(never)]
-    fn read_archive_position_value(&mut self, storage: Storage) -> R<Value> {
-        let subject = walk_position_rows(&self.open, &self.held_members, &self.held_elements)
-            == PositionRows::SubjectInterval;
-        let value = match storage {
-            Storage::Position if subject => self.inp.read_signed_position()?,
-            Storage::Position => i64::from(self.inp.read_i32()?),
-            Storage::UnsignedPosition if subject => self.inp.read_unsigned_position()?,
-            Storage::UnsignedPosition => i64::from(self.inp.read_u32()?),
-            _ => self.read_integer(storage)?,
-        };
-        Ok(Value::Int(value))
     }
 
     /// `integer`'s number (`None` when skipped), for the lists that keep the numbers (no `Value`

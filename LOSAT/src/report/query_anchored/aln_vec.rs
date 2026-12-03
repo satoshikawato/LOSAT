@@ -48,9 +48,22 @@ fn encode_screen_pos(
     wide: &mut Option<Box<WideRowCoords>>,
     slot: WideSlot,
 ) -> u32 {
-    if row == 0 {
+    if row == 0 || (base == 0 && val.wrapping_add(1) <= u64::from(SCREEN_WIDE)) {
         val as u32
-    } else if val == u64::MAX {
+    } else {
+        encode_screen_pos_shifted(base, val, wide, slot)
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn encode_screen_pos_shifted(
+    base: u64,
+    val: u64,
+    wide: &mut Option<Box<WideRowCoords>>,
+    slot: WideSlot,
+) -> u32 {
+    if val == u64::MAX {
         SCREEN_NONE
     } else {
         let delta = val.wrapping_sub(base);
@@ -71,6 +84,48 @@ fn push_wide_coord(wide: &mut Option<Box<WideRowCoords>>, slot: WideSlot, val: u
         WideSlot::Left => w.lefts.push_back(val),
         WideSlot::Right => w.rights.push_back(val),
         WideSlot::Insert => w.inserts.push_back(val),
+    }
+}
+
+/// Sink for per-line `(left, right)` screen coordinates emitted by `AlnMap::aln_seq_string`.
+trait ScreenSink {
+    fn emit(&mut self, left: u64, right: u64);
+}
+
+struct RowScreens<'a> {
+    row: usize,
+    base: u64,
+    lefts: &'a mut VecDeque<u32>,
+    rights: &'a mut VecDeque<u32>,
+    wide: &'a mut Option<Box<WideRowCoords>>,
+}
+
+impl ScreenSink for RowScreens<'_> {
+    #[inline(always)]
+    fn emit(&mut self, left: u64, right: u64) {
+        self.lefts.push_back(encode_screen_pos(
+            self.row,
+            self.base,
+            left,
+            self.wide,
+            WideSlot::Left,
+        ));
+        self.rights.push_back(encode_screen_pos(
+            self.row,
+            self.base,
+            right,
+            self.wide,
+            WideSlot::Right,
+        ));
+    }
+}
+
+struct FnScreenSink<F>(F);
+
+impl<F: FnMut(u64, u64)> ScreenSink for FnScreenSink<F> {
+    #[inline(always)]
+    fn emit(&mut self, left: u64, right: u64) {
+        (self.0)(left, right);
     }
 }
 
@@ -782,14 +837,17 @@ impl<'d> AlnMap<'d> {
         row: usize,
         scrn_width: u32,
         mut letters: Option<Letters<'_>>,
-        mut emit: impl FnMut(u64, u64),
+        mut sink: impl ScreenSink,
     ) -> io::Result<()> {
         let (mut aln_pos, mut scrn_pos, mut prev_len, mut ttl_len) = (0u32, 0u32, 0u32, 0u32);
         let (mut scrn_lft_seq_pos, mut scrn_rgt_seq_pos) = (-1i64, -1i64);
         let (mut prev_aln_pos, mut prev_start) = (-1i32, -1i64);
         let kind = AlignRow::of(row);
-        let mut emit =
-            |left: i64, right: i64| emit(kind.seq_pos(left as u64), kind.seq_pos(right as u64));
+        macro_rules! emit_screen {
+            ($left:expr, $right:expr) => {
+                sink.emit(kind.seq_pos($left as u64), kind.seq_pos($right as u64))
+            };
+        }
         let plus = self.is_positive_strand(row);
         let width = self.width(row);
         let scrn_width = scrn_width.wrapping_mul(width);
@@ -888,7 +946,7 @@ impl<'d> AlnMap<'d> {
                     }
                     let nscrns = (aln_pos.wrapping_sub(scrn_pos) / scrn_width) as i32;
                     for i in 0..nscrns {
-                        emit(scrn_lft_seq_pos, scrn_rgt_seq_pos);
+                        emit_screen!(scrn_lft_seq_pos, scrn_rgt_seq_pos);
                         if i == 0 {
                             scrn_lft_seq_pos = near;
                         }
@@ -927,7 +985,7 @@ impl<'d> AlnMap<'d> {
                         if seg == left_seg && scrn_lft_seq_pos == scrn_rgt_seq_pos {
                             scrn_rgt_seq_pos = kind.signed_pos(scrn_rgt_seq_pos.wrapping_add(step));
                         }
-                        emit(left, scrn_rgt_seq_pos);
+                        emit_screen!(left, scrn_rgt_seq_pos);
                         scrn_pos = scrn_pos.wrapping_add(scrn_width);
                         curr_pos = scrn_pos;
                     }
@@ -951,7 +1009,7 @@ impl<'d> AlnMap<'d> {
                     nscrns += 1;
                 }
                 for i in 0..nscrns {
-                    emit(scrn_lft_seq_pos, scrn_rgt_seq_pos);
+                    emit_screen!(scrn_lft_seq_pos, scrn_rgt_seq_pos);
                     if i == 0 {
                         scrn_lft_seq_pos = scrn_rgt_seq_pos;
                     }
@@ -970,7 +1028,7 @@ impl<'d> AlnMap<'d> {
         scrn_width: u32,
         sequences: &dyn Sequences,
     ) -> io::Result<RowString> {
-        let base = if row == 0 {
+        let base = if row == 0 || self.ds.origins[row] < u64::from(SCREEN_WIDE) / 2 {
             0
         } else {
             self.ds.origins[row].saturating_sub(1)
@@ -988,23 +1046,14 @@ impl<'d> AlnMap<'d> {
             inserts: &mut inserts,
             wide: &mut wide_inserts,
         };
-        let emit = |left: u64, right: u64| {
-            lefts.push_back(encode_screen_pos(
-                row,
-                base,
-                left,
-                &mut wide_screens,
-                WideSlot::Left,
-            ));
-            rights.push_back(encode_screen_pos(
-                row,
-                base,
-                right,
-                &mut wide_screens,
-                WideSlot::Right,
-            ));
+        let sink = RowScreens {
+            row,
+            base,
+            lefts: &mut lefts,
+            rights: &mut rights,
+            wide: &mut wide_screens,
         };
-        self.aln_seq_string(row, scrn_width, Some(letters), emit)?;
+        self.aln_seq_string(row, scrn_width, Some(letters), sink)?;
         let wide = match (wide_screens, wide_inserts) {
             (None, None) => None,
             (Some(w), None) | (None, Some(w)) => Some(w),
@@ -1057,7 +1106,7 @@ impl<'d> AlnMap<'d> {
         scrn_width: u32,
         emit: impl FnMut(u64, u64),
     ) -> io::Result<()> {
-        self.aln_seq_string(row, scrn_width, None, emit)
+        self.aln_seq_string(row, scrn_width, None, FnScreenSink(emit))
     }
 
     /// `GetSeqString` of `buffer`, `row`, `seq_from` and `seq_to`: the letters `seq_from..=seq_to` of the row's

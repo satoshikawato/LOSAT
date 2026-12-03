@@ -68,7 +68,6 @@ use crate::report::serial::seqalign_read::{iter_set, AlnScores, PairDenseg, Read
 use crate::report::tabular_seqalign::{row_extent, GeneticCodes, RowLetters};
 use crate::seqdb::{RebuildDna, SeqType};
 use crate::seqid::defline_set::{compare, Sic};
-use crate::seqid::id_scope::Finds;
 use crate::seqid::ParsedSeqId;
 use crate::stats::tables::KarlinParams;
 
@@ -504,7 +503,8 @@ pub(super) fn print_object(
                     break 'queries;
                 }
             };
-            if scope.queries_holding(query_id) != Some(Finds::One(q)) {
+            // The query's Bioseq, or the earlier one equal to it that the scope finds for both.
+            if !scope.query_matches_bioseq(query_id, q) {
                 return Err(refused(
                     "a query id that names another query Bioseq of the request, or none, or \
                      several",

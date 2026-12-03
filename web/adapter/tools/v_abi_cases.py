@@ -495,7 +495,7 @@ def reader_error() -> list[dict]:
     records fill more than each program's first batch (BLASTP 10000 letters, TBLASTN 20000, BLASTX
     and TBLASTX 10002, BLASTN's `CBatchSizeMixer` batch for a subject of 5000 letters), as in
     LOSAT/src/api/reader_end_tests.rs; the inputs are written under LOSAT/target, as
-    window_masker's. A BLASTP search with -parse_deflines: two records of one ID in the first batch
+    window_masker's. A BLASTP search with -parse_deflines: two records of one ID with another defline in the first batch
     end the CLI there, before the record of the second batch whose Seq-id names a nucleotide
     sequence (`register_inputs` reads it, and the run ends with the first batch's error, after the
     CLI writes the outfmt 0 prolog, as NCBI writes it when it stops in its first batch: line WQA D10
@@ -547,7 +547,7 @@ def reader_error() -> list[dict]:
                                                       "-subject", str(directory / f"{program}.s.fa")],
                          "cwd": str(engine), "cases": [f"reader_error.{program}"], "frozen": {}, "expect": "failure",
                          "sends": [0]})
-    names = ["q1", "q1", *(f"q{i}" for i in range(3, 12)), "ref|NM_000001.1|"]
+    names = ["q1", "q1 other", *(f"q{i}" for i in range(3, 12)), "ref|NM_000001.1|"]
     (engine / directory / "blastp_pd.q.fa").write_bytes(fasta(names, residues))
     (engine / directory / "blastp_pd.s.fa").write_bytes(fasta(["s1"], residues[:300]))
     searches.append({"program": "blastp", "argv": ["blastp", "-query", str(directory / "blastp_pd.q.fa"),

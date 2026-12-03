@@ -682,14 +682,19 @@ fn tools_refuse_self_referencing_logfile() {
         "blastdbcmd -entry_batch",
     );
 
+    // `blastdbcmd -info` opens the volume's index file (and a version 5 volume's LMDB file), not
+    // its headers (traced, as NCBI): the headers are the run's log
+    // (`database_files_that_the_run_cannot_open_are_the_log`).
+    let nin = dir.join("mydb.nin");
+    let nin_snap = snapshot(&nin);
     let out_bdc_db = run_in(
         &dir,
-        &["blastdbcmd", "-db", "mydb", "-info", "-logfile", "mydb.nhr"],
+        &["blastdbcmd", "-db", "mydb", "-info", "-logfile", "mydb.nin"],
         &[],
     );
     assert_refused_and_unchanged(
         &out_bdc_db,
-        &[(&nhr, &nhr_snap)],
+        &[(&nin, &nin_snap)],
         "blastdbcmd -db component",
     );
 
@@ -777,6 +782,213 @@ fn tools_refuse_self_referencing_logfile() {
     );
     assert_eq!(out_dust_ok.status.code(), Some(0));
     assert!(dir.join("dust.log").exists());
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// Line WQA D26 round 1: a name that the run cannot open is the run's log, as NCBI writes it. The
+// mask column of a masked database is read with `-db_soft_mask` only, the id-lookup files with an
+// id list or a taxonomy option, an id index only where the volume has it (part 2, R4: the lookups
+// of the ids that the database holds), the RPS files by `rpsblast` and `rpstblastn`: a plain
+// `blastn` or `blastp` search of a database made without `-parse_seqids` may name them as its
+// `-logfile` (the refusals with the option are the tests above).
+#[test]
+fn database_files_that_the_run_cannot_open_are_the_log() {
+    let dir = fresh_dir("d26-unopened");
+    fs::write(dir.join("in.fa"), NUCL_FASTA).unwrap();
+    fs::write(dir.join("prot.fa"), PROT_FASTA).unwrap();
+    let ok = |args: &[&str], label: &str| {
+        let out = run_in(&dir, args, &[]);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(0), "{label}: {stderr}");
+        assert!(!stderr.contains("-logfile file"), "{label}: {stderr}");
+    };
+    ok(
+        &[
+            "makeblastdb",
+            "-in",
+            "in.fa",
+            "-dbtype",
+            "nucl",
+            "-out",
+            "nd",
+            "-logfile",
+            "nd.mk",
+        ],
+        "makeblastdb nucl",
+    );
+    ok(
+        &[
+            "makeblastdb",
+            "-in",
+            "prot.fa",
+            "-dbtype",
+            "prot",
+            "-out",
+            "pd",
+            "-logfile",
+            "pd.mk",
+        ],
+        "makeblastdb prot",
+    );
+    // Databases with GI indexes (`-parse_seqids` of GI ids writes `.nni`/`.nnd`, `.pni`/`.pnd`).
+    fs::write(
+        dir.join("gi.fa"),
+        b">gi|1234|gb|AB000001.1| seq1\nATGCGTACGTAGCTAGCTAGCTAGCTAGCTAGCTAGCTAGCTAGCTAGCTAGCTAGCTAG\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("gp.fa"),
+        b">gi|5678|gb|AAA00001.1| prot1\nMKTLLLTLVVVTIVCLDLGYTLKGSQATQVVGGVTGVTGVTGVTGVTGVTGVTGVTGVTG\n",
+    )
+    .unwrap();
+    for (input, dbtype, db) in [("gi.fa", "nucl", "gd"), ("gp.fa", "prot", "gp")] {
+        let log = format!("{db}.mk");
+        ok(
+            &[
+                "makeblastdb",
+                "-in",
+                input,
+                "-dbtype",
+                dbtype,
+                "-parse_seqids",
+                "-out",
+                db,
+                "-logfile",
+                log.as_str(),
+            ],
+            &format!("makeblastdb {dbtype} -parse_seqids"),
+        );
+    }
+    for name in ["gd.nni", "gd.nnd", "gp.pni", "gp.pnd"] {
+        assert!(dir.join(name).is_file(), "makeblastdb wrote {name}");
+    }
+    // Not opened by this search: the mask column, the GI of each OID and the GI index of a
+    // database without one, the IPG index, the LMDB lookup files without id/taxid options, the
+    // metadata.
+    for name in ["nd.naa", "nd.nog", "nd.nnd", "nd.npd", "nd.nos", "nd.nto"] {
+        ok(
+            &[
+                "blastn", "-query", "in.fa", "-db", "nd", "-outfmt", "6", "-logfile", name,
+            ],
+            name,
+        );
+    }
+    // The RPS files belong to the RPS searches; the IPG index needs `-ipglist`; pd has no GI index.
+    for name in ["pd.rps", "pd.loo", "pd.aux", "pd.freq", "pd.ppd", "pd.pnd"] {
+        ok(
+            &[
+                "blastp", "-query", "prot.fa", "-db", "pd", "-outfmt", "6", "-logfile", name,
+            ],
+            name,
+        );
+    }
+    // The files that the same searches do open stay refused, and the GI index of a database that
+    // has one (part 2, R4: the lookups of the ids that the database holds open the id indexes that
+    // the volume has, by content).
+    for (args, name) in [
+        (
+            [
+                "blastn", "-query", "in.fa", "-db", "nd", "-logfile", "nd.nsq",
+            ],
+            "nd.nsq",
+        ),
+        (
+            [
+                "blastn", "-query", "in.fa", "-db", "gd", "-logfile", "gd.nnd",
+            ],
+            "gd.nnd",
+        ),
+        (
+            [
+                "blastp", "-query", "prot.fa", "-db", "pd", "-logfile", "pd.phr",
+            ],
+            "pd.phr",
+        ),
+        (
+            [
+                "blastp", "-query", "prot.fa", "-db", "gp", "-logfile", "gp.pnd",
+            ],
+            "gp.pnd",
+        ),
+    ] {
+        let target = dir.join(name);
+        let before = target.exists().then(|| fs::read(&target).unwrap());
+        let out = run_in(&dir, &args, &[]);
+        assert_eq!(out.status.code(), Some(1), "{name}");
+        assert_eq!(
+            target.exists().then(|| fs::read(&target).unwrap()),
+            before,
+            "{name}"
+        );
+    }
+    // `blastdbcmd -info` opens no headers (traced, as NCBI); last, for the log lands in nd.nhr.
+    ok(
+        &["blastdbcmd", "-db", "nd", "-info", "-logfile", "nd.nhr"],
+        "blastdbcmd -info nd.nhr",
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// Line WQA D26 item 7 (D19b review follow-up): the entries that `windowmasker -mk_counts
+// -fa_list true` reads from its list file are inputs of the run, as the list file is.
+#[test]
+fn windowmasker_fa_list_entries_are_refused() {
+    let dir = fresh_dir("wm-fa-list");
+    let list = dir.join("list.txt");
+    let entry = dir.join("m.fa");
+    fs::write(&list, b"m.fa\n").unwrap();
+    fn argv(log: Option<&str>) -> Vec<&str> {
+        let mut argv = vec![
+            "windowmasker",
+            "-mk_counts",
+            "-fa_list",
+            "true",
+            "-in",
+            "list.txt",
+            "-out",
+            "c.out",
+        ];
+        if let Some(log) = log {
+            argv.extend(["-logfile", log]);
+        }
+        argv
+    }
+    let list_snap = snapshot(&list);
+
+    let run_log = |log: Option<&str>| run_in(&dir, &argv(log), &[]);
+
+    // A missing entry: refused before `-logfile` creates it.
+    let out = run_log(Some("m.fa"));
+    assert_refused_and_unchanged(
+        &out,
+        &[(&list, &list_snap)],
+        "windowmasker -fa_list missing entry",
+    );
+    assert!(!entry.exists(), "m.fa created");
+    assert!(!dir.join("c.out").exists(), "c.out created");
+
+    // An existing entry: refused, its bytes and mtime unchanged.
+    fs::write(&entry, NUCL_FASTA).unwrap();
+    let entry_snap = snapshot(&entry);
+    let watched = [(entry.as_path(), &entry_snap), (list.as_path(), &list_snap)];
+    let out = run_log(Some("m.fa"));
+    assert_refused_and_unchanged(&out, &watched, "windowmasker -fa_list entry");
+
+    // The list file itself: refused.
+    let out = run_log(Some("list.txt"));
+    assert_refused_and_unchanged(&out, &watched, "windowmasker -fa_list list file");
+
+    // Without `-logfile` the run counts the entry.
+    let out = run_log(None);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "windowmasker -fa_list without -logfile: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(snapshot(&entry), entry_snap, "m.fa changed");
+    assert!(dir.join("c.out").exists(), "c.out not written");
 
     let _ = fs::remove_dir_all(&dir);
 }
@@ -1300,4 +1512,275 @@ fn the_library_apis_inputs_count_as_files_the_run_reads() {
         assert!(log.is_file(), "strategy {strategy}");
     }
     let _ = fs::remove_dir_all(&dir);
+}
+
+// NCBI blast_formatter 2.17.0 (rv3/p-fifo, 2026-11-29): `-archive` read from a pipe with
+// `-logfile` formats the archive (exit 0, its report); the `-logfile` check reads only a regular
+// archive file, so the run reads the pipe once.
+#[cfg(unix)]
+#[test]
+fn a_blast_formatter_archive_from_a_pipe_is_read_by_the_run_with_a_logfile() {
+    use std::io::Write;
+    use std::process::Stdio;
+    let dir = fresh_dir("d26-archive-pipe");
+    // Not `NUCL_FASTA`, whose repeat DUST masks: the search finds its self hit, so the report has a
+    // line to compare.
+    fs::write(
+        dir.join("in.fa"),
+        b">seq1\nATGGCAATCGTACCGGATTCAGGCTTAACGTTGCAAGTCCGATTGGCATCGAATGCCTAGGTACCATGAATTCGCGTAGGCTA\n",
+    )
+    .unwrap();
+    let ok = |args: &[&str]| {
+        let out = run_in(&dir, args, &[]);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        out.stdout
+    };
+    ok(&[
+        "makeblastdb",
+        "-in",
+        "in.fa",
+        "-dbtype",
+        "nucl",
+        "-out",
+        "nd",
+    ]);
+    ok(&[
+        "blastn", "-query", "in.fa", "-db", "nd", "-outfmt", "11", "-out", "a.asn",
+    ]);
+    let report = ok(&["blast_formatter", "-archive", "a.asn", "-outfmt", "6"]);
+    assert!(!report.is_empty());
+    let archive = fs::read(dir.join("a.asn")).unwrap();
+    let mut cmd = Command::new(BIN);
+    cmd.current_dir(&dir)
+        .args([
+            "blast_formatter",
+            "-archive",
+            "/dev/stdin",
+            "-outfmt",
+            "6",
+            "-logfile",
+            "run.log",
+        ])
+        .env_remove("NCBI_CONFIG_PATH")
+        .env_remove("BLAST_USAGE_REPORT")
+        .env_remove("BLASTDB")
+        .env("HOME", &dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = cmd.spawn().unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let writer = std::thread::spawn(move || {
+        // The run may stop reading early; a closed pipe is its answer, not the test's.
+        let _ = stdin.write_all(&archive);
+    });
+    let out = child.wait_with_output().unwrap();
+    writer.join().unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(out.stdout, report);
+    assert!(
+        !fs::read_to_string(dir.join("run.log"))
+            .unwrap_or_default()
+            .contains("Invalid input format"),
+        "run.log"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// The file that blastdb_aliastool leaves where `-logfile` names the GI list `list` that it
+/// converts a text list to and does not read back, `log` being the run's log (its first line the
+/// conversion's): the list goes to its stream four or eight bytes a write, and the stream's file
+/// buffer writes 8192 bytes at a time once 8191 are held; the run posts its line while the stream
+/// still holds the rest, then the stream closes and writes the rest at its place, over the start
+/// of the line, and the run's later lines go to the end of the file. NCBI BLAST+ 2.17.0 does this
+/// (WQA D26 review r8 M1, L1; probes fix-d26/r8 and r9 of line WQA, with 1 and 2047 GIs).
+fn list_over_log(list: &[u8], log: &[u8]) -> Vec<u8> {
+    const BUFSIZ: usize = 8192;
+    let (flushed, held) = list.split_at(list.len() - list.len() % BUFSIZ);
+    let line_end = log
+        .iter()
+        .position(|&byte| byte == b'\n')
+        .map_or(log.len(), |at| at + 1);
+    let (line, rest) = log.split_at(line_end);
+    let mut over = line.to_vec();
+    if over.len() < held.len() {
+        over.resize(held.len(), 0);
+    }
+    over[..held.len()].copy_from_slice(held);
+    [flushed, &over, rest].concat()
+}
+
+#[test]
+fn a_logfile_naming_the_converted_gi_list_gets_ncbis_bytes() {
+    // WQA D26 review r8 M1, L1 (WQA DECISIONS 111): a run that writes the GI list that it converts
+    // and does not read it back (its databases or list file do not open, it has none, or it reads
+    // the list back from the folder of an `-out` in a folder: `sub/sub/made.n.gil`) is not refused;
+    // the `-logfile` that names the list gets NCBI's bytes. Each row runs twice in the same folder:
+    // with `other.log`, which gives the list and the log, then with `-logfile` naming the list.
+    let base = fresh_dir("d26-converted-inputs");
+    fs::write(
+        base.join("db.fa"),
+        b">gi|1001|gb|AB000001.1| t\nACGTACGTACGTAAACCCGGGTTTACGTACGTAC\n",
+    )
+    .unwrap();
+    let made = run_in(
+        &base,
+        &[
+            "makeblastdb",
+            "-in",
+            "db.fa",
+            "-dbtype",
+            "nucl",
+            "-parse_seqids",
+            "-out",
+            "v",
+        ],
+        &[],
+    );
+    assert_eq!(made.status.code(), Some(0), "{made:?}");
+    fs::write(base.join("g.txt"), b"1001\n").unwrap();
+    let many: String = (1..=2047).map(|gi| format!("{gi}\n")).collect();
+    fs::write(base.join("g2047.txt"), many).unwrap();
+    fs::write(base.join("bad.txt"), b"nosuch\n").unwrap();
+    fs::write(base.join("empty.txt"), b"").unwrap();
+    let inputs: Vec<PathBuf> = fs::read_dir(&base)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    let alias = ["-dbtype", "nucl", "-title", "t", "-out", "made"];
+    let rows: Vec<(&str, Vec<&str>, &str)> = vec![
+        (
+            "r1",
+            [&["-dblist", "nosuch", "-gilist", "g.txt"][..], &alias].concat(),
+            "made.n.gil",
+        ),
+        (
+            "r2",
+            [&["-dblist_file", "bad.txt", "-gilist", "g.txt"][..], &alias].concat(),
+            "made.n.gil",
+        ),
+        (
+            "r3",
+            [&["-db", "nosuch", "-gilist", "g.txt"][..], &alias].concat(),
+            "made.n.gil",
+        ),
+        (
+            "r4",
+            [
+                &["-dblist_file", "none.txt", "-gilist", "g.txt"][..],
+                &alias,
+            ]
+            .concat(),
+            "made.n.gil",
+        ),
+        (
+            "r5",
+            [
+                &["-dblist_file", "empty.txt", "-gilist", "g.txt"][..],
+                &alias,
+            ]
+            .concat(),
+            "made.n.gil",
+        ),
+        (
+            "r6",
+            [&["-gilist", "g.txt"][..], &alias].concat(),
+            "made.n.gil",
+        ),
+        (
+            "r7",
+            vec![
+                "-dblist", "v", "-gilist", "g.txt", "-dbtype", "nucl", "-title", "t", "-out",
+                "sub/made",
+            ],
+            "sub/made.n.gil",
+        ),
+        (
+            "n5p",
+            vec!["-gilist", "g.txt", "-out", "made"],
+            "made.p.gil",
+        ),
+        (
+            "n7",
+            vec!["-gi_file_in", "g.txt", "-gi_file_out", "o.gil"],
+            "o.gil",
+        ),
+        ("n8", vec!["-gi_file_in", "g.txt"], "g.txt.bgl"),
+        (
+            "b1",
+            vec!["-gi_file_in", "g2047.txt", "-gi_file_out", "o.gil"],
+            "o.gil",
+        ),
+        (
+            "b2",
+            [&["-dblist", "nosuch", "-gilist", "g2047.txt"][..], &alias].concat(),
+            "made.n.gil",
+        ),
+    ];
+    let mut files = Vec::new();
+    for (row, words, list) in &rows {
+        let dir =
+            std::env::temp_dir().join(format!("losat-d26-converted-{row}-{}", std::process::id()));
+        let fresh = || {
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(dir.join("sub")).unwrap();
+            for input in &inputs {
+                fs::copy(input, dir.join(input.file_name().unwrap())).unwrap();
+            }
+        };
+        let run = |log: &str| {
+            let args = [
+                &["blastdb_aliastool"][..],
+                &words[..],
+                &["-logfile", log][..],
+            ]
+            .concat();
+            run_in(&dir, &args, &[])
+        };
+        fresh();
+        let apart = run("other.log");
+        let (written, log) = (
+            fs::read(dir.join(list)).unwrap(),
+            fs::read(dir.join("other.log")).unwrap(),
+        );
+        fresh();
+        let over = run(list);
+        let label = format!("{row} {words:?}");
+        let stderr = String::from_utf8_lossy(&over.stderr);
+        assert_eq!(over.status.code(), apart.status.code(), "{label}: {stderr}");
+        assert!(!stderr.contains("-logfile file"), "{label}: {stderr}");
+        let file = fs::read(dir.join(list)).unwrap();
+        assert_eq!(file, list_over_log(&written, &log), "{label}");
+        files.push((*row, file));
+        let _ = fs::remove_dir_all(&dir);
+    }
+    // NCBI 2.17.0 (probe cases n5p, n7 of fix-d26/r8): the 12 bytes of the list over
+    // "Converted 1 ", the rest of the line after them.
+    let list = [0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 1, 0, 0, 0x03, 0xE9];
+    let ncbi = |rest: &[u8]| [&list[..], rest].concat();
+    for (row, file) in &files {
+        match *row {
+            "n5p" => assert_eq!(
+                file,
+                &ncbi(b"GIs from g.txt to binary format in made.p.gil\n")
+            ),
+            "n7" | "n8" => assert_eq!(file, &ncbi(b"GIs into binary GI file\n"), "{row}"),
+            "b1" => assert_eq!(
+                file.len(),
+                8192 + "Converted 2047 GIs into binary GI file\n".len()
+            ),
+            _ => {}
+        }
+    }
+    let _ = fs::remove_dir_all(&base);
 }

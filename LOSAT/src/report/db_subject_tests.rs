@@ -2495,7 +2495,7 @@ fn a_protein_title_ending_in_a_bracket_gets_its_end_from_the_source() {
     .unwrap_err()
     .to_string();
     assert!(
-        error.contains("x_CleanAndCompress reads past the end"),
+        error.contains("definition line generator reads past the end"),
         "{error}"
     );
 }

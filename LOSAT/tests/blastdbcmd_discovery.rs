@@ -529,7 +529,7 @@ fn input_files_and_the_current_directory_are_read_as_ncbi_s() {
     }
 }
 
-// Probe c of line WQA D40 (NCBI 2.17.0, fix-d40/probe-c r1-r3 and r9, probe-c2): the options of
+// Options of
 // the lists without `-list` exclude `-db`, which then has no value, not its default `nr`:
 // NCBI's `x_InitBlastDB` reads it and throws `eExcludedValue`, after the list of `-taxids`
 // (its warning first). `-info`, `-metadata`, `-tax_info`, `-entry` and `-outfmt` exclude these

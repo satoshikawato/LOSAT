@@ -1967,7 +1967,7 @@ pub enum Preparsed<S> {
 /// `Commands::Rpsbproc`; a program on `ncbi_app` whose `Tool::dry_run` is a body, read from
 /// there: makeprofiledb's); every other program keeps NCBI's default `DryRun`, which reads
 /// nothing (`cli::main_entry`, `ncbi_app`). For the runs and the `-logfile` check
-/// (`report::log_inputs`, line WQA D40; one owner, review r2 L3).
+/// (`report::log_inputs`; one owner).
 pub(crate) fn dry_run_reads_inputs(program: &str) -> bool {
     program == "rpsbproc"
         || crate::ncbi_app::tool(program).is_some_and(|tool| tool.dry_run.is_some())
@@ -2158,7 +2158,7 @@ impl ApplicationStart {
     /// status): the file of `-conffile` is not a file (exit status 255), or the program's `.ini`
     /// (or the file of `-conffile`) throws (exit status 2). NCBI's application ends there, after
     /// it opened its `-logfile` and before its argument reader, having read only the registry
-    /// files (`registry_inputs`; line WQA D40 review r2 M2).
+    /// files (`registry_inputs`).
     pub(crate) fn config_load_ends_run(&self) -> bool {
         matches!(
             self.config,

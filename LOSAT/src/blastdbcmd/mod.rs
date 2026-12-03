@@ -171,7 +171,7 @@ fn run_body(
     // The database's name is the bytes of NCBI's `std::string` (its default `nr`), read where
     // NCBI's `x_InitBlastDB` reads it: an option that excludes `-db` (`-recursive`,
     // `-remove_redundant_dbs`, `-list_outfmt` without `-list`) is then NCBI's
-    // `eExcludedValue` (probe c of line WQA D40).
+    // `eExcludedValue`.
     let db_name = |diag: &mut Diag| args.as_bytes("db").map_err(|error| arg_error(diag, error));
     let dbtype = args.value("dbtype").unwrap_or("guess");
     let selected = ["info", "metadata", "tax_info"]

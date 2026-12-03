@@ -771,7 +771,7 @@ impl OpenFiles {
 
     /// Like [`OpenFiles::log_target`], also enforcing the `Disk` self-reference refusal before
     /// opening or creating `-logfile` (`report::log_inputs::check_disk_logfile_with` of the run's
-    /// files, line WQA D23).
+    /// files).
     pub(crate) fn log_target_for<S: AsRef<OsStr>>(
         &self,
         words: &[S],
@@ -797,7 +797,7 @@ impl OpenFiles {
 
     // No NCBI counterpart: NCBI's reader opens the file of an `fPreOpen` key as it reads the word
     // (`CArg_OutputFile`); LOSAT's -logfile check reads the command line before the run and asks
-    // whether that opening succeeds without making it (line WQA D40, WQA DECISIONS 87).
+    // whether that opening succeeds without making it.
     /// Whether [`OpenFiles::create`] of `name` opens a file, without opening, making or emptying
     /// one (`ncbi_app::files::PreOpen::Check`): on `Disk` the file system's answer
     /// (`disk_can_create`); for a `Receiver`, the name as `create` reads it
@@ -1044,7 +1044,7 @@ const MAX_SYMLINKS: usize = 40;
 /// on the file system, asked without opening, making or emptying a file: never for a name that
 /// ends in a separator of the platform's paths (`ends_in_separator`), which that opening makes
 /// and opens as no file, new or not (Linux and WASI `EISDIR` or `ENOTDIR`, Windows
-/// `ERROR_DIRECTORY`: line WQA D40 review r2 M1, fix-d40/probe-r2b); else the file system's
+/// `ERROR_DIRECTORY`); else the file system's
 /// answer for the name (`system_can_create`).
 fn disk_can_create(name: &OsStr) -> Result<(), Unopened> {
     if ends_in_separator(name) {
@@ -1066,7 +1066,7 @@ fn ends_in_separator(name: &OsStr) -> bool {
 /// that file opens as `create` opens it but without emptying it (`O_CREAT` without `O_TRUNC`,
 /// which on a file that is there makes nothing and has the kernel make all of `create`'s checks:
 /// the user's right to write, a directory, a running program, a read-only file system, the rules
-/// of sticky folders `fs.protected_regular`; line WQA D40 review r2 L1), without blocking and
+/// of sticky folders `fs.protected_regular`), without blocking and
 /// without becoming the controlling terminal (`open_as_create`; but not a FIFO, which such an
 /// opening refuses without a reader and wakes a reader that waits, while `create` waits for one:
 /// where the user may write it and, on Linux, it is not append-only (`is_append_only`) and the

@@ -761,7 +761,7 @@ pub(crate) fn formatter_standard_output<'a>(
 pub(crate) enum PreOpen<'a> {
     /// The run's reading: the file is made or emptied in the run's files (`OpenFiles::create`).
     Open(&'a OpenFiles),
-    /// The reading of the -logfile check (`args::accepted`, line WQA D40, WQA DECISIONS 87):
+    /// The reading of the -logfile check (`args::accepted`):
     /// whether the run's reading would open the file in the run's files, which opens, makes and
     /// empties none (`OpenFiles::can_create`).
     Check(&'a OpenFiles),

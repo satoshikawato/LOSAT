@@ -2675,7 +2675,7 @@ fn shared_opening_debug_does_not_deadlock_while_locked() {
     assert!(locked.contains("name: \"<locked>\""), "{locked}");
 }
 
-// Line WQA D40 (WQA DECISIONS 87; review r2 M1, fix-d40/probe-r2b): the -logfile check's question
+// The -logfile check's question
 // (`can_create`) has `create`'s answer and opens, makes and empties nothing. On `Disk`, on every
 // platform: a new name, a missing folder, a file as a folder, a directory, a name ending in `/`
 // (new and a file's), a name ending in `\` (Windows' separator, a plain name elsewhere), a file.
@@ -2727,7 +2727,7 @@ fn can_create_answers_as_create_without_opening() {
     );
 }
 
-// Line WQA D40 (WQA DECISIONS 87; review r2 L1): as `can_create_answers_as_create_without_opening`
+// As `can_create_answers_as_create_without_opening`
 // for the names of Unix's file modes and links: a read-only folder and file, links that point
 // nowhere (in a folder that is there and in one that is not), a loop of links, a name longer than
 // the file system's.
@@ -2766,7 +2766,7 @@ fn can_create_answers_as_create_for_modes_and_links() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// Line WQA D40 (DECISIONS 93; the gap I-D40n left): Linux's rule of sticky folders for an existing
+// Linux's rule of sticky folders for an existing
 // FIFO (`may_create_in_sticky`, fs/namei.c; sysctl `fs.protected_fifos`) from fake `stat`s, as a
 // second user to own a FIFO is not there: (folder mode, folder owner, FIFO owner, process, level;
 // `None`: an owner or a process that `stat` cannot tell from the FIFO's owner).
@@ -2797,7 +2797,7 @@ fn the_rule_of_sticky_folders_refuses_a_fifo_as_linux() {
     }
 }
 
-// Line WQA D40 (DECISIONS 93): the rule's folder is the one that holds the FIFO after the links of
+// The rule's folder is the one that holds the FIFO after the links of
 // the name's last part, and a FIFO of the user's own in a sticky folder everyone may write is one
 // `create` opens: `can_create` says so without opening it, and so does the kernel's answer.
 #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -2831,7 +2831,7 @@ fn a_fifo_of_one_s_own_in_a_sticky_folder_is_one_create_opens() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// Line WQA D40 (review r3 L1, r4 L1 L2): `kernel_sticky_answer` from the kernel's answers given
+// `kernel_sticky_answer` from the kernel's answers given
 // (`kernel_sticky_answer_with`), as a FIFO of an owner that the user namespace does not map, in a
 // sticky folder of another, is not there in a test: `ENOTDIR` (Linux up to 6.3) and `EACCES`
 // answer without another question; after `EINVAL` (6.4 and later), where the user may read and
@@ -2917,7 +2917,7 @@ fn the_kernel_s_answer_reads_its_openings() {
     }
 }
 
-// Line WQA D40 (review r3 L1): the openings of `kernel_sticky_answer` on a FIFO of the user's own
+// The openings of `kernel_sticky_answer` on a FIFO of the user's own
 // that a reader, then a writer, waits for in `open`: the one with `O_DIRECTORY` fails (`ENOTDIR`
 // up to Linux 6.3, `EINVAL` since 6.4), the one with access mode 3 with `EINVAL`, the answer is
 // that `create` opens the FIFO, and the one that waits still sleeps in the same `open` (as

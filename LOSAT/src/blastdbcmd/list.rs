@@ -196,7 +196,7 @@ fn letter_opens(kind: u8) -> Option<bool> {
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/blastdb_format/blastdb_formatter.cpp:42-64
 /// Whether `-list` with the `-list_outfmt` `fmt` opens the databases it lists (the `-logfile`
-/// check, line WQA D40): a letter that opens one comes before the first letter [`write_line`]
+/// check): a letter that opens one comes before the first letter [`write_line`]
 /// does not know. The other files that `%U` sizes are not read.
 pub(crate) fn list_outfmt_opens(fmt: &[u8]) -> bool {
     ListFormat::parse(fmt).is_ok_and(|format| {

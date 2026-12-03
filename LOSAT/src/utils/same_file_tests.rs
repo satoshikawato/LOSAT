@@ -95,7 +95,7 @@ fn same_file_target_matches_aliases_and_missing_targets() {
         symlink(&missing, &dangling).unwrap();
         assert!(same_file_target(&dangling, &missing));
         assert!(same_file_target(&missing, &dangling));
-        // The file that opening a missing name creates is its target's (line WQA D40).
+        // The file that opening a missing name creates is its target's.
         assert_eq!(
             created_file_name(&dangling).as_deref(),
             Some(std::ffi::OsStr::new("missing.fa"))

@@ -101,7 +101,7 @@ fn collects_search_and_tool_inputs() {
 
     // Three command lines that psiblast's reader accepts: `-query`, `-in_pssm` and `-in_msa`
     // exclude each other, as the id lists do (an input of a command line that the reader ends is
-    // the run's log, line WQA D40).
+    // the run's log).
     for pairs in [
         &[
             ("-query", &q),
@@ -1726,7 +1726,7 @@ fn strategy_forced_index_with_db_override_refuses_index_db_and_not_overridden_db
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// Line WQA D40 (DECISIONS 74, 79; NCBI 2.17.0 in fix-d40/probe, probe-b and probe-c):
+// Directory walks (NCBI 2.17.0):
 // `blastdbcmd -list` opens the databases that its walk finds for the `-list_outfmt` letters that
 // read them, `-remove_redundant_dbs` reads the alias files, `blastdbcheck -dir` checks each
 // database; a new `-logfile` that the walk would list is listed (NCBI creates it first). No walk
@@ -1825,8 +1825,7 @@ fn the_walk_of_a_directory_refuses_the_files_that_it_reads() {
         false,
     );
     // An alias file that is a dangling link to the new -logfile is the log once NCBI has made
-    // it, which `-remove_redundant_dbs` reads whatever the format (review r1 M1,
-    // fix-d40/probe-rv1/L2.log).
+    // it, which `-remove_redundant_dbs` reads whatever the format.
     #[cfg(unix)]
     {
         let l = dir.join("L");
@@ -1843,7 +1842,7 @@ fn the_walk_of_a_directory_refuses_the_files_that_it_reads() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// Line WQA D40 (DECISIONS 79, probe c n1-n6): blastdbcmd without `-db` opens its default `nr`,
+// blastdbcmd without `-db` opens its default `nr`,
 // unless a given argument excludes `-db` (the options of the lists; probe c r1-r3, r9).
 #[test]
 fn blastdbcmd_without_db_reads_its_default_database() {
@@ -1875,7 +1874,7 @@ fn blastdbcmd_without_db_reads_its_default_database() {
         &["-list_outfmt", "%f %t"],
         &["-list", "d"],
         &["-show_blastdb_search_path"],
-        // The reader ends the run before it opens `nr` (review r1 M2).
+        // The reader ends the run before it opens `nr`.
         &["-entry", "all", "-dbtype", "bogus"],
         &["-entry", "all", "-bogus_option"],
         &["-h"],
@@ -1885,8 +1884,7 @@ fn blastdbcmd_without_db_reads_its_default_database() {
     }
 }
 
-// Line WQA D40 review r1 M2 and pre-existing P2 (WQA DECISIONS 87; NCBI 2.17.0 in
-// fix-d40/probe-rv1, L3a-L3c and P2.log): a command line that the program's reader does not
+// A command line that the program's reader does not
 // accept (an argument error, `-h`, `-help`) ends the run before it reads an input, so the check
 // counts none (NCBI appends its error, or nothing, to the file), for every program.
 #[test]
@@ -1932,7 +1930,7 @@ fn a_command_line_that_the_reader_ends_reads_no_input() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// Line WQA D40 review r2 M2 (fix-d40/probe-r2b cmiss, cdir, dmiss, mmiss, bcmiss, NCBI 2.17.0):
+// Configuration loads that end the run (NCBI 2.17.0):
 // a configuration load that ends the run (a `-conffile` that is not a file, exit status 255; one
 // that throws, exit status 2) ends it after NCBI opened the -logfile and before the argument
 // reader, so the run reads none of its inputs; a `-conffile` that loads leaves them.
@@ -1979,7 +1977,7 @@ fn a_configuration_load_that_ends_the_run_reads_no_input() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// Line WQA D40 (fix-d40/probe-res y1-y8, NCBI 2.17.0): `-dryrun` ends the run after the reader
+// `-dryrun` ends the run after the reader (NCBI 2.17.0)
 // where the program keeps NCBI's default `DryRun` (exit status 0, the file as it was), so the
 // check counts no input there; makeprofiledb's and rpsbproc's `DryRun` run their `Init`, which
 // opens their inputs (`ncbi_environment::dry_run_reads_inputs`).
@@ -2063,7 +2061,7 @@ fn deltablast_without_rpsdb_reads_its_default_cdd_delta() {
     );
 }
 
-// Line WQA D40 (fix-d40/probe-res g1-g7, NCBI 2.17.0): blastdb_aliastool reads its -gi_file_in
+// blastdb_aliastool reads its -gi_file_in (NCBI 2.17.0)
 // only where its reader opens -gi_file_out (`fPreOpen`), so a -logfile that names the input is
 // refused where the output opens and is the run's log where it does not (a missing folder, a
 // directory, the empty name: the reader's argument error); the check makes no file.

@@ -971,15 +971,15 @@ pub(crate) fn parse_in(
 
 // No NCBI counterpart: NCBI's application opens `-logfile` before its reader reads the arguments
 // and reads its inputs only once the reader has accepted them; LOSAT checks the file of
-// `-logfile` against the run's inputs before it opens it (line WQA D23, `report::log_inputs`).
+// `-logfile` against the run's inputs before it opens it (`report::log_inputs`).
 /// The arguments that the run's reader gives the run of `program` with `words` (the words that
 /// the application leaves to the reader, `ncbi_environment::preparse`) where it accepts them
 /// ([`read_in`] of the program's descriptions) with the run's files `files`; `None` where it ends
 /// the run before the run reads an input: an argument error, `-h`, `-help`, `-help-full` or
-/// `-xmlhelp` (line WQA D40, WQA DECISIONS 87). An argument error includes the file of an
+/// `-xmlhelp`. An argument error includes the file of an
 /// `fPreOpen` key that the run's reader cannot open (blastdb_aliastool's `-gi_file_out` in a
 /// folder that is missing or read-only: NCBI 2.17.0 ends in its usage and reads nothing, probe
-/// fix-d40 g2-g7); this reading asks `files` whether it opens (`PreOpen::Check`) and opens,
+/// NCBI 2.17.0); this reading asks `files` whether it opens (`PreOpen::Check`) and opens,
 /// makes and empties no file.
 pub(crate) fn accepted(program: &str, words: &[OsString], files: &OpenFiles) -> Option<Args> {
     read_in(arguments(program)?, "", words, PreOpen::Check(files)).ok()

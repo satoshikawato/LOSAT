@@ -29,7 +29,7 @@ fn the_extensions_follow_the_version() {
     assert!(v5.contains(&"tf-lock"));
 }
 
-// Line WQA D40: the -logfile check counts the databases of `-list` when a letter opens them.
+// The -logfile check counts the databases of `-list` when a letter opens them.
 #[test]
 fn the_opening_letters_are_the_ones_write_line_reads_from_the_database() {
     let dir = crate::utils::test_dir::TempDir::new(&format!(

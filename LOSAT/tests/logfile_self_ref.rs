@@ -1877,8 +1877,7 @@ fn a_logfile_that_a_directory_walk_or_the_default_database_reads_is_refused() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-// Line WQA D40 review r1 M2 and pre-existing P2 (WQA DECISIONS 87; NCBI 2.17.0 in
-// fix-d40/probe-rv1, L3a-L3c and P2.log): where the program's reader ends the run (an argument
+// Where the program's reader ends the run (NCBI 2.17.0; an argument
 // error, `-h`), the run reads no input, so a -logfile that names one is not refused: the argument
 // error goes to the file, as NCBI's does, and `-h` writes the usage and leaves the file as it was.
 #[test]
@@ -1963,7 +1962,7 @@ fn a_logfile_of_a_command_line_that_the_reader_ends_is_the_run_s_log() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-// Line WQA D40 (fix-d40/probe-res y1, y5, NCBI 2.17.0): `-dryrun` of a program that keeps NCBI's
+// `-dryrun` of a program that keeps NCBI's (NCBI 2.17.0)
 // default `DryRun` reads no input after the reader, so a -logfile that names one is the run's log:
 // exit status 0, no output, the file as it was.
 #[test]
@@ -2026,7 +2025,7 @@ fn a_logfile_of_a_dry_run_that_reads_nothing_is_the_run_s_log() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-// Line WQA D40 (fix-d40/probe-res g2, g3, g6, g7, NCBI 2.17.0): a -gi_file_out that the reader
+// A -gi_file_out that the reader (NCBI 2.17.0)
 // cannot open (`fPreOpen`: a missing folder, a directory, the empty name) is an argument error,
 // which ends the run before it reads -gi_file_in, so a -logfile that names that file is the run's
 // log: exit status 1, the usage on the standard error (NCBI's G08 with its error in the log), and
@@ -2088,7 +2087,7 @@ fn a_logfile_of_a_gi_file_out_that_cannot_be_made_is_the_run_s_log() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-// Line WQA D40 review r2 M2 (fix-d40/probe-r2b cmiss, cdir, dmiss, mmiss, bcmiss, NCBI 2.17.0): a
+// Configuration load ending the run (NCBI 2.17.0): a
 // `-conffile` that names no file ends the run after NCBI opened the -logfile and before the
 // argument reader, so a -logfile that names one of the run's inputs is the run's log: NCBI's
 // `Critical` line appended to it, nothing on the standard output and error, exit status 255,

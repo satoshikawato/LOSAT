@@ -254,14 +254,14 @@ fn disk_log_candidates(program: &str, raw_name: &OsStr) -> Vec<PathBuf> {
 // before `Init` reads the arguments)
 /// Collects all direct input file paths and BLAST database names that `program` with `words`,
 /// `supplied` and `start` reads. A configuration load that ends the run (a `-conffile` that is
-/// not a file, a registry file that throws: `ApplicationStart::config_load_ends_run`, line WQA D40
-/// review r2 M2) ends it before the arguments are read, so only the registry inputs recorded by
-/// `start` apply (NCBI 2.17.0, fix-d40/probe-r2b: `blastp -query q.fa -conffile missing.ini
+/// not a file, a registry file that throws: `ApplicationStart::config_load_ends_run`) ends it
+/// before the arguments are read, so only the registry inputs recorded by `start` apply (NCBI
+/// 2.17.0: `blastp -query q.fa -conffile missing.ini
 /// -logfile q.fa` appends NCBI's `Critical` line to q.fa, exit status 255). Version requests
 /// (`-version`, `-version-full`, `-version-full-xml`, `-version-full-json`) exit before reading
 /// command-line inputs, and so does a command line that the program's argument reader does not
 /// accept (an argument error, such as an `fPreOpen` key whose file the run's files `files` do not
-/// open, `-h`, `-help`: `ncbi_app::args::accepted`, line WQA D40, WQA DECISIONS 87) and `-dryrun`
+/// open, `-h`, `-help`: `ncbi_app::args::accepted`) and `-dryrun`
 /// of a program whose `DryRun` reads nothing (`ncbi_environment::dry_run_reads_inputs`), so only
 /// the registry inputs recorded by `start` apply there too.
 pub(crate) fn collect_run_inputs<S: AsRef<OsStr>>(
@@ -751,7 +751,7 @@ fn collect_general_inputs<S: AsRef<OsStr>>(
     }
     // The defaults of the options that name a database (blastdbcmd's `-db` `nr`, deltablast's
     // `-rpsdb` `cdd_delta`), which the reader `args` gives the run where no given argument
-    // excludes them (line WQA D40).
+    // excludes them.
     for (name, value) in args.defaults() {
         if (name == "db" && !db_given) || name == "rpsdb" {
             visit(name, Kind::Text, Some(value));

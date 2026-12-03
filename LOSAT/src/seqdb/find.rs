@@ -1,7 +1,7 @@
 //! NCBI's walk of a directory for the databases in it (`FindBlastDBs`, `CBlastDbFinder`): the
 //! names that end in `.pin`, `.pal`, `.nin` or `.nal`, in double quotes, sorted. The one owner of
 //! the walk: `losat blastdbcmd -list` and `losat blastdbcheck -dir` read it, and so does the check
-//! of their `-logfile` (`report::log_inputs`, line WQA D40), with the files that the log creates
+//! of their `-logfile` (`report::log_inputs`), with the files that the log creates
 //! before the walk.
 
 use crate::blastinput::ncbi_environment::PathRules;
@@ -54,7 +54,7 @@ impl FoundDb {
 // false for it). The sub-directories (`*`) are entered with `-recursive`, links to
 // directories too. The order of the directory does not matter: the list is sorted.
 // No NCBI counterpart for `created`: NCBI 2.17.0 creates the file of `-logfile` before the walk,
-// which then finds it (probe of line WQA D40: a new `-logfile T/new.pal` is listed as `T/new`).
+// which then finds it (a new `-logfile T/new.pal` is listed as `T/new`).
 /// `FindFilesInDir` of `dir` (a `CDir`) with `masks`, the sub-directory mask `"*"`, `finder` and
 /// the flags `fFF_File` and `recursive`: the databases of the files of `dir` whose names end with
 /// one of `extensions` (`.pin` ...), with the files `created` that the walk would find there.

@@ -1087,7 +1087,7 @@ fn scan_argv_skips_option_values_starting_with_dash() {
     );
 }
 
-// Line WQA D40 (WQA DECISIONS 87): the -logfile check reads a command line with the run's reader
+// The -logfile check reads a command line with the run's reader
 // (`accepted`): its verdict (an argument error, `-h` and `-help` end the run before it reads an
 // input) and its defaults (blastdbcmd's `-db nr`, which the options of the lists exclude), and it
 // makes no file of an `fPreOpen` key.
@@ -1152,9 +1152,9 @@ fn the_check_reads_the_arguments_as_the_run_reads_them() {
     assert!(accepted("blastdb_aliastool", &words, &OpenFiles::disk()).is_some());
     assert!(!out.exists(), "the check made -gi_file_out");
     // A file that the run's reader cannot open is the run's argument error, which the check's
-    // reading gives too (fix-d40/probe-res g2-g7, NCBI 2.17.0: rc 1, the usage, nothing read): a
+    // reading gives too (NCBI 2.17.0: rc 1, the usage, nothing read): a
     // missing folder, a file as a folder, a directory, a name ending in `/` (new and a file's; on
-    // every platform: review r2 M1), the empty name.
+    // every platform), the empty name.
     std::fs::write(dir.join("in.txt"), b"1\n").unwrap();
     let kept = dir.join("kept.bgl");
     std::fs::write(&kept, b"kept").unwrap();

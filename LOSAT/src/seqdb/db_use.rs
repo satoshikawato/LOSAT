@@ -559,7 +559,7 @@ impl DbUse {
     }
 
     /// The use of each database that the run's walk of a directory finds (`blastdbcmd -list`,
-    /// `blastdbcheck -dir`, `seqdb::find::walk_blast_dbs`; line WQA D40): `blastdbcmd` opens one
+    /// `blastdbcheck -dir`, `seqdb::find::walk_blast_dbs`): `blastdbcmd` opens one
     /// only for the letters of its `-list_outfmt` that read it, and reads none of its sequences;
     /// `blastdbcheck` checks each as it checks its `-db`.
     pub(crate) fn walked(self) -> Self {

@@ -467,19 +467,18 @@ impl crate::report::ostream::ReportWrite for StartFirst<'_> {
         self.inner.ncbi_flush()
     }
 
-    fn resolve_object(&mut self, pieces: &[usize]) -> std::io::Result<()> {
+    fn resolve_object(
+        &mut self,
+        pieces: &[crate::report::serial::out_buffer::BufferPiece],
+        object: &[u8],
+    ) -> std::io::Result<()> {
         self.emit()?;
-        self.inner.resolve_object(pieces)
+        self.inner.resolve_object(pieces, object)
     }
 
     fn badbit(&mut self) -> std::io::Result<()> {
         self.emit()?;
         self.inner.badbit()
-    }
-
-    fn write_fault(&mut self, position: usize) -> std::io::Result<()> {
-        self.emit()?;
-        self.inner.write_fault(position)
     }
 
     /// The room of the stream with the start in its buffer, where it waits.
@@ -508,6 +507,11 @@ impl crate::report::ostream::ReportWrite for StartFirst<'_> {
     ) -> std::io::Result<()> {
         self.emit()?;
         self.inner.insert_cut_run(report, from, cuts, to)
+    }
+
+    fn insert_write_ends(&mut self, report: &[u8], deltas: &[u8]) -> std::io::Result<()> {
+        self.emit()?;
+        self.inner.insert_write_ends(report, deltas)
     }
 }
 

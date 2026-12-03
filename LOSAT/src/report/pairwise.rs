@@ -3676,7 +3676,7 @@ pub fn write_blastp_pairwise_window<W: crate::report::ostream::ReportWrite>(
     row_masks: Option<&[super::query_anchored::HspMasks]>,
     loads: &crate::report::db_subject::HitLoads,
 ) -> io::Result<()> {
-    let mut buffered = io::BufWriter::new(writer);
+    let mut buffered = crate::report::ostream::ReportChunks::new(writer);
     let writer = &mut buffered;
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1411
@@ -5417,7 +5417,7 @@ pub fn write_blastn_pairwise_report<W: crate::report::ostream::ReportWrite>(
     row_masks: Option<&[super::query_anchored::HspMasks]>,
     loads: &crate::report::db_subject::HitLoads,
 ) -> io::Result<()> {
-    let mut buffered = io::BufWriter::new(writer);
+    let mut buffered = crate::report::ostream::ReportChunks::new(writer);
     let writer = &mut buffered;
 
     // The epilog with the report's last query (`query_range` is all of `queries`, or one window
@@ -6188,7 +6188,7 @@ pub fn write_tblastx_pairwise_report<W: crate::report::ostream::ReportWrite>(
     row_masks: Option<&[super::query_anchored::HspMasks]>,
     loads: &crate::report::db_subject::HitLoads,
 ) -> io::Result<()> {
-    let mut buffered = io::BufWriter::new(writer);
+    let mut buffered = crate::report::ostream::ReportChunks::new(writer);
     let writer = &mut buffered;
 
     // The epilog with the report's last query (`query_range` is all of `queries`, or one window
@@ -6498,7 +6498,7 @@ pub fn write_tblastn_pairwise_report<W: crate::report::ostream::ReportWrite>(
             "TBLASTN batch validity count mismatch",
         ));
     }
-    let mut writer = io::BufWriter::new(writer);
+    let mut writer = crate::report::ostream::ReportChunks::new(writer);
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1411
     // Each hit keeps its index in `hits` (the final result order), which identifies it
@@ -7045,9 +7045,10 @@ pub fn write_blastx_pairwise_report<W: crate::report::ostream::ReportWrite>(
     row_masks: Option<&[super::query_anchored::HspMasks]>,
     loads: &crate::report::db_subject::HitLoads,
 ) -> io::Result<()> {
-    // The report's insertions reach the stream in chunks, as in the other pairwise writers: each
-    // region change of a pairwise report is at a flush of NCBI's, which writes the chunk through.
-    let mut buffered = io::BufWriter::new(writer);
+    // The report's insertions reach the stream in `ReportChunks`' insertions, as in the other
+    // pairwise writers: each region change of a pairwise report is at a flush of NCBI's, which
+    // inserts what the chunk holds first.
+    let mut buffered = crate::report::ostream::ReportChunks::new(writer);
     let writer = &mut buffered;
     let sections = BlastxSections {
         config,

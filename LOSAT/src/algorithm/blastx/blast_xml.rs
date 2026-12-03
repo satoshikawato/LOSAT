@@ -507,8 +507,13 @@ impl crate::report::ostream::ReportWrite for HeldTarget<'_> {
         self.report.map_or(Ok(()), |report| report.ncbi_flush())
     }
 
-    fn resolve_object(&mut self, pieces: &[usize]) -> std::io::Result<()> {
-        self.report.map_or(Ok(()), |report| report.resolve(pieces))
+    fn resolve_object(
+        &mut self,
+        pieces: &[crate::report::serial::encoder::BufferPiece],
+        object: &[u8],
+    ) -> std::io::Result<()> {
+        self.report
+            .map_or(Ok(()), |report| report.resolve(pieces, object))
     }
 }
 

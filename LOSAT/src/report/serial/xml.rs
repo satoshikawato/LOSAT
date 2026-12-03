@@ -43,6 +43,7 @@ use super::encoder::{Encoder, Replaced, ReplacedChar, SerialError, StreamPositio
 use super::real::write_xml_double;
 use crate::ncbi_exception::NcbiException;
 use crate::ncbi_str::utf8::{decode_to_ascii, Utf8Error};
+use crate::utils::byte_search::count_byte;
 
 /// Whether `type_name`, the name that a writer gives `begin_sequence` or `variant`, stands for an
 /// anonymous ASN.1 type (NCBI's `GetName()` is empty for it): the typed writers pass the open
@@ -759,10 +760,7 @@ impl<'b, const OBJECT: bool> XmlEncoder<'b, OBJECT> {
             self.lines = 0;
         }
         self.lines_to = self.lines_to.min(self.out.len());
-        self.lines += self.out[self.lines_to..]
-            .iter()
-            .filter(|&&byte| byte == b'\n')
-            .count() as u64;
+        self.lines += count_byte(&self.out[self.lines_to..], b'\n') as u64;
         self.lines_to = self.out.len();
     }
 
@@ -1195,13 +1193,10 @@ impl<const OBJECT: bool> Encoder for XmlEncoder<'_, OBJECT> {
         &self.out[self.start..]
     }
 
-    fn hand_on(&mut self, sink: &mut dyn std::io::Write, count: usize) -> std::io::Result<()> {
-        let end = self.start + count;
-        sink.write_all(&self.out[self.start..end])?;
-        self.out.drain(self.start..end);
+    fn drop_held(&mut self, count: usize) {
+        self.out.drain(self.start..self.start + count);
         // `replace` counts again from the bytes held (`encoder::Traced` adds those handed on).
         (self.lines_to, self.lines) = (self.start, 0);
-        Ok(())
     }
 
     /// NCBI reference (598d8ae6): c++/src/serial/objostrxml.cpp:193-196

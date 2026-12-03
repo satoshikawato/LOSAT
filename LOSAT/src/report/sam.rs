@@ -940,7 +940,7 @@ impl SamDocument {
         } else {
             out.write_all(b"@HD\tVN:1.2\tSO:coordinate\tGO:reference\n")?;
         }
-        out.write_all(&std::mem::take(&mut self.sq))?;
+        write_lines(out, &std::mem::take(&mut self.sq))?;
         out.write_all(&self.program)?;
         if let Some(command_line) = self.command_line.as_deref() {
             out.write_all(b"\tCL:")?;
@@ -950,7 +950,7 @@ impl SamDocument {
         out.write_all(self.program_name.as_bytes())?;
         out.write_all(b"\n")?;
         for block in std::mem::take(&mut self.body.blocks) {
-            out.write_all(&block)?;
+            write_lines(out, &block)?;
         }
         self.seen.clear();
         self.seen_handles.clear();
@@ -961,6 +961,20 @@ impl SamDocument {
     pub fn has_records(&self) -> bool {
         !self.body.is_empty()
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:416-418, :437-439
+/// Inserts `lines`, whole lines, as NCBI's formatter does (`CSAM_Formatter::Flush` inserts each
+/// header line and record, then its newline), so that standard output writes them as NCBI's
+/// stream does (`report::ostream`: lines inserted at once are one write of their whole blocks
+/// where NCBI writes each block as it fills, and a long line, alone, is written as NCBI's is).
+fn write_lines(out: &mut dyn Write, lines: &[u8]) -> io::Result<()> {
+    for line in lines.split_inclusive(|&byte| byte == b'\n') {
+        let (text, newline) = line.split_at(line.len() - usize::from(line.ends_with(b"\n")));
+        out.write_all(text)?;
+        out.write_all(newline)?;
+    }
+    Ok(())
 }
 
 /// The lesser of `GetSeqStart` and `GetSeqStop` of the Seq-align's query row (row 0), in record coordinates

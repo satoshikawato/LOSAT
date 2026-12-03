@@ -7,7 +7,7 @@
   integer but whose aligned row ends at 2^31 or past is written with its true end, where NCBI
   BLAST+ reads the archive and writes the end as a negative number: the pairwise (`-outfmt` 0 to 4),
   XML and JSON (5, 13 to 16) formats change with this version, and the tabular formats (6, 7, 10)
-  already wrote the true end (a difference that no exception recorded before version 1.150). A query
+  already wrote the true end (a difference that no exception recorded before version 1.153). A query
   row that ends at 2^31 or past now ends at NCBI's negative int in `-outfmt` 6, 7 and 10, as in
   the other formats. Query positions, masks and the request are read as NCBI BLAST+ reads them.
   Searches still refuse a database sequence of 2^31 bases or more where they read its letters, and

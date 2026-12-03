@@ -734,10 +734,6 @@ pub struct ResolvedBlastpArgs {
     /// deltablast: its options (`BlastpArgs::delta`) and, once the command line has opened them,
     /// the domain database and its files (`blast_engine::delta_hooks`); `None` for the others.
     pub(crate) delta: Option<std::sync::Arc<super::blast_engine::DeltaRun>>,
-    /// deltablast's round 1 of `-subject` (`CPsiBl2Seq`): the call searches one subject of the set
-    /// and reads the statistics of the whole set: its letters and its number of sequences
-    /// (`blast_engine::psi_round::run_queries`). `None` for every other call.
-    pub(crate) whole_subject_set: Option<(i64, i32)>,
     /// deltablast `-show_domain_hits`: the report of a query's domain search (an rpsblast call of
     /// the domain database on the domain search's results) is made by deltablast's formatter,
     /// whose side this is (`blast_engine::delta_hooks::DomainFormatter`): the program the report
@@ -805,6 +801,26 @@ impl ResolvedBlastpArgs {
     /// (cited at `ResolvedBlastpArgs::old_fsc`'s resolution, `BlastpArgs::check_options`)
     pub fn has_gumbel(&self) -> bool {
         !self.ungapped && !self.old_fsc
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1486-1487
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hspstream.c:144-205
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hspstream.c:678-686
+    /// Whether the redo of the matches takes them in ascending subject OID order: the
+    /// Smith-Waterman redo of `-use_sw_tback` without composition-based statistics, whose stream
+    /// has no score sort, so that NCBI's `BlastHSPStreamClose` sorts it by OID (BLASTP's batches
+    /// and PSIBLAST's first round, `sw_c0`; PSIBLAST's PSSM rounds, `pssm_search::redo1`). With
+    /// composition-based statistics the redo takes the matches in the order of their preliminary
+    /// e-values. Without any redo (`-comp_based_stats 0` without `-use_sw_tback`) NCBI's ordinary
+    /// traceback reads the stream in OID order too, but its result does not depend on the order.
+    /// RPS-BLAST's redo reads its own lists (its engine's).
+    /// The one owner of that order: the sort of the preliminary lists, the choice of the batch
+    /// stream and the fetch notes read it.
+    pub(crate) fn sw_redo_in_oid_order(&self) -> bool {
+        self.use_sw_tback
+            && !self.ungapped
+            && self.rps_search.is_none()
+            && !self.comp_based_stats.is_enabled()
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/traceback_stage.cpp:213-224
@@ -1602,7 +1618,6 @@ impl BlastpArgs {
                 .unwrap_or(super::blast_engine::PSI_INCLUSION_ETHRESH),
             phi_report,
             phi_rounds: None,
-            whole_subject_set: None,
             domain_formatter: None,
             traceback_hitlist: 0,
             subject_taxdb_found: false,

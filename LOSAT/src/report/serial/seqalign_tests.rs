@@ -1527,12 +1527,16 @@ fn the_pieces_of_a_seq_annot_cover_it_and_both_json_models_agree() {
     ] {
         let mut bytes = Vec::new();
         assert!(super::write_query(format, &run, &query, &subjects, &hsps, &mut bytes).unwrap());
-        let pieces = super::seqalign::query_pieces(format, &run, &query, &subjects, &hsps);
+        let (pieces, object) =
+            super::seqalign::query_pieces(format, &run, &query, &subjects, &hsps);
+        // The second encoding's bytes are the document's (`Core::close_rewrite` writes them).
+        assert_eq!(object, bytes, "{format:?}");
         assert!(pieces.len() > 2, "{format:?} {}", bytes.len());
-        assert_eq!(pieces.iter().sum::<usize>(), bytes.len(), "{format:?}");
+        let sizes: Vec<usize> = pieces.iter().map(|piece| piece.size).collect();
+        assert_eq!(sizes.iter().sum::<usize>(), bytes.len(), "{format:?}");
         if format == SerialFormat::AsnText {
             // The separator after the document is a write of its own (`WriteSeparator`).
-            assert_eq!(pieces.last(), Some(&1));
+            assert_eq!(sizes.last(), Some(&1));
         }
         if format == SerialFormat::Json {
             assert_eq!(
@@ -1869,6 +1873,135 @@ fn subject_starts_past_int4_are_written_as_their_values() {
             }
         }
     }
+}
+
+/// Recording `ReportWrite` sink that captures every `write` call's length and bytes.
+#[derive(Default)]
+struct PieceSink {
+    bytes: Vec<u8>,
+    writes: Vec<usize>,
+}
+
+impl std::io::Write for PieceSink {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.bytes.extend_from_slice(buf);
+        self.writes.push(buf.len());
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl crate::report::ostream::ReportWrite for PieceSink {}
+
+// NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:880-898
+// NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:522-530
+// `write_query_to` spills large single-query Seq-annots every `FLUSH_BYTES` with exact NCBI
+// `COStreamBuffer` piece boundaries and bounded buffer memory, including when JSON throws on
+// an infinite score after earlier pieces have already spilled.
+#[test]
+fn write_query_to_spills_large_seq_annot_with_exact_pieces_and_bounded_buffer() {
+    let run = RunRecord {
+        program: Program::Blastp,
+        db_title: Some(b"a database"),
+        gapped: true,
+        program_type: None,
+    };
+    let count = 200u32;
+    let subjects: Vec<_> = (0..count)
+        .map(|i| {
+            subject(
+                SeqId::BlOrdId(crate::seqdb::Oid::of_unrestricted(i)),
+                137 + i as i32,
+            )
+        })
+        .collect();
+    let hsps: Vec<_> = (0..count)
+        .map(|i| {
+            hsp(
+                i,
+                (i as i32, i as i32),
+                (0, 0),
+                652,
+                5.30325651018409e-94,
+                255.758355778158,
+                (125, 130, 2),
+                &BP_Q1_HSP2,
+            )
+        })
+        .collect();
+    let query = query("Query_1", 140);
+
+    for format in [
+        SerialFormat::AsnText,
+        SerialFormat::AsnBinary,
+        SerialFormat::Json,
+    ] {
+        let (pieces, want_bytes) =
+            super::seqalign::query_pieces(format, &run, &query, &subjects, &hsps);
+        assert!(
+            want_bytes.len() > crate::report::archive::writer::FLUSH_BYTES * 2,
+            "{format:?}: output {} too small to spill",
+            want_bytes.len()
+        );
+        let want_sizes: Vec<usize> = pieces.iter().map(|p| p.size).collect();
+        let mut buf = Vec::new();
+        let mut sink = PieceSink::default();
+        let mut diag = Vec::new();
+        super::seqalign::write_query_to(
+            format, &run, "blastp", &query, &subjects, &hsps, &mut buf, &mut sink, &mut diag,
+        )
+        .unwrap();
+        assert!(diag.is_empty(), "{format:?}: unexpected diagnostics");
+        assert_eq!(sink.bytes, want_bytes, "{format:?}: bytes differ");
+        assert_eq!(sink.writes, want_sizes, "{format:?}: write pieces differ");
+        assert!(
+            buf.capacity() < want_bytes.len(),
+            "{format:?}: buf capacity {} was not bounded below output {}",
+            buf.capacity(),
+            want_bytes.len()
+        );
+    }
+
+    // JSON throw (infinite bit score) on a late HSP after earlier pieces have spilled.
+    let mut inf_hsps = hsps;
+    inf_hsps.last_mut().unwrap().bit_score = f64::INFINITY;
+    let (pieces, want_bytes) =
+        super::seqalign::query_pieces(SerialFormat::Json, &run, &query, &subjects, &inf_hsps);
+    let mut want_sizes: Vec<usize> = pieces.iter().map(|p| p.size).collect();
+    let covered: usize = want_sizes.iter().sum();
+    if covered < want_bytes.len() {
+        want_sizes.push(want_bytes.len() - covered);
+    }
+    let mut buf = Vec::new();
+    let mut sink = PieceSink::default();
+    let mut diag = Vec::new();
+    let err = super::seqalign::write_query_to(
+        SerialFormat::Json,
+        &run,
+        "blastp",
+        &query,
+        &subjects,
+        &inf_hsps,
+        &mut buf,
+        &mut sink,
+        &mut diag,
+    )
+    .unwrap_err();
+    assert!(
+        err.to_string().contains("inf") || !diag.is_empty(),
+        "expected JSON throw diagnostic, got err={err}"
+    );
+    assert_eq!(sink.bytes, want_bytes, "json throw bytes differ");
+    assert_eq!(sink.writes, want_sizes, "json throw write pieces differ");
+    assert!(
+        buf.capacity() < want_bytes.len(),
+        "json throw buf capacity {} was not bounded below output {}",
+        buf.capacity(),
+        want_bytes.len()
+    );
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_align_mapper_base.cpp:453-478 (cited at

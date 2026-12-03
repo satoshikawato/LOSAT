@@ -45,7 +45,6 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::report::diag_log::{DiagLog, Message, ERROR, WARNING};
-use crate::report::serial::encoder::Stream;
 use crate::stats::tables::KarlinParams;
 use options::OptionInputs;
 
@@ -127,30 +126,6 @@ impl ArchiveEncoding {
     pub fn from_env() -> Self {
         Self::of(std::env::var_os("ARCHIVE_FORMAT").as_deref())
     }
-
-    /// Whether this encoding's stream writes `text` into a VisibleString of the archive without
-    /// replacing a byte by `#` with NCBI's post 803.7 (`encoder::ReplacedChar`): the stream's own
-    /// rule (`serial::encoder::Stream::replaces`). Text and binary replace any byte outside
-    /// `0x20..=0x7E` (`GoodVisibleChar`). XML: the archive's stream has no encoding, so it writes
-    /// every other byte as it is (TAB, LF and CR as character references) and replaces
-    /// `0x01..=0x1F` without those three (`x_VerifyChar`, `BAD_CHAR`; objostrxml.cpp:548-565).
-    /// `Nothing` writes no archive; it reads the text rule.
-    pub fn writes_text(self, text: &[u8]) -> bool {
-        let stream = match self {
-            ArchiveEncoding::Xml => Stream::Xml,
-            ArchiveEncoding::Binary => Stream::AsnBinary,
-            ArchiveEncoding::Text | ArchiveEncoding::Nothing => Stream::AsnText,
-        };
-        !text.iter().any(|&byte| stream.replaces(byte))
-    }
-
-    /// Whether the string values of `params` are written as they are (`writes_text`).
-    pub fn writes_params(self, params: &[options::Param]) -> bool {
-        params.iter().all(|param| match &param.value {
-            options::ParamValue::Str(value) => self.writes_text(value),
-            _ => true,
-        })
-    }
 }
 
 /// Whether NCBI's `PrintErrorArchive` writes the error archive for this `-outfmt` text.
@@ -210,16 +185,6 @@ impl ArchiveRequest {
             database: database.map(<[u8]>::to_vec),
             step_number,
         }
-    }
-
-    /// Whether `encoding` writes the strings that the request copies from the command line as
-    /// they are (`ArchiveEncoding::writes_text`): the `-db` name and the string options (the
-    /// `-window_masker_db` path, the `-index_name`, the matrix name).
-    pub(crate) fn written_as_is(&self, encoding: ArchiveEncoding) -> bool {
-        self.database
-            .as_deref()
-            .is_none_or(|name| encoding.writes_text(name))
-            && encoding.writes_params(&self.algorithm)
     }
 }
 
@@ -746,96 +711,6 @@ pub(crate) fn post_replaced(
     Ok(())
 }
 
-/// An encoder that writes nothing and finds whether `encoding` writes every VisibleString it is
-/// given as it is (`ArchiveEncoding::writes_text`): the Seq-ids of a record are checked with the
-/// writer that writes them (`report::seqid::SeqId::write`).
-struct StringsAsIs {
-    encoding: ArchiveEncoding,
-    as_is: bool,
-}
-
-impl StringsAsIs {
-    fn new(encoding: ArchiveEncoding) -> Self {
-        Self {
-            encoding,
-            as_is: true,
-        }
-    }
-}
-
-impl crate::report::serial::encoder::Encoder for StringsAsIs {
-    fn begin_document(&mut self, _: &str) {}
-    fn end_document(&mut self) {}
-    fn begin_sequence(&mut self, _: &str) {}
-    fn end_sequence(&mut self) {}
-    fn member(&mut self, _: &str, _: u8) {}
-    fn end_member(&mut self) {}
-    fn begin_list(&mut self, _: bool) {}
-    fn element(&mut self) {}
-    fn end_list(&mut self) {}
-    fn variant(&mut self, _: &str, _: &str, _: u8) {}
-    fn end_variant(&mut self) {}
-    fn int(&mut self, _: i32) {}
-    fn big_int(&mut self, _: i64) {}
-    fn enumerated(&mut self, _: &str, _: i32) {}
-    fn named_int(&mut self, _: &str, _: i32) {}
-    fn boolean(&mut self, _: bool) {}
-    fn visible_str(&mut self, value: &[u8]) {
-        self.as_is &= self.encoding.writes_text(value);
-    }
-    fn real(&mut self, _: f64) {}
-    fn octets(&mut self, _: &[u8]) {}
-    fn null(&mut self) {}
-    fn null_element(&mut self, _: &str) {}
-    /// NCBI's XML stream checks a UTF8String's bytes as a VisibleString's
-    /// (`XmlEncoder::utf8_str`); ASN.1 text writes them as they are.
-    fn utf8_str(&mut self, value: &[u8]) {
-        if self.encoding == ArchiveEncoding::Xml {
-            self.as_is &= self.encoding.writes_text(value);
-        }
-    }
-    /// The archive's stream copies a buffer of its format (its strings are written as they were
-    /// read) and writes a buffer of another format by its values, whose strings are checked.
-    fn data_format(&self) -> Option<crate::report::serial::asn_input::Encoding> {
-        self.encoding.data_format()
-    }
-    fn delayed(&mut self, _: &[u8]) {}
-    fn unread_delayed(&mut self) {}
-    /// Written through `Traced`, which throws where NCBI's stream does.
-    fn delayed_read_failed(&mut self, _: &crate::report::serial::encoder::DelayedReadError) {
-        self.as_is = false;
-    }
-    /// A delayed member whose read posts replaced bytes: written through `Traced`, which posts
-    /// them.
-    fn delayed_posts(&mut self, _: &[crate::report::serial::encoder::ReplacedChar]) {
-        self.as_is = false;
-    }
-    fn error(&self) -> Option<crate::report::serial::encoder::SerialError> {
-        None
-    }
-}
-
-/// Whether `encoding` writes the strings of the PSSM `pssm` (a request's `queries pssm`) as they
-/// are: its VisibleStrings, and in XML its UTF8Strings.
-pub(crate) fn pssm_written_as_is(
-    encoding: ArchiveEncoding,
-    pssm: &crate::report::serial::pssm::PssmWithParameters,
-) -> bool {
-    let mut check = StringsAsIs::new(encoding);
-    crate::report::serial::pssm::write_value(&mut check, pssm);
-    check.as_is
-}
-
-/// Whether `encoding` writes the strings of the Seq-id `id` as they are.
-pub(crate) fn seq_id_written_as_is(
-    encoding: ArchiveEncoding,
-    id: crate::report::seqid::SeqId<'_>,
-) -> bool {
-    let mut check = StringsAsIs::new(encoding);
-    id.write(&mut check);
-    check.as_is
-}
-
 /// An encoder that writes nothing and finds the first value of a PSSM file's members (the values
 /// of the generic reader, `report::serial::asn_types::write`) that LOSAT's stream of the archive
 /// in `encoding` does not write as NCBI's does yet: a member that the reader kept in a delay
@@ -847,20 +722,17 @@ pub(crate) fn seq_id_written_as_is(
 /// `CSerialException` (`Encoder::delayed_read_failed`; none of LOSAT's inputs reaches these). A
 /// read that fails is written through `Traced`, which ends with NCBI's exception after the part
 /// of the archive that NCBI's buffer had written (`encoder::Thrown::DelayedRead`, line RG-F3 item
-/// O-2). A read that posts a replaced byte is written: through `Traced`
-/// (`pssm_written_as_is`), which posts it where NCBI does, while it writes the archive, so the
+/// O-2). A read that posts a replaced byte is written: through `Traced`, which posts it where NCBI does, while it writes the archive, so the
 /// archive's messages do not hold it (line RG-F3, PR 2: probe AR dlpost). A buffer of the
 /// stream's own format is copied (`Encoder::delayed`); the other values are written as NCBI
 /// writes them (line RG-F3, PR 2: the XML stream's anonymous SEQUENCE and CHOICE, NULL and
 /// UTF8String, the binary stream's UTF8String and its NaN and infinite REALs; line PS item
-/// PS15b-1's probe XA, 2026-11-23). It also finds a list element stated as `NULL`
-/// (`Encoder::null_element`, `pssm_holds_null_element`), where every stream of NCBI's throws in
-/// the middle of the archive, as LOSAT's does through `Traced` (`encoder::NullElement`,
-/// `writer::write_archive`).
+/// PS15b-1's probe XA, 2026-11-23). A list element stated as `NULL` is no gap: every stream of
+/// NCBI's throws there in the middle of the archive, as LOSAT's does through `Traced`
+/// (`encoder::NullElement`, `writer::write_archive`).
 struct PssmGaps {
     encoding: ArchiveEncoding,
     gap: Option<PssmGap>,
-    null_element: bool,
 }
 
 /// What an archive's stream does not write yet of a PSSM file's members (`pssm_unwritten`).
@@ -906,11 +778,8 @@ impl crate::report::serial::encoder::Encoder for PssmGaps {
     fn real(&mut self, _: f64) {}
     fn octets(&mut self, _: &[u8]) {}
     fn null(&mut self) {}
-    /// A list element stated as `NULL`: every stream of NCBI's throws there in the middle of the
-    /// archive, as LOSAT's does through `Traced` (`encoder::NullElement`).
-    fn null_element(&mut self, _: &str) {
-        self.null_element = true;
-    }
+    /// A list element stated as `NULL` is no gap (`PssmGaps`).
+    fn null_element(&mut self, _: &str) {}
     fn utf8_str(&mut self, _: &[u8]) {}
     fn delayed(&mut self, _: &[u8]) {}
     fn unread_delayed(&mut self) {
@@ -931,7 +800,7 @@ impl crate::report::serial::encoder::Encoder for PssmGaps {
             self.unread_delayed();
         }
     }
-    /// Written through `Traced` (`pssm_written_as_is`).
+    /// Written through `Traced`, which posts them.
     fn delayed_posts(&mut self, _: &[crate::report::serial::encoder::ReplacedChar]) {}
     fn error(&self) -> Option<crate::report::serial::encoder::SerialError> {
         None
@@ -949,24 +818,9 @@ pub(crate) fn pssm_unwritten(
     let mut check = PssmGaps {
         encoding,
         gap: None,
-        null_element: false,
     };
     crate::report::serial::pssm::write_value(&mut check, pssm);
     check.gap
-}
-
-/// Whether `pssm` holds a list element stated as `NULL` (`PssmGaps::null_element`), where the
-/// archive's stream throws (`writer::RequestInputs::written_as_is`).
-pub(crate) fn pssm_holds_null_element(
-    pssm: &crate::report::serial::pssm::PssmWithParameters,
-) -> bool {
-    let mut check = PssmGaps {
-        encoding: ArchiveEncoding::Nothing,
-        gap: None,
-        null_element: false,
-    };
-    crate::report::serial::pssm::write_value(&mut check, pssm);
-    check.null_element
 }
 
 /// The error lines of a run that stopped with `error`, when NCBI writes an error archive for

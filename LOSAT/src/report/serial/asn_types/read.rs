@@ -2149,7 +2149,7 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
     /// `ReadStd` of an INTEGER of storage `storage` in NCBI's 32/64-bit storage (`Int4`, `Uint4`,
     /// `Int8`, `Int2`). Widened subject-row positions of a BLAST archive's results are handled by
     /// [`position_integers`](Self::position_integers) and
-    /// [`read_archive_position_value`](Self::read_archive_position_value).
+    /// [`integer_value`](Self::integer_value).
     #[inline(always)]
     pub(super) fn read_integer(&mut self, storage: Storage) -> R<i64> {
         let value = match storage {

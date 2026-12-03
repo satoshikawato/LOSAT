@@ -2290,10 +2290,18 @@ pub(super) fn run_query_batches(
                     let x_cap =
                         super::search::x_bx_mem::flow_unit_cap(pool, options, search_subjects);
                     // The places (`XUnit::places`) scanning at a time: K with the cap, else the
-                    // threads, at one place a thread.
+                    // threads, at one place a thread. Without the cap, `max_live` is bounded by
+                    // `x_wave - pool.threads()` (the read-ahead window minus the lookahead tail)
+                    // so a multi-unit reader batch does not flood the pool deque ahead of
+                    // in-order writing.
                     let (x_bound, x_lookahead, x_max_live, x_max_places) = match x_cap {
                         Some(k) => (super::search::x_bx_mem::flow_bound(k), 1, k, k),
-                        None => (x_wave, pool.threads(), usize::MAX, pool.threads()),
+                        None => (
+                            x_wave,
+                            pool.threads(),
+                            x_wave - pool.threads(),
+                            pool.threads(),
+                        ),
                     };
                     let x_ahead =
                         x_cap.is_some() && super::search::x_bx_mem::prepares_batches_ahead();
@@ -3213,7 +3221,7 @@ fn x_flow(
                         held.live += 1;
                         let places = held.batches.front().map_or(1, |(_, unit)| unit.places);
                         held.places += places;
-                        let alone = held.ended;
+                        let alone = held.ended && held.batches.len() <= self.lookahead;
                         held.batches
                             .pop_front()
                             .map(|(index, unit)| (index, unit, alone))
@@ -3520,12 +3528,15 @@ fn x_flow(
             if reader.in_place() && state.unwritten < bound {
                 continue;
             }
-            // While the reader reads on below the bound (it may wait on its input), this thread
-            // sleeps until its next event, the reader's next batch or a search's result, and runs
-            // no search: a search run here would leave the batches read meanwhile unqueued, and
-            // the other threads without them, until it ended. At the bound, and once the reading
-            // has ended, it helps the pool.
-            if reader.pending(state.unwritten) {
+            // While the reader reads on below the bound and the reading has not ended, if fewer
+            // than `lookahead` searches are live (startup or a slow input), this thread sleeps
+            // until its next event so incoming batches are queued at once for the other threads.
+            // Once enough searches are live, at the bound, or once the input's end has been seen,
+            // it helps the pool.
+            if reader.pending(state.unwritten) && {
+                let held = launch.held();
+                !held.ended && held.live < lookahead.max(1)
+            } {
                 got = receiver.recv().ok();
                 continue;
             }

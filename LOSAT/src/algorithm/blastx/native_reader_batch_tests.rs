@@ -568,6 +568,7 @@ fn run_recorded_flow(
     threads: usize,
     bound: usize,
     lookahead: usize,
+    max_live: usize,
     reader: ScriptedBatches,
     started: &StartedLog,
     after_start: &(dyn Fn(&str, &StartedLog) + Sync),
@@ -591,7 +592,7 @@ fn run_recorded_flow(
         x_flow(
             bound,
             lookahead,
-            usize::MAX,
+            max_live,
             threads,
             None,
             QueryReader::Input(Box::new(reader)),
@@ -613,11 +614,11 @@ fn run_recorded_flow(
 
 /// Only the final `lookahead` units of a multi-unit last reader batch are searched alone: the
 /// earlier units of the same batch have at least `lookahead` followers and are spawned normally
-/// before `held.ended` is set at the end of the batch.
+/// before `held.ended` is set at the end of the batch, including when `max_live` holds them back.
 #[test]
 fn only_the_last_lookahead_units_of_a_multi_unit_last_batch_are_searched_alone() {
     let reader = ScriptedBatches::new(vec![numbered_records(0..6)], None);
-    let recorded = run_recorded_flow(2, 16, 2, reader, &StartedLog::default(), &|_, _| {});
+    let recorded = run_recorded_flow(2, 16, 2, 2, reader, &StartedLog::default(), &|_, _| {});
     assert_eq!(
         recorded,
         [
@@ -644,7 +645,7 @@ fn an_idle_flow_spawns_only_the_first_held_unit_alone() {
     );
     // Keep unit 0 live until unit 1 starts so unit 1 is released by the follower batch's lookahead
     // rather than a second idle trigger after unit 0 finishes.
-    let recorded = run_recorded_flow(3, 8, 2, reader, &started, &|id, log| {
+    let recorded = run_recorded_flow(3, 8, 2, usize::MAX, reader, &started, &|id, log| {
         if id == "0" {
             wait_started(
                 log,

@@ -361,11 +361,21 @@ pub trait TaxSubjects {
         true
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:996-1034
     /// Whether the walk of the definition lines of `subject` meets a line without a Seq-id
     /// (`ParsedSubject::tax_walk_meets_lineless_line`): NCBI reads the subject again at its next
     /// HSP (`organism_report`).
     fn meets_lineless_line(&self, _subject: usize) -> bool {
         false
+    }
+
+    /// Whether any subject in this table may satisfy `meets_lineless_line`.
+    ///
+    /// Defaults to `true` so implementations that only override `meets_lineless_line` stay
+    /// accurate; `SubjectTable` overrides this to avoid a per-HSP virtual call when no subject
+    /// has a definition line without a Seq-id.
+    fn may_have_lineless_line(&self) -> bool {
+        true
     }
 }
 
@@ -404,6 +414,10 @@ impl TaxSubjects for SeenSubjects<'_> {
 
     fn meets_lineless_line(&self, subject: usize) -> bool {
         self.inner.meets_lineless_line(subject) && (self.seen)(subject).is_none()
+    }
+
+    fn may_have_lineless_line(&self) -> bool {
+        self.inner.may_have_lineless_line()
     }
 }
 
@@ -532,6 +546,9 @@ pub struct SubjectTable<'p> {
     /// Whether every load of a database sequence that looks a positive taxid up throws
     /// (`with_loads_that_throw`).
     taxid_loads_throw: bool,
+    /// Whether any subject in `subjects` has a parsed walk that meets a definition line without a
+    /// Seq-id (`ParsedSubject::tax_walk_meets_lineless_line`).
+    any_lineless: bool,
     parsed: &'p [Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
     /// What the reports load of each subject (`db_subject::HitLoads`; `None`: every subject).
     loads: Option<&'p crate::report::db_subject::HitLoads>,
@@ -553,6 +570,7 @@ impl<'p> SubjectTable<'p> {
     ) -> Self {
         let mut subjects = std::collections::HashMap::new();
         let mut taxid_loads = std::collections::HashSet::new();
+        let mut any_lineless = false;
         for hsp in queries.iter().flat_map(|query| query.hsps.iter().flatten()) {
             subjects.entry(hsp.subject).or_insert_with(|| {
                 let source = TaxSource {
@@ -562,6 +580,11 @@ impl<'p> SubjectTable<'p> {
                 if source.looks_taxid_up() {
                     taxid_loads.insert(hsp.subject);
                 }
+                if source.parsed.is_some_and(
+                    crate::report::db_subject::ParsedSubject::tax_walk_meets_lineless_line,
+                ) {
+                    any_lineless = true;
+                }
                 (source.deflines(protein), source.name())
             });
         }
@@ -569,6 +592,7 @@ impl<'p> SubjectTable<'p> {
             subjects,
             taxid_loads,
             taxid_loads_throw: false,
+            any_lineless,
             parsed,
             loads,
             program: program.to_owned(),
@@ -634,6 +658,10 @@ impl TaxSubjects for SubjectTable<'_> {
     fn meets_lineless_line(&self, subject: usize) -> bool {
         self.parsed(subject)
             .is_some_and(crate::report::db_subject::ParsedSubject::tax_walk_meets_lineless_line)
+    }
+
+    fn may_have_lineless_line(&self) -> bool {
+        self.any_lineless
     }
 }
 
@@ -1140,22 +1168,11 @@ impl TaxReport {
             }
             diagnostics.flush()?;
         }
-        let write_lookup = |taxid: i32,
-                            out: &mut crate::cli::NcbiOstream<'_>,
-                            diagnostics: &mut dyn Write|
-         -> Result<()> {
-            let text = lookups.messages(taxid, !self.wrote_first.replace(true));
-            if !text.is_empty() {
-                out.flush()?;
-                diagnostics.write_all(&text)?;
-                diagnostics.flush()?;
-            }
-            Ok(())
-        };
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:997-1019
         if reads.is_none() && titles.is_none() {
             for step in steps {
                 if let Step::LookUp(taxid) = *step {
-                    write_lookup(taxid, out, diagnostics)?;
+                    self.write_lookup(taxid, out, diagnostics)?;
                 }
             }
         } else {
@@ -1174,7 +1191,7 @@ impl TaxReport {
                             }
                         }
                     }
-                    Step::LookUp(taxid) => write_lookup(taxid, out, diagnostics)?,
+                    Step::LookUp(taxid) => self.write_lookup(taxid, out, diagnostics)?,
                 }
             }
         }
@@ -1183,6 +1200,27 @@ impl TaxReport {
             Ending::Report(text) => Ok(text.insert_into(out)?),
             &Ending::Throws(at) => Err(TaxReportStop { query: q_idx, at }.into()),
         }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:997-1019
+    /// Writes the taxonomy-lookup diagnostics for `taxid` inline in both step-loop arms so the
+    /// default path pays no per-lookup closure call overhead.
+    #[inline(always)]
+    fn write_lookup(
+        &self,
+        taxid: i32,
+        out: &mut crate::cli::NcbiOstream<'_>,
+        diagnostics: &mut dyn Write,
+    ) -> Result<()> {
+        let text = self
+            .lookups
+            .messages(taxid, !self.wrote_first.replace(true));
+        if !text.is_empty() {
+            out.flush()?;
+            diagnostics.write_all(&text)?;
+            diagnostics.flush()?;
+        }
+        Ok(())
     }
 }
 
@@ -1304,6 +1342,7 @@ fn organism_report(
     let mut group_of: std::collections::HashMap<i32, usize> = Default::default();
     let mut steps = Vec::new();
     let mut previous: Option<usize> = None;
+    let may_have_lineless = subjects.may_have_lineless_line();
     // The subject whose walk met a line without a Seq-id (`TaxSubjects::meets_lineless_line`) at
     // the HSP before: NCBI's `catch` leaves `previous` as it was and reads the subject again.
     let mut shown: Option<usize> = None;
@@ -1321,11 +1360,16 @@ fn organism_report(
         if subjects.throws(hsp.subject) {
             continue;
         }
-        if shown.is_some_and(|shown| subjects.same(shown, hsp.subject)) {
-            read_again(subjects, hsp.subject, &mut steps);
-            continue;
+        if let Some(shown_subject) = shown {
+            if subjects.same(shown_subject, hsp.subject) {
+                read_again(subjects, hsp.subject, &mut steps);
+                continue;
+            }
+            shown = None;
         }
-        shown = None;
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:956-957
+        let evalue: std::rc::Rc<[u8]> = format_evalue_ncbi(hsp.evalue).into_bytes().into();
+        let bit_score: std::rc::Rc<[u8]> = format_bitscore_ncbi(hsp.bit_score).into_bytes().into();
         let loads = subjects.loads(hsp.subject);
         let deflines = subjects.deflines(hsp.subject);
         if loads {
@@ -1344,9 +1388,6 @@ fn organism_report(
                 title_again,
             });
         }
-        // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:956-957
-        let evalue: std::rc::Rc<[u8]> = format_evalue_ncbi(hsp.evalue).into_bytes().into();
-        let bit_score: std::rc::Rc<[u8]> = format_bitscore_ncbi(hsp.bit_score).into_bytes().into();
         let mut threw = false;
         for defline in deflines {
             // The title, or the refusal of a title that the report shows.
@@ -1399,7 +1440,7 @@ fn organism_report(
             });
         }
         if !threw {
-            if subjects.meets_lineless_line(hsp.subject) {
+            if may_have_lineless && subjects.meets_lineless_line(hsp.subject) {
                 shown = Some(hsp.subject);
             } else {
                 previous = Some(hsp.subject);

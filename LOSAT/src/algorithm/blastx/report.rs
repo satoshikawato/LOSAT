@@ -209,16 +209,16 @@ fn display_alignment(
     // `seq_range::record_frame`).
     // A query whose ids repeat an earlier record's: in the length of that record, whose Bioseq
     // NCBI's scope finds (`FastaRecord::bioseq_length`).
-    let (frame, query_offset) = match query_record.display_place() {
-        None => (raw.frame, 0),
-        Some((offset, record_length)) => (
-            crate::blastinput::seq_range::record_frame(
-                raw.frame > 0,
-                (qstart - 1) as usize + offset,
-                record_length,
-            ) as i8,
-            offset as i32,
-        ),
+    let query_place = query_record.placement();
+    let record_length = query_record.bioseq_length_with(query_place.length);
+    let frame = if query_place.offset == 0 && record_length == query_length {
+        raw.frame
+    } else {
+        crate::blastinput::seq_range::record_frame(
+            raw.frame > 0,
+            (qstart - 1) as usize + query_place.offset,
+            record_length,
+        ) as i8
     };
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3563-3581
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1003-1022 (its
@@ -241,6 +241,7 @@ fn display_alignment(
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1520-1534
     // The coordinates of records cut to `-query_loc` / `-subject_loc` move into the records by the
     // starts of their intervals (the subject's alike, `s_RemapToSubjectLoc`).
+    let query_offset = query_place.offset as i32;
     let subject_offset = subject.placement().offset as i32;
     Ok((
         DisplayAlignment {
@@ -1122,9 +1123,7 @@ pub(super) fn pairwise_hits(
         for (qidx, lists) in batch.queries.iter().enumerate() {
             let absolute = batch.query_ordinal + qidx;
             let query = &queries[absolute];
-            let query_bioseq_length = query
-                .display_place()
-                .map_or(query.sequence.len(), |(_, length)| length);
+            let query_bioseq_length = query.bioseq_length();
             // The query's masks (as the query-anchored reports read them), by frame.
             let query_masks = if lists.is_empty() {
                 Vec::new()

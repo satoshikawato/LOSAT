@@ -356,26 +356,6 @@ impl FastaRecord {
         }
     }
 
-    /// For a record cut to `-query_loc` or repeating an earlier record's ids, returns
-    /// `Some((offset, bioseq_length))`; returns `None` for the default whole-record case so
-    /// `display_alignment` skips frame remapping and offset adjustment in two pointer checks.
-    #[inline]
-    pub(crate) fn display_place(&self) -> Option<(usize, usize)> {
-        if self.source.is_none() && self.around.is_none() {
-            return None;
-        }
-        self.display_place_cold()
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn display_place_cold(&self) -> Option<(usize, usize)> {
-        let place = self.placement();
-        let record_length = self.bioseq_length_with(place.length);
-        (place.offset != 0 || record_length != self.sequence.len())
-            .then_some((place.offset, record_length))
-    }
-
     /// The record's lower-case runs `[left, right]` in the whole record: those of its whole
     /// letters where it keeps them, else its masks moved from the searched letters into the
     /// record (a record cut without its whole letters has no lower-case letter just before its

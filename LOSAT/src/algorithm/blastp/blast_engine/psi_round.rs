@@ -15,9 +15,8 @@
 //! their prefetch, their reports: `search_delta_batch`, as `CDeltaBlast::Run` searches the whole
 //! batch before its reports). The outfmt 0 to 4 prolog and outfmt 20's line of the field names are
 //! the driver's, before the first batch and so before a PSSM query's request and files
-//! (`write_pairwise_prologs`); the prologs that come with the first report come with the first call
-//! (`x_prolog`), except a PSSM query's start of the XML2 and JSON documents, which the driver
-//! writes before the query's request (`start_round_documents`); every call writes no epilog, which
+//! (`write_pairwise_prologs`); so is the start of the XML2 and JSON documents, before the query
+//! loop (`start_round_documents`: no call writes a prolog); every call writes no epilog, which
 //! the driver writes after the last query (outfmt 7's count is that of the rounds). The PSSM files
 //! are written between the calls, where NCBI writes them, after the report of the round before
 //! (with `-in_pssm` the input PSSM before round 1, `algorithm::psiblast::in_pssm_files`).
@@ -202,7 +201,7 @@ pub(super) fn search_rounds(
 }
 
 /// The start of the XML2 and JSON documents of the run's formats (`PrintProlog`, cited at
-/// `run_queries`), where the driver writes it before the first call: once, through the documents
+/// `run_queries`), which the driver writes before its query loop: once, through the documents
 /// that the rounds' calls continue (`Xml2Carries::start`), so that no call writes it again; then
 /// flushed, as the first report's start is.
 fn start_round_documents(
@@ -256,6 +255,48 @@ fn app_mode(mode: BlastpCompositionMode) -> CompositionMode {
         BlastpCompositionMode::CompositionBasedStats => CompositionMode::CompositionBasedStats,
         BlastpCompositionMode::CompositionMatrixAdjust => CompositionMode::CompositionMatrixAdjust,
         BlastpCompositionMode::ForceFullMatrixAdjust => CompositionMode::CompoForceFullMatrixAdjust,
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:213-229
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2525-2557
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/objmgr_query_data.cpp:375-380
+/// NCBI's second `SetOptions` of a PHI-BLAST search with rounds (`PhiRounds`), for the query of
+/// batch `batch`, after its reader's messages `reader_warnings` and its search strategy request
+/// (written before), and after the start of the XML2 and JSON documents (`run_queries`, before its
+/// query loop): the reader's messages and the posts of the bytes replaced in the request come
+/// first (round 1's call writes neither then); then the handlers' writes again (the database
+/// handler's each as its kind: its standard error lines stay out of the archive,
+/// `DiagnosticWrites::write_again`), and the options' error. A `-subject` set never gets here: its
+/// batches fail first (`PsiblastPhi::SubjectRounds`). NCBI crashes
+/// at the second query's (probes `q.tk_tk.it3.*`, `fi.export.tktk.it3`: SIGSEGV after the second
+/// request is written, before its posts): LOSAT refuses it there (DESIGN_ps8 §3.2).
+#[cold]
+#[inline(never)]
+fn phi_second_set_options(
+    args: &ResolvedBlastpArgs,
+    rounds: &crate::algorithm::blastp::args::PhiRounds,
+    batch: usize,
+    reader_warnings: &[u8],
+    outputs: &mut ReportOutputs<'_>,
+) -> Result<()> {
+    if batch > 0 {
+        bail!(
+            "a -phi_pattern search of two or more queries with -num_iterations other than 1 (NCBI BLAST+ 2.17.0 crashes at the second query) is not supported by LOSAT's PSIBLAST"
+        );
+    }
+    outputs.diagnostics.write_all(reader_warnings)?;
+    super::write_request_posts(args, &mut *outputs.diagnostics)?;
+    rounds
+        .db_handler
+        .write_again(&mut crate::report::archive::RunDiagnostics::new(
+            &mut *outputs.diagnostics,
+            args.archive.as_ref(),
+        ))?;
+    outputs.diagnostics.write_all(&rounds.posts)?;
+    match &rounds.later {
+        Ok(_) => Ok(()),
+        Err(error) => Err(error.to_error()),
     }
 }
 
@@ -568,6 +609,7 @@ impl<'s> RoundResults<'s> {
 /// is not the round's first result of the batch (`PsiRoundIo::extra_result`), `cdd_query`
 /// deltablast's query of its PSSM's Bioseq, `first_round_ancillary` round 1's ancillary data from
 /// round 2 on.
+#[allow(clippy::too_many_arguments)]
 fn round_io(
     args: &ResolvedBlastpArgs,
     plan: &PsiRoundPlan,
@@ -576,6 +618,7 @@ fn round_io(
     extra_result: bool,
     cdd_query: Option<&FastaRecord>,
     first_round_ancillary: Option<PssmAncillary>,
+    phi_handle: Option<crate::report::archive::SearchedContext0>,
 ) -> PsiRoundIo {
     PsiRoundIo {
         state: state.clone(),
@@ -590,6 +633,7 @@ fn round_io(
         extra_result,
         pssm_letters: cdd_query.map(|query| query.seq().to_vec()),
         first_round_ancillary,
+        phi_handle,
         outcome: std::sync::Mutex::new(None),
     }
 }
@@ -597,16 +641,15 @@ fn round_io(
 /// What a round's call of the searched query `query` reports besides its search
 /// (`BlastpReports`): the reader's messages before its report (`reader_warnings`), the result sets
 /// formatted before it (`calls`, NCBI's `m_QueriesFormatted`: BLAST XML numbers each round's
-/// `Iteration` after them and writes its header with the first), whether its outfmt 0 report starts
-/// with the prolog (`prolog`), its round (`io`), the query records in NCBI's scope for the
-/// batch (`scope_records`), and the XML2 and JSON documents of the run's formats that every round's
-/// call continues (`xml2_carries`, `run_queries`' one per run; `None` for deltablast's batch,
-/// whose outfmt 13 to 16 LOSAT refuses, `psiblast::args::writes_outfmt`).
+/// `Iteration` after them and writes its header with the first), its round (`io`), the query
+/// records in NCBI's scope for the batch (`scope_records`), and the XML2 and JSON documents of the
+/// run's formats that every round's call continues (`xml2_carries`, `run_queries`' one per run,
+/// which starts them before its query loop, so no call writes a prolog; `None` for deltablast's
+/// batch, whose outfmt 13 to 16 LOSAT refuses, `psiblast::args::writes_outfmt`).
 #[allow(clippy::too_many_arguments)]
 fn round_reports<'r>(
     reader_warnings: &'r [Vec<u8>],
     calls: usize,
-    prolog: bool,
     io: &'r PsiRoundIo,
     batches: &'r QueryBatches,
     query: usize,
@@ -618,7 +661,7 @@ fn round_reports<'r>(
         reader_warnings,
         identity_warned: 0,
         epilog: false,
-        x_prolog: prolog,
+        x_prolog: false,
         x_queries_before: calls,
         xml2_carries,
         last_call: false,
@@ -639,23 +682,18 @@ fn round_reports<'r>(
 
 /// The error of a failed round's call (`error`), with what NCBI writes before it. A header file
 /// that NCBI cannot read fails the round whose results reach it first, at its prefetch, after the
-/// reports of the rounds before (`search`'s rule for the batches): psiblast writes the start of the
-/// XML2 and JSON documents if nothing wrote it (`prolog`: no call reported before the failed one,
-/// and the driver wrote no start before a PSSM query's request, `start_round_documents`), and the
-/// reader's messages of a batch whose first round fails (`reader_warnings`, with NCBI's posts of
-/// the bytes replaced in the query's request, which round 1's report did not place); deltablast
-/// wrote both at the start of its batch. Then NCBI's warning of its first read of a UTF8String
-/// header, where the round's Seq-aligns made it before the failure (once per run: a round before
-/// posted its own).
-#[allow(clippy::too_many_arguments)]
+/// reports of the rounds before (`search`'s rule for the batches), after the start of the XML2 and
+/// JSON documents (`run_queries` wrote it before its query loop): psiblast writes the reader's
+/// messages of a batch whose first round fails (`reader_warnings`, with NCBI's posts of the bytes
+/// replaced in the query's request, which round 1's report did not place); deltablast wrote them
+/// at the start of its batch. Then NCBI's warning of its first read of a UTF8String header, where
+/// the round's Seq-aligns made it before the failure (once per run: a round before posted its own).
 fn round_call_error(
     error: anyhow::Error,
     args: &ResolvedBlastpArgs,
-    prolog: bool,
     round: u32,
     reader_warnings: &[u8],
     subject_source: BlastpSubjectSource<'_>,
-    subject_label: &str,
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<anyhow::Error> {
     let failure = match error.downcast::<ErrorAfterBatchReports>() {
@@ -663,10 +701,7 @@ fn round_call_error(
         Err(error) => return Ok(error),
     };
     let delta = args.delta.is_some();
-    if prolog {
-        write_pairwise_prologs(args, subject_source, subject_label, outputs, false)?;
-    }
-    if round == 1 && !delta {
+    if round == 1 && !delta && args.phi_rounds.is_none() {
         outputs.diagnostics.write_all(reader_warnings)?;
         super::write_request_posts(args, &mut *outputs.diagnostics)?;
     }
@@ -1131,11 +1166,9 @@ fn search_delta_batch(
         round_call_error(
             error,
             &domain.args,
-            false,
             1,
             &[],
             domain.subject_source(),
-            subject_label,
             outputs,
         )
     };
@@ -1262,6 +1295,7 @@ fn search_delta_batch(
                     index > 0 || result_index > 0,
                     Some(&cdd.query),
                     None,
+                    None,
                 ),
                 call_source,
                 call_placements,
@@ -1292,7 +1326,6 @@ fn search_delta_batch(
                 &round_reports(
                     &[],
                     call.formatted,
-                    false,
                     &call.io,
                     batches,
                     query,
@@ -1311,11 +1344,9 @@ fn search_delta_batch(
                         return Err(round_call_error(
                             error,
                             args,
-                            *calls == 0,
                             1,
                             &[],
                             subject_source,
-                            subject_label,
                             outputs,
                         )?);
                     }
@@ -1427,7 +1458,6 @@ fn search_delta_batch(
                 &round_reports(
                     &[],
                     call.formatted,
-                    false,
                     &call.io,
                     batches,
                     call.query,
@@ -1443,11 +1473,9 @@ fn search_delta_batch(
                         return Err(round_call_error(
                             error,
                             args,
-                            *calls == 0,
                             1,
                             &[],
                             subject_source,
-                            subject_label,
                             outputs,
                         )?);
                     }
@@ -1549,7 +1577,6 @@ fn search_delta_batch(
             &round_reports(
                 &[],
                 call.formatted,
-                false,
                 &call.io,
                 batches,
                 call.query,
@@ -1562,11 +1589,9 @@ fn search_delta_batch(
             return Err(round_call_error(
                 error,
                 args,
-                false,
                 1,
                 &[],
                 subject_source,
-                subject_label,
                 outputs,
             )?);
         }
@@ -1620,9 +1645,17 @@ fn run_queries(
         args.out.as_deref().filter(|path| path.as_os_str() != "-"),
         args.app.ncbi_name(),
     );
+    // psiblast `-phi_pattern` (item PS8b): round 1 is PHI-BLAST's search (`args`), the later
+    // rounds search with the options of NCBI's second `SetOptions` (`phi_later_round`; its error
+    // stops the run before round 1, `phi_second_set_options`).
+    let phi_later = match args.phi_rounds.as_deref().map(|rounds| &rounds.later) {
+        Some(Ok(later)) => Some(args.phi_later_round(later)),
+        _ => None,
+    };
+    let later_args = phi_later.as_ref().unwrap_or(args);
     // With `-in_pssm` the options' mode is already the PSSM search's (`check_options`), so a later
     // round warns no more.
-    let original_mode = args.comp_based_stats.mode;
+    let original_mode = later_args.comp_based_stats.mode;
     let pssm_mode =
         crate::algorithm::psiblast::in_pssm::position_based_mode(app_mode(original_mode));
     let pssm_round_mode = match pssm_mode {
@@ -1645,14 +1678,21 @@ fn run_queries(
     // run prints a later batch's with the first batch's data (or those of the last PSSM that the
     // batch before saved).
     let mut carried_ascii: Option<Vec<(&'static str, KarlinBlk)>> = None;
-    // The rounds formatted so far (`m_QueriesFormatted`: each round's `PrintOneResultSet`).
+    // The rounds searched so far, and those formatted (`m_QueriesFormatted`: each round's
+    // `PrintOneResultSet`; not PHI-BLAST's round 1, `PrintPhiResult`).
     let mut calls = 0usize;
+    let mut formatted = 0usize;
+    // The result sets of the rounds so far (BLAST XML's `Iteration`s, `RoundOutcome::result_sets`).
+    let mut result_sets = 0usize;
     // The XML2 and JSON documents of the run's formats, which every round's call continues: NCBI's
     // formatter holds a query's report across its rounds (`Xml2Carries`).
     let xml2_carries = crate::report::blast_xml2::Xml2Carries::default();
-    // Whether the driver wrote the start of those documents (`start_round_documents`, before a
-    // PSSM query's request); else the run's first call writes it with its report (`x_prolog`).
-    let mut documents_started = false;
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:506-515
+    // Their start comes before the query loop (`PrintProlog`), so before all that a query's rounds
+    // write (its batch's reader messages, its search strategy request and NCBI's posts of the bytes
+    // replaced in it, PHI-BLAST's second `SetOptions`, a PSSM query's files, an error of a round):
+    // no call writes it (`x_prolog`). deltablast's are refused (`psiblast::args::writes_outfmt`).
+    start_round_documents(outputs, &xml2_carries)?;
     for (batch, &(input_start, first_query)) in batches.starts.iter().enumerate() {
         // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:144-155
         // (cited at `seq_range::cut_queries`: a record whose range starts past its end is
@@ -1718,6 +1758,7 @@ fn run_queries(
                     pool,
                     modes,
                 };
+                let before = calls;
                 let done = search_delta_batch(
                     &run,
                     delta,
@@ -1728,6 +1769,9 @@ fn run_queries(
                     &mut calls,
                     outputs,
                 )?;
+                let added = calls - before;
+                formatted += added;
+                result_sets += added;
                 (done.round_ones, done.first_searched, done.last_searched)
             }
             None => (Vec::new(), None, None),
@@ -1782,6 +1826,9 @@ fn run_queries(
             // `kbp_psi[0]` and `kbp_gap_psi[0]` of the input PSSM's search, after a round 1 without
             // alignments (`in_pssm_files::InPssmRounds::written_back`).
             let mut searched_input = None;
+            // PHI-BLAST's round 1's context 0 in the archive's options handle, which the later
+            // rounds' archives read (`RoundOutcome::phi_handle`).
+            let mut phi_handle = None;
             // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:337-340
             // The query's search strategy request, before its first round (also when round 1 fails
             // with a header file NCBI cannot read). Round 1's call notes the query's searched space
@@ -1793,6 +1840,9 @@ fn run_queries(
             if delta.is_none() {
                 if let (Some(strategy), Some(requests)) = (args.strategy.as_ref(), requests) {
                     requests.write(strategy, query, records, placement)?;
+                }
+                if let Some(rounds) = args.phi_rounds.as_deref() {
+                    phi_second_set_options(args, rounds, batch, &batches.warnings[query], outputs)?;
                 }
             }
             // deltablast: round 1 was the batch's (`search_delta_batch`): its outcome, and the
@@ -1819,18 +1869,13 @@ fn run_queries(
                                 write_round_pssm(args, &mut files, current, outputs)?
                             }
                             (None, Some(input)) if round == 1 => {
-                                // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:506
-                                // NCBI's prolog comes before the rounds (`PrintProlog`), so before
-                                // the query's request (`SaveSearchStrategy`, :340), which the posts
-                                // below release into the report's stream where it is the stream of
-                                // `-export_search_strategy -` (`ostream::CoutStrategy`), and before
-                                // a file that cannot be written, or NCBI's throw in it, stops the
-                                // run here: round 1's call then writes no start of its own.
-                                start_round_documents(outputs, &xml2_carries)?;
-                                documents_started = true;
                                 // NCBI's posts of the bytes replaced in the search strategy request
-                                // (written above, before round 1) come before those of the PSSM
-                                // file that round 1 writes.
+                                // (written above, before round 1; the posts release it into the
+                                // report's stream where it is the stream of
+                                // `-export_search_strategy -`, `ostream::CoutStrategy`, after the
+                                // documents' start) come before those of the PSSM file that round 1
+                                // writes, and before a file that cannot be written, or NCBI's throw
+                                // in it, stops the run here.
                                 super::write_request_posts(args, &mut *outputs.diagnostics)?;
                                 write_file_posts(args, &input.posts, outputs)?;
                                 files.write(input.asn.as_deref(), input.ascii.as_deref())?;
@@ -1844,7 +1889,7 @@ fn run_queries(
                             _ => {}
                         }
                         let mut round_args = pssm_round_args(
-                            args,
+                            if round == 1 { args } else { later_args },
                             modes,
                             pssm.as_ref(),
                             &records[0],
@@ -1872,6 +1917,7 @@ fn run_queries(
                                 result_index > 0,
                                 cdd_query.as_ref(),
                                 first_round_ancillary.filter(|_| round >= 2),
+                                phi_handle.filter(|_| round > 1),
                             );
                             // The library's records of the round (`FormatObserver::round_begin`):
                             // the call's hit list and HSP numbers are the round's.
@@ -1879,12 +1925,14 @@ fn run_queries(
                                 observer.round_begin(query, round);
                             }
                             // The reader's messages of the batch come with its first round
-                            // (deltablast's before its domain search).
-                            let reader_warnings: &[Vec<u8>] = if round == 1 && delta.is_none() {
-                                &batches.warnings[query..query + 1]
-                            } else {
-                                &[]
-                            };
+                            // (deltablast's before its domain search; PHI-BLAST's before NCBI's
+                            // second `SetOptions`, `phi_second_set_options`).
+                            let reader_warnings: &[Vec<u8>] =
+                                if round == 1 && delta.is_none() && args.phi_rounds.is_none() {
+                                    &batches.warnings[query..query + 1]
+                                } else {
+                                    &[]
+                                };
                             let (call_args, call_source, call_placements) =
                                 results.call(result_index, &round_args, subject_source, subjects);
                             let call_ranges = BlastpRanges {
@@ -1903,8 +1951,7 @@ fn run_queries(
                                 &call_ranges,
                                 &round_reports(
                                     reader_warnings,
-                                    calls,
-                                    calls == 0 && delta.is_none() && !documents_started,
+                                    result_sets,
                                     &io,
                                     batches,
                                     query,
@@ -1918,21 +1965,26 @@ fn run_queries(
                                 return Err(round_call_error(
                                     error,
                                     args,
-                                    calls == 0 && !documents_started,
                                     round,
                                     &batches.warnings[query],
                                     subject_source,
-                                    subject_label,
                                     outputs,
                                 )?);
                             }
                             calls += 1;
+                            if round > 1 || args.phi.is_none() {
+                                formatted += 1;
+                            }
                             let outcome = io
                                 .outcome
                                 .lock()
                                 .expect("the round's outcome")
                                 .take()
                                 .expect("every round's search reaches its outcome hook");
+                            result_sets += outcome.result_sets;
+                            if round == 1 && result_index == 0 {
+                                phi_handle = outcome.phi_handle;
+                            }
                             if result_index == 0 {
                                 first_outcome = Some(outcome);
                             }
@@ -2057,7 +2109,8 @@ fn run_queries(
     }
     if epilog {
         let ends = RoundEnds {
-            rounds: calls,
+            rounds: formatted,
+            result_sets,
             xml2_carries: &xml2_carries,
             xml_fails_at_end: super::blastp_xml_failing_query(
                 args,
@@ -2269,6 +2322,8 @@ fn write_converged(outputs: &mut ReportOutputs<'_>) -> Result<()> {
 struct RoundEnds<'a> {
     /// The rounds formatted (`m_QueriesFormatted`).
     rounds: usize,
+    /// BLAST XML's result sets of the rounds (its `Iteration`s, `RoundOutcome::result_sets`).
+    result_sets: usize,
     /// The XML2 and JSON documents of the run's formats, as the rounds' calls left them.
     xml2_carries: &'a crate::report::blast_xml2::Xml2Carries,
     /// Whether the held report of the XML2 and JSON documents fails at the end for a matrix name
@@ -2281,9 +2336,9 @@ struct RoundEnds<'a> {
 // `tabular::write_tabular_without_queries`: outfmt 7's count of the result sets formatted)
 /// The epilog of each report after the last round: outfmt 0's (also that of the query-anchored
 /// reports 1 to 4), outfmt 7's `# BLAST processed R queries` (R the rounds formatted,
-/// `m_QueriesFormatted`), BLAST XML's end, the held report and end of the XML2 and JSON documents
-/// (`write_xml2_round_end`; NCBI's error there for a matrix name its XML does not know), nothing
-/// for outfmt 6, 8 to 12, 18 and 20.
+/// `m_QueriesFormatted`), BLAST XML's end after its `result_sets` `Iteration`s, the held report
+/// and end of the XML2 and JSON documents (`write_xml2_round_end`; NCBI's error there for a matrix
+/// name its XML does not know), nothing for outfmt 6, 8 to 12, 18 and 20.
 fn write_round_epilogs(
     args: &ResolvedBlastpArgs,
     subject_source: BlastpSubjectSource<'_>,
@@ -2324,7 +2379,7 @@ fn write_round_epilogs(
             5 => {
                 let mut bytes = Vec::new();
                 crate::report::blast_xml::StructuredXml::finish(
-                    &mut crate::report::blast_xml::BlastXmlWriter::new(rounds),
+                    &mut crate::report::blast_xml::BlastXmlWriter::new(ends.result_sets),
                     &mut bytes,
                 )?;
                 let mut writer = format.sink.open()?;
@@ -2447,8 +2502,14 @@ pub(super) fn round_outcome(
     contexts: &[QueryContext],
     gapped: &KarlinParams,
     keys: SubjectKeys<'_>,
+    phi: Option<&super::phi_hooks::PhiCall>,
 ) -> Result<(Option<FoundBefore>, Option<NextPssm>)> {
     let key = |s_idx: u32| keys.key(s_idx);
+    // PHI-BLAST's round 1 (item PS8b): the round's outcome is its first occurrence's result.
+    let first_occurrence = phi.map(|phi| phi_first_occurrence(hit_lists, phi));
+    let hit_lists = first_occurrence
+        .as_ref()
+        .map_or(hit_lists, std::slice::from_ref);
     let hsps: Vec<&crate::algorithm::blastp::hsp::BlastpHsp> = hit_lists
         .first()
         .and_then(Option::as_ref)
@@ -2512,7 +2573,11 @@ pub(super) fn round_outcome(
     if makes_next {
         HandleIndex::new(&set, args.app)?;
     }
-    let ancillary = round_ancillary(args, contexts, gapped);
+    let ancillary = if makes_next || args.delta.is_some() {
+        Some(round_ancillary(args, contexts, gapped)?)
+    } else {
+        None
+    };
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:569-577
     // deltablast's last saved PSSM after round 2 or later is made with round 1's ancillary data:
     // here where no round follows, and, where one follows, as the PSSM saved if that round has
@@ -2525,7 +2590,7 @@ pub(super) fn round_outcome(
         ),
         ancillary: match io.first_round_ancillary {
             Some(first) if !goes_on => first,
-            _ => ancillary,
+            _ => ancillary.expect("ancillary computed when makes_next is true"),
         },
         last: io.first_round_ancillary.filter(|_| goes_on && io.save_last),
     });
@@ -2541,10 +2606,37 @@ pub(super) fn round_outcome(
         next: None,
         next_warnings: Default::default(),
         searched,
-        ancillary: args.delta.is_some().then_some(ancillary),
+        result_sets: phi.map_or(1, super::phi_hooks::PhiCall::results),
+        phi_handle: phi.and_then(|phi| super::phi_hooks::round_handle(phi, contexts)),
+        ancillary: args
+            .delta
+            .is_some()
+            .then(|| ancillary.expect("ancillary computed for deltablast")),
         last: None,
     });
     Ok((found_before, next))
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:290-310
+/// The result of the first pattern occurrence of PHI-BLAST's round 1 (the first result of the
+/// round's result set, whose Seq-aligns and ancillary data the next round's PSSM reads): the
+/// query's hit list split by occurrence as its reports split it
+/// (`phi_hooks::split_hit_list_by_occurrence`), its first part.
+#[cold]
+#[inline(never)]
+fn phi_first_occurrence(
+    hit_lists: &[Option<BlastpHitList>],
+    phi: &super::phi_hooks::PhiCall,
+) -> Option<BlastpHitList> {
+    let mut list = hit_lists.first().cloned().flatten()?;
+    super::phi_hooks::split_hit_list_by_occurrence(Some(&mut list), phi.occurrences(0), |_, hsp| {
+        hsp.take_phi_occurrence()
+            .expect("every PHI HSP carries a PhiOccurrenceIndex from phi_traceback")
+            .index()
+    })
+    .into_iter()
+    .next()
+    .flatten()
 }
 
 /// What the two-part description table of a round after one with an inclusion set reads of the
@@ -2680,15 +2772,38 @@ fn round_ancillary(
     args: &ResolvedBlastpArgs,
     contexts: &[QueryContext],
     gapped: &KarlinParams,
-) -> PssmAncillary {
+) -> Result<PssmAncillary> {
     let standard_ungapped = engine_block(&contexts[0].karlin_params);
     let table_gapped = engine_block(gapped);
-    match args.psi_search.as_deref() {
+    let ancillary = match args.psi_search.as_deref() {
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:505-506
+        // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:51-59
+        // After PHI-BLAST's round 1 (item PS8b): the score block has only the standard blocks,
+        // both the PHI-BLAST table's (`s_PHIScoreBlkFill`), and no PSI blocks, so the PSSM engine
+        // keeps its own (`SetUngappedStatisticalParams`) and the ASCII PSSM prints two.
+        None if args.phi.is_some() => {
+            let phi = super::phi_hooks::phi_karlin(args).map_err(|_| {
+                anyhow::anyhow!(
+                    "LOSAT internal error: a PHI-BLAST round with alignments has no Karlin block"
+                )
+            })?;
+            let block = KarlinBlk {
+                lambda: phi.lambda,
+                k: phi.k,
+                h: phi.h,
+            };
+            PssmAncillary {
+                ungapped: block,
+                gapped: block,
+                psi_ungapped: None,
+                psi_gapped: None,
+            }
+        }
         None => PssmAncillary {
             ungapped: standard_ungapped,
             gapped: table_gapped,
-            psi_ungapped: standard_ungapped,
-            psi_gapped: table_gapped,
+            psi_ungapped: Some(standard_ungapped),
+            psi_gapped: Some(table_gapped),
         },
         Some(psi) => {
             let karlin = super::pssm_hooks::psi_karlin(psi, contexts, gapped);
@@ -2696,11 +2811,12 @@ fn round_ancillary(
             PssmAncillary {
                 ungapped: standard_ungapped,
                 gapped: psi_gapped,
-                psi_ungapped: engine_block(&karlin.ungapped),
-                psi_gapped,
+                psi_ungapped: Some(engine_block(&karlin.ungapped)),
+                psi_gapped: Some(psi_gapped),
             }
         }
-    }
+    };
+    Ok(ancillary)
 }
 
 /// `ComputePssmForNextIteration` of the round's Seq-aligns `aligns` (`psiblast_pssms`' PSSM of the

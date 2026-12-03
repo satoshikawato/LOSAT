@@ -666,6 +666,8 @@ reverse-complemented; generator `o6a3_gen.py 7` of line O6), with the queries `b
   `Homo sapiens` in the second. `tests/seqdb/taxdb_xml2/last_10090_past_end` is `make_taxdb.py all` of a two-entry TSV (9606, 10090),
   variant `offset_last_past_end` (the last entry, 10090, has its offset past the end of `taxdb.btd`); the row
   `db.sa.bpqb.taxdb.lastoff.15` freezes NCBI's messages across the two query batches (the volume's lookup once, the `Hit`'s each time).
+  The rows `db.phi.b.tx.*` (psiblast.phi.tsv, line PS item PS8b fix round 3) search `paja_taxid` with it and prefetch off
+  (`PRE_FETCH_SEQS_LIMIT=0`): each subject's load writes NCBI's taxdb error where the PHI batch's report first reads the subject.
 
 OF6 (SAM, outfmt 17, BLASTN): the rows `db.sa.sam.*` (stems `mega`, `dc`, `tb`, `mv`, `short`, `ambrc`, `mts1`, `maxhsps1`,
 `cull1`, `qloc`, `nohit`, `b100`; suffix `.17p` = `-outfmt 17`, `.17q` = `17 SQ`, `.17r` = `17 SR`, `.17b` = `17 SQ SR`, `.5` = the
@@ -2233,6 +2235,13 @@ round), each block's call with the statistics of each subject; a build whose blo
 rows instead of 95; review 7 R7-S2 of D1a-3). Frozen with the local NCBI BLAST+ 2.17.0 release build (2026-11-15). `l2p63b.pal` is `LENGTH
 9223372036854775808` over `../bslice` (row `db.cnt.l2p63b.bx_c0.16`: a database without parsed Seq-ids or taxonomy, so that
 only the report sums can make BLASTX's library hold its XML2 start before the refusal; review 3 R3-S1 of D1a-3).
+
+## psiblast -phi_pattern with a database sequence of the query's id (line PS, item PS8b)
+
+- `ps8b_qid` (protein, version 5): `makeblastdb -in tests/fasta/psiblast/ps8b_qid_db.faa -dbtype prot -parse_seqids
+  -out tests/db_search/ps8b_qid` (NCBI BLAST+ 2.17.0, run from `LOSAT/`): its first sequence has the Seq-id of the
+  query `tests/fasta/psiblast/tk.faa` (`ref|YP_009220601.1|`, the query's first 181 letters), which NCBI's
+  `-parse_deflines` shows as the query in the tables of each pattern occurrence (rows `db.phi.b.qid.*`).
 
 ## psiblast's id options (line RG, series Q, Q1)
 

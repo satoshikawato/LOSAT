@@ -917,6 +917,7 @@ fn the_refusal_of_an_unsearched_phi_query_names_ncbis_message() {
             &mut crate::cli::NcbiOstream::sink(&mut sink).unwrap(),
             &mut io::sink(),
             None,
+            None,
             queries[0].title,
             queries[0].length,
         )

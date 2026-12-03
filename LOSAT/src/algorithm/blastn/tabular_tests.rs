@@ -137,8 +137,11 @@ fn uniq_coverage_skips_subject_letters_covered_before() {
     assert_eq!(uniq_seq_coverage(&[a.clone(), b], 0, true).unwrap(), 200);
     // The same subject letters 2^32 apart are not the same (a subject of 2^32 letters or more,
     // line RG-D2 item ls): both query ranges count.
-    let far = hsp((201, 300), (1 + (1 << 32), 100 + (1 << 32)), false, None);
-    assert_eq!(uniq_seq_coverage(&[a.clone(), far], 0, true).unwrap(), 200);
+    #[cfg(target_pointer_width = "64")]
+    {
+        let far = hsp((201, 300), (1 + (1 << 32), 100 + (1 << 32)), false, None);
+        assert_eq!(uniq_seq_coverage(&[a.clone(), far], 0, true).unwrap(), 200);
+    }
     // A repeat of the query on the same subject letters counts once.
     let repeat = hsp((401, 500), (1, 100), false, None);
     assert_eq!(

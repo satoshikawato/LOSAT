@@ -907,7 +907,17 @@ fn sbjct_positions_past_int4_are_their_values() {
         program: "blastn".into(),
         ..PairwiseConfig::default()
     };
-    for start in [1usize << 31, (1 << 32) - 1, 1 << 32, (1 << 33) + 5] {
+    let starts: &[usize] = {
+        #[cfg(target_pointer_width = "64")]
+        {
+            &[1usize << 31, (1 << 32) - 1, 1 << 32, (1 << 33) + 5]
+        }
+        #[cfg(not(target_pointer_width = "64"))]
+        {
+            &[1usize << 31, usize::MAX - 14]
+        }
+    };
+    for &start in starts {
         let width = digit_count(start + 14 - 1);
         assert_eq!(width, 10, "{start}");
         for minus in [false, true] {

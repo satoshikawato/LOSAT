@@ -268,10 +268,19 @@ pub(crate) trait NextBatch<T> {
     #[cfg(feature = "parallel")]
     fn take_batch(&mut self) -> Vec<T>;
 
-    /// Where the next call of `next_batch` waits before it reads after a batch (`wait`): a copy
-    /// of this reader that reads on as this one does where that wait finds the input unreadable,
-    /// without a wait (`FastaInputSource::fork_ended`). `None` where no such wait comes: before
+    /// Whether the next call of `next_batch` waits before it reads after a batch (`wait`): true
+    /// after a batch that reached its size while the input's end has not been seen, false before
     /// the first batch, once the input's end was seen, and for records in memory.
+    #[cfg(feature = "parallel")]
+    fn waits_before_next(&self) -> bool {
+        false
+    }
+
+    /// Where the next call of `next_batch` waits before it reads after a batch (`wait`) and the
+    /// run's `cin` tie can find the input unreadable: a copy of this reader that reads on as this
+    /// one does where that wait finds the input unreadable, without a wait
+    /// (`FastaInputSource::fork_ended`). `None` where no such wait comes: before the first batch,
+    /// once the input's end was seen, and for records in memory.
     #[cfg(feature = "parallel")]
     fn if_unreadable(&self) -> Option<Box<dyn NextBatch<T> + Send>> {
         None
@@ -464,11 +473,18 @@ where
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:259-261
+    /// Whether a wait precedes the next read (after a batch whose input has not ended).
+    #[cfg(feature = "parallel")]
+    fn waits_before_next(&self) -> bool {
+        matches!(self.at, ReaderAt::AfterBatch) && !self.source.input_ended()
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:259-261
     /// The wait after a batch whose input has not ended; where it finds `cin` bad, NCBI's reader
     /// reads the defline put back with the batch's last record and nothing more.
     #[cfg(feature = "parallel")]
     fn if_unreadable(&self) -> Option<Box<dyn NextBatch<T> + Send>> {
-        if !matches!(self.at, ReaderAt::AfterBatch) || self.source.input_ended() {
+        if !self.waits_before_next() {
             return None;
         }
         Some(Box::new(BatchReader {

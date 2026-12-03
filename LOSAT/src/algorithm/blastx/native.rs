@@ -986,7 +986,9 @@ fn run_inner(
     // The run waits where it reads its queries (`ostream::before_read`): before the first batch
     // (after the prolog) and after each batch is delivered (searched and reported, or queued with
     // 2+ threads), before the next is read; not after the batch the input ended with, where NCBI
-    // reads no more (`input_source::BatchReader`).
+    // reads no more (`input_source::BatchReader`). Only when `cin` is tied to standard output
+    // (`ostream::cin_tied`) can that wait find the input unreadable.
+    let cin_tied = crate::report::ostream::cin_tied(from_cin);
     let mut wait = || Ok(crate::report::ostream::before_read(from_cin)?);
     let mut queries = query_stream.into_batches(args.lcase_masking, batch_size, query_range);
     let mut render = |diagnostics: &mut dyn Write,
@@ -1034,6 +1036,7 @@ fn run_inner(
             QueryReader::Input(Box::new(queries)),
             batch_size,
             &mut wait,
+            cin_tied,
             &mut *stderr,
             &search_error,
             &mut render,
@@ -2150,6 +2153,7 @@ pub(super) fn run_query_batches(
     reader: QueryReader<'_>,
     batch_size: usize,
     wait: Wait<'_>,
+    cin_tied: bool,
     diagnostics: &mut dyn Write,
     search_error: &dyn Fn(anyhow::Error) -> anyhow::Error,
     render: &mut BatchRender<'_>,
@@ -2157,7 +2161,7 @@ pub(super) fn run_query_batches(
 ) -> Result<usize> {
     use super::x_timing::Run as XRun;
     #[cfg(not(feature = "parallel"))]
-    let _ = serial_batches;
+    let _ = (serial_batches, cin_tied);
     let mut processed = 0usize;
     let x_t_loop = super::x_timing::lap();
     let x_batches = {
@@ -2220,7 +2224,7 @@ pub(super) fn run_query_batches(
                     Batch(XUnit),
                     // The run's wait for its input before the reader's next read
                     // (`ReadEvent::Wait`), and the end of the reading.
-                    Wait(Box<dyn NextBatch<FastaRecord> + Send>),
+                    Wait(Option<Box<dyn NextBatch<FastaRecord> + Send>>),
                     End(Result<()>),
                 }
                 // What a flush of the queued events ended at: the reader's copy that reads on
@@ -2307,6 +2311,7 @@ pub(super) fn run_query_batches(
                     batch_size,
                     x_units,
                     &mut *wait,
+                    cin_tied,
                     // Dispatch point (LOSAT_X_BXCAPFILL, in the strict set): in the capped
                     // flow a reader batch of one unit is prepared by a task of its own before
                     // its search, outside the K searched at a time (blastx/x_bx_mem.rs).
@@ -2392,6 +2397,7 @@ pub(super) fn run_query_batches(
                     reader,
                     batch_size,
                     x_first,
+                    cin_tied,
                     2 * x_wave,
                     x_units,
                     &x_sender,
@@ -2509,6 +2515,9 @@ pub(super) fn run_query_batches(
                             // the reader's next read (`ostream::before_read`).
                             XEvent::Wait(fork) => {
                                 if !wait()? {
+                                    let fork = fork.expect(
+                                        "a wait that finds the input unreadable carries its reader fork",
+                                    );
                                     flushed = XFlushed::Cut(fork);
                                     break;
                                 }
@@ -3120,6 +3129,7 @@ fn x_flow(
     batch_size: usize,
     units: super::read_ahead::Units,
     wait: Wait<'_>,
+    cin_tied: bool,
     split: &dyn Fn(Vec<FastaRecord>, Option<usize>) -> Vec<XUnit>,
     prepare: &(dyn Fn(&[FastaRecord], Option<&std::sync::Arc<ReaderBatchShape>>) -> Result<UnitPrep>
           + Sync),
@@ -3141,7 +3151,7 @@ fn x_flow(
     enum XEvent {
         Warn(Vec<u8>),
         Batch(usize, XUnit),
-        Wait(Box<dyn NextBatch<FastaRecord> + Send>),
+        Wait(Option<Box<dyn NextBatch<FastaRecord> + Send>>),
         End(Result<()>),
     }
     // What comes to this thread: a unit's search, or the reader's event (read ahead).
@@ -3154,7 +3164,7 @@ fn x_flow(
     // and the non-batch events behind it enter in order once they reach the front.
     enum XPending {
         Warn(Vec<u8>),
-        Wait(Box<dyn NextBatch<FastaRecord> + Send>),
+        Wait(Option<Box<dyn NextBatch<FastaRecord> + Send>>),
         End(Result<()>),
         RawBatch {
             queries: Vec<FastaRecord>,
@@ -3371,8 +3381,16 @@ fn x_flow(
         // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:259-261
         // The run's wait before the reader's first read (its prolog's flush).
         let first = wait()?;
-        let mut reader =
-            ReadAhead::new(reader, batch_size, first, bound, units, &sender, XMsg::Read)?;
+        let mut reader = ReadAhead::new(
+            reader,
+            batch_size,
+            first,
+            cin_tied,
+            bound,
+            units,
+            &sender,
+            XMsg::Read,
+        )?;
         let mut state = XState {
             events: VecDeque::new(),
             pending: VecDeque::new(),
@@ -3584,6 +3602,9 @@ fn x_flow(
                     // copy taken here reads on.
                     XEvent::Wait(fork) => {
                         if !wait()? {
+                            let fork = fork.expect(
+                                "a wait that finds the input unreadable carries its reader fork",
+                            );
                             cut = state.read - state.unwritten..state.read;
                             state.events.clear();
                             state.pending.clear();
@@ -3625,7 +3646,10 @@ fn x_flow(
             // enter, and once the last batch has arrived or the reading has ended, it helps the
             // pool.
             if reader.pending(in_flight) {
+                let x_t = super::x_timing::lap();
                 got = receiver.recv().ok();
+                super::x_timing::run_add(XRun::FlowPendingSleeps, 1);
+                super::x_timing::run(XRun::FlowPendingTime, x_t);
                 continue;
             }
             let x_t = super::x_timing::lap();

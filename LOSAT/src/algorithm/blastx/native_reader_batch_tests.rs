@@ -228,6 +228,7 @@ fn a_unit_gives_back_its_places_when_its_scan_ends() {
             1,
             Box::new(|_| 1),
             &mut crate::blastinput::batch_reader::no_wait,
+            false,
             &split,
             &prepare,
             &search,
@@ -334,6 +335,7 @@ fn the_batch_read_with_the_inputs_end_is_searched_alone_before_its_end_comes() {
             1,
             Box::new(|_| 1),
             &mut crate::blastinput::batch_reader::no_wait,
+            false,
             &split,
             &prepare,
             &search,
@@ -448,6 +450,7 @@ fn a_unit_spawned_before_its_followers_are_read_is_searched_alone() {
             1,
             Box::new(|_| 1),
             &mut crate::blastinput::batch_reader::no_wait,
+            false,
             &split,
             &prepare,
             &search,
@@ -526,6 +529,7 @@ struct ScriptedBatches {
     total: usize,
     wait_on_read: Option<(usize, usize, std::time::Duration, StartedLog)>,
     fork_before_read: Option<(usize, Vec<Vec<FastaRecord>>)>,
+    reads_taken: Option<std::sync::Arc<(std::sync::Mutex<usize>, std::sync::Condvar)>>,
 }
 
 impl ScriptedBatches {
@@ -541,6 +545,7 @@ impl ScriptedBatches {
             total,
             wait_on_read,
             fork_before_read: None,
+            reads_taken: None,
         }
     }
 
@@ -548,9 +553,23 @@ impl ScriptedBatches {
         self.fork_before_read = Some((read, fork_batches));
         self
     }
+
+    fn with_reads_taken(
+        mut self,
+        reads_taken: std::sync::Arc<(std::sync::Mutex<usize>, std::sync::Condvar)>,
+    ) -> Self {
+        self.reads_taken = Some(reads_taken);
+        self
+    }
 }
 
 impl NextBatch<FastaRecord> for ScriptedBatches {
+    fn waits_before_next(&self) -> bool {
+        self.fork_before_read
+            .as_ref()
+            .is_some_and(|(target, _)| self.reads + 1 == *target)
+    }
+
     fn if_unreadable(&self) -> Option<Box<dyn NextBatch<FastaRecord> + Send>> {
         self.fork_before_read
             .as_ref()
@@ -585,7 +604,13 @@ impl NextBatch<FastaRecord> for ScriptedBatches {
     }
 
     fn take_batch(&mut self) -> Vec<FastaRecord> {
-        std::mem::take(&mut self.batch)
+        let batch = std::mem::take(&mut self.batch);
+        if let Some(counter) = &self.reads_taken {
+            let mut n = counter.0.lock().expect("reads_taken lock");
+            *n += 1;
+            counter.1.notify_all();
+        }
+        batch
     }
 
     fn ends_reading(&mut self) -> bool {
@@ -633,6 +658,7 @@ fn run_recorded_flow_with_wait(
             1,
             Box::new(|queries| queries.len()),
             wait,
+            true,
             &split_one_per_record,
             &unused_prepare,
             &search,
@@ -855,4 +881,63 @@ fn a_failed_wait_drops_units_waiting_to_enter_the_flow() {
             "waiting FIFO unit {index} must not be searched after a failed wait: {recorded:?}"
         );
     }
+}
+
+/// In steady state (after writing unit 0 at `bound`), batch `bound` is already read and waiting
+/// in `state.pending`, so `enter()` keeps `in_flight == bound` and the loop does not sleep in
+/// `recv()` waiting for the next read: worker 0 immediately helps run unit 2 while worker 1 is
+/// busy in unit 1 and read 6 is blocked on unit 2 starting.
+#[test]
+fn the_loop_does_not_sleep_in_recv_in_steady_state() {
+    use std::sync::{Arc, Condvar, Mutex};
+    let bound = 4;
+    let lookahead = 1;
+    let started: StartedLog = Default::default();
+    let reads_taken = Arc::new((Mutex::new(0usize), Condvar::new()));
+    let batches: Vec<Vec<FastaRecord>> = (0..7).map(|i| numbered_records(i..i + 1)).collect();
+    // Read 6 (batch 5) blocks until at least 3 units (0, 1, 2) have started.
+    let reader = ScriptedBatches::new(
+        batches,
+        Some((
+            6,
+            3,
+            std::time::Duration::from_secs(5),
+            Arc::clone(&started),
+        )),
+    )
+    .with_reads_taken(Arc::clone(&reads_taken));
+    let reads_for_search = Arc::clone(&reads_taken);
+    let (_, written_ids) =
+        run_recorded_flow(2, bound, lookahead, reader, &started, &move |id, _, log| {
+            if id == "0" {
+                // Wait until the reader has taken `bound + 1 = 5` batches before unit 0 finishes:
+                // fails deterministically when the reader stops at `bound = 4`.
+                let (lock, wake) = &*reads_for_search;
+                let guard = lock.lock().expect("reads_taken lock");
+                let (guard, waited) = wake
+                    .wait_timeout_while(guard, std::time::Duration::from_secs(2), |n| {
+                        *n < bound + 1
+                    })
+                    .expect("reads_taken wait");
+                drop(guard);
+                assert!(
+                    !waited.timed_out(),
+                    "reader did not read bound + 1 batches ahead before the first write"
+                );
+            } else if id == "1" {
+                // Hold the other worker until unit 2 starts, so worker 0 must help via yield_now
+                // instead of sleeping in recv() after writing unit 0.
+                wait_started(
+                    log,
+                    std::time::Duration::from_secs(5),
+                    |s| s.iter().any(|(other, _, _)| other == "2"),
+                    "the loop slept in recv() in steady state instead of helping run unit 2",
+                );
+            }
+        });
+    assert_eq!(
+        written_ids,
+        (0..7).map(|i| i.to_string()).collect::<Vec<_>>(),
+        "all 7 units must be written in order"
+    );
 }

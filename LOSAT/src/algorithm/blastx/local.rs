@@ -1150,6 +1150,7 @@ fn write_run(
         super::native::QueryReader::Records(&mut batches),
         batch_size,
         &mut no_wait,
+        false,
         &mut **diagnostics,
         search_error,
         &mut render,

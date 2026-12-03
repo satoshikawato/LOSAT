@@ -25,14 +25,17 @@
 //!   last batch does). `tail` counts the batches searched one after another, each with the whole
 //!   pool, because fewer than the threads were queued (the end of the input, or a long query,
 //!   which is searched at once); `tail_wall` is their wall time.
-//! - `[TIMING] blastx_flow: batches=N alone=N main_jobs=N main_job_time ..s blocked ..s`: with
+//! - `[TIMING] blastx_flow: batches=N alone=N main_jobs=N main_job_time ..s blocked ..s
+//!   pending_sleeps=N pending_time ..s`: with
 //!   `LOSAT_X_BXFLOW` (instead of the waves), the batches read, those searched alone (with the
 //!   pool inside: the units still held at the end of the input, and the front held unit each time
 //!   nothing was to be searched or written while the reader had not sent its next batch, such as
 //!   the first unit, a pipe that waits or a write that drained late; timing decides), the tasks the
 //!   writing thread ran itself while it waited at the read-ahead's bound or after the input's end
-//!   (and their time), and the time it waited for a result with no task to run. Both waits count
-//!   as `search` of `blastx_run`.
+//!   (and their time), the time it waited for a result with no task to run (`blocked`), and the
+//!   count and total time of `recv()` sleeps in the pending branch while the reader read on below
+//!   the bound (`pending_sleeps`, `pending_time`, part of `input`). Both `main_job_time` and
+//!   `blocked` count as `search` of `blastx_run`.
 //! - `[TIMING] blastx_subject_waves: waves=N tasks=N wall ..s busy ..s longest ..s latest_start ..s
 //!   last_end ..s threads=N idle ..s`: the parallel subject waves of `search::search_core` (the
 //!   `scan_par` stage). A task is the subjects one worker searches in a wave (up to
@@ -129,6 +132,8 @@ pub(crate) enum Run {
     FlowJobTime,
     FlowBlocked,
     FlowAlone,
+    FlowPendingSleeps,
+    FlowPendingTime,
     SubjectWaves,
     SubjectTasks,
     SubjectWall,
@@ -415,12 +420,14 @@ pub(crate) fn write(out: &mut dyn Write, threads: usize) -> io::Result<()> {
     )?;
     writeln!(
         out,
-        "[TIMING] blastx_flow: batches={} alone={} main_jobs={} main_job_time {:.3}s blocked {:.3}s",
+        "[TIMING] blastx_flow: batches={} alone={} main_jobs={} main_job_time {:.3}s blocked {:.3}s pending_sleeps={} pending_time {:.6}s",
         n(r(Run::FlowBatches)),
         n(r(Run::FlowAlone)),
         n(r(Run::FlowJobs)),
         s(r(Run::FlowJobTime)),
         s(r(Run::FlowBlocked)),
+        n(r(Run::FlowPendingSleeps)),
+        s(r(Run::FlowPendingTime)),
     )?;
     let wall = s(r(Run::SubjectWall));
     let busy = s(r(Run::SubjectBusy));

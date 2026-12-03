@@ -3350,6 +3350,15 @@ pub fn before_read(from_cin: bool) -> std::io::Result<bool> {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:856-860
+// NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:259-261
+/// Whether `before_read(from_cin)` flushes a report tied to `cin` (`from_cin &&
+/// report.standard_output`): only then can the wait find `cin` unreadable (`Ok(false)`);
+/// elsewhere `before_read` only syncs the report (`Ok(true)` or an error) and never ends the input.
+pub fn cin_tied(from_cin: bool) -> bool {
+    from_cin && tied_report().is_some_and(|report| lock(&report).standard_output)
+}
+
 // NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6695-6696
 /// NCBI's `cerr` (unbuffered, tied to `cout`) as NCBI BLAST+ 2.17.0's Linux build treats a write
 /// that fails (observed: standard error on `/dev/full`, in a file at its size limit, or a pipe

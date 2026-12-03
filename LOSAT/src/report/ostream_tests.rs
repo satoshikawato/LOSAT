@@ -1258,3 +1258,27 @@ fn a_long_insertion_is_written_from_where_it_is() {
         }
     }
 }
+
+#[test]
+fn cin_tied_is_true_only_for_cin_and_standard_output() {
+    struct ResetTied;
+    impl Drop for ResetTied {
+        fn drop(&mut self) {
+            *lock(&TIED_REPORT) = None;
+        }
+    }
+    let _reset = ResetTied;
+    *lock(&TIED_REPORT) = None;
+    assert!(!cin_tied(false));
+    assert!(!cin_tied(true));
+
+    let file_report = ReportStream::new(Box::new(Vec::new()), None, false, "blastx", Site::Report);
+    *lock(&TIED_REPORT) = Some(std::sync::Arc::downgrade(&file_report.0));
+    assert!(!cin_tied(false));
+    assert!(!cin_tied(true));
+
+    let stdout_report = ReportStream::new(Box::new(Vec::new()), None, true, "blastx", Site::Report);
+    *lock(&TIED_REPORT) = Some(std::sync::Arc::downgrade(&stdout_report.0));
+    assert!(!cin_tied(false));
+    assert!(cin_tied(true));
+}

@@ -28,11 +28,12 @@ pub(super) enum ReadEvent {
     /// with fewer, it reads further ahead.
     Batch(Vec<FastaRecord>, Option<usize>, bool),
     /// The run waits here for its input before the next read (`ostream::before_read`, made by the
-    /// loop where it takes this event). Where the wait finds the input unreadable (`cin`'s tie
-    /// failed), the input ends there: this copy of the reader, taken before its next read, reads
-    /// on in place (`NextBatch::if_unreadable`) and what the reader gave after this event is
-    /// dropped.
-    Wait(Box<dyn NextBatch<FastaRecord> + Send>),
+    /// loop where it takes this event). Where `cin` is tied to standard output
+    /// (`ostream::cin_tied`), the wait can find `cin` bad and end the input there, so this event
+    /// carries the reader copy taken before the next read (`Some(fork)`,
+    /// `NextBatch::if_unreadable`) to read on in place while later events are dropped; elsewhere
+    /// `before_read` only syncs the report (`None`, no copy taken).
+    Wait(Option<Box<dyn NextBatch<FastaRecord> + Send>>),
     /// The reading ended (`Ok`), or failed with the reader's error.
     End(Result<()>),
     /// The reader's thread panicked: the loop raises the panic again.
@@ -57,11 +58,16 @@ enum Source<'r> {
 /// read ahead takes of the reader's budget.
 pub(super) type Units = Box<dyn Fn(&[FastaRecord]) -> usize + Send>;
 
-/// The reader of a pooled run's query batches: it reads while fewer than the loop's `bound` units
-/// are read and not written, one batch at a time (a batch of m units read at `bound - 1` makes at
-/// most `bound + m - 1`, as when the loop read each batch itself). Its events come from `take`
-/// (read in place, at `ask`) and from the loop's channel (`received`, read ahead by the thread,
-/// which the loop gives back the units it writes, `written`).
+/// The reader of a pooled run's query batches: it reads `(bound / 4).max(1)` units past the
+/// loop's `bound` (one batch at a time: a batch of m units read at `bound + refill - 1` makes at
+/// most `bound + refill + m - 1`), while `pending()` stays `unwritten < self.bound`, and
+/// `written()` holds credits while `received_units - written_units > bound` and flushes them in a
+/// burst once `written_units + bound >= received_units`. That keeps the next batch already
+/// received when a write brings `in_flight` to the bound (avoiding steady-state `recv()` sleeps)
+/// and wakes the reader thread once per refill burst (or once per multi-unit batch) instead of
+/// after every single unit written. Its events come from `take` (read in place, at `ask`) and
+/// from the loop's channel (`received`, read ahead by the thread, which the loop gives back the
+/// units it writes, `written`).
 pub(super) struct ReadAhead<'r> {
     source: Source<'r>,
     batch_size: usize,
@@ -76,6 +82,15 @@ pub(super) struct ReadAhead<'r> {
     /// end (`ReadEvent::Batch(_, _, true)`): only `ReadEvent::End` remains, so `pending()` is
     /// false and the loop helps the pool instead of sleeping in `recv()`.
     last_seen: bool,
+    /// Total units received from the reader thread across `ReadEvent::Batch` events.
+    received_units: usize,
+    /// Total units written by the loop since this reader thread started.
+    written_units: usize,
+    /// Written units not yet sent as credits while `received_units` still keeps more than `bound`
+    /// unwritten units (`written_units + bound < received_units`), avoiding reader-thread wakeups
+    /// on every single unit written (both within a multi-unit `BATCH_SIZE` batch and across
+    /// single-unit batches within the refill cushion).
+    held_credits: usize,
 }
 
 impl<'r> ReadAhead<'r> {
@@ -88,10 +103,12 @@ impl<'r> ReadAhead<'r> {
     /// ends with the process). Records in memory are read in place, on the loop's thread (no read
     /// waits; the library's records are borrowed, and LOSAT Web's wasm32 has no threads to
     /// spawn). A thread that cannot be started is the engine error a pool's is.
+    #[inline(never)]
     pub(super) fn new<M: Send + 'static>(
         reader: QueryReader<'r>,
         batch_size: usize,
         first: bool,
+        cin_tied: bool,
         bound: usize,
         units: Units,
         events: &mpsc::Sender<M>,
@@ -122,9 +139,13 @@ impl<'r> ReadAhead<'r> {
                             }
                             let _ = events.send(wrap(event));
                         };
-                        // The units read, and the units that may be: the bound and every unit
-                        // the loop has written.
-                        let (mut units_read, mut allowed) = (0usize, bound);
+                        // The units read, and the units that may be: a refill cushion of
+                        // `(bound / 4).max(1)` units past the loop's bound (so the next batch is
+                        // already read when a write brings the loop back to the bound, and
+                        // `written()` can coalesce credits into refill bursts instead of waking
+                        // the reader after every unit), plus every unit the loop has written.
+                        let refill = (bound / 4).max(1);
+                        let (mut units_read, mut allowed) = (0usize, bound.saturating_add(refill));
                         let read = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                             loop {
                                 // The units written, taken without a wait while the budget
@@ -147,7 +168,13 @@ impl<'r> ReadAhead<'r> {
                                     allowed += units;
                                     continue;
                                 }
-                                if !read_one(&mut *reader, batch_size, &mut first, &mut send) {
+                                if !read_one(
+                                    &mut *reader,
+                                    batch_size,
+                                    &mut first,
+                                    cin_tied,
+                                    &mut send,
+                                ) {
                                     break;
                                 }
                                 units_read += batch_units.take();
@@ -171,6 +198,9 @@ impl<'r> ReadAhead<'r> {
             local: VecDeque::new(),
             first: Some(first),
             last_seen: false,
+            received_units: 0,
+            written_units: 0,
+            held_credits: 0,
         })
     }
 
@@ -187,19 +217,28 @@ impl<'r> ReadAhead<'r> {
             Source::Thread(_) | Source::Ended => return,
         };
         let local = &mut self.local;
-        if !read_one(reader, self.batch_size, &mut self.first, &mut |e| {
+        if !read_one(reader, self.batch_size, &mut self.first, false, &mut |e| {
             local.push_back(e)
         }) {
             self.source = Source::Ended;
         }
     }
 
-    /// The loop wrote `units` units: the thread may read as many more.
+    /// The loop wrote `units` units: coalesce credits while more than `bound` received units
+    /// remain unwritten (`written_units + bound < received_units`), and send them as a single
+    /// burst once `written_units + bound >= received_units` so the thread reads the next refill
+    /// burst (or its final `End`) in one wakeup.
     pub(super) fn written(&mut self, units: usize) {
+        if units == 0 {
+            return;
+        }
         if let Source::Thread(credits) = &self.source {
-            if units > 0 {
+            self.written_units = self.written_units.saturating_add(units);
+            self.held_credits = self.held_credits.saturating_add(units);
+            if self.written_units.saturating_add(self.bound) >= self.received_units {
+                let send = std::mem::take(&mut self.held_credits);
                 // A thread that has ended sent its end first: no credit is read.
-                let _ = credits.send(units);
+                let _ = credits.send(send);
             }
         }
     }
@@ -215,7 +254,12 @@ impl<'r> ReadAhead<'r> {
             return None;
         }
         match &event {
-            ReadEvent::Batch(_, _, true) => self.last_seen = true,
+            ReadEvent::Batch(_, charged, last) => {
+                self.received_units = self.received_units.saturating_add(charged.unwrap_or(1));
+                if *last {
+                    self.last_seen = true;
+                }
+            }
             ReadEvent::End(_) => {
                 self.source = Source::Ended;
                 self.last_seen = false;
@@ -244,6 +288,9 @@ impl<'r> ReadAhead<'r> {
         self.source = Source::Fork(fork);
         self.first = None;
         self.last_seen = false;
+        self.received_units = 0;
+        self.written_units = 0;
+        self.held_credits = 0;
         self.local.clear();
     }
 
@@ -251,22 +298,29 @@ impl<'r> ReadAhead<'r> {
     pub(super) fn stop(&mut self) {
         self.source = Source::Ended;
         self.last_seen = false;
+        self.received_units = 0;
+        self.written_units = 0;
+        self.held_credits = 0;
         self.local.clear();
     }
 }
 
 /// Reads the next batch of `reader` (`batch_size` letters) and gives its events to `send` in the
-/// reader's order: the wait before the read where one comes (`ReadEvent::Wait`), each record's
-/// messages, then the batch or the end. The reader's first wait answers `first` (the loop made
-/// it), every later one true (the loop makes each where it takes its `Wait`). Returns whether the
-/// reading goes on.
+/// reader's order: the wait before the read where one comes (`ReadEvent::Wait`, carrying a reader
+/// copy only when `cin_tied`, where `ostream::before_read` can find `cin` unreadable), each
+/// record's messages, then the batch or the end. The reader's first wait answers `first` (the loop
+/// made it), every later one true (the loop makes each where it takes its `Wait`). Returns whether
+/// the reading goes on.
+#[inline(never)]
 fn read_one(
     reader: &mut dyn NextBatch<FastaRecord>,
     batch_size: usize,
     first: &mut Option<bool>,
+    cin_tied: bool,
     send: &mut dyn FnMut(ReadEvent),
 ) -> bool {
-    if let Some(fork) = reader.if_unreadable() {
+    if reader.waits_before_next() {
+        let fork = cin_tied.then(|| reader.if_unreadable()).flatten();
         send(ReadEvent::Wait(fork));
     }
     let read = reader

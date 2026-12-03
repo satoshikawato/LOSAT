@@ -1638,6 +1638,30 @@ impl<S: AsnSource> Reader<S> {
         }
     }
 
+    /// Reads an ASN.1 text pointer prefix (`ReadPointer` / `ReadPointerType`) before an OPTIONAL
+    /// `CRef<>` member or an element of a `CRef<>` list whose declared type is `expected_type`:
+    /// `Ok(false)` for `NULL`, `Ok(true)` for a direct value or `:expected_type`, and a format
+    /// error for `@n`, a missing type name, or another type name.
+    // NCBI reference (598d8ae6): c++/src/serial/objistr.cpp:1510-1545
+    // NCBI reference (598d8ae6): c++/src/serial/objistrasn.cpp:1606-1645
+    #[inline]
+    pub(crate) fn read_pointer(&mut self, expected_type: &str) -> Result<bool> {
+        match self.pointer_type()? {
+            PointerType::This => Ok(true),
+            PointerType::Null => Ok(false),
+            PointerType::Object => Err(self.error("invalid object index")),
+            PointerType::Other => {
+                let Some(range) = self.type_id()? else {
+                    return Err(self.error("class name expected"));
+                };
+                if self.bytes(range) != expected_type.as_bytes() {
+                    return Err(self.error("incompatible type"));
+                }
+                Ok(true)
+            }
+        }
+    }
+
     /// The name or number that `ReadEnum` reads after `SkipWhiteSpace`: an identifier when the
     /// byte there is a lower-case letter, else a number (`ReadInt4`). The one reader of both for
     /// the archive reader and the object streams (`asn_input`), which look it up in their values.

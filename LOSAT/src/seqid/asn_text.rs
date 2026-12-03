@@ -186,7 +186,11 @@ impl<S: AsnSource> Reader<S> {
                             mol = true;
                         }
                         1 => pdb.chain = Some(self.int4()?),
-                        2 => pdb.rel = Some(self.date(members.at(), posts)?),
+                        2 => {
+                            if self.read_pointer("Date")? {
+                                pdb.rel = Some(self.date(members.at(), posts)?);
+                            }
+                        }
                         _ => pdb.chain_id = Some(self.string(members.at(), posts)?),
                     }
                 }

@@ -10,6 +10,7 @@ use crate::rpsbproc::segset::Seg;
 fn dense_seg(starts: &[i32], lens: &[u32]) -> DenseSeg {
     DenseSeg {
         ids: Vec::new(),
+        null_id: None,
         starts: starts.to_vec(),
         lens: lens.to_vec(),
     }
@@ -23,6 +24,7 @@ fn align() -> Align {
         bit_score: Some(40.5),
         num_ident: None,
         score_of_other_type: None,
+        null_score: false,
     }
 }
 

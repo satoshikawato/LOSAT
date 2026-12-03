@@ -1,0 +1,1 @@
+- `losat rpsbproc` now accepts ASN.1 `:Type` pointer prefixes and `NULL` pointers on optional reference members and reference lists in the first-level archive grammar, matching NCBI `rpsbproc 0.5.1` on valid inputs and explicitly refusing `NULL` list elements that NCBI dereferences with a stack trace.

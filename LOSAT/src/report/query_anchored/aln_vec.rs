@@ -31,6 +31,13 @@ struct WideRowCoords {
     inserts: VecDeque<u64>,
 }
 
+#[derive(Clone, Copy)]
+enum WideSlot {
+    Left,
+    Right,
+    Insert,
+}
+
 /// Encodes a 64-bit screen position `val` for row `row` into a `u32` relative to `base`, pushing
 /// to `wide` only when a subject position lies outside `base..base + SCREEN_WIDE`.
 #[inline(always)]
@@ -39,34 +46,32 @@ fn encode_screen_pos(
     base: u64,
     val: u64,
     wide: &mut Option<Box<WideRowCoords>>,
-    pick: impl FnOnce(&mut WideRowCoords) -> &mut VecDeque<u64>,
+    slot: WideSlot,
 ) -> u32 {
     if row == 0 {
         val as u32
     } else if val == u64::MAX {
         SCREEN_NONE
-    } else if let Some(delta) = val.checked_sub(base) {
-        if delta < u64::from(SCREEN_WIDE) {
+    } else {
+        let delta = val.wrapping_sub(base);
+        if val >= base && delta < u64::from(SCREEN_WIDE) {
             delta as u32
         } else {
-            push_wide_coord(wide, val, pick);
+            push_wide_coord(wide, slot, val);
             SCREEN_WIDE
         }
-    } else {
-        push_wide_coord(wide, val, pick);
-        SCREEN_WIDE
     }
 }
 
 #[cold]
 #[inline(never)]
-fn push_wide_coord(
-    wide: &mut Option<Box<WideRowCoords>>,
-    val: u64,
-    pick: impl FnOnce(&mut WideRowCoords) -> &mut VecDeque<u64>,
-) {
-    let slot = wide.get_or_insert_with(Default::default);
-    pick(slot).push_back(val);
+fn push_wide_coord(wide: &mut Option<Box<WideRowCoords>>, slot: WideSlot, val: u64) {
+    let w = wide.get_or_insert_with(Default::default);
+    match slot {
+        WideSlot::Left => w.lefts.push_back(val),
+        WideSlot::Right => w.rights.push_back(val),
+        WideSlot::Insert => w.inserts.push_back(val),
+    }
 }
 
 /// NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnmap.hpp:321-325
@@ -139,35 +144,42 @@ impl RowString {
     #[inline(always)]
     pub(crate) fn front_left(&self, row: usize) -> Option<u64> {
         let &rel = self.lefts.front()?;
-        Some(self.decode_coord(row, rel, |w| w.lefts.front().copied()))
+        Some(self.decode_coord(row, rel, WideSlot::Left))
     }
 
     /// Decodes the current line's right coordinate without removing it.
     #[inline(always)]
     pub(crate) fn front_right(&self, row: usize) -> Option<u64> {
         let &rel = self.rights.front()?;
-        Some(self.decode_coord(row, rel, |w| w.rights.front().copied()))
+        Some(self.decode_coord(row, rel, WideSlot::Right))
     }
 
     /// Removes the current line's left and right coordinates.
     #[inline(always)]
     pub(crate) fn pop_line(&mut self, row: usize) {
-        let left = self.lefts.pop_front();
-        let right = self.rights.pop_front();
-        if row > 0 && (left == Some(SCREEN_WIDE) || right == Some(SCREEN_WIDE)) {
-            self.pop_wide_line(left == Some(SCREEN_WIDE), right == Some(SCREEN_WIDE));
+        // Fast path: when no overflow coordinate was recorded (every ordinary input), discard
+        // the `pop_front` values so LLVM does not load the `VecDeque` buffers on empty rows.
+        if self.wide.is_none() {
+            let _ = self.lefts.pop_front();
+            let _ = self.rights.pop_front();
+            return;
         }
+        self.pop_wide_line(row);
     }
 
     #[cold]
     #[inline(never)]
-    fn pop_wide_line(&mut self, left_wide: bool, right_wide: bool) {
-        if let Some(wide) = self.wide.as_mut() {
-            if left_wide {
-                wide.lefts.pop_front();
-            }
-            if right_wide {
-                wide.rights.pop_front();
+    fn pop_wide_line(&mut self, row: usize) {
+        let left = self.lefts.pop_front();
+        let right = self.rights.pop_front();
+        if row > 0 {
+            if let Some(wide) = self.wide.as_mut() {
+                if left == Some(SCREEN_WIDE) {
+                    wide.lefts.pop_front();
+                }
+                if right == Some(SCREEN_WIDE) {
+                    wide.rights.pop_front();
+                }
             }
         }
     }
@@ -205,12 +217,7 @@ impl RowString {
     }
 
     #[inline(always)]
-    fn decode_coord(
-        &self,
-        row: usize,
-        rel: u32,
-        pick: impl FnOnce(&WideRowCoords) -> Option<u64>,
-    ) -> u64 {
+    fn decode_coord(&self, row: usize, rel: u32, slot: WideSlot) -> u64 {
         if row == 0 {
             u64::from(rel)
         } else if rel < SCREEN_WIDE {
@@ -218,17 +225,20 @@ impl RowString {
         } else if rel == SCREEN_NONE {
             u64::MAX
         } else {
-            self.decode_wide_coord(pick)
+            self.decode_wide_coord(slot)
         }
     }
 
     #[cold]
     #[inline(never)]
-    fn decode_wide_coord(&self, pick: impl FnOnce(&WideRowCoords) -> Option<u64>) -> u64 {
-        self.wide
-            .as_deref()
-            .and_then(pick)
-            .expect("wide screen position recorded")
+    fn decode_wide_coord(&self, slot: WideSlot) -> u64 {
+        let w = self.wide.as_deref().expect("wide screen position recorded");
+        match slot {
+            WideSlot::Left => w.lefts.front().copied(),
+            WideSlot::Right => w.rights.front().copied(),
+            WideSlot::Insert => w.inserts.front().copied(),
+        }
+        .expect("wide screen position recorded")
     }
 }
 
@@ -826,17 +836,20 @@ impl<'d> AlnMap<'d> {
                             {
                                 last.1 = delta as u32;
                             } else {
-                                push_wide_coord(letters.wide, abs_start, |w| &mut w.inserts);
+                                push_wide_coord(letters.wide, WideSlot::Insert, abs_start);
                                 last.1 = SCREEN_WIDE;
                             }
                         }
                     } else {
                         prev_aln_pos = (aln_pos / width) as i32;
                         ttl_len = len;
-                        let rel_start =
-                            encode_screen_pos(row, letters.base, abs_start, letters.wide, |w| {
-                                &mut w.inserts
-                            });
+                        let rel_start = encode_screen_pos(
+                            row,
+                            letters.base,
+                            abs_start,
+                            letters.wide,
+                            WideSlot::Insert,
+                        );
                         letters
                             .inserts
                             .push_back((prev_aln_pos as u32, rel_start, len));
@@ -975,19 +988,23 @@ impl<'d> AlnMap<'d> {
             inserts: &mut inserts,
             wide: &mut wide_inserts,
         };
-        let mut emit = |left: u64, right: u64| {
-            lefts.push_back(encode_screen_pos(row, base, left, &mut wide_screens, |w| {
-                &mut w.lefts
-            }));
+        let emit = |left: u64, right: u64| {
+            lefts.push_back(encode_screen_pos(
+                row,
+                base,
+                left,
+                &mut wide_screens,
+                WideSlot::Left,
+            ));
             rights.push_back(encode_screen_pos(
                 row,
                 base,
                 right,
                 &mut wide_screens,
-                |w| &mut w.rights,
+                WideSlot::Right,
             ));
         };
-        self.aln_seq_string(row, scrn_width, Some(letters), &mut emit)?;
+        self.aln_seq_string(row, scrn_width, Some(letters), emit)?;
         let wide = match (wide_screens, wide_inserts) {
             (None, None) => None,
             (Some(w), None) | (None, Some(w)) => Some(w),

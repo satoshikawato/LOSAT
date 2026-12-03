@@ -800,19 +800,19 @@ fn pair_of(
         .ok_or(ReadStop::Unsupported(
             "a segment length outside 0 to 2^31 - 2",
         ))?;
-    let start_in_row = |index: usize, start: SubjectPos| {
-        if index.is_multiple_of(2) {
-            return (-1..=i64::from(i32::MAX)).contains(&start);
+    let w1 = i64::from(widths[1].max(1));
+    for (pair, &len) in starts.chunks_exact(2).zip(&lens) {
+        if !(-1..=i64::from(i32::MAX)).contains(&pair[0]) {
+            return Err(ReadStop::Unsupported(
+                "a segment start outside -1 to 2^31 - 1",
+            ));
         }
-        let letters = i64::from(lens[index / 2]) * i64::from(widths[1].max(1));
-        start >= -1 && start.checked_add(letters).is_some()
-    };
-    if let Some(index) = (0..starts.len()).find(|&index| !start_in_row(index, starts[index])) {
-        return Err(ReadStop::Unsupported(if index.is_multiple_of(2) {
-            "a segment start outside -1 to 2^31 - 1"
-        } else {
-            "a segment start below -1 or whose letters end past 2^63 - 1"
-        }));
+        let letters = i64::from(len) * w1;
+        if pair[1] < -1 || pair[1].checked_add(letters).is_none() {
+            return Err(ReadStop::Unsupported(
+                "a segment start below -1 or whose letters end past 2^63 - 1",
+            ));
+        }
     }
     for row in 0..2 {
         if !(0..numseg).any(|seg| starts[seg * 2 + row] >= 0) {

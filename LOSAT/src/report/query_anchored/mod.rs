@@ -652,6 +652,39 @@ impl Denseg {
     ) {
         self.lens.clear();
         self.lens.extend(lens);
+        self.origins.clear();
+        self.origins.extend_from_slice(&[0, 0]);
+        self.starts.clear();
+        self.wide_starts.clear();
+        self.starts.reserve(starts.len());
+        let mut has_wide = false;
+        for &raw in starts {
+            if raw < 0 {
+                self.starts.push(DENSEG_GAP);
+            } else if (raw as u64) < u64::from(DENSEG_WIDE) {
+                self.starts.push(raw as u32);
+            } else {
+                has_wide = true;
+                break;
+            }
+        }
+        if has_wide {
+            self.set_pair_wide(starts);
+        }
+        self.widths.clear();
+        if widths != [1, 1] {
+            self.widths.extend(widths);
+        }
+        if reverse {
+            self.reverse();
+        }
+        self.plus.clear();
+        self.plus.extend(pair_plus(strands, reverse));
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn set_pair_wide(&mut self, starts: &[SubjectPos]) {
         let mut origins = [u64::MAX; 2];
         for pair in starts.chunks_exact(2) {
             if pair[0] >= 0 {
@@ -670,7 +703,6 @@ impl Denseg {
         self.origins.extend_from_slice(&origins);
         self.starts.clear();
         self.wide_starts.clear();
-        self.starts.reserve(starts.len());
         for pair in starts.chunks_exact(2) {
             for (row, &raw) in pair.iter().enumerate() {
                 if raw < 0 {
@@ -688,15 +720,6 @@ impl Denseg {
                 }
             }
         }
-        self.widths.clear();
-        if widths != [1, 1] {
-            self.widths.extend(widths);
-        }
-        if reverse {
-            self.reverse();
-        }
-        self.plus.clear();
-        self.plus.extend(pair_plus(strands, reverse));
     }
 
     /// The Dense-seg of two rows, the sequences `keys`, of the rows' widths `widths`

@@ -521,7 +521,7 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
         let Kind::Integer(storage) = resolved(ty).kind else {
             unreachable!("{} is an INTEGER", type_info(ty).name())
         };
-        in_names!(self, ty, self.read_integer(storage, false))
+        in_names!(self, ty, self.read_integer(storage))
     }
 
     /// An ENUMERATED (or INTEGER with named values) of the type `ty`

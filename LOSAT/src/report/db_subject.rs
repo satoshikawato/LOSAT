@@ -1566,14 +1566,21 @@ const BLOBS_KEPT: usize = 10;
 struct RecordedBatchScope {
     batch: usize,
     places: ScopePlaces,
-    /// By Seq-align id handle: `(load_index, sequence)` of each load in this scope; the B-line of
-    /// the Bioseq that it gave is the load's own ([`ScopePlaces::line`]).
-    by_id: rustc_hash::FxHashMap<HandleKey, Vec<(u32, DbSequence)>>,
-    /// By Seq-align id handle: `(load_index, sequence, line)` of the answers whose line is not that
-    /// of the load at `load_index` ([`RecordedBatchScope::add_answer`]): a scope's answer that
-    /// made no load of its own, or by another line than the blob's (rare, so apart from
-    /// `by_id`, which holds one entry per handle of the run's outfmt 5 scope).
-    answered: rustc_hash::FxHashMap<HandleKey, Vec<(u32, DbSequence, u32)>>,
+    /// By Seq-align id handle: the first `(load_index, sequence)` in this scope whose B-line is
+    /// the load's own ([`ScopePlaces::line`]), kept inline so a handle with one answer makes no
+    /// per-handle `Vec` allocation; further answers for that handle go to `by_id_extra`.
+    by_id: rustc_hash::FxHashMap<HandleKey, (u32, DbSequence)>,
+    /// Overflow `(load_index, sequence)` answers for handles recorded more than once in `by_id`.
+    by_id_extra: rustc_hash::FxHashMap<HandleKey, Vec<(u32, DbSequence)>>,
+    /// By Seq-align id handle: the first `(load_index, sequence, line)` whose line is not that of
+    /// the load at `load_index` ([`RecordedBatchScope::add_answer`]): a scope's answer that made
+    /// no load of its own, or by another line than the blob's (rare, so apart from `by_id`, which
+    /// holds one entry per handle of the run's outfmt 5 scope). Further answers for the same
+    /// handle go to `answered_extra`.
+    answered: rustc_hash::FxHashMap<HandleKey, (u32, DbSequence, u32)>,
+    /// Overflow `(load_index, sequence, line)` answers for handles recorded more than once in
+    /// `answered`.
+    answered_extra: rustc_hash::FxHashMap<HandleKey, Vec<(u32, DbSequence, u32)>>,
     /// Handles that resolved to no Bioseq in this scope, with the notes that recorded them.
     unresolved: rustc_hash::FxHashMap<HandleKey, Vec<u32>>,
     /// Handles whose load in this scope LOSAT does not know the answer of ([`ScopeRecord::note_with`]),
@@ -1583,6 +1590,52 @@ struct RecordedBatchScope {
 }
 
 impl RecordedBatchScope {
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3280-3365
+    /// Records one note's unresolved handles, loads, held loads, walk-cached answers, and unknown
+    /// handles into this scope, reserving once for `loads`, `held`, and `given` together so the
+    /// answer map does not regrow between them.
+    fn add_note(
+        &mut self,
+        note: u32,
+        unresolved: &[HandleKey],
+        loads: &[(&ParsedSubject, LoadedBlobRef)],
+        held: &[&HeldLoad],
+        given: &[(HandleKey, DbSequence, u32)],
+        unknown: &[(HandleKey, Resolved)],
+    ) {
+        for &handle in unresolved {
+            self.unresolved.entry(handle).or_default().push(note);
+        }
+        self.reserve_answers(loads, held, given);
+        self.add_loads(loads);
+        self.add_held(held);
+        self.add_given(given);
+        self.add_unknown(note, unknown);
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3280-3365
+    /// Reserves space once per note in `by_id` (or `answered` when no load exists or is added)
+    /// for `loads`, `held`, and `given` together.
+    fn reserve_answers(
+        &mut self,
+        loads: &[(&ParsedSubject, LoadedBlobRef)],
+        held: &[&HeldLoad],
+        given: &[(HandleKey, DbSequence, u32)],
+    ) {
+        let count = loads.len() + held.len() + given.len();
+        if count == 0 {
+            return;
+        }
+        let has_loads = !self.places.loads.is_empty()
+            || !loads.is_empty()
+            || held.iter().any(|load| load.blob.is_some());
+        if has_loads {
+            self.by_id.reserve(count);
+        } else {
+            self.answered.reserve(count);
+        }
+    }
+
     /// Adds the note's own loads `loads` ([`ScopeRecord::note_with`]): each blob's Bioseq enters
     /// the scope by its line, and the subject's Seq-align id resolves to its sequence.
     fn add_loads(&mut self, loads: &[(&ParsedSubject, LoadedBlobRef)]) {
@@ -1596,17 +1649,36 @@ impl RecordedBatchScope {
         }
     }
 
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3280-3365
     /// Records that the handle `handle` resolved to `sequence` by the line `line`, as the load
     /// `at` (an earlier load where the answer made none of its own): in `by_id` where `line` is
-    /// that load's, else in `answered`.
+    /// that load's, else in `answered`, storing the first answer inline and further answers in
+    /// the matching overflow map.
     fn add_answer(&mut self, handle: HandleKey, at: u32, sequence: DbSequence, line: u32) {
         if (at as usize) < self.places.loads.len() && self.places.line(at) == line {
-            self.by_id.entry(handle).or_default().push((at, sequence));
+            match self.by_id.entry(handle) {
+                std::collections::hash_map::Entry::Vacant(slot) => {
+                    slot.insert((at, sequence));
+                }
+                std::collections::hash_map::Entry::Occupied(_) => {
+                    self.by_id_extra
+                        .entry(handle)
+                        .or_default()
+                        .push((at, sequence));
+                }
+            }
         } else {
-            self.answered
-                .entry(handle)
-                .or_default()
-                .push((at, sequence, line));
+            match self.answered.entry(handle) {
+                std::collections::hash_map::Entry::Vacant(slot) => {
+                    slot.insert((at, sequence, line));
+                }
+                std::collections::hash_map::Entry::Occupied(_) => {
+                    self.answered_extra
+                        .entry(handle)
+                        .or_default()
+                        .push((at, sequence, line));
+                }
+            }
         }
     }
 
@@ -1649,32 +1721,43 @@ impl RecordedBatchScope {
         }
     }
 
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3280-3365
     /// Step 1 (`m_Seq_idMap`) of `handle` among the first `loads` loads and `notes` notes of this
     /// recorded scope.
     fn cached(&self, handle: HandleKey, notes: u32, loads: u32) -> Option<Resolved> {
-        if let Some(&(_, answer)) = self
-            .unknown
-            .get(&handle)
-            .and_then(|at| at.iter().find(|&&(note, _)| note < notes))
-        {
-            return Some(answer);
+        if !self.unknown.is_empty() {
+            if let Some(&(_, answer)) = self
+                .unknown
+                .get(&handle)
+                .and_then(|at| at.iter().find(|&&(note, _)| note < notes))
+            {
+                return Some(answer);
+            }
         }
-        let unresolved = self
-            .unresolved
-            .get(&handle)
-            .is_some_and(|at| at.iter().any(|&note| note < notes));
+        let unresolved = !self.unresolved.is_empty()
+            && self
+                .unresolved
+                .get(&handle)
+                .is_some_and(|at| at.iter().any(|&note| note < notes));
+        let by_id_rest = (!self.by_id_extra.is_empty())
+            .then(|| self.by_id_extra.get(&handle))
+            .flatten();
         let by_load = self
             .by_id
             .get(&handle)
             .into_iter()
-            .flatten()
+            .chain(by_id_rest.into_iter().flatten())
             .filter(|&&(at, _)| at < loads)
             .map(|&(at, sequence)| (sequence, self.places.line(at)));
-        let apart = self
-            .answered
-            .get(&handle)
+        let answered_first = (!self.answered.is_empty())
+            .then(|| self.answered.get(&handle))
+            .flatten();
+        let answered_rest = (!self.answered_extra.is_empty())
+            .then(|| self.answered_extra.get(&handle))
+            .flatten();
+        let apart = answered_first
             .into_iter()
-            .flatten()
+            .chain(answered_rest.into_iter().flatten())
             .filter(|&&(at, ..)| at < loads)
             .map(|&(_, sequence, line)| (sequence, line));
         let found = by_load.chain(apart);
@@ -2018,12 +2101,16 @@ impl ScopeRecord {
             Some(walk) if walk.batch == Some(batch) => (walk.answers, walk.last),
             _ => (Default::default(), Default::default()),
         };
+        let mut asked_answers = 0usize;
         for subject in subjects {
             let answer = if let Some(handle) = subject.id_handle() {
                 let answer = if !walk_answers.is_empty() {
                     if needs_scope {
                         walk_answers.get_mut(&handle).map(|entry| {
-                            entry.asked = true;
+                            if !entry.asked {
+                                entry.asked = true;
+                                asked_answers += 1;
+                            }
                             entry.resolved
                         })
                     } else {
@@ -2102,8 +2189,27 @@ impl ScopeRecord {
         // batch's scope is reset immediately (`!needs_scope`, single-round `ResetScopeHistory`).
         let mut given: Vec<(HandleKey, DbSequence, u32)> = Vec::new();
         if needs_scope {
+            let unasked = walk_answers.len().saturating_sub(asked_answers);
+            let scope_empty = match self.keeps_scope {
+                Some(true) => self.all_scope.is_none(),
+                Some(false) => self
+                    .current_batch
+                    .as_deref()
+                    .is_none_or(|current| current.batch != batch),
+                None => {
+                    self.all_scope.is_none()
+                        && self
+                            .current_batch
+                            .as_deref()
+                            .is_none_or(|current| current.batch != batch)
+                }
+            };
+            if unasked > 0 && scope_empty {
+                given.reserve(unasked);
+            }
             for (handle, entry) in walk_answers {
-                if entry.asked || self.scope_resolved(batch, handle) == Some(true) {
+                if entry.asked || (!scope_empty && self.scope_resolved(batch, handle) == Some(true))
+                {
                     continue;
                 }
                 match entry.resolved {
@@ -2246,13 +2352,7 @@ impl ScopeRecord {
             let current = std::sync::Arc::make_mut(
                 self.current_batch.as_mut().expect("current batch created"),
             );
-            for &handle in &unresolved {
-                current.unresolved.entry(handle).or_default().push(note);
-            }
-            current.add_loads(&loads);
-            current.add_held(held);
-            current.add_given(&given);
-            current.add_unknown(note, &unknown);
+            current.add_note(note, &unresolved, &loads, held, &given, &unknown);
         } else if self.keeps_scope == Some(false) {
             self.current_batch = None;
         }
@@ -2260,13 +2360,7 @@ impl ScopeRecord {
         // unknown).
         if keeps_all {
             let all = self.all_scope.get_or_insert_with(Default::default);
-            for handle in unresolved {
-                all.unresolved.entry(handle).or_default().push(note);
-            }
-            all.add_loads(&loads);
-            all.add_held(held);
-            all.add_given(&given);
-            all.add_unknown(note, &unknown);
+            all.add_note(note, &unresolved, &loads, held, &given, &unknown);
         }
     }
 
@@ -2282,12 +2376,12 @@ impl ScopeRecord {
     fn scope_resolved(&self, batch: usize, handle: HandleKey) -> Option<bool> {
         let resolved = |scope: &RecordedBatchScope| {
             if scope.by_id.contains_key(&handle)
-                || scope.answered.contains_key(&handle)
-                || scope.unresolved.contains_key(&handle)
+                || (!scope.answered.is_empty() && scope.answered.contains_key(&handle))
+                || (!scope.unresolved.is_empty() && scope.unresolved.contains_key(&handle))
             {
                 Some(true)
             } else {
-                (!scope.unknown.contains_key(&handle)).then_some(false)
+                (scope.unknown.is_empty() || !scope.unknown.contains_key(&handle)).then_some(false)
             }
         };
         let run = || self.all_scope.as_ref().map_or(Some(false), resolved);

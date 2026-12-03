@@ -6833,16 +6833,20 @@ fn a_display_lookups_answer_is_the_run_scopes_too() {
     assert_eq!(later.display(&s1), None);
 }
 
-// Line DBID hr2w2, F5: the recorded scope's `by_id` entry stays at 12 bytes (a load's index and
-// its sequence; the line is the load's own): `all_scope` keeps one `Vec` of them per handle of an
-// outfmt 5 run. The answers whose line is not the load's go apart (`answered`).
+// Line DBID hr2w2, F5 / R3 F2: the recorded scope's `by_id` keeps the first `(load_index,
+// sequence)` inline at 12 bytes (no per-handle `Vec` allocation; the line is the load's own),
+// with overflow answers in `by_id_extra` and answers whose line differs in `answered`.
 #[test]
 fn a_recorded_scopes_entry_by_id_is_as_small_as_a_load_and_a_sequence() {
-    fn entry_size<K, V>(_: &rustc_hash::FxHashMap<K, Vec<V>>) -> usize {
+    fn entry_size<K, V>(_: &rustc_hash::FxHashMap<K, V>) -> usize {
+        std::mem::size_of::<V>()
+    }
+    fn extra_entry_size<K, V>(_: &rustc_hash::FxHashMap<K, Vec<V>>) -> usize {
         std::mem::size_of::<V>()
     }
     let scope = RecordedBatchScope::default();
     assert!(entry_size(&scope.by_id) <= 12);
+    assert!(extra_entry_size(&scope.by_id_extra) <= 12);
 }
 
 // Line DBID hr2w2 (side note of session 1): a load that the scope answered without a new blob
@@ -7241,9 +7245,14 @@ fn a_note_with_duplicate_subject_handles_answers_each_and_marks_asked() {
     // Both subjects got the walk's answer (H, not Y from pre-batch `m_Ids`) and DUP was not
     // emitted again as an unasked `given` entry in `answered`.
     assert!(batch_scope.answered.is_empty());
-    let entries = batch_scope.by_id.get(&handle).expect("by_id entry for DUP");
-    assert_eq!(entries.len(), 2);
-    assert!(entries.iter().all(|&(_, s)| s == seq(5)));
+    let first = batch_scope.by_id.get(&handle).expect("by_id entry for DUP");
+    let extra = batch_scope
+        .by_id_extra
+        .get(&handle)
+        .expect("by_id_extra overflow entry for DUP");
+    assert_eq!(first.1, seq(5));
+    assert_eq!(extra.len(), 1);
+    assert_eq!(extra[0].1, seq(5));
 }
 
 // Line RG item X7-2a-2 (with line DBID hr2dl's `HolderLines`): a subject that the scope of its
@@ -7397,4 +7406,68 @@ fn single_round_scope_skips_current_batch_while_matching_later_batches() {
     let (_, _, xml_true, _) = run(true, Some(true));
     assert_eq!(xml_true, xml_false);
     assert_eq!(xml_true, shown_at(1, ShownBy::Holder, 0));
+}
+
+// Line DBID hr2w2 R3 F2: single answers per handle stay inline in `by_id` and `answered` with
+// empty overflow maps; repeated answers spill to `by_id_extra` / `answered_extra` and `cached()`
+// observes both inline and overflow entries in order, respecting the `loads` cutoff.
+#[test]
+fn recorded_batch_scope_stores_first_answer_inline_and_overflows_duplicates() {
+    let seq = DbSequence::of_unrestricted;
+    let mut scope = RecordedBatchScope::default();
+    scope.places.add_ids(seq(10), 0, &[ParsedSeqId::Gi(1001)]);
+    scope.places.add_ids(seq(10), 2, &[ParsedSeqId::Gi(1002)]);
+    scope.places.add_ids(seq(20), 0, &[ParsedSeqId::Gi(1003)]);
+
+    // First answer per handle stays inline; overflow maps remain empty.
+    scope.add_answer(11, 0, seq(10), 0);
+    scope.add_answer(22, 0, seq(10), 3); // line 3 != load 0's line 0 -> answered
+    assert_eq!(scope.by_id.get(&11), Some(&(0, seq(10))));
+    assert!(scope.by_id_extra.is_empty());
+    assert_eq!(scope.answered.get(&22), Some(&(0, seq(10), 3)));
+    assert!(scope.answered_extra.is_empty());
+    assert_eq!(
+        scope.cached(11, 1, 1),
+        Some(Resolved::Blob(seq(10), ShownBy::Holder, 0))
+    );
+    assert_eq!(
+        scope.cached(22, 1, 1),
+        Some(Resolved::Blob(seq(10), ShownBy::Holder, 3))
+    );
+
+    // Second answer for handle 11 with same sequence but different load line spills to by_id_extra:
+    // before load 1 (`loads = 1`) line is 0; including load 1 (`loads = 2`) lines differ -> NO_LINE.
+    scope.add_answer(11, 1, seq(10), 2);
+    assert_eq!(scope.by_id_extra.get(&11), Some(&vec![(1, seq(10))]));
+    assert_eq!(
+        scope.cached(11, 1, 1),
+        Some(Resolved::Blob(seq(10), ShownBy::Holder, 0))
+    );
+    assert_eq!(
+        scope.cached(11, 1, 2),
+        Some(Resolved::Blob(seq(10), ShownBy::Holder, NO_LINE))
+    );
+
+    // Third answer for handle 11 with a different sequence -> Unknown once `loads` includes load 2.
+    scope.add_answer(11, 2, seq(20), 0);
+    assert_eq!(
+        scope.cached(11, 1, 2),
+        Some(Resolved::Blob(seq(10), ShownBy::Holder, NO_LINE))
+    );
+    assert_eq!(
+        scope.cached(11, 1, 3),
+        Some(Resolved::Unknown(None, ShownBy::Order, None))
+    );
+
+    // Second answer for handle 22 in `answered` with another sequence -> Unknown once included.
+    scope.add_answer(22, 2, seq(20), 4);
+    assert_eq!(scope.answered_extra.get(&22), Some(&vec![(2, seq(20), 4)]));
+    assert_eq!(
+        scope.cached(22, 1, 2),
+        Some(Resolved::Blob(seq(10), ShownBy::Holder, 3))
+    );
+    assert_eq!(
+        scope.cached(22, 1, 3),
+        Some(Resolved::Unknown(None, ShownBy::Order, None))
+    );
 }

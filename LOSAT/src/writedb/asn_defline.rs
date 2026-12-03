@@ -108,7 +108,7 @@ fn local_feat_ids(feat: &Value) -> Vec<FeatObjId> {
 /// case-insensitive).
 ///
 /// NCBI reference (598d8ae6): c++/src/objects/general/User_object.cpp:414-420
-#[inline]
+#[inline(always)]
 pub(super) fn is_autodef_options_user(user: &Value) -> bool {
     user.member(member::user_object::TYPE.index())
         .and_then(obj_id_str)
@@ -9157,9 +9157,11 @@ pub(crate) fn generate_asn_bioseq_title(
     // After the Seq-ids, `x_SetFlags` reads every descriptor of the Bioseq and of its sets
     // through its reference (its loop needs the comments, so it ends at the last): one stated as
     // NULL ends the run there (`null_pointer`; probe D3c-6a y13, y14).
-    let may_have_autodef = index.is_none_or(TseFeatureIndex::has_autodef);
-    inp.has_autodef = match scan_descriptors_into(bio_descr, ancestors, may_have_autodef, &mut inp)
-    {
+    inp.has_autodef = match if index.is_none_or(TseFeatureIndex::has_autodef) {
+        scan_descriptors_into::<true>(bio_descr, ancestors, &mut inp)
+    } else {
+        scan_descriptors_into::<false>(bio_descr, ancestors, &mut inp)
+    } {
         Ok(has_autodef) => has_autodef,
         Err(()) => {
             let muted = crate::ncbi_exception::main_diag_failbit();
@@ -9303,10 +9305,9 @@ pub(crate) fn generate_asn_bioseq_title(
 /// `Err(())` if any descriptor is `Value::Null`, otherwise `Ok(has_autodef)`.
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:840-1150,1264-1406
-fn scan_descriptors_into<'a>(
+fn scan_descriptors_into<'a, const MAY_HAVE_AUTODEF: bool>(
     bio_descr: &'a [Value],
     ancestors: &[&'a [Value]],
-    may_have_autodef: bool,
     inp: &mut DeflineInput<'a>,
 ) -> Result<bool, ()> {
     const F_MOLINFO: u8 = 1 << 0;
@@ -9332,11 +9333,10 @@ fn scan_descriptors_into<'a>(
     {
         let on_bioseq = level_idx == 0;
         for desc in level {
-            if matches!(desc, Value::Null) {
-                return Err(());
-            }
-            let Some((choice, inner)) = as_choice(desc) else {
-                continue;
+            let (choice, inner) = match desc {
+                Value::Choice(c, inner) => (usize::from(*c), inner.as_ref()),
+                Value::Null => return Err(()),
+                _ => continue,
             };
             if choice == member::seqdesc::MOLINFO.index() {
                 if needed & F_MOLINFO == 0 {
@@ -9360,21 +9360,21 @@ fn scan_descriptors_into<'a>(
                 }
                 needed &= !F_MOLINFO;
             } else if choice == member::seqdesc::USER.index() {
-                if !may_have_autodef && needed & F_USER == 0 {
+                if !MAY_HAVE_AUTODEF && needed & F_USER == 0 {
                     continue;
                 }
                 if let Some(ty) = inner
                     .member(member::user_object::TYPE.index())
                     .and_then(obj_id_str)
                 {
-                    if may_have_autodef
+                    if MAY_HAVE_AUTODEF
                         && ty.len() == 14
                         && ty.eq_ignore_ascii_case(b"AutodefOptions")
                     {
                         has_autodef = true;
                     }
                     if needed & F_USER != 0 {
-                        if ty.eq_ignore_ascii_case(b"Unverified") {
+                        if ty.len() == 10 && ty.eq_ignore_ascii_case(b"Unverified") {
                             inp.is_unverified = true;
                             needed &= !F_USER;
                             let (mut feat, mut mis, mut cont, mut org) =
@@ -9409,7 +9409,7 @@ fn scan_descriptors_into<'a>(
                             }
                             inp.unverified_prefix =
                                 unverified_prefix_from_types(feat, mis, cont, org);
-                        } else if ty.eq_ignore_ascii_case(b"Unreviewed") {
+                        } else if ty.len() == 10 && ty.eq_ignore_ascii_case(b"Unreviewed") {
                             inp.is_unreviewed = true;
                             let mut unannot = false;
                             if let Some(fields) = inner
@@ -9437,7 +9437,7 @@ fn scan_descriptors_into<'a>(
                                 }
                             }
                             inp.unreviewed_prefix = unreviewed_prefix_from_unannotated(unannot);
-                        } else if may_have_autodef && ty == b"AutodefOptions" {
+                        } else if MAY_HAVE_AUTODEF && ty == b"AutodefOptions" {
                             if let Some(fields) = inner
                                 .member(member::user_object::DATA.index())
                                 .and_then(as_list)

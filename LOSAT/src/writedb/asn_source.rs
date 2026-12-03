@@ -623,19 +623,23 @@ fn entry_has_autodef(root: &Value, is_set: bool) -> bool {
             }
         };
         if node_is_set {
-            if let Some(descrs) = node
-                .member(member::bioseq_set::DESCR.index())
-                .and_then(as_list)
-            {
-                if descr_has_autodef(descrs) {
-                    return true;
+            if let Value::Sequence(members) = node {
+                let mut children = None;
+                for (pos, val) in members {
+                    let idx = usize::from(*pos);
+                    if idx == member::bioseq_set::DESCR.index() {
+                        if let Some(descrs) = as_list(val) {
+                            if descr_has_autodef(descrs) {
+                                return true;
+                            }
+                        }
+                    } else if idx == member::bioseq_set::SEQ_SET.index() {
+                        children = as_list(val);
+                    }
                 }
-            }
-            if let Some(children) = node
-                .member(member::bioseq_set::SEQ_SET.index())
-                .and_then(as_list)
-            {
-                open.push(children.iter());
+                if let Some(children) = children {
+                    open.push(children.iter());
+                }
             }
         } else {
             let Some((choice, inner)) = as_choice(node) else {
@@ -972,6 +976,7 @@ impl PhaseI {
     }
 }
 
+#[inline(always)]
 fn extract_bioseq_ids(val: Option<Value>) -> Vec<ParsedSeqId> {
     let Some(items) = take_list(val) else {
         return Vec::new();

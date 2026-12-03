@@ -4248,6 +4248,11 @@ where
                     *count = slot - first_slot;
                     slot += n;
                 }
+                let mut place = |entry: u32| {
+                    let at = &mut slots[(entry & mask) as usize];
+                    hits[*at as usize] = H::from_offset(entry >> 16);
+                    *at += 1;
+                };
                 if multi_piece {
                     // The pieces' appends in piece order: each from its worker's chunks, after
                     // those of the worker's pieces before.
@@ -4255,19 +4260,11 @@ where
                     cursors.resize(workers.len(), (u32::MAX, 0));
                     for &(task, n) in &by_bucket[b - range_start] {
                         let chain = &workers[task].as_ref().expect("a piece's worker").appends;
-                        chain.take(b, &mut cursors[task], n, |entry| {
-                            let at = &mut slots[(entry & mask) as usize];
-                            hits[*at as usize] = H::from_offset(entry >> 16);
-                            *at += 1;
-                        });
+                        chain.take(b, &mut cursors[task], n, &mut place);
                     }
                 } else {
                     for worker in workers.iter().flatten() {
-                        worker.appends.for_each(b, |entry| {
-                            let at = &mut slots[(entry & mask) as usize];
-                            hits[*at as usize] = H::from_offset(entry >> 16);
-                            *at += 1;
-                        });
+                        worker.appends.for_each(b, &mut place);
                     }
                 }
                 // A cursor ends at the cell's end.

@@ -1,7 +1,7 @@
 # Product Decision: NCBI BLAST+ behaviour that is a defect
 
 - Decision ID: `PD-LOSAT-NCBI-DEFECTS`
-- Version: 1.146
+- Version: 1.149
 - Date: 2026-10-02 (1.0); 1.1 the same day (the three confirmations below, Session S07+++b);
   1.2 2026-10-03 (exception 2 for TBLASTX and TBLASTN, Session S08b); 1.3 2026-10-05
   (BLASTP, TBLASTN and TBLASTX of stage E2e: exception 3 and the items below, Session S08+b);
@@ -1217,13 +1217,21 @@
   top-level entries stay refused under rule 3; no code change; line WQA item D51, decided by the Owner on
   2026-12-01, question Q-D51 words 「Q-D51=A」 and question Q-D51M words 「すべて推奨通り」; numbered after dev's 1.144
   (line RG item T8t) at the merge of dev 526d8fa556; first 1.143, then 1.144);
-  1.146 2026-12-01 / 2026-12-03 (the rejection, rules 2 and 3, of a version 4 database whose volume of 2^31 sequences or more
+  1.146 2026-12-01 (rule 2's refusal of a sequence that NCBI's scope finds as a query, line RG item X7-2a-2: BLASTN,
+  BLASTP, TBLASTX, RPSBLAST and psiblast's and deltablast's calls without PSSM reads load nothing of it (reports and
+  the batch's prefetch, which neither looks it up nor stops at it), as NCBI; their refusals of its loads' texts of a
+  damaged taxonomy database and of a prefetch stop at its lookup go; inside the class accepted 2026-11-02, as 1.24,
+  1.28 and 1.39; decisions XT-X7-2a2-5, -6, -8, -10, Owner-delegated, standing instruction 2026-09-29, restated
+  2026-10-07; numbered after dev's 1.145 (line WQA item D51) at the merge of dev 756ed8986f; first 1.143, then 1.144
+  and 1.145)
+  1.149 2026-12-01 / 2026-12-03 (the rejection, rules 2 and 3, of a version 4 database whose volume of 2^31 sequences or more
   makes the OIDs of a later volume overlap those of an earlier one, and the rejection, rule 3, of an id list or alias filter
   that reaches a negative OID or goes outside the allocated OID bit set on a database with a volume of 2^31 sequences or more
   (same class as 1.9; Owner-delegated, standing instruction 2026-09-29, restated 2026-10-07); every other layout and every
   in-bounds list or alias filter on such a database read as NCBI reads it (rule 2); line RG item T8m-MIX, overlap rejection
   decided by the Owner on 2026-12-01 at 16:36 JST, question Q-T8m-MIX, words 「推奨通り」 to the batch that listed
-  Q-T8m-MIX: A; numbered after dev's 1.145 (line WQA item D51) at the merge of dev a6a432f436; first 1.143, then 1.144, then 1.145)
+  Q-T8m-MIX: A; numbered after dev's 1.146 (line RG item X7-2a-2) and the 1.147 and 1.148 of two open pull requests at
+  the merge of dev 94e0d92ee0; first 1.143, then 1.144, 1.145 and 1.146)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++b (E2g), on the
   NCBI BLAST+ 2.17.0 behaviours that the BLASTN inventory
   (`docs/evidence/losat_web_e2g/INVENTORY.tsv`; moved to a release asset on 2026-10-23:
@@ -3387,7 +3395,11 @@ file would differ, and NCBI's programs still could not open the database).
   sequence that no batch loaded (NCBI then stops), nor a copy with
   the same Seq-align id, whose load is the same lookup; and, in a call of the library's query
   batches after the first, which has no record of the calls before, any such sequence. Or a query that NCBI's scope holds at the prefetch has the stopping id, or one
-  that it matches weakly: the records that NCBI's reader read for the batch, a record that
+  that it matches weakly (since version 1.146 BLASTN, BLASTP, TBLASTX, RPSBLAST, psiblast and deltablast leave
+  such a sequence out of the prefetch as NCBI, rows `db.ldo.bn.query.6`, `db.ldo.ps.query.6`, NCBI's bytes;
+  `db.ldo.bp.query.6` and `db.ldo.tx.query.6` keep the refusal of the formats that show the query, so this
+  refusal stays for BLASTX, TBLASTN, RPSTBLASTN and a find no report notes, psiblast's traceback beyond
+  `-max_target_seqs`): the records that NCBI's reader read for the batch, a record that
   `-query_loc` drops included (it keeps its number), by their generated ids (`lcl|Query_N`, the
   numbers of the whole run, also in psiblast's rounds) or with `-parse_deflines` by the ids of
   their deflines alone, or the query of a PSSM (`-in_pssm`, `lcl|myprot`); with outfmt 5, whose
@@ -5018,7 +5030,7 @@ file would differ, and NCBI's programs still could not open the database).
   `-negative_ipglist`) or alias filter (`OIDLIST`, `SEQIDLIST`, `GILIST`, `TILIST`, or any filter
   when the signed total OID count is negative) over a version 4 database with a volume of 2^31
   sequences or more that reaches a negative OID or goes outside NCBI's allocated OID bit set
-  (version 1.146, 2026-12-02 / 2026-12-03, line RG item T8m-MIX; same class as version 1.9,
+  (version 1.149, 2026-12-02 / 2026-12-03, line RG item T8m-MIX; same class as version 1.9,
   Owner-delegated, standing instruction 2026-09-29, restated 2026-10-07):
   (a) Negative id lists (`-negative_seqidlist`, `-negative_gilist`): `x_SearchNegativeMulti` and
   `x_SearchNegativeMultiSeq` (`seqdbisam.cpp:285-293,391-407`) call `AddVisibleOid` /
@@ -6136,7 +6148,7 @@ or need NCBI's object manager to reproduce. LOSAT refuses them instead (line DBI
 `DECISIONS.md` 9, 20 and 21, line DI-7 for the query's id), under the maintainer's standing
 delegation, which the maintainer accepted on 2026-11-02 with version 1.10. Each is a row of the table
 in [`PD-LOSAT-DATABASE-SEARCH`](PD-LOSAT-DATABASE-SEARCH.md), which also lists refusals that rule 4
-would port. The last six entries are not of these. The last five of them (version 1.146, line RG item T8m-MIX;
+would port. The last six entries are not of these. The last five of them (version 1.149, line RG item T8m-MIX;
 version 1.102, psiblast line item PS10e; version 1.81, line NP item M4c-1; version 1.60, line RG item D5a; and
 version 1.54, line RG item X5) say so themselves. The one before them (version 1.45, line RG item D3-1) is not either: it concerns a PSSM
 query's Seq-ids, not a database; it is Owner-delegated (standing instruction 2026-09-29, restated
@@ -6179,9 +6191,12 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   `-show_domain_hits` domain sections (including `-num_iterations` other than `1` with `-outfmt 11`,
   where NCBI formats domain results as pairwise; one-round `-outfmt 11` skips them; rows
   `db.x7.dl.sh.*`) and under `-query_loc` (comparing against the whole input record held in NCBI's
-  scope, rows `db.x7.dl.ql.*`), and where the run's loads of
+  scope, rows `db.x7.dl.ql.*`), and where the loads that stay (psiblast's and deltablast's reads for a PSSM:
+  `-num_iterations` other than `1`, `-out_pssm`, `-out_ascii_pssm`; BLASTX, TBLASTN and RPSTBLASTN) of
   a sequence with a taxid write texts of a damaged taxonomy database (NCBI loads nothing of the
-  sequence, row `db.x7.bp.tax.badmagic.reject`); as the display id in outfmt 0 to 4 (TBLASTN's
+  sequence, row `db.x7.dl.tax.badmagic.pfmax.it2.f11.reject`; since version 1.146 the other programs load
+  nothing of it, as NCBI, rows `db.x7.bp.tax.badmagic.f6e`, `db.x7.dl.tax.badmagic.f6e`); as the display id in outfmt 0 to 4
+  (TBLASTN's
   merge then reads the protein query's letters as nucleotides, probe `tn.t3b.d.qid.f1`; BLASTX's
   and TBLASTX's merges of the query's rows with the sequence's throw, exit 255, probes
   `bx.t3c.d.qid.f1`, `tx.t3c.d.qid.f1`, as BLASTX's and RPSTBLASTN's tables of a field of the
@@ -6206,10 +6221,16 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   Seq-id by its accession and version in any alternative and case, or by its name alone where it
   has no accession), and its lookup neither stops the batch nor throws on that id. For a generated
   id that query is the one NCBI's scope finds, which loads nothing of the sequence (row
-  `db.x7.bp.tax.badmagic.reject`, `tests/taxonomy_read_order.rs`); the key of a name-only text
+  `db.x7.bp.tax.badmagic.f6e`, `tests/taxonomy_read_order.rs`); the key of a name-only text
   Seq-id holds neither its alternative nor its release (line RG item X7-1w). A sequence that a
   query's id matches only weakly keeps its load; with `-parse_deflines`, LOSAT refuses such a
   sequence that a report shows before the batch's prefetch (a generated id matches none weakly).
+  Since version 1.146 BLASTN, BLASTP, TBLASTX, RPSBLAST, psiblast and deltablast leave out of a batch's
+  prefetch, before its stop is decided, every reported sequence that a query of the scope at the prefetch
+  takes the place of (a generated id, not a later batch's query of outfmt 5, which NCBI looks up, rows
+  `db.ldo.*.later.5`; or its own id where the reports show the query, `-parse_deflines`): its lookup neither
+  stops nor fails the batch and nothing is loaded for it (rows `db.ldo.bn.query.6`, `db.ldo.ps.query.6`,
+  `db.ldo.*.drop.6`, `db.hr2.bp.zpA.qsh.6`).
 - A stored Seq-id with a byte outside ' ' to '~', and a stored title with such a byte in the
   cases narrowed by version 1.120 (line RG-KB item 9(b), Owner-delegated: `psiblast`, `rpsblast`
   and `rpstblastn`; a format other than `-outfmt` 8, 9, 11 and 12, or 8, 9 and 12 with
@@ -6319,7 +6340,7 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
 
 - A version 4 database whose volume of 2^31 sequences or more (a negative `int` count to NCBI) lies
   between volumes that hold sequences so that the OIDs of a later volume overlap those of an
-  earlier one (version 1.146, 2026-12-01, line RG item T8m-MIX, the Owner's decision; not of the
+  earlier one (version 1.149, 2026-12-01, line RG item T8m-MIX, the Owner's decision; not of the
   database class above). NCBI gives each volume the OIDs `[start, start + count)` of its `int`
   count, `start` the sum of the counts before it (`seqdbvolset.hpp:97-101`), so a negative count
   in the middle starts the next volume inside the range of the one before it. `FindVol`

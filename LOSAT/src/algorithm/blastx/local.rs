@@ -851,7 +851,17 @@ fn write_run(
                 asks,
                 (&mut *diagnostics, archive),
             )?,
-            None => None,
+            // `-subject`: the remap of the batch's Seq-aligns may stop the run here
+            // (`native::subject_remap_stop`).
+            None => {
+                super::native::subject_remap_stop(
+                    queries,
+                    subjects,
+                    results,
+                    search_options.gapped,
+                )?;
+                None
+            }
         };
         app::check_prefetch_environment(only_archive)?;
         // A database: the batch's reported sequences, and its hit lists named by their ranks.

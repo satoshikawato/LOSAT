@@ -1,0 +1,19 @@
+Error: NCBI C++ Exception:
+    T0 "/home/coremake/release_build/build/PrepareRelease_Linux64-Alma_JSID_01_170042_130.14.18.128_9008__PrepareRelease_Linux64-Alma_1751374548/c++/compilers/unix/../../src/corelib/ncbiobj.cpp", line 1010: Critical: (CCoreException::eNullPtr) ncbi::CObject::ThrowNullPointerException() - Attempt to access NULL pointer.
+     Stack trace:
+      /home/kawato/tools/ncbi-blast-oracle/ncbi-blast-2.17.0+/bin/blast_formatter ???:0 ncbi::CObject::ThrowNullPointerException() offset=0x92 addr=0x19e2362
+      /home/kawato/tools/ncbi-blast-oracle/ncbi-blast-2.17.0+/bin/blast_formatter ???:0 /home/kawato/tools/ncbi-blast-oracle/ncbi-blast-2.17.0+/bin/blast_formatter() [0x152c799] offset=0x0 addr=0x152c799
+      /home/kawato/tools/ncbi-blast-oracle/ncbi-blast-2.17.0+/bin/blast_formatter ???:0 ncbi::objects::CBioseq_Handle::IsSetInst_Length() const offset=0x9 addr=0x152cae9
+      /home/kawato/tools/ncbi-blast-oracle/ncbi-blast-2.17.0+/bin/blast_formatter ???:0 ncbi::objects::CBioseq_Handle::GetBioseqLength() const offset=0xE addr=0x152ceae
+      /home/kawato/tools/ncbi-blast-oracle/ncbi-blast-2.17.0+/bin/blast_formatter ???:0 ncbi::align_format::CAlignFormatUtil::GetFrame(int, ncbi::objects::ENa_strand, ncbi::objects::CBioseq_Handle const&) offset=0x48 addr=0xcab608
+      /home/kawato/tools/ncbi-blast-oracle/ncbi-blast-2.17.0+/bin/blast_formatter ???:0 ncbi::align_format::CBlastTabularInfo::SetFields(ncbi::objects::CSeq_align const&, ncbi::objects::CScope&, ncbi::CNcbiMatrix<int>*) offset=0x197A addr=0xd2336a
+      /home/kawato/tools/ncbi-blast-oracle/ncbi-blast-2.17.0+/bin/blast_formatter ???:0 ncbi::CBlastFormat::x_PrintTabularReport(ncbi::blast::CSearchResults const&, unsigned int) offset=0x7E5 addr=0xc7afa5
+      /home/kawato/tools/ncbi-blast-oracle/ncbi-blast-2.17.0+/bin/blast_formatter ???:0 CBlastFormatterApp::PrintFormattedOutput() offset=0xDD0 addr=0xc050b0
+      /home/kawato/tools/ncbi-blast-oracle/ncbi-blast-2.17.0+/bin/blast_formatter ???:0 CBlastFormatterApp::Run() offset=0x310 addr=0xc064e0
+      /home/kawato/tools/ncbi-blast-oracle/ncbi-blast-2.17.0+/bin/blast_formatter ???:0 ncbi::CNcbiApplicationAPI::x_TryMain(ncbi::EAppDiagStream, char const*, int*, bool*) offset=0x233 addr=0x1937f23
+      /home/kawato/tools/ncbi-blast-oracle/ncbi-blast-2.17.0+/bin/blast_formatter ???:0 ncbi::CNcbiApplicationAPI::AppMain(int, char const* const*, char const* const*, ncbi::EAppDiagStream, char const*, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&) offset=0x4CB addr=0x193a61b
+      /home/kawato/tools/ncbi-blast-oracle/ncbi-blast-2.17.0+/bin/blast_formatter ???:0 main offset=0x4F addr=0xbdf45f
+      /lib/x86_64-linux-gnu/libc.so.6 ???:0  offset=0x2A1CA addr=0x7f4d6fcca1ca
+      /lib/x86_64-linux-gnu/libc.so.6 ???:0 __libc_start_main offset=0x8B addr=0x7f4d6fcca28b
+      /home/kawato/tools/ncbi-blast-oracle/ncbi-blast-2.17.0+/bin/blast_formatter ???:0 _start offset=0x2E addr=0xbff87e
+

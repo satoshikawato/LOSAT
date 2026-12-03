@@ -1318,7 +1318,7 @@ fn an_index_count_2_30_minus_1_reads_every_array_at_the_header_array() {
 /// volume after it starts at the last OID of the volume before it, so that NCBI reads that OID
 /// from either volume (`FindVol`'s cache of the last volume used, which its threads share): its
 /// searches vary from run to run. LOSAT refuses the database, naming the later volume, as the
-/// Owner decided (question Q-T8m-MIX, option A, 2026-12-01; PD-LOSAT-NCBI-DEFECTS 1.146).
+/// Owner decided (question Q-T8m-MIX, option A, 2026-12-01; PD-LOSAT-NCBI-DEFECTS 1.149).
 #[test]
 fn an_index_count_2_32_minus_1_that_makes_two_volumes_overlap_is_refused() {
     let bytes = std::fs::read(fixture_dir().join("prot_mv.02.pin")).unwrap();

@@ -675,7 +675,7 @@ enum Open {
 /// which LOSAT's search programs write at its true positions: Owner 2026-11-30 Q-LS-OUT=A); every
 /// other position, and every position of a Seq-align of another dimension, is read as NCBI's
 /// storage.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum PositionRows {
     /// No subject row of a two-row Seq-align of the results (a query's location or mask, a
     /// Seq-align of another dimension, or anything else).

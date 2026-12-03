@@ -2100,8 +2100,8 @@ fn write_feature_line<D: super::pairwise::RowDecoration>(
     if !map.is_positive_strand(0) {
         return;
     }
-    let aln_from = i64::from(map.aln_pos_from_seq_pos(0, from.max(map.seq_start(0))));
-    let aln_to = i64::from(map.aln_pos_from_seq_pos(0, to.min(map.seq_stop(0))));
+    let aln_from = i64::from(map.aln_pos_from_seq_pos(0, u64::from(from).max(map.seq_start(0))));
+    let aln_to = i64::from(map.aln_pos_from_seq_pos(0, u64::from(to).min(map.seq_stop(0))));
     if aln_to < aln_from || !(line.0 <= aln_to && aln_from <= line.1) {
         return;
     }

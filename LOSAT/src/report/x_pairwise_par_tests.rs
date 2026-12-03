@@ -188,6 +188,7 @@ fn a_piece_marks_the_title_reads_only_where_they_post() {
         fail_at: None,
         joined: None,
         merged: false,
+        flushes: false,
     };
     let groups: Vec<_> = by_query
         .iter()
@@ -422,6 +423,7 @@ fn the_posts_of_the_title_reads_come_where_the_serial_writer_reads_the_titles() 
         fail_at: None,
         joined: None,
         merged: false,
+        flushes: false,
     };
     let mut decodes = crate::report::query_warnings::TitleDecodes::default();
     decodes.insert(5, b"D5\n".to_vec());

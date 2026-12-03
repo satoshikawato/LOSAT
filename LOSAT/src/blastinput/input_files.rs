@@ -72,12 +72,12 @@ impl InputFile {
     /// file under `temp_dir()` and read from there from the start, as this input is read (the
     /// standard input stays `cin`'s kind of stream, `is_standard_input`; a path stays a file).
     /// For a run that reads its query twice, which a pipe or a stream cannot be read for.
-    /// `None` where there is no temporary directory (WASI) or the copy fails; the read
-    /// consumes the input as the run's own read would.
+    /// Where there is no temporary directory (WASI) the file is made in the current directory
+    /// (`temporary_output`). `None` where the copy fails; the read consumes the input as the
+    /// run's own read would.
     pub(crate) fn into_seekable_copy(mut self) -> Option<Self> {
         use std::io::{Seek, Write};
-        let directory = temporary_directory()?;
-        let mut copy = unnamed_temporary_file(&directory, "query").ok()?;
+        let mut copy = temporary_output("query").ok()?;
         let mut sink = std::io::BufWriter::with_capacity(1 << 16, &mut copy);
         let mut buffer = vec![0u8; 1 << 16];
         loop {

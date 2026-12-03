@@ -6185,8 +6185,8 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   PSSM write NCBI's bytes for such a sequence in the tables (outfmt 6, 7, 10 and 20), the organism report (18) and
   BLASTN's SAM (17), whether NCBI's scope finds the
   query by its own id (without `-query_loc`), by its generated id or weakly where NCBI's rule of the pair surely takes
-  it (a text id without an accession found by its own name, too: `sp||NAME`, whose id has a release, does not take a
-  query `gb||NAME`, row `db.x72.bp.name_only.f6.reject`; `gb||NAME` takes `emb||NAME` and `sp||NAME`, rows
+  it (a text id without an accession found by its own name, too: `sp||NAME`, whose id has a release, does not match a
+  query `gb||NAME` and writes the database sequence as NCBI does, row `db.x72.bp.name_only.f6.reject`; `gb||NAME` takes `emb||NAME` and `sp||NAME`, rows
   `db.x72.bp.name_only.emb.f6` and `db.x72.bp.name_only.sp.f6`); RPSBLAST, psiblast's `-in_pssm` and psiblast's
   rounds after the first by the generated id (the PSSM query's) alone, and by the generated id in a round that makes a
   PSSM (psiblast's round 1 of a multi-round or PSSM-saving FASTA run, deltablast's rounds that make a PSSM; its next

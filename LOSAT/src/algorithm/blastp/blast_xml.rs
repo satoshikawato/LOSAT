@@ -35,6 +35,11 @@ pub(crate) struct BlastpXml<'a> {
     /// By query: the warning messages of its result (the O characters read as X, a query
     /// without letters, an invalid query).
     pub messages: Vec<Vec<String>>,
+    /// By query, where its result carries the messages of another query, that query's record,
+    /// whose id the message names (psiblast `-phi_pattern`: each occurrence's result carries the
+    /// messages of its batch's query of the same index, `PhiCall::message_queries`); `None`: each
+    /// result's own query.
+    pub message_records: Option<&'a [crate::blastinput::fasta_reader::FastaRecord]>,
     pub subjects: XmlSubjects<'a>,
     /// NCBI's messages about the taxonomy database that come before the `Hit`s' own
     /// (XML2 and JSON with `-db`; nothing otherwise).
@@ -95,6 +100,9 @@ pub(crate) struct XmlResult {
     pub query: usize,
     /// The end of the call's queries whose warnings come before the result: its batch's end.
     pub warned: usize,
+    /// The batch's query with letters (`phi_hooks::PhiBatch::searched`), whose reads every result
+    /// of the batch reads (`QueryWarnings::enter_phi_batch`).
+    pub searched: usize,
 }
 
 /// How NCBI shows result `index` of `results` (`BlastpXml::results`): its query's show under the
@@ -122,6 +130,30 @@ fn result_show(
 /// with the document's header before the first query and its end after the last when
 /// `xml.epilog`. `rows` gives the rows of each query's HSPs, in the lists' order.
 pub(crate) fn write_blastp_xml<W: StructuredXml>(
+    xml: &BlastpXml<'_>,
+    document: &mut W,
+    hit_lists: &[Option<BlastpHitList>],
+    rows: &mut QueryRows<'_>,
+    writer: &mut dyn crate::report::ostream::ReportWrite,
+    mut warnings: Option<&mut QueryWarnings<'_>>,
+) -> Result<()> {
+    let written = write_documents(
+        xml,
+        document,
+        hit_lists,
+        rows,
+        writer,
+        warnings.as_deref_mut(),
+    );
+    // A PHI-BLAST batch's mode ends with its document, also where it fails.
+    if let (Some(_), Some(warnings)) = (xml.results, warnings) {
+        warnings.leave_phi_batch();
+    }
+    written
+}
+
+/// `write_blastp_xml`'s documents.
+fn write_documents<W: StructuredXml>(
     xml: &BlastpXml<'_>,
     document: &mut W,
     hit_lists: &[Option<BlastpHitList>],
@@ -166,7 +198,7 @@ pub(crate) fn write_blastp_xml<W: StructuredXml>(
     };
     // A query that NCBI's formatter dropped from its scope is named by its Seq-loc's id, with no
     // title generated (`StructuredXml::drops_queries`).
-    let texts = if document.drops_queries() {
+    let mut texts = if document.drops_queries() {
         xml.queries.records[..reports]
             .iter()
             .enumerate()
@@ -236,6 +268,20 @@ pub(crate) fn write_blastp_xml<W: StructuredXml>(
         };
         before_texts.push((before, record, text));
     }
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:258-293
+    // A result that carries another query's messages names that query in its message
+    // (`message_records`).
+    if let Some(records) = xml.message_records {
+        for (q_idx, (text, record)) in texts.iter_mut().zip(records).enumerate() {
+            text.message = names::labelled_query_text(
+                record.warning_id(),
+                &record.title,
+                &xml.messages[q_idx],
+                has_hits(q_idx),
+            )
+            .message;
+        }
+    }
     // The names of the subjects with hits in the written reports, made once each; a title NCBI
     // crashes on is refused here, before the first byte.
     let mut subjects = SubjectNameCache::new(&xml.subjects);
@@ -262,8 +308,25 @@ pub(crate) fn write_blastp_xml<W: StructuredXml>(
             .results
             .map_or(q_idx + 1, |results| results[q_idx].warned);
         if let Some(warnings) = warnings.as_deref_mut() {
-            for query in warned..warned_end {
-                warnings.before_query(query, &mut *writer)?;
+            match xml.results {
+                // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2039-2057
+                // A PHI-BLAST batch's posts before its first result, whose results all read the
+                // subjects of its query with letters (`QueryWarnings::phi_batch`, as the other
+                // formats' writers).
+                Some(results) if warned_end > warned => {
+                    warnings.leave_phi_batch();
+                    warnings.enter_phi_batch(
+                        warned..warned_end,
+                        results[q_idx].searched,
+                        &mut *writer,
+                    )?;
+                }
+                Some(_) => {}
+                None => {
+                    for query in warned..warned_end {
+                        warnings.before_query(query, &mut *writer)?;
+                    }
+                }
             }
         }
         warned = warned.max(warned_end);
@@ -282,6 +345,9 @@ pub(crate) fn write_blastp_xml<W: StructuredXml>(
             // Queries whose results join the unwritten held report were still read, exported and
             // searched before the stopping batch, so their warnings and requests follow.
             if let Some(warnings) = warnings.as_deref_mut() {
+                if xml.results.is_some() {
+                    warnings.leave_phi_batch();
+                }
                 for later in warned..queries {
                     warnings.before_query(later, &mut *writer)?;
                 }
@@ -436,6 +502,9 @@ pub(crate) fn write_blastp_xml<W: StructuredXml>(
             warnings.as_deref_mut(),
         )?;
         buf.clear();
+    }
+    if let (Some(_), Some(warnings)) = (xml.results, warnings.as_deref_mut()) {
+        warnings.leave_phi_batch();
     }
     if xml.epilog {
         // A held report that fails at the epilog (`CaughtException`) is posted before the

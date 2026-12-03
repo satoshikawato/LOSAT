@@ -192,13 +192,30 @@ FASTA files:
   `db.xs.tblastn.bat.e0.6` on `aliaskeys/e_nF` (volumes without an OID), whose setup fails to read the length of OID 0
   (`Database memory map file error`), and `db.xs.tblastn.bat.nosq.6` on `arch_tbn_snucl_nonsq` (no sequence file), whose
   search fails to read the first sequence of chunk 0 (the same error).
-  `xsb_nanr.fna` (rows `db.xs.blastx.bat.bank.*`, line RG item X-sb2n-rows) is `na` of `xsb_na.fna` (`pa`, 93 bases)
+  `xsb_nanr.fna` (row `db.xs.blastx.bat.bank.t2.6`, line RG item X-sb2n-rows) is `na` of `xsb_na.fna` (`pa`, 93 bases)
   then `nr`, the first 8,714 of 9,000 random bases (Python's `random.Random(1124)`, `choice("ACGT")` 9,000 times):
-  with `-word_size 5 -threshold 1` the words of `nr`'s batch fill NCBI's 1024 overflow banks of the compressed table
-  from its first 8,694 bases (LOSAT's count of NCBI's cells, by bisection; 8,693 bases pass in both programs with the
-  same bytes; under memcheck NCBI's first write past its 1,024 bank pointers comes at 8,694 bases, none at 8,693), and
-  8,714 is the shortest length of a sweep (8,694 to 9,000) at which NCBI 2.17.0's native run crashes: up to 8,704
-  bases it ended with exit 0, the pointer past the array of 8,192 bytes landing in the 8 spare bytes of glibc's block.
+  with `-word_size 5 -threshold 1` the words of `nr`'s batch need more than 1024 overflow banks of the compressed table
+  from its first 8,694 bases (LOSAT's count of NCBI's cells, by bisection; under memcheck NCBI's first write past its 1,024
+  bank pointers comes at 8,694 bases, none at 8,693), where NCBI 2.17.0 writes past them (up to 8,704 bases it ended with
+  exit 0, the pointer past the array of 8,192 bytes landing in the 8 spare bytes of glibc's block; at 8,714 it
+  crashes). Since line RG item Q-BANK=B (2026-11-30) LOSAT searches to the end there (approved exception Q-BANK,
+  PD-LOSAT-NCBI-DEFECTS exception 42); the row of `-threshold 2`, whose words fit, is the only one that keeps the file.
+- `xsb_qb_pS.faa` (BLASTP `-task blastp-fast` and TBLASTN) and `xsb_qb_xS.fna` / `xsb_qb_xC.fna` (BLASTX), rows
+  `db.xs.{blastp,blastx,tblastn}.qbank.*` (line RG item Q-BANK=B, probe `remaining-gaps-20261112/X/x2/qbank/probe`,
+  generator `qb_lib.py`), all with `-word_size 6 -threshold 0.1` against `xsb_qa.faa` (BLASTP, BLASTX) or `xsb_na.fna`
+  (TBLASTN): `S` is one query whose compressed lookup table needs exactly 1025 overflow banks (714 letters: `xsb_qa` and
+  683 random letters; BLASTX 647 bases: `xsb_na` and the first 554 bases of `nr`), where NCBI's 1025th bank pointer
+  lands in the spare 8 bytes of its 8,192-byte array and it runs to its end (exit 0, 5.4 GB); BLASTX's `C` is two
+  queries in one batch whose tables together need more banks, where NCBI crashes (SIGABRT, exit 134,
+  `malloc(): corrupted top size`). The `C` row (exception 42's near row) takes the bytes of the `C.b1` row, the same
+  file with `BATCH_SIZE=1`, where each query's table fits and NCBI exits 0: LOSAT writes the bytes NCBI writes with
+  enough banks. A control (the first query 60 letters shorter, so that the batch fits) was byte-identical to
+  `BATCH_SIZE=1` in NCBI's outfmt 0, 6 and 7 in all three programs. Only BLASTX has `C` rows: BLASTX builds a
+  table per query batch on the vectors of the batch before (`LOSAT_X_BXCLUTPOOL`), which `C.b1` runs after a table
+  near 1025 banks; BLASTP's one table of a call's batches and TBLASTN's table per batch are built by the builders that
+  `S` runs past 1024 banks, which take no count per batch. Each row takes up to about 7 GB (`mem: 7 GiB` in its covers
+  cell: the runners run these rows after the others, one at a time, `../db_search_fixtures.py`).
+  The cells of these rows are frozen from NCBI BLAST+ 2.17.0 (about 5.4 GB maximum RSS each).
 
 - `x2f_c0384_q.fna` / `x2f_c0384_s.faa`, `x2f_c0326_q.fna` / `x2f_c0326_s.faa`: two random pairs of the line RG
   X2f survey (cases c0384 and c0326), rows `db.x2f.*`: with `-window_size 0` and a low `-threshold`, BLASTX's
@@ -649,6 +666,8 @@ reverse-complemented; generator `o6a3_gen.py 7` of line O6), with the queries `b
   `Homo sapiens` in the second. `tests/seqdb/taxdb_xml2/last_10090_past_end` is `make_taxdb.py all` of a two-entry TSV (9606, 10090),
   variant `offset_last_past_end` (the last entry, 10090, has its offset past the end of `taxdb.btd`); the row
   `db.sa.bpqb.taxdb.lastoff.15` freezes NCBI's messages across the two query batches (the volume's lookup once, the `Hit`'s each time).
+  The rows `db.phi.b.tx.*` (psiblast.phi.tsv, line PS item PS8b fix round 3) search `paja_taxid` with it and prefetch off
+  (`PRE_FETCH_SEQS_LIMIT=0`): each subject's load writes NCBI's taxdb error where the PHI batch's report first reads the subject.
 
 OF6 (SAM, outfmt 17, BLASTN): the rows `db.sa.sam.*` (stems `mega`, `dc`, `tb`, `mv`, `short`, `ambrc`, `mts1`, `maxhsps1`,
 `cull1`, `qloc`, `nohit`, `b100`; suffix `.17p` = `-outfmt 17`, `.17q` = `17 SQ`, `.17r` = `17 SR`, `.17b` = `17 SQ SR`, `.5` = the
@@ -2217,6 +2236,13 @@ rows instead of 95; review 7 R7-S2 of D1a-3). Frozen with the local NCBI BLAST+ 
 9223372036854775808` over `../bslice` (row `db.cnt.l2p63b.bx_c0.16`: a database without parsed Seq-ids or taxonomy, so that
 only the report sums can make BLASTX's library hold its XML2 start before the refusal; review 3 R3-S1 of D1a-3).
 
+## psiblast -phi_pattern with a database sequence of the query's id (line PS, item PS8b)
+
+- `ps8b_qid` (protein, version 5): `makeblastdb -in tests/fasta/psiblast/ps8b_qid_db.faa -dbtype prot -parse_seqids
+  -out tests/db_search/ps8b_qid` (NCBI BLAST+ 2.17.0, run from `LOSAT/`): its first sequence has the Seq-id of the
+  query `tests/fasta/psiblast/tk.faa` (`ref|YP_009220601.1|`, the query's first 181 letters), which NCBI's
+  `-parse_deflines` shows as the query in the tables of each pattern occurrence (rows `db.phi.b.qid.*`).
+
 ## psiblast's id options (line RG, series Q, Q1)
 
 - `q1_sq1` (protein, version 5): `makeblastdb -in tests/fasta/psiblast/q1_subj_q1.faa -dbtype prot -parse_seqids
@@ -3388,3 +3414,24 @@ nothing of the subject, NCBI's prefetch of `q2_A`'s batch reads C (the holder th
 `gi|7001`) and writes the offset error again; LOSAT refuses there (`db.bptg.{pc,cp}.q1?.b1.reject`, three holders
 `db.bptg.pbc.q1B.b1.reject`), and writes NCBI's bytes where the holder's texts equal A's (`pa pb`) or the queries share
 one batch.
+
+Rows `db.pfb.*` (`tests/db_search_manifest/blastp.pfb.tsv`; line RG series D, item pf-batch, 2026-11-30) add `pb2.faa`
+(B2 `gi|7008|ref|XI_000001.1|`, its own letters, whose second line holds A's ids), the database files of `pb2` (the
+same twelve extensions), and the queries `h2.faa` (records `b1_C`, `b2_D`, `b3_A`, `b4_B2`, `b5_A`) and `h2ctl.faa`
+(`b1_C`, `b2_D`, `b3_A`), each record one subject's letters, so that with `BATCH_SIZE=1` and `-max_target_seqs 1` each
+batch's best hit is that subject. `gen.py` writes them too (B2's letters from seed 108); `pb2` was made with
+`makeblastdb -in pb2.faa -dbtype prot -parse_seqids -taxid 9606 -out pb2` of NCBI BLAST+ 2.17.0 (version 5). With
+`-db "…/pa …/pc …/pb2"` the volumes are opened in the order of their names (`pa`, `pb2`, `pc`), so the OIDs are A 0, E 1,
+B2 2, C 3, D 4. NCBI's places give C for A's `gi|7001` at `b3_A`'s prefetch (the offset error again, as above) and B2
+at `b5_A`'s; LOSAT checks each batch with its own prefetch's holder and refuses at `b3_A`
+(`db.pfb.bp.h2.6.reject`, `db.pfb.bp.h2ctl.6.reject`), and with `BLASTDB=tests/seqdb/taxdb/good`, where no lookup
+writes a text, writes NCBI's bytes (`db.pfb.bp.h2.ok.6`).
+
+`pcn` (the database files `pcn.*`, the same twelve extensions) is `pc_noD.faa` of `gen.py bptg L1` (C only, taxid 99990), made with
+`makeblastdb -dbtype prot -parse_seqids -taxid_map pc.taxmap` of NCBI BLAST+ 2.17.0 (`mkdb_L1.log` of the survey). Rows
+`db.pfb.bp.pcn.q1B.6` (`pa pb pcn`) and `db.pfb.bp.pcn.q1A.6` (`pcn pa pb`), `BATCH_SIZE=1`, `BLASTDB=tests/seqdb/taxdb/offset_last_past_end`,
+freeze NCBI's bytes of two of the 36 survey cells (BLASTP, databases `pa pb pcn` in every order, queries `q1A`, `q1B`, `q1C`) that an
+earlier LOSAT refused: with each batch's own prefetch answer, batch 1's check of A reads batch 1's answer, so LOSAT writes NCBI's
+bytes (the offset error once on stderr) in both orders and at `-num_threads 1` and 4.
+
+The nucleotide counterparts `na`, `nb`, `nc`, `ncn`, `nb2` (the twelve nucleotide extensions `.ndb .nhr .nin .njs .nnd .nni .nog .nos .not .nsq .ntf .nto` plus `.fna` sources `na.fna`, `nb.fna`, `nc.fna`, `nb2.fna`, and nucleotide queries `q1A.fna`, `q1B.fna`, `h2.fna`, `h2ctl.fna`) are written by the same `gen.py` via `nuc(...)` and built with NCBI BLAST+ 2.17.0 `makeblastdb -dbtype nucl -parse_seqids` (`-taxid 9606` for `na`, `nb`, `nb2`; `-taxid_map pc.taxmap` for `nc` and `ncn`, built from `nc_noD.fna`). Rows `db.pfb.tx.*` (`tblastx.pfb.tsv`), `db.pfb.tn.*` (`tblastn.pfb.tsv`) and `db.pfb.bn.*` (`blastn.pfb.tsv`) freeze NCBI 2.17.0's bytes and LOSAT's `h2` refusals for TBLASTX (36/36 `ncn` cells REFUSED -> SAME, 12/12 `h2` cells silent DIFF -> REFUSED), TBLASTN (12/12 `h2` cells silent DIFF -> REFUSED; 36/36 `ncn` cells stay REFUSED because `reported_subjects` runs before the batch prefetch loop) and BLASTN (default streaming path unchanged; non-streaming `LOSAT_X_RPTSTREAM=0` 36/36 `ncn` REFUSED -> SAME and 12/12 `h2` silent DIFF -> REFUSED, also checked in `tests/blastn_batch_refusal.rs`).

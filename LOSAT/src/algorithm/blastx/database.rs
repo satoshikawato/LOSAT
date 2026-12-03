@@ -908,7 +908,7 @@ impl ReportedSubjects {
                             parsed.get(&list.oid).map(Arc::as_ref),
                         ))
                     }),
-                &shared::PrefetchQueries::new(0, prefetch_scope),
+                &shared::PrefetchQueries::new(0, read.batch, prefetch_scope),
             ));
         if reports && joined && !parsed.is_empty() {
             for batch in batches.iter() {

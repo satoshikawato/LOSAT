@@ -225,7 +225,7 @@ fn the_prefetch_looks_up_the_reported_sequences_once_per_run() {
             database,
             &batches,
             true,
-            &shared::PrefetchQueries::new(0, &scope),
+            &shared::PrefetchQueries::new(0, Some(0), &scope),
         );
         String::from_utf8(messages.unwrap().text()).unwrap()
     };

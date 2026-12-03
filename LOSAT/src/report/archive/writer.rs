@@ -429,6 +429,13 @@ pub(crate) fn write_request_body<E: Encoder, R: RequestSource>(
     request: &R,
 ) {
     let (program, service) = request.program_and_service();
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/search_strategy.cpp:535-560
+    // A request of a PSSM is a `psi` request whatever its handle's service (`x_Process_Pssm`):
+    // also psiblast `-phi_pattern`'s later rounds, whose handle is PHI-BLAST's (item PS8b).
+    let service = match request.queries() {
+        QueryList::Pssm => "psi",
+        _ => service,
+    };
     enc.member("body", 1);
     enc.variant("Blast4-request-body", "queue-search", 8);
     enc.begin_sequence("Blast4-queue-search-request");

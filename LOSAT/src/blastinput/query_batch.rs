@@ -2639,6 +2639,9 @@ pub(crate) fn read_query_batches(
 /// `CPsiBlast`: a batch of a query without letters and the next is PHI-BLAST's search of the
 /// batch (`phi_hooks::PhiBatch`), and a batch of queries without letters only stops the run with
 /// blastp's error of its set-up (`read_query_batches`: `Sequence contains no data`, exit 3).
+/// With rounds against `-subject` (`PsiblastPhi::SubjectRounds`) every batch fails first at
+/// NCBI's second `SetOptions` of the rounds (`Empty CBlastQueryVector`, exit 3), before
+/// `CPsiBlast` takes it.
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:211-258
 pub(crate) fn read_psiblast_query_batches(
     input_records: &[FastaRecord],
@@ -2646,7 +2649,7 @@ pub(crate) fn read_psiblast_query_batches(
     input: &crate::blastinput::seq_range::QueryInput,
     reading: QueryReading,
     query_scopes: Option<QueryScopes>,
-    phi_local: bool,
+    phi: PsiblastPhi,
 ) -> QueryBatches {
     read_batches(
         input_records,
@@ -2655,10 +2658,18 @@ pub(crate) fn read_psiblast_query_batches(
         reading,
         1,
         &|batch| {
-            if phi_local {
-                return crate::blastinput::app::check_query_split_environment(false, true)
-                    .err()
-                    .or_else(|| no_data_batch_error(batch));
+            match phi {
+                PsiblastPhi::Local => {
+                    return crate::blastinput::app::check_query_split_environment(false, true)
+                        .err()
+                        .or_else(|| no_data_batch_error(batch));
+                }
+                PsiblastPhi::SubjectRounds => {
+                    return Some(crate::blastinput::app::engine_error(
+                        "Empty CBlastQueryVector",
+                    ));
+                }
+                PsiblastPhi::None => {}
             }
             psiblast_batch_error(batch).or_else(|| {
                 crate::blastinput::app::check_query_split_environment(false, true).err()
@@ -2666,6 +2677,20 @@ pub(crate) fn read_psiblast_query_batches(
         },
         query_scopes,
     )
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:211-229
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/objmgr_query_data.cpp:375-380
+/// How psiblast's `-phi_pattern` sets up a query batch (`read_psiblast_query_batches`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PsiblastPhi {
+    /// No pattern, or rounds against a database: `CPsiBlast` takes the batch.
+    None,
+    /// One round (`phi_local`): PHI-BLAST's search of the batch (`CLocalBlast`).
+    Local,
+    /// Rounds against `-subject`: NCBI's second `SetOptions` reads the `-subject` set again from
+    /// the stream that it read to its end, so the batch fails there, before `CPsiBlast` checks it.
+    SubjectRounds,
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:236-242

@@ -179,30 +179,9 @@ pub(super) struct PairwiseInputs<'a> {
     pub(super) masks: &'a [Vec<MaskRange<'a>>],
 }
 
-/// The per-query Seq-align slices of an archive object (`sets` indexing into `alignments`, with
-/// `ungapped` splitting multi-segment ungapped Seq-aligns lazily via `iter_set` without storing a
-/// `Vec<ReadAlign>` per query).
-#[derive(Clone, Copy)]
-struct AlignSets<'s, 'a> {
-    sets: &'s [Range<usize>],
-    alignments: &'s [crate::report::serial::asn_types::view::V<'a>],
-    ungapped: bool,
-}
-
-impl<'s, 'a> AlignSets<'s, 'a> {
-    #[inline]
-    fn iter(&self, q: usize) -> crate::report::serial::seqalign_read::SetIter<'s, 'a> {
-        let set = &self.sets[q];
-        iter_set(
-            &self.alignments[set.clone()],
-            self.ungapped && !set.is_empty(),
-        )
-    }
-}
-
 /// Checks during the plan pass whether any query mask Seq-id matches a Seq-align's rows
 /// differently from how the query's first Seq-align id does (`query_masks`), avoiding a separate
-/// pass over `AlignSets`.
+/// pass over the query's alignments.
 struct MaskIdCheck<'a> {
     mask_ids: Vec<&'a ParsedSeqId>,
     last: Option<((&'a ParsedSeqId, &'a ParsedSeqId), usize)>,
@@ -259,11 +238,13 @@ impl<'a> MaskIdCheck<'a> {
 /// One query's Seq-aligns as the report reads them, and its per-query subject runs
 /// (`CDisplaySeqalign`'s and `CShowBlastDefline`'s grouping, showalign.cpp:1972-1975): each entry
 /// of `runs` is the source index (`Subjects::sources`) for that query-local subject index `s_idx`.
-/// `align_s_idx` holds the query-local `s_idx` of each Seq-align yielded by `AlignSets::iter(q)`.
+/// `aligns` holds each 32-byte `ReadAlign` resolved once in the plan pass and `align_s_idx` holds
+/// its query-local `s_idx`.
 /// `query_id` is the query's Seq-id in its first Seq-align and each entry of `run_ids` the
 /// subject's in the first Seq-align of that run: the rows' Seq-ids, which `x_FillLocList` compares
 /// with the masks' (`query_masks`, `row_pairs`, `ReportSequences::subject_seq_id`).
 struct PlannedQuery<'a> {
+    aligns: Vec<ReadAlign<'a>>,
     align_s_idx: Vec<u32>,
     runs: Vec<u32>,
     /// The first Std-seg Seq-align, past the description table and among the alignments shown,
@@ -439,14 +420,10 @@ pub(super) fn print_object(
     // search is ungapped), their subjects and the per-query runs of their subject ids, up to a
     // Seq-align whose Seq-ids do not read (`ids_stop`): the report ends in that query's, after
     // the queries before it.
-    let align_sets = AlignSets {
-        sets,
-        alignments,
-        ungapped,
-    };
     let mut planned: Vec<PlannedQuery<'_>> = Vec::with_capacity(sets.len());
     let mut stopped: Option<(usize, anyhow::Error)> = None;
     'queries: for (q, set) in sets.iter().enumerate() {
+        let mut aligns = Vec::with_capacity(set.len());
         let mut align_s_idx = Vec::with_capacity(set.len());
         let mut runs: Vec<u32> = Vec::new();
         let (mut first_query_id, mut run_ids) = (None, Vec::new());
@@ -480,7 +457,7 @@ pub(super) fn print_object(
         let mut end: Option<(usize, crate::ncbi_exception::NcbiException)> = None;
         let mut mask_check =
             MaskIdCheck::new(pairwise.masks.get(q).map(Vec::as_slice), !set.is_empty());
-        for align in align_sets.iter(q) {
+        for align in iter_set(&alignments[set.clone()], ungapped && !set.is_empty()) {
             if align.variant() == "disc" {
                 return Err(refused("discontinuous Seq-aligns"));
             }
@@ -611,8 +588,10 @@ pub(super) fn print_object(
                     }
                 }
             }
+            aligns.push(align);
             align_s_idx.push(s_idx as u32);
         }
+        aligns.shrink_to_fit();
         align_s_idx.shrink_to_fit();
         let mut sorted_placeholders = Vec::new();
         if !sorted_failures.is_empty()
@@ -633,12 +612,13 @@ pub(super) fn print_object(
                     && matches!((header(before), header(s_idx)), (Some(a), Some(b))
                         if crate::report::db_subject::joins_as_copy(a, b))
             };
-            let aligns: Vec<(ReadAlign<'_>, u32)> = align_sets
-                .iter(q)
+            let pairs: Vec<(ReadAlign<'_>, u32)> = aligns
+                .iter()
+                .copied()
                 .zip(align_s_idx.iter().copied())
                 .collect();
             match sorted_conversions(
-                &aligns,
+                &pairs,
                 (sorted_failures, range_failures),
                 &sorted_unsupported,
                 joins,
@@ -675,6 +655,7 @@ pub(super) fn print_object(
         };
         let ended = end.is_some();
         planned.push(PlannedQuery {
+            aligns,
             align_s_idx,
             runs,
             end,
@@ -784,12 +765,9 @@ pub(super) fn print_object(
     let codes = super::tabular::genetic_codes(options);
     // The writer of the object's HSPs; the prolog, the epilog, the genetic codes and the Std-seg
     // conversion stay the program's (`translated`).
-    let (rows, rows_nucleotide) = object_rows(
-        &planned, align_sets, &queries, translated, nucleotide, psi_task,
-    );
+    let (rows, rows_nucleotide) = object_rows(&planned, &queries, translated, nucleotide, psi_task);
     validate_object_hits(
         &planned,
-        align_sets,
         &queries,
         &subject_bioseqs,
         &subjects.sources,
@@ -1192,7 +1170,6 @@ pub(super) fn print_object(
         build_query_hits(
             q,
             pq,
-            align_sets,
             &queries,
             &subjects.sources,
             &shown,
@@ -1663,7 +1640,6 @@ fn s_idx_limit(
 /// display of each HSP stops at that code (`untranslatable`).
 fn object_rows(
     planned: &[PlannedQuery<'_>],
-    align_sets: AlignSets<'_, '_>,
     queries: &[QueryEntry<'_>],
     program: Option<Translated>,
     nucleotide: bool,
@@ -1675,8 +1651,8 @@ fn object_rows(
     planned
         .iter()
         .enumerate()
-        .find_map(|(q, _)| {
-            align_sets.iter(q).find_map(|align| {
+        .find_map(|(q, pq)| {
+            pq.aligns.iter().find_map(|align| {
                 let ds = align.dense_seg(false).ok()?;
                 match ds.widths {
                     [1, 1] if ds.translated => None,
@@ -1763,7 +1739,6 @@ fn write_program_epilog(
 #[allow(clippy::too_many_arguments)]
 fn validate_object_hits<'r>(
     planned: &[PlannedQuery<'_>],
-    align_sets: AlignSets<'_, '_>,
     queries: &[QueryEntry<'r>],
     subject_bioseqs: &[crate::report::archive::read::request::Bioseq<'r>],
     sources: &[SubjectSource],
@@ -1808,11 +1783,7 @@ fn validate_object_hits<'r>(
     let mut zero_len_queries: Vec<bool> = vec![false; planned.len()];
 
     for (q, pq) in planned.iter().enumerate() {
-        for (i, (align, s_idx)) in align_sets
-            .iter(q)
-            .zip(pq.align_s_idx.iter().copied())
-            .enumerate()
-        {
+        for (i, (align, &s_idx)) in pq.aligns.iter().zip(&pq.align_s_idx).enumerate() {
             // The Seq-aligns from the first that does not convert are never converted (under a
             // sort, those of `sorted_placeholders`).
             if pq.never_converted(i).is_some() {
@@ -1843,7 +1814,7 @@ fn validate_object_hits<'r>(
             };
             // An HSP of length 0 has no letters to read (`empty_rows_hit`).
             if empty_rows(&ds, translated) {
-                hsp_scores(&align).map_err(read_stop)?;
+                hsp_scores(align).map_err(read_stop)?;
                 continue;
             }
             let range = row_extent(&ds, 1);
@@ -1885,7 +1856,7 @@ fn validate_object_hits<'r>(
                 usize::try_from(queries[q].length).unwrap_or(0),
                 shown[source_at].length,
             ];
-            let core = hsp_core(&align, &ds, rows_nucleotide, translated, lengths, scratch)
+            let core = hsp_core(align, &ds, rows_nucleotide, translated, lengths, scratch)
                 .map_err(read_stop)?;
             // A row that the display cannot translate is not read (`untranslatable`).
             if (core.aln.width(0) == 3 || core.aln.width(1) == 3)
@@ -1931,7 +1902,6 @@ fn validate_object_hits<'r>(
             build_query_hits(
                 q,
                 pq,
-                align_sets,
                 queries,
                 sources,
                 shown,
@@ -1973,7 +1943,6 @@ fn validate_object_hits<'r>(
 fn build_query_hits<'r>(
     q: usize,
     pq: &PlannedQuery<'_>,
-    align_sets: AlignSets<'_, '_>,
     queries: &[QueryEntry<'r>],
     sources: &[SubjectSource],
     shown: &[SourceShown],
@@ -1995,9 +1964,10 @@ fn build_query_hits<'r>(
     out.reserve(keep_count);
     let query_length = usize::try_from(queries[q].length).unwrap_or(0);
     let q_idx = u32::try_from(q).unwrap_or(u32::MAX);
-    for (i, (align, s_idx)) in align_sets
-        .iter(q)
-        .zip(pq.align_s_idx.iter().copied())
+    for (i, (align, &s_idx)) in pq
+        .aligns
+        .iter()
+        .zip(&pq.align_s_idx)
         .take(keep_count)
         .enumerate()
     {
@@ -2015,25 +1985,25 @@ fn build_query_hits<'r>(
         // The Seq-aligns that the report never converts (`PlannedQuery::never_converted`,
         // `unread_from`).
         if let Some(values) = pq.never_converted(i) {
-            out.push(unconverted_hit(&align, q_idx, s_idx, &context, values));
+            out.push(unconverted_hit(align, q_idx, s_idx, &context, values));
             continue;
         }
         let ds = match align.dense_seg(translated == Some(Translated::Tblastx)) {
             Ok(ds) => ds,
             Err(ReadStop::Stop(Stop::Exception(_))) if s_idx as usize >= pq.unread_from => {
-                out.push(unconverted_hit(&align, q_idx, s_idx, &context, None));
+                out.push(unconverted_hit(align, q_idx, s_idx, &context, None));
                 continue;
             }
             Err(other) => return Err(read_stop(other)),
         };
         if empty_rows(&ds, translated) {
-            out.push(empty_rows_hit(&align, &ds, q_idx, s_idx, &context).map_err(read_stop)?);
+            out.push(empty_rows_hit(align, &ds, q_idx, s_idx, &context).map_err(read_stop)?);
             continue;
         }
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1941-1984
         // A row that the display cannot translate: outfmt 0 skips the HSP (`untranslatable`).
         if untranslatable(ds.widths, codes) {
-            let mut hit = pairwise_hit(&align, &ds, q_idx, s_idx, &context, None, scratch)
+            let mut hit = pairwise_hit(align, &ds, q_idx, s_idx, &context, None, scratch)
                 .map_err(read_stop)?;
             hit.edge = PairwiseEdge::NullbSkipTranslate;
             out.push(hit);
@@ -2046,7 +2016,7 @@ fn build_query_hits<'r>(
                 .letters(range, Some(plus), codes, scope, inputs, source, q)
                 .map_err(unread_letters)?;
             pairwise_hit(
-                &align,
+                align,
                 &ds,
                 q_idx,
                 s_idx,
@@ -2056,7 +2026,7 @@ fn build_query_hits<'r>(
             )
             .map_err(read_stop)?
         } else {
-            pairwise_hit(&align, &ds, q_idx, s_idx, &context, None, scratch).map_err(read_stop)?
+            pairwise_hit(align, &ds, q_idx, s_idx, &context, None, scratch).map_err(read_stop)?
         };
         out.push(hit);
     }
@@ -2750,7 +2720,7 @@ fn read_aln_row(
 /// The scores of a Seq-align that its HSP shows (`hsp_core`, `empty_rows_hit`): its raw score
 /// and its `sum_n` (`None` where it has none) as `int`s; one with a `use_this_gi` score, whose GIs
 /// NCBI BLAST+ chooses the definition lines by, is refused.
-#[inline]
+#[inline(always)]
 fn hsp_scores(
     align: &ReadAlign<'_>,
 ) -> std::result::Result<(AlnScores, i32, Option<i32>), ReadStop> {

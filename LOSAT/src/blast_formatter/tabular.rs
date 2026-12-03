@@ -1974,7 +1974,7 @@ fn prefetch_reads(
 ) -> Result<bool> {
     for set in sets {
         for align in read_set(&alignments[set.clone()], false) {
-            let read = seq_align_id(align.align, 1)
+            let read = seq_align_id(align.align_value(), 1)
                 .map_err(ReadStop::Stop)
                 .and_then(|_| match align.variant() {
                     "denseg" | "dendiag" => align.dense_seg(false).map(|_| ()),
@@ -2581,7 +2581,7 @@ pub(super) fn prefetch_object<'db, 'r>(
     let unheld = |id: &ParsedSeqId| inputs.database.is_none() && scope.holds_none(id);
     for set in sets {
         for align in read_set(&alignments[set.clone()], false) {
-            let id = seq_align_id(align.align, 1).map_err(super::archive::stop_error)?;
+            let id = seq_align_id(align.align_value(), 1).map_err(super::archive::stop_error)?;
             if unheld(id) && prefetch_flipped(&align, formats)? {
                 return Ok(false);
             }
@@ -2676,7 +2676,7 @@ fn prefetch_maps<'db, 'r>(
     let mut entries: Vec<(&ParsedSeqId, Option<usize>, u32, u32, bool)> = Vec::new();
     for set in sets {
         for align in read_set(&alignments[set.clone()], false) {
-            let id = seq_align_id(align.align, 1).map_err(super::archive::stop_error)?;
+            let id = seq_align_id(align.align_value(), 1).map_err(super::archive::stop_error)?;
             let (from, to) = if align.variant() == "std" {
                 // `prefetch_reads` read this range without NCBI's exceptions.
                 align.std_range(1).map_err(read_stop)?

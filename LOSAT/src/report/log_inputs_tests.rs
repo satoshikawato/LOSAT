@@ -1298,10 +1298,10 @@ fn searches_and_alias_lists_refuse_the_id_indexes() {
     let dir = idlist_fixtures();
     let db = |name: &str| dir.join(name);
     let search = db_words(&db("g4"), &["-query", "q.fa"]);
-    for name in ["g4.pni", "g4.pnd", "g4.psi", "g4.psd", "g4.pti", "g4.ptd"] {
+    for name in ["g4.pni", "g4.pnd", "g4.psi", "g4.psd"] {
         assert!(refused("blastp", &search, &db(name)), "blastp {name}");
     }
-    for name in ["g4.ppi", "g4.pdb", "g4.pog", "g4.ptf"] {
+    for name in ["g4.pti", "g4.ptd", "g4.ppi", "g4.pdb", "g4.pog", "g4.ptf"] {
         assert!(!refused("blastp", &search, &db(name)), "blastp {name}");
     }
     let v5 = db_words(&db("g"), &["-query", "q.fa"]);

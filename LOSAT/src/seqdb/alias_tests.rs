@@ -872,7 +872,15 @@ fn version_5_volumes_look_string_ids_up_in_lmdb() {
     assert!(!has(&seqids, "s3gb.nsi"), "{seqids:?}");
     let mut trace_ids = DbUse::of_program("blastn");
     trace_ids.note_list(crate::seqdb::id_list::IdListKind::Ti);
+    // Complete TI pair present: an alias `TILIST` opens `.nti` and `.ntd` on version 5.
+    let trace_both = files(trace_ids);
+    assert!(
+        has(&trace_both, "s3gb.nti") && has(&trace_both, "s3gb.ntd"),
+        "{trace_both:?}"
+    );
     // Absent TI pair on both sides: neither `.nti` nor `.ntd` is counted.
+    std::fs::remove_file(dir.join("s3gb.nti")).unwrap();
+    std::fs::remove_file(dir.join("s3gb.ntd")).unwrap();
     let trace_absent = files(trace_ids);
     assert!(
         !has(&trace_absent, "s3gb.nti") && !has(&trace_absent, "s3gb.ntd"),
@@ -945,11 +953,20 @@ fn each_tool_reads_what_its_options_ask_for() {
             );
         }
     };
-    let ids = ["v.nsi", "v.nsd", "v.nni", "v.nnd", "v.nti", "v.ntd"];
+    let ids = ["v.nsi", "v.nsd", "v.nni", "v.nnd"];
+    let absent_ids = ["v.nti", "v.ntd"];
     let columns = ["v.naa", "v.nab", "v.nba"];
     let gi_masks = ["mk.gni", "mk.gno", "v.nog"];
     let taxids = ["v.ntf", "v.nto", "v.not"];
-    let every_kind = [&ids[..], &columns, &gi_masks, &taxids, &["v.npi", "v.nos"]].concat();
+    let every_kind = [
+        &ids[..],
+        &absent_ids[..],
+        &columns,
+        &gi_masks,
+        &taxids,
+        &["v.npi", "v.nos"],
+    ]
+    .concat();
 
     // blastdbcmd: the retrieval reads what its -outfmt writes, the lookups of its ids, and the
     // masks that its -outfmt and -mask_sequence_with ask for.
@@ -1138,7 +1155,7 @@ fn each_tool_reads_what_its_options_ask_for() {
         "-db v",
         "v",
         &[&ids[..], &["v.nhr", "v.nsq"]].concat(),
-        &[&columns[..], &taxids].concat(),
+        &[&absent_ids[..], &columns[..], &taxids].concat(),
     );
     check(
         "blastdbcheck",

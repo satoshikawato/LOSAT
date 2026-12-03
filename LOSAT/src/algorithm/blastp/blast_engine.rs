@@ -7471,21 +7471,22 @@ fn search(
                 let mut x_ahead = x_lookup_ahead::XLookupAhead::new(&args, pool, batch_size);
                 for (index, block) in blocks.iter().enumerate() {
                     let block_queries = &searched_queries[block.clone()];
-                    let x_next = x_ahead
-                        .acts()
-                        .then(|| blocks.get(index + 1))
-                        .flatten()
-                        .map(|next| {
-                            let next_queries = &searched_queries[next.clone()];
-                            let next_input = x_block_query_input(
-                                &query_input,
-                                &x_batches,
-                                next,
-                                next_queries,
-                                x_repeat_counted,
-                            );
-                            (next_queries, next_input)
-                        });
+                    let x_next =
+                        x_ahead
+                            .acts()
+                            .then(|| blocks.get(index + 1))
+                            .flatten()
+                            .map(|next| {
+                                let next_queries = &searched_queries[next.clone()];
+                                let next_input = x_block_query_input(
+                                    &query_input,
+                                    &x_batches,
+                                    next,
+                                    next_queries,
+                                    x_repeat_counted,
+                                );
+                                (next_queries, next_input)
+                            });
                     let block_input = x_block_query_input(
                         &query_input,
                         &x_batches,

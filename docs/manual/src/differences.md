@@ -227,6 +227,13 @@ The other items are rare cases in which NCBI BLAST+ crashes, reads outside its m
 - **Why.** NCBI multiplies the number of bytes by 4 in a 32-bit integer, which overflows from 2^31 bases (undefined in C++). LOSAT does the multiplication in 64 bits.
 - **Record.** [The decision record on NCBI BLAST+ defects](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md), approved exception 40.
 
+### Compressed lookup table that needs more than 1024 overflow banks
+
+- **What you see.** LOSAT searches to the end and writes NCBI's output where NCBI exits 0. Where NCBI crashes, LOSAT writes the output NCBI would write with enough banks; for a batch whose queries each fit, that is the output NCBI writes with `BATCH_SIZE=1`. NCBI BLAST+ 2.17.0 aborts (exit status 134, `malloc(): corrupted top size`) when a query batch's table needs more than 1024 overflow banks, and a table that needs exactly 1025 banks runs to its end only because the extra pointer lands in spare bytes of the allocator's block.
+- **When.** `blastp -task blastp-fast`, `blastx` and `tblastn` with a very low `-threshold` and a large `-word_size` (for example `-word_size 6 -threshold 0.1`), a few hundred query letters per batch (about 5 GB of memory in NCBI). With the default `-threshold` no search comes near the limit. LOSAT 0.1.0 stopped with an internal error on these searches.
+- **Why.** NCBI keeps the overflow cells of the table in banks of 209,710 cells that hang from an array of 1024 pointers and does not check the count. LOSAT takes as many banks as the words need. Where a batch needs more than 1024, NCBI's result is not defined; LOSAT writes the result of a table with enough banks. When each query of the batch fits on its own, NCBI gives that result with `BATCH_SIZE=1`, which searches each query on its own table; a single query that needs more than 1025 banks overruns NCBI's array with `BATCH_SIZE=1` too, so there is no NCBI output to compare with.
+- **Record.** [The decision record on NCBI BLAST+ defects](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md), approved exception 42.
+
 ## Platforms
 
 ### Last digit of a full-precision value on macOS

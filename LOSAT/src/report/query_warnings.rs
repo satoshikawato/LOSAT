@@ -35,6 +35,9 @@ pub struct QueryWarnings<'a> {
     /// The report's place among its search's formats (`for_report`), which keeps the first call
     /// of each report's id links (`formatter_registry::InitConfig::call_posts`).
     report: usize,
+    /// A PHI-BLAST batch's report is written (`phi_batch`): its queries' posts are placed, and
+    /// its writers' places of a query's posts place nothing.
+    phi_batch: bool,
     /// NCBI's posts of each read of a reported subject's definition line by the report's
     /// formatter (`with_title_decodes`, `title_read`).
     titles: Option<&'a TitleDecodes>,
@@ -540,6 +543,9 @@ pub struct ReadCursor<'a> {
     /// The ledger of the texts left out where it is not the run's (`in_ledger`: the model of the
     /// writers, `LoadTexts::left_before`); `None` for the writers.
     ledger: Option<std::sync::Arc<LoadTexts>>,
+    /// The query whose reads every report reads while a PHI-BLAST batch's report is written
+    /// (`QueryWarnings::phi_batch`: the batch's query with letters); `None`: each report its own.
+    batch: Option<usize>,
 }
 
 impl<'a> ReadCursor<'a> {
@@ -554,6 +560,7 @@ impl<'a> ReadCursor<'a> {
                 next: 0,
                 ended: false,
                 ledger: None,
+                batch: None,
             })
     }
 
@@ -567,6 +574,7 @@ impl<'a> ReadCursor<'a> {
             next: 0,
             ended: false,
             ledger: Some(std::sync::Arc::clone(ledger)),
+            batch: None,
         }
     }
 
@@ -575,9 +583,14 @@ impl<'a> ReadCursor<'a> {
         read.placed_in(self.ledger.as_ref())
     }
 
+    /// The query whose reads the report of query `query` reads (`batch`).
+    fn reading(&self, query: usize) -> usize {
+        self.batch.unwrap_or(query)
+    }
+
     /// Whether the report of query `query` reads a subject that may write a text.
     pub fn has_texts(&self, query: usize) -> bool {
-        !self.ended && !reads_of(self.reads, query).is_empty()
+        !self.ended && !reads_of(self.reads, self.reading(query)).is_empty()
     }
 
     /// The report of query `query` reads subject `subject` here (a tabular row that reads it,
@@ -592,6 +605,7 @@ impl<'a> ReadCursor<'a> {
         report: &mut dyn Write,
         sink: &mut dyn Write,
     ) -> io::Result<()> {
+        let query = self.reading(query);
         if query < self.query || self.ended {
             return Ok(());
         }
@@ -625,6 +639,7 @@ impl<'a> ReadCursor<'a> {
         report: &mut dyn Write,
         sink: &mut dyn Write,
     ) -> io::Result<()> {
+        let query = self.reading(query);
         if query < self.query || self.ended {
             return Ok(());
         }
@@ -1262,6 +1277,7 @@ impl<'a> QueryWarnings<'a> {
             later: None,
             html_posts: None,
             report: 0,
+            phi_batch: false,
             titles: None,
             first_load: None,
         }
@@ -1362,10 +1378,64 @@ impl<'a> QueryWarnings<'a> {
         self.before_query(queries, report)
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2039-2057
+    /// These warnings for the report of a PHI-BLAST batch (`PhiBatch` of blastp's engine): the
+    /// posts of each of its `queries` are written here, in turn (`before_query`), after the report
+    /// written so far (`report`); then, until the guard returned is dropped, the batch's writers
+    /// place no query's posts (`before_query`, `after_last_query` write nothing), and every report
+    /// of the batch (one for each occurrence of the pattern, numbered as results, not as queries)
+    /// reads the subjects that `searched` reads (`ReadCursor::batch`): the batch is one search
+    /// of its query with letters, whose hits each result shows, so a subject's text is written
+    /// where the first of the batch's reports reads it. This is the one place of a PHI-BLAST
+    /// batch's query posts and the one key of its reads, for every format. `None` without warnings.
+    pub fn phi_batch<'w>(
+        warnings: Option<&'w mut Self>,
+        queries: std::ops::Range<usize>,
+        searched: usize,
+        report: &mut dyn Write,
+    ) -> io::Result<Option<PhiBatchWarnings<'w, 'a>>> {
+        let Some(warnings) = warnings else {
+            return Ok(None);
+        };
+        warnings.enter_phi_batch(queries, searched, report)?;
+        Ok(Some(PhiBatchWarnings { warnings }))
+    }
+
+    /// `phi_batch` without its guard, for a writer that holds these warnings across its batches
+    /// (the XML2 and JSON documents of PHI-BLAST's results, `blast_xml::write_blastp_xml`): the
+    /// posts of `queries`, then the batch's mode until `leave_phi_batch`.
+    pub fn enter_phi_batch(
+        &mut self,
+        queries: std::ops::Range<usize>,
+        searched: usize,
+        report: &mut dyn Write,
+    ) -> io::Result<()> {
+        for query in queries {
+            self.before_query(query, report)?;
+        }
+        self.phi_batch = true;
+        if let Some(cursor) = self.reads.as_mut() {
+            cursor.batch = Some(searched);
+        }
+        Ok(())
+    }
+
+    /// The end of a PHI-BLAST batch's mode (`enter_phi_batch`, the drop of `phi_batch`'s guard):
+    /// each query's posts and reads are its own again.
+    pub fn leave_phi_batch(&mut self) {
+        self.phi_batch = false;
+        if let Some(cursor) = self.reads.as_mut() {
+            cursor.batch = None;
+        }
+    }
+
     /// Writes the warnings of query `index`, after the report written so far (`report`)
     /// is flushed; a failed flush returns before them. Then the query's later lines go to the
     /// format's receiver (`with_later`), without a flush: they are no part of the diagnostics.
     pub fn before_query(&mut self, index: usize, report: &mut dyn Write) -> io::Result<()> {
+        if self.phi_batch {
+            return Ok(());
+        }
         let result = self.before_query_inner(index, report);
         if result.is_err() {
             // A failed write (report failure or strategy write fault) ends NCBI's run before any
@@ -1407,6 +1477,32 @@ impl<'a> QueryWarnings<'a> {
             }
         }
         Ok(())
+    }
+}
+
+/// The warnings of a PHI-BLAST batch's report (`QueryWarnings::phi_batch`), which the batch's
+/// writers take as the warnings of any report; dropping it ends the batch.
+pub struct PhiBatchWarnings<'w, 'a> {
+    warnings: &'w mut QueryWarnings<'a>,
+}
+
+impl<'a> std::ops::Deref for PhiBatchWarnings<'_, 'a> {
+    type Target = QueryWarnings<'a>;
+
+    fn deref(&self) -> &Self::Target {
+        self.warnings
+    }
+}
+
+impl std::ops::DerefMut for PhiBatchWarnings<'_, '_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.warnings
+    }
+}
+
+impl Drop for PhiBatchWarnings<'_, '_> {
+    fn drop(&mut self) {
+        self.warnings.leave_phi_batch();
     }
 }
 

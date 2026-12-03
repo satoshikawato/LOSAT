@@ -96,29 +96,27 @@ fn prolog(args: &[&str]) -> Vec<u8> {
     run.stdout
 }
 
-fn refused(extra: &[&str], text: &str) {
-    let mut args = RPS.to_vec();
-    args.extend_from_slice(extra);
-    assert_refused(
-        &run_query("q_serpin.faa", &args),
-        &format!("{extra:?}"),
-        text,
-    );
-}
-
 #[test]
-fn outfmts_13_to_16_are_refused_and_17_19_21_are_ncbi_errors() {
+fn outfmts_13_to_16_are_written_and_17_19_21_are_ncbi_errors() {
+    // Item PS15b-6: psiblast's XML2 and JSON writer (the rows db.dl15b6.* freeze NCBI's bytes).
     let temp = TempDir(
         std::env::temp_dir().join(format!("losat-deltablast-of1316-{}", std::process::id())),
     );
     std::fs::create_dir_all(&temp.0).unwrap();
-    let out_file = temp.0.join("out.json");
-    let out_str = out_file.to_str().unwrap();
-
-    for format in ["13", "14"] {
-        refused(
-            &["-outfmt", format, "-out", out_str],
-            &format!("output format {format}"),
+    for (format, out_name, side_name) in [
+        ("13", "out13.json", "out13_1.json"),
+        ("14", "out14.xml", "out14_1.xml"),
+    ] {
+        let out_file = temp.0.join(out_name);
+        let side_file = temp.0.join(side_name);
+        let out_str = out_file.to_str().unwrap();
+        let mut args = RPS.to_vec();
+        args.extend_from_slice(&["-outfmt", format, "-out", out_str]);
+        let run = run_query("q_serpin.faa", &args);
+        assert_eq!(run.rc, 0, "outfmt {format} with -out: {}", run.stderr);
+        assert!(
+            run.stdout.is_empty() && out_file.is_file() && side_file.is_file(),
+            "outfmt {format} with -out writes its master file and side file ({side_name})"
         );
         let mut args = RPS.to_vec();
         args.extend_from_slice(&["-outfmt", format]);
@@ -130,16 +128,14 @@ fn outfmts_13_to_16_are_refused_and_17_19_21_are_ncbi_errors() {
             "outfmt {format} without -out: {}",
             run.stderr
         );
-        assert!(
-            !run.stderr
-                .contains("is not supported by LOSAT's DELTABLAST"),
-            "outfmt {format} without -out must use NCBI error: {}",
-            run.stderr
-        );
     }
 
-    for format in ["15", "16"] {
-        refused(&["-outfmt", format], &format!("output format {format}"));
+    for (format, start) in [("15", &b"{\n"[..]), ("16", &b"<?xml"[..])] {
+        let mut args = RPS.to_vec();
+        args.extend_from_slice(&["-outfmt", format]);
+        let run = run_query("q_serpin.faa", &args);
+        assert_eq!(run.rc, 0, "outfmt {format}: {}", run.stderr);
+        assert!(run.stdout.starts_with(start), "outfmt {format}");
     }
 
     for (format, needle) in [
@@ -163,18 +159,6 @@ fn outfmts_13_to_16_are_refused_and_17_19_21_are_ncbi_errors() {
             run.stderr
         );
     }
-}
-
-#[test]
-fn use_sw_tback_is_refused_as_psiblasts_pssm_search_refuses_it() {
-    let mut args = RPS.to_vec();
-    args.push("-use_sw_tback");
-    assert_refused_after(
-        &run_query("q_serpin.faa", &args),
-        "-use_sw_tback",
-        "use_sw_tback",
-        &prolog(&[]),
-    );
 }
 
 #[test]

@@ -547,6 +547,9 @@ fn tblastx_qseq_throws_matches_seqvector_clipping() {
 /// on a list of version 5 databases with and without the accession table (`tests/db_search/multidb`:
 /// `pP` has it, `pU` does not), where NCBI's lookup of a text id throws: the query is refused only
 /// where a database with the table holds its id; alone, `pP` refuses the id that its lookup finds.
+/// deltablast's domain database (`-show_domain_hits`, `tests/db_search/x7r/domqid` with the ids
+/// `lcl|Query_1`, `lcl|myprof`, `lcl|Query_2`) comes before `-db` (`x.q2.nd0.15` of the second
+/// review of line PS item PS15b-6).
 #[test]
 fn a_dropped_query_whose_lookup_throws_is_refused_only_where_a_database_holds_its_id() {
     use crate::seqdb::lookup::SeqidLookup;
@@ -570,7 +573,12 @@ fn a_dropped_query_whose_lookup_throws_is_refused_only_where_a_database_holds_it
     let refusal = |db: &SeqDb, text: &str| {
         let lookup = db.seqid_lookup().ok();
         let indexed = db.seqid_lookup().ok().map(SeqidLookup::in_indexed_files);
-        refuse_found_dropped_query(&id(text), lookup.as_ref(), indexed.as_ref(), "PSIBLAST")
+        let databases = [ScopeDatabase {
+            sequence: DATABASE_SEQUENCE,
+            lookup: lookup.as_ref(),
+            indexed: indexed.as_ref(),
+        }];
+        refuse_found_dropped_query(&id(text), None, &databases, "PSIBLAST")
             .err()
             .map(|error| error.to_string())
     };
@@ -596,10 +604,106 @@ fn a_dropped_query_whose_lookup_throws_is_refused_only_where_a_database_holds_it
     assert!(
         found.starts_with(
             "the query ref|NP_100001.1| has the Seq-id of the database sequence 1: NCBI BLAST+ \
-             makes psiblast's XML2 and JSON reports"
+             makes the XML2 and JSON reports (outfmt 13 to 16) of psiblast's and deltablast's"
         ),
         "{found}"
     );
+    // A query of the batch whose result makes the report (the scope then) holds the id or matches
+    // it weakly: that query is found before the database (review of line PS item PS15b-6,
+    // `C.dup.it1.15`; weak match probes of PR #1875 R2). A versioned accession does not match
+    // another version or an unversioned accession.
+    let scope = crate::blastinput::query_batch::index_of_bioseq_ids(&[
+        id("ref|NP_999999.1|"),
+        id("gb|AB111111|"),
+        id("sp|P01003.1|NAMEC_HUMAN"),
+        id("sp||NAMED_HUMAN"),
+    ]);
+    let later = |text: &str| {
+        let lookup = indexed.seqid_lookup().ok();
+        let databases = [ScopeDatabase {
+            sequence: DATABASE_SEQUENCE,
+            lookup: lookup.as_ref(),
+            indexed: None,
+        }];
+        refuse_found_dropped_query(
+            &id(text),
+            Some(crate::seqid::relation::QueryFinds::Index(&scope)),
+            &databases,
+            "DELTABLAST",
+        )
+        .err()
+        .map(|error| error.to_string())
+    };
+    let shown = later("ref|NP_999999.1|").unwrap();
+    assert!(
+        shown.starts_with(
+            "the query ref|NP_999999.1| has a Seq-id that NCBI BLAST+'s scope matches with a \
+             query read in a later batch: NCBI BLAST+ makes the XML2 and JSON reports"
+        ),
+        "{shown}"
+    );
+    // Weak matches found by NCBI's scope (`GetMatchingHandles` with `eAllowWeakMatch`): unversioned
+    // accession -> versioned accession (same or other type), Swiss-Prot name <-> accession+name.
+    for weak in [
+        "ref|NP_999999|",
+        "gb|NP_999999|",
+        "sp||NAMEC_HUMAN",
+        "sp|P01004.1|NAMED_HUMAN",
+    ] {
+        let msg = later(weak).unwrap_or_else(|| panic!("expected weak match refusal for {weak}"));
+        assert!(
+            msg.contains(
+                "has a Seq-id that NCBI BLAST+'s scope matches with a query read in a later batch"
+            ),
+            "{weak}: {msg}"
+        );
+    }
+    assert_eq!(later("ref|NP_999999.2|"), None);
+    // Versioned accession does not weakly match an unversioned accession in scope.
+    assert_eq!(later("gb|AB111111.1|"), None);
+    assert!(later("ref|NP_100001.1|")
+        .unwrap()
+        .contains("the database sequence 1"));
+    // The domain database, then `-db`: each finds the ids that it holds.
+    let domain_db = SeqDb::open(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/db_search/x7r/domqid")
+            .to_str()
+            .unwrap(),
+        SeqType::Protein,
+    )
+    .unwrap();
+    let with_domain = |text: &str| {
+        let domain = domain_db.seqid_lookup().ok();
+        let main = indexed.seqid_lookup().ok();
+        let databases = [
+            ScopeDatabase {
+                sequence: DOMAIN_DATABASE_SEQUENCE,
+                lookup: domain.as_ref(),
+                indexed: None,
+            },
+            ScopeDatabase {
+                sequence: DATABASE_SEQUENCE,
+                lookup: main.as_ref(),
+                indexed: None,
+            },
+        ];
+        refuse_found_dropped_query(&id(text), None, &databases, "DELTABLAST")
+            .err()
+            .map(|error| error.to_string())
+    };
+    let domain = with_domain("lcl|Query_2").unwrap();
+    assert!(
+        domain.starts_with(
+            "the query lcl|Query_2 has the Seq-id of the domain database (-rpsdb) sequence 2: \
+             NCBI BLAST+ makes"
+        ),
+        "{domain}"
+    );
+    assert!(with_domain("ref|NP_100001.1|")
+        .unwrap()
+        .contains("the database sequence 1"));
+    assert_eq!(with_domain("lcl|Query_3"), None);
 }
 
 /// A reported database sequence with the ids `text` and no taxid (`ParsedSubject::of_record`).

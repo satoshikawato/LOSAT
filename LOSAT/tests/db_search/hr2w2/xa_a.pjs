@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "xa_a",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "in/bx/xa_a.fa",
+  "number-of-letters": 150,
+  "number-of-sequences": 1,
+  "last-updated": "2026-11-30T21:45:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49567,
+  "bytes-to-cache": 256,
+  "files": [
+    "xa_a.pdb",
+    "xa_a.phr",
+    "xa_a.pin",
+    "xa_a.pog",
+    "xa_a.pos",
+    "xa_a.pot",
+    "xa_a.psq",
+    "xa_a.ptf",
+    "xa_a.pto"
+  ]
+}

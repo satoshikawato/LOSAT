@@ -5093,25 +5093,35 @@ pub(crate) fn check_shown_parsed_subject(
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1586-1600
     // Check the protein description title for punctuation-only titles that NCBI's
     // `x_CleanAndCompress` reads past the end of; the `> 65`-byte description-id check lives in
-    // `description_line_refusal` so it runs only where a report prints the description line.
-    if protein {
-        let (_, title, _) = subject.description_line(protein);
-        let heading_reads_past_end = generated
-            && subject
-                .bioseq_title(protein, false)
-                .is_ok_and(|defline| defline.reads_past_end);
-        if title.reads_past_end || heading_reads_past_end {
-            return Err(parsed_refusal(
-                oid(),
-                concat!(
-                    "has a title ",
-                    crate::report::defline::punctuation_title!(
-                        "NCBI BLAST+ 2.17.0 crashes in outfmt 0"
-                    )
-                ),
-                program,
-            ));
-        }
+    // `description_line_refusal` so it runs only where a report prints the description line. The
+    // description writes a protein's title where the Bioseq it describes is one
+    // (`description_protein`: a query that the display id names, line RG-KB X7-3); a
+    // nucleotide title stops at the end of the string (approved exception 2 of
+    // PD-LOSAT-NCBI-DEFECTS) only where the subjects are nucleotides (BLASTN, TBLASTX, TBLASTN).
+    let description_reads_past_end = (protein || subject.description_protein(protein))
+        && subject.description_line(protein).1.reads_past_end;
+    let heading_reads_past_end = protein
+        && generated
+        && subject
+            .bioseq_title(protein, false)
+            .is_ok_and(|defline| defline.reads_past_end);
+    if description_reads_past_end || heading_reads_past_end {
+        let reason = if description_reads_past_end && subject.described_by_other() {
+            concat!(
+                "shows on its description line the title of the query that its display id names, ",
+                crate::report::defline::punctuation_title!(
+                    "NCBI BLAST+ 2.17.0 crashes in outfmt 0 to 4"
+                )
+            )
+        } else {
+            concat!(
+                "has a title ",
+                crate::report::defline::punctuation_title!(
+                    "NCBI BLAST+ 2.17.0 crashes in outfmt 0"
+                )
+            )
+        };
+        return Err(parsed_refusal(oid(), reason, program));
     }
     if subject.pairwise_title_reads_source(protein, taxdb_found) {
         subject

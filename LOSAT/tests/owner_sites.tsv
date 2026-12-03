@@ -91,7 +91,7 @@ batch-driver	LOSAT/src/algorithm/blastn/blast_engine/x_rpt_stream.rs	loop	1	1
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine.rs	loop	3	3	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine.rs	prolog	7	7	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine.rs	reader	7	7	
-batch-driver	LOSAT/src/algorithm/blastp/blast_engine.rs	wrap	8	8	
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine.rs	wrap	6	6	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/call_setup.rs	loop	1	1	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/call_setup.rs	reader	2	2	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/call_setup.rs	wrap	1	1	
@@ -133,7 +133,6 @@ batch-driver	LOSAT/src/algorithm/blastx/native.rs	wrap	3	3
 batch-driver	LOSAT/src/algorithm/blastx/report.rs	loop	3	3	
 batch-driver	LOSAT/src/algorithm/blastx/runtime.rs	loop	2	2	
 batch-driver	LOSAT/src/algorithm/blastx/runtime/kappa_batch.rs	wrap	1	1	
-batch-driver	LOSAT/src/algorithm/blastx/seed.rs	wrap	1	1	
 batch-driver	LOSAT/src/algorithm/blastx/seqalign.rs	loop	1	1	
 batch-driver	LOSAT/src/algorithm/blastx/tabular.rs	loop	2	2	
 batch-driver	LOSAT/src/algorithm/blastx/web.rs	prolog	1	1	
@@ -147,7 +146,6 @@ batch-driver	LOSAT/src/algorithm/tblastn/database.rs	loop	1	1
 batch-driver	LOSAT/src/algorithm/tblastn/database.rs	wrap	1	1	
 batch-driver	LOSAT/src/algorithm/tblastn/match_redo.rs	wrap	4	4	
 batch-driver	LOSAT/src/algorithm/tblastn/search_gapped.rs	wrap	4	4	
-batch-driver	LOSAT/src/algorithm/tblastn/search_seed.rs	wrap	1	1	
 batch-driver	LOSAT/src/algorithm/tblastn/stage_d_pipeline.rs	wrap	6	6	
 batch-driver	LOSAT/src/algorithm/tblastn/stage_e_report.rs	prolog	1	1	
 batch-driver	LOSAT/src/algorithm/tblastn/tabular.rs	prolog	1	1	
@@ -455,7 +453,7 @@ scope	LOSAT/src/algorithm/tblastx/database.rs	scope_walk	2	2
 scope	LOSAT/src/algorithm/tblastx/report.rs	lookup	1	1	
 scope	LOSAT/src/api/batches.rs	lookup	4	4	
 scope	LOSAT/src/blast_formatter/organism.rs	lookup	1	1	
-scope	LOSAT/src/blast_formatter/pairwise.rs	lookup	1	1	
+scope	LOSAT/src/blast_formatter/pairwise.rs	lookup	2	1	#1876 scope.display_holding(subject) in described_by_query (NCBI showdefline.cpp:432-433, 497-498); LOSAT/src/scope/ is not on dev yet, moves to Scope::find_display
 scope	LOSAT/src/blast_formatter/sam_archive.rs	lookup	1	1	
 scope	LOSAT/src/blast_formatter/structured.rs	lookup	4	4	
 scope	LOSAT/src/blast_formatter/structured.rs	query_index_new	5	5	

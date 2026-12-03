@@ -75,11 +75,12 @@ pub(crate) struct BlastpXml<'a> {
     /// rounds, `BlastpReports::all_searched_queries`): a result may show an earlier query of its
     /// batch that the call does not hold (`query_batch::XmlShow::before`). `None` elsewhere.
     pub run_queries: Option<&'a [crate::blastinput::fasta_reader::FastaRecord]>,
-    /// psiblast's round after the query's first (`psi_round`): its result joins the held report
-    /// of the query's rounds before (`XmlQuery::joins_held`), as NCBI's accumulated results of
-    /// one Seq-id (blast_format.cpp:2362-2389; the XML2 and JSON documents of an iterative
-    /// search hold each query's report, `Xml2Run::holds_back`).
-    pub later_round: bool,
+    /// A round's call whose query's result the run reported last (`psi_round`,
+    /// `PsiRoundIo::follows_query`: its round before, its subject before, its domain section):
+    /// its result joins the held report of the query (`XmlQuery::joins_held`), as NCBI's
+    /// accumulated results of one Seq-id (blast_format.cpp:2362-2389; the XML2 and JSON documents
+    /// of an iterative search hold each query's report, `Xml2Run::holds_back`).
+    pub follows_query: bool,
     /// PHI-BLAST's results (`report_write::phi_xml_results`), one per pattern occurrence of a
     /// batch's query: the lists, statistics, messages, masks and records of the document are the
     /// results' then, each shown as its batch's first query; `None`: one result per query.
@@ -381,7 +382,7 @@ fn write_documents<W: StructuredXml>(
             message: texts[q_idx].message.as_deref(),
             searched: xml.searched[q_idx],
             masks: &xml.masks[q_idx],
-            joins_held: show.joins_held || xml.later_round,
+            joins_held: show.joins_held || xml.follows_query,
         };
         let hit_rows: &[PairwiseHit] = match hit_list {
             Some(_) => rows.query(q_idx)?,

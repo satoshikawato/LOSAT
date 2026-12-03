@@ -11657,7 +11657,7 @@ fn prefetch_call<'a>(
     let first_batch_searched = split_steps::searched_batches(&query_batches, &query_batch_skipped)
         .next()
         .is_some_and(|(_, searched)| searched);
-    report_prep::refuse_prefetch_environment(
+    let prefetch_limit = report_prep::refuse_prefetch_environment(
         &setup,
         outputs,
         reads.utf8(),
@@ -11721,6 +11721,7 @@ fn prefetch_call<'a>(
         &listed_titles,
         shown_subjects,
         &mut hit_lists,
+        prefetch_limit,
     )?;
 
     let report_prep::ReportLabels {
@@ -12497,6 +12498,7 @@ fn report_call(
         let own = format.later_warnings(kept.is_some(), &mut outputs.later_warnings, format_index);
         let mut warnings = (first_lines.is_some()
             || own.is_some()
+            || !prefetched.title_decodes.is_empty()
             || crate::report::query_warnings::report_posts(
                 format.report_format(),
                 args.html.is_some(),
@@ -12519,7 +12521,8 @@ fn report_call(
                     .html_posts
                     .as_deref_mut()
                     .map(|posts| posts as &mut dyn std::io::Write),
-            );
+            )
+            .with_title_decodes(Some(&prefetched.title_decodes));
             match first_lines {
                 Some(_) => warnings.with_subject_reads(prefetched.subject_reads.queries()),
                 None => warnings,

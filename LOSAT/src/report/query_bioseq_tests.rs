@@ -533,11 +533,11 @@ fn finds_any_query_that_the_scope_gives_for_a_sequence() {
     assert!(!seen.numbered_from(1).in_batch(0..2)(3));
     assert!(!seen.numbered_from(0).in_batch(0..0)(3));
     // Duplicate and multi-query finds for the same ordinal (`FoundQueries::One` -> `Many`).
-    seen.note_generated(0, 3);
+    seen.note_generated((0, 3), None, false);
     assert!(seen.finds_in(0..1, 3));
     assert!(!seen.finds_in(1..4, 3));
-    seen.note_generated(3, 3);
-    seen.note_generated(7, 3);
+    seen.note_generated((3, 3), None, false);
+    seen.note_generated((7, 3), None, false);
     assert!(seen.finds_in(0..1, 3));
     assert!(!seen.finds_in(1..3, 3));
     assert!(seen.finds_in(3..4, 3));
@@ -1126,11 +1126,12 @@ fn only_a_noted_find_leaves_a_subjects_rows_without_a_lookup() {
             assert!(note_generated_find(&mut seen, &subject, (0, 1), &generated));
             !seen.is_empty()
         } else {
-            let keys = crate::seqid::relation::ReportedKeys::of(&believed(reported).ids[0], None);
+            let reported_id = believed(reported).ids.into_iter().next().unwrap();
+            let keys = crate::seqid::relation::ReportedKeys::of(&reported_id, None);
             seen.note(
                 0,
                 1,
-                &keys,
+                (&keys, &reported_id),
                 0..usize::MAX,
                 0..usize::MAX,
                 records(holders),
@@ -1144,7 +1145,13 @@ fn only_a_noted_find_leaves_a_subjects_rows_without_a_lookup() {
     for (case, reported, holders, found) in [
         ("own", "gb|AAQ00001.1|", &queries[..], true),
         ("generated", "lcl|Query_2", &queries[..], true),
-        ("weak", "gb|AAQ00001|", &queries[..], false),
+        ("weak noted", "gb|AAQ00001|", &queries[..], true),
+        (
+            "weak refused",
+            "gb|AAQ00007.1|NAMEA_HUMAN",
+            &queries[..],
+            false,
+        ),
         (
             "weak keys only",
             "sp|P0C000|NAMEA_HUMAN",
@@ -2008,6 +2015,7 @@ fn a_run_that_loads_no_found_sequence_notes_what_its_load_would_refuse() {
         program: Program::Blastp,
         writers: vec![FoundWriter::Annots],
         search_reads: SearchReads::None,
+        finds: WrittenFinds::All,
     };
     let run = |loads_found| SeenRun {
         shows: true,
@@ -2111,6 +2119,7 @@ fn a_later_batchs_parsed_query_is_not_noted_for_the_first_batch() {
         program: Program::Blastp,
         writers: vec![FoundWriter::Structured],
         search_reads: SearchReads::None,
+        finds: WrittenFinds::All,
     };
     assert!(!xml.shows_shown());
     let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTP").with_whole_run_of(&input);

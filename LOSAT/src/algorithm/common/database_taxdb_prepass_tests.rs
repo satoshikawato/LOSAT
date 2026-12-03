@@ -4219,11 +4219,12 @@ fn a_subject_that_the_batch_scope_finds_as_a_query_is_left_out_of_its_prefetch()
         assert!(!batch_stops(&db, batch(others), &finding));
         assert!(batch_stops(&db, batch(others), &other_batch));
     }
-    // Review 1 of line RG item X7-2a-2, reviewer B2's N4: a find by the `-parse_deflines` query's
-    // own id (`FoundShown::note` of the dual record's keys, which query 1, `pdb|1AB1|A`, holds)
-    // hides the subject as the generated find does. A weak find (keys of an accession without the
-    // version that query 2 has, NCBI's weak match too; of a name with the release of `sp|` for
-    // query 3's without, LOSAT's weak keys alone) is not noted, so the prefetch reaches the
+    // Review 1 of line RG item X7-2a-2, reviewer B2's N4 (updated for line RG item X7-2b): a find
+    // by the `-parse_deflines` query's own id (`FoundShown::note` of the dual record's keys, which
+    // query 1, `pdb|1AB1|A`, holds) or a weak find where NCBI's exact pair rule holds
+    // (`gb|AAQ00001|` for query 2's `gb|AAQ00001.1|`) hides the subject as the generated find does.
+    // Weak keys where NCBI's pair rule does not take the query (a name with a release for query 3's
+    // without, or a different accession with that name) are not noted, so the prefetch reaches the
     // subject and stops.
     let believed = |text: &str| {
         crate::blastinput::fasta_reader::believed::BelievedIds::new(
@@ -4245,22 +4246,54 @@ fn a_subject_that_the_batch_scope_finds_as_a_query_is_left_out_of_its_prefetch()
         holders
             .get(h)
             .map(|believed| crate::report::query_bioseq::QueryRecordRef {
-                believed,
+                believed: Some(believed),
+                local_id: "",
                 title: b"q",
                 length: 3,
+                letters: &[],
             })
     };
     let mut own = crate::report::query_bioseq::FoundShown::default();
     let keys = parsed.reported_keys();
-    assert_eq!(own.note(1, ordinal, keys, 0..4, 0..4, record, true), Ok(()));
+    assert_eq!(
+        own.note(
+            1,
+            ordinal,
+            (keys, parsed.alignment_id()),
+            0..4,
+            0..4,
+            record,
+            true
+        ),
+        Ok(())
+    );
     let own_finding = plain.finding(own.numbered_from(0), 1..3);
     assert!(own_finding.finds(ordinal));
     assert!(!batch_stops(&db, batch(200), &own_finding));
-    for weak in ["gb|AAQ00001|", "sp|P0C000|NAMEA_HUMAN"] {
-        let keys = crate::seqid::relation::ReportedKeys::of(&believed(weak).ids[0], None);
+    let weak_ok_id = believed("gb|AAQ00001|").ids.into_iter().next().unwrap();
+    let weak_ok_keys = crate::seqid::relation::ReportedKeys::of(&weak_ok_id, None);
+    let mut weak_ok = crate::report::query_bioseq::FoundShown::default();
+    assert_eq!(
+        weak_ok.note(
+            1,
+            ordinal,
+            (&weak_ok_keys, &weak_ok_id),
+            0..4,
+            0..4,
+            record,
+            true
+        ),
+        Ok(())
+    );
+    let weak_ok_finding = PrefetchQueries::new(1, &none).finding(weak_ok.numbered_from(0), 1..3);
+    assert!(weak_ok_finding.finds(ordinal));
+    assert!(!batch_stops(&db, batch(200), &weak_ok_finding));
+    for weak in ["gb|AAQ00007.1|NAMEA_HUMAN", "sp|P0C000|NAMEA_HUMAN"] {
+        let reported = believed(weak).ids.into_iter().next().unwrap();
+        let keys = crate::seqid::relation::ReportedKeys::of(&reported, None);
         let mut weakly = crate::report::query_bioseq::FoundShown::default();
         assert!(weakly
-            .note(1, ordinal, &keys, 0..4, 0..4, record, true)
+            .note(1, ordinal, (&keys, &reported), 0..4, 0..4, record, true)
             .is_err());
         let weak_finding = PrefetchQueries::new(1, &none).finding(weakly.numbered_from(0), 1..3);
         assert!(!weak_finding.finds(ordinal), "{weak}");

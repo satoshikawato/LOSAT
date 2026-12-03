@@ -508,7 +508,7 @@ pub(super) fn print_object(
                 db,
                 inputs.taxdb,
                 loads,
-                RowLookups::None,
+                (RowLookups::None, &|_| false),
                 PROGRAM,
             )?);
         }

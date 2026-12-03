@@ -1,0 +1,133 @@
+{
+  "BlastOutput2": {
+    "report": {
+      "program": "deltablast",
+      "version": "DELTABLAST 2.17.0+",
+      "reference": "Grzegorz M. Boratyn, Alejandro A. Schaffer, Richa Agarwala, Stephen F. Altschul, David J. Lipman and Thomas L. Madden (2012) \"Domain enhanced lookup time accelerated BLAST\", Biology Direct 7:12.",
+      "search_target": {
+        "db": "tests/db_search/delta/dbs"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 1
+      },
+      "results": {
+        "iterations": [
+          {
+            "iter_num": 1,
+            "search": {
+              "query_id": "Query_1",
+              "query_title": "qserp mutated serpin consensus",
+              "query_len": 364,
+              "hits": [
+                {
+                  "num": 1,
+                  "description": [
+                    {
+                      "id": "gnl|CDD|29117",
+                      "accession": "29117",
+                      "title": "cd00172, SERPIN, SERine Proteinase INhibitors (serpins) exhibit conformational polymorphism shifting from native to cleaved, latent, delta, or polymorphic forms. Many serpins, such as antitrypsin and antichymotrypsin, function as serine protease inhibitors which regulate blood coagulation cascades. Non-inhibitory serpins perform many diverse functions such as chaperoning proteins or transporting hormones. Serpins are of medical interest because mutants have been associated with blood clotting disorders, emphysema, cirrhosis, and dementia."
+                    }
+                  ],
+                  "len": 364,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 460.181,
+                      "score": 1185,
+                      "evalue": 4.81289e-167,
+                      "identity": 291,
+                      "positive": 292,
+                      "query_from": 2,
+                      "query_to": 364,
+                      "hit_from": 2,
+                      "hit_to": 364,
+                      "align_len": 363,
+                      "gaps": 0,
+                      "qseq": "NNDFELDLYNQLAKWEPDERVVFSSLSIAWALALPYLGAKGETRHQLRKALGLPWLDDEGVHQAIKSLLWSLKDWEKGVHLKLARRLFVTKGLTAKEDFPDLAKNYYDAHVESVGFANPHAAAATINNWAEEKTRGKIKGLLSPGALDPGTRLVPVNAIDFKGKCKTPFGPELTVKRPFDVSEGHSVQVSMMYQYGKFRDAEDEHLDAQALELPDKGSDPSMLIMLPKEATGLAHLEEKPSAEKPDDLLWNLKEVEVEVYLPKFNIESSPDLKEALQALKITDLISPSAGLSSIWSDEPPYVSKAIHKAIIEVNHEGTEEAAATEVSIVSRRPSSPVEFNADRPILFLIVDDTTKTILFPGRV",
+                      "hseq": "NNDFALDLYKQLAKSEPDENVVFSPLSIASALALLYLGAGGETREQLRKVLGLPSLDDEDVHQAFKSLLSSLKDSEKGVELKLANRLFVQKGLTVKEDFLDLAKKYYDAEVESVDFANPEAAAAQINNWVEEKTNGKIKDLLSPDALDPDTRLVLVNAIYFKGKWKTPFDPELTRKRPFYVSEGESVQVPMMYQTGKFRYAEDEELDAQVLELPYKGSDLSMLIILPKEVTGLAELEEKLSAEKLDDLLSNLKEREVEVTLPKFKIESSLDLKEVLQALGITDLFSPSADLSSISSDEPLYVSKVIHKAFIEVNEEGTEAAAATAVSIVPRRPSPPVEFKADRPFLFLIRDDTTGTILFLGRV",
+                      "midline": "NNDF LDLY QLAK EPDE VVFS LSIA ALAL YLGA GETR QLRK LGLP LDDE VHQA KSLL SLKD EKGV LKLA RLFV KGLT KEDF DLAK YYDA VESV FANP AAAA INNW EEKT GKIK LLSP ALDP TRLV VNAI FKGK KTPF PELT KRPF VSEG SVQV MMYQ GKFR AEDE LDAQ LELP KGSD SMLI+LPKE TGLA LEEK SAEK DDLL NLKE EVEV LPKF IESS DLKE LQAL ITDL SPSA LSSI SDEP YVSK IHKA IEVN EGTE AAAT VSIV RRPS PVEF ADRP LFLI DDTT TILF GRV"
+                    }
+                  ]
+                },
+                {
+                  "num": 2,
+                  "description": [
+                    {
+                      "id": "gnl|CDD|200983",
+                      "accession": "200983",
+                      "title": "pfam00079, Serpin, Structure is a multi-domain fold containing a bundle of helices and a beta sandwich."
+                    }
+                  ],
+                  "len": 369,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 430.876,
+                      "score": 1109,
+                      "evalue": 2.09918e-155,
+                      "identity": 214,
+                      "positive": 248,
+                      "query_from": 2,
+                      "query_to": 364,
+                      "hit_from": 3,
+                      "hit_to": 366,
+                      "align_len": 365,
+                      "gaps": 3,
+                      "qseq": "NNDFELDLYNQLAKWEPDERVVFSSLSIAWALALPYLGAKGETRHQLRKALGLPWLDDEGVHQAIKSLLWSLKDWEKGVHLKLARRLFVTKGLTAKEDFPDLAKNYYDAHVESVGFANPHAAAATINNWAEEKTRGKIKGLLSPGALDPGTRLVPVNAIDFKGKCKTPFGPELTVKRPFDVSEGHSVQVSMMYQYGKFRDAEDEHLDAQALELPDKGSDPSMLIMLPKEATGLAHLEEKPSAEKPDDLLWNLK--EVEVEVYLPKFNIESSPDLKEALQALKITDLISPSAGLSSIWSDEPPYVSKAIHKAIIEVNHEGTEEAAATEVSIVSRRPSSPVEFNADRPILFLIVDDTTKTILFPGRV",
+                      "hseq": "NNDFAFDLYKQLSKESPDKNIFFSPLSISTALAMLYLGARGETAEQLLSVLGFPELDDEEIHEGFQSLLSSLNKPDKGYTLKIANRLFVDKGLKLKPDFLQLLKKYYGAEVESVDFSDPAEARKQINSWVEKKTNGKIKDLLPEGSLDPDTRLVLVNAIYFKGKWKTPFDPELTKEEPFHVDNGTTVKVPMMSQEGTFRYAEDEELGCKVLELPYKG-NLSMLIILPDEGGGLEELEKSLTAELLEEWLSSLKPRKVREELYLPKFKIESSYDLKEVLKKLGITDAFSSKADFSGISSSEPLYVSKVVHKAFIEVNEEGTEAAAATGVVIVPRAPPPPPEFVADRPFLFLIRDNSTGSILFMGRV",
+                      "midline": "NNDF  DLY QL+K  PD+ + FS LSI+ ALA+ YLGA+GET  QL   LG P LDDE +H+  +SLL SL   +KG  LK+A RLFV KGL  K DF  L K YY A VESV F++P  A   IN+W E+KT GKIK LL  G+LDP TRLV VNAI FKGK KTPF PELT + PF V  G +V+V MM Q G FR AEDE L  + LELP KG + SMLI+LP E  GL  LE+  +AE  ++ L +LK  +V  E+YLPKF IESS DLKE L+ L ITD  S  A  S I S EP YVSK +HKA IEVN EGTE AAAT V IV R P  P EF ADRP LFLI D++T +ILF GRV"
+                    }
+                  ]
+                },
+                {
+                  "num": 3,
+                  "description": [
+                    {
+                      "id": "gnl|CDD|197513",
+                      "accession": "197513",
+                      "title": "smart00093, SERPIN"
+                    }
+                  ],
+                  "len": 359,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 363.809,
+                      "score": 935,
+                      "evalue": 3.87781e-129,
+                      "identity": 177,
+                      "positive": 222,
+                      "query_from": 7,
+                      "query_to": 364,
+                      "hit_from": 1,
+                      "hit_to": 356,
+                      "align_len": 362,
+                      "gaps": 10,
+                      "qseq": "LDLYNQLAKWEPDERVVFSSLSIAWALALPYLGAKGETRHQLRKALGLPW--LDDEGVHQAIKSLLWSLKDWEKGVHLKLARRLFVTKGLTAKEDFPDLAKNYYDAHVESVGFANPHAAAA-TINNWAEEKTRGKIKGLLSPGALDPGTRLVPVNAIDFKGKCKTPFGPELTVKRPFDVSEGHSVQVSMMYQYGK-FRDAEDEHLDAQALELPDKGSDPSMLIMLPKEATGLAHLEEKPSAEKPDDLLWNLKEVEVEVYLPKFNIESSPDLKEALQALKITDLISPSAGLSSIWSDEPPYVSKAIHKAIIEVNHEGTEEAAATEVSIVSRRPSSPVEFNADRPILFLIVDDTTKTILFPGRV",
+                      "hseq": "FDLYKELAKESPDKNIFFSPVSISSALAMLSLGAKGSTATQILEVLGFNLTETSEADIHQGFQHLLHLLNRPDSQLELKTANALFVDKSLKLKDSFLEDIKKLYGAEVQSVDFSDKAEEAKKQINDWVEKKTQGKIKDLLSD--LDSDTRLVLVNAIYFKGKWKTPFDPELTREEDFHVDETTTVKVPMMSQTGRTFNYGHDEELNCQVLELPYKG-NASMLIILPDE-GGLEKLEKALTPETLKKWMKSLTKRSVELYLPKFKIEGTYDLKDVLEKLGITDLFSNKADLSGISEDKDLKVSKVLHKAVLEVNEEGTEAAAATGVIAVPR--SLPPEFKANRPFLFLIRDNKTGSILFMGKV",
+                      "midline": " DLY +LAK  PD+ + FS +SI+ ALA+  LGAKG T  Q+ + LG       +  +HQ  + LL  L   +  + LK A  LFV K L  K+ F +  K  Y A V+SV F++    A   IN+W E+KT+GKIK LLS   LD  TRLV VNAI FKGK KTPF PELT +  F V E  +V+V MM Q G+ F    DE L+ Q LELP KG + SMLI+LP E  GL  LE+  + E     + +L +  VE+YLPKF IE + DLK+ L+ L ITDL S  A LS I  D+   VSK +HKA++EVN EGTE AAAT V  V R  S P EF A+RP LFLI D+ T +ILF G+V"
+                    }
+                  ]
+                }
+              ],
+              "stat": {
+                "db_num": 492,
+                "db_len": 341132,
+                "hsp_len": 37,
+                "eff_space": 320787,
+                "kappa": 0.079790928,
+                "lambda": 0.267,
+                "entropy": 0.14
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+}

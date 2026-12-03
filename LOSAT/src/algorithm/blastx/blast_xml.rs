@@ -1734,6 +1734,7 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
                         ShownSubjects::Fasta { .. } => false,
                     },
                 );
+                let title_decodes = shown.title_decodes();
                 for range in hits {
                     let first = lists[range.start].oid;
                     let names = subject_cache
@@ -1748,7 +1749,7 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
                         sink.position(),
                         &hit,
                         first as u32,
-                        shown.title_decodes(),
+                        title_decodes,
                         |texts| taxdb_printer.at_names(names, texts),
                     )?;
                     sink.hit(&hit, |hsps| {

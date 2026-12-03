@@ -1867,8 +1867,8 @@ fn write_database_subject_heading<W: Write>(
     // The heading of a loaded subject (`x_PrintDefLine`) reads its definition line once, before
     // its bytes and the reads of its links, posting for the bytes of its title that NCBI replaces
     // (the formatter reads at `common::database::check_reported_title`).
-    if !matches!(heading, DatabaseHeading::Skipped(_)) {
-        place.titles(s_idx, 1, writer)?;
+    if place.takes_titles() && !matches!(heading, DatabaseHeading::Skipped(_)) {
+        place.at(super::query_warnings::ReportPlace::Titles(s_idx, 1), writer)?;
     }
     if let Some(id) = heading.write_lines(writer, protein, html, place)? {
         return Ok(Some(id));
@@ -4700,7 +4700,7 @@ fn write_description_table<W: Write>(
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1587-1589
         // Each line loads its subject (`x_GetDeflineInfo` of `x_DisplayDeflineTableBody`) after
         // the lines before it are written (`QueryWarnings::subject_read`).
-        place.at(super::query_warnings::ReportPlace::Load(*s_idx), writer)?;
+        place.load(*s_idx, writer)?;
         super::x_pairwise_par::end_here(end, index)?;
         let bits = format_bitscore_ncbi(table_scores(*best).0);
         write_description_row_start(
@@ -4991,8 +4991,11 @@ fn write_description_row_start<W: Write>(
             // its definition line twice before the line, each read posting for the bytes of its
             // title that NCBI replaces (the formatter reads at
             // `common::database::check_reported_title`).
-            if !label.caught {
-                place.titles(rank.0, 2, writer)?;
+            if place.takes_titles() && !label.caught {
+                place.at(
+                    super::query_warnings::ReportPlace::Titles(rank.0, 2),
+                    writer,
+                )?;
             }
             label.write_cut(writer)?;
             write!(writer, "  {bits:<max_score$}")
@@ -5055,9 +5058,10 @@ impl<'a> HtmlRows<'a> {
         // The two reads of the subject's definition line (`write_description_row_start`) come
         // before and after the id link's reads of the registry (`GetIDUrl`).
         let title_read = |place: super::query_warnings::ReportHook<'_, '_, W>, writer: &mut W| {
-            match label.caught {
-                false => place.titles(s_idx, 1, writer),
-                true => Ok(()),
+            if place.takes_titles() && !label.caught {
+                place.at(super::query_warnings::ReportPlace::Titles(s_idx, 1), writer)
+            } else {
+                Ok(())
             }
         };
         title_read(&mut *place, writer)?;

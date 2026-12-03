@@ -429,7 +429,7 @@ pub(super) fn write_blastx_tabular(
     let fetch = spec.subject_fetch(crate::blastinput::app::Program::Blastx);
     // What each row's read of the subject's definition line posts (`ShownSubjects::title_decodes`;
     // `TabularWriter::title_posts`).
-    let title_decodes = shown.title_decodes().filter(|titles| !titles.is_empty());
+    let title_decodes = shown.title_decodes();
     let no_taxonomy = TabularTaxonomy::default();
     let loc = SubjectLoc::of(shown);
     let mut query_ranges: Vec<(u64, u64)> = Vec::new();

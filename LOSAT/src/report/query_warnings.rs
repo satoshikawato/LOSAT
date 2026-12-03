@@ -523,20 +523,31 @@ pub enum ReportPlace {
 pub type ReportHook<'r, 'h, W> = &'r mut ReportHooks<'h, W>;
 
 /// The pairwise writers' call at each `ReportPlace` of a query's report, with the report written so
-/// far (`at`: `x_pairwise_par::at_place`, or a writer's own marks), and whether it takes the reads
-/// of the definition lines (`titles`): only where a read of some subject's posts
-/// (`QueryWarnings::reads_titles`), so that a report whose reads post nothing, the default, makes
-/// no call for them (review of line RG-KB item 9b-2's PR2 cost: a call at each description line
-/// and heading).
+/// far (`at`: `x_pairwise_par::at_place`, or a writer's own marks), whether it takes subject loads
+/// (`loads`, `QueryWarnings::reads_loads`), and whether it takes the reads of the definition lines
+/// (`titles`, `QueryWarnings::reads_titles`): a report whose loads or reads post nothing, the
+/// default, makes no call for them.
 pub struct ReportHooks<'h, W> {
     at: &'h mut dyn FnMut(ReportPlace, &mut W) -> io::Result<()>,
+    loads: bool,
     titles: bool,
 }
 
 impl<'h, W> ReportHooks<'h, W> {
-    /// The calls `at`, which take the reads of the definition lines where `titles`.
+    /// The calls `at`, which take subject loads and, where `titles`, the reads of the definition
+    /// lines (`with_loads` disables subject loads where none writes).
     pub fn new(at: &'h mut dyn FnMut(ReportPlace, &mut W) -> io::Result<()>, titles: bool) -> Self {
-        ReportHooks { at, titles }
+        ReportHooks {
+            at,
+            loads: true,
+            titles,
+        }
+    }
+
+    /// These calls with subject loads enabled only where `loads`.
+    pub fn with_loads(mut self, loads: bool) -> Self {
+        self.loads = loads;
+        self
     }
 
     /// The call at `place`, after the report written so far (`writer`).
@@ -545,15 +556,21 @@ impl<'h, W> ReportHooks<'h, W> {
         (self.at)(place, writer)
     }
 
-    /// `reads` reads of the definition line of subject `subject` (`ReportPlace::Titles`): no
-    /// call where these calls do not take them.
+    /// The load of subject `subject` (`ReportPlace::Load`): no call where these calls do not take
+    /// subject loads.
     #[inline]
-    pub fn titles(&mut self, subject: u32, reads: u8, writer: &mut W) -> io::Result<()> {
-        if self.titles {
-            (self.at)(ReportPlace::Titles(subject, reads), writer)
+    pub fn load(&mut self, subject: u32, writer: &mut W) -> io::Result<()> {
+        if self.loads {
+            (self.at)(ReportPlace::Load(subject), writer)
         } else {
             Ok(())
         }
+    }
+
+    /// Whether these calls take the reads of the definition lines (`ReportPlace::Titles`).
+    #[inline]
+    pub fn takes_titles(&self) -> bool {
+        self.titles
     }
 }
 
@@ -1251,6 +1268,12 @@ impl<'a> QueryWarnings<'a> {
         self.reads
             .as_ref()
             .is_some_and(|cursor| cursor.has_texts(query))
+    }
+
+    /// Whether a subject load of query `query` (`subject_read`) can run `first_load` or write
+    /// read texts.
+    pub fn reads_loads(&self, query: usize) -> bool {
+        self.first_load.is_some() || self.reads_with_texts(query)
     }
 
     /// The texts of the subjects' reads (`with_subject_reads`; `None` without a read that writes

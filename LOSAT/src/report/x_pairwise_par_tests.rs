@@ -70,8 +70,10 @@ impl QuerySections for Marks {
         // One line per subject, each loaded and its title read twice before it (as a
         // description line).
         for &s_idx in group.map_or(&[][..], |group| group.subject_order.as_slice()) {
-            place.at(ReportPlace::Load(s_idx), writer)?;
-            place.titles(s_idx, 2, writer)?;
+            place.load(s_idx, writer)?;
+            if place.takes_titles() {
+                place.at(ReportPlace::Titles(s_idx, 2), writer)?;
+            }
             writeln!(writer, "line {s_idx}")?;
         }
         Ok(())
@@ -88,7 +90,9 @@ impl QuerySections for Marks {
     ) -> io::Result<()> {
         // The heading reads the title once (as `x_PrintDefLine`).
         if part.start == 0 {
-            place.titles(s_idx, 1, writer)?;
+            if place.takes_titles() {
+                place.at(ReportPlace::Titles(s_idx, 1), writer)?;
+            }
             writeln!(writer, "subject {s_idx}")?;
         }
         for hsp in part {

@@ -294,7 +294,7 @@ impl<'a> RoundSections<'a> {
         let end = html.and_then(|html| html.end(&rows.iter().map(|row| row.0).collect::<Vec<_>>()));
         for (index, (s_idx, best, _)) in rows.iter().enumerate() {
             // Each line loads its subject (`write_description_table`).
-            place.at(ReportPlace::Load(*s_idx), writer)?;
+            place.load(*s_idx, writer)?;
             crate::report::x_pairwise_par::end_here(end, index)?;
             let (bits, e_value) = table_scores(*best);
             let bits = format_bitscore_ncbi(bits);
@@ -336,7 +336,7 @@ impl<'a> RoundSections<'a> {
             s_idx,
             0..group.subject_hits[&s_idx].len(),
             HtmlRowMasks::new(None, 0),
-            &mut ReportHooks::new(&mut |_, _| Ok(()), false),
+            &mut ReportHooks::new(&mut |_, _| Ok(()), false).with_loads(false),
             decoration,
         )
     }

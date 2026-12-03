@@ -101,7 +101,7 @@ fn looked_up(steps: &[Step]) -> Vec<i32> {
         .iter()
         .filter_map(|step| match step {
             Step::LookUp(taxid) => Some(*taxid),
-            Step::Read(_) | Step::Title(_) => None,
+            Step::Read { .. } => None,
         })
         .collect()
 }
@@ -218,14 +218,15 @@ fn rows_group_by_taxid_in_first_seen_order_with_ncbi_widths() {
         looked_up(&steps),
         [9606, 8888, 10090, 32630, 777, 4932, 12908]
     );
-    // Each read of a subject reads its definition lines again at the first (`Step::Title`).
+    // Each read of a subject reads its definition lines again at the first (`title_again`).
     assert_eq!(
-        steps.iter().step_by(3).copied().collect::<Vec<_>>(),
-        (0..7).map(Step::Read).collect::<Vec<_>>()
-    );
-    assert_eq!(
-        steps.iter().skip(1).step_by(3).copied().collect::<Vec<_>>(),
-        (0..7).map(Step::Title).collect::<Vec<_>>()
+        steps.iter().step_by(2).copied().collect::<Vec<_>>(),
+        (0..7)
+            .map(|subject| Step::Read {
+                subject,
+                title_again: true
+            })
+            .collect::<Vec<_>>()
     );
 }
 
@@ -265,12 +266,16 @@ fn a_subject_whose_lookup_throws_feeds_every_hsp_and_keeps_earlier_rows() {
     assert_eq!(
         steps,
         [
-            Step::Read(0),
-            Step::Title(0),
+            Step::Read {
+                subject: 0,
+                title_again: true
+            },
             Step::LookUp(9606),
             Step::LookUp(777),
-            Step::Read(0),
-            Step::Title(0),
+            Step::Read {
+                subject: 0,
+                title_again: true
+            },
             Step::LookUp(777)
         ]
     );
@@ -395,17 +400,31 @@ fn a_subject_with_a_line_without_a_seq_id_gives_its_rows_once() {
     assert_eq!(
         steps,
         [
-            Step::Read(0),
-            Step::Title(0),
+            Step::Read {
+                subject: 0,
+                title_again: true
+            },
             Step::LookUp(9606),
-            Step::Read(0),
-            Step::Title(0),
-            Step::Read(0),
-            Step::Title(0),
-            Step::Read(1),
-            Step::Read(1),
-            Step::Read(2),
-            Step::Title(2)
+            Step::Read {
+                subject: 0,
+                title_again: true
+            },
+            Step::Read {
+                subject: 0,
+                title_again: true
+            },
+            Step::Read {
+                subject: 1,
+                title_again: false
+            },
+            Step::Read {
+                subject: 1,
+                title_again: false
+            },
+            Step::Read {
+                subject: 2,
+                title_again: true
+            }
         ]
     );
     // HTML form shows the same two rows once each and lists both accessions once in accList.
@@ -446,7 +465,16 @@ fn a_description_width_that_wraps_pads_with_ncbis_runs() {
         false,
     )
     .unwrap();
-    assert_eq!(steps, [Step::Read(0), Step::Title(0), Step::LookUp(0)]);
+    assert_eq!(
+        steps,
+        [
+            Step::Read {
+                subject: 0,
+                title_again: true
+            },
+            Step::LookUp(0)
+        ]
+    );
     let row = format!(" {label} {title}<SP*4294967262>180   7e-63   \n");
     assert_eq!(
         String::from_utf8(squeezed(&text)).unwrap(),
@@ -531,7 +559,13 @@ fn bl_taxid_in_a_name_is_refused() {
         line("s1", "t", 8889),
     ]]);
     let (out, steps) = report(&unreached, &[hsp(0, 1e-5, 50.0)], Some(&names));
-    assert_eq!(steps, [Step::Read(0)]);
+    assert_eq!(
+        steps,
+        [Step::Read {
+            subject: 0,
+            title_again: false
+        }]
+    );
     assert!(out.ends_with(b"Accession...  Description... Score... E-value... \n"));
     let reached = Subjects(vec![vec![line("s1", "t", 8889)]]);
     let error = report_of(
@@ -584,14 +618,22 @@ fn a_title_that_throws_drops_its_subject_before_it_widens() {
         String::from_utf8_lossy(&want)
     );
     // Each HSP of the first subject reads it again; its title throws before the read again of
-    // its definition lines (`Step::Title`).
+    // its definition lines (`title_again: false`).
     assert_eq!(
         steps,
         [
-            Step::Read(0),
-            Step::Read(0),
-            Step::Read(1),
-            Step::Title(1),
+            Step::Read {
+                subject: 0,
+                title_again: false
+            },
+            Step::Read {
+                subject: 0,
+                title_again: false
+            },
+            Step::Read {
+                subject: 1,
+                title_again: true
+            },
             Step::LookUp(0)
         ]
     );
@@ -894,7 +936,16 @@ fn the_hsps_of_a_subject_whose_load_throws_are_left_out() {
     let (steps, _) = report_of(&hsps, &subjects, &mut lookups(names.as_ref()), false).unwrap();
     // 0's HSPs read and look nothing up and leave the previous id (1) as it was, so 1's second
     // HSP is skipped as the previous id's.
-    assert_eq!(steps, [Step::Read(1), Step::Title(1), Step::LookUp(10090)]);
+    assert_eq!(
+        steps,
+        [
+            Step::Read {
+                subject: 1,
+                title_again: true
+            },
+            Step::LookUp(10090)
+        ]
+    );
 }
 
 /// The HTML organism report (`-html`) of `subjects`' `hsps` read through `lookups`.
@@ -1094,16 +1145,29 @@ fn loads_that_throw_at_a_positive_taxid_leave_its_subjects_out() {
     };
     let hsps = queries[0].hsps.as_deref().unwrap();
     let (steps, _) = report_of(hsps, &table(true), &mut lookups(None), false).unwrap();
-    assert_eq!(steps, [Step::Read(1), Step::Title(1), Step::LookUp(0)]);
+    assert_eq!(
+        steps,
+        [
+            Step::Read {
+                subject: 1,
+                title_again: true
+            },
+            Step::LookUp(0)
+        ]
+    );
     let (steps, _) = report_of(hsps, &table(false), &mut lookups(None), false).unwrap();
     assert_eq!(
         steps,
         [
-            Step::Read(0),
-            Step::Title(0),
+            Step::Read {
+                subject: 0,
+                title_again: true
+            },
             Step::LookUp(9606),
-            Step::Read(1),
-            Step::Title(1),
+            Step::Read {
+                subject: 1,
+                title_again: true
+            },
             Step::LookUp(0)
         ]
     );

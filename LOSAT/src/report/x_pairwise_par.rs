@@ -841,17 +841,17 @@ fn alignment_start<S: QuerySections, W: ReportWrite>(
 ) -> io::Result<()> {
     if position > 0 || sections.html_links().is_none() {
         end_here(end, position)?;
-        return place.at(ReportPlace::Load(s_idx), writer);
+        return place.load(s_idx, writer);
     }
     let ncbirc = ReportPlace::Html(super::html_ids::HtmlPost::Ncbirc);
     if sections.alignment_id_is_local(s_idx) {
         place.at(ncbirc, writer)?;
         html_links_densegs(sections, group, writer)?;
         end_here(end, position)?;
-        place.at(ReportPlace::Load(s_idx), writer)
+        place.load(s_idx, writer)
     } else {
         end_here(end, position)?;
-        place.at(ReportPlace::Load(s_idx), writer)?;
+        place.load(s_idx, writer)?;
         place.at(ncbirc, writer)?;
         html_links_densegs(sections, group, writer)
     }
@@ -921,7 +921,7 @@ pub(crate) fn at_place<W: io::Write>(
 
 /// `at_place` of `reads` reads of the definition line of subject `s_idx` (`ReportPlace::Titles`),
 /// out of line: the hooks call it only where a read of some subject's posts
-/// (`ReportHooks::titles`), and `at_place` stays small enough to inline at each load.
+/// (`ReportHooks::takes_titles`), and `at_place` stays small enough to inline at each load.
 #[cold]
 #[inline(never)]
 fn title_reads<W: io::Write>(
@@ -984,11 +984,14 @@ fn write_serial<S: QuerySections, W: ReportWrite>(
         // (`QueryWarnings::subject_read`); with `-html` its formatter reads its registries
         // (`ReportPlace::Html`).
         let links = sections.html_links();
+        let loads = warnings
+            .as_deref()
+            .is_some_and(|warnings| warnings.reads_loads(q_idx));
         let titles = warnings.as_deref().is_some_and(QueryWarnings::reads_titles);
         let mut at = |place: ReportPlace, writer: &mut W| {
             at_place(warnings.as_deref_mut(), links, q_idx, place, writer)
         };
-        let mut place = ReportHooks::new(&mut at, titles);
+        let mut place = ReportHooks::new(&mut at, titles).with_loads(loads);
         sections.head(writer, q_idx, group.as_ref(), &mut place)?;
         if let Some(group) = &group {
             let mut display = DisplaySeqalign::default();
@@ -1261,7 +1264,7 @@ fn format_piece<S: QuerySections>(
     // The reads of the definition lines are marked only where some subject's read posts
     // (`titles`, `QueryWarnings::reads_titles`): a piece marked for its texts or its `-html`
     // posts alone makes no call for them (`ReportHooks`; review 5 of line RG-KB item 9b-2, R5b-N1).
-    let mut mark = ReportHooks::new(&mut at, marks && titles);
+    let mut mark = ReportHooks::new(&mut at, marks && titles).with_loads(marks);
     let result = (|| match piece.part {
         Part::Head => sections.head(&mut buffer, piece.query, group, &mut mark),
         Part::Alignments((first, first_hsp), (last, end_hsp)) => {
@@ -1450,7 +1453,7 @@ fn write_parallel_with<S: QuerySections, W: ReportWrite>(
                         || titles
                         || warnings
                             .as_deref()
-                            .is_some_and(|warnings| warnings.reads_with_texts(piece.query))
+                            .is_some_and(|warnings| warnings.reads_loads(piece.query))
                 })
                 .collect();
             let indexed: Vec<(Piece, bool)> = chunk.iter().copied().zip(marked).collect();

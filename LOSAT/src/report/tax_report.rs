@@ -395,7 +395,7 @@ impl TaxSubjects for SeenSubjects<'_> {
     }
 
     fn throws(&self, subject: usize) -> bool {
-        (self.seen)(subject).is_none() && self.inner.throws(subject)
+        self.inner.throws(subject) && (self.seen)(subject).is_none()
     }
 
     fn loads(&self, subject: usize) -> bool {
@@ -403,7 +403,7 @@ impl TaxSubjects for SeenSubjects<'_> {
     }
 
     fn meets_lineless_line(&self, subject: usize) -> bool {
-        (self.seen)(subject).is_none() && self.inner.meets_lineless_line(subject)
+        self.inner.meets_lineless_line(subject) && (self.seen)(subject).is_none()
     }
 }
 
@@ -965,10 +965,9 @@ pub struct TaxQuery<'a> {
 /// (`TaxSubjects::loads`) is neither loaded nor read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Step {
-    /// The read of the subject (`TaxHsp::subject`) and of its definition lines.
-    Read(usize),
-    /// The read again of the subject's definition lines at the first that the report shows.
-    Title(usize),
+    /// The read of the subject (`TaxHsp::subject`) and of its definition lines; `title_again` is
+    /// true where the first definition line that the report shows reads them again.
+    Read { subject: usize, title_again: bool },
     /// The lookup of the taxid.
     LookUp(i32),
 }
@@ -1141,28 +1140,38 @@ impl TaxReport {
             }
             diagnostics.flush()?;
         }
-        for step in steps {
-            match *step {
-                Step::Read(subject) => {
-                    if let Some((cursor, query)) = reads.as_mut() {
-                        cursor.subject_read(*query, subject as u32, out, diagnostics)?;
-                    }
-                    if let Some(titles) = titles {
-                        titles.write_read(subject as u32, out, diagnostics)?;
-                    }
+        let mut write_lookup = |taxid: i32, out: &mut crate::cli::NcbiOstream<'_>| -> Result<()> {
+            let text = lookups.messages(taxid, !self.wrote_first.replace(true));
+            if !text.is_empty() {
+                out.flush()?;
+                diagnostics.write_all(&text)?;
+                diagnostics.flush()?;
+            }
+            Ok(())
+        };
+        if reads.is_none() && titles.is_none() {
+            for step in steps {
+                if let Step::LookUp(taxid) = *step {
+                    write_lookup(taxid, out)?;
                 }
-                Step::Title(subject) => {
-                    if let Some(titles) = titles {
-                        titles.write_read(subject as u32, out, diagnostics)?;
+            }
+        } else {
+            for step in steps {
+                match *step {
+                    Step::Read {
+                        subject,
+                        title_again,
+                    } => {
+                        if let Some((cursor, query)) = reads.as_mut() {
+                            cursor.subject_read(*query, subject as u32, out, diagnostics)?;
+                        }
+                        if let Some(titles) = titles {
+                            for _ in 0..=usize::from(title_again) {
+                                titles.write_read(subject as u32, out, diagnostics)?;
+                            }
+                        }
                     }
-                }
-                Step::LookUp(taxid) => {
-                    let text = lookups.messages(taxid, !self.wrote_first.replace(true));
-                    if !text.is_empty() {
-                        out.flush()?;
-                        diagnostics.write_all(&text)?;
-                        diagnostics.flush()?;
-                    }
+                    Step::LookUp(taxid) => write_lookup(taxid, out)?,
                 }
             }
         }
@@ -1314,14 +1323,29 @@ fn organism_report(
             continue;
         }
         shown = None;
-        if subjects.loads(hsp.subject) {
-            steps.push(Step::Read(hsp.subject));
+        let loads = subjects.loads(hsp.subject);
+        let deflines = subjects.deflines(hsp.subject);
+        if loads {
+            let title_again = matches!(
+                deflines.first().map(|defline| &defline.title),
+                Some(
+                    TaxTitle::Text(_)
+                        | TaxTitle::Refused {
+                            shown_only: true,
+                            ..
+                        }
+                )
+            );
+            steps.push(Step::Read {
+                subject: hsp.subject,
+                title_again,
+            });
         }
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:956-957
         let evalue: std::rc::Rc<[u8]> = format_evalue_ncbi(hsp.evalue).into_bytes().into();
         let bit_score: std::rc::Rc<[u8]> = format_bitscore_ncbi(hsp.bit_score).into_bytes().into();
         let mut threw = false;
-        for (line, defline) in subjects.deflines(hsp.subject).iter().enumerate() {
+        for defline in deflines {
             // The title, or the refusal of a title that the report shows.
             let (title, refused_if_shown) = match &defline.title {
                 TaxTitle::Text(title) => (title.as_slice(), None),
@@ -1335,9 +1359,6 @@ fn organism_report(
                 } => return Err(subjects.refused(hsp.subject, reason)),
                 TaxTitle::Refused { reason, .. } => (&[][..], Some(reason)),
             };
-            if line == 0 && subjects.loads(hsp.subject) {
-                steps.push(Step::Title(hsp.subject));
-            }
             widths.take(&defline.label, &bit_score, &evalue);
             let index = match group_of.get(&defline.taxid) {
                 Some(&index) => index,
@@ -1405,10 +1426,10 @@ fn read_again(subjects: &dyn TaxSubjects, subject: usize, steps: &mut Vec<Step>)
     if !subjects.loads(subject) {
         return;
     }
-    steps.push(Step::Read(subject));
-    if !subjects.deflines(subject).is_empty() {
-        steps.push(Step::Title(subject));
-    }
+    steps.push(Step::Read {
+        subject,
+        title_again: !subjects.deflines(subject).is_empty(),
+    });
 }
 
 /// The organism header of `groups[i]` (its `Group::line`) with the replacements after the names

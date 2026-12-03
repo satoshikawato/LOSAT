@@ -350,10 +350,13 @@ impl<'a> ShownSubjects<'a> {
 
     /// NCBI's posts of each read of a reported sequence's definition line by a custom table's
     /// rows or the pairwise report, by rank (`ReportedSubjects::title_decodes`); `None` for a
-    /// subject set.
+    /// subject set or when no read posts.
     pub(crate) fn title_decodes(&self) -> Option<&crate::report::query_warnings::TitleDecodes> {
         match self {
-            ShownSubjects::Database { reported, .. } => Some(reported.title_decodes()),
+            ShownSubjects::Database { reported, .. } => {
+                let titles = reported.title_decodes();
+                (!titles.is_empty()).then_some(titles)
+            }
             ShownSubjects::Fasta { .. } => None,
         }
     }

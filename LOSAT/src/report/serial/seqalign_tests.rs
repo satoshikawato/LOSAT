@@ -1914,7 +1914,7 @@ fn write_query_to_spills_large_seq_annot_with_exact_pieces_and_bounded_buffer() 
         .map(|i| {
             subject(
                 SeqId::BlOrdId(crate::seqdb::Oid::of_unrestricted(i)),
-                137 + i as i32,
+                137 + SubjectPos::from(i),
             )
         })
         .collect();
@@ -1922,7 +1922,7 @@ fn write_query_to_spills_large_seq_annot_with_exact_pieces_and_bounded_buffer() 
         .map(|i| {
             hsp(
                 i,
-                (i as i32, i as i32),
+                (i as i32, SubjectPos::from(i)),
                 (0, 0),
                 652,
                 5.30325651018409e-94,

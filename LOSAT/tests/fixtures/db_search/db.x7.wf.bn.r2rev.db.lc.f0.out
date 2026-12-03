@@ -1,0 +1,61 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: /home/kawato/losat-work/.worktrees/rg-
+x71w/LOSAT/tests/db_search/x7w/f_ns_r2rev.fa
+           1 sequences; 450 total letters
+
+
+
+Query= NM_000001 query
+
+Length=340
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+NM_000001.1 subject                                                   185     2e-51
+
+
+>NM_000001.1 subject
+Length=450
+
+ Score = 185 bits (100),  Expect = 2e-51
+ Identities = 100/100 (100%), Gaps = 0/100 (0%)
+ Strand=Plus/Plus
+
+Query  1    CAGGGACGACacgtgaaactgccaccgagggCAGTGCGAGATCTCCATCAAATTCGCTGC  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  290  CAGGGACGACACGTGAAACTGCCACCGAGGGCAGTGCGAGATCTCCATCAAATTCGCTGC  349
+
+Query  61   AGCCACCGCGATGAGCTTTTTTGTTATGTTTGTATGGTGA  100
+            ||||||||||||||||||||||||||||||||||||||||
+Sbjct  350  AGCCACCGCGATGAGCTTTTTTGTTATGTTTGTATGGTGA  389
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 144431
+
+
+  Database: /home/kawato/losat-work/.worktrees/rg-
+x71w/LOSAT/tests/db_search/x7w/f_ns_r2rev.fa
+    Posted date:  Nov 30, 2026  4:14 PM
+  Number of letters in database: 450
+  Number of sequences in database:  1
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

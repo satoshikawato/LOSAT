@@ -1611,10 +1611,10 @@ impl TabularNames {
         self.report.as_ref()
     }
 
-    /// The standard-error lines of the lookups of one row of a subject of `taxonomy`, in NCBI's
-    /// order (the plural names' lookups, then the singular names'), the texts of opening before
-    /// the first lookup of the report that has them.
-    pub fn row_messages(&self, spec: &TabularSpec, taxonomy: &TabularTaxonomy) -> Vec<u8> {
+    /// The taxids that a row of a subject of `taxonomy` looks up for the fields of `spec`, in
+    /// NCBI's order (the plural names' lookups, then the singular names'): none where the row
+    /// asks the taxonomy database nothing.
+    pub fn row_lookups(spec: &TabularSpec, taxonomy: &TabularTaxonomy) -> Vec<i32> {
         let mut lookups: Vec<i32> = Vec::new();
         if spec.checks_taxdb() {
             lookups.extend(&taxonomy.taxids);
@@ -1622,6 +1622,14 @@ impl TabularNames {
         if spec.has_singular_names() && taxonomy.taxid != 0 {
             lookups.push(taxonomy.taxid);
         }
+        lookups
+    }
+
+    /// The standard-error lines of the lookups of one row of a subject of `taxonomy`, in NCBI's
+    /// order (the plural names' lookups, then the singular names'), the texts of opening before
+    /// the first lookup of the report that has them.
+    pub fn row_messages(&self, spec: &TabularSpec, taxonomy: &TabularTaxonomy) -> Vec<u8> {
+        let lookups = Self::row_lookups(spec, taxonomy);
         let mut text = Vec::new();
         let mut push = |line: &str| {
             text.extend_from_slice(

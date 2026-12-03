@@ -6408,6 +6408,15 @@ impl ParsedSubject {
             .collect()
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:1031-1034
+    /// Whether the organism report's walk of the definition lines meets a line without a Seq-id
+    /// (`tax_deflines` ends before it): NCBI's walk throws there, and its `catch` does not mark
+    /// the subject shown (`previousId`), so NCBI reads the subject again at its next HSP
+    /// (`tax_report::organism_report`). A `-subject` record has no definition lines to walk.
+    pub fn tax_walk_meets_lineless_line(&self) -> bool {
+        !self.record && self.has_lineless_line()
+    }
+
     /// The FASTA form of the Seq-align id (`CSeq_id::AsFastaString`): the id of the `HitDescr`
     /// that NCBI writes in place of the rest when the taxonomy database does not know a taxid
     /// (blastxml2_format.cpp:422-428), and the id that LOSAT's refusals name.

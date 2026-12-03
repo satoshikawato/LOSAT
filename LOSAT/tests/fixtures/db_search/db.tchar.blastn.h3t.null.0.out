@@ -1,0 +1,107 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: tc h3 tc alias
+           9 sequences; 1,950 total letters
+
+
+
+Query= qx other taxid
+
+Length=198
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+x1 slot taxid other                                                   366     1e-105
+
+
+>x1 slot taxid other
+Length=198
+
+ Score = 366 bits (198),  Expect = 1e-105
+ Identities = 198/198 (100%), Gaps = 0/198 (0%)
+ Strand=Plus/Plus
+
+Query  1    ATGCGTGAATTTGTTCATCAGTCTACCCCGGATCCGGGTGATACCGGTCCGCCGTTTGCT  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    ATGCGTGAATTTGTTCATCAGTCTACCCCGGATCCGGGTGATACCGGTCCGCCGTTTGCT  60
+
+Query  61   TCTTGGTGTCAGCATCGTCATCAGGCTCGTGGTGTTCCGGAAAAAGAATGGTGTGAATGG  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   TCTTGGTGTCAGCATCGTCATCAGGCTCGTGGTGTTCCGGAAAAAGAATGGTGTGAATGG  120
+
+Query  121  TGGTGGGCTTTTGATGTTCATTTTGCTATGTTTCTGGATGAATTTACCTTTCTGGATTTT  180
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  121  TGGTGGGCTTTTGATGTTCATTTTGCTATGTTTCTGGATGAATTTACCTTTCTGGATTTT  180
+
+Query  181  ATTGGTGATTCTAATTGT  198
+            ||||||||||||||||||
+Sbjct  181  ATTGGTGATTCTAATTGT  198
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 342612
+
+
+Query= qn a5 title
+
+Length=180
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+a5 nohit#                                                             333     1e-95
+
+
+>a5 nohit#
+Length=180
+
+ Score = 333 bits (180),  Expect = 1e-95
+ Identities = 180/180 (100%), Gaps = 0/180 (0%)
+ Strand=Plus/Plus
+
+Query  1    CCGCAGACCGCTCTGCAGTTTATTGATTCTTTTGCTGCTTTTGATGTTCTGTCTATGCGT  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    CCGCAGACCGCTCTGCAGTTTATTGATTCTTTTGCTGCTTTTGATGTTCTGTCTATGCGT  60
+
+Query  61   GTTGAAGCTAATTTTTGTGCTCCGATGCAGTCTGTTTGTATTGGTCCGGAATTTTGTCGT  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   GTTGAAGCTAATTTTTGTGCTCCGATGCAGTCTGTTTGTATTGGTCCGGAATTTTGTCGT  120
+
+Query  121  AATGATCAGGCTTCTCCGATTGTTTATATGACCCAGCAGAATCGTACCCCGTTTGCTGGT  180
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  121  AATGATCAGGCTTCTCCGATTGTTTATATGACCCAGCAGAATCGTACCCCGTTTGCTGGT  180
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 312819
+
+
+  Database: tc h3 tc alias
+    Posted date:  Nov 28, 2026  1:40 PM
+  Number of letters in database: 1,950
+  Number of sequences in database:  9
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

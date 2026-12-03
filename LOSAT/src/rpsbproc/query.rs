@@ -4,7 +4,9 @@
 //! (`FillSequenceFromBioseq`), and the masks of the results
 //! (`ConvertBlastMaskListToSeqLocInfoVector`, which rpsbproc reads but does not print).
 
-use super::archive::{Align, AnnotTitle, Mask, MaskLocation, Query, QueryRowId, Segs, SeqEntry};
+use super::archive::{
+    Align, AnnotTitle, DeflineError, Mask, MaskLocation, Query, QueryRowId, Segs, SeqEntry,
+};
 use super::data::{compute_pseudo_pssm_id, CddData};
 use super::domains::{
     calculate, parse_align, parse_std_align, sort_reading_frames, AlignIndex, DomAlign,
@@ -50,6 +52,19 @@ pub(crate) fn choice_selection(
             "C{}::Get{}(): Invalid choice selection: {module}::{type_name}.{current}",
             identifier(type_name),
             identifier(required)
+        ),
+    ))
+}
+
+/// `CUser_field::C_Data::GetStr()` on a `User-field.data` CHOICE holding a non-string variant
+/// `current`: NCBI throws `CInvalidChoiceSelection::eFail` (exit 3 after `SESSION`).
+// NCBI reference (598d8ae6): c++/src/serial/exception.cpp:86-150
+// NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/common/biodata_core.cpp:504-523
+fn user_field_data_str_selection(current: &str) -> ProcessError {
+    ProcessError::Exception(NcbiException::new(
+        ThrowSite::generated("CInvalidChoiceSelection::eFail"),
+        format!(
+            "CUser_field::C_Data::GetStr(): Invalid choice selection: NCBI-General::User-field.data.{current}"
         ),
     ))
 }
@@ -254,21 +269,24 @@ fn fill_sequence(query: &mut Query) -> Result<(Vec<u8>, Vec<u8>, u32, Vec<u8>), 
         )));
     }
     let title = query_title(query)?;
+    // `ObtainUserDeflineFromBioseq` runs for a query with a local id only: a non-string `DefLine`
+    // throws `CInvalidChoiceSelection::eFail` (`CUser_field::C_Data::GetStr()`), and a `NULL`
+    // `User-field` is refused cleanly where NCBI prints a NULL pointer stack trace.
     let local = query
         .ids
         .iter()
         .any(|id| matches!(id, ParsedSeqId::Local(_)));
-    if query.cfasta_null && local {
-        return Err(ProcessError::Unsupported(
-            "a query Bioseq whose defline User-object reaches a NULL User-field (NCBI stops with a NULL pointer stack trace) is not supported by LOSAT's rpsbproc".to_string(),
-        ));
-    }
-    if let Some(what) = query.unread_descriptor {
-        // `ObtainUserDeflineFromBioseq` runs for a query with a local id only.
-        if local {
-            return Err(ProcessError::Unsupported(format!(
-                "a query Bioseq with {what} is not supported by LOSAT's rpsbproc"
-            )));
+    if local {
+        match query.defline_error {
+            None => {}
+            Some(DeflineError::NonString(variant)) => {
+                return Err(user_field_data_str_selection(variant));
+            }
+            Some(DeflineError::NullField) => {
+                return Err(ProcessError::Unsupported(
+                    "a query Bioseq whose defline User-object reaches a NULL User-field (NCBI stops with a NULL pointer stack trace) is not supported by LOSAT's rpsbproc".to_string(),
+                ));
+            }
         }
     }
     let mut residues = residues;

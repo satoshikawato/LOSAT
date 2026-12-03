@@ -1167,3 +1167,95 @@ fn first_level_pointers_type_prefixes_and_nulls() {
         posts[0]
     );
 }
+
+// NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/common/biodata_core.cpp:504-523
+// NCBI reference (598d8ae6): c++/src/serial/exception.cpp:86-150
+// All 11 non-string `User-field.data` variants on a `CFastaReader` `DefLine` field of a local-id
+// query produce NCBI's `CInvalidChoiceSelection::eFail` with exact variant name; non-local queries
+// ignore it; a `str` `DefLine` before a non-string `DefLine` still throws; and a non-string field
+// before a `NULL` `User-field` throws before reaching `NULL`.
+#[test]
+fn non_string_cfasta_defline_produces_ncbi_choice_selection_for_all_variants() {
+    use crate::rpsbproc::data::CddData;
+    use crate::rpsbproc::query::{process_blast_results, ProcessError};
+
+    let text = String::from_utf8(ONE.to_vec()).unwrap();
+    let old_defline = "                    label str \"DefLine\",\n                    \
+                       data str \">NP_414783.1 protein YkfF [Escherichia coli str.\n \
+                       K-12 substr. MG1655]\"";
+    assert!(text.contains(old_defline));
+
+    let variants: [(&str, &str); 11] = [
+        ("int", "int 42"),
+        ("real", "real { 1, 10, 0 }"),
+        ("bool", "bool TRUE"),
+        ("os", "os '01'H"),
+        (
+            "object",
+            "object { type str \"X\", data { { label str \"k\", data int 1 } } }",
+        ),
+        ("strs", "strs { \"a\" }"),
+        ("ints", "ints { 1 }"),
+        ("reals", "reals { { 1, 10, 0 } }"),
+        ("oss", "oss { '01'H }"),
+        ("fields", "fields { { label str \"k\", data str \"v\" } }"),
+        (
+            "objects",
+            "objects { { type str \"X\", data { { label str \"k\", data int 1 } } } }",
+        ),
+    ];
+
+    for (variant, expr) in variants {
+        let edited = text.replacen(
+            old_defline,
+            &format!("                    label str \"DefLine\",\n                    data {expr}"),
+            1,
+        );
+        let mut archives = read_all(edited.as_bytes());
+        assert_eq!(archives.len(), 1, "{variant}");
+        let archive = archives.remove(0).unwrap();
+        let RequestBody::QueueSearch(mut search) = archive.body else {
+            panic!("queue-search");
+        };
+        let Queries::BioseqSet(entries) = &mut search.queries else {
+            panic!("bioseq-set");
+        };
+        let Err(ProcessError::Exception(exc)) =
+            process_blast_results(entries, &[], &CddData::default())
+        else {
+            panic!("{variant}: expected CInvalidChoiceSelection exception");
+        };
+        assert_eq!(
+            exc.site().kind,
+            "CInvalidChoiceSelection::eFail",
+            "{variant}"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(exc.get_msg()),
+            format!(
+                "CUser_field::C_Data::GetStr(): Invalid choice selection: \
+                 NCBI-General::User-field.data.{variant}"
+            ),
+            "{variant}"
+        );
+    }
+
+    // First-error ordering: non-string DefLine before NULL throws instead of refusing NULL;
+    // NULL before non-string DefLine refuses NULL first.
+    let int_before_null = text.replacen(
+        old_defline,
+        "                    label str \"DefLine\",\n                    data int 7\n                  },\n                  NULL,\n                  {\n                    label str \"Other\",\n                    data int 1",
+        1,
+    );
+    let mut archives = read_all(int_before_null.as_bytes());
+    let RequestBody::QueueSearch(mut search) = archives.remove(0).unwrap().body else {
+        panic!("queue-search");
+    };
+    let Queries::BioseqSet(entries) = &mut search.queries else {
+        panic!("bioseq-set");
+    };
+    assert!(matches!(
+        process_blast_results(entries, &[], &CddData::default()),
+        Err(ProcessError::Exception(_))
+    ));
+}

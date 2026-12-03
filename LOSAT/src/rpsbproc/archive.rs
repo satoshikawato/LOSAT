@@ -145,16 +145,27 @@ pub(crate) enum AnnotTitle {
     NullElement(&'static str),
 }
 
+/// The first failure encountered inside a query's `CFastaReader` `User-object`s
+/// (`ObtainUserDeflineFromBioseq`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DeflineError {
+    /// A `DefLine` field whose `User-field.data` holds a non-string variant, by ASN.1 variant
+    /// name (NCBI's `CUser_field::C_Data::GetStr()` throws `CInvalidChoiceSelection::eFail`).
+    NonString(&'static str),
+    /// A `NULL` `User-field` element (NCBI dereferences it with a stack trace).
+    NullField,
+}
+
 /// A query `Bioseq`, with what `FillSequenceFromBioseq` takes from it.
 #[derive(Debug, Default)]
 pub(crate) struct Query {
     pub(crate) ids: Vec<ParsedSeqId>,
     /// The first `title` descriptor.
     pub(crate) title: Option<Vec<u8>>,
-    /// The first descriptor that LOSAT does not read for this query: a `CFastaReader` user
-    /// object whose `DefLine` field is not a string (`ObtainUserDeflineFromBioseq` asks for its
-    /// string).
-    pub(crate) unread_descriptor: Option<&'static str>,
+    /// The first failure inside a `CFastaReader` `User-object` (a non-string `DefLine` field or a
+    /// `NULL` `User-field` element), evaluated by `ObtainUserDeflineFromBioseq` when the query has
+    /// a local id.
+    pub(crate) defline_error: Option<DeflineError>,
     /// What `GetDescrTitleFromBioseq` takes from `annot` when `title` is `None`.
     pub(crate) annot_title: AnnotTitle,
     /// `inst.mol`.
@@ -169,9 +180,6 @@ pub(crate) struct Query {
     /// A `NULL` `Seq-id` or `Seqdesc` element in `Bioseq.id` or `Bioseq.descr` (NCBI dereferences
     /// it with a stack trace).
     pub(crate) null_element: Option<&'static str>,
-    /// A `NULL` `User-field` element inside a `CFastaReader` `User-object` (NCBI dereferences it
-    /// in `ObtainUserDeflineFromBioseq` when the query has a local id).
-    pub(crate) cfasta_null: bool,
     /// A `NULL` `Delta-seq` element inside `inst.ext delta` (NCBI dereferences it in
     /// `Get1LetterSeqData` when `inst.seq-data` is absent).
     pub(crate) delta_null: bool,
@@ -1550,12 +1558,9 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                     }
                 }
                 "user" => {
-                    let (bad_defline, cfasta_null) = self.user_object(&variant)?;
-                    if bad_defline && query.unread_descriptor.is_none() {
-                        query.unread_descriptor =
-                            Some("a CFastaReader user object whose DefLine is not a string");
+                    if let Some(error) = self.user_object(&variant)? {
+                        query.defline_error.get_or_insert(error);
                     }
-                    query.cfasta_null |= cfasta_null;
                 }
                 _ => self.typed_member(named::SEQDESC, &variant)?,
             }
@@ -1567,17 +1572,17 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
         Ok(())
     }
 
-    /// A descriptor's `User-object` (whose `CFastaReader` DefLine rpsbproc reads): returns
-    /// `(bad_defline, cfasta_null)` — whether it is a `CFastaReader` object with a non-string
-    /// `DefLine` field or with a `NULL` `User-field` element.
+    /// A descriptor's `User-object` (whose `CFastaReader` DefLine rpsbproc reads): returns the
+    /// first `DeflineError` in a `CFastaReader` object (either a non-string `DefLine` field with
+    /// its ASN.1 variant name or a `NULL` `User-field` element).
     // NCBI reference (598d8ae6): c++/src/objects/general/general.asn:128-148
     // NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/common/biodata_core.cpp:504-523
     // The fields are read as the module has them; a `str` or `strs` is a UTF8String, which NCBI
     // reads with any byte (`Reader::utf8_string`).
-    fn user_object(&mut self, at: &Frame<'_>) -> Result<(bool, bool)> {
+    fn user_object(&mut self, at: &Frame<'_>) -> Result<Option<DeflineError>> {
         let mut members = self.r().begin_members(at, &["class", "type", "data"])?;
-        let (mut fasta_reader, mut type_seen, mut data_seen, mut bad_defline, mut cfasta_null) =
-            (false, false, false, false, false);
+        let (mut fasta_reader, mut type_seen, mut data_seen, mut error) =
+            (false, false, false, None);
         while let Some(index) = self.r().next_member(&mut members)? {
             match index {
                 0 => {
@@ -1594,11 +1599,13 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                     while self.r().next_item(&mut items)? {
                         if !self.r().read_pointer("User-field")? {
                             if fasta_reader {
-                                cfasta_null = true;
+                                error.get_or_insert(DeflineError::NullField);
                             }
                             continue;
                         }
-                        bad_defline |= self.user_field(items.at(), fasta_reader)?;
+                        if let Some(variant) = self.user_field(items.at(), fasta_reader)? {
+                            error.get_or_insert(DeflineError::NonString(variant));
+                        }
                     }
                     self.r().end_block()?;
                 }
@@ -1607,20 +1614,21 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
         if !(type_seen && data_seen) {
             return Err(self.r().error("a mandatory member is missing"));
         }
-        Ok((bad_defline, cfasta_null))
+        Ok(error)
     }
 
     /// A `User-field` of a descriptor's `User-object` (above); `fasta_reader`: the object is a
-    /// `CFastaReader` object. Returns whether it is a `DefLine` field whose value is not a string.
+    /// `CFastaReader` object. Returns the ASN.1 variant name of `User-field.data` when it is a
+    /// `DefLine` field whose value is not a `str`.
     /// A value that holds User-objects or User-fields (`object`, `fields`, `objects`), which
     /// rpsbproc does not read, is read by the typed reader, to any depth (the module's comment).
-    fn user_field(&mut self, at: &Frame<'_>, fasta_reader: bool) -> Result<bool> {
+    fn user_field(&mut self, at: &Frame<'_>, fasta_reader: bool) -> Result<Option<&'static str>> {
         const FIELD_DATA: [&str; 12] = [
             "str", "int", "real", "bool", "os", "object", "strs", "ints", "reals", "oss", "fields",
             "objects",
         ];
         let mut members = self.r().begin_members(at, &["label", "num", "data"])?;
-        let (mut defline, mut label, mut data, mut bad_defline) = (false, false, false, false);
+        let (mut defline, mut label, mut data, mut non_string) = (false, false, false, None);
         while let Some(index) = self.r().next_member(&mut members)? {
             match index {
                 0 => {
@@ -1634,8 +1642,11 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
                 _ => {
                     data = true;
                     let variant = self.r().choice(members.at(), &FIELD_DATA)?;
-                    bad_defline = fasta_reader && defline && variant.index() != 0;
-                    match FIELD_DATA[variant.index()] {
+                    let variant_name = FIELD_DATA[variant.index()];
+                    if fasta_reader && defline && variant.index() != 0 {
+                        non_string = Some(variant_name);
+                    }
+                    match variant_name {
                         "str" => {
                             self.r().utf8_string()?;
                         }
@@ -1671,7 +1682,7 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
         if !(label && data) {
             return Err(self.r().error("a mandatory member is missing"));
         }
-        Ok(bad_defline)
+        Ok(non_string)
     }
 
     // NCBI reference (598d8ae6): c++/src/objects/seq/seq.asn:262-297

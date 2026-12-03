@@ -250,7 +250,7 @@ pub struct ScopeResolution {
     /// bytes than before line DBID hr-2a's review 3 M2 (max RSS with the prefetch off, 200,000
     /// subjects).
     pub gives_build: GivenBuild,
-    pub utf8: Option<DbSequence>,
+    pub utf8: Option<crate::seqdb::VolumeRecord>,
     pub unrecorded: ScopeHolders,
 }
 
@@ -4707,23 +4707,24 @@ impl ParsedSubject {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:393-406
-    /// The subject with `other`, the sequence whose header the lookup of the Seq-align id reads
+    /// The subject with `other`, the record whose header the lookup of the Seq-align id reads
     /// first where it holds a UTF8String where a VisibleString is expected (its version check of
-    /// an accession, or the sequence it gives first where that is another one;
+    /// an accession, whose candidate no OID of the database need name, or the sequence it gives
+    /// first where that is another one;
     /// `common::database::HeaderReader`): NCBI's data loader reads that header (`x_GetOid`'s
     /// `GetSeqIDs` of the first OID) wherever its scope resolves the id, and posts the warning
     /// there where the run has not (probe of line RG item T5d fix 3): the load of the id in LOSAT's
     /// model of the loads (`common::database::load_read_texts`: a batch's prefetch, a report that
     /// reads its subjects one by one, psiblast's PSSM).
     #[cfg(test)]
-    pub fn scope_utf8(mut self, other: Option<DbSequence>) -> Self {
+    pub fn scope_utf8(mut self, other: Option<crate::seqdb::VolumeRecord>) -> Self {
         self.resolution.utf8 = other;
         self
     }
 
-    /// `scope_utf8`: the other sequence whose header NCBI reads with its warning where it
+    /// `scope_utf8`: the other record whose header NCBI reads with its warning where it
     /// resolves this subject's Seq-align id.
-    pub fn scope_utf8_read(&self) -> Option<DbSequence> {
+    pub fn scope_utf8_read(&self) -> Option<crate::seqdb::VolumeRecord> {
         self.resolution.utf8
     }
 

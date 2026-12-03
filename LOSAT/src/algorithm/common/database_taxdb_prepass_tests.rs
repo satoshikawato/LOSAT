@@ -4421,7 +4421,7 @@ fn a_load_that_may_not_be_made_is_refused_where_it_would_post_the_utf8_warning()
     let utf8 = |ordinal: usize| {
         (*parsed[ordinal])
             .clone()
-            .scope_utf8(Some(crate::seqdb::DbSequence::of_unrestricted(
+            .scope_utf8(Some(crate::seqdb::VolumeRecord::of_one_volume(
                 ordinal as u32,
             )))
     };

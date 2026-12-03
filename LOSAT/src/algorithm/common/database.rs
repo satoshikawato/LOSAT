@@ -168,6 +168,12 @@ pub(crate) fn open_search_database(
     // The errors of the alias files' counts depend on the list, and those of the headers come
     // after them (`restrict_database`).
     let mut db = SeqDb::open_search_in(name, seqtype, &path)?;
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdboidlist.cpp:80-82
+    // A search builds the OID bitset on its first chunk request even when the signed OID count
+    // is negative, where allocating the bitset either runs out of memory or crashes.
+    if db.volume_signed_oids() < 0 {
+        db.build_oid_list()?;
+    }
     db.fail_search_reads_with_oid_list();
     Ok(db)
 }
@@ -3790,14 +3796,16 @@ impl<'a> HeaderReader<'a> {
 
     /// The first read of the lookup `lookup` that took a UTF8String for a VisibleString
     /// (`SeqidLookup::take_utf8`: the version check of an accession), where the run has not
-    /// posted NCBI's warning: the sequence read, which the load of the looked-up Seq-align id
-    /// reads with the warning (`ParsedSubject::scope_utf8`).
+    /// posted NCBI's warning: the record read, which the load of the looked-up Seq-align id
+    /// reads with the warning (`ParsedSubject::scope_utf8`). The record is a candidate of the
+    /// volume's ISAM, which no OID of the database need name: the warning names its own member
+    /// (`SeqDb::record_utf8_string_path`), not that of a sequence of its OID or ordinal id.
     fn lookup_utf8(
         &self,
         lookup: &crate::seqdb::lookup::SeqidLookup<'_>,
-    ) -> Option<crate::seqdb::DbSequence> {
+    ) -> Option<crate::seqdb::VolumeRecord> {
         let note = lookup.take_utf8()?;
-        (!self.db.utf8_posted()).then(|| self.scoped_utf8(self.db.sequence_at(note.at)))
+        (!self.db.utf8_posted()).then(|| self.scoped_utf8(note.at.record()))
     }
 
     /// The taxonomy database of the search path (`taxdb`), opened at the first call.
@@ -4364,20 +4372,20 @@ impl<'a> HeaderReader<'a> {
     /// prefetch, or a report, or psiblast's PSSM, that reads the subject.
     #[cold]
     #[inline(never)]
-    fn scope_read(&self, other: u32) -> Option<crate::seqdb::DbSequence> {
+    fn scope_read(&self, other: u32) -> Option<crate::seqdb::VolumeRecord> {
         if self.db.utf8_posted() {
             return None;
         }
         let at = self.db.location_of(other)?;
         self.db.utf8_string_path_at(at)?;
-        Some(self.scoped_utf8(self.db.sequence(other)))
+        Some(self.scoped_utf8(at.record()))
     }
 
-    /// `other`, a sequence whose header the load of a reported sequence's Seq-align id reads with
+    /// `other`, a record whose header the load of a reported sequence's Seq-align id reads with
     /// NCBI's warning, noted for the run (`SeqDb::note_scope_utf8`: its loads then look for it).
     #[cold]
     #[inline(never)]
-    fn scoped_utf8(&self, other: crate::seqdb::DbSequence) -> crate::seqdb::DbSequence {
+    fn scoped_utf8(&self, other: crate::seqdb::VolumeRecord) -> crate::seqdb::VolumeRecord {
         self.db.note_scope_utf8();
         other
     }
@@ -10306,7 +10314,8 @@ fn scope_utf8_prefetch_loads(
             return Err(parsed_refusal(
                 db.oid(ordinal),
                 &format!(
-                    "has a Seq-align id by which NCBI BLAST+'s lookup gives database sequence {other} first, whose header holds a UTF8String where a VisibleString is expected: NCBI BLAST+ 2.17.0's prefetch writes its warning (803.10) at the load of that id, and the load of database sequence {} ({}) may come before it or after it ({why}), which changes what the prefetch writes before the warning",
+                    "has a Seq-align id by which NCBI BLAST+'s lookup gives {} first, whose header holds a UTF8String where a VisibleString is expected: NCBI BLAST+ 2.17.0's prefetch writes its warning (803.10) at the load of that id, and the load of database sequence {} ({}) may come before it or after it ({why}), which changes what the prefetch writes before the warning",
+                    db.record_name(other),
                     db.oid(subjects[read.subject as usize].0),
                     if scoped {
                         "whose lookup reads such a header with another member"
@@ -10980,17 +10989,16 @@ fn scope_utf8_lead(
 }
 
 /// The member of the UTF8String that the lookup of `parsed`'s Seq-align id reads in the header of
-/// the sequence it gives first (`ParsedSubject::scope_utf8`, `SeqDb::utf8_string_path_at`): what
-/// NCBI's warning of that load names. `None` where it reads none.
+/// a candidate of its version check or of the sequence it gives first (`ParsedSubject::scope_utf8`,
+/// `SeqDb::record_utf8_string_path`): what NCBI's warning of that load names. `None` where it reads
+/// none.
 #[cold]
 #[inline(never)]
 fn scope_utf8_path(
     db: &SeqDb,
     parsed: Option<&crate::report::db_subject::ParsedSubject>,
 ) -> Option<String> {
-    let other = parsed.and_then(|subject| subject.scope_utf8_read())?;
-    db.location_of(other.ordinal())
-        .and_then(|at| db.utf8_string_path_at(at))
+    db.record_utf8_string_path(parsed.and_then(|subject| subject.scope_utf8_read())?)
 }
 
 /// [`load_read_texts`] without `taxdb.bti` on the search path, in a run whose reader met a subject
@@ -12167,9 +12175,11 @@ fn scope_utf8_before_failure(
         return Ok(true);
     };
     let (ordinal, parsed) = loaded[index];
-    let other = parsed
-        .and_then(|subject| subject.scope_utf8_read())
-        .expect("a subject whose lookup reads such a header");
+    let other = db.record_name(
+        parsed
+            .and_then(|subject| subject.scope_utf8_read())
+            .expect("a subject whose lookup reads such a header"),
+    );
     let failure = fails
         .iter()
         .zip(failing)
@@ -12180,7 +12190,7 @@ fn scope_utf8_before_failure(
         Some(why) => Err(parsed_refusal(
             db.oid(ordinal),
             &format!(
-                "has a Seq-align id by which NCBI BLAST+'s lookup gives database sequence {other} first, whose header holds a UTF8String where a VisibleString is expected: NCBI BLAST+ 2.17.0's prefetch writes its warning (803.10) at the load of that id where it loads that id before the lookup of {}, which throws and ends its loads, and no warning where it loads it after ({why})",
+                "has a Seq-align id by which NCBI BLAST+'s lookup gives {other} first, whose header holds a UTF8String where a VisibleString is expected: NCBI BLAST+ 2.17.0's prefetch writes its warning (803.10) at the load of that id where it loads that id before the lookup of {}, which throws and ends its loads, and no warning where it loads it after ({why})",
                 String::from_utf8_lossy(
                     &failure
                         .1
@@ -13148,12 +13158,14 @@ fn prefetch_stop(
         }
     }
     if let Some((index, why)) = unknown_utf8 {
-        let other = subjects[index]
-            .parsed
-            .and_then(|parsed| parsed.scope_utf8_read())
-            .expect("a load whose lookup reads such a header");
+        let other = db.record_name(
+            subjects[index]
+                .parsed
+                .and_then(|parsed| parsed.scope_utf8_read())
+                .expect("a load whose lookup reads such a header"),
+        );
         return refuse(&format!(
-            "the lookup of another of its subjects' Seq-align id gives database sequence {other} first, whose header holds a UTF8String where a VisibleString is expected, and LOSAT does not know NCBI's prefetch to make that load before the stop ({why}), where it writes its warning (803.10)"
+            "the lookup of another of its subjects' Seq-align id gives {other} first, whose header holds a UTF8String where a VisibleString is expected, and LOSAT does not know NCBI's prefetch to make that load before the stop ({why}), where it writes its warning (803.10)"
         ));
     }
     if let Some(why) = unknown {

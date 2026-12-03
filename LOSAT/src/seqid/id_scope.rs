@@ -11,6 +11,7 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::num::NonZeroU64;
 use std::sync::Mutex;
 
 use super::defline_set::scope_keys;
@@ -29,13 +30,27 @@ pub(crate) use super::relation::{
 pub struct RecordMark {
     /// Of its molecule, its defline as written (the archive shows the query's for both: `>a` and
     /// `>lcl|a` are one id, not one record) and its letters in upper case (`U` as `T` in a
-    /// nucleotide record: NCBI's packed letters do not tell them apart).
-    digest: u64,
+    /// nucleotide record: NCBI's packed letters do not tell them apart). Non-zero so
+    /// `Option<RecordMark>` stays 8 bytes.
+    digest: NonZeroU64,
 }
 
 impl RecordMark {
+    fn finish(hasher: DefaultHasher) -> Self {
+        Self {
+            digest: NonZeroU64::new(hasher.finish() | 1).expect("low bit is set"),
+        }
+    }
+
     /// The mark of the record with the defline `defline`, whose letters are `letters` in upper case
     /// and `gaps` (position, length) between them.
+    ///
+    /// Used by [`IdScope`] for `-subject` searches (both query-vs-subject sharing and `-subject`
+    /// query-repeat checks in BLASTN and BLASTX): stricter than [`RecordMark::of_query`] /
+    /// `query_batch::ScopeRecord::same` because query-vs-subject sharing refuses differing raw
+    /// deflines (for example `>lcl|q1 t` vs `>q1 t`, which differ in the archive's `CFastaReader`
+    /// `DefLine` user object) and reusing this single mark per record avoids a second hash pass or
+    /// second map in `-subject` runs.
     pub fn new(
         defline: &[u8],
         protein: bool,
@@ -60,9 +75,39 @@ impl RecordMark {
             }
             hasher.write(&piece[..part.len()]);
         }
-        Self {
-            digest: hasher.finish(),
+        Self::finish(hasher)
+    }
+
+    /// The mark of a query record from its parsed Seq-ids, title, optional kept defline (non-empty
+    /// when `keep_defline` is set, e.g. archive/strategy), and assembled letters (whose `U` is
+    /// already `T` and whose gaps are already `N`/`X`; lower-case mask folded to upper case).
+    ///
+    /// Hashes the exact same fields that `query_batch::ScopeRecord::same` compares directly when
+    /// both records are in memory; used only when an earlier record's letters are not in memory
+    /// (`-query_loc` cut/skipped records or the retry pass of a streaming `-db -outfmt 5` prescan
+    /// after a cross-batch duplicate id is encountered). Unlike [`RecordMark::new`], without
+    /// `keep_defline` raw defline bytes are not retained per record, so `>lcl|q1 t` and `>q1 t`
+    /// with identical parsed Seq-ids, title, and letters produce the same mark (matching NCBI's
+    /// non-archive Bioseq).
+    pub(crate) fn of_query(
+        ids: &[ParsedSeqId],
+        title: &[u8],
+        defline: &[u8],
+        letters: &[u8],
+    ) -> Self {
+        let mut hasher = DefaultHasher::new();
+        ids.hash(&mut hasher);
+        title.hash(&mut hasher);
+        defline.hash(&mut hasher);
+        letters.len().hash(&mut hasher);
+        let mut piece = [0u8; 4096];
+        for part in letters.chunks(piece.len()) {
+            for (out, &letter) in piece.iter_mut().zip(part) {
+                *out = letter.to_ascii_uppercase();
+            }
+            hasher.write(&piece[..part.len()]);
         }
+        Self::finish(hasher)
     }
 }
 
@@ -85,8 +130,20 @@ struct RoleIds {
 /// The ids of the records that the readers of one search have read (`IdScope::add_record`).
 #[derive(Debug, Default)]
 pub struct IdScope {
+    records: Mutex<Records>,
+}
+
+/// What `IdScope` holds.
+#[derive(Clone, Debug, Default)]
+struct Records {
     /// The queries', the subjects'.
-    records: Mutex<[RoleIds; 2]>,
+    roles: [RoleIds; 2],
+    /// Number of query records added via `add_record` (in reader order, 0-based).
+    query_count: usize,
+    /// Ordinals of query records whose every `scope_key` was already held by an earlier query
+    /// record with the same `Some(RecordMark)`. Empty (no heap allocation) when no query id
+    /// repeats.
+    query_repeats: FxHashSet<usize>,
 }
 
 impl IdScope {
@@ -101,6 +158,16 @@ impl IdScope {
         Self {
             records: Mutex::new(records.clone()),
         }
+    }
+
+    /// Whether query record `ordinal` (0-based in reader order) had every `scope_key` already
+    /// held by an earlier query record with the same `RecordMark` (`add_record`).
+    pub(crate) fn is_exact_query_repeat(&self, ordinal: usize) -> bool {
+        let records = self
+            .records
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        !records.query_repeats.is_empty() && records.query_repeats.contains(&ordinal)
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471 (`x_GetSeqMatch`: the
@@ -138,7 +205,11 @@ impl IdScope {
             .records
             .lock()
             .unwrap_or_else(|error| error.into_inner());
-        let [queries, subjects] = &mut *records;
+        let Records {
+            roles: [queries, subjects],
+            query_count,
+            query_repeats,
+        } = &mut *records;
         let query = role == "query";
         let (own, other) = if query {
             (queries, subjects)
@@ -146,6 +217,7 @@ impl IdScope {
             (subjects, queries)
         };
         let mut shared = None;
+        let mut all_matched_query = query && mark.is_some() && !ids.is_empty();
         let (mut keys, mut weak) = (Vec::new(), Vec::new());
         for id in ids {
             keys.clear();
@@ -181,8 +253,27 @@ impl IdScope {
                 }
                 shared = Some(SharedRecord);
             }
-            own.own.extend(keys.iter().map(|&key| (key, mark)));
+            for &key in &keys {
+                match own.own.entry(key) {
+                    std::collections::hash_map::Entry::Occupied(entry) => {
+                        if all_matched_query && *entry.get() != mark {
+                            all_matched_query = false;
+                        }
+                    }
+                    std::collections::hash_map::Entry::Vacant(entry) => {
+                        entry.insert(mark);
+                        all_matched_query = false;
+                    }
+                }
+            }
             own.weak.extend(weak.iter().copied());
+        }
+        if query {
+            let ordinal = *query_count;
+            *query_count += 1;
+            if all_matched_query {
+                query_repeats.insert(ordinal);
+            }
         }
         Ok(shared)
     }

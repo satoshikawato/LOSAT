@@ -154,8 +154,10 @@ fn run_inner(
     // An RPSTBLASTN run (`BlastxArgs::rpstblastn`) is the NCBI application rpstblastn: its
     // settings, messages and query batches are that program's (`args::ProgramName`).
     let program = args.program();
+    // `IdScope` is only needed for `-subject` searches (query-vs-subject sharing and `-subject`
+    // query-repeat checks); skipping it on `-db` avoids unused per-query hashing and map growth.
     let id_scope: Option<std::sync::Arc<crate::seqid::id_scope::IdScope>> =
-        args.parse_deflines.then(Default::default);
+        (args.parse_deflines && args.db.is_none()).then(Default::default);
     // Diagnostic (LOSAT_TIMING): the clock of the run (x_timing.rs). No NCBI counterpart.
     let x_t_run = super::x_timing::lap();
     use super::x_timing::Run as XRun;
@@ -515,7 +517,8 @@ fn run_inner(
     // refusal of two queries with one id comes where the loop takes the batch of the second, after
     // the reports of the batches before (line WQA D10 round 4, 2026-11-20), before the batch's
     // request and search (round 5, `add_batch_scope`).
-    let query_scopes_of = || {
+    let query_scopes_of = |scope: Option<std::sync::Arc<crate::seqid::id_scope::IdScope>>,
+                           defer_marks: bool| {
         crate::blastinput::query_batch::QueryScopes::of_search(
             args.parse_deflines,
             database.is_none(),
@@ -529,6 +532,8 @@ fn run_inner(
                 .with_strand(crate::algorithm::blastn::args::QueryStrand::from_option(
                     &options.strand,
                 ))
+                .with_id_scope(scope)
+                .with_deferred_marks(defer_marks)
         })
     };
     let mut read_ahead_scopes = None;
@@ -542,7 +547,7 @@ fn run_inner(
         super::blast_xml::xml_matrix_failure(std::slice::from_ref(&options), database.is_none());
     let reads_ahead = held
         .as_ref()
-        .filter(|_| xml_matrix.is_none() || query_scopes_of().is_some());
+        .filter(|_| xml_matrix.is_none() || args.parse_deflines);
     // Whether the query input had no stream position before it was copied (`reads_ahead`): NCBI's
     // `IsIStreamEmpty` never calls such an input empty, as the copy (which has a position) would be.
     let mut no_position = false;
@@ -586,7 +591,10 @@ fn run_inner(
             query_range.as_ref(),
             holds_back,
             xml_matrix.is_none(),
-            query_scopes_of().map(|scopes| scopes.with_xml_matrix_failure(xml_matrix)),
+            &|scope, defer_marks| {
+                query_scopes_of(scope, defer_marks)
+                    .map(|scopes| scopes.with_xml_matrix_failure(xml_matrix))
+            },
         )?;
         query_file = file;
         stops_after = scan.stops_after;
@@ -825,7 +833,12 @@ fn run_inner(
         }
         error
     };
-    let query_scopes = std::cell::RefCell::new(read_ahead_scopes.or_else(query_scopes_of));
+    let query_scopes = std::cell::RefCell::new(read_ahead_scopes.or_else(|| {
+        query_scopes_of(
+            database.is_none().then(|| id_scope.clone()).flatten(),
+            false,
+        )
+    }));
     // The requests of the archives (outfmt 11), with every `-subject` record, made once for every
     // batch.
     let archive_requests = archive.as_ref().map(|_| {
@@ -2047,6 +2060,7 @@ pub(super) fn add_batch_scope(
     query_scopes: &std::cell::RefCell<Option<crate::blastinput::query_batch::QueryScopes>>,
     taken: &std::cell::Cell<Option<usize>>,
     queries: &[FastaRecord],
+    prior: Option<&[crate::blastinput::fasta_reader::FastaRecord]>,
     queries_before: usize,
     export: bool,
     options: &super::args::ResolvedOptions,
@@ -2056,18 +2070,18 @@ pub(super) fn add_batch_scope(
     if taken.replace(Some(queries_before)) == Some(queries_before) {
         return Ok(());
     }
-    // Every record read, those that the range skipped among them (`input::scope_records`).
-    let ordered = super::input::scope_records(queries);
-    let Some(scopes) = query_scopes.borrow_mut().as_mut().map(|scopes| {
-        scopes.add_batch_records(
-            ordered
-                .iter()
-                .map(|&(believed, length, place)| (believed, length, place.is_some())),
-            queries_before,
-        )
-    }) else {
+    let mut borrowed = query_scopes.borrow_mut();
+    let Some(scopes) = borrowed.as_mut() else {
         return Ok(());
     };
+    // Every record read, those that the range skipped among them (`input::scope_records`).
+    let ordered = super::input::scope_records(queries);
+    let scopes = scopes.add_batch_records(
+        ordered.iter().map(|&(record, _)| record),
+        prior,
+        queries_before,
+    );
+    drop(borrowed);
     scopes.or_else(|refusal| {
         use crate::blastinput::query_batch::BatchSetUp;
         crate::blastinput::query_batch::refused_batch_error(refusal, export, |first| {
@@ -2077,7 +2091,7 @@ pub(super) fn add_batch_scope(
             let records: Vec<FastaRecord> = ordered
                 .iter()
                 .zip(first)
-                .filter_map(|(&(_, _, place), &first)| place.filter(|_| first))
+                .filter_map(|(&(_, place), &first)| place.filter(|_| first))
                 .map(|place| queries[place].clone())
                 .collect();
             match super::reader_batch::set_up_error(
@@ -2112,6 +2126,7 @@ pub(super) struct BatchTake<'a> {
     options: &'a super::args::ResolvedOptions,
     subjects: Subjects<'a>,
     search_error: &'a dyn Fn(anyhow::Error) -> anyhow::Error,
+    prior_queries: Option<&'a [crate::blastinput::fasta_reader::FastaRecord]>,
 }
 
 impl<'a> BatchTake<'a> {
@@ -2136,6 +2151,7 @@ impl<'a> BatchTake<'a> {
             options,
             subjects,
             search_error,
+            prior_queries: None,
         }
     }
 
@@ -2145,6 +2161,16 @@ impl<'a> BatchTake<'a> {
     /// single-stream XML/XML2/JSON reports (`HeldOutput::push_posts`).
     pub(super) fn with_held(mut self, held: Option<&'a super::blast_xml::HeldOutput>) -> Self {
         self.held = held;
+        self
+    }
+
+    /// Attaches in-memory input records (`local::report_batches`) so `QueryScopes` can compare
+    /// cross-batch repeats directly without allocating per-record marks.
+    pub(super) fn with_prior_queries(
+        mut self,
+        prior: Option<&'a [crate::blastinput::fasta_reader::FastaRecord]>,
+    ) -> Self {
+        self.prior_queries = prior;
         self
     }
 
@@ -2160,6 +2186,7 @@ impl<'a> BatchTake<'a> {
             self.query_scopes,
             &self.scope_taken,
             queries,
+            self.prior_queries,
             queries_before,
             self.strategy.is_some(),
             self.options,

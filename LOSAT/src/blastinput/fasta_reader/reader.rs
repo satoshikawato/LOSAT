@@ -333,8 +333,9 @@ pub(crate) struct FastaReader<R: Read> {
     believed_keys: super::believed::SeenIdSet,
     /// The ids of the other role's records of the search (`set_id_scope`).
     id_scope: Option<std::sync::Arc<crate::seqid::id_scope::IdScope>>,
-    /// The defline of the record, as written, when its ids are too (`IdScope`'s records without a
-    /// mark have generated ids).
+    /// The defline of the record, as written, when its ids are too, for the mark of a query record
+    /// and of a record of the search's `IdScope` (`add_to_id_scope`; records without a mark have
+    /// generated ids).
     believed_written: Vec<u8>,
     /// The defline line as read, kept when the configuration asks for it
     /// (`ReaderConfig::keep_defline`).
@@ -685,11 +686,12 @@ impl<R: Read> FastaReader<R> {
             )));
         }
         self.believed_molecule = named_molecule(&parsed.ids);
+        let written_ids = !parsed.ids.is_empty() && !parsed.range;
         self.believed_written.clear();
-        if self.id_scope.is_some() && !parsed.ids.is_empty() && !parsed.range {
+        if self.id_scope.is_some() && written_ids {
             self.believed_written.extend_from_slice(defline);
         }
-        let ids = if parsed.ids.is_empty() || parsed.range {
+        let ids = if !written_ids {
             generated_ids(&self.generate_id())
         } else {
             parsed.ids
@@ -718,8 +720,9 @@ impl<R: Read> FastaReader<R> {
         if let Some(refusal) = refusal {
             return Err(ReadError::Unsupported(refusal));
         }
-        let believed =
+        let mut believed =
             BelievedIds::new(ids, self.config.strand).with_named_molecule(self.believed_molecule);
+        believed.written_ids = written_ids && !believed.subject_local();
         self.local_id = Some(believed.bare_id());
         self.believed = Some(std::sync::Arc::new(believed));
         Ok(())
@@ -1043,7 +1046,7 @@ impl<R: Read> FastaReader<R> {
         let (Some(scope), Some(believed)) = (&self.id_scope, &mut self.believed) else {
             return Ok(());
         };
-        let mark = (!self.believed_written.is_empty() && !believed.subject_local()).then(|| {
+        let mark = (believed.written_ids && !self.believed_written.is_empty()).then(|| {
             RecordMark::new(
                 &self.believed_written,
                 self.config.protein,

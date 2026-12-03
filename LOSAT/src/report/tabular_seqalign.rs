@@ -294,7 +294,7 @@ impl RowPlan {
         };
         let lengths = [ctx.query_length, ctx.subject_length];
         let risky = ds.widths[row] == 3
-            && (ctx.codes.tables[row].is_none()
+            && (ctx.codes.display(row).is_none()
                 || row_extent(ds, row).is_some_and(|(_, last)| i64::from(last) >= lengths[row]));
         if !risky {
             return Ok(None);
@@ -380,7 +380,7 @@ impl Sequences for LengthsOnly<'_> {
     }
 
     fn genetic_code(&self, master: bool) -> Option<DisplayCode> {
-        self.codes.tables[usize::from(!master)]
+        self.codes.display(usize::from(!master))
     }
 
     fn label(&self, _seq: SeqKey, _out: &mut Vec<u8>) {}
@@ -905,7 +905,7 @@ impl Sequences for RowLetters<'_> {
     }
 
     fn genetic_code(&self, master: bool) -> Option<DisplayCode> {
-        self.codes.tables[usize::from(!master)]
+        self.codes.display(usize::from(!master))
     }
 
     fn label(&self, _seq: SeqKey, _out: &mut Vec<u8>) {}

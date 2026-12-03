@@ -1891,6 +1891,11 @@ pub struct ScopeRecord {
     /// Whether the run keeps one scope across query batches (`Some(false)` for every format that
     /// calls `ResetScopeHistory`, `Some(true)` for outfmt 5, `None` when unknown / tests).
     keeps_scope: Option<bool>,
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
+    /// Whether each query batch's scope is reset once noted (`CBlastFormat::ResetScopeHistory`
+    /// at the end of a single-round batch in `blastx`, `blastn`, `tblastx`, `tblastn`; `false`
+    /// for `psiblast` iterations and unit tests, which may re-enter the same batch's scope).
+    single_round_scope: bool,
     ids: std::sync::Arc<LoaderIds>,
     /// Compact `BlobKeys` of sequences that `ids` may still hold (and, when `keeps_scope !=
     /// Some(false)`, sequences of the kept scope for `relock`). Copy-on-write via `Arc` so
@@ -1915,6 +1920,29 @@ impl ScopeRecord {
     /// batches' scope places on every new batch; `Some(true)` or `None` keeps run-wide scope).
     pub fn set_keeps_scope(&mut self, keeps: Option<bool>) {
         self.keeps_scope = keeps;
+        if self.single_round_scope && keeps == Some(false) {
+            self.current_batch = None;
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
+    /// Records whether each query batch's scope ends as soon as it is noted (single-round
+    /// programs whose `CBlastFormat::ResetScopeHistory` clears the batch scope before any later
+    /// walk can enter that batch again).
+    pub fn set_single_round_scope(&mut self, single_round: bool) {
+        self.single_round_scope = single_round;
+        if single_round && self.keeps_scope == Some(false) {
+            self.current_batch = None;
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
+    /// Mirrors `CBlastFormat::ResetScopeHistory`: clears the recorded batch scope when the run
+    /// does not keep one scope across batches (`keeps_scope == Some(false)`).
+    pub fn reset_scope(&mut self) {
+        if self.keeps_scope == Some(false) {
+            self.current_batch = None;
+        }
     }
 
     /// [`ScopeRecord::note_with`] without held loads, for unit tests.
@@ -1980,6 +2008,10 @@ impl ScopeRecord {
         let unknown_of = |(handle, other): (HandleKey, DbSequence)| {
             (handle, Resolved::Unknown(Some(other), ShownBy::Order, None))
         };
+        let keeps_all = self.keeps_scope != Some(false);
+        let keep_current_batch = self.keeps_scope != Some(true)
+            && !(self.single_round_scope && self.keeps_scope == Some(false));
+        let needs_scope = keep_current_batch || keeps_all;
         let has_order = order.is_some();
         let (mut walk_answers, walk_last) = match order {
             Some(walk) if walk.batch == Some(batch) => (walk.answers, walk.last),
@@ -1988,10 +2020,14 @@ impl ScopeRecord {
         for subject in subjects {
             let answer = if let Some(handle) = subject.id_handle() {
                 let answer = if !walk_answers.is_empty() {
-                    walk_answers.get_mut(&handle).map(|entry| {
-                        entry.asked = true;
-                        entry.resolved
-                    })
+                    if needs_scope {
+                        walk_answers.get_mut(&handle).map(|entry| {
+                            entry.asked = true;
+                            entry.resolved
+                        })
+                    } else {
+                        walk_answers.get(&handle).map(|entry| entry.resolved)
+                    }
                 } else {
                     None
                 };
@@ -2008,16 +2044,20 @@ impl ScopeRecord {
                 Some(Resolved::Blob(sequence, ..)) => Some(sequence),
                 _ => None,
             };
-            if let (Some(handle), Some(unknown_answer @ Resolved::Unknown(..))) =
-                (subject.id_handle(), answer)
-            {
-                unknown.push((handle, unknown_answer));
+            if needs_scope {
+                if let (Some(handle), Some(unknown_answer @ Resolved::Unknown(..))) =
+                    (subject.id_handle(), answer)
+                {
+                    unknown.push((handle, unknown_answer));
+                }
             }
             match subject.loaded_blob_ref() {
                 Some(blob) => match self.held_instead(subject, blob.sequence(), walked) {
                     Ok(held) => loads.push((subject, held.unwrap_or(blob))),
                     Err(other) => {
-                        unknown.extend(walked.is_none().then_some(unknown_of(other)));
+                        if needs_scope {
+                            unknown.extend(walked.is_none().then_some(unknown_of(other)));
+                        }
                         unsure.push(other);
                         loads.push((subject, blob));
                     }
@@ -2036,14 +2076,18 @@ impl ScopeRecord {
                                     .push((handle, held.map_or(looked_up, |held| held.sequence())));
                             }
                             Err(other) => {
-                                unknown.extend(walked.is_none().then_some(unknown_of(other)));
+                                if needs_scope {
+                                    unknown.extend(walked.is_none().then_some(unknown_of(other)));
+                                }
                                 unsure.push(other);
                                 throwing.push((handle, looked_up));
                             }
                         }
                     }
                     None if !subject.load_throws_by_id() => {
-                        unresolved.extend(subject.id_handle());
+                        if needs_scope {
+                            unresolved.extend(subject.id_handle());
+                        }
                     }
                     None => {}
                 },
@@ -2053,22 +2097,29 @@ impl ScopeRecord {
         // note made too (the description table's second lookup by a display id,
         // [`ScopeWalk::display`], whose answer a later load of that id in the scope gets: line
         // DBID hr2w2, F3). A later read of the recorded scope finds it there, not by working
-        // it out again from the batch's places and `m_Ids` after all its loads.
+        // it out again from the batch's places and `m_Ids` after all its loads. Skip when the
+        // batch's scope is reset immediately (`!needs_scope`, single-round `ResetScopeHistory`).
         let mut given: Vec<(HandleKey, DbSequence, u32)> = Vec::new();
-        for (handle, entry) in walk_answers {
-            if entry.asked || self.scope_resolved(batch, handle) == Some(true) {
-                continue;
+        if needs_scope {
+            for (handle, entry) in walk_answers {
+                if entry.asked || self.scope_resolved(batch, handle) == Some(true) {
+                    continue;
+                }
+                match entry.resolved {
+                    Resolved::Blob(sequence, _, line) => given.push((handle, sequence, line)),
+                    Resolved::Unknown(..) => unknown.push((handle, entry.resolved)),
+                    Resolved::Throws | Resolved::Nothing => {}
+                }
             }
-            match entry.resolved {
-                Resolved::Blob(sequence, _, line) => given.push((handle, sequence, line)),
-                Resolved::Unknown(..) => unknown.push((handle, entry.resolved)),
-                Resolved::Throws | Resolved::Nothing => {}
-            }
+        } else {
+            drop(walk_answers);
         }
         // `walk_answers` is consumed and dropped above before `NoteUses`, `LoaderIds`, and
         // `RecordedBatchScope` allocate.
         // Neither before the note nor after it may `m_Ids` hold the handle.
-        unresolved.retain(|&handle| self.ids.held(handle) == Held::Absent);
+        if needs_scope {
+            unresolved.retain(|&handle| self.ids.held(handle) == Held::Absent);
+        }
         if loads.is_empty()
             && unresolved.is_empty()
             && throwing.is_empty()
@@ -2105,7 +2156,7 @@ impl ScopeRecord {
             }
         }
         self.held_uses(note, batch, held, &mut uses);
-        if !has_order {
+        if !has_order && needs_scope {
             let others = uses.others();
             let answers = loads
                 .iter()
@@ -2135,7 +2186,6 @@ impl ScopeRecord {
             );
         }
         ids.gc(true);
-        let keeps_all = self.keeps_scope != Some(false);
         // Retain compact `BlobKeys` for sequences that `ids` may still hold (and, where the run
         // keeps one scope, for `relock`).
         let blobs = std::sync::Arc::make_mut(&mut self.loader_blobs);
@@ -2163,7 +2213,9 @@ impl ScopeRecord {
         if self.many_blobs.is_none() && self.blob_ids.len() > BLOBS_KEPT {
             self.many_blobs = Some(note);
         }
-        unresolved.retain(|&handle| self.ids.held(handle) == Held::Absent);
+        if needs_scope {
+            unresolved.retain(|&handle| self.ids.held(handle) == Held::Absent);
+        }
         if loads.is_empty()
             && unresolved.is_empty()
             && held.is_empty()
@@ -2177,8 +2229,9 @@ impl ScopeRecord {
             .total_loads
             .saturating_add((loads.len() + held_loads) as u32);
         // Update `current_batch` (dropping the previous batch whenever `batch` changes), unless
-        // `keeps_scope == Some(true)` (where only `all_scope` is ever read).
-        if self.keeps_scope != Some(true) {
+        // `keeps_scope == Some(true)` (where only `all_scope` is ever read) or a single-round
+        // program resets the scope immediately after the batch (`ResetScopeHistory`).
+        if keep_current_batch {
             if self
                 .current_batch
                 .as_ref()
@@ -2199,6 +2252,8 @@ impl ScopeRecord {
             current.add_held(held);
             current.add_given(&given);
             current.add_unknown(note, &unknown);
+        } else if self.keeps_scope == Some(false) {
+            self.current_batch = None;
         }
         // Update `all_scope` only when the run may keep one scope across batches (outfmt 5 or
         // unknown).

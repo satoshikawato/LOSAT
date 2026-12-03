@@ -7125,3 +7125,66 @@ fn a_found_subject_does_not_read_its_holders_lines() {
         assert!(!loads.loaded(2), "one_by_one={one_by_one}");
     }
 }
+
+// Line DBID hr2w2 R3 (F1 memory recovery): a single-round program whose `ResetScopeHistory`
+// clears each batch's scope as soon as it is noted (`keeps_scope == Some(false)`,
+// `single_round_scope == true`) keeps `current_batch == None` while producing the exact same
+// `m_Ids` (`LoaderIds`) registrations, `loader_blobs`, and subsequent-batch `ScopeWalk` answers
+// as keeping `current_batch`, and leaves outfmt 5 (`keeps_scope == Some(true)`) `all_scope`
+// intact across `reset_scope`.
+#[test]
+fn single_round_scope_skips_current_batch_while_matching_later_batches() {
+    let seq = DbSequence::of_unrestricted;
+    let s1 = lines(vec![vec![ParsedSeqId::Gi(9101), gb("S1A00001", 1)]]).in_database(seq(1));
+    let s2 = lines(vec![vec![gb("S2A00001", 1)], vec![gb("S1A00001", 1)]]).in_database(seq(2));
+    let s3 = sequence(vec![gb("S1A00001", 1)], 3);
+    let run = |single_round: bool, keeps: Option<bool>| {
+        let record: SharedRecord =
+            std::sync::Arc::new(std::sync::RwLock::new(ScopeRecord::default()));
+        {
+            let mut guard = record.write().unwrap();
+            guard.set_keeps_scope(keeps);
+            guard.set_single_round_scope(single_round);
+        }
+        let mut walk0 = ScopeWalk::new(LoadsBefore::new(&record, Some(0), false), keeps);
+        walk0.enter(Some(0));
+        let _ = walk0.load(&s1);
+        let _ = walk0.display(&s1);
+        let _ = walk0.load(&s2);
+        let held0 = walk0.take_held();
+        let held0_refs: Vec<&HeldLoad> = held0.iter().collect();
+        record
+            .write()
+            .unwrap()
+            .note_with(0, [&s1, &s2], &held0_refs, walk0.into_ids());
+        let had_current_before_reset = record.read().unwrap().current_batch.is_some();
+        record.write().unwrap().reset_scope();
+        let had_current_after_reset = record.read().unwrap().current_batch.is_some();
+        let mut walk1 = ScopeWalk::new(LoadsBefore::new(&record, Some(1), false), keeps);
+        walk1.enter(Some(1));
+        let next_answer = walk1.load(&s3);
+        let registered = record.read().unwrap().registered_sequences();
+        (
+            had_current_before_reset,
+            had_current_after_reset,
+            next_answer,
+            registered,
+        )
+    };
+    let (cur_before_false, cur_after_false, ans_false, reg_false) = run(false, Some(false));
+    let (cur_before_true, cur_after_true, ans_true, reg_true) = run(true, Some(false));
+    assert!(cur_before_false);
+    assert!(!cur_after_false);
+    assert!(!cur_before_true);
+    assert!(!cur_after_true);
+    assert_eq!(ans_true, ans_false);
+    assert_eq!(ans_true, shown_at(2, ShownBy::Holder, 1));
+    assert_eq!(reg_true, reg_false);
+
+    // Outfmt 5 (`keeps_scope == Some(true)`) still records `all_scope` across batches and
+    // preserves it across `reset_scope`.
+    let (_, _, xml_false, _) = run(false, Some(true));
+    let (_, _, xml_true, _) = run(true, Some(true));
+    assert_eq!(xml_true, xml_false);
+    assert_eq!(xml_true, shown_at(1, ShownBy::Holder, 0));
+}

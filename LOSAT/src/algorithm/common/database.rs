@@ -8409,6 +8409,16 @@ impl TaxdbRun {
             .set_keeps_scope(keeps);
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
+    /// Records whether each query batch's scope is reset as soon as it is noted (single-round
+    /// programs calling `CBlastFormat::ResetScopeHistory` at the end of every batch).
+    pub(crate) fn set_single_round_scope(&mut self, single_round: bool) {
+        self.loaded
+            .write()
+            .expect("the run's record")
+            .set_single_round_scope(single_round);
+    }
+
     /// Records that the run's first format is not XML2/JSON (`!FormatThrow::is_xml2`), so any
     /// secondary XML2/JSON lookup on a cache-colliding volume (`read_reported_taxonomy`) is
     /// refused (`TaxdbRun::refuse_cache_collision`), while non-collision runs still share the
@@ -8424,6 +8434,7 @@ impl TaxdbRun {
     /// unless the run keeps its scope (`set_keeps_scope`). Returns without locking when the run
     /// has not recorded an offset-error taxid.
     pub(crate) fn reset_scope(&self) {
+        self.loaded.write().expect("the run's record").reset_scope();
         if self
             .texts
             .get()

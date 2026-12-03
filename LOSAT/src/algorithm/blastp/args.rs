@@ -583,18 +583,6 @@ impl BlastpTaskOptions {
     }
 }
 
-/// The `-subject` set of deltablast's round 1, whose subjects are searched in calls of their own
-/// (`blast_engine::psi_round::RoundResults`): what each call reads of the whole set.
-#[derive(Debug, Clone)]
-pub(crate) struct WholeSubjectSet {
-    /// Its letters (the statistics' database length).
-    pub(crate) letters: i64,
-    /// Its number of sequences (the statistics' database size and the XML2 and JSON target).
-    pub(crate) count: i32,
-    /// Its `subjects` strings of the XML2 and JSON documents (`blast_xml2::subject_names`).
-    pub(crate) names: Option<std::sync::Arc<[String]>>,
-}
-
 #[derive(Debug, Clone)]
 pub struct ResolvedBlastpArgs {
     pub query: PathBuf,
@@ -746,10 +734,6 @@ pub struct ResolvedBlastpArgs {
     /// deltablast: its options (`BlastpArgs::delta`) and, once the command line has opened them,
     /// the domain database and its files (`blast_engine::delta_hooks`); `None` for the others.
     pub(crate) delta: Option<std::sync::Arc<super::blast_engine::DeltaRun>>,
-    /// deltablast's round 1 of `-subject` (`CPsiBl2Seq`): the call searches one subject of the set
-    /// and reads the whole set's statistics and report target (`WholeSubjectSet`). `None` for
-    /// every other call.
-    pub(crate) whole_subject_set: Option<WholeSubjectSet>,
     /// deltablast `-show_domain_hits`: the report of a query's domain search (an rpsblast call of
     /// the domain database on the domain search's results) is made by deltablast's formatter,
     /// whose side this is (`blast_engine::delta_hooks::DomainFormatter`): the program the report
@@ -1634,7 +1618,6 @@ impl BlastpArgs {
                 .unwrap_or(super::blast_engine::PSI_INCLUSION_ETHRESH),
             phi_report,
             phi_rounds: None,
-            whole_subject_set: None,
             domain_formatter: None,
             traceback_hitlist: 0,
             subject_taxdb_found: false,

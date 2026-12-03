@@ -562,9 +562,10 @@ fn write_xml_of<const PHI: bool>(
         .iter()
         .enumerate()
         .map(|(q_idx, record)| {
-            // rpsblast over several volumes keeps no warning in the merged results
+            // rpsblast over several volumes keeps no warning in the merged results, nor does a
+            // later subject's result of deltablast's round 1 of a subject set
             // (`query_warning_lines`).
-            if rps_multi_volume {
+            if rps_multi_volume || reports.psi_round.is_some_and(|io| io.later_subject) {
                 return Vec::new();
             }
             let mut messages = crate::report::query_warnings::query_messages(
@@ -1033,12 +1034,11 @@ fn write_phi_xml(
 
 /// What the XML2 and JSON documents of blastp's, psiblast's and rpsblast's run need beyond outfmt
 /// 5's (`blast_xml2::Xml2Run`): the search's target (a `database`, else the `-subject` records
-/// `subject_records`, or the set whose subjects deltablast's round 1 reports in calls of their
-/// own, `ResolvedBlastpArgs::whole_subject_set`), the gap costs of a gapped search, `cbs`
-/// when the composition-based statistics are on (blastxml2_format.cpp:531-546), psiblast's
-/// iterative search (`ResolvedBlastpArgs::xml2_program_type`: not PHI-BLAST's), and whether NCBI's
-/// formatter dropped its queries (`blast_xml2::queries_dropped`; `fasta_queries`: not the PSSM's
-/// query of `-in_pssm` or `-in_msa`; `last_of_batch`: the call's query is its batch's last).
+/// `subject_records`), the gap costs of a gapped search, `cbs` when the composition-based
+/// statistics are on (blastxml2_format.cpp:531-546), psiblast's iterative search
+/// (`ResolvedBlastpArgs::xml2_program_type`: not PHI-BLAST's), and whether NCBI's formatter dropped
+/// its queries (`blast_xml2::queries_dropped`; `fasta_queries`: not the PSSM's query of `-in_pssm`
+/// or `-in_msa`; `last_of_batch`: the call's query is its batch's last).
 pub(super) fn blastp_xml2_run(
     args: &ResolvedBlastpArgs,
     database: bool,
@@ -1050,20 +1050,14 @@ pub(super) fn blastp_xml2_run(
         target: if database {
             crate::report::blast_xml2::Xml2Target::Database
         } else {
-            // deltablast's round 1 of a subject set reports each subject in a call of its own,
-            // whose results join one report of the set (`PsiRoundIo::follows_query`).
-            crate::report::blast_xml2::Xml2Target::Subjects(
-                args.whole_subject_set
-                    .as_ref()
-                    .map_or(subject_records.len(), |set| set.count as usize),
-            )
+            crate::report::blast_xml2::Xml2Target::Subjects(subject_records.len())
         },
-        subject_names: match &args.whole_subject_set {
-            _ if database => None,
-            Some(set) => set.names.clone(),
-            None => crate::report::blast_xml2::subject_names(
+        subject_names: if database {
+            None
+        } else {
+            crate::report::blast_xml2::subject_names(
                 subject_records.iter().map(FastaRecord::believed),
-            ),
+            )
         },
         gapped: !args.ungapped,
         cbs: match args.comp_based_stats.mode {

@@ -29,6 +29,10 @@ PS13b R2 (2026-11-29) adds `deltatest_utf8` (a copy of `deltatest` whose OID 0 `
 re-encoded from ASN.1 `VisibleString` `0x1a` to `UTF8String` `0x0c`, like `../t5/phd_utf8`, to check NCBI's
 `Warning: (803.10) [deltablast]` post on domain databases).
 
+DL-SW PR 1 (line PS12c, 2026-11-30) adds `subj_win12.faa`, a subject set of 12 records, letters 1-N of `q_serpin.faa`
+(N from 50 to 160, out of order): at `-comp_based_stats 0` with `-max_target_seqs 1`, NCBI's preliminary hit list of a
+PSSM search keeps 10 subjects, so the two shortest keep no hit (row `db.dl.sset.cut.c0.7`).
+
 PSP1 (line PS, 2026-11-29) adds `q_psp1.faa` and `subj_psp1.faa` (random proteins, case c1628 of the item's corpus) for
 `db.dl.psp1.6.reject`: with `-window_size 0 -word_size 3 -threshold 2`, the PSSM search meets a one-hit alignment of
 negative length whose window passes the PSSM's last row.

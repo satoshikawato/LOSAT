@@ -14,7 +14,7 @@ With the NCBI names installed (see [Coming from NCBI BLAST+](../from-ncbi-blast.
 ## Input
 
 - **Query.** A protein FASTA file with `-query` (`-query -` reads the standard input). It can hold several queries.
-- **Database or subject.** `-db` names a protein BLAST database (see [BLAST databases](../databases.md)). `-subject` searches a protein FASTA file instead, and `-subject_loc START-STOP` searches part of the subject.
+- **Database or subject.** `-db` names a protein BLAST database (see [BLAST databases](../databases.md)). `-subject` searches a protein FASTA file instead, and `-subject_loc START-STOP` searches part of the subject. With several subject records, round 1 searches them together, as NCBI does, and reports each subject in a report of its own.
 - **Domain database.** `-rpsdb NAME` names the database of conserved domains (default `cdd_delta`). LOSAT finds it as it finds `-db`: in the current folder, then in the folders of `BLASTDB`. It must be a DELTA-BLAST domain database: NCBI's `cdd_delta`, which you can download from NCBI's FTP site (`blast/db/cdd_delta.tar.gz`), or one built by `losat makeprofiledb -dbtype delta` or NCBI's `makeprofiledb -dbtype delta`. Besides the files of an RPS database it needs the `.freq`, `.wcounts` and `.obsr` files; where one is missing you get NCBI's error. See [BLAST databases](../databases.md).
 - **Database filters.** `-taxids`, `-taxidlist`, `-negative_taxids`, `-negative_taxidlist`, `-no_taxid_expansion`, `-seqidlist` and `-negative_seqidlist` keep every round to the sequences they select.
 
@@ -89,7 +89,6 @@ The output is the same as NCBI BLAST+ 2.17.0's `deltablast -num_threads 1` (stan
 - `-use_sw_tback`.
 - A domain database of several volumes.
 - `-outfmt` `13` to `16` with `-db` in a few cases: a query whose report NCBI makes after it drops the query and whose id is also that of a database sequence (with `-show_domain_hits`, also that of a domain database sequence) or, with `-parse_deflines`, one that NCBI's scope matches with a query in the batch of the first later query of another id; with rounds and `-parse_deflines`, a batch whose first query has the id of the first or last query of the batch before, where either batch holds several queries; and a damaged taxonomy database on the search path.
-- A `-subject` file with more records than the hit-list limit (`-max_target_seqs`, `-num_descriptions`, or `-num_alignments`).
 - Some runs of several queries, where NCBI crashes.
 - With `-window_size 0` and a low `-threshold`, a one-hit alignment of negative length whose window of 11 letters passes the last position of the PSSM that a round searches. NCBI BLAST+ reads past its PSSM there and crashes. LOSAT writes the reports before it and then stops with the error.
 

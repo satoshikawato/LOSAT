@@ -282,6 +282,12 @@ pub(crate) struct PsiRoundIo {
     /// one for each subject; the round's inclusion set and next PSSM are made of the first,
     /// `(*results)[0]`): this call reports its query and subject only.
     pub(crate) extra_result: bool,
+    /// deltablast's round 1 of a subject set (`-subject` of two records or more), the result of a
+    /// subject after the first: the messages of the search's query (its warnings, those of
+    /// `PsiBlastSetupScoreBlock` too) are the first subject's result's only
+    /// (`BlastBuildSearchResultSet` sizes the query's messages to the results), so this one
+    /// writes none.
+    pub(crate) later_subject: bool,
     /// deltablast: the letters of the next PSSM's query, the query of the domains' PSSM (the
     /// record's with the lower case of `-lcase_masking` as X, `delta_hooks::CddPssm`); `None` for
     /// psiblast (the record's).

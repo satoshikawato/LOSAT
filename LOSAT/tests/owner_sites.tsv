@@ -91,27 +91,28 @@ batch-driver	LOSAT/src/algorithm/blastn/blast_engine/x_rpt_stream.rs	loop	1	1
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine.rs	loop	3	3	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine.rs	prolog	7	7	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine.rs	reader	7	7	
-batch-driver	LOSAT/src/algorithm/blastp/blast_engine.rs	wrap	8	8	
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine.rs	wrap	6	6	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/call_setup.rs	loop	1	1	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/call_setup.rs	reader	2	2	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/call_setup.rs	wrap	1	1	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/database.rs	loop	1	1	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/database.rs	wrap	2	2	
-batch-driver	LOSAT/src/algorithm/blastp/blast_engine/phi_hooks.rs	loop	2	2	
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine/phi_hooks.rs	loop	4	2	#1841 (PS8b: PhiCall::library_rows and PhiCall::first_hsp walk collected per-occurrence PHI batches inside one call, not the outer query-batch driver; c++/src/algo/blast/format/blast_format.cpp:2044-2246)
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/psi_round.rs	loop	1	1	
-batch-driver	LOSAT/src/algorithm/blastp/blast_engine/psi_round.rs	prolog	3	3	
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine/psi_round.rs	prolog	2	2	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/redo_run.rs	loop	2	2	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/redo_run.rs	wrap	4	4	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	loop	4	3	#1855 rpsblast's alias id-list lines of each batch's RPS search and of its scope's first read (NCBI rpsblast_local.cpp:250-262), `for batch in query_batches` in prefetch_reported_subjects: no program runs its batches on LOSAT/src/blastinput/batch_run.rs yet, and the prefetch loop of the same function runs only where the reports read titles and stops at the last prefetched batch
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	prolog	1	1	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	wrap	2	2	
-batch-driver	LOSAT/src/algorithm/blastp/blast_engine/report_write.rs	loop	3	2	#1709 (PS15b-4: adds `for batch in &call.batches`)
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine/report_write.rs	loop	4	2	#1709 (PS15b-4: adds `for batch in &call.batches`); #1841 (PS8b: write_phi_xml walks PhiCall::batches to emit one XML Iteration per pattern occurrence, which the per-query batch driver does not model; c++/src/algo/blast/format/blast_format.cpp:2112-2150)
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/rps_hooks.rs	loop	3	3	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/rps_hooks.rs	wrap	1	1	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/split_steps.rs	wrap	5	5	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/sw_c0.rs	loop	4	4	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/x_lookup_ahead.rs	reader	2	2	
 batch-driver	LOSAT/src/algorithm/blastp/kappa.rs	wrap	1	1	
+batch-driver	LOSAT/src/algorithm/blastp/tabular.rs	loop	2	0	#1841 (PS8b: write_phi_tax_report walks PhiTaxBatches to build and emit one PrintPhiResult organism report per occurrence with QueryWarnings::phi_batch, which the per-query batch driver does not model; c++/src/algo/blast/format/blast_format.cpp:2059-2075)
 batch-driver	LOSAT/src/algorithm/blastp/x_query_blocks.rs	loop	1	1	
 batch-driver	LOSAT/src/algorithm/blastx/anchored.rs	loop	1	1	
 batch-driver	LOSAT/src/algorithm/blastx/archive.rs	loop	2	2	
@@ -133,7 +134,6 @@ batch-driver	LOSAT/src/algorithm/blastx/native.rs	wrap	3	3
 batch-driver	LOSAT/src/algorithm/blastx/report.rs	loop	3	3	
 batch-driver	LOSAT/src/algorithm/blastx/runtime.rs	loop	2	2	
 batch-driver	LOSAT/src/algorithm/blastx/runtime/kappa_batch.rs	wrap	1	1	
-batch-driver	LOSAT/src/algorithm/blastx/seed.rs	wrap	1	1	
 batch-driver	LOSAT/src/algorithm/blastx/seqalign.rs	loop	1	1	
 batch-driver	LOSAT/src/algorithm/blastx/tabular.rs	loop	2	2	
 batch-driver	LOSAT/src/algorithm/blastx/web.rs	prolog	1	1	
@@ -147,7 +147,6 @@ batch-driver	LOSAT/src/algorithm/tblastn/database.rs	loop	1	1
 batch-driver	LOSAT/src/algorithm/tblastn/database.rs	wrap	1	1	
 batch-driver	LOSAT/src/algorithm/tblastn/match_redo.rs	wrap	4	4	
 batch-driver	LOSAT/src/algorithm/tblastn/search_gapped.rs	wrap	4	4	
-batch-driver	LOSAT/src/algorithm/tblastn/search_seed.rs	wrap	1	1	
 batch-driver	LOSAT/src/algorithm/tblastn/stage_d_pipeline.rs	wrap	6	6	
 batch-driver	LOSAT/src/algorithm/tblastn/stage_e_report.rs	prolog	1	1	
 batch-driver	LOSAT/src/algorithm/tblastn/tabular.rs	prolog	1	1	
@@ -413,8 +412,8 @@ scope	LOSAT/src/algorithm/blastp/blast_engine/psi_round.rs	lookup	2	2
 scope	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	lookup	21	15	#1851 scope step 0: note found subjects for HitLoads::of_noted and skip row taxdb loads (c++/src/objmgr/scope_impl.cpp:3288-3297); #1855 `hit_loads.reaches` in that loop (NCBI rpsblast_local.cpp:250-262)
 scope	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	query_index_new	2	2	
 scope	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	query_refusal	2	2	
-scope	LOSAT/src/algorithm/blastp/blast_engine/report_write.rs	lookup	1	1	
-scope	LOSAT/src/algorithm/blastp/tabular.rs	lookup	4	4	
+scope	LOSAT/src/algorithm/blastp/blast_engine/report_write.rs	lookup	2	1	#1841 (PS8b: the PHI library rows read the occurrences of a query through `seen.of_occurrences`, the answer of the scope owner, and decide nothing of their own; c++/src/algo/blast/format/blast_format.cpp:2044-2246)
+scope	LOSAT/src/algorithm/blastp/tabular.rs	lookup	6	4	#1841 (PS8b: write_phi_tax_report and the PHI tabular rows read `seen.of_occurrences`, `seen.of` and `loads.thrown` per occurrence, the answers of the scope owner, and decide nothing of their own; c++/src/algo/blast/format/blast_format.cpp:2059-2075)
 scope	LOSAT/src/algorithm/blastx/blast_xml.rs	lookup	3	3	
 scope	LOSAT/src/algorithm/blastx/database.rs	lookup	13	12	#1868 BLASTX ReportedSubjects::note_loaded passes HitLoads::held_loads to TaxdbRun::note_loaded_with (same form as blastn, tblastx, and psiblast; NCBI 598d8ae6 c++/src/objtools/blast/blastdb_format/bdbloader.cpp:379-424)
 scope	LOSAT/src/algorithm/blastx/database.rs	query_refusal	2	2	

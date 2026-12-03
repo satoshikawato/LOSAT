@@ -1590,7 +1590,8 @@ pub(crate) fn reported_subjects(
                     taxdb,
                     (
                         written.ordinal,
-                        lookups.of_batch(loads.prefetched_batch(ordinal as usize)),
+                        lookups,
+                        loads.prefetched_batches(ordinal as usize),
                     ),
                     written.seen_by_scope(finds.every),
                     database.program,

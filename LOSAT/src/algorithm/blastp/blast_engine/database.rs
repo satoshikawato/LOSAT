@@ -2545,12 +2545,14 @@ impl ListedTitles<'_> {
     /// exception (`ParsedSubject::prefetch_stops`; the batch's one answer, `shared::batch_stops`):
     /// NCBI's prefetch stops the run there (`shared::batch_prefetch`), before that batch's reports
     /// and those of the batches after it. `ranks` gives the ranks whose Seq-align ids a batch's
-    /// prefetch gives NCBI's map (psiblast's whole traceback hit lists), by its searched queries.
+    /// prefetch gives NCBI's map (psiblast's whole traceback hit lists), by its searched queries;
+    /// `base`, the ordinal of the call's first query, which numbers the batches
+    /// (`shared::BatchPrefetch::report_read`).
     pub(super) fn prefetch_stop<I: IntoIterator<Item = usize>>(
         &self,
         database: &BlastpDatabase,
         batches: &[std::ops::Range<usize>],
-        prefetch: &shared::BatchPrefetch,
+        (prefetch, base): (&shared::BatchPrefetch, usize),
         ranks: impl Fn(std::ops::Range<usize>) -> I,
         batch_scope: &dyn Fn(&std::ops::Range<usize>) -> crate::seqid::relation::QueryIndex,
     ) -> Option<std::ops::Range<usize>> {
@@ -2569,8 +2571,12 @@ impl ListedTitles<'_> {
                     ranks((*span).clone())
                         .into_iter()
                         .map(|rank| self.prefetch_subject(rank)),
-                    &shared::PrefetchQueries::new(span.start, &scope)
-                        .finding(self.seen(), (*span).clone()),
+                    &shared::PrefetchQueries::new(
+                        span.start,
+                        prefetch.report_read(span.start, base).batch,
+                        &scope,
+                    )
+                    .finding(self.seen(), (*span).clone()),
                 )
             })
             .cloned()
@@ -2664,8 +2670,9 @@ impl ListedTitles<'_> {
     /// database's texts can differ between them (`shared::check_prefetched_parsed`,
     /// `LookupTexts::differ`), and else kept as itself or left out. The subjects that the reports
     /// show were refused before for all of these (`check_parsed_reports`). What NCBI's places
-    /// give at the prefetch is the call's one walk's (`hit_loads`, `HitLoads::prefetched`, whose
-    /// batches prefetch the traceback hit lists, `ListedTitles::hit_loads`).
+    /// give at the prefetch is the call's one walk's answer for this batch (`queries.batch`, its
+    /// number in the run's record, and `hit_loads`, `HitLoads::prefetched`, whose batches
+    /// prefetch the traceback hit lists, `ListedTitles::hit_loads`).
     pub(super) fn prefetched_ranks(
         &self,
         database: &BlastpDatabase,
@@ -2686,7 +2693,7 @@ impl ListedTitles<'_> {
             // throws, its reports write that one's record for it.
             if subject.prefetch_fails() {
                 if let Some(load @ crate::report::db_subject::HitLoad::Shown(_)) =
-                    hit_loads.prefetched(rank)
+                    hit_loads.prefetched((queries.batch, rank))
                 {
                     let reason = subject.fetched(false, load).err().unwrap_or_default();
                     return Err(shared::parsed_refusal(
@@ -2710,7 +2717,7 @@ impl ListedTitles<'_> {
             // Another sequence's blob that NCBI's places give is refused where its taxonomy texts
             // can differ (`shared::check_prefetched_parsed`).
             if let Some(load @ crate::report::db_subject::HitLoad::Shown(_)) =
-                hit_loads.prefetched(rank)
+                hit_loads.prefetched((queries.batch, rank))
             {
                 shared::check_prefetched_parsed(
                     &database.db,
@@ -3277,17 +3284,18 @@ impl ListedTitles<'_> {
     /// reports read nothing of them (the Seq-annots with `PRE_FETCH_SEQS_LIMIT=2147483647`, a
     /// table of fields that read nothing of the subject), with or without `taxdb.bti` on the
     /// search path (`shared::check_prefetched_parsed`, as BLASTX's, BLASTN's, TBLASTN's and
-    /// TBLASTX's), by what the call's one walk's prefetch gave for each (`hit_loads`,
-    /// `HitLoads::prefetched`). With it, a holder that NCBI's places give for the Seq-align id is
-    /// refused where its taxonomy texts can differ from the subject's: `batch_prefetch` writes
-    /// the texts of the blob that the subject's own lookup gives (`shared::prefetch_reads`),
-    /// never the holder's. A lookup that fails is the batch's warning (`batch_prefetch`).
+    /// TBLASTX's), by what the call's one walk's prefetch of this batch (`batch`, its number in
+    /// the run's record) gave for each (`hit_loads`, `HitLoads::prefetched`). With it, a holder
+    /// that NCBI's places give for the Seq-align id is refused where its taxonomy texts can
+    /// differ from the subject's: `batch_prefetch` writes the texts of the blob that the
+    /// subject's own lookup gives (`shared::prefetch_reads`), never the holder's. A lookup that
+    /// fails is the batch's warning (`batch_prefetch`).
     pub(super) fn check_prefetched(
         &self,
         database: &BlastpDatabase,
         batch_start: usize,
         lists: &[Option<BlastpHitList>],
-        hit_loads: &HitLoads,
+        (batch, hit_loads): (Option<usize>, &HitLoads),
     ) -> Result<()> {
         let seen = self.seen();
         // The answer depends on the rank alone: the rows of one subject's HSP list, which come
@@ -3315,7 +3323,7 @@ impl ListedTitles<'_> {
                     &database.db,
                     subject,
                     hit_loads
-                        .prefetched(rank)
+                        .prefetched((batch, rank))
                         .unwrap_or(crate::report::db_subject::HitLoad::Loaded),
                     (ordinal, shared::PrefetchLookups::now(&database.taxdb)),
                     seen_by_scope,

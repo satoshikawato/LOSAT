@@ -107,7 +107,7 @@ fn local_feat_ids(feat: &Value) -> Vec<FeatObjId> {
 /// Whether a `User-object` value has a string `type` matching `"AutodefOptions"` (ASCII
 /// case-insensitive).
 ///
-/// NCBI reference (598d8ae6): c++/src/objects/general/User_object.cpp:414-420
+/// NCBI reference (598d8ae6): c++/src/objects/general/User_object.cpp:625-644
 #[inline(always)]
 pub(super) fn is_autodef_options_user(user: &Value) -> bool {
     user.member(member::user_object::TYPE.index())

@@ -167,11 +167,7 @@ pub(super) fn post_read(
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/objects/seq/Seq_descr.cpp:62-68
-// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3974-3991
-// (`OBJECTS_SEQ_DESCR_ALLOW_EMPTY` is false unless NCBI's environment or configuration file sets
-// it, which LOSAT does not read; NCBI 2.17.0 gives the error with the variable set too, c23 of
-// SURVEY_D3.)
+// NCBI reference (598d8ae6): c++/src/objects/general/User_object.cpp:625-644
 #[cold]
 #[inline(never)]
 fn find_user_object_type(members: &[(u16, Value)]) -> Option<&Value> {
@@ -181,6 +177,12 @@ fn find_user_object_type(members: &[(u16, Value)]) -> Option<&Value> {
         .map(|(_, v)| v)
 }
 
+// NCBI reference (598d8ae6): c++/src/objects/seq/Seq_descr.cpp:62-68
+// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3974-3991
+// NCBI reference (598d8ae6): c++/src/objects/general/User_object.cpp:625-644
+// (`OBJECTS_SEQ_DESCR_ALLOW_EMPTY` is false unless NCBI's environment or configuration file sets
+// it, which LOSAT does not read; NCBI 2.17.0 gives the error with the variable set too, c23 of
+// SURVEY_D3.)
 fn seq_descr_post_read(value: Value, track_autodef: bool, saw_autodef: &mut bool) -> R<Value> {
     match &value {
         Value::List(items) if items.is_empty() => Err(Fail::serial(NcbiException::new(

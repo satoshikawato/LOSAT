@@ -620,6 +620,33 @@ impl TabularSpec {
         ])
     }
 
+    /// Whether NCBI's formatter reads the subject's definition line for each row
+    /// (`CSeqDB::ExtractBlastDefline`, `algorithm::common::database::FormatterTitleReads::Rows`):
+    /// one of the subject's `sall*` ids, taxonomy or title fields, once for the row whatever
+    /// their number. Not the organism report's, which reads its own.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:809-842
+    pub fn reads_defline(&self) -> bool {
+        self.kind != TabularKind::TaxReport
+            && self.has_any(&[
+                SubjectAllSeqIds,
+                SubjectAllGis,
+                SubjectAllAccessions,
+                SubjectTaxId,
+                SubjectSciName,
+                SubjectCommonName,
+                SubjectBlastName,
+                SubjectSuperKingdom,
+                SubjectTaxIds,
+                SubjectSciNames,
+                SubjectCommonNames,
+                SubjectBlastNames,
+                SubjectSuperKingdoms,
+                SubjectTitle,
+                SubjectAllTitles,
+            ])
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:891-898
     /// Whether a row writes `slen` without reading the subject's Bioseq (none of the fields of
     /// [`TabularSpec::reads_subject_bioseq`]): NCBI then asks the scope for the length by the
@@ -2320,6 +2347,34 @@ impl<'a> TabularWriter<'a> {
     /// (`TabularNames::row_messages`).
     pub fn sets_subject(&self, subject: &TabularSubject<'_>) -> bool {
         self.spec.failed_stage(subject.lookup).is_none()
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:833-847
+    /// Whether the row of `subject` reads the subject's definition line where its fields ask it
+    /// (`TabularSpec::reads_defline`): unless the subject block stopped before
+    /// `ExtractBlastDefline`, at the load of the subject or its id (`FailedStage::Bioseq`,
+    /// `FailedStage::SubjectId`).
+    pub fn reads_title(&self, subject: &TabularSubject<'_>) -> bool {
+        !matches!(
+            self.spec.failed_stage(subject.lookup),
+            Some(FailedStage::Bioseq | FailedStage::SubjectId)
+        )
+    }
+
+    /// Whether the row of `subject` posts NCBI's error messages of its read of the subject's
+    /// definition line: a read of the title of the writer's key `key` posts (`titles`), the row's
+    /// fields read the definition line (`TabularSpec::reads_defline`) and the subject block reaches
+    /// `ExtractBlastDefline` (`reads_title`). The one gate of the rows of the five programs, which
+    /// then write the posts (`QueryWarnings::title_read`, `TitleDecodes::write_read`).
+    pub fn title_posts(
+        &self,
+        subject: &TabularSubject<'_>,
+        titles: Option<&crate::report::query_warnings::TitleDecodes>,
+        key: u32,
+    ) -> bool {
+        titles.is_some_and(|titles| !titles.of(key).is_empty())
+            && self.spec.reads_defline()
+            && self.reads_title(subject)
     }
 
     /// The exception that ends the run at `program`'s row of `subject` with the engine's

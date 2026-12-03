@@ -4876,6 +4876,76 @@ fn a_held_record_describes_the_line_that_its_display_lookup_gives() {
     assert!(shown.described_by(2).is_err());
 }
 
+fn kcd8_display_subject() -> (
+    ParsedSubject,
+    crate::blastinput::fasta_reader::believed::BelievedIds,
+) {
+    let local = ParsedSeqId::Local(ObjectId::Str(b"kcd8".to_vec()));
+    let subject = lines(vec![vec![ParsedSeqId::Gi(91008), local.clone()]]);
+    let ids = crate::blastinput::fasta_reader::believed::BelievedIds::new(
+        vec![local],
+        crate::report::archive::bioseq::SeqLocStrand::Unknown,
+    );
+    (subject, ids)
+}
+
+// Line RG-KB item X7-3 PR-A: where the description table's second lookup, by the display id
+// (`gi|N|lcl|x` shows `lcl|x`), finds another Bioseq (a query of blast_formatter's scope), the
+// line keeps the sequence's id and writes that Bioseq's title (`set_described_as`); the heading's
+// title, which is the sequence's own, stays, and a display id of the Seq-align id's handle has
+// no other lookup (`display_other_id`).
+#[test]
+fn a_record_describes_the_title_of_the_bioseq_that_its_display_lookup_finds() {
+    let (subject, ids) = kcd8_display_subject();
+    assert_eq!(
+        subject.display_other_id(),
+        Some(&ParsedSeqId::Local(ObjectId::Str(b"kcd8".to_vec())))
+    );
+    assert_eq!(subject.display_other_id(), subject.display_id());
+    assert!(subject.display_keys().is_some());
+    let same = lines(vec![vec![gb("AAA00001", 1)]]);
+    assert_eq!(same.display_other_id(), None);
+    assert!(same.display_keys().is_none());
+    let query = ParsedSubject::of_record(&ids, b"q disp pos1");
+    let (_, query_title, _) = query.description_line(true);
+    let (start, title, caught) = subject.description_line(true);
+    assert_eq!(title.text, b"t");
+    let mut described = subject.clone();
+    described.set_described_as(query, true);
+    let (described_start, described_title, described_caught) = described.description_line(true);
+    // The start is the sequence's (its display id), the title the query Bioseq's.
+    assert_eq!(described_start, start);
+    assert_eq!(described_title.text, query_title.text);
+    assert_ne!(described_title.text, title.text);
+    assert_eq!((described_caught, caught), (false, false));
+    assert_eq!(described.first_title(), subject.first_title());
+    assert_eq!(described.alignment_fasta(), subject.alignment_fasta());
+}
+
+// Line RG-KB item X7-3 PR-A fix round 1 (review A1 M2; NCBI BLAST+ 2.17.0's blast_formatter on
+// tblastn and blastx archives, probe remaining-gaps-20261112/K/kb/ix73/a5/probe_a5.py: no row,
+// as LOSAT's pairwise formats refuse translated searches): the described query's title takes the
+// rules of the query's molecule, not the database's: a tblastn query (a protein) drops `,` before
+// ` [` and writes `unnamed protein product` for no title; a blastx query (a nucleotide) keeps `.`
+// before ` [` and writes nothing for no title.
+#[test]
+fn a_described_query_title_takes_the_rules_of_the_query_molecule() {
+    let (subject, ids) = kcd8_display_subject();
+    let title_of = |query_title: &[u8], query_protein: bool, db_protein: bool| {
+        let query = ParsedSubject::of_record(&ids, query_title);
+        let mut described = subject.clone();
+        described.set_described_as(query, query_protein);
+        assert_eq!(described.description_protein(db_protein), query_protein);
+        described.description_line(db_protein).1.text
+    };
+    assert_eq!(title_of(b"q, [y]", true, false), b"q [y]");
+    assert_eq!(title_of(b"q. [y]", false, true), b"q. [y]");
+    assert_eq!(title_of(b"", true, false), b"unnamed protein product");
+    assert_eq!(title_of(b"", false, true), b"");
+    assert!(!subject.description_protein(false));
+    assert!(subject.description_protein(true));
+}
+
 // Line DBID hr2dl (probe `R/ad51/hr2dl/probe`, `-db "dlpA dlpB dlpC"`): the holder that the
 // Seq-align id's own lookup gives (`FoundInstead::Sequence`, sequence 0) is no hit of the call.
 // The description line of a pairwise report looks its title up again by the display id of the

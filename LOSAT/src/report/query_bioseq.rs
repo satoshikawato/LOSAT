@@ -168,6 +168,14 @@ impl FoundShown {
                 .is_some_and(|found| found.any_in(queries))
     }
 
+    /// Notes the pair of the run's searched query `query` and the database sequence `ordinal`
+    /// whose Bioseq the scope finds as `found` ([`FoundShown::note`], and the occurrences of
+    /// psiblast `-phi_pattern`, [`FoundFrom::of_occurrences`]).
+    fn add_pair(&mut self, query: usize, ordinal: u32, found: Arc<FoundBioseq>) {
+        self.pairs.insert((query, ordinal), found);
+        self.note_ordinal(ordinal, query);
+    }
+
     fn note_ordinal(&mut self, ordinal: u32, query: usize) {
         self.by_ordinal
             .entry(ordinal)
@@ -254,8 +262,7 @@ impl FoundShown {
             })
             .clone()
             .ok_or(NotNoted::Refused)?;
-        self.pairs.insert((query, ordinal), made);
-        self.note_ordinal(ordinal, query);
+        self.add_pair(query, ordinal, made);
         Ok(())
     }
 }
@@ -344,20 +351,18 @@ impl<'a> FoundFrom<'a> {
 
     /// psiblast `-phi_pattern`: the query Bioseqs of the call's query `query` as the reports of
     /// its `results` pattern occurrences ask them, each occurrence a result of its own numbered
-    /// from 0 (`QueryBioseqs::numbered_from(0)` of the value): the scope of the query's batch
+    /// from 0 (`FoundShown::numbered_from(0)` of the value): the scope of the query's batch
     /// finds the same query for a sequence in the report of every occurrence.
     #[cold]
-    pub fn of_occurrences(&self, query: usize, results: usize) -> QueryBioseqs {
-        let mut occurrences = QueryBioseqs::default();
+    pub fn of_occurrences(&self, query: usize, results: usize) -> FoundShown {
+        let mut occurrences = FoundShown::default();
         let Some(seen) = self.seen else {
             return occurrences;
         };
-        for (&(of, ordinal), bioseq) in &seen.seen {
+        for (&(of, ordinal), bioseq) in &seen.pairs {
             if of == self.first + query {
                 for occurrence in 0..results {
-                    occurrences
-                        .seen
-                        .insert((occurrence, ordinal), Arc::clone(bioseq));
+                    occurrences.add_pair(occurrence, ordinal, Arc::clone(bioseq));
                 }
             }
         }

@@ -234,13 +234,13 @@ impl SubjectValues<'_> {
 impl<'a> TabularSubjects<'a> {
     /// psiblast `-phi_pattern`: these subjects as the reports of the call's query `query`'s
     /// `results` pattern occurrences show them, each occurrence a result of its own
-    /// (`report::query_bioseq::SeenFrom::of_occurrences`, whose value `occurrences` holds).
+    /// (`report::query_bioseq::FoundFrom::of_occurrences`, whose value `occurrences` holds).
     #[cold]
     pub(crate) fn of_occurrences<'b>(
         &self,
         query: usize,
         results: usize,
-        occurrences: &'b mut crate::report::query_bioseq::QueryBioseqs,
+        occurrences: &'b mut crate::report::query_bioseq::FoundShown,
     ) -> TabularSubjects<'b>
     where
         'a: 'b,

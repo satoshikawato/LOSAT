@@ -6873,7 +6873,8 @@ fn present_after_matches_direct_held_across_random_loader_states() {
         rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1);
         rng
     };
-    let mut next_entry = || {
+    // Takes the generator so that the loop below can draw from it between entries.
+    let next_entry = |next: &mut dyn FnMut() -> u64| {
         let h = u128::from((next() % 1600) + 1);
         let s = seq((next() % 20) as u32);
         (h, Registrant::of(s))
@@ -6883,14 +6884,15 @@ fn present_after_matches_direct_held_across_random_loader_states() {
     for step in 0..4000 {
         let op = next() % 10;
         if op < 5 {
-            let (h, r) = next_entry();
+            let (h, r) = next_entry(&mut next);
             ids.use_now(h, r);
         } else if op < 8 {
-            let (h, r) = next_entry();
+            let (h, r) = next_entry(&mut next);
             ids.maybe_use(h, r);
         } else if op == 8 {
             let n = (next() % 35) + 1;
-            let batch: Vec<(HandleKey, Registrant)> = (0..n).map(|_| next_entry()).collect();
+            let batch: Vec<(HandleKey, Registrant)> =
+                (0..n).map(|_| next_entry(&mut next)).collect();
             ids.use_unordered(&batch);
         } else {
             ids.gc(next() % 2 == 0);

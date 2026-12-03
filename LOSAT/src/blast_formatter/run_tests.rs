@@ -381,7 +381,9 @@ fn blast_formatter_keeps_true_subject_positions_across_u32_jumps_in_pairwise_and
             .expect("denseg end")
         + "\n        }".len();
 
-    // Single Dense-seg jumping from subject 0 to 5_000_000_000 (outfmt 0 and 6).
+    // Single Dense-seg jumping from subject 0 to 5_000_000_000: tabular (`-outfmt 6`) exercises
+    // `Denseg::pair` / `set_pair` without u32 truncation; `-outfmt 0` refuses a non-edit-script
+    // Dense-seg explicitly rather than truncating.
     let jumping = "segs denseg {\n          dim 2,\n          numseg 2,\n          ids {\n            \
                    local str \"Query_2\",\n            local str \"Subject_9\"\n          },\n          \
                    starts {\n            0,\n            0,\n            100,\n            \
@@ -389,27 +391,23 @@ fn blast_formatter_keeps_true_subject_positions_across_u32_jumps_in_pairwise_and
                    60\n          },\n          strands {\n            plus,\n            plus,\n            \
                    plus,\n            plus\n          }\n        }";
     let edited_jump = format!("{}{jumping}{}", &text[..start], &text[end..]);
-    let (status, out0, err0) =
-        run_words(&["-archive", "-", "-outfmt", "0"], edited_jump.as_bytes());
-    assert_eq!(status, 0, "{err0}");
-    assert!(
-        out0.contains("Sbjct  1           ") && out0.contains("  60\n"),
-        "expected first segment 1..60 in outfmt 0:\n{out0}"
-    );
-    assert!(
-        out0.contains("Sbjct  5000000001  ") && out0.contains("  5000000060\n"),
-        "expected jumped segment 5000000001..5000000060 in outfmt 0:\n{out0}"
-    );
     let (status, out6, err6) = run_words(
         &["-archive", "-", "-outfmt", "6 qstart qend sstart send"],
         edited_jump.as_bytes(),
     );
     assert_eq!(status, 0, "{err6}");
     assert_eq!(out6.lines().next(), Some("1\t160\t1\t5000000060"), "{out6}");
+    let (status0, _out0, err0) =
+        run_words(&["-archive", "-", "-outfmt", "0"], edited_jump.as_bytes());
+    assert_eq!(status0, 1, "{err0}");
+    assert!(
+        err0.contains("not those of an edit script of BLAST's"),
+        "{err0}"
+    );
 
     // Two non-overlapping Dense-segs on the same subject (`Subject_9`): one at 50, one at
     // 5_000_000_050. Replace the first Seq-align with two Seq-aligns in both orders and check
-    // query-anchored formats 1 to 4.
+    // pairwise (`-outfmt 0`) and query-anchored (`-outfmt 1` to `4`).
     let align_start = text[..start]
         .rfind("\n      {")
         .expect("first seq-align start");
@@ -431,7 +429,7 @@ fn blast_formatter_keeps_true_subject_positions_across_u32_jumps_in_pairwise_and
     let high = make_align(200, 5_000_000_050);
     for pair in [format!("{low},{high}"), format!("{high},{low}")] {
         let archive = format!("{}{pair}{}", &text[..align_start], &text[align_end..]);
-        for fmt in ["1", "2", "3", "4"] {
+        for fmt in ["0", "1", "2", "3", "4"] {
             let (status, out, err) =
                 run_words(&["-archive", "-", "-outfmt", fmt], archive.as_bytes());
             assert_eq!(status, 0, "outfmt {fmt}: {err}");

@@ -1224,6 +1224,44 @@
   1.28 and 1.39; decisions XT-X7-2a2-5, -6, -8, -10, Owner-delegated, standing instruction 2026-09-29, restated
   2026-10-07; numbered after dev's 1.145 (line WQA item D51) at the merge of dev 756ed8986f; first 1.143, then 1.144
   and 1.145);
+  1.147 2026-11-27 / 2026-11-30 (1.120's rejection of a stored definition-line title with a byte outside
+  `' '` to `'~'` narrowed further to the runs whose reads of the definition line LOSAT does not
+  model: BLASTN, BLASTP, BLASTX, TBLASTN and TBLASTX with one `-outfmt` of 6, 7, 10, 17 or 20, or
+  8, 9 or 12 with `PRE_FETCH_SEQS_LIMIT=2147483647`, write NCBI's output and `Error: (803.7)`
+  messages, rule 2: those of each query batch's prefetch, which loads each subject once in Seq-id
+  handle order (a batch of more than 200 ids in NCBI's pieces: sorted by `CSortableSeq_id`, 100
+  while more than 150 are left, then the rest, each piece in its map's order) unless NCBI's data
+  source still holds its blob from a batch before, and those of each table row whose fields read
+  the definition line; explicit rejection, rule 3, where NCBI's bytes are not determined: a
+  subject whose blob NCBI's cache of 10 released blobs may hold or not (an earlier release of more
+  than it keeps, in an order that follows the addresses of NCBI's objects; probe `K/kb/i9b2/probe`
+  E1 and E3 under several allocator settings) and a subject whose title posts in the header cache's
+  slot of such a subject, and where NCBI faults: a query batch whose prefetch's loads look a taxid
+  up whose lookup reads a record of a `taxdb.btd` mapped as a null pointer (NCBI ends on a
+  segmentation fault, exit status 139, after the batch's `Error: (803.7)` posts; review 4; the one
+  rule of line DBID item pcnc's holder check, `TaxdbRun::load_faults`); LOSAT's
+  refusal, not rule 3, of what NCBI determines and LOSAT does not
+  model yet (line RG-KB item 9b-3, review 1 of 2026-11-28): a prefetch that may be off, a database
+  with parsed Seq-ids, a query batch whose prefetch's loads write a text of the
+  taxonomy database (in the load that looks a taxid up, after its header read and before its decode:
+  the texts of opening once per run, at its first such load, the offset error at a lookup of the
+  last entry's taxid that the volume's cache does not hold, or any lookup of it in a volume where
+  another taxid can take its cache slot, a file that throws; a later batch whose loads write none,
+  as in rows `db.tchar.*.h1.later.6t`, `h1.off.6t` and `h1.null.6t`, is written, and so is a batch whose
+  lookups read no record of an empty `taxdb.btd`, as in rows `db.tchar.*.h3t.null.6t` and `h3e.eq.6t`; reviews
+  2, 3 and 8), a query
+  batch whose reads also give NCBI's warning of a UTF8String header, and searches restricted by a
+  list or an OID mask; line RG-KB item 9b-2, Owner-delegated, standing instruction
+  2026-09-29, restated 2026-10-07; `OBJMGR_*` settings are no longer refused here since
+  `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` 1.37, which ignores them; numbered after
+  1.146 at the merge of dev bf3b6c2891 of 2026-12-03 that brought line RG item X7-2a-2's 1.146;
+  first 1.123, then 1.124 (dev brought 1.123), then 1.126 (dev brought RG-D2's 1.124 and 1.125, PR
+  #1660), then 1.127 (dev brought line RG item T4b-f's 1.126, PR #1690), then 1.137 (dev 5d360f851b
+  brought 1.127 to 1.136), then 1.138 (dev ffbb688c88 brought line RG item `d18once`'s 1.137), then
+  1.140 (dev 93af70b658 brought line RG item O-2's 1.138 and line RG-D2 item i64's 1.139), then
+  1.141 (dev 03a1144626 brought line RG item X-evalue-nan's 1.140), then 1.143 (dev e1c5731827 brought line PS item
+  PSP1's 1.142), then 1.144 (dev 1a5cc4843f brought line RG-F3 item O-4's 1.143), then 1.145 (dev 5c0cc204ff
+  brought line RG item T8t's 1.144), then 1.146 (dev 64294e4d36 brought line WQA item D51's 1.145), then 1.147 (dev bf3b6c2891 brought line RG item X7-2a-2's 1.146));
   1.150 2026-12-01 (approved exception 40 extended to the subject rows of a BLAST archive's
   Seq-aligns: `blast_formatter` reads a subject position past NCBI's `Int4` or `Uint4` and prints
   and writes it at its true value, where NCBI's reader throws its overflow exception, and a
@@ -1234,8 +1272,8 @@
   at 2^31 or past now ends at NCBI's negative int in `-outfmt` 6, 7 and 10, as in the other
   formats; every other position is read as NCBI reads it; the refusal of the length and the letters of a sequence of
   2^31 bases or more stays, also in `blast_formatter` where it reads them from the database; line RG-D2 item ls, its first step: the Owner's answers of 2026-11-30 20:55 JST
-  「Q-D2T-LONGSEQ=A」 and 23:20 JST 「Q-LS-OUT=A」; numbered after dev's 1.146 (line RG item X7-2a-2) and the 1.147, 1.148 and 1.149 of
-  line RG-KB item 9b-2, line RG item Q-BANK and line RG item T8m-MIX at the merge of dev bf3b6c2891; first 1.143, then 1.144,
+  「Q-D2T-LONGSEQ=A」 and 23:20 JST 「Q-LS-OUT=A」; numbered after dev's 1.147 (line RG-KB item 9b-2) and the 1.148 and 1.149 of
+  line RG item Q-BANK and line RG item T8m-MIX at the merge of dev 619c76a2a2; first 1.143, then 1.144,
   1.145, 1.146 and 1.147)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++b (E2g), on the
   NCBI BLAST+ 2.17.0 behaviours that the BLASTN inventory
@@ -6259,15 +6297,23 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   stops nor fails the batch and nothing is loaded for it (rows `db.ldo.bn.query.6`, `db.ldo.ps.query.6`,
   `db.ldo.*.drop.6`, `db.hr2.bp.zpA.qsh.6`).
 - A stored Seq-id with a byte outside ' ' to '~', and a stored title with such a byte in the
-  cases narrowed by version 1.120 (line RG-KB item 9(b), Owner-delegated: `psiblast`, `rpsblast`
-  and `rpstblastn`; a format other than `-outfmt` 8, 9, 11 and 12, or 8, 9 and 12 with
-  `PRE_FETCH_SEQS_LIMIT=2147483647`; a search restricted by a seqid, GI or taxid list, an alias
-  file with a list or an OID mask, or a volume with an OID mask type; a query batch whose headers
+  cases narrowed by versions 1.120 and 1.147 (line RG-KB items 9(b) and 9b-2, Owner-delegated:
+  `psiblast`, `rpsblast` and `rpstblastn`; `-outfmt` 0 to 5, 13 to 16 and 18, and more than one
+  format unless each writes the Seq-aligns as they are without the prefetch; with `-outfmt` 6, 7, 10, 17 and 20, or 8, 9 and 12 with
+  `PRE_FETCH_SEQS_LIMIT=2147483647`: rule 3, a subject whose blob NCBI's data source may hold or
+  not from an earlier batch, or whose header cache slot such a subject takes, and a query batch
+  whose prefetch's loads look a taxid up where NCBI faults (`taxdb.btd` mapped as a null pointer,
+  a taxid whose lookup reads a record of it); not modelled yet
+  (line RG-KB item 9b-3), a prefetch that may be off, a database with parsed Seq-ids, a query
+  batch whose prefetch's loads write a text of the taxonomy database, a search restricted
+  by a seqid, GI or taxid list, an alias
+  file with a list or an OID mask, or a volume with an OID mask type, and a query batch whose headers
   also give NCBI's warning of a UTF8String; except a query batch that ends at a header NCBI cannot
   read, which writes NCBI's `Error: (803.7)` messages for the titles read before it, then NCBI's
   error, in any format of all eight search programs): NCBI prints `#` and an error message each
   time it reads the definition line. Otherwise BLASTN, BLASTP, BLASTX, TBLASTN and TBLASTX write
-  NCBI's output and `Error: (803.7)` messages.
+  NCBI's output and `Error: (803.7)` messages, of the Seq-aligns, of the prefetch's loads and of the
+  table rows that read the definition line.
 - psiblast and tblastn `-in_pssm` with `-subject` (version 1.45, line RG item D3-1,
   Owner-delegated, standing instruction 2026-09-29, restated 2026-10-07): a Seq-id twice in the
   PSSM query's entry whose `duplicate Bioseq id` message may spell a subject record's Seq-id (NCBI

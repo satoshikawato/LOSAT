@@ -1304,10 +1304,7 @@ impl ReportedSubjects {
             } else {
                 Vec::new()
             };
-            let order = walk
-                .as_ref()
-                .filter(|_| uncut)
-                .map(crate::report::db_subject::WalkIds::order);
+            let order = walk.filter(|_| uncut);
             database.taxdb.note_loaded_with(
                 batch,
                 || {

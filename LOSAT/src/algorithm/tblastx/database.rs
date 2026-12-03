@@ -751,7 +751,7 @@ pub(crate) fn batch_prefetch(
 /// its loads that NCBI's places answered with another sequence than the lookup's
 /// (`HitLoads::held_loads`), which the record takes instead of the subjects' own, and its `m_Ids`
 /// (`WalkIds`), which tells which of the batch's sequences registered a handle last (review 2 of
-/// line DBID hr2b, M-2, finding A; line DBID ord-hold's `WalkOrder`).
+/// line DBID hr2b, M-2, finding A; line DBID ord-hold's `WalkIds`).
 fn note_loaded(
     database: &TblastxDatabase,
     ordered: &[TblastxHsp],
@@ -760,7 +760,7 @@ fn note_loaded(
     (format, rows): (shared::PrefetchFormat, SubjectFetch),
     (held, walk): (
         &[&crate::report::db_subject::HeldLoad],
-        Option<&crate::report::db_subject::WalkIds>,
+        Option<crate::report::db_subject::WalkIds>,
     ),
 ) {
     if database.parsed_seqids() {
@@ -780,7 +780,7 @@ fn note_loaded(
                 )
                 .map(|(_, subject)| subject)
             },
-            (held, walk.map(crate::report::db_subject::WalkIds::order)),
+            (held, walk),
         );
     }
 }
@@ -1368,10 +1368,11 @@ pub(crate) fn reported_subjects(
             (base, 0..queries),
             titles,
             (format, rows),
-            (&loads.held_loads(0..queries), walk.as_ref()),
+            (&loads.held_loads(0..queries), walk),
         );
+    } else {
+        drop(walk);
     }
-    drop(walk);
     // How the scopes of the queries that report each subject find a query for it (by ordinal id;
     // `SeenFrom::scope_finds`).
     let seen_all: std::collections::HashMap<u32, crate::report::query_bioseq::ScopeFinds> =

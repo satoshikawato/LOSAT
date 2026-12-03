@@ -6680,14 +6680,14 @@ pub(crate) struct TaxdbRun {
 /// with parsed Seq-ids, with the batch's loads `held` that NCBI's places answered with another
 /// sequence ([`TaxdbRun::note_loaded_with`]; `ScopeRecord::note_with`), none where it has neither,
 /// and the order of the walk of the batch's loads where one ran (`order`,
-/// `report::db_subject::WalkOrder`); the one producer of a record's notes of batches.
+/// `report::db_subject::WalkIds`); the one producer of a record's notes of batches.
 fn note_batch<'s>(
     record: &mut crate::report::db_subject::ScopeRecord,
     batch: usize,
     subjects: impl IntoIterator<Item = PrefetchSubject<'s>>,
     (held, order): (
         &[&crate::report::db_subject::HeldLoad],
-        Option<crate::report::db_subject::WalkOrder<'_>>,
+        Option<crate::report::db_subject::WalkIds>,
     ),
 ) {
     let parsed: Vec<&crate::report::db_subject::ParsedSubject> = subjects
@@ -8184,7 +8184,8 @@ impl TaxdbRun {
     /// the lookup with another sequence than its (`held`, the walk's
     /// `report::db_subject::HitLoads::held_loads`), which the record takes instead of those
     /// subjects' own (`ScopeRecord::note_with`; review 1 of line DBID hr-3, H1), and the order of
-    /// the walk of the batch's loads (`order`: `report::db_subject::WalkIds::order`), which tells
+    /// the walk of the batch's loads (`order`: `report::db_subject::WalkIds`, consumed here so its
+    /// tables are freed before the note allocates), which tells
     /// which of the batch's sequences registered a handle last (line DBID ord-hold).
     pub(crate) fn note_loaded_with<'s, I>(
         &self,
@@ -8192,7 +8193,7 @@ impl TaxdbRun {
         subjects: impl FnOnce() -> I,
         (held, order): (
             &[&crate::report::db_subject::HeldLoad],
-            Option<crate::report::db_subject::WalkOrder<'_>>,
+            Option<crate::report::db_subject::WalkIds>,
         ),
     ) where
         I: IntoIterator<Item = PrefetchSubject<'s>>,
@@ -11099,7 +11100,7 @@ pub(crate) fn batch_prefetch_reading<'s, 'b>(
 /// `TaxdbRun::note_loaded`): NCBI's batch loop resets the scope after each batch, so the
 /// prefetch never finds the batch before's places (only outfmt 5's run keeps one scope), and the
 /// walk's order of the batch's loads is the one that the record of the batch takes (line DBID
-/// ord-hold, `report::db_subject::WalkOrder`).
+/// ord-hold, `report::db_subject::WalkIds`).
 pub(crate) fn walk_prefetch<'s>(
     taxdb: &TaxdbRun,
     run: &crate::report::db_subject::RunLoads,

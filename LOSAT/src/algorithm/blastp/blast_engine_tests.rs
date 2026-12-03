@@ -2664,6 +2664,47 @@ fn a_negative_window_is_refused_by_psiblast_and_rpsblast_only() {
     }
 }
 
+// psiblast `-phi_pattern` with `-num_iterations` other than 1 and `-use_sw_tback` (item PS8b):
+// `validate_requested_blastp_support` (and `check_options`) refuses with its own text without
+// panicking in a build with debug assertions, while `-num_iterations 1` is accepted.
+#[test]
+fn phi_later_rounds_with_use_sw_tback_are_refused_without_panicking() {
+    let parse_psi = |iterations: &str| match crate::cli::try_parse_from([
+        "losat",
+        "psiblast",
+        "-db",
+        "db",
+        "-phi_pattern",
+        "tests/fixtures/phi/ploop.pat",
+        "-num_iterations",
+        iterations,
+        "-use_sw_tback",
+    ])
+    .expect("psiblast args")
+    .command
+    {
+        crate::cli::Commands::Psiblast(args) => args.into_blastp_args().expect("blastp args"),
+        command => panic!("unexpected command: {command:?}"),
+    };
+    let expected = crate::algorithm::phi_search::pattern::phi_later_sw_refusal("PSIBLAST");
+    for iterations in ["2", "0"] {
+        let args = parse_psi(iterations);
+        let resolved = args.resolve_without_files().expect("resolved");
+        let error = validate_requested_blastp_support(&resolved).unwrap_err();
+        assert_eq!(error.to_string(), expected, "iterations={iterations}");
+        let check_err = check_options(&args).unwrap_err();
+        assert_eq!(
+            check_err.to_string(),
+            expected,
+            "check_options={iterations}"
+        );
+    }
+    let one = parse_psi("1");
+    let resolved = one.resolve_without_files().expect("resolved");
+    validate_requested_blastp_support(&resolved).expect("one round runs");
+    check_options(&one).expect("check_options one round");
+}
+
 // EXPERIMENT (LOSAT_X_BPQBLOCK): a database search without the Gumbel block (`-searchsp`,
 // `OLD_FSC`) keeps its block plan where the setup counts its sequences, and has none where the
 // count is 0 (`call_setup::setup_count_refused`): that search refuses in the call of all

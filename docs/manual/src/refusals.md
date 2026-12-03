@@ -226,6 +226,7 @@ For rare and pathological inputs (where NCBI BLAST+ crashes, loops, overflows, o
 | Option or value | What happens |
 | :--- | :--- |
 | `-phi_pattern` with two or more queries and `-num_iterations` other than 1 | Refused at the second query, after the first query's reports. NCBI crashes at the second query; it has written the first query's reports before, except what its output buffer still holds (with `-outfmt` 0, 5 and 18 and in the `-out_ascii_pssm` file, their end). |
+| `-phi_pattern` with `-num_iterations` other than 1 and `-use_sw_tback` | Refused before the search (after the prolog of `-outfmt` 0 to 4). The rounds after PHI-BLAST's round 1 with `-use_sw_tback` are not yet checked against NCBI BLAST+; `-num_iterations 1` runs without Smith-Waterman traceback, as in NCBI BLAST+. |
 | `-phi_pattern` with `-outfmt` 8, 9 or 12 | NCBI's own error (exit status 3) where an alignment is found, and no output otherwise. |
 | `-phi_pattern`: the order of these refusals | NCBI's own errors come first: a pattern that NCBI rejects, a query without the pattern, a last query record without letters, and with `-outfmt 11` NCBI's error archive. With a matrix and gap costs that have no pattern statistics, LOSAT gives NCBI's answer (its message and no hits), in one round whatever `-num_iterations` says; with `-outfmt 18`, where NCBI's report stops with a null pointer exception, LOSAT refuses there. |
 | A `-phi_pattern` pattern with an unterminated `(`, `{` or `x(` | Refused. NCBI reads past the end of the pattern and crashes. |

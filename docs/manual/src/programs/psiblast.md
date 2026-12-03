@@ -112,7 +112,7 @@ Not yet supported:
 - `-outfmt` 13 to 16 with FASTA queries and `-db`, where the database holds the id of a query (`lcl|Query_1`, or the id that `-parse_deflines` reads): NCBI shows that database sequence in the query's report.
 - `-outfmt` 13 to 16 with FASTA queries, `-db` and `-parse_deflines`, where the next query of another Seq-id has an id by which NCBI's scope finds the query before it (the same accession and version under another type, such as `gb|AB000001.1|` and `ref|AB000001.1|`): NCBI shows the next query in the earlier query's report.
 - `-outfmt` 13 to 16 with `-db` and a damaged taxonomy database on the search path whose lookups write messages (such as `Offset error at end of taxdb file.`) or fail: refused before the search, because NCBI writes those messages when it makes a query's report.
-- With `-phi_pattern`: two or more queries with more than one round (NCBI BLAST+ crashes). NCBI's own errors come before these refusals.
+- With `-phi_pattern`: `-use_sw_tback` with `-num_iterations` other than 1 (the rounds after PHI-BLAST's round 1 are not yet checked against NCBI BLAST+; `-num_iterations 1` runs), and two or more queries with more than one round (NCBI BLAST+ crashes). NCBI's own errors come before these refusals.
 
 Also refused:
 

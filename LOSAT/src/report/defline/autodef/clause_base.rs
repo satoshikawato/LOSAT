@@ -1815,7 +1815,10 @@ impl ClauseArena {
         if let Some(pos) = find_bytes_from(iv, b"gene", 0) {
             if iv.len() == pos + 4 || iv[pos + 4] != b's' {
                 if pos + 5 > iv.len() {
-                    return Err(AutoDefError::OutOfRange);
+                    return Err(AutoDefError::OutOfRange {
+                        pos: pos + 5,
+                        size: iv.len(),
+                    });
                 }
                 let mut replaced = Vec::with_capacity(1 + (iv.len() - (pos + 5)));
                 replaced.push(b's');

@@ -4,7 +4,10 @@
 
 use super::clause_base::{get_misc_rna_elements, get_trna_intergenic_spacer_clause_phrases};
 use super::feature_label::{feat_subtype, trna_aa_product};
-use super::loc::{compare_seq_locs, AutoDefInterval, AutoDefLoc, LocCompare};
+use super::loc::{
+    compare_seq_locs, merge_sorted_locs, share_interval, AutoDefInterval, AutoDefLoc, EmbeddingInt,
+    EmbeddingLoc, LocCompare, LocFuzz, FUZZ_LIM_LT, STRAND_MINUS, STRAND_PLUS, STRAND_UNKNOWN,
+};
 use super::mod_combo::{omod, subsrc, AutoDefModifierCombo};
 use super::options::{AutoDefOptions, FeatureListType, HivRule, MiscFeatRule};
 use super::{
@@ -42,16 +45,10 @@ fn fields_field(label: &[u8], fields: Vec<AutoDefUserField>) -> AutoDefUserField
 }
 
 fn single_loc(from: u32, to: u32, minus: bool, p5: bool, p3: bool) -> AutoDefLoc {
-    AutoDefLoc {
-        intervals: vec![AutoDefInterval {
-            bio_key: 0,
-            from,
-            to,
-            strand: if minus { 2 } else { 1 },
-        }],
-        partial5: p5,
-        partial3: p3,
-    }
+    let mut loc = AutoDefLoc::single(0, from, to, if minus { 2 } else { 1 });
+    loc.partial5 = p5;
+    loc.partial3 = p3;
+    loc
 }
 
 fn make_base_input(
@@ -142,7 +139,7 @@ fn mod_combo_hiv_and_influenza_and_modifiers() {
         ..AutoDefBioSource::default()
     };
     assert_eq!(
-        combo.get_source_description_string(&hiv),
+        combo.get_source_description_string(&hiv).unwrap(),
         b"HIV-1 clone c1 from USA"
     );
 
@@ -154,7 +151,7 @@ fn mod_combo_hiv_and_influenza_and_modifiers() {
     };
     let flu_combo = AutoDefModifierCombo::from_options(&AutoDefOptions::default());
     assert_eq!(
-        flu_combo.get_source_description_string(&flu),
+        flu_combo.get_source_description_string(&flu).unwrap(),
         b"Influenza A virus segment 4"
     );
 }
@@ -206,6 +203,7 @@ fn generate_complete_genome_and_cds_clauses() {
 fn generate_empty_taxname_and_biomol_sequence() {
     let mut inp = make_base_input(b"", 300, vec![str_field(b"FeatureListType", b"Sequence")]);
     inp.molinfo_biomols = vec![mol_info::BIOMOL_MRNA];
+    inp.first_molinfo_biomol = Some(mol_info::BIOMOL_MRNA);
     assert_eq!(generate_autodef_title(&inp).unwrap(), b" mRNA sequence.");
 }
 
@@ -280,5 +278,183 @@ fn loc_comparison_and_misc_rna_helpers() {
     assert_eq!(
         phrases,
         vec![b"tRNA-Leu-tRNA-Phe intergenic spacer".to_vec()]
+    );
+}
+
+#[test]
+fn share_interval_checks_embedding_seq_loc_equality() {
+    let mut plain = single_loc(10, 50, false, false, false);
+    let mut with_fuzz = single_loc(10, 50, false, true, false);
+    with_fuzz.intervals[0].fuzz_from = Some(LocFuzz::Lim(FUZZ_LIM_LT));
+    with_fuzz.embeddings = vec![EmbeddingLoc::Int(EmbeddingInt {
+        bio_key: 0,
+        from: 10,
+        to: 50,
+        strand: STRAND_PLUS,
+        fuzz_from: Some(LocFuzz::Lim(FUZZ_LIM_LT)),
+        fuzz_to: None,
+    })];
+    assert!(!share_interval(&plain, &with_fuzz));
+
+    let packed = AutoDefLoc {
+        intervals: vec![
+            AutoDefInterval {
+                bio_key: 0,
+                from: 10,
+                to: 50,
+                strand: STRAND_PLUS,
+                fuzz_from: None,
+                fuzz_to: None,
+            },
+            AutoDefInterval {
+                bio_key: 0,
+                from: 60,
+                to: 80,
+                strand: STRAND_PLUS,
+                fuzz_from: None,
+                fuzz_to: None,
+            },
+        ],
+        embeddings: vec![EmbeddingLoc::PackedInt(vec![
+            EmbeddingInt {
+                bio_key: 0,
+                from: 10,
+                to: 50,
+                strand: STRAND_PLUS,
+                fuzz_from: None,
+                fuzz_to: None,
+            },
+            EmbeddingInt {
+                bio_key: 0,
+                from: 60,
+                to: 80,
+                strand: STRAND_PLUS,
+                fuzz_from: None,
+                fuzz_to: None,
+            },
+        ])],
+        partial5: false,
+        partial3: false,
+    };
+    assert!(!share_interval(&plain, &packed));
+    plain.embeddings = packed.embeddings.clone();
+    assert!(share_interval(&plain, &packed));
+}
+
+#[test]
+fn merge_sorted_locs_groups_by_reverse_and_keeps_len1_point() {
+    let plus = AutoDefLoc::single(0, 20, 20, STRAND_UNKNOWN);
+    let minus = AutoDefLoc::single(0, 5, 15, STRAND_MINUS);
+    let merged = merge_sorted_locs(&[minus, plus], false, false);
+    assert_eq!(merged.intervals.len(), 2);
+    assert_eq!(merged.intervals[0].from, 20);
+    assert_eq!(merged.intervals[0].to, 20);
+    assert_eq!(merged.intervals[0].strand, STRAND_UNKNOWN);
+    assert!(matches!(
+        merged.embeddings[0],
+        EmbeddingLoc::Pnt { point: 20, .. }
+    ));
+    assert_eq!(merged.intervals[1].from, 5);
+    assert_eq!(merged.intervals[1].to, 15);
+    assert_eq!(merged.intervals[1].strand, STRAND_MINUS);
+}
+
+#[test]
+fn source_without_taxname_and_empty_modifier_and_first_biomol() {
+    let combo = AutoDefModifierCombo::from_options(&AutoDefOptions {
+        subsources: vec![subsrc::CLONE],
+        ..AutoDefOptions::default()
+    });
+    let no_tax = AutoDefBioSource::default();
+    assert_eq!(
+        combo.get_source_description_string(&no_tax),
+        Err(AutoDefError::TaxnameUnset)
+    );
+
+    let empty_mod = AutoDefBioSource {
+        has_taxname: true,
+        taxname: b"Homo sapiens".to_vec(),
+        subsources: vec![(subsrc::CLONE, Vec::new())],
+        ..AutoDefBioSource::default()
+    };
+    assert_eq!(
+        combo.get_source_description_string(&empty_mod).unwrap(),
+        b"Homo sapiens"
+    );
+
+    let mut inp = make_base_input(
+        b"Homo sapiens",
+        300,
+        vec![str_field(b"FeatureListType", b"Sequence")],
+    );
+    inp.molinfo_biomols = vec![mol_info::BIOMOL_GENOMIC, mol_info::BIOMOL_MRNA];
+    inp.first_molinfo_biomol = Some(mol_info::BIOMOL_GENOMIC);
+    assert_eq!(
+        generate_autodef_title(&inp).unwrap(),
+        b"Homo sapiens genomic sequence."
+    );
+}
+
+#[test]
+fn pseudo_cds_blank_comment_and_pluralize_out_of_range() {
+    let mut inp = make_base_input(b"Escherichia coli", 300, Vec::new());
+    let cds = AutoDefFeature {
+        subtype: feat_subtype::CDREGION,
+        mapped_loc: single_loc(0, 299, false, false, false),
+        pseudo: true,
+        comment: Some(b"   ".to_vec()),
+        cds_prot_label: Some(b"ignored".to_vec()),
+        cds_best_prot_label: Some(b"ignored".to_vec()),
+        type_label: b"CDS".to_vec(),
+        ..AutoDefFeature::default()
+    };
+    inp.own_feats = vec![cds.clone()];
+    inp.master_feats = vec![cds];
+    assert_eq!(
+        generate_autodef_title(&inp).unwrap(),
+        b"Escherichia coli pseudogene, complete sequence."
+    );
+
+    let mut oor = make_base_input(
+        b"Escherichia coli",
+        500,
+        vec![
+            bool_field(b"KeepMobileElements", true),
+            bool_field(b"KeepExons", true),
+        ],
+    );
+    let make_feat =
+        |subtype: u8, from: u32, to: u32, key: &[u8], val: &[u8], label: &[u8]| AutoDefFeature {
+            subtype,
+            mapped_loc: single_loc(from, to, false, false, false),
+            quals: vec![(key.to_vec(), val.to_vec())],
+            type_label: label.to_vec(),
+            ..AutoDefFeature::default()
+        };
+    let feats = vec![
+        make_feat(
+            feat_subtype::MOBILE_ELEMENT,
+            0,
+            49,
+            b"mobile_element_type",
+            b"transposon:Tn1",
+            b"[mobile_element]",
+        ),
+        make_feat(feat_subtype::EXON, 10, 39, b"number", b"gene", b"exon"),
+        make_feat(
+            feat_subtype::MOBILE_ELEMENT,
+            60,
+            109,
+            b"mobile_element_type",
+            b"transposon:Tn2",
+            b"[mobile_element]",
+        ),
+        make_feat(feat_subtype::EXON, 70, 99, b"number", b"gene", b"exon"),
+    ];
+    oor.own_feats = feats.clone();
+    oor.master_feats = feats;
+    assert_eq!(
+        generate_autodef_title(&oor),
+        Err(AutoDefError::OutOfRange { pos: 10, size: 9 })
     );
 }

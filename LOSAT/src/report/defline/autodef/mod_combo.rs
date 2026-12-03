@@ -10,7 +10,7 @@ use crate::report::defline::html::{contains_bytes, contains_nocase, find_bytes_f
 use super::truncate_spaces_both;
 
 use super::options::{orgmod_subtype_name, AutoDefOptions, HivRule};
-use super::AutoDefBioSource;
+use super::{AutoDefBioSource, AutoDefError};
 
 /// `CBioSource::eOrigin_mut`.
 const ORIGIN_MUT: i32 = 3;
@@ -175,7 +175,13 @@ impl AutoDefModifierCombo {
     /// `CAutoDefModifierCombo::GetSourceDescriptionString`.
     ///
     /// NCBI reference (598d8ae6): c++/src/objmgr/util/autodef_mod_combo.cpp:782-910
-    pub(crate) fn get_source_description_string(&self, bsrc: &AutoDefBioSource) -> Vec<u8> {
+    pub(crate) fn get_source_description_string(
+        &self,
+        bsrc: &AutoDefBioSource,
+    ) -> Result<Vec<u8>, AutoDefError> {
+        if !bsrc.has_taxname {
+            return Err(AutoDefError::TaxnameUnset);
+        }
         let mut desc = bsrc.taxname.clone();
         self.clean_up_tax_name(&mut desc);
 
@@ -275,7 +281,7 @@ impl AutoDefModifierCombo {
         }
 
         add_minicircle(&mut desc, bsrc);
-        desc
+        Ok(desc)
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/util/autodef_mod_combo.cpp:295-310
@@ -470,8 +476,14 @@ pub(crate) fn is_modifier_in_string(
     ignore_at_end: bool,
 ) -> bool {
     loop {
-        let Some(pos) = find_bytes_from(find_in, find_this, 0) else {
-            return false;
+        // NCBI reference (598d8ae6): c++/src/objmgr/util/autodef_mod_combo.cpp:382-412
+        let pos = if find_this.is_empty() {
+            0
+        } else {
+            let Some(p) = find_bytes_from(find_in, find_this, 0) else {
+                return false;
+            };
+            p
         };
         let end = pos + find_this.len();
         let before_ok = pos == 0 || matches!(find_in[pos - 1], b'(' | b' ');

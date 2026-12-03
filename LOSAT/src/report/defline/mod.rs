@@ -464,7 +464,7 @@ fn build_main_title_before_decoding<'a>(
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3974-3991
-    if main_title.is_empty() && inp.is_na && !inp.is_tls && !inp.is_nz {
+    if inp.has_autodef && main_title.is_empty() && inp.is_na && !inp.is_tls && !inp.is_nz {
         if let Some(title) = feats.and_then(DeflineFeatures::autodef_title) {
             main_title = Cow::Owned(title);
             trim_end_of(&mut main_title, b".,;~ ");

@@ -43,7 +43,10 @@ pub(crate) enum AutoDefError {
     ObjectIdUnset,
     /// `std::out_of_range` in `PluralizeInterval` when `"gene"` sits at the very end of the
     /// interval (`autodef_feature_clause_base.cpp:665`).
-    OutOfRange,
+    OutOfRange { pos: usize, size: usize },
+    /// `COrg_ref::GetTaxname()` called on a `BioSource` whose `Org-ref.taxname` is unset
+    /// (`autodef_mod_combo.cpp:791`).
+    TaxnameUnset,
 }
 
 /// Label of an ASN.1 `User-field`.
@@ -193,6 +196,8 @@ pub(crate) struct AutoDefBioseqInput {
     pub(crate) first_source: Option<AutoDefBioSource>,
     /// All `MolInfo` biomol values (set ones) in `CSeqdesc_CI` order for `e_Molinfo`.
     pub(crate) molinfo_biomols: Vec<i32>,
+    /// First `MolInfo` biomol (if set) on the first `MolInfo` descriptor.
+    pub(crate) first_molinfo_biomol: Option<i32>,
     /// First `MolInfo` tech (if set) on the first `MolInfo` descriptor.
     pub(crate) first_molinfo_tech: Option<i32>,
     /// First `GB-block` descriptor's keywords, if any `GB-block` exists.
@@ -227,7 +232,7 @@ pub(crate) fn generate_autodef_title(input: &AutoDefBioseqInput) -> Result<Vec<u
     let mut org_desc = b"Unknown organism".to_vec();
     let mut genome_val = 0i32;
     if let Some(bsrc) = input.first_source.as_ref() {
-        org_desc = mod_combo.get_source_description_string(bsrc);
+        org_desc = mod_combo.get_source_description_string(bsrc)?;
         if let Some(g) = bsrc.genome {
             genome_val = g;
         }
@@ -357,7 +362,7 @@ fn get_one_non_feature_clause(
         clauses.push(b' ');
         clauses.extend_from_slice(organelle);
     } else if opts.feature_list_type == FeatureListType::Sequence {
-        if let Some(&first_bm) = input.molinfo_biomols.first() {
+        if let Some(first_bm) = input.first_molinfo_biomol {
             let bm = if first_bm == mol_info::BIOMOL_MRNA {
                 &b"mRNA"[..]
             } else {

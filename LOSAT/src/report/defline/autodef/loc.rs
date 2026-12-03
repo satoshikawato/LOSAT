@@ -7,11 +7,75 @@
 
 use std::collections::BTreeMap;
 
+use crate::writedb::mask_data::range_set::{
+    combine_default_strand, merge_and_sort_ranges, Range, RangeMergeKind,
+};
+
 /// `ENa_strand` constants.
 pub(crate) const STRAND_UNKNOWN: i32 = 0;
 pub(crate) const STRAND_PLUS: i32 = 1;
 pub(crate) const STRAND_MINUS: i32 = 2;
+pub(crate) const STRAND_BOTH_REV: i32 = 4;
 pub(crate) const STRAND_OTHER: i32 = 255;
+
+/// `Int-fuzz` lim values.
+pub(crate) const FUZZ_LIM_UNK: i32 = 0;
+pub(crate) const FUZZ_LIM_GT: i32 = 1;
+pub(crate) const FUZZ_LIM_LT: i32 = 2;
+pub(crate) const FUZZ_LIM_TR: i32 = 3;
+pub(crate) const FUZZ_LIM_TL: i32 = 4;
+
+fn is_reverse(strand: i32) -> bool {
+    matches!(strand, STRAND_MINUS | STRAND_BOTH_REV)
+}
+
+/// Exact ASN.1 `Int-fuzz` value for `CSeq_loc::Equals` and `TRangeWithFuzz` merging.
+///
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:4108-4230
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum LocFuzz {
+    Pm(i64),
+    Range { max: i64, min: i64 },
+    Pct(i64),
+    Lim(i32),
+    Alt(Vec<i64>),
+}
+
+/// One interval inside an `EmbeddingLoc::PackedInt`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct EmbeddingInt {
+    pub(crate) bio_key: u32,
+    pub(crate) from: u32,
+    pub(crate) to: u32,
+    pub(crate) strand: i32,
+    pub(crate) fuzz_from: Option<LocFuzz>,
+    pub(crate) fuzz_to: Option<LocFuzz>,
+}
+
+/// One embedding `CSeq_loc` yielded by `CSeq_loc_CI::GetEmbeddingSeq_loc()` for `ShareInterval`.
+///
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:1455-1510
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/autodef_feature_clause_base.cpp:842-852
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum EmbeddingLoc {
+    Whole {
+        bio_key: u32,
+    },
+    Int(EmbeddingInt),
+    Pnt {
+        bio_key: u32,
+        point: u32,
+        strand: i32,
+        fuzz: Option<LocFuzz>,
+    },
+    PackedInt(Vec<EmbeddingInt>),
+    PackedPnt {
+        bio_key: u32,
+        points: Vec<u32>,
+        strand: i32,
+        fuzz: Option<LocFuzz>,
+    },
+}
 
 /// `sequence::ECompare`.
 ///
@@ -33,12 +97,17 @@ pub(crate) struct AutoDefInterval {
     pub(crate) from: u32,
     pub(crate) to: u32,
     pub(crate) strand: i32,
+    pub(crate) fuzz_from: Option<LocFuzz>,
+    pub(crate) fuzz_to: Option<LocFuzz>,
 }
 
-/// Compact `CSeq_loc` model holding intervals, partialness flags, and strand summary.
+/// Compact `CSeq_loc` model holding intervals, embedding `CSeq_loc`s, partialness flags, and
+/// strand summary.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct AutoDefLoc {
     pub(crate) intervals: Vec<AutoDefInterval>,
+    /// Embedding `CSeq_loc`s visited by `CSeq_loc_CI` (`eEmpty_Skip`) for `ShareInterval`.
+    pub(crate) embeddings: Vec<EmbeddingLoc>,
     pub(crate) partial5: bool,
     pub(crate) partial3: bool,
 }
@@ -51,7 +120,17 @@ impl AutoDefLoc {
                 from,
                 to,
                 strand,
+                fuzz_from: None,
+                fuzz_to: None,
             }],
+            embeddings: vec![EmbeddingLoc::Int(EmbeddingInt {
+                bio_key,
+                from,
+                to,
+                strand,
+                fuzz_from: None,
+                fuzz_to: None,
+            })],
             partial5: false,
             partial3: false,
         }
@@ -101,7 +180,7 @@ impl AutoDefLoc {
     /// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:540-620
     pub(crate) fn bio_start(&self) -> Option<u32> {
         let first = self.intervals.first()?;
-        if first.strand == STRAND_MINUS {
+        if is_reverse(first.strand) {
             Some(first.to)
         } else {
             Some(first.from)
@@ -113,7 +192,7 @@ impl AutoDefLoc {
     /// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:622-705
     pub(crate) fn bio_stop(&self) -> Option<u32> {
         let last = self.intervals.last()?;
-        if last.strand == STRAND_MINUS {
+        if is_reverse(last.strand) {
             Some(last.from)
         } else {
             Some(last.to)
@@ -149,8 +228,69 @@ impl AutoDefLoc {
             p3 |= other.partial3;
         }
         *self = merge_sorted_locs(self, other, merge_all);
-        self.partial5 = p5;
-        self.partial3 = p3;
+        self.set_partial_start_bio(p5);
+        self.set_partial_stop_bio(p3);
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:3280-3343
+    fn set_partial_start_bio(&mut self, val: bool) {
+        self.partial5 = val;
+        if let Some(iv) = self.intervals.first_mut() {
+            set_interval_partial_end(&mut iv.fuzz_from, &mut iv.fuzz_to, iv.strand, false, val);
+        }
+        if let Some(emb) = self.embeddings.first_mut() {
+            set_embedding_partial_end(emb, false, val);
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:3310-3343
+    fn set_partial_stop_bio(&mut self, val: bool) {
+        self.partial3 = val;
+        if let Some(iv) = self.intervals.last_mut() {
+            set_interval_partial_end(&mut iv.fuzz_from, &mut iv.fuzz_to, iv.strand, true, val);
+        }
+        if let Some(emb) = self.embeddings.last_mut() {
+            set_embedding_partial_end(emb, true, val);
+        }
+    }
+}
+
+fn set_fuzz_lim(slot: &mut Option<LocFuzz>, lim: i32, val: bool) {
+    let cur = matches!(slot, Some(LocFuzz::Lim(l)) if *l == lim);
+    if cur != val {
+        *slot = val.then_some(LocFuzz::Lim(lim));
+    }
+}
+
+fn set_interval_partial_end(
+    fuzz_from: &mut Option<LocFuzz>,
+    fuzz_to: &mut Option<LocFuzz>,
+    strand: i32,
+    is_stop: bool,
+    val: bool,
+) {
+    let (slot, lim) = if is_reverse(strand) ^ is_stop {
+        (fuzz_to, FUZZ_LIM_GT)
+    } else {
+        (fuzz_from, FUZZ_LIM_LT)
+    };
+    set_fuzz_lim(slot, lim, val);
+}
+
+fn set_embedding_partial_end(emb: &mut EmbeddingLoc, is_stop: bool, val: bool) {
+    match emb {
+        EmbeddingLoc::Int(iv) => {
+            set_interval_partial_end(&mut iv.fuzz_from, &mut iv.fuzz_to, iv.strand, is_stop, val);
+        }
+        EmbeddingLoc::Pnt { strand, fuzz, .. } => {
+            let lim = if is_reverse(*strand) ^ is_stop {
+                FUZZ_LIM_GT
+            } else {
+                FUZZ_LIM_LT
+            };
+            set_fuzz_lim(fuzz, lim, val);
+        }
+        _ => {}
     }
 }
 
@@ -249,63 +389,209 @@ fn to_range_info_map(loc: &AutoDefLoc) -> BTreeMap<u32, Vec<(u64, u64)>> {
     map
 }
 
-/// Sorts and merges two locations (`Seq_loc_Add` with overlapping or touching merge).
+/// Sorts and merges two locations (`Seq_loc_Add` with `fSort` and `fMerge_Overlapping` or
+/// `fMerge_All`), reusing `range_set::merge_and_sort_ranges` (`x_MergeAndSort`).
 ///
-/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:5060-5084
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:4108-4230,4333-4493,4546-4594,4640-4693,5060-5084
 pub(crate) fn merge_sorted_locs(
     loc1: &AutoDefLoc,
     loc2: &AutoDefLoc,
     merge_all: bool,
 ) -> AutoDefLoc {
-    let mut all: Vec<AutoDefInterval> =
-        Vec::with_capacity(loc1.intervals.len() + loc2.intervals.len());
-    all.extend(loc1.intervals.iter().cloned());
-    all.extend(loc2.intervals.iter().cloned());
-    if all.is_empty() {
+    #[derive(Clone)]
+    struct FuzzData {
+        from: Option<LocFuzz>,
+        to: Option<LocFuzz>,
+        strand: i32,
+    }
+
+    let mut plus_map: BTreeMap<u32, Vec<(Range, FuzzData)>> = BTreeMap::new();
+    let mut minus_map: BTreeMap<u32, Vec<(Range, FuzzData)>> = BTreeMap::new();
+    let mut default_plus = STRAND_UNKNOWN;
+    let mut default_minus = STRAND_UNKNOWN;
+
+    for iv in loc1.intervals.iter().chain(loc2.intervals.iter()) {
+        let item = (
+            Range::new(iv.from, iv.to),
+            FuzzData {
+                from: iv.fuzz_from.clone(),
+                to: iv.fuzz_to.clone(),
+                strand: iv.strand,
+            },
+        );
+        if is_reverse(iv.strand) {
+            minus_map.entry(iv.bio_key).or_default().push(item);
+            combine_default_strand(&mut default_minus, iv.strand);
+        } else {
+            plus_map.entry(iv.bio_key).or_default().push(item);
+            combine_default_strand(&mut default_plus, iv.strand);
+        }
+    }
+
+    if plus_map.is_empty() && minus_map.is_empty() {
         return AutoDefLoc::default();
     }
-    let reverse = all.iter().all(|iv| iv.strand == STRAND_MINUS);
-    all.sort_by(|a, b| {
-        a.bio_key
-            .cmp(&b.bio_key)
-            .then_with(|| a.from.cmp(&b.from))
-            .then_with(|| a.to.cmp(&b.to))
-    });
-    let mut merged: Vec<AutoDefInterval> = Vec::with_capacity(all.len());
-    for iv in all {
-        if let Some(last) = merged.last_mut() {
-            if last.bio_key == iv.bio_key && last.strand == iv.strand {
-                let touching = if merge_all {
-                    u64::from(iv.from) <= u64::from(last.to) + 1
-                } else {
-                    iv.from <= last.to
-                };
-                if touching {
-                    if iv.to > last.to {
-                        last.to = iv.to;
+
+    let mut intervals = Vec::new();
+    let mut embeddings = Vec::new();
+    let mut emit = |map: BTreeMap<u32, Vec<(Range, FuzzData)>>, default_strand: i32, rev: bool| {
+        for (bio_key, mut items) in map {
+            let merged =
+                merge_and_sort_ranges(&mut items, rev, merge_all, |d1, old_rg, d2, rg2, kind| {
+                    match kind {
+                        RangeMergeKind::ContainedInFirst | RangeMergeKind::Overlapping => {
+                            let new_from = old_rg.from.min(rg2.from);
+                            let new_to = old_rg.to().max(rg2.to());
+                            if old_rg.from != new_from {
+                                d1.from = d2.from.clone();
+                            } else if old_rg.from == rg2.from {
+                                add_fuzz(&mut d1.from, d1.strand, &d2.from, d2.strand);
+                            }
+                            if old_rg.to() != new_to {
+                                d1.to = d2.to.clone();
+                            } else if old_rg.to() == rg2.to() {
+                                add_fuzz(&mut d1.to, d1.strand, &d2.to, d2.strand);
+                            }
+                        }
+                        RangeMergeKind::ContainedInSecond => {
+                            *d1 = d2.clone();
+                        }
+                        RangeMergeKind::AbuttingTo => {
+                            d1.to = d2.to.clone();
+                        }
+                        RangeMergeKind::AbuttingFrom => {
+                            d1.from = d2.from.clone();
+                        }
                     }
-                    continue;
+                });
+            for (rg, fuzz) in merged {
+                let from = rg.from;
+                let to = rg.to();
+                intervals.push(AutoDefInterval {
+                    bio_key,
+                    from,
+                    to,
+                    strand: default_strand,
+                    fuzz_from: fuzz.from.clone(),
+                    fuzz_to: fuzz.to.clone(),
+                });
+                // NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:4435-4491
+                if from == to && fuzz.from == fuzz.to {
+                    embeddings.push(EmbeddingLoc::Pnt {
+                        bio_key,
+                        point: from,
+                        strand: default_strand,
+                        fuzz: fuzz.from,
+                    });
+                } else {
+                    embeddings.push(EmbeddingLoc::Int(EmbeddingInt {
+                        bio_key,
+                        from,
+                        to,
+                        strand: default_strand,
+                        fuzz_from: fuzz.from,
+                        fuzz_to: fuzz.to,
+                    }));
                 }
             }
         }
-        merged.push(iv);
-    }
-    if reverse {
-        merged.reverse();
-    }
+    };
+    emit(plus_map, default_plus, false);
+    emit(minus_map, default_minus, true);
+
+    let partial5 = intervals
+        .first()
+        .is_some_and(|iv| interval_is_partial_end(iv, false));
+    let partial3 = intervals
+        .last()
+        .is_some_and(|iv| interval_is_partial_end(iv, true));
+
     AutoDefLoc {
-        intervals: merged,
-        partial5: false,
-        partial3: false,
+        intervals,
+        embeddings,
+        partial5,
+        partial3,
     }
 }
 
-/// `ShareInterval`: true if any constituent interval matches identically.
+fn interval_is_partial_end(iv: &AutoDefInterval, is_stop: bool) -> bool {
+    if is_reverse(iv.strand) ^ is_stop {
+        matches!(iv.fuzz_to, Some(LocFuzz::Lim(FUZZ_LIM_GT)))
+    } else {
+        matches!(iv.fuzz_from, Some(LocFuzz::Lim(FUZZ_LIM_LT)))
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:4108-4230
+fn add_fuzz(
+    dst: &mut Option<LocFuzz>,
+    dst_strand: i32,
+    other: &Option<LocFuzz>,
+    other_strand: i32,
+) {
+    let Some(ofz) = other else {
+        return;
+    };
+    let Some(fz) = dst else {
+        *dst = Some(ofz.clone());
+        return;
+    };
+    match (fz, ofz) {
+        (LocFuzz::Lim(this_lim), LocFuzz::Lim(other_lim)) => {
+            let this_rev = is_reverse(dst_strand);
+            let other_rev = is_reverse(other_strand);
+            let other_lt = *other_lim == FUZZ_LIM_LT
+                || (!other_rev && *other_lim == FUZZ_LIM_TL)
+                || (other_rev && *other_lim == FUZZ_LIM_TR);
+            let other_gt = *other_lim == FUZZ_LIM_GT
+                || (!other_rev && *other_lim == FUZZ_LIM_TR)
+                || (other_rev && *other_lim == FUZZ_LIM_TL);
+            let same = match *this_lim {
+                FUZZ_LIM_LT => other_lt,
+                FUZZ_LIM_GT => other_gt,
+                FUZZ_LIM_TL => (!this_rev && other_lt) || (this_rev && other_gt),
+                FUZZ_LIM_TR => (!this_rev && other_gt) || (this_rev && other_lt),
+                l => *other_lim == l,
+            };
+            if !same {
+                *this_lim = FUZZ_LIM_UNK;
+            }
+        }
+        (LocFuzz::Alt(v1), LocFuzz::Alt(v2)) => {
+            v1.extend_from_slice(v2);
+        }
+        (LocFuzz::Range { max: mx1, min: mn1 }, LocFuzz::Range { max: mx2, min: mn2 }) => {
+            if *mn1 > *mn2 {
+                *mn1 = *mn2;
+            }
+            if *mx1 < *mx2 {
+                *mx1 = *mx2;
+            }
+        }
+        (LocFuzz::Pm(a), LocFuzz::Pm(b)) => {
+            if *a < *b {
+                *a = *b;
+            }
+        }
+        (LocFuzz::Pct(a), LocFuzz::Pct(b)) => {
+            if *a < *b {
+                *a = *b;
+            }
+        }
+        _ => {
+            *dst = Some(LocFuzz::Lim(FUZZ_LIM_UNK));
+        }
+    }
+}
+
+/// `ShareInterval`: true if any embedding `CSeq_loc` of `loc1` equals any embedding `CSeq_loc`
+/// of `loc2` (`CSeq_loc_CI::GetEmbeddingSeq_loc` and `CSeq_loc::Equals`).
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/util/autodef_feature_clause_base.cpp:842-852
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:1455-1510
 pub(crate) fn share_interval(loc1: &AutoDefLoc, loc2: &AutoDefLoc) -> bool {
-    for a in &loc1.intervals {
-        for b in &loc2.intervals {
+    for a in &loc1.embeddings {
+        for b in &loc2.embeddings {
             if a == b {
                 return true;
             }

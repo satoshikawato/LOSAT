@@ -341,6 +341,8 @@ pub(crate) struct Indexed {
     ///
     /// NCBI reference (598d8ae6): c++/src/objmgr/bioseq_base_info.cpp:175-182
     pub(crate) phase_i: Option<(usize, bool)>,
+    /// Whether any descriptor in the indexed object carries an `AutodefOptions` `User-object`.
+    pub(crate) has_autodef: bool,
 }
 
 /// The object manager's step as the TSE `tse` joins the scope of `program` (the diagnostic
@@ -376,6 +378,7 @@ fn index_tse(
         muted: ix.muted,
         end,
         phase_i: ix.phase_i,
+        has_autodef: tse.has_autodef,
     })
 }
 
@@ -433,6 +436,7 @@ pub(crate) fn index_object(object: V<'_>, is_set: bool, muted: bool) -> Result<I
             muted,
             end: Some(End::NullPointer),
             phase_i: None,
+            has_autodef: false,
         });
     }
     index_tse("makeblastdb", &tse, true, muted)

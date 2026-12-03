@@ -1750,11 +1750,13 @@ impl ClauseArena {
                 return (p, true);
             }
         }
+        // NCBI reference (598d8ae6): c++/src/objmgr/util/autodef_feature_clause.cpp:657-670
         if st == feat_subtype::CDREGION && f.pseudo_is_set && f.comment.is_some() {
             let cm = f.comment.as_deref().unwrap_or(b"");
             if !is_blank(cm) {
                 return (comment_before_semicolon(f), true);
             }
+            return (Vec::new(), false);
         }
         if st == feat_subtype::TMRNA {
             return (b"tmRNA".to_vec(), true);

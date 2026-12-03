@@ -11,14 +11,15 @@
 use std::collections::HashMap;
 
 use super::asn_defline::{
-    as_choice, as_list, compare_sub_loc, extract_loc, idx_u32, is_reverse_strand, local_feat_id,
-    obj_id_str, CompactLoc, FeatObjId, IdRef, SeqIdInterner, TseFeatureIndex,
+    as_choice, as_list, compare_sub_loc, extract_loc, for_each_packed_point, idx_u32,
+    is_reverse_strand, local_feat_id, obj_id_str, reverse_strand, CompactLoc, FeatObjId, IdRef,
+    SegMapping, SeqIdInterner, TseFeatureIndex,
 };
 use crate::report::defline::autodef::feature_label::{
     feat_subtype, gene_ref_label, imp_key_to_subtype, prot_ref_label, trna_aa_product,
 };
 use crate::report::defline::autodef::loc::{
-    compare_seq_locs, AutoDefInterval, AutoDefLoc, LocCompare,
+    AutoDefInterval, AutoDefLoc, EmbeddingInt, EmbeddingLoc, LocFuzz,
 };
 use crate::report::defline::autodef::{
     AutoDefBioSource, AutoDefBioseqInput, AutoDefFeature, AutoDefGeneRef, AutoDefUserData,
@@ -66,12 +67,37 @@ struct RawLocInterval {
     to: u32,
     is_whole: bool,
     strand: i32,
+    fuzz_from: Option<LocFuzz>,
+    fuzz_to: Option<LocFuzz>,
 }
 
-/// Raw `Seq-loc` capturing `Int-fuzz` partialness for `CAutoDef`.
+/// One raw embedding `CSeq_loc` prior to resolving `IdRef` -> Bioseq key (`ShareInterval`).
+#[derive(Clone, Debug)]
+enum RawEmbeddingLoc {
+    Whole {
+        id: Option<IdRef>,
+    },
+    Int(RawLocInterval),
+    Pnt {
+        id: Option<IdRef>,
+        point: u32,
+        strand: i32,
+        fuzz: Option<LocFuzz>,
+    },
+    PackedInt(Vec<RawLocInterval>),
+    PackedPnt {
+        id: Option<IdRef>,
+        points: Vec<u32>,
+        strand: i32,
+        fuzz: Option<LocFuzz>,
+    },
+}
+
+/// Raw `Seq-loc` capturing `Int-fuzz` partialness and embedding locations for `CAutoDef`.
 #[derive(Clone, Debug, Default)]
 struct RawAutoDefLoc {
     intervals: Vec<RawLocInterval>,
+    embeddings: Vec<RawEmbeddingLoc>,
     partial5: bool,
     partial3: bool,
     is_null: bool,
@@ -99,6 +125,7 @@ struct RawAutoDefFeat {
     loc: CompactLoc,
     raw_loc: RawAutoDefLoc,
     product: Option<CompactLoc>,
+    has_product: bool,
     product_sort_id: Option<Vec<u8>>,
     comment: Option<Vec<u8>>,
     quals: Vec<(Vec<u8>, Vec<u8>)>,
@@ -124,6 +151,8 @@ pub(super) struct AutoDefTseData {
     set_annot_genes_cdss: Vec<usize>,
     bio_meta: Vec<AutoDefBioMeta>,
     feats: Vec<RawAutoDefFeat>,
+    /// Index in `feats` for each `GeneFeature` in `TseFeatureIndex::genes` (1-to-1 order).
+    gene_feat_indices: Vec<usize>,
     feats_by_bioseq: HashMap<usize, Vec<usize>>,
     prots_by_bioseq: HashMap<usize, Vec<usize>>,
     gene_by_feat_id: HashMap<FeatObjId, Vec<usize>>,
@@ -189,6 +218,10 @@ impl AutoDefTseData {
                     if matches!(raw.subtype, feat_subtype::GENE | feat_subtype::CDREGION) {
                         genes_plus_cdss += 1;
                     }
+                    let fi = self.feats.len();
+                    if raw.gene.is_some() {
+                        self.gene_feat_indices.push(fi);
+                    }
                     self.feats.push(raw);
                 }
             }
@@ -245,23 +278,6 @@ fn is_prot_subtype(st: u8) -> bool {
             | feat_subtype::TRANSIT_PEPTIDE_AA
             | feat_subtype::PROPEPTIDE_AA
     )
-}
-
-/// Returns whether a descriptor slice contains an `AutodefOptions` `User-object`
-/// (case-insensitive `type` string).
-///
-/// NCBI reference (598d8ae6): c++/src/objects/general/User_object.cpp:414-420
-pub(crate) fn descrs_have_autodef_options(descrs: &[Value]) -> bool {
-    descrs.iter().any(|desc| {
-        let Some((c, inner)) = as_choice(desc) else {
-            return false;
-        };
-        c == member::seqdesc::USER.index()
-            && inner
-                .member(member::user_object::TYPE.index())
-                .and_then(obj_id_str)
-                .is_some_and(|ty| ty.eq_ignore_ascii_case(b"AutodefOptions"))
-    })
 }
 
 /// Finds the first `AutodefOptions` `User-object` in `CSeqdesc_CI` order for `e_User`.
@@ -332,6 +348,7 @@ pub(super) fn build_autodef_bioseq_input(
     // Extract descriptors in CSeqdesc_CI order (bio_descr then ancestors).
     let mut first_source: Option<AutoDefBioSource> = None;
     let mut molinfo_biomols: Vec<i32> = Vec::new();
+    let mut first_molinfo_biomol: Option<i32> = None;
     let mut first_molinfo_tech: Option<i32> = None;
     let mut seen_molinfo = false;
     let mut first_gb_keywords: Option<Vec<Vec<u8>>> = None;
@@ -344,11 +361,17 @@ pub(super) fn build_autodef_bioseq_input(
                     first_source = Some(extract_biosource(inner));
                 }
             } else if c == member::seqdesc::MOLINFO.index() {
-                if let Some(Value::Enum(bm)) = inner.member(member::molinfo::BIOMOL.index()) {
-                    molinfo_biomols.push(*bm);
+                let bm = match inner.member(member::molinfo::BIOMOL.index()) {
+                    Some(Value::Enum(bm)) => Some(*bm),
+                    _ => None,
+                };
+                if let Some(bm) = bm {
+                    molinfo_biomols.push(bm);
                 }
+                // NCBI reference (598d8ae6): c++/src/objmgr/util/autodef.cpp:953-960
                 if !seen_molinfo {
                     seen_molinfo = true;
+                    first_molinfo_biomol = bm;
                     if let Some(Value::Enum(t)) = inner.member(member::molinfo::TECH.index()) {
                         first_molinfo_tech = Some(*t);
                     }
@@ -395,6 +418,7 @@ pub(super) fn build_autodef_bioseq_input(
         options_user,
         first_source,
         molinfo_biomols,
+        first_molinfo_biomol,
         first_molinfo_tech,
         first_gb_keywords,
         user_objects,
@@ -437,45 +461,56 @@ fn is_descendant_of_set(ad: &AutoDefTseData, mut cur: Option<usize>, target_set:
     false
 }
 
-/// Collects all features on `bio_idx` in NCBI's `CFeat_CI` order and resolves CDS products and
-/// associated genes (`sequence::GetGeneForFeature`).
+/// Collects all features on `bio_idx` in NCBI's `CFeat_CI` order (including features mapped from
+/// segment Bioseqs via `TseFeatureIndex::target_bioseqs` and `seg_mappings`) and resolves CDS
+/// products and associated genes (`sequence::GetGeneForFeature`).
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:1031-1183,1360-1383
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/autodef.cpp:440-478,579-627
 /// NCBI reference (598d8ae6): c++/src/objmgr/util/autodef_feature_clause.cpp:698-730
 fn collect_bioseq_feats(
     index: &TseFeatureIndex,
     ad: &AutoDefTseData,
     bio_idx: usize,
 ) -> Vec<AutoDefFeature> {
-    let Some(feat_indices) = ad.feats_by_bioseq.get(&bio_idx) else {
-        return Vec::new();
-    };
-    let mut ranked: Vec<((u64, u64), usize)> = Vec::with_capacity(feat_indices.len());
-    for &fi in feat_indices {
-        let f = &ad.feats[fi];
-        let range = index.autodef_range_on(&f.loc, bio_idx);
-        ranked.push((range, fi));
+    let targets = index.target_bioseqs(bio_idx);
+    let seg_maps = index.seg_mappings(bio_idx);
+    let mut feat_indices: Vec<usize> = Vec::new();
+    for &tb in &targets {
+        if let Some(list) = ad.feats_by_bioseq.get(&tb) {
+            for &fi in list {
+                if !feat_indices.contains(&fi) {
+                    feat_indices.push(fi);
+                }
+            }
+        }
     }
-    ranked.sort_by(|&(ra, ia), &(rb, ib)| cmp_raw_feats(ra, &ad.feats[ia], rb, &ad.feats[ib]));
+    if feat_indices.is_empty() {
+        return Vec::new();
+    }
 
-    // Build resolved AutoDefLocs for all ranked features so GetGeneForFeature can test containment.
-    let resolved_locs: Vec<AutoDefLoc> = ranked
-        .iter()
-        .map(|&(_, fi)| resolve_autodef_loc(index, ad, &ad.feats[fi].raw_loc))
-        .collect();
-
-    // Pre-collect gene positions in `ranked` order for `GetGeneForFeature`.
-    let gene_slots: Vec<(usize, usize)> = ranked
-        .iter()
-        .enumerate()
-        .filter(|&(_, &(_, fi))| ad.feats[fi].subtype == feat_subtype::GENE)
-        .map(|(slot, &(_, fi))| (slot, fi))
-        .collect();
+    let mut ranked: Vec<((u64, u64), usize, AutoDefLoc)> = Vec::with_capacity(feat_indices.len());
+    for fi in feat_indices {
+        let f = &ad.feats[fi];
+        let (mapped_loc, on_target, used_seg) =
+            resolve_autodef_loc_on(index, ad, &f.raw_loc, bio_idx, &seg_maps);
+        if !on_target && !f.raw_loc.is_null {
+            continue;
+        }
+        let range = if used_seg {
+            mapped_range_on_bio(&mapped_loc, idx_u32(bio_idx))
+        } else {
+            index.autodef_range_on(&f.loc, bio_idx)
+        };
+        ranked.push((range, fi, mapped_loc));
+    }
+    ranked.sort_by(|(ra, ia, _), (rb, ib, _)| {
+        cmp_raw_feats(*ra, &ad.feats[*ia], *rb, &ad.feats[*ib])
+    });
 
     let mut out = Vec::with_capacity(ranked.len());
-    for (slot, &(_, fi)) in ranked.iter().enumerate() {
+    for (_, fi, mapped_loc) in ranked {
         let f = &ad.feats[fi];
-        let mapped_loc = resolved_locs[slot].clone();
 
         let (cds_prot_label, cds_best_prot_label, cds_single_mat_peptide_no_sig) =
             if f.subtype == feat_subtype::CDREGION {
@@ -484,8 +519,7 @@ fn collect_bioseq_feats(
                 (None, None, None)
             };
 
-        let gene_for_feature =
-            resolve_gene_for_feature(ad, f, &mapped_loc, &gene_slots, &resolved_locs);
+        let gene_for_feature = resolve_gene_for_feature(index, ad, f);
 
         out.push(AutoDefFeature {
             subtype: f.subtype,
@@ -586,9 +620,45 @@ fn cmp_raw_feats(
                 std::cmp::Ordering::Equal
             }
         })
+        .then(a.has_product.cmp(&b.has_product))
         .then_with(|| cmp_opt_nocase(a.product_sort_id.as_deref(), b.product_sort_id.as_deref()))
-        .then_with(|| cmp_nocase(&a.content_label, &b.content_label))
+        .then_with(|| {
+            // NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:926-970,1153-1164
+            let x_has = has_annot_feat_label(a);
+            let y_has = has_annot_feat_label(b);
+            x_has.cmp(&y_has).then_with(|| {
+                if x_has {
+                    cmp_nocase(&get_annot_feat_label(a), &get_annot_feat_label(b))
+                } else {
+                    std::cmp::Ordering::Equal
+                }
+            })
+        })
         .then(a.order.cmp(&b.order))
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:926-970
+fn has_annot_feat_label(f: &RawAutoDefFeat) -> bool {
+    !f.quals.is_empty() || f.comment.as_deref().is_some_and(|c| !c.is_empty())
+}
+
+fn get_annot_feat_label(f: &RawAutoDefFeat) -> Vec<u8> {
+    let mut label = Vec::new();
+    for (k, v) in &f.quals {
+        label.push(if label.is_empty() { b'/' } else { b' ' });
+        label.extend_from_slice(k);
+        if !v.is_empty() {
+            label.push(b'=');
+            label.extend_from_slice(v);
+        }
+    }
+    if let Some(cm) = f.comment.as_deref() {
+        if !label.is_empty() {
+            label.extend_from_slice(b"; ");
+        }
+        label.extend_from_slice(cm);
+    }
+    label
 }
 
 fn cmp_nocase(a: &[u8], b: &[u8]) -> std::cmp::Ordering {
@@ -687,17 +757,17 @@ fn resolve_cds_product_info(
     (first_prot, best_prot_label, single_mat)
 }
 
-/// Resolves the associated gene for a feature (`sequence::GetGeneForFeature`).
+/// Resolves the associated gene for a feature (`sequence::GetGeneForFeature`), reusing
+/// `TseFeatureIndex::get_overlapping_gene_for_autodef`.
 ///
-/// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:1462-1569
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:1366-1425,1462-1569
 fn resolve_gene_for_feature(
+    index: &TseFeatureIndex,
     ad: &AutoDefTseData,
     feat: &RawAutoDefFeat,
-    feat_loc: &AutoDefLoc,
-    gene_slots: &[(usize, usize)],
-    resolved_locs: &[AutoDefLoc],
 ) -> Option<AutoDefGeneRef> {
     if !feat.xrefs.is_empty() {
+        let bsh = index.bioseq_from_seqloc(&feat.loc)?;
         for xr in &feat.xrefs {
             if let Some(ref g) = xr.gene_ref {
                 if g.is_suppressed() {
@@ -707,8 +777,8 @@ fn resolve_gene_for_feature(
             if let Some(ref fid) = xr.local_id {
                 if !xr.has_other_data {
                     if let Some(gids) = ad.gene_by_feat_id.get(fid) {
-                        if let Some(&gi) = gids.first() {
-                            return ad.feats[gi].gene.clone();
+                        if let Some(&fi) = gids.first() {
+                            return ad.feats[fi].gene.clone();
                         }
                     }
                     if xr.is_gene_data {
@@ -716,29 +786,30 @@ fn resolve_gene_for_feature(
                     }
                 }
             } else if let Some(ref g) = xr.gene_ref {
-                // `GetLocalGeneByXref`: prefer `locus-tag`, else `locus`.
+                // `GetLocalGeneByXref`: try `locus-tag`, then fall through to `locus`.
                 if let Some(ref lt) = g.locus_tag {
                     if !lt.is_empty() {
-                        for &(_, gi) in gene_slots {
-                            if ad.feats[gi]
+                        for (gi, &fi) in ad.gene_feat_indices.iter().enumerate() {
+                            if ad.feats[fi]
                                 .gene
                                 .as_ref()
                                 .and_then(|gg| gg.locus_tag.as_ref())
                                 == Some(lt)
+                                && index.gene_is_on_bioseq(gi, bsh)
                             {
-                                return ad.feats[gi].gene.clone();
+                                return ad.feats[fi].gene.clone();
                             }
                         }
-                        return None;
                     }
                 }
                 if let Some(ref loc) = g.locus {
                     if !loc.is_empty() {
-                        for &(_, gi) in gene_slots {
-                            if ad.feats[gi].gene.as_ref().and_then(|gg| gg.locus.as_ref())
+                        for (gi, &fi) in ad.gene_feat_indices.iter().enumerate() {
+                            if ad.feats[fi].gene.as_ref().and_then(|gg| gg.locus.as_ref())
                                 == Some(loc)
+                                && index.gene_is_on_bioseq(gi, bsh)
                             {
-                                return ad.feats[gi].gene.clone();
+                                return ad.feats[fi].gene.clone();
                             }
                         }
                     }
@@ -748,70 +819,235 @@ fn resolve_gene_for_feature(
         }
     }
 
-    // `GetOverlappingGene` followed by containment check (`eContains` or `eSame`).
-    // Pick the tightest containing gene (smallest total span, matching strand unless trans-spliced).
-    let feat_strand = feat_loc.strand();
-    let mut best: Option<(u64, usize)> = None;
-    for &(slot, gi) in gene_slots {
-        let g_loc = &resolved_locs[slot];
-        if !feat.is_trans_spliced {
-            let g_strand = g_loc.strand();
-            if (feat_strand == 1 && g_strand == 2) || (feat_strand == 2 && g_strand == 1) {
-                continue;
-            }
-        }
-        let cmp = compare_seq_locs(g_loc, feat_loc);
-        if !matches!(cmp, LocCompare::Contains | LocCompare::Same) {
-            continue;
-        }
-        let span = match (
-            g_loc.intervals.iter().map(|iv| iv.from).min(),
-            g_loc.intervals.iter().map(|iv| iv.to).max(),
-        ) {
-            (Some(f), Some(t)) => u64::from(t.saturating_sub(f)) + 1,
-            _ => u64::MAX,
-        };
-        if best.is_none_or(|(best_span, _)| span < best_span) {
-            best = Some((span, gi));
-        }
-    }
-    best.and_then(|(_, gi)| ad.feats[gi].gene.clone())
+    let gi = index.get_overlapping_gene_for_autodef(&feat.loc, feat.is_trans_spliced)?;
+    let &fi = ad.gene_feat_indices.get(gi)?;
+    ad.feats[fi].gene.clone()
 }
 
-/// Resolves `RawAutoDefLoc` (`IdRef`s -> canonical `bio_key` and `whole` lengths).
-fn resolve_autodef_loc(
+fn resolve_raw_interval_on(
     index: &TseFeatureIndex,
     ad: &AutoDefTseData,
-    raw: &RawAutoDefLoc,
-) -> AutoDefLoc {
-    let mut intervals = Vec::with_capacity(raw.intervals.len());
-    for iv in &raw.intervals {
-        let (bio_key, bio_len) = match iv.id {
-            Some(id_ref) => match index.bioseq_of_id_ref(id_ref) {
-                Some(bi) => (
-                    idx_u32(bi),
-                    u32::try_from(ad.bio_meta.get(bi).map_or(0, |m| m.bio_len)).unwrap_or(u32::MAX),
-                ),
-                None => (u32::MAX - (id_ref & 0x0FFF_FFFF), 0),
-            },
-            None => (u32::MAX, 0),
-        };
-        let to = if iv.is_whole {
-            bio_len.saturating_sub(1)
-        } else {
-            iv.to
-        };
-        intervals.push(AutoDefInterval {
-            bio_key,
+    iv: &RawLocInterval,
+    target_bio: usize,
+    seg_maps: &[SegMapping],
+    out: &mut Vec<AutoDefInterval>,
+) -> (bool, bool) {
+    let target_key = idx_u32(target_bio);
+    let Some(id_ref) = iv.id else {
+        out.push(AutoDefInterval {
+            bio_key: u32::MAX,
+            from: iv.from,
+            to: iv.to,
+            strand: iv.strand,
+            fuzz_from: iv.fuzz_from.clone(),
+            fuzz_to: iv.fuzz_to.clone(),
+        });
+        return (false, false);
+    };
+    let Some(bi) = index.bioseq_of_id_ref(id_ref) else {
+        out.push(AutoDefInterval {
+            bio_key: u32::MAX - (id_ref & 0x0FFF_FFFF),
+            from: iv.from,
+            to: if iv.is_whole { 0 } else { iv.to },
+            strand: iv.strand,
+            fuzz_from: iv.fuzz_from.clone(),
+            fuzz_to: iv.fuzz_to.clone(),
+        });
+        return (false, false);
+    };
+    let bio_len = u32::try_from(ad.bio_meta.get(bi).map_or(0, |m| m.bio_len)).unwrap_or(u32::MAX);
+    let to = if iv.is_whole {
+        bio_len.saturating_sub(1)
+    } else {
+        iv.to
+    };
+    if bi == target_bio {
+        out.push(AutoDefInterval {
+            bio_key: target_key,
             from: iv.from,
             to,
             strand: iv.strand,
+            fuzz_from: iv.fuzz_from.clone(),
+            fuzz_to: iv.fuzz_to.clone(),
+        });
+        return (true, false);
+    }
+    let mut mapped_any = false;
+    let iv_from = u64::from(iv.from);
+    let iv_to_open = u64::from(to).saturating_add(1);
+    for m in seg_maps.iter().filter(|m| m.seg_bio == bi) {
+        let ov_from = iv_from.max(m.seg_from);
+        let ov_to_open = iv_to_open.min(m.seg_to_open);
+        if ov_from < ov_to_open {
+            let (m_from, m_to, m_strand, ff, ft) = if m.minus {
+                let f = m.master_offset + (m.seg_to_open - ov_to_open);
+                let t = m.master_offset + (m.seg_to_open - 1 - ov_from);
+                (
+                    f,
+                    t,
+                    reverse_strand(iv.strand),
+                    iv.fuzz_to.clone(),
+                    iv.fuzz_from.clone(),
+                )
+            } else {
+                let f = m.master_offset + (ov_from - m.seg_from);
+                let t = m.master_offset + (ov_to_open - 1 - m.seg_from);
+                (f, t, iv.strand, iv.fuzz_from.clone(), iv.fuzz_to.clone())
+            };
+            out.push(AutoDefInterval {
+                bio_key: target_key,
+                from: u32::try_from(m_from).unwrap_or(u32::MAX),
+                to: u32::try_from(m_to).unwrap_or(u32::MAX),
+                strand: m_strand,
+                fuzz_from: ff,
+                fuzz_to: ft,
+            });
+            mapped_any = true;
+        }
+    }
+    if mapped_any {
+        return (true, true);
+    }
+    if !seg_maps.iter().any(|m| m.seg_bio == bi) {
+        out.push(AutoDefInterval {
+            bio_key: idx_u32(bi),
+            from: iv.from,
+            to,
+            strand: iv.strand,
+            fuzz_from: iv.fuzz_from.clone(),
+            fuzz_to: iv.fuzz_to.clone(),
         });
     }
-    AutoDefLoc {
-        intervals,
-        partial5: raw.partial5,
-        partial3: raw.partial3,
+    (false, false)
+}
+
+fn resolve_bio_key(index: &TseFeatureIndex, id: Option<IdRef>) -> u32 {
+    match id {
+        Some(id_ref) => match index.bioseq_of_id_ref(id_ref) {
+            Some(bi) => idx_u32(bi),
+            None => u32::MAX - (id_ref & 0x0FFF_FFFF),
+        },
+        None => u32::MAX,
+    }
+}
+
+/// Resolves `RawAutoDefLoc` (`IdRef`s -> canonical `bio_key` and `whole` lengths), mapping
+/// segment Bioseq intervals into `target_bio` coordinates when `seg_maps` is non-empty.
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/autodef.cpp:440-478,579-612
+fn resolve_autodef_loc_on(
+    index: &TseFeatureIndex,
+    ad: &AutoDefTseData,
+    raw: &RawAutoDefLoc,
+    target_bio: usize,
+    seg_maps: &[SegMapping],
+) -> (AutoDefLoc, bool, bool) {
+    let mut intervals = Vec::with_capacity(raw.intervals.len());
+    let mut on_target = false;
+    let mut used_seg = false;
+    for iv in &raw.intervals {
+        let (hit, seg) =
+            resolve_raw_interval_on(index, ad, iv, target_bio, seg_maps, &mut intervals);
+        on_target |= hit;
+        used_seg |= seg;
+    }
+    let embeddings = if used_seg {
+        intervals
+            .iter()
+            .map(|iv| {
+                EmbeddingLoc::Int(EmbeddingInt {
+                    bio_key: iv.bio_key,
+                    from: iv.from,
+                    to: iv.to,
+                    strand: iv.strand,
+                    fuzz_from: iv.fuzz_from.clone(),
+                    fuzz_to: iv.fuzz_to.clone(),
+                })
+            })
+            .collect()
+    } else {
+        raw.embeddings
+            .iter()
+            .map(|emb| match emb {
+                RawEmbeddingLoc::Whole { id } => EmbeddingLoc::Whole {
+                    bio_key: resolve_bio_key(index, *id),
+                },
+                RawEmbeddingLoc::Int(iv) => EmbeddingLoc::Int(EmbeddingInt {
+                    bio_key: resolve_bio_key(index, iv.id),
+                    from: iv.from,
+                    to: iv.to,
+                    strand: iv.strand,
+                    fuzz_from: iv.fuzz_from.clone(),
+                    fuzz_to: iv.fuzz_to.clone(),
+                }),
+                RawEmbeddingLoc::Pnt {
+                    id,
+                    point,
+                    strand,
+                    fuzz,
+                } => EmbeddingLoc::Pnt {
+                    bio_key: resolve_bio_key(index, *id),
+                    point: *point,
+                    strand: *strand,
+                    fuzz: fuzz.clone(),
+                },
+                RawEmbeddingLoc::PackedInt(ivs) => EmbeddingLoc::PackedInt(
+                    ivs.iter()
+                        .map(|iv| EmbeddingInt {
+                            bio_key: resolve_bio_key(index, iv.id),
+                            from: iv.from,
+                            to: iv.to,
+                            strand: iv.strand,
+                            fuzz_from: iv.fuzz_from.clone(),
+                            fuzz_to: iv.fuzz_to.clone(),
+                        })
+                        .collect(),
+                ),
+                RawEmbeddingLoc::PackedPnt {
+                    id,
+                    points,
+                    strand,
+                    fuzz,
+                } => EmbeddingLoc::PackedPnt {
+                    bio_key: resolve_bio_key(index, *id),
+                    points: points.clone(),
+                    strand: *strand,
+                    fuzz: fuzz.clone(),
+                },
+            })
+            .collect()
+    };
+    (
+        AutoDefLoc {
+            intervals,
+            embeddings,
+            partial5: raw.partial5,
+            partial3: raw.partial3,
+        },
+        on_target,
+        used_seg,
+    )
+}
+
+fn mapped_range_on_bio(loc: &AutoDefLoc, target_key: u32) -> (u64, u64) {
+    let mut min_from = u64::MAX;
+    let mut max_to_open = 0u64;
+    for iv in &loc.intervals {
+        if iv.bio_key == target_key {
+            let f = u64::from(iv.from);
+            let t = u64::from(iv.to).saturating_add(1);
+            if f < min_from {
+                min_from = f;
+            }
+            if t > max_to_open {
+                max_to_open = t;
+            }
+        }
+    }
+    if min_from == u64::MAX {
+        (u64::MAX, u64::MAX)
+    } else {
+        (min_from, max_to_open)
     }
 }
 
@@ -973,10 +1209,16 @@ fn extract_autodef_feat(
         Some(Value::Bool(true))
     );
     let pseudo_is_set = feat.member(member::seq_feat::PSEUDO.index()).is_some();
-    let is_trans_spliced = match feat.member(member::seq_feat::EXCEPT_TEXT.index()) {
-        Some(Value::Str(s)) => contains_bytes(s, b"trans-splicing"),
-        _ => false,
-    };
+    // NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:1415-1425
+    let loc_is_int = matches!(
+        as_choice(loc_val),
+        Some((c, _)) if c == member::seq_loc::INT.index()
+    );
+    let is_trans_spliced = !loc_is_int
+        && match feat.member(member::seq_feat::EXCEPT_TEXT.index()) {
+            Some(Value::Str(s)) => contains_bytes(s, b"trans-splicing"),
+            _ => false,
+        };
     let comment = match feat.member(member::seq_feat::COMMENT.index()) {
         Some(Value::Str(s)) => Some(s.clone()),
         _ => None,
@@ -1063,15 +1305,14 @@ fn extract_autodef_feat(
         prot_label = compute_prot_ref_label(fval);
     }
 
+    let product_member = feat.member(member::seq_feat::PRODUCT.index());
+    let has_product = product_member.is_some();
     let product = if fchoice == member::seqfeatdata::CDREGION.index() {
-        feat.member(member::seq_feat::PRODUCT.index())
-            .map(|p| extract_loc(p, interner))
+        product_member.map(|p| extract_loc(p, interner))
     } else {
         None
     };
-    let product_sort_id = feat
-        .member(member::seq_feat::PRODUCT.index())
-        .and_then(first_loc_id_fasta);
+    let product_sort_id = product_member.and_then(first_loc_id_fasta);
 
     let xrefs = extract_xrefs(feat);
     let feat_id_local = feat
@@ -1106,6 +1347,7 @@ fn extract_autodef_feat(
         loc,
         raw_loc,
         product,
+        has_product,
         product_sort_id,
         comment,
         quals,
@@ -1151,6 +1393,7 @@ fn classify_feat_data(fchoice: usize, fval: &Value, has_comment: bool) -> (u8, b
             _ => (fs::PROT, false, b"Prot".to_vec()),
         }
     } else if fchoice == member::seqfeatdata::RNA.index() {
+        // NCBI reference (598d8ae6): c++/src/objects/seqfeat/SeqFeatData.cpp:282-309
         let rtype = match fval.member(member::rna_ref::TYPE.index()) {
             Some(Value::Enum(v)) => *v,
             _ => 0,
@@ -1165,8 +1408,31 @@ fn classify_feat_data(fchoice: usize, fval: &Value, has_comment: bool) -> (u8, b
             7 => (fs::SNORNA, true, b"snoRNA".to_vec()),
             8 => (fs::NCRNA, true, b"ncRNA".to_vec()),
             9 => (fs::TMRNA, true, b"tmRNA".to_vec()),
-            255 => (fs::OTHER_RNA, true, b"RNA".to_vec()),
-            _ => (fs::OTHER_RNA, true, b"RNA".to_vec()),
+            _ => {
+                let ext_name = fval
+                    .member(member::rna_ref::EXT.index())
+                    .and_then(as_choice)
+                    .and_then(|(ec, ev)| {
+                        if ec == member::rna_ref::ext::NAME.index() {
+                            match ev {
+                                Value::Str(s) => Some(s.as_slice()),
+                                _ => None,
+                            }
+                        } else {
+                            None
+                        }
+                    })
+                    .unwrap_or(b"");
+                if ext_name == b"ncRNA" {
+                    (fs::NCRNA, true, b"ncRNA".to_vec())
+                } else if ext_name == b"tmRNA" {
+                    (fs::TMRNA, true, b"tmRNA".to_vec())
+                } else if rtype == 255 {
+                    (fs::OTHER_RNA, true, b"RNA".to_vec())
+                } else {
+                    (fs::OTHER_RNA, true, b"misc_RNA".to_vec())
+                }
+            }
         }
     } else if fchoice == member::seqfeatdata::PUB.index() {
         (fs::PUB, false, b"Cit".to_vec())
@@ -1750,10 +2016,13 @@ fn extract_raw_autodef_loc(loc: &Value, interner: &mut SeqIdInterner) -> RawAuto
         return out;
     };
     if top_c == member::seq_loc::NULL.index() {
+        // NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:3222-3277
         out.is_null = true;
+        out.partial5 = true;
+        out.partial3 = true;
         return out;
     }
-    collect_raw_loc_intervals(loc, interner, &mut out.intervals);
+    collect_raw_loc_intervals(loc, interner, &mut out.intervals, &mut out.embeddings);
     out.partial5 = loc_is_partial_start_bio(loc);
     out.partial3 = loc_is_partial_stop_bio(loc);
     out
@@ -1772,7 +2041,12 @@ fn loc_is_partial_start_bio(loc: &Value) -> bool {
     let Some((c, inner)) = as_choice(loc) else {
         return false;
     };
-    if c == member::seq_loc::INT.index() {
+    // NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:3222-3248
+    // NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc_mix.cpp:133-139
+    // NCBI reference (598d8ae6): c++/src/objects/seqloc/Packed_seqpnt.cpp:65-71
+    if c == member::seq_loc::NULL.index() {
+        true
+    } else if c == member::seq_loc::INT.index() {
         let strand = match inner.member(member::seq_interval::STRAND.index()) {
             Some(Value::Enum(s)) => *s,
             _ => 0,
@@ -1808,6 +2082,17 @@ fn loc_is_partial_start_bio(loc: &Value) -> bool {
                 fuzz_is_lim(iv.member(member::seq_interval::FUZZ_FROM.index()), LIM_LT)
             }
         })
+    } else if c == member::seq_loc::PACKED_PNT.index() {
+        let strand = match inner.member(member::packed_seqpnt::STRAND.index()) {
+            Some(Value::Enum(s)) => *s,
+            _ => 0,
+        };
+        let target = if is_reverse_strand(strand) {
+            LIM_GT
+        } else {
+            LIM_LT
+        };
+        fuzz_is_lim(inner.member(member::packed_seqpnt::FUZZ.index()), target)
     } else if c == member::seq_loc::MIX.index() {
         as_list(inner)
             .and_then(|l| l.first())
@@ -1823,7 +2108,12 @@ fn loc_is_partial_stop_bio(loc: &Value) -> bool {
     let Some((c, inner)) = as_choice(loc) else {
         return false;
     };
-    if c == member::seq_loc::INT.index() {
+    // NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:3251-3277
+    // NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc_mix.cpp:141-147
+    // NCBI reference (598d8ae6): c++/src/objects/seqloc/Packed_seqpnt.cpp:73-79
+    if c == member::seq_loc::NULL.index() {
+        true
+    } else if c == member::seq_loc::INT.index() {
         let strand = match inner.member(member::seq_interval::STRAND.index()) {
             Some(Value::Enum(s)) => *s,
             _ => 0,
@@ -1859,6 +2149,17 @@ fn loc_is_partial_stop_bio(loc: &Value) -> bool {
                 fuzz_is_lim(iv.member(member::seq_interval::FUZZ_TO.index()), LIM_GT)
             }
         })
+    } else if c == member::seq_loc::PACKED_PNT.index() {
+        let strand = match inner.member(member::packed_seqpnt::STRAND.index()) {
+            Some(Value::Enum(s)) => *s,
+            _ => 0,
+        };
+        let target = if is_reverse_strand(strand) {
+            LIM_LT
+        } else {
+            LIM_GT
+        };
+        fuzz_is_lim(inner.member(member::packed_seqpnt::FUZZ.index()), target)
     } else if c == member::seq_loc::MIX.index() {
         as_list(inner)
             .and_then(|l| l.last())
@@ -1868,14 +2169,83 @@ fn loc_is_partial_stop_bio(loc: &Value) -> bool {
     }
 }
 
+fn extract_loc_fuzz(val: Option<&Value>) -> Option<LocFuzz> {
+    let (c, inner) = val.and_then(as_choice)?;
+    if c == member::int_fuzz::P_M.index() {
+        match inner {
+            Value::Int(n) => Some(LocFuzz::Pm(*n)),
+            _ => None,
+        }
+    } else if c == member::int_fuzz::RANGE.index() {
+        let max = match inner.member(member::int_fuzz::range::MAX.index()) {
+            Some(Value::Int(n)) => *n,
+            _ => 0,
+        };
+        let min = match inner.member(member::int_fuzz::range::MIN.index()) {
+            Some(Value::Int(n)) => *n,
+            _ => 0,
+        };
+        Some(LocFuzz::Range { max, min })
+    } else if c == member::int_fuzz::PCT.index() {
+        match inner {
+            Value::Int(n) => Some(LocFuzz::Pct(*n)),
+            _ => None,
+        }
+    } else if c == member::int_fuzz::LIM.index() {
+        match inner {
+            Value::Enum(v) => Some(LocFuzz::Lim(*v)),
+            _ => None,
+        }
+    } else if c == member::int_fuzz::ALT.index() {
+        let mut list = Vec::new();
+        for_each_packed_point(inner, |n| list.push(n));
+        Some(LocFuzz::Alt(list))
+    } else {
+        None
+    }
+}
+
+fn member_u32(val: &Value, idx: usize) -> u32 {
+    match val.member(idx) {
+        Some(Value::Int(n)) => u32::try_from(*n).unwrap_or(0),
+        _ => 0,
+    }
+}
+
+fn extract_raw_seq_interval(iv: &Value, interner: &mut SeqIdInterner) -> RawLocInterval {
+    let from = member_u32(iv, member::seq_interval::FROM.index());
+    let to = member_u32(iv, member::seq_interval::TO.index());
+    let strand = match iv.member(member::seq_interval::STRAND.index()) {
+        Some(Value::Enum(s)) => *s,
+        _ => 0,
+    };
+    let id = iv
+        .member(member::seq_interval::ID.index())
+        .and_then(value_to_seq_id)
+        .map(|sid| interner.intern(sid));
+    let fuzz_from = extract_loc_fuzz(iv.member(member::seq_interval::FUZZ_FROM.index()));
+    let fuzz_to = extract_loc_fuzz(iv.member(member::seq_interval::FUZZ_TO.index()));
+    RawLocInterval {
+        id,
+        from,
+        to,
+        is_whole: false,
+        strand,
+        fuzz_from,
+        fuzz_to,
+    }
+}
+
 fn collect_raw_loc_intervals(
     loc: &Value,
     interner: &mut SeqIdInterner,
     out: &mut Vec<RawLocInterval>,
+    embeddings: &mut Vec<RawEmbeddingLoc>,
 ) {
     let Some((c, inner)) = as_choice(loc) else {
         return;
     };
+    // NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:1464-1525
     if c == member::seq_loc::WHOLE.index() {
         let id = value_to_seq_id(inner).map(|sid| interner.intern(sid));
         out.push(RawLocInterval {
@@ -1884,57 +2254,24 @@ fn collect_raw_loc_intervals(
             to: 0,
             is_whole: true,
             strand: 0,
+            fuzz_from: None,
+            fuzz_to: None,
         });
+        embeddings.push(RawEmbeddingLoc::Whole { id });
     } else if c == member::seq_loc::INT.index() {
-        let from = match inner.member(member::seq_interval::FROM.index()) {
-            Some(Value::Int(n)) => u32::try_from(*n).unwrap_or(0),
-            _ => 0,
-        };
-        let to = match inner.member(member::seq_interval::TO.index()) {
-            Some(Value::Int(n)) => u32::try_from(*n).unwrap_or(0),
-            _ => 0,
-        };
-        let strand = match inner.member(member::seq_interval::STRAND.index()) {
-            Some(Value::Enum(s)) => *s,
-            _ => 0,
-        };
-        let id = inner
-            .member(member::seq_interval::ID.index())
-            .and_then(value_to_seq_id)
-            .map(|sid| interner.intern(sid));
-        out.push(RawLocInterval {
-            id,
-            from,
-            to,
-            is_whole: false,
-            strand,
-        });
+        let raw_iv = extract_raw_seq_interval(inner, interner);
+        embeddings.push(RawEmbeddingLoc::Int(raw_iv.clone()));
+        out.push(raw_iv);
     } else if c == member::seq_loc::PACKED_INT.index() {
         if let Some(ivs) = as_list(inner) {
+            let mut packed = Vec::with_capacity(ivs.len());
             for iv in ivs {
-                let from = match iv.member(member::seq_interval::FROM.index()) {
-                    Some(Value::Int(n)) => u32::try_from(*n).unwrap_or(0),
-                    _ => 0,
-                };
-                let to = match iv.member(member::seq_interval::TO.index()) {
-                    Some(Value::Int(n)) => u32::try_from(*n).unwrap_or(0),
-                    _ => 0,
-                };
-                let strand = match iv.member(member::seq_interval::STRAND.index()) {
-                    Some(Value::Enum(s)) => *s,
-                    _ => 0,
-                };
-                let id = iv
-                    .member(member::seq_interval::ID.index())
-                    .and_then(value_to_seq_id)
-                    .map(|sid| interner.intern(sid));
-                out.push(RawLocInterval {
-                    id,
-                    from,
-                    to,
-                    is_whole: false,
-                    strand,
-                });
+                let raw_iv = extract_raw_seq_interval(iv, interner);
+                packed.push(raw_iv.clone());
+                out.push(raw_iv);
+            }
+            if !packed.is_empty() {
+                embeddings.push(RawEmbeddingLoc::PackedInt(packed));
             }
         }
     } else if c == member::seq_loc::PNT.index() {
@@ -1950,12 +2287,21 @@ fn collect_raw_loc_intervals(
             .member(member::seq_point::ID.index())
             .and_then(value_to_seq_id)
             .map(|sid| interner.intern(sid));
+        let fuzz = extract_loc_fuzz(inner.member(member::seq_point::FUZZ.index()));
         out.push(RawLocInterval {
             id,
             from: p,
             to: p,
             is_whole: false,
             strand,
+            fuzz_from: fuzz.clone(),
+            fuzz_to: fuzz.clone(),
+        });
+        embeddings.push(RawEmbeddingLoc::Pnt {
+            id,
+            point: p,
+            strand,
+            fuzz,
         });
     } else if c == member::seq_loc::PACKED_PNT.index() {
         let strand = match inner.member(member::packed_seqpnt::STRAND.index()) {
@@ -1966,27 +2312,35 @@ fn collect_raw_loc_intervals(
             .member(member::packed_seqpnt::ID.index())
             .and_then(value_to_seq_id)
             .map(|sid| interner.intern(sid));
-        if let Some(pts) = inner
-            .member(member::packed_seqpnt::POINTS.index())
-            .and_then(as_list)
-        {
-            for pt in pts {
-                if let Value::Int(n) = pt {
-                    let p = u32::try_from(*n).unwrap_or(0);
-                    out.push(RawLocInterval {
-                        id,
-                        from: p,
-                        to: p,
-                        is_whole: false,
-                        strand,
-                    });
-                }
+        let fuzz = extract_loc_fuzz(inner.member(member::packed_seqpnt::FUZZ.index()));
+        if let Some(pts) = inner.member(member::packed_seqpnt::POINTS.index()) {
+            let mut points = Vec::new();
+            for_each_packed_point(pts, |n| {
+                let p = u32::try_from(n).unwrap_or(0);
+                points.push(p);
+                out.push(RawLocInterval {
+                    id,
+                    from: p,
+                    to: p,
+                    is_whole: false,
+                    strand,
+                    fuzz_from: fuzz.clone(),
+                    fuzz_to: fuzz.clone(),
+                });
+            });
+            if !points.is_empty() {
+                embeddings.push(RawEmbeddingLoc::PackedPnt {
+                    id,
+                    points,
+                    strand,
+                    fuzz,
+                });
             }
         }
     } else if c == member::seq_loc::MIX.index() || c == member::seq_loc::EQUIV.index() {
         if let Some(items) = as_list(inner) {
             for item in items {
-                collect_raw_loc_intervals(item, interner, out);
+                collect_raw_loc_intervals(item, interner, out, embeddings);
             }
         }
     } else if c == member::seq_loc::BOND.index() {
@@ -2004,12 +2358,21 @@ fn collect_raw_loc_intervals(
                     .member(member::seq_point::ID.index())
                     .and_then(value_to_seq_id)
                     .map(|sid| interner.intern(sid));
+                let fuzz = extract_loc_fuzz(pt.member(member::seq_point::FUZZ.index()));
                 out.push(RawLocInterval {
                     id,
                     from: p,
                     to: p,
                     is_whole: false,
                     strand,
+                    fuzz_from: fuzz.clone(),
+                    fuzz_to: fuzz.clone(),
+                });
+                embeddings.push(RawEmbeddingLoc::Pnt {
+                    id,
+                    point: p,
+                    strand,
+                    fuzz,
                 });
             }
         }

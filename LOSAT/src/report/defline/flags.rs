@@ -207,6 +207,7 @@ pub(crate) struct DeflineInput<'a> {
     // Seq-inst fields
     pub(crate) is_na: bool,
     pub(crate) is_aa: bool,
+    pub(crate) has_autodef: bool,
     pub(crate) topology: i32,
     pub(crate) length: u64,
     pub(crate) is_seg: bool,

@@ -1944,6 +1944,7 @@ impl RequestPoint {
             .is_some_and(|core| lock(&core).standard_output)
     }
 }
+
 /// A formatter's hold on the command line's report stream (`ReportStream::handle`), by which it
 /// declares NCBI's regions (`Site`) and flushes; the stream of a library caller or LOSAT Web has
 /// none (`NcbiOstream::report`).

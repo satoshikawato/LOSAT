@@ -18,10 +18,11 @@
 //! (`report::tabular_seqalign`, PR 3b of line RG item F3), and `-subject` with `BL2SEQ_LEGACY` in
 //! outfmt 7 names each query's subject (`Bl2seqSubjects`).
 
-use std::collections::{BTreeMap, HashMap};
+use std::borrow::Borrow;
 use std::sync::Arc;
 
 use anyhow::Result;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::formatter_options::FormatterOptions;
 use super::refusals::{FormatsName, Refusal};
@@ -64,6 +65,10 @@ use crate::seqdb::lookup::SeqidLookup;
 use crate::seqdb::{NucleotideAmbiguity, RebuildDna, SeqDb, SeqType};
 use crate::seqid::defline_set::{compare_ordered, tabular_id, TabularId};
 use crate::seqid::id_scope::{scope_finds, Finds, ScopeIndex};
+use crate::seqid::mask_handle::{
+    mask_handle_key, mask_handle_key_into, mask_handle_order, mask_handle_packed,
+    packed_genbank_family, PackedGenbankFamily,
+};
 use crate::seqid::model::ObjectId;
 use crate::seqid::ParsedSeqId;
 
@@ -129,6 +134,9 @@ pub(super) struct ObjectInputs<'a> {
     /// The run's record of the taxonomy database (NCBI's static `CTaxDBFileInfo`, the volumes'
     /// lookups of the run).
     pub(super) taxdb: &'a TaxdbRun,
+    /// What the archive's earlier objects left in NCBI's database loaders, and this object's
+    /// loads for the objects after it.
+    pub(super) loaders: &'a LoaderRun,
     /// The psiblast round that `PrintOneResultSet` takes (`GetPsiNumberOfIterations` where the
     /// run's task is psiblast; `numeric_limits<unsigned int>::max()`, no line, otherwise), `Err`
     /// where its `Web_StepNumber` is no integer.
@@ -145,6 +153,284 @@ impl ObjectInputs<'_> {
     pub(super) fn formats(&self) -> FormatsName {
         super::refusals::formats_of(self.choice.number)
     }
+}
+
+/// What NCBI's scope of an object's queries is made of (`QueryLookups`): the database of a
+/// database object, the run's taxonomy record, blast_formatter's `-parse_deflines`; and the
+/// formats whose refusals its lookups give (`refusals::TABULAR_FORMATS`,
+/// `refusals::ARCHIVE_FORMATS`).
+#[derive(Clone, Copy)]
+pub(super) struct ScopeInputs<'a> {
+    pub(super) database: Option<(&'a [u8], &'a SeqDb)>,
+    pub(super) taxdb: &'a TaxdbRun,
+    pub(super) loaders: &'a LoaderRun,
+    pub(super) believe: bool,
+    pub(super) format: FormatsName,
+}
+
+impl<'a> ObjectInputs<'a> {
+    /// The scope's inputs of the tabular formats.
+    fn scope(&self) -> ScopeInputs<'a> {
+        ScopeInputs {
+            database: self.database,
+            taxdb: self.taxdb,
+            loaders: self.loaders,
+            believe: self.believe,
+            format: self.formats(),
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/include/objects/seq/seq_id_handle.hpp:193-200
+/// Whether NCBI's `CSeq_id_Handle::GetHandle` gives the two ids one handle (`mask_handle_key`:
+/// `gb|X.1|` and `emb|X.1|` are one where the accession packs).
+fn one_handle(a: &ParsedSeqId, b: &ParsedSeqId) -> bool {
+    match (mask_handle_key(a), mask_handle_key(b)) {
+        (Ok(Some(a)), Ok(Some(b))) => a == b,
+        _ => a == b,
+    }
+}
+
+/// The refusal of a printed GenBank, EMBL or DDBJ id whose family is mixed across alternatives.
+const MIXED_ALTERNATIVES: &str =
+    "a qseqid or sseqid, or the sallseqid of a subject that is not a database \
+     sequence, that shows a GenBank, EMBL or DDBJ id whose accession prefix, \
+     digit count (leading zeros past six digits count to the prefix) and version \
+     the run also meets under another of these three types, where LOSAT cannot \
+     show that NCBI BLAST+ meets an id of the shown type first (NCBI BLAST+ \
+     prints the type of the first one it meets)";
+
+/// Records `alt` in `families` under `family`, tracking the first alternative seen and whether
+/// more than one alternative was seen for that family.
+fn record_family_alternative(
+    families: &mut FxHashMap<PackedGenbankFamily, (u8, bool)>,
+    family: PackedGenbankFamily,
+    alt: u8,
+) {
+    families
+        .entry(family)
+        .and_modify(|(first, mixed)| *mixed |= *first != alt)
+        .or_insert((alt, false));
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:810-816, 825-880, 1161-1185
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:509-566
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:658-698
+/// Refuses rows whose `qseqid` or `sseqid`, or `sallseqid` of a subject without definition lines,
+/// show (`shown_families`) a GenBank, EMBL or DDBJ id that packs, where the run's ids
+/// (`met_families`) hold its family (`packed_genbank_family`: its accession's prefix and digit
+/// count as `ParseAcc` packs them, and its version) under two of those three alternatives, unless
+/// LOSAT knows that the first id of the family that NCBI BLAST+ makes a handle of has the shown
+/// id's alternative. NCBI keeps one record of each family, whatever the alternative, made by that
+/// first id, and prints its alternative for every id of the family that it prints from a handle:
+/// `SetQueryId` and `SetSubjectId`, and `x_SetSubjectIds` for a subject whose Bioseq has no
+/// `Blast-def-line-set` (a `-subject` Bioseq, a query Bioseq). `sallseqid` of a database
+/// sequence prints its definition lines' ids as they are, as LOSAT does.
+///
+/// `order` holds the run's first handles in NCBI's order, each group `(decides, ids)`: the first
+/// group that holds an id of the family gives its alternative where `decides` is set and its ids
+/// of the family have one alternative; else (LOSAT does not model the order inside the group, or
+/// what comes after the last group) the family stays undecided.
+fn decide_mixed_alternatives(
+    shown_families: &FxHashMap<PackedGenbankFamily, (u8, bool)>,
+    met_families: &FxHashMap<PackedGenbankFamily, (u8, bool)>,
+    order: &[(bool, Vec<&ParsedSeqId>)],
+) -> Result<()> {
+    for (&family, &(shown_alt, multi_shown)) in shown_families {
+        if met_families.get(&family).is_some_and(|&(_, mixed)| mixed)
+            && (multi_shown || first_alternative_of(order, family) != Some(shown_alt))
+        {
+            return Err(refused(MIXED_ALTERNATIVES));
+        }
+    }
+    Ok(())
+}
+
+/// The first alternative of `family` in `order` where its first group decides it.
+fn first_alternative_of(
+    order: &[(bool, Vec<&ParsedSeqId>)],
+    family: PackedGenbankFamily,
+) -> Option<u8> {
+    let (decides, ids) = order.iter().find(|(_, ids)| {
+        ids.iter()
+            .any(|id| packed_genbank_family(id) == Some(family))
+    })?;
+    let mut alternatives = ids
+        .iter()
+        .filter(|id| packed_genbank_family(id) == Some(family))
+        .map(|id| id.alternative());
+    let first = alternatives.next()?;
+    (*decides && alternatives.all(|other| other == first)).then_some(first)
+}
+
+/// Calls `visit` on each Seq-id that a subject's sequence brings to the scope (a database
+/// sequence's definition lines' ids, a `-subject` Bioseq's ids, or the query's `met_ids`).
+fn visit_source_ids<'s>(
+    source: &'s SubjectSource,
+    scope: &'s ScopeBioseqs<'_, '_>,
+    mut visit: impl FnMut(&'s ParsedSeqId),
+) {
+    match source {
+        SubjectSource::Database {
+            header: ReportedHeader::Parsed(subject),
+            ..
+        } => {
+            for line in subject.deflines() {
+                for id in &line.ids {
+                    visit(id);
+                }
+            }
+        }
+        SubjectSource::Database { .. } => {}
+        SubjectSource::Bioseq(at) => {
+            for id in scope.subjects[*at].ids() {
+                visit(id);
+            }
+        }
+        SubjectSource::Query(at) => {
+            for id in scope.queries[*at].met_ids() {
+                visit(id);
+            }
+        }
+    }
+}
+
+/// The Seq-ids that a subject's sequence brings to the scope (`visit_source_ids`).
+fn source_ids<'s>(
+    source: &'s SubjectSource,
+    scope: &'s ScopeBioseqs<'_, '_>,
+) -> Vec<&'s ParsedSeqId> {
+    let mut out = Vec::new();
+    visit_source_ids(source, scope, |id| out.push(id));
+    out
+}
+
+/// Checks whether any printed `qseqid`, `sseqid` or non-database `sallseqid` shows a packed
+/// GenBank, EMBL or DDBJ family that this run meets under two alternatives without a proven
+/// first-met alternative (`decide_mixed_alternatives`), and records any packed GenBank, EMBL or
+/// DDBJ ids met in this object for later objects (`LoaderRun::note_met_gb`).
+fn check_mixed_alternatives(
+    inputs: &ObjectInputs<'_>,
+    spec: &TabularSpec,
+    queries: &[QueryEntry<'_>],
+    scope: &ScopeBioseqs<'_, '_>,
+    subjects: &Subjects<'_>,
+    lookups: &QueryLookups<'_>,
+    sets: &[std::ops::Range<usize>],
+    alignments: &[V<'_>],
+    plans: &[QueryPlan<'_>],
+    printed: &[bool],
+    prefetches: bool,
+    prefetched: bool,
+    prefetched_subjects: usize,
+) -> Result<()> {
+    let handle_ids = |source: &SubjectSource| {
+        spec.has(TabularField::SubjectSeqId)
+            || (spec.has(TabularField::SubjectAllSeqIds)
+                && !matches!(source, SubjectSource::Database { .. }))
+    };
+    let mut shown_families: FxHashMap<PackedGenbankFamily, (u8, bool)> = FxHashMap::default();
+    let mut record_shown = |id: &ParsedSeqId| {
+        if let Some(family) = packed_genbank_family(id) {
+            record_family_alternative(&mut shown_families, family, id.alternative());
+        }
+    };
+    if spec.has(TabularField::QuerySeqId) {
+        let mut seen_queries = vec![false; queries.len() + lookups.rows.len()];
+        for plan in plans {
+            for row in &plan.rows {
+                let q_idx = row.query as usize;
+                if !std::mem::replace(&mut seen_queries[q_idx], true) {
+                    for id in &lookups.entry(queries, q_idx).ids.ids {
+                        record_shown(id);
+                    }
+                }
+            }
+        }
+    }
+    for (s_idx, source) in subjects.sources.iter().enumerate() {
+        if printed[s_idx] && handle_ids(source) {
+            visit_source_ids(source, scope, &mut record_shown);
+        }
+    }
+    let track_loads = inputs.loaders.has_gb_loads();
+    if shown_families.is_empty() && !track_loads {
+        return Ok(());
+    }
+    let mut met_families: FxHashMap<PackedGenbankFamily, (u8, bool)> = FxHashMap::default();
+    let earlier = inputs.loaders.earlier_families();
+    let mut visit_met = |id: &ParsedSeqId| {
+        if let Some(family) = packed_genbank_family(id) {
+            if shown_families.contains_key(&family) {
+                record_family_alternative(&mut met_families, family, id.alternative());
+            }
+            if track_loads {
+                inputs.loaders.note_met_gb(family, id);
+            }
+        }
+    };
+    for &align in alignments {
+        if let Ok(id) = seq_align_id(align, 0) {
+            visit_met(id);
+        }
+        if let Ok(id) = seq_align_id(align, 1) {
+            visit_met(id);
+        }
+    }
+    for query in queries {
+        for id in query.met_ids() {
+            visit_met(id);
+        }
+    }
+    for bioseq in scope.subjects {
+        for id in bioseq.ids() {
+            visit_met(id);
+        }
+    }
+    for query in &lookups.rows {
+        for id in query.met_ids() {
+            visit_met(id);
+        }
+    }
+    for source in &subjects.sources {
+        visit_source_ids(source, scope, &mut visit_met);
+    }
+    for id in &earlier {
+        visit_met(id);
+    }
+    if !met_families.values().any(|&(_, mixed)| mixed) {
+        return Ok(());
+    }
+    // At least one shown family is mixed across alternatives: check whether NCBI's first-met
+    // handle order proves the shown alternative.
+    let mut order: Vec<(bool, Vec<&ParsedSeqId>)> = vec![
+        (false, earlier.iter().collect()),
+        (
+            false,
+            queries
+                .iter()
+                .filter(|query| query.bioseq().is_some())
+                .flat_map(QueryEntry::met_ids)
+                .chain(scope.subjects.iter().flat_map(|bioseq| bioseq.ids()))
+                .collect(),
+        ),
+    ];
+    if prefetched {
+        let aligned = sets
+            .iter()
+            .flat_map(|set| &alignments[set.clone()])
+            .filter_map(|&align| seq_align_id(align, 1).ok());
+        order.push((true, aligned.collect()));
+        let loaded = subjects.sources[..prefetched_subjects]
+            .iter()
+            .flat_map(|source| source_ids(source, scope));
+        order.push((true, loaded.collect()));
+    }
+    if prefetched || !prefetches {
+        let location = queries.first().and_then(|query| query.location.as_ref());
+        order.push((true, location.into_iter().collect()));
+    }
+    decide_mixed_alternatives(&shown_families, &met_families, &order)
 }
 
 /// The refusal of a form that the tabular formats do not write yet.
@@ -255,6 +541,25 @@ pub(super) fn genetic_codes(options: &BuiltOptions) -> GeneticCodes {
     )
 }
 
+/// A sequence of NCBI's scope, the same for each id and location of it: that of a query
+/// (`QueryEntry::scope_sequence`) and of a subject (`SubjectSource::sequence`), so that a query
+/// location and a subject of one sequence are one.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+enum ScopeSequence {
+    /// A Bioseq of the request (a query Bioseq, a `-subject` Bioseq), by its place
+    /// (`Bioseq::place`).
+    Bioseq(usize),
+    /// A database sequence: its ordinal id and the index of its Bioseq's definition line
+    /// (`ParsedSubject::bioseq_line`; 0 for a header without parsed Seq-ids): loads by ids of
+    /// other lines make other Bioseqs (the data loader's blob id is the OID and the id asked
+    /// for).
+    Database { ordinal: u32, line: usize },
+    /// A query location's local id that no place holds, by the key of NCBI's Seq-id handle
+    /// (`defline_set::handle_superset_key`, exact for a local id: `lcl|9` as a string and as a
+    /// number are one).
+    Unresolved(Vec<u8>),
+}
+
 /// Where a query's letters are: its Bioseq in the request, or for a query given as a location
 /// the database sequence (its ordinal id) that the scope's loader of the database gives for its
 /// Seq-id (the queries' own scope has no loader, blast_formatter.cpp:197).
@@ -262,6 +567,9 @@ pub(super) fn genetic_codes(options: &BuiltOptions) -> GeneticCodes {
 enum QuerySequence<'r> {
     Bioseq(Bioseq<'r>),
     Database(u32),
+    /// A query location of a local id that neither the database nor the `-subject` Bioseqs hold:
+    /// the scope's last loader (NCBI's servers) gives no Bioseq for a local id.
+    Unresolved,
 }
 
 /// One query of the request as the rows show it: its Bioseq, or the database's Bioseq of a query
@@ -282,6 +590,9 @@ pub(super) struct QueryEntry<'r> {
     /// The header of a query location's database sequence as the data loader reads it for the
     /// location's Seq-id, whose load each query block makes (`Subjects::load_query`).
     loaded: Option<std::sync::Arc<ParsedSubject>>,
+    /// The Seq-id of a query given as a location, whose lookup at its block's load gives the
+    /// block's query (`QueryLookups::block_query`); `None` for a query Bioseq and a row's query.
+    location: Option<ParsedSeqId>,
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:474-504
@@ -327,14 +638,83 @@ impl<'r> QueryEntry<'r> {
             nucleotide: !bioseq_protein(bioseq),
             title: acknowledged_title(bioseq, believe),
             loaded: None,
+            location: None,
         }
+    }
+
+    /// The query of the location of the Seq-id `id` whose sequence is this one.
+    fn at_location(mut self, id: &ParsedSeqId) -> Self {
+        self.location = Some(id.clone());
+        self
     }
 
     /// The query's Bioseq in the request (`None` for a query given as a location).
     pub(super) fn bioseq(&self) -> Option<Bioseq<'r>> {
         match self.sequence {
             QuerySequence::Bioseq(bioseq) => Some(bioseq),
-            QuerySequence::Database(_) => None,
+            QuerySequence::Database(_) | QuerySequence::Unresolved => None,
+        }
+    }
+
+    /// The database sequence of a query given as a location (its ordinal id) and the header that
+    /// the loader reads for the location's Seq-id; `None` for a query Bioseq.
+    pub(super) fn database_sequence(&self) -> Option<(u32, &ParsedSubject)> {
+        match (self.sequence, &self.loaded) {
+            (QuerySequence::Database(ordinal), Some(subject)) => Some((ordinal, subject)),
+            _ => None,
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/util/seq_loc_util.cpp:71-85
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2972-3006
+    // NCBI reference (598d8ae6): c++/src/objmgr/data_loader.cpp:471-478
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:336-343
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/genbank/gbnative.cpp:783-788
+    /// The query location of the local id `id` that neither the database nor the `-subject`
+    /// Bioseqs hold (`QuerySequence::Unresolved`), of a formatter whose `-parse_deflines` is
+    /// `believe`: found by its rows' query ids as `id`, its length `GetLength`'s of an id without
+    /// a Bioseq (`GetSequenceLength` gives `kInvalidSeqPos`). Its residue type (`GetSequenceType`)
+    /// is `nucleotide`: a database's loader gives the database's for any Seq-id, which the scope
+    /// takes as found; without a database no place knows the id (`eMol_not_set`, not nucleotide).
+    fn unresolved(id: &ParsedSeqId, believe: bool, nucleotide: bool) -> Self {
+        let ids = std::slice::from_ref(id);
+        QueryEntry {
+            sequence: QuerySequence::Unresolved,
+            located_ids: ids.to_vec(),
+            ids: BelievedIds::of_bioseq(replaced_ids(ids, b"", believe), SeqLocStrand::Unknown),
+            length: i64::from(u32::MAX),
+            nucleotide,
+            title: acknowledged_text(ids, [], believe),
+            loaded: None,
+            location: Some(id.clone()),
+        }
+    }
+
+    /// Whether NCBI's scope gives the query's Bioseq (not `QuerySequence::Unresolved`).
+    pub(super) fn found(&self) -> bool {
+        !matches!(self.sequence, QuerySequence::Unresolved)
+    }
+
+    /// The sequence that NCBI's scope gives for the query, the same for two locations of one
+    /// sequence (`ScopeBioseqs::new`): a Bioseq of the request by its place in the archive (a
+    /// `-subject` Bioseq, whatever the location's interval), a database sequence by its ordinal
+    /// id and the definition line of its Bioseq, and the Seq-id of a location that no place
+    /// holds.
+    fn scope_sequence(&self) -> ScopeSequence {
+        match self.sequence {
+            QuerySequence::Bioseq(bioseq) => ScopeSequence::Bioseq(bioseq.place()),
+            QuerySequence::Database(ordinal) => ScopeSequence::Database {
+                ordinal,
+                line: self
+                    .loaded
+                    .as_ref()
+                    .map_or(0, |subject| subject.bioseq_line()),
+            },
+            QuerySequence::Unresolved => {
+                let mut key = Vec::new();
+                crate::seqid::defline_set::handle_superset_key(&self.located_ids[0], &mut key);
+                ScopeSequence::Unresolved(key)
+            }
         }
     }
 
@@ -346,6 +726,17 @@ impl<'r> QueryEntry<'r> {
             gi: self.ids.gi,
             length: usize::try_from(self.length).unwrap_or(0),
         }
+    }
+
+    /// The Seq-ids of the query that NCBI's scope makes handles of: its location's, its
+    /// Bioseq's (the request's, or the database sequence's definition line), and those that
+    /// `SetQueryId` prints.
+    fn met_ids(&self) -> impl Iterator<Item = &ParsedSeqId> {
+        self.location
+            .iter()
+            .chain(&self.located_ids)
+            .chain(self.bioseq().into_iter().flat_map(Bioseq::ids))
+            .chain(&self.ids.ids)
     }
 }
 
@@ -399,54 +790,206 @@ pub(super) fn scope_index<'r>(bioseqs: impl IntoIterator<Item = Bioseq<'r>>) -> 
 /// `kSubjectsDataLoaderPriority`), so that a query Bioseq is found first.
 pub(super) struct ScopeBioseqs<'b, 'r> {
     pub(super) queries: &'b [QueryEntry<'r>],
-    /// Whether a query is given as a location (no Bioseq of the request): the rows' query ids
-    /// then find the database's Bioseqs of the locations (`row_queries`).
-    located: bool,
-    /// The ids of the query Bioseqs of the request (none where the queries are locations).
+    /// The ids of the queries that are Bioseqs of the request (a query Bioseq, or the `-subject`
+    /// Bioseq of a query location), each at the index of the first query of its sequence; a query
+    /// Bioseq equal to an earlier one adds none (`add_query_bioseq`).
     pub(super) query_ids: ScopeIndex,
-    /// The ids of the database's Bioseqs of the queries given as locations.
-    located_ids: ScopeIndex,
+    /// The query Bioseq that the scope finds for the ids of each query (`add_query_bioseq`), by
+    /// query index: the query itself unless its Bioseq repeats an earlier one.
+    query_found: Vec<usize>,
+    /// The ids by which a row's query id finds a non-Bioseq query (the database Bioseq's of a
+    /// query location that the database holds, and the Seq-id of a location that no place holds,
+    /// `QueryEntry::unresolved`), at the index of the first query of its sequence. Query Bioseqs
+    /// are indexed in `query_ids` alone (every caller checks `query_ids` first).
+    row_ids: ScopeIndex,
+    /// The first query of each located sequence (`QueryEntry::scope_sequence`, populated only for
+    /// `SeqLocList` queries; `BioseqSet` queries have distinct `Bioseq::place()` values and are
+    /// never looked up by database sequence).
+    query_of: FxHashMap<ScopeSequence, usize>,
     pub(super) subjects: &'b [Bioseq<'r>],
     pub(super) subject_ids: ScopeIndex,
 }
 
 impl<'r> ScopeBioseqs<'_, 'r> {
-    /// The scope of the queries `queries` and the `-subject` Bioseqs `subjects`.
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:150-166, 211-219
+    /// Adds the query Bioseq `bioseq` of the query `at` of `queries` to `query_ids`
+    /// (`scope_index`), as NCBI's blast_formatter adds the request's query Bioseqs to its scope one
+    /// by one (`AddBioseq`), and sets `found[at]` to the query Bioseq that the scope finds for its
+    /// ids: a Bioseq equal to the one that the scope finds for its first id (a query record repeated
+    /// exactly, which the search reads as the earlier record, line DBID item U1d:
+    /// `query_batch::QueryScope::add`) adds no ids, so the scope finds the earlier Bioseq for both,
+    /// whose names and letters are its own; any other two Bioseqs of one id stay several.
+    fn add_query_bioseq(
+        query_ids: &mut ScopeIndex,
+        found: &mut [usize],
+        queries: &[QueryEntry<'r>],
+        at: usize,
+        bioseq: Bioseq<'r>,
+    ) {
+        let repeated = bioseq
+            .ids()
+            .next()
+            .and_then(|id| match query_ids.finds(id) {
+                Some(Finds::One(earlier))
+                    if queries[earlier]
+                        .bioseq()
+                        .is_some_and(|added| added.value().value == bioseq.value().value) =>
+                {
+                    Some(earlier)
+                }
+                _ => None,
+            });
+        match repeated {
+            Some(earlier) => found[at] = earlier,
+            None => {
+                for id in bioseq.ids() {
+                    query_ids.add(at, id);
+                }
+            }
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:202-210
+    /// The scope of the queries `queries` and the `-subject` Bioseqs `subjects`. Two locations of
+    /// a `seq-loc-list` that name one sequence (`QueryEntry::scope_sequence`: two intervals of
+    /// one Seq-id, or two Seq-ids of one Bioseq) are one Bioseq of NCBI's scope, whose rows and
+    /// letters are the same for each: their ids find the first of them.
     pub(super) fn new<'b>(
         queries: &'b [QueryEntry<'r>],
         subjects: &'b [Bioseq<'r>],
     ) -> ScopeBioseqs<'b, 'r> {
-        let mut located_ids = ScopeIndex::default();
+        let mut query_ids = ScopeIndex::default();
+        let mut query_found: Vec<usize> = (0..queries.len()).collect();
+        let mut row_ids = ScopeIndex::default();
+        let mut query_of = FxHashMap::default();
         for (at, query) in queries.iter().enumerate() {
-            for id in &query.located_ids {
-                located_ids.add(at, id);
+            if query.location.is_some() {
+                let sequence = query.scope_sequence();
+                if query_of.contains_key(&sequence) {
+                    continue;
+                }
+                query_of.insert(sequence, at);
+            }
+            match query.bioseq() {
+                Some(bioseq) => {
+                    Self::add_query_bioseq(&mut query_ids, &mut query_found, queries, at, bioseq)
+                }
+                None => {
+                    for id in &query.located_ids {
+                        row_ids.add(at, id);
+                    }
+                }
             }
         }
         ScopeBioseqs {
             queries,
-            located: queries.iter().any(|query| query.bioseq().is_none()),
-            query_ids: scope_index(queries.iter().filter_map(QueryEntry::bioseq)),
-            located_ids,
+            query_ids,
+            query_found,
+            row_ids,
+            query_of,
             subjects,
             subject_ids: scope_index(subjects.iter().copied()),
         }
     }
 
-    /// The query Bioseq or Bioseqs of the request that NCBI's scope finds for `id` (none where the
-    /// queries are locations, which only the database's loader gives).
+    /// The query Bioseq or Bioseqs of the request (`query_ids`) that NCBI's scope finds for `id`
+    /// (none for a query location that the database holds, which only the database's loader
+    /// gives, or that no place holds).
     pub(super) fn queries_holding(&self, id: &ParsedSeqId) -> Option<Finds> {
         self.query_ids.finds(id)
     }
 
-    /// The queries whose Bioseq the scope gives for a row's query id `id`: the request's query
-    /// Bioseqs that NCBI's scope finds for it, or where the queries are locations those whose
-    /// database Bioseq it finds.
-    fn row_queries(&self, id: &ParsedSeqId) -> Option<Finds> {
-        if self.located {
-            self.located_ids.finds(id)
-        } else {
-            self.queries_holding(id)
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433, 497-498
+    /// The query Bioseq or Bioseqs of the request that NCBI's scope finds for the display id of
+    /// the database sequence `subject`: the description table looks its title up again by that id
+    /// (a second `GetBioseqHandle`), and the scope finds a query before the database's sequence.
+    /// `None` where no query has it or the display id's handle is the Seq-align id's (that lookup
+    /// is the first one's: `queries_holding`). The same find as `queries_holding`, which becomes
+    /// `Scope::find_display`.
+    pub(super) fn display_holding(&self, subject: &ParsedSubject) -> Option<Finds> {
+        self.queries_holding(subject.display_other_id()?)
+    }
+
+    /// The query Bioseq that NCBI's scope finds for the ids of the query Bioseq `q`: the earlier
+    /// one equal to it where it repeats one (`add_query_bioseq`), else its own.
+    #[cfg(test)]
+    pub(super) fn query_found(&self, q: usize) -> usize {
+        self.query_found.get(q).copied().unwrap_or(q)
+    }
+
+    /// Whether NCBI's scope resolves `id` to the unique query Bioseq found for query `q`
+    /// (itself, or the earlier equal query Bioseq that `add_query_bioseq` collapsed it onto).
+    pub(super) fn query_matches_bioseq(&self, id: &ParsedSeqId, q: usize) -> bool {
+        let target = self.query_found.get(q).copied().unwrap_or(q);
+        self.query_ids.finds(id) == Some(Finds::One(target))
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2972-3006
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:832-882
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:180-221
+    /// The query whose sequence NCBI's scope gives for a row's query id `id`, with the scope's
+    /// state of the object's rows before it (`lookups`, the subjects found so far `subjects`):
+    /// the index of the first query of its sequence, or of a database sequence that no query is
+    /// (`QueryLookups::entry`). The scope keeps the sequence it found for an id (its record of
+    /// the id's handle): a row of the id finds it again. Else it asks its places in order: the
+    /// request's query Bioseqs (`queries_holding`, the earlier of two equal ones); the
+    /// database's (`QueryLookups::database`); without a database the `-subject` Bioseqs, which
+    /// hold a query location's sequence; last NCBI's servers, which give nothing for a local id
+    /// (a location that no place holds, `QueryEntry::unresolved`).
+    fn row_query<'db>(
+        &self,
+        id: &ParsedSeqId,
+        lookups: &mut QueryLookups<'r>,
+        inputs: &ScopeInputs<'db>,
+        subjects: &mut Subjects<'db>,
+    ) -> Result<usize> {
+        if let Some((last_id, at)) = &lookups.last_found {
+            if last_id == id {
+                return Ok(*at);
+            }
         }
+        lookups.key_buf.clear();
+        let keyed = write_found_key(id, &mut lookups.key_buf);
+        if keyed {
+            if let Some(&at) = lookups.found.get(lookups.key_buf.as_slice()) {
+                lookups.last_found = Some((id.clone(), at));
+                return Ok(at);
+            }
+        }
+        let at = match self.queries_holding(id) {
+            Some(Finds::One(at)) => at,
+            Some(Finds::Several) => {
+                return Err(refused_in(
+                    inputs.format,
+                    "a query id that names several query Bioseqs of the request",
+                ))
+            }
+            None => match inputs.database {
+                Some((name, db)) => lookups.database(self, id, inputs, (name, db), subjects)?,
+                None => match self.row_ids.finds(id) {
+                    Some(Finds::One(at)) => at,
+                    None => {
+                        return Err(refused_in(
+                            inputs.format,
+                            "a query id that names none of the request's queries",
+                        ))
+                    }
+                    Some(Finds::Several) => {
+                        return Err(refused_in(
+                            inputs.format,
+                            "a query id that names several query locations of the request",
+                        ))
+                    }
+                },
+            },
+        };
+        if keyed {
+            lookups.key_buf.clear();
+            let _ = write_found_key(id, &mut lookups.key_buf);
+            lookups.found.insert(FoundKey(lookups.key_buf.clone()), at);
+            lookups.last_found = Some((id.clone(), at));
+        }
+        Ok(at)
     }
 
     /// The `-subject` Bioseq or Bioseqs that NCBI's scope finds for `id`.
@@ -458,6 +1001,777 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// subject id `id`: no query and no `-subject` Bioseq of the request holds it.
     pub(super) fn holds_none(&self, id: &ParsedSeqId) -> bool {
         self.queries_holding(id).is_none() && self.subjects_holding(id).is_none()
+    }
+}
+
+/// Where a database sequence came into NCBI's scope.
+#[derive(Clone, Copy)]
+enum LoadedFrom {
+    /// A query block's query (the first query of its sequence), or a row's query that is one.
+    Query(usize),
+    /// A subject, by subject index.
+    Subject(usize),
+    /// A row's query that no query is, by its index in `QueryLookups::rows`.
+    Row(usize),
+}
+
+/// Writes the [`FoundKey`] bytes of `id` into `out` (`0` + `handle_superset_key` for a local id,
+/// `1` + `mask_handle_key_into` for another id); returns `false` when `id` has no reusable handle
+/// key (a Textseq-id with neither accession nor name, or a `giim` id).
+fn write_found_key(id: &ParsedSeqId, out: &mut Vec<u8>) -> bool {
+    match id {
+        ParsedSeqId::Local(_) => {
+            out.push(0);
+            crate::seqid::defline_set::handle_superset_key(id, out);
+            true
+        }
+        _ => {
+            out.push(1);
+            matches!(mask_handle_key_into(id, out), Ok(true))
+        }
+    }
+}
+
+/// Whether `FoundKey::of(id)` returns `None` (a `giim` id, or a Textseq-id with neither accession
+/// nor name, each of which gets a fresh handle in NCBI BLAST+).
+fn may_lack_found_key(id: &ParsedSeqId) -> bool {
+    matches!(id, ParsedSeqId::Giim(_))
+        || id
+            .textseq()
+            .is_some_and(|text| text.accession.is_none() && text.name.is_none())
+}
+
+/// A row's query id as NCBI's scope keeps what it found for it (the id's `CSeq_id_Handle`): a
+/// local id by `defline_set::handle_superset_key`, exact there (`lcl|9` as a string and as a
+/// number are one handle), another id by its handle's key (`mask_handle_key`: without case, and
+/// one for `gb|X.1|` and `emb|X.1|` where the accession packs).
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+struct FoundKey(Vec<u8>);
+
+impl Borrow<[u8]> for FoundKey {
+    fn borrow(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl FoundKey {
+    /// The key of `id`; `None` for an id of which the scope keeps no record that a later id
+    /// finds: one that `mask_handle_key` cannot key (a Textseq-id with neither accession nor
+    /// name, a new handle on every call; a giim id, whose handle depends on the giim ids made
+    /// before it), so its lookup is made again.
+    fn of(id: &ParsedSeqId) -> Option<Self> {
+        let mut key = Vec::new();
+        write_found_key(id, &mut key).then_some(Self(key))
+    }
+}
+
+/// A BLAST database as its data loader is registered: its name and whether it is a protein
+/// database (`LoaderRun`).
+type LoaderDatabase = (Vec<u8>, bool);
+
+/// The ids of a sequence loaded in the current archive object, held until [`LoaderRun::next_object`]
+/// builds the earlier-object lookup tables for a subsequent object.
+enum PendingLoad {
+    Subject(Arc<ParsedSubject>),
+    #[cfg(test)]
+    Ids(Vec<ParsedSeqId>),
+}
+
+impl PendingLoad {
+    /// Calls `visit` on each Seq-id registered by this load.
+    fn visit_ids(&self, mut visit: impl FnMut(&ParsedSeqId)) {
+        match self {
+            PendingLoad::Subject(subject) => {
+                for line in subject.deflines() {
+                    for id in &line.ids {
+                        visit(id);
+                    }
+                }
+            }
+            #[cfg(test)]
+            PendingLoad::Ids(ids) => {
+                for id in ids {
+                    visit(id);
+                }
+            }
+        }
+    }
+}
+
+/// The refusal of an id whose sequence an earlier load decides (`LoaderRun::resolve`).
+const LOADED_BEFORE: &str = "an id of a later object of the archive whose sequence in the \
+     database may be another than the one an earlier load left for it, where NCBI BLAST+ \
+     keeps the loads for the whole run and its map of ids drops the least recently used past \
+     1000 of them";
+
+/// The size of the BLAST database data loader's map of ids (`m_Ids`, which its constructor makes
+/// for 1000 handles).
+const MAP_HANDLES: usize = 1000;
+
+/// Interior state of [`LoaderRun`]. Current-object loads and handle lookups stay in flat deferred
+/// lists and are indexed into `earlier`, `handles` and `families` only when `next_object` begins a
+/// later archive object, so single-object archives and the final object pay no map-building cost.
+#[derive(Default)]
+struct LoaderState {
+    /// Distinct `(database name, is_protein)` loaders seen in this run, indexed by slot.
+    databases: Vec<LoaderDatabase>,
+    /// Handles registered by earlier objects' loads, indexed by database slot.
+    earlier: Vec<FxHashMap<FoundKey, u32>>,
+    /// Distinct keyed handles and count of unkeyed handles held by each database slot's map.
+    handles: Vec<(FxHashSet<FoundKey>, usize)>,
+    /// One id per alternative of each packed GenBank/EMBL/DDBJ family met by earlier objects' loads.
+    families: FxHashMap<PackedGenbankFamily, Vec<ParsedSeqId>>,
+    /// Database sequences loaded by the current object, in load order.
+    pending_loads: Vec<(usize, u32, PendingLoad)>,
+    /// Lookup handles seen by the current object while `earlier[slot]` was empty.
+    pending_handles: Vec<(usize, ParsedSeqId)>,
+    /// Packed GenBank/EMBL/DDBJ ids met by the current object.
+    pending_met: Vec<(PackedGenbankFamily, ParsedSeqId)>,
+    /// Reusable buffer for [`write_found_key`] lookups in `earlier`.
+    key_buf: Vec<u8>,
+}
+
+impl LoaderState {
+    fn slot(&mut self, name: &[u8], protein: bool) -> usize {
+        if let Some(at) = self
+            .databases
+            .iter()
+            .position(|(db_name, db_prot)| *db_prot == protein && db_name.as_slice() == name)
+        {
+            return at;
+        }
+        let at = self.databases.len();
+        self.databases.push((name.to_vec(), protein));
+        self.earlier.push(FxHashMap::default());
+        self.handles.push((FxHashSet::default(), 0));
+        at
+    }
+
+    fn note_handle_slot(&mut self, slot: usize, key: Option<FoundKey>) {
+        let (keyed, unkeyed) = &mut self.handles[slot];
+        match key {
+            Some(key) => {
+                keyed.insert(key);
+            }
+            None => *unkeyed += 1,
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:186
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:98-110
+    /// Whether `slot`'s handle map has held at least `MAP_HANDLES` distinct handles, counting
+    /// both earlier handles (`handles[slot]`) and this object's deferred `pending_loads` for
+    /// `slot` (each `(slot, oid)` once, matching `flush_pending`).
+    fn slot_at_handle_limit(&self, slot: usize) -> bool {
+        let (keyed, unkeyed) = &self.handles[slot];
+        let mut total = keyed.len() + unkeyed;
+        if total >= MAP_HANDLES {
+            return true;
+        }
+        if self.pending_loads.is_empty() {
+            return false;
+        }
+        let mut seen_oids: FxHashSet<u32> = FxHashSet::default();
+        let mut extra_keys: FxHashSet<FoundKey> = FxHashSet::default();
+        for (load_slot, oid, load) in &self.pending_loads {
+            if *load_slot != slot || !seen_oids.insert(*oid) {
+                continue;
+            }
+            let mut reached = false;
+            load.visit_ids(|id| {
+                if reached {
+                    return;
+                }
+                match FoundKey::of(id) {
+                    Some(key) => {
+                        if !keyed.contains(&key) && extra_keys.insert(key) {
+                            total += 1;
+                        }
+                    }
+                    None => total += 1,
+                }
+                if total >= MAP_HANDLES {
+                    reached = true;
+                }
+            });
+            if reached {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn flush_pending(&mut self) {
+        if self.pending_loads.is_empty()
+            && self.pending_handles.is_empty()
+            && self.pending_met.is_empty()
+        {
+            return;
+        }
+        let pending_handles = std::mem::take(&mut self.pending_handles);
+        for (slot, id) in pending_handles {
+            let key = FoundKey::of(&id);
+            self.note_handle_slot(slot, key);
+        }
+        let pending_loads = std::mem::take(&mut self.pending_loads);
+        let pending_met = std::mem::take(&mut self.pending_met);
+        let mut loaded_oids: FxHashSet<(usize, u32)> = FxHashSet::default();
+        let mut loaded_gb: FxHashSet<PackedGenbankFamily> = FxHashSet::default();
+        let track_met = !pending_met.is_empty();
+        for (slot, oid, load) in pending_loads {
+            if !loaded_oids.insert((slot, oid)) {
+                continue;
+            }
+            load.visit_ids(|id| {
+                let key = FoundKey::of(id);
+                self.note_handle_slot(slot, key.clone());
+                if let Some(key) = key {
+                    self.earlier[slot].insert(key, oid);
+                }
+                if track_met {
+                    if let Some(family) = packed_genbank_family(id) {
+                        loaded_gb.insert(family);
+                    }
+                }
+            });
+        }
+        if track_met && !loaded_gb.is_empty() {
+            for (family, id) in pending_met {
+                if loaded_gb.contains(&family) {
+                    add_alternative(self.families.entry(family).or_default(), id);
+                }
+            }
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:246-260
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:186
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:380-387
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:421
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:98-110
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_handle.cpp:89-92
+/// What the archive's earlier objects left in NCBI's BLAST database data loaders, which stay
+/// registered for the whole run (`RegisterOMDataLoader`, one loader for each database name):
+/// each loaded sequence's definition lines' ids by handle, with its OID (`m_Ids`, which
+/// `x_GetOid` reads before the database's lookup: a hit is the OID of the latest load that
+/// registered the handle, `RegisterIds`), and the families of GenBank, EMBL and DDBJ ids
+/// (`packed_genbank_family`) that those loads met, whose one record (the type of the first id of
+/// the family) lives while a handle holds it. The map holds 1000 handles in least recently used
+/// order: while a database's loads and lookups registered fewer, nothing is dropped and a lookup
+/// of an id that a load registered gives that load's OID (`resolve`); from 1000 on, a lookup is
+/// refused where the load's OID is not the database's own answer, and LOSAT does not model the
+/// data source's cache of 10 blobs. The families that the earlier loads met come first in an
+/// order that LOSAT does not decide (`decide_mixed_alternatives`). An object without a database
+/// adds nothing.
+#[derive(Default)]
+pub(super) struct LoaderRun {
+    state: std::cell::RefCell<LoaderState>,
+}
+
+impl LoaderRun {
+    /// The start of an archive object: the loads of the object before become earlier ones, a
+    /// later load of a handle replacing an earlier (`RegisterIds` writes the load's OID over the
+    /// handle's).
+    pub(super) fn next_object(&self) {
+        self.state.borrow_mut().flush_pending();
+    }
+
+    /// The OID that NCBI's `x_GetOid` gives for `id` in the database `name` (`db`) where the
+    /// map holds the id's handle, whose lookup in the database gave `found` (an OID, or none):
+    /// the OID of the latest load of an earlier object that registered it (the loads are in the
+    /// order of the scope's, `ScopeWalk::load`), `None` where no earlier load did (the database's
+    /// lookup decides; within one object the scope finds the sequences that it holds before the
+    /// loader is asked, and a repeated lookup gives the same OID). Refused where the map held
+    /// `MAP_HANDLES` handles or more, so that it may have dropped the handle, and the lookup gives
+    /// another OID.
+    fn resolve(
+        &self,
+        (name, db): (&[u8], &SeqDb),
+        id: &ParsedSeqId,
+        found: Option<u32>,
+        format: FormatsName,
+    ) -> Result<Option<u32>> {
+        self.resolve_slot(name, db.seqtype() == SeqType::Protein, id, found, format)
+    }
+
+    /// [`Self::resolve`] in the loader of `database`.
+    #[cfg(test)]
+    fn resolve_in(
+        &self,
+        database: &LoaderDatabase,
+        id: &ParsedSeqId,
+        found: Option<u32>,
+        format: FormatsName,
+    ) -> Result<Option<u32>> {
+        self.resolve_slot(&database.0, database.1, id, found, format)
+    }
+
+    /// [`Self::resolve`] for the loader `(name, protein)`.
+    fn resolve_slot(
+        &self,
+        name: &[u8],
+        protein: bool,
+        id: &ParsedSeqId,
+        found: Option<u32>,
+        format: FormatsName,
+    ) -> Result<Option<u32>> {
+        let mut state = self.state.borrow_mut();
+        let slot = state.slot(name, protein);
+        if state.earlier[slot].is_empty() {
+            if found.is_some() || may_lack_found_key(id) {
+                state.pending_handles.push((slot, id.clone()));
+            }
+            return Ok(None);
+        }
+        state.key_buf.clear();
+        if !write_found_key(id, &mut state.key_buf) {
+            state.note_handle_slot(slot, None);
+            return Ok(None);
+        }
+        let registered = state.earlier[slot].get(state.key_buf.as_slice()).copied();
+        let Some(registered) = registered else {
+            // A lookup that finds the id registers its handle (`m_Ids.insert`, bdbloader.cpp:421).
+            if found.is_some() {
+                let key = FoundKey(state.key_buf.clone());
+                state.note_handle_slot(slot, Some(key));
+            }
+            return Ok(None);
+        };
+        if Some(registered) == found || !state.slot_at_handle_limit(slot) {
+            Ok(Some(registered))
+        } else {
+            Err(refused_in(format, LOADED_BEFORE))
+        }
+    }
+
+    /// The load of the database sequence `source` (one that `database_sequence` gave) of the
+    /// database `name` (`db`) into this object's scope, in the order of NCBI's loads: a subject
+    /// that the prefetch or a row admits (`Subjects::admit`), a query that a block or a row
+    /// looks up (`QueryLookups::database`). Nothing for a sequence without a parsed definition
+    /// line, or one that the object loaded before.
+    fn note_source(&self, (name, db): (&[u8], &SeqDb), source: &SubjectSource) {
+        if let SubjectSource::Database {
+            oid,
+            header: ReportedHeader::Parsed(subject),
+            ..
+        } = source
+        {
+            let mut state = self.state.borrow_mut();
+            let slot = state.slot(name, db.seqtype() == SeqType::Protein);
+            state
+                .pending_loads
+                .push((slot, *oid, PendingLoad::Subject(Arc::clone(subject))));
+        }
+    }
+
+    /// [`Self::note_source`] for test-supplied ids in the loader of `database`.
+    #[cfg(test)]
+    fn note_load_in<'i>(
+        &self,
+        database: &LoaderDatabase,
+        oid: u32,
+        ids: impl IntoIterator<Item = &'i ParsedSeqId>,
+    ) {
+        let mut state = self.state.borrow_mut();
+        let slot = state.slot(&database.0, database.1);
+        state.pending_loads.push((
+            slot,
+            oid,
+            PendingLoad::Ids(ids.into_iter().cloned().collect()),
+        ));
+    }
+
+    /// Whether any sequence loaded by the current object holds a packed GenBank, EMBL or DDBJ id.
+    fn has_gb_loads(&self) -> bool {
+        let state = self.state.borrow();
+        state.pending_loads.iter().any(|(_, _, load)| match load {
+            PendingLoad::Subject(subject) => subject
+                .deflines()
+                .iter()
+                .flat_map(|line| &line.ids)
+                .any(|id| packed_genbank_family(id).is_some()),
+            #[cfg(test)]
+            PendingLoad::Ids(ids) => ids.iter().any(|id| packed_genbank_family(id).is_some()),
+        })
+    }
+
+    /// One id of each type of each family that the earlier objects' loads met.
+    fn earlier_families(&self) -> Vec<ParsedSeqId> {
+        let state = self.state.borrow();
+        if state.families.is_empty() {
+            return Vec::new();
+        }
+        state.families.values().flatten().cloned().collect()
+    }
+
+    /// Records a packed GenBank, EMBL or DDBJ id met by the current object; [`Self::next_object`]
+    /// keeps those belonging to families of this object's loads for later objects.
+    fn note_met_gb(&self, family: PackedGenbankFamily, id: &ParsedSeqId) {
+        self.state
+            .borrow_mut()
+            .pending_met
+            .push((family, id.clone()));
+    }
+}
+
+/// Adds `id` to `ids`, one id of each type of a family.
+fn add_alternative(ids: &mut Vec<ParsedSeqId>, id: ParsedSeqId) {
+    if ids
+        .iter()
+        .all(|held| held.alternative() != id.alternative())
+    {
+        ids.push(id);
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:765-766
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:658-690
+/// NCBI's scope as the rows' query ids find their sequences through the object
+/// (`ScopeBioseqs::row_query`): the database sequences it has loaded (each query block's
+/// query, the handle of `GetSeqId` that `x_PrintTabularReport` takes, each subject, by the
+/// prefetch or at its row, and each row's query that the database's loader gives), the query
+/// found for each row's query id, and the rows' queries that no query is.
+pub(super) struct QueryLookups<'r> {
+    /// The query found for each row's query id, by the id's handle (`FoundKey`).
+    found: FxHashMap<FoundKey, usize>,
+    /// Most recently resolved keyed row query id (consecutive rows of the same query).
+    last_found: Option<(ParsedSeqId, usize)>,
+    /// Reusable buffer for [`write_found_key`] lookups.
+    key_buf: Vec<u8>,
+    /// The subject index that each Seq-align subject id found (`Subjects::keys`), by the id's
+    /// handle: the scope's record of the ids that the subjects' loads resolved, which a row's
+    /// query id of the same handle finds before any sequence loaded (`database`).
+    subject_found: FxHashMap<FoundKey, usize>,
+    /// How many of the object's Seq-align subject ids (`Subjects::keys`) `subject_found` has seen.
+    subject_keys: usize,
+    /// The database sequences loaded, in order, with where their ids are.
+    loaded: Vec<LoadedFrom>,
+    /// The position in `loaded` of each sequence loaded.
+    loaded_at: FxHashMap<ScopeSequence, usize>,
+    /// The ids of the sequences of `loaded`, by their position there.
+    loaded_ids: ScopeIndex,
+    /// How many of the object's subjects (`Subjects::sources`) `loaded` has seen.
+    subjects: usize,
+    /// The rows' queries that no query is: database sequences that a row's query id finds,
+    /// each at the index after the queries' and the ones before it (`entry`).
+    rows: Vec<QueryEntry<'r>>,
+    /// The index in `rows` of each of their sequences.
+    row_of: FxHashMap<ScopeSequence, usize>,
+    /// The query of each block, as an index of `entry` (`block_query`).
+    blocks: Vec<usize>,
+}
+
+impl<'r> QueryLookups<'r> {
+    /// The lookups of the rows of an object, before any.
+    fn new() -> Self {
+        QueryLookups {
+            found: FxHashMap::default(),
+            last_found: None,
+            key_buf: Vec::new(),
+            subject_found: FxHashMap::default(),
+            subject_keys: 0,
+            loaded: Vec::new(),
+            loaded_at: FxHashMap::default(),
+            loaded_ids: ScopeIndex::default(),
+            subjects: 0,
+            rows: Vec::new(),
+            row_of: FxHashMap::default(),
+            blocks: Vec::new(),
+        }
+    }
+
+    /// The query of the index `at` that `ScopeBioseqs::row_query` gives, of the queries
+    /// `queries`.
+    fn entry<'s>(&'s self, queries: &'s [QueryEntry<'r>], at: usize) -> &'s QueryEntry<'r> {
+        queries
+            .get(at)
+            .unwrap_or_else(|| &self.rows[at - queries.len()])
+    }
+
+    /// The ids of a database subject's Bioseq (none for a header without parsed Seq-ids, which
+    /// no row's query id finds).
+    fn subject_ids(source: &SubjectSource) -> &[ParsedSeqId] {
+        match source {
+            SubjectSource::Database {
+                header: ReportedHeader::Parsed(subject),
+                ..
+            } => &subject.bioseq_defline().ids,
+            _ => &[],
+        }
+    }
+
+    /// The ids of a loaded sequence.
+    fn ids<'s>(
+        &'s self,
+        scope: &'s ScopeBioseqs<'_, '_>,
+        subjects: &'s [SubjectSource],
+        from: LoadedFrom,
+    ) -> &'s [ParsedSeqId] {
+        match from {
+            LoadedFrom::Query(at) => &scope.queries[at].located_ids,
+            LoadedFrom::Subject(at) => Self::subject_ids(&subjects[at]),
+            LoadedFrom::Row(at) => &self.rows[at].located_ids,
+        }
+    }
+
+    /// The load of the sequence `sequence` of the ids `ids` (nothing where it is loaded).
+    fn load(&mut self, ids: &[ParsedSeqId], sequence: ScopeSequence, from: LoadedFrom) {
+        let at = self.loaded.len();
+        if let std::collections::hash_map::Entry::Vacant(vacant) = self.loaded_at.entry(sequence) {
+            vacant.insert(at);
+        } else {
+            return;
+        }
+        for id in ids {
+            self.loaded_ids.add(at, id);
+        }
+        self.loaded.push(from);
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:765-768
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:832-882
+    /// The load of the block of query `q` (`x_PrintTabularReport`'s handle of its Seq-id), after
+    /// the loads before it (the prefetch's, the blocks' and rows' before): a query Bioseq is its
+    /// own; a query location's Seq-id finds its sequence as a row's query id does
+    /// (`ScopeBioseqs::row_query`: the sequence found for the id before, one loaded before, the
+    /// latest version for an id without one, else the database's loader), which can be another
+    /// than the location's own (`located_queries`, the loader's answer for the Seq-id alone).
+    /// Where the database's loader gives it, its load takes the scope's places as a subject's
+    /// (`Subjects::load_query`). The index of `entry` of the block's query (its header, length
+    /// and load texts), kept in `blocks`.
+    fn block_query<'db>(
+        &mut self,
+        scope: &ScopeBioseqs<'_, 'r>,
+        q: usize,
+        inputs: &ScopeInputs<'db>,
+        subjects: &mut Subjects<'db>,
+    ) -> Result<usize> {
+        let at = match &scope.queries[q].location {
+            None => q,
+            Some(id) => {
+                let before = self.loaded.len();
+                let at = scope.row_query(id, self, inputs, subjects)?;
+                if self.loaded[before..]
+                    .iter()
+                    .any(|from| matches!(from, LoadedFrom::Query(_)))
+                {
+                    subjects.load_query(inputs, self.entry(scope.queries, at))?;
+                }
+                at
+            }
+        };
+        self.blocks.push(at);
+        Ok(at)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:765-768
+    /// The sequence that the database's loader gave for a row's query id since `before` loads
+    /// (`database`), as an index of `entry` of the queries `queries`: a row's query that no
+    /// query is, or a query's sequence that a block loads later or never (its block then finds
+    /// it loaded): the one load of the row, whose taxonomy texts the row writes.
+    fn row_load_since(&self, queries: usize, before: usize) -> Option<usize> {
+        self.loaded[before..].iter().find_map(|from| match *from {
+            LoadedFrom::Query(at) => Some(at),
+            LoadedFrom::Row(at) => Some(queries + at),
+            LoadedFrom::Subject(_) => None,
+        })
+    }
+
+    /// The query of the block of query `q` (`block_query`), of the queries `queries`.
+    fn block<'s>(&'s self, queries: &'s [QueryEntry<'r>], q: usize) -> &'s QueryEntry<'r> {
+        self.entry(queries, self.blocks[q])
+    }
+
+    /// The loads of the database subjects found since the last call, in the order of their loads
+    /// (`Subjects::prefetch`), and the Seq-align subject ids that they resolved.
+    fn load_subjects(&mut self, scope: &ScopeBioseqs<'_, '_>, subjects: &Subjects<'_>) {
+        for (at, source) in subjects.sources.iter().enumerate().skip(self.subjects) {
+            if matches!(source, SubjectSource::Database { .. }) {
+                let sequence = source.sequence(scope);
+                self.load(Self::subject_ids(source), sequence, LoadedFrom::Subject(at));
+            }
+        }
+        self.subjects = subjects.sources.len();
+        for (id, at) in &subjects.keys[self.subject_keys..] {
+            if let Some(key) = FoundKey::of(id) {
+                self.subject_found.entry(key).or_insert(*at);
+            }
+        }
+        self.subject_keys = subjects.keys.len();
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:336-343
+    /// The query of the database sequence that NCBI's scope gives for a row's query id `id`
+    /// (`ScopeBioseqs::row_query`) of the database `database`: the one that a subject's load
+    /// resolved the id's handle to (the scope's record of the id, `subject_found`), else among
+    /// the sequences that it has loaded (`loaded_sequence`) or else the one that the database's
+    /// loader gives for `id`
+    /// (`database_sequence`), loaded from then on; a sequence that no query is becomes a row's
+    /// query (`rows`, `database_query`). A local id that the database does not hold is a query
+    /// location's that no place holds (`QueryEntry::unresolved`); another, NCBI's ask of its
+    /// servers (refused by `database_sequence`).
+    fn database<'db>(
+        &mut self,
+        scope: &ScopeBioseqs<'_, 'r>,
+        id: &ParsedSeqId,
+        inputs: &ScopeInputs<'db>,
+        (name, db): (&'db [u8], &'db SeqDb),
+        subjects: &mut Subjects<'db>,
+    ) -> Result<usize> {
+        let queries = scope.queries.len();
+        self.load_subjects(scope, subjects);
+        let make = |source: &SubjectSource| {
+            database_query(db, source, inputs.taxdb, inputs.believe, inputs.format)
+        };
+        let resolved = FoundKey::of(id)
+            .and_then(|key| self.subject_found.get(&key))
+            .filter(|&&at| matches!(subjects.sources[at], SubjectSource::Database { .. }));
+        let loaded = match resolved {
+            Some(&at) => Some(LoadedFrom::Subject(at)),
+            None => self
+                .loaded_sequence(scope, &subjects.sources, id)
+                .map_err(|what| refused_in(inputs.format, what))?,
+        };
+        match loaded {
+            Some(LoadedFrom::Query(at)) => return Ok(at),
+            Some(LoadedFrom::Row(at)) => return Ok(queries + at),
+            Some(LoadedFrom::Subject(at)) => {
+                let source = &subjects.sources[at];
+                let sequence = source.sequence(scope);
+                if let Some(&q) = scope.query_of.get(&sequence) {
+                    return Ok(q);
+                }
+                if let Some(&row) = self.row_of.get(&sequence) {
+                    return Ok(queries + row);
+                }
+                let entry = make(source)?;
+                self.row_of.insert(sequence, self.rows.len());
+                self.rows.push(entry);
+                return Ok(queries + self.rows.len() - 1);
+            }
+            None => {}
+        }
+        let (lookup, headers, _) = subjects.readers(db)?;
+        let source = if matches!(id, ParsedSeqId::Local(_)) {
+            let Some(resolved) =
+                lookup_database_oid((name, db), lookup, id, inputs.loaders, inputs.format)?
+            else {
+                return match scope.row_ids.finds(id) {
+                    Some(Finds::One(at)) if !scope.queries[at].found() => Ok(at),
+                    _ => Err(refused_in(
+                        inputs.format,
+                        "a query id that names none of the request's queries",
+                    )),
+                };
+            };
+            database_sequence_of(db, headers, id, resolved, inputs.format)?
+        } else {
+            database_sequence(
+                (name, db),
+                lookup,
+                headers,
+                id,
+                inputs.loaders,
+                inputs.format,
+            )?
+        };
+        inputs.loaders.note_source((name, db), &source);
+        let sequence = source.sequence(scope);
+        if let Some(&q) = scope.query_of.get(&sequence) {
+            self.load(
+                &scope.queries[q].located_ids,
+                sequence,
+                LoadedFrom::Query(q),
+            );
+            return Ok(q);
+        }
+        let entry = make(&source)?;
+        let row = self.rows.len();
+        self.load(&entry.located_ids, sequence.clone(), LoadedFrom::Row(row));
+        self.row_of.insert(sequence, row);
+        self.rows.push(entry);
+        Ok(queries + row)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882, 919-938, 1564-1567, 1753-1800
+    /// The loaded database sequence that NCBI's scope finds for an id `id` that no load before
+    /// resolved (`x_GetSeqMatch`; the ids that one resolved are found as it found them,
+    /// `database`): of those that hold it, the first loaded (`x_IsBetter`: whether the sequence
+    /// resolved a Bioseq of the id, true for each loaded one, whose Bioseq's record in the scope
+    /// indexes every id of it; then the blob order, equal for a database's sequences; then the
+    /// load index), else of those that it matches weakly, by an accession without a version: of
+    /// the ids by which they hold it, the last of the latest version in the order of NCBI's
+    /// handles (`IsBetter`; a handle that packs before one that does not), the first loaded of its
+    /// holders; refused where two such ids have the same place in that order, which memory
+    /// addresses decide in NCBI BLAST+. `None` where no loaded sequence has it.
+    fn loaded_sequence(
+        &self,
+        scope: &ScopeBioseqs<'_, '_>,
+        subjects: &[SubjectSource],
+        id: &ParsedSeqId,
+    ) -> std::result::Result<Option<LoadedFrom>, &'static str> {
+        if let Some(at) = self.loaded_ids.first_holding(id) {
+            return Ok(Some(self.loaded[at]));
+        }
+        match self.loaded_ids.finds(id) {
+            None => return Ok(None),
+            Some(Finds::One(at)) => return Ok(Some(self.loaded[at])),
+            Some(Finds::Several) => {}
+        }
+        if !id
+            .textseq()
+            .is_some_and(|text| text.accession.is_some() && text.version.is_none())
+        {
+            return Err(
+                "a query id that two loaded database sequences match, by an id that is \
+                        not an accession without a version",
+            );
+        }
+        // The ids by which the loaded sequences hold the accession (`GetMatchingHandles`), each
+        // with the first loaded of its holders (`x_FindBestTSE` of that id). The key store keeps
+        // only a key's first sequence (`ScopeIndex`), so the loads are walked here in their order:
+        // only those that the id matches weakly hold an id that `scope_finds` takes, as no load
+        // holds the id itself.
+        let mut held: Vec<(&ParsedSeqId, usize)> = Vec::new();
+        for (at, &from) in self.loaded.iter().enumerate() {
+            for id_held in self.ids(scope, subjects, from) {
+                if scope_finds(id_held, id)
+                    && !held.iter().any(|&(other, _)| one_handle(other, id_held))
+                {
+                    held.push((id_held, at));
+                }
+            }
+        }
+        // NCBI walks those ids in their handles' order and takes each one that the id before
+        // is not better than (`IsBetter`: a version beats none and a higher one a lower), so the
+        // last of the latest version wins: in that order the handles that pack come first, by
+        // their packed value, the others after them (`mask_handle_order`), and two of the same
+        // value by memory address.
+        let latest = held
+            .iter()
+            .map(|(id_held, _)| id_held.textseq().and_then(|text| text.version))
+            .max()
+            .flatten();
+        let last = held
+            .iter()
+            .filter(|(id_held, _)| id_held.textseq().and_then(|text| text.version) == latest)
+            .map(|&(id_held, at)| (mask_handle_order(mask_handle_packed(id_held)), at))
+            .collect::<Vec<_>>();
+        let order = last.iter().map(|&(order, _)| order).max();
+        match last
+            .iter()
+            .filter(|&&(at_order, _)| Some(at_order) == order)
+            .collect::<Vec<_>>()
+            .as_slice()
+        {
+            [(_, at)] => Ok(Some(self.loaded[*at])),
+            _ => Err(
+                "a query id that two loaded database sequences of the same latest version match, \
+                 by an accession without a version, where NCBI BLAST+'s choice between them \
+                 depends on memory addresses",
+            ),
+        }
     }
 }
 
@@ -479,21 +1793,23 @@ pub(super) enum SubjectSource {
 }
 
 impl SubjectSource {
-    /// The Bioseq of the source: one subject index serves every id of it, as the scope gives one
-    /// Bioseq for each of its ids. A database sequence's Bioseq is the one of the definition line
-    /// that its load's id finds (`ParsedSubject::bioseq_line`): loads by ids of other lines make
-    /// other Bioseqs (the data loader's blob id is the OID and the id asked for).
-    fn sequence(&self) -> (u8, usize, usize) {
+    /// The sequence of the source in the scope `scope` (`ScopeSequence`): one subject index
+    /// serves every id of it, as the scope gives one Bioseq for each of its ids. A database
+    /// sequence's Bioseq is the one of the definition line that its load's id finds
+    /// (`ParsedSubject::bioseq_line`).
+    fn sequence(&self, scope: &ScopeBioseqs<'_, '_>) -> ScopeSequence {
         match self {
-            SubjectSource::Database { oid, header, .. } => {
-                let line = match header {
+            SubjectSource::Database {
+                ordinal, header, ..
+            } => ScopeSequence::Database {
+                ordinal: *ordinal,
+                line: match header {
                     ReportedHeader::Parsed(subject) => subject.bioseq_line(),
                     ReportedHeader::Stored(_) => 0,
-                };
-                (0, *oid as usize, line)
-            }
-            SubjectSource::Bioseq(at) => (1, *at, 0),
-            SubjectSource::Query(at) => (2, *at, 0),
+                },
+            },
+            SubjectSource::Bioseq(at) => ScopeSequence::Bioseq(scope.subjects[*at].place()),
+            SubjectSource::Query(at) => scope.queries[*at].scope_sequence(),
         }
     }
 }
@@ -580,10 +1896,17 @@ pub(super) fn first_read_texts(
         let (ordinal, parsed) = database_load(&sources[subject])?;
         Some((u32::try_from(subject).ok()?, ordinal, parsed))
     });
-    crate::algorithm::common::database::subject_read_texts(db, taxdb, loads, rows, PROGRAM)
+    crate::algorithm::common::database::subject_read_texts(
+        db,
+        taxdb,
+        loads,
+        (rows, &crate::algorithm::common::database::nothing_found),
+        PROGRAM,
+    )
 }
 
-/// The object's subjects in the order of their first Seq-align, with the Seq-align subject ids
+/// The object's subjects in the order of their loads (the prefetch's pass, `Subjects::prefetch`,
+/// then the rows' first Seq-align of each), with the Seq-align subject ids
 /// found for each, and the database's lookup and header reader kept open for the object.
 #[derive(Default)]
 pub(super) struct Subjects<'db> {
@@ -592,9 +1915,9 @@ pub(super) struct Subjects<'db> {
     keys: Vec<(ParsedSeqId, usize)>,
     /// The position in `keys` of each id. Ids are one key where they are equal: two ids that
     /// NCBI's scope may find as two sequences (`gb|X|` and `gb|X.1|`) are never one.
-    key_at: BTreeMap<ParsedSeqId, usize>,
+    key_at: FxHashMap<ParsedSeqId, usize>,
     /// The subject index of each sequence (`SubjectSource::sequence`).
-    by_sequence: HashMap<(u8, usize, usize), usize>,
+    by_sequence: FxHashMap<ScopeSequence, usize>,
     /// Index in `keys` of the most recently matched subject id (consecutive HSPs of one subject).
     last: Option<usize>,
     /// One `SeqidLookup`, `HeaderReader` and `ScopeWalk` opened lazily for the whole object.
@@ -611,24 +1934,127 @@ impl<'db> Subjects<'db> {
         self.facts[s_idx].0
     }
 
+    /// The subject index of the Seq-align subject id `id` where an id equal to it was found
+    /// before.
+    fn known(&mut self, id: &ParsedSeqId) -> Option<usize> {
+        if let Some(at) = self.last {
+            if self.keys[at].0 == *id {
+                return Some(self.keys[at].1);
+            }
+        }
+        let &at = self.key_at.get(id)?;
+        self.last = Some(at);
+        Some(self.keys[at].1)
+    }
+
     /// The subject index of the Seq-align subject id `id`, found where no Seq-align before had
-    /// it.
+    /// it: one that a row reads, which loads it where it is (`ScopeWalk::load`).
     pub(super) fn index_of(
         &mut self,
         inputs: &ObjectInputs<'db>,
         scope: &ScopeBioseqs<'_, '_>,
         id: &ParsedSeqId,
     ) -> Result<usize> {
-        if let Some(at) = self.last {
-            if self.keys[at].0 == *id {
-                return Ok(self.keys[at].1);
+        if let Some(index) = self.known(id) {
+            return Ok(index);
+        }
+        let source = self.source_of(inputs, scope, id)?;
+        if let (
+            SubjectSource::Database {
+                header: ReportedHeader::Parsed(subject),
+                ..
+            },
+            Some((_, db)),
+        ) = (&source, inputs.database)
+        {
+            let (_, _, walk) = self.readers(db)?;
+            if !matches!(walk.load(subject), HitLoad::Loaded) {
+                return Err(refused_in(inputs.formats(), SCOPE_ELSEWHERE));
             }
         }
-        if let Some(&at) = self.key_at.get(id) {
-            self.last = Some(at);
-            return Ok(self.keys[at].1);
+        self.admit(inputs, scope, id, source)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1111-1115
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:658-698
+    /// The subjects of the prefetch (`LoadSequencesToScope`: `GetBioseqHandles` of the ids of
+    /// every Seq-align, `ids`, each resolved once by the loader in NCBI's pass order and not by
+    /// what its loads before hold): where an id's sequence is another than the one that its lookup
+    /// gives (`ScopeWalk::bulk`), the object is refused. The subjects come in the order of that
+    /// pass, the order of their loads (`QueryLookups::load_subjects`), those of the request's
+    /// Bioseqs before them.
+    pub(super) fn prefetch<'i>(
+        &mut self,
+        inputs: &ObjectInputs<'db>,
+        scope: &ScopeBioseqs<'_, '_>,
+        ids: impl IntoIterator<Item = &'i ParsedSeqId>,
+    ) -> Result<()> {
+        let mut pending: Vec<(&ParsedSeqId, SubjectSource)> = Vec::new();
+        let mut seen: FxHashSet<&ParsedSeqId> = FxHashSet::default();
+        let mut last_seen: Option<&ParsedSeqId> = None;
+        let has_known = !self.keys.is_empty();
+        for id in ids {
+            if last_seen == Some(id) {
+                continue;
+            }
+            last_seen = Some(id);
+            if (!has_known || self.known(id).is_none()) && seen.insert(id) {
+                pending.push((id, self.source_of(inputs, scope, id)?));
+            }
         }
-        let source = match scope.queries_holding(id) {
+        let mut order = Vec::new();
+        if let Some((_, db)) = inputs.database {
+            let parsed = pending
+                .iter()
+                .enumerate()
+                .filter_map(|(at, (_, source))| match source {
+                    SubjectSource::Database {
+                        header: ReportedHeader::Parsed(subject),
+                        ..
+                    } => Some((at, &**subject)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            let (_, _, walk) = self.readers(db)?;
+            let answers;
+            (order, answers) = walk.bulk_in_order(parsed);
+            if answers
+                .values()
+                .any(|load| !matches!(load, HitLoad::Loaded))
+            {
+                return Err(refused_in(inputs.formats(), SCOPE_ELSEWHERE));
+            }
+        }
+        let mut slots: Vec<Option<(&ParsedSeqId, SubjectSource)>> =
+            pending.into_iter().map(Some).collect();
+        let mut loaded = vec![false; slots.len()];
+        for &at in &order {
+            loaded[at] = true;
+        }
+        for at in 0..slots.len() {
+            if !loaded[at] {
+                if let Some((id, source)) = slots[at].take() {
+                    self.admit(inputs, scope, id, source)?;
+                }
+            }
+        }
+        for at in order {
+            if let Some((id, source)) = slots[at].take() {
+                self.admit(inputs, scope, id, source)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The sequence of the Seq-align subject id `id`: a query Bioseq of the request, a
+    /// `-subject` Bioseq, or the database's loader's answer for the id (not yet loaded).
+    fn source_of(
+        &mut self,
+        inputs: &ObjectInputs<'db>,
+        scope: &ScopeBioseqs<'_, '_>,
+        id: &ParsedSeqId,
+    ) -> Result<SubjectSource> {
+        Ok(match scope.queries_holding(id) {
             Some(Finds::One(query)) => SubjectSource::Query(query),
             Some(Finds::Several) => {
                 return Err(refused_in(
@@ -648,28 +2074,39 @@ impl<'db> Subjects<'db> {
                     }
                 },
                 Some((name, db)) => {
-                    let (lookup, headers, walk) = self.readers(db)?;
-                    let source =
-                        database_sequence(name, db, lookup, headers, id, inputs.formats())?;
-                    if let SubjectSource::Database {
-                        header: ReportedHeader::Parsed(subject),
-                        ..
-                    } = &source
-                    {
-                        if !matches!(walk.load(subject), HitLoad::Loaded) {
-                            return Err(refused_in(inputs.formats(), SCOPE_ELSEWHERE));
-                        }
-                    }
-                    source
+                    let (lookup, headers, _) = self.readers(db)?;
+                    database_sequence(
+                        (name, db),
+                        lookup,
+                        headers,
+                        id,
+                        inputs.loaders,
+                        inputs.formats(),
+                    )?
                 }
             },
-        };
-        let index = match self.by_sequence.get(&source.sequence()) {
+        })
+    }
+
+    /// The subject index of the sequence `source` that the Seq-align subject id `id` found; a
+    /// database sequence that no subject is yet is a load of the object, in the order of NCBI's
+    /// loads (`LoaderRun::note_source`).
+    fn admit(
+        &mut self,
+        inputs: &ObjectInputs<'db>,
+        scope: &ScopeBioseqs<'_, '_>,
+        id: &ParsedSeqId,
+        source: SubjectSource,
+    ) -> Result<usize> {
+        let sequence = source.sequence(scope);
+        let index = match self.by_sequence.get(&sequence) {
             Some(&index) => index,
             None => {
                 let facts = source_facts(inputs, scope, &source)?;
-                self.by_sequence
-                    .insert(source.sequence(), self.sources.len());
+                if let Some(database) = inputs.database {
+                    inputs.loaders.note_source(database, &source);
+                }
+                self.by_sequence.insert(sequence, self.sources.len());
                 self.sources.push(source);
                 self.facts.push(facts);
                 self.sources.len() - 1
@@ -700,16 +2137,17 @@ impl<'db> Subjects<'db> {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:766-768
     /// The load of the query `query` at the start of its block (`x_PrintTabularReport`'s
-    /// `GetBioseqHandle`): after the prefetch's loads of every subject, and where the prefetch is
-    /// off after the rows of the queries before. A query location's Seq-id takes the scope's
-    /// places as a subject's ([`ScopeWalk::load`]); one that they do not answer with the
-    /// sequence that its own definition line makes is refused.
-    fn load_query(&mut self, inputs: &ObjectInputs<'db>, query: &QueryEntry<'_>) -> Result<()> {
+    /// `GetBioseqHandle`) where the database's loader gives it (`QueryLookups::block_query`):
+    /// after the prefetch's loads of every subject, and where the prefetch is off after the rows
+    /// of the queries before. A query location's Seq-id takes the scope's places as a subject's
+    /// ([`ScopeWalk::load`]); one that they do not answer with the sequence that its own
+    /// definition line makes is refused.
+    fn load_query(&mut self, inputs: &ScopeInputs<'db>, query: &QueryEntry<'_>) -> Result<()> {
         let (Some(_), Some((_, db))) = (&query.loaded, inputs.database) else {
             return Ok(());
         };
         let (_, _, walk) = self.readers(db)?;
-        load_located(walk, query, inputs.formats())
+        load_located(walk, query, inputs.format)
     }
 }
 
@@ -768,39 +2206,88 @@ fn source_facts(
 const SCOPE_ELSEWHERE: &str =
     "a database sequence that NCBI BLAST+'s lookup of its Seq-align id may not give as it is";
 
+/// The refusal of a Seq-id whose lookup in the database throws (`resolve_database_oid`).
+const LOOKUP_THROWS: &str = "an id whose lookup in the database throws, where NCBI BLAST+'s \
+     data loader may give a sequence loaded before";
+
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:393
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:440-449
+/// The database OID that NCBI's BLAST database data loader resolves from an earlier load's
+/// registered OID (`hit`, `LoaderRun::resolve`) and the restricted database's own lookup
+/// (`found`, `SeqidLookup::seqid_to_oid`), with whether the earlier load supplied it:
+/// `Ok(Some((oid, from_loader)))` when found, `Ok(None)` when neither holds the id, and
+/// `Err` (`LOOKUP_THROWS`) when no earlier load holds it and the database's lookup throws.
+fn resolve_database_oid<E>(
+    hit: Option<u32>,
+    found: std::result::Result<Option<u32>, E>,
+    format: FormatsName,
+) -> Result<Option<(u32, bool)>> {
+    match (hit, found) {
+        (Some(oid), _) => Ok(Some((oid, true))),
+        (None, Ok(Some(oid))) => Ok(Some((oid, false))),
+        (None, Ok(None)) => Ok(None),
+        (None, Err(_)) => Err(refused_in(format, LOOKUP_THROWS)),
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:393
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:440-449
+/// [`resolve_database_oid`] for `id` in `(name, db)` through `lookup` and `loaders`.
+fn lookup_database_oid(
+    (name, db): (&[u8], &SeqDb),
+    lookup: &SeqidLookup<'_>,
+    id: &ParsedSeqId,
+    loaders: &LoaderRun,
+    format: FormatsName,
+) -> Result<Option<(u32, bool)>> {
+    let found = lookup.seqid_to_oid(id);
+    let hit = loaders.resolve(
+        (name, db),
+        id,
+        found.as_ref().ok().copied().flatten(),
+        format,
+    )?;
+    resolve_database_oid(hit, found, format)
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:393
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:440-449
 /// The database sequence that NCBI's BLAST database data loader serves for the Seq-id `id` (a
 /// Seq-align subject id, or a query location's): the first OID of the restricted database's
 /// lookup (`seqid_to_oid`), its header read for `id` as the loader builds its Bioseq
 /// (`read_header_of_id`: the definition line that holds `id`, which can be another than the
-/// search programs' Seq-align id). Not found is NCBI's ask of its servers (`Refusal::Database`);
-/// a lookup that throws, a header with a UTF8String, and a parsed header whose Bioseq NCBI's
-/// lookup or loader may not give as it is (`ParsedSubject::found`, `unfetchable`,
-/// `bioseq_load_throws`, `scope_finds_none`, or a Bioseq whose ids NCBI's scope does not find for
-/// `id`, `id_scope::scope_finds`) are refused. The scope's places ([`ScopeWalk::load`]) are asked
-/// at the load, by the caller.
+/// search programs' Seq-align id). Not found is NCBI's ask of its servers
+/// (`Refusal::NotInDatabase`); a lookup that throws, a header with a UTF8String, a parsed header
+/// whose Bioseq NCBI's lookup or loader may not give as it is (`ParsedSubject::found`,
+/// `unfetchable`, `bioseq_load_throws`, `scope_finds_none`, or a Bioseq whose ids NCBI's scope
+/// does not find for `id`, `id_scope::scope_finds`) are refused; an id that an earlier load
+/// registered gives that load's OID (`LoaderRun::resolve`, refused where the map may have dropped
+/// it). The scope's places ([`ScopeWalk::load`]) are asked at the load, and the load's ids kept
+/// for the objects after it (`LoaderRun::note_source`), by the caller.
 fn database_sequence(
-    name: &[u8],
-    db: &SeqDb,
+    (name, db): (&[u8], &SeqDb),
     lookup: &SeqidLookup<'_>,
     headers: &HeaderReader<'_>,
     id: &ParsedSeqId,
+    loaders: &LoaderRun,
     format: FormatsName,
 ) -> Result<SubjectSource> {
-    let oid = match lookup.seqid_to_oid(id) {
-        Ok(Some(oid)) => oid,
-        Ok(None) => {
-            return Err(Refusal::Database(String::from_utf8_lossy(name).into_owned()).into())
-        }
-        Err(_) => {
-            return Err(refused_in(
-                format,
-                "a subject id whose lookup in the database throws, where NCBI BLAST+'s data \
-                 loader may give a sequence loaded before",
-            ))
-        }
+    let Some(resolved) = lookup_database_oid((name, db), lookup, id, loaders, format)? else {
+        return Err(Refusal::NotInDatabase(String::from_utf8_lossy(name).into_owned()).into());
     };
+    database_sequence_of(db, headers, id, resolved, format)
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:440-449
+/// Builds [`SubjectSource::Database`] for `id` from a resolved `(oid, from_loader)` pair
+/// (`lookup_database_oid`).
+fn database_sequence_of(
+    db: &SeqDb,
+    headers: &HeaderReader<'_>,
+    id: &ParsedSeqId,
+    (oid, from_loader): (u32, bool),
+    format: FormatsName,
+) -> Result<SubjectSource> {
     let ordinal = db.ordinal_of(oid);
     if db.utf8_string_path(ordinal).is_some() {
         return Err(refused_in(
@@ -808,7 +2295,7 @@ fn database_sequence(
             "a database sequence whose header holds a UTF8String",
         ));
     }
-    let header = read_header_of_id(headers, ordinal, id, PROGRAM)?;
+    let header = read_header_of_id(headers, ordinal, id, from_loader, PROGRAM)?;
     if let ReportedHeader::Parsed(subject) = &header {
         if subject.found().is_some()
             || subject.unfetchable()
@@ -839,16 +2326,48 @@ struct SubjectEntry<'d> {
 /// The subjects that are Bioseqs of the request (a `-subject` Bioseq, or a query's) as the search
 /// programs' records (`TabularSubjects::Records`), by subject index (a database subject's entry
 /// is empty): a Bioseq of one local id has the id of `tabular_subject_id` of its text and title,
-/// one without local ids its parsed subject.
+/// one of other ids its parsed subject (of its own ids: the pairwise formats', and the tabular
+/// rows' where it has no local id).
 pub(super) struct BioseqRecords {
     ids: Vec<SubjectId>,
     pub(super) lengths: Vec<usize>,
     pub(super) parsed: Vec<Option<Arc<ParsedSubject>>>,
+    /// The tabular rows' forms of a Bioseq with a local id among several ids (`ReplacedLocals`).
+    replaced: Vec<Option<ReplacedLocals>>,
     pub(super) records: Vec<FastaRecord>,
     /// The lengths as `TabularSubjects::Records` reads them (`lengths`, by subject index).
     length_of: Box<dyn Fn(usize) -> usize>,
     /// Whether each Bioseq is no nucleotide sequence (`bioseq_protein`), by subject index.
     pub(super) protein: Vec<bool>,
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:522-565
+/// The subjects that the tabular rows show of a Bioseq with a local id among several ids, each
+/// local id replaced by `s_ReplaceLocalId` (`replace_local_ids`): the subject id's form
+/// (`SetSubjectId`, whose flag is set where `m_ParseSubjectDefline` is not) and, where its flag
+/// `m_ParseLocalIds` makes other ids, the `sall` ids' (`x_SetSubjectIds` of a Bioseq without a
+/// Blast-def-line set).
+struct ReplacedLocals {
+    subject: Arc<ParsedSubject>,
+    all: Option<Arc<ParsedSubject>>,
+}
+
+/// The ids `ids` of a Bioseq titled `title` after `s_ReplaceLocalId` with the flag `keep`: each
+/// local id a local `Str` id of `report::defline::replaced_local_text` of its text.
+fn replace_local_ids(ids: &[ParsedSeqId], title: &[u8], keep: bool) -> Vec<ParsedSeqId> {
+    ids.iter()
+        .map(|id| match id {
+            ParsedSeqId::Local(local) => {
+                let text = match local {
+                    ObjectId::Str(text) => std::borrow::Cow::Borrowed(text.as_slice()),
+                    ObjectId::Id(n) => std::borrow::Cow::Owned(n.to_string().into_bytes()),
+                };
+                let replaced = crate::report::defline::replaced_local_text(&text, title, keep);
+                ParsedSeqId::Local(ObjectId::Str(replaced.to_vec()))
+            }
+            other => other.clone(),
+        })
+        .collect()
 }
 
 /// Whether `bioseq` is no nucleotide sequence (`CSeq_inst::IsNa` of its `inst.mol` false): NCBI's
@@ -917,6 +2436,7 @@ impl BioseqRecords {
             ids: Vec::new(),
             lengths: Vec::new(),
             parsed: Vec::new(),
+            replaced: Vec::new(),
             records: Vec::new(),
             length_of: Box::new(|_| 0),
             protein: Vec::new(),
@@ -926,6 +2446,7 @@ impl BioseqRecords {
                 SubjectSource::Database { .. } => {
                     records.ids.push(None);
                     records.parsed.push(None);
+                    records.replaced.push(None);
                     records
                         .records
                         .push(FastaRecord::new(String::new(), b"", b""));
@@ -958,16 +2479,6 @@ impl BioseqRecords {
                 .count();
             let length = usize::try_from(bioseq.length().unwrap_or(0)).unwrap_or(0);
             match (locals, ids.as_slice()) {
-                (0, _) => {
-                    let believed = BelievedIds::new(ids, SeqLocStrand::Unknown);
-                    records
-                        .parsed
-                        .push(Some(Arc::new(ParsedSubject::of_record(&believed, title))));
-                    records.ids.push(None);
-                    records
-                        .records
-                        .push(FastaRecord::new(String::new(), title, b""));
-                }
                 (1, [ParsedSeqId::Local(local)]) => {
                     let text = match local {
                         ObjectId::Str(text) => String::from_utf8(text.clone())
@@ -997,11 +2508,32 @@ impl BioseqRecords {
                     } else {
                         record
                     });
+                    records.replaced.push(None);
                 }
                 _ => {
-                    return Err(refused(
-                        "a subject Bioseq of a local id and other ids, or of several local ids",
-                    ))
+                    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:474-505
+                    // A local id among other ids (or several local ids): each replaced, the
+                    // subject id's as the one local id's above, the `sall` ids' where
+                    // `m_ParseLocalIds`.
+                    let form = |keep| {
+                        let ids = replace_local_ids(&ids, title, keep);
+                        Arc::new(ParsedSubject::of_record(
+                            &BelievedIds::new(ids, SeqLocStrand::Unknown),
+                            title,
+                        ))
+                    };
+                    records.replaced.push((locals > 0).then(|| ReplacedLocals {
+                        subject: form(parse_local),
+                        all: (believe != parse_local).then(|| form(believe)),
+                    }));
+                    let believed = BelievedIds::new(ids, SeqLocStrand::Unknown);
+                    records
+                        .parsed
+                        .push(Some(Arc::new(ParsedSubject::of_record(&believed, title))));
+                    records.ids.push(None);
+                    records
+                        .records
+                        .push(FastaRecord::new(String::new(), title, b""));
                 }
             }
             records.lengths.push(length);
@@ -1081,22 +2613,35 @@ fn subject_entries<'d>(
                 }
             }
             (SubjectSource::Bioseq(_) | SubjectSource::Query(_), _) => {
-                match records.parsed[index].as_deref() {
-                    Some(subject) => SubjectValues::of_parsed(
-                        subject,
-                        spec,
-                        records.lengths[index],
-                        std::borrow::Cow::Owned(TabularTaxonomy::default()),
-                        protein,
-                        false,
-                        index,
-                        |problem| {
-                            refused(&format!(
-                                "a subject Bioseq {} that has {problem}",
-                                String::from_utf8_lossy(&subject.alignment_fasta())
-                            ))
-                        },
-                    )?,
+                let replaced = records.replaced[index].as_ref();
+                let shown = replaced
+                    .map(|forms| &forms.subject)
+                    .or(records.parsed[index].as_ref());
+                match shown.map(|subject| &**subject) {
+                    Some(subject) => {
+                        let values = |subject: &'d ParsedSubject| {
+                            SubjectValues::of_parsed(
+                                subject,
+                                spec,
+                                records.lengths[index],
+                                std::borrow::Cow::Owned(TabularTaxonomy::default()),
+                                protein,
+                                false,
+                                index,
+                                |problem| {
+                                    refused(&format!(
+                                        "a subject Bioseq {} that has {problem}",
+                                        String::from_utf8_lossy(&subject.alignment_fasta())
+                                    ))
+                                },
+                            )
+                        };
+                        let shown = values(subject)?;
+                        match replaced.and_then(|forms| forms.all.as_deref()) {
+                            Some(all) => shown.with_all_ids_of(values(all)?),
+                            None => shown,
+                        }
+                    }
                     None => TabularSubjects::Records {
                         ids: &records.ids,
                         length: &*records.length_of,
@@ -1234,23 +2779,19 @@ pub(super) fn print_object(
         Queries::SeqLocList(_) => {
             // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:766-768
             // A location that no place holds: NCBI's load asks its servers (refused). For a local
-            // id they give nothing: outfmt 7's header follows the null Bioseq handle, the other
-            // formats write the query's rows without its sequence (refused; probe 6B2
-            // probe_lcl6, tests/blast_formatter rows refused_tabular_locations_lcl*).
+            // id they give nothing: outfmt 7's header follows the null Bioseq handle (refused),
+            // the other formats write the query's rows without its sequence (the rows of
+            // tests/blast_formatter from of10_loc_lcl_c on, and of6_loc_lcl_c).
             match located_queries(
-                inputs.database,
+                &inputs.scope(),
                 &request.subject.bioseqs(),
-                inputs.taxdb,
-                inputs.believe,
                 &request.queries,
-                super::refusals::TABULAR_FORMATS,
             )? {
-                Located::Found(queries) => queries,
-                Located::Elsewhere { local: false } => return Err(refused(LOCATED_ELSEWHERE)),
-                Located::Elsewhere { local: true } if commented => {
+                Located::Found(queries) if commented && !queries.iter().all(QueryEntry::found) => {
                     return Err(Refusal::Undecided(LOCAL_ELSEWHERE).into())
                 }
-                Located::Elsewhere { local: true } => return Err(refused(LOCAL_ELSEWHERE_ROWS)),
+                Located::Found(queries) => queries,
+                Located::Elsewhere => return Err(refused(LOCATED_ELSEWHERE)),
             }
         }
         _ => request
@@ -1306,30 +2847,32 @@ pub(super) fn print_object(
         buffers: RowBuffers::default(),
         made,
         length_throws: &length_throws,
+        lookups: QueryLookups::new(),
     };
     let mut plans: Vec<QueryPlan<'_>> = Vec::with_capacity(sets.len());
     let mut stop: Option<NcbiStop> = None;
     let round = super::archive::psi_round(inputs.iteration, sets.len());
     if round.is_ok() {
         for (q, set) in sets.iter().enumerate() {
-            subjects.load_query(inputs, &queries[q])?;
+            let block = checks
+                .lookups
+                .block_query(&scope, q, &inputs.scope(), &mut subjects)?;
+            let query = checks.lookups.entry(&queries, block);
+            let query_length = query.found().then_some(query.length);
             let all = read_set(&alignments[set.clone()], ungapped && !set.is_empty());
             let mut plan = QueryPlan {
                 count: all.len(),
                 aligns: Vec::new(),
                 scores: Vec::new(),
                 rows: Vec::new(),
+                loads: Vec::new(),
+                found: vec![subjects.sources.len()],
             };
             let read = super::archive::prune_seqalign(&all, inputs.hitlist)
                 .map_err(ReadStop::Stop)
                 .and_then(|pruned| {
-                    let scores = subject_scores(
-                        &pruned,
-                        Some(queries[q].length),
-                        &spec,
-                        &inputs.choice.spec,
-                        blastn,
-                    )?;
+                    let scores =
+                        subject_scores(&pruned, query_length, &spec, &inputs.choice.spec, blastn)?;
                     Ok((pruned, scores))
                 });
             match read.map_err(end_of) {
@@ -1345,7 +2888,13 @@ pub(super) fn print_object(
                 }
             }
             for align in &plan.aligns {
-                match checks.row(align, &mut subjects) {
+                let before = checks.lookups.loaded.len();
+                let row = checks.row(align, &mut subjects);
+                if let Some(at) = checks.lookups.row_load_since(queries.len(), before) {
+                    plan.loads.push((plan.rows.len(), at));
+                }
+                plan.found.push(subjects.sources.len());
+                match row {
                     Ok(row) => plan.rows.push(row),
                     Err(RowEnd::Refusal(error)) => return Err(error),
                     Err(RowEnd::Ncbi(found)) => {
@@ -1384,6 +2933,28 @@ pub(super) fn print_object(
     for &s_idx in row_subjects.iter().flatten() {
         printed[s_idx] = true;
     }
+    // `sseqid` prints every subject's ids from its handle, `sallseqid` those of a subject whose
+    // Bioseq has no `Blast-def-line-set` (`x_SetSubjectIds`).
+    if spec.has(TabularField::QuerySeqId)
+        || spec.has(TabularField::SubjectSeqId)
+        || spec.has(TabularField::SubjectAllSeqIds)
+    {
+        check_mixed_alternatives(
+            inputs,
+            &spec,
+            &queries,
+            &scope,
+            &subjects,
+            &checks.lookups,
+            sets,
+            alignments,
+            &plans,
+            &printed,
+            prefetches,
+            prefetched,
+            prefetched_subjects,
+        )?;
+    }
     let records = BioseqRecords::of(
         &subjects.sources,
         &scope,
@@ -1406,34 +2977,76 @@ pub(super) fn print_object(
             None => TabularTaxonomy::default(),
         })
         .collect();
-    let names: Option<TabularNames> = match inputs.database {
-        Some((_, db)) => tabular_names(db, inputs.taxdb, &spec, &taxonomies, PROGRAM)?,
-        None => None,
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1306-1473
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:669-695
+    // The texts of the taxonomy database in NCBI's order of what asks it (the prefetch's loads,
+    // then each block's query, then at each row its query that the database's loader gives,
+    // its subject that the prefetch does not load and its name lookups): the texts of opening
+    // go to the first of them (`CSeqDBVol::x_GetTaxonomy` at a load, `GetTaxNames` at a row's
+    // name), and a load writes the lookups that the run has not made before.
+    let subject_texts = |range: std::ops::Range<usize>| {
+        if range.is_empty() {
+            return Ok(Vec::new());
+        }
+        load_texts_of(inputs, &subjects.sources[range], LoadsAt::Reads)
     };
-    // The texts of the loads of the database subjects: at the prefetch where it loads them all,
-    // else at the first row of each subject, before the row's lookups (`row_loads`).
+    // The prefetch's loads; the subjects that it does not load (PRE_FETCH_SEQS_LIMIT, or
+    // Seq-aligns that NCBI BLAST+'s prefetch cannot read) load where a block's query or a row
+    // finds them first (`QueryPlan::found`), and their texts are written there.
     let load_texts = load_texts_of(
         inputs,
         &subjects.sources[..prefetched_subjects],
         LoadsAt::Prefetch,
     )?;
-    let mut row_loads: HashMap<u32, Vec<u8>> = match db {
-        Some(db) if !prefetched => first_read_texts(
-            db,
-            inputs.taxdb,
-            plans
-                .iter()
-                .flat_map(|plan| plan.rows.iter().map(|row| row.subject as usize)),
-            &subjects.sources,
-            crate::algorithm::common::database::RowLookups::None,
-        )?
-        .into_iter()
-        .map(|read| (read.subject, read.text))
-        .collect(),
-        _ => HashMap::new(),
+    let mut found = prefetched_subjects;
+    // The first row that looks a name up, before which no load opened the database, opens it
+    // (`TaxdbRun::open_for_rows`).
+    let mut names_open = db.filter(|_| spec.needs().taxonomy_names);
+    let mut query_texts = Vec::with_capacity(plans.len());
+    let mut row_load_texts: Vec<Vec<(usize, Vec<u8>)>> = Vec::with_capacity(plans.len());
+    for (q, plan) in plans.iter().enumerate() {
+        let block = checks.lookups.block(&queries, q);
+        let mut text = query_load_texts(inputs.database, inputs.taxdb, [block])?.concat();
+        text.extend(subject_texts(found..plan.found[0])?);
+        query_texts.push(text);
+        let mut texts = Vec::new();
+        for n in 0..plan.found.len() - 1 {
+            let mut text = Vec::new();
+            for &(_, at) in plan.loads.iter().filter(|(row, _)| *row == n) {
+                let query = checks.lookups.entry(&queries, at);
+                text.extend(query_load_texts(inputs.database, inputs.taxdb, [query])?.concat());
+            }
+            // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:782-854
+            // Then its subject's load where the row finds it first (the subject id's
+            // `GetBioseqHandle`, after the query's and before the names' lookups).
+            text.extend(subject_texts(plan.found[n]..plan.found[n + 1])?);
+            if !text.is_empty() {
+                texts.push((n, text));
+            }
+            // The row's subject, or the subject of NCBI's exception at the row whose letters
+            // throw (its values are read first).
+            let looked_up = match plan.rows.get(n) {
+                Some(row) => Some((row.subject as usize, row.length_throws)),
+                None => stop
+                    .as_ref()
+                    .and_then(|stop| stop.subject)
+                    .map(|s| (s, false)),
+            };
+            if let (Some(db), Some((s_idx, length_throws))) = (names_open, looked_up) {
+                let entry = entry_of(&entries, s_idx);
+                if row_looks_up_names(&spec, &writer, entry, length_throws) {
+                    inputs.taxdb.open_for_rows(db, PROGRAM)?;
+                    names_open = None;
+                }
+            }
+        }
+        found = plan.found[plan.found.len() - 1];
+        row_load_texts.push(texts);
+    }
+    let names: Option<TabularNames> = match inputs.database {
+        Some((_, db)) => tabular_names(db, inputs.taxdb, &spec, &taxonomies, PROGRAM)?,
+        None => None,
     };
-
-    let query_texts = query_load_texts(inputs.database, inputs.taxdb, &queries, plans.len())?;
 
     // outfmt 7's `# Subject:` line of each query where the formatter has no database name.
     let subject_headers =
@@ -1494,16 +3107,27 @@ pub(super) fn print_object(
         writer.header_of(
             &mut out,
             iteration,
-            &queries[q].title,
+            &checks.lookups.block(&queries, q).title,
             target,
             Some(plan.count),
         )?;
         let mut rows = TabularRows::default();
+        let load_texts_of = |n: usize| {
+            row_load_texts[q]
+                .iter()
+                .filter(move |(at, _)| *at == n)
+                .map(|(_, text)| text)
+        };
         for (n, row) in plan.rows.iter().enumerate() {
+            // The texts of the load of the row's query, after the rows before it.
+            for text in load_texts_of(n) {
+                sink.write_cuts(&mut out)?;
+                sink.post(text);
+            }
             let (q_idx, s_idx) = (row.query as usize, row.subject as usize);
             let (qcovs, qcovus) = plan.scores.get(n).copied().unwrap_or((-1, -1));
             let align = &plan.aligns[n];
-            let query = &queries[q_idx];
+            let query = checks.lookups.entry(&queries, q_idx);
             let mut ctx = row_context(&spec, blastn, &codes, query, subjects.facts[s_idx]);
             if let Some(length) = row.query_length {
                 ctx.query_length = i64::from(length);
@@ -1527,7 +3151,7 @@ pub(super) fn print_object(
                     &scope,
                     inputs,
                     &subjects.sources[s_idx],
-                    q_idx,
+                    (q_idx, query),
                 ) {
                     Ok(sequences) => sequences,
                     Err(end) => return Err(end_at_row(sink, &mut out, end)),
@@ -1558,12 +3182,8 @@ pub(super) fn print_object(
                     tabular_id(std::slice::from_ref(id), kind, &mut out);
                     out
                 });
-                subject.lookup = SubjectLookup::MapLength(MapLengthLookup {
-                    full: &pushed[0],
-                    gi: id.gi().unwrap_or(0),
-                    accession: &pushed[1],
-                    subject_id: matches!(subject.lookup, SubjectLookup::Failed(f) if f.subject_id),
-                });
+                subject.lookup =
+                    caught_lookup(subject.lookup, &pushed[0], id.gi().unwrap_or(0), &pushed[1]);
             }
             let mut query_row = query.query();
             if let Some(length) = row.query_length {
@@ -1591,20 +3211,13 @@ pub(super) fn print_object(
                     accession: &caught.tabular[1],
                     accession_version: &caught.tabular[2],
                     gi: caught.gi,
-                    length: query_row.length,
+                    // A query without a Bioseq throws before its length is set.
+                    length: if query.found() { query_row.length } else { 0 },
                 }
             } else {
                 query_row
             };
-            // The texts of the load of the row's subject where the prefetch did not load it, then
-            // of the row's lookups of the taxonomy database, follow the rows before it.
-            if let Some(text) = row_loads
-                .remove(&row.subject)
-                .filter(|text| !text.is_empty())
-            {
-                sink.write_cuts(&mut out)?;
-                sink.post(&text);
-            }
+            // The texts of the row's lookups of the taxonomy database follow the rows before it.
             post_row_texts(sink, &mut out, names.as_ref(), &spec, &writer, &subject)?;
             // A row where NCBI has no result ends the run after the bytes before its stop
             // (`report::tabular::row_stop_end`).
@@ -1631,6 +3244,10 @@ pub(super) fn print_object(
         }
         if q == last {
             if let Some(NcbiStop { error, subject }) = stop.take() {
+                for text in load_texts_of(plan.rows.len()) {
+                    sink.write_cuts(&mut out)?;
+                    sink.post(text);
+                }
                 // The row whose letters throw read its subject's values first.
                 if let Some(s_idx) = subject {
                     let entry = entry_of(&entries, s_idx);
@@ -1671,20 +3288,39 @@ pub(super) const LOCAL_ELSEWHERE: &str =
     "the Bioseq of a query location of a local id that neither the database nor the subjects \
      hold";
 
-/// The refusal of the rows of such a query in outfmt 6, 10 and 20, which NCBI BLAST+ writes
-/// without the query's sequence.
-const LOCAL_ELSEWHERE_ROWS: &str =
-    "a query location of a local id that neither the database nor the subjects hold, whose \
-     rows NCBI BLAST+ writes without the query's sequence";
+/// What NCBI BLAST+ has no defined result for (`Refusal::Undecided`) where such a query's row
+/// prints its frame on the minus strand of a translated alignment: the length of its null Bioseq
+/// handle (`GetFrame`).
+const UNRESOLVED_FRAME: &str =
+    "the query frame on the minus strand of a query location of a local id that neither the \
+     database nor the subjects hold";
+
+/// Where `CAlnVec::GetBioseqHandle` throws for a row whose Seq-id the scope does not resolve.
+const UNRESOLVED_ROW_SITE: crate::ncbi_exception::ThrowSite = crate::ncbi_exception::ThrowSite {
+    file: "src/objtools/alnmgr/alnvec.cpp",
+    line: 102,
+    kind: "CAlnException::eInvalidSeqId",
+    function: None,
+};
+
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:86-103
+/// `CAlnVec::GetBioseqHandle`'s exception for the row of the Seq-id `id`, which the scope does
+/// not resolve: its FASTA label in the message (`AsFastaString`).
+fn unresolved_row(id: &ParsedSeqId) -> crate::ncbi_exception::NcbiException {
+    let mut message = b"CAlnVec::GetBioseqHandle(): Seq-id cannot be resolved: ".to_vec();
+    crate::seqid::label::fasta(id, &mut message);
+    crate::ncbi_exception::NcbiException::new(UNRESOLVED_ROW_SITE, message)
+}
 
 /// What NCBI's scope gives for the queries of a `seq-loc-list` (`located_queries`).
 pub(super) enum Located<'r> {
-    /// The sequence of each location, in order.
+    /// The sequence of each location, in order; a location of a local id that neither the
+    /// database nor the `-subject` Bioseqs hold has none (`QueryEntry::unresolved`): NCBI's
+    /// scope asks its last loader (GenBank's) for it, which gives nothing for a local id.
     Found(Vec<QueryEntry<'r>>),
-    /// A location whose Seq-id neither the database nor the `-subject` Bioseqs hold: NCBI's
-    /// scope asks its last loader, NCBI's servers (GenBank's loader), for it; for a local id
-    /// (`local`) that loader gives nothing, and NCBI follows the null Bioseq handle.
-    Elsewhere { local: bool },
+    /// A location of another Seq-id that neither holds: NCBI's scope asks its last loader,
+    /// NCBI's servers, for it.
+    Elsewhere,
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:180-221
@@ -1706,13 +3342,17 @@ pub(super) enum Located<'r> {
 /// repairs, a database sequence without a parsed definition line, and a Seq-id that names several
 /// `-subject` Bioseqs.
 pub(super) fn located_queries<'r>(
-    database: Option<(&[u8], &SeqDb)>,
+    inputs: &ScopeInputs<'_>,
     subjects: &[Bioseq<'r>],
-    taxdb: &TaxdbRun,
-    believe: bool,
     queries: &'r Queries,
-    format: FormatsName,
 ) -> Result<Located<'r>> {
+    let ScopeInputs {
+        database,
+        taxdb,
+        believe,
+        format,
+        ..
+    } = *inputs;
     let ids = queries.seq_locs().map(|loc| match loc.choice() {
         ("whole", id) => Ok(id.seq_id()),
         ("int", int) => Ok(int.field(member::seq_interval::ID).seq_id()),
@@ -1727,13 +3367,14 @@ pub(super) fn located_queries<'r>(
         for id in ids {
             let id = id?;
             match index.finds(id) {
-                Some(Finds::One(at)) => out.push(QueryEntry::new(subjects[at], believe)),
-                None => {
-                    return Ok(Located::Elsewhere {
-                        local: matches!(id, ParsedSeqId::Local(_)),
-                    })
+                Some(Finds::One(at)) => {
+                    out.push(QueryEntry::new(subjects[at], believe).at_location(id))
                 }
-                _ => {
+                None if matches!(id, ParsedSeqId::Local(_)) => {
+                    out.push(QueryEntry::unresolved(id, believe, false))
+                }
+                None => return Ok(Located::Elsewhere),
+                Some(Finds::Several) => {
                     return Err(refused_in(
                         format,
                         "a query location whose id names several -subject Bioseqs",
@@ -1751,74 +3392,97 @@ pub(super) fn located_queries<'r>(
     let mut out = Vec::new();
     for id in ids {
         let id = id?;
-        if !matches!(lookup.seqid_to_oid(id), Ok(Some(_))) {
-            return Ok(Located::Elsewhere {
-                local: matches!(id, ParsedSeqId::Local(_)),
-            });
-        }
-        let SubjectSource::Database {
-            ordinal, header, ..
-        } = database_sequence(name, db, &lookup, &headers, id, format)?
+        let Some(resolved) = lookup_database_oid((name, db), &lookup, id, inputs.loaders, format)?
         else {
-            unreachable!("a database sequence");
+            if !matches!(id, ParsedSeqId::Local(_)) {
+                return Ok(Located::Elsewhere);
+            }
+            out.push(QueryEntry::unresolved(id, believe, !protein));
+            continue;
         };
-        let ReportedHeader::Parsed(subject) = header else {
-            return Err(refused_in(
-                format,
-                "a query location whose database sequence has no parsed definition line",
-            ));
-        };
-        let defline = subject.bioseq_defline();
-        if defline.replaced_title_bytes > 0 {
-            return Err(refused_in(
-                format,
-                "a query location whose database sequence has a definition line that NCBI \
-                 BLAST+ repairs",
-            ));
-        }
-        if !subject.volume_lookups().is_empty() && taxdb.load_throws(db) {
-            return Err(refused_in(
-                format,
-                "a query location whose database sequence has taxids, where the taxonomy \
-                 database's lookups throw",
-            ));
-        }
-        let title = defline.title.as_deref().unwrap_or_default();
-        let length = if protein {
-            db.protein_length(ordinal).map(i64::from)
-        } else {
-            db.nucleotide_length(ordinal).map(|length| length as i64)
-        }
-        .map_err(|error| database_error(error, PROGRAM))?;
-        let shown = replaced_ids(&defline.ids, title, believe);
-        out.push(QueryEntry {
-            sequence: QuerySequence::Database(ordinal),
-            located_ids: defline.ids.clone(),
-            ids: BelievedIds::of_bioseq(shown, SeqLocStrand::Unknown),
-            length,
-            nucleotide: !protein,
-            title: acknowledged_text(&defline.ids, [title], believe),
-            loaded: Some(subject),
-        });
+        let source = database_sequence_of(db, &headers, id, resolved, format)?;
+        out.push(database_query(db, &source, taxdb, believe, format)?.at_location(id));
     }
     Ok(Located::Found(out))
 }
 
-/// The texts of the taxonomy database at the load of each of the first `count` queries of
-/// `queries` (the queries whose block the object writes, or every query of an archive that
+/// The query whose Bioseq is the database sequence `source` (`database_sequence`) of the
+/// database `db` (a query location's, or the one that NCBI's scope gives for a row's query id,
+/// `ScopeBioseqs::row_query`), of a formatter whose `-parse_deflines` is `believe`: the ids and
+/// title of its definition line that holds the Seq-id of its load, the whole sequence's length
+/// and letters, the database's residue type. Refused in the formats `format`: a sequence with
+/// taxids where the taxonomy database's lookups throw (`TaxdbRun::load_throws`), with a title
+/// that the reader repairs, and a database sequence without a parsed definition line.
+fn database_query<'r>(
+    db: &SeqDb,
+    source: &SubjectSource,
+    taxdb: &TaxdbRun,
+    believe: bool,
+    format: FormatsName,
+) -> Result<QueryEntry<'r>> {
+    let SubjectSource::Database {
+        ordinal, header, ..
+    } = source
+    else {
+        unreachable!("a database sequence");
+    };
+    let ordinal = *ordinal;
+    let protein = db.seqtype() == SeqType::Protein;
+    let ReportedHeader::Parsed(subject) = header else {
+        return Err(refused_in(
+            format,
+            "a query (a location, or a row's query id) whose database sequence has no parsed \
+             definition line",
+        ));
+    };
+    let defline = subject.bioseq_defline();
+    if defline.replaced_title_bytes > 0 {
+        return Err(refused_in(
+            format,
+            "a query (a location, or a row's query id) whose database sequence has a \
+             definition line that NCBI BLAST+ repairs",
+        ));
+    }
+    if !subject.volume_lookups().is_empty() && taxdb.load_throws(db) {
+        return Err(refused_in(
+            format,
+            "a query (a location, or a row's query id) whose database sequence has taxids, \
+             where the taxonomy database's lookups throw",
+        ));
+    }
+    let title = defline.title.as_deref().unwrap_or_default();
+    let length = if protein {
+        db.protein_length(ordinal).map(i64::from)
+    } else {
+        db.nucleotide_length(ordinal).map(|length| length as i64)
+    }
+    .map_err(|error| database_error(error, PROGRAM))?;
+    let shown = replaced_ids(&defline.ids, title, believe);
+    Ok(QueryEntry {
+        sequence: QuerySequence::Database(ordinal),
+        located_ids: defline.ids.clone(),
+        ids: BelievedIds::of_bioseq(shown, SeqLocStrand::Unknown),
+        length,
+        nucleotide: !protein,
+        title: acknowledged_text(&defline.ids, [title], believe),
+        loaded: Some(subject.clone()),
+        location: None,
+    })
+}
+
+/// The texts of the taxonomy database at the load of each query of `queries` (the queries of
+/// the blocks that the object writes, `QueryLookups::block`, or every query of an archive that
 /// `-outfmt 11` writes), after the prefetch's (`prefetch_messages` of its database sequence at
 /// that point of the run's lookups): the volume looks a positive taxid up once in the run, so a
 /// sequence loaded before (a subject of the same id) writes none again. Empty for a query
 /// Bioseq of the request or a `-subject` Bioseq.
-pub(super) fn query_load_texts(
+pub(super) fn query_load_texts<'q, 'r: 'q>(
     database: Option<(&[u8], &SeqDb)>,
     taxdb: &TaxdbRun,
-    queries: &[QueryEntry<'_>],
-    count: usize,
+    queries: impl IntoIterator<Item = &'q QueryEntry<'r>>,
 ) -> Result<Vec<Vec<u8>>> {
     queries
-        .iter()
-        .take(count)
+        .into_iter()
         .map(|query| match (&query.loaded, query.sequence, database) {
             (Some(subject), QuerySequence::Database(ordinal), Some((_, db))) => {
                 prefetch_messages(db, taxdb, [(ordinal, Some(&**subject))], PROGRAM)
@@ -1828,9 +3492,40 @@ pub(super) fn query_load_texts(
         .collect()
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/objmgr_query_data.cpp:60-87
+/// The queries of a `seq-loc-list` (`queries`, of `located_queries` with the `-subject` Bioseqs
+/// `subjects`) as `x_Process_Query`'s `GetBioseqSet` loads them for the archive formats, where
+/// nothing is loaded before: each location finds its query as a block's query does
+/// (`QueryLookups::block_query`: the sequence found for its Seq-id before, one loaded before,
+/// else the database's loader). The query of each location (an index of `queries`: the scope
+/// finds no sequence but a location's) and the texts of the new loads in order
+/// (`query_load_texts`).
+pub(super) fn located_loads(
+    inputs: &ScopeInputs<'_>,
+    queries: &[QueryEntry<'_>],
+    subjects: &[Bioseq<'_>],
+) -> Result<(Vec<usize>, Vec<u8>)> {
+    let scope = ScopeBioseqs::new(queries, subjects);
+    let mut lookups = QueryLookups::new();
+    let mut found = Subjects::default();
+    let mut loads = Vec::new();
+    for q in 0..queries.len() {
+        let before = lookups.loaded.len();
+        let at = lookups.block_query(&scope, q, inputs, &mut found)?;
+        if lookups.loaded[before..]
+            .iter()
+            .any(|from| matches!(from, LoadedFrom::Query(_)))
+        {
+            loads.push(&queries[at]);
+        }
+    }
+    let texts = query_load_texts(inputs.database, inputs.taxdb, loads)?.concat();
+    Ok((lookups.blocks, texts))
+}
+
 /// The letters of the database sequence `ordinal` as a row reads them (IUPAC, or the protein's
 /// FASTA letters).
-fn database_letters(
+pub(super) fn database_letters(
     db: &SeqDb,
     ordinal: u32,
 ) -> std::result::Result<Vec<u8>, crate::seqdb::SeqDbError> {
@@ -1889,6 +3584,40 @@ fn subject_header_texts(
     }
     inputs.subject_index.set(index);
     Ok(texts)
+}
+
+/// The lookup of a row's subject whose length throws in its subject block (`GetBioseqLength`):
+/// the catch's (`MapLengthLookup`), which pushes the row's Seq-align id (`full`, `gi`,
+/// `accession`), after the subject's own lookup `own` (whether its `SetSubjectId` throws).
+fn caught_lookup<'a>(
+    own: SubjectLookup<'_>,
+    full: &'a [u8],
+    gi: i64,
+    accession: &'a [u8],
+) -> SubjectLookup<'a> {
+    SubjectLookup::MapLength(MapLengthLookup {
+        full,
+        gi,
+        accession,
+        subject_id: matches!(own, SubjectLookup::Failed(f) if f.subject_id),
+    })
+}
+
+/// Whether a row of the subject `entry` asks the taxonomy database for a name, where
+/// `post_row_texts` writes the texts of its lookups: a row that sets its subject
+/// (`TabularWriter::sets_subject`; the catch's lookup where the subject's length throws in the
+/// subject block, `length_throws`) and looks a taxid up (`TabularNames::row_lookups`).
+fn row_looks_up_names(
+    spec: &TabularSpec,
+    writer: &TabularWriter,
+    entry: &SubjectEntry<'_>,
+    length_throws: bool,
+) -> bool {
+    let mut subject = entry.values.subject(None, entry.nucleotide, -1, -1);
+    if length_throws {
+        subject.lookup = caught_lookup(subject.lookup, b"", 0, b"");
+    }
+    writer.sets_subject(&subject) && !TabularNames::row_lookups(spec, subject.taxonomy).is_empty()
 }
 
 /// The entry of the printed subject `s_idx`.
@@ -2013,6 +3742,14 @@ struct QueryPlan<'a> {
     aligns: Vec<ReadAlign<'a>>,
     scores: SubjectScores,
     rows: Vec<PlannedRow>,
+    /// The rows (by their place in the block, the row of NCBI's exception last) whose query id
+    /// the database's loader gave a sequence for, with its index of `QueryLookups::entry`
+    /// (`QueryLookups::row_load_since`).
+    loads: Vec<(usize, usize)>,
+    /// The count of the object's subjects found (`Subjects::sources`) before the block's rows,
+    /// then after each row (the row of NCBI's exception last): the subjects that a row finds are
+    /// its loads where the prefetch does not load them.
+    found: Vec<usize>,
 }
 
 /// A row that NCBI prints: its query and subject index, and what its `SetFields` reads of their
@@ -2048,6 +3785,8 @@ struct PrePass<'p, 'b, 'r> {
     made: MadeMaps,
     /// By subject index: whether its length throws in the subject block.
     length_throws: &'p [bool],
+    /// The scope's lookups of the rows' query ids.
+    lookups: QueryLookups<'r>,
 }
 
 impl<'p> PrePass<'p, '_, '_> {
@@ -2073,14 +3812,10 @@ impl<'p> PrePass<'p, '_, '_> {
         let query_id = align
             .seq_id(0)
             .map_err(|stop| end_of(ReadStop::Stop(stop)))?;
-        let q_idx = match self.scope.row_queries(query_id) {
-            Some(Finds::One(at)) => at,
-            _ => {
-                return Err(RowEnd::Refusal(refused(
-                    "a query id that names no query Bioseq of the request, or several Bioseqs",
-                )))
-            }
-        };
+        let q_idx = self
+            .scope
+            .row_query(query_id, &mut self.lookups, &self.inputs.scope(), subjects)
+            .map_err(RowEnd::Refusal)?;
         let id = align
             .seq_id(1)
             .map_err(|stop| end_of(ReadStop::Stop(stop)))?;
@@ -2092,10 +3827,9 @@ impl<'p> PrePass<'p, '_, '_> {
         // the row's fields), then `qlen`'s and `slen`'s own reads where those blocks did not set
         // them, outside any `try` (NCBI's exception at the row).
         let spec = self.spec;
-        let query = &self.scope.queries[q_idx];
+        let query = self.lookups.entry(self.scope.queries, q_idx);
         // A query location's database sequence has no sequence map of the request.
-        let query_key = query.bioseq().map(|_| BioseqKey::Query(q_idx));
-        let subject_key = BioseqKey::of_subject(&subjects.sources[s_idx]);
+        let [query_key, subject_key] = row_keys((q_idx, query), &subjects.sources[s_idx]);
         let query_block = spec.has_any(&[
             TabularField::QuerySeqId,
             TabularField::QueryGi,
@@ -2177,6 +3911,15 @@ impl<'p> PrePass<'p, '_, '_> {
                 row.subject_length = read_length(key)?;
             }
         }
+        // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:86-103
+        // `CAlnVec` reads the query row's letters first: a query that the scope does not give
+        // throws there, unless the row has left at the query block's catch (`RowPlan::leaves`).
+        if !query.found() && !plan.leaves && reads_letters(spec, self.blastn) {
+            let exception = unresolved_row(query_id);
+            return Err(at_row(
+                crate::cli::NativeError::exception(&exception).into(),
+            ));
+        }
         if reads_letters(spec, self.blastn) {
             // A query location's letters are its database sequence's, read at the row.
             let keys = [query_key, subject_key];
@@ -2236,6 +3979,11 @@ impl<'p> PrePass<'p, '_, '_> {
             ];
             for (i, key) in [query_key, subject_key].into_iter().enumerate() {
                 if need[i] && strands[i] == Strand::Minus {
+                    // `GetBioseqLength` of the null Bioseq handle of a query that the scope does
+                    // not give.
+                    if i == 0 && !query.found() {
+                        return Err(RowEnd::Refusal(Refusal::Undecided(UNRESOLVED_FRAME).into()));
+                    }
                     if let Some(key) = key {
                         row.frame_lengths[i] =
                             match self.made.map_length(key, key.bioseq(self.scope)) {
@@ -2280,6 +4028,7 @@ fn row_context<'s>(
         subject_length,
         nucleotide: [query.nucleotide, subject_nucleotide],
         codes,
+        query_found: query.found(),
     }
 }
 
@@ -2522,8 +4271,8 @@ pub(super) fn prefetches(limit: Option<i32>, sets: &[std::ops::Range<usize>]) ->
 /// an object without a database holds (`ScopeBioseqs::holds_none`) the handle is null and
 /// `GetBioseqLength` throws, before any map. One of NCBI's exceptions there ends the prefetch:
 /// NCBI posts its warning and loads nothing (`Ok(false)`; the rows load their subjects).
-/// Otherwise the subjects of the Seq-aligns are indexed in their order (an unheld id has none)
-/// and, where `made` is given, the sequence maps are made (`prefetch_maps`). Refusals name the
+/// Otherwise the subjects of the Seq-aligns are taken by `Subjects::prefetch` in the order of
+/// NCBI's loads (an unheld id has none) and, where `made` is given, the sequence maps are made (`prefetch_maps`). Refusals name the
 /// run's formats (`ObjectInputs::formats`).
 pub(super) fn prefetch_object<'db, 'r>(
     sets: &[std::ops::Range<usize>],
@@ -2546,14 +4295,16 @@ pub(super) fn prefetch_object<'db, 'r>(
             }
         }
     }
+    let mut ids = Vec::new();
     for set in sets {
         for &align in &alignments[set.clone()] {
             let id = seq_align_id(align, 1).map_err(super::archive::stop_error)?;
             if !unheld(id) {
-                subjects.index_of(inputs, scope, id)?;
+                ids.push(id);
             }
         }
     }
+    subjects.prefetch(inputs, scope, ids)?;
     if let Some(made) = made {
         prefetch_maps(sets, alignments, subjects, inputs, scope, made)?;
     }
@@ -2911,7 +4662,7 @@ impl<'r> LetterCache<'r> {
         scope: &ScopeBioseqs<'_, 'r>,
         inputs: &ObjectInputs<'_>,
         source: &SubjectSource,
-        q_idx: usize,
+        (q_idx, query): (usize, &QueryEntry<'_>),
     ) -> std::result::Result<RowLetters<'c>, LetterEnd> {
         self.letters(
             plan.subject_range(ctx),
@@ -2920,7 +4671,7 @@ impl<'r> LetterCache<'r> {
             scope,
             inputs,
             source,
-            q_idx,
+            (q_idx, query),
         )
     }
 
@@ -2935,11 +4686,11 @@ impl<'r> LetterCache<'r> {
         &mut self,
         aln: &AlnMap<'_>,
         scope: &ScopeBioseqs<'_, 'r>,
-        q_idx: usize,
+        (q_idx, query): (usize, &QueryEntry<'_>),
         source: &SubjectSource,
         made: &mut MadeMaps,
     ) -> std::result::Result<(), LetterEnd> {
-        let keys = row_keys(scope, q_idx, source);
+        let keys = row_keys((q_idx, query), source);
         self.maps.set(scope, keys);
         let mut vectors = RowVectors::new(&self.maps, keys);
         let mut read = Ok(());
@@ -2972,7 +4723,7 @@ impl<'r> LetterCache<'r> {
         scope: &ScopeBioseqs<'_, 'r>,
         inputs: &ObjectInputs<'_>,
         source: &SubjectSource,
-        q_idx: usize,
+        (q_idx, query): (usize, &QueryEntry<'_>),
     ) -> std::result::Result<RowLetters<'c>, LetterEnd> {
         let (Some((from, to)), Some(_)) = (range, plus) else {
             return Ok(RowLetters {
@@ -2981,10 +4732,10 @@ impl<'r> LetterCache<'r> {
                 codes,
             });
         };
-        let keys = row_keys(scope, q_idx, source);
+        let keys = row_keys((q_idx, query), source);
         self.maps.set(scope, keys);
         let db_failed = |error| LetterEnd::Refusal(database_error(error, PROGRAM));
-        if let QuerySequence::Database(ordinal) = scope.queries[q_idx].sequence {
+        if let QuerySequence::Database(ordinal) = query.sequence {
             if self.located.as_ref().is_none_or(|(at, _)| *at != q_idx) {
                 let (_, db) = inputs.database.expect("a database query");
                 let letters = database_letters(db, ordinal).map_err(db_failed)?;
@@ -3040,7 +4791,7 @@ impl<'r> LetterCache<'r> {
             Some((at, letters)) if *at == q_idx => RowSequence {
                 letters: RowSource::Held(letters, 0),
                 size: u32::try_from(letters.len()).unwrap_or(u32::MAX),
-                protein: !scope.queries[q_idx].nucleotide,
+                protein: !query.nucleotide,
             },
             _ => map_sequence(self.maps.map(0)),
         };
@@ -3052,17 +4803,16 @@ impl<'r> LetterCache<'r> {
     }
 }
 
-/// The Bioseqs of the request that a row of the query `q_idx` and the subject `source` reads
-/// (`BioseqKey`): a query location's and a database subject's are none.
+/// The Bioseqs of the request that a row of the query `query` (of the index `q_idx` that
+/// `QueryLookups::entry` gives: a row's database query is past the scope's queries) and the
+/// subject `source` reads (`BioseqKey`): a query location's, a row's database query's and a
+/// database subject's are none.
 fn row_keys(
-    scope: &ScopeBioseqs<'_, '_>,
-    q_idx: usize,
+    (q_idx, query): (usize, &QueryEntry<'_>),
     source: &SubjectSource,
 ) -> [Option<BioseqKey>; 2] {
     [
-        scope.queries[q_idx]
-            .bioseq()
-            .map(|_| BioseqKey::Query(q_idx)),
+        query.bioseq().map(|_| BioseqKey::Query(q_idx)),
         BioseqKey::of_subject(source),
     ]
 }

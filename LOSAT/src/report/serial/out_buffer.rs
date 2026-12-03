@@ -193,6 +193,20 @@ impl OutBuffer {
         self.byte_block_from
     }
 
+    // NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:880-898
+    /// Drops the first `count` pieces already written to the underlying stream, keeping
+    /// `byte_block_from` aligned with the remaining slice so streaming documents use bounded
+    /// memory.
+    pub(super) fn drop_pieces(&mut self, count: usize) {
+        if count == 0 {
+            return;
+        }
+        self.pieces.drain(..count);
+        if self.byte_block_from != usize::MAX {
+            self.byte_block_from = self.byte_block_from.saturating_sub(count);
+        }
+    }
+
     /// The bytes of the document that NCBI has written to its output.
     pub(super) fn written(&self) -> u64 {
         self.written

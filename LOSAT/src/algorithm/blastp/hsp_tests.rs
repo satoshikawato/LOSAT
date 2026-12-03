@@ -580,6 +580,38 @@ fn test_compo_heap_pop_returns_worst_record_first() {
     assert_eq!(second.oid, 7);
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/compo_heap.c:252-284
+// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/compo_heap.c:294-352
+// The list without HSPs of psiblast's Smith-Waterman redo (best e-value DBL_MAX, best score 0;
+// `pssm_search::redo1::RedoMatch::list_without_hsps`) is the worst record of a heap: in a full
+// heap a later list with a finite e-value replaces it, and the heap no longer holds it (no refusal
+// at the round's end, `pssm_search::redo1`'s `PssmSwStep::batch_done`).
+#[test]
+fn a_list_with_a_finite_evalue_evicts_the_list_without_hsps_from_a_full_heap() {
+    let mut heap = BlastCompoHeap::new(1, 1e-50);
+    let empty = BlastpHspList {
+        oid: 1,
+        query_index: 0,
+        hsps: Vec::new(),
+        best_evalue: f64::MAX,
+    };
+    assert!(heap.would_insert(f64::MAX, 0, 1));
+    heap.insert(empty, f64::MAX, 0, 1);
+    assert!(heap.holds_list_without_hsps());
+
+    let mut kept = hsp_list_of(2, &[(50, 1, 10, 1, 10, 1e-20)]);
+    kept.best_evalue = 1e-20;
+    assert!(heap.would_insert(1e-20, 50, 2));
+    heap.insert(kept, 1e-20, 50, 2);
+    assert!(!heap.holds_list_without_hsps());
+    let held: Vec<u32> = heap
+        .records()
+        .iter()
+        .map(|record| record.subject_index)
+        .collect();
+    assert_eq!(held, [2]);
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/redo_alignment.c:1560-1580
 // The test reads every heap it is given (NCBI: those of the queries of one query batch):
 // while the heap of one query is as BlastCompo_HeapInitialize left it, no match of another

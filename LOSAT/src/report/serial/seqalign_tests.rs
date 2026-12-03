@@ -1766,3 +1766,184 @@ fn gapped_row_range_and_aln_vec_row_gaps_only() {
         .to_string()
         .contains("CAlnVec::x_GetSeqRightSeg(): Invalid Dense-seg: Row 0 contains gaps only."));
 }
+
+/// Recording `ReportWrite` sink that captures every `write` call's length and bytes.
+#[derive(Default)]
+struct PieceSink {
+    bytes: Vec<u8>,
+    writes: Vec<usize>,
+}
+
+impl std::io::Write for PieceSink {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.bytes.extend_from_slice(buf);
+        self.writes.push(buf.len());
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl crate::report::ostream::ReportWrite for PieceSink {}
+
+// NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:880-898
+// NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:522-530
+// `write_query_to` spills large single-query Seq-annots every `FLUSH_BYTES` with exact NCBI
+// `COStreamBuffer` piece boundaries and bounded buffer memory, including when JSON throws on
+// an infinite score after earlier pieces have already spilled.
+#[test]
+fn write_query_to_spills_large_seq_annot_with_exact_pieces_and_bounded_buffer() {
+    let run = RunRecord {
+        program: Program::Blastp,
+        db_title: Some(b"a database"),
+        gapped: true,
+        program_type: None,
+    };
+    let count = 200u32;
+    let subjects: Vec<_> = (0..count)
+        .map(|i| {
+            subject(
+                SeqId::BlOrdId(crate::seqdb::Oid::of_unrestricted(i)),
+                137 + i as i32,
+            )
+        })
+        .collect();
+    let hsps: Vec<_> = (0..count)
+        .map(|i| {
+            hsp(
+                i,
+                (i as i32, i as i32),
+                (0, 0),
+                652,
+                5.30325651018409e-94,
+                255.758355778158,
+                (125, 130, 2),
+                &BP_Q1_HSP2,
+            )
+        })
+        .collect();
+    let query = query("Query_1", 140);
+
+    for format in [
+        SerialFormat::AsnText,
+        SerialFormat::AsnBinary,
+        SerialFormat::Json,
+    ] {
+        let (pieces, want_bytes) =
+            super::seqalign::query_pieces(format, &run, &query, &subjects, &hsps);
+        assert!(
+            want_bytes.len() > crate::report::archive::writer::FLUSH_BYTES * 2,
+            "{format:?}: output {} too small to spill",
+            want_bytes.len()
+        );
+        let want_sizes: Vec<usize> = pieces.iter().map(|p| p.size).collect();
+        let mut buf = Vec::new();
+        let mut sink = PieceSink::default();
+        let mut diag = Vec::new();
+        super::seqalign::write_query_to(
+            format, &run, "blastp", &query, &subjects, &hsps, &mut buf, &mut sink, &mut diag,
+        )
+        .unwrap();
+        assert!(diag.is_empty(), "{format:?}: unexpected diagnostics");
+        assert_eq!(sink.bytes, want_bytes, "{format:?}: bytes differ");
+        assert_eq!(sink.writes, want_sizes, "{format:?}: write pieces differ");
+        assert!(
+            buf.capacity() < want_bytes.len(),
+            "{format:?}: buf capacity {} was not bounded below output {}",
+            buf.capacity(),
+            want_bytes.len()
+        );
+    }
+
+    // JSON throw (infinite bit score) on a late HSP after earlier pieces have spilled.
+    let mut inf_hsps = hsps;
+    inf_hsps.last_mut().unwrap().bit_score = f64::INFINITY;
+    let (pieces, want_bytes) =
+        super::seqalign::query_pieces(SerialFormat::Json, &run, &query, &subjects, &inf_hsps);
+    let mut want_sizes: Vec<usize> = pieces.iter().map(|p| p.size).collect();
+    let covered: usize = want_sizes.iter().sum();
+    if covered < want_bytes.len() {
+        want_sizes.push(want_bytes.len() - covered);
+    }
+    let mut buf = Vec::new();
+    let mut sink = PieceSink::default();
+    let mut diag = Vec::new();
+    let err = super::seqalign::write_query_to(
+        SerialFormat::Json,
+        &run,
+        "blastp",
+        &query,
+        &subjects,
+        &inf_hsps,
+        &mut buf,
+        &mut sink,
+        &mut diag,
+    )
+    .unwrap_err();
+    assert!(
+        err.to_string().contains("inf") || !diag.is_empty(),
+        "expected JSON throw diagnostic, got err={err}"
+    );
+    assert_eq!(sink.bytes, want_bytes, "json throw bytes differ");
+    assert_eq!(sink.writes, want_sizes, "json throw write pieces differ");
+    assert!(
+        buf.capacity() < want_bytes.len(),
+        "json throw buf capacity {} was not bounded below output {}",
+        buf.capacity(),
+        want_bytes.len()
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_align_mapper_base.cpp:453-478 (cited at
+// `subject_remap_exception`)
+// Probes of fix round 2 of line RG-X item X7-1w (fix2/probe/fw_ncbi, mq_ncbi): BLASTX and TBLASTN
+// against `-subject` stop (rc 255) where a Seq-align's query and subject ids, each record's best
+// id, `CSeq_id::Match`: the query `ref|NP_000001|` beside the subject `ref|NP_000001.1|`; not where
+// the query's best id is another (`gb|AB000002.1|` of `gb|AB000002.1|ref|NP_000001.1|`), nor
+// where the pair has no Seq-align (`-evalue 1e-200`). Review 3 of X7-1w (H1): not where the ids
+// `Match` without being one sequence to the remap's mapper (`tr||NAMEA_HUMAN` beside
+// `sp||NAMEA_HUMAN`, NCBI rc 0).
+#[test]
+fn a_subject_remap_stops_where_the_mapper_takes_a_seq_align_s_ids_for_one() {
+    use crate::blastinput::fasta_reader::{FastaInputSource, FastaRecord, ReaderConfig};
+    let record = |defline: &str, config: ReaderConfig| -> FastaRecord {
+        let fasta = format!(">{defline}\nMKVLAAGIVALLLAAGCSSSKEE\n");
+        FastaInputSource::from_bytes(fasta.as_bytes(), config.with_parse_deflines(true))
+            .next_sequence(&mut |_| Ok(()))
+            .expect("a record")
+    };
+    let query = |defline: &str| record(defline, ReaderConfig::query("TBLASTN", true, false));
+    let subject = |defline: &str| record(defline, ReaderConfig::subject("TBLASTN", true, false));
+    let queries = [
+        query("lcl|other a"),
+        query("ref|NP_000001| b"),
+        query("gb|AB000002.1|ref|NP_000001.1| c"),
+        query("tr||NAMEA_HUMAN d"),
+    ];
+    let subjects = [subject("ref|NP_000001.1| s"), subject("sp||NAMEA_HUMAN t")];
+    let stop = |aligned: &[(usize, usize)]| {
+        crate::report::serial::seqalign::subject_remap_stop(
+            &queries,
+            &subjects,
+            aligned.iter().map(|&(q, s)| (q, [s])),
+        )
+    };
+    let error = stop(&[(0, 0), (1, 0)]).expect("the stop");
+    let native = error
+        .downcast_ref::<crate::cli::NativeError>()
+        .expect("NCBI's error");
+    assert_eq!(native.exit, 255);
+    // NCBI's `CAnnotMapperException::eBadAlignment` report (seq_align_mapper_base.cpp:478) in
+    // LOSAT's words.
+    let text = String::from_utf8_lossy(&native.message);
+    assert_eq!(
+        text.trim_end(),
+        "Error: Segment lengths in std-seg alignment are inconsistent with sequence types"
+    );
+    assert!(stop(&[(0, 0), (2, 0)]).is_none());
+    assert!(stop(&[(3, 1), (1, 1)]).is_none());
+    assert!(stop(&[(3, 0), (0, 1)]).is_none());
+    assert!(stop(&[]).is_none());
+}

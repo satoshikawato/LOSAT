@@ -125,7 +125,7 @@ fn database_subject_id_keeps_the_general_id_and_names_the_titles_it_does_not_wri
         assert!(
             database_subject_id(title.as_bytes(), &BioseqFacts::default(), true)
                 .unwrap_err()
-                .contains("x_CleanAndCompress reads past the end"),
+                .contains("definition line generator reads past the end"),
             "{title:?}"
         );
     }

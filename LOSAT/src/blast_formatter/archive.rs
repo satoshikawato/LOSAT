@@ -109,6 +109,7 @@ pub(crate) fn format_archive(
         formatter_options: None,
         psi_step: Ok(0),
         taxdb: TaxdbRun::unprefixed(),
+        loaders: super::tabular::LoaderRun::default(),
         subject_index: std::cell::Cell::new(0),
         structured: None,
         buf: Vec::new(),
@@ -271,6 +272,8 @@ struct Run<'r, 'o> {
     psi_step: Result<u32, ()>,
     /// The run's record of the taxonomy database (`tabular::ObjectInputs::taxdb`).
     taxdb: TaxdbRun,
+    /// What the objects before left in NCBI's database loaders (`tabular::ObjectInputs::loaders`).
+    loaders: super::tabular::LoaderRun,
     /// The run's index of the subject that outfmt 7's next header names
     /// (`tabular::ObjectInputs::subject_index`).
     subject_index: std::cell::Cell<u32>,
@@ -797,6 +800,7 @@ impl<'r, 'o> Run<'r, 'o> {
             options: search_options,
             database,
             taxdb: &self.taxdb,
+            loaders: &self.loaders,
             iteration,
             subject_index: &self.subject_index,
         };
@@ -882,6 +886,7 @@ impl<'r, 'o> Run<'r, 'o> {
     /// (`x_PrintStructuredReport`, `Output::write_annot`) or the tabular report of the object
     /// (`tabular::print_object`).
     fn print(&mut self, search: Search, diag: &mut Diag) -> anyhow::Result<()> {
+        self.loaders.next_object();
         self.output.open(&self.options.out, diag.is_cerr())?;
         // A negative hit list size (an archive that NCBI's searches do not write, probes
         // P9.005, P9.009): `ExtractAlgorithmOptions` keeps it where no option sets the size, and
@@ -968,6 +973,7 @@ impl<'r, 'o> Run<'r, 'o> {
                 name,
                 database.map(|database| (database.name.as_slice(), &database.db)),
                 &self.taxdb,
+                &self.loaders,
                 self.options.parse_deflines,
                 self.psi_step,
                 &mut self.output,
@@ -1048,6 +1054,7 @@ impl<'r, 'o> Run<'r, 'o> {
                 options: search_options,
                 database: database.map(|d| &d.db),
                 taxdb: &self.taxdb,
+                loaders: &self.loaders,
                 iteration,
                 subject_index: &self.subject_index,
             };
@@ -1071,6 +1078,7 @@ impl<'r, 'o> Run<'r, 'o> {
                 hitlist: self.hitlist as u32,
                 database: database.map(|database| (database.name.as_slice(), &database.db)),
                 taxdb: &self.taxdb,
+                loaders: &self.loaders,
                 iteration,
                 subject_index: &self.subject_index,
             };
@@ -1267,15 +1275,29 @@ impl SeqAnnotDocument for ArchiveDocument<'_, '_> {
         self.desc
     }
 
+    // NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:880-898
     /// Each Seq-align as the archive holds it (`asn_types::write::write_value`, by one
-    /// `ValueWriter` for them all): NCBI's formatter writes the objects it read.
+    /// `ValueWriter` for them all): NCBI's formatter writes the objects it read, spilling
+    /// finalized bytes both between Seq-aligns and across nested container elements (such as a
+    /// large ungapped `diags` Seq-align).
     fn write_aligns<E: Encoder>(&self, enc: &mut E) {
         let mut writer = ValueWriter::new();
-        for align in self.aligns {
-            enc.element();
-            writer.write(enc, align.ty, align.value);
-            if let Some(spill) = self.spill {
-                spill.borrow_mut().after_element(enc);
+        if let Some(spill) = self.spill {
+            for align in self.aligns {
+                enc.element();
+                writer.write_spilling(enc, align.ty, align.value, |enc| {
+                    if enc.buffered() >= FLUSH_BYTES {
+                        spill.borrow_mut().after_element(enc);
+                    }
+                });
+                if enc.buffered() >= FLUSH_BYTES {
+                    spill.borrow_mut().after_element(enc);
+                }
+            }
+        } else {
+            for align in self.aligns {
+                enc.element();
+                writer.write(enc, align.ty, align.value);
             }
         }
     }

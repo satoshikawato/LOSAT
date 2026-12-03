@@ -162,18 +162,6 @@ fn outfmts_13_to_16_are_written_and_17_19_21_are_ncbi_errors() {
 }
 
 #[test]
-fn use_sw_tback_is_refused_as_psiblasts_pssm_search_refuses_it() {
-    let mut args = RPS.to_vec();
-    args.push("-use_sw_tback");
-    assert_refused_after(
-        &run_query("q_serpin.faa", &args),
-        "-use_sw_tback",
-        "use_sw_tback",
-        &prolog(&[]),
-    );
-}
-
-#[test]
 fn a_domain_database_of_several_volumes_is_refused() {
     let run = run_query("q_serpin.faa", &["-rpsdb", "tests/db_search/delta/delta2"]);
     assert_refused_after(&run, "delta2", "several volumes", &prolog(&[]));

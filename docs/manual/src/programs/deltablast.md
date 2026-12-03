@@ -86,7 +86,7 @@ The output is the same as NCBI BLAST+ 2.17.0's `deltablast -num_threads 1` (stan
 `-outfmt` 17, 19 and 21, and 13 and 14 without `-out`, get NCBI's own errors. LOSAT refuses:
 
 - `-remote`, `-entrez_query` and `-import_search_strategy`.
-- `-use_sw_tback`.
+- With `-use_sw_tback`, a query and subject whose Smith-Waterman alignment NCBI BLAST+ never finishes, and a query or round on which it crashes, one whose last alignment fails after the query has kept one. The results of the query batches and rounds before are written. See [Rare and pathological inputs](../refusals-edge-cases.md#deltablast).
 - A domain database of several volumes.
 - `-outfmt` `13` to `16` with `-db` in a few cases: a query whose report NCBI makes after it drops the query and whose id is also that of a database sequence (with `-show_domain_hits`, also that of a domain database sequence) or, with `-parse_deflines`, one that NCBI's scope matches with a query in the batch of the first later query of another id; with rounds and `-parse_deflines`, a batch whose first query has the id of the first or last query of the batch before, where either batch holds several queries; and a damaged taxonomy database on the search path.
 - Some runs of several queries, where NCBI crashes.

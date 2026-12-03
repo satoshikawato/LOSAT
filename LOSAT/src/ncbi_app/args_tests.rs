@@ -877,8 +877,9 @@ fn the_refusals_and_the_sets_come_from_the_tables() {
     assert_eq!(refusal("blastn", "remote"), Some(Refusal::Read(None)));
     assert_eq!(refusal("blastn", "db"), None);
     assert_eq!(refusal("nosuchprogram", "remote"), None);
-    // psiblast's `-use_sw_tback` runs (line PS-SW).
+    // psiblast's `-use_sw_tback` runs (line PS-SW), and deltablast's (item DL-SW).
     assert_eq!(refusal("psiblast", "use_sw_tback"), None);
+    assert_eq!(refusal("deltablast", "use_sw_tback"), None);
     // tblastn's `-ungapped` runs (line NP item O4c).
     assert_eq!(refusal("tblastn", "ungapped"), None);
     // makeblastdb's `-gi_mask` and `-gi_mask_name` run (line NP item M4c-1): it refuses none.

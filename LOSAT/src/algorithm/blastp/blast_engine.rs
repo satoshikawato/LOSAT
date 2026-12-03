@@ -2121,21 +2121,20 @@ fn validate_requested_blastp_support(args: &ResolvedBlastpArgs) -> Result<()> {
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1486-1487
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hspstream.c:678-686
-    // `-use_sw_tback` (items X4, X4-c0, line PS-SW): BLASTP and PSIBLAST (round 1 and the PSSM
-    // rounds) run NCBI's Smith-Waterman redo in modes 0 to 3 (`kappa::smith_waterman`, `sw_c0`
-    // and `pssm_search::redo1::smith_waterman`); rpsblast's redo reads its own flag
-    // (`RpsSearch::use_sw_tback`) and leaves this one off. With `-ungapped` (allowed only in
-    // mode 0), NCBI crashes at the redo's set-up of every searched batch, and LOSAT refuses there
-    // (`redo_run::sw_ungapped_check`). deltablast keeps its refusal: its round 1 and later rounds
-    // are psiblast's PSSM search, but its bytes with `-use_sw_tback` are not checked against NCBI
-    // yet (the next item of line PS-SW). PHI-BLAST's round 1 takes no Smith-Waterman traceback,
-    // and the rounds after it keep their refusal until checked against NCBI
-    // (`PhiLaterOptions::use_sw_tback`, item PS8b).
+    // `-use_sw_tback` (items X4, X4-c0, line PS-SW, item DL-SW): BLASTP, PSIBLAST and DELTABLAST
+    // (round 1 and the PSSM rounds) run NCBI's Smith-Waterman redo in modes 0 to 3
+    // (`kappa::smith_waterman`, `sw_c0` and `pssm_search::redo1::smith_waterman`); deltablast's
+    // domain search runs without it, as NCBI's (`deltablast::args` turns its flag off there), and
+    // rpsblast's redo reads its own flag (`RpsSearch::use_sw_tback`) and leaves this one off. With
+    // `-ungapped` (allowed only in mode 0), NCBI crashes at the redo's set-up of every searched
+    // batch, and LOSAT refuses there (`redo_run::sw_ungapped_check`).
+    // PHI-BLAST's round 1 takes no Smith-Waterman traceback, and the rounds after it keep their
+    // refusal until checked against NCBI (`PhiLaterOptions::use_sw_tback`, item PS8b).
     let later_sw = args
         .phi_rounds
         .as_deref()
         .is_some_and(|rounds| rounds.later.as_ref().is_ok_and(|later| later.use_sw_tback));
-    if (args.use_sw_tback && args.app == BlastpApp::Deltablast) || later_sw {
+    if later_sw {
         bail!("{}", crate::cli::run_refusal(program, "use_sw_tback"));
     }
     debug_assert!(!(args.use_sw_tback && args.app == BlastpApp::Rpsblast));

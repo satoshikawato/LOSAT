@@ -25,7 +25,7 @@ Error: the NCBI BLAST+ option -remote is not supported by LOSAT's BLASTP
 A value or setting refused after the options are read (exit status 1):
 
 ```text
-Error: -use_sw_tback (the Smith-Waterman traceback) is not supported by LOSAT's PSIBLAST
+Error: -ungapped (NCBI BLAST+ 2.17.0's rpstblastn crashes after an ungapped search) is not supported by LOSAT's RPSTBLASTN
 ```
 
 An output format the program does not write (exit status 1; here `deltablast -outfmt 15`):
@@ -34,11 +34,11 @@ An output format the program does not write (exit status 1; here `deltablast -ou
 Error: output format 15 is not supported by LOSAT's DELTABLAST yet
 ```
 
-For example, NCBI BLAST+ runs `psiblast` with the Smith-Waterman traceback, and LOSAT stops with the second message above:
+For example, NCBI BLAST+ crashes after an ungapped `rpstblastn` search without composition-based statistics, and LOSAT stops with the second message above:
 
 <!-- example: refusals-1 -->
 ```bash
-losat psiblast -query query.faa -subject proteins.faa -use_sw_tback
+losat rpstblastn -query query.fna -db profiles -comp_based_stats 0 -ungapped
 ```
 
 ## How this page is organised
@@ -51,7 +51,7 @@ There is one section for each program, and one for the five search programs toge
 | :--- | :--- | :--- |
 | `-remote`, `-entrez_query` | All search programs | Out of scope (needs NCBI servers) |
 | `-import_search_strategy` | `psiblast`, `deltablast`, `rpsblast`, `rpstblastn`; strategy files in binary or XML form | Not yet supported (text strategy files run in the five search programs) |
-| `-use_sw_tback` | `psiblast`, `deltablast`, `rpstblastn` (with CBS), `blastp`, `blastx` and `tblastn` with `-ungapped` (at the first query batch that is searched), `tblastn -in_pssm` (when a match is found) | Refused |
+| `-use_sw_tback` | `deltablast`, `rpstblastn` (with CBS), `blastp`, `blastx` and `tblastn` with `-ungapped` (at the first query batch that is searched), `tblastn -in_pssm` (when a match is found) | Refused |
 | `-ungapped` | `rpstblastn` (without CBS), `tblastn -in_pssm` | Refused (`rpstblastn` with CBS gives NCBI error) |
 | `-use_index true` | `blastn` | Index searches run, with indexes of only some volumes, two-hit (`-window_size` above 0) and `-db_hard_mask` too; refused for damaged or mismatched index volumes |
 | Non-listed `-outfmt` | `psiblast` | Not yet supported (listed: `0` to `16`, `18` and `20`, with a FASTA query, `-in_pssm`, `-in_msa` or `-phi_pattern`) |
@@ -244,12 +244,13 @@ For rare and pathological inputs (where NCBI BLAST+ crashes, loops, overflows, o
 | `-in_msa` with a `secondary-accession` range that runs backwards (`AB000003-AB000001`) or has a number of more than 18 digits | Refused. NCBI loops without end on a backwards range and reads the numbers into a 32-bit integer that overflows; LOSAT reads 64 bits, so a number past 2147483647 is written with its digits, where NCBI's build wraps it. A range of any length is answered. |
 | `-in_msa` with a master sequence from which no ungapped Karlin-Altschul parameters can be computed (X, O, `*` or lower-case x alone, or X with gaps: no residue that the parameters can be computed from), or with `-matrix IDENTITY` | Refused. NCBI crashes. |
 | `-in_msa` with a master sequence that is the start of a longer sequence above it in the alignment (`-msa_master_idx` names it) | Refused. NCBI reads and writes past its alignment buffers there, and its result depends on the memory allocator. Put the master sequence above the longer one in the file. |
-| `-use_sw_tback` | Refused. |
 | `-outfmt` 13 to 16 with FASTA queries and `-db`, where the database holds the id of a query (`lcl\|Query_1`, or the id that `-parse_deflines` reads) | Refused before the search. NCBI writes these reports once the query has left its scope, and shows that database sequence for the query. `-outfmt` 17, 19 and 21, and 13 and 14 without `-out`, get NCBI's own errors. |
 | `-outfmt` 13 to 16 with `-db` and a damaged taxonomy database on the search path whose lookups write messages (such as `Offset error at end of taxdb file.`) or fail | Refused before the search. NCBI writes those messages when it makes a query's report, at the next query's first result or at the end of the run, or not at all where the run stops first. |
 | `-threshold` with the compressed lookup table | Refused, as in `blastp`. |
 | A gapped X-drop that overflows NCBI's kernels | Refused, as in `blastp`. This includes later rounds, and `-in_pssm` with the PSSM's Lambda. |
 | An infinite `-evalue` or one of 1.7976931348623157e308 with composition-based statistics | Refused, as in `blastp`. |
+| An infinite `-evalue` or one of 1.7976931348623157e308 with `-use_sw_tback` and `-comp_based_stats 0`, where the Smith-Waterman redo of a match keeps no alignment (for example with an `-in_pssm` PSSM whose Lambda is NaN or -inf) and the round ends with that match among its kept matches | Refused, after the results of the queries and rounds before. NCBI crashes there. Other runs with these values, and the same PSSMs with a finite `-evalue`, are answered. |
+| `-use_sw_tback` on a query and subject that NCBI never finishes, or on a query or round that NCBI crashes on | Refused, as in `blastp`, after the results of the queries and rounds before. See [Rare and pathological inputs](refusals-edge-cases.md#psiblast). |
 | A `-subject` set whose sequences all have no letters | Refused. NCBI's `psiblast` crashes; `blastp` runs it. |
 | `-window_size 0` with a low `-threshold`, where a search of a PSSM (round 2 and later, `-in_pssm`, `-in_msa`) meets a one-hit alignment of negative length whose window of 11 letters passes the PSSM's last position | Refused at that search (exit status 1), after the reports before it. NCBI reads past its PSSM there and crashes. `deltablast` refuses it in every round, and `tblastn -in_pssm` too. |
 | `-outfmt` 1 to 4 with an `-in_pssm` PSSM whose query has the molecule `other`, at a round whose merge reads past a row's end, crashes, reads freed memory or wraps a segment length in NCBI | Refused after the report before the round's query-anchored section, which is NCBI's. NCBI reads such a query as a nucleotide sequence when it merges the alignments, three positions to a letter on three rows: where it reads past the last piece of a row while it orders the pieces, it stops with a C++ exception (`CObject is corrupted`, exit status 255); where a query letter against a gap of the subject falls on a row that no aligned piece opened, it crashes; where filling a row's unaligned stretch replaces a piece that it still lists, it reads memory it has freed; where a piece's walk finds the next piece before its own position, it computes a length below zero and then runs forever or goes on with lengths near 2^32. Rounds whose merge returns (an empty line for the section) or stops with NCBI's own merge exception (`CAlnException`, exit status 255) are answered as NCBI does. |

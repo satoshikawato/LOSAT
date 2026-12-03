@@ -53,8 +53,12 @@ pub struct ProteinOptionsCheck<'a> {
 /// crashes reading its first HSP (SIGSEGV) on some inputs; LOSAT cannot tell beforehand (NCBI
 /// BLAST+ 2.17.0: blastp and tblastn on 300 subjects, and blastx with `-sum_stats false`, whose
 /// redo keeps an alignment of any positive score, on the same subjects, line RG item
-/// X-evalue-nan). Without the redo (`-comp_based_stats 0`, IDENTITY, `-ungapped`) NCBI never
-/// inserts an empty list and runs: DBL_MAX gives the rows of 1.7976931348623156e308 (blastp,
+/// X-evalue-nan). Without the redo (`-comp_based_stats 0`, IDENTITY, `-ungapped`) NCBI inserts an
+/// empty list only in psiblast's Smith-Waterman redo (`-use_sw_tback`, which runs at
+/// `-comp_based_stats 0` too): a match whose redo keeps no alignment gives one there, and LOSAT
+/// refuses the round where a heap still holds it at the redo's end
+/// (`pssm_search::redo1::RedoMatch::list_without_hsps`), not here. Elsewhere NCBI runs: DBL_MAX
+/// gives the rows of 1.7976931348623156e308 (blastp,
 /// psiblast and tblastn, gapped and ungapped, line O4c's review D1), and an infinite value's cutoffs
 /// are those of any e-value that no score reaches (`BLAST_Cutoffs` keeps 1: the score of the
 /// logarithm of 0 over Lambda is below it; `BLAST_SpougeEtoS` gives 0), nothing is reaped, and the
@@ -63,7 +67,9 @@ pub struct ProteinOptionsCheck<'a> {
 /// An `-evalue` of NaN, which NCBI's option check (`<= 0`) lets pass, runs in every mode: the
 /// redo's test of the best e-value against it is false, so a search with a sequence source keeps
 /// no match there and RPS-BLAST's traceback keeps every list as the redo made it
-/// (`redo1::Kept::Raw`).
+/// (`redo1::Kept::Raw`). (psiblast's Smith-Waterman redo with `-sum_stats true` tests each
+/// alignment's score against NaN's cutoff score 0, and can then never end: refused as any such
+/// redo, PD-LOSAT-NCBI-DEFECTS 1.152.)
 pub(crate) fn check_evalue_limit(
     evalue: f64,
     composition_redo: bool,
@@ -71,16 +77,23 @@ pub(crate) fn check_evalue_limit(
 ) -> anyhow::Result<()> {
     if evalue >= f64::MAX && composition_redo {
         let ncbi_program = program.to_ascii_lowercase();
-        let value = if evalue > f64::MAX {
-            format!("an infinite -evalue ({evalue})")
-        } else {
-            format!("an -evalue of DBL_MAX ({evalue})")
-        };
+        let value = evalue_limit_text(evalue);
         anyhow::bail!(
             "{value} with composition-based statistics (-comp_based_stats 1 to 3), with which NCBI BLAST+'s {ncbi_program} crashes on some inputs, is not supported by LOSAT's {program}"
         );
     }
     Ok(())
+}
+
+/// The text of an `-evalue` of at least DBL_MAX (`evalue`) in the refusals of decision D12:
+/// [`check_evalue_limit`]'s and psiblast's of a list without HSPs that its Smith-Waterman redo
+/// leaves in the heap (`smith_waterman_match::sw_list_without_hsps_error`).
+pub(crate) fn evalue_limit_text(evalue: f64) -> String {
+    if evalue > f64::MAX {
+        format!("an infinite -evalue ({evalue})")
+    } else {
+        format!("an -evalue of DBL_MAX ({evalue})")
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1238-1275
@@ -91,7 +104,10 @@ pub(crate) fn check_evalue_limit(
 /// BLASTP, PSIBLAST, TBLASTN and BLASTX. RPS-BLAST's traceback (`rps`: RPSBLAST and RPSTBLASTN)
 /// gives the redo no sequence source, so the redo hands every list back, and the traceback drops
 /// a list without HSPs before the hit list; NCBI runs both values there (line RG item
-/// X-evalue-nan).
+/// X-evalue-nan). psiblast's Smith-Waterman redo (`-use_sw_tback`) puts such a list there at
+/// `-comp_based_stats 0` too, for a match whose redo keeps no alignment; LOSAT refuses that at the
+/// round's end, where a heap still holds the list
+/// (`pssm_search::redo1::RedoMatch::list_without_hsps`), not before the search.
 pub(crate) fn composition_redo_reads_empty_lists(composition_redo: bool, rps: bool) -> bool {
     composition_redo && !rps
 }

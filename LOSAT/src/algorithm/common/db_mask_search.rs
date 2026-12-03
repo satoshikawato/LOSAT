@@ -18,9 +18,10 @@
 //! Nothing here runs in a search without the options: each program chooses its masked kernel once
 //! per call.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use anyhow::Result;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::blastinput::db_mask::{MaskKind, ResolvedMask};
 use crate::core::subject_split::{complement_masks, HardChunk, HardSplitState};
@@ -333,20 +334,22 @@ pub(crate) fn read_shown_stored(
 // hr-2), its masks and Seq-align id stay the subject's own: the holder lends only its letters
 // and lines (review 3 of hr2dl, B1).
 /// The [`ordered_key`]s of the first Seq-id of a database sequence (`CSeqDB::GetSeqIDs` of `oid`,
-/// its first: NCBI's subject masks are kept under it, `ParsedSubject::masks_id`) and of its
-/// Seq-align id (`DeflineSet::alignment_id`: a row looks the masks up by it): those of the
-/// record `parsed` that the reports write for it (its own, or a holder's that keeps both of the
-/// subject's), or `gnl|BL_ORD_ID|oid` for both.
+/// its first: NCBI's subject masks are kept under it, `ParsedSubject::masks_id`), where it is not
+/// its Seq-align id (`None` where it is), and of its Seq-align id (`DeflineSet::alignment_id`: a
+/// row looks the masks up by it): those of the record `parsed` that the reports write for it (its
+/// own, or a holder's that keeps both of the subject's), or `gnl|BL_ORD_ID|oid` for both.
 pub(crate) fn subject_id_keys(
     parsed: Option<&crate::report::db_subject::ParsedSubject>,
     oid: crate::seqdb::Oid,
-) -> (Vec<u8>, Vec<u8>) {
+) -> (Option<Vec<u8>>, Vec<u8>) {
     match parsed {
         Some(parsed) => {
-            let alignment = ordered_key(parsed.alignment_id());
+            let alignment_id = parsed.alignment_id();
+            let alignment = ordered_key(alignment_id);
             let first = parsed
                 .masks_id()
-                .map_or_else(|| alignment.clone(), ordered_key);
+                .filter(|&id| id != alignment_id)
+                .map(ordered_key);
             (first, alignment)
         }
         None => {
@@ -354,8 +357,7 @@ pub(crate) fn subject_id_keys(
                 db: b"BL_ORD_ID".to_vec(),
                 tag: ObjectId::Id(oid.get() as i32),
             });
-            let key = ordered_key(&id);
-            (key.clone(), key)
+            (None, ordered_key(&id))
         }
     }
 }
@@ -377,12 +379,12 @@ pub(crate) fn subject_id_keys(
 pub(crate) fn shown_db_subject_masks<'a>(
     hsps: impl IntoIterator<Item = (u32, u32, (usize, usize))>,
     stored: impl Fn(u32) -> Option<&'a [(u32, u32)]>,
-    mut id_keys: impl FnMut(u32) -> (Vec<u8>, Vec<u8>),
+    mut id_keys: impl FnMut(u32) -> (Option<Vec<u8>>, Vec<u8>),
 ) -> HashMap<(u32, u32), Vec<(i32, i32)>> {
     // Each query's subject ranks in the order of the HSPs, and the HSP ranges of each pair.
     let mut queries: Vec<(u32, Vec<u32>)> = Vec::new();
-    let mut query_at: HashMap<u32, usize> = HashMap::new();
-    let mut hsp_ranges: HashMap<(u32, u32), Vec<(usize, usize)>> = HashMap::new();
+    let mut query_at: FxHashMap<u32, usize> = FxHashMap::default();
+    let mut hsp_ranges: FxHashMap<(u32, u32), Vec<(usize, usize)>> = FxHashMap::default();
     for (query, rank, range) in hsps {
         let ranges = hsp_ranges.entry((query, rank)).or_insert_with(|| {
             let at = *query_at.entry(query).or_insert_with(|| {
@@ -394,10 +396,10 @@ pub(crate) fn shown_db_subject_masks<'a>(
         });
         ranges.push(range);
     }
-    let mut keys: HashMap<u32, (Vec<u8>, Vec<u8>)> = HashMap::new();
+    let mut keys: FxHashMap<u32, (Option<Vec<u8>>, Vec<u8>)> = FxHashMap::default();
     let mut shown = HashMap::new();
     for (query, ranks) in &queries {
-        let mut by_id: HashMap<Vec<u8>, Vec<(i32, i32)>> = HashMap::new();
+        let mut by_id: FxHashMap<Vec<u8>, Vec<(i32, i32)>> = FxHashMap::default();
         for &rank in ranks {
             let Some(masks) = stored(rank) else {
                 continue;
@@ -407,8 +409,8 @@ pub(crate) fn shown_db_subject_masks<'a>(
                 .map(|(start, end)| (start as i32, end as i32 - 1))
                 .collect();
             if !runs.is_empty() {
-                let first = keys.entry(rank).or_insert_with(|| id_keys(rank)).0.clone();
-                by_id.insert(first, runs);
+                let (first, alignment) = keys.entry(rank).or_insert_with(|| id_keys(rank));
+                by_id.insert(first.as_ref().unwrap_or(alignment).clone(), runs);
             }
         }
         if by_id.is_empty() {
@@ -454,21 +456,40 @@ impl DbRowMasks {
     pub(crate) fn new(
         stored: Vec<Vec<(u32, u32)>>,
         hsps: impl IntoIterator<Item = (u32, u32, (usize, usize))>,
-        mut id_keys: impl FnMut(u32) -> (Vec<u8>, Vec<u8>),
+        mut id_keys: impl FnMut(u32) -> (Option<Vec<u8>>, Vec<u8>),
     ) -> Self {
-        let keys: Vec<(Vec<u8>, Vec<u8>)> =
+        let keys: Vec<(Option<Vec<u8>>, Vec<u8>)> =
             (0..stored.len()).map(|rank| id_keys(rank as u32)).collect();
-        let mut firsts: HashMap<&[u8], u32> = HashMap::new();
-        for (first, _) in &keys {
-            *firsts.entry(first.as_slice()).or_default() += 1;
+        let mut firsts: FxHashMap<&[u8], u32> =
+            FxHashMap::with_capacity_and_hasher(keys.len(), Default::default());
+        for (first, alignment) in &keys {
+            let key = first.as_deref().unwrap_or(alignment.as_slice());
+            *firsts.entry(key).or_default() += 1;
         }
+        let mut all_own = true;
         let own: Vec<bool> = keys
             .iter()
-            .map(|(first, alignment)| first == alignment && firsts[alignment.as_slice()] == 1)
+            .map(|(first, alignment)| {
+                let same = first
+                    .as_deref()
+                    .is_none_or(|first| first == alignment.as_slice());
+                let alone = same && firsts[alignment.as_slice()] == 1;
+                all_own &= alone;
+                alone
+            })
             .collect();
+        // When every rank is alone with its own Seq-align id as its first Seq-id, `looked_up` is
+        // empty and `in_map` is all false, so `shown_db_subject_masks` would receive no HSPs.
+        if all_own {
+            return DbRowMasks {
+                stored,
+                own,
+                by_seq_id: HashMap::new(),
+            };
+        }
         // The Seq-ids that the rows of the other sequences look up, and the sequences whose
         // masks the map keeps under them.
-        let looked_up: HashSet<&[u8]> = keys
+        let looked_up: FxHashSet<&[u8]> = keys
             .iter()
             .zip(&own)
             .filter(|&(_, &alone)| !alone)
@@ -477,7 +498,10 @@ impl DbRowMasks {
         let in_map: Vec<bool> = keys
             .iter()
             .zip(&own)
-            .map(|((first, _), &alone)| !alone || looked_up.contains(first.as_slice()))
+            .map(|((first, alignment), &alone)| {
+                let key = first.as_deref().unwrap_or(alignment.as_slice());
+                !alone || looked_up.contains(key)
+            })
             .collect();
         let mut by_seq_id = shown_db_subject_masks(
             hsps.into_iter()
@@ -502,18 +526,28 @@ impl DbRowMasks {
         rank: u32,
         hsp_ranges: impl Iterator<Item = (usize, usize)> + Clone + 's,
     ) -> impl Iterator<Item = (usize, usize)> + 's {
-        let own = self.own.get(rank as usize) == Some(&true);
-        let own_masks = own
-            .then(|| masks_meeting(&self.stored[rank as usize], hsp_ranges))
+        let (own_masks, by_seq_id) = if self.own.get(rank as usize) == Some(&true) {
+            (
+                Some(masks_meeting(&self.stored[rank as usize], hsp_ranges)),
+                None,
+            )
+        } else {
+            let runs = self
+                .by_seq_id
+                .get(&(query, rank))
+                .map_or(&[][..], Vec::as_slice);
+            (
+                None,
+                Some(
+                    runs.iter()
+                        .map(|&(start, last)| (start as usize, last as usize + 1)),
+                ),
+            )
+        };
+        own_masks
             .into_iter()
-            .flatten();
-        let by_seq_id = (!own)
-            .then(|| self.by_seq_id.get(&(query, rank)))
             .flatten()
-            .into_iter()
-            .flatten()
-            .map(|&(start, last)| (start as usize, last as usize + 1));
-        own_masks.chain(by_seq_id)
+            .chain(by_seq_id.into_iter().flatten())
     }
 
     /// The number of (query, rank) whose masks are kept by Seq-id.

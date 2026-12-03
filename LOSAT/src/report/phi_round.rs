@@ -105,7 +105,7 @@ pub(crate) fn write_phi_round_report(
     mut warnings: Option<&mut crate::report::query_warnings::QueryWarnings<'_>>,
     anchored: Option<&dyn crate::report::query_anchored::ReportSequences>,
 ) -> io::Result<()> {
-    let mut buffered = io::BufWriter::new(RoundWriter(writer));
+    let mut buffered = crate::report::ostream::ReportChunks::new(RoundWriter(writer));
     let writer = &mut buffered;
     writer.write_all(result_warning)?;
     let sections = RoundSections {
@@ -173,15 +173,16 @@ pub(crate) fn write_phi_round_report(
         .as_deref()
         .is_some_and(crate::report::query_warnings::QueryWarnings::reads_titles);
     let links = sections.html_links();
-    let mut at = |place: ReportPlace, writer: &mut io::BufWriter<RoundWriter<'_>>| {
-        crate::report::x_pairwise_par::at_place(
-            warnings.as_deref_mut(),
-            links,
-            q_idx,
-            place,
-            writer,
-        )
-    };
+    let mut at =
+        |place: ReportPlace, writer: &mut crate::report::ostream::ReportChunks<RoundWriter<'_>>| {
+            crate::report::x_pairwise_par::at_place(
+                warnings.as_deref_mut(),
+                links,
+                q_idx,
+                place,
+                writer,
+            )
+        };
     let mut place =
         crate::report::query_warnings::ReportHooks::new(&mut at, titles).with_loads(loads);
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2118-2128

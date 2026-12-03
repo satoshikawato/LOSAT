@@ -580,12 +580,12 @@ fn destroy(built: &Built, out_db_name: &[u8], op_mode: OpMode) {
     };
     if !built.done {
         for name in &built.vol_names {
-            for extension in ["rps", "loo", "aux", "freq"] {
+            for extension in crate::seqdb::rps::RPS_EXTENSIONS {
                 remove(name, extension);
             }
             if op_mode == OpMode::Delta {
-                for extension in ["wcounts", "obsr"] {
-                    remove(name, extension);
+                for kind in crate::seqdb::rps::CDD_DELTA_FILES {
+                    remove(name, &kind.ext()[1..]);
                 }
             }
         }

@@ -237,10 +237,6 @@ pub(crate) struct XDbStream<'a> {
     faults: Mutex<HashMap<usize, AmbiguityFault>>,
     /// Whether `faults` holds one (read before its lock).
     any_fault: AtomicBool,
-    /// Whether NCBI fetches parts of a sequence after the preliminary stage
-    /// (`SeqDb::supports_partial_fetching`): only then are the slices of `descending` read
-    /// (`slices`).
-    partial: bool,
     /// The sequences read whose ambiguity runs' offsets decrease (`seqdb::na8_runs_descend`, only
     /// a damaged database) or whose data NCBI's whole rebuild reads past (`AmbiguityFault::reach`),
     /// by ordinal id, with their runs as stored: the slices of NCBI's partial fetch (`slices`) and
@@ -284,7 +280,6 @@ impl<'a> XDbStream<'a> {
             cuts: Mutex::new(Vec::new()),
             faults: Mutex::new(HashMap::new()),
             any_fault: AtomicBool::new(false),
-            partial: db.supports_partial_fetching(),
             descending: Mutex::new(HashMap::new()),
             any_descending: AtomicBool::new(false),
             ncbi_threads: shared::ncbi_effective_threads(threads),
@@ -646,10 +641,22 @@ impl<'a> XDbStream<'a> {
             .cloned()
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1538
+    /// Whether NCBI fetches parts of a sequence after the preliminary stage
+    /// (`SeqDb::supports_partial_fetching`): only then are the slices of `descending` read
+    /// (`slices`). NCBI reads it for each batch of its traceback, so it is read here where a
+    /// sequence is traced, not before the search (its error: a longest length past NCBI's
+    /// mapping of an index file).
+    fn partial(&self) -> Result<bool> {
+        self.db
+            .supports_partial_fetching()
+            .map_err(|error| shared::database_error(error, self.program))
+    }
+
     /// Whether the slices of NCBI's partial fetch of sequence `ordinal`, read before, can have
-    /// other letters than its store (`slices`).
-    pub(crate) fn x_descending(&self, ordinal: usize) -> bool {
-        self.partial && self.descending_runs(ordinal).is_some()
+    /// other letters than its store (`slices`). The error is that of `partial`.
+    pub(crate) fn x_descending(&self, ordinal: usize) -> Result<bool> {
+        Ok(self.partial()? && self.descending_runs(ordinal).is_some())
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:119-150
@@ -688,7 +695,7 @@ impl<'a> XDbStream<'a> {
         ordinal: usize,
         ranges: &[(usize, usize)],
     ) -> Result<Option<PackedNucleotide>> {
-        if !self.partial {
+        if !self.partial()? {
             return Ok(None);
         }
         let store = self.read_shared(ordinal)?;

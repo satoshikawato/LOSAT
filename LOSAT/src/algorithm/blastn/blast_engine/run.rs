@@ -6763,7 +6763,9 @@ fn search_cli(
         .with_parse_deflines(args.parse_deflines)
         .with_strand(&args.strand);
     let mut query_source = FastaInputSource::from_file(query_file, query_config);
-    query_source.set_id_scope(args.id_scope.clone());
+    if subjects.is_some() {
+        query_source.set_id_scope(args.id_scope.clone());
+    }
     if !shared_standard_input && query_source.stream_is_empty() {
         outputs.diagnostics.write_all(
             format!("Warning: [{}] Query is Empty!\n", args.app().ncbi_name()).as_bytes(),
@@ -8471,6 +8473,7 @@ fn blastn_query_scopes(
             .with_query_range(query_range)
             .with_strand(QueryStrand::from_option(&args.strand))
             .with_query_masks(args.query_masks())
+            .with_id_scope(subject_records.then(|| args.id_scope.clone()).flatten())
     })
 }
 
@@ -8914,9 +8917,10 @@ fn run_in_pool(
         // (Round 4 refused after the search, and wrote the batch's request.)
         let mut scope_refusal = None;
         if let Some(scopes) = query_scopes.as_mut() {
-            if let Err(refusal) = scopes.add_batch(
+            if let Err(refusal) = scopes.add_batch_with_prior(
                 batch_records.input(),
                 &query_input.skipped[input_start..input_end],
+                queries.input_before(input_start),
                 start,
             ) {
                 scope_refusal = Some(refusal);

@@ -520,7 +520,7 @@ fn a_refused_outfmt_0_title_leaves_the_search_of_all_queries() {
         assert!(
             reference
                 .stderr
-                .contains("x_CleanAndCompress reads past the end"),
+                .contains("definition line generator reads past the end"),
             "outfmt {spec}: {}",
             reference.stderr
         );

@@ -3103,10 +3103,15 @@ and formats `6`, `7` and `11` where `-html` is ignored, with the `rc/` directori
 
 `tchar/` (rows `db.tchar.*`): `tchar/make_tchar.py` (run from `LOSAT/` with the directory of NCBI's makeblastdb,
 and the stems to write, or none for all) writes the version 4 databases `tc_p`, `tc_b_p`, `tc_big_p`, `tc_big2_p`,
-`tc_x_p`, `tc_dmg_p`, `tc_ps_p`, `tc_u8_p` (proteins) and `tc_n`, `tc_b_n`, `tc_big_n`, `tc_big2_n`, `tc_x_n`,
-`tc_dmg_n`, `tc_ps_n`, `tc_u8_n` (their back-translations), the aliases `tc_alias_p.pal` and `tc_alias_n.nal`
-(`tc_*` then `tc_b_*`), `tc_bigal_p.pal` and `tc_bigal_n.nal` (`tc_big_*` then `tc_big2_*`) and the queries
-`tc_q1`, `tc_q2`, `tc_qslot` and `tc_qu8` (`.faa`, `.fna`). makeblastdb stores each byte outside ' '..'~' of a FASTA
+`tc_x_p`, `tc_dmg_p`, `tc_ps_p`, `tc_u8_p`, `tc_tax_p`, `tc_fam_p`, `tc_du_p`, `tc_h1_p`, `tc_h2_p`, `tc_h3_p`
+(proteins) and `tc_n`, `tc_b_n`, `tc_big_n`, `tc_big2_n`, `tc_x_n`, `tc_dmg_n`, `tc_ps_n`, `tc_u8_n`, `tc_tax_n`,
+`tc_fam_n`, `tc_du_n`, `tc_h1_n`, `tc_h2_n`, `tc_h3_n` (their
+back-translations), the aliases `tc_alias_p.pal` and `tc_alias_n.nal`
+(`tc_*` then `tc_b_*`), `tc_bigal_p.pal` and `tc_bigal_n.nal` (`tc_big_*` then `tc_big2_*`), `tc_h12_p.pal` and
+`tc_h12_n.nal` (`tc_h1_*` and `tc_h2_*`), `tc_h31_p.pal` and `tc_h31_n.nal` (`tc_h3_*` and `tc_h1_*`), `tc_h3t_p.pal`
+and `tc_h3t_n.nal` (`tc_h3_*` and `tc_*`) and the queries
+`tc_q1`, `tc_q2`, `tc_qslot`, `tc_qu8`, `tc_q260`, `tc_q200`, `tc_q201`, `tc_qslotu`, `tc_qslotu1`, `tc_qabc`,
+`tc_qbac`, `tc_qacb`, `tc_qaba`, `tc_qdu`, `tc_qh1`, `tc_qh1r`, `tc_qh2` and `tc_qh3t` (`.faa`, `.fna`). makeblastdb stores each byte outside ' '..'~' of a FASTA
 title as `#`; the script rewrites those stored titles to raw bytes (0x00, 0x01, 0x1B, 0x7F, 0x80, 0xC3 0xA9, 0xE9,
 0xFF; titles of 133, 300 and 1,100 bytes). `tc_big_*` holds 300 sequences, of which the OIDs 0, 1, 2, 3, 256 and 257
 have such bytes and hit the queries with OID 258 (clean): 0 and 256, 1 and 257, 2 and 258 share a slot of NCBI's
@@ -3115,12 +3120,41 @@ twice (`-evalue 1e-10` keeps the random records out). `tc_big2_*` holds 300 sequ
 `tc_bigal_*` reads between the reads of `tc_big_*`'s OID 3 (215 is 3's slot by the alias's OIDs, 515, not by the
 volume's). `tc_dmg_*` holds OID 0 with 0xE9 and OID 1 whose title tag is rewritten to 0x1B (NCBI's error, exit 255,
 after the post of OID 0); `tc_ps_*` has parsed Seq-ids (`-parse_seqids`); `tc_u8_*` holds a UTF8String title,
-which `tc_qu8`'s first query reads (NCBI's warning 803.10), and titles with 0xE9 for the second query.
+which `tc_qu8`'s first query reads (NCBI's warning 803.10), and titles with 0xE9 for the second query. `tc_tax_*`
+holds `tc_*`'s subjects with taxid 9606 (rows `tax.*`, with the taxonomy databases of `tests/seqdb/taxdb`);
+`tc_fam_*` holds 14 titles with 0xE9 in three families (OIDs 0 to 5, 6 to 10, 11 to 13), one query each, which
+`tc_qabc`, `tc_qbac`, `tc_qacb` and `tc_qaba` take in those orders, a batch each (rows `fam.*`: NCBI's cache of 10 released
+sequences); `tc_du_*` holds a UTF8String title, a title with 0xE9 and a title of tag 0x1B, which `tc_qdu` reads in
+that order (row `psiblast.du.r0.i2`). `tc_q260` holds the letters of `tc_big_*`'s OIDs 0 to 259 (a batch of 260
+Seq-align ids, which NCBI's prefetch loads in pieces of 100, 100 and 60: rows `p260.6t`), `tc_q200` and `tc_q201`
+those of OIDs 0 to 197 or 198 and 256 (with OIDs 1 and 257, 200 or 201 Seq-align ids: one map or NCBI's pieces, rows
+`m2.200.6` and `m2.201.6`); `tc_h1_*` holds a clean title and one with 0xFF, taxid 99990 (the last entry of
+`tests/seqdb/taxdb`'s databases), which `tc_qh1` reads in that order and `tc_qh1r` in the other, a batch each with
+`BATCH_SIZE=50` (rows `h1.*`: the batch whose load looks the taxid up first writes the damaged taxonomy database's
+text; `h1.null.6t` with an empty `taxdb.btd`, where that lookup gives the offset error); `tc_h2_*` holds a clean title
+of taxid 99990, which `tc_qh2` reads in `tc_h12_*` before `tc_h1_*`'s title with 0xFF (row `h1.vol.r6t`: NCBI's
+taxonomy cache is the volume's, so the second batch writes the offset error again); `tc_h3_*` holds two clean titles of
+the taxids 99990 and 100246 (one slot of that cache; the script rewrites the second taxid); no query hits them in
+`tc_h3_*` itself (row `h1.coll.6t`: `tc_h31_*` with `tc_qh1`, the other volume's slot does not change `tc_h1_*`'s), but
+`tc_qh3t` reads the one of taxid 100246 (outside the taxonomy databases' index) in `tc_h3t_*` with `tc_*`'s a5, whose
+title has 0xFF, in one batch (rows `h3t.null.*`, with an empty `taxdb.btd`: a lookup that reads no record of it does not
+fault; `6t` is outfmt "6 qseqid sseqid stitle", `6ts` adds sscinames and staxids, `7t` is outfmt "7 qseqid sseqid
+stitle", and `0`, `5`, `16` and `18` are those outfmts); the rows `h3e.eq.*` run `tc_tax_*` with `tc_q1` and
+`taxdb_eq_empty/` (an empty `taxdb.btd` and the `taxdb.bti` of `tests/seqdb/taxdb/offsets_equal`, where taxid 9606's
+record has size 0) in the same formats: the lookup reads no record either; `tc_qslotu`
+reads OID 258 with OIDs 4 to 13 (11 loads), then OIDs 2 and 258 (rows `slot.r6t`; `tc_qslotu1`, its first query, is the near
+input of BLASTN's, which writes that batch's rows before it refuses).
 NCBI BLAST+ 2.17.0 reads a reported subject's definition line where it makes the Seq-aligns of its query batch, and
 posts `Error: (803.7) [<program>] Blast-def-line-set.E.title` / `Bad char [0x..] in string at byte N` / the title, for
 each such byte in order, at each read that the cache does not answer (N is the position after the whole title in its
 record; the bytes before the posted one are already `#`). Outfmt 8, 9, 11 and 12 read the definition line there only
-(`PRE_FETCH_SEQS_LIMIT=2147483647` makes 8, 9 and 12 prefetch); the other formats read it again, which LOSAT refuses
+(`PRE_FETCH_SEQS_LIMIT=2147483647` makes 8, 9 and 12 prefetch). With the prefetch (outfmt 6, 7, 10, 17 and 20, and 8, 9
+and 12 at `INT_MAX`; rows `6`, `6t`, `mb.7t`, `10t`, `big.6t`, `alias.6t`, `17`, `pfmax.8`, line RG-KB item 9b-2), each
+batch's prefetch loads each subject once, in Seq-id handle order (OID 0 last), unless NCBI's cache of 10 released blobs
+still holds it from a batch before: the load reads the header through the volume's cache, then registers the ids of the
+header its Bioseq holds, which posts unless a second volume wrote it again (`alias.6t`); then each table row whose fields
+read the definition line (`sall*` ids, taxonomy, `stitle`, `salltitles`) posts once more. The other formats, the
+prefetch off and parsed Seq-ids with the prefetch read it where LOSAT does not model the reads, which LOSAT refuses
 (the `losat-rejection` rows), except in a batch that fails at a header read, which reaches no formatter (`dmg.*`,
 including `psiblast` one-round and multi-round runs and `rpsblast`/`rpstblastn` against `rps_mini` with
 `rps/rps_mini_tchar_dmg.phr.gz`, where OID 2's title holds `0xE9` and OID 0's title tag is rewritten to `0x1B`;
@@ -3215,6 +3249,80 @@ and `xonly/q_x1_hba.faa` (that query, then hba, in one batch; `-max_target_seqs 
 `taxfilter/tfp.faa`, with and without `-searchsp 1000000`, in outfmt 0, 5, 7, 11 and 16 (NCBI 2.17.0 `-num_threads 1`): the
 context that is not valid keeps the options' space and a length adjustment of 0 (`blast_setup.c:778-848`); the rows that
 fit `Int8` complement the `l55` rows, where the same context's valid-style space overflowed.
+
+## `x7w/`: found-query keys of a name-only id (line RG item X7-1w)
+
+Rows `db.x7.{bp,ps,dl}.w.*` (`../db_search_manifest/blastp.x7.tsv`, `psiblast.x7.tsv` and `deltablast.x7.tsv`: 4, 6 and 5
+rows, all kind `ncbi`, frozen from NCBI BLAST+ 2.17.0). The folder holds 14 KB of inputs: four queries and eight protein
+databases. The rows run with `-parse_deflines -max_target_seqs 1` (the deltablast rows also with
+`-rpsdb tests/db_search/delta/deltatest`) and `BLASTDB=tests/seqdb/taxdb/good` or `bad_magic`.
+
+- `q_r3gb.fa`, `q_r3rel.fa`, `q_r4ngb.fa` and `q_r4nrel.fa`: one query each, `NAMEA_HUMAN query serpin` with the id
+  `gb||NAMEA_HUMAN` (`r3gb`, `r4ngb`) or `tr||NAMEA_HUMAN` (`r3rel`, `r4nrel`). They are the probe's `fx/q_*.fa`
+  (`remaining-gaps-20261112/X/x2/x71w/fx`) copied under lower-case names.
+- `r3gb_hi_t`, `r3rel_hi_t`, `r3rel_lo_t`, `r4ngb_hi_n`, `r4ngb_hi_t`, `r4ngb_lo_t`, `r4nrel_hi_n`, `r4nrel_lo_t` (each
+  with `.phr .pin .pjs .pog .psd .psi .psq`): databases of two subjects, subject A (`ref|YP_555555.1|`) and subject W
+  (`sp|P01001.1|NAMEA_HUMAN` in the `r3*` databases, `sp||NAMEA_HUMAN` in the `r4*` ones). `hi` and `lo` name the two
+  orders of the sequences in the database (A and W exchange their sequences). `_t` databases carry the taxid 9606 for
+  W (`makeblastdb -taxid_map`, `W -> 9606`); `_n` databases carry none.
+- Rows: the six `*.w.{nrel,ngb}.hi.fc` rows (`6 qseqid sseqid sallseqid evalue bitscore`, `taxdb/good`, W without a
+  taxid; databases `r4nrel_hi_n` and `r4ngb_hi_n`) are the cells where LOSAT wrote a wrong byte: NCBI prints W's own
+  `sp||NAMEA_HUMAN`. The nine other rows (taxid 9606 for W, `taxdb/bad_magic`) are former over-refusals: `bp.w.rel.hi.f6`
+  (`r3rel_hi_t`), `bp.w.ngb.hi.f0` (`r4ngb_hi_t`), `ps.w.rel.hi.f0` (`r3rel_hi_t`), `ps.w.gb.hi.f6` (`r3gb_hi_t`),
+  `ps.w.nrel.lo.f6` (`r4nrel_lo_t`, W past the cut), `ps.w.ngb.lo.it2.f6` (`r4ngb_lo_t`, `-num_iterations 2`: round 2
+  reads W), `dl.w.ngb.hi.f6` (`r4ngb_hi_t`), `dl.w.rel.lo.f0` (`r3rel_lo_t`, W past the cut) and
+  `dl.w.nrel.lo.it2.f6` (`r4nrel_lo_t`, `-num_iterations 2`). The suffix is the output format (`fc`: the custom
+  `6 ...` columns above; `f0`, `f6`: `-outfmt 0`, `-outfmt 6`). The frozen bytes are the probe's NCBI cells (outfmt 0
+  differs only in the database title's case and the posted date); all 15 rows fail on the probe's arm h binary (a build of
+  26e6877ed9, without the key change: wrong ids, or a refusal with rc 1).
+- How they were made: `x2/x71w/impl1/x7w_build/build.sh` copies the probe's `fx/q_*.fa` and `fx/d_*.fa` and builds each
+  database with the official NCBI 2.17.0 `makeblastdb -dbtype prot -parse_seqids -blastdb_version 4` (one run per oracle
+  lock; `-taxid_map` for the `_t` databases from `fx/tax_*.txt`); logs `x2/x71w/impl1/x7w_build/*.mklog`.
+
+### `x7w/f_*`: rows `db.x7.wf.*` (fix round 1 of X7-1w, review 1's F2 and F1)
+
+Rows `db.x7.wf.{bp,bn,bx,tn,tx}.*` (the `x7` files of blastp 25, blastn 5, blastx 12, tblastn 12, tblastx 2: 53 `ncbi`
+rows frozen from NCBI BLAST+ 2.17.0, 3 `losat-rejection` rows of outfmt 6). The `f_*` files hold 39 KB: queries
+`f_q_*.fa` / `f_nq_*.fa`, subjects `f_s_*.fa` / `f_ns_*.fa` (also run as `-subject`), and eight databases built from the
+subjects (`f_r4nrel`, `f_r3rel`, `f_r2rev` protein; `f_n_r2rev`, `f_tn_r4nrel`, `f_tx_r2rev` nucleotide; `f_bx_r2rev`,
+`f_sm_r4nrel` protein), all with `-parse_deflines`.
+
+- F2 (`bp.ge`, `bp.dg`, `bn.ge`: refusals; `bp.g2`: NCBI's bytes): a query `gb||LOCUSY` (`dbj||LOCUSY`) beside the
+  `-subject` `emb||LOCUSY` (`gb||LOCUSY`), which NCBI's scope finds by the name alone and shows as the query; two
+  subjects `emb||LOCUSY` and `gb||LOCUSY` (query `ref|NP_000009.1|`), each its own record. Files of review 1's probe
+  `x2/x71w/review1/f1/fx` (`q_G`, `q_Gd`, `q_N`, `s_Ge`, `s_Gg`, `s_G2`, `nq_G`, `ns_Ge`).
+- F1 (outfmt 0, `-seg yes` or `-lcase_masking`): the query 340 aa `A(1-100) + B + a mask run (300-320) + C` against
+  the subject 450 aa `D(1-289) + A + E` (HSP q1-100 / s290-389), with the id pairs R4nrel (`tr||NAMEA_HUMAN` /
+  `sp||NAMEA_HUMAN`), R3rel (`tr||NAMEA_HUMAN` / `sp|P01001.1|NAMEA_HUMAN`), R2rev (`ref|NP_000001|` /
+  `ref|NP_000001.1|`) and V4nrel (`sp||NAMEA_HUMAN` / `tr||NAMEA_HUMAN`): NCBI draws the query's mask at the subject
+  row's places, where the HSP meets it (`showalign.cpp` `x_FillLocList`). BLASTP files from review 1's `fx`; BLASTX,
+  TBLASTN and TBLASTX files from the translated probe `x2/x71w/fix1/tr/fx` (the same layout in each program's
+  units); BLASTN `f_nq_r2rev_lc.fa` / `f_ns_r2rev.fa` (`ref|NM_000001|` / `ref|NM_000001.1|`, 340 and 450 nt) made by
+  `x2/x71w/fix1/rows/mk_bn.py` (seed 20261130).
+- `bx.r2rev.sub`, `tn.r2rev.sub` (fix round 2: `ncbi` rows, rc 255 and rc 0): the query `ref|NP_000001|` beside the
+  `-subject` `ref|NP_000001.1|`, where NCBI's BLASTX and TBLASTN stop with the C++ exception "Segment lengths in
+  std-seg alignment are inconsistent with sequence types" (rc 255) where they make the pair's Seq-align (outfmt 0: the
+  prolog only; outfmt 6: nothing), and run without an HSP (`.noh`, `-evalue 1e-200`).
+- How they were made: `x2/x71w/fix1/rows/build.sh` (official NCBI 2.17.0 `makeblastdb -parse_seqids
+  -blastdb_version 4`, one run per oracle lock; logs `*.mklog`), rows by `add_rows.py`, frozen one row per lock
+  (`freeze.sh`).
+- Fix round 2 (review 2's D1 and D2; `x2/x71w/fix2/rows/add_rows.py`, frozen by `freeze.sh` one row per lock):
+  D1 `bp.r4nrel.{db.seg,sub.lc}.f1-4`, `bp.v3rel.sub.lc.f1-4` (`f_q_v3rel_lc.fa` / `f_s_v3rel.fa`, `sp||NAMEA_HUMAN`
+  beside `tr|A0A001.1|NAMEA_HUMAN`), `bp.sm.r4nrel.f2/f4` (`f_sm_r4nrel`: `makeblastdb -parse_seqids -mask_data
+  -blastdb_version 4` of review 1's `ss_R4nrel.fa` and its segmasker mask; query `f_q_sm_r4nrel.fa`) and
+  `bn.r2revb.sub.lc.f1/f3` (`f_nq_r2rev_b.fa` / `f_ns_r2rev_b.fa`, review 2's `fxbn` R2rev): outfmt 1-4 place a mask
+  at the first row whose id Matches the mask's and whose range meets it. D2 (`bx`, `tn`): `r2rev.sub.f0/f6` (rc 255),
+  `r2rev.sub.noh.f0`, `mq.b1.f0` (`f_q_<program>_mq_ab.fa`: `lcl|other` then `ref|NP_000001|`, `BATCH_SIZE=1`: the
+  first batch's report, then the stop), `c5pir.sub.f0` (`f_q_<program>_c5pir.fa` / `f_s_<program>_c5pir.fa`:
+  `pir|ABCD|` beside `gb||ABCD`, rc 0) and `c1qmulti.sub.f6` (`f_q_<program>_c1qmulti.fa`: `gb|AB000002.1|ref|NP_000001|`
+  beside `ref|NP_000001.1|`, rc 0); files of review 2's `fxtr` and fix round 2's probe `mq`.
+- Fix round 3 (review 3's D-H1; `x2/x71w/fix3/rows/add_rows.py`, frozen by `freeze.sh` one row per lock): BLASTX
+  and TBLASTN stop with rc 255 only where the remap of the pair's Seq-align to the `-subject` location takes the two
+  ids for one sequence (one is the other, or among its `CSeq_id::GetMatchingIds`), not wherever they Match.
+  `r4nrel.sub.lc.f6` (`tr||NAMEA_HUMAN` beside `sp||NAMEA_HUMAN`, rc 0), `e2pdb.sub.f0` (`f_q_<program>_e2pdb.fa` /
+  `f_s_<program>_e2pdb.fa`: `pdb|1ABC|A` beside `pdb|1ABC|`, rc 0), `n2spver.sub.f6` (`sp|P01001|` beside
+  `sp|P01001.1|`, rc 0) and `c8embver.sub.f6` (`emb|AB000005|` beside `gb|AB000005.1|`, rc 255); files of review
+  2's `fxtr` (`e2pdb`) and fix round 3's probe `fxn3` (the letters of review 2's `fxtr` C0rev under new ids).
 
 ## `kb12d/`: query masks beside alignment rows that name a database sequence (line RG-KB item 12d)
 

@@ -1065,6 +1065,15 @@ impl<'a> Queries<'a> {
         }
     }
 
+    /// The input records before `end` when held in memory (`Queries::Records`), so `QueryScopes`
+    /// can compare cross-batch repeats directly without keeping a per-record mark table.
+    pub(super) fn input_before(&self, end: usize) -> Option<&[FastaRecord]> {
+        match self {
+            Queries::Records { input, .. } => input.get(..end),
+            Queries::Taken(_) | Queries::Streamed(_) => None,
+        }
+    }
+
     /// The number of input records (when known up front; 0 for `Mode::Live`).
     pub(super) fn input_count(&self) -> usize {
         match self {

@@ -3547,8 +3547,9 @@ mod tests {
         assert_eq!(
             error("6", dup, good),
             "two query records have the Seq-id lcl|a under -parse_deflines in one query batch, or \
-             in any with -subject or outfmt 5 (NCBI BLAST+'s scope holds both and searches the \
-             letters of the first for both); this is not supported by LOSAT's BLASTN"
+             in any with -subject or outfmt 5, but other letters or another defline (NCBI BLAST+'s \
+             scope holds both and searches the letters of the first for both); this is not \
+             supported by LOSAT's BLASTN"
         );
         assert_eq!(error("6", good, dup), dup_subject);
         assert_eq!(error("6", gap, dup), dup_subject);
@@ -3670,8 +3671,9 @@ mod tests {
         );
         // Two records of one id in batch 1 end the run there, before the reading of batch 2 meets
         // the refused database-ordinal id, as on the CLI.
+        // The second `q1` has another defline: a record repeated as written is searched as read.
         let mut dup_names = names.clone();
-        dup_names[1] = "q1";
+        dup_names[1] = "q1 other";
         let mut dup = fasta(&dup_names);
         dup.extend_from_slice(&fasta(&["gnl|BL_ORD_ID|1"]));
         let (result, _) = registered_run(&parse, &dup, &subject).unwrap();

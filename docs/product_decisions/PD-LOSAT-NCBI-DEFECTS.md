@@ -1321,7 +1321,7 @@
   renumbered the first part's entry 1.140), then 1.141 (the second merge brought dev's 1.140 and
   renumbered the first part's entry 1.141), then 1.142, then 1.144 (the merge of dev e1c5731827
   brought dev's 1.142 and renumbered the first part's entry 1.143), then 1.145, then 1.146, then
-  1.147, then 1.149, then 1.150, then 1.151, then 1.154)
+  1.147, then 1.149, then 1.150, then 1.151, then 1.154);
   1.155 2026-11-30 / 2026-12-04 (DELTABLAST `-use_sw_tback`, item DL-SW of line PS-SW (row PS12c): the explicit
   rejections of 1.53 and 1.152, a Smith-Waterman redo that NCBI repeats without end and a failed last
   match whose query holds a redone match (each query of a batch is its own PSSM search), on which

@@ -11,6 +11,8 @@ mod formatter_options;
 mod formatting;
 mod organism;
 mod pairwise;
+#[cfg(test)]
+pub(crate) use pairwise::check_bioseq_record_title;
 pub(crate) mod refusals;
 mod sam_archive;
 mod search_program;

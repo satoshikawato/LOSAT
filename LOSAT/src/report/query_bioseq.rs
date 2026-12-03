@@ -36,7 +36,7 @@ use crate::blastinput::fasta_reader::believed::BelievedIds;
 use crate::report::db_subject::ParsedSubject;
 use crate::report::shown_bioseq::FoundBioseq;
 
-/// A query record as the programs give it to [`FoundShown::note`] and
+/// A query record as the programs give it to [`FoundShown::note_found`] and
 /// [`FoundShown::note_generated`]: its ids (`-parse_deflines`; `None` without the option: its
 /// generated local id `local_id` then, `Query_N` or a PSSM query's local id), title, the length
 /// and the letters of the whole record (empty where the caller has none).
@@ -125,7 +125,7 @@ pub struct FoundShown {
     by_ordinal: rustc_hash::FxHashMap<u32, FoundQueries>,
 }
 
-/// Why [`FoundShown::note`] does not note a sequence that the scope finds as a query: the
+/// Why [`FoundShown::note_found`] does not note a sequence that the scope finds as a query: the
 /// caller keeps LOSAT's refusal of it (`common::database::refuse_id_of_a_query`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NotNoted {
@@ -184,7 +184,7 @@ impl FoundShown {
     }
 
     /// Notes the pair of the run's searched query `query` and the database sequence `ordinal`
-    /// whose Bioseq the scope finds as `found` ([`FoundShown::note`], and the occurrences of
+    /// whose Bioseq the scope finds as `found` ([`FoundShown::note_found`], and the occurrences of
     /// psiblast `-phi_pattern`, [`FoundFrom::of_occurrences`]).
     fn add_pair(&mut self, query: usize, ordinal: u32, found: Arc<FoundBioseq>) {
         self.pairs.insert((query, ordinal), found);
@@ -282,7 +282,7 @@ impl FoundShown {
         self.note_found(query, ordinal, reported, None, span, known, record, protein)
     }
 
-    /// [`FoundShown::note`], with the scope's own weakness (`expected_weak`: from
+    /// Notes a `-parse_deflines` find with the scope's own weakness (`expected_weak`: from
     /// `QueryScopes::of_query(query).found(keys)` in `check`): rejects a mismatch where `holders`
     /// finds an own-id query past `scope` (`true` vs `false`, review 2 of line XT item X7-2a-1,
     /// N3) or finds a searched query weakly when `scope` found a skipped query by its own id
@@ -1362,7 +1362,7 @@ fn no_record(_: usize) -> Option<QueryRecordRef<'static>> {
 ///   scope's one lookup, `QueryIndex::found`), unless
 ///   the scope finds a query of its batch for it by its own Seq-align id and the run's reports
 ///   show NCBI's bytes for such a sequence (`run.shows`, `SeenRun`): that query is then noted in
-///   `seen` ([`FoundShown::note`]) and the reports take its Bioseq for the sequence. LOSAT
+///   `seen` ([`FoundShown::note_found`]) and the reports take its Bioseq for the sequence. LOSAT
 ///   keeps its refusal where the run loads the sequence (`SeenRun::loads_found`) and its load
 ///   posts the warning of a UTF8String header (`ParsedSubject::scope_utf8_read`: NCBI loads
 ///   nothing of a sequence that its scope finds as a query), where the id matches a query

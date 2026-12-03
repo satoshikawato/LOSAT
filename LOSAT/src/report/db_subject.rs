@@ -764,7 +764,7 @@ impl LoaderIds {
             if k.is_none() && acc >= LOADER_IDS {
                 k = Some(t);
             }
-            if acc >= LOADER_IDS + 1 {
+            if acc > LOADER_IDS {
                 k_plus = Some(t);
                 break;
             }

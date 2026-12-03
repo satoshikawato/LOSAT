@@ -88,7 +88,7 @@ batch-driver	LOSAT/src/algorithm/blastn/blast_engine/run.rs	prolog	7	7
 batch-driver	LOSAT/src/algorithm/blastn/blast_engine/run.rs	reader	1	1	
 batch-driver	LOSAT/src/algorithm/blastn/blast_engine/run.rs	wrap	7	7	
 batch-driver	LOSAT/src/algorithm/blastn/blast_engine/x_rpt_stream.rs	loop	1	1	
-batch-driver	LOSAT/src/algorithm/blastp/blast_engine.rs	loop	3	3	
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine.rs	loop	4	3	#1875 (deltablast -outfmt 13-16: refuse_held_xml2_reports walks batches.starts across batch boundaries before writing to detect held XML2/JSON dropped-query scope/database collisions, which the per-query batch driver does not model; c++/src/app/blast/deltablast_app.cpp:252-291)
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine.rs	prolog	7	7	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine.rs	reader	7	7	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine.rs	wrap	6	6	
@@ -99,7 +99,7 @@ batch-driver	LOSAT/src/algorithm/blastp/blast_engine/database.rs	loop	1	1
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/database.rs	wrap	2	2	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/phi_hooks.rs	loop	4	2	#1841 (PS8b: PhiCall::library_rows and PhiCall::first_hsp walk collected per-occurrence PHI batches inside one call, not the outer query-batch driver; c++/src/algo/blast/format/blast_format.cpp:2044-2246)
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/psi_round.rs	loop	1	1	
-batch-driver	LOSAT/src/algorithm/blastp/blast_engine/psi_round.rs	prolog	2	2	
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine/psi_round.rs	prolog	1	1	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/redo_run.rs	loop	2	2	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/redo_run.rs	wrap	5	4	#1865 line PS-SW (psiblast -use_sw_tback): adds `sw_list_without_hsps`, the refusal of PD 1.152's list without HSPs, which fails the round's batch after the reports before it as `sw_batch_failed` does: no program runs its batches on LOSAT/src/blastinput/batch_run.rs yet
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	loop	4	3	#1855 rpsblast's alias id-list lines of each batch's RPS search and of its scope's first read (NCBI rpsblast_local.cpp:250-262), `for batch in query_batches` in prefetch_reported_subjects: no program runs its batches on LOSAT/src/blastinput/batch_run.rs yet, and the prefetch loop of the same function runs only where the reports read titles and stops at the last prefetched batch
@@ -403,7 +403,7 @@ scope	LOSAT/src/algorithm/blastn/blast_engine/run.rs	query_refusal	1	1
 scope	LOSAT/src/algorithm/blastn/blast_engine/run.rs	scope_walk	1	1	
 scope	LOSAT/src/algorithm/blastn/hsp.rs	lookup	1	1	
 scope	LOSAT/src/algorithm/blastn/x_tab_par.rs	lookup	1	1	
-scope	LOSAT/src/algorithm/blastp/blast_engine.rs	lookup	10	8	#1887 checks listed_titles.seen().any() before reading found-query letters and tabular saccver (NCBI tabular.cpp:836-866,1006-1020)
+scope	LOSAT/src/algorithm/blastp/blast_engine.rs	lookup	11	8	#1875 (deltablast -outfmt 13-16: held_report_scope calls scopes.of_query(after + maker)); #1887 checks listed_titles.seen().any() before reading found-query letters and tabular saccver (NCBI tabular.cpp:836-866,1006-1020)
 scope	LOSAT/src/algorithm/blastp/blast_engine.rs	query_refusal	2	2	
 scope	LOSAT/src/algorithm/blastp/blast_engine/database.rs	lookup	22	17	#1851 scope step 0; #1887 reads FoundFrom::of for found query Bioseqs (NCBI tabular.cpp:836-866, scope_impl.cpp:3288-3297)
 scope	LOSAT/src/algorithm/blastp/blast_engine/database.rs	query_refusal	5	5	
@@ -471,10 +471,10 @@ scope	LOSAT/src/report/db_subject.rs	scope_walk	6	6
 scope	LOSAT/src/report/db_subject.rs	subject_keys	3	3	
 scope	LOSAT/src/report/pairwise.rs	lookup	7	7	
 scope	LOSAT/src/report/psiblast_round.rs	lookup	1	1	
-scope	LOSAT/src/report/query_bioseq.rs	lookup	12	8	#1851 scope step 0; #1887 reads GeneratedQueries::found/found_record and FoundShown::of/note_generated to carry generated-id found query Bioseqs (NCBI tabular.cpp:474-507,836-866)
+scope	LOSAT/src/report/query_bioseq.rs	lookup	13	8	#1851 scope step 0; #1875 (deltablast -outfmt 13-16: refuse_found_dropped_query calls scope.found(&keys)); #1887 reads GeneratedQueries::found/found_record and FoundShown::of/note_generated to carry generated-id found query Bioseqs (NCBI tabular.cpp:474-507,836-866)
 scope	LOSAT/src/report/query_bioseq.rs	query_index_new	1	1	
 scope	LOSAT/src/report/query_bioseq.rs	query_refusal	2	2	
-scope	LOSAT/src/report/query_bioseq.rs	subject_keys	1	1	
+scope	LOSAT/src/report/query_bioseq.rs	subject_keys	2	1	#1875 (deltablast -outfmt 13-16: refuse_found_dropped_query builds ReportedKeys::of(query_id, None) for the dropped query's own and weak scope keys; c++/src/algo/blast/format/blastxml2_format.cpp:586-594, c++/src/objects/seq/seq_id_tree.cpp:1494-1507)
 scope	LOSAT/src/report/tax_report.rs	lookup	1	1	
 scope	LOSAT/src/seqid/id_scope.rs	lookup	1	1	
 scope	LOSAT/src/seqid/id_scope.rs	scope_index	1	1	

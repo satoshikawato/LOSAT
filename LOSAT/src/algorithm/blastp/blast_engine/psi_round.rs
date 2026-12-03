@@ -106,6 +106,9 @@ pub(super) fn search_rounds(
     if batches.searched_done == 0 {
         // As `search`: the first batch's stop after the prolog, or the reports of no query.
         if let Some((warnings, error)) = batches.stop.as_ref() {
+            // The prologs of the first report (the start of the XML2 and JSON documents,
+            // `PrintProlog`: psiblast_app.cpp:506, deltablast_app.cpp:288, as in `run_queries`).
+            write_pairwise_prologs(args, subject_source, subject_label, outputs, false)?;
             // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:288-329
             // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:83-90
             // When NCBI already built a query factory for deltablast's first batch (`stop_batch`
@@ -123,10 +126,9 @@ pub(super) fn search_rounds(
                 delta.open_domain_side(&mut *outputs.diagnostics, args.archive.as_ref())?;
                 return Err(batches.stop.expect("stop").1);
             }
-            // The prologs of the first report, then the request of a batch that NCBI made a query
-            // factory of; NCBI's stream that throws while it writes the request
-            // (`encoder::NullElement`) ends the run after the prolog (psiblast_app.cpp:506, 340).
-            write_pairwise_prologs(args, subject_source, subject_label, outputs, false)?;
+            // The request of a batch that NCBI made a query factory of; NCBI's stream that throws
+            // while it writes the request (`encoder::NullElement`) ends the run after the prolog
+            // (psiblast_app.cpp:506, 340).
             write_stop_request()?;
             // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:246-248 (cited at
             // `in_pssm_files`: the loop writes the PSSM of each round at its start, the input PSSM
@@ -343,6 +345,7 @@ struct RoundsRun<'r> {
     subject_label: &'r str,
     pool: &'r crate::utils::threading::SearchPool<'r>,
     modes: RoundModes,
+    xml2_carries: &'r crate::report::blast_xml2::Xml2Carries,
 }
 
 /// The query input of the rounds of the searched query `query` of the run's `query_input`, whose
@@ -692,6 +695,8 @@ fn round_io(
         first_round_ancillary,
         phi_handle,
         outcome: std::sync::Mutex::new(None),
+        // Set where the order of the run's reports is known (`run_queries`, `search_delta_batch`).
+        follows_query: false,
     }
 }
 
@@ -701,8 +706,8 @@ fn round_io(
 /// `Iteration` after them and writes its header with the first), its round (`io`), the query
 /// records in NCBI's scope for the batch (`scope_records`), and the XML2 and JSON documents of the
 /// run's formats that every round's call continues (`xml2_carries`, `run_queries`' one per run,
-/// which starts them before its query loop, so no call writes a prolog; `None` for deltablast's
-/// batch, whose outfmt 13 to 16 LOSAT refuses, `psiblast::args::writes_outfmt`).
+/// psiblast's and deltablast's, which starts them before its query loop, so no call writes a
+/// prolog).
 #[allow(clippy::too_many_arguments)]
 fn round_reports<'r>(
     reader_warnings: &'r [Vec<u8>],
@@ -1098,6 +1103,14 @@ struct DomainCall<'d> {
     lists: &'d [Option<BlastpHitList>],
     /// The query's RPS gapped K from the batch's domain search (`CddDomains::gapped_k`).
     gapped_k: Option<&'d [f64]>,
+    /// The XML2 and JSON documents that the run's calls continue (`RoundsRun::xml2_carries`): the
+    /// section joins its query's held report before the query's rounds, as NCBI's formatter
+    /// holds it (`PrintOneResultSet` of the domain result, deltablast_app.cpp:371-375).
+    xml2_carries: &'d crate::report::blast_xml2::Xml2Carries,
+    /// Another query's report follows the section in its batch: with rounds, the first query's
+    /// round 1 follows the sections of a batch of several queries, so no section is the batch's
+    /// last report (`ScopeRecords::dropped`).
+    followed: bool,
 }
 
 impl DomainCall<'_> {
@@ -1127,7 +1140,7 @@ impl DomainCall<'_> {
             epilog: false,
             x_prolog: false,
             x_queries_before: self.formatted,
-            xml2_carries: None,
+            xml2_carries: Some(self.xml2_carries),
             last_call: false,
             psi_round: None,
             stopped_pssms: None,
@@ -1136,7 +1149,10 @@ impl DomainCall<'_> {
                 .as_ref()
                 .map(|scopes| scopes.numbered_from(self.query)),
             all_searched_queries: Some(searched_queries),
-            scope_records: Some(scope_records),
+            scope_records: Some(super::ScopeRecords {
+                dropped: scope_records.dropped.filter(|_| !self.followed),
+                ..scope_records
+            }),
             strategy_next: None,
             call_requests: None,
             x_plan_blocks: false,
@@ -1181,6 +1197,7 @@ fn search_delta_batch(
         subject_label,
         pool,
         modes,
+        xml2_carries,
     } = *run;
     // The query of each PSSM (`CddQuery`): its searched letters, its record, where they lie in it
     // and its Seq-align id.
@@ -1208,17 +1225,13 @@ fn search_delta_batch(
         })
         .collect();
     // The error of a domain section's call: as a round's (`round_call_error`, the posts of the
-    // reads of the domain database), with deltablast's prologs where nothing was reported.
+    // reads of the domain database; the driver wrote the prologs, `run_queries`).
     let domain_call_error = |error: anyhow::Error,
                              domain: &super::delta_hooks::DomainReports,
-                             formatted: usize,
                              outputs: &mut ReportOutputs<'_>|
      -> Result<anyhow::Error> {
         if !error.is::<ErrorAfterBatchReports>() {
             return Ok(error);
-        }
-        if formatted == 0 {
-            write_pairwise_prologs(args, subject_source, subject_label, outputs, false)?;
         }
         round_call_error(
             error,
@@ -1336,6 +1349,18 @@ fn search_delta_batch(
         // The run's first round-1 search starts here (`refuse_at_round_one`).
         if index == 0 && *calls == 0 {
             refuse_at_round_one(args)?;
+            // With `-show_domain_hits` the domain database is in NCBI's scope (`domain_reports`,
+            // which with the option is `None` only where no XML2 or JSON report is formatted).
+            super::refuse_held_xml2_reports(
+                args,
+                outputs,
+                subject_source.database(),
+                domain_reports
+                    .as_ref()
+                    .and_then(|reports| reports.subject_source().database()),
+                searched_queries,
+                batches,
+            )?;
         }
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:150-166
         // The round's one search of the query (`CPsiBl2Seq` for a subject set), then its results
@@ -1397,7 +1422,7 @@ fn search_delta_batch(
                 query,
                 searched_queries,
                 scope_records,
-                None,
+                Some(xml2_carries),
             ),
             super::x_lookup_ahead::XAheadBlock::none(),
         );
@@ -1454,6 +1479,8 @@ fn search_delta_batch(
                 subject_placements: seq_range::Placements::default(),
                 lists: std::slice::from_ref(domains.list()),
                 gapped_k: domains.gapped_k().map(std::slice::from_ref),
+                xml2_carries,
+                followed: !one_round && !alone,
             };
             let searched = search_call(
                 domain.args.clone(),
@@ -1473,7 +1500,7 @@ fn search_delta_batch(
                     searched.expect("a domain section's call is not of the preliminary stage only"),
                 )),
                 Err(error) => {
-                    return Err(domain_call_error(error, domain, *calls, outputs)?);
+                    return Err(domain_call_error(error, domain, outputs)?);
                 }
             }
         }
@@ -1513,7 +1540,7 @@ fn search_delta_batch(
                 );
                 match done {
                     Ok((searched, done)) => domain_prefetched.push((call, searched, done)),
-                    Err(error) => return Err(domain_call_error(error, domain, *calls, outputs)?),
+                    Err(error) => return Err(domain_call_error(error, domain, outputs)?),
                 }
             }
             continue;
@@ -1536,7 +1563,7 @@ fn search_delta_batch(
                     call.query,
                     searched_queries,
                     scope_records,
-                    None,
+                    Some(xml2_carries),
                 ),
             );
             match done {
@@ -1569,8 +1596,11 @@ fn search_delta_batch(
     // writes round 1's archive (`-outfmt 11`); with one round, `WriteArchive` runs in place of
     // `PrintOneResultSet` (`deltablast_app.cpp:360-362`).
     let mut domain_sections = domain_prefetched.into_iter().peekable();
+    // The query of the result reported last (`PsiRoundIo::follows_query`).
+    let mut reported_query = None;
     if !one_round {
         for (call, searched, done) in domain_sections.by_ref() {
+            reported_query = Some(call.query);
             let domain = domain_reports.as_ref().expect("the domain sections' calls");
             let reported = report_call(
                 searched,
@@ -1583,12 +1613,7 @@ fn search_delta_batch(
                 &call.reports(batches, searched_queries, scope_records),
             );
             if let Err(error) = reported {
-                return Err(domain_call_error(
-                    error,
-                    domain,
-                    call.formatted.max(1),
-                    outputs,
-                )?);
+                return Err(domain_call_error(error, domain, outputs)?);
             }
         }
     }
@@ -1616,6 +1641,7 @@ fn search_delta_batch(
         };
         if domain_next {
             let (call, searched, done) = domain_sections.next().expect("a domain section");
+            reported_query = Some(call.query);
             let domain = domain_reports.as_ref().expect("the domain sections' calls");
             let reported = report_call(
                 searched,
@@ -1628,17 +1654,27 @@ fn search_delta_batch(
                 &call.reports(batches, searched_queries, scope_records),
             );
             if let Err(error) = reported {
-                return Err(domain_call_error(
-                    error,
-                    domain,
-                    call.formatted.max(1),
-                    outputs,
-                )?);
+                return Err(domain_call_error(error, domain, outputs)?);
             }
             continue;
         }
-        let (call, searched, done) = rounds.next().expect("a round's call");
+        let (mut call, searched, done) = rounds.next().expect("a round's call");
+        call.io.follows_query = reported_query.replace(call.query) == Some(call.query);
         let record = std::slice::from_ref(&searched_queries[call.query]);
+        // With rounds, a batch of several queries ends with its first query's later rounds where
+        // that query's round 1 has alignments (`run_queries`), whose query `scope_records` names;
+        // else with its last query's round 1. No other round 1 is the batch's last report.
+        let round_scope = super::ScopeRecords {
+            dropped: match outcomes.first() {
+                _ if one_round || alone => scope_records.dropped,
+                Some(RoundOutcome {
+                    has_alignments: false,
+                    ..
+                }) => Some(batch_queries.end - 1),
+                _ => None,
+            },
+            ..scope_records
+        };
         let reported = report_call(
             searched,
             done,
@@ -1654,8 +1690,8 @@ fn search_delta_batch(
                 batches,
                 call.query,
                 searched_queries,
-                scope_records,
-                None,
+                round_scope,
+                Some(xml2_carries),
             ),
         );
         if let Err(error) = reported {
@@ -1761,12 +1797,24 @@ fn run_queries(
     // formatter holds a query's report across its rounds (`Xml2Carries`).
     let xml2_carries = crate::report::blast_xml2::Xml2Carries::default();
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:506-515
-    // Their start comes before the query loop (`PrintProlog`), so before all that a query's rounds
-    // write (its batch's reader messages, its search strategy request and NCBI's posts of the bytes
-    // replaced in it, PHI-BLAST's second `SetOptions`, a PSSM query's files, an error of a round):
-    // no call writes it (`x_prolog`). deltablast's are refused (`psiblast::args::writes_outfmt`).
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:288
+    // Their start comes before the query loop (`PrintProlog`; deltablast's before its batch loop),
+    // so before all that a query's rounds write (its batch's reader messages, its search strategy
+    // request and NCBI's posts of the bytes replaced in it, PHI-BLAST's second `SetOptions`, a PSSM
+    // query's files, an error of a round): no call writes it (`x_prolog`).
     start_round_documents(outputs, &xml2_carries)?;
     for (batch, &(input_start, first_query)) in batches.starts.iter().enumerate() {
+        // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:291-447
+        // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:83-174
+        // A deltablast batch (several queries with one round, or `-num_iterations 0`): its prolog
+        // and its reader's messages, then round 1 of every query of the batch, searched and
+        // reported together (`search_delta_batch`); the later rounds are those of the batch's first
+        // query (below). The first query's last PSSM of a one-round run comes after the batch's
+        // reports (`batch_last`).
+        let batch_queries = match delta {
+            Some(_) => batches.searched_span(first_query),
+            None => first_query..first_query + 1,
+        };
         // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:144-155
         // (cited at `seq_range::cut_queries`: a record whose range starts past its end is
         // dropped from the batch after its reader added it to the scope)
@@ -1786,17 +1834,15 @@ fn run_queries(
             start: input_start,
             end: input_end,
             in_pssm: args.psi_search.as_deref(),
-        };
-        // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:291-447
-        // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:83-174
-        // A deltablast batch (several queries with one round, or `-num_iterations 0`): its prolog
-        // and its reader's messages, then round 1 of every query of the batch, searched and
-        // reported together (`search_delta_batch`); the later rounds are those of the batch's first
-        // query (below). The first query's last PSSM of a one-round run comes after the batch's
-        // reports (`batch_last`).
-        let batch_queries = match delta {
-            Some(_) => batches.searched_span(first_query),
-            None => first_query..first_query + 1,
+            // The query of the batch's last report: the batch's last query (psiblast's batches are
+            // of one query); with rounds, the first query's, whose later rounds (below) end a
+            // deltablast batch of several queries where its round 1 has alignments (else
+            // `search_delta_batch` names the last query's round 1).
+            dropped: Some(if delta.is_some() && plan.num_iterations != 1 {
+                batch_queries.start
+            } else {
+                batch_queries.end - 1
+            }),
         };
         let (round_ones, delta_first_searched, delta_last_searched) = match delta {
             Some(delta) => {
@@ -1830,6 +1876,7 @@ fn run_queries(
                     subject_label,
                     pool,
                     modes,
+                    xml2_carries: &xml2_carries,
                 };
                 let before = calls;
                 let done = search_delta_batch(
@@ -1979,7 +2026,7 @@ fn run_queries(
                             round_args.strategy = None;
                             ran_later_round = true;
                         }
-                        let io = round_io(
+                        let mut io = round_io(
                             args,
                             plan,
                             &state,
@@ -1989,6 +2036,10 @@ fn run_queries(
                             first_round_ancillary.filter(|_| round >= 2),
                             phi_handle.filter(|_| round > 1),
                         );
+                        // The result before is the query's round before, but round 1 of the
+                        // batch's last query before deltablast's round 2 in a batch of several.
+                        io.follows_query = round > 1
+                            && !(delta.is_some() && round == 2 && batch_queries.len() > 1);
                         // The library's records of the round (`FormatObserver::round_begin`):
                         // the call's hit list and HSP numbers are the round's.
                         if let Some(observer) = outputs.observer.as_deref_mut() {
@@ -2471,7 +2522,7 @@ fn write_round_epilogs(
                         args,
                         database,
                         subject_source.fasta_records(),
-                        args.psi_search.is_none(),
+                        (args.psi_search.is_none(), true),
                     );
                     super::report_write::write_xml2_round_end(
                         args,

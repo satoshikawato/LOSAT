@@ -72,6 +72,10 @@ pub(super) struct ReadAhead<'r> {
     /// The answer of the run's wait before the first read (its prolog's flush), for a reader read
     /// in place.
     first: Option<bool>,
+    /// Whether the thread has already delivered the batch with which the reader saw the input's
+    /// end (`ReadEvent::Batch(_, _, true)`): only `ReadEvent::End` remains, so `pending()` is
+    /// false and the loop helps the pool instead of sleeping in `recv()`.
+    last_seen: bool,
 }
 
 impl<'r> ReadAhead<'r> {
@@ -166,6 +170,7 @@ impl<'r> ReadAhead<'r> {
             bound,
             local: VecDeque::new(),
             first: Some(first),
+            last_seen: false,
         })
     }
 
@@ -209,17 +214,23 @@ impl<'r> ReadAhead<'r> {
         if !matches!(self.source, Source::Thread(_)) {
             return None;
         }
-        if matches!(event, ReadEvent::End(_)) {
-            self.source = Source::Ended;
+        match &event {
+            ReadEvent::Batch(_, _, true) => self.last_seen = true,
+            ReadEvent::End(_) => {
+                self.source = Source::Ended;
+                self.last_seen = false;
+            }
+            _ => {}
         }
         Some(event)
     }
 
     /// Whether the thread's next event is on its way while the loop holds `unwritten` units of
-    /// the batches it received and has not written: below the bound the thread reads (it may
-    /// wait on its input) or has sent what it read.
+    /// the batches it received and has not written (both in the flow and waiting to enter): below
+    /// the bound, and until the batch with which the reader saw the input's end has arrived, the
+    /// thread reads (it may wait on its input) or has sent what it read.
     pub(super) fn pending(&self, unwritten: usize) -> bool {
-        matches!(self.source, Source::Thread(_)) && unwritten < self.bound
+        matches!(self.source, Source::Thread(_)) && !self.last_seen && unwritten < self.bound
     }
 
     /// Whether the reader reads in place and has not ended: the loop reads on instead of waiting.
@@ -232,12 +243,14 @@ impl<'r> ReadAhead<'r> {
     pub(super) fn cut(&mut self, fork: Box<dyn NextBatch<FastaRecord> + Send>) {
         self.source = Source::Fork(fork);
         self.first = None;
+        self.last_seen = false;
         self.local.clear();
     }
 
     /// The loop ended the reading (a batch without a query): nothing more is read.
     pub(super) fn stop(&mut self) {
         self.source = Source::Ended;
+        self.last_seen = false;
         self.local.clear();
     }
 }

@@ -66,3 +66,29 @@ fn the_thread_reads_ahead_while_its_unit_budget_lasts() {
     assert!(receiver.recv().is_err());
     assert_eq!(batches, 3);
 }
+
+/// Once the thread delivers a batch marked `last = true`, `pending()` turns false even below the
+/// bound so the loop helps the pool instead of sleeping for `End`; `cut()` clears the mark.
+#[test]
+fn pending_stops_once_the_last_batch_is_received() {
+    let (sender, _receiver) = mpsc::channel();
+    let mut reader = ReadAhead::new(
+        QueryReader::Input(Box::new(Endless)),
+        10_002,
+        true,
+        4,
+        Box::new(|_| 1),
+        &sender,
+        |event| event,
+    )
+    .expect("the reader's thread starts");
+    assert!(reader.pending(1));
+    assert!(matches!(
+        reader.received(ReadEvent::Batch(Vec::new(), Some(1), true)),
+        Some(ReadEvent::Batch(_, Some(1), true))
+    ));
+    assert!(!reader.pending(1));
+    reader.cut(Box::new(Endless));
+    assert!(!reader.pending(1));
+    assert!(reader.in_place());
+}

@@ -497,30 +497,42 @@ fn numbered_records(range: std::ops::Range<usize>) -> Vec<FastaRecord> {
         .collect()
 }
 
-type StartedLog = std::sync::Arc<(std::sync::Mutex<Vec<(String, bool)>>, std::sync::Condvar)>;
+type StartedEntry = (String, bool, usize);
+type StartedLog = std::sync::Arc<(std::sync::Mutex<Vec<StartedEntry>>, std::sync::Condvar)>;
 
-fn wait_started(started: &StartedLog, done: impl Fn(&[(String, bool)]) -> bool, msg: &str) {
+fn wait_started(
+    started: &StartedLog,
+    timeout: std::time::Duration,
+    done: impl Fn(&[StartedEntry]) -> bool,
+    msg: &str,
+) {
     let (lock, wake) = &**started;
     let state = lock.lock().expect("the searches' starts");
     let (state, waited) = wake
-        .wait_timeout_while(state, std::time::Duration::from_secs(60), |s| !done(s))
+        .wait_timeout_while(state, timeout, |s| !done(s))
         .expect("the searches' starts");
     drop(state);
     assert!(!waited.timed_out(), "{msg}");
 }
 
-/// A mock reader yielding predetermined batches; when `wait_on_read` is `Some(n)`, the `n`-th read
-/// waits until at least one search has recorded its start in `started`.
+/// A mock reader yielding predetermined batches; when `wait_on_read` is
+/// `Some((n, min_started, timeout, started))`, the `n`-th read waits up to `timeout` until at least
+/// `min_started` searches have recorded their start in `started`. When `fork_before_read` is
+/// `Some((n, fork))`, `if_unreadable` returns `Some(fork)` right before the `n`-th read.
 struct ScriptedBatches {
     batches: std::vec::IntoIter<Vec<FastaRecord>>,
     batch: Vec<FastaRecord>,
     reads: usize,
     total: usize,
-    wait_on_read: Option<(usize, StartedLog)>,
+    wait_on_read: Option<(usize, usize, std::time::Duration, StartedLog)>,
+    fork_before_read: Option<(usize, Vec<Vec<FastaRecord>>)>,
 }
 
 impl ScriptedBatches {
-    fn new(batches: Vec<Vec<FastaRecord>>, wait_on_read: Option<(usize, StartedLog)>) -> Self {
+    fn new(
+        batches: Vec<Vec<FastaRecord>>,
+        wait_on_read: Option<(usize, usize, std::time::Duration, StartedLog)>,
+    ) -> Self {
         let total = batches.len();
         Self {
             batches: batches.into_iter(),
@@ -528,11 +540,27 @@ impl ScriptedBatches {
             reads: 0,
             total,
             wait_on_read,
+            fork_before_read: None,
         }
+    }
+
+    fn with_fork_before_read(mut self, read: usize, fork_batches: Vec<Vec<FastaRecord>>) -> Self {
+        self.fork_before_read = Some((read, fork_batches));
+        self
     }
 }
 
 impl NextBatch<FastaRecord> for ScriptedBatches {
+    fn if_unreadable(&self) -> Option<Box<dyn NextBatch<FastaRecord> + Send>> {
+        self.fork_before_read
+            .as_ref()
+            .filter(|(target, _)| self.reads + 1 == *target)
+            .map(|(_, fork_batches)| {
+                Box::new(ScriptedBatches::new(fork_batches.clone(), None))
+                    as Box<dyn NextBatch<FastaRecord> + Send>
+            })
+    }
+
     fn next_batch(
         &mut self,
         _: usize,
@@ -540,12 +568,13 @@ impl NextBatch<FastaRecord> for ScriptedBatches {
         _: Wait<'_>,
     ) -> Result<Option<&[FastaRecord]>> {
         self.reads += 1;
-        if let Some((target, started)) = &self.wait_on_read {
+        if let Some((target, min_started, timeout, started)) = &self.wait_on_read {
             if self.reads == *target {
                 wait_started(
                     started,
-                    |s| !s.is_empty(),
-                    "no unit was searched before its follower was read",
+                    *timeout,
+                    |s| s.len() >= *min_started,
+                    "expected searches did not start before the next read",
                 );
             }
         }
@@ -564,27 +593,33 @@ impl NextBatch<FastaRecord> for ScriptedBatches {
     }
 }
 
-fn run_recorded_flow(
+fn run_recorded_flow_with_wait(
     threads: usize,
     bound: usize,
     lookahead: usize,
     reader: ScriptedBatches,
+    wait: &mut (dyn FnMut() -> Result<bool> + Send),
     started: &StartedLog,
-    after_start: &(dyn Fn(&str, &StartedLog) + Sync),
-) -> Vec<(String, bool)> {
+    after_start: &(dyn Fn(&str, usize, &StartedLog) + Sync),
+) -> (Vec<StartedEntry>, Vec<String>) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(threads)
         .build()
         .expect("a test pool");
+    let written_count = AtomicUsize::new(0);
+    let mut written_ids = Vec::new();
     let result = pool.install(|| {
         let search = |unit: &XUnit, alone: bool, scan_end: &dyn Fn()| {
             let id = unit.queries()[0].internal_id.clone();
-            {
+            let order = {
                 let mut state = started.0.lock().expect("the searches' starts");
-                state.push((id.clone(), alone));
+                state.push((id.clone(), alone, written_count.load(Ordering::Acquire)));
+                let order = state.len();
                 started.1.notify_all();
-            }
-            after_start(&id, started);
+                order
+            };
+            after_start(&id, order, started);
             scan_end();
             Ok(unit_results(1, false))
         };
@@ -597,18 +632,42 @@ fn run_recorded_flow(
             QueryReader::Input(Box::new(reader)),
             1,
             Box::new(|queries| queries.len()),
-            &mut crate::blastinput::batch_reader::no_wait,
+            wait,
             &split_one_per_record,
             &unused_prepare,
             &search,
-            &mut |_: &[FastaRecord], _, _, results: Result<Vec<BatchResults>>| results.map(drop),
+            &mut |queries: &[FastaRecord], start, _, results: Result<Vec<BatchResults>>| {
+                results?;
+                written_ids.push(queries[start].internal_id.clone());
+                written_count.fetch_add(1, Ordering::Release);
+                Ok(())
+            },
             &mut |_: &[u8]| Ok(()),
         )
     });
     result.expect("the flow's run");
     let mut out = started.0.lock().unwrap().clone();
-    out.sort();
-    out
+    out.sort_by_key(|(id, _, _)| id.parse::<usize>().unwrap_or(usize::MAX));
+    (out, written_ids)
+}
+
+fn run_recorded_flow(
+    threads: usize,
+    bound: usize,
+    lookahead: usize,
+    reader: ScriptedBatches,
+    started: &StartedLog,
+    after_start: &(dyn Fn(&str, usize, &StartedLog) + Sync),
+) -> (Vec<StartedEntry>, Vec<String>) {
+    run_recorded_flow_with_wait(
+        threads,
+        bound,
+        lookahead,
+        reader,
+        &mut crate::blastinput::batch_reader::no_wait,
+        started,
+        after_start,
+    )
 }
 
 /// Only the final `lookahead` units of a multi-unit last reader batch are searched alone: the
@@ -617,9 +676,13 @@ fn run_recorded_flow(
 #[test]
 fn only_the_last_lookahead_units_of_a_multi_unit_last_batch_are_searched_alone() {
     let reader = ScriptedBatches::new(vec![numbered_records(0..6)], None);
-    let recorded = run_recorded_flow(2, 16, 2, reader, &StartedLog::default(), &|_, _| {});
+    let (recorded, _) = run_recorded_flow(2, 16, 2, reader, &StartedLog::default(), &|_, _, _| {});
+    let alone_only: Vec<_> = recorded
+        .into_iter()
+        .map(|(id, alone, _)| (id, alone))
+        .collect();
     assert_eq!(
-        recorded,
+        alone_only,
         [
             ("0".to_string(), false),
             ("1".to_string(), false),
@@ -640,21 +703,31 @@ fn an_idle_flow_spawns_only_the_first_held_unit_alone() {
     let started: StartedLog = Default::default();
     let reader = ScriptedBatches::new(
         vec![numbered_records(0..2), numbered_records(2..4)],
-        Some((2, std::sync::Arc::clone(&started))),
+        Some((
+            2,
+            1,
+            std::time::Duration::from_secs(60),
+            std::sync::Arc::clone(&started),
+        )),
     );
     // Keep unit 0 live until unit 1 starts so unit 1 is released by the follower batch's lookahead
     // rather than a second idle trigger after unit 0 finishes.
-    let recorded = run_recorded_flow(3, 8, 2, reader, &started, &|id, log| {
+    let (recorded, _) = run_recorded_flow(3, 8, 2, reader, &started, &|id, _, log| {
         if id == "0" {
             wait_started(
                 log,
-                |s| s.iter().any(|(other, _)| other == "1"),
+                std::time::Duration::from_secs(60),
+                |s| s.iter().any(|(other, _, _)| other == "1"),
                 "unit 1 did not start while unit 0 ran",
             );
         }
     });
+    let alone_only: Vec<_> = recorded
+        .into_iter()
+        .map(|(id, alone, _)| (id, alone))
+        .collect();
     assert_eq!(
-        recorded,
+        alone_only,
         [
             ("0".to_string(), true),
             ("1".to_string(), false),
@@ -663,4 +736,123 @@ fn an_idle_flow_spawns_only_the_first_held_unit_alone() {
         ],
         "only the front held unit is spawned alone on idle"
     );
+}
+
+/// A reader batch with more units than `bound` enters the flow one unit at a time while fewer than
+/// `bound` units are unwritten, so every unit starts with `index < written + bound` instead of
+/// flooding the pool with all units of the batch at once.
+#[test]
+fn a_reader_batch_enters_the_flow_one_unit_at_a_time_below_the_bound() {
+    let bound = 4;
+    let lookahead = 1;
+    let started: StartedLog = Default::default();
+    let reader = ScriptedBatches::new(
+        vec![numbered_records(0..12), numbered_records(12..14)],
+        None,
+    );
+    let (recorded, written_ids) =
+        run_recorded_flow(2, bound, lookahead, reader, &started, &|_, order, log| {
+            if order == 1 {
+                wait_started(
+                    log,
+                    std::time::Duration::from_secs(10),
+                    |s| s.len() >= bound - lookahead,
+                    "other units within the bound did not start while the first unit waited",
+                );
+            }
+        });
+    assert_eq!(
+        written_ids,
+        (0..14).map(|i| i.to_string()).collect::<Vec<_>>(),
+        "all 14 units must be written in order"
+    );
+    assert_eq!(recorded.len(), 14);
+    for (id, _, written_at_start) in &recorded {
+        let index: usize = id.parse().expect("numeric unit id");
+        assert!(
+            index < written_at_start + bound,
+            "unit {index} started with only {written_at_start} written (bound {bound}): {recorded:?}"
+        );
+    }
+}
+
+/// Once the reader delivers the batch with which it saw the input's end (`ends_reading` true),
+/// worker 0 helps the pool instead of sleeping in `recv()` waiting for `ReadEvent::End`.
+#[test]
+fn the_loop_helps_the_pool_once_the_last_batch_is_read() {
+    let started: StartedLog = Default::default();
+    let reader = ScriptedBatches::new(
+        vec![numbered_records(0..2)],
+        Some((
+            2,
+            2,
+            std::time::Duration::from_secs(10),
+            std::sync::Arc::clone(&started),
+        )),
+    );
+    let (recorded, written_ids) = run_recorded_flow(2, 8, 2, reader, &started, &|_, order, log| {
+        if order == 1 {
+            wait_started(
+                log,
+                std::time::Duration::from_secs(10),
+                |s| s.len() >= 2,
+                "the loop slept in recv() instead of helping run the second unit",
+            );
+        }
+    });
+    assert_eq!(written_ids, ["0", "1"]);
+    let alone_only: Vec<_> = recorded
+        .into_iter()
+        .map(|(id, alone, _)| (id, alone))
+        .collect();
+    assert_eq!(
+        alone_only,
+        [("0".to_string(), true), ("1".to_string(), true)],
+        "both units of the last batch searched alone"
+    );
+}
+
+/// When a `ReadEvent::Wait` fails behind a reader batch with more units than `bound`, both the
+/// units already entered after that wait and the units still waiting in the loop's FIFO are
+/// dropped, and the reader fork taken at that wait reads on in place.
+#[test]
+fn a_failed_wait_drops_units_waiting_to_enter_the_flow() {
+    let started: StartedLog = Default::default();
+    let reader = ScriptedBatches::new(vec![numbered_records(0..1), numbered_records(1..11)], None)
+        .with_fork_before_read(2, vec![numbered_records(100..101)]);
+    let mut waits = 0usize;
+    let mut wait = || {
+        waits += 1;
+        Ok(waits == 1)
+    };
+    let (recorded, written_ids) =
+        run_recorded_flow_with_wait(2, 4, 1, reader, &mut wait, &started, &|id, _, log| {
+            if id == "0" {
+                // Wait until a unit of the second batch has entered and started, guaranteeing
+                // that the second batch's remaining units (4..11) are waiting in the FIFO when
+                // unit 0 finishes and the wait fails.
+                wait_started(
+                    log,
+                    std::time::Duration::from_secs(10),
+                    |s| s.iter().any(|(other, _, _)| other != "0"),
+                    "no unit of the second batch started before unit 0 finished",
+                );
+            }
+        });
+    assert_eq!(
+        waits, 2,
+        "initial wait plus the wait before the second batch"
+    );
+    assert_eq!(
+        written_ids,
+        ["0", "100"],
+        "units after the failed wait must be dropped and replaced by the fork"
+    );
+    for (id, _, _) in &recorded {
+        let index: usize = id.parse().expect("numeric unit id");
+        assert!(
+            !(4..11).contains(&index),
+            "waiting FIFO unit {index} must not be searched after a failed wait: {recorded:?}"
+        );
+    }
 }

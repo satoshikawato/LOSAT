@@ -3082,8 +3082,11 @@ type XSearched = std::thread::Result<Result<Vec<BatchResults>>>;
 // of its own (see the call in `run`). The batches of `reader` (`batch_size` letters) are read ahead
 // (`read_ahead::ReadAhead`) while fewer than `bound` units (`units` of each reader batch, as
 // `split` makes them) are read and not yet written, one reader batch at a time (a batch of m
-// units read at `bound - 1` makes at most `bound + m - 1`); the run waits for its input (`wait`)
-// before the reader's first read and where each `ReadEvent::Wait` comes to be written. `search`
+// units read at `bound - 1` makes at most `bound + m - 1`); received reader batches and the reader
+// events behind them wait in a FIFO and enter the flow one unit at a time while fewer than `bound`
+// units are unwritten, so every unit enters with `index < written + bound`. The run waits for its
+// input (`wait`) before the reader's first read and where each `ReadEvent::Wait` comes to be
+// written. `search`
 // searches one batch (the waves' function; `alone`: with the pool inside), and calls its third
 // argument when the batch's scan has ended (before its redo and traceback,
 // `runtime::x_search_unit_in_pool`), `write_unit` writes one unit's reports (or ends the run at
@@ -3146,11 +3149,30 @@ fn x_flow(
         Searched(usize, XSearched),
         Read(ReadEvent),
     }
+    // Reader events received and not yet entered into the flow, in reader order: a batch's units
+    // enter one at a time while fewer than `bound` units are unwritten (`state.unwritten < bound`),
+    // and the non-batch events behind it enter in order once they reach the front.
+    enum XPending {
+        Warn(Vec<u8>),
+        Wait(Box<dyn NextBatch<FastaRecord> + Send>),
+        End(Result<()>),
+        RawBatch {
+            queries: Vec<FastaRecord>,
+            charged: Option<usize>,
+            last: bool,
+        },
+        Units {
+            units: std::vec::IntoIter<XUnit>,
+            last: bool,
+        },
+    }
     struct XState {
         events: VecDeque<XEvent>,
+        pending: VecDeque<XPending>,
         searched: BTreeMap<usize, XSearched>,
         read: usize,
         unwritten: usize,
+        waiting: usize,
     }
     // Units read and not yet spawned (the newest `lookahead` until the end of the input), in
     // reader order, the number spawned and not yet searched (at most `max_live`; a unit that
@@ -3353,90 +3375,161 @@ fn x_flow(
             ReadAhead::new(reader, batch_size, first, bound, units, &sender, XMsg::Read)?;
         let mut state = XState {
             events: VecDeque::new(),
+            pending: VecDeque::new(),
             searched: BTreeMap::new(),
             read: 0,
             unwritten: 0,
+            waiting: 0,
         };
         // The units read after a wait that found the input unreadable: their searches are dropped.
         let mut cut = 0..0;
         let release = || launch.release(scope, &sender);
-        // Queues a reader event; returns whether the reading stops there (a batch without a
-        // query: NCBI's query factory refuses it).
+        // Queues a reader event into the loop's FIFO in reader order; returns whether the reading
+        // stops there (a batch without a query: NCBI's query factory refuses it).
         let queue = |state: &mut XState, event: ReadEvent| -> bool {
-            let (queries, charged, last) = match event {
+            match event {
                 ReadEvent::Message(bytes) => {
-                    state.events.push_back(XEvent::Warn(bytes));
-                    return false;
+                    state.pending.push_back(XPending::Warn(bytes));
+                    false
                 }
                 ReadEvent::Wait(fork) => {
-                    state.events.push_back(XEvent::Wait(fork));
-                    return false;
+                    state.pending.push_back(XPending::Wait(fork));
+                    false
                 }
                 ReadEvent::Panicked(panic) => std::panic::resume_unwind(panic),
                 ReadEvent::End(result) => {
-                    // The end of the input: the held batches (the last of the input) are searched
-                    // alone, side by side.
-                    state.events.push_back(XEvent::End(result));
-                    launch.held().ended = true;
-                    release();
-                    return false;
+                    state.pending.push_back(XPending::End(result));
+                    false
                 }
                 ReadEvent::Batch(queries, ..) if queries.is_empty() => {
                     state
-                        .events
-                        .push_back(XEvent::End(Err(engine("Empty CBlastQueryVector"))));
-                    launch.held().ended = true;
-                    release();
-                    return true;
+                        .pending
+                        .push_back(XPending::End(Err(engine("Empty CBlastQueryVector"))));
+                    true
                 }
-                ReadEvent::Batch(queries, charged, last) => (queries, charged, last),
-            };
-            // The reader batch enters the flow as its units (`XUnit::split`), each as a
-            // batch of a run without `BATCH_SIZE` does; the bound counts units. A
-            // reader batch of several units (in the capped flow with LOSAT_X_BXCAPFILL, every
-            // reader batch) is prepared first (phase 1) by one task per unit,
-            // beside the searches of the batches before it, while this thread reads on: the
-            // last task ends phase 1 and starts the searches that were due before it ended
-            // (no thread waits for phase 1).
-            let units = split(queries, charged);
-            if units.first().is_some_and(|unit| unit.prep.is_some()) {
-                for unit in &units {
-                    let (unit, sender, launch) = (unit.clone(), sender.clone(), &launch);
-                    scope.spawn(move |scope| {
-                        for (index, unit, alone) in unit.prepare_task(prepare) {
-                            launch.spawn_search(scope, &sender, index, unit, alone);
-                        }
+                ReadEvent::Batch(queries, charged, last) => {
+                    state.waiting += charged.unwrap_or(1);
+                    state.pending.push_back(XPending::RawBatch {
+                        queries,
+                        charged,
+                        last,
                     });
+                    false
                 }
             }
-            for unit in units {
-                {
-                    let index = state.read;
-                    state.read += 1;
-                    state.unwritten += 1;
-                    state.events.push_back(XEvent::Batch(index, unit.clone()));
-                    let mut held = launch.held();
-                    held.batches.push_back((index, unit));
+        };
+        // Moves pending reader events into the flow in reader order: non-batch events enter as
+        // soon as they reach the front; a batch's units enter one at a time while fewer than
+        // `bound` units are unwritten, so every unit enters with `index < written + bound`.
+        let enter = |state: &mut XState| {
+            while let Some(front) = state.pending.front_mut() {
+                match front {
+                    XPending::Warn(_) => {
+                        if let Some(XPending::Warn(bytes)) = state.pending.pop_front() {
+                            state.events.push_back(XEvent::Warn(bytes));
+                        }
+                    }
+                    XPending::Wait(_) => {
+                        if let Some(XPending::Wait(fork)) = state.pending.pop_front() {
+                            state.events.push_back(XEvent::Wait(fork));
+                        }
+                    }
+                    XPending::End(_) => {
+                        if let Some(XPending::End(result)) = state.pending.pop_front() {
+                            // The end of the input: the held batches (the last of the input) are
+                            // searched alone, side by side.
+                            state.events.push_back(XEvent::End(result));
+                            launch.held().ended = true;
+                            release();
+                        }
+                    }
+                    XPending::RawBatch { .. } => {
+                        if state.unwritten >= bound {
+                            break;
+                        }
+                        let Some(XPending::RawBatch {
+                            queries,
+                            charged,
+                            last,
+                        }) = state.pending.pop_front()
+                        else {
+                            unreachable!();
+                        };
+                        let estimated = charged.unwrap_or(1);
+                        // The reader batch enters the flow as its units (`XUnit::split`), each as
+                        // a batch of a run without `BATCH_SIZE` does; the bound counts units. A
+                        // reader batch of several units (in the capped flow with LOSAT_X_BXCAPFILL,
+                        // every reader batch) is prepared first (phase 1) by one task per unit,
+                        // beside the searches of the batches before it, while this thread reads
+                        // on: the last task ends phase 1 and starts the searches that were due
+                        // before it ended (no thread waits for phase 1).
+                        let units = split(queries, charged);
+                        state.waiting = state.waiting - estimated + units.len();
+                        if units.first().is_some_and(|unit| unit.prep.is_some()) {
+                            for unit in &units {
+                                let (unit, sender, launch) =
+                                    (unit.clone(), sender.clone(), &launch);
+                                scope.spawn(move |scope| {
+                                    for (index, unit, alone) in unit.prepare_task(prepare) {
+                                        launch.spawn_search(scope, &sender, index, unit, alone);
+                                    }
+                                });
+                            }
+                        }
+                        if units.is_empty() {
+                            if last {
+                                launch.held().ended = true;
+                                release();
+                            }
+                        } else {
+                            state.pending.push_front(XPending::Units {
+                                units: units.into_iter(),
+                                last,
+                            });
+                        }
+                    }
+                    XPending::Units { units, last } => {
+                        if state.unwritten >= bound {
+                            break;
+                        }
+                        let Some(unit) = units.next() else {
+                            state.pending.pop_front();
+                            continue;
+                        };
+                        state.waiting -= 1;
+                        {
+                            let index = state.read;
+                            state.read += 1;
+                            state.unwritten += 1;
+                            state.events.push_back(XEvent::Batch(index, unit.clone()));
+                            let mut held = launch.held();
+                            held.batches.push_back((index, unit));
+                        }
+                        super::x_timing::run_add(XRun::FlowBatches, 1);
+                        release();
+                        if units.len() == 0 {
+                            let is_last = *last;
+                            state.pending.pop_front();
+                            if is_last {
+                                // The reader saw the input's end with this batch (its `End` comes
+                                // next): after its earlier units have been released normally, only
+                                // the last `lookahead` units left held are searched alone as at
+                                // the `End`, whether `End` comes before this thread next looks for
+                                // an idle flow or after.
+                                launch.held().ended = true;
+                                release();
+                            }
+                        }
+                    }
                 }
-                super::x_timing::run_add(XRun::FlowBatches, 1);
-                release();
             }
-            if last {
-                // The reader saw the input's end with this batch (its `End` comes next): after its
-                // earlier units have been released normally, only the last `lookahead` units left
-                // held are searched alone as at the `End`, whether `End` comes before this thread
-                // next looks for an idle flow or after.
-                launch.held().ended = true;
-                release();
-            }
-            false
         };
         // A message taken while this thread waited, not yet handled.
         let mut got = None;
         loop {
             // A reader in place reads its next batch while fewer than `bound` units are unwritten
-            // (the thread reads ahead on its own while they are, `ReadAhead`).
-            reader.ask(state.unwritten);
+            // or waiting to enter (the thread reads ahead on its own while they are, `ReadAhead`).
+            reader.ask(state.unwritten + state.waiting);
             while let Some(event) = reader.take() {
                 if queue(&mut state, event) {
                     reader.stop();
@@ -3458,6 +3551,7 @@ fn x_flow(
                     }
                 }
             }
+            enter(&mut state);
             // Writes the events at the front whose batches are searched; the thread may read as
             // many units ahead again as are written.
             let mut written = 0;
@@ -3492,8 +3586,10 @@ fn x_flow(
                         if !wait()? {
                             cut = state.read - state.unwritten..state.read;
                             state.events.clear();
+                            state.pending.clear();
                             state.searched.clear();
                             state.unwritten = 0;
+                            state.waiting = 0;
                             let mut held = launch.held();
                             held.batches.clear();
                             held.ended = false;
@@ -3506,26 +3602,29 @@ fn x_flow(
                 super::x_timing::run(XRun::Render, x_t);
             }
             reader.written(written);
+            enter(&mut state);
+            let in_flight = state.unwritten + state.waiting;
             // Nothing is to be written while the first unit to write is held, no search runs, and
             // the reader reads on below the bound (it may wait on its input: no timer): only that
             // first held unit is searched alone while any others stay held for their followers.
             // Then a search runs, or none is held, and this thread sleeps below until its next
             // event.
-            if reader.pending(state.unwritten) {
+            if reader.pending(in_flight) {
                 if let Some(XEvent::Batch(front, _)) = state.events.front() {
                     launch.release_idle(scope, &sender, *front);
                 }
             }
             // Records in memory are read on at once.
-            if reader.in_place() && state.unwritten < bound {
+            if reader.in_place() && in_flight < bound {
                 continue;
             }
             // While the reader reads on below the bound (it may wait on its input), this thread
             // sleeps until its next event, the reader's next batch or a search's result, and runs
             // no search: a search run here would leave the batches read meanwhile unqueued, and
-            // the other threads without them, until it ended. At the bound, and once the reading
-            // has ended, it helps the pool.
-            if reader.pending(state.unwritten) {
+            // the other threads without them, until it ended. At the bound, while units wait to
+            // enter, and once the last batch has arrived or the reading has ended, it helps the
+            // pool.
+            if reader.pending(in_flight) {
                 got = receiver.recv().ok();
                 continue;
             }

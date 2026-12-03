@@ -440,6 +440,9 @@ pub(super) struct ReportedPrefetch {
     /// What the XML2 and JSON reports do at each subject's `Hit` (`ListedTitles::hit_loads`), for
     /// the writer.
     pub(super) hit_loads: crate::report::db_subject::HitLoads,
+    /// NCBI's posts of each read of a reported subject's definition line by the formatter of a
+    /// run whose reads LOSAT writes (`shared::TitleReads::Prefetched`; `ListedTitles::title_decodes`).
+    pub(super) title_decodes: crate::report::query_warnings::TitleDecodes,
     /// The records of the holders that the reports write for subjects, by rank
     /// (`ListedTitles::check_parsed_reports`), which `run_call` puts in the subjects' places
     /// (`ListedTitles::show_holders`) before the writers read them.
@@ -673,6 +676,18 @@ pub(super) fn prefetch_reported_subjects(
     // (`HitLoads::reaches`; review 3 of line DBID pfoff-3, N1). The writer ends the run at that
     // report with its error.
     let prefetch_stop = prefetch_stop.filter(|span| hit_loads.prefetches(span.start));
+    // What the call's reports read of the titles, at the call's limit
+    // (`shared::BatchPrefetch::limit`).
+    let title_reads = crate::algorithm::common::database::TitleReads::of_outfmts(
+        args.app.request_kind(),
+        read_outfmts.iter().map(|outfmt| {
+            crate::blastinput::app::parse_formatting_string(outfmt)
+                .ok()
+                .and_then(|choice| crate::blastinput::app::ReportFormat::from_number(choice.number))
+                .map_or(-1, |format| format as i32)
+        }),
+        batch_prefetch.limit(),
+    );
     // The walk's `m_Ids` (`HitLoads::of_noted`), kept only for psiblast's record of the round,
     // below.
     let walk = walk.filter(|_| reports.psi_round.is_some());
@@ -682,17 +697,6 @@ pub(super) fn prefetch_reported_subjects(
     let mut shown_records = Vec::new();
     if let Some(titles) = listed_titles.as_ref() {
         let db = database.expect("listed titles are a database's");
-        let title_reads = crate::algorithm::common::database::TitleReads::of_outfmts(
-            args.app.request_kind(),
-            read_outfmts.iter().map(|outfmt| {
-                crate::blastinput::app::parse_formatting_string(outfmt)
-                    .ok()
-                    .and_then(|choice| {
-                        crate::blastinput::app::ReportFormat::from_number(choice.number)
-                    })
-                    .map_or(-1, |format| format as i32)
-            }),
-        );
         titles.check_reported_titles(db, reported_lists, title_reads)?;
         // For psiblast and rpsblast (`prunes_after_traceback`), Seq-aligns read subjects beyond
         // `-max_target_seqs` before `PruneSeqalign`: refuse any replaced title read before the cut
@@ -882,6 +886,7 @@ pub(super) fn prefetch_reported_subjects(
             hits: &hit_lists[..start],
             spans: batch_ranges,
             format: prefetch_format,
+            limit: batch_prefetch.limit(),
             rows,
             cuts: xml_cuts,
         }
@@ -1255,7 +1260,8 @@ pub(super) fn prefetch_reported_subjects(
         drop(walk);
     }
     // NCBI's posts of the titles that the batches' Seq-aligns read come before their prefetches'
-    // (`query_warnings::query_posts` sorts them by the batch's first query, stably).
+    // (`query_warnings::query_posts` sorts them by the batch's first query, stably), with those
+    // of the prefetches' loads where LOSAT writes the run's reads.
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:250-262
     // rpsblast: the lines of the alias files' id lists of each batch's RPS search (at the batch's
     // search start, `ReportedPrefetch::search_posts`) and of the scope's first read of a subject
@@ -1309,17 +1315,24 @@ pub(super) fn prefetch_reported_subjects(
         .filter(|(_, posts)| !posts.is_empty())
         .chain(prefetch_posts)
         .collect();
-    let posts = match (listed_titles.as_ref(), database) {
-        (Some(titles), Some(database)) => titles
-            .title_posts(
-                database,
-                hit_lists,
-                query_batches.iter().map(|batch| &batch.searched),
-            )?
-            .into_iter()
-            .chain(prefetch_posts)
-            .collect(),
-        _ => prefetch_posts,
+    let prefetched = title_reads == crate::algorithm::common::database::TitleReads::Prefetched;
+    let (posts, title_decodes) = match (listed_titles.as_ref(), database) {
+        (Some(titles), Some(database)) => (
+            titles
+                .title_posts(
+                    database,
+                    hit_lists,
+                    query_batches.iter().map(|batch| &batch.searched),
+                    prefetched,
+                )?
+                .into_iter()
+                .chain(prefetch_posts)
+                .collect(),
+            // Made where the database has a title that posts (`shared::title_decodes`); each row
+            // asks whether its read posts (`TabularWriter::title_posts`).
+            titles.title_decodes(database),
+        ),
+        _ => (prefetch_posts, Default::default()),
     };
     Ok(ReportedPrefetch {
         subject_reads,
@@ -1329,6 +1342,7 @@ pub(super) fn prefetch_reported_subjects(
             .filter(|(_, posts)| !posts.is_empty())
             .collect(),
         hit_loads,
+        title_decodes,
         shown_records,
     })
 }
@@ -2162,7 +2176,10 @@ pub(super) fn read_shown_residues(
 /// (`app::check_prefetch_environment`): where NCBI cannot convert its value, what NCBI writes
 /// before it stops is written (the first batch's search strategy request to the strategy file,
 /// `CallRequests::end_at`; the outfmt 0 prolog, the batch's reader messages and the posts of that
-/// request to `outputs`), and NCBI's error is returned.
+/// request to `outputs`), and NCBI's error is returned. Otherwise the call's limit, which the call
+/// holds (`report_values`; the readers that run at each batch, such as `prefetch_off`, still read
+/// the environment per batch, as dev does): `None` where the variable is not set, or where the archive alone is
+/// written and NCBI cannot convert its value (that archive is written without the prefetch).
 ///
 /// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:732-734
 pub(super) fn refuse_prefetch_environment(
@@ -2170,7 +2187,7 @@ pub(super) fn refuse_prefetch_environment(
     outputs: &mut ReportOutputs<'_>,
     utf8_read: Option<&crate::algorithm::common::database::Utf8Read>,
     (first_batch_hits, first_batch_searched): (bool, bool),
-) -> Result<()> {
+) -> Result<Option<i32>> {
     let ReportSetup {
         args,
         reports,
@@ -2189,57 +2206,63 @@ pub(super) fn refuse_prefetch_environment(
     // multi-round deltablast's iterations fetch ahead before they choose the archive; blastp's,
     // rpsblast's, and one-round deltablast's write the archive without it
     // (`ResolvedBlastpArgs::archive_after_prefetch`).
+    // The call's limit is read here once: `BatchPrefetch::limit`, the loaded-before record and the
+    // reads of the titles (`report_values`) take it (review 3 of line RG-KB item 9b-2, R3-L2). The
+    // readers that run at each batch (`prefetch_off`, `prefetch_always_off`,
+    // `prefetches_subjects`) still read the environment per batch, as dev does.
     let archive_alone = outputs.only_archive() && !args.archive_after_prefetch();
-    if let Err(error) = crate::blastinput::app::check_prefetch_environment(archive_alone) {
-        // The prologs of the first report, then the first batch's search strategy request, which
-        // NCBI wrote before its search (`CallRequests`).
-        if reports.x_prolog {
-            write_pairwise_prologs(args, subject_source, subject_label, outputs, false)?;
-        }
-        if let Some(call) = reports.call_requests {
-            call.end_at(call.first_batch_end())?;
-        }
-        if let Some(first_batch_messages) = reports.reader_warnings.first() {
-            outputs.diagnostics.write_all(first_batch_messages)?;
-        }
-        // The posts of the bytes replaced in that request follow the batch's reader messages
-        // (`SaveSearchStrategy` after `GetNextSeqBatch`, blastp_app.cpp:259-262).
-        write_request_posts(args, &mut *outputs.diagnostics)?;
-        // The batch's search made the first request of the database's OIDs (NCBI's lines of the
-        // alias files' id lists where it builds the OID list there), unless NCBI did not search
-        // the batch (`first_batch_searched`: invalid queries only).
-        // rpsblast's: the batch's RPS search's (`shared::rps_batch_posts`, whose `first_batch_hits`
-        // tells whether the batch has a hit); the prefetch does not run. A domain section of
-        // deltablast's `-show_domain_hits` makes no search (`DomainFormatter::scope_posts`).
-        let searched = first_batch_searched || database.is_some_and(|db| db.rps_units().is_some());
-        if let Some(database) = database.filter(|_| args.domain_formatter.is_none() && searched) {
-            let posts = if database.rps_units().is_some() {
-                crate::algorithm::common::database::rps_batch_posts(
-                    database.seqdb(),
-                    first_batch_hits,
-                    false,
-                )
-                .joined()
-                .0
-            } else {
-                crate::algorithm::common::database::search_start_posts(database.seqdb())
-            };
+    let error = match crate::blastinput::app::prefetch_seqs_limit() {
+        Err(error) if !archive_alone => error,
+        // The archive alone is written without the prefetch, which reads nothing then.
+        limit => return Ok(limit.ok().flatten()),
+    };
+    // The prologs of the first report, then the first batch's search strategy request, which
+    // NCBI wrote before its search (`CallRequests`).
+    if reports.x_prolog {
+        write_pairwise_prologs(args, subject_source, subject_label, outputs, false)?;
+    }
+    if let Some(call) = reports.call_requests {
+        call.end_at(call.first_batch_end())?;
+    }
+    if let Some(first_batch_messages) = reports.reader_warnings.first() {
+        outputs.diagnostics.write_all(first_batch_messages)?;
+    }
+    // The posts of the bytes replaced in that request follow the batch's reader messages
+    // (`SaveSearchStrategy` after `GetNextSeqBatch`, blastp_app.cpp:259-262).
+    write_request_posts(args, &mut *outputs.diagnostics)?;
+    // The batch's search made the first request of the database's OIDs (NCBI's lines of the
+    // alias files' id lists where it builds the OID list there), unless NCBI did not search
+    // the batch (`first_batch_searched`: invalid queries only).
+    // rpsblast's: the batch's RPS search's (`shared::rps_batch_posts`, whose `first_batch_hits`
+    // tells whether the batch has a hit); the prefetch does not run. A domain section of
+    // deltablast's `-show_domain_hits` makes no search (`DomainFormatter::scope_posts`).
+    let searched = first_batch_searched || database.is_some_and(|db| db.rps_units().is_some());
+    if let Some(database) = database.filter(|_| args.domain_formatter.is_none() && searched) {
+        let posts = if database.rps_units().is_some() {
+            crate::algorithm::common::database::rps_batch_posts(
+                database.seqdb(),
+                first_batch_hits,
+                false,
+            )
+            .joined()
+            .0
+        } else {
+            crate::algorithm::common::database::search_start_posts(database.seqdb())
+        };
+        posts.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
+    }
+    // NCBI's warning of a UTF8String header that the batch's Seq-aligns read, before.
+    if let (Some(database), Some(batch)) = (database, query_batches.first()) {
+        if let Some(posts) = crate::algorithm::common::database::Utf8Read::post_in(
+            utf8_read,
+            batch.searched.clone(),
+            database.seqdb(),
+            args.formatter_app().ncbi_name(),
+        ) {
             posts.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
         }
-        // NCBI's warning of a UTF8String header that the batch's Seq-aligns read, before.
-        if let (Some(database), Some(batch)) = (database, query_batches.first()) {
-            if let Some(posts) = crate::algorithm::common::database::Utf8Read::post_in(
-                utf8_read,
-                batch.searched.clone(),
-                database.seqdb(),
-                args.formatter_app().ncbi_name(),
-            ) {
-                posts.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
-            }
-        }
-        return Err(error);
     }
-    Ok(())
+    Err(error)
 }
 
 /// The titles of a database's listed subjects read as records (`ListedShown::Records`), by rank,
@@ -2349,6 +2372,7 @@ pub(super) fn report_values<'a>(
     listed_titles: &'a Option<database::ListedTitles<'_>>,
     shown_subjects: ShownSubjects<'a>,
     hit_lists: &mut [Option<BlastpHitList>],
+    prefetch_limit: Option<i32>,
 ) -> Result<ReportValues<'a>> {
     let ReportSetup {
         args,
@@ -2399,10 +2423,20 @@ pub(super) fn report_values<'a>(
     let first_read = requested_formats
         .first()
         .map(|outfmt| outfmt.read_as(args.phi.is_some()));
+    // The call's `PRE_FETCH_SEQS_LIMIT` (`prefetch_limit`, read once by
+    // `refuse_prefetch_environment`): the batches' `BatchPrefetch` below
+    // (`shared::BatchPrefetch::limit`), the loaded-before record and the reads of the titles
+    // (`prefetch_reported_subjects`) take it (review 3 of line RG-KB item 9b-2, R3-L2). The
+    // readers that run at each batch (`prefetch_off`) still read the environment, as dev does.
     // Whether the batches prefetch the subjects of a database, and whether that looks their
     // taxids up (`prefetch_reported_subjects`'s `prefetch_messages`).
     let batches_prefetch = listed_titles.is_some()
-        && first_read.is_some_and(|outfmt| outfmt.prefetches_subjects(archive_after_prefetch));
+        && first_read.is_some_and(|outfmt| {
+            crate::algorithm::common::database::prefetches_subjects_at(
+                Some(outfmt.prefetch_format(archive_after_prefetch)),
+                prefetch_limit,
+            )
+        });
     let prefetch_taxids =
         batches_prefetch && database.is_some_and(|database| database.taxdb_found());
     // Whether that prefetch reads the subjects though the first format reads nothing of them
@@ -2465,27 +2499,31 @@ pub(super) fn report_values<'a>(
         .iter()
         .map(|batch| batch.searched.clone())
         .collect();
-    let batch_prefetch = crate::algorithm::common::database::BatchPrefetch::of(
+    let batch_prefetch = crate::algorithm::common::database::BatchPrefetch::at(
+        prefetch_limit,
         prefetch_format,
         hit_lists.len(),
         0,
         &batch_ranges,
-        |span| {
-            blastp_seq_aligns(&hit_lists[span.clone()], !args.ungapped)
-                + setup
-                    .unlisted
-                    .get(span)
-                    .map_or(0, |counts| counts.iter().sum())
-        },
-        // The prefetch reads the subjects of the batch's results before the cut, as the count.
-        |span| {
-            listed_titles.as_ref().is_some_and(|titles| {
-                crate::algorithm::common::database::BatchPrefetch::prefetch_fails_among(
-                    database::ListedTitles::reported_ranks(&hit_lists[span])
-                        .map(|rank| titles.parsed_subject(rank)),
-                )
-            })
-        },
+        (
+            |span: Range<usize>| {
+                blastp_seq_aligns(&hit_lists[span.clone()], !args.ungapped)
+                    + setup
+                        .unlisted
+                        .get(span)
+                        .map_or(0, |counts| counts.iter().sum())
+            },
+            // The prefetch reads the subjects of the batch's results before the cut, as the
+            // count.
+            |span: Range<usize>| {
+                listed_titles.as_ref().is_some_and(|titles| {
+                    crate::algorithm::common::database::BatchPrefetch::prefetch_fails_among(
+                        database::ListedTitles::reported_ranks(&hit_lists[span])
+                            .map(|rank| titles.parsed_subject(rank)),
+                    )
+                })
+            },
+        ),
     );
     // The numbers of HSPs of psiblast's lists before the formatter's cut (`# N hits found` of
     // outfmt 7), and the cut: here for psiblast's XML report, after the PSSMs otherwise.

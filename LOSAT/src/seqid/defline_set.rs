@@ -492,11 +492,16 @@ pub fn compare(a: &ParsedSeqId, b: &ParsedSeqId) -> Sic {
 /// alternative and their value, an object id as its number or its string in upper case
 /// (`object_id_match`). The keys are 64-bit hashes of those values.
 pub fn match_keys(id: &ParsedSeqId, keys: &mut Vec<u64>) {
+    match_keys_with(id, |key| keys.push(key));
+}
+
+/// Calls `emit` for each key of [`match_keys`] without allocating a `Vec`.
+fn match_keys_with(id: &ParsedSeqId, mut emit: impl FnMut(u64)) {
     use std::hash::{Hash, Hasher};
     let mut key = |parts: &[&[u8]]| {
         let mut hasher = std::hash::DefaultHasher::new();
         parts.hash(&mut hasher);
-        keys.push(hasher.finish());
+        emit(hasher.finish());
     };
     let (mut first, mut second) = ([0; KEY_PART], [0; KEY_PART]);
     match id {
@@ -594,11 +599,17 @@ fn tag_part<'b>(tag: &ObjectId, buf: &'b mut [u8; KEY_PART]) -> Cow<'b, [u8]> {
 /// finds as one share a key. Other than `match_keys`, a version and a PDB chain tell ids apart, and
 /// a name alone keeps its alternative, version and release.
 pub fn scope_keys(id: &ParsedSeqId, keys: &mut Vec<u64>) {
+    scope_keys_with(id, |key| keys.push(key));
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1502
+/// Calls `emit` for each key of [`scope_keys`] without allocating a `Vec` (at most one key).
+pub(crate) fn scope_keys_with(id: &ParsedSeqId, mut emit: impl FnMut(u64)) {
     use std::hash::{Hash, Hasher};
     let mut key = |parts: &[&[u8]]| {
         let mut hasher = std::hash::DefaultHasher::new();
         parts.hash(&mut hasher);
-        keys.push(hasher.finish());
+        emit(hasher.finish());
     };
     if let ParsedSeqId::Pdb(_) = id {
         crate::seqid::mask_handle::with_handle_key(id, |handle| key(&[b"pdb", handle]));
@@ -617,7 +628,7 @@ pub fn scope_keys(id: &ParsedSeqId, keys: &mut Vec<u64>) {
             (None, None) => {}
         }
     } else {
-        match_keys(id, keys);
+        match_keys_with(id, emit);
     }
 }
 

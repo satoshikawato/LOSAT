@@ -179,6 +179,10 @@ impl FormatObserver for BatchObserver {
     fn pssm_query(&mut self, query: &FastaRecord) {
         self.parts.pssm_query(query);
     }
+
+    fn phi_occurrences(&mut self, occurrences: Vec<u32>) {
+        self.parts.phi_occurrences(occurrences);
+    }
 }
 
 /// The search of one query batch at a time (`run_batches`). Each `next` searches one batch; a
@@ -440,11 +444,10 @@ impl Batches<'_> {
         let query_range = query_range_of(&command);
         // The batch joins the run's scope of the queries before its call (`run_scopes`).
         let scope_refusal = match self.run_scopes.as_mut().map(|scopes| {
-            scopes.add_batch_records(
-                self.inputs.query[range.clone()]
-                    .iter()
-                    .zip(&self.skipped[range.clone()])
-                    .map(|(record, &skipped)| (record.believed(), record.seq().len(), !skipped)),
+            scopes.add_batch_with_prior(
+                &self.inputs.query[range.clone()],
+                &self.skipped[range.clone()],
+                Some(&self.inputs.query[..range.start]),
                 range.start,
             )
         }) {

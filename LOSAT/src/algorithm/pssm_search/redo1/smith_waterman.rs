@@ -1,7 +1,7 @@
 //! The Smith-Waterman redo of one position-based match (`-use_sw_tback`): NCBI's
 //! `Blast_RedoOneMatchSmithWaterman` for the one window of a protein query and subject, then the
 //! steps of the X-drop redo after it (`RedoMatch::redo_match`), for psiblast's PSSM (modes 0 to 3,
-//! line PS-SW: `PssmSwStep`, the step of `PssmRedo1::redo_loop`) and RPS-BLAST's profiles (modes 1
+//! line PS-SW: `PssmSwRedo`) and RPS-BLAST's profiles (modes 1
 //! to 3, series PR, item PS11c-3); for RPS-TBLASTN's translated subject (item PS12c) the same
 //! function over the windows of the frames, then the steps of the X-drop redo of frames
 //! (`RedoMatch::evaluate_windows`). The kernels are `core::composition_adjustment::smith_waterman`'s,
@@ -13,15 +13,20 @@
 //! The steps after it are the X-drop redo's (blast_kappa.c:3654-3707, cited at
 //! `RedoMatch::redo_match`). The functions the two redos share run as this redo's instance
 //! (`compo_scale::SwRedo`), so that the X-drop redo's instance keeps one caller and psiblast's
-//! machine code (DECISIONS 11 and 63 of line PS); the evaluation is a copy (`evaluate`).
+//! machine code (DECISIONS 11 and 63 of line PS); the evaluation is a copy (`evaluate`), and
+//! psiblast's Smith-Waterman loop (`PssmSwRedo`), scale (`RedoScale`) and failure type
+//! (`SwMatchFailure`) live here so the default X-drop and RPS paths never see them.
 
 use super::{
-    frame_range, frame_windows, link_redone, old_test_near_identical,
-    preliminary_test_near_identical, reap_contained, score_compare, window_composition, Align,
-    FrameSubject, MatchStep, PssmRedo1, PssmSwOptions, RedoMatch, RedoRun, Redone,
+    early_termination, frame_range, frame_windows, link_redone, old_test_near_identical,
+    preliminary_test_near_identical, reap_contained, score_compare, take_preliminary_matches,
+    window_composition, Align, FrameSubject, PssmRedo1, RedoMatch, RedoRun, Redone, SCALING_FACTOR,
 };
 use crate::algorithm::blastp::gapalign::BlastpPreliminaryHsp;
-use crate::algorithm::blastp::hsp::{BlastCompoHeap, BlastpHspList};
+use crate::algorithm::blastp::hsp::{
+    fill_results_from_compo_heaps, BlastCompoHeap, BlastpHitList, BlastpHspList,
+};
+use crate::algorithm::blastp::x_prelim_compact::XPrelimHsp;
 use crate::algorithm::pssm_search::gapalign::pssm_sw_xdrop_traceback;
 use crate::algorithm::pssm_search::traceback0::final_hsp;
 use crate::core::composition_adjustment::adjust_scores::read_aa_composition;
@@ -35,6 +40,139 @@ use crate::core::composition_adjustment::smith_waterman::{
 use crate::core::composition_adjustment::smith_waterman_match::{
     SwBatchStatus, SwRedoEndless, SwRedoFailed,
 };
+
+/// What psiblast's Smith-Waterman redo of a PSSM (`-use_sw_tback`) asks of the search besides the
+/// redo: the batch's status after each query (the subjects that NCBI's fetch excludes) and its
+/// errors. NCBI keeps one status for the batch (`status_code_tld`, one query in a position-based
+/// search), set by the last match that the redo reaches (`SwBatchStatus`).
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3038-3039
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3602-3622
+pub(crate) struct PssmSwOptions<'a> {
+    /// The status after the query's last match, given the position in the query's list of the last
+    /// match whose redo set it (`None`: none was redone): the lists that the fetch excludes
+    /// (`redo_run::query_fetch_excluded_reached`).
+    pub(crate) on_query_done: &'a dyn Fn(
+        Option<usize>,
+        &[BlastCompoHeap],
+        &mut crate::core::composition_adjustment::smith_waterman_match::SwBatchStatus,
+    ),
+    /// The error of a batch whose last redone match failed (`Traceback failed`, or the refusal
+    /// where NCBI's clean-up crashes).
+    pub(crate) on_batch_failed: &'a dyn Fn(&[BlastCompoHeap]) -> anyhow::Error,
+    /// The refusal of a match whose redo NCBI never ends, at its position in the query's list,
+    /// of the subject `oid` (the list's).
+    pub(crate) on_endless: &'a dyn Fn(&[BlastCompoHeap], usize, u32) -> anyhow::Error,
+    /// The refusal of a batch whose status is 0 at its end while a heap still holds a list
+    /// without HSPs (`RedoMatch::list_without_hsps`), on which NCBI's clean-up crashes.
+    pub(crate) on_list_without_hsps: &'a dyn Fn(&[BlastCompoHeap]) -> anyhow::Error,
+}
+
+/// The scale of psiblast's Smith-Waterman redo and whether it adjusts the matrix to each subject's
+/// composition: NCBI's `localScalingFactor`, `SCALING_FACTOR` with composition-based statistics
+/// (`COMPO`), 1 without them (`UNADJUSTED`: psiblast's `-comp_based_stats 0 -use_sw_tback`, whose
+/// Smith-Waterman redo reads the PSSM as the search made it and runs no SEG).
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3100-3109
+/// (`BLOSUM62_20`'s tenth of the factor is not reached: NCBI's options refuse that matrix,
+/// `core::composition_adjustment::adjust_scores`.)
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct RedoScale {
+    /// Whether the composition adjustment runs (`compo_adjust_mode` not 0).
+    pub(crate) compo_adjust: bool,
+    /// The scaling factor of the redo's scores, Lambda, gap costs and cutoff.
+    pub(crate) factor: f64,
+}
+
+impl RedoScale {
+    /// With composition-based statistics: the factor `SCALING_FACTOR`.
+    pub(crate) const COMPO: Self = Self {
+        compo_adjust: true,
+        factor: SCALING_FACTOR,
+    };
+    /// Without them: the factor 1.
+    pub(crate) const UNADJUSTED: Self = Self {
+        compo_adjust: false,
+        factor: 1.0,
+    };
+
+    /// The scale of a search whose composition-based statistics are on (`compo_adjust`) or off.
+    pub(crate) fn of(compo_adjust: bool) -> Self {
+        if compo_adjust {
+            Self::COMPO
+        } else {
+            Self::UNADJUSTED
+        }
+    }
+}
+
+/// psiblast's Smith-Waterman redo of a PSSM (`-use_sw_tback`, modes 0 to 3): the query's
+/// parameters (`PssmRedo1`), its scale (`RedoScale`), and its batch status/error callbacks
+/// (`PssmSwOptions`). Separate from `PssmRedo1::run` so that the default X-drop redo keeps its
+/// exact types and machine code; see `PssmSwRedo::run` for NCBI references.
+pub(crate) struct PssmSwRedo<'a> {
+    pub(crate) redo: PssmRedo1<'a>,
+    pub(crate) scale: RedoScale,
+    pub(crate) sw: PssmSwOptions<'a>,
+}
+
+impl PssmSwRedo<'_> {
+    /// The final hit lists of the PSSM query's Smith-Waterman redo from its preliminary lists,
+    /// which it takes. A position-based search has one query (NCBI's assertion), so the batch is
+    /// the query.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3062-3065
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3093-3110
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3770-3789
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn run(
+        &self,
+        preliminary_hit_lists: &mut [Option<BlastpHitList>],
+        compact_hit_lists: &mut [Option<BlastpHitList<XPrelimHsp>>],
+    ) -> anyhow::Result<Vec<Option<BlastpHitList>>> {
+        debug_assert_eq!(preliminary_hit_lists.len(), 1, "one PSSM query");
+        let mut run = self.redo.redo_run_with_scale(self.scale);
+        let mut step = PssmSwStep::new(&self.sw, self.scale);
+        let mut heaps: Vec<BlastCompoHeap> = preliminary_hit_lists
+            .iter()
+            .map(|_| BlastCompoHeap::new(self.redo.hitlist_size, self.redo.inclusion_ethresh))
+            .collect();
+        for q_idx in 0..preliminary_hit_lists.len() {
+            let matches = take_preliminary_matches(
+                &mut preliminary_hit_lists[q_idx],
+                &mut compact_hit_lists[q_idx],
+            );
+            for (position, (oid, best_evalue, hsps)) in matches.into_iter().enumerate() {
+                if hsps.is_empty() {
+                    continue;
+                }
+                // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3525-3532
+                if early_termination(best_evalue, &heaps) {
+                    continue;
+                }
+                let Some((hsp_list, best_score, best_evalue)) = step.redo(
+                    &self.redo, &mut run, &mut heaps, q_idx, position, oid, &hsps,
+                )?
+                else {
+                    continue;
+                };
+                // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3705-3720
+                let heap = &mut heaps[q_idx];
+                if heap.would_insert(best_evalue, best_score, oid) {
+                    heap.insert(hsp_list, best_evalue, best_score, oid);
+                }
+            }
+            step.query_done(&heaps);
+        }
+        step.batch_done(&heaps)?;
+        (self.redo.redone)(&heaps)?;
+        Ok(fill_results_from_compo_heaps(
+            self.redo.hitlist_size,
+            &mut heaps,
+        ))
+    }
+}
 
 /// The memory of the position-based Smith-Waterman redo from one match to the next (psiblast's
 /// subjects, RPS-BLAST's profiles): the round loop's (`SwRedoScratch::rounds`) and the subject's
@@ -73,18 +211,19 @@ impl SwMatchFailure {
     }
 }
 
-/// psiblast's step of `PssmRedo1::redo_loop` with `-use_sw_tback`: the subject read, the
-/// Smith-Waterman redo of the match (`RedoMatch::redo_match_smith_waterman`) and NCBI's status of
-/// the batch (`SwBatchStatus`: set by each redone match, cleared at a subject that the fetch
-/// excludes, `PssmSwOptions::on_query_done`; a failed status at the batch's end is its error,
+/// psiblast's step of `PssmSwRedo::run` with `-use_sw_tback`: the subject read, the
+/// Smith-Waterman redo of the match (`RedoMatch::redo_match_smith_waterman_pssm`) and NCBI's
+/// status of the batch (`SwBatchStatus`: set by each redone match, cleared at a subject that the
+/// fetch excludes, `PssmSwOptions::on_query_done`; a failed status at the batch's end is its error,
 /// `PssmSwOptions::on_batch_failed`; with status 0, a heap that still holds a list without HSPs is
 /// its refusal, `PssmSwOptions::on_list_without_hsps`). A match whose redo NCBI never ends is
 /// refused where it comes (`PssmSwOptions::on_endless`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3602-3646
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3775-3779
-pub(super) struct PssmSwStep<'a> {
+struct PssmSwStep<'a> {
     options: &'a PssmSwOptions<'a>,
+    scale: RedoScale,
     scratch: PssmSwScratch,
     status: SwBatchStatus,
     /// The position in the query's list of the last match whose redo set the status.
@@ -92,17 +231,17 @@ pub(super) struct PssmSwStep<'a> {
 }
 
 impl<'a> PssmSwStep<'a> {
-    pub(super) fn new(options: &'a PssmSwOptions<'a>) -> Self {
+    fn new(options: &'a PssmSwOptions<'a>, scale: RedoScale) -> Self {
         Self {
             options,
+            scale,
             scratch: PssmSwScratch::new(),
             status: SwBatchStatus::default(),
             status_position: None,
         }
     }
-}
 
-impl MatchStep for PssmSwStep<'_> {
+    #[allow(clippy::too_many_arguments)]
     fn redo(
         &mut self,
         redo: &PssmRedo1<'_>,
@@ -114,10 +253,19 @@ impl MatchStep for PssmSwStep<'_> {
         hsps: &[BlastpPreliminaryHsp],
     ) -> anyhow::Result<Option<(BlastpHspList, i32, f64)>> {
         let subject_read = redo.subjects.read(oid)?;
-        let redone = redo
-            .matching()
-            .redo_match_smith_waterman(
+        let matching = RedoMatch {
+            info: redo.info,
+            stats: redo.stats,
+            expect_value: redo.expect_value,
+            query_length: redo.context.aa_len as i32,
+            rps_roles: false,
+            matrix: redo.matrix,
+            link: redo.link,
+        };
+        let redone = matching
+            .redo_match_smith_waterman_pssm(
                 run,
+                self.scale,
                 &mut self.scratch,
                 &mut heaps[q_idx],
                 oid,
@@ -157,17 +305,40 @@ impl MatchStep for PssmSwStep<'_> {
 }
 
 impl RedoMatch<'_> {
-    /// The Smith-Waterman redo of one match (the HSPs of the query and one subject):
-    /// `Blast_RedoOneMatchSmithWaterman`, then the X-drop redo's steps (`redo_match`), at the
-    /// run's scale (`RedoRun::scale`). `heap` is the query's heap of redone matches, which the
-    /// first alignment's significance asks (`BlastCompo_HeapWouldInsert`); `Ok(None)` when no HSP
-    /// is left (or the empty list that NCBI's heap takes, `RedoMatch::list_without_hsps`),
-    /// `SwMatchFailure` where NCBI's redo of the match fails or does not end.
+    /// The list of a match whose redo keeps no HSP (it made no alignment, or `-evalue` reaped
+    /// them all), as NCBI hands it to the heap: `s_HitlistEvaluateAndPurge` leaves its best
+    /// e-value DBL_MAX and its best score 0, which pass an `-evalue` of DBL_MAX or an infinite one,
+    /// and the empty list then goes to `BlastCompo_HeapWouldInsert` and `BlastCompo_HeapInsert`
+    /// as any list (`PssmSwRedo::run`). `None` under any other `-evalue`,
+    /// and for RPS-BLAST's traceback, which gives the redo no sequence source and leaves before the
+    /// heap. A heap that holds such a list at the end of the redo is refused
+    /// (`PssmSwOptions::on_list_without_hsps`): NCBI's clean-up crashes on it. Only psiblast's
+    /// Smith-Waterman redo (`-use_sw_tback`) at `-comp_based_stats 0` reaches it: with
+    /// composition-based statistics those `-evalue` values are refused before the search
+    /// (decision D12, `blastinput::protein_options_check::check_evalue_limit`).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:409-410
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3687-3717
+    fn list_without_hsps(&self, oid: u32, query_index: u32) -> Option<(BlastpHspList, i32, f64)> {
+        let passes = f64::MAX <= self.expect_value;
+        if self.rps_roles || !passes {
+            return None;
+        }
+        let list = BlastpHspList {
+            oid,
+            query_index,
+            hsps: Vec::new(),
+            best_evalue: f64::MAX,
+        };
+        Some((list, 0, f64::MAX))
+    }
+
+    /// RPS-BLAST's Smith-Waterman redo of one match (the HSPs of the profile and one protein
+    /// query, at `RedoScale::COMPO`): `Blast_RedoOneMatchSmithWaterman`, then the X-drop redo's
+    /// steps. Keeps its `SwEndless` return type so `RpsTraceback::trace_query` sees no change
+    /// from psiblast's `SwMatchFailure` handling.
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/redo_alignment.c:1542-1548
-    // One function for the window loop and the steps after it, called by psiblast's redo loop and
-    // by RPS-BLAST's traceback per profile where `-use_sw_tback` asks for it (their X-drop redos
-    // keep their own code).
     #[inline(never)]
     pub(crate) fn redo_match_smith_waterman(
         &self,
@@ -177,9 +348,34 @@ impl RedoMatch<'_> {
         oid: u32,
         hsps: &[BlastpPreliminaryHsp],
         subject: &[u8],
+    ) -> Result<Option<(BlastpHspList, i32, f64)>, SwEndless> {
+        self.redo_match_smith_waterman_pssm(run, RedoScale::COMPO, sw, heap, oid, hsps, subject)
+            .or_else(SwMatchFailure::for_rps)
+    }
+
+    /// The Smith-Waterman redo of one match (the HSPs of the query and one subject):
+    /// `Blast_RedoOneMatchSmithWaterman`, then the X-drop redo's steps (`redo_match`), at the
+    /// scale `scale` (`RedoScale`). `heap` is the query's heap of redone matches, which the
+    /// first alignment's significance asks (`BlastCompo_HeapWouldInsert`); `Ok(None)` when no HSP
+    /// is left (or the empty list that NCBI's heap takes, `RedoMatch::list_without_hsps`),
+    /// `SwMatchFailure` where NCBI's redo of the match fails or does not end.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/redo_alignment.c:1542-1548
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn redo_match_smith_waterman_pssm(
+        &self,
+        run: &mut RedoRun<'_>,
+        scale: RedoScale,
+        sw: &mut PssmSwScratch,
+        heap: &mut BlastCompoHeap,
+        oid: u32,
+        hsps: &[BlastpPreliminaryHsp],
+        subject: &[u8],
     ) -> Result<Option<(BlastpHspList, i32, f64)>, SwMatchFailure> {
-        let alignments = self.redo_one_match_smith_waterman(run, sw, heap, oid, hsps, subject)?;
-        Ok(self.evaluate(run, oid, hsps, subject, alignments))
+        let alignments =
+            self.redo_one_match_smith_waterman(run, scale, sw, heap, oid, hsps, subject)?;
+        Ok(self.evaluate(run, scale, oid, hsps, subject, alignments))
     }
 
     /// `Blast_RedoOneMatchSmithWaterman` for the one window of a protein query and subject (the
@@ -196,9 +392,11 @@ impl RedoMatch<'_> {
     /// composition adjustment is the X-drop redo's (`RedoMatch::redo_one_match`,
     /// `Blast_AdjustScores` of a position-based search), with this redo's instance (`SwRedo`) of
     /// the shared steps.
+    #[allow(clippy::too_many_arguments)]
     fn redo_one_match_smith_waterman(
         &self,
         run: &mut RedoRun<'_>,
+        scale: RedoScale,
         sw: &mut PssmSwScratch,
         heap: &mut BlastCompoHeap,
         oid: u32,
@@ -213,11 +411,11 @@ impl RedoMatch<'_> {
         };
         let hspcnt = hsps.len();
         let (matrix_adjust_rule, subject_masked);
-        let subject_slice: &[u8] = if run.scale.compo_adjust {
+        let subject_slice: &[u8] = if scale.compo_adjust {
             // The window's first alignment (`window->align`), scaled as the X-drop redo's incoming
             // alignments (blast_kappa.c:788-797, cited at `RedoMatch::redo_one_match`).
             let window_align = Align {
-                score: (first.raw_score as f64 * run.scale.factor) as i32,
+                score: (first.raw_score as f64 * scale.factor) as i32,
                 rule: EMatrixAdjustRule::DontAdjustMatrix,
                 query_start: first.query_start,
                 query_end: first.query_end,
@@ -527,7 +725,7 @@ impl RedoMatch<'_> {
     /// `s_HitlistReapContained`, `s_HitlistEvaluateAndPurge` (with psiblast's `-sum_stats true`,
     /// the link of the redone alignments, `link_redone`) and, for a list whose best e-value passes
     /// `-evalue`, `s_HSPListNormalizeScores` and `s_ComputeNumIdentities`, at the run's scale
-    /// (`RedoRun::scale`); `RedoMatch::redo_match`'s (its quotes give NCBI's lines). A list left
+    /// (`scale: RedoScale`); `RedoMatch::redo_match`'s (its quotes give NCBI's lines). A list left
     /// without HSPs is NCBI's empty list where its best e-value DBL_MAX passes `-evalue`
     /// (`RedoMatch::list_without_hsps`), the one place where this redo meets it (psiblast's loop
     /// and RPS-BLAST's traceback). These lines
@@ -537,12 +735,13 @@ impl RedoMatch<'_> {
     fn evaluate(
         &self,
         run: &RedoRun<'_>,
+        scale: RedoScale,
         oid: u32,
         hsps: &[BlastpPreliminaryHsp],
         subject: &[u8],
         alignments: Vec<Align>,
     ) -> Option<(BlastpHspList, i32, f64)> {
-        let scaling_factor = run.scale.factor;
+        let scaling_factor = scale.factor;
         let mut redone: Vec<Redone> = alignments
             .into_iter()
             .map(|align| Redone {
@@ -559,7 +758,7 @@ impl RedoMatch<'_> {
         // A match without HSPs keeps nothing (`redo_one_match_smith_waterman`).
         let template = hsps.first()?;
         let best_evalue = match &self.link {
-            Some(link) => match link_redone(&mut redone, link, run, subject_length) {
+            Some(link) => match link_redone::<SwRedo>(&mut redone, link, run, subject_length) {
                 Some(best_evalue) => best_evalue,
                 None => return self.list_without_hsps(oid, template.q_idx),
             },
@@ -598,7 +797,7 @@ impl RedoMatch<'_> {
             num,
         } in redone
         {
-            let score = kept.score(align.score, scaling_factor);
+            let score = kept.score_at(align.score, scaling_factor);
             let traced = BlastpPreliminaryHsp {
                 query_start: align.query_start,
                 query_end: align.query_end,
@@ -624,7 +823,7 @@ impl RedoMatch<'_> {
             kept.hand_back_counts(&mut hsp, |hsp| (hsp.num_ident, hsp.num_positives));
             hsp.e_value = e_value;
             hsp.num = num;
-            hsp.bit_score = kept.bit_score(score, run.karlin.lambda, run.log_k, scaling_factor);
+            hsp.bit_score = kept.bit_score_at(score, run.karlin.lambda, run.log_k, scaling_factor);
             hsp.comp_adjustment_method = match align.rule {
                 EMatrixAdjustRule::DontAdjustMatrix => 0,
                 EMatrixAdjustRule::CompoScaleOldMatrix => 1,

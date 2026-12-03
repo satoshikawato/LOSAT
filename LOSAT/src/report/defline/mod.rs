@@ -623,13 +623,20 @@ pub fn tabular_subject_id(
     title: &[u8],
     protein: bool,
 ) -> Result<Vec<u8>, UnknownEncoding> {
-    let replaced = first_word(title);
-    let replaced = if replaced.is_empty() {
+    listed_subject_id(replaced_local_text(local_id, title, false), title, protein)
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:474-505
+/// The text of the local id that `s_ReplaceLocalId` makes of a local id of the text `local_id`
+/// of a Bioseq titled `title`: the title's first word, the local id's own text where the word is
+/// empty or `keep` (the flag `parse_local`) is set.
+pub fn replaced_local_text<'a>(local_id: &'a [u8], title: &'a [u8], keep: bool) -> &'a [u8] {
+    let word = first_word(title);
+    if keep || word.is_empty() {
         local_id
     } else {
-        replaced
-    };
-    listed_subject_id(replaced, title, protein)
+        word
+    }
 }
 
 /// The subject ID of the tabular formats of a subject whose local ID `s_ReplaceLocalId` made
@@ -652,11 +659,19 @@ pub fn listed_subject_id(
     Ok(replaced.to_vec())
 }
 
-/// The words of LOSAT's refusal of a protein title of punctuation that NCBI BLAST+'s
-/// `x_CleanAndCompress` reads past the end of.
+/// The words of LOSAT's refusal of a title of punctuation that NCBI's `x_CleanAndCompress`
+/// reads past the end of, naming the step rather than NCBI's C++ function
+/// (`PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 12).
 macro_rules! punctuation_title {
     () => {
-        "of punctuation that NCBI BLAST+'s x_CleanAndCompress reads past the end of (NCBI BLAST+ 2.17.0 crashes)"
+        $crate::report::defline::punctuation_title!("NCBI BLAST+ 2.17.0 crashes")
+    };
+    ($outcome:literal) => {
+        concat!(
+            "of punctuation that NCBI BLAST+'s definition line generator reads past the end of (",
+            $outcome,
+            ")"
+        )
     };
 }
 pub(crate) use punctuation_title;

@@ -47,6 +47,10 @@ pub(crate) struct RowContext<'s> {
     pub(crate) nucleotide: [bool; 2],
     /// The formatter's genetic codes (`SetQueryGeneticCode`, `SetDbGeneticCode`).
     pub(crate) codes: &'s GeneticCodes,
+    /// Whether NCBI's scope gives the query's Bioseq for the row's query id: not for a query
+    /// location of a local id that neither the database nor the subjects hold, whose query block
+    /// catches (`RowPlan::leaves`).
+    pub(crate) query_found: bool,
 }
 
 /// The formatter's genetic codes, of the query's rows and of the others (`m_QueryGenCode`,
@@ -180,6 +184,11 @@ pub(crate) fn row_plan(
     };
     if !counts && !query_block {
         return Ok(plan(0, None, false));
+    }
+    // A query that the scope does not give: `SetQueryId` of its null Bioseq handle throws in the
+    // query block, whose catch ends the row there.
+    if query_block && !ctx.query_found {
+        return Ok(plan(-1, None, true));
     }
     let translated = align.variant() == "std";
     // The coverage of the query block (`x_SetQueryCovSeqalign`) reads the Seq-align's range
@@ -645,8 +654,10 @@ pub(crate) type SubjectScores = Vec<(i32, i32)>;
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:572-660
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:707-735
 /// `InsertSubjectScores` over the pruned Seq-aligns `aligns` of a query of length
-/// `query_length`, then `x_SetQueryCovSubject` and `x_SetQueryCovUniqSubject` of each row that
-/// prints them (`spec`): the coverages that the rows print. `qcovs` is computed where `spec_text`
+/// `query_length` (`None`: a query whose Bioseq the scope does not give, whose null Bioseq
+/// handle NCBI dereferences where it computes a score: `Stop::NullPointer`), then
+/// `x_SetQueryCovSubject` and `x_SetQueryCovUniqSubject` of each row that prints them (`spec`):
+/// the coverages that the rows print. `qcovs` is computed where `spec_text`
 /// (the format's field list as typed) holds `qcovs`, `qcovus` where it holds `qcovus` and the
 /// program is BLASTN (`blastn`), each unless the first Seq-align has its score, and none where
 /// the query's length as an `int` is not above 0; per group of adjacent Seq-aligns whose subject
@@ -687,8 +698,17 @@ pub(crate) fn subject_scores(
             *flag &= !held;
         }
     }
+    // `GetCompleteBioseq` of the query's Bioseq handle, once a score is computed.
+    let Some(query_length) = query_length
+        .or_else(|| (!compute.iter().any(|&kind| kind) || aligns.is_empty()).then_some(0))
+    else {
+        return Err(ReadStop::Stop(Stop::NullPointer(
+            "qcovs and qcovus of a query location of a local id that neither the database nor \
+             the subjects hold",
+        )));
+    };
     // `query_len`, an `int` of the Bioseq's length: the scores are computed above 0 only.
-    let query_length = query_length
+    let query_length = Some(query_length)
         .and_then(|length| i32::try_from(length).ok())
         .filter(|&length| length > 0);
     let mut inserted: Vec<[Option<i32>; 2]> = vec![[None, None]; aligns.len()];

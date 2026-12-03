@@ -2427,8 +2427,8 @@ Rebuilding less:
   in one slice of one array (an array of starts, and the reference's PV array and longest chain from the counts);
   a fill pass writes the hits in the order of their appends and then moves the hits of each cell of more than 5
   to NCBI's scan order (`x_emission_position`: the first three, the overflow cell filled last, then the older
-  cells newest first). The test for NCBI's overflow banks (the per-batch refusal) is the reference's, with the
-  same message. Each block of `LOSAT_X_BPQBLOCK` builds its own flat table. The scans read a cell as its slice:
+  cells newest first). The overflow cells take as many banks as the words need, as the reference's (approved
+  exception Q-BANK: no cap at NCBI's 1024 banks, no refusal). Each block of `LOSAT_X_BPQBLOCK` builds its own flat table. The scans read a cell as its slice:
   the fused loop (`blastp/x_seed_fused_clut.rs`) (`-window_size 0`: the offset-pair scan,
   `scan_subject`'s statements). The table holds 4 bytes per hit plus 4 per backbone cell (the
   reference: 32 bytes per backbone cell plus 8 per overflowed hit), and its build holds another 4 bytes per hit.
@@ -3165,8 +3165,7 @@ Rebuilding less:
   its letters reach the value, and each block is a search of its own (its lookup table, its diagonal table,
   its hit lists) whose rows are written before the next block is searched, as NCBI searches and reports one
   batch at a time. Both lookup tables take it: the default one, and the compressed one of `-task blastp-fast`
-  (word size 5), whose table each block builds for its own batches and tests for NCBI's overflow banks with
-  them. Taken only where a block's report is its rows: one output of outfmt 0, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15 or
+  (word size 5), whose table each block builds for its own batches. Taken only where a block's report is its rows: one output of outfmt 0, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15 or
   16, or a `run_local` call with several outputs, hit records or an observer (no `-db`; no outfmt 11 or 13 to 16 in
   such a call), no `-query_loc`, every batch read, more than one block, no subject whose tabular ID the reference path rejects, and none of the
   reference path's other refusals that come before its rows (a `-window_size` whose diagonal table with all
@@ -3217,8 +3216,9 @@ Rebuilding less:
   the rows of the blocks before.
   With `LOSAT_TIMING=1` each block prints its own `[TIMING]` lines.
   The block search's set-up uses its thread pool (no value changes): the count of the query batches' words
-  for the overflow banks runs on the pool before the first block (groups of consecutive batches, one counter
-  per group; when it fails nothing has been written and the search of all queries runs); the subjects are
+  that closes the blocks of the compressed table runs on the pool before the first block (groups of
+  consecutive batches, one counter per group; when it fails nothing has been written and the search of all
+  queries runs); the subjects are
   encoded once for all blocks (attached to the pool, `x_query_blocks::XBlockSubjects`); and with the
   compressed table and more than one thread, the contexts' Karlin blocks of each block are computed on the
   pool's threads (`tblastx/lookup/backbone.rs` `x_prepare_blosum62_lookup_query_in_pool`: each context's

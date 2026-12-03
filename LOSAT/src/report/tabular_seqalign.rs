@@ -50,25 +50,19 @@ pub(crate) struct RowContext<'s> {
 }
 
 /// The formatter's genetic codes, of the query's rows and of the others (`m_QueryGenCode`,
-/// `m_DbGenCode`, blast_format.cpp:233-234): each number, and its table where NCBI's has one.
-#[derive(Clone, Copy)]
+/// `m_DbGenCode`, blast_format.cpp:233-234): each number, and its table built lazily on first
+/// translated-row use where NCBI's has one.
 pub(crate) struct GeneticCodes {
     pub(crate) numbers: [i32; 2],
-    tables: [Option<DisplayCode>; 2],
+    tables: [std::sync::OnceLock<Option<DisplayCode>>; 2],
 }
 
 impl GeneticCodes {
     /// The codes `query` and `db`.
     pub(crate) fn new(query: i32, db: i32) -> Self {
-        let table = |code: i32| {
-            u8::try_from(code)
-                .ok()
-                .and_then(|id| crate::utils::genetic_code::GeneticCode::try_from_id(id).ok())
-                .map(|code| DisplayCode::new(&code))
-        };
         GeneticCodes {
             numbers: [query, db],
-            tables: [table(query), table(db)],
+            tables: [std::sync::OnceLock::new(), std::sync::OnceLock::new()],
         }
     }
 
@@ -76,7 +70,12 @@ impl GeneticCodes {
     /// `None` for a number that names no code (the database's 0 where the subjects are not
     /// translated).
     pub(crate) fn display(&self, row: usize) -> Option<DisplayCode> {
-        self.tables[row]
+        *self.tables[row].get_or_init(|| {
+            u8::try_from(self.numbers[row])
+                .ok()
+                .and_then(|id| crate::utils::genetic_code::GeneticCode::try_from_id(id).ok())
+                .map(|code| DisplayCode::new(&code))
+        })
     }
 }
 

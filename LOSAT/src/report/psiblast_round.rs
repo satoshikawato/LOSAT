@@ -487,7 +487,7 @@ impl QuerySections for RoundSections<'_> {
     }
 
     fn unconverted(&self) -> Option<&crate::ncbi_exception::NcbiException> {
-        self.config.unconverted.as_ref()
+        self.config.unconverted.as_deref()
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4590-4610

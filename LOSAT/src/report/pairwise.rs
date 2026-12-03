@@ -70,7 +70,7 @@ pub struct PairwiseConfig {
     /// HSPs that LOSAT's `blast_formatter` read from an archive and could not convert
     /// (`PairwiseEdge::unconverted`): the alignment display throws it at the first of them that it
     /// converts (`x_pairwise_par::unconverted_at`). `None` for every other report.
-    pub(crate) unconverted: Option<crate::ncbi_exception::NcbiException>,
+    pub(crate) unconverted: Option<Box<crate::ncbi_exception::NcbiException>>,
     /// Whether the rows of the HSPs are nucleotide rows of an untranslated query (BLASTN's
     /// segments and strands), where NCBI's display of the HSPs (the flags of the program of
     /// `program`: `nucleotide_display`) is not the program of the rows: `blast_formatter` shows
@@ -2199,8 +2199,8 @@ fn write_alignment_with_sequences<W: Write, D: RowDecoration>(
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1600-1625
     let max_start_len = coordinate_width(hit);
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1570-1573
-    let nucleotide = config.nucleotide_rows();
     let display_nucleotide = config.nucleotide_display();
+    let nucleotide = config.rows_nucleotide.unwrap_or(display_nucleotide);
     // The rows' end gaps (`row_spans`). A BLASTN alignment (X-drop or greedy) starts and ends
     // with a substitution and has none: a `-` at the end of its query row fills a segment past the
     // query's end, the gap character (alnvec.cpp:288-297, cited at `row_spans`;
@@ -4429,7 +4429,7 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
     }
 
     fn unconverted(&self) -> Option<&crate::ncbi_exception::NcbiException> {
-        self.config.unconverted.as_ref()
+        self.config.unconverted.as_deref()
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4590-4610
@@ -5727,7 +5727,7 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
     }
 
     fn unconverted(&self) -> Option<&crate::ncbi_exception::NcbiException> {
-        self.config.unconverted.as_ref()
+        self.config.unconverted.as_deref()
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4590-4610
@@ -6448,7 +6448,7 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
     }
 
     fn unconverted(&self) -> Option<&crate::ncbi_exception::NcbiException> {
-        self.config.unconverted.as_ref()
+        self.config.unconverted.as_deref()
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4590-4610
@@ -6869,7 +6869,7 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
     }
 
     fn unconverted(&self) -> Option<&crate::ncbi_exception::NcbiException> {
-        self.config.unconverted.as_ref()
+        self.config.unconverted.as_deref()
     }
 
     fn view(&self) -> PairwiseView {
@@ -7457,7 +7457,7 @@ impl super::x_pairwise_par::QuerySections for BlastxSections<'_> {
     }
 
     fn unconverted(&self) -> Option<&crate::ncbi_exception::NcbiException> {
-        self.config.unconverted.as_ref()
+        self.config.unconverted.as_deref()
     }
 
     fn view(&self) -> PairwiseView {

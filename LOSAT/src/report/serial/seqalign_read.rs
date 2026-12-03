@@ -106,24 +106,60 @@ pub(crate) struct PairDenseg {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3160-3212
+/// Lazy iterator over a result set's Seq-aligns without allocating a `Vec` or flattening nested
+/// iterators: where `ungapped` is set, a Dense-diag or Std-seg of more than one segment yields
+/// one `ReadAlign` per segment (`PrepareBlastUngappedSeqalign`); every other Seq-align yields as
+/// is.
+pub(crate) struct SetIter<'s, 'a> {
+    set: std::slice::Iter<'s, V<'a>>,
+    ungapped: bool,
+    split: Option<(V<'a>, (&'static str, V<'a>), usize, usize)>,
+}
+
+impl<'a> Iterator for SetIter<'_, 'a> {
+    type Item = ReadAlign<'a>;
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        if let Some((align, segs, idx, len)) = self.split {
+            let piece = segs.1.item(idx);
+            if idx + 1 < len {
+                self.split = Some((align, segs, idx + 1, len));
+            } else {
+                self.split = None;
+            }
+            return Some(ReadAlign { align, piece, segs });
+        }
+        let &align = self.set.next()?;
+        let segs = align.field(member::seq_align::SEGS).choice();
+        if self.ungapped && matches!(segs.0, "dendiag" | "std") {
+            let len = segs.1.len();
+            if len > 1 {
+                let piece = segs.1.item(0);
+                self.split = Some((align, segs, 1, len));
+                return Some(ReadAlign { align, piece, segs });
+            }
+        }
+        Some(ReadAlign {
+            align,
+            piece: None,
+            segs,
+        })
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3160-3212
 /// Iterates the Seq-aligns of a result set as the formatter reads them without allocating a
 /// `Vec`: where the search is ungapped (`ungapped`), a Seq-align of more than one Dense-diag or
 /// Std-seg yields one `ReadAlign` per segment (`PrepareBlastUngappedSeqalign`); every other one
 /// is yielded as is.
-pub(crate) fn iter_set<'s, 'a>(
-    set: &'s [V<'a>],
-    ungapped: bool,
-) -> impl Iterator<Item = ReadAlign<'a>> + 's {
-    set.iter().flat_map(move |&align| {
-        let segs = align.field(member::seq_align::SEGS).choice();
-        let split = ungapped && matches!(segs.0, "dendiag" | "std") && segs.1.len() > 1;
-        let count = if split { segs.1.len() } else { 1 };
-        (0..count).map(move |idx| ReadAlign {
-            align,
-            piece: if split { segs.1.item(idx) } else { None },
-            segs,
-        })
-    })
+#[inline]
+pub(crate) fn iter_set<'s, 'a>(set: &'s [V<'a>], ungapped: bool) -> SetIter<'s, 'a> {
+    SetIter {
+        set: set.iter(),
+        ungapped,
+        split: None,
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3160-3212
@@ -773,19 +809,17 @@ fn pair_of(
 }
 
 /// That each row of `ds` has letters in a segment (`pair_of`).
+#[inline]
 fn rows_with_letters(ds: &PairDenseg) -> Result<(), ReadStop> {
-    for row in 0..2 {
-        if !ds
-            .starts
-            .iter()
-            .skip(row)
-            .step_by(2)
-            .any(|&start| start >= 0)
-        {
-            return Err(ReadStop::Unsupported("an alignment row without letters"));
+    let mut has = [false, false];
+    for pair in ds.starts.chunks_exact(2) {
+        has[0] |= pair[0] >= 0;
+        has[1] |= pair[1] >= 0;
+        if has[0] && has[1] {
+            return Ok(());
         }
     }
-    Ok(())
+    Err(ReadStop::Unsupported("an alignment row without letters"))
 }
 
 /// `pair_of` without the check that each row has letters.

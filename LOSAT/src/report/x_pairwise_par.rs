@@ -259,6 +259,9 @@ impl<'h> QueryGroup<'h> {
     /// `x_DisplayDeflines` and `PruneSeqalign` read the sorted Seq-align set. Nothing is done
     /// (or allocated) when `sort` sorts nothing.
     pub(crate) fn sort(&mut self, sort: super::hit_sort::ReportSort, tblastx: bool) {
+        if !sort.sorts() {
+            return;
+        }
         let Some(sorted) = sort_group(
             &self.subject_order,
             &self.subject_hits,
@@ -881,16 +884,10 @@ pub(super) fn end_here(
 /// whole) and the exception. The writers return it there (`unconverted_end`), where NCBI makes
 /// that HSP's Dense-seg, after the load of its subject (the first alignment's, by `GetDbType`)
 /// and before its alignment.
-fn unconverted_at<'s, S: QuerySections>(
-    sections: &'s S,
-    group: &QueryGroup<'_>,
-    s_idx: u32,
-) -> Option<(usize, &'s crate::ncbi_exception::NcbiException)> {
-    let exception = sections.unconverted()?;
-    let at = group.subject_hits[&s_idx]
+fn unconverted_at(group: &QueryGroup<'_>, s_idx: u32) -> Option<usize> {
+    group.subject_hits[&s_idx]
         .iter()
-        .position(|hit| hit.edge.as_unconverted().is_some())?;
-    Some((at, exception))
+        .position(|hit| hit.edge.as_unconverted().is_some())
 }
 
 /// The end of the run at an unconverted HSP: the writer's flushed text, then the exception.
@@ -962,6 +959,7 @@ fn html_links_densegs<S: QuerySections, W: ReportWrite>(
     if sections.merges_alignments() {
         return Ok(());
     }
+    let unconverted_err = sections.unconverted();
     let mut last: [Vec<u8>; 2] = Default::default();
     for &s_idx in group.aligned(sections.num_alignments()) {
         let Some(texts) = sections.alignment_id_texts(s_idx) else {
@@ -972,8 +970,10 @@ fn html_links_densegs<S: QuerySections, W: ReportWrite>(
             continue;
         }
         sections.subject_densegs(writer, group, s_idx)?;
-        if let Some((_, exception)) = unconverted_at(sections, group, s_idx) {
-            return unconverted_end(writer, exception);
+        if let Some(exception) = unconverted_err {
+            if unconverted_at(group, s_idx).is_some() {
+                return unconverted_end(writer, exception);
+            }
         }
         last = texts;
     }
@@ -1038,6 +1038,7 @@ fn write_serial<S: QuerySections, W: ReportWrite>(
     mut probe: Option<&mut FormatProbe<'_>>,
     mut warnings: Option<&mut QueryWarnings<'_>>,
 ) -> io::Result<()> {
+    let unconverted_err = sections.unconverted();
     for (q_idx, query_hits) in (first_query..).zip(hits_by_query) {
         // The query's warnings (and those of its batch's reading) come before its preamble
         // (`QueryWarnings`).
@@ -1077,8 +1078,10 @@ fn write_serial<S: QuerySections, W: ReportWrite>(
                             &mut place,
                         )?;
                         sections.subject_densegs(writer, group, s_idx)?;
-                        if let Some((_, exception)) = unconverted_at(sections, group, s_idx) {
-                            return unconverted_end(writer, exception);
+                        if let Some(exception) = unconverted_err {
+                            if unconverted_at(group, s_idx).is_some() {
+                                return unconverted_end(writer, exception);
+                            }
                         }
                     }
                     display.enter(writer)?;
@@ -1091,14 +1094,40 @@ fn write_serial<S: QuerySections, W: ReportWrite>(
                 for (position, &s_idx) in
                     group.aligned(sections.num_alignments()).iter().enumerate()
                 {
-                    // NCBI converts each HSP's Seq-align as it reaches it: an HSP that does not
-                    // convert ends the run before its subject's load, or, for the first
-                    // alignment's subject, which `GetDbType` has loaded, after it.
-                    let unconverted = unconverted_at(sections, group, s_idx);
-                    if let Some((0, exception)) = unconverted {
-                        if position > 0 {
+                    if let Some(exception) = unconverted_err {
+                        // NCBI converts each HSP's Seq-align as it reaches it: an HSP that does
+                        // not convert ends the run before its subject's load, or, for the first
+                        // alignment's subject, which `GetDbType` has loaded, after it.
+                        let unconverted = unconverted_at(group, s_idx);
+                        if unconverted == Some(0) && position > 0 {
                             return unconverted_end(writer, exception);
                         }
+                        alignment_start(
+                            sections,
+                            group,
+                            end,
+                            position,
+                            s_idx,
+                            &mut *writer,
+                            &mut place,
+                        )?;
+                        display.enter(writer)?;
+                        let hsps = group.subject_hits[&s_idx].len();
+                        let shown = unconverted.unwrap_or(hsps);
+                        if shown > 0 {
+                            sections.subject(
+                                writer,
+                                probe.as_deref_mut(),
+                                group,
+                                s_idx,
+                                0..shown,
+                                &mut place,
+                            )?;
+                        }
+                        if unconverted.is_some() {
+                            return unconverted_end(writer, exception);
+                        }
+                        continue;
                     }
                     alignment_start(
                         sections,
@@ -1111,20 +1140,14 @@ fn write_serial<S: QuerySections, W: ReportWrite>(
                     )?;
                     display.enter(writer)?;
                     let hsps = group.subject_hits[&s_idx].len();
-                    let shown = unconverted.map_or(hsps, |(at, _)| at);
-                    if shown > 0 {
-                        sections.subject(
-                            writer,
-                            probe.as_deref_mut(),
-                            group,
-                            s_idx,
-                            0..shown,
-                            &mut place,
-                        )?;
-                    }
-                    if let Some((_, exception)) = unconverted {
-                        return unconverted_end(writer, exception);
-                    }
+                    sections.subject(
+                        writer,
+                        probe.as_deref_mut(),
+                        group,
+                        s_idx,
+                        0..hsps,
+                        &mut place,
+                    )?;
                 }
             }
             display.leave(writer)?;

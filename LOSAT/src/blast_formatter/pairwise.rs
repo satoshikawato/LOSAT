@@ -191,12 +191,69 @@ struct AlignSets<'s, 'a> {
 }
 
 impl<'s, 'a> AlignSets<'s, 'a> {
-    fn iter(&self, q: usize) -> impl Iterator<Item = ReadAlign<'a>> + 's {
+    #[inline]
+    fn iter(&self, q: usize) -> crate::report::serial::seqalign_read::SetIter<'s, 'a> {
         let set = &self.sets[q];
         iter_set(
             &self.alignments[set.clone()],
             self.ungapped && !set.is_empty(),
         )
+    }
+}
+
+/// Checks during the plan pass whether any query mask Seq-id matches a Seq-align's rows
+/// differently from how the query's first Seq-align id does (`query_masks`), avoiding a separate
+/// pass over `AlignSets`.
+struct MaskIdCheck<'a> {
+    mask_ids: Vec<&'a ParsedSeqId>,
+    last: Option<((&'a ParsedSeqId, &'a ParsedSeqId), usize)>,
+    mismatch: bool,
+}
+
+impl<'a> MaskIdCheck<'a> {
+    fn new(list: Option<&[MaskRange<'a>]>, has_aligns: bool) -> Self {
+        let mut mask_ids = Vec::new();
+        if has_aligns {
+            if let Some(list) = list {
+                for mask in list {
+                    if !mask_ids.contains(&mask.id) {
+                        mask_ids.push(mask.id);
+                    }
+                }
+            }
+        }
+        Self {
+            mask_ids,
+            last: None,
+            mismatch: false,
+        }
+    }
+
+    #[inline]
+    fn visit(
+        &mut self,
+        first_query_id: &'a ParsedSeqId,
+        row_ids: (&'a ParsedSeqId, &'a ParsedSeqId),
+        run_id: &'a ParsedSeqId,
+        s_idx: usize,
+    ) {
+        if self.mask_ids.is_empty() || self.mismatch {
+            return;
+        }
+        if self.last == Some((row_ids, s_idx)) {
+            return;
+        }
+        self.last = Some((row_ids, s_idx));
+        let pair_matches = crate::seqid::relation::matches(first_query_id, run_id);
+        for &mask_id in &self.mask_ids {
+            let kept = crate::seqid::relation::matches(mask_id, first_query_id);
+            if crate::seqid::relation::matches(mask_id, row_ids.0) != kept
+                || crate::seqid::relation::matches(mask_id, row_ids.1) != (kept && pair_matches)
+            {
+                self.mismatch = true;
+                return;
+            }
+        }
     }
 }
 
@@ -228,6 +285,7 @@ struct PlannedQuery<'a> {
     sorted_placeholders: Vec<(usize, SortValues)>,
     query_id: Option<&'a ParsedSeqId>,
     run_ids: Vec<&'a ParsedSeqId>,
+    mask_mismatch: bool,
 }
 
 impl PlannedQuery<'_> {
@@ -421,6 +479,8 @@ pub(super) fn print_object(
         // the sort or the report reaches that conversion (`sorted_conversions`).
         let mut sorted_unsupported: Vec<(usize, &'static str)> = Vec::new();
         let mut end: Option<(usize, crate::ncbi_exception::NcbiException)> = None;
+        let mut mask_check =
+            MaskIdCheck::new(pairwise.masks.get(q).map(Vec::as_slice), !set.is_empty());
         for align in align_sets.iter(q) {
             if align.variant() == "disc" {
                 return Err(refused("discontinuous Seq-aligns"));
@@ -466,22 +526,21 @@ pub(super) fn print_object(
                 }
             }
             let source = subjects.index_of(inputs, &scope, id)?;
-            let s_idx = match previous {
-                Some((previous_id, _)) if compare(previous_id, id) == Sic::Yes => runs.len() - 1,
-                Some((_, previous_source)) if previous_source == source => {
-                    return Err(refused(
-                        "consecutive Seq-aligns of one subject under different ids, which NCBI \
-                         BLAST+ shows as two subjects",
-                    ))
-                }
-                _ => {
-                    runs.push(source as u32);
-                    run_ids.push(id);
-                    runs_before += 1;
-                    runs.len() - 1
-                }
+            let s_idx = if same_hit {
+                runs.len() - 1
+            } else if matches!(previous, Some((_, previous_source)) if previous_source == source) {
+                return Err(refused(
+                    "consecutive Seq-aligns of one subject under different ids, which NCBI \
+                     BLAST+ shows as two subjects",
+                ));
+            } else {
+                runs.push(source as u32);
+                run_ids.push(id);
+                runs_before += 1;
+                runs.len() - 1
             };
-            first_query_id.get_or_insert(query_id);
+            let first_q = *first_query_id.get_or_insert(query_id);
+            mask_check.visit(first_q, (query_id, id), run_ids[s_idx], s_idx);
             previous = Some((id, source));
             let table_reads = sort.sorts() || s_idx < formatting.counts.num_descriptions;
             if table_reads && align.variant() == "std" && (sort.sorts() || !range_failed) {
@@ -623,6 +682,7 @@ pub(super) fn print_object(
             sorted_placeholders,
             query_id: first_query_id,
             run_ids,
+            mask_mismatch: mask_check.mismatch,
         });
         // NCBI's display throws in this query's report: no later query's is made.
         if ended {
@@ -713,7 +773,7 @@ pub(super) fn print_object(
     // Pre-pass validation of all HSPs, Bioseq/database letter reads, and query-anchored abort
     // conditions before writing the object's first byte, without holding all queries' row strings
     // or `PairwiseHit`s simultaneously (NCBI formats one query at a time in `PrintOneResultSet`).
-    let query_masks = query_masks(&queries, align_sets, pairwise.masks, &planned)?;
+    let query_masks = query_masks(&queries, pairwise.masks, &planned)?;
     // The masks without their frames, as the rows of an untranslated query read them.
     let plain_masks: Vec<Vec<(i32, i32)>> = query_masks
         .iter()
@@ -1125,7 +1185,10 @@ pub(super) fn print_object(
 
         // The alignment display's exception at the query's first Seq-align that does not convert
         // (`PlannedQuery::end`); the query's report ends there.
-        config.unconverted = pq.end.as_ref().map(|(_, exception)| exception.clone());
+        config.unconverted = pq
+            .end
+            .as_ref()
+            .map(|(_, exception)| Box::new(exception.clone()));
         build_query_hits(
             q,
             pq,
@@ -2366,7 +2429,6 @@ fn refuse_anchored_aborts(
 /// subject's and not the query's) is refused.
 fn query_masks(
     queries: &[QueryEntry<'_>],
-    align_sets: AlignSets<'_, '_>,
     masks: &[Vec<MaskRange<'_>>],
     planned: &[PlannedQuery<'_>],
 ) -> Result<Vec<Vec<(i32, i32, i8)>>> {
@@ -2376,39 +2438,15 @@ fn query_masks(
         let Some(list) = masks.get(q).filter(|list| !list.is_empty()) else {
             continue;
         };
-        let Some(query_id) = pq.query_id.filter(|_| !align_sets.sets[q].is_empty()) else {
+        let Some(query_id) = pq.query_id else {
             continue;
         };
-        // The masks' ids, each once (one, the query's, in NCBI's archives).
-        let mut mask_ids: Vec<&ParsedSeqId> = Vec::new();
-        for mask in list {
-            if !mask_ids.contains(&mask.id) {
-                mask_ids.push(mask.id);
-            }
-        }
-        let mut last = None;
-        for (align, s_idx) in align_sets.iter(q).zip(pq.align_s_idx.iter().copied()) {
-            let row_ids = (
-                align.seq_id(0).map_err(super::archive::stop_error)?,
-                align.seq_id(1).map_err(super::archive::stop_error)?,
-            );
-            if last == Some((row_ids, s_idx)) {
-                continue;
-            }
-            last = Some((row_ids, s_idx));
-            let pair_matches = matches(query_id, pq.run_ids[s_idx as usize]);
-            for &mask_id in &mask_ids {
-                let kept = matches(mask_id, query_id);
-                if matches(mask_id, row_ids.0) != kept
-                    || matches(mask_id, row_ids.1) != (kept && pair_matches)
-                {
-                    return Err(refused(
-                        "a query mask whose Seq-id matches the rows of an alignment otherwise \
-                         than the query's Seq-align id does, through whose rows NCBI BLAST+ \
-                         places it",
-                    ));
-                }
-            }
+        if pq.mask_mismatch {
+            return Err(refused(
+                "a query mask whose Seq-id matches the rows of an alignment otherwise \
+                 than the query's Seq-align id does, through whose rows NCBI BLAST+ \
+                 places it",
+            ));
         }
         for mask in list {
             if !matches(mask.id, query_id) {
@@ -2712,6 +2750,7 @@ fn read_aln_row(
 /// The scores of a Seq-align that its HSP shows (`hsp_core`, `empty_rows_hit`): its raw score
 /// and its `sum_n` (`None` where it has none) as `int`s; one with a `use_this_gi` score, whose GIs
 /// NCBI BLAST+ chooses the definition lines by, is refused.
+#[inline]
 fn hsp_scores(
     align: &ReadAlign<'_>,
 ) -> std::result::Result<(AlnScores, i32, Option<i32>), ReadStop> {

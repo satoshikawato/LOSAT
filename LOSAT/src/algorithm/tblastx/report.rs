@@ -1000,6 +1000,7 @@ pub(crate) struct SubjectRow<'a> {
 impl<'a> SubjectRow<'a> {
     /// The subject's row `letters` of the record positions `ends` (`s_start`, `s_end`) on a frame
     /// of the plus strand (`plus`) or the minus strand.
+    #[inline]
     pub(crate) fn new(letters: &'a [u8], ends: (usize, usize), plus: bool) -> Self {
         let (start, end) = (ends.0 as i32, ends.1 as i32);
         Self {
@@ -1056,6 +1057,7 @@ impl FrameMasks {
 /// case (`query_row_masks`, through the subject's row `subject` where the rows' Seq-ids match). The
 /// rows' one `HspMasks` is never cleared: the lists are left to the next row
 /// (`query_anchored::output_seq`).
+#[inline]
 pub(crate) fn lower_row_masks(
     row: &mut [u8],
     frame: i8,

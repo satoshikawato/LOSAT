@@ -1119,7 +1119,7 @@ pub(super) fn pairwise_hits(
                         gap_info: Some(hsp.edit_script.clone()),
                         num_positives: counts.positive,
                     };
-                    let mut row = PairwiseHit {
+                    hits.push(PairwiseHit {
                         hit,
                         query_seq: Some(a.qseq),
                         subject_seq: Some(a.sseq),
@@ -1158,15 +1158,14 @@ pub(super) fn pairwise_hits(
                         // and the subject's stored gap characters make.
                         seqalign_num_ident: hsp.identity as i64,
                         edge: crate::report::pairwise::PairwiseEdge::Normal,
-                    };
+                    });
                     lower_row_masks(
-                        &mut row,
+                        hits.last_mut().expect("pushed hit"),
                         &query_masks,
                         pair,
                         &mut row_masks,
                         html_masks.as_deref_mut(),
                     );
-                    hits.push(row);
                     // The model of the reads sorts by `hsp_scores` of the batch's query length
                     // without the rows (`ReportedSubjects::fetch_by_query`): the row's values
                     // where the records' offsets move nothing.
@@ -1276,6 +1275,7 @@ fn query_row_masks<R: Fn(usize) -> bool>(
 /// says the rows' Seq-ids match); the rows' one `HspMasks` (`row_masks`) is cleared at each row
 /// under `-html`, where the row's masks then go to `html_masks` (the rows' order). The lists are
 /// otherwise left to the next row (`query_anchored::output_seq`).
+#[inline]
 pub(crate) fn lower_row_masks(
     hit: &mut crate::report::pairwise::PairwiseHit,
     query_masks: &[(i8, MaskSeek<u32>)],
@@ -1323,18 +1323,24 @@ pub(crate) fn lower_row_masks(
 /// The masks `masks` of a query (every frame's, `anchored::query_record_masks`) by frame, each
 /// frame's in their order, arranged for the scans of the rows (`MaskSeek`): a row reads only its
 /// frame's masks (`query_row_masks`).
+#[inline]
 pub(crate) fn masks_by_frame(
     masks: &[crate::report::query_anchored::Mask],
 ) -> Vec<(i8, MaskSeek<u32>)> {
-    let mut frames: Vec<i8> = Vec::new();
+    if masks.is_empty() {
+        return Vec::new();
+    }
+    let mut frames = [0i8; 8];
+    let mut n = 0usize;
     for &(_, _, frame) in masks {
-        if !frames.contains(&frame) {
-            frames.push(frame);
+        if !frames[..n].contains(&frame) && n < frames.len() {
+            frames[n] = frame;
+            n += 1;
         }
     }
-    frames
-        .into_iter()
-        .map(|frame| {
+    frames[..n]
+        .iter()
+        .map(|&frame| {
             let of_frame = masks
                 .iter()
                 .filter(|mask| mask.2 == frame)

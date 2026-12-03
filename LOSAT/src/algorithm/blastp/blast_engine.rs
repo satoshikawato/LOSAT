@@ -7463,36 +7463,17 @@ fn search(
                 let mut x_hsps_before: HspIndex = 0;
                 // EXPERIMENT (LOSAT_X_BPLKPAHEAD): each block's search builds the next block's lookup
                 // table beside it, on the pool (`blast_engine/x_lookup_ahead.rs`).
-                let x_repeat_counted = views.is_some()
-                    || matches!(
-                        args.batch_scope,
-                        Some(crate::blastinput::query_batch::BatchScope::Repeats(_))
-                    );
+                let x_repeat = x_has_repeat_counts(views.is_some(), args.batch_scope.as_ref());
                 let mut x_ahead = x_lookup_ahead::XLookupAhead::new(&args, pool, batch_size);
                 for (index, block) in blocks.iter().enumerate() {
                     let block_queries = &searched_queries[block.clone()];
-                    let x_next =
-                        x_ahead
-                            .acts()
-                            .then(|| blocks.get(index + 1))
-                            .flatten()
-                            .map(|next| {
-                                let next_queries = &searched_queries[next.clone()];
-                                let next_input = x_block_query_input(
-                                    &query_input,
-                                    &x_batches,
-                                    next,
-                                    next_queries,
-                                    x_repeat_counted,
-                                );
-                                (next_queries, next_input)
-                            });
-                    let block_input = x_block_query_input(
-                        &query_input,
-                        &x_batches,
-                        block,
-                        block_queries,
-                        x_repeat_counted,
+                    let (x_next, block_input) = x_block_inputs(
+                        &searched_queries,
+                        (&query_input, &x_batches, x_repeat),
+                        (
+                            block,
+                            x_ahead.acts().then(|| blocks.get(index + 1)).flatten(),
+                        ),
                     );
                     let records_before = x_records.as_ref().map_or(0, Vec::len);
                     let x_first_query =
@@ -8137,23 +8118,46 @@ fn x_block_input(
     first.input.start..last.input.end
 }
 
+// No NCBI counterpart: chooses the fast whole-block input when no query repeats alter batch counts.
+/// EXPERIMENT (LOSAT_X_BPQBLOCK): whether any searched query in the call has a repeat-adjusted
+/// batch count (`query_batch::repeat_counted_input`), requiring `QueryInput::slice` per block.
+fn x_has_repeat_counts(
+    has_views: bool,
+    batch_scope: Option<&crate::blastinput::query_batch::BatchScope>,
+) -> bool {
+    has_views
+        || matches!(
+            batch_scope,
+            Some(crate::blastinput::query_batch::BatchScope::Repeats(_))
+        )
+}
+
 // No NCBI counterpart: a block's part of the search's input; it does not change any value NCBI
 // computes.
-/// EXPERIMENT (LOSAT_X_BPQBLOCK): the part of the search's input `query_input` of `block`
-/// (`x_block_input` of the plan's batches `query_batches`, as `PrelimOnly::Block`'s): its repeats
-/// count their earlier records' letters as the reader's batches do.
-fn x_block_query_input(
-    query_input: &seq_range::QueryInput,
-    query_batches: &[seq_range::RangedBatch],
-    block: &std::ops::Range<usize>,
-    block_queries: &[FastaRecord],
-    repeat_counted: bool,
-) -> seq_range::QueryInput {
-    if repeat_counted {
-        query_input.slice(x_block_input(query_batches, block))
-    } else {
-        seq_range::QueryInput::whole(block_queries)
-    }
+/// EXPERIMENT (LOSAT_X_BPQBLOCK): the inputs for the current block (`block`) and, when build-ahead
+/// is active (`next`), the next block; uses `QueryInput::whole` when `repeat_counted` is false.
+fn x_block_inputs<'q>(
+    searched_queries: &'q [FastaRecord],
+    (query_input, query_batches, repeat_counted): (
+        &seq_range::QueryInput,
+        &[seq_range::RangedBatch],
+        bool,
+    ),
+    (block, next): (&std::ops::Range<usize>, Option<&std::ops::Range<usize>>),
+) -> (
+    Option<(&'q [FastaRecord], seq_range::QueryInput)>,
+    seq_range::QueryInput,
+) {
+    let make = |range: &std::ops::Range<usize>| {
+        let queries = &searched_queries[range.clone()];
+        let input = if repeat_counted {
+            query_input.slice(x_block_input(query_batches, range))
+        } else {
+            seq_range::QueryInput::whole(queries)
+        };
+        (queries, input)
+    };
+    (next.map(make), make(block).1)
 }
 
 // EXPERIMENT (LOSAT_X_BPQBLOCK): whether the search of all queries passes the checks that refuse

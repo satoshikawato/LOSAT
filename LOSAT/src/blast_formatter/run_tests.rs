@@ -306,14 +306,9 @@ fn check_in_mirrors_run_before_opening_archive() {
     );
 }
 
-// NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:171-230, 780-790
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:243-246
-// A Std-seg whose intervals run backwards (`from 100, to 98` on both rows, as in TXw): in tabular
-// output (`-outfmt "6 qstart qend sstart send"`) it prints NCBI's wrapped 32-bit stops (`101 99
-// 101 99`), and in `-outfmt 5` its empty range throws NCBI's `Row is empty`, which iteration 2
-// catches (empty `<Iteration_hits>`, exit status 0, iteration 3 continues).
-#[test]
-fn a_std_seg_interval_that_runs_backwards_matches_ncbi_in_tabular_and_xml() {
+/// Loads the `blastn_subject_mixnh.asn` fixture together with the byte range of its first
+/// `segs denseg { ... }` block.
+fn mixnh_first_denseg() -> (String, usize, usize) {
     let text = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/tests/fixtures/archive_read/blastn_subject_mixnh.asn"
@@ -325,6 +320,25 @@ fn a_std_seg_interval_that_runs_backwards_matches_ncbi_in_tabular_and_xml() {
             .find("\n        }\n      }")
             .expect("denseg end")
         + "\n        }".len();
+    (text, start, end)
+}
+
+fn format_tab_coords(archive: &str) -> (i32, String, String) {
+    run_words(
+        &["-archive", "-", "-outfmt", "6 qstart qend sstart send"],
+        archive.as_bytes(),
+    )
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:171-230, 780-790
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:243-246
+// A Std-seg whose intervals run backwards (`from 100, to 98` on both rows, as in TXw): in tabular
+// output (`-outfmt "6 qstart qend sstart send"`) it prints NCBI's wrapped 32-bit stops (`101 99
+// 101 99`), and in `-outfmt 5` its empty range throws NCBI's `Row is empty`, which iteration 2
+// catches (empty `<Iteration_hits>`, exit status 0, iteration 3 continues).
+#[test]
+fn a_std_seg_interval_that_runs_backwards_matches_ncbi_in_tabular_and_xml() {
+    let (text, start, end) = mixnh_first_denseg();
     let std_seg = "segs std {\n          {\n            dim 2,\n            ids {\n              \
                    local str \"Query_2\",\n              local str \"Subject_9\"\n            },\n\
                    loc {\n              int {\n                from 100,\n                to 98,\n\
@@ -333,10 +347,7 @@ fn a_std_seg_interval_that_runs_backwards_matches_ncbi_in_tabular_and_xml() {
                    strand plus,\n                id local str \"Subject_9\"\n              }\n\
                    }\n          }\n        }";
     let edited = format!("{}{std_seg}{}", &text[..start], &text[end..]);
-    let (status, out, err) = run_words(
-        &["-archive", "-", "-outfmt", "6 qstart qend sstart send"],
-        edited.as_bytes(),
-    );
+    let (status, out, err) = format_tab_coords(&edited);
     assert_eq!(status, 0, "{err}");
     assert_eq!(out.lines().next(), Some("101\t99\t101\t99"), "{out}");
 
@@ -369,17 +380,7 @@ fn a_std_seg_interval_that_runs_backwards_matches_ncbi_in_tabular_and_xml() {
 // NCBI BLAST+ 2.17.0 rejects both archives with `number overflow` (exit status 255).
 #[test]
 fn blast_formatter_keeps_true_subject_positions_across_u32_jumps_in_pairwise_and_query_anchored() {
-    let text = std::fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/fixtures/archive_read/blastn_subject_mixnh.asn"
-    ))
-    .expect("the fixture");
-    let start = text.find("segs denseg {").expect("first denseg");
-    let end = start
-        + text[start..]
-            .find("\n        }\n      }")
-            .expect("denseg end")
-        + "\n        }".len();
+    let (text, start, end) = mixnh_first_denseg();
 
     // Single Dense-seg jumping from subject 0 to 5_000_000_000: tabular (`-outfmt 6`) exercises
     // `Denseg::pair` / `set_pair` without u32 truncation; `-outfmt 0` refuses a non-edit-script
@@ -391,10 +392,7 @@ fn blast_formatter_keeps_true_subject_positions_across_u32_jumps_in_pairwise_and
                    60\n          },\n          strands {\n            plus,\n            plus,\n            \
                    plus,\n            plus\n          }\n        }";
     let edited_jump = format!("{}{jumping}{}", &text[..start], &text[end..]);
-    let (status, out6, err6) = run_words(
-        &["-archive", "-", "-outfmt", "6 qstart qend sstart send"],
-        edited_jump.as_bytes(),
-    );
+    let (status, out6, err6) = format_tab_coords(&edited_jump);
     assert_eq!(status, 0, "{err6}");
     assert_eq!(out6.lines().next(), Some("1\t160\t1\t5000000060"), "{out6}");
     let (status0, _out0, err0) =

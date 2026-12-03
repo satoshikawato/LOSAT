@@ -21,6 +21,7 @@ use crate::report::serial::asn_types::view::V;
 use crate::report::serial::asn_types::write::write_document;
 use crate::report::serial::asn_types::{read_document, ReadError, Value};
 use crate::report::serial::encoder::Encoder;
+use crate::report::serial::seqalign_read::read_set;
 use crate::seqid::ParsedSeqId;
 
 /// A fixture of this test, by name (`LOSAT/tests/fixtures/archive_read`).
@@ -1512,7 +1513,6 @@ fn a_strategy_request_needs_no_ident() {
 /// as NCBI's reader does.
 #[test]
 fn a_dense_seg_start_past_int4_is_read_from_an_archive() {
-    use crate::report::serial::seqalign_read::read_set;
     let text = String::from_utf8(fixture("blastn_multi.asn")).expect("a text fixture");
     let starts =
         |start: i64| format!("starts {{\n            0,\n            {start}\n          }}");
@@ -1612,7 +1612,6 @@ const PAST_UINT4: [i64; 4] = [(1 << 32) - 1, 1 << 32, (1 << 33) + 5, (1 << 32) -
 /// reader does, and no archive reads a `-`.
 #[test]
 fn a_std_seg_interval_past_uint4_is_read_from_an_archive() {
-    use crate::report::serial::seqalign_read::read_set;
     let text = String::from_utf8(fixture("rpstblastn_mixnh.asn")).expect("a text fixture");
     let interval = |from: i64| {
         format!(
@@ -1733,7 +1732,6 @@ fn dense_diag_archive() -> String {
 /// (`seq_range`) and written back as read; outside an archive NCBI's `TSeqPos` overflow.
 #[test]
 fn a_dense_diag_start_past_uint4_is_read_from_an_archive() {
-    use crate::report::serial::seqalign_read::read_set;
     let base = dense_diag_archive();
     let diag_at = base.find("segs dendiag").expect("the Dense-diag");
     let start_at = diag_at + base[diag_at..].find("50\n").expect("its subject start");
@@ -2127,7 +2125,6 @@ fn a_binary_position_is_ncbis_integer_or_a_subject_rows_wider_one() {
 /// archive's binary, a Dense-seg's of `dim 3` is NCBI's `Int4`.
 #[test]
 fn a_position_of_an_alignment_of_other_than_two_rows_is_read_as_ncbis() {
-    use crate::report::serial::seqalign_read::read_set;
     let what = |edited: &str, label: &str| {
         let (read, error) = archives(edited.as_bytes());
         assert!(read.is_empty(), "{label}");
@@ -2241,7 +2238,6 @@ fn a_position_of_an_alignment_of_other_than_two_rows_is_read_as_ncbis() {
 /// the read in NCBI's "number overflow" on their line.
 #[test]
 fn an_xml_dense_seg_start_is_read_as_its_text_is() {
-    use crate::report::serial::seqalign_read::read_set;
     let xml = String::from_utf8(fixture("blastn_multi.xml")).expect("an XML fixture");
     let starts = |query: i64, subject: i64| {
         format!(

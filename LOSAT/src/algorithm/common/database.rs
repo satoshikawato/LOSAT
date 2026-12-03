@@ -4247,9 +4247,9 @@ impl<'a> HeaderReader<'a> {
         let mut keys = Vec::new();
         crate::report::db_subject::scope_keys(subject, &mut keys);
         // A sequence found under a key in another letter case holds such an id where it holds one
-        // of the Seq-align id's own handle: the key of a name is the same in every alternative and
-        // release, which the handles keep apart (`gb||locusy` and `emb||LOCUSY`, `sp||NAMEY` and
-        // `tr||namey`: review 1 of line DBID pircase, H1).
+        // of the Seq-align id's own handle, which keeps the alternatives and releases of a name
+        // apart (`gb||locusy` and `emb||LOCUSY`, `sp||NAMEY` and `tr||namey`: review 1 of line DBID
+        // pircase, H1), as the scope key of a name alone does (line RG-X item X7-1w).
         let handle = (!variants.is_empty())
             .then(|| {
                 crate::seqid::mask_handle::mask_handle_key(id)

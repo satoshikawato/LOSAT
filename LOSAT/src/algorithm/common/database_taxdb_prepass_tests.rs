@@ -5648,9 +5648,10 @@ fn the_prefetch_loads_nothing_of_a_subject_that_a_query_takes() {
 /// `x7r/pweak_tax` (NCBI BLAST+ 2.17.0 makeblastdb v5 `-parse_seqids` of `pweak_tax.faa` with
 /// `-taxid_map pweak_tax.map`: `gb|FFF00090.1|`, and `sp|P0C000|NAMEA_HUMAN` with taxid 9606,
 /// whose load writes the text of a taxonomy database with a wrong magic number). A query with its
-/// own id, or two (several alike), take it; one that it matches weakly does not, whether NCBI
-/// matches them too (`sp|P0C000.1|`, an accession with a version for one without) or LOSAT's weak
-/// keys only (`gb||NAMEA_HUMAN`, a name without the release of `sp|`).
+/// own id, or two (several alike), take it; one that it matches weakly does not (`sp|P0C000.1|`,
+/// an accession with a version for one without), nor one that it does not find at all
+/// (`gb||NAMEA_HUMAN`: a name without the release of `sp|`, which NCBI's x_FindMatchByName does
+/// not match; decision XT-X7-2a1-11 and the b1row probe of line XT item X7-2a-1).
 #[test]
 fn only_a_query_found_by_the_id_itself_takes_a_subject_from_the_prefetch() {
     use crate::seqid::relation::QueryIndex;

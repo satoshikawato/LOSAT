@@ -298,10 +298,14 @@ fn check_notes_a_query_found_by_the_id_itself_and_refuses_a_weak_find() {
         )
         .map_err(|refusal| refusal.to_string())
     };
-    for weak in ["gb|AAQ00001|", "gb|AAQ00002|", "sp|P0C000|NAMEA_HUMAN"] {
+    for weak in ["gb|AAQ00001|", "gb|AAQ00002|", "gb|AAQ00007.1|NAMEA_HUMAN"] {
         let refusal = checked(weak).unwrap_err();
         assert!(refusal.contains("can match weakly"), "{weak}: {refusal}");
     }
+    // NCBI's scope does not find `gb||NAMEA_HUMAN` for a name with a release (`sp|` sets one;
+    // NCBI 2.17.0 psiblast on the fixture `xt/x7/x72a/b1row` loads that subject; decision
+    // XT-X7-2a1-11): no refusal.
+    assert_eq!(checked("sp|P0C000|NAMEA_HUMAN"), Ok(()));
     assert_eq!(checked("gb|AAQ00001.1|"), Ok(()));
     assert_eq!(seen.of(0, 1).map(FoundBioseq::length), Some(3));
     // The words of several queries found by the id itself and found weakly.
@@ -320,13 +324,13 @@ fn check_notes_a_query_found_by_the_id_itself_and_refuses_a_weak_find() {
     // of the scope stays refused though a query that the scope does not hold (yet: a later
     // batch's) has the id itself.
     let later = [
-        (believed("gb||NAMEA_HUMAN"), &b"four"[..], 3),
-        (believed("sp|P0C000|NAMEA_HUMAN"), &b"five"[..], 3),
+        (believed("gb|AAQ00001.1|"), &b"four"[..], 3),
+        (believed("gb|AAQ00001|"), &b"five"[..], 3),
     ];
     let later_record = records(&later);
     let mut scope = QueryScopes::new(QueryScopeSpan::Batch, "BLASTP");
-    scope.add_batch(&input[3..], &[false; 1], 0).unwrap();
-    let subject = db_record(&[("sp|P0C000|NAMEA_HUMAN", "subject", None)]);
+    scope.add_batch(&input[..1], &[false; 1], 0).unwrap();
+    let subject = db_record(&[("gb|AAQ00001|", "subject", None)]);
     let refusal = check(
         &mut FoundShown::default(),
         &subject,

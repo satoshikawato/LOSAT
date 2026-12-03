@@ -434,7 +434,9 @@ impl BlobKeys {
         let mut handles = Vec::with_capacity(ids);
         let mut handle_lines = Vec::new();
         let mut one_to_one = true;
-        // At most one scope key and two kind keys of each id, after the two ends of each line.
+        // One scope key and at most two kind keys for standard ids (`kind_keys`: an accession's
+        // kind and one name key; an ASN.1 id with a custom release can add one more), after the
+        // two ends of each line.
         let mut keys = Vec::with_capacity(2 * lines + 3 * ids);
         keys.resize(2 * lines, 0);
         for (line_idx, defline) in deflines.iter().enumerate() {

@@ -5291,13 +5291,17 @@ fn a_lookup_that_gives_a_sequence_whose_bioseq_build_throws_stops_the_prefetch()
 
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1356-1394
 // NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:2786-2792
-// Review 1 of line XT item X7-2a-1, B1: only a query that NCBI's scope surely finds hides a
-// subject at the prefetch (`QueryIndex::surely_finds`). `sp|P0C000|NAMEA_HUMAN` has a release
-// (`sp|` sets one) and `x_FindMatchByName` does not match it to a query `gb||NAMEA_HUMAN`
-// without one, so NCBI's prefetch looks the subject up and its load throws; LOSAT's weak keys,
-// which leave the release out, find that query weakly, and the subject stays.
+// Review 1 of line XT item X7-2a-1, B1, and line RG item X7-1w: only a query that NCBI's scope
+// surely finds hides a subject at the prefetch (`QueryIndex::surely_finds`).
+// `sp|P0C000|NAMEA_HUMAN` has a release (`sp|` sets one) and `x_FindMatchByName` does not match
+// it to a query `gb||NAMEA_HUMAN` without one, so NCBI's prefetch looks the subject up and its
+// load throws (NCBI 2.17.0 psiblast on the fixture `xt/x7/x72a/b1row`, db `x7r/pweak_tax`,
+// prints `Tax database file has wrong magic number.` from that load; decision XT-X7-2a1-11).
+// LOSAT's weak keys follow that release rule (`relation::name_find_keys`; the old keys left the
+// release out and found the query weakly), so the query is not found and the subject stays; the
+// weak finds that remain (below) are NCBI's own, and they do not hide a subject either.
 #[test]
-fn a_weak_find_of_a_name_with_another_release_does_not_hide_a_subject() {
+fn a_name_with_another_release_is_not_found_and_a_weak_find_does_not_hide_a_subject() {
     let text_id = |text: &str| {
         crate::seqid::parse::seq_id_from_text(
             text.as_bytes(),
@@ -5318,17 +5322,16 @@ fn a_weak_find_of_a_name_with_another_release_does_not_hide_a_subject() {
     assert!(subject.bioseq_load_throws());
     let index = |text: &str| crate::seqid::relation::QueryIndex::of_shown([(0, &text_id(text))]);
     let name_only = index("gb||NAMEA_HUMAN");
-    assert!(
-        name_only
-            .found(subject.reported_keys())
-            .is_some_and(|found| found.weak()),
-        "LOSAT's weak keys find the name-only query"
+    assert_eq!(
+        name_only.found(subject.reported_keys()),
+        None,
+        "NCBI's scope does not find the name-only query for a name with a release"
     );
     assert!(!subject.hidden_by_query(|| &name_only));
     // The query with the subject's own id hides it.
     let own = index("sp|P0C000|NAMEA_HUMAN");
     assert!(subject.hidden_by_query(|| &own));
-    // A weak find that NCBI makes too (a name with an accession for the name alone, an accession
+    // A weak find that NCBI makes (a name with an accession for the name alone, an accession
     // without a version for one with it) does not hide either: LOSAT refuses the subject at its
     // reports (`refuse_id_of_a_query`) until NCBI's exact weak rule is pinned (decision
     // XT-X7-2a1-11; review 1 of line XT item X7-2a-1, S3).

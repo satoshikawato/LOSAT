@@ -9,7 +9,7 @@
 //! draws its masks (`DECISIONS.md` 15, 19). A record of a nucleotide and of a protein reader never
 //! is one record: NCBI stops with an exception when it reports such a hit (`eBadAlignment`).
 
-use std::collections::{HashMap, HashSet};
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::num::NonZeroU64;
 use std::sync::Mutex;
@@ -17,13 +17,12 @@ use std::sync::Mutex;
 use super::defline_set::scope_keys;
 use super::label;
 use super::model::ParsedSeqId;
-use super::relation::SeqIdKeys;
 
 // The scope's keys moved to `seqid::relation`, the owner of the relations between Seq-ids; their
 // callers keep this path.
 pub(crate) use super::relation::{
-    kind_keys, match_form, name_keys, scope_finds, version_key, version_keys, weak_keys, Finds,
-    ScopeIndex, MATCH_FORMS_ACCESSION, MATCH_FORMS_PDB,
+    kind_keys, match_form, name_kind_bit, name_other_kind_keys, scope_finds, version_key,
+    version_keys, weak_keys, Finds, ScopeIndex, MATCH_FORMS_ACCESSION, MATCH_FORMS_PDB,
 };
 
 /// What tells a record from another of the same ids, taken while it is read.
@@ -116,6 +115,18 @@ impl RecordMark {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SharedRecord;
 
+/// The ids of the records of one role (`IdScope::add_record`).
+#[derive(Clone, Debug, Default)]
+struct RoleIds {
+    /// By `scope_keys`. A record without a mark is never one record with another: BLASTX's, whose
+    /// reader takes none, and a record whose id is generated or local `Subject_N`, which the
+    /// reports show another way.
+    own: FxHashMap<u64, Option<RecordMark>>,
+    /// The queries' `kind_keys`, the subjects' `weak_keys`: a subject's id matches a query's
+    /// weakly where they share one.
+    weak: FxHashSet<u64>,
+}
+
 /// The ids of the records that the readers of one search have read (`IdScope::add_record`).
 #[derive(Debug, Default)]
 pub struct IdScope {
@@ -125,22 +136,14 @@ pub struct IdScope {
 /// What `IdScope` holds.
 #[derive(Clone, Debug, Default)]
 struct Records {
-    /// By `scope_keys` and `kind_keys` (the own keys of `version_keys` and `name_keys` among
-    /// them): the queries, the subjects. A record without a mark is never one record with another:
-    /// BLASTX's, whose reader takes none, and a record whose id is generated or local `Subject_N`,
-    /// which the reports show another way.
-    ids: [HashMap<u64, Option<RecordMark>>; 2],
-    /// The keys that the subjects' `pir` or `prf` accessions alone find (`SeqIdKeys::finds_only_name`),
-    /// for a query read after them (`pssm_search` reads the subjects first). The other `weak_keys`
-    /// need no set: they are other kinds of `version_keys` and `name_keys`, which `add_record` asks
-    /// of `ids` either way.
-    subjects_find: HashSet<u64>,
+    /// The queries', the subjects'.
+    roles: [RoleIds; 2],
     /// Number of query records added via `add_record` (in reader order, 0-based).
     query_count: usize,
     /// Ordinals of query records whose every `scope_key` was already held by an earlier query
     /// record with the same `Some(RecordMark)`. Empty (no heap allocation) when no query id
     /// repeats.
-    query_repeats: HashSet<usize>,
+    query_repeats: FxHashSet<usize>,
 }
 
 impl IdScope {
@@ -167,10 +170,30 @@ impl IdScope {
         !records.query_repeats.is_empty() && records.query_repeats.contains(&ordinal)
     }
 
-    /// LOSAT's refusal of a record with the ids `ids` and the mark `mark` when a record of the other
-    /// role has one of the ids and is not the same record, or one of the other kind (`version_keys`,
-    /// `name_keys`), or when the id of a subject matches a query's weakly (`weak_keys`, as for a
-    /// database sequence); else that record, if there is one. Adds the ids.
+    // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471 (`x_GetSeqMatch`: the
+    // id itself, else `GetMatchingHandles` with `eAllowWeakMatch`)
+    // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:256-259 and 1355-1393 (GenBank,
+    // EMBL and DDBJ share one tree, whose match by name does not test the choice; a `pir` or `prf`
+    // accession alone finds a name with nothing else, `eOnlyName`, 1385-1390 and 1480-1487)
+    /// LOSAT's refusal of a record with the ids `ids` and the mark `mark` when NCBI's scope finds a
+    /// subject as a query and they are not the same record; else that record, if there is one. Adds
+    /// the ids. NCBI looks a subject's id up among the queries first: a query with that id itself
+    /// (`scope_keys`), else one that the id matches weakly (`weak_keys` against `kind_keys`: an
+    /// accession without a version finds its versions, a name its ids by NCBI's rule of
+    /// accessions and releases, in any of GenBank, EMBL and DDBJ, and a `pir` or `prf` accession
+    /// alone a query's name with nothing else). So `-subject` `emb||LOCUSY` shows as the query
+    /// `gb||LOCUSY`, `pir|KCPIR7|` as the query `gb||KCPIR7` (not `sp||KCPIR7`, whose release
+    /// NCBI's reader sets; line RG-XT probe x72l), and `ref|NP_1.1|` as itself beside the query
+    /// `ref|NP_1|` (probe of review 1 of line RG-X item X7-1w, P1e6, P5, N1 and S2). A query is
+    /// found as itself. The order of the readers does not change it (`pssm_search` reads the
+    /// subjects first): each role keeps the keys that the other role's lookups ask (`RoleIds`).
+    /// BLASTX and TBLASTN, whose query and subjects are of two molecule types, refuse such a pair
+    /// with their own text: NCBI BLAST+ 2.17.0 shows the subject as the query, or stops with one
+    /// of several C++ exceptions or an engine error, by the formats and the batches (probes fw and
+    /// fs of fix round 2 of X7-1w). A pair that the scope does not find runs, though its ids
+    /// `CSeq_id::Match` (the query `ref|NP_1|` beside `-subject` `ref|NP_1.1|`, which the scope
+    /// finds the other way round; `tr||N` beside `sp||N`); where an alignment's remap takes them for
+    /// one sequence, it stops there (`serial::seqalign::subject_remap_stop`).
     pub fn add_record(
         &self,
         ids: &[ParsedSeqId],
@@ -183,8 +206,7 @@ impl IdScope {
             .lock()
             .unwrap_or_else(|error| error.into_inner());
         let Records {
-            ids: [queries, subjects],
-            subjects_find,
+            roles: [queries, subjects],
             query_count,
             query_repeats,
         } = &mut *records;
@@ -196,62 +218,43 @@ impl IdScope {
         };
         let mut shared = None;
         let mut all_matched_query = query && mark.is_some() && !ids.is_empty();
-        let (mut keys, mut kinds) = (Vec::new(), Vec::new());
+        let (mut keys, mut weak) = (Vec::new(), Vec::new());
         for id in ids {
             keys.clear();
+            weak.clear();
             scope_keys(id, &mut keys);
-            let found = keys.iter().find_map(|key| other.get(key));
-            let id_keys = SeqIdKeys::of(id);
-            kinds.clear();
-            let only_name = id_keys.kinds(&mut kinds);
-            let finds = if query {
-                None
+            if query {
+                kind_keys(id, &mut weak);
             } else {
-                id_keys.finds_only_name()
-            };
-            // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882
-            // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1500-1507
-            // NCBI's lookup of a subject's id meets the query data source first and the query
-            // there that the id matches weakly, as a database sequence's does, and NCBI shows that
-            // query for the subject (NCBI 2.17.0: of a `pir` or `prf` accession alone, a query's
-            // name alone; line RG-XT probe x72l). Not the other way: a subject that a query's
-            // id matches weakly is written (the query's lookup finds the query itself first). The
-            // other `weak_keys` of a subject's id are other kinds of `version_keys` and
-            // `name_keys`, which find another id either way (below).
-            let found_weakly = if query {
-                only_name.is_some_and(|key| subjects_find.contains(&key))
-            } else {
-                finds.is_some_and(|key| other.contains_key(&key))
-            };
-            // The same accession with and without a version, or name with and without an
-            // accession, is another id, whatever the record, and so is an id found weakly.
-            let other_kind = id_keys
-                .versions
-                .is_some_and(|(_, kind)| other.contains_key(&kind))
-                || id_keys
-                    .names
-                    .is_some_and(|(_, kind)| other.contains_key(&kind))
-                || found_weakly;
-            if found.is_some() || other_kind {
+                weak_keys(id, &mut weak);
+            }
+            let found = keys.iter().find_map(|key| other.own.get(key));
+            // Found weakly, the subject shows with the query's other id, whatever the record.
+            let weakly = found.is_none() && weak.iter().any(|key| other.weak.contains(key));
+            if found.is_some() || weakly {
                 let copy = found
                     .copied()
                     .flatten()
                     .zip(mark)
-                    .is_some_and(|(theirs, mine)| !other_kind && theirs == mine);
+                    .is_some_and(|(theirs, mine)| theirs == mine);
                 if !copy {
                     let mut fasta = Vec::new();
                     label::fasta(id, &mut fasta);
+                    let ncbi = if matches!(program, "BLASTX" | "TBLASTN") {
+                        "NCBI BLAST+ finds the subject as the query, of the other molecule type"
+                    } else {
+                        "NCBI BLAST+ shows them as one sequence"
+                    };
                     anyhow::bail!(
                         "a query and a subject record have the Seq-id {} under -parse_deflines \
-                         (NCBI BLAST+ shows them as one sequence); this is not supported by \
-                         LOSAT's {program}",
+                         ({ncbi}); this is not supported by LOSAT's {program}",
                         String::from_utf8_lossy(&fasta)
                     );
                 }
                 shared = Some(SharedRecord);
             }
             for &key in &keys {
-                match own.entry(key) {
+                match own.own.entry(key) {
                     std::collections::hash_map::Entry::Occupied(entry) => {
                         if all_matched_query && *entry.get() != mark {
                             all_matched_query = false;
@@ -263,10 +266,7 @@ impl IdScope {
                     }
                 }
             }
-            for &key in &kinds {
-                own.entry(key).or_insert(mark);
-            }
-            subjects_find.extend(finds);
+            own.weak.extend(weak.iter().copied());
         }
         if query {
             let ordinal = *query_count;

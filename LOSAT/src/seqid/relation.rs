@@ -12,22 +12,31 @@
 //!   the first row whose id matches its own and whose range meets it
 //!   (`report::query_anchored::fill_row_loc_list`, `fill_loc_list`).
 //! - The scope's finding: [`scope_finds`], [`ScopeIndex`] and the keys they index
-//!   ([`weak_keys`], [`kind_keys`], [`version_keys`], [`name_keys`], [`match_form`]; with
+//!   ([`weak_keys`], [`kind_keys`], [`version_keys`], [`name_held_keys`], [`match_form`]; with
 //!   `defline_set::scope_keys`, an id's own key): the Bioseq that NCBI's scope finds for an id, by
 //!   the id itself or weakly.
 //!
 //! The questions of a reported subject against the queries of its scope (whether the scope finds
 //! it as a query, by its own or a weak key, and by its display id) come here too (lines XT X7-2,
-//! RG-KB X7-3). `seqid::id_scope` re-exports the scope's keys for its callers.
+//! RG-KB X7-3). `seqid::id_scope` re-exports the scope's keys for its callers. An id's less
+//! specific forms ([`matching_ids`], `CSeq_id::GetMatchingIds`) and the ids that a Seq-loc mapper
+//! without a scope takes for one sequence ([`mapper_synonyms`]: BLASTX and TBLASTN `-subject`'s
+//! remap of their alignments; line RG-X item X7-1w), a question other than [`matches()`]'s, come
+//! here too.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::hash::{DefaultHasher, Hash, Hasher};
+
+use rustc_hash::{FxHashMap, FxHasher};
 
 use super::defline_set::{
     compare, general_id_match, local_str_match, object_str_match, scope_keys, upper_part, Sic,
     KEY_PART,
 };
-use super::model::{ObjectId, ParsedSeqId};
+use super::mask_handle::{
+    mask_handle_key, with_handle_key, with_object_handle_key, with_textseq_handle_key, ObjectTagRef,
+};
+use super::model::{Dbtag, ObjectId, ParsedSeqId, PdbSeqId, TextseqId};
 use crate::report::seqid::SeqId;
 
 // NCBI reference (598d8ae6): c++/include/objects/seqloc/Seq_id.hpp:1065-1070
@@ -108,160 +117,234 @@ impl RowPairs {
     }
 }
 
-/// For a text Seq-id with a name, the key of its name with its kind (with or without an accession)
-/// and the key of the other kind. NCBI's scope finds `gb|AAA00007.1|NAMEA` by `gb||NAMEA`, though
-/// `scope_keys` tells them apart and `gb|AAA00008.1|NAMEA` is another sequence (probe of the review
-/// of DECISIONS 15, 2026-11-02).
-pub(crate) fn name_keys(id: &ParsedSeqId) -> Option<(u64, u64)> {
-    let text = id.textseq()?;
-    let mut buf = [0; KEY_PART];
-    let name = upper_part(text.name.as_ref()?, &mut buf);
-    Some(part_keys(NAME_KIND, &name, text.accession.is_some()))
+/// The two releases that NCBI's FASTA reader sets on Swiss-Prot (`sp|`, `tr|`).
+const SWISSPROT_RELEASES: [&[u8]; 2] = [b"reviewed", b"unreviewed"];
+
+/// The bit of the accession presence of a text Seq-id with a name (0 for any other id): bit 0
+/// (`1`) for a name without an accession, bit 1 (`2`) for a name with an accession. Used by
+/// [`ScopeIndex`] and `SeenIds` to skip opposite-kind name lookups when no record of that kind
+/// exists in the store.
+pub(crate) fn name_kind_bit(id: &ParsedSeqId) -> u8 {
+    match id.textseq() {
+        Some(text) if text.name.is_some() => 1 << u8::from(text.accession.is_some()),
+        _ => 0,
+    }
 }
 
-/// The label of the keys of `name_keys`.
+/// For a text Seq-id with a name, the four keys of [`name_held_keys`] that any record of the same
+/// name and the opposite accession presence (`!accession`) can hold, whatever its release:
+/// `Any`, `Is("reviewed")`, `Is("unreviewed")`, and `SwissprotWithout`. The two ids of two records
+/// that share one have the same name with and without an accession, which LOSAT's checks of two
+/// records of one role refuse (`fasta_reader::believed`, `query_batch::QueryScope`; a query and a
+/// subject, `id_scope`'s `add_record`, by [`weak_keys`]). NCBI's scope finds `gb|AAA00007.1|NAMEA`
+/// by `gb||NAMEA`, though `scope_keys` tells them apart and `gb|AAA00008.1|NAMEA` is another
+/// sequence (probe of the review of DECISIONS 15, 2026-11-02).
+pub(crate) fn name_other_kind_keys(id: &ParsedSeqId) -> Option<[u64; 4]> {
+    let text = id.textseq()?;
+    let mut buf = [0; KEY_PART];
+    let name = part_hasher(NAME_KIND, &upper_part(text.name.as_ref()?, &mut buf));
+    let other = text.accession.is_none();
+    Some([
+        name_kind_key(&name, other, NameRelease::Any),
+        name_kind_key(&name, other, NameRelease::Is(SWISSPROT_RELEASES[0])),
+        name_kind_key(&name, other, NameRelease::Is(SWISSPROT_RELEASES[1])),
+        name_kind_key(&name, other, NameRelease::SwissprotWithout),
+    ])
+}
+
+/// The release of a held name that a finding id asks for ([`name_kind_key`]).
+#[derive(Clone, Copy, Hash)]
+enum NameRelease<'a> {
+    /// Any release other than the two FASTA Swiss-Prot releases, or none outside the Swiss-Prot
+    /// tree.
+    Any,
+    /// This release, as written (NCBI compares it byte for byte).
+    Is(&'a [u8]),
+    /// None, in the Swiss-Prot tree: what the release "reviewed" or "unreviewed" also finds.
+    SwissprotWithout,
+    /// A name with no accession, version or release: what a `pir` or `prf` accession alone finds
+    /// (`eOnlyName`).
+    OnlyName,
+}
+
+/// The label of the keys of a name (`name_kind_key`).
 const NAME_KIND: &[u8] = b"name kind";
 
 /// The label of the keys of `version_keys`.
 const VERSION_KIND: &[u8] = b"version kind";
 
-/// The keys of the part `part` (in upper case) of a text Seq-id under the label `label`
-/// (`NAME_KIND`, `VERSION_KIND`): of its kind `kind`, and of the other kind. The label and the
-/// part are hashed once for both.
-fn part_keys(label: &[u8], part: &[u8], kind: bool) -> (u64, u64) {
-    let mut own = DefaultHasher::new();
-    (label, part).hash(&mut own);
-    let mut other = own.clone();
-    kind.hash(&mut own);
-    (!kind).hash(&mut other);
-    (own.finish(), other.finish())
+/// The hasher of the part `part` (in upper case) of a text Seq-id under the label `label`
+/// (`NAME_KIND`, `VERSION_KIND`), from which `part_key` finishes each key of that part: the label
+/// and the part are hashed once for all of them.
+fn part_hasher(label: &[u8], part: &[u8]) -> DefaultHasher {
+    let mut hasher = DefaultHasher::new();
+    (label, part).hash(&mut hasher);
+    hasher
+}
+
+/// The key of the part of the hasher `part` (`part_hasher`) in the form `form`: its kind of
+/// version (`version_keys`), or its kind of accession and a release (`name_kind_key`).
+fn part_key(part: &DefaultHasher, form: impl Hash) -> u64 {
+    let mut hasher = part.clone();
+    form.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// The key of the name of the hasher `name` (`part_hasher` of the name in upper case under
+/// `NAME_KIND`) of a text Seq-id with or without an accession, as held with the release `release`
+/// ([`name_held_keys`]) or asked for by an id that finds it ([`name_find_keys`]).
+fn name_kind_key(name: &DefaultHasher, accession: bool, release: NameRelease<'_>) -> u64 {
+    part_key(name, (accession, release))
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1355-1393 (`x_FindMatchByName`;
+// the Swiss-Prot tree's `m_Type`, 1736-1739)
+/// Calls `emit` with each key by which an id finds the text Seq-id `id` by its name
+/// ([`name_find_keys`]): one key for standard FASTA ids (`None`, `"reviewed"`, `"unreviewed"`,
+/// or none in the Swiss-Prot tree), two for an ASN.1 id with another release (`Any` and
+/// `Is(release)`), plus `OnlyName` for a name with no accession, version or release.
+fn for_each_name_held_key(id: &ParsedSeqId, mut emit: impl FnMut(u64)) {
+    let Some(text) = id.textseq() else {
+        return;
+    };
+    let Some(name) = &text.name else {
+        return;
+    };
+    let mut buf = [0; KEY_PART];
+    let name = part_hasher(NAME_KIND, &upper_part(name, &mut buf));
+    let accession = text.accession.is_some();
+    match (text.release.as_deref(), id) {
+        (Some(release), _) if SWISSPROT_RELEASES.contains(&release) => {
+            emit(name_kind_key(&name, accession, NameRelease::Is(release)));
+        }
+        (Some(release), _) => {
+            emit(name_kind_key(&name, accession, NameRelease::Any));
+            emit(name_kind_key(&name, accession, NameRelease::Is(release)));
+        }
+        (None, ParsedSeqId::Swissprot(_)) => {
+            emit(name_kind_key(
+                &name,
+                accession,
+                NameRelease::SwissprotWithout,
+            ));
+        }
+        (None, _) => {
+            emit(name_kind_key(&name, accession, NameRelease::Any));
+        }
+    }
+    if !accession && text.version.is_none() && text.release.is_none() {
+        emit(name_kind_key(&name, false, NameRelease::OnlyName));
+    }
+}
+
+/// Adds to `keys` the keys by which an id finds the text Seq-id `id` by its name
+/// ([`for_each_name_held_key`]).
+pub(crate) fn name_held_keys(id: &ParsedSeqId, keys: &mut impl Extend<u64>) {
+    for_each_name_held_key(id, |key| keys.extend([key]));
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1244-1248 and 1355-1393
+/// Adds to `keys` the keys ([`name_held_keys`]) of the text Seq-ids that `id` finds by its name
+/// (`x_FindMatchByName` with `id`): not where both have an accession; without a release, any
+/// release (`Any`, `"reviewed"`, `"unreviewed"`, and `SwissprotWithout`); with a release, that
+/// release, and, for "reviewed" or "unreviewed", none in the Swiss-Prot tree. So
+/// `sp|P01001.1|NAMEA` (FASTA's `sp|` sets "reviewed") finds `sp||NAMEA`, neither `tr||NAMEA`
+/// ("unreviewed") nor `gb||NAMEA`, which `gb|AAA00001.1|NAMEA` finds (probe of line RG-X item
+/// X7-1w, relations R3name, R3rel, R3gb and R3x).
+fn name_find_keys(id: &ParsedSeqId, keys: &mut Vec<u64>) {
+    let Some(text) = id.textseq() else {
+        return;
+    };
+    let Some(name) = &text.name else {
+        return;
+    };
+    let mut buf = [0; KEY_PART];
+    let name = part_hasher(NAME_KIND, &upper_part(name, &mut buf));
+    let kinds: &[bool] = if text.accession.is_some() {
+        &[false]
+    } else {
+        &[false, true]
+    };
+    for &accession in kinds {
+        match text.release.as_deref() {
+            None => {
+                keys.push(name_kind_key(&name, accession, NameRelease::Any));
+                for release in SWISSPROT_RELEASES {
+                    keys.push(name_kind_key(&name, accession, NameRelease::Is(release)));
+                }
+                keys.push(name_kind_key(
+                    &name,
+                    accession,
+                    NameRelease::SwissprotWithout,
+                ));
+            }
+            Some(release) => {
+                keys.push(name_kind_key(&name, accession, NameRelease::Is(release)));
+                if SWISSPROT_RELEASES.contains(&release) {
+                    keys.push(name_kind_key(
+                        &name,
+                        accession,
+                        NameRelease::SwissprotWithout,
+                    ));
+                }
+            }
+        }
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1494-1507
 // `x_FindMatchByAcc` takes every version of an accession without one (and the packed path at
-// 1469-1479 alike), `x_FindMatchByName` with an accession only the name-only ids (1367-1372),
-// and without one any id of that name; for a `pir` or `prf` accession alone (1480-1487 packed),
-// the ids of that name with no accession, version or release (`eOnlyName`, 1385-1390).
+// 1469-1479 alike), `x_FindMatchByName` the names by their accessions and releases
+// (`name_find_keys`); for a `pir` or `prf` accession alone (1480-1487 packed), the ids of that
+// name with no accession, version or release (`eOnlyName`, 1385-1390).
 // NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:2786-2792 (`sp|` and `tr|` set a release)
-/// Adds to `keys` the keys (`version_keys`, `name_keys`) of the text Seq-ids that NCBI's scope
-/// finds by `id` where no sequence it holds has `id` itself (`GetMatchingHandles` with
-/// `eAllowWeakMatch`): for an accession without a version, that accession with one; for a name
-/// with an accession, the name alone; for a name alone, the name with an accession (the
-/// `name_keys` leave out the release that NCBI also compares for a name, so they are a superset);
-/// for a `pir` or `prf` accession alone, that text as the name of an id with nothing else, as
-/// NCBI's `eOnlyName` finds it (not `sp||X`, whose release NCBI's reader sets; line RG-XT probe
-/// x72l). NCBI skips that lookup for an accession that packs when its tree holds an unpacked
-/// accession of the same prefix; the key still finds the name there, so LOSAT refuses where NCBI
-/// writes, never the other way. In any letter case and across the alternatives
-/// (`CSeq_id_Mapper::GetMatchingHandles` asks every text tree). A sequence that holds one of them
-/// has it among its `kind_keys`. NCBI 2.17.0 shows a query read with `-parse_deflines` that has
-/// one for a reported database sequence, and, where it reads the reported sequences one by one
-/// (`PRE_FETCH_SEQS_LIMIT`), another reported sequence read before (probe of line DBID N2c,
-/// `blastdb-ids-20261021/R/weak/p1.out`). Not the other way: `gb|X|` for `gb|X.1|`, `pir|ABCD|`
-/// for `pir||ABCD`.
+/// Adds to `keys` the keys (`version_keys`, [`name_held_keys`]) of the text Seq-ids that NCBI's
+/// scope finds by `id` where no sequence it holds has `id` itself (`GetMatchingHandles` with
+/// `eAllowWeakMatch`): for an accession without a version, that accession with one; for a name,
+/// that name as [`name_find_keys`] takes it (with an accession, a name alone; alone, any other id
+/// of that name; with NCBI's rule of releases); for a `pir` or `prf` accession alone, that text as
+/// the name of an id with nothing else, as NCBI's `eOnlyName` finds it (not `sp||X`, whose release
+/// NCBI's reader sets; line RG-XT probe x72l). NCBI skips that lookup for an accession that packs
+/// when its tree holds an unpacked accession of the same prefix; the key still finds the name
+/// there, so LOSAT refuses where NCBI writes, never the other way. In any letter case and across
+/// the alternatives (`CSeq_id_Mapper::GetMatchingHandles` asks every text tree). A sequence that
+/// holds one of them has it among its `kind_keys`. NCBI 2.17.0 shows a query read with
+/// `-parse_deflines` that has one for a reported database sequence, and, where it reads the
+/// reported sequences one by one (`PRE_FETCH_SEQS_LIMIT`), another reported sequence read before
+/// (probe of line DBID N2c, `blastdb-ids-20261021/R/weak/p1.out`). Not the other way: `gb|X|` for
+/// `gb|X.1|`, `pir|ABCD|` for `pir||ABCD`.
 pub(crate) fn weak_keys(id: &ParsedSeqId, keys: &mut Vec<u64>) {
-    SeqIdKeys::for_weak(id).weak(keys);
+    let Some(text) = id.textseq() else {
+        return;
+    };
+    if text.version.is_none() {
+        keys.extend(version_keys(id).map(|(_, versioned)| versioned));
+    }
+    name_find_keys(id, keys);
+    if let (ParsedSeqId::Pir(_) | ParsedSeqId::Prf(_), Some(accession), None, None, None) =
+        (id, &text.accession, text.version, &text.name, &text.release)
+    {
+        keys.push(name_kind_key(
+            &part_hasher(NAME_KIND, &upper_part(accession, &mut [0; KEY_PART])),
+            false,
+            NameRelease::OnlyName,
+        ));
+    }
+}
+
+/// Calls `emit` with each key of `id` that `weak_keys` gives for the ids that find it.
+fn for_each_kind_key(id: &ParsedSeqId, mut emit: impl FnMut(u64)) {
+    if let Some((own, _)) = version_keys(id) {
+        emit(own);
+    }
+    for_each_name_held_key(id, emit);
 }
 
 /// Adds to `keys` the keys of `id` that `weak_keys` gives for the ids that find it.
-pub(crate) fn kind_keys(id: &ParsedSeqId, keys: &mut Vec<u64>) {
-    SeqIdKeys::of(id).kinds(keys);
-}
-
-/// The keys of the Seq-id `id` by which the scope relates it to the ids of other sequences, each
-/// built once: its `version_keys` and `name_keys`, and from them its `kind_keys` and `weak_keys`
-/// (`id_scope::IdScope::add_record` asks `kinds` and `finds_only_name` of each id it reads, and
-/// `kind_keys` and `weak_keys` ask one each).
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct SeqIdKeys<'i> {
-    id: &'i ParsedSeqId,
-    /// `version_keys(id)`.
-    pub(crate) versions: Option<(u64, u64)>,
-    /// `name_keys(id)`.
-    pub(crate) names: Option<(u64, u64)>,
-}
-
-impl<'i> SeqIdKeys<'i> {
-    /// The keys of `id` for `weak` alone (`weak_keys`): `versions` is left out (`None`) where
-    /// `weak` does not read it, for an id that has a version or is not a text Seq-id.
-    fn for_weak(id: &'i ParsedSeqId) -> Self {
-        let versions = id
-            .textseq()
-            .is_some_and(|text| text.version.is_none())
-            .then(|| version_keys(id))
-            .flatten();
-        Self {
-            id,
-            versions,
-            names: name_keys(id),
-        }
-    }
-
-    /// The keys of `id`.
-    pub(crate) fn of(id: &'i ParsedSeqId) -> Self {
-        Self {
-            id,
-            versions: version_keys(id),
-            names: name_keys(id),
-        }
-    }
-
-    /// Adds to `keys` the `kind_keys` of the id: the own kinds of `versions` and `names`, and
-    /// `only_name`, which it returns.
-    pub(crate) fn kinds(&self, keys: &mut Vec<u64>) -> Option<u64> {
-        keys.extend(self.versions.map(|(own, _)| own));
-        keys.extend(self.names.map(|(own, _)| own));
-        let only_name = self.only_name();
-        keys.extend(only_name);
-        only_name
-    }
-
-    /// Adds to `keys` the `weak_keys` of the id: the other kind of `versions` for an accession
-    /// without a version, the other kind of `names`, and `finds_only_name`.
-    pub(crate) fn weak(&self, keys: &mut Vec<u64>) {
-        if self.id.textseq().is_some_and(|text| text.version.is_none()) {
-            keys.extend(self.versions.map(|(_, versioned)| versioned));
-        }
-        keys.extend(self.names.map(|(_, other)| other));
-        keys.extend(self.finds_only_name());
-    }
-
-    /// For a text Seq-id with a name and nothing else, the key of `kind_keys` by which a `pir` or
-    /// `prf` accession alone finds it (`finds_only_name`).
-    pub(crate) fn only_name(&self) -> Option<u64> {
-        let text = self.id.textseq()?;
-        let (Some(name), None, None, None) =
-            (&text.name, &text.accession, text.version, &text.release)
-        else {
-            return None;
-        };
-        Some(only_name_key(&upper_part(name, &mut [0; KEY_PART])))
-    }
-
-    /// For a `pir` or `prf` Seq-id with an accession alone, the key of `weak_keys` by which it finds
-    /// that text as the name of an id with nothing else (`only_name`).
-    pub(crate) fn finds_only_name(&self) -> Option<u64> {
-        let text = self.id.textseq()?;
-        let (ParsedSeqId::Pir(_) | ParsedSeqId::Prf(_), Some(accession), None, None, None) = (
-            self.id,
-            &text.accession,
-            text.version,
-            &text.name,
-            &text.release,
-        ) else {
-            return None;
-        };
-        Some(only_name_key(&upper_part(accession, &mut [0; KEY_PART])))
-    }
-}
-
-/// The key of the name `name` (in upper case) of a text Seq-id that has nothing else, which a `pir`
-/// or `prf` accession alone finds (`weak_keys`).
-fn only_name_key(name: &[u8]) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    (b"only name", name).hash(&mut hasher);
-    hasher.finish()
+pub(crate) fn kind_keys(id: &ParsedSeqId, keys: &mut impl Extend<u64>) {
+    keys.extend(version_keys(id).map(|(own, _)| own));
+    name_held_keys(id, keys);
 }
 
 /// For a text Seq-id with an accession, the key of its accession with its kind of version (with or
@@ -270,8 +353,15 @@ fn only_name_key(name: &[u8]) -> u64 {
 pub(crate) fn version_keys(id: &ParsedSeqId) -> Option<(u64, u64)> {
     let text = id.textseq()?;
     let mut buf = [0; KEY_PART];
-    let accession = upper_part(text.accession.as_ref()?, &mut buf);
-    Some(part_keys(VERSION_KIND, &accession, text.version.is_some()))
+    let accession = part_hasher(
+        VERSION_KIND,
+        &upper_part(text.accession.as_ref()?, &mut buf),
+    );
+    let versioned = text.version.is_some();
+    Some((
+        part_key(&accession, versioned),
+        part_key(&accession, !versioned),
+    ))
 }
 
 /// One key of `version_keys` of a text Seq-id with an accession: of its own kind of version
@@ -328,20 +418,23 @@ pub(crate) enum Finds {
 /// an earlier record has a key ([`ScopeIndex::holds`]) instead of a set of its own.
 ///
 /// The own and the weak keys share the store: their hash inputs differ from the first word on
-/// (`scope_keys` hashes a slice of 2 to 4 parts; `part_keys` and `only_name_key` a label of 9
-/// or 12 letters first), so an own key finds only own keys and a weak key only weak ones, as
-/// exactly as the 64-bit keys tell ids apart at all (fix 4 of line XT item X7-2a-1: one table a
-/// scope instead of two). Each key is in one of two parts: those added since the store was last
-/// settled (`open`, which a reader asks while it adds a batch), and those before, sorted with what
-/// each holds in `width` bytes (`sorted`, `held`), which take ~10 bytes a key where a hash table
-/// takes 17-39 (review 2 of line XT item X7-2a-1, S1: a scope of 100,000 `-parse_deflines` queries
-/// kept 6.8 MB more than a set of the keys alone).
+/// (`scope_keys` hashes a slice of 2 to 4 parts; `part_key` a label of 9 or 12 letters first), so
+/// an own key finds only own keys and a weak key only weak ones, as exactly as the 64-bit keys
+/// tell ids apart at all (fix 4 of line XT item X7-2a-1: one table a scope instead of two). Each
+/// key is in one of two parts: those added since the store was last settled (`open`, which a
+/// reader asks while it adds a batch), and those before, sorted with what each holds in `width`
+/// bytes (`sorted`, `held`), which take ~10 bytes a key where a hash table takes 17-39 (review 2
+/// of line XT item X7-2a-1, S1: a scope of 100,000 `-parse_deflines` queries kept 6.8 MB more than
+/// a set of the keys alone).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ScopeIndex {
-    open: HashMap<u64, Held>,
+    open: FxHashMap<u64, Held>,
     sorted: Box<[u64]>,
     held: Box<[u8]>,
-    width: usize,
+    width: u8,
+    /// Bit 0: a Bioseq with a name and no accession was added; bit 1: with a name and an
+    /// accession (`name_kind_bit`).
+    name_kinds: u8,
 }
 
 /// What [`ScopeIndex`] holds for a key: the number of the first Bioseq with it, shifted left by
@@ -363,8 +456,9 @@ impl ScopeIndex {
     }
 
     fn held_at(&self, at: usize) -> Held {
+        let width = usize::from(self.width);
         let mut bytes = [0; 8];
-        bytes[..self.width].copy_from_slice(&self.held[at * self.width..][..self.width]);
+        bytes[..width].copy_from_slice(&self.held[at * width..][..width]);
         Held::from_le_bytes(bytes)
     }
 
@@ -380,8 +474,9 @@ impl ScopeIndex {
         };
         if let Ok(at) = self.sorted.binary_search(&key) {
             // The low bit of a held number that fits the width fits it too.
+            let width = usize::from(self.width);
             let joined = joined(self.held_at(at)).to_le_bytes();
-            self.held[at * self.width..][..self.width].copy_from_slice(&joined[..self.width]);
+            self.held[at * width..][..width].copy_from_slice(&joined[..width]);
             return;
         }
         self.open
@@ -412,9 +507,11 @@ impl ScopeIndex {
         let mut added: Vec<(u64, Held)> = std::mem::take(&mut self.open).into_iter().collect();
         added.sort_unstable_by_key(|&(key, _)| key);
         let most = added.iter().map(|&(_, held)| held).max().unwrap_or(0);
-        let width = self
-            .width
-            .max((Held::BITS - most.leading_zeros()).div_ceil(8).max(1) as usize);
+        let width_u8 = self.width.max(
+            u8::try_from((Held::BITS - most.leading_zeros()).div_ceil(8).max(1))
+                .expect("a u64 byte width fits in u8"),
+        );
+        let width = usize::from(width_u8);
         let len = self.sorted.len() + added.len();
         let (mut sorted, mut held) = (Vec::with_capacity(len), Vec::with_capacity(len * width));
         let mut put = |key: u64, value: Held| {
@@ -434,7 +531,7 @@ impl ScopeIndex {
         }
         self.sorted = sorted.into_boxed_slice();
         self.held = held.into_boxed_slice();
-        self.width = width;
+        self.width = width_u8;
     }
 
     /// The bytes that the keys take apart from the struct (a hash table's bucket: a key, a held
@@ -486,11 +583,8 @@ impl ScopeIndex {
         for &key in own {
             self.insert(key, held_by(item));
         }
-        let mut weak = Vec::new();
-        kind_keys(id, &mut weak);
-        for key in weak {
-            self.insert(key, held_by(item));
-        }
+        self.name_kinds |= name_kind_bit(id);
+        for_each_kind_key(id, |key| self.insert(key, held_by(item)));
     }
 
     /// Whether a Bioseq has the key `key`, own or weak (`defline_set::scope_keys`,
@@ -498,6 +592,16 @@ impl ScopeIndex {
     /// records before (`believed::duplicate_id`, `query_batch::QueryScope`).
     pub(crate) fn holds(&self, key: u64) -> bool {
         self.get(key).is_some()
+    }
+
+    /// Whether a Bioseq in the scope has the same name as `id` with the opposite accession
+    /// presence (`!accession`), whatever its release.
+    pub(crate) fn holds_other_name_kind(&self, id: &ParsedSeqId) -> bool {
+        let bit = name_kind_bit(id);
+        if bit == 0 || self.name_kinds & (bit ^ 0b11) == 0 {
+            return false;
+        }
+        name_other_kind_keys(id).is_some_and(|keys| keys.iter().any(|&key| self.holds(key)))
     }
 
     /// The first Bioseq with the own key `key` (`defline_set::scope_keys`), by which NCBI's reader
@@ -536,6 +640,7 @@ impl ScopeIndex {
     /// Adds the Bioseqs of `other`, each numbered `offset` after its number there (`offset` not
     /// below a Bioseq of this data source).
     fn extend(&mut self, other: &ScopeIndex, offset: usize) {
+        self.name_kinds |= other.name_kinds;
         for (key, held) in other.entries() {
             self.insert(key, held + held_by(offset));
         }
@@ -556,6 +661,261 @@ pub(crate) fn scope_finds(held: &ParsedSeqId, id: &ParsedSeqId) -> bool {
     kind_keys(held, &mut held_keys);
     weak_keys(id, &mut id_keys);
     held_keys.iter().any(|key| id_keys.contains(key))
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:3268-3330
+/// The `(accession, version, name, release)` field-presence combinations of
+/// `CSeq_id::GetMatchingTextseqIds` for a Textseq-id whose fields have presence `(a, v, n, r)`.
+fn matching_textseq_forms(
+    (a, v, n, r): (bool, bool, bool, bool),
+    mut emit: impl FnMut(bool, bool, bool, bool),
+) {
+    if a && (v || n || r) {
+        emit(true, false, false, false);
+        if v && (n || r) {
+            emit(true, true, false, false);
+        }
+        if n {
+            emit(false, false, true, false);
+            if v || r {
+                if r {
+                    emit(false, false, true, true);
+                }
+                emit(true, false, true, false);
+                if v && r {
+                    emit(true, true, true, false);
+                    emit(true, false, true, true);
+                }
+            }
+        }
+    } else if n && (v || r) {
+        emit(false, false, true, false);
+        if v && r {
+            emit(false, false, true, true);
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:3268-3388
+// NCBI reference (598d8ae6): c++/src/objects/general/Object_id.cpp:67-90
+// NCBI reference (598d8ae6): c++/src/objects/general/Dbtag.cpp:166-173
+/// `CSeq_id::GetMatchingIds`: the less specific ids that `id` also stands for. A Textseq-id with
+/// an accession and a version, name or release gives its accession alone; with a version and a
+/// name or release, also its accession and version; with a name, the name alone, and where it has
+/// a version or release, the name with its release (if it has one) and the accession with the
+/// name; with both a version and a release, also the accession and version with the name and the
+/// accession with the name and release. A Textseq-id with no accession but a name and a version or
+/// release gives the name alone and, with both, the name with its release. All keep `id`'s
+/// alternative (`sp||N` gives no `gb` id, and `tr||N`, with the release "unreviewed", gives
+/// `sp||N` without a release, not `sp||N` with "reviewed"). A PDB id with a release date gives it
+/// without one; a local id or a `general` id's tag, an integer as its decimal string and a string
+/// that `NStr::StringToNonNegativeInt` reads as more than 0, without a first `0` or `+`, as that
+/// integer (the database of a `general` id is kept as written). The other alternatives give none.
+pub(crate) fn matching_ids(id: &ParsedSeqId) -> Vec<ParsedSeqId> {
+    let mut matches = Vec::new();
+    if let Some(text) = id.textseq() {
+        let keep = |on: bool, value: &Option<Vec<u8>>| if on { value.clone() } else { None };
+        let forms = (
+            text.accession.is_some(),
+            text.version.is_some(),
+            text.name.is_some(),
+            text.release.is_some(),
+        );
+        matching_textseq_forms(forms, |accession, version, name, release| {
+            let mut matching = id.clone();
+            *matching.textseq_mut().expect("a Textseq-id") = TextseqId {
+                accession: keep(accession, &text.accession),
+                version: if version { text.version } else { None },
+                name: keep(name, &text.name),
+                release: keep(release, &text.release),
+            };
+            matches.push(matching);
+        });
+        return matches;
+    }
+    match id {
+        ParsedSeqId::Pdb(pdb) if pdb.rel.is_some() => {
+            matches.push(ParsedSeqId::Pdb(PdbSeqId {
+                rel: None,
+                ..pdb.clone()
+            }));
+        }
+        ParsedSeqId::General(dbtag) => {
+            if let Some(tag) = matching_object_id(&dbtag.tag) {
+                matches.push(ParsedSeqId::General(Dbtag {
+                    db: dbtag.db.clone(),
+                    tag,
+                }));
+            }
+        }
+        ParsedSeqId::Local(tag) => {
+            if let Some(tag) = matching_object_id(tag) {
+                matches.push(ParsedSeqId::Local(tag));
+            }
+        }
+        _ => {}
+    }
+    matches
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/general/Object_id.cpp:67-90
+/// `CObject_id::SetAsMatchingTo`: an integer's decimal string; a string's integer where
+/// `NStr::StringToNonNegativeInt` reads more than 0 and the string starts with neither `0` nor `+`.
+fn matching_object_id(tag: &ObjectId) -> Option<ObjectId> {
+    match tag {
+        ObjectId::Id(id) => Some(ObjectId::Str(id.to_string().into_bytes())),
+        ObjectId::Str(text) => {
+            let id = crate::ncbi_str::string_to_non_negative_int(text);
+            (id > 0 && !matches!(text[0], b'0' | b'+')).then_some(ObjectId::Id(id))
+        }
+    }
+}
+
+/// The 64-bit hash of a `mask_handle_key` byte slice for [`MapperHandleHashes`].
+fn hash_handle_bytes(bytes: &[u8]) -> u64 {
+    let mut hasher = FxHasher::default();
+    hasher.write(bytes);
+    hasher.finish()
+}
+
+/// The handle hash of `id` and the handle hashes of its [`matching_ids`] (at most 7 for any
+/// Seq-id), computed on the stack without per-id heap allocations for
+/// `report::serial::seqalign::subject_remap_stop`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct MapperHandleHashes {
+    own: u64,
+    matching: [u64; 7],
+    matching_len: u8,
+}
+
+impl MapperHandleHashes {
+    fn matching(&self) -> &[u64] {
+        &self.matching[..usize::from(self.matching_len)]
+    }
+
+    fn push(&mut self, hash: u64) {
+        let idx = usize::from(self.matching_len);
+        self.matching[idx] = hash;
+        self.matching_len += 1;
+    }
+
+    /// Sound handle-hash prefilter for [`mapper_synonyms`]: any pair `(a, b)` with
+    /// `mapper_synonyms(a, b)` is guaranteed to pass `may_match`, and every flagged pair is
+    /// confirmed by exact [`mapper_synonyms`].
+    pub(crate) fn may_match(&self, other: &Self) -> bool {
+        self.own == other.own
+            || other.matching().contains(&self.own)
+            || self.matching().contains(&other.own)
+    }
+}
+
+/// Computes `id`'s own `CSeq_id_Handle` hash and the handle hashes of its [`matching_ids`], using
+/// the same rules as [`mapper_synonyms`] without allocating `ParsedSeqId` or `Vec<u8>` copies.
+pub(crate) fn mapper_handle_hashes(id: &ParsedSeqId) -> Option<MapperHandleHashes> {
+    let own = with_handle_key(id, hash_handle_bytes)?;
+    let mut out = MapperHandleHashes {
+        own,
+        matching: [0; 7],
+        matching_len: 0,
+    };
+    if let Some(text) = id.textseq() {
+        let forms = (
+            text.accession.is_some(),
+            text.version.is_some(),
+            text.name.is_some(),
+            text.release.is_some(),
+        );
+        matching_textseq_forms(forms, |a, v, n, r| {
+            if let Some(hash) = with_textseq_handle_key(
+                id,
+                a.then_some(text.accession.as_deref()).flatten(),
+                v.then_some(text.version).flatten(),
+                n.then_some(text.name.as_deref()).flatten(),
+                r.then_some(text.release.as_deref()).flatten(),
+                hash_handle_bytes,
+            ) {
+                out.push(hash);
+            }
+        });
+        return Some(out);
+    }
+    let push_matching_object =
+        |out: &mut MapperHandleHashes, db: Option<&[u8]>, tag: &ObjectId| match tag {
+            ObjectId::Id(n) => {
+                use std::io::Write;
+                let mut buf = [0u8; 16];
+                let mut cur: &mut [u8] = &mut buf;
+                write!(cur, "{n}").expect("i32 decimal fits in 16 bytes");
+                let rem = cur.len();
+                let len = buf.len() - rem;
+                out.push(with_object_handle_key(
+                    id,
+                    db,
+                    ObjectTagRef::Str(&buf[..len]),
+                    hash_handle_bytes,
+                ));
+            }
+            ObjectId::Str(text) => {
+                let n = crate::ncbi_str::string_to_non_negative_int(text);
+                if n > 0 && !matches!(text[0], b'0' | b'+') {
+                    out.push(with_object_handle_key(
+                        id,
+                        db,
+                        ObjectTagRef::Id(n),
+                        hash_handle_bytes,
+                    ));
+                }
+            }
+        };
+    match id {
+        ParsedSeqId::Pdb(pdb) if pdb.rel.is_some() => {
+            let without_rel = ParsedSeqId::Pdb(PdbSeqId {
+                rel: None,
+                ..pdb.clone()
+            });
+            if let Some(hash) = with_handle_key(&without_rel, hash_handle_bytes) {
+                out.push(hash);
+            }
+        }
+        ParsedSeqId::General(dbtag) => {
+            push_matching_object(&mut out, Some(&dbtag.db), &dbtag.tag);
+        }
+        ParsedSeqId::Local(tag) => {
+            push_matching_object(&mut out, None, tag);
+        }
+        _ => {}
+    }
+    Some(out)
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_loc_mapper_base.cpp:2259-2280
+// NCBI reference (598d8ae6): c++/include/objects/seq/seq_loc_mapper_base.hpp:1295-1303
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_align_mapper_base.cpp:466-492
+/// Whether a `CSeq_loc_Mapper_Base` with no scope (no other synonyms) that maps the location of
+/// the sequence `b` takes the other row `a` of an alignment it maps for `b`'s sequence, one
+/// `CSeq_id_Handle` ([`super::mask_handle::mask_handle_key`]) standing for the other:
+/// `CollectSynonyms` gives `b`'s handle and those of its [`matching_ids`] to `b`, so `a` is `b`
+/// where `a`'s handle is among them; else `a` gets its own handle and those of its matching ids,
+/// even where `b` had one of them, so `b` is `a` where `b`'s handle is one of `a`'s matching ids.
+/// Symmetric. So `ref|NP_1|` and `ref|NP_1.1|`, `emb|AB000005|` and `gb|AB000005.1|` (an accession
+/// alone that packs is one handle in GenBank, EMBL and DDBJ), `sp||N` and `sp|P1.1|N` are one;
+/// `tr||N` and `sp||N` (the releases "unreviewed" and "reviewed", whose matching ids meet only in
+/// `sp||N` without a release), `sp|P1|` and `sp|P1.1|` (FASTA's `sp|` sets the release, which the
+/// matching accession drops) and `gb|X1.1|` and `tpg|X1.1|` (two trees) are not, though
+/// `CSeq_id::Match` takes each pair for one. A `giim` id is not taken for another here; none
+/// reaches this: a record with one is refused when it is read
+/// (`blastinput::fasta_reader::believed::refused_id`).
+pub(crate) fn mapper_synonyms(a: &ParsedSeqId, b: &ParsedSeqId) -> bool {
+    let handle = |id: &ParsedSeqId| mask_handle_key(id).ok().flatten();
+    let (Some(a_handle), Some(b_handle)) = (handle(a), handle(b)) else {
+        return false;
+    };
+    let among = |id: &ParsedSeqId, wanted: &[u8]| {
+        matching_ids(id)
+            .iter()
+            .any(|matching| handle(matching).as_deref() == Some(wanted))
+    };
+    a_handle == b_handle || among(b, &a_handle) || among(a, &b_handle)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395 (the reader
@@ -759,6 +1119,12 @@ impl QueryIndex {
         self.shown.holds(key)
     }
 
+    /// Whether a query has the same name as `id` with the opposite accession presence
+    /// ([`ScopeIndex::holds_other_name_kind`]).
+    pub(crate) fn holds_other_name_kind(&self, id: &ParsedSeqId) -> bool {
+        self.shown.holds_other_name_kind(id)
+    }
+
     /// The first query with the own key `key` ([`ScopeIndex::first_holder`]).
     pub(crate) fn first_holder(&self, key: u64) -> Option<usize> {
         self.shown.first_holder(key)
@@ -802,13 +1168,13 @@ impl QueryIndex {
     /// Whether the scope surely finds a query for a reported sequence with the keys `keys` by its
     /// Seq-align id: a query of these by an id that it takes for the reported one, not a later
     /// batch's ([`Found::Later`]: at a batch's prefetch NCBI's scope does not hold it yet; review 2
-    /// of line XT item X7-2a-1, N1). A weak
-    /// find is not sure: the weak keys are a superset of NCBI's weak match ([`weak_keys`]: the
-    /// release of a name, the lookup that NCBI skips for an accession that packs), so the readers
-    /// that act on the answer instead of refusing ask this one: a subject that NCBI's prefetch
-    /// then neither looks up nor loads (`ParsedSubject::hidden_by_query`,
-    /// `common::database::batch_prefetch_reading`; review 1 of line XT item X7-2a-1, B1:
-    /// `sp|P0C000|NAMEA_HUMAN` does not find a query `gb||NAMEA_HUMAN`, whose id has no release).
+    /// of line XT item X7-2a-1, N1). A weak find is not sure: the weak keys are a superset of
+    /// NCBI's weak match where NCBI skips the lookup for an accession that packs
+    /// ([`weak_keys`]; its release rule is NCBI's: `sp|P0C000|NAMEA_HUMAN` finds no query
+    /// `gb||NAMEA_HUMAN`, whose id has no release), so the readers that act on the answer instead
+    /// of refusing ask this one: a subject that NCBI's prefetch then neither looks up nor loads
+    /// (`ParsedSubject::hidden_by_query`, `common::database::batch_prefetch_reading`; review 1 of
+    /// line XT item X7-2a-1, B1).
     pub(crate) fn surely_finds(&self, keys: &ReportedKeys) -> bool {
         matches!(
             self.found(keys),

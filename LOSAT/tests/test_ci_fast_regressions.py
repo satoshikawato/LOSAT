@@ -1442,11 +1442,17 @@ class XincludeFixtureTests(unittest.TestCase):
             directory = Path(tmp)
             big = b"x" * (xinclude.FREEZE_LIMIT + 1)
             for name, data in (("r.pssm", b"ascii"), ("r.asn.2", b"two"), ("r.asn.1", big), ("r.asn", b"asn"),
-                               ("other", b"")):
+                               ("other", b""), ("r.report_2.json", b"j2"), ("r.report", b"master"),
+                               ("r.report_1.json", b"j1"), ("r.report_1.txt", b"")):
                 (directory / name).write_bytes(data)
             files, stray = xinclude.pssm_files(directory, "r")
-            self.assertEqual([name for name, _ in files], ["r.asn", "r.asn.1", "r.asn.2", "r.pssm"])
-            self.assertEqual(stray, ["other"])
+            self.assertEqual([name for name, _ in files], ["r.asn", "r.asn.1", "r.asn.2", "r.pssm", "r.report",
+                                                           "r.report_1.json", "r.report_2.json"])
+            self.assertEqual(stray, ["other", "r.report_1.txt"])
+            (directory / "r.report_1.txt").unlink()
+            for name in ("r.report", "r.report_1.json", "r.report_2.json"):
+                (directory / name).unlink()
+            files, stray = xinclude.pssm_files(directory, "r")
             result = xinclude.PssmResult(None, files)
             cell = xinclude.pssm_cell(files, "r", xinclude.PSSM_BOTH)
             self.assertTrue(cell.startswith(f".asn={xinclude.sha256(b'asn')}:3,"), cell)

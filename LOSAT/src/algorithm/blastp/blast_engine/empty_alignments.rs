@@ -157,8 +157,8 @@ pub(super) fn write_exception_prolog(
 /// `-ungapped` search whose final hit lists show an HSP of length 0 where NCBI's merge of the
 /// section frees a segment that it still reads (`pairwise::blastp_section_frees`), unless the
 /// search ends with `subject_start_exception` first. `rows_of` makes the rows of a window of
-/// queries (only those of a query with such an HSP are made); `joins` tells the copies of one
-/// database record shown in one hit.
+/// queries (only those of a query with such an HSP are made); `parsed` holds the subjects with
+/// parsed Seq-ids by subject index, whose hits join as the report's.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn refuse_merge_frees(
     view: PairwiseView,
@@ -168,7 +168,7 @@ pub(super) fn refuse_merge_frees(
     pairwise_hits: Option<&[PairwiseHit]>,
     rows_of: &impl Fn(Range<usize>) -> Result<Vec<PairwiseHit>>,
     subject_titles: &[Arc<[u8]>],
-    joins: &impl Fn(u32, u32) -> bool,
+    parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     throws_first: bool,
 ) -> Result<()> {
     if throws_first || view == PairwiseView::Pairwise {
@@ -190,7 +190,7 @@ pub(super) fn refuse_merge_frees(
             q_idx,
             &rows,
             subject_titles,
-            joins,
+            parsed,
         )? {
             anyhow::bail!(UNPORTED_ANCHORED_FREE);
         }

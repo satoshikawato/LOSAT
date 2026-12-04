@@ -39,6 +39,7 @@ use crate::algorithm::blastp::hsp::{collect_hits_and_methods_from_hit_lists, Bla
 use crate::algorithm::blastp::seqalign::EngineCounts;
 use crate::algorithm::common::database::BatchPrefetch;
 use crate::algorithm::psiblast::pssm::PssmFiles;
+use crate::algorithm::psiblast::rounds::searched_letters;
 use crate::api::local_blast::ReportOutputs;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::seq_range::RangedBatch;
@@ -66,6 +67,9 @@ pub(super) struct ReportPrep<'a, 'o> {
     pub(super) database: Option<&'a database::BlastpDatabase>,
     pub(super) listed_titles: &'a Option<database::ListedTitles<'a>>,
     pub(super) subject_records: &'a [FastaRecord],
+    /// The `-subject` records whose ids `-parse_deflines` read, by subject index
+    /// (`db_subject::parsed_records`; empty for a database search and without them).
+    pub(super) records_parsed: &'a [Option<Arc<crate::report::db_subject::ParsedSubject>>],
     pub(super) subject_titles: &'a [Arc<[u8]>],
     pub(super) format_plans: &'a [BlastpReport],
     pub(super) hit_lists: &'a [Option<BlastpHitList>],
@@ -305,8 +309,9 @@ pub(super) fn query_warning_lines(
         .iter()
         .enumerate()
         .map(|(q_idx, record)| {
+            // A deltablast round searched the query of its PSSM's Bioseq (`searched_letters`).
             let mut messages = crate::report::query_warnings::query_messages(
-                record.seq(),
+                searched_letters(reports.psi_round, record.seq()),
                 query_valid[q_idx],
                 reports.x_queries_before + q_idx < reports.identity_warned,
                 filtered_empty && !query_batch_skipped[q_idx],
@@ -381,7 +386,7 @@ pub(super) fn phi_query_messages(
             // PHI-BLAST's score block is the pattern table's: no query's letters are checked for
             // Karlin-Altschul parameters (`psiblast_stop_at_invalid_query`).
             let mut messages = crate::report::query_warnings::query_messages(
-                record.seq(),
+                searched_letters(reports.psi_round, record.seq()),
                 true,
                 reports.x_queries_before + q_idx < reports.identity_warned,
                 filtered_empty && !query_batch_skipped[q_idx],
@@ -1356,7 +1361,14 @@ pub(super) fn prefetch_reported_subjects(
                 .title_posts(
                     database,
                     hit_lists,
-                    query_batches.iter().map(|batch| &batch.searched),
+                    query_batches.iter().map(|batch| {
+                        (
+                            &batch.searched,
+                            batch_prefetch
+                                .report_read(batch.searched.start, ranges.x_ordinal_base)
+                                .batch,
+                        )
+                    }),
                     prefetched,
                 )?
                 .into_iter()
@@ -1442,6 +1454,7 @@ pub(super) fn refuse_unreportable(
         listed_titles,
         subject_records,
         subject_titles,
+        records_parsed,
         format_plans,
         hit_lists,
         pairwise_hits,
@@ -1463,13 +1476,15 @@ pub(super) fn refuse_unreportable(
         }
         _ => None,
     });
+    // The subjects with parsed Seq-ids by subject index, whose hits the reports join
+    // (`db_subject::rank_joins_in_hit`): the database's, else the `-subject` records'.
+    let parsed = listed_titles
+        .as_ref()
+        .map_or(records_parsed, |titles| titles.parsed.as_slice());
     // Outfmt 1 to 4 of an `-ungapped` search that shows an HSP of length 0: the merge of NCBI's
     // query-anchored section can crash on it (`empty_alignments::refuse_merge_frees`), unless
     // the search ends with an exception first (`-subject`'s mapper).
     if let Some(view) = anchored_view {
-        let parsed = listed_titles
-            .as_ref()
-            .map_or(&[][..], |titles| titles.parsed.as_slice());
         super::empty_alignments::refuse_merge_frees(
             view,
             args.sort,
@@ -1478,13 +1493,7 @@ pub(super) fn refuse_unreportable(
             pairwise_hits.as_deref().map(Vec::as_slice),
             rows_of,
             subject_titles,
-            &|previous, s_idx| {
-                crate::report::db_subject::rank_joins_as_copy(
-                    parsed,
-                    previous as usize,
-                    s_idx as usize,
-                )
-            },
+            parsed,
             super::empty_alignments::subject_start_exception(
                 hit_lists,
                 ranges.subject_placements,
@@ -1509,6 +1518,7 @@ pub(super) fn refuse_unreportable(
                 q_idx,
                 &rows,
                 subject_titles,
+                parsed,
                 |s_idx| {
                     subject_records.get(s_idx as usize).is_some_and(|subject| {
                         crate::report::query_anchored::subject_is_query_record(record, subject)
@@ -1537,6 +1547,9 @@ pub(super) fn refuse_unreportable(
             _ => None,
         })
         .collect();
+    let listed_parsed = listed_titles
+        .as_ref()
+        .map_or(&[][..], |titles| titles.parsed.as_slice());
     let described = |q_idx: usize, anchored: bool| -> Result<Vec<u32>> {
         let rows = query_rows(pairwise_hits, rows_of, q_idx)?;
         let mut described: Vec<u32> = Vec::new();
@@ -1545,7 +1558,7 @@ pub(super) fn refuse_unreportable(
                 continue;
             }
             for s_idx in
-                described_subjects(view, args, &rows, listed_titles, psi_found_before, q_idx)
+                described_subjects(view, args, &rows, listed_parsed, psi_found_before, q_idx)
             {
                 if !described.contains(&s_idx) {
                     described.push(s_idx);
@@ -2206,19 +2219,17 @@ pub(super) fn query_rows<'r>(
 /// The subjects whose description lines the report of query `q_idx` shows in the pairwise view
 /// `view`, by rank: `pairwise::blastp_described_subjects` of the rows `rows` that the reports read
 /// (`query_rows`), sorted by the view's `-sorthits` (none in psiblast and rpsblast), with the
-/// copies of a database record joined (`listed_titles`) and, in psiblast's round after the first,
-/// the lines of its two-part table (`psi_found_before`, `psiblast_round`).
+/// subjects shown in one hit joined (`parsed`, the subjects with parsed Seq-ids:
+/// `db_subject::joins_in_hit`) and, in psiblast's round after the first, the lines of its two-part
+/// table (`psi_found_before`, `psiblast_round`).
 pub(super) fn described_subjects(
     view: crate::report::pairwise::PairwiseView,
     args: &ResolvedBlastpArgs,
     rows: &[PairwiseHit],
-    listed_titles: &Option<database::ListedTitles<'_>>,
+    parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     psi_found_before: &Option<psi_round::FoundBefore>,
     q_idx: usize,
 ) -> Vec<u32> {
-    let parsed = listed_titles
-        .as_ref()
-        .map_or(&[][..], |titles| titles.parsed.as_slice());
     crate::report::pairwise::blastp_described_subjects(
         view.report_sort(args.sort),
         psi_found_before
@@ -2228,7 +2239,7 @@ pub(super) fn described_subjects(
         q_idx,
         rows,
         |previous, s_idx| {
-            crate::report::db_subject::rank_joins_as_copy(parsed, previous as usize, s_idx as usize)
+            crate::report::db_subject::rank_joins_in_hit(parsed, previous as usize, s_idx as usize)
         },
     )
 }
@@ -2241,7 +2252,7 @@ pub(super) fn described_in<'r>(
     args: &'r ResolvedBlastpArgs,
     pairwise_hits: &'r Option<Arc<Vec<PairwiseHit>>>,
     rows_of: &'r impl Fn(Range<usize>) -> Result<Vec<PairwiseHit>>,
-    listed_titles: &'r Option<database::ListedTitles<'r>>,
+    parsed: &'r [Option<Arc<crate::report::db_subject::ParsedSubject>>],
     psi_found_before: &'r Option<psi_round::FoundBefore>,
 ) -> impl Fn(usize) -> Result<Vec<u32>> + 'r {
     move |q_idx| {
@@ -2250,7 +2261,7 @@ pub(super) fn described_in<'r>(
             view,
             args,
             &rows,
-            listed_titles,
+            parsed,
             psi_found_before,
             q_idx,
         ))

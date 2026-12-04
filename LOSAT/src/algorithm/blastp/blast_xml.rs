@@ -409,7 +409,7 @@ fn write_documents<W: StructuredXml>(
             };
             let lists =
                 &hit_list.hsplist_array[..hit_list.hsplist_count.min(hit_list.hsplist_array.len())];
-            // A copy of one record that follows another is shown in its `Hit`.
+            // A subject that follows another whose `Hit` shows it (`XmlSubjects::joins`).
             let ranges = hit_ranges(
                 lists,
                 |hsp_list| hsp_list.hsps.first().map(|hsp| hsp.s_idx as usize),
@@ -467,6 +467,7 @@ fn write_documents<W: StructuredXml>(
                             hit_to: s_end as i32,
                             query_frame: 0,
                             hit_frame: 0,
+                            framed: [false, false],
                             qrow: qrow.as_bytes(),
                             srow: srow.as_bytes(),
                             ops: hsp.gap_info.as_deref(),

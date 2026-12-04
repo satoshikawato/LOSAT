@@ -251,7 +251,8 @@ export interface ToolRunStore {
   openToolRun(runId: string): Promise<void>;
   /**
    * Runs a command of staged tool run `runId` (ToolStorageSink), after the run's earlier commands, and answers it; a run that
-   * is not staged answers with an error.
+   * is not staged answers with an error. The command's `bytes` are the gateway's from the call on: the Data worker's client
+   * moves their buffer to the worker (infra/data-worker/rpc.ts).
    */
   toolOutput(runId: string, command: ToolOutputCommand): Promise<ToolOutputReply>;
   /** Reads bytes `[start, end)` of a sealed output (`'stdout'`, `'stderr'`, or `'file:N'`) of a tool run. */

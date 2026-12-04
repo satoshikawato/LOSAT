@@ -7151,6 +7151,13 @@ pub enum RecordLookups {
     /// prefetch fails, read the batch's records with hits one by one: a family of records shows
     /// the one that the scope finds first.
     PrefetchOff,
+    /// `PrefetchOff` of a pairwise report (outfmt 0 to 4) that sorts its hits (`-sorthits` 1 to
+    /// 4, `hit_sort::ReportSort`): NCBI reads a batch's records in the sorted order (probes of
+    /// line DBID item s7wk-dl fix 1, `blastdb-ids-20261021/R/ad72/s7dl/fix1b/p/`: b1s3, whose
+    /// sort puts `pir||ABCD` before `pir|ABCD|`, shows the one for the other; b2s3, the other way
+    /// round, NCBI's bytes), which LOSAT's refusals do not take: the batch's records are refused
+    /// where one finds another either way (`refuse_batch_reads`).
+    PrefetchOffSorted,
 }
 
 impl RecordLookups {
@@ -7164,10 +7171,14 @@ impl RecordLookups {
     /// table of fields that read them, `report::tabular::reads_subject`), but outfmt 18, whose
     /// report of the subjects' taxids shows NCBI's bytes there (line DBID item S7,
     /// `blastdb-ids-20261021/R/ad63/s7wk/p1/`, o18pf); `None` for the others and for a `format`
-    /// of `None` (an outfmt that NCBI's reading refuses, which writes no report).
+    /// of `None` (an outfmt that NCBI's reading refuses, which writes no report). A pairwise
+    /// report (outfmt 0 to 4) whose program's formatter sorts its hits (`sort`, the program's
+    /// `ReportSort`, none for psiblast's and deltablast's) reads them in that order
+    /// (`RecordLookups::PrefetchOffSorted`).
     pub fn of(
         format: Option<crate::blastinput::app::ReportFormat>,
         spec: Option<&crate::report::tabular::TabularSpec>,
+        sort: crate::report::hit_sort::ReportSort,
         program: crate::blastinput::app::Program,
     ) -> Option<Self> {
         use crate::blastinput::app::ReportFormat;
@@ -7179,6 +7190,13 @@ impl RecordLookups {
                 | ReportFormat::AsnBinary
                 | ReportFormat::JsonSeqalign,
             ) => None,
+            Some(
+                ReportFormat::Pairwise
+                | ReportFormat::QueryAnchoredIdentities
+                | ReportFormat::QueryAnchoredNoIdentities
+                | ReportFormat::FlatQueryAnchoredIdentities
+                | ReportFormat::FlatQueryAnchoredNoIdentities,
+            ) if sort.hits.is_some_and(|hits| hits > 0) => Some(RecordLookups::PrefetchOffSorted),
             Some(_) if crate::report::tabular::reads_subject(spec, program) => {
                 Some(RecordLookups::PrefetchOff)
             }
@@ -7333,7 +7351,7 @@ where
         reads.clear();
         reads.extend(batch);
         if one_by_one {
-            refuse_batch_reads(records, &held, (&reads, lookups.is_some()), &pssm, program)?;
+            refuse_batch_reads(records, &held, (&reads, lookups), &pssm, program)?;
         }
         held.add(records, reads.iter().chain(&pssm).copied());
     }
@@ -7344,7 +7362,8 @@ where
 // `refuse_weak_reads`)
 /// LOSAT's refusal of the reads of one query batch that reads its records one by one, in NCBI's
 /// order: its reports' (`reports.0`, in the Seq-aligns' order; refused where `reports.1`, the
-/// format's lookups, says that its reports show them), then its PSSM's (`pssm`, in their order),
+/// format's lookups, says that its reports show them; in either order where the reports sort the
+/// hits, `RecordLookups::PrefetchOffSorted`: each is held before any is read), then its PSSM's (`pssm`, in their order),
 /// each against the records that NCBI's scope holds before it (`held`, those of the earlier calls
 /// and batches, and the batch's reads before it that found none): a read of a record that the
 /// scope does not hold that finds a held record weakly (`seqid::relation::weak_keys` of its ids
@@ -7358,14 +7377,25 @@ where
 fn refuse_batch_reads(
     records: &[Option<&crate::blastinput::fasta_reader::believed::BelievedIds>],
     held: &HeldBefore<'_>,
-    reports: (&[usize], bool),
+    reports: (&[usize], Option<RecordLookups>),
     pssm: &[usize],
     program: &str,
 ) -> anyhow::Result<()> {
     // The records that the reads hold, after those held before them.
     let mut scope = HeldKinds::default();
     let mut holds = std::collections::HashSet::new();
-    let (reports, shown) = reports;
+    let (reports, lookups) = reports;
+    let shown = lookups.is_some();
+    let sorted = lookups == Some(RecordLookups::PrefetchOffSorted);
+    if sorted {
+        for &index in reports {
+            if let Some(ids) = records.get(index).copied().flatten() {
+                if !held.holds(index) {
+                    scope.hold(index, ids);
+                }
+            }
+        }
+    }
     let reads = reports
         .iter()
         .map(|&index| (false, index))
@@ -7392,7 +7422,11 @@ fn refuse_batch_reads(
                     records,
                     index,
                     found,
-                    PREFETCH_OFF_SHOWN,
+                    if sorted {
+                        PREFETCH_OFF_SORTED
+                    } else {
+                        PREFETCH_OFF_SHOWN
+                    },
                     program,
                 ));
             }
@@ -7409,6 +7443,9 @@ fn refuse_batch_reads(
 /// Where NCBI shows a record found weakly in the reports of a query batch that reads its records
 /// one by one (`weak_refusal`'s `where_`).
 const PREFETCH_OFF_SHOWN: &str = "where one without hits in an earlier query batch has hits in one whose prefetch is off (PRE_FETCH_SEQS_LIMIT) or fails and the other in that batch or an earlier one, its reports show";
+
+/// `PREFETCH_OFF_SHOWN` of a pairwise report that sorts its hits (`RecordLookups::PrefetchOffSorted`).
+const PREFETCH_OFF_SORTED: &str = "where both have hits in a query batch whose prefetch is off (PRE_FETCH_SEQS_LIMIT) or fails, or one there and the other in an earlier batch, the reports, reading them in the order of -sorthits, may show";
 
 /// Whether two of the `-subject` records `records` (as `refuse_weak_records`) find each other
 /// weakly where NCBI's scope looks them up one by one (`RecordLookups::PrefetchOff`, all of them
@@ -7462,7 +7499,7 @@ fn refuse_weak_among(
         .collect();
     // The records held so far (all of them where the lookups go either way).
     let mut held = HeldKinds::default();
-    if lookups == RecordLookups::PrefetchOff {
+    if lookups != RecordLookups::Archive {
         for &(index, ids) in &considered {
             held.hold(index, ids);
         }
@@ -7472,6 +7509,7 @@ fn refuse_weak_among(
             let where_ = match lookups {
                 RecordLookups::Archive => "the archive (-outfmt 11) lists",
                 RecordLookups::PrefetchOff => PREFETCH_OFF_SHOWN,
+                RecordLookups::PrefetchOffSorted => PREFETCH_OFF_SORTED,
             };
             return Err(weak_refusal(records, index, found, where_, program));
         }

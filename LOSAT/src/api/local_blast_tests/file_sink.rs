@@ -404,3 +404,88 @@ fn a_file_that_cannot_be_made_fails_the_call_where_it_is_first_written() {
         }
     }
 }
+
+// A `File` sink whose writes fail (`/dev/full`, Linux) fails the call, also where only the run's
+// last flush of the file fails (a report shorter than the file's buffer, whose flushes before the
+// end are `KeptOpen`'s drops, which cannot report): a call that ended well ends with "BLAST failed
+// to write output", exit status 6, as the `-out` file of `run_to_file` (`OutFile::end`; Owner
+// decision RGCUT-1, 2026-12-04, Q-RGCUT=A), and a call that failed keeps its error (the refusal
+// of `-use_sw_tback -comp_based_stats 0 -ungapped`). A file that takes the bytes gets the writer's
+// (`a_file_sink_gets_the_bytes_of_a_writer_in_every_program`).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_file_whose_writes_fail_fails_the_call_also_at_its_last_flush() {
+    let full = std::path::Path::new("/dev/full");
+    if !full.exists() {
+        return;
+    }
+    let protein = fixture_sequence("CoBV.faa");
+    let genome = fixture_sequence("LC738874.fasta");
+    let proteins = TempFasta::new("file_sink_full_p.faa", &[("p1", &protein)]);
+    let nucleotides = TempFasta::new("file_sink_full_n.fna", &[("n1", &genome[..6_000])]);
+    let genomes = TempFasta::new("file_sink_full_g.fna", &[("g1", &genome)]);
+    let programs: [(&str, &TempFasta, &TempFasta); 5] = [
+        ("blastn", &nucleotides, &nucleotides),
+        ("blastp", &proteins, &proteins),
+        ("blastx", &nucleotides, &proteins),
+        ("tblastn", &proteins, &genomes),
+        ("tblastx", &nucleotides, &nucleotides),
+    ];
+    let mut last_flush_only = 0;
+    for (program, query, subject) in programs {
+        for outfmt in ["0", "6", "7"] {
+            let context = format!("{program} -outfmt {outfmt} to {full:?}");
+            let mut written = Vec::new();
+            let mut diagnostics = Vec::new();
+            {
+                let mut outputs = ReportOutputs::single(
+                    outfmt,
+                    OutputSink::Writer(&mut written),
+                    &mut diagnostics,
+                );
+                run(program, (query, subject), &[], &mut outputs).expect(&context);
+            }
+            let mut diagnostics = Vec::new();
+            let result = {
+                let mut outputs =
+                    ReportOutputs::single(outfmt, OutputSink::File(full), &mut diagnostics);
+                run(program, (query, subject), &[], &mut outputs)
+            };
+            let error = match result {
+                Ok(()) => panic!("{context}: the call succeeded ({} bytes)", written.len()),
+                Err(error) => error,
+            };
+            // A report that fits the file's buffer (`BufWriter`'s 8 KiB) fails at the run's end.
+            if written.len() < 8 * 1024 {
+                last_flush_only += 1;
+                let native = error
+                    .downcast_ref::<crate::cli::NativeError>()
+                    .unwrap_or_else(|| panic!("{context}: {error:#}"));
+                assert_eq!(
+                    (native.exit, native.message.as_slice()),
+                    (6, b"BLAST failed to write output\n".as_slice()),
+                    "{context}"
+                );
+            }
+        }
+    }
+    assert!(last_flush_only > 0, "a report that fails at the run's end");
+    let refused = ["-use_sw_tback", "-comp_based_stats", "0", "-ungapped"];
+    let (mut written, mut diagnostics) = (Vec::new(), Vec::new());
+    let writer_error = {
+        let mut outputs =
+            ReportOutputs::single("0", OutputSink::Writer(&mut written), &mut diagnostics);
+        run("blastp", (&proteins, &proteins), &refused, &mut outputs)
+            .err()
+            .map(|error| format!("{error:#}"))
+    };
+    assert!(writer_error.is_some(), "the refusal");
+    let mut diagnostics = Vec::new();
+    let file_error = {
+        let mut outputs = ReportOutputs::single("0", OutputSink::File(full), &mut diagnostics);
+        run("blastp", (&proteins, &proteins), &refused, &mut outputs)
+            .err()
+            .map(|error| format!("{error:#}"))
+    };
+    assert_eq!(file_error, writer_error, "the call's own error");
+}

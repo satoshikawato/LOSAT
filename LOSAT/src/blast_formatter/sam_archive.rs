@@ -210,12 +210,13 @@ pub(super) fn print_object(
             });
         }
         let query_id = query_id.expect("a result set with alignments");
-        // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:132-142, 181-185
+        // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:132-142, 181-185, 208-226
         // NCBI reference (598d8ae6): c++/src/objtools/format/cigar_formatter.cpp:166-168
         // The reference is named by `CScope::GetAccVer` of the Seq-aligns' query id: an accession
         // with a version is itself, the block's sequence; another id names the sequence whose
-        // accession the scope gives for it (`ScopeBioseqs::accver_query`), whose whole length
-        // `@SQ` gives (`GetBioseqLength` of that accession's handle), also of a location.
+        // accession the scope gives for it (`ScopeBioseqs::accver_query`). That accession's
+        // handle is the query row's one sequence: `@SQ` gives its whole length
+        // (`GetBioseqLength`, also of a location), the records its letters and hard clips.
         let named = if is_acc_ver(query_id) {
             block
         } else {
@@ -232,8 +233,8 @@ pub(super) fn print_object(
                 searched_length: i32::try_from(length).unwrap_or(i32::MAX),
                 offset: 0,
             }),
-            key: block as u64,
-            index: block,
+            key: named as u64,
+            index: named,
             length,
         };
         local_of.resize(slots.names.len(), usize::MAX);

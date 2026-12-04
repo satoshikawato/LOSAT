@@ -848,9 +848,12 @@ impl Document {
         // The Seq-align subject ids that NCBI's scope of an object without a database gets no
         // Bioseq for (`ScopeBioseqs::holds_none`), in FASTA form: the `Hit` of each is the
         // `catch`'s (`SubjectNames::of_unloaded`), named after the object's subjects.
-        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1478-1486
-        // Each block's query is the sequence that NCBI's scope gives for the result set's Seq-id
-        // (`QueryLookups::block_query`, after the loads before it), each Seq-align's query the
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:710-719
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2366-2372, 2394-2413
+        // Each block's query is the sequence that NCBI's scope gives, at its result set's turn
+        // (`QueryLookups::block_query`, after the loads before it), for the location of the query
+        // that the report shows for it (`QueryEntry::first_matching`): the result set's own
+        // Seq-id is not looked up where another query is shown. Each Seq-align's query is the
         // one it gives for the Seq-align's query id (`ScopeBioseqs::row_query`), as in the
         // pairwise and tabular formats; a query Bioseq's Seq-aligns are its own (`rows`).
         let ungapped = !self.head.formatter.gapped;
@@ -864,7 +867,8 @@ impl Document {
         let mut query_groups: Vec<Vec<HitGroup<'_, HitSubject>>> = Vec::with_capacity(sets.len());
         for (q, set) in sets.iter().enumerate() {
             if located {
-                blocks.push(lookups.block_query(&scope, q, &scope_inputs, &mut subjects)?);
+                let shown = QueryEntry::first_matching(scope.queries, q);
+                blocks.push(lookups.block_query(&scope, shown, &scope_inputs, &mut subjects)?);
             }
             let all = read_set(&alignments[set.clone()], ungapped && !set.is_empty());
             let pruned = prune_seqalign(&all, self.head.hitlist).map_err(stop_error)?;
@@ -995,11 +999,13 @@ impl Document {
         for (q, query) in queries.iter().enumerate() {
             // The report shows the first query given as a location whose Seq-id matches that of
             // `q` (`QueryEntry::first_matching`; `q` itself for a query Bioseq): its identity,
-            // length and masks, of the sequence of its block (`block_query`; a query without a
-            // result set its own).
+            // length and masks, of the sequence of the block of `q` (the shown query's location
+            // looked up at `q`'s turn, `block_query`; a query without a result set the block of
+            // its shown query, else its own).
             let shown = QueryEntry::first_matching(&queries, q);
             let block = blocks
-                .get(shown)
+                .get(q)
+                .or_else(|| blocks.get(shown))
                 .map_or(&queries[shown], |&at| lookups.entry(&queries, at));
             let (id, title, fasta_id, seq_id) = located_identity(block, query_protein)?;
             let len = match locs.get(shown) {

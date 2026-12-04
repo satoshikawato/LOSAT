@@ -2663,3 +2663,28 @@ l5_loc_subjl_ids_13_pd	-parse_deflines -archive in/loc_subjl_ids.asn -outfmt 13 
 l5_loc_subjl_ids_14_pd	-parse_deflines -archive in/loc_subjl_ids.asn -outfmt 14 -out @OUT@/o.xml
 l5_loc_subjl_ids_15_pd	-parse_deflines -archive in/loc_subjl_ids.asn -outfmt 15
 l5_loc_subjl_ids_16_pd	-parse_deflines -archive in/loc_subjl_ids.asn -outfmt 16
+# Rows of item 5l (agent 5L-11 of ad-RG-F3-43, 2026-12-05; review R-5l-2): NCBI BLAST+ 2.17.0 on the local machine (the official release build, under unshare -rnu), by remaining-gaps-20261112/F/f3/tmp/5l/tools/probe_s11.py, each run twice with identical bytes, on archives with locations and Seq-align query ids set by hand (database in/db/s3gv): loc_db_unv_p, loc_db_v2u, loc_db_v2u_t, loc_db_ver_d and e6_one_d at "17 SQ SR" (the query read's name, length, clips and letters are of one sequence, the accession that NCBI's scope gives for the Seq-aligns' query id), loc_db_pa1 and loc_db_pa2 at 5, 13 to 16 and 18 (queries gb AB000011.1, gb AB000011 and gb AB000011.2 in two orders: the report of a result shows the earlier matching location, looked up at that result's turn), loc_db_av3 and loc_db_av4 at 17 and "17 SQ SR" (queries gb AB000011.2, gb AB000012.1 and gb AB000011: the id without a version is named by the database's sequence of the id, not the one loaded before; loc_db_av4 with a later subject of that id, also at 5).
+l5_loc_db_unv_p_17sqsr	-archive in/loc_db_unv_p.asn -outfmt "17 SQ SR"
+l5_loc_db_v2u_17sqsr	-archive in/loc_db_v2u.asn -outfmt "17 SQ SR"
+l5_loc_db_v2u_t_17sqsr	-archive in/loc_db_v2u_t.asn -outfmt "17 SQ SR"
+l5_loc_db_ver_d_17sqsr	-archive in/loc_db_ver_d.asn -outfmt "17 SQ SR"
+l5_e6_one_d_17sqsr	-archive in/e6_one_d.asn -outfmt "17 SQ SR"
+l5_loc_db_pa1_5	-archive in/loc_db_pa1.asn -outfmt 5
+l5_loc_db_pa1_13	-archive in/loc_db_pa1.asn -outfmt 13 -out @OUT@/o.json
+l5_loc_db_pa1_14	-archive in/loc_db_pa1.asn -outfmt 14 -out @OUT@/o.xml
+l5_loc_db_pa1_15	-archive in/loc_db_pa1.asn -outfmt 15
+l5_loc_db_pa1_16	-archive in/loc_db_pa1.asn -outfmt 16
+l5_loc_db_pa1_18	-archive in/loc_db_pa1.asn -outfmt 18
+l5_loc_db_pa1_16pd	-parse_deflines -archive in/loc_db_pa1.asn -outfmt 16
+l5_loc_db_pa2_5	-archive in/loc_db_pa2.asn -outfmt 5
+l5_loc_db_pa2_13	-archive in/loc_db_pa2.asn -outfmt 13 -out @OUT@/o.json
+l5_loc_db_pa2_14	-archive in/loc_db_pa2.asn -outfmt 14 -out @OUT@/o.xml
+l5_loc_db_pa2_15	-archive in/loc_db_pa2.asn -outfmt 15
+l5_loc_db_pa2_16	-archive in/loc_db_pa2.asn -outfmt 16
+l5_loc_db_pa2_18	-archive in/loc_db_pa2.asn -outfmt 18
+l5_loc_db_pa2_16pd	-parse_deflines -archive in/loc_db_pa2.asn -outfmt 16
+l5_loc_db_av3_17	-archive in/loc_db_av3.asn -outfmt 17
+l5_loc_db_av3_17sqsr	-archive in/loc_db_av3.asn -outfmt "17 SQ SR"
+l5_loc_db_av4_17	-archive in/loc_db_av4.asn -outfmt 17
+l5_loc_db_av4_17sqsr	-archive in/loc_db_av4.asn -outfmt "17 SQ SR"
+l5_loc_db_av4_5	-archive in/loc_db_av4.asn -outfmt 5

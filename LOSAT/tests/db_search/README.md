@@ -3521,8 +3521,17 @@ p1, p2 and p3 of `blastdb-ids-20261021/R/ad63/s7wk`). Every row runs with `-subj
   `gb|LOCUSV.3|` 450, `gb|LOCUSV.2|` 340, `gb|LOCUSV|` 300) and `ns_v4.fa` (`s_v4.fa`'s ids, 1350, 1020, 1020 and
   900 nt): one accession under several versions and none; NCBI's archive lists the record without a version as the
   record of the highest version read before it (`LOCUSV.2` in `s_v3.fa`, `LOCUSV.3` in `s_v4.fa` and `ns_v4.fa`;
-  rows `db.x7.s7.bp.v3.f11`, `db.x7.s7.bp.v4.f11`, `db.x7.s7.bn.v4.f11`; probes in
-  `blastdb-ids-20261021/R/ad70/a11/i2/probe/`, `sv.sh`).
+  rows `db.x7.s7.bp.v3.f11`, `db.x7.s7.bp.v4.f11`, `db.x7.s7.bn.v4.f11`, and DELTABLAST's `db.x7.s7.dl.s3.f11` and
+  `db.x7.s7.dl.v4.f11`; probes in `blastdb-ids-20261021/R/ad70/a11/i2/probe/`, `sv.sh`).
+- `s_nv.fa` (`gb|AAA00001.1|LOCN`, `emb|CAA00002.2|LOCN`, `gb||LOCN`: the letters of `s_v4.fa`'s first, third and
+  fourth record), `s_nr.fa` (the same records, `gb||LOCN` first) and `ns_nv.fa` (`gb|AB000001.1|LOCN`,
+  `emb|AJ000002.2|LOCN`, `gb||LOCN`: `ns_v4.fa`'s letters): one name with and without an accession; NCBI's archive
+  lists `emb|CAA00002.2|LOCN` (`emb|AJ000002.2|LOCN`) for `gb||LOCN`, the read record of the name of the higher
+  version, and in `s_nr.fa` `gb||LOCN` for the two records after it (rows `db.x7.s7.bp.nv.f11`, `db.x7.s7.bp.nr.f11`,
+  `db.x7.s7.bx.nv.f11`, `db.x7.s7.bn.nv.f11`; fix round 1 of s7wk-a11, probes in
+  `blastdb-ids-20261021/R/ad72/a11/fix1/probe/`). `s_vo.fa` (`gb|LOCUSV.1|` 450 letters, `tpg|LOCUSV.2|` 340,
+  `gb|LOCUSV|` 300): versions of one accession in two trees, which LOSAT refuses by name in the archive
+  (`db.x7.s7.bp.vo.f11.reject`: NCBI's choice follows the order of its scope's handles).
 - `q_yxx.fa` (`qy` = `emb||LOCUSZ`'s letters, `qx` = `gb||LOCUSZ`'s, then `q_b.fa`'s `qx3`), `nq_yxx.fa` (`ny` =
   `emb||LOCUSW`'s nt, `nx` = `gb||LOCUSW`'s, then `nq_b.fa`'s `nx3`), `nq_yx.fa` (`ny`, then `nx3`) and `ns_gr.fa`
   (`ns_ur.fa`'s records with `gb||LOCUSW` first): a record with hits in an earlier batch is held by its own id and

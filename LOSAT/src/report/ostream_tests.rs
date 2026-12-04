@@ -662,10 +662,13 @@ fn an_error_archive_into_the_failed_stream_is_a_write_fault() {
     // `Close` writes the first piece and what it left again, and that write fails too.
     stream.resolve_object(&pieces, &archive).unwrap();
     stream.site(Site::Report).unwrap();
+    // NCBI's text in LOSAT's words (`crate::wording::losat_text`).
     assert_eq!(
         String::from_utf8(lock(&posts).clone()).unwrap(),
-        "Error: (802.5) [blastn] CObjectOStream: error at byte 356: stack is empty: write \
+        crate::wording::losat_text(
+            "Error: (802.5) [blastn] CObjectOStream: error at byte 356: stack is empty: write \
              fault\n"
+        )
     );
 }
 
@@ -1161,9 +1164,12 @@ fn an_error_archive_written_again_at_its_close_lands_or_posts_its_write_fault() 
         err_stream.resolve_object(&pieces, &archive).unwrap();
         err_stream.site(Site::Report).unwrap();
         let posts = String::from_utf8(lock(&posts).clone()).unwrap();
-        let post = "Error: (802.5) [blastp] CObjectOStream: error at byte 356: stack is empty: \
-                    write fault\n";
-        assert_eq!(posts, if fault { post } else { "" });
+        // NCBI's text in LOSAT's words (`crate::wording::losat_text`).
+        let post = crate::wording::losat_text(
+            "Error: (802.5) [blastp] CObjectOStream: error at byte 356: stack is empty: \
+             write fault\n",
+        );
+        assert_eq!(posts, if fault { &*post } else { "" });
         let made = lock(&calls).clone();
         assert_eq!(made.len(), 2);
         assert_eq!(made[1].0, &archive[..356]);
@@ -1307,9 +1313,12 @@ fn strategy_stream_models_close_failure_and_subsequent_write_fault() {
         .write_object(&doc2, &pieces2, &[], &mut diag, Some(&handle))
         .unwrap_err();
     assert!(is_strategy_write_fault(&err));
+    // NCBI's text in LOSAT's words (`crate::wording::losat_text`).
     assert_eq!(
         String::from_utf8(diag).unwrap(),
-        "Error: (802.5) [blastp] CObjectOStream: error at byte 975: stack is empty: write fault\n"
+        crate::wording::losat_text(
+            "Error: (802.5) [blastp] CObjectOStream: error at byte 975: stack is empty: write fault\n"
+        )
     );
     let msgs = handle.take_messages();
     assert_eq!(msgs.len(), 1);
@@ -1348,9 +1357,12 @@ fn strategy_stream_large_request_faults_at_piece_plus_back_limit() {
         .unwrap_err();
     assert!(is_strategy_write_fault(&err));
     assert_eq!(lock(&took).len(), 10_000);
+    // NCBI's text in LOSAT's words (`crate::wording::losat_text`).
     assert_eq!(
         String::from_utf8(diag).unwrap(),
-        "Error: (802.5) [tblastn] CObjectOStream: error at byte 12128: stack is empty: write fault\n"
+        crate::wording::losat_text(
+            "Error: (802.5) [tblastn] CObjectOStream: error at byte 12128: stack is empty: write fault\n"
+        )
     );
 }
 
@@ -1381,11 +1393,12 @@ fn strategy_stream_byte_block_fault_posts_line_and_live_stack_trace() {
         .write_object(&doc, &pieces, &[], &mut out_diag, None)
         .unwrap_err();
     assert!(is_strategy_write_fault(&err));
+    // NCBI's text in LOSAT's words (`crate::wording::losat_text`).
     assert_eq!(
         String::from_utf8(out_diag).unwrap(),
-        format!(
+        crate::wording::losat_text(&format!(
             "Error: (802.5) [blastn] CObjectOStream: error at line {expected_line}: {trace}: write fault\n"
-        )
+        ))
     );
 }
 

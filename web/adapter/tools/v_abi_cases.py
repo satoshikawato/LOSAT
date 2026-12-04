@@ -490,7 +490,7 @@ COPIES = {"blastn": 72, "blastp": 30, "tblastn": 16, "blastx": 72, "tblastx": 10
 def reader_error() -> list[dict]:
     """A query whose reader fails on a record of its second query batch (line WQA's sweep, D10,
     2026-11-19): the CLI searches the first batch, writes its report and ends with the reader's error
-    (`CFastaReader: Near line N, ...`, exit 1) in the batch that reads the record; `register` takes
+    (`FASTA input: Near line N, ...`, exit 1) in the batch that reads the record; `register` takes
     the records before it with the error (abi_v2.md §4), and the run ends with the same error. The
     records fill more than each program's first batch (BLASTP 10000 letters, TBLASTN 20000, BLASTX
     and TBLASTX 10002, BLASTN's `CBatchSizeMixer` batch for a subject of 5000 letters), as in

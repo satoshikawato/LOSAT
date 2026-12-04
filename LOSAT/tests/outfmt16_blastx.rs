@@ -181,8 +181,10 @@ fn equals_frozen(stem: &str, query: &str, modes: &[&str], rc: i32, stderr_start:
                     String::from_utf8_lossy(&err),
                     "{case}: stderr"
                 );
+                // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
                 assert!(
-                    String::from_utf8_lossy(&output.stderr).starts_with(stderr_start),
+                    String::from_utf8_lossy(&output.stderr)
+                        .starts_with(&*losat::wording::losat_text(stderr_start)),
                     "{case}"
                 );
             }

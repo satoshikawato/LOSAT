@@ -2013,11 +2013,11 @@ fn a_side_file_that_cannot_be_written_stops_the_blocks_where_it_stops_the_search
                 };
                 let reference = run(&[SWITCH_OFF], "ref");
                 assert_eq!(reference.0.code, Some(0), "{what}: {}", reference.0.stderr);
+                // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
                 assert!(
-                    reference
-                        .0
-                        .stderr
-                        .contains("Error: (802.5) [blastp] CObjectOStream: error at byte "),
+                    reference.0.stderr.contains(&*losat::wording::losat_text(
+                        "Error: (802.5) [blastp] CObjectOStream: error at byte "
+                    )),
                     "{what}: {}",
                     reference.0.stderr
                 );

@@ -1395,8 +1395,8 @@ pub struct NameRecord {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DbStatistics {
     /// The setup's total length (`BLAST_GapAlignSetUp`, `Int8`): `STATS_TOTLEN`, else
-    /// `GetTotalLength`, when positive; else the length of OID 0 (0 without an OID:
-    /// `SeqDb::first_oid_read_fails`).
+    /// `GetTotalLength`, when positive; else the length of OID 0 (0 where that read fails:
+    /// `SeqDb::first_oid_read_error`, the first searched batch's setup error).
     pub setup_total: i64,
     /// The setup's number of sequences (`Int4`): `STATS_NSEQ`, else `GetNumSeqs`, with a
     /// positive total; else 1 (0 without an OID). Negative for a negative `NSEQ` or one of 2^31
@@ -3117,7 +3117,13 @@ impl SeqDb {
     /// file cannot be opened, mapped or read (missing, an `open` that fails, a first byte that
     /// the system does not give: [`SeqDbError::Map`], or a later read: [`SeqDbError::Read`]) is
     /// not checked: NCBI opens and maps a header file at its first read, and its error, or its
-    /// SIGBUS, comes there (after the outfmt 0 prolog; line WQA D18). NCBI reads no header when
+    /// SIGBUS, comes there (after the outfmt 0 prolog; line WQA D18). Nor is a volume whose first
+    /// header's offsets lie past its index file's mapping (`index::is_offset_arrays_past_mapping`):
+    /// the sequence offsets follow them, so every search that reads the volume reads past the
+    /// mapping first, in the setup of its first query batch with a valid context (the length of
+    /// OID 0, `SeqDb::first_oid_read_error`) or in that batch's scan, where LOSAT's readers refuse
+    /// it; a run that reads none (no query with a valid context, a list without the volume's
+    /// OIDs) completes, as NCBI BLAST+ 2.17.0 does (line RG item T8o). NCBI reads no header when
     /// it opens a database: a header that its read fails on (`SeqDbError::Ncbi`) fails where a
     /// report reads it, so the volume is classified by its next header (`first_deflines`).
     pub fn has_parsed_seqids(&self) -> Result<bool, SeqDbError> {
@@ -3132,6 +3138,7 @@ impl SeqDb {
                         | SeqDbError::Map { .. }
                         | SeqDbError::Read { .. },
                     ) => {}
+                    Err(error) if index::is_offset_arrays_past_mapping(&error) => {}
                     Err(error) if error.is_parsed_seqids() => parsed = true,
                     Err(error) => return Err(error),
                 }
@@ -3353,10 +3360,13 @@ impl SeqDb {
     /// The numbers of the database that NCBI's statistics read, with NCBI's types
     /// (`DbStatistics`): the setup's total and count (`BLAST_GapAlignSetUp`), the Gumbel block's
     /// length, the engine's `BlastSeqSrcGetTotLen`, the shortest and the average length. A total
-    /// that is not positive reads the length of OID 0 here, as NCBI's setup does: its error is
-    /// that read's (`SeqDb::first_oid_length`). The searches take them where they open their
-    /// database; nothing else reads them.
-    pub fn statistics(&self) -> Result<DbStatistics, SeqDbError> {
+    /// that is not positive reads the length of OID 0 here, as NCBI's setup does
+    /// (`SeqDb::first_oid_length`); where that read fails (`SeqDb::first_oid_read_error`), the
+    /// setup's total and count are 0, which nothing reads: NCBI meets the failure in the setup of
+    /// the first query batch with a valid context, before any statistic is used, and the
+    /// searches meet it there too (line RG item T8o). The searches take them where they open
+    /// their database; nothing else reads them.
+    pub fn statistics(&self) -> DbStatistics {
         let total = self.statistics_total_length();
         let request_count = if self.stats_num_seqs > 0 {
             self.stats_num_seqs
@@ -3366,12 +3376,12 @@ impl SeqDb {
         let (setup_total, setup_count) = if total > 0 {
             (total, request_count)
         } else {
-            match self.first_oid_length()? {
-                Some(length) => (length, 1),
-                None => (0, 0),
+            match self.first_oid_length() {
+                Ok(Some(length)) => (length, 1),
+                Ok(None) | Err(_) => (0, 0),
             }
         };
-        Ok(DbStatistics {
+        DbStatistics {
             setup_total,
             setup_count,
             gumbel_db_length: total,
@@ -3379,7 +3389,7 @@ impl SeqDb {
             request_count,
             min_length: self.counts.min_length,
             average: self.average_length(),
-        })
+        }
     }
 
     /// The total length and the number of sequences that the statistics of a search read
@@ -3388,9 +3398,9 @@ impl SeqDb {
     /// which NCBI's average subject length divides by (`common::database::setup_count_refused`), and
     /// negative for a negative `NSEQ` or one of 2^31 or more (for unit tests).
     #[cfg(test)]
-    pub fn statistics_numbers(&self) -> Result<(i64, i32), SeqDbError> {
-        let statistics = self.statistics()?;
-        Ok((statistics.setup_total, statistics.setup_count))
+    pub fn statistics_numbers(&self) -> (i64, i32) {
+        let statistics = self.statistics();
+        (statistics.setup_total, statistics.setup_count)
     }
 
     /// Whether every OID of the volumes is included and is its own ordinal id: no alias file's OID
@@ -3408,19 +3418,44 @@ impl SeqDb {
         self.statistics_total_length() <= 0
     }
 
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:932-936 (at
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:925-938 (at
     // `statistics`)
-    // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:240-251 (at
-    // `common::database::PreliminaryReadError`): the `CSeqDBException` of that read is
-    // `BLAST engine error: Database memory map file error` (exit status 3; psiblast's
-    // `BLAST Database error: OID not found`, exit status 2).
-    /// Whether the setup of the first query batch with a valid context fails: the statistics'
-    /// total is not positive ([`SeqDb::statistics_length_is_empty`]), so NCBI reads the length of
-    /// OID 0 (`GetSeqLength` of 0, which asks the volumes, not the list), and the volumes have no
-    /// OID. An alias file's `LENGTH` or `STATS_TOTLEN` over such volumes makes the total positive:
-    /// NCBI then reads no sequence and reports no hit (probes p4c_dp, p4c_dn of line RG D1a-2).
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:177-180,229-252
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:404-426
+    // `CLocalBlast::Run` skips the preliminary search of a batch without a valid context
+    // (`CheckInternalData`), so only the first batch that has one reads OID 0, in each thread's
+    // `BLAST_GapAlignSetUp`; `GetSeqLength` of an OID that the volumes do not have throws
+    // `kOidNotFound`, and a read of the sequence file throws SeqDB's error of its mapping. The
+    // `CSeqDBException` of that read is `BLAST engine error: Database memory map file error`
+    // through `CLocalBlast` (exit status 3; `common::database::search_read_error`), psiblast's
+    // own text without it (`common::database::PsiSearchReadFailure`).
+    /// The error of the setup's read of the length of OID 0, which the statistics make when their
+    /// total is not positive ([`SeqDb::statistics_length_is_empty`]): SeqDB's `OID not found`
+    /// where the volumes have no OID (an alias file's `LENGTH` or `STATS_TOTLEN` over such
+    /// volumes makes the total positive: NCBI then reads no sequence and reports no hit, probes
+    /// p4c_dp, p4c_dn of line RG D1a-2), else the read's own error ([`SeqDb::first_oid_length`]:
+    /// a sequence file that cannot be mapped, NCBI's; an offset past the index file's mapping,
+    /// LOSAT's refusal). `None` where the read succeeds or is not made. The one producer of the
+    /// error that the setup of the first query batch with a valid context meets: each search
+    /// asks it there, never where it opens the database (line RG item T8o; NCBI BLAST+ 2.17.0
+    /// completes a run whose queries have no valid context).
+    pub fn first_oid_read_error(&self) -> Option<SeqDbError> {
+        if !self.statistics_length_is_empty() {
+            return None;
+        }
+        if self.num_oids() == 0 {
+            // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:53
+            // `GetSeqLength` of OID 0 throws the `CSeqDBException` `kOidNotFound`, NCBI's own
+            // error (`SeqDb::locate_oid`'s is LOSAT's, whose callers refuse it).
+            return Some(SeqDbError::NotFound(b"OID not found".to_vec()));
+        }
+        self.first_oid_length().err()
+    }
+
+    /// Whether the setup of the first query batch with a valid context fails in its read of OID
+    /// 0 ([`SeqDb::first_oid_read_error`]).
     pub fn first_oid_read_fails(&self) -> bool {
-        self.statistics_length_is_empty() && self.num_oids() == 0
+        self.first_oid_read_error().is_some()
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:199-209

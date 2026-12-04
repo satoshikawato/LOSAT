@@ -357,10 +357,11 @@ impl BlastpDatabase {
         self.statistics().setup_count
     }
 
-    /// Whether the first query batch with a valid context fails with NCBI's `Database memory map
-    /// file error` (`SeqDb::first_oid_read_fails`: no OID, and statistics that read OID 0).
-    pub(super) fn first_oid_read_fails(&self) -> bool {
-        self.db.first_oid_read_fails()
+    /// The error of the setup of the first query batch with a valid context in its read of OID 0
+    /// (`shared::first_oid_read_error`: NCBI's `Database memory map file error`, or LOSAT's
+    /// refusal), none where that read succeeds or is not made.
+    pub(super) fn first_oid_read_error(&self, program: &str) -> Option<anyhow::Error> {
+        shared::first_oid_read_error(&self.db, program)
     }
 
     /// The error of the preliminary search's first read of the sequences after a batch's set-up

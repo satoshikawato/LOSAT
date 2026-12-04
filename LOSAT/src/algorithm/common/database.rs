@@ -631,20 +631,35 @@ pub(crate) fn sequence_file_read_error(db: &SeqDb, program: &str) -> Option<anyh
     unopenable_sequence_file(db).map(|error| search_read_error(error, program))
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:177-180,229-252
+/// The error of the setup's read of OID 0 (`SeqDb::first_oid_read_error`) in the setup of the
+/// first query batch with a valid context, as the preliminary search through `CLocalBlast`
+/// reports it (`search_read_error`: NCBI's `Database memory map file error`, a
+/// `PreliminaryReadError`, for SeqDB's exceptions; LOSAT's refusal, naming `program`, of a read
+/// that it refuses). The one place where the searches' setups ask it; a search's open never does,
+/// so a run whose queries have no valid context, an empty query and a query that cannot be read
+/// meet NCBI's results (line RG item T8o; psiblast, deltablast and PSI-TBLASTN take the read's
+/// error through `PsiSearchReadFailure`).
+pub(crate) fn first_oid_read_error(db: &SeqDb, program: &str) -> Option<anyhow::Error> {
+    db.first_oid_read_error()
+        .map(|error| search_read_error(error, program))
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:425
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:241-251 (the catch that a PSSM
 // search's preliminary stage has not)
 /// What the first read of the database of a search without `CLocalBlast` meets (psiblast, whose
-/// `CPsiBlast` searches FASTA queries too, deltablast, and PSI-TBLASTN), in NCBI's order: no OID
-/// to read (`SeqDb::first_oid_read_fails`: the setup's `GetSeqLength` of OID 0, SeqDB's `OID not
-/// found`), else a sequence file that the scan cannot open (`unopenable_sequence_file`). SeqDB's
+/// `CPsiBlast` searches FASTA queries too, deltablast, and PSI-TBLASTN), in NCBI's order: the
+/// setup's read of OID 0 (`SeqDb::first_oid_read_error`: its `GetSeqLength`, SeqDB's `OID not
+/// found` where there is no OID), else a sequence file that the scan cannot open
+/// (`unopenable_sequence_file`). SeqDB's
 /// exception reaches the application (`error`): at one thread its own, with threads the one that
 /// the multithreaded search makes of it (`thread_search_error`), where `CLocalBlast` gives a FASTA
 /// query of the other programs, and PHI-BLAST's first round, `Database memory map file error`
 /// (`PreliminaryReadError`, `local_blast_error`).
 #[derive(Debug)]
 pub(crate) struct PsiSearchReadFailure {
-    /// SeqDB's exception of the read: the `OID not found` of OID 0, or the open of the sequence
+    /// SeqDB's exception of the read: that of the read of OID 0, or the open of the sequence
     /// file.
     error: SeqDbError,
     /// Whether the read is the setup's of OID 0 (`precedes_setup_checks`).
@@ -666,14 +681,9 @@ impl PsiSearchReadFailure {
     // `{psi,phi,delta}_empty_whole_t2` of `nonasc_xprog/psi_rows.tsv`; PSI-TBLASTN's too).
     /// The failure of the first read of `db`, if any.
     pub(crate) fn of(db: &SeqDb) -> Option<Self> {
-        let (error, setup) = if db.first_oid_read_fails() {
-            // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:53
-            // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:425
-            // `GetSeqLength` of OID 0 throws the `CSeqDBException` `kOidNotFound`, NCBI's own
-            // error (`SeqDb::locate_oid`'s is LOSAT's, whose callers refuse it).
-            (SeqDbError::NotFound(b"OID not found".to_vec()), true)
-        } else {
-            (unopenable_sequence_file(db)?, false)
+        let (error, setup) = match db.first_oid_read_error() {
+            Some(error) => (error, true),
+            None => (unopenable_sequence_file(db)?, false),
         };
         Some(Self {
             error,

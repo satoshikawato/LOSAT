@@ -191,12 +191,29 @@ fn past_mapping(
     SeqDbError::Unsupported {
         path: path.to_path_buf(),
         message: format!(
-            "the index file ends inside its {part} ({wanted} bytes wanted at offset {at}, the \
-             file has {file_len} bytes) and NCBI BLAST+'s mapping of it ends at {mapped_len}: \
-             NCBI reads memory past its mapping there, whose bytes, or whether NCBI faults, \
-             depend on its memory map"
+            "{PAST_MAPPING}{part} ({wanted} bytes wanted at offset {at}, the file has {file_len} \
+             bytes) and NCBI BLAST+'s mapping of it ends at {mapped_len}: NCBI reads memory past \
+             its mapping there, whose bytes, or whether NCBI faults, depend on its memory map"
         ),
     }
+}
+
+/// The start of the text of [`past_mapping`], before the part of the file.
+const PAST_MAPPING: &str = "the index file ends inside its ";
+
+/// The part of an index file that [`IndexFile::entries_at`] names in its refusal.
+const OFFSET_ARRAYS: &str = "offset arrays";
+
+/// Whether `error` is the refusal of a read of an index file's offset arrays past its mapping
+/// ([`IndexFile::entries_at`]), not of its header.
+pub(super) fn is_offset_arrays_past_mapping(error: &SeqDbError) -> bool {
+    matches!(
+        error,
+        SeqDbError::Unsupported { message, .. }
+            if message
+                .strip_prefix(PAST_MAPPING)
+                .is_some_and(|part| part.starts_with(OFFSET_ARRAYS))
+    )
 }
 
 /// Why `IndexFile::read_fields` stops before the end of the header.
@@ -790,7 +807,7 @@ impl IndexFile {
         if wanted > 0 && at + wanted > layout.mapped_len {
             return Err(past_mapping(
                 &layout.path,
-                "offset arrays",
+                OFFSET_ARRAYS,
                 wanted,
                 at,
                 layout.file_len,

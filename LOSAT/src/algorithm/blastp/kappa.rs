@@ -341,10 +341,11 @@ pub(crate) fn evalue_adjust_contexts(
 
 #[derive(Clone)]
 struct CachedSubjectRangeData {
-    // SEG's masked intervals of the range (offsets in the range, end exclusive): the masked range
-    // is the range's letters with X over them. The intervals, not a copy of the masked letters,
-    // are kept, so an entry holds no byte per letter.
-    masked: std::sync::Arc<[(usize, usize)]>,
+    // SEG's masked intervals of the range (offsets in the range, end exclusive; a range's
+    // offsets are NCBI's `Int4`, so they fit in `u32`): the masked range is the range's letters
+    // with X over them. The intervals, not a copy of the masked letters, are kept, so an entry
+    // holds no byte per letter.
+    masked: std::sync::Arc<[(u32, u32)]>,
     subject_maybe_biased: bool,
     // `read_aa_composition(subject.data())`, read when the
     // entry was made.
@@ -488,7 +489,7 @@ impl BlastpKappaSubjectRangeCache {
         &mut self,
         matching_seq: &BlastCompoMatchingSequence<'_>,
         subject_range: &BlastCompoSequenceRange,
-        masked: std::sync::Arc<[(usize, usize)]>,
+        masked: std::sync::Arc<[(u32, u32)]>,
         subject_maybe_biased: bool,
         x_composition: Option<std::sync::Arc<XSubjectComposition>>,
     ) {
@@ -903,6 +904,11 @@ fn build_subject_range_data_direct(
     }
 }
 
+/// No NCBI counterpart: an offset in a subject range (NCBI's `Int4`) as the SEG store keeps it.
+fn range_offset(offset: usize) -> u32 {
+    u32::try_from(offset).expect("NCBI blast_kappa.c keeps subject range offsets in Int4")
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1449-1450
 /// Writes X over the letters `start..end` of the range in `subject` (offsets in the range), as
 /// `s_DoSegSequenceData` does for a masked interval.
@@ -962,7 +968,7 @@ fn build_subject_range_data(
                     build_subject_range_data_direct(matching_seq, subject_range)
                 });
                 for &(start, end) in cached.masked.iter() {
-                    x_mask_range(&mut subject, start, end);
+                    x_mask_range(&mut subject, start as usize, end as usize);
                 }
                 return BlastRedoRangeResult {
                     query,
@@ -1002,7 +1008,10 @@ fn build_subject_range_data(
             cache.insert(
                 matching_seq,
                 subject_range,
-                intervals.iter().map(|iv| (iv.start, iv.end)).collect(),
+                intervals
+                    .iter()
+                    .map(|iv| (range_offset(iv.start), range_offset(iv.end)))
+                    .collect(),
                 subject_maybe_biased,
                 x_composition.clone(),
             );

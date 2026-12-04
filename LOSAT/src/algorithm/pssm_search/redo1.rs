@@ -1491,13 +1491,8 @@ impl RedoMatch<'_> {
     /// `s_SequenceGetProteinRange` for the whole subject, in `data`: its letters between two
     /// sentinel bytes (0, the layout of NCBI's range), masked by SEG ("S 10 1.8 2.1") unless the
     /// window's first alignment is near identical; `subject_maybe_biased` becomes whether SEG
-    /// masked anything. The near-identical test reads this buffer. NCBI allocates the range for
-    /// each pass and frees it before the next; `data` keeps the previous pass's buffer, and a
-    /// subject of `X_MAPPED_FROM` bytes or more takes its first one from the pool of mapped
-    /// buffers (`X_BYTES`, given back when the redo of the match is done, `redo_one_match` and
-    /// `redo_window`; the Smith-Waterman redo builds it in the window that it keeps from one
-    /// match to the next), so that the copy of a long subject in each round of a search does not
-    /// map or grow the heap again.
+    /// masked anything. The near-identical test reads this buffer, which holds the letters as
+    /// `range_between_sentinels` writes them.
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1597-1638
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1413-1416
@@ -1510,11 +1505,7 @@ impl RedoMatch<'_> {
         subject_maybe_biased: &mut bool,
         data: &mut Vec<u8>,
     ) {
-        data.clear();
-        X_BYTES.reserve(data, subject.len() + 2);
-        data.push(0);
-        data.extend_from_slice(subject);
-        data.push(0);
+        range_between_sentinels(subject, data);
         let letters = 1..1 + subject.len();
         if *subject_maybe_biased {
             let test_identical = near_identical && {
@@ -1588,6 +1579,24 @@ impl RedoMatch<'_> {
             edit_script: traced.edit_script,
         }
     }
+}
+
+/// The letters of a protein subject's range in `data`, between two sentinel bytes (0): the
+/// layout of NCBI's range (`seqData->buffer`, with `seqData->data` one past its start), which the
+/// X-drop redo's range (`RedoMatch::subject_range`) and the Smith-Waterman redo's window read.
+/// NCBI allocates the range for each pass and frees it before the next; `data` keeps the previous
+/// pass's buffer, and a subject of `X_MAPPED_FROM` bytes or more takes its first one from the pool
+/// of mapped buffers (`X_BYTES`), so that the copy of a long subject in each round of a search
+/// does not map or grow the heap again. Its holder gives it back when the redo of the match is
+/// done (`redo_one_match`, `redo_window`, `redo_match_smith_waterman_pssm`).
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1601-1606
+fn range_between_sentinels(subject: &[u8], data: &mut Vec<u8>) {
+    data.clear();
+    X_BYTES.reserve(data, subject.len() + 2);
+    data.push(0);
+    data.extend_from_slice(subject);
+    data.push(0);
 }
 
 /// `s_DoSegSequenceData` of the redo's subject letters `data` ("S 10 1.8 2.1", the masked

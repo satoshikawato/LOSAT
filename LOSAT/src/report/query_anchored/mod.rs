@@ -1170,9 +1170,10 @@ const K_GROUP_FRAMES: [i8; K_NUM_FRAME] = [1, 2, 3, -1, -2, -3];
 /// blast_format.cpp:387-395, plus each full buffer; more on a terminal), so no prefix of it is
 /// NCBI's and LOSAT writes none of the call's. Only a section with the query's own Bioseq can get
 /// there (an ordinary subject's row takes its first match, `x_SecondRowFits`), so the others are
-/// not merged here. A merge that throws first (`aln_mix::MixError::NcbiThrows`, TBLASTX's) is not
-/// an abort: the application catches NCBI's exception and exits, its stream flushed, and
-/// `write_section` writes what NCBI writes before it and fails with it.
+/// not merged here. A merge that throws first (`aln_mix::MixError::NcbiThrows`: TBLASTX's, and
+/// BLASTX's with a database sequence whose Seq-id names the query's record) is not an abort: the
+/// application catches NCBI's exception and exits, its stream flushed, and `write_section` writes
+/// what NCBI writes before it and fails with it.
 pub(crate) fn ncbi_aborts(hsps: &Hsps) -> io::Result<bool> {
     if hsps.query_bioseq.is_none() || hsps.is_empty() {
         return Ok(false);

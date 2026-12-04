@@ -51,7 +51,7 @@ use crate::report::pairwise::psiblast_round::{
 };
 use crate::report::pairwise::{
     blastn_section_hsps, blastp_section_aborts, blastp_section_frees, blastx_section_aborts,
-    scan_mode_definition_bytes, section_aborts, tblastx_section_aborts,
+    scan_mode_definition_bytes, section_aborts, section_aligns, tblastx_section_aborts,
     write_blastn_pairwise_prolog, write_blastn_pairwise_report, write_blastp_epilog,
     write_blastp_pairwise_prolog, write_blastp_pairwise_window, write_blastx_epilog,
     write_blastx_pairwise_report, write_blastx_prolog, write_tblastn_pairwise_prolog,
@@ -2089,7 +2089,11 @@ fn validate_object_hits<'r>(
                 .iter()
                 .any(|&at| matches!(sources[at as usize], SubjectSource::Query(idx) if idx == q));
             let check_frees = ungapped && !nucleotide && zero_len_queries[q];
-            if !has_self_hit && !check_frees {
+            let names_other_query = translated == Some(Translated::Tblastn)
+                && pq.runs.iter().any(|&at| {
+                    matches!(sources[at as usize], SubjectSource::Query(idx) if idx != q)
+                });
+            if !has_self_hit && !check_frees && !names_other_query {
                 continue;
             }
             q_subject_titles.clear();
@@ -2530,7 +2534,8 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
 /// reads. The self-hit's section is the one that the object's writer builds (`object_rows`:
 /// `rows`, `rows_nucleotide`; `db_subjects` for subjects of a database), of the query whose record
 /// has `query_length` letters. `parsed` holds the runs' subjects with parsed Seq-ids, whose hits
-/// join as the report's.
+/// join as the report's. Also refused: a TBLASTN section that aligns a subject whose Seq-id names
+/// another query's record, whose rows NCBI shows otherwise than LOSAT (line RG-KB item 12h).
 #[allow(clippy::too_many_arguments)]
 fn refuse_anchored_aborts(
     view: PairwiseView,
@@ -2553,6 +2558,31 @@ fn refuse_anchored_aborts(
             |&at| matches!(sources[at as usize], SubjectSource::Query(idx) if idx == q),
         )
     };
+    // A TBLASTN subject whose Seq-id names another query's record: NCBI's scope finds that
+    // query's protein Bioseq, whose letters NCBI shows on the subject's rows in protein
+    // positions, where LOSAT's section translates them (review probe 2 of line RG-KB item 12g;
+    // line RG-KB item 12h).
+    if rows == Some(Translated::Tblastn)
+        && section_aligns(
+            view,
+            sort,
+            num_alignments,
+            q,
+            hits,
+            subject_titles,
+            parsed,
+            |s_idx| {
+                q_runs.get(s_idx as usize).is_some_and(
+                    |&at| matches!(sources[at as usize], SubjectSource::Query(idx) if idx != q),
+                )
+            },
+        )
+    {
+        return Err(refused(
+            "a tblastn subject whose Seq-id names another query's protein record in the \
+             query-anchored output formats",
+        ));
+    }
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2061-2072
     // NCBI merges TBLASTX's HSPs with `fForceTranslation`, every other program's with
     // `fPreserveRows`: the section of the object's own writer tells whether NCBI aborts.
@@ -2584,12 +2614,11 @@ fn refuse_anchored_aborts(
             is_query,
         )
         .map_err(io_error)?,
-        Some(Translated::Tblastn) if db_subjects => {
-            return Err(refused(
-                "a tblastn query Bioseq among its own database subjects in the query-anchored \
-                 output formats",
-            ))
-        }
+        // The report's TBLASTN section (`TblastnSections::alignments`) never merges a subject
+        // into the query's row, so a database sequence whose Seq-id names the query's record
+        // stays a row of its own and nothing aborts (NCBI's bytes at `-outfmt` 1 to 4 in review
+        // probe 2 of line RG-KB item 12g).
+        Some(Translated::Tblastn) if db_subjects => false,
         // One Seq-id on a nucleotide and a protein record among the `-subject` sequences, which
         // no search of NCBI BLAST+ writes (its search ends with an exception).
         Some(Translated::Blastx | Translated::Tblastn) => {

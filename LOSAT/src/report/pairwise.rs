@@ -4318,7 +4318,8 @@ fn section_joins(
 /// and whose HSPs `hsps_of` makes from it (the program's `section_hsps`). Asked before any format of the
 /// search's call is written, for a query whose own record is one of the subjects (`is_query`,
 /// `-parse_deflines`), so that the refusal comes before the first byte of the call's reports (in
-/// a block search, of the query's block). Only a `-subject` search has such a subject. The hits
+/// a block search, of the query's block). Such a subject is a `-subject` sequence or, in an
+/// archive (`blast_formatter`), a database sequence whose Seq-id names the query's record. The hits
 /// join as the report's (`section_joins` of `parsed`, the subjects with parsed Seq-ids by subject
 /// index, which `hsps_of` passes on to the section's HSPs as the report does).
 #[allow(clippy::too_many_arguments)]
@@ -4333,26 +4334,74 @@ pub(crate) fn section_aborts(
     is_query: impl Fn(u32) -> bool,
     hsps_of: impl FnOnce(&super::x_pairwise_par::QueryGroup<'_>) -> super::query_anchored::Hsps,
 ) -> io::Result<bool> {
-    if view == PairwiseView::Pairwise {
-        return Ok(false);
+    match aligning_group(
+        view,
+        (sort, num_alignments),
+        q_idx,
+        rows,
+        subject_titles,
+        parsed,
+        is_query,
+    ) {
+        Some(group) => super::query_anchored::ncbi_aborts(&hsps_of(&group)),
+        None => Ok(false),
     }
-    let Some(group) = blastp_report_group(
+}
+
+/// Whether one of the aligned subjects of the query-anchored section (`view`) of query `q_idx` is
+/// one that `picks` names: the section that `section_aborts` reads (`aligning_group`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn section_aligns(
+    view: PairwiseView,
+    sort: super::hit_sort::ReportSort,
+    num_alignments: usize,
+    q_idx: usize,
+    rows: &[PairwiseHit],
+    subject_titles: &[Arc<[u8]>],
+    parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+    picks: impl Fn(u32) -> bool,
+) -> bool {
+    aligning_group(
+        view,
+        (sort, num_alignments),
+        q_idx,
+        rows,
+        subject_titles,
+        parsed,
+        picks,
+    )
+    .is_some()
+}
+
+/// The group of the query-anchored section (`view`) of query `q_idx` (`blastp_report_group`,
+/// sorted by `sort` as `PairwiseView::report_sort` asks, its hits joined by `section_joins` of
+/// `parsed`) when one of its first `num_alignments` aligned subjects is one that `picks` names;
+/// `None` otherwise, and for the pairwise view.
+fn aligning_group<'h>(
+    view: PairwiseView,
+    (sort, num_alignments): (super::hit_sort::ReportSort, usize),
+    q_idx: usize,
+    rows: &'h [PairwiseHit],
+    subject_titles: &[Arc<[u8]>],
+    parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+    picks: impl Fn(u32) -> bool,
+) -> Option<super::x_pairwise_par::QueryGroup<'h>> {
+    if view == PairwiseView::Pairwise {
+        return None;
+    }
+    blastp_report_group(
         view.report_sort(sort),
         q_idx,
         rows,
         subject_titles,
         section_joins(parsed),
-    ) else {
-        return Ok(false);
-    };
-    if !group
-        .aligned(num_alignments)
-        .iter()
-        .any(|&s_idx| is_query(s_idx))
-    {
-        return Ok(false);
-    }
-    super::query_anchored::ncbi_aborts(&hsps_of(&group))
+    )
+    .filter(|group| {
+        group
+            .aligned(num_alignments)
+            .iter()
+            .any(|&s_idx| picks(s_idx))
+    })
 }
 
 /// The group of query `q_idx` of a report (`QueryGroup::sorted`, which `for_sections` also

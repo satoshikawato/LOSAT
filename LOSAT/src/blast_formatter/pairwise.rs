@@ -327,6 +327,55 @@ impl PlannedQuery<'_> {
     }
 }
 
+/// The `-subject` Bioseqs shown in a run's hit of one query that are not its first Seq-align's
+/// (their ids match): the run, the source and the first Seq-align's id of each (`joined`), and
+/// their Seq-aligns with the index of their Bioseq in `joined` (`PlannedQuery::joined_aligns`).
+#[derive(Default)]
+struct JoinedBioseqs<'a> {
+    joined: Vec<(usize, u32, &'a ParsedSeqId)>,
+    aligns: Vec<(usize, usize)>,
+}
+
+impl<'a> JoinedBioseqs<'a> {
+    /// Notes the Seq-align `align` (subject id `id`) as one of the `-subject` Bioseq `source`
+    /// shown in the hit of the run `run`, and gives that Bioseq's id in its first Seq-align.
+    fn note(
+        &mut self,
+        run: usize,
+        source: u32,
+        id: &'a ParsedSeqId,
+        align: usize,
+    ) -> &'a ParsedSeqId {
+        let at = match self
+            .joined
+            .iter()
+            .rposition(|&(r, s, _)| r == run && s == source)
+        {
+            Some(at) => at,
+            None => {
+                self.joined.push((run, source, id));
+                self.joined.len() - 1
+            }
+        };
+        self.aligns.push((align, at));
+        self.joined[at].2
+    }
+
+    /// Appends the Bioseqs' sources and ids to the query's `runs` and `run_ids` (past its hits)
+    /// and gives their Seq-aligns (`PlannedQuery::joined_aligns`).
+    fn append_to(
+        self,
+        runs: &mut Vec<u32>,
+        run_ids: &mut Vec<&'a ParsedSeqId>,
+    ) -> Vec<(usize, usize)> {
+        for (_, source, id) in self.joined {
+            runs.push(source);
+            run_ids.push(id);
+        }
+        self.aligns
+    }
+}
+
 /// The values of one source as the writers read them (by source index).
 struct SourceShown {
     title: Arc<[u8]>,
@@ -448,11 +497,7 @@ pub(super) fn print_object(
         let mut align_s_idx = Vec::with_capacity(set.len());
         let mut runs: Vec<u32> = Vec::new();
         let (mut first_query_id, mut run_ids) = (None, Vec::new());
-        // The `-subject` Bioseqs shown in a run's hit that are not its first Seq-align's: the
-        // run, the source and the first Seq-align's id of each, and their Seq-aligns
-        // (`PlannedQuery::joined_aligns`).
-        let mut joined: Vec<(usize, u32, &ParsedSeqId)> = Vec::new();
-        let mut joined_aligns: Vec<(usize, usize)> = Vec::new();
+        let mut joined = JoinedBioseqs::default();
         let mut previous: Option<(&ParsedSeqId, usize)> = None;
         // The runs of subject ids among the query's Seq-aligns before this one.
         let mut runs_before = 0usize;
@@ -550,18 +595,7 @@ pub(super) fn print_object(
             // NCBI BLAST+ 2.17.0 on an archive of the Bioseqs `emb||LOCUSY` and `gb||LOCUSY`,
             // review 1 S1 of line DBID s7wk). A database's subjects stay their run's.
             let subject_id = if same_hit && inputs.database.is_none() && runs[s_idx] != source_at {
-                let at = match joined
-                    .iter()
-                    .rposition(|&(run, at, _)| run == s_idx && at == source_at)
-                {
-                    Some(at) => at,
-                    None => {
-                        joined.push((s_idx, source_at, id));
-                        joined.len() - 1
-                    }
-                };
-                joined_aligns.push((align_s_idx.len(), at));
-                joined[at].2
+                joined.note(s_idx, source_at, id, align_s_idx.len())
             } else {
                 run_ids[s_idx]
             };
@@ -689,10 +723,7 @@ pub(super) fn print_object(
         };
         let ended = end.is_some();
         let hits = runs.len();
-        for &(_, source, id) in &joined {
-            runs.push(source);
-            run_ids.push(id);
-        }
+        let joined_aligns = joined.append_to(&mut runs, &mut run_ids);
         planned.push(PlannedQuery {
             aligns,
             align_s_idx,

@@ -399,7 +399,8 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
                     }
                     end += 1;
                 }
-                let (subject, subject_record_length) = cache.hit(q_idx, s_idx as usize, program)?;
+                let (subject, subject_record_length) =
+                    cache.hit(Some(q_idx), s_idx as usize, program)?;
                 // The rows of a sequence whose Bioseq the scope finds as a query read that
                 // query's letters (line RG item X7-2c, `XmlSubjects::found`).
                 let found = subjects.found(q_idx, s_idx as usize);

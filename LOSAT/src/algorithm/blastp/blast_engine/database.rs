@@ -2117,12 +2117,14 @@ pub(super) enum ListedShown {
 
 impl ListedTitles<'_> {
     /// With `-parse_deflines`, the check of line RG item X7 (`report::query_bioseq::check` with
-    /// `run`) of each subject with parsed Seq-ids of the final hit lists `hit_lists`, with the
-    /// scope of the query whose list reaches it (`scopes`): the reports of each query batch ask for
-    /// the batch's own, also of a subject that a list of another batch reached first.
+    /// `run`) of each subject with parsed Seq-ids of the final hit lists `hit_lists` of the call's
+    /// queries `searched`, with the scope of the query whose list reaches it (`scopes`): the
+    /// reports of each query batch ask for the batch's own, also of a subject that a list of
+    /// another batch reached first.
     pub(super) fn refuse_ids_of_queries(
         &mut self,
         hit_lists: &[Option<BlastpHitList>],
+        searched: std::ops::Range<usize>,
         scopes: crate::blastinput::query_batch::QueryScopesFrom<'_>,
         run: &crate::report::query_bioseq::SeenRun<'_, '_>,
     ) -> Result<()> {
@@ -2130,8 +2132,8 @@ impl ListedTitles<'_> {
             return Ok(());
         }
         self.seen_first = scopes.first();
-        for (query, hit_list) in hit_lists.iter().enumerate() {
-            let Some(hit_list) = hit_list else {
+        for query in searched {
+            let Some(Some(hit_list)) = hit_lists.get(query) else {
                 continue;
             };
             let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());

@@ -10739,7 +10739,7 @@ fn posts_as_made(args: &ResolvedBlastpArgs) -> bool {
 /// same scope, refusing formats where NCBI's scope reads letters of the query Bioseq as a subject.
 fn resolve_seen_queries(
     listed_titles: Option<&mut database::ListedTitles<'_>>,
-    hit_lists: &[Option<BlastpHitList>],
+    (hit_lists, query_batches): (&[Option<BlastpHitList>], &[seq_range::RangedBatch]),
     query_records: &[FastaRecord],
     args: &ResolvedBlastpArgs,
     requested_formats: &[BlastpReport],
@@ -10793,7 +10793,28 @@ fn resolve_seen_queries(
         // `-parse_deflines` ids only: the generated ids are `report_prep`'s.
         found: crate::report::query_bioseq::NOT_COMPARED,
     };
-    titles.refuse_ids_of_queries(hit_lists, scopes, &run)
+    // A call of the run's queries (not psiblast's rounds) reports its batches one by one: the
+    // holders of a batch's reported sequence are the queries up to the batch's last, which
+    // NCBI's scope holds at its prefetch (in outfmt 5, whose scope the formatter keeps, the
+    // batches' before too), as tblastn's, tblastx's and blastn's batches give them. A later
+    // batch's query is not one: NCBI's prefetch loads the sequence, its kept scope then also
+    // takes that query, and it fails (probe `db.pd.q1c.bp.clash.before.b1.5`, CSeqVector_CI,
+    // exit 3); LOSAT keeps its refusal (decision XT-X7-2c-6).
+    let mut checked = 0;
+    if all_queries.is_none() {
+        for batch in query_batches {
+            let end = scopes.first() + batch.searched.end;
+            let held = |query: usize| record(query).filter(|_| query < end);
+            let batch_run = crate::report::query_bioseq::SeenRun {
+                known: run.known.clone(),
+                record: &held,
+                ..run
+            };
+            titles.refuse_ids_of_queries(hit_lists, batch.searched.clone(), scopes, &batch_run)?;
+            checked = checked.max(batch.searched.end);
+        }
+    }
+    titles.refuse_ids_of_queries(hit_lists, checked..hit_lists.len(), scopes, &run)
 }
 
 /// A call of `query_records` against `subject_source`: its search and NCBI's reads of its
@@ -11869,7 +11890,7 @@ fn prefetch_call<'a>(
     )?;
     resolve_seen_queries(
         listed_titles.as_mut(),
-        &hit_lists,
+        (&hit_lists, &query_batches),
         query_records,
         &args,
         &requested_formats,

@@ -2216,8 +2216,11 @@ fn a_run_that_loads_no_found_sequence_notes_what_its_load_would_refuse() {
 // batch's span (`note`: no holder), so the first batch's prefetch looks the sequence up and loads
 // it, as NCBI does; the later batch notes it. With outfmt 5 the scope is the run's and finds the
 // later query, which NCBI's scope does not hold yet at the first batch's prefetch (NCBI loads the
-// sequence there and shows its record): `check` refuses the find before any note, since outfmt 5
-// shows no found query (`FoundWriter::Structured`), so that prefetch hides nothing either.
+// sequence there, its kept scope then also takes the later query, and it fails: row
+// `db.pd.q1c.bp.clash.before.b1.5`, CSeqVector_CI, exit 3). Outfmt 5 writes a found query
+// (`FoundWriter::Structured`, line RG item X7-2c), but the first batch's caller gives the records
+// up to its batch's last (decision XT-X7-2c-6): the later query is no holder, `check` refuses the
+// find before any note, so that prefetch hides nothing either.
 #[test]
 fn a_later_batchs_parsed_query_is_not_noted_for_the_first_batch() {
     use crate::algorithm::common::database::PrefetchQueries;
@@ -2253,14 +2256,15 @@ fn a_later_batchs_parsed_query_is_not_noted_for_the_first_batch() {
         search_reads: SearchReads::None,
         finds: WrittenFinds::All,
     };
-    assert!(!xml.shows_shown());
+    assert!(xml.shows_shown());
     let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTP").with_whole_run_of(&input);
     scopes.add_batch(&input[..1], &[false; 1], 0).unwrap();
     assert_eq!(scopes.span_of(0), 0..usize::MAX);
+    let first_batch = |h: usize| record(h).filter(|_| h < 1);
     let run = SeenRun {
         shows: xml.shows_shown(),
         known: 0..usize::MAX,
-        record: &record,
+        record: &first_batch,
         protein: true,
         writers: Some(&xml),
         taxdb: false,
@@ -2291,6 +2295,64 @@ fn a_later_batchs_parsed_query_is_not_noted_for_the_first_batch() {
     assert!(!PrefetchQueries::new(0, Some(0), &none)
         .finding(seen.numbered_from(0), 0..1)
         .finds(1));
+}
+
+// Decision XT-X7-2c-2 (a): outfmt 5's scope holds the run's queries read so far (BLASTP's
+// `all_searched_queries`, tblastx's and blastn's whole-run span `0..`), each batch's caller giving
+// the records up to its batch's last. The span's holders are read on as a later batch gives more:
+// the first batch does not find a later batch's query (NCBI's scope does not hold it yet), the
+// second finds the first batch's query and its own, though the first batch made the span's
+// holders.
+#[test]
+fn a_later_batch_finds_an_earlier_batchs_query_in_the_runs_span() {
+    let queries = [
+        (believed("gb|AAQ00001.1|"), &b"first"[..], 179),
+        (believed("gb|AAQ00002.1|"), &b"second"[..], 270),
+    ];
+    let upto = |end: usize| {
+        let all = records(&queries);
+        move |h: usize| all(h).filter(|_| h < end)
+    };
+    let one = (keys("gb|AAQ00001.1|"), id("gb|AAQ00001.1|"));
+    let two = (keys("gb|AAQ00002.1|"), id("gb|AAQ00002.1|"));
+    let mut seen = FoundShown::default();
+    // Batch 1 (query 0) reports the second query's sequence: no holder yet.
+    assert_eq!(
+        seen.note(
+            0,
+            5,
+            (&two.0, &two.1),
+            0..usize::MAX,
+            0..usize::MAX,
+            upto(1),
+            true
+        ),
+        Err(NotNoted::NoHolder)
+    );
+    // Batch 2 (query 1) reports the first batch's query and its own.
+    seen.note(
+        1,
+        7,
+        (&one.0, &one.1),
+        0..usize::MAX,
+        0..usize::MAX,
+        upto(2),
+        true,
+    )
+    .unwrap();
+    seen.note(
+        1,
+        5,
+        (&two.0, &two.1),
+        0..usize::MAX,
+        0..usize::MAX,
+        upto(2),
+        true,
+    )
+    .unwrap();
+    assert_eq!(seen.of(1, 7).map(FoundBioseq::length), Some(179));
+    assert_eq!(seen.of(1, 5).map(FoundBioseq::length), Some(270));
+    assert!(seen.of(0, 5).is_none());
 }
 
 #[test]

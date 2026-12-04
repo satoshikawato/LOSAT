@@ -283,7 +283,7 @@ pub(crate) fn write_blastn_xml<W: StructuredXml>(
             );
             for range in ranges {
                 let s_idx = lists[range.start].hsps[0].s_idx as usize;
-                let (subject, length) = subjects.hit(q_idx, s_idx, program)?;
+                let (subject, length) = subjects.hit(Some(q_idx), s_idx, program)?;
                 // The rows of a sequence whose Bioseq the scope finds as a query read that
                 // query's letters (line RG item X7-2c, `XmlSubjects::found`).
                 let found = xml.subjects.found(q_idx, s_idx);

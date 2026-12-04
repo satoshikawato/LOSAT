@@ -178,6 +178,9 @@ fn write_documents<W: StructuredXml>(
         results.last().map_or(0, |last| last.warned)
     });
     let holds_back = xml.only_xml2 && document.holds_back();
+    // A report made after NCBI's formatter dropped the queries from its scope finds no query for
+    // a subject: its `Hit`s show the database's sequences (`SubjectNameCache::hit`).
+    let drops = document.drops_queries();
     let held_start = match xml.results {
         None => crate::blastinput::query_batch::held_start_of(xml.query_scopes, hit_lists.len()),
         Some(_) => {
@@ -199,7 +202,7 @@ fn write_documents<W: StructuredXml>(
     };
     // A query that NCBI's formatter dropped from its scope is named by its Seq-loc's id, with no
     // title generated (`StructuredXml::drops_queries`).
-    let mut texts = if document.drops_queries() {
+    let mut texts = if drops {
         xml.queries.records[..reports]
             .iter()
             .enumerate()
@@ -253,7 +256,7 @@ fn write_documents<W: StructuredXml>(
             xml.run_queries,
         )
         .context("the earlier query that a result shows is not among the run's searched queries")?;
-        let text = if document.drops_queries() {
+        let text = if drops {
             names::dropped_query_text(record, &[], true)
         } else {
             names::query_text(
@@ -417,7 +420,7 @@ fn write_documents<W: StructuredXml>(
             );
             for range in ranges {
                 let s_idx = lists[range.start].hsps[0].s_idx as usize;
-                let (subject, length) = subjects.hit(q_idx, s_idx, program)?;
+                let (subject, length) = subjects.hit((!drops).then_some(q_idx), s_idx, program)?;
                 let hit = XmlHit::of(subject, length);
                 // NCBI's messages about the taxonomy database: opening and the volume's lookup
                 // at the first `Hit` that needs them, the lookup of the `Hit` every time.

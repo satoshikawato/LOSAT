@@ -105,10 +105,10 @@ impl FoundQueries {
 pub struct FoundShown {
     pairs: rustc_hash::FxHashMap<(usize, u32), Arc<FoundBioseq>>,
     /// By the first searched query of a scope's span (`QueryScopes::span_of`): the searched
-    /// queries of the span as NCBI's scope finds them (`seqid::relation::QueryIndex`, numbered by
-    /// searched query), made at the span's first sequence that a query holds, so that a batch's
-    /// queries are walked once.
-    holders: rustc_hash::FxHashMap<usize, crate::seqid::relation::QueryIndex>,
+    /// queries of the span as NCBI's scope finds them ([`SpanHolders`]), made at the span's first
+    /// sequence that a query holds and read on as a later batch's caller has more of them (the
+    /// scope of the run in outfmt 5), so that each query is walked once.
+    holders: rustc_hash::FxHashMap<usize, SpanHolders>,
     /// The Bioseqs made, by searched query (`None`: one whose tabular ids LOSAT refuses).
     made: rustc_hash::FxHashMap<usize, Option<Arc<FoundBioseq>>>,
     /// The pairs of a searched query and a database sequence that the query's scope finds by a
@@ -305,10 +305,12 @@ impl FoundShown {
         if span.start < known.start || span.end > known.end {
             return Err(NotNoted::NoHolder);
         }
-        let holders = self
+        let holders = &self
             .holders
             .entry(span.start)
-            .or_insert_with(|| holders_of(span, &record));
+            .or_insert_with(|| SpanHolders::from(span.start))
+            .read(span, &record)
+            .index;
         // Several queries of the span (`Found::Several`): which Bioseq the scope gives is not
         // determined, LOSAT keeps its refusal (decision XT-X7-2g); a query found weakly is
         // written as one found by its own id where NCBI's exact rule of the pair takes it, else
@@ -353,22 +355,44 @@ impl FoundShown {
     }
 }
 
-/// The searched queries of `span` as NCBI's scope finds them, numbered by searched query,
-/// `record(h)` the run's searched query `h` (`None` past the run's last).
-fn holders_of<'r>(
-    span: std::ops::Range<usize>,
-    record: &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
-) -> crate::seqid::relation::QueryIndex {
-    let mut holders = crate::seqid::relation::QueryIndex::default();
-    for h in span {
-        let Some(found) = record(h) else {
-            break;
-        };
-        for id in found.believed.iter().flat_map(|believed| &believed.ids) {
-            holders.add(h, id);
+/// The searched queries of a scope's span as NCBI's scope finds them
+/// (`seqid::relation::QueryIndex`, numbered by searched query), read from the span's first as far
+/// as the callers have them (`read`).
+#[derive(Debug)]
+struct SpanHolders {
+    index: crate::seqid::relation::QueryIndex,
+    /// The next searched query to read (`read`).
+    next: usize,
+}
+
+impl SpanHolders {
+    /// The holders of a span from its first searched query `first`, none read yet.
+    fn from(first: usize) -> Self {
+        Self {
+            index: crate::seqid::relation::QueryIndex::default(),
+            next: first,
         }
     }
-    holders
+
+    /// Reads the queries of `span` from the next one not read, as far as `record` gives them (to
+    /// the end of the caller's batch): in outfmt 5's scope of the run, a later batch's call reads
+    /// that batch's queries into the holders that the batches before read.
+    fn read<'r>(
+        &mut self,
+        span: std::ops::Range<usize>,
+        record: &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
+    ) -> &Self {
+        for h in self.next.max(span.start)..span.end {
+            let Some(found) = record(h) else {
+                break;
+            };
+            for id in found.believed.iter().flat_map(|believed| &believed.ids) {
+                self.index.add(h, id);
+            }
+            self.next = h + 1;
+        }
+        self
+    }
 }
 
 /// [`FoundShown`] as a call whose queries are the run's searched queries from `first` asks it

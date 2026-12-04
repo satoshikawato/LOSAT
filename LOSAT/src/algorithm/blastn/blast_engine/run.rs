@@ -8569,7 +8569,27 @@ fn check_batch_found_queries(
             ..crate::report::query_bioseq::QueryRecordRef::of(record)
         }
     }
+    // The scope's span of the batch (`QueryScopes::span_of`). Where it starts before the batch
+    // (the scope of the whole run: outfmt 5 against a database, with the input records held),
+    // the searched queries of the run up to the batch's, so that a later batch finds an earlier
+    // batch's query, as NCBI's scope keeps the queries of the batches before, and not a later
+    // batch's (tblastx's form; `FoundShown` reads a span's holders as far as `record` gives
+    // them).
+    let span = query_scopes.map(|scopes| scopes.span_of(start));
+    let run_searched = match queries {
+        x_query_stream::Queries::Records { searched: run, .. }
+            if span.as_ref().is_some_and(|span| span.start < start) =>
+        {
+            run.get(..start + searched.len())
+        }
+        _ => None,
+    };
     let record = |query: usize| {
+        if let Some(run) = run_searched {
+            let record = run.get(query)?;
+            record.believed()?;
+            return Some(query_ref(record, record.seq().len(), found_letters));
+        }
         // `batch_records.batch_queries()` drops `record.sequence` under `LOSAT_X_BNQPACK`,
         // so read the query length from `batch_lengths` (set before the search); its
         // letters are kept where a report reads them (`x_query_drop::Rule::found_queries`).
@@ -8617,10 +8637,12 @@ fn check_batch_found_queries(
     };
     let run = crate::report::query_bioseq::SeenRun {
         shows: writers.shows_shown() && !ranged,
-        // The batch's searched queries: the scope's span (`QueryScopes::span_of`).
-        known: start..match query_scopes {
-            Some(scopes) if scopes.span_of(start).end != usize::MAX => start + searched.len(),
-            _ => usize::MAX,
+        // The batch's searched queries in the scope's span; the run's up to the batch's where
+        // `record` reads them (`run_searched`).
+        known: match span {
+            Some(span) if span.end != usize::MAX => start..start + searched.len(),
+            Some(span) if run_searched.is_some() => span.start..usize::MAX,
+            _ => start..usize::MAX,
         },
         record: &record,
         protein: false,

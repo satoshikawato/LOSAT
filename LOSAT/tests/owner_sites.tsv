@@ -88,7 +88,7 @@ batch-driver	LOSAT/src/algorithm/blastn/blast_engine/run.rs	prolog	7	7
 batch-driver	LOSAT/src/algorithm/blastn/blast_engine/run.rs	reader	1	1	
 batch-driver	LOSAT/src/algorithm/blastn/blast_engine/run.rs	wrap	7	7	
 batch-driver	LOSAT/src/algorithm/blastn/blast_engine/x_rpt_stream.rs	loop	1	1	
-batch-driver	LOSAT/src/algorithm/blastp/blast_engine.rs	loop	4	3	#1875 (deltablast -outfmt 13-16: refuse_held_xml2_reports walks batches.starts across batch boundaries before writing to detect held XML2/JSON dropped-query scope/database collisions, which the per-query batch driver does not model; c++/src/app/blast/deltablast_app.cpp:252-291)
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine.rs	loop	5	3	#1875 (deltablast -outfmt 13-16: refuse_held_xml2_reports walks batches.starts across batch boundaries before writing to detect held XML2/JSON dropped-query scope/database collisions, which the per-query batch driver does not model; c++/src/app/blast/deltablast_app.cpp:252-291); feature/rg-xt-x72c (X7-2c, XT-X7-2c-6): resolve_seen_queries checks a call's batches one by one, with `record` limited to the queries searched up to that batch, because BLASTP's one call holds every batch and a find of a later batch's query would otherwise reach the earlier batch's span holders (NCBI: CSeqVector_CI refusal, c++/src/objmgr/scope_impl.cpp:3288-3297)
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine.rs	prolog	7	7	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine.rs	reader	7	7	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine.rs	wrap	6	6	
@@ -404,7 +404,7 @@ scope	LOSAT/src/algorithm/blastn/blast_engine/run.rs	scope_walk	1	1
 scope	LOSAT/src/algorithm/blastn/hsp.rs	lookup	1	1	
 scope	LOSAT/src/algorithm/blastn/x_tab_par.rs	lookup	1	1	
 scope	LOSAT/src/algorithm/blastp/blast_engine.rs	lookup	11	8	#1875 (deltablast -outfmt 13-16: held_report_scope calls scopes.of_query(after + maker)); #1887 checks listed_titles.seen().any() before reading found-query letters and tabular saccver (NCBI tabular.cpp:836-866,1006-1020)
-scope	LOSAT/src/algorithm/blastp/blast_engine.rs	query_refusal	2	2	
+scope	LOSAT/src/algorithm/blastp/blast_engine.rs	query_refusal	3	2	feature/rg-xt-x72c (X7-2c, XT-X7-2c-6): resolve_seen_queries checks a call's batches one by one, with `record` limited to the queries searched up to that batch, because BLASTP's one call holds every batch and a find of a later batch's query would otherwise reach the earlier batch's span holders (NCBI: CSeqVector_CI refusal, c++/src/objmgr/scope_impl.cpp:3288-3297)
 scope	LOSAT/src/algorithm/blastp/blast_engine/database.rs	lookup	22	17	#1851 scope step 0; #1887 reads FoundFrom::of for found query Bioseqs (NCBI tabular.cpp:836-866, scope_impl.cpp:3288-3297)
 scope	LOSAT/src/algorithm/blastp/blast_engine/database.rs	query_refusal	5	5	
 scope	LOSAT/src/algorithm/blastp/blast_engine/database.rs	scope_walk	1	1	
@@ -463,7 +463,7 @@ scope	LOSAT/src/blast_formatter/tabular.rs	scope_index	11	7	#1854 blast_formatte
 scope	LOSAT/src/blast_formatter/tabular.rs	scope_walk	1	1	
 scope	LOSAT/src/blastinput/query_batch.rs	lookup	11	11	
 scope	LOSAT/src/blastinput/query_batch.rs	subject_keys	3	2	#1851 scope step 0: GeneratedQueries::held_at_prefetch checks generated finds held at batch prefetch (c++/src/objmgr/scope_impl.cpp:3288-3297)
-scope	LOSAT/src/report/blast_xml/subjects.rs	lookup	2	2	
+scope	LOSAT/src/report/blast_xml/subjects.rs	lookup	4	2	feature/rg-xt-x72c (X7-2c): XmlSubjects::found reads FoundFrom's found query Bioseq (`found.queries.any`, `found.queries.of`) for the rows of a found query in BLAST XML, XML2 and JSON (outfmt 5, 13-16), the carrier X7-2a-2 notes at the batch's check (c++/src/algo/blast/format/blastxml2_format.cpp:129-139, c++/src/objmgr/scope_impl.cpp:3288-3297)
 scope	LOSAT/src/report/db_subject.rs	lookup	7	4	#1851 scope step 0: batch_prefetch_set and found_only_unordered check CallReads::found (c++/src/objmgr/scope_impl.cpp:3288-3297)
 scope	LOSAT/src/report/db_subject.rs	query_refusal	1	1	
 scope	LOSAT/src/report/db_subject.rs	scope_index	5	5	

@@ -636,17 +636,25 @@ impl<'s, 'a> SubjectNameCache<'s, 'a> {
         }
     }
 
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:509-532
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
     /// The names and `Hit_len` of subject `s_idx`'s `Hit` in the report of the call's query
     /// `q_idx` (`XmlHit::of`'s): the query record's and its length where NCBI's scope finds a
     /// query for it (`XmlSubjects::found`, line RG item X7-2c: NCBI loads nothing of the
-    /// sequence), else `get`'s names and `XmlSubjects::length`.
+    /// sequence), else `get`'s names and `XmlSubjects::length`. `q_idx` is `None` for a report
+    /// that NCBI's formatter makes after it dropped the queries from its scope
+    /// (`blast_xml2::Xml2Run::query_dropped`, `StructuredXml::drops_queries`): no query is found
+    /// there, the `Hit` shows the database's sequence (probes `m.psiblast.weak_*.f13`-`f16` of
+    /// line RG item X7-2c, NCBI BLAST+ 2.17.0).
     pub fn hit(
         &mut self,
-        q_idx: usize,
+        q_idx: Option<usize>,
         s_idx: usize,
         program: &str,
     ) -> Result<(&SubjectNames, i32)> {
-        if let Some(bioseq) = self.subjects.found(q_idx, s_idx) {
+        if let Some((q_idx, bioseq)) =
+            q_idx.and_then(|q_idx| Some((q_idx, self.subjects.found(q_idx, s_idx)?)))
+        {
             let XmlSubjects::Database { found, .. } = self.subjects else {
                 unreachable!("only a database search finds a query for a subject")
             };

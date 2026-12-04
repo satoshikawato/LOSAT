@@ -775,7 +775,11 @@ fn a_second_batchs_refusal_follows_the_texts_of_its_prefetch() {
             "{program} ({outfmt}): {stderr}"
         );
         if writes_ncbi {
-            assert_eq!(output.status.code(), Some(0), "{program} ({outfmt}): {stderr}");
+            assert_eq!(
+                output.status.code(),
+                Some(0),
+                "{program} ({outfmt}): {stderr}"
+            );
             assert_eq!(lines, vec![text.as_str()], "{program} ({outfmt}): {stderr}");
             if outfmt == "5" {
                 assert!(

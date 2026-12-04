@@ -311,7 +311,7 @@ fn the_hit_of_a_found_query_has_the_query_bioseqs_names_and_length() {
         },
     };
     let mut cache = SubjectNameCache::new(&subjects);
-    let (names, length) = cache.hit(0, 1, "BLASTP").unwrap();
+    let (names, length) = cache.hit(Some(0), 1, "BLASTP").unwrap();
     assert_eq!(
         (
             &names.id[..],
@@ -338,12 +338,16 @@ fn the_hit_of_a_found_query_has_the_query_bioseqs_names_and_length() {
         Some(&b"anything sg6 letters"[..])
     );
     // An empty protein title is NCBI's generated one.
-    let (names, _) = cache.hit(1, 1, "BLASTP").unwrap();
+    let (names, _) = cache.hit(Some(1), 1, "BLASTP").unwrap();
     assert_eq!(&names.id[..], b"Query_2");
     assert_eq!(&names.title[..], b"unnamed protein product");
     // The sequence that no scope finds, and a query whose scope finds none: the sequence's own.
-    let (names, length) = cache.hit(0, 0, "BLASTP").unwrap();
+    let (names, length) = cache.hit(Some(0), 0, "BLASTP").unwrap();
     assert_eq!((&names.title[..], length), (&b"db title"[..], 200));
-    let (names, length) = cache.hit(2, 1, "BLASTP").unwrap();
+    let (names, length) = cache.hit(Some(2), 1, "BLASTP").unwrap();
+    assert_eq!((&names.title[..], length), (&b"db title"[..], 200));
+    // A report made after NCBI dropped the queries from its scope (psiblast's and deltablast's
+    // XML2 and JSON): no query is found, the Hit is the database's sequence.
+    let (names, length) = cache.hit(None, 1, "BLASTP").unwrap();
     assert_eq!((&names.title[..], length), (&b"db title"[..], 200));
 }

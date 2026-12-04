@@ -1982,7 +1982,7 @@ impl HeldLetters {
     {
         let program = args.app.name();
         let (found, mut found_records) = found.map_or_else(Default::default, |found| {
-            Self::found_pairs(hit_lists, found)
+            Self::found_pairs(hit_lists, found, args.show_gis)
         });
         if !described.is_empty() {
             // A subject found by its Seq-align id writes the found query's record (stable sort:
@@ -2076,11 +2076,14 @@ impl HeldLetters {
     /// a query (`found(query, rank)`), by (query, rank), each to the end of the pair's HSPs
     /// (`shown_residues`): the Bioseq's letters in NCBIstdaa as the formatter's `CSeqVector`
     /// reads them (upper case, O stays O, `psiblast::pssm::ncbistdaa_letters`); and their
-    /// records (`FoundBioseq::record`) in the same order.
+    /// records (`FoundBioseq::record`) in the same order, as the pairwise report of a run with or
+    /// without `-show_gis` shows them (`ParsedSubject::showing_gis`: with it NCBI writes no space
+    /// after a description id that is not a GI, line RG item X7-3).
     #[allow(clippy::type_complexity)]
     fn found_pairs<'f>(
         hit_lists: &[Option<BlastpHitList>],
         found: &dyn Fn(usize, usize) -> Option<&'f crate::report::shown_bioseq::FoundBioseq>,
+        show_gis: bool,
     ) -> (
         Vec<((u32, u32), EncodedProtein)>,
         Vec<crate::report::pairwise::FoundRecord>,
@@ -2110,7 +2113,14 @@ impl HeldLetters {
                     (query as u32, rank as u32),
                     (
                         shown_residues(&residues, end),
-                        std::sync::Arc::clone(&bioseq.record),
+                        if show_gis {
+                            std::sync::Arc::new(
+                                crate::report::db_subject::ParsedSubject::clone(&bioseq.record)
+                                    .showing_gis(true),
+                            )
+                        } else {
+                            std::sync::Arc::clone(&bioseq.record)
+                        },
                     ),
                 ));
             }

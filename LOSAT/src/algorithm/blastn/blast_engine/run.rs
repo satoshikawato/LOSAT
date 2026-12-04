@@ -8530,6 +8530,16 @@ fn blastn_query_scopes(
     })
 }
 
+/// The refusal of a batch (`refusal`, taken) that comes before its `-export_search_strategy`
+/// request (`request`), which NCBI writes with the earlier record's letters for the repeated id (no
+/// request of the batch is written then): every refusal but one that keeps the batch's repeats
+/// (`ScopeRefusal::keeps_repeats`: NCBI's set-up of the batch then fails, line RG-KB item 7d),
+/// whose request is written with them as NCBI's scope finds them before that failure.
+/// (Round 4 of line WQA D10 refused after the search, and wrote the batch's request.)
+fn early_refusal(refusal: &mut Option<anyhow::Error>, request: bool) -> Option<anyhow::Error> {
+    refusal.take_if(|refusal| request && !ScopeRefusal::keeps_repeats(refusal))
+}
+
 /// The batch of the input records `input` (`batch`, from `queries`; its searched queries
 /// `searched`, the loop's) added to the run's scopes of
 /// the queries under `-parse_deflines` (`QueryScopes::add_batch`; `scopes`): LOSAT's refusal of the
@@ -9078,15 +9088,10 @@ fn run_in_pool(
             ));
         }
         // LOSAT's refusal of two queries of the batch's scope with one id, in the one form of every
-        // program (`query_batch::refused_batch_error`; line WQA D10 round 5, 2026-11-20): with
-        // `-export_search_strategy` before the batch's request, which NCBI writes with the earlier
-        // record's letters for the repeated id (no request of the batch is written), unless the
-        // refusal keeps the batch's repeats (`ScopeRefusal::repeats`: NCBI's set-up of the batch
-        // then fails, line RG-KB item 7d), whose request is written with them as NCBI's scope
-        // finds them before that failure; else after the batch's checks before its set-up, where
-        // the set-up of the batch's records that are first in the scope gives NCBI's error of the
-        // subjects or the refusal comes, before the search. (Round 4 refused after the search, and
-        // wrote the batch's request.) The batch's repeats: `add_batch_to_scopes`.
+        // program (`query_batch::refused_batch_error`; line WQA D10 round 5, 2026-11-20): before
+        // the batch's `-export_search_strategy` request (`early_refusal`), else after the batch's
+        // checks before its set-up, which gives NCBI's error of the subjects first, before the
+        // search. The batch's repeats (line RG-KB item 7d): `add_batch_to_scopes`.
         let (mut scope_refusal, repeats) = add_batch_to_scopes(
             query_scopes.as_mut(),
             queries,
@@ -9096,9 +9101,7 @@ fn run_in_pool(
             (input_start..input_end, start..end),
             args.strategy.is_some(),
         );
-        if let Some(refusal) = scope_refusal
-            .take_if(|refusal| args.strategy.is_some() && !ScopeRefusal::keeps_repeats(refusal))
-        {
+        if let Some(refusal) = early_refusal(&mut scope_refusal, args.strategy.is_some()) {
             write_reports_before!();
             batch_title_warnings.write(&mut *outputs.diagnostics, archive)?;
             return Err(refusal);
@@ -10059,9 +10062,8 @@ fn run_in_pool(
                         context_karlin: &batch.context_karlin,
                         query_eff_searchsp: &batch.query_eff_searchsp,
                         batches: &[],
-                        // How the XML family shows each result under `-parse_deflines`, and its
-                        // queries read past their earlier records (`QueryScopesFrom::repeat`),
-                        // numbered from the batch's first query (`Written::queries`).
+                        // How the XML family shows each result under `-parse_deflines` and its
+                        // repeats, numbered from the batch's first query (`Written::queries`).
                         query_scopes: query_scopes.as_ref(),
                     },
                     false,

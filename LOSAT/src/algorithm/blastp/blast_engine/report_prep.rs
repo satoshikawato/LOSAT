@@ -264,7 +264,6 @@ pub(super) fn query_warning_lines(
 ) -> (Vec<Vec<u8>>, Option<Vec<Vec<u8>>>) {
     let ReportPrep {
         args,
-        outputs,
         reports,
         ranges,
         query_records,
@@ -274,13 +273,7 @@ pub(super) fn query_warning_lines(
         rps_multi_volume,
         ..
     } = *prep;
-    // A Seq-annot format writes no result warnings (`ReportFormat::writes_query_warnings`);
-    // the warnings go with the first format, or, where it is structured, they are kept for the
-    // later formats that write them (`later`).
-    // PHI-BLAST's report writes them on its output (`phi_result_warnings`).
-    let result_warnings = outputs.first_writes_query_warnings() && args.phi.is_none();
-    let later = outputs.keeps_later_query_warnings() && args.phi.is_none();
-    let later_subject = reports.psi_round.is_some_and(|io| io.later_subject);
+    let (result_warnings, later, later_subject) = warning_flags(prep);
     let mut later_lines = Vec::new();
     let mut lines: Vec<Vec<u8>> = query_records
         .iter()
@@ -313,9 +306,58 @@ pub(super) fn query_warning_lines(
             lines
         })
         .collect();
-    // A query whose ids repeat an earlier record's has the messages of its read
-    // (`query_messages_repeat`): its warning replaces the one made above. Every query has one
-    // line of `later_lines`. rpsblast over several volumes writes none of its messages.
+    // A query whose ids repeat an earlier record's has the messages of its read: out of line,
+    // so that only the values of the return stay live past the pass of the queries.
+    if reports.query_scopes.is_some() {
+        fix_repeat_warnings(prep, &mut lines, &mut later_lines);
+    }
+    (lines, later.then_some(later_lines))
+}
+
+/// `query_warning_lines`' flags: whether the first format writes the warnings
+/// (`result_warnings`), whether they are kept for the later formats (`later`), and whether the
+/// call is a later subject's of deltablast's round 1 (`later_subject`).
+#[inline(always)]
+fn warning_flags(prep: &ReportPrep<'_, '_>) -> (bool, bool, bool) {
+    let ReportPrep {
+        args,
+        outputs,
+        reports,
+        ..
+    } = *prep;
+    // A Seq-annot format writes no result warnings (`ReportFormat::writes_query_warnings`);
+    // the warnings go with the first format, or, where it is structured, they are kept for the
+    // later formats that write them (`later`).
+    // PHI-BLAST's report writes them on its output (`phi_result_warnings`).
+    let result_warnings = outputs.first_writes_query_warnings() && args.phi.is_none();
+    let later = outputs.keeps_later_query_warnings() && args.phi.is_none();
+    let later_subject = reports.psi_round.is_some_and(|io| io.later_subject);
+    (result_warnings, later, later_subject)
+}
+
+/// In `query_warning_lines`, the warnings of the call's queries whose ids repeat an earlier
+/// record's (`query_messages_repeat`): each replaces the one made with the query's own messages.
+/// Every query has one line of `later_lines`. rpsblast over several volumes writes none of its
+/// messages.
+#[cold]
+#[inline(never)]
+fn fix_repeat_warnings(
+    prep: &ReportPrep<'_, '_>,
+    lines: &mut [Vec<u8>],
+    later_lines: &mut [Vec<u8>],
+) {
+    let ReportPrep {
+        args,
+        reports,
+        ranges,
+        query_records,
+        query_valid,
+        query_batch_skipped,
+        filtered_empty,
+        rps_multi_volume,
+        ..
+    } = *prep;
+    let (result_warnings, later, later_subject) = warning_flags(prep);
     if (result_warnings || later) && !rps_multi_volume {
         let call_queries = lines.len();
         crate::blastinput::query_batch::fix_call_repeats(
@@ -343,7 +385,6 @@ pub(super) fn query_warning_lines(
             },
         );
     }
-    (lines, later.then_some(later_lines))
 }
 
 /// The warning of query `q_idx` (`record`) with its messages `messages` (`query_warning_lines`);

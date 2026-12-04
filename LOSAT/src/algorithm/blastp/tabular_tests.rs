@@ -100,7 +100,8 @@ fn report_with(
         query_records: &[],
         query_titles: &[Arc::from(&b"q1 first"[..]), Arc::from(&b"q2"[..])],
         searched_lengths: &[100, 50],
-        shown_lengths: None,
+        range_length: None,
+        repeat_lengths: None,
         ungapped: false,
         database: b"User specified sequence set (Input: s.faa)",
         subjects: TabularSubjects::Records {

@@ -63,11 +63,12 @@ pub(super) struct BlastpTabular<'a> {
     pub query_records: &'a [FastaRecord],
     pub query_titles: &'a [Arc<[u8]>],
     pub searched_lengths: &'a [usize],
-    /// By query, the length that the rows show where it is not the searched length: the length of
-    /// the `-query_loc` range as given (NCBI's `m_QueryRange`), or of a query whose ids repeat an
-    /// earlier record's that record's (`query_batch::shown_lengths`); `None` where every query
-    /// shows its searched length.
-    pub shown_lengths: Option<&'a [usize]>,
+    /// The length of the `-query_loc` range as given (NCBI's `m_QueryRange`), `None` without it.
+    pub range_length: Option<usize>,
+    /// Without `-query_loc`, in a call with a query whose ids repeat an earlier record's of another
+    /// length, by query the length that the rows show: that record's for such a query, else the
+    /// searched length (`query_batch::shown_lengths`); `None` in the other calls.
+    pub repeat_lengths: Option<&'a [usize]>,
     /// An ungapped search (`-ungapped`), whose Seq-aligns are Dense-diags (`qcovhsp`,
     /// `report::tabular::QueryCoveragePerHsp`).
     pub ungapped: bool,
@@ -914,6 +915,16 @@ fn write_rpsblast_tabular(
     write_tabular_rows::<true>(tab, hit_lists, writer, warnings, probe, rows)
 }
 
+/// Bioseq length of a query in a call with a query whose ids repeat an earlier record's of another
+/// length (`BlastpTabular::repeat_lengths`), kept out of line so that the queries of the other
+/// calls test one `Option` in `write_tabular_rows`.
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:880-887
+#[cold]
+#[inline(never)]
+fn repeat_query_length(repeat_lengths: &[usize], q_idx: usize, query_length: usize) -> usize {
+    repeat_lengths.get(q_idx).copied().unwrap_or(query_length)
+}
+
 /// `write_blastp_tabular`; `RPS`: rpsblast's report, whose rows are read for its identities and
 /// handed only to the HSPs whose alignment block opens (`needs_rows`).
 fn write_tabular_rows<const RPS: bool>(
@@ -987,10 +998,10 @@ fn write_tabular_rows<const RPS: bool>(
         warn(&mut *writer, warnings.as_deref_mut())?;
         let searched_length = tab.searched_lengths.get(q_idx).copied().unwrap_or_default();
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:787-790,880-887
-        let query_length = match tab.shown_lengths {
-            Some(shown) => shown.get(q_idx).copied().unwrap_or_default(),
-            None => searched_length,
-        };
+        let mut query_length = tab.range_length.unwrap_or(searched_length);
+        if let Some(repeat_lengths) = tab.repeat_lengths {
+            query_length = repeat_query_length(repeat_lengths, q_idx, query_length);
+        }
         let query = TabularQuery::of_ids(
             tab.query_records.get(q_idx).and_then(FastaRecord::believed),
             tab.query_ids.get(q_idx).map_or(&b""[..], |id| id.as_ref()),

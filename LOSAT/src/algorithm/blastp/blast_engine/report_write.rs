@@ -2042,11 +2042,11 @@ pub(super) fn write_custom_tabular(
         args.report_program().to_uppercase(),
         crate::wording::REPORT_VERSION
     );
-    // The lengths that the rows show where they are not `query_lengths`: the `-query_loc`
-    // range's, or in a call with a query whose ids repeat an earlier record of another length
-    // (`query_batch::shown_lengths`) that record's; `None` in a call without either.
-    let shown_lengths = match ranges.query_input.range_length {
-        Some(length) => Some(vec![length; query_lengths.len()]),
+    // Without `-query_loc`, the lengths that the rows show in a call with a query whose ids
+    // repeat an earlier record of another length (`query_batch::shown_lengths`); `None` in a call
+    // without one.
+    let repeat_lengths = match ranges.query_input.range_length {
+        Some(_) => None,
         None => {
             match crate::blastinput::query_batch::shown_lengths(reports.query_scopes, query_lengths)
             {
@@ -2068,7 +2068,8 @@ pub(super) fn write_custom_tabular(
         query_records,
         query_titles,
         searched_lengths: query_lengths,
-        shown_lengths: shown_lengths.as_deref(),
+        range_length: ranges.query_input.range_length,
+        repeat_lengths: repeat_lengths.as_deref(),
         ungapped: args.ungapped,
         database: context
             .database_name
@@ -2217,7 +2218,7 @@ pub(super) fn write_custom_tabular(
                 .iter()
                 .map(|&q_idx| query_lengths[q_idx])
                 .collect();
-            let occurrence_shown_lengths: Option<Vec<_>> = shown_lengths
+            let occurrence_repeat_lengths: Option<Vec<_>> = repeat_lengths
                 .as_deref()
                 .map(|shown| result_queries.iter().map(|&q_idx| shown[q_idx]).collect());
             let unsearched = vec![unsearched; results];
@@ -2234,7 +2235,7 @@ pub(super) fn write_custom_tabular(
                 query_records: &records,
                 query_titles: &titles,
                 searched_lengths: &lengths,
-                shown_lengths: occurrence_shown_lengths.as_deref(),
+                repeat_lengths: occurrence_repeat_lengths.as_deref(),
                 unsearched: &unsearched,
                 hits_found: None,
                 epilog: (reports.epilog && last).then_some(0),

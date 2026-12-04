@@ -1121,7 +1121,9 @@ const REFUSED_ROWS: [RefusedRow; 49] = [
     // yet (line RG-KB item 12h). The query's own sequence on the plus strand from its first letter
     // (kb12g_tn_s1_db_1), another query's (kb12g_tn_x_db_2), the query's own on the minus strand
     // (kb12g_tn_x3_db_0 and _1); BLASTX: another query's record and, in that query's section, its
-    // own one that the merge does not throw on (kb12g_bx_x5_db_1 and _4).
+    // own one that the merge does not throw on (kb12g_bx_x5_db_1 and _4). Only a subject whose
+    // alignment is shown is refused; one with a description line alone is written as NCBI's
+    // (kb12g_tn_d7_db_0, kb12g_bx_d7_db_3).
     RefusedRow {
         program: "blast_formatter",
         name: "kb12g_tn_s1_db_1",

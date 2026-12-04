@@ -1888,7 +1888,8 @@ fn object_query_reads<'r>(
             (usize::MAX, 0),
             &mut hits,
         )?;
-        let loads: Vec<_> = read_subjects(pq, shown, &hits, reading)
+        let loads: Vec<_> = query_reads(pq, shown, &hits, reading)
+            .subjects()
             .into_iter()
             .filter_map(|key| {
                 let at = pq.runs[key] as usize;
@@ -2166,15 +2167,15 @@ fn validate_object_hits<'r>(
     Ok(())
 }
 
-/// The subjects (by index in `pq.runs`) of the hits that the pairwise report of one query reads,
-/// `hits` its rows (`build_query_hits`): those of its description lines and of its alignments,
-/// `QueryGroup::read_order` of the writer's groups and sort (`reading`).
-fn read_subjects(
+/// What the pairwise report of one query reads, `hits` its rows (`build_query_hits`): its hits,
+/// each the subjects (by index in `pq.runs`) that it shows, those with a description line and the
+/// number with an alignment, `QueryGroup::read_order` of the writer's groups and sort (`reading`).
+fn query_reads(
     pq: &PlannedQuery<'_>,
     shown: &[SourceShown],
     hits: &[PairwiseHit],
     reading: crate::report::pairwise::PairwiseReading,
-) -> Vec<usize> {
+) -> crate::report::db_subject::PairwiseReads {
     let parsed: Vec<Option<Arc<ParsedSubject>>> = pq
         .runs
         .iter()
@@ -2188,25 +2189,26 @@ fn read_subjects(
         false,
         None,
     )
-    .subjects()
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:291, 486
 /// The refusal of a TBLASTN or BLASTX archive of a database search (`-db`) whose report (`view`)
-/// shows a database sequence whose Seq-id names one of the queries' records, its own query's or
-/// another's (`SubjectSource::Query`; `makeblastdb -parse_seqids`, `-parse_deflines`), where
-/// LOSAT's rows are not NCBI's (`validate_object_hits`: TBLASTN in every view, BLASTX in the
-/// query-anchored ones): NCBI's scope finds that query's Bioseq for the subject, whose protein
-/// letters TBLASTN's shows at protein positions and whose merge BLASTX's section makes by record
-/// (review 2 of line RG-KB item 12g, probe 5); LOSAT does not write these yet (line RG-KB item
-/// 12h). Shown: the subject's hit has a description line or an alignment (`read_subjects`).
-/// Asked after `validate_object_hits` has validated the other HSPs (it leaves TBLASTN's of these
-/// to this rule), so that their refusals keep their place, for the queries in order up to one
+/// shows the alignment of a database sequence whose Seq-id names one of the queries' records, its
+/// own query's or another's (`SubjectSource::Query`; `makeblastdb -parse_seqids`,
+/// `-parse_deflines`), where LOSAT's rows are not NCBI's (`validate_object_hits`: TBLASTN in every
+/// view, BLASTX in the query-anchored ones): NCBI's scope finds that query's Bioseq for the
+/// subject, whose protein letters TBLASTN's shows at protein positions and whose merge BLASTX's
+/// section makes by record (review 2 of line RG-KB item 12g, probe 5); LOSAT does not write these
+/// yet (line RG-KB item 12h). Shown: the subject's hit has an alignment (`PairwiseReads::aligned`,
+/// the writer's own count); a subject with only a description line is not refused, as that line is
+/// NCBI's. Asked after `validate_object_hits` has validated the other HSPs (it leaves TBLASTN's of
+/// these to this rule), so that their refusals keep their place, for the queries in order up to one
 /// whose BLASTX section NCBI's merge stops on before its first byte (`blastx_section_stop`: the
-/// query's own record as a subject, NCBI's exception or abort, which the report ends with). The
-/// model converts every hit of the query (`build_query_hits`), so where it does not convert, it
-/// stops at a hit of such a sequence (a TBLASTN one past the query's length, its nucleotides read
-/// against the query's protein record), which is refused with the same text, shown or not.
+/// query's own record as a subject: NCBI's exception, which the report ends with, or its abort,
+/// which `refuse_anchored_aborts` refuses). The model converts every hit of the query
+/// (`build_query_hits`), so where it does not convert, it stops at a hit of such a sequence (a
+/// TBLASTN one past the query's length, its nucleotides read against the query's protein record),
+/// which is refused with the same text, shown or not.
 #[allow(clippy::too_many_arguments)]
 fn check_query_record_rows<'r>(
     planned: &[PlannedQuery<'_>],
@@ -2282,9 +2284,11 @@ fn check_query_record_rows<'r>(
                 return Ok(());
             }
         }
-        if read_subjects(pq, shown, &hits, view.reading(report_sort, shown_counts))
-            .into_iter()
-            .any(|key| names_query(pq.runs[key]))
+        let reads = query_reads(pq, shown, &hits, view.reading(report_sort, shown_counts));
+        if reads.hits[..reads.aligned]
+            .iter()
+            .flatten()
+            .any(|&key| names_query(pq.runs[key]))
         {
             return Err(refusal());
         }

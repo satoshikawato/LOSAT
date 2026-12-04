@@ -1817,24 +1817,16 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
             // and the taxonomy database's messages.
             let mut posts = crate::report::query_warnings::HitPosts::new(reads.is_some());
             let written = document.query(&run, &xml_query, &mut buf, |sink| {
-                // A copy of one record of the database that follows another is shown in its
-                // `Hit`.
+                // A subject that follows another whose `Hit` shows it (`joins_in_hit`).
                 let hits = hit_ranges(
                     lists,
                     |list| reported(list, options.gapped).then_some(list.oid),
-                    |previous, oid| match shown {
-                        ShownSubjects::Database { reported, .. } => {
-                            match (
-                                reported.parsed_subject(previous),
-                                reported.parsed_subject(oid),
-                            ) {
-                                (Some(earlier), Some(later)) => {
-                                    crate::report::db_subject::joins_as_copy(earlier, later)
-                                }
-                                _ => false,
-                            }
-                        }
-                        ShownSubjects::Fasta { .. } => false,
+                    |previous, oid| {
+                        crate::report::db_subject::rank_joins_in_hit(
+                            shown.parsed_subjects(),
+                            previous,
+                            oid,
+                        )
                     },
                 );
                 let title_decodes = shown.title_decodes();

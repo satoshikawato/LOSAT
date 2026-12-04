@@ -312,6 +312,8 @@ pub(super) fn write_tblastx_tabular(
         buf.clear();
         // The query's formatter (`TabularRows`).
         let mut rows = TabularRows::default();
+        // The query's HSPs by subject: the ranges of `query_hits` of one subject each.
+        let mut lists: Vec<std::ops::Range<usize>> = Vec::new();
         let mut first = 0usize;
         while first < query_hits.len() {
             let s_idx = hits[query_hits[first]].hit.s_idx;
@@ -320,26 +322,56 @@ pub(super) fn write_tblastx_tabular(
                     .iter()
                     .take_while(|&&index| hits[index].hit.s_idx == s_idx)
                     .count();
-            let group = &query_hits[first..end];
+            lists.push(first..end);
             first = end;
-            let s_idx = s_idx as usize;
+        }
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:2969-2985
+        // The HSPs of one subject are one group of `InsertSubjectScores` (consecutive Seq-aligns of
+        // one subject), with those of the subjects that follow it in its hit
+        // (`report::tabular::subject_coverage`); their query intervals in nucleotides (the
+        // Std-seg's query location), which a `-query_loc` shift moves alike.
+        let subject_of =
+            |list: &std::ops::Range<usize>| hits[query_hits[list.start]].hit.s_idx as usize;
+        let coverage = if needs.qcovs {
+            let parsed = subjects.parsed();
+            crate::report::tabular::subject_coverage(
+                &lists,
+                |list| Some(subject_of(list)),
+                |previous, s_idx| {
+                    crate::report::db_subject::rank_joins_in_hit(parsed, previous, s_idx)
+                },
+                |previous, s_idx| {
+                    crate::report::db_subject::rank_joins_as_copy(parsed, previous, s_idx)
+                },
+            )
+        } else {
+            Vec::new()
+        };
+        let mut group_qcovs = -1;
+        for (list_index, list) in lists.iter().enumerate() {
+            let group = &query_hits[list.clone()];
+            let s_idx = subject_of(list);
             let values = subjects.values_for(q_idx, s_idx, spec, program)?;
-            // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:2969-2985
-            // The HSPs of one subject are one group of `InsertSubjectScores` (consecutive
-            // Seq-aligns of one subject); their query intervals in nucleotides (the Std-seg's
-            // query location), which a `-query_loc` shift moves alike.
-            let qcovs = if needs.qcovs {
-                query_ranges.clear();
-                query_ranges.extend(group.iter().map(|&index| {
-                    let hit = &hits[index].hit;
-                    (
-                        hit.q_start.min(hit.q_end) as u64 - 1,
-                        hit.q_start.max(hit.q_end) as u64 - 1,
-                    )
-                }));
-                coverage_percent(union_length(&mut query_ranges), query_length)
-            } else {
-                -1
+            let qcovs = match coverage.get(list_index) {
+                Some(crate::report::tabular::SubjectCoverage::Group(range)) => {
+                    query_ranges.clear();
+                    query_ranges.extend(
+                        lists[range.clone()]
+                            .iter()
+                            .flat_map(|list| &query_hits[list.clone()])
+                            .map(|&index| {
+                                let hit = &hits[index].hit;
+                                (
+                                    hit.q_start.min(hit.q_end) as u64 - 1,
+                                    hit.q_start.max(hit.q_end) as u64 - 1,
+                                )
+                            }),
+                    );
+                    group_qcovs = coverage_percent(union_length(&mut query_ranges), query_length);
+                    group_qcovs
+                }
+                Some(crate::report::tabular::SubjectCoverage::Kept) => group_qcovs,
+                Some(crate::report::tabular::SubjectCoverage::Unset) | None => -1,
             };
             // `qcovus` is inserted for BLASTN alone (`eQueryCovPerUniqSubj`): `N/A`.
             let subject = values.nucleotide_subject(names, qcovs, -1);

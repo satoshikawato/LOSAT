@@ -198,6 +198,9 @@ fn search_records(
                             args.app().name(),
                         ))?;
                 }
+                format
+                    .refusal
+                    .check(report::refuse_archived_records(&subjects, options))?;
             }
             Ok(())
         })?

@@ -5878,9 +5878,9 @@ impl ParsedSubject {
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqinfosrc_seqdb.cpp:115-117
-    // `CSeqDbSeqInfoSrc::GetMasks` keeps a subject's masks under `GetId(index).front()`, the
-    // first of `GetSeqIDs` of the subject's own OID (seqinfosrc_seqdb.cpp:69), whatever Bioseq
-    // the reports then read for its Seq-align id.
+    // `CSeqDbSeqInfoSrc::GetMasks` keeps a subject's masks under the first Seq-id that `GetId`
+    // gives for the subject's index, the first of `GetSeqIDs` of the subject's own OID
+    // (seqinfosrc_seqdb.cpp:69), whatever Bioseq the reports then read for its Seq-align id.
     /// The Seq-id under which NCBI keeps this subject's database masks: the first Seq-id of the
     /// subject's own sequence (of a holder's record, [`ParsedSubject::shown_by`], the subject's,
     /// not the holder's); `None` for a sequence without one.

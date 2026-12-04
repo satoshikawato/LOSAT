@@ -199,12 +199,16 @@ fn query_text_of(
     hitlist: &KappaResultHitList,
     messages: &[String],
 ) -> Result<QueryText> {
+    let has_hits = hitlist
+        .lists()
+        .iter()
+        .any(|list| !list.hsps.hsps.is_empty());
     if crate::blastinput::query_batch::names_unshown_in(scopes, reports, holds_back, q_idx) {
         return Ok(names::labelled_query_text(
             query.warning_id(),
             query.title(),
             messages,
-            has_hits(hitlist),
+            has_hits,
         ));
     }
     names::query_text(
@@ -215,7 +219,7 @@ fn query_text_of(
         query.title(),
         true,
         messages,
-        has_hits(hitlist),
+        has_hits,
     )
 }
 
@@ -249,12 +253,6 @@ pub(super) fn prepare(
     // reports (`stage_e_report::xml_matrix_failure`, `render`): here only a run without a query.
     let positives = FormattingMatrix::new(matrix_name);
     let stats = query_stats(parameters, query_validity, scoring, ungapped_karlin, pssm);
-    let has_hits = |hitlist: &KappaResultHitList| {
-        hitlist
-            .lists()
-            .iter()
-            .any(|list| !list.hsps.hsps.is_empty())
-    };
     let target = match shown {
         ShownSubjects::Fasta { .. } => Xml2Target::Subjects(subject_records.len()),
         ShownSubjects::Database { .. } => Xml2Target::Database,

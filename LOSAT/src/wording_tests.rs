@@ -500,24 +500,6 @@ fn empty_message_exception_keeps_code_text() {
 // of the table; the list only shrinks (an entry that no frozen message holds any more fails, and
 // its length is `NOT_YET_MAPPED_LEN`).
 const NOT_YET_MAPPED: &[&str] = &[
-    // Method prefixes (`<Class>::<Method>(): `), functions (`<Function>(): `) and NCBI's serial
-    // getters.
-    "CreateDensegFromStdseg()",
-    "CSeq_align::",
-    "CDense_seg::",
-    "CAlnVec::",
-    "CAlnMix",
-    "CSeqTable_",
-    "CBlast4_value::",
-    "CSeq_inst::",
-    "CObject_id::",
-    "CSeq_entry::",
-    "CAlnReader::",
-    "COStreamBuffer",
-    "CWinMaskConfig",
-    "(): Attempt to get unassigned member ",
-    "(): Invalid choice selection: ",
-    "ncbi::blastdbindex::",
     // Class prefixes (`<Class>: `).
     "CSeq_loc_CI:",
     "CFastaReader:",
@@ -538,7 +520,7 @@ const NOT_YET_MAPPED: &[&str] = &[
 /// The length of [`NOT_YET_MAPPED`], which only falls: each PR of the series that maps texts
 /// (TAG-B..D) lowers it; a new text of NCBI's that names its Toolkit goes into `INTERNAL_NAMES`,
 /// not into the list.
-const NOT_YET_MAPPED_LEN: usize = 29;
+const NOT_YET_MAPPED_LEN: usize = 13;
 
 /// What NCBI's programs write where LOSAT's refuse, or reach only through the network: NCBI's
 /// stack trace of an abort, its fatal post, its network reader's posts. A line that holds one is

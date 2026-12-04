@@ -42,6 +42,9 @@
 //!
 //! The rules, each applied where it matches, left to right:
 //! - An NCBI text of `INTERNAL_NAMES` becomes LOSAT's text for it.
+//! - The message of one of NCBI's serial getters leaves the getter's name out (`serial_getter`:
+//!   `CObject_id::GetId(): Invalid choice selection: NCBI-General::Object-id.str` becomes
+//!   `Invalid choice selection: NCBI-General::Object-id.str (expected id)`).
 //! - NCBI's version [`NCBI_VERSION`] (`2.17.0+`) as the VisibleString of a binary (BER) archive's
 //!   `ident` (its tag and length byte before it) becomes [`LOSAT_VERSION`] with LOSAT's length byte.
 //!   After a start of line, a tab, `"`, `>`, `:` or a
@@ -56,7 +59,7 @@
 //! - [`NCBI_USER_MANUAL_FOOTER`] becomes [`USER_MANUAL_FOOTER`].
 //! - `NCBI C++ Exception:`, the white space after it and the place of the first exception
 //!   (`T0 "<file>", line <n>: <severity>: (<class>::<code>) ` and NCBI's function
-//!   `<function>() - ` when the report names one, or its module alone, `<module>:: - `) are left
+//!   `<function>() - `, `{anonymous}` namespaces included, when the report names one, or its module alone, `<module>:: - `) are left
 //!   out: the line keeps the message, or
 //!   `<code>` when the message is empty.
 //! - The place of each further exception of the chain (after a space: its indentation, or the
@@ -205,8 +208,148 @@ const EXCEPTION_TAGS: &[(&str, &str)] = &[
     ),
 ];
 
-/// The `<Class>::<Method>(): ` prefixes of NCBI's messages.
-const METHOD_PREFIXES: &[(&str, &str)] = &[];
+/// The `<Class>::<Method>(): ` (or `<Class>::<Method>: `) prefixes of NCBI's messages and their
+/// sentences that name an internal (`fQuerySeqMergeOnly`, `Read()`): the prefix becomes the data's
+/// ASN.1 type or the step in words, NCBI's other words stay. NCBI's serial getters
+/// (`C<Type>::Get<Variant>(): `) are [`serial_getter`]'s.
+const METHOD_PREFIXES: &[(&str, &str)] = &[
+    (
+        "CAlnMixMerger::x_Merge(): Internal error: Start iterator already exists for seq2.",
+        "Alignment merge: Internal error: Start iterator already exists for seq2.",
+    ),
+    (
+        "CAlnMixMerger::x_Merge(): Proper row not found for the match. Cannot use fQuerySeqMergeOnly?",
+        "Alignment merge: Proper row not found for the match. Cannot merge on the query sequence only?",
+    ),
+    (
+        "CAlnMixSegments::Build(): ",
+        "Alignment segments: ",
+    ),
+    (
+        "CAlnReader::GetSeqEntry(): Seq_entry is not available until after Read()",
+        "Alignment input: no Seq-entry before the alignment is read",
+    ),
+    (
+        "CAlnVec::GetBioseqHandle(): ",
+        "Alignment sequence: ",
+    ),
+    (
+        "CAlnVec::TranslateNAToAA(): ",
+        "Alignment translation: ",
+    ),
+    (
+        "CAlnVec::x_GetSeqLeftSeg(): ",
+        "Alignment row start: ",
+    ),
+    (
+        "CAlnVec::x_GetSeqRightSeg(): ",
+        "Alignment row stop: ",
+    ),
+    (
+        "CBlastDbBlob::ReadString: Unterminated string.",
+        "Database column data: Unterminated string.",
+    ),
+    (
+        "CBlastDbBlob::ReadVarInt: eof while reading integer.",
+        "Database column data: eof while reading integer.",
+    ),
+    (
+        "CBlastDbBlob::x_ReadRaw: hit end of data",
+        "Database column data: hit end of data",
+    ),
+    (
+        "CDense_seg::GetSeqStart(): ",
+        "Dense-seg start: ",
+    ),
+    (
+        "CDense_seg::GetSeqStop(): ",
+        "Dense-seg stop: ",
+    ),
+    (
+        "CDense_seg::GetSeq_id(): can not get seq-id for the row requested.",
+        "Dense-seg: can not get seq-id for the row requested.",
+    ),
+    (
+        "COStreamBuffer::Flush: failed",
+        "Output buffer: flush failed",
+    ),
+    (
+        "CSeqTable_multi_data::TryGetBool(): ",
+        "SeqTable-multi-data as a boolean: ",
+    ),
+    (
+        "CSeqTable_multi_data::TryGetInt4(): ",
+        "SeqTable-multi-data as a 32-bit integer: ",
+    ),
+    (
+        "CSeqTable_multi_data::TryGetInt8(): ",
+        "SeqTable-multi-data as a 64-bit integer: ",
+    ),
+    (
+        "CSeqTable_single_data::GetValue(Int8&): ",
+        "SeqTable-single-data as a 64-bit integer: ",
+    ),
+    (
+        "CSeqTable_single_data::GetValue(bool&): ",
+        "SeqTable-single-data as a boolean: ",
+    ),
+    (
+        "CSeqTable_single_data::GetValue(int&): ",
+        "SeqTable-single-data as a 32-bit integer: ",
+    ),
+    (
+        "CSeqVector_CI::GetSeqData: ",
+        "Sequence data: ",
+    ),
+    (
+        "CSeq_align::CreateTranslatedDensegFromNADenseg(): ",
+        "Dense-seg translation: ",
+    ),
+    (
+        "CSeq_align::GetSeqRange(): Invalid row number",
+        "Seq-align range: Invalid row number",
+    ),
+    (
+        "CSeq_align::GetSeqRange(): Row is empty",
+        "Seq-align range: Row is empty",
+    ),
+    (
+        "CSeq_align::GetSeqRange(): Row seqids not consistent. Cannot determine range.",
+        "Seq-align range: Row seqids not consistent. Cannot determine range.",
+    ),
+    (
+        "CSeq_align::GetSeqRange(): loc.size is inconsistent with dim",
+        "Seq-align range: the number of Std-seg locations is inconsistent with dim",
+    ),
+    (
+        "CSeq_align::GetSeq_id() currently does not handle this type of alignment.",
+        "Seq-align: the seq-id of a row cannot be read for this type of alignment.",
+    ),
+    (
+        "CSeq_align::GetSeq_id(): can not get seq-id for the row requested.",
+        "Seq-align: can not get seq-id for the row requested.",
+    ),
+    (
+        "CSparse_seg::GetSeq_id(): can not get seq-id for the row requested.",
+        "Sparse-seg: can not get seq-id for the row requested.",
+    ),
+    (
+        "CWinMaskConfig::CIdSet_TextMatch::insert(): bad id: ",
+        "Id list: bad id: ",
+    ),
+    (
+        "CWinMaskConfig::FillIdList(): can't understand id: ",
+        "Id list: can't understand id: ",
+    ),
+    (
+        "CreateDensegFromStdseg(): ",
+        "Std-seg to Dense-seg: ",
+    ),
+    (
+        "~COStreamBuffer: exception while closing ",
+        "Output buffer: exception while closing ",
+    ),
+];
 
 /// The `<Class>: ` prefixes of NCBI's messages.
 const CLASS_PREFIXES: &[(&str, &str)] = &[];
@@ -309,6 +452,90 @@ fn internal_name(text: &[u8]) -> Option<&'static (&'static str, &'static str)> {
         .find(|(ncbi, _)| text.starts_with(ncbi.as_bytes()))
 }
 
+/// The length of the name of ASN.1 (`[A-Za-z0-9-]`) or of C++ (`[A-Za-z0-9_]`) at the start of
+/// `text`.
+fn name_len(text: &[u8], c_plus_plus: bool) -> usize {
+    let joiner = if c_plus_plus { b'_' } else { b'-' };
+    text.iter()
+        .take_while(|&&b| b.is_ascii_alphanumeric() || b == joiner)
+        .count()
+}
+
+/// Rule S of the internal names (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 12): the message of
+/// one of NCBI's serial getters at the start of `text`, the length it takes and LOSAT's words for
+/// it. NCBI's getter `C<Type>::Get<Variant>()` of the ASN.1 type `<Module>::<Type>` (the class and
+/// the method are the type and the variant in NCBI's C++ spelling: `CBlast4_value::GetE_value`
+/// for `Blast4-value.e-value`) leaves its name out: `C<Type>::Get<Variant>(): Invalid choice
+/// selection: <Module>::<Type>.<current>` becomes `Invalid choice selection: <Module>::<Type>.
+/// <current> (expected <variant>)`, and `C<Type>::Get<Member>(): Attempt to get unassigned member
+/// <Module>::<Type>.<member>` becomes the text after `(): `. A getter whose names do not spell the
+/// type and the variant so is not NCBI's and stays, so LOSAT's text names NCBI's again one way
+/// only (`LOSAT/tests/losat_wording.py` `ncbi_hash_form`).
+fn serial_getter(text: &[u8]) -> Option<(usize, Vec<u8>)> {
+    const CHOICE: &[u8] = b"Invalid choice selection: ";
+    const UNASSIGNED: &[u8] = b"Attempt to get unassigned member ";
+    let rest = text.strip_prefix(b"C")?;
+    let class = &rest[..name_len(rest, true)];
+    let rest = rest[class.len()..].strip_prefix(b"::Get")?;
+    let getter = &rest[..name_len(rest, true)];
+    if !getter.first()?.is_ascii_uppercase() {
+        return None;
+    }
+    let rest = rest[getter.len()..].strip_prefix(b"(): ")?;
+    let prefix = text.len() - rest.len();
+    let (sentence, after) = match rest.strip_prefix(CHOICE) {
+        Some(after) => (CHOICE, after),
+        None => (UNASSIGNED, rest.strip_prefix(UNASSIGNED)?),
+    };
+    let module = name_len(after, false);
+    let after_module = after[module..].strip_prefix(b"::")?;
+    let type_name = &after_module[..name_len(after_module, false)];
+    let after_type = after_module[type_name.len()..].strip_prefix(b".")?;
+    // `C<Type>`: the type with `_` for `-`; `Get<Variant>`: the variant, its first letter in
+    // capitals, with `_` for `-`.
+    let spelled = |name: &[u8], ncbi: &[u8], upper: bool| {
+        name.len() == ncbi.len()
+            && name.iter().zip(ncbi).enumerate().all(|(k, (&a, &b))| {
+                let b = if upper && k == 0 {
+                    b.to_ascii_uppercase()
+                } else {
+                    b
+                };
+                a == if b == b'-' { b'_' } else { b }
+            })
+    };
+    if module == 0 || !spelled(class, type_name, false) {
+        return None;
+    }
+    if sentence == UNASSIGNED {
+        let member = after_type
+            .iter()
+            .take_while(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || **b == b'-')
+            .count();
+        return (member > 0 && spelled(getter, &after_type[..member], true))
+            .then(|| (prefix, Vec::new()));
+    }
+    let current = if after_type.starts_with(b"not set") {
+        b"not set".len()
+    } else {
+        after_type
+            .iter()
+            .take_while(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || **b == b'-')
+            .count()
+    };
+    let end = text.len() - after_type.len() + current;
+    let mut losat = text[prefix..end].to_vec();
+    losat.extend_from_slice(b" (expected ");
+    losat.push(getter[0].to_ascii_lowercase());
+    losat.extend(
+        getter[1..]
+            .iter()
+            .map(|&b| if b == b'_' { b'-' } else { b }),
+    );
+    losat.push(b')');
+    Some((end, losat))
+}
+
 /// The length of the piece at the start of `rest` that a message quotes from the input and that
 /// stays as it is (`quoted_piece`), with `out` the bytes written before it.
 fn kept_piece(out: &[u8], rest: &[u8]) -> Option<usize> {
@@ -338,7 +565,9 @@ pub fn internal_names_bytes(text: &[u8]) -> Cow<'_, [u8]> {
         let bit = text[at] as usize * 256 + text[at + 1] as usize;
         INTERNAL_NAME_STARTS[bit / 64] & (1 << (bit % 64)) != 0
     };
-    if !(0..text.len().saturating_sub(1)).any(starts) {
+    if !(0..text.len().saturating_sub(1))
+        .any(|at| starts(at) || serial_getter(&text[at..]).is_some())
+    {
         return Cow::Borrowed(text);
     }
     let mut out = Vec::with_capacity(text.len());
@@ -352,6 +581,10 @@ pub fn internal_names_bytes(text: &[u8]) -> Cow<'_, [u8]> {
         } else if let Some((ncbi, losat)) = internal_name(rest) {
             out.extend_from_slice(losat.as_bytes());
             i += ncbi.len();
+            changed = true;
+        } else if let Some((ncbi, losat)) = serial_getter(rest) {
+            out.extend_from_slice(&losat);
+            i += ncbi;
             changed = true;
         } else {
             out.push(rest[0]);
@@ -397,6 +630,12 @@ pub fn losat_bytes(text: &[u8]) -> Cow<'_, [u8]> {
         if let Some((ncbi, losat)) = internal_name(rest) {
             out.extend_from_slice(losat.as_bytes());
             i += ncbi.len();
+            changed = true;
+            continue;
+        }
+        if let Some((ncbi, losat)) = serial_getter(rest) {
+            out.extend_from_slice(&losat);
+            i += ncbi;
             changed = true;
             continue;
         }
@@ -553,7 +792,7 @@ fn maps(text: &[u8]) -> bool {
             }
             starts &= starts - 1;
         }
-        internal_name(&text[i..]).is_some()
+        internal_name(&text[i..]).is_some() || serial_getter(&text[i..]).is_some()
     })
 }
 
@@ -1112,7 +1351,7 @@ fn tag(text: &[u8]) -> Option<(usize, &[u8])> {
     }
     let function = text[i..]
         .iter()
-        .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b':' | b'~'))
+        .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b':' | b'~' | b'{' | b'}'))
         .count();
     if function > 0 {
         let mut f = i + function;

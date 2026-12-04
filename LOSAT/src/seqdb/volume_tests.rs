@@ -1693,3 +1693,78 @@ fn pooled_sequence_read_matches_read_sequence_and_returns_long_buffer_to_pool() 
         Err(SeqDbError::Range(_))
     ));
 }
+
+// `XPooledBlock::x_into_protein_between` gives a protein's residues between two given
+// sentinel bytes in the read's own buffer (no copy: a long protein keeps the pooled buffer's
+// address), whatever bytes the file holds around them; where the residues start the file (no
+// byte before them) it moves them one byte up.
+#[test]
+fn pooled_protein_between_sentinels_keeps_the_read_buffer() {
+    use crate::seqdb::{SearchPath, SeqDb};
+    use crate::utils::test_dir::TempDir;
+    use crate::utils::x_mapped::{x_mapped_capacity, X_MAPPED_FROM};
+
+    let dir = TempDir::unique("x-protein-between");
+    let root: &std::path::Path = &dir;
+    let long = X_MAPPED_FROM as u32 + 1000;
+    let letters: Vec<u8> = (0..long).map(|i| 1 + (i % 24) as u8).collect();
+    let short = [5u8; 40];
+    let second = 42u32;
+    let end = second + long + 1;
+    write_v4_index(
+        &root.join("lb.pin"),
+        SeqType::Protein,
+        u64::from(40 + long),
+        long,
+        &[1, second, end],
+        None,
+    );
+    write_sparse_psq(
+        &root.join("lb.psq"),
+        u64::from(end),
+        &[(1, &short), (u64::from(second), &letters)],
+    );
+    std::fs::write(root.join("lb.phr"), b"").unwrap();
+    let path = SearchPath::new(root, None, None);
+    let db = SeqDb::open_search_in(b"lb", SeqType::Protein, &path).unwrap();
+    let between = |residues: &[u8], sentinel: u8| -> Vec<u8> {
+        let mut bytes = vec![sentinel];
+        bytes.extend_from_slice(residues);
+        bytes.push(sentinel);
+        bytes
+    };
+    for (ordinal, residues) in [(0, &short[..]), (1, &letters[..])] {
+        let pooled = db.x_read_sequence_pooled(ordinal).unwrap();
+        let addr = pooled.data.as_ptr() as usize;
+        let capacity = pooled.data.capacity();
+        let bytes = pooled.x_into_protein_between(30);
+        assert_eq!(bytes, between(residues, 30), "ordinal {ordinal}");
+        assert_eq!(
+            (bytes.as_ptr() as usize, bytes.capacity()),
+            (addr, capacity),
+            "ordinal {ordinal}: the read's own buffer"
+        );
+        if ordinal == 1 {
+            assert!(bytes.capacity() >= x_mapped_capacity(residues.len() + 2, 1));
+            let mut bytes = bytes;
+            crate::utils::x_mapped::X_BYTES.give(&mut bytes);
+        }
+    }
+    // Residues that start the file: no byte before them.
+    let block = SequenceBlock {
+        seqtype: SeqType::Protein,
+        first_ordinal: 0,
+        first_oid: 0,
+        path: std::path::PathBuf::from("test.psq"),
+        data: vec![3, 4, 5, 9],
+        data_start: 0,
+        seq_offsets: vec![0, 4],
+        amb_offsets: vec![4],
+        stopped_at_negative: false,
+        amb_error: None,
+    };
+    assert_eq!(
+        super::XPooledBlock::new(block).x_into_protein_between(0),
+        vec![0, 3, 4, 5, 0]
+    );
+}

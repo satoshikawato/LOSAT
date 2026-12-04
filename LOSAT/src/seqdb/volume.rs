@@ -3843,6 +3843,32 @@ impl XPooledBlock {
     pub(super) fn new(block: SequenceBlock) -> Self {
         Self(block)
     }
+
+    /// No NCBI counterpart (only where the bytes are kept): the residues of the block's one
+    /// protein between two `sentinel` bytes, in the block's own buffer, without a copy: the byte
+    /// before the residues and the one after them (the file's sentinels, NUL in a well-formed
+    /// volume) are set to `sentinel`. Where the residues start the sequence file (no byte before
+    /// them, `Volume::block_start`; a search refuses such a protein) the buffer moves them one
+    /// byte up, growing as `x_reserve_mapped` grows a buffer. A buffer of `X_MAPPED_FROM` bytes
+    /// or more stays lent by `utils::x_mapped::X_BYTES`: its holder gives it back
+    /// (`XPool::give`) when done, or it is freed.
+    pub(crate) fn x_into_protein_between(mut self, sentinel: u8) -> Vec<u8> {
+        let block = &mut self.0;
+        block.expect(SeqType::Protein);
+        assert_eq!(block.len(), 1, "the residues of a block of one protein");
+        let start = u64::from(block.seq_offsets[0]);
+        let residues = (u64::from(block.seq_offsets[1]) - 1 - start) as usize;
+        // `[lead][residues][sentinel]`: the block reads its last protein's sentinel byte.
+        let mut bytes = std::mem::take(&mut block.data);
+        if block.data_start == start {
+            crate::utils::x_mapped::x_reserve_mapped(&mut bytes, 1);
+            bytes.insert(0, sentinel);
+        }
+        debug_assert_eq!(bytes.len(), residues + 2);
+        bytes[0] = sentinel;
+        bytes[residues + 1] = sentinel;
+        bytes
+    }
 }
 
 impl std::ops::Deref for XPooledBlock {

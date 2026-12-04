@@ -6,8 +6,8 @@ use std::sync::atomic::Ordering;
 use anyhow::Result;
 
 use super::{
-    encoded_stored, listed_ordinals, rename_to_ranks, BlastpDatabase, BlastpHitList,
-    EncodedProtein, ListedSubjects, XPrelimHsp,
+    listed_ordinals, rename_to_ranks, BlastpDatabase, BlastpHitList, EncodedProtein,
+    ListedSubjects, XPrelimHsp, NCBISTDAA_GAP,
 };
 use crate::algorithm::blastp::x_redo_subjects::{XDbSubjects, XRedoSubjects};
 use crate::algorithm::common::database::database_error;
@@ -19,12 +19,43 @@ pub(in crate::algorithm::blastp::blast_engine) enum XShownResidues {
     /// Those of the subjects of the final hit lists with a pyrrolysine (O) or a gap character, and
     /// of every subject of an HSP whose query has an O: the reports read the letters only to
     /// recount the HSPs whose query has an O or whose subject has an O or a gap character
-    /// (`recount_shown_identities`; the tabular rows of the default fields, the Seq-aligns).
+    /// (`recount_shown_identities`; the tabular rows that show no alignment letters, the
+    /// Seq-aligns).
     WithO,
     /// Those of every subject of the final hit lists: a report renders the alignments.
     Final,
     /// Those of every listed subject: the reports make records (`ListedSubjects::read_titles`).
     Listed,
+}
+
+/// The residues of the listed subjects that the reports read, by rank (`ListedSubjects::encoded`,
+/// filled by `x_read_shown`): each subject read again keeps the buffer of its read, between two
+/// sentinel bytes (`XPooledBlock::x_into_protein_between`), not a copy of it. A read of
+/// `X_MAPPED_FROM` bytes or more takes an idle buffer of `utils::x_mapped::X_BYTES` where there is
+/// one (the pages that the preliminary stage's long blocks touched), so the residues of the
+/// reports take no new pages there; those buffers go back to the pool when the reports are done
+/// (dropped), as the reads' buffers do when they are done.
+///
+/// No NCBI counterpart: where the bytes are kept; NCBI's formatter reads the residues of each
+/// subject from its scope (cited above `report_prep::read_shown_residues`).
+#[derive(Default)]
+pub(in crate::algorithm::blastp::blast_engine) struct XShownEncoded(pub(super) Vec<EncodedProtein>);
+
+impl std::ops::Deref for XShownEncoded {
+    type Target = [EncodedProtein];
+
+    fn deref(&self) -> &[EncodedProtein] {
+        &self.0
+    }
+}
+
+impl Drop for XShownEncoded {
+    fn drop(&mut self) {
+        for subject in &mut self.0 {
+            // A buffer below `X_MAPPED_FROM` bytes stays and is freed.
+            crate::utils::x_mapped::X_BYTES.give(&mut subject.aa_seq);
+        }
+    }
 }
 
 impl ListedSubjects {
@@ -67,7 +98,7 @@ impl ListedSubjects {
         Ok(Self {
             x_recounted: ordinals.iter().map(|_| Default::default()).collect(),
             ordinals,
-            encoded: Vec::new(),
+            encoded: XShownEncoded::default(),
             x_lengths,
             fetched_utf8,
             earlier_utf8: Default::default(),
@@ -139,14 +170,19 @@ impl ListedSubjects {
                 encoded.push(length_only);
                 continue;
             }
+            // (A sequence with a gap residue or a foreign byte never reaches a hit list:
+            // `prepare_search_block` rejects its block.)
             let stored = database
                 .db
                 .x_read_sequence_pooled(ordinal)
                 .map_err(|error| database_error(error, database.program))?;
-            let stored = stored.protein(0);
-            encoded.push(encoded_stored(stored));
+            let aa_len = stored.protein(0).len();
+            encoded.push(EncodedProtein {
+                aa_seq: stored.x_into_protein_between(NCBISTDAA_GAP),
+                aa_len,
+            });
         }
-        self.encoded = encoded;
+        self.encoded = XShownEncoded(encoded);
         Ok(())
     }
 }

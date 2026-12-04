@@ -1579,10 +1579,19 @@ fn listed_subjects_read_the_stored_residues_by_rank() {
                 "{residues:?} {rank}"
             );
             if kept {
-                // Between two sentinel bytes.
+                // Between two sentinel bytes (the gap residue, as the search's letters have
+                // them).
                 assert_eq!(
                     shown.encoded[rank].aa_seq.len(),
                     lengths[rank] + 2,
+                    "{residues:?} {rank}"
+                );
+                assert_eq!(
+                    (
+                        shown.encoded[rank].aa_seq[0],
+                        shown.encoded[rank].aa_seq[lengths[rank] + 1]
+                    ),
+                    (NCBISTDAA_GAP, NCBISTDAA_GAP),
                     "{residues:?} {rank}"
                 );
                 assert_eq!(
@@ -1599,6 +1608,42 @@ fn listed_subjects_read_the_stored_residues_by_rank() {
     let read = ListedSubjects::read(&database, &mut make(), &mut []).unwrap();
     assert_eq!(read.encoded[2].aa_len, lengths[2]);
     assert_eq!(read.encoded[3].aa_seq.len(), 302);
+}
+
+// The residues that the reports keep (`XShownEncoded`) give a buffer of `X_MAPPED_FROM` bytes or
+// more back to `X_BYTES` when they are dropped, as the reads' buffers go back when done; a shorter
+// one is freed.
+#[test]
+fn shown_residues_give_long_buffers_back_to_the_pool() {
+    use crate::utils::x_mapped::{x_pool_idle_bytes, X_BYTES, X_MAPPED_ALLOCATOR, X_MAPPED_FROM};
+    let len = X_MAPPED_FROM + 2;
+    let mut entered = false;
+    let mut short_entered = false;
+    // A parallel test may take the idle buffer between the drop and the look: try again.
+    for _ in 0..3 {
+        let long = X_BYTES.x_filled(len, NCBISTDAA_GAP);
+        let short = vec![NCBISTDAA_GAP; 40];
+        let addrs = (long.as_ptr() as usize, short.as_ptr() as usize);
+        drop(XShownEncoded(vec![
+            EncodedProtein {
+                aa_seq: long,
+                aa_len: len - 2,
+            },
+            EncodedProtein {
+                aa_seq: short,
+                aa_len: 38,
+            },
+        ]));
+        short_entered |= X_BYTES.contains_idle(addrs.1);
+        entered = X_BYTES.contains_idle(addrs.0);
+        if entered {
+            break;
+        }
+    }
+    assert!(!short_entered, "a short buffer stays out of the pool");
+    if X_MAPPED_ALLOCATOR && x_pool_idle_bytes() >= len {
+        assert!(entered, "a long buffer of the reports goes back to X_BYTES");
+    }
 }
 
 // The listed subjects stand for the subject set after the preliminary stage: ranks

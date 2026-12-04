@@ -2146,11 +2146,12 @@ pub(super) fn read_shown_residues(
 ) -> Result<()> {
     // The residues that the reports read, read from the
     // database again after the redo (`ListedSubjects::x_read_shown`): every listed subject's for
-    // the records; where every report is tabular rows of the default fields or Seq-aligns, which
-    // read the letters only to recount the HSPs whose query or subject has an O, those of the
-    // subjects with an O and of the HSPs whose query has one; every final subject's otherwise.
-    // PHI-BLAST's archive is its round's outfmt 0 report (`BlastpReport::read_as`), which renders
-    // the alignments.
+    // the records; where every report is Seq-aligns or tabular rows that show no alignment
+    // letters (the default fields, or a field list without the fields of the rows,
+    // `tabular::needs_rows`), which read the letters only to recount the HSPs whose query or
+    // subject has an O, those of the subjects with an O and of the HSPs whose query has one; every
+    // final subject's otherwise. PHI-BLAST's archive is its round's outfmt 0 report
+    // (`BlastpReport::read_as`), which renders the alignments.
     if let (Some(listed), Some(database)) = (listed_subjects.as_mut(), database) {
         let residues = if !x_listed_lean {
             database::XShownResidues::Listed
@@ -2158,16 +2159,9 @@ pub(super) fn read_shown_residues(
             && args.psi_pssm.is_none()
             && args.rps_search.is_none()
             && reports.psi_round.is_none()
-            && requested_formats.iter().all(|outfmt| {
-                matches!(
-                    outfmt.read_as(phi.is_some()),
-                    BlastpReport::Seqalign(_)
-                        | BlastpReport::Archive
-                        | BlastpReport::Text(
-                            OutputFormat::Tabular | OutputFormat::TabularWithComments
-                        )
-                )
-            })
+            && requested_formats
+                .iter()
+                .all(|outfmt| recounts_letters_only(outfmt.read_as(phi.is_some()), args.app))
         {
             database::XShownResidues::WithO
         } else {
@@ -2185,6 +2179,31 @@ pub(super) fn read_shown_residues(
         listed.x_read_shown(database, hit_lists, residues, &query_recounted)?;
     }
     Ok(())
+}
+
+/// Whether `report` (as its writer reads the subjects, `BlastpReport::read_as`) of `app` reads the
+/// letters of a database's subjects only to recount the HSPs whose query or subject has an O or a
+/// gap character (`recount_shown_identities`, `XShownResidues::WithO`): the Seq-aligns, the
+/// archive, and the tabular reports that show no alignment letters, those of the default fields
+/// and those of a field list without the fields of the rows (`tabular::needs_rows`: `qseq`,
+/// `sseq`, `btop`, `positive`, `ppos`, and rpsblast's identities). The other reports render the
+/// alignments.
+pub(super) fn recounts_letters_only(
+    report: BlastpReport,
+    app: crate::algorithm::blastp::args::BlastpApp,
+) -> bool {
+    match report {
+        BlastpReport::Seqalign(_)
+        | BlastpReport::Archive
+        | BlastpReport::Text(OutputFormat::Tabular | OutputFormat::TabularWithComments) => true,
+        BlastpReport::CustomTabular(spec) => {
+            !crate::algorithm::blastp::tabular::needs_rows(spec.needs().rows, spec, app)
+        }
+        BlastpReport::Pairwise(_)
+        | BlastpReport::Text(_)
+        | BlastpReport::Xml
+        | BlastpReport::Xml2(_) => false,
+    }
 }
 
 /// NCBI's read of `PRE_FETCH_SEQS_LIMIT` before the first batch's reports

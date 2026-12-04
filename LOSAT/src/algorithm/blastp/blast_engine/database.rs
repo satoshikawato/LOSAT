@@ -69,7 +69,7 @@ mod x_redo_db_subjects;
 #[cfg(test)]
 pub(super) use x_listed_lean::x_assert_same_titles_and_letters;
 pub(super) use x_listed_lean::x_bp_listed_lean;
-pub(super) use x_redo_db_subjects::XShownResidues;
+pub(super) use x_redo_db_subjects::{XShownEncoded, XShownResidues};
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_encoding.c:115-119
 /// NCBIstdaa code of the gap character (`-`), which is also the sentinel byte.
@@ -843,8 +843,8 @@ pub(super) struct ListedSubjects {
     /// The sequences as stored (O stays O), between two sentinel bytes, by rank: empty
     /// until the redo has run (it reads each match's subject from the database, `x_list`), and
     /// then what the reports read (`x_read_shown`): a subject whose residues no report reads holds
-    /// its length only (`aa_seq` empty).
-    pub(super) encoded: Vec<EncodedProtein>,
+    /// its length only (`aa_seq` empty). Each read keeps its buffer (`XShownEncoded`).
+    pub(super) encoded: XShownEncoded,
     /// The number of residues of each subject, by rank (`x_list`).
     x_lengths: Vec<u32>,
     /// Whether a read of the redo or of the first Newton problems found a pyrrolysine (O) or a
@@ -1932,20 +1932,6 @@ fn listed_ordinals(
     ordinals.sort_unstable();
     ordinals.dedup();
     ordinals
-}
-
-/// Stored residues between two sentinel bytes.
-fn encoded_stored(residues: &[u8]) -> EncodedProtein {
-    // (A sequence with a gap residue or a foreign byte never reaches a hit
-    // list: `prepare_search_block` rejects its block.)
-    let mut aa_seq = Vec::with_capacity(residues.len() + 2);
-    aa_seq.push(NCBISTDAA_GAP);
-    aa_seq.extend_from_slice(residues);
-    aa_seq.push(NCBISTDAA_GAP);
-    EncodedProtein {
-        aa_seq,
-        aa_len: residues.len(),
-    }
 }
 
 /// Renames the subjects of `hit_lists` and `x_compact_hit_lists` to their ranks among `ordinals`.

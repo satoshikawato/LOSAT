@@ -240,3 +240,81 @@ fn translated_hsp_frames_follow_strand_length_and_query_width() {
     tx.set_translated([true, true], [Strand::Plus, Strand::Minus], 3, [90, 60]);
     assert_eq!(frames(&tx), (1, -3, [true, true]));
 }
+
+/// `bytes` with every `from` replaced by `to`.
+fn swapped(bytes: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut rest = bytes;
+    while let Some(at) = rest.windows(from.len()).position(|window| window == from) {
+        out.extend_from_slice(&rest[..at]);
+        out.extend_from_slice(to);
+        rest = &rest[at + from.len()..];
+    }
+    out.extend_from_slice(rest);
+    out
+}
+
+/// `losat blast_formatter -archive - -outfmt <format>` over the fixture archive `in/<archive>.asn`
+/// on the standard input, against the frozen NCBI BLAST+ 2.17.0 row `row` of
+/// tests/blast_formatter/cases.tsv: its exit status, standard output and standard error. The rows
+/// run in tests/blast_formatter, so the archive's database `db` (and every byte that names it) is
+/// made absolute here.
+fn assert_database_row(archive: &str, db: &str, format: &str, row: &str) {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/blast_formatter/");
+    let absolute = format!("{dir}{db}");
+    let swap = |bytes: Vec<u8>| swapped(&bytes, db.as_bytes(), absolute.as_bytes());
+    let read = |path: String| std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    let input = swap(read(format!("{dir}in/{archive}.asn")));
+    let line: Vec<std::ffi::OsString> = ["-archive", "-", "-outfmt", format]
+        .iter()
+        .map(std::ffi::OsString::from)
+        .collect();
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let status = super::super::run_with(&line, &mut &input[..], &mut out, &mut err);
+    let want_out = swap(read(format!("{dir}ncbi/{row}.out")));
+    let want_err = swap(read(format!("{dir}ncbi/{row}.err")));
+    let want_status: i32 = String::from_utf8(read(format!("{dir}ncbi/{row}.rc")))
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    let first_difference = out
+        .iter()
+        .zip(&want_out)
+        .position(|(a, b)| a != b)
+        .unwrap_or(out.len().min(want_out.len()));
+    assert!(
+        status == want_status && out == want_out && err == want_err,
+        "{row}: exit status {status} (NCBI {want_status}); standard output {} bytes (NCBI {}), \
+         first difference at {first_difference}; standard error:\n{}\nNCBI's:\n{}",
+        out.len(),
+        want_out.len(),
+        String::from_utf8_lossy(&err),
+        String::from_utf8_lossy(&want_err),
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:750-760, 877-890
+/// XML2 and JSON make a database search's whole report (every `Hit`, loading its subject) before
+/// they write any of it (`HspMaker::fill_hits`, then `write_held`), as NCBI fills its report
+/// object before it serializes it: the lines of the first load of a subject at the report's
+/// start (rows `aff_g4n_15`, `aff_g4n_16`), and a report whose making throws (`Unable to find
+/// genetic code number 0`, caught by NCBI's report function) writes nothing of it while the run
+/// goes on (rows `of15_mix_bx_tn`, `of16_mix_bx_tn`).
+#[test]
+fn xml2_and_json_reports_made_before_they_are_written_give_ncbis_bytes_and_posts() {
+    for format in ["15", "16"] {
+        assert_database_row(
+            "aff_g4n",
+            "../db_search/idlist/g4_sqffn",
+            format,
+            &format!("aff_g4n_{format}"),
+        );
+        assert_database_row(
+            "mix_bx_tn",
+            "../db_search/paja",
+            format,
+            &format!("of{format}_mix_bx_tn"),
+        );
+    }
+}

@@ -410,8 +410,12 @@ impl RedoMatch<'_> {
             return Ok(Vec::new());
         };
         let hspcnt = hsps.len();
-        let (matrix_adjust_rule, subject_masked);
-        let subject_slice: &[u8] = if scale.compo_adjust {
+        // The subject's letters after one sentinel and before another (NCBI's
+        // `seqData->buffer`, with `seqData->data` set one past it, blast_kappa.c:1601-1606 and
+        // 1640-1643): `ALIGN_EX` reads from one byte before `subject->data`. The range is built
+        // in the window kept from one match to the next.
+        let subject_buffer = &mut sw.window;
+        let matrix_adjust_rule = if scale.compo_adjust {
             // The window's first alignment (`window->align`), scaled as the X-drop redo's incoming
             // alignments (blast_kappa.c:788-797, cited at `RedoMatch::redo_one_match`).
             let window_align = Align {
@@ -432,20 +436,21 @@ impl RedoMatch<'_> {
             // NCBI's `NULL` for `subject_maybe_biased`: SEG runs whenever the pointer is null or
             // points to true, and its answer is not kept, as for the X-drop redo's first range.
             let mut subject_maybe_biased = true;
-            subject_masked = self.subject_range::<SwRedo>(
+            self.subject_range(
                 run,
                 subject,
                 &window_align,
                 near_identical,
                 &mut subject_maybe_biased,
+                subject_buffer,
             );
             // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/composition_adjustment.c:1436-1444
             // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/composition_adjustment.c:1484-1530
-            let subject_composition = read_aa_composition(&subject_masked);
+            let subject_composition =
+                read_aa_composition(&subject_buffer[1..subject_buffer.len() - 1]);
             if run.query_true_amino_acids == 0 || subject_composition.num_true_amino_acids == 0 {
                 return Ok(Vec::new());
             }
-            matrix_adjust_rule = EMatrixAdjustRule::CompoScaleOldMatrix;
             pssm_composition_based_stats::<SwRedo>(
                 &mut run.matrix.rows,
                 self.info,
@@ -467,29 +472,24 @@ impl RedoMatch<'_> {
             if run.bound_exceeded.is_some() {
                 return Ok(Vec::new());
             }
-            &subject_masked
+            EMatrixAdjustRule::CompoScaleOldMatrix
         } else {
             // Without composition-based statistics the range is the subject's letters (no SEG:
             // `compo_adjust_mode` is 0), no adjustment runs and the rule is `eDontAdjustMatrix`.
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1625-1639
             // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/redo_alignment.c:1410-1411
-            matrix_adjust_rule = EMatrixAdjustRule::DontAdjustMatrix;
-            subject
+            subject_buffer.clear();
+            subject_buffer.push(0);
+            subject_buffer.extend_from_slice(subject);
+            subject_buffer.push(0);
+            EMatrixAdjustRule::DontAdjustMatrix
         };
-        // The subject's letters after one sentinel and before another (NCBI's
-        // `seqData->buffer`, with `seqData->data` set one past it, blast_kappa.c:1601-1606 and
-        // 1640-1643): `ALIGN_EX` reads from one byte before `subject->data`.
-        let subject_buffer = &mut sw.window;
-        subject_buffer.clear();
-        subject_buffer.push(0);
-        subject_buffer.extend_from_slice(subject_slice);
-        subject_buffer.push(0);
         let rows = &run.matrix.rows;
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3261-3264
         // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/redo_alignment.c:1462-1474
         let window = SwWindow {
             subject_from_sentinel: subject_buffer.as_slice(),
-            subject_length: subject_slice.len(),
+            subject_length: subject.len(),
             query_length,
             rows: |pos| &rows[pos],
             gap_open: run.gap_open,

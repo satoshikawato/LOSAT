@@ -1494,8 +1494,10 @@ impl RedoMatch<'_> {
     /// masked anything. The near-identical test reads this buffer. NCBI allocates the range for
     /// each pass and frees it before the next; `data` keeps the previous pass's buffer, and a
     /// subject of `X_MAPPED_FROM` bytes or more takes its first one from the pool of mapped
-    /// buffers (`X_BYTES`, given back at the end of the window, `redo_window`), so that the copy
-    /// of a long subject in each round of a search does not map or grow the heap again.
+    /// buffers (`X_BYTES`, given back when the redo of the match is done, `redo_one_match` and
+    /// `redo_window`; the Smith-Waterman redo builds it in the window that it keeps from one
+    /// match to the next), so that the copy of a long subject in each round of a search does not
+    /// map or grow the heap again.
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1597-1638
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1413-1416

@@ -230,7 +230,8 @@ fn an_unread_seq_align_makes_its_row_the_query() {
             1 => Some(vec![20, 21]),
             2 => None,
             _ => Some(vec![30, 31, 32, 33, 34, 35, 36]),
-        })
+        }
+        .map(Cow::Owned))
     };
     let key = |s_idx: u32| SetKey::Index(if s_idx == 1 { 0 } else { s_idx });
     // Two query letters over three subject letters: the range is 0..3.

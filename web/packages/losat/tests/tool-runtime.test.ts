@@ -17,7 +17,6 @@ import type { ToolFrame } from '../src/domain/tool-frames.ts';
 import { ROLE_SUBJECT, type ReactorAbi } from '../src/infra/reactor/abi.ts';
 import { compileReactor } from '../src/infra/reactor/instance.ts';
 import { RunDirectory } from '../src/infra/reactor/run-directory.ts';
-import type { MainLinks } from '../src/infra/engine-worker/link.ts';
 import type { WorkerTool, WorkerToolValidate } from '../src/infra/engine-worker/protocol.ts';
 import { InstanceUse } from '../src/infra/engine-worker/instance-use.ts';
 import { EngineRuntime, type ToolPosts } from '../src/infra/engine-worker/runtime.ts';
@@ -43,12 +42,6 @@ const memoryFile = (name: string, contents: Uint8Array | string): DirectoryFile 
 
 const fixture = (path: string) => new Uint8Array(readFileSync(join(LOSAT, 'tests/winmask', path)));
 const corpus = (path: string) => new Uint8Array(readFileSync(join(LOSAT, 'tests/dropin_corpus', path)));
-const NO_LINKS: MainLinks = {
-  link: () => {
-    throw new Error('unused');
-  },
-  fault: () => undefined,
-};
 
 /**
  * What a run posted. The bytes are taken as the Engine worker's posts take them (tool-posts.ts): their buffer is transferred
@@ -107,7 +100,6 @@ describe.skipIf(REACTORS === undefined)('the Engine worker runtime and tools, on
       serial: async () => module,
       threads: () => Promise.reject(new Error('unused')),
       builds: { serial: 'serial', threads: 'threads' },
-      main: NO_LINKS,
       use: undefined,
     });
   const toolOf = (argv: string[], files?: DirectoryFile[]): WorkerTool => ({ type: 'tool', generation: 1, runId: 't', argv, ...(files === undefined ? {} : { files }) });
@@ -503,7 +495,6 @@ describe('a check of a tool on the runtime that the searches use', () => {
       serial: () => Promise.reject(new Error('the serial module must not be loaded')),
       threads: () => Promise.reject(new Error('the threaded module must not be loaded')),
       builds: { serial: 'serial', threads: 'threads' },
-      main: NO_LINKS,
       use,
     });
     (runtime as unknown as { loaded: FakeLoaded }).loaded = loaded;

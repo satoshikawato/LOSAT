@@ -11,6 +11,7 @@ import {
   type EngineGateway,
   type EnginePhase,
   type EngineRunRequest,
+  type RunOutputSink,
   type RuntimeInfo,
   type StartInfo,
   type StartResult,
@@ -115,7 +116,7 @@ class ManualEngine implements EngineGateway {
   startResult: StartResult = { ok: true, start: { conffile: null, logFile: null, strategyFile: null, dryRun: false, registerInputs: false, prints: null, database: false } };
   private readonly pending = new Map<
     string,
-    { resolve: (runFiles?: readonly RunFile[]) => void; reject: (e: Error) => void; output: MessagePort }
+    { resolve: (runFiles?: readonly RunFile[]) => void; reject: (e: Error) => void; output: RunOutputSink }
   >();
   lateFinish?: () => void;
   /** The IDs that the outputs of the next runs show (a run of -parse_deflines). */
@@ -138,7 +139,7 @@ class ManualEngine implements EngineGateway {
     this.registries.push(registry);
     return { ok: true, dataLoaders: true, parseDeflines: false };
   }
-  run(req: EngineRunRequest, output: MessagePort, onPhase: (phase: EnginePhase) => void): Promise<RuntimeInfo> {
+  run(req: EngineRunRequest, output: RunOutputSink, onPhase: (phase: EnginePhase) => void): Promise<RuntimeInfo> {
     this.started.push(req.runId);
     this.requests.push(req);
     onPhase('running');
@@ -478,7 +479,7 @@ describe('Coordinator', () => {
       // again (this probe's are dropped).
       expect(store.usage()).toBe(0);
       await expect(data.readOutput(first, 6)).rejects.toThrow();
-      (await data.openRun(first)).close();
+      await data.openRun(first);
       await data.discardRun(first);
       // The first run's late drop leaves the next run's outputs alone.
       engine.finish(next);
@@ -500,12 +501,11 @@ describe('Coordinator', () => {
       const gateway = Object.create(inner) as DataGateway;
       // The first tool run's outputs are staged at once; the Data worker's answer comes only when the test lets it.
       gateway.openToolRun = async (runId) => {
-        const port = await inner.openToolRun(runId);
+        await inner.openToolRun(runId);
         if (slow === undefined) {
           slow = runId;
           await released;
         }
-        return port;
       };
       gateway.deleteRun = async (runId) => {
         await inner.deleteRun(runId);
@@ -524,7 +524,7 @@ describe('Coordinator', () => {
     expect(store.usage()).toBe(0);
     await expect(data.readToolOutputRange(first, 'stdout', 0, 0)).rejects.toThrow();
     // The Data side holds nothing of the first run: its outputs can be staged again (this probe's are deleted).
-    (await data.openToolRun(first)).close();
+    await data.openToolRun(first);
     await data.deleteRun(first);
     const next = (await coordinator.enqueueTool(toolRequest)).runId!;
     await waitFor(coordinator, next, 'completed');
@@ -538,7 +538,7 @@ describe('Coordinator', () => {
     const { coordinator } = setup(engine, (inner) => {
       const gateway = Object.create(inner) as DataGateway;
       gateway.openRun = (runId, outputs) =>
-        ++opened === 1 ? new Promise<MessagePort>((_, reject) => (refuse = reject)) : inner.openRun(runId, outputs);
+        ++opened === 1 ? new Promise<RunOutputSink>((_, reject) => (refuse = reject)) : inner.openRun(runId, outputs);
       return gateway;
     });
     const first = (await coordinator.enqueue(request)).runId!;
@@ -561,7 +561,7 @@ describe('Coordinator', () => {
     let opened = 0;
     const { coordinator, data } = setup(engine, (inner) => {
       const gateway = Object.create(inner) as DataGateway;
-      gateway.openRun = (runId, outputs) => (++opened === 1 ? new Promise<MessagePort>(() => undefined) : inner.openRun(runId, outputs));
+      gateway.openRun = (runId, outputs) => (++opened === 1 ? new Promise<RunOutputSink>(() => undefined) : inner.openRun(runId, outputs));
       return gateway;
     });
     const first = (await coordinator.enqueue(request)).runId!;

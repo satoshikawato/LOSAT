@@ -549,7 +549,8 @@ fn lazy_autodef_on_later_bioseq_resolves_features_and_versionless_ids() {
 /// The gene an automatic title looks up for a feature over the origin of a circular Bioseq
 /// (NCBI BLAST+ 2.17.0 makeblastdb, probes s2_* of the D3c-5 wording PR): the search that
 /// ignores strands keeps the location's strand in its two ranges, so on minus they do not go
-/// back and the gene that holds the feature best wins, also with a second gene beside it and
+/// back and the gene NCBI picks is named (on minus, with strands ignored, both genes hold the
+/// feature alike and NCBI's order of the genes decides), also with a third gene beside them and
 /// for an RNA feature. On `both-rev` the two ranges go back in NCBI too, which LOSAT does not
 /// model (`FEAT_CIRCULAR`).
 ///
@@ -663,7 +664,11 @@ fn autodef_gene_over_the_origin_keeps_the_strand_of_the_location() {
         assert_eq!(bios.len(), 1, "{name}");
         assert_eq!(String::from_utf8_lossy(&bios[0].title), *title, "{name}");
     }
-    let both_rev = entry(&one_two("both-rev", "gA", "gB", &cds));
-    let err = read_text_err(both_rev.as_bytes()).to_string();
-    assert!(err.contains("circular range"), "s2_br: {err}");
+    // makeblastdb refuses where it keeps the title: the reader gives both titles and the code.
+    let mut br = one_two("minus", "gA", "gB", &cds);
+    br[2] = cds(over(0, 19, 100, 119, "both-rev"));
+    let both_rev = read_text_ok(entry(&br).as_bytes());
+    assert_eq!(both_rev[0].title_alternatives.len(), 1, "s2_br");
+    let code = both_rev[0].title_pick_order.unwrap_or_default();
+    assert!(code.contains("circular range"), "s2_br: {code}");
 }

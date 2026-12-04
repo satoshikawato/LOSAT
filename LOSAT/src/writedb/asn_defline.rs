@@ -4096,10 +4096,12 @@ impl TseFeatureIndex {
     /// comes before its start being empty. With the stop before the start and a Bioseq of
     /// circular topology, or none, the iterator searches the two ranges the origin splits it
     /// into (`crange_pos`): from the start to the Bioseq's end, and from 0 to the stop, the
-    /// start's first on the minus strand; with no Bioseq the second is empty (no length). The
-    /// ranges keep the location's strand also where the search ignores strands (`IGNORE_STRAND`,
-    /// the gene of an automatic title), which changes only the test of a candidate
-    /// (`feat_ci_collects_impl`): on minus, the two ranges do not go back.
+    /// start's first on a reverse strand (minus or both-rev); with no Bioseq the second is empty
+    /// (no length). The ranges keep the location's strand also where the search ignores strands
+    /// (`IGNORE_STRAND`, the gene of an automatic title): so on minus the two ranges do not go
+    /// back, and on both-rev they do. Ignoring strands tests candidates without their strands
+    /// (`feat_ci_collects_impl`), and on a Bioseq that is not circular it swaps the ends of a
+    /// range whose stop comes before its start.
     /// Without a Bioseq the iterator searches the unresolved Seq-ids with the location's own
     /// map (`handle_range_map`). A top level that reads no range (`QueryReads::Other`, a bond)
     /// on one Seq-id searches the whole range on the location's strand; an `equiv` is refused. Gives the throw of a read (`LocThrow`); refuses an empty range
@@ -4196,8 +4198,8 @@ impl TseFeatureIndex {
     /// What LOSAT does not model of the search of the feature iterator `query` on Bioseq `bi`
     /// (`HandleRangeOn::query_odd`), from the handles of its map of ranges there: the map of
     /// `loc`, the location searched, when it is under more than one Seq-id; else one range, or
-    /// the two that a location over the origin of a circular Bioseq splits into, which on one
-    /// strand do not go back (`overlap_query`). The ranges of
+    /// the two that a location over the origin of a circular Bioseq splits into, which go back
+    /// only on both-rev (`overlap_query`). The ranges of
     /// the candidates order them as such.
     ///
     /// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:1034-1097
@@ -8836,7 +8838,8 @@ const QUERY_THROWS: &str = "starts from a location whose start, stop or strand L
 const FEAT_CIRCULAR: &str = "orders features by a circular range LOSAT does not model (the \
      search by a feature location, a CDS's or one whose gene an automatic title looks up, whose \
      ranges go back on the strand of a Seq-id: one under more than one Seq-id, or one on the \
-     strand both-rev over the origin of a circular Bioseq; a location \
+     strand both-rev over the origin of a circular Bioseq, which the source of a CDS on the \
+     strand both is looked up again by, the reverse complement of the CDS; a location \
      that goes back with no piece after it; or a location NCBI splits at the origin of a \
      circular Bioseq whose inst has no length)";
 const FEAT_MAPPED: &str = "orders features that NCBI maps from the parts of a sequence map onto \

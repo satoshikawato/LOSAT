@@ -1821,6 +1821,19 @@ pub(crate) struct EarlierQueries {
 }
 
 impl EarlierQueries {
+    /// The lookup of the database `db` that decides which records a run keeps
+    /// ([`database_may_hold`]): its LMDB files with the accession table only
+    /// (`SeqidLookup::in_indexed_files`: a version 5 file without it, makeblastdb's default without
+    /// `-parse_seqids`, whose Seq-align ids are `gnl|BL_ORD_ID|n`, holds no local id), `None` where
+    /// its lookup files do not open.
+    pub(crate) fn database_lookup(
+        db: &crate::seqdb::SeqDb,
+    ) -> Option<crate::seqdb::lookup::SeqidLookup<'_>> {
+        db.seqid_lookup()
+            .ok()
+            .map(crate::seqdb::lookup::SeqidLookup::in_indexed_files)
+    }
+
     /// Keeps the records `records` of a batch whose records the loop drops (the first of them the
     /// run's input record `first`, their input lengths `lengths`) whose ids (`index_of_shown`'s:
     /// the ids that `-parse_deflines` read, else the generated local id) the database may hold
@@ -1893,45 +1906,29 @@ impl EarlierQueries {
     }
 }
 
-/// Whether the database of `lookup` (`None`: its lookup files do not open) may hold a sequence
-/// that NCBI's scope finds as a query with the Seq-id `id` ([`EarlierQueries::keep_batch`]), by
-/// lookups that can only over-match: a text id by its accession without version (else its name)
-/// and the name alone, other ids as they are, each with the holders of its keys in another letter
-/// case (`SeqidLookup::case_folded_oids`, `case_variant_oids`; a local id such as a generated
-/// `lcl|Query_N` is found in any case, as NCBI's scope finds it). A lookup that fails (a list of
-/// version 5 databases with and without the accession table, a file that does not open) may
-/// hold it. LOSAT's own lookup: what it notes of the headers it reads is dropped.
+/// Whether the database of `lookup` ([`EarlierQueries::database_lookup`]; `None`: its lookup files
+/// do not open) may hold a sequence that NCBI's scope finds as a query with the Seq-id `id`
+/// ([`EarlierQueries::keep_batch`]). Only a generated id `lcl|Query_N` is looked up
+/// (`relation::generated_number`, any letter case): by itself and by the holders of its key in
+/// upper case (`SeqidLookup::case_folded_oids`), as NCBI's scope finds it in any case; a database
+/// whose files have no accession table holds none. Any other id may be held: BLASTN streams no
+/// records whose ids `-parse_deflines` read (`run.rs`'s `x_reports_streamed`), and a lookup of a
+/// text id by its key can miss a sequence for which NCBI's scope finds the query (a query
+/// `gb||NAME` for a sequence `gb|ACC.1|NAME`, whose version 5 key is its accession; review A2 of
+/// decision XT-X7-2c-3). An
+/// id whose lookup fails (a file that does not open or read) may be held. LOSAT's own lookup:
+/// what it notes of the headers it reads is dropped.
 pub(crate) fn database_may_hold(
     lookup: Option<&crate::seqdb::lookup::SeqidLookup<'_>>,
     id: &crate::seqid::ParsedSeqId,
 ) -> bool {
-    let Some(lookup) = lookup else {
+    let (Some(lookup), Some(_)) = (lookup, crate::seqid::relation::generated_number(id)) else {
         return true;
     };
-    // The forms of the id that the lookup asks: none with a version or a release.
-    let mut forms = vec![id.clone()];
-    if let Some(text) = forms[0].textseq_mut() {
-        text.version = None;
-        text.release = None;
-        if text.accession.is_some() {
-            let name = text.name.take();
-            if name.is_some() {
-                let mut by_name = id.clone();
-                if let Some(text) = by_name.textseq_mut() {
-                    text.accession = None;
-                    text.version = None;
-                    text.release = None;
-                }
-                forms.push(by_name);
-            }
-        }
-    }
-    let holds = |form: &crate::seqid::ParsedSeqId| -> Result<bool, crate::seqdb::SeqDbError> {
-        Ok(lookup.seqid_to_oid(form)?.is_some()
-            || !lookup.case_folded_oids(form)?.is_empty()
-            || !lookup.case_variant_oids(form)?.is_empty())
-    };
-    let held = forms.iter().any(|form| holds(form).unwrap_or(true));
+    let held = lookup
+        .seqid_to_oid(id)
+        .and_then(|oid| Ok(oid.is_some() || !lookup.case_folded_oids(id)?.is_empty()))
+        .unwrap_or(true);
     let _ = lookup.take_utf8();
     held
 }

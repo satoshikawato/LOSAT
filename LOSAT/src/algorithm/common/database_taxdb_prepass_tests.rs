@@ -5140,14 +5140,41 @@ fn a_volume_where_another_taxid_takes_the_offset_taxids_slot_never_keeps_it() {
     assert!(!run.collision_volume(&db, 0));
     assert!(run.collision_volume(&db, 1));
     assert!(run.collision_volume(&db, 2));
+    // A mapping that is not null: no fault, taxids that LOSAT cannot read included.
+    assert!(!run.prefetch_texts(&db).maps_null);
+    assert!(!run.load_faults(&db, None));
     // No load looked 99990 up in tc_h1 yet: the load of its title that posts writes the error.
-    assert!(run.title_loads_write_texts(&db, [1]));
-    // A batch's prefetch loads every subject, each volume's 99990 among them.
-    run.note_title_loads(&db, 0..6);
+    let writes =
+        |at: SlotsAt, loads: &[u32]| run.title_loads_write_texts(&db, at, loads.iter().copied());
+    assert!(writes(SlotsAt::Now, &[1]));
+    // Batch 1's prefetch begins (the record it keeps for the checks of its loads), then its loads
+    // look every subject's taxid up, each volume's 99990 among them (`TaxdbRun::load`'s record:
+    // the one record of the loads before, line RG-KB item 9b-3), and batch 2's prefetch begins.
+    run.note_prefetch(&db, 1);
+    {
+        let mut record = run.volume_lookups.lock().unwrap();
+        record.looked_up = true;
+        for volume in 0..3 {
+            record.offset_slots.entry(volume).or_default().holds = SlotHolds::Last;
+        }
+    }
+    run.note_prefetch(&db, 2);
     // tc_h1's slot holds 99990 from then on; in either copy of tc_h3, 100246 takes it.
-    assert!(!run.title_loads_write_texts(&db, [0, 1]));
-    assert!(run.title_loads_write_texts(&db, [2]));
-    assert!(run.title_loads_write_texts(&db, [4]));
+    for at in [SlotsAt::Now, SlotsAt::BeforePrefetchOf(2)] {
+        assert!(!writes(at, &[0, 1]));
+        assert!(writes(at, &[2]));
+        assert!(writes(at, &[4]));
+    }
+    // Batch 1's own check sees the record as its prefetch began, not its loads' lookups
+    // (KB-9b2-r18-2: BLASTP asks every batch's check after the last prefetch); so does a check of
+    // a batch whose prefetch the run did not note, or one that names no batch (nothing held).
+    for at in [
+        SlotsAt::BeforePrefetchOf(1),
+        SlotsAt::BeforePrefetchOf(3),
+        SlotsAt::AfterPrefetch,
+    ] {
+        assert!(writes(at, &[0, 1]));
+    }
 }
 
 // The merge of dev d43d28c439 (line DBID item pcnc) into line RG-KB item 9b-2: the check of a
@@ -5163,9 +5190,13 @@ fn a_prefetch_load_on_an_empty_btd_faults_only_where_its_lookup_reads_a_record()
     let db = db_search("tchar/tc_tax_p", Some(&variant("btd_empty")), &cwd);
     let run = TaxdbRun::default();
     assert!(run.prefetch_texts(&db).maps_null);
-    assert!(run.load_faults(&db, &[9606]));
-    run.note_title_loads(&db, [0]);
-    assert!(run.title_loads_write_texts(&db, [1]));
+    assert!(run.load_faults(&db, Some(&[9606])));
+    // Taxids that LOSAT cannot read are taken to fault with a null mapping.
+    assert!(run.load_faults(&db, None));
+    // After a batch whose load looked a taxid up (the run's record), a later batch's load faults
+    // again: the fault keeps no state.
+    run.volume_lookups.lock().unwrap().looked_up = true;
+    assert!(run.title_loads_write_texts(&db, SlotsAt::Now, [1]));
     // `taxdb.bti` of `offsets_equal`, whose record of 9606 is empty (no read), with a
     // `taxdb.btd` of no byte: after a batch whose load opened the database, a later batch's load
     // of 9606 writes nothing.
@@ -5179,9 +5210,9 @@ fn a_prefetch_load_on_an_empty_btd_faults_only_where_its_lookup_reads_a_record()
     let db = db_search("tchar/tc_tax_p", Some(&dir), &cwd);
     let run = TaxdbRun::default();
     assert!(run.prefetch_texts(&db).maps_null);
-    assert!(!run.load_faults(&db, &[9606]));
-    run.note_title_loads(&db, [0]);
-    assert!(!run.title_loads_write_texts(&db, [1]));
+    assert!(!run.load_faults(&db, Some(&[9606])));
+    run.volume_lookups.lock().unwrap().looked_up = true;
+    assert!(!run.title_loads_write_texts(&db, SlotsAt::Now, [1]));
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297 (cited at
@@ -5649,11 +5680,11 @@ fn a_holder_whose_lookup_reads_no_record_of_an_empty_btd_is_answered() {
     assert!(run.cache_collision(&db).is_none());
     // The one rule of a fault (`TaxdbRun::load_faults`), which the record of the lookups does not
     // change.
-    assert!(!run.load_faults(&db, &[9606]));
-    assert!(!run.load_faults(&db, &[99990]));
-    assert!(!run.load_faults(&db, &[777, 9606, 99990]));
-    assert!(run.load_faults(&db, &[10090]));
-    assert!(run.load_faults(&db, &[9606, 10090]));
+    assert!(!run.load_faults(&db, Some(&[9606])));
+    assert!(!run.load_faults(&db, Some(&[99990])));
+    assert!(!run.load_faults(&db, Some(&[777, 9606, 99990])));
+    assert!(run.load_faults(&db, Some(&[10090])));
+    assert!(run.load_faults(&db, Some(&[9606, 10090])));
     for lookups in [PrefetchLookups::unknown(&run), PrefetchLookups::now(&run)] {
         assert!(!lookups.differ(&db, texts, [(0, &[777]), (0, &[9606])]));
         // 99990 is the offset error's taxid: `differ` is true by the offset error's rule (written

@@ -2754,11 +2754,14 @@ pub(crate) struct PrefetchLookups<'r> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SlotsAt {
     /// The lookups that the run recorded so far, asked before the batch's prefetch (BLASTP's and
-    /// BLASTX's checks of each batch).
+    /// BLASTX's checks of each batch; the check of a batch's prefetch loads among the posts of
+    /// their titles, [`TitleLoads::ask`], of BLASTN, BLASTX, TBLASTN and TBLASTX, each asked
+    /// after the loads of the batches before and before its own).
     Now,
     /// The lookups of a check made after the prefetches of a call's batches (BLASTN's, TBLASTN's
-    /// and TBLASTX's), for a subject not named yet: those that the prefetch of the subject's batch
-    /// met ([`PrefetchLookups::of_batch`]), unknown until the subject's batch is named.
+    /// and TBLASTX's; BLASTP's of its batches' prefetch loads among the posts of their titles),
+    /// for a subject not named yet: those that the prefetch of the subject's batch met
+    /// ([`PrefetchLookups::of_batch`]), unknown until the subject's batch is named.
     AfterPrefetch,
     /// The lookups that the run recorded before the prefetch of the query batch numbered `0` began
     /// ([`TaxdbRun::note_prefetch`]), asked after it: the checks of a subject whose load that
@@ -6640,7 +6643,12 @@ impl TitleLoads {
     /// (`CSeqDBVol::GetBioseq`'s `x_GetTaxonomy`), among the loads' posts, where LOSAT writes the
     /// prefetch's texts after its posts.
     #[cold]
-    pub(crate) fn ask(&self, db: &SeqDb, lookups: PrefetchLookups<'_>, program: &str) -> Result<()> {
+    pub(crate) fn ask(
+        &self,
+        db: &SeqDb,
+        lookups: PrefetchLookups<'_>,
+        program: &str,
+    ) -> Result<()> {
         let at = lookups.slots.unwrap_or(SlotsAt::AfterPrefetch);
         if lookups
             .run

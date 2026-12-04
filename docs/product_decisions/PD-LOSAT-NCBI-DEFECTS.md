@@ -1,7 +1,7 @@
 # Product Decision: NCBI BLAST+ behaviour that is a defect
 
 - Decision ID: `PD-LOSAT-NCBI-DEFECTS`
-- Version: 1.155
+- Version: 1.156
 - Date: 2026-10-02 (1.0); 1.1 the same day (the three confirmations below, Session S07+++b);
   1.2 2026-10-03 (exception 2 for TBLASTX and TBLASTN, Session S08b); 1.3 2026-10-05
   (BLASTP, TBLASTN and TBLASTX of stage E2e: exception 3 and the items below, Session S08+b);
@@ -1346,7 +1346,15 @@
   a7e7d4095e), which brought line PS item PSP1's 1.142 and moved PS-SW to 1.143; 1.143 on
   2026-12-01 after PS-SW's 1.142, which the merge of dev b970293186 moved past
   line RG item X7-1r's 1.141; 1.141 on 2026-11-30 after PS-SW's 1.140, which the merge of dev
-  93af70b658 moved past line RG-D2 item i64's 1.139; first 1.140)
+  93af70b658 moved past line RG-D2 item i64's 1.139; first 1.140);
+  1.156 2026-12-05 (rule 2's refusal of a sequence that NCBI's scope finds as a query, line RG item X7-3 PR-B:
+  the pairwise report, outfmt 0 also with `-html` and `-show_gis`, of BLASTP, BLASTN, RPSBLAST and psiblast's (without `-phi_pattern`)
+  and deltablast's calls that write the tables so writes the found query as NCBI does for the query's own or
+  weak id, and a description line whose display id NCBI's scope finds as a query writes that query's title;
+  RPSBLAST and deltablast's `-show_domain_hits` domain sections write a profile found by the query's own id
+  as 1.153 writes BLASTP's; the query-anchored formats, BLAST XML, XML2 and JSON, and BLASTX, TBLASTN and
+  TBLASTX keep the refusal; inside the class accepted 2026-11-02, as 1.153; Owner-delegated, standing
+  instruction 2026-09-29, restated 2026-10-07; numbered after dev's 1.155)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++b (E2g), on the
   NCBI BLAST+ 2.17.0 behaviours that the BLASTN inventory
   (`docs/evidence/losat_web_e2g/INVENTORY.tsv`; moved to a release asset on 2026-10-23:
@@ -6552,6 +6560,15 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   queries of the batch hold the id, with psiblast's `-phi_pattern`, and in
   TBLASTX's tables of a field that reads the rows where an HSP on the plus strand passes the found query's end
   with a part inside it whose length is not a multiple of 3 (NCBI stops with `eTranslateFailure`, exit 255; row `db.x7.tx.q2t.f6.reject`).
+  Since version 1.156 (line RG item X7-3 PR-B), the pairwise report (outfmt 0, also with `-html` and
+  `-show_gis`) of BLASTP, BLASTN, RPSBLAST and psiblast's (without `-phi_pattern`) and deltablast's calls that write the tables so
+  writes NCBI's bytes for such a sequence found by the query's own or weak id: the query's ids and title in
+  the description line and the heading, its length, and the rows and counts of its letters; a description
+  line whose display id NCBI's scope finds as a query writes that query's title, unless an earlier load gave
+  the line another database sequence. RPSBLAST and deltablast's `-show_domain_hits` domain sections write a
+  profile found by the query's own id as BLASTP writes such a sequence (rows `db.x73.*`). The query-anchored
+  formats (outfmt 1 to 4), BLAST XML, XML2 and JSON, and the pairwise reports of BLASTX, TBLASTN and TBLASTX
+  keep the refusal.
 - A stored Seq-id with a byte outside ' ' to '~', and a stored title with such a byte in the
   cases narrowed by versions 1.120, 1.147 and 1.154 (line RG-KB items 9(b) and 9b-2, Owner-delegated:
   `psiblast`, `rpsblast` and `rpstblastn`; more than one format unless each writes the Seq-aligns

@@ -10608,18 +10608,60 @@ fn write_reports_untimed(
             if let Some(lookups) = crate::report::db_subject::RecordLookups::of(
                 format.report_format(),
                 output_format.tabular_spec(),
-                args.formatting.report_sort(),
                 crate::blastinput::app::Program::Blastn,
             ) {
+                // A batch that reads one by one reads the records in its reports' order: a
+                // pairwise report that sorts its hits, in the sorted order (`sorted_pairwise_reads`,
+                // of the model of the `-db` reports' loads, `database::pairwise_read_order`), the
+                // others in the Seq-aligns' (`batch_records`).
+                let reading = match output_format {
+                    BlastnOutputFormat::Pairwise(view) => Some(
+                        view.reading(args.formatting.report_sort(), args.report_counts.shown()),
+                    ),
+                    _ => None,
+                };
+                let batches = prefetch
+                    .report_batches()
+                    .map(|(batch, one_by_one)| {
+                        let sorted = if one_by_one {
+                            crate::report::db_subject::sorted_pairwise_reads(
+                                reading,
+                                batch.clone(),
+                                |query, reading| {
+                                    Ok(database::pairwise_read_order(
+                                        std::slice::from_ref(&hit_lists[query]),
+                                        |_| {
+                                            ranges
+                                                .queries
+                                                .placements
+                                                .offset(written.queries + query)
+                                        },
+                                        args.ungapped,
+                                        reading,
+                                        |subject| {
+                                            records_parsed
+                                                .get(subject as usize)
+                                                .and_then(Option::as_deref)
+                                        },
+                                    ))
+                                },
+                            )?
+                        } else {
+                            None
+                        };
+                        Ok((
+                            one_by_one,
+                            sorted.unwrap_or_else(|| batch_records(batch).collect()),
+                        ))
+                    })
+                    .collect::<Result<Vec<(bool, Vec<usize>)>>>()?;
                 format
                     .refusal
                     .check(crate::report::db_subject::refuse_weak_batches(
                         &believed,
                         lookups,
                         &mut *earlier,
-                        prefetch
-                            .report_batches()
-                            .map(|(batch, one_by_one)| (one_by_one, batch_records(batch))),
+                        batches,
                         args.app().name(),
                     ))?;
             }

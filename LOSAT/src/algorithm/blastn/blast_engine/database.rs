@@ -2243,7 +2243,7 @@ fn most_identities(hsp_list: &BlastnHspList) -> usize {
 /// records of a ranged query by `query_offset`, with the run's `ungapped` flag deciding whether a
 /// negative Seq-align start is lifted by `-query_loc` or stays class N with an unsigned `TSeqPos`
 /// range; the rows name the subjects by rank, in the order of the ordinal ids).
-fn pairwise_read_order<'p>(
+pub(super) fn pairwise_read_order<'p>(
     hit_lists: &[Option<BlastnHitList>],
     query_offset: impl Fn(usize) -> usize,
     ungapped: bool,

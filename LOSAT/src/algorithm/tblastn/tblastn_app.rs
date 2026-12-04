@@ -3359,7 +3359,7 @@ fn search(
                 subjects,
                 &results,
                 &batch_spans,
-                resolved,
+                &resolved,
                 outputs,
             )?;
         }

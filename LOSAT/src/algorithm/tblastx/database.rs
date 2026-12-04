@@ -677,12 +677,14 @@ pub(crate) fn read_ordinals(
     joins_copies: bool,
 ) -> Vec<u32> {
     match pairwise {
-        Some(reading) => pairwise_read_order(ordered, |ordinal| titled_parsed(titles, ordinal), reading)
-            .subjects()
-            .into_iter()
-            .filter(|&ordinal| loads.reached(ordinal))
-            .map(|ordinal| ordinal as u32)
-            .collect(),
+        Some(reading) => {
+            pairwise_read_order(ordered, |ordinal| titled_parsed(titles, ordinal), reading)
+                .subjects()
+                .into_iter()
+                .filter(|&ordinal| loads.reached(ordinal))
+                .map(|ordinal| ordinal as u32)
+                .collect()
+        }
         None => shared::one_by_one_query_reads(
             shown.iter().map(|hsp| hsp.hit.s_idx as usize),
             |ordinal| titled_parsed(titles, ordinal),

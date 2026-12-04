@@ -2415,11 +2415,15 @@ fn write_tblastx_outputs(
                             reading.filter(|_| one_by_one),
                             batch.clone(),
                             |query, reading| {
-                                let from = hits.partition_point(|hsp| (hsp.hit.q_idx as usize) < query);
-                                let to = hits.partition_point(|hsp| (hsp.hit.q_idx as usize) <= query);
+                                let from =
+                                    hits.partition_point(|hsp| (hsp.hit.q_idx as usize) < query);
+                                let to =
+                                    hits.partition_point(|hsp| (hsp.hit.q_idx as usize) <= query);
                                 Ok(super::super::database::pairwise_read_order(
                                     &hits[from..to.max(from)],
-                                    |subject| records_parsed.get(subject).and_then(Option::as_deref),
+                                    |subject| {
+                                        records_parsed.get(subject).and_then(Option::as_deref)
+                                    },
                                     reading,
                                 ))
                             },

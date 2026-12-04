@@ -30,7 +30,13 @@ async function shoot(page: Page, browser: string, size: string, name: string, fu
   mkdirSync(directory, { recursive: true });
   // Let the elapsed time and the engine's checks settle.
   await page.waitForTimeout(300);
-  await page.screenshot({ path: join(directory, `${size}-${name}.png`), fullPage });
+  // The browser paints a block of lines (.output-chunk, `content-visibility: auto`) only near the
+  // view; a full-page image would show the blocks far from it empty, as no reader sees them.
+  await page.screenshot({
+    path: join(directory, `${size}-${name}.png`),
+    fullPage,
+    ...(fullPage ? { style: '.output-chunk { content-visibility: visible !important; }' } : {}),
+  });
 }
 
 /** The number of the run whose option is `option`. */

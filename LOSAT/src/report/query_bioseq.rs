@@ -1552,7 +1552,7 @@ pub(crate) fn check(
 /// `unrel_then_other.f15` of line RG item X7-2c, round fixF12, NCBI BLAST+ 2.17.0: the query
 /// `lcl|myprot` of a run of two psiblast queries shown as the database's `lcl|MyProt`, whether or
 /// not its own report holds that sequence). In a run of one batch the report shows the query by
-/// its Seq-loc id, and the `Hit` of such a sequence is the catch's (`DroppedQuery::hit`).
+/// its Seq-loc id, and the `Hit` of such a sequence is the catch's (`DroppedReport::hit`).
 ///
 /// Where the list puts version 5 databases with and without the accession table side by side,
 /// NCBI's lookup of a text id throws (`DB contains no accession info.`) and the report's `catch`
@@ -1814,7 +1814,7 @@ pub(crate) struct DroppedQuery {
     own: Option<u64>,
 }
 
-/// What the report of a dropped query shows for a reported sequence (`DroppedQuery::hit`).
+/// What the report of a dropped query shows for a reported sequence (`DroppedReport::hit`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DroppedHit {
     /// The database's names and length of the sequence (`SubjectNameCache::hit` of no query).
@@ -1822,6 +1822,40 @@ pub(crate) enum DroppedHit {
     /// The names that the `catch` of a `GenerateDefline` that threw writes (`Hit` of its
     /// Seq-align id alone; `SubjectNames::of_unknown`), with the sequence's length.
     Caught,
+    /// Refused: the query that the scope finds for the sequence's Seq-align id among the queries
+    /// of the batch whose result makes the report (`DroppedReport::maker`), which NCBI shows in
+    /// the sequence's place.
+    Query(crate::seqid::relation::Found),
+    /// Refused: the domain database (`DroppedReport::domain`) may hold the sequence's Seq-align
+    /// id, whose sequence NCBI shows in its place.
+    Domain,
+}
+
+impl DroppedHit {
+    /// LOSAT's refusal of the reported sequence `subject` (OID `oid`) for this answer, `Ok` for
+    /// the answers that the report writes.
+    pub(crate) fn refuse(
+        self,
+        subject: &ParsedSubject,
+        oid: impl Fn() -> crate::seqdb::Oid,
+        program: &str,
+    ) -> anyhow::Result<()> {
+        match self {
+            DroppedHit::Database | DroppedHit::Caught => Ok(()),
+            DroppedHit::Query(found) => {
+                crate::algorithm::common::database::refuse_id_of_a_held_query(
+                    subject, oid, found, program,
+                )
+            }
+            DroppedHit::Domain => Err(crate::algorithm::common::database::parsed_refusal(
+                oid(),
+                "has a Seq-align id that the domain database (-rpsdb) holds, or holds in another \
+                 letter case: with -show_domain_hits, NCBI BLAST+'s scope finds that domain \
+                 database sequence for the id before -db's and shows it in this sequence's place",
+                program,
+            )),
+        }
+    }
 }
 
 impl DroppedQuery {
@@ -1831,25 +1865,67 @@ impl DroppedQuery {
         crate::seqid::defline_set::scope_keys_with(query_id, |key| own = Some(key));
         DroppedQuery { find, own }
     }
+}
 
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2376-2394
+/// NCBI's scope where it makes the XML2 and JSON report of a query that it dropped from the
+/// scope (`found_dropped_query`), as it decides what the report shows for each reported sequence
+/// (`hit`): the run's record of the query, the queries of the batch whose result makes the report,
+/// and deltablast's domain database. The call's prefetch asks with all three and refuses what the
+/// report cannot show (`ListedTitles::refuse_dropped_hits`); the writer, after it, asks with the
+/// record alone (`SubjectNameCache::dropped_hit`).
+#[derive(Clone, Copy, Default)]
+pub(crate) struct DroppedReport<'a> {
+    /// The query's record, where the run checked it (`DroppedQueries::of`).
+    pub(crate) query: Option<&'a DroppedQuery>,
+    /// The queries of the batch whose first result of another Seq-id makes the report
+    /// (`blast_engine::held_report_scope`, under `-parse_deflines`); `None` where the epilog
+    /// makes it.
+    pub(crate) maker: Option<crate::seqid::relation::QueryFinds<'a>>,
+    /// deltablast's `-show_domain_hits`: the domain database, which NCBI's scope asks before
+    /// `-db` (`deltablast_app.cpp:252-256`), for the reports of `-db`'s sequences.
+    pub(crate) domain: Option<&'a ScopeDatabase<'a, 'a>>,
+}
+
+impl DroppedReport<'_> {
     // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.hpp:767
     // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1954-1962
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:411-416
-    /// What the report shows for the reported sequence `subject`: the catch's names
-    /// ([`DroppedHit::Caught`]) where no lookup found the query (`find` none) and the sequence's
-    /// Seq-align id has an own key of the query's Seq-loc id (an id that differs from it in letter
-    /// case alone, `lcl|MyProt` for the query `lcl|myprot`: the scope's handle of the id is the
-    /// query's, which it no longer holds, so `GenerateDefline` throws; probes `qc_case.f13`-`f16`,
-    /// `qc_case_mut.f15` and `qc_case_long.f15` of line RG item X7-2c, round fixF12, NCBI BLAST+
-    /// 2.17.0: the `Hit`'s one `HitDescr` is that id, its `len` the sequence's), else the
-    /// database's ([`DroppedHit::Database`]). In a run of several batches NCBI's scope finds such
-    /// a sequence for the query instead, which `found_dropped_query` refuses.
+    /// What the report shows for the reported sequence `subject`:
+    /// - [`DroppedHit::Query`] where a query of the batch that makes the report has the sequence's
+    ///   Seq-align id, by an own or a weak key (`QueryFinds::found`): NCBI shows that later
+    ///   query's Bioseq (probes `other_then_qc.f15`, `other_then_unrel.f15` and
+    ///   `other_then_exact.f15` of line RG item X7-2c, round fixF12, NCBI BLAST+ 2.17.0: the
+    ///   `Hit` of `lcl|MyProt` is the second query, `"title": "q second"`). A weak find refuses
+    ///   alone.
+    /// - [`DroppedHit::Domain`] where the domain database may hold the Seq-align id
+    ///   (`ScopeDatabase::may_hold`): NCBI shows the domain database's sequence (review 29 of
+    ///   X7-2c, A3 F2 and F3: deltablast `-show_domain_hits`, the `Hit` of `-db`'s `lcl|Query_1`
+    ///   is the domain sequence; the fix of every format is line DBID's item dlz).
+    /// - The catch's names ([`DroppedHit::Caught`]) where no lookup found the query (`find` none)
+    ///   and the sequence's Seq-align id has an own key of the query's Seq-loc id (an id that
+    ///   differs from it in letter case alone, `lcl|MyProt` for the query `lcl|myprot`: the
+    ///   scope's handle of the id is the query's, which it no longer holds, so `GenerateDefline`
+    ///   throws; probes `qc_case.f13`-`f16`, `qc_case_mut.f15` and `qc_case_long.f15` of round
+    ///   fixF12: the `Hit`'s one `HitDescr` is that id, its `len` the sequence's). In a run of
+    ///   several batches NCBI's scope finds such a sequence for the query instead, which
+    ///   `found_dropped_query` refuses.
+    /// - Else the database's ([`DroppedHit::Database`]).
     pub(crate) fn hit(&self, subject: &ParsedSubject) -> DroppedHit {
-        if self.find.is_none()
-            && self
-                .own
-                .is_some_and(|own| subject.reported_keys().own.contains(&own))
+        let keys = subject.reported_keys();
+        if let Some(found) = self.maker.and_then(|maker| maker.found(keys)) {
+            return DroppedHit::Query(found);
+        }
+        if self
+            .domain
+            .is_some_and(|domain| domain.may_hold(subject.alignment_id()))
         {
+            return DroppedHit::Domain;
+        }
+        if self.query.is_some_and(|query| {
+            query.find.is_none() && query.own.is_some_and(|own| keys.own.contains(&own))
+        }) {
             return DroppedHit::Caught;
         }
         DroppedHit::Database
@@ -1860,7 +1936,7 @@ impl DroppedQuery {
 /// lookup finds, by the query's generated local id (`FastaRecord::local_id`, unique in a run): the
 /// queries with a find, and in a run of one searched batch the queries that it checked (at most
 /// two; in a run of several, `found_dropped_query` refuses a query that a reported sequence would
-/// tie to it, `DroppedQuery::hit`). Set once where the run checks its queries before its search
+/// tie to it, `DroppedReport::hit`). Set once where the run checks its queries before its search
 /// (`blast_engine::refuse_held_xml2_reports`) and read by its XML2 and JSON reports
 /// (`blastp::blast_xml`); a run of the resolved options shares them with its rounds.
 #[derive(Debug, Default)]
@@ -1896,6 +1972,34 @@ pub(crate) struct ScopeDatabase<'l, 'd> {
     pub(crate) sequence: &'static str,
     pub(crate) lookup: Option<&'l crate::seqdb::lookup::SeqidLookup<'d>>,
     pub(crate) indexed: Option<&'l crate::seqdb::lookup::SeqidLookup<'d>>,
+}
+
+impl ScopeDatabase<'_, '_> {
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:230-330
+    /// Whether NCBI's scope may find a sequence of this database for a reported sequence's
+    /// Seq-align id `id` (`DroppedReport::hit`), as `found_dropped_query` asks for a query's: a
+    /// sequence holds it or an id that differs from it in letter case alone (`case_holders`), in
+    /// the files with the accession table where the lookup throws for their lack
+    /// (`indexed`); also where a lookup fails or the lookup files do not open, which LOSAT cannot
+    /// tell apart.
+    pub(crate) fn may_hold(&self, id: &crate::seqid::ParsedSeqId) -> bool {
+        let holds = |lookup: &crate::seqdb::lookup::SeqidLookup<'_>| {
+            Ok::<_, crate::seqdb::SeqDbError>(
+                !lookup.seqid_to_oids(id, true)?.is_empty()
+                    || !case_holders(lookup, id)?.is_empty(),
+            )
+        };
+        match self.lookup.map(holds) {
+            Some(Ok(held)) => held,
+            Some(Err(error))
+                if error.ncbi_message().as_deref()
+                    == Some(crate::seqdb::tax_files::NO_ACCESSION_INFO.as_bytes()) =>
+            {
+                self.indexed.map_or(Ok(true), holds).unwrap_or(true)
+            }
+            Some(Err(_)) | None => true,
+        }
+    }
 }
 
 /// [`ScopeDatabase::sequence`] of `-db`.

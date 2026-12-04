@@ -677,27 +677,31 @@ impl<'s, 'a> SubjectNameCache<'s, 'a> {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:411-416
     /// [`hit`](Self::hit) of subject `s_idx` in a report that NCBI's formatter makes after it
-    /// dropped the queries from its scope, of the query `dropped` where the run checked it
-    /// (`report::query_bioseq::DroppedQuery::hit` of the subject's definition lines): the
+    /// dropped the queries from its scope, as `dropped` shows it
+    /// (`report::query_bioseq::DroppedReport::hit` of the subject's definition lines): the
     /// database's names (`hit` of no query), or the catch's names of its Seq-align id
     /// (`of_unknown`) with `XmlSubjects::length` where the scope's handle of the query's id ties
-    /// the sequence to the query (line RG item X7-2c).
+    /// the sequence to the query (line RG item X7-2c); LOSAT's refusal of what the report cannot
+    /// show (`DroppedHit::refuse`).
     pub(crate) fn dropped_hit(
         &mut self,
-        dropped: Option<&crate::report::query_bioseq::DroppedQuery>,
+        dropped: &crate::report::query_bioseq::DroppedReport<'_>,
         s_idx: usize,
         program: &str,
     ) -> Result<(&SubjectNames, i32)> {
         use crate::report::query_bioseq::DroppedHit;
         let subjects = self.subjects;
-        let subject = match subjects {
-            XmlSubjects::Database { parsed, .. } => parsed.get(s_idx).and_then(Option::as_deref),
-            XmlSubjects::Records { .. } => None,
-        };
-        if let (Some(dropped), Some(subject)) = (dropped, subject) {
-            match dropped.hit(subject) {
-                DroppedHit::Database => {}
-                DroppedHit::Caught => {
+        if let XmlSubjects::Database {
+            parsed,
+            ordinals,
+            oids,
+            ..
+        } = subjects
+        {
+            if let Some(subject) = parsed.get(s_idx).and_then(Option::as_deref) {
+                let hit = dropped.hit(subject);
+                hit.refuse(subject, || oids.oid(ordinals[s_idx]), program)?;
+                if hit == DroppedHit::Caught {
                     let names = self
                         .caught
                         .entry(s_idx)

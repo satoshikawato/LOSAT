@@ -145,7 +145,7 @@ impl std::fmt::Debug for DeltaRun {
 
 /// The domain database and the RPS search's options (NCBI's factory of the RPS-BLAST options
 /// handle, with the domain inclusion threshold as its E-value and no filter).
-struct DomainSide {
+pub(super) struct DomainSide {
     args: ResolvedBlastpArgs,
     database: database::BlastpDatabase,
     /// `.wcounts` and `.obsr`, opened by the first query's PSSM (`x_FillHitsData`), after the
@@ -306,6 +306,20 @@ impl DeltaRun {
     /// Whether the run reports each query's domain search (`-show_domain_hits`).
     pub(super) fn show_domain_hits(&self) -> bool {
         self.options.show_domain_hits
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256
+    /// `-show_domain_hits`: the domain database, which NCBI's scope holds ahead of `-db` where
+    /// the run's reports load their sequences, once the run's first domain search has opened it
+    /// (`side`); `None` without the option.
+    pub(super) fn scope_domain(&self) -> Option<Arc<DomainSide>> {
+        if !self.options.show_domain_hits {
+            return None;
+        }
+        self.side
+            .lock()
+            .expect("deltablast's domain database")
+            .clone()
     }
 
     /// `-show_domain_hits`: the domain database's report for the outfmt 0 prolog and epilog
@@ -730,6 +744,11 @@ impl DeltaRun {
 }
 
 impl DomainSide {
+    /// The domain database.
+    pub(super) fn database(&self) -> &database::BlastpDatabase {
+        &self.database
+    }
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:195-215
     /// The domain search of the queries `queries`, one batch (`PrelimOnly::Domain`): the final
     /// hit list of each query of the RPS engine, in the coordinates of the searched letters (a

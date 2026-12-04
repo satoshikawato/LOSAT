@@ -397,10 +397,14 @@ fn write_documents<W: StructuredXml>(
         };
         let found = found_of(&xml.queries.records[q_idx]);
         // The query's record as the run checked it where NCBI's formatter dropped it
-        // (`DroppedQuery::hit` of each `Hit`).
-        let dropped = drops
-            .then(|| xml.dropped_queries.of(&xml.queries.records[q_idx].local_id))
-            .flatten();
+        // (`DroppedReport::hit` of each `Hit`); the call's prefetch asked with the whole scope
+        // of the report (`blast_engine::refuse_dropped_hits`).
+        let dropped = crate::report::query_bioseq::DroppedReport {
+            query: drops
+                .then(|| xml.dropped_queries.of(&xml.queries.records[q_idx].local_id))
+                .flatten(),
+            ..Default::default()
+        };
         let query = XmlQuery {
             id: text.query_id(record.local_id.as_bytes()),
             title: &text.title,
@@ -446,7 +450,7 @@ fn write_documents<W: StructuredXml>(
             for range in ranges {
                 let s_idx = lists[range.start].hsps[0].s_idx as usize;
                 let (subject, length) = if drops {
-                    subjects.dropped_hit(dropped, s_idx, program)?
+                    subjects.dropped_hit(&dropped, s_idx, program)?
                 } else {
                     subjects.hit(Some(q_idx), s_idx, program)?
                 };

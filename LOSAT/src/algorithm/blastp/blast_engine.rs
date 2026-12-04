@@ -6838,7 +6838,7 @@ fn blastp_xml_failing_query(
 ///   run of several searched batches holds in another letter case alone
 ///   (`report::query_bioseq::found_dropped_query`: else the report shows the sequence that holds
 ///   the id for the query, `DroppedFind`, and in a run of one batch the catch's `Hit` for a
-///   sequence that holds it in another case, `DroppedQuery::hit`); the reports before it in the
+///   sequence that holds it in another case, `DroppedReport::hit`); the reports before it in the
 ///   batch are made in the scope. That query is the batch's last
 ///   (psiblast's batches are of one query); with rounds (`-num_iterations` other than 1), a
 ///   deltablast batch of several queries ends with its first query's later rounds where that
@@ -6846,7 +6846,9 @@ fn blastp_xml_failing_query(
 ///   decides: both are refused (`searched_queries` by `batches`). With `-parse_deflines`, the
 ///   lookup asks first the queries of the batch whose result makes the report (NCBI's scope then,
 ///   `held_report_scope`). deltablast's `-show_domain_hits` adds the domain database (`domain`)
-///   to the scope ahead of `-db` (`deltablast_app.cpp:252-256`).
+///   to the scope ahead of `-db` (`deltablast_app.cpp:252-256`). A reported sequence whose
+///   Seq-align id that scope finds in a query of the batch that makes the report or in the
+///   domain database is refused at its call's prefetch (`refuse_dropped_hits`).
 /// - With `-parse_deflines` and rounds, where that batch or the next has several queries, the
 ///   next batch's first query with the Seq-id of a query whose report may end the batch
 ///   (`refuse_rounds_join`).
@@ -6895,20 +6897,10 @@ fn refuse_held_xml2_reports(
     }
     let program = args.app.name();
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256
-    type Lookup<'d> = Option<crate::seqdb::lookup::SeqidLookup<'d>>;
-    fn lookups(database: &database::BlastpDatabase) -> (Lookup<'_>, Lookup<'_>) {
-        let lookup = database.seqdb().seqid_lookup().ok();
-        let indexed = database
-            .seqdb()
-            .seqid_lookup()
-            .ok()
-            .map(crate::seqdb::lookup::SeqidLookup::in_indexed_files);
-        (lookup, indexed)
-    }
     // The databases of the scope in its order, whose sequences the finds read.
     let sources: Vec<&database::BlastpDatabase> = domain.into_iter().chain([database]).collect();
-    let domain = domain.map(lookups);
-    let main = lookups(database);
+    let domain = domain.map(scope_lookups);
+    let main = scope_lookups(database);
     use crate::report::query_bioseq::{ScopeDatabase, DATABASE_SEQUENCE, DOMAIN_DATABASE_SEQUENCE};
     let mut databases = Vec::with_capacity(2);
     if let Some((lookup, indexed)) = &domain {
@@ -6946,7 +6938,7 @@ fn refuse_held_xml2_reports(
             let id = held_query_id(&searched[query]);
             let found = crate::report::query_bioseq::found_dropped_query(
                 &id,
-                held_report_scope(batches, searched, &id, span.end),
+                held_report_scope(batches.query_scopes.as_ref(), searched, &id, span.end),
                 &databases,
                 searched_batches,
                 program,
@@ -6961,7 +6953,7 @@ fn refuse_held_xml2_reports(
                 None => None,
             };
             // A query that no lookup finds keeps the default report, but where a run of one
-            // batch reports a sequence that its id ties to it (`DroppedQuery::hit`).
+            // batch reports a sequence that its id ties to it (`DroppedReport::hit`).
             if find.is_some() || searched_batches == 1 {
                 dropped.push((
                     searched[query].local_id.clone(),
@@ -6975,6 +6967,23 @@ fn refuse_held_xml2_reports(
     }
     args.dropped_queries.set(dropped);
     Ok(())
+}
+
+/// The lookups of a database of NCBI's scope (`report::query_bioseq::ScopeDatabase`): of its ids,
+/// and of its ids in its files with the accession table; `None` where its lookup files do not open.
+fn scope_lookups(
+    database: &database::BlastpDatabase,
+) -> (
+    Option<crate::seqdb::lookup::SeqidLookup<'_>>,
+    Option<crate::seqdb::lookup::SeqidLookup<'_>>,
+) {
+    let lookup = database.seqdb().seqid_lookup().ok();
+    let indexed = database
+        .seqdb()
+        .seqid_lookup()
+        .ok()
+        .map(crate::seqdb::lookup::SeqidLookup::in_indexed_files);
+    (lookup, indexed)
 }
 
 /// The Seq-id of a searched query (`record`) as NCBI's formatter meets it: the best of the ids
@@ -6996,23 +7005,81 @@ fn same_held_id(a: &crate::seqid::ParsedSeqId, b: &crate::seqid::ParsedSeqId) ->
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2376-2394
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:291
-/// With `-parse_deflines` (`QueryBatches::query_scopes`), NCBI's scope where it makes the held
-/// report of Seq-id `id` that ends a batch: the first searched query from `after` (the next
-/// batch's first) whose Seq-id does not join the report makes it, after `ResetScopeHistory` has
-/// put that query's batch in the scope (`QueryScopes::of_query`); `None` where no query does (the
-/// epilog makes it, with no query in the scope) or without the option (generated ids are unique).
+/// With `-parse_deflines` (the run's scopes `scopes`, `QueryBatches::query_scopes`), NCBI's scope
+/// where it makes the held report of Seq-id `id` that ends a batch, of the run's searched queries
+/// `searched`: the first searched query from `after` (the next batch's first) whose Seq-id does
+/// not join the report makes it, after `ResetScopeHistory` has put that query's batch in the scope
+/// (`QueryScopes::of_query`); `None` where no query does (the epilog makes it, with no query in
+/// the scope) or without the option (generated ids are unique). The run's check of its dropped
+/// queries before its search (`refuse_held_xml2_reports`) and the prefetch of the calls of their
+/// reports (`prefetch_call`, `DroppedReport::maker`) ask it.
 fn held_report_scope<'s>(
-    batches: &'s crate::blastinput::query_batch::QueryBatches,
+    scopes: Option<&'s crate::blastinput::query_batch::QueryScopes>,
     searched: &[FastaRecord],
     id: &crate::seqid::ParsedSeqId,
     after: usize,
 ) -> Option<crate::seqid::relation::QueryFinds<'s>> {
-    let scopes = batches.query_scopes.as_ref()?;
+    let scopes = scopes?;
     let maker = searched
         .get(after..)?
         .iter()
         .position(|record| !same_held_id(&held_query_id(record), id))?;
     Some(scopes.of_query(after + maker))
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2376-2394
+/// The prefetch's refusals of the sequences that the call's XML2 and JSON reports show, which
+/// NCBI makes after it dropped the call's queries from its scope (`prefetch_call`;
+/// `ListedTitles::refuse_dropped_hits` of the call's `titles`). Each query's report
+/// (`DroppedReport`) asks with the run's record of the query, the queries of the batch whose
+/// result makes the report (`held_report_scope`, with `-parse_deflines`), and deltablast's domain
+/// database (`-show_domain_hits`, `DeltaRun::scope_domain`); the writer, after it, asks with the
+/// record alone (`blast_xml::SubjectNameCache::dropped_hit`).
+#[cold]
+#[inline(never)]
+fn refuse_dropped_hits(
+    titles: &database::ListedTitles<'_>,
+    hit_lists: &[Option<BlastpHitList>],
+    args: &ResolvedBlastpArgs,
+    query_records: &[FastaRecord],
+    reports: &BlastpReports<'_>,
+) -> Result<()> {
+    use crate::report::query_bioseq::{DroppedReport, ScopeDatabase, DOMAIN_DATABASE_SEQUENCE};
+    if titles.parsed.is_empty() {
+        return Ok(());
+    }
+    // deltablast's main calls (`args.delta`; the calls of the domain reports have none).
+    let side = args.delta.as_deref().and_then(DeltaRun::scope_domain);
+    let lookups = side.as_deref().map(|side| scope_lookups(side.database()));
+    let domain = lookups.as_ref().map(|(lookup, indexed)| ScopeDatabase {
+        sequence: DOMAIN_DATABASE_SEQUENCE,
+        lookup: lookup.as_ref(),
+        indexed: indexed.as_ref(),
+    });
+    // The run's searched queries, as the scopes number them: the round calls' (psiblast's
+    // rounds, deltablast's batches) `all_searched_queries`, else the call's from the run's first.
+    let scopes = reports.query_scopes;
+    let searched = reports.all_searched_queries.or_else(|| {
+        scopes
+            .is_some_and(|scopes| scopes.first() == 0)
+            .then_some(query_records)
+    });
+    titles.refuse_dropped_hits(hit_lists, |query| {
+        let record = query_records.get(query);
+        let maker = scopes
+            .zip(searched)
+            .zip(record)
+            .and_then(|((scopes, searched), record)| {
+                let end = scopes.run().span_of(scopes.first() + query).end;
+                held_report_scope(Some(scopes.run()), searched, &held_query_id(record), end)
+            });
+        DroppedReport {
+            query: record.and_then(|record| args.dropped_queries.of(&record.local_id)),
+            maker,
+            domain: domain.as_ref(),
+        }
+    })
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:291-300, 423-431
@@ -12162,18 +12229,37 @@ fn prefetch_call<'a>(
         ranges.subject_placements,
         database.is_none(),
     );
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:509-532
+    // Whether the call's XML2 and JSON reports are made after NCBI dropped the call's queries
+    // from its scope (`report_write::xml2_query_dropped`).
+    let xml2 = requested_formats
+        .iter()
+        .filter(|format| matches!(format, BlastpReport::Xml2(_)))
+        .count();
+    let dropped = xml2 > 0
+        && report_write::xml2_query_dropped(
+            &args,
+            database.is_some(),
+            report_write::xml2_call_queries(&args, reports, ranges),
+        );
     // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:284-288
-    // A batch that these refusals fail (a sequence found by a generated id, line RG item X7) is
-    // refused at its reports, after NCBI's prefetch of it: its prefetch's posts go with the failure
+    // A batch that these refusals fail (a sequence found by a generated id, line RG item X7; a
+    // sequence that a dropped query's report cannot show, `refuse_dropped_hits`) is refused at its
+    // reports, after NCBI's prefetch of it: its prefetch's posts go with the failure
     // (`ErrorAfterBatchReports::prefetch_posts`, line RG item X7-1r).
-    report_prep::refuse_unreportable(&prep, &rows_of, &prefetched.shown_records).map_err(
-        |error| {
+    report_prep::refuse_unreportable(&prep, &rows_of, &prefetched.shown_records)
+        .and_then(|()| match &listed_titles {
+            Some(titles) if dropped => {
+                refuse_dropped_hits(titles, &hit_lists, &args, query_records, reports)
+            }
+            _ => Ok(()),
+        })
+        .map_err(|error| {
             crate::blastinput::app::ErrorAfterBatchReports::after_prefetch(
                 error,
                 &mut prefetched.posts,
             )
-        },
-    )?;
+        })?;
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-365,490-491
     // deltablast's prefetch of the batch comes before its reports: its posts are written here
     // (`posts_as_made`), after LOSAT's refusals of the call so a refused batch does not post its
@@ -12227,18 +12313,7 @@ fn prefetch_call<'a>(
     // (`blast_xml::SubjectNameCache::hit` of no query; probes `m.*.p2*.f13`-`f16` of line RG item
     // X7-2c, NCBI BLAST+ 2.17.0). The rows are the call's, which every format reads: another
     // format of the call writes the found query's, which LOSAT does not make apart.
-    let xml2 = requested_formats
-        .iter()
-        .filter(|format| matches!(format, BlastpReport::Xml2(_)))
-        .count();
-    if finding.is_some()
-        && xml2 > 0
-        && report_write::xml2_query_dropped(
-            &args,
-            database.is_some(),
-            report_write::xml2_call_queries(&args, reports, ranges),
-        )
-    {
+    if finding.is_some() && dropped {
         if xml2 < requested_formats.len() {
             anyhow::bail!(
                 "-outfmt 13 to 16 with another format, where NCBI BLAST+'s scope finds a query \

@@ -4716,6 +4716,46 @@ pub(crate) fn refuse_id_of_a_query(
     let Some(found) = found else {
         return Ok(());
     };
+    Err(id_of_a_query_refusal(
+        subject,
+        oid,
+        found,
+        "the query batch that reports it (in any with outfmt 5",
+        program,
+    ))
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2376-2394
+/// `refuse_id_of_a_query` of a sequence that psiblast's or deltablast's XML2 and JSON report of a
+/// query (outfmt 13 to 16) shows, which NCBI makes after it drops the query from its scope, with
+/// the queries of the batch whose result makes the report in it: `found`, what that batch's scope
+/// finds for the sequence (`report::query_bioseq::DroppedReport::hit`).
+pub(crate) fn refuse_id_of_a_held_query(
+    subject: &crate::report::db_subject::ParsedSubject,
+    oid: impl Fn() -> crate::seqdb::Oid,
+    found: crate::seqid::relation::Found,
+    program: &str,
+) -> Result<()> {
+    Err(id_of_a_query_refusal(
+        subject,
+        oid,
+        found,
+        "the query batch whose result makes its XML2 and JSON report (outfmt 13 to 16, which \
+         NCBI BLAST+ makes after it drops the reported query from its scope",
+        program,
+    ))
+}
+
+/// The refusal of `refuse_id_of_a_query` and `refuse_id_of_a_held_query`: the query that the
+/// scope of `batch` (the words that name that query batch, up to the parenthesis that the text
+/// closes) finds for the sequence (`found`).
+fn id_of_a_query_refusal(
+    subject: &crate::report::db_subject::ParsedSubject,
+    oid: impl Fn() -> crate::seqdb::Oid,
+    found: crate::seqid::relation::Found,
+    batch: &str,
+    program: &str,
+) -> anyhow::Error {
     let query = query_with_shown_ids(program);
     if !found.weak() {
         // A name without an accession keys no Seq-id type or release, which NCBI's scope weighs
@@ -4730,27 +4770,23 @@ pub(crate) fn refuse_id_of_a_query(
         } else {
             "the query for it"
         };
-        return Err(parsed_refusal(
+        return parsed_refusal(
             oid(),
-            &format!(
-                "has the Seq-id of {query} in the query batch that reports it (in any with \
-                 outfmt 5; NCBI BLAST+ shows {shows})"
-            ),
+            &format!("has the Seq-id of {query} in {batch}; NCBI BLAST+ shows {shows})"),
             program,
-        ));
+        );
     }
-    Err(parsed_refusal(
+    parsed_refusal(
         oid(),
         &format!(
             "has the Seq-align id {}, which NCBI BLAST+'s scope can match weakly to the id \
-             of {query} in the \
-             query batch that reports it (in any with outfmt 5): an accession with a version for one without, a name with or \
+             of {query} in {batch}): an accession with a version for one without, a name with or \
              without an accession, a pir or prf accession as a name; NCBI BLAST+ then shows \
              the query for it",
             String::from_utf8_lossy(&subject.alignment_fasta())
         ),
         program,
-    ))
+    )
 }
 
 /// How the refusals of `refuse_id_of_a_query` and `refuse_display_id_of_a_query` name a query

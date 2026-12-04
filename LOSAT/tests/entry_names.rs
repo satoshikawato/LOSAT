@@ -610,13 +610,13 @@ fn a_failed_post_of_losats_own_stderr_line_does_not_panic() {
         drop(reader);
         [("full", full.into()), ("closed", writer.into())]
     }
-    // `run` with `variable` set and standard error on `stderr`.
-    fn run_to(words: &[&str], variable: Option<&str>, stderr: Stdio) -> Output {
+    // `run` with `variable` set and standard output and error on `stdout` and `stderr`.
+    fn run_to(words: &[&str], variable: Option<&str>, stdout: Stdio, stderr: Stdio) -> Output {
         let mut command = command(losat(), words);
         if let Some(name) = variable {
             command.env(name, "1");
         }
-        command.stderr(stderr).output().unwrap()
+        command.stdout(stdout).stderr(stderr).output().unwrap()
     }
     let taken = temp_dir("w2h-taken");
     fs::write(shim(&taken, "blastp"), "NCBI\n").unwrap();
@@ -677,7 +677,7 @@ fn a_failed_post_of_losats_own_stderr_line_does_not_panic() {
             "=== Phase 1a: ",
         ),
     ] {
-        let written = run_to(words, variable, Stdio::piped());
+        let written = run_to(words, variable, Stdio::piped(), Stdio::piped());
         assert_eq!(
             written.status.code(),
             Some(status),
@@ -688,7 +688,7 @@ fn a_failed_post_of_losats_own_stderr_line_does_not_panic() {
             "{words:?} {variable:?}: {written:?}"
         );
         for (sink, stderr) in sinks() {
-            let ran = run_to(words, variable, stderr);
+            let ran = run_to(words, variable, Stdio::piped(), stderr);
             assert_eq!(
                 ran.status.code(),
                 Some(status),
@@ -696,6 +696,23 @@ fn a_failed_post_of_losats_own_stderr_line_does_not_panic() {
             );
             assert_eq!(ran.stdout, written.stdout, "{words:?} {variable:?} {sink}");
         }
+    }
+    // The lines leave NCBI's `cerr` as it was: where the report cannot be written either, the
+    // run ends as the run without the variable ends (a failed notice marked `cerr` bad, and the
+    // run ended at another place).
+    let pairwise = [
+        "blastn", "-query", query, "-subject", subject, "-outfmt", "0",
+    ];
+    let sink = |index: usize| sinks().into_iter().nth(index).unwrap();
+    for (out, err) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+        let ((out_sink, stdout), (err_sink, stderr)) = (sink(out), sink(err));
+        let plain = run_to(&pairwise, None, stdout, stderr);
+        let (stdout, stderr) = (sink(out).1, sink(err).1);
+        let traced = run_to(&pairwise, Some("LOSAT_STARTUP_TRACE"), stdout, stderr);
+        assert_eq!(
+            traced.status, plain.status,
+            "standard output {out_sink}, standard error {err_sink}"
+        );
     }
     assert_eq!(
         fs::read(shim(Path::new(taken), "blastp")).unwrap(),

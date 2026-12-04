@@ -4171,7 +4171,7 @@ pub fn diagnostic_post(text: &[u8]) {
     let _ = std::io::stderr().write_all(text);
 }
 
-/// No NCBI counterpart: `eprintln!` for LOSAT's diagnostic lines (`diagnostic_post`: a line that
+/// No NCBI counterpart: `eprintln!` for LOSAT's own lines (`diagnostic_post`: a line that
 /// cannot be written is dropped). The arguments are `format!`'s, and the line ends with a newline,
 /// so a working standard error takes the bytes `eprintln!` wrote.
 macro_rules! diag_line {

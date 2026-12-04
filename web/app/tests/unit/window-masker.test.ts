@@ -37,15 +37,6 @@ import {
   type AbiExports,
   type FileInfo,
 } from '../../../packages/losat/src/infra/reactor/abi';
-import type { MainLinks } from '../../../packages/losat/src/infra/engine-worker/link';
-
-/** The runtime's links to the main thread (link.ts): these tests start no threaded instance. */
-const NO_LINKS: MainLinks = {
-  link: () => {
-    throw new Error('unused');
-  },
-  fault: () => undefined,
-};
 
 // --- the form and the argv ---------------------------------------------------------------------
 
@@ -225,7 +216,7 @@ describe('the gateway and the counts file', () => {
     });
     const file = counts();
     const input = { bytes: new Uint8Array([62, 115, 10, 65, 10]), sha256: 'f'.repeat(64), revisionIds: ['r1'], records: [{ id: 's', length: 1 }] };
-    const channel = new MessageChannel();
+    const sink = { postMessage: () => undefined };
     const request: EngineRunRequest = {
       runId: 'r1',
       argv: ['blastn', '-query', 'q.fa', '-subject', 's.fa', '-window_masker_db', 'mg1655_u9.obinary'],
@@ -234,7 +225,7 @@ describe('the gateway and the counts file', () => {
       requestedThreads: 1,
       windowMasker: { name: 'mg1655_u9.obinary', file, size: file.size, lastModified: file.lastModified },
     };
-    const run = engine.run(request, channel.port1, () => undefined);
+    const run = engine.run(request, sink, () => undefined);
     for (let i = 0; i < 100 && !posted.some((c) => c.type === 'run'); i++) await new Promise((r) => setTimeout(r, 1));
     const command = posted.find((c): c is WorkerRun => c.type === 'run')!;
     expect(command.windowMasker).toEqual({ name: 'mg1655_u9.obinary', blob: file, key: JSON.stringify(['mg1655_u9.obinary', 5, 1_700_000_000_000]) });
@@ -250,8 +241,6 @@ describe('the gateway and the counts file', () => {
       },
     } as MessageEvent<EngineEvent>);
     expect((await run).windowMasker).toEqual(record);
-    channel.port1.close();
-    channel.port2.close();
   });
 });
 
@@ -319,7 +308,6 @@ function runtimeWith(abi: ReactorAbi) {
     },
     builds: { serial: 'serial', threads: 'threads' },
     use: undefined,
-    main: NO_LINKS,
   });
   // The runtime holds this instance as one that a search loaded.
   (runtime as unknown as { loaded: unknown }).loaded = {
@@ -339,12 +327,12 @@ const counts3 = (name: string, bytes = 3, lastModified = 1): WorkerCounts => {
   return { name, blob, key: JSON.stringify([name, bytes, lastModified]) };
 };
 
+const discardSink = { postMessage: () => undefined };
 let runNumber = 0;
 function workerRun(program: string, windowMasker?: WorkerCounts): WorkerRun {
-  const channel = new MessageChannel();
   const input = (role: string) => ({ bytes: new Uint8Array([62, 10, 65]), records: [{ id: role, length: 3 }], key: `k-${role}` });
   // The fake binding answers with the id of the role.
-  const run: WorkerRun = {
+  return {
     type: 'run',
     generation: 1,
     runId: `run-${++runNumber}`,
@@ -354,10 +342,7 @@ function workerRun(program: string, windowMasker?: WorkerCounts): WorkerRun {
     query: input('q'),
     subject: input('s'),
     ...(windowMasker === undefined ? {} : { windowMasker }),
-    output: channel.port1,
   };
-  channel.port2.close();
-  return run;
 }
 
 describe('the counts file in the Engine runtime', () => {
@@ -367,7 +352,7 @@ describe('the counts file in the Engine runtime', () => {
     const { abi, calls } = fakeAbi();
     const runtime = runtimeWith(abi);
     const phases: string[] = [];
-    const result = await runtime.run(workerRun('blastn', counts3('a.obinary', FILE_CHUNK_BYTES + 5)), (phase) => {
+    const result = await runtime.run(workerRun('blastn', counts3('a.obinary', FILE_CHUNK_BYTES + 5)), discardSink, (phase) => {
       phases.push(phase);
       calls.push(`phase ${phase}`);
     });
@@ -395,9 +380,9 @@ describe('the counts file in the Engine runtime', () => {
   it('uses the counts it holds when the key is the same: nothing is given again, and the record says so', async () => {
     const { abi, calls } = fakeAbi();
     const runtime = runtimeWith(abi);
-    await runtime.run(workerRun('blastn', counts3('a.obinary')), nothing);
+    await runtime.run(workerRun('blastn', counts3('a.obinary')), discardSink, nothing);
     calls.length = 0;
-    const result = await runtime.run(workerRun('blastn', counts3('a.obinary')), nothing);
+    const result = await runtime.run(workerRun('blastn', counts3('a.obinary')), discardSink, nothing);
     expect(calls.filter((call) => /^(begin|chunk|end|file release)/.test(call))).toEqual([]);
     expect(result.windowMasker).toEqual({ name: 'a.obinary', size: 3, sha256: 'sha101', retained: true, loadMs: 0 });
   });
@@ -410,9 +395,9 @@ describe('the counts file in the Engine runtime', () => {
       blob: new Blob([new Uint8Array(3).fill(fill)]),
       key: JSON.stringify(['a.obinary', 3, 1]),
     });
-    await runtime.run(workerRun('blastn', same(1)), nothing);
+    await runtime.run(workerRun('blastn', same(1)), discardSink, nothing);
     calls.length = 0;
-    const result = await runtime.run(workerRun('blastn', same(2)), nothing);
+    const result = await runtime.run(workerRun('blastn', same(2)), discardSink, nothing);
     expect(calls.filter((call) => /^(begin|end|file release)/.test(call)).map((call) => call.replace(/ \d+$/, ''))).toEqual([
       'file release',
       'begin 1 a.obinary',
@@ -424,24 +409,24 @@ describe('the counts file in the Engine runtime', () => {
   it('keeps the counts through a BLASTN search without -window_masker_db', async () => {
     const { abi, calls } = fakeAbi();
     const runtime = runtimeWith(abi);
-    await runtime.run(workerRun('blastn', counts3('a.obinary')), nothing);
+    await runtime.run(workerRun('blastn', counts3('a.obinary')), discardSink, nothing);
     calls.length = 0;
-    const without = await runtime.run(workerRun('blastn'), nothing);
+    const without = await runtime.run(workerRun('blastn'), discardSink, nothing);
     expect(without.windowMasker).toBeUndefined();
     expect(calls.filter((call) => call.startsWith('file release'))).toEqual([]);
     // And the next search that names them finds them held.
-    expect((await runtime.run(workerRun('blastn', counts3('a.obinary')), nothing)).windowMasker?.retained).toBe(true);
+    expect((await runtime.run(workerRun('blastn', counts3('a.obinary')), discardSink, nothing)).windowMasker?.retained).toBe(true);
   });
 
   it('releases the held counts before other counts are given, so that two are never held', async () => {
     const { abi, calls } = fakeAbi();
     const runtime = runtimeWith(abi);
-    await runtime.run(workerRun('blastn', counts3('a.obinary')), nothing);
+    await runtime.run(workerRun('blastn', counts3('a.obinary')), discardSink, nothing);
     calls.length = 0;
     // The same name with another size or time is another file.
     for (const next of [counts3('a.obinary', 4), counts3('a.obinary', 4, 2), counts3('b.obinary', 4, 2)]) {
       calls.length = 0;
-      const result = await runtime.run(workerRun('blastn', next), nothing);
+      const result = await runtime.run(workerRun('blastn', next), discardSink, nothing);
       const file = calls.filter((call) => /^(begin|file release)/.test(call));
       expect(file[0]).toMatch(/^file release \d+$/);
       expect(file[1]).toMatch(/^begin 1 /);
@@ -452,23 +437,23 @@ describe('the counts file in the Engine runtime', () => {
   it('releases the counts before a search of another program, which does not use them', async () => {
     const { abi, calls } = fakeAbi();
     const runtime = runtimeWith(abi);
-    await runtime.run(workerRun('blastn', counts3('a.obinary')), nothing);
+    await runtime.run(workerRun('blastn', counts3('a.obinary')), discardSink, nothing);
     calls.length = 0;
-    const result = await runtime.run(workerRun('tblastx'), nothing);
+    const result = await runtime.run(workerRun('tblastx'), discardSink, nothing);
     expect(calls[0]).toBe('file release 101');
     expect(calls.indexOf('file release 101')).toBeLessThan(calls.indexOf('register query'));
     expect(result.windowMasker).toBeUndefined();
     expect(result.countsBytes).toBeUndefined();
     // Back in BLASTN, the file is given again.
     calls.length = 0;
-    expect((await runtime.run(workerRun('blastn', counts3('a.obinary')), nothing)).windowMasker?.retained).toBe(false);
+    expect((await runtime.run(workerRun('blastn', counts3('a.obinary')), discardSink, nothing)).windowMasker?.retained).toBe(false);
     expect(calls.some((call) => call.startsWith('begin'))).toBe(true);
   });
 
   it('does not hold the counts of an instance that was ended: the next instance holds none', async () => {
     const { abi } = fakeAbi();
     const runtime = runtimeWith(abi);
-    await runtime.run(workerRun('blastn', counts3('a.obinary')), nothing);
+    await runtime.run(workerRun('blastn', counts3('a.obinary')), discardSink, nothing);
     expect((runtime as unknown as { loaded: { counts: unknown } }).loaded.counts).toBeDefined();
     runtime.dispose();
     expect((runtime as unknown as { loaded: unknown }).loaded).toBeUndefined();
@@ -477,7 +462,7 @@ describe('the counts file in the Engine runtime', () => {
   it('reports a file that the engine refuses, holds nothing, and gives the file again to the next search', async () => {
     const failing = fakeAbi({ failEnd: true });
     const runtime = runtimeWith(failing.abi);
-    await expect(runtime.run(workerRun('blastn', counts3('a.obinary')), nothing)).rejects.toThrow('the input file ended after 1 of its 3 bytes');
+    await expect(runtime.run(workerRun('blastn', counts3('a.obinary')), discardSink, nothing)).rejects.toThrow('the input file ended after 1 of its 3 bytes');
     expect(failing.calls).toContain('free buffer');
     expect(failing.calls.some((call) => call.startsWith('register'))).toBe(false);
     expect((runtime as unknown as { loaded: { counts: unknown } }).loaded.counts).toBeUndefined();
@@ -486,14 +471,14 @@ describe('the counts file in the Engine runtime', () => {
   it('ends the instance that stopped while it was given a file', async () => {
     const { abi } = fakeAbi({ stopOnBegin: true });
     const runtime = runtimeWith(abi);
-    await expect(runtime.run(workerRun('blastn', counts3('a.obinary')), nothing)).rejects.toThrow('trap');
+    await expect(runtime.run(workerRun('blastn', counts3('a.obinary')), discardSink, nothing)).rejects.toThrow('trap');
     expect((runtime as unknown as { loaded: unknown }).loaded).toBeUndefined();
   });
 
   it('gives a file of no bytes: begin, end, and a buffer of one byte', async () => {
     const { abi, calls } = fakeAbi();
     const runtime = runtimeWith(abi);
-    await runtime.run(workerRun('blastn', counts3('empty.obinary', 0)), nothing);
+    await runtime.run(workerRun('blastn', counts3('empty.obinary', 0)), discardSink, nothing);
     expect(calls.filter((call) => /^(begin|buffer|chunk|end)/.test(call))).toEqual(['begin 1 empty.obinary 0', 'buffer 1', 'end 101']);
   });
 });

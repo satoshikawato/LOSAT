@@ -1024,7 +1024,7 @@ fn write_subject_alignments_part<W: Write>(
     hsp_indices: &[HspIndex],
     part: std::ops::Range<usize>,
     html: Option<HtmlHeading<'_>>,
-    place: super::query_warnings::ReportHook<'_, W>,
+    place: super::query_warnings::ReportHook<'_, '_, W>,
     write_hsp: impl FnMut(&mut W, &PairwiseHit, HspIndex) -> io::Result<()>,
 ) -> io::Result<()> {
     if hits.iter().any(|hit| hit.skips_pairwise_hsp()) {
@@ -1118,11 +1118,11 @@ fn place_heading_posts<W: Write>(
     html: HtmlHeading<'_>,
     made: bool,
     writer: &mut W,
-    place: super::query_warnings::ReportHook<'_, W>,
+    place: super::query_warnings::ReportHook<'_, '_, W>,
 ) -> io::Result<()> {
     for post in html.take_posts() {
         if made {
-            place(super::query_warnings::ReportPlace::Html(post), writer)?;
+            place.at(super::query_warnings::ReportPlace::Html(post), writer)?;
         }
     }
     Ok(())
@@ -1137,7 +1137,7 @@ fn later_part_posts<W: Write>(
     html: HtmlHeading<'_>,
     skipped: &io::Result<Option<Vec<u8>>>,
     writer: &mut W,
-    place: super::query_warnings::ReportHook<'_, W>,
+    place: super::query_warnings::ReportHook<'_, '_, W>,
 ) -> io::Result<()> {
     let made = !matches!(skipped, Ok(None));
     place_heading_posts(html, made, writer, place)
@@ -1223,14 +1223,14 @@ impl SubjectHeading<'_> {
         html: Option<HtmlHeading<'_>>,
         parsed: ParsedSubjects<'_>,
         s_idx: u32,
-        place: super::query_warnings::ReportHook<'_, W>,
+        place: super::query_warnings::ReportHook<'_, '_, W>,
     ) -> io::Result<Option<Vec<u8>>> {
         match self {
             SubjectHeading::Database(db_heading) => write_database_subject_heading(
                 writer,
                 db_heading,
                 protein,
-                subject_length,
+                (s_idx, subject_length),
                 html,
                 place,
             ),
@@ -1334,7 +1334,7 @@ fn write_subject_part<'h, W: Write>(
     records: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     oids: Option<&[u32]>,
     heading_of: impl Fn(u32) -> SubjectHeading<'h>,
-    place: super::query_warnings::ReportHook<'_, W>,
+    place: super::query_warnings::ReportHook<'_, '_, W>,
     write_hsp: impl FnMut(&mut W, &PairwiseHit, HspIndex) -> io::Result<()>,
 ) -> io::Result<()> {
     let posts = std::cell::RefCell::new(Vec::new());
@@ -1378,7 +1378,7 @@ fn write_blastp_subject_part<W: crate::report::ostream::ReportWrite, D: RowDecor
     s_idx: u32,
     part: std::ops::Range<usize>,
     row_masks: HtmlRowMasks<'_>,
-    place: super::query_warnings::ReportHook<'_, W>,
+    place: super::query_warnings::ReportHook<'_, '_, W>,
     decoration: &D,
 ) -> io::Result<()> {
     if let Some(id) = config.unreadable_query_id(parsed_subjects, s_idx) {
@@ -1456,7 +1456,7 @@ fn write_hsps_or_skips<W: Write>(
     part: std::ops::Range<usize>,
     mut skipped: Option<Vec<u8>>,
     mut retry: Option<(impl FnMut() -> io::Result<Option<Vec<u8>>>, HtmlHeading<'_>)>,
-    place: super::query_warnings::ReportHook<'_, W>,
+    place: super::query_warnings::ReportHook<'_, '_, W>,
     mut write_hsp: impl FnMut(&mut W, &PairwiseHit, HspIndex) -> io::Result<()>,
 ) -> io::Result<()> {
     for (at, (hit, &hsp_index)) in hits[part.clone()]
@@ -1523,7 +1523,7 @@ fn write_database_subject_alignments_part<W: Write>(
     hsp_indices: &[HspIndex],
     part: std::ops::Range<usize>,
     html: Option<HtmlHeading<'_>>,
-    place: super::query_warnings::ReportHook<'_, W>,
+    place: super::query_warnings::ReportHook<'_, '_, W>,
     write_hsp: impl FnMut(&mut W, &PairwiseHit, HspIndex) -> io::Result<()>,
 ) -> io::Result<()> {
     if hits.iter().any(|hit| hit.skips_pairwise_hsp()) {
@@ -1553,7 +1553,7 @@ fn write_database_subject_alignments_part<W: Write>(
             writer,
             title,
             protein,
-            hits[0].subject_length,
+            (s_idx, hits[0].subject_length),
             html,
             &mut *place,
         )?;
@@ -1609,7 +1609,7 @@ fn write_subject_with_skips<W: Write>(
     hsp_indices: &[HspIndex],
     part: std::ops::Range<usize>,
     html: Option<HtmlHeading<'_>>,
-    place: super::query_warnings::ReportHook<'_, W>,
+    place: super::query_warnings::ReportHook<'_, '_, W>,
     mut write_hsp: impl FnMut(&mut W, &PairwiseHit, HspIndex) -> io::Result<()>,
 ) -> io::Result<()> {
     let skip_id = heading.skip_id(parsed, oids, s_idx);
@@ -1789,7 +1789,7 @@ impl<'a> DatabaseHeading<'a> {
         writer: &mut W,
         protein: bool,
         html: Option<HtmlHeading<'_>>,
-        place: super::query_warnings::ReportHook<'_, W>,
+        place: super::query_warnings::ReportHook<'_, '_, W>,
     ) -> io::Result<Option<Vec<u8>>> {
         let lines = match (self, html) {
             (_, Some(html)) => {
@@ -1912,18 +1912,25 @@ pub fn stored_source(
         .unwrap_or(&super::defline::UNNAMED_SOURCE)
 }
 
-/// The heading `heading` of a database sequence's alignments
-/// (`write_database_subject_alignments_part`): its definition-line lines (`DatabaseHeading::write_lines`), then `Length=` when the length is
+/// The heading `heading` of database sequence `s_idx`'s alignments
+/// (`write_database_subject_alignments_part`): its definition-line lines (`DatabaseHeading::write_lines`), then `Length=` when the length (`length`) is
 /// known, and one blank line; or nothing, and the Seq-id text of NCBI's line in place of each
 /// alignment, where NCBI cannot make the heading's title.
 fn write_database_subject_heading<W: Write>(
     writer: &mut W,
     heading: DatabaseHeading<'_>,
     protein: bool,
-    length: Option<usize>,
+    (s_idx, length): (u32, Option<usize>),
     html: Option<HtmlHeading<'_>>,
-    place: super::query_warnings::ReportHook<'_, W>,
+    place: super::query_warnings::ReportHook<'_, '_, W>,
 ) -> io::Result<Option<Vec<u8>>> {
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2296-2303
+    // The heading of a loaded subject (`x_PrintDefLine`) reads its definition line once, before
+    // its bytes and the reads of its links, posting for the bytes of its title that NCBI replaces
+    // (the formatter reads at `common::database::check_reported_title`).
+    if place.takes_titles() && !matches!(heading, DatabaseHeading::Skipped(_)) {
+        place.at(super::query_warnings::ReportPlace::Titles(s_idx, 1), writer)?;
+    }
     if let Some(id) = heading.write_lines(writer, protein, html, place)? {
         return Ok(Some(id));
     }
@@ -2859,7 +2866,7 @@ fn write_subject_summary_table_with_sum_n<W: Write>(
     subject_labels: &[DescriptionLabel],
     show_sum_n: bool,
     columns: Option<SortColumns>,
-    place: super::query_warnings::ReportHook<'_, W>,
+    place: super::query_warnings::ReportHook<'_, '_, W>,
     // `-html`: the rows' links with what the report does after a throw, the subjects with parsed
     // Seq-ids by subject index and what the report's loads do at each subject (`HtmlRows`).
     html: Option<(
@@ -3706,7 +3713,7 @@ pub fn write_blastp_pairwise_window<W: crate::report::ostream::ReportWrite>(
     row_masks: Option<&[super::query_anchored::HspMasks]>,
     loads: &crate::report::db_subject::HitLoads,
 ) -> io::Result<()> {
-    let mut buffered = io::BufWriter::new(writer);
+    let mut buffered = crate::report::ostream::ReportChunks::new(writer);
     let writer = &mut buffered;
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1411
@@ -4318,7 +4325,7 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
         writer: &mut W,
         q_idx: usize,
         group: Option<&super::x_pairwise_par::QueryGroup<'_>>,
-        place: super::query_warnings::ReportHook<'_, W>,
+        place: super::query_warnings::ReportHook<'_, '_, W>,
     ) -> io::Result<()> {
         let (query, report) = (&self.queries[q_idx], self.report);
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1470-1476
@@ -4415,7 +4422,7 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
         group: &super::x_pairwise_par::QueryGroup<'_>,
         s_idx: u32,
         part: std::ops::Range<usize>,
-        place: super::query_warnings::ReportHook<'_, W>,
+        place: super::query_warnings::ReportHook<'_, '_, W>,
     ) -> io::Result<()> {
         write_blastp_subject_part(
             writer,
@@ -4656,7 +4663,7 @@ fn write_description_table<W: Write>(
     show_sum_n: bool,
     columns: Option<SortColumns>,
     mut label_of: impl FnMut(u32) -> DescriptionLabel,
-    place: super::query_warnings::ReportHook<'_, W>,
+    place: super::query_warnings::ReportHook<'_, '_, W>,
     // `-html`: the rows' links (`HtmlRows`); `None`: the plain table.
     html: Option<HtmlRows<'_>>,
     // Where the table's read of its rows' ranges throws (`described_row_range`: BLASTX's HSPs with
@@ -4669,7 +4676,7 @@ fn write_description_table<W: Write>(
     // (`-num_descriptions 0`): its posts come before the table's bytes (line RG T4a2 probes
     // `bp_nd0`, `bx`: after the query's `Length=` line).
     if html.is_some() {
-        place(
+        place.at(
             super::query_warnings::ReportPlace::Html(super::html_ids::HtmlPost::Ncbirc),
             writer,
         )?;
@@ -4780,7 +4787,7 @@ fn write_description_table<W: Write>(
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1587-1589
         // Each line loads its subject (`x_GetDeflineInfo` of `x_DisplayDeflineTableBody`) after
         // the lines before it are written (`QueryWarnings::subject_read`).
-        place(super::query_warnings::ReportPlace::Load(*s_idx), writer)?;
+        place.load(*s_idx, writer)?;
         super::x_pairwise_par::end_here(end, index)?;
         let bits = format_bitscore_ncbi(table_scores(*best).0);
         write_description_row_start(
@@ -5061,10 +5068,22 @@ fn write_description_row_start<W: Write>(
     bits: &str,
     max_score: usize,
     html: Option<HtmlRows<'_>>,
-    place: super::query_warnings::ReportHook<'_, W>,
+    place: super::query_warnings::ReportHook<'_, '_, W>,
 ) -> io::Result<()> {
     match html {
         None => {
+            // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:396-397
+            // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:497-498
+            // The line's subject (`x_FillDeflineAndId`, not on the row of NCBI's `catch`) reads
+            // its definition line twice before the line, each read posting for the bytes of its
+            // title that NCBI replaces (the formatter reads at
+            // `common::database::check_reported_title`).
+            if place.takes_titles() && !label.caught {
+                place.at(
+                    super::query_warnings::ReportPlace::Titles(rank.0, 2),
+                    writer,
+                )?;
+            }
             label.write_cut(writer)?;
             write!(writer, "  {bits:<max_score$}")
         }
@@ -5118,16 +5137,29 @@ impl<'a> HtmlRows<'a> {
         (s_idx, rank): (u32, usize),
         bits: &str,
         max_score: usize,
-        place: super::query_warnings::ReportHook<'_, W>,
+        place: super::query_warnings::ReportHook<'_, '_, W>,
     ) -> io::Result<()> {
         let parsed = self.parsed.get(s_idx as usize).and_then(Option::as_deref);
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:396-397
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:494-498
+        // The two reads of the subject's definition line (`write_description_row_start`) come
+        // before and after the id link's reads of the registry (`GetIDUrl`).
+        let title_read = |place: super::query_warnings::ReportHook<'_, '_, W>, writer: &mut W| {
+            if place.takes_titles() && !label.caught {
+                place.at(super::query_warnings::ReportPlace::Titles(s_idx, 1), writer)
+            } else {
+                Ok(())
+            }
+        };
+        title_read(&mut *place, writer)?;
         let mut posts = Vec::new();
         let links = self
             .report
             .description_links(parsed, s_idx, rank, label.caught, &mut posts);
         for post in posts {
-            place(super::query_warnings::ReportPlace::Html(post), writer)?;
+            place.at(super::query_warnings::ReportPlace::Html(post), writer)?;
         }
+        title_read(&mut *place, writer)?;
         let (link, score) = links?;
         label.write_html(writer, &link)?;
         writer.write_all(b"  ")?;
@@ -5191,7 +5223,7 @@ fn write_blastn_description_table<W: Write>(
     show_sum_n: bool,
     protein: bool,
     columns: Option<SortColumns>,
-    place: super::query_warnings::ReportHook<'_, W>,
+    place: super::query_warnings::ReportHook<'_, '_, W>,
     // `-html`: the report's links and OIDs (`PairwiseConfig::html`), with what it does after a
     // throw (`PairwiseConfig::html_rows`).
     html: Option<(
@@ -5489,7 +5521,7 @@ pub fn write_blastn_pairwise_report<W: crate::report::ostream::ReportWrite>(
     row_masks: Option<&[super::query_anchored::HspMasks]>,
     loads: &crate::report::db_subject::HitLoads,
 ) -> io::Result<()> {
-    let mut buffered = io::BufWriter::new(writer);
+    let mut buffered = crate::report::ostream::ReportChunks::new(writer);
     let writer = &mut buffered;
 
     // The epilog with the report's last query (`query_range` is all of `queries`, or one window
@@ -5574,7 +5606,7 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
         writer: &mut W,
         q_idx: usize,
         group: Option<&super::x_pairwise_par::QueryGroup<'_>>,
-        place: super::query_warnings::ReportHook<'_, W>,
+        place: super::query_warnings::ReportHook<'_, '_, W>,
     ) -> io::Result<()> {
         let (query, report) = (&self.queries[q_idx], self.report);
         write_query_preamble(
@@ -5650,7 +5682,7 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
             })
         {
             if self.config.html.is_some() {
-                place(
+                place.at(
                     super::query_warnings::ReportPlace::Html(super::html_ids::HtmlPost::Ncbirc),
                     writer,
                 )?;
@@ -5687,7 +5719,7 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
         group: &super::x_pairwise_par::QueryGroup<'_>,
         s_idx: u32,
         part: std::ops::Range<usize>,
-        place: super::query_warnings::ReportHook<'_, W>,
+        place: super::query_warnings::ReportHook<'_, '_, W>,
     ) -> io::Result<()> {
         let config = self.config;
         // The HSP header: the raw score alone under matrix-only scoring
@@ -6270,7 +6302,7 @@ pub fn write_tblastx_pairwise_report<W: crate::report::ostream::ReportWrite>(
     row_masks: Option<&[super::query_anchored::HspMasks]>,
     loads: &crate::report::db_subject::HitLoads,
 ) -> io::Result<()> {
-    let mut buffered = io::BufWriter::new(writer);
+    let mut buffered = crate::report::ostream::ReportChunks::new(writer);
     let writer = &mut buffered;
 
     // The epilog with the report's last query (`query_range` is all of `queries`, or one window
@@ -6355,7 +6387,7 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
         writer: &mut W,
         q_idx: usize,
         group: Option<&super::x_pairwise_par::QueryGroup<'_>>,
-        place: super::query_warnings::ReportHook<'_, W>,
+        place: super::query_warnings::ReportHook<'_, '_, W>,
     ) -> io::Result<()> {
         let (query, report) = (&self.queries[q_idx], self.report);
         write_query_preamble(
@@ -6406,7 +6438,7 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
         group: &super::x_pairwise_par::QueryGroup<'_>,
         s_idx: u32,
         part: std::ops::Range<usize>,
-        place: super::query_warnings::ReportHook<'_, W>,
+        place: super::query_warnings::ReportHook<'_, '_, W>,
     ) -> io::Result<()> {
         let config = self.config;
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3971-3980
@@ -6594,7 +6626,7 @@ pub fn write_tblastn_pairwise_report<W: crate::report::ostream::ReportWrite>(
             "TBLASTN batch validity count mismatch",
         ));
     }
-    let mut writer = io::BufWriter::new(writer);
+    let mut writer = crate::report::ostream::ReportChunks::new(writer);
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1411
     // Each hit keeps its index in `hits` (the final result order), which identifies it
@@ -6707,7 +6739,7 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
         writer: &mut W,
         q_idx: usize,
         group: Option<&super::x_pairwise_par::QueryGroup<'_>>,
-        place: super::query_warnings::ReportHook<'_, W>,
+        place: super::query_warnings::ReportHook<'_, '_, W>,
     ) -> io::Result<()> {
         let query = &self.queries[q_idx];
         write_query_preamble(
@@ -6801,7 +6833,7 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
         group: &super::x_pairwise_par::QueryGroup<'_>,
         s_idx: u32,
         part: std::ops::Range<usize>,
-        place: super::query_warnings::ReportHook<'_, W>,
+        place: super::query_warnings::ReportHook<'_, '_, W>,
     ) -> io::Result<()> {
         let config = self.config;
         // A PSSM query whose letters the display cannot read (`UnreadableQuery`): NCBI's line in
@@ -7178,9 +7210,10 @@ pub fn write_blastx_pairwise_report<W: crate::report::ostream::ReportWrite>(
     row_masks: Option<&[super::query_anchored::HspMasks]>,
     loads: &crate::report::db_subject::HitLoads,
 ) -> io::Result<()> {
-    // The report's insertions reach the stream in chunks, as in the other pairwise writers: each
-    // region change of a pairwise report is at a flush of NCBI's, which writes the chunk through.
-    let mut buffered = io::BufWriter::new(writer);
+    // The report's insertions reach the stream in `ReportChunks`' insertions, as in the other
+    // pairwise writers: each region change of a pairwise report is at a flush of NCBI's, which
+    // inserts what the chunk holds first.
+    let mut buffered = crate::report::ostream::ReportChunks::new(writer);
     let writer = &mut buffered;
     let sections = BlastxSections {
         config,
@@ -7291,7 +7324,7 @@ impl BlastxSections<'_> {
         group: &super::x_pairwise_par::QueryGroup<'_>,
         s_idx: u32,
         part: std::ops::Range<usize>,
-        place: super::query_warnings::ReportHook<'_, W>,
+        place: super::query_warnings::ReportHook<'_, '_, W>,
     ) -> io::Result<()> {
         let config = self.config;
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3650-3668:
@@ -7382,7 +7415,7 @@ impl super::x_pairwise_par::QuerySections for BlastxSections<'_> {
         writer: &mut W,
         q_idx: usize,
         group: Option<&super::x_pairwise_par::QueryGroup<'_>>,
-        place: super::query_warnings::ReportHook<'_, W>,
+        place: super::query_warnings::ReportHook<'_, '_, W>,
     ) -> io::Result<()> {
         let query = &self.queries[q_idx];
         write_query_preamble(
@@ -7444,7 +7477,7 @@ impl super::x_pairwise_par::QuerySections for BlastxSections<'_> {
         group: &super::x_pairwise_par::QueryGroup<'_>,
         s_idx: u32,
         part: std::ops::Range<usize>,
-        place: super::query_warnings::ReportHook<'_, W>,
+        place: super::query_warnings::ReportHook<'_, '_, W>,
     ) -> io::Result<()> {
         let hits = &group.subject_hits[&s_idx];
         let stop = mapper_rewrites(self.remaps(), hits)

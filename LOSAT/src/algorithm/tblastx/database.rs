@@ -101,8 +101,9 @@ impl TblastxDatabase {
     }
 
     /// Whether NCBI's formatter keeps its scope across query batches (`shared::TaxdbRun::
-    /// set_keeps_scope`: BLAST XML, outfmt 5), and whether XML2/JSON taxonomy reads belong to a
-    /// secondary format (`shared::TaxdbRun::set_separate_xml2`).
+    /// set_keeps_scope`, `SeqDb::set_formatter_keeps_scope`: BLAST XML, outfmt 5), and whether
+    /// XML2/JSON taxonomy reads belong to a secondary format
+    /// (`shared::TaxdbRun::set_separate_xml2`).
     pub(crate) fn keeping_scope(
         mut self,
         keeps: bool,
@@ -110,8 +111,10 @@ impl TblastxDatabase {
         record_keeps: Option<bool>,
     ) -> Self {
         self.taxdb.set_keeps_scope(keeps);
+        self.db.set_formatter_keeps_scope(keeps);
         self.taxdb.set_separate_xml2(separate_xml2);
         self.taxdb.set_record_keeps_scope(record_keeps);
+        self.taxdb.set_single_round_scope(true);
         self
     }
 
@@ -782,7 +785,7 @@ pub(crate) fn batch_prefetch(
 /// sequence than the lookup's (`HitLoads::held_loads`), which the record takes instead of the
 /// subjects' own, and its `m_Ids` (`WalkIds`), which tells which of the batch's sequences
 /// registered a handle last (review 2 of line DBID hr2b, M-2, finding A; line DBID ord-hold's
-/// `WalkOrder`).
+/// `WalkIds`).
 fn note_loaded(
     database: &TblastxDatabase,
     ordered: &[TblastxHsp],
@@ -791,7 +794,7 @@ fn note_loaded(
     (format, limit, rows): (shared::PrefetchFormat, Option<i32>, SubjectFetch),
     (held, walk): (
         &[&crate::report::db_subject::HeldLoad],
-        Option<&crate::report::db_subject::WalkIds>,
+        Option<crate::report::db_subject::WalkIds>,
     ),
 ) {
     if database.parsed_seqids() {
@@ -812,7 +815,7 @@ fn note_loaded(
                 )
                 .map(|(_, subject)| subject)
             },
-            (held, walk.map(crate::report::db_subject::WalkIds::order)),
+            (held, walk),
         );
     }
 }
@@ -1471,10 +1474,11 @@ pub(crate) fn reported_subjects(
             (base, 0..queries),
             (titles, seen),
             (format, limit, rows),
-            (&loads.held_loads(0..queries), walk.as_ref()),
+            (&loads.held_loads(0..queries), walk),
         );
+    } else {
+        drop(walk);
     }
-    drop(walk);
     // How the scopes of the queries that report each subject find a query for it (by ordinal id;
     // `FoundFrom::scope_finds`).
     let seen_all: std::collections::HashMap<u32, crate::report::query_bioseq::ScopeFinds> =

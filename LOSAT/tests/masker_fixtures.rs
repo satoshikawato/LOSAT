@@ -1827,7 +1827,10 @@ fn blast_formatter_structured_out_dev_full_matches_ncbi() {
 /// `-out` and a failed standard error too; with `-logfile` the runtime's text goes to the standard
 /// error, the posts to the file. SAM's records are written after each object's formatter ends,
 /// unreported: the next formatter's start finds the stream bad (an archive of three objects; on
-/// standard output its post's tie aborts). Needs `/dev/full`, `sh` and `prlimit`.
+/// standard output its post's tie aborts). `-outfmt 12` at a value that is not a number or
+/// infinite: the throw's flush fails unseen, then the 802.5 post and, on a file, the 802.4 of the
+/// stream's `Close`; on standard output the post's flush aborts. Needs `/dev/full`, `sh` and
+/// `prlimit`.
 #[cfg(target_os = "linux")]
 #[test]
 fn blast_formatter_failed_streams_give_ncbis_results() {
@@ -1940,7 +1943,7 @@ fn blast_formatter_failed_streams_give_ncbis_results() {
         fs::remove_dir_all(&out).unwrap();
         checked += 1;
     }
-    assert_eq!(checked, 23);
+    assert_eq!(checked, 29);
 }
 
 // `run_dustmasker`, `run_segmasker`, `run_windowmasker`, `run_convert2blastmask` and

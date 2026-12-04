@@ -1,4 +1,5 @@
 // Messages between the harness page and its workers.
+import type { RunOutputMessage } from 'losat/ports';
 import type { CaseResult, Need } from '../../contract/contract';
 
 /**
@@ -22,14 +23,15 @@ export type BlockStorePageMessage =
   | { readonly type: 'done'; readonly id: number };
 
 export type EngineDoubleCommand =
-  | { readonly id: number; readonly type: 'open'; readonly port: MessagePort }
+  | { readonly id: number; readonly type: 'open' }
   | { readonly id: number; readonly type: 'write'; readonly writer: number; readonly stream: number; readonly bytes: Uint8Array }
   | { readonly id: number; readonly type: 'end'; readonly writer: number }
   | { readonly id: number; readonly type: 'post'; readonly writer: number; readonly message: unknown };
 
 export type EngineDoubleReply =
   | { readonly id: number; readonly ok: true; readonly value?: number }
-  | { readonly id: number; readonly ok: false; readonly name: string; readonly message: string };
+  | { readonly id: number; readonly ok: false; readonly name: string; readonly message: string }
+  | { readonly type: 'output'; readonly writer: number; readonly message: RunOutputMessage };
 
 /** One search of the high-memory worker: the engine's argv without -num_threads, and its inputs. */
 export interface HighMemorySearch {
@@ -45,16 +47,14 @@ export interface HighMemoryRequest {
 }
 
 /**
- * From the high-memory worker to the page: the result, an error, the page's end of a link of a thread worker or the
- * keeper (link.ts), or a fault of its thread host, as the Engine worker posts them; and each step it begins, a search or
- * a wait (`id`), for the watch of the tests (watch.ts).
+ * From the high-memory worker to the page: the result, an error, the shared signal buffer for thread faults
+ * (signals.ts), and each step it begins, a search or a wait (`id`), for the watch of the tests (watch.ts).
  */
 export type HighMemoryEvent =
   | { readonly type: 'result'; readonly result: HighMemoryResult }
   | { readonly type: 'step'; readonly id: string; readonly search: boolean }
   | { readonly type: 'error'; readonly message: string }
-  | { readonly type: 'link'; readonly port: MessagePort }
-  | { readonly type: 'fault'; readonly message: string };
+  | { readonly type: 'signals'; readonly buffer: SharedArrayBuffer };
 
 /** SHA-256 and length of every stream that a search emitted (0, 6, 7, 1 and 3). */
 export interface HighMemoryCase {

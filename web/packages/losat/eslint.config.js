@@ -31,8 +31,8 @@ export default tseslint.config(
   restrict(['src/ports/**'], ['infra']),
   restrict(['src/infra/**'], []),
   // Firefox refuses `new BroadcastChannel()` where the site's data is blocked, on the page and in every worker, and every
-  // search failed (line WQA's sweep, D8, 2026-11-20): the host links its workers with MessageChannels (link.ts). Only the
-  // test hooks of test builds open one.
+  // search failed: the thread workers and the keeper signal the main thread on the
+  // generation's shared buffer (signals.ts). Only the test hooks of test builds open one.
   {
     files: ['src/**'],
     rules: {
@@ -41,7 +41,7 @@ export default tseslint.config(
         {
           selector:
             "NewExpression[callee.name='BroadcastChannel']:not(IfStatement[test.name='__LOSAT_TEST_HOOKS__'] *, ConditionalExpression[test.name='__LOSAT_TEST_HOOKS__'] *)",
-          message: 'The browser refuses a BroadcastChannel where the site\'s data is blocked: link workers with a MessageChannel (src/infra/engine-worker/link.ts).',
+          message: 'The browser refuses a BroadcastChannel where the site\'s data is blocked: signal on a shared buffer (src/infra/engine-worker/signals.ts).',
         },
       ],
     },

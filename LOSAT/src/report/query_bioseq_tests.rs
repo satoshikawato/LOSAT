@@ -3241,6 +3241,69 @@ fn a_dropped_reports_hit_is_the_database_the_catch_a_later_query_or_the_domain_d
     assert_eq!(both.hit(&subject("lcl|other")), DroppedHit::Database);
 }
 
+/// `DroppedReport::hit` of the domain section of a dropped report (line RG item X7-2c, fix round
+/// fixR32b1, review 32 R32b-1; NCBI BLAST+ 2.17.0 probes `dom/qunv.mv1.dunv`, `dom/qv1.mv1.dunv`
+/// and the before-drop `dom/probe2/qfunv.mv1.dunv`): deltablast's `-show_domain_hits` domain call is
+/// a report of the dropped query with no domain database of its own (`domain: None`), and the query
+/// has left the scope. A domain database sequence with the query's own id (`gb|AB000001.1|`) or
+/// its weak form (`gb|AB000001|`) is the database's record, which the report writes plainly; the
+/// id that a query of the maker batch holds stays that query's.
+#[test]
+fn a_dropped_domain_reports_hit_with_the_queries_own_or_weak_id_is_the_database() {
+    use crate::seqid::relation::{Found, QueryFinds};
+    // The query gb|AB000001.1| has a find (parse_deflines: the domain database's record).
+    let query = DroppedQuery::new(
+        &id("gb|AB000001.1|"),
+        Some(DroppedFind {
+            id: Vec::new(),
+            title: Vec::new(),
+            letters: Vec::new(),
+        }),
+    );
+    let domain_report = DroppedReport {
+        query: Some(&query),
+        ..DroppedReport::default()
+    };
+    for text in ["gb|AB000001.1|", "gb|AB000001|", "gb|ab000001.1|"] {
+        assert_eq!(
+            domain_report.hit(&subject(text)),
+            DroppedHit::Database,
+            "{text}"
+        );
+    }
+    // A query of the maker batch (the next batch) that holds the id, own or weak, keeps it.
+    let maker_id = id("gb|AB000001.1|");
+    let scope = crate::seqid::relation::QueryIndex::of_shown([(0, &maker_id)]);
+    let maker_report = DroppedReport {
+        maker: Some(ReportMaker::Shown(QueryFinds::Index(&scope))),
+        ..domain_report
+    };
+    assert_eq!(
+        maker_report.hit(&subject("gb|AB000001.1|")),
+        DroppedHit::Query {
+            found: Found::Query {
+                item: 0,
+                weak: false,
+            },
+            generated: false,
+        }
+    );
+    assert_eq!(
+        maker_report.hit(&subject("gb|AB000001|")),
+        DroppedHit::Query {
+            found: Found::Query {
+                item: 0,
+                weak: true,
+            },
+            generated: false,
+        }
+    );
+    assert_eq!(
+        maker_report.hit(&subject("gb|AB000002.1|")),
+        DroppedHit::Database
+    );
+}
+
 /// `DroppedReport::hit` of a run without `-parse_deflines` (review 30 of line RG item X7-2c, C1:
 /// `ga.ps.serp_lig.f15`, the database's `lcl|Query_2` in the first query's report is the second
 /// query): the input records of the batch that makes the report (`ReportMaker::Generated`, the

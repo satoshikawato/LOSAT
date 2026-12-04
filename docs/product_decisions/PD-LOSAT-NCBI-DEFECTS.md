@@ -1353,7 +1353,7 @@
   1.153 writes it in the tables; outfmt 5 keeps its scope for the whole run, so a later batch's hit on an earlier batch's
   query is written as NCBI writes it, and psiblast's and deltablast's outfmt 13 to 16 of a FASTA query that the database
   holds write the report's query from that database sequence; what stays refused is narrowed in that item; inside the
-  class accepted 2026-11-02, as 1.24, 1.28, 1.39 and 1.153; decisions XT-X7-2c-1 to XT-X7-2c-9, Owner-delegated,
+  class accepted 2026-11-02, as 1.24, 1.28, 1.39 and 1.153; decisions XT-X7-2c-1 to XT-X7-2c-10, Owner-delegated,
   standing instruction 2026-09-29, restated 2026-10-07; numbered after dev's 1.155 (line PS-SW) at dev b61b9b11c2,
   past the 1.156 of an open pull request)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++b (E2g), on the

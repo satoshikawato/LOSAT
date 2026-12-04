@@ -66,6 +66,9 @@ pub(super) struct ReportPrep<'a, 'o> {
     pub(super) database: Option<&'a database::BlastpDatabase>,
     pub(super) listed_titles: &'a Option<database::ListedTitles<'a>>,
     pub(super) subject_records: &'a [FastaRecord],
+    /// The `-subject` records whose ids `-parse_deflines` read, by subject index
+    /// (`db_subject::parsed_records`; empty for a database search and without them).
+    pub(super) records_parsed: &'a [Option<Arc<crate::report::db_subject::ParsedSubject>>],
     pub(super) subject_titles: &'a [Arc<[u8]>],
     pub(super) format_plans: &'a [BlastpReport],
     pub(super) hit_lists: &'a [Option<BlastpHitList>],
@@ -1423,6 +1426,7 @@ pub(super) fn refuse_unreportable(
         listed_titles,
         subject_records,
         subject_titles,
+        records_parsed,
         format_plans,
         hit_lists,
         pairwise_hits,
@@ -1444,13 +1448,15 @@ pub(super) fn refuse_unreportable(
         }
         _ => None,
     });
+    // The subjects with parsed Seq-ids by subject index, whose hits the reports join
+    // (`db_subject::rank_joins_in_hit`): the database's, else the `-subject` records'.
+    let parsed = listed_titles
+        .as_ref()
+        .map_or(records_parsed, |titles| titles.parsed.as_slice());
     // Outfmt 1 to 4 of an `-ungapped` search that shows an HSP of length 0: the merge of NCBI's
     // query-anchored section can crash on it (`empty_alignments::refuse_merge_frees`), unless
     // the search ends with an exception first (`-subject`'s mapper).
     if let Some(view) = anchored_view {
-        let parsed = listed_titles
-            .as_ref()
-            .map_or(&[][..], |titles| titles.parsed.as_slice());
         super::empty_alignments::refuse_merge_frees(
             view,
             args.sort,
@@ -1459,13 +1465,7 @@ pub(super) fn refuse_unreportable(
             pairwise_hits.as_deref().map(Vec::as_slice),
             rows_of,
             subject_titles,
-            &|previous, s_idx| {
-                crate::report::db_subject::rank_joins_as_copy(
-                    parsed,
-                    previous as usize,
-                    s_idx as usize,
-                )
-            },
+            parsed,
             super::empty_alignments::subject_start_exception(
                 hit_lists,
                 ranges.subject_placements,
@@ -1490,6 +1490,7 @@ pub(super) fn refuse_unreportable(
                 q_idx,
                 &rows,
                 subject_titles,
+                parsed,
                 |s_idx| {
                     subject_records.get(s_idx as usize).is_some_and(|subject| {
                         crate::report::query_anchored::subject_is_query_record(record, subject)

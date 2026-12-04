@@ -11874,6 +11874,18 @@ fn prefetch_call<'a>(
     // format is written (`report_prep`), of the formats as their writers read the subjects
     // (`BlastpReport::read_plans`).
     let read_plans = BlastpReport::read_plans(format_plans, &args);
+    // The records of a subject set whose ids `-parse_deflines` read, by subject index, whose hits
+    // the reports join (`db_subject::rank_joins_in_hit`) and the refusals before them too.
+    let records_parsed = if args.parse_deflines && listed_titles.is_none() {
+        crate::report::db_subject::parsed_records(
+            subject_records
+                .iter()
+                .map(|record| (record.believed(), record.title.as_slice())),
+            args.show_gis,
+        )
+    } else {
+        Vec::new()
+    };
     let prep = report_prep::ReportPrep {
         args: &args,
         outputs,
@@ -11886,6 +11898,7 @@ fn prefetch_call<'a>(
         database,
         listed_titles: &listed_titles,
         subject_records,
+        records_parsed: &records_parsed,
         subject_titles,
         format_plans: &read_plans,
         hit_lists: &hit_lists,
@@ -12020,17 +12033,6 @@ fn prefetch_call<'a>(
     // `sacc` and `saccver` of the database sequences with parsed Seq-ids, by rank (empty
     // without them: the others' are their `sseqid`).
     let mut subject_accessions: Vec<Option<[Arc<[u8]>; 2]>> = Vec::new();
-    // The records of a subject set whose ids `-parse_deflines` read, by subject index.
-    let records_parsed = if args.parse_deflines && listed_titles.is_none() {
-        crate::report::db_subject::parsed_records(
-            subject_records
-                .iter()
-                .map(|record| (record.believed(), record.title.as_slice())),
-            args.show_gis,
-        )
-    } else {
-        Vec::new()
-    };
     // LOSAT's refusals of these records in outfmt 0 to 4, and those of the records that NCBI's
     // scope takes for one where it looks them up one by one (`db_subject::refuse_weak_records`),
     // each such format's (`FormatRefusal`). The prefetch counts the Seq-aligns as `report_values`

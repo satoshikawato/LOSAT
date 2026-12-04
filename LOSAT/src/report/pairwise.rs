@@ -4085,7 +4085,8 @@ fn blastx_anchored_stop(
 }
 
 /// Whether NCBI BLAST+ aborts on the query-anchored section (`view`) of query `q_idx` of a
-/// BLASTP `-subject` search (`section_aborts` of `blastp_section_aborts`).
+/// BLASTP `-subject` search (`section_aborts` of `blastp_section_hsps`).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn blastp_section_aborts(
     view: PairwiseView,
     sort: super::hit_sort::ReportSort,
@@ -4093,6 +4094,7 @@ pub(crate) fn blastp_section_aborts(
     q_idx: usize,
     rows: &[PairwiseHit],
     subject_titles: &[Arc<[u8]>],
+    parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     is_query: impl Fn(u32) -> bool,
 ) -> io::Result<bool> {
     section_aborts(
@@ -4102,16 +4104,17 @@ pub(crate) fn blastp_section_aborts(
         q_idx,
         rows,
         subject_titles,
+        parsed,
         &is_query,
-        |group| blastp_section_hsps(num_alignments, group, (&[], None), &is_query),
+        |group| blastp_section_hsps(num_alignments, group, (parsed, None), &is_query),
     )
 }
 
 /// Whether the merge of the query-anchored section (`view`) of query `q_idx` of a BLASTP
 /// `-ungapped` search frees a segment that it still reads (`query_anchored::section_frees`, which
 /// NCBI BLAST+ crashes on): an HSP of length 0 among the section's aligned subjects, `rows` the
-/// rows of the call's hits in the final order and `joins` the copies of one database record
-/// (`blastp_report_group`).
+/// rows of the call's hits in the final order and `parsed` the subjects with parsed Seq-ids by
+/// subject index, whose hits join as the report's (`section_joins`).
 pub(crate) fn blastp_section_frees(
     view: PairwiseView,
     sort: super::hit_sort::ReportSort,
@@ -4119,22 +4122,40 @@ pub(crate) fn blastp_section_frees(
     q_idx: usize,
     rows: &[PairwiseHit],
     subject_titles: &[Arc<[u8]>],
-    joins: impl Fn(u32, u32) -> bool,
+    parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
 ) -> io::Result<bool> {
     if view == PairwiseView::Pairwise {
         return Ok(false);
     }
-    let Some(group) =
-        blastp_report_group(view.report_sort(sort), q_idx, rows, subject_titles, joins)
-    else {
+    let Some(group) = blastp_report_group(
+        view.report_sort(sort),
+        q_idx,
+        rows,
+        subject_titles,
+        section_joins(parsed),
+    ) else {
         return Ok(false);
     };
     super::query_anchored::section_frees(&blastp_section_hsps(
         num_alignments,
         &group,
-        (&[], None),
+        (parsed, None),
         |_| false,
     ))
+}
+
+/// The join of the hits of a query-anchored section that LOSAT models before its reports
+/// (`section_aborts`, `blastp_section_frees`), `parsed` the subjects with parsed Seq-ids by
+/// subject index: the report's own (`QuerySections::joins` of the writers,
+/// `db_subject::rank_joins_in_hit`), so that a `-num_alignments` cut falls where the report's does
+/// (`QueryGroup::aligned`): copies of one database record and `-subject` records whose Seq-align
+/// ids match each show in the first one's hit.
+fn section_joins(
+    parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+) -> impl Fn(u32, u32) -> bool + '_ {
+    |previous, s_idx| {
+        crate::report::db_subject::rank_joins_in_hit(parsed, previous as usize, s_idx as usize)
+    }
 }
 
 /// Whether NCBI BLAST+ aborts on the query-anchored section (`view`) of query `q_idx` of a
@@ -4144,8 +4165,9 @@ pub(crate) fn blastp_section_frees(
 /// and whose HSPs `hsps_of` makes from it (the program's `section_hsps`). Asked before any format of the
 /// search's call is written, for a query whose own record is one of the subjects (`is_query`,
 /// `-parse_deflines`), so that the refusal comes before the first byte of the call's reports (in
-/// a block search, of the query's block). Only a `-subject` search has such a subject, whose hits
-/// `joins` never shows in another subject's.
+/// a block search, of the query's block). Only a `-subject` search has such a subject. The hits
+/// join as the report's (`section_joins` of `parsed`, the subjects with parsed Seq-ids by subject
+/// index, which `hsps_of` passes on to the section's HSPs as the report does).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn section_aborts(
     view: PairwiseView,
@@ -4154,6 +4176,7 @@ pub(crate) fn section_aborts(
     q_idx: usize,
     rows: &[PairwiseHit],
     subject_titles: &[Arc<[u8]>],
+    parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     is_query: impl Fn(u32) -> bool,
     hsps_of: impl FnOnce(&super::x_pairwise_par::QueryGroup<'_>) -> super::query_anchored::Hsps,
 ) -> io::Result<bool> {
@@ -4165,7 +4188,7 @@ pub(crate) fn section_aborts(
         q_idx,
         rows,
         subject_titles,
-        |_, _| false,
+        section_joins(parsed),
     ) else {
         return Ok(false);
     };

@@ -1160,6 +1160,7 @@ fn validate_object_hits<'r>(
         }
         let mut q_hits: Vec<PairwiseHit> = Vec::new();
         let mut q_subject_titles: Vec<Arc<[u8]>> = Vec::new();
+        let mut q_run_parsed: Vec<Option<Arc<ParsedSubject>>> = Vec::new();
         for (q, pq) in planned.iter().enumerate() {
             let has_self_hit = pq
                 .runs
@@ -1175,6 +1176,8 @@ fn validate_object_hits<'r>(
                     .iter()
                     .map(|&at| Arc::clone(&shown[at as usize].title)),
             );
+            q_run_parsed.clear();
+            q_run_parsed.extend(pq.runs.iter().map(|&at| shown[at as usize].parsed.clone()));
             build_query_hits(
                 q,
                 pq,
@@ -1200,6 +1203,7 @@ fn validate_object_hits<'r>(
                 sources,
                 &q_hits,
                 &q_subject_titles,
+                &q_run_parsed,
                 nucleotide,
                 check_frees,
                 has_self_hit,
@@ -1522,7 +1526,7 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
 /// the object's first byte, as the search programs refuse it (`pairwise::section_aborts`,
 /// `pairwise::blastp_section_frees`): a section with a self-hit, whose merge leaves out the
 /// subject's rows, and an ungapped protein section whose HSP of length 0 the merge frees and
-/// reads.
+/// reads. `parsed` holds the runs' subjects with parsed Seq-ids, whose hits join as the report's.
 #[allow(clippy::too_many_arguments)]
 fn refuse_anchored_aborts(
     view: PairwiseView,
@@ -1533,6 +1537,7 @@ fn refuse_anchored_aborts(
     sources: &[SubjectSource],
     hits: &[PairwiseHit],
     subject_titles: &[Arc<[u8]>],
+    parsed: &[Option<Arc<ParsedSubject>>],
     nucleotide: bool,
     check_frees: bool,
     has_self_hit: bool,
@@ -1553,8 +1558,9 @@ fn refuse_anchored_aborts(
             q,
             hits,
             subject_titles,
+            parsed,
             is_query,
-            |group| blastn_section_hsps(num_alignments, group, (&[], None), is_query),
+            |group| blastn_section_hsps(num_alignments, group, (parsed, None), is_query),
         )
         .map_err(io_error)?
     } else {
@@ -1565,6 +1571,7 @@ fn refuse_anchored_aborts(
             q,
             hits,
             subject_titles,
+            parsed,
             is_query,
         )
         .map_err(io_error)?
@@ -1576,16 +1583,8 @@ fn refuse_anchored_aborts(
         ));
     }
     if check_frees
-        && blastp_section_frees(
-            view,
-            sort,
-            num_alignments,
-            q,
-            hits,
-            subject_titles,
-            |_, _| false,
-        )
-        .map_err(io_error)?
+        && blastp_section_frees(view, sort, num_alignments, q, hits, subject_titles, parsed)
+            .map_err(io_error)?
     {
         return Err(refused(
             "an ungapped HSP of length 0 in the query-anchored output formats, whose merge \

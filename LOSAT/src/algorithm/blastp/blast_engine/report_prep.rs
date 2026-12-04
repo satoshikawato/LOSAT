@@ -794,50 +794,14 @@ pub(super) fn prefetch_reported_subjects(
     // deltablast's `-show_domain_hits` with a domain database of its own: the subjects whose
     // Seq-align id NCBI's scope finds in the domain database (`ListedTitles::domain_shown`),
     // which the walk leaves out of `-db`'s loads as the found ones (one test per call otherwise).
-    let domain = match (
-        args.delta
-            .as_deref()
-            .and_then(super::DeltaRun::scope_domain),
-        &listed_titles,
-    ) {
-        (Some(side), Some(titles)) => {
-            // The PSSMs' reads, also of the subjects without parsed Seq-ids that the walk does
-            // not take (`PssmReads::domain_reads`).
-            let after = if pssm_made {
-                pssm_reads.domain_reads(reported_lists.len())
-            } else {
-                Vec::new()
-            };
-            let shown = titles.domain_shown(
-                reported_lists,
-                (&call_reads.prefetched, &after),
-                (
-                    side.database(),
-                    database.expect("listed titles are a database's"),
-                ),
-            )?;
-            (!shown.0.is_empty() || !shown.1.is_empty())
-                .then(|| DomainRecords::of(side, shown, reported_lists, &mut call_reads))
-        }
-        // A domain section, whose subjects the scope asks `-db`'s loader for where the domain
-        // loader serves no Bioseq for them (`ListedTitles::section_shown`): the walk of the
-        // section's own loads is the domain database's as before.
-        (None, Some(titles)) => match scope_next {
-            Some(main) => {
-                let records = titles.section_shown(
-                    reported_lists,
-                    (database.expect("listed titles are a database's"), main),
-                )?;
-                (!records.is_empty()).then_some(DomainRecords {
-                    side: None,
-                    records,
-                    ordinals: Vec::new(),
-                })
-            }
-            None => None,
-        },
-        _ => None,
-    };
+    let domain = call_domain_records(
+        args,
+        listed_titles,
+        reported_lists,
+        (pssm_made, pssm_reads),
+        (database, scope_next),
+        &mut call_reads,
+    )?;
     let domain_records = domain
         .as_ref()
         .map_or(&[][..], |domain| domain.records.as_slice());
@@ -1612,6 +1576,67 @@ pub(super) fn prefetch_reported_subjects(
         shown_records,
         domain,
     })
+}
+
+/// The domain database's records of a call: the subjects whose Seq-align id NCBI's scope finds in
+/// it, and a domain section's subjects that the scope asks `-db`'s loader for.
+fn call_domain_records(
+    args: &ResolvedBlastpArgs,
+    listed_titles: &Option<database::ListedTitles<'_>>,
+    reported_lists: &[Option<BlastpHitList>],
+    (pssm_made, pssm_reads): (bool, &database::PssmReads),
+    (database, scope_next): (
+        Option<&database::BlastpDatabase>,
+        Option<&database::BlastpDatabase>,
+    ),
+    call_reads: &mut crate::report::db_subject::CallReads,
+) -> Result<Option<DomainRecords>> {
+    Ok(
+        match (
+            args.delta
+                .as_deref()
+                .and_then(super::DeltaRun::scope_domain),
+            &listed_titles,
+        ) {
+            (Some(side), Some(titles)) => {
+                // The PSSMs' reads, also of the subjects without parsed Seq-ids that the walk does
+                // not take (`PssmReads::domain_reads`).
+                let after = if pssm_made {
+                    pssm_reads.domain_reads(reported_lists.len())
+                } else {
+                    Vec::new()
+                };
+                let shown = titles.domain_shown(
+                    reported_lists,
+                    (&call_reads.prefetched, &after),
+                    (
+                        side.database(),
+                        database.expect("listed titles are a database's"),
+                    ),
+                )?;
+                (!shown.0.is_empty() || !shown.1.is_empty())
+                    .then(|| DomainRecords::of(side, shown, reported_lists, call_reads))
+            }
+            // A domain section, whose subjects the scope asks `-db`'s loader for where the domain
+            // loader serves no Bioseq for them (`ListedTitles::section_shown`): the walk of the
+            // section's own loads is the domain database's as before.
+            (None, Some(titles)) => match scope_next {
+                Some(main) => {
+                    let records = titles.section_shown(
+                        reported_lists,
+                        (database.expect("listed titles are a database's"), main),
+                    )?;
+                    (!records.is_empty()).then_some(DomainRecords {
+                        side: None,
+                        records,
+                        ordinals: Vec::new(),
+                    })
+                }
+                None => None,
+            },
+            _ => None,
+        },
+    )
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:259-299 (cited at

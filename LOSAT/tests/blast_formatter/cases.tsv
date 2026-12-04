@@ -2310,3 +2310,11 @@ a11v_n_v4_5	-archive in/a11v_n_v4.asn -outfmt 5
 a11v_n_v4_15	-archive in/a11v_n_v4.asn -outfmt 15
 a11v_n_v4_6	-archive in/a11v_n_v4.asn -outfmt "6 qseqid sseqid sacc stitle slen qcovs sallseqid salltitles"
 a11v_n_v4_17	-archive in/a11v_n_v4.asn -outfmt 17
+# Rows from a11_x9_0 on (line DBID item s7wk-a11 fix 3, review 3 S1, 2026-12-05): NCBI BLAST+ 2.17.0 blast_formatter (the conda build on the local machine), every NCBI run twice identical under unshare -rn, on NCBI's own archive in/a11_x9.asn (blastp -query ql (local query) -subject of the records gb||LOCN, emb|XY000002.2|LOCN and gb|AB000001.1|LOCN -parse_deflines -outfmt 11, blastdb-ids-20261021/R/ad72/a11rv2/work/p/x/x9.t1.n.asn): its Seq-aligns of gb|AB000001.1|LOCN follow those of emb|XY000002.2|LOCN, ids that do not match of the one Bioseq that the formatter finds for both (record 0), so NCBI lists `LOCN record 0` twice. a11_x9_1 and a11_x9_0s4 are refused by name (REFUSED_ROWS in masker_fixtures.rs).
+a11_x9_0	-archive in/a11_x9.asn
+a11_x9_0h	-archive in/a11_x9.asn -html
+a11_x9_0d1	-archive in/a11_x9.asn -num_descriptions 1
+a11_x9_0a1	-archive in/a11_x9.asn -num_alignments 1
+a11_x9_0m1	-archive in/a11_x9.asn -max_target_seqs 1
+a11_x9_1	-archive in/a11_x9.asn -outfmt 1
+a11_x9_0s4	-archive in/a11_x9.asn -sorthits 4

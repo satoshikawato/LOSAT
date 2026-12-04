@@ -1737,7 +1737,9 @@ pub(crate) fn run_in(
         crate::ncbi_exception::MainDiag::new(),
     )));
     // No NCBI counterpart: enforce Linux's NAME_MAX/PATH_MAX on NCBI's opened paths during a
-    // Receiver run (LOSAT Web), while leaving CLI runs (`OpenFiles::disk`) untouched.
+    // Receiver run (LOSAT Web), while leaving CLI runs (`OpenFiles::disk`) untouched; the
+    // database's file streams note a failed write in the run's notes, which `finish` reads
+    // (`OpenFiles::enter_run`).
     let _disk = files.enter_disk_guard();
     let mut end_messages = Vec::new();
     let Some(name) = args

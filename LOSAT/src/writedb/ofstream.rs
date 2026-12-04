@@ -208,6 +208,18 @@ pub(crate) struct FileBuf<F: RawFile> {
     closed_pipe: bool,
 }
 
+/// A call on the file that failed with `error` (the system did not open the file, a `write` that
+/// failed or took nothing, a failed `lseek` or `close(2)`): noted in the active run
+/// (`report::run_files::note_failed_file_write`) but at a closed pipe, which ends the run as a
+/// closed pipe (`StreamBuf::closed_pipe`). NCBI's stream drops the failure (exit status 0); the
+/// run's end reports it (LOSAT's text of a failed write, exit status 6; line RG's RGCUT-1, Owner
+/// 2026-12-04 Q-RGCUT=A). Nothing is noted on success.
+fn note_failed(error: &io::Error) {
+    if !crate::ncbi_app::files::ends_like_sigpipe(error) {
+        crate::report::run_files::note_failed_file_write();
+    }
+}
+
 impl<F: RawFile> FileBuf<F> {
     /// The buffer of no file.
     fn closed() -> Self {
@@ -229,11 +241,15 @@ impl<F: RawFile> FileBuf<F> {
             }
             let mut taken = match file.write(segments) {
                 // A call that takes nothing of bytes still to go would repeat for ever.
-                Ok(0) => return false,
+                Ok(0) => {
+                    crate::report::run_files::note_failed_file_write();
+                    return false;
+                }
                 Ok(n) => n,
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
                 Err(e) => {
                     *closed_pipe |= crate::ncbi_app::files::ends_like_sigpipe(&e);
+                    note_failed(&e);
                     return false;
                 }
             };
@@ -319,7 +335,7 @@ impl<F: RawFile> FileBuf<F> {
         }
         self.file
             .as_mut()
-            .is_some_and(|file| file.seek(pos).is_ok())
+            .is_some_and(|file| file.seek(pos).map_err(|e| note_failed(&e)).is_ok())
     }
 
     /// `close`: `sync`, then the file is closed whatever `sync` did. `false` for a stream with
@@ -329,7 +345,10 @@ impl<F: RawFile> FileBuf<F> {
             return false;
         }
         let synced = self.sync();
-        let closed = self.file.take().is_some_and(|file| file.close().is_ok());
+        let closed = self
+            .file
+            .take()
+            .is_some_and(|file| file.close().map_err(|e| note_failed(&e)).is_ok());
         synced && closed
     }
 }
@@ -460,7 +479,10 @@ impl<F: RawFile> Stream<F> {
                 self.buf.held.clear();
                 self.state = IoState::GOOD;
             }
-            Err(_) => self.setstate(IoState::FAIL),
+            Err(error) => {
+                note_failed(&error);
+                self.setstate(IoState::FAIL);
+            }
         }
     }
 }
@@ -570,9 +592,10 @@ impl<F: RawFile> Stream<F> {
     /// The stream's destructor (`Drop for FileBuf`: what it holds written, the file closed),
     /// with whether a write or the close of the file that it opened failed other than at a
     /// closed pipe: NCBI's stream drops the failure, which LOSAT's tools report at the run's end
-    /// (`report::run_files::OpenFiles::note_failed_write`). A stream that opened no file is no
-    /// failed write here (its user reports a file that is not there), nor one after the run met a
-    /// closed pipe ([`ended_at_closed_pipe`]: the destructor writes nothing).
+    /// (`report::run_files::OpenFiles::note_failed_write`; in a run, the stream has noted it
+    /// already, `note_failed`). A stream that opened no file is no failed write here (the failed
+    /// open was noted, `open_with`), nor one after the run met a closed pipe
+    /// ([`ended_at_closed_pipe`]: the destructor writes nothing).
     pub(crate) fn end_failed(mut self) -> bool {
         if self.buf.file.is_none() || ended_at_closed_pipe() {
             return false;

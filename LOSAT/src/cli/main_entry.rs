@@ -579,7 +579,8 @@ fn exit_rpsbproc(outcome: crate::rpsbproc::Outcome) {
 /// search's output ends it (`exit_on_native_error` of `NativeError::write_failure`: "BLAST failed
 /// to write output", exit status 6), where NCBI's programs end with exit status 0 and no message
 /// (NCBI BLAST+ 2.17.0 `blastn -version > /dev/full`, line RG item E3) or by SIGPIPE at a pipe
-/// whose reader has closed (line RG's RGCUT-1, Owner 2026-12-04 Q-RGCUT=A; Q-RGT-PIPE=A).
+/// whose reader has closed: LOSAT's end differs on purpose (line RG's RGCUT-1, Owner 2026-12-04
+/// Q-RGCUT=A; Q-RGT-PIPE=A).
 fn print(text: &str) {
     if let Err(failure) = crate::cli::print(&mut crate::cli::standard_output(), text.as_bytes()) {
         crate::cli::exit_on_native_error(&failure.into());

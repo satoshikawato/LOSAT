@@ -609,9 +609,9 @@ BLAST+.
    there with exit status 0 and no message (the post's write is NCBI's, which ignores its result
    on any other failure: a full disk runs on); the search programs' `-logfile` is unchanged
    (line RG item T8b fix 1, NCBI's rpsbproc 0.5.1 on ws, 2026-11-27). The version, `-help` and
-   `-xmlhelp` texts end with exit status 0 on a closed pipe or a full disk (since version 1.48 with
-   `BLAST failed to write output` and exit status 6), an argument error with exit status 1, as in
-   the other programs.
+   `-xmlhelp` texts on a closed pipe or a full disk end with `BLAST failed to write output` and exit
+   status 6 (since version 1.48; before, with exit status 0), an argument error with exit status 1,
+   as in the other programs.
    Since version 1.41 the same holds for a post of blastdbcmd, dustmasker, segmasker,
    windowmasker, convert2blastmask, makembindex and makeprofiledb to the file of `-logfile`
    (line RG item T8d; NCBI BLAST+ 2.17.0, the local official release, 2026-11-28: the 1,236

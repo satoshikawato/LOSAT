@@ -266,9 +266,6 @@ pub(super) struct Written<'a> {
     /// A later call of the stream writes more of the run's reports (a batch's call): a call
     /// without the epilog does not end the run (`BlastnReportInputs::stops`).
     pub(super) continues: bool,
-    /// The hits of the `-subject` records in the batches so far, this call's added by the call
-    /// (`db_subject::RecordHits`; `None`: the off path's one call, which holds its own).
-    pub(super) record_hits: Option<&'a mut crate::report::db_subject::RecordHits>,
 }
 
 /// What `check` found where the switch acts: the subject values made once (a subject set of a
@@ -291,8 +288,6 @@ pub(super) struct Stream {
     /// written, the start, the held report of a `-subject` run and its refusal; the sizes of the
     /// writer's buffers; a subject set's names).
     xml: Option<Mutex<XmlCarry>>,
-    /// The hits of the `-subject` records in the batches written so far (`Written::record_hits`).
-    record_hits: crate::report::db_subject::RecordHits,
     batches: u64,
     queries: usize,
     one_batch: bool,
@@ -365,7 +360,6 @@ impl Stream {
             cache,
             sam,
             xml,
-            record_hits: crate::report::db_subject::RecordHits::default(),
             batches: 0,
             queries: 0,
             one_batch,
@@ -419,7 +413,6 @@ impl Stream {
             sam: self.sam.as_mut(),
             xml: self.xml.as_ref(),
             continues: !epilog,
-            record_hits: Some(&mut self.record_hits),
         };
         let result = write(outputs, written);
         if !epilog {

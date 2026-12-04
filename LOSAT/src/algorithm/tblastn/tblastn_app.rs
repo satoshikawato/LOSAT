@@ -3238,20 +3238,19 @@ fn search(
         };
         // LOSAT's refusals of these records in outfmt 0 to 4, and those of the records that
         // NCBI's scope takes for one where it looks them up one by one
-        // (`db_subject::refuse_weak_records`, of the run's hits), each such format's
-        // (`FormatRefusal`).
+        // (`db_subject::refuse_weak_batches`), each such format's (`FormatRefusal`): of each
+        // query batch (`batch_spans`) whose prefetch is off (`shared::BatchPrefetch`, of the
+        // batch's Seq-aligns; a record's prefetch never fails, `ParsedSubject::of_record`), of
+        // the records with hits in that batch.
         if !records_parsed.is_empty() {
             let believed: Vec<_> = subjects.iter().map(|record| record.believed()).collect();
-            let mut hits = crate::report::db_subject::RecordHits::default();
-            hits.add(
-                super::database::seq_aligns_of(&results, resolved.gapped),
-                results
-                    .iter()
-                    .flat_map(super::stage_d_results::KappaResultHitList::aligned_subjects),
-            );
-            let prefetch_off = hits.prefetch_off(
+            let prefetch = crate::algorithm::common::database::BatchPrefetch::of(
                 super::database::prefetch_format(&outputs.formats),
-                crate::algorithm::common::database::prefetch_seqs_limit(),
+                results.len(),
+                0,
+                &batch_spans,
+                |span| super::database::seq_aligns_of(&results[span], resolved.gapped),
+                |_| false,
             );
             for format in outputs.formats.iter_mut() {
                 let number = crate::blastinput::app::parse_formatting_string(format.outfmt)?.number;
@@ -3268,14 +3267,17 @@ fn search(
                     format.report_format(),
                     super::tabular::tabular_spec(format.outfmt).as_ref(),
                     crate::blastinput::app::Program::Tblastn,
-                    prefetch_off,
                 ) {
                     format
                         .refusal
-                        .check(crate::report::db_subject::refuse_weak_records(
+                        .check(crate::report::db_subject::refuse_weak_batches(
                             &believed,
-                            |index| hits.has(index),
                             lookups,
+                            prefetch.one_by_one_batches().map(|batch| {
+                                results[batch].iter().flat_map(
+                                    super::stage_d_results::KappaResultHitList::aligned_subjects,
+                                )
+                            }),
                             "TBLASTN",
                         ))?;
                 }

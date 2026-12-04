@@ -7150,8 +7150,9 @@ pub enum RecordLookups {
     /// The archive (outfmt 11) lists each record with the first record before it in the file that
     /// the scope finds by one of its ids, whatever the hits.
     Archive,
-    /// The reports of a batch whose prefetch `PRE_FETCH_SEQS_LIMIT` turns off read the records
-    /// with hits one by one: a family of records shows the one that the scope finds first.
+    /// The reports of a query batch whose prefetch `PRE_FETCH_SEQS_LIMIT` turns off, or whose
+    /// prefetch fails, read the batch's records with hits one by one: a family of records shows
+    /// the one that the scope finds first.
     PrefetchOff,
 }
 
@@ -7160,17 +7161,16 @@ impl RecordLookups {
     // `algorithm::common::database::PrefetchFormat::report_rows`)
     /// The lookups of the `-subject` records that `program`'s report of `format` makes (`spec`:
     /// its field list, `None` for the default fields and the formats that are no table): the
-    /// archive's (outfmt 11, whatever the prefetch); where a query batch's prefetch may be off
-    /// (`prefetch_off`, `RecordHits::prefetch_off`), those of a report whose rows read the
-    /// subjects (not the Seq-annots 8, 9 and 12, as `PrefetchFormat::report_rows`; a table of
-    /// fields that read them, `report::tabular::reads_subject`), but outfmt 18, whose report of
-    /// the subjects' taxids shows NCBI's bytes there (line DBID item S7,
+    /// archive's (outfmt 11, whatever the prefetch); in a query batch whose reports read the
+    /// records one by one (its prefetch off, `refuse_weak_batches`), those of a report whose rows
+    /// read the subjects (not the Seq-annots 8, 9 and 12, as `PrefetchFormat::report_rows`; a
+    /// table of fields that read them, `report::tabular::reads_subject`), but outfmt 18, whose
+    /// report of the subjects' taxids shows NCBI's bytes there (line DBID item S7,
     /// `blastdb-ids-20261021/R/ad63/s7wk/p1/`, o18pf); `None` for the others.
     pub fn of(
         format: Option<crate::blastinput::app::ReportFormat>,
         spec: Option<&crate::report::tabular::TabularSpec>,
         program: crate::blastinput::app::Program,
-        prefetch_off: bool,
     ) -> Option<Self> {
         use crate::blastinput::app::ReportFormat;
         match format {
@@ -7181,7 +7181,7 @@ impl RecordLookups {
                 | ReportFormat::AsnBinary
                 | ReportFormat::JsonSeqalign,
             ) => None,
-            _ if prefetch_off && crate::report::tabular::reads_subject(spec, program) => {
+            _ if crate::report::tabular::reads_subject(spec, program) => {
                 Some(RecordLookups::PrefetchOff)
             }
             _ => None,
@@ -7189,47 +7189,38 @@ impl RecordLookups {
     }
 }
 
-/// The hits of a run's `-subject` records that `refuse_weak_records` asks of the reports of a
-/// batch whose prefetch may be off: the Seq-aligns of the query batches so far
-/// (`algorithm::common::database::subject_seq_aligns`, as the prefetch counts them) and the
-/// records with hits in them, by subject index. A program that writes its reports batch by batch
-/// adds each batch before the batch's reports, so its refusal comes with the first batch whose
-/// count reaches the run's answer (that of all its batches, the one call of the others).
-#[derive(Debug, Default)]
-pub struct RecordHits {
-    seq_aligns: usize,
-    with_hits: Vec<bool>,
-}
-
-impl RecordHits {
-    /// Adds a batch of `seq_aligns` Seq-aligns whose hits are of the records `subjects` (by subject
-    /// index; a record may come more than once).
-    pub fn add(&mut self, seq_aligns: usize, subjects: impl IntoIterator<Item = usize>) {
-        self.seq_aligns += seq_aligns;
-        for subject in subjects {
-            if self.with_hits.len() <= subject {
-                self.with_hits.resize(subject + 1, false);
-            }
-            self.with_hits[subject] = true;
-        }
+// NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:257 (`ResetScopeHistory` after
+// each query batch)
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753 (`s_PreFetchSeqs`
+// counts the Seq-aligns of one batch's results)
+/// LOSAT's refusal (`refuse_weak_records`) of the `-subject` records `records` in a call's reports
+/// whose lookups are `lookups` (`RecordLookups::of` the format): the archive's, of all the records;
+/// where the reports of a query batch read the records one by one (`batches`: the records with
+/// hits of each such batch, by subject index, a record maybe more than once; the batches whose
+/// prefetch is off, `common::database::BatchPrefetch::one_by_one_batches`, or BLASTX's
+/// `native::BatchPrefetch::loads_one_by_one`), of the records with hits in that batch alone.
+/// NCBI's prefetch counts the Seq-aligns of one batch's results, and its scope forgets what a
+/// batch read before the next batch, so a batch's lookups find only the records with hits in it:
+/// a family whose records have hits in different batches only shows each record (line DBID item
+/// S7, review 1 B1, probe `blastdb-ids-20261021/R/ad68/s7wkrv1/work/blk/`, xye_b1pf).
+pub fn refuse_weak_batches<B: IntoIterator<Item = usize>>(
+    records: &[Option<&crate::blastinput::fasta_reader::believed::BelievedIds>],
+    lookups: RecordLookups,
+    batches: impl IntoIterator<Item = B>,
+    program: &str,
+) -> anyhow::Result<()> {
+    if lookups == RecordLookups::Archive {
+        return refuse_weak_records(records, |_| true, lookups, program);
     }
-
-    /// Whether a query batch's prefetch may be off for the run's first format `first` at the
-    /// limit `limit` (`PrefetchFormat::runs_at` of the Seq-aligns so far: a run above the limit
-    /// whose batches each stay below it counts as off too, so LOSAT may refuse more than NCBI
-    /// shows there; line DBID item S7, Owner-delegated).
-    pub(crate) fn prefetch_off(
-        &self,
-        first: crate::algorithm::common::database::PrefetchFormat,
-        limit: Option<i32>,
-    ) -> bool {
-        !first.runs_at(limit, self.seq_aligns)
+    let mut with_hits: Vec<usize> = Vec::new();
+    for batch in batches {
+        with_hits.clear();
+        with_hits.extend(batch);
+        with_hits.sort_unstable();
+        with_hits.dedup();
+        refuse_weak_among(records, &with_hits, lookups, program)?;
     }
-
-    /// Whether record `index` has hits so far.
-    pub fn has(&self, index: usize) -> bool {
-        self.with_hits.get(index).copied().unwrap_or(false)
-    }
+    Ok(())
 }
 
 // No NCBI counterpart: LOSAT refuses where NCBI's scope finds a record weakly
@@ -7239,8 +7230,9 @@ impl RecordHits {
 /// them up one by one (`lookups`, `RecordLookups::of` the format): a record with an id by which
 /// the scope finds another such record weakly (`seqid::relation::weak_keys` of the id among the
 /// other's `kind_keys`): of all the records, one before it in the file for the archive; of the
-/// records with hits in the run (`with_hits`, `RecordHits::has`), one either way for the reports of a batch whose
-/// prefetch is off (one record of such a family with hits shows itself). NCBI then shows the
+/// records with hits (`with_hits`: those of one query batch, `refuse_weak_batches`), one either
+/// way for the reports of a batch whose prefetch is off (one record of such a family with hits
+/// shows itself). NCBI then shows the
 /// record found in the other's place (probes of line DBID item S7,
 /// `blastdb-ids-20261021/R/ad63/s7wk/HANDOVER1.md` and `p2/`), which LOSAT does not act on (a
 /// weak find is only refused, decision XT-X7-2a1-11). At the default prefetch the batch reads
@@ -7252,15 +7244,26 @@ pub fn refuse_weak_records(
     lookups: RecordLookups,
     program: &str,
 ) -> anyhow::Result<()> {
+    let considered: Vec<usize> = (0..records.len())
+        .filter(|&index| lookups == RecordLookups::Archive || with_hits(index))
+        .collect();
+    refuse_weak_among(records, &considered, lookups, program)
+}
+
+/// `refuse_weak_records` of the records `considered` (subject indices in ascending order).
+fn refuse_weak_among(
+    records: &[Option<&crate::blastinput::fasta_reader::believed::BelievedIds>],
+    considered: &[usize],
+    lookups: RecordLookups,
+    program: &str,
+) -> anyhow::Result<()> {
     use crate::seqid::relation::{kind_keys, weak_keys};
     let considered: Vec<(
         usize,
         &crate::blastinput::fasta_reader::believed::BelievedIds,
-    )> = records
+    )> = considered
         .iter()
-        .enumerate()
-        .filter(|&(index, _)| lookups == RecordLookups::Archive || with_hits(index))
-        .filter_map(|(index, ids)| ids.map(|ids| (index, ids)))
+        .filter_map(|&index| Some((index, records.get(index).copied().flatten()?)))
         .collect();
     // The kind keys of the records held so far (all of them where the lookups go either way),
     // with the first record that holds each.
@@ -7304,7 +7307,7 @@ pub fn refuse_weak_records(
             let where_ = match lookups {
                 RecordLookups::Archive => "the archive (-outfmt 11) lists",
                 RecordLookups::PrefetchOff => {
-                    "where PRE_FETCH_SEQS_LIMIT turns the prefetch of a batch off, its reports show"
+                    "where the prefetch of a query batch is off (PRE_FETCH_SEQS_LIMIT) or fails, its reports show"
                 }
             };
             return Err(crate::algorithm::common::database::parsed_records_refusal(format!(

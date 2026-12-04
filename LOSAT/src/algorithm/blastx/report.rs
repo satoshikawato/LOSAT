@@ -410,11 +410,6 @@ pub(crate) fn refuse_archived_records(
 pub(crate) struct RecordsParsed {
     pub(crate) subjects: Vec<Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>>,
     pub(crate) tabular: Vec<Option<RecordTabularIds>>,
-    /// The hits of the records in the batches written so far, by format (`LocalReport::report`;
-    /// each format's reports are those of its command line's run, `render_queries_with`), for
-    /// LOSAT's refusal of the records that NCBI's scope takes for one
-    /// (`db_subject::refuse_weak_records`).
-    hits: std::cell::RefCell<Vec<crate::report::db_subject::RecordHits>>,
 }
 
 /// `sseqid`, `sacc` and `saccver` (`None` where the lookup throws, `ParsedSubject::tabular_ids`),
@@ -427,46 +422,36 @@ pub(crate) struct RecordTabularIds {
 
 impl RecordsParsed {
     /// LOSAT's refusal of the records `subjects` that NCBI's scope takes for one where it looks
-    /// them up one by one, in the reports of the batches `batches` of the format `options`, the
-    /// search's `report`th (`LocalReport::report`): where a batch's prefetch may be off, of the
-    /// records with hits in the batches so far (`db_subject::RecordHits`, with `batches` added;
-    /// the format's prefetch as its command line's, `ResolvedOptions::prefetch_format`).
+    /// them up one by one, in the reports of the format `options` of the query batch `batches`
+    /// (one call of `render_queries_with`), whose prefetch is `prefetch`
+    /// (`native::batch_prefetch`): where its reports read the records one by one
+    /// (`native::BatchPrefetch::loads_one_by_one`), of the records with hits in this batch alone
+    /// (`db_subject::refuse_weak_batches`; the format's prefetch as its command line's,
+    /// `ResolvedOptions::prefetch_format`).
     pub(super) fn refuse_weak_records(
-        &self,
         subjects: &[FastaRecord],
         options: &ResolvedOptions,
         batches: &[BatchResults],
-        report: usize,
+        prefetch: &super::native::BatchPrefetch,
     ) -> Result<()> {
-        let mut hits = self.hits.borrow_mut();
-        if hits.len() <= report {
-            hits.resize_with(report + 1, Default::default);
-        }
-        let hits = &mut hits[report];
-        hits.add(
-            super::native::batch_seq_aligns(batches, options.gapped),
-            batches
-                .iter()
-                .flat_map(|batch| batch.queries.iter().flatten())
-                .filter(|list| !list.hsps.is_empty())
-                .map(|list| list.oid),
-        );
         let Some(lookups) = crate::report::db_subject::RecordLookups::of(
             crate::blastinput::app::ReportFormat::from_number(i32::from(options.outfmt)),
             options.tabular_report(),
             crate::blastinput::app::Program::Blastx,
-            hits.prefetch_off(
-                options.prefetch_format(),
-                crate::algorithm::common::database::prefetch_seqs_limit(),
-            ),
         ) else {
             return Ok(());
         };
         let believed: Vec<_> = subjects.iter().map(FastaRecord::believed).collect();
-        crate::report::db_subject::refuse_weak_records(
+        crate::report::db_subject::refuse_weak_batches(
             &believed,
-            |index| hits.has(index),
             lookups,
+            prefetch.loads_one_by_one().then(|| {
+                batches
+                    .iter()
+                    .flat_map(|batch| batch.queries.iter().flatten())
+                    .filter(|list| !list.hsps.is_empty())
+                    .map(|list| list.oid)
+            }),
             options.app.name(),
         )
     }
@@ -526,11 +511,7 @@ impl RecordsParsed {
                 }))
             })
             .collect::<Result<_>>()?;
-        Ok(Self {
-            subjects,
-            tabular,
-            hits: std::cell::RefCell::default(),
-        })
+        Ok(Self { subjects, tabular })
     }
 }
 
@@ -738,25 +719,27 @@ pub(super) fn render_queries_with(
             return Ok(());
         }
     }
-    // LOSAT's refusal of the `-subject` records that NCBI's scope takes for one where it looks
-    // them up one by one (`db_subject::refuse_weak_records`; the archive's in
-    // `RecordsParsed::of`'s check, `native::run_inner` and `local::run_local`), of the hits of the
-    // format's batches so far.
-    if let ShownSubjects::Fasta { parsed, .. } = shown {
-        if !parsed.subjects.is_empty()
-            && !writes(parsed.refuse_weak_records(subjects, options, batches, html_posts.0))?
-        {
-            return Ok(());
-        }
-    }
     // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:286-287 (cited at
     // `native::reported_batch`)
     // `-subject`'s prefetch before the batch's reports, as `-db`'s (`native::batch_prefetch`): a
     // subject's Seq-align whose empty rows or remaining leading subject gap the mapper leaves
-    // makes it write its warning.
-    if SubjectLoc::of(shown) == SubjectLoc::Interval
-        && super::native::batch_prefetch(batches, options, SubjectLoc::Interval).fails
-    {
+    // makes it write its warning (below).
+    let prefetch = (SubjectLoc::of(shown) == SubjectLoc::Interval)
+        .then(|| super::native::batch_prefetch(batches, options, SubjectLoc::Interval));
+    // LOSAT's refusal of the `-subject` records that NCBI's scope takes for one where it looks
+    // them up one by one (`db_subject::refuse_weak_batches`; the archive's in
+    // `RecordsParsed::of`'s check, `native::run_inner` and `local::run_local`), of the hits of
+    // this batch where its reports read them one by one.
+    if let (ShownSubjects::Fasta { parsed, .. }, Some(prefetch)) = (shown, &prefetch) {
+        if !parsed.subjects.is_empty()
+            && !writes(RecordsParsed::refuse_weak_records(
+                subjects, options, batches, prefetch,
+            ))?
+        {
+            return Ok(());
+        }
+    }
+    if prefetch.as_ref().is_some_and(|prefetch| prefetch.fails) {
         stderr.write_all(&crate::algorithm::common::database::prefetch_warning(
             options.app_name(),
         ))?;

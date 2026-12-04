@@ -1529,6 +1529,15 @@ pub(super) fn batch_prefetch(
 }
 
 impl BatchPrefetch {
+    /// Whether the prefetch reads nothing of the batch's subjects, whose reports then read them
+    /// one by one: it is off, or throws at an unranged row first (`fails`). A `-subject` record's
+    /// lookup never throws (`ParsedSubject::of_record`), so this is how the batch's reports read
+    /// the records (`report::RecordsParsed::refuse_weak_records`); `report_read` adds the
+    /// database's subjects whose lookup throws on the id.
+    pub(super) fn loads_one_by_one(&self) -> bool {
+        self.off || self.fails
+    }
+
     /// How the batch's reports read its subjects (`ReportedSubjects::for_batch`, for the walk of
     /// their loads and their reads' texts): one by one where the prefetch is off, throws at an
     /// unranged row before it loads anything (`fails`), or fails at a subject of `titles` whose
@@ -1699,7 +1708,7 @@ pub(super) fn reported_batch(
     };
     let prefetch = batch_prefetch(results, options, super::empty_rows::SubjectLoc::Whole);
     // The prefetch reads nothing where it is off or throws at an unranged row first.
-    let unfetched = prefetch.off || prefetch.fails;
+    let unfetched = prefetch.loads_one_by_one();
     let read = prefetch.report_read(&titles, queries_before);
     let prefetch_queries =
         &crate::algorithm::common::database::PrefetchQueries::new(0, read.batch, batch_scope);

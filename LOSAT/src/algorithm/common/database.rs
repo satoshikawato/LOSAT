@@ -3466,6 +3466,22 @@ impl BatchPrefetch {
         !self.prefetches(query) || self.prefetch_fails(query)
     }
 
+    /// The queries of each query batch of the call whose reports load the subjects one by one
+    /// ([`BatchPrefetch::loads_one_by_one`]), numbered from 0 as the call's hit lists, in order;
+    /// the queries of no batch range next to each other as one batch (taken both ways). The
+    /// batches of LOSAT's refusal of the `-subject` records that NCBI's scope finds one for the
+    /// other, each of its own hits (`report::db_subject::refuse_weak_batches`).
+    pub(crate) fn one_by_one_batches(&self) -> impl Iterator<Item = std::ops::Range<usize>> + '_ {
+        let mut end = 0;
+        self.1 .0.chunk_by(|a, b| a == b).filter_map(move |batch| {
+            let span = end..end + batch.len();
+            end = span.end;
+            span.clone()
+                .any(|query| self.loads_one_by_one(query))
+                .then_some(span)
+        })
+    }
+
     /// How the report of the call's query `query` reads its subjects, for the walk of the
     /// reports' loads (`report::db_subject::HitLoads::of_call`): one by one or not
     /// ([`BatchPrefetch::loads_one_by_one`]), after a prefetch that fails or not

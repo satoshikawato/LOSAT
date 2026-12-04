@@ -12053,23 +12053,17 @@ fn prefetch_call<'a>(
     // without them: the others' are their `sseqid`).
     let mut subject_accessions: Vec<Option<[Arc<[u8]>; 2]>> = Vec::new();
     // LOSAT's refusals of these records in outfmt 0 to 4, and those of the records that NCBI's
-    // scope takes for one where it looks them up one by one (`db_subject::refuse_weak_records`),
-    // each such format's (`FormatRefusal`). The prefetch counts the Seq-aligns as `report_values`
-    // does: psiblast's before the cut (`psiblast_hits_found`).
+    // scope takes for one where it looks them up one by one (`db_subject::refuse_weak_batches`),
+    // each such format's (`FormatRefusal`): of each query batch whose prefetch is off, by the
+    // call's one answer (`batch_prefetch`, which counts the batch's Seq-aligns as `report_values`
+    // does: psiblast's before the cut), of the records with hits in that batch. A refusal comes
+    // before any byte of the call: with the block search (`x_query_block_plan`), whose blocks
+    // are whole batches, before the first byte of the block's first batch.
     if !records_parsed.is_empty() {
         let believed: Vec<_> = subject_records
             .iter()
             .map(|record| record.believed())
             .collect();
-        let mut hits = crate::report::db_subject::RecordHits::default();
-        hits.add(
-            psiblast_hits_found.as_ref().map_or_else(
-                || blastp_seq_aligns(&hit_lists, !args.ungapped),
-                |found| found.iter().sum(),
-            ),
-            database::ListedTitles::reported_ranks(&hit_lists),
-        );
-        let prefetch_off = hits.prefetch_off(prefetch_format, prefetch_limit);
         for (format, outfmt) in outputs.formats.iter_mut().zip(format_plans.iter()) {
             if matches!(outfmt, BlastpReport::Pairwise(_)) {
                 format
@@ -12087,14 +12081,15 @@ fn prefetch_call<'a>(
                     _ => None,
                 },
                 crate::blastinput::app::Program::Blastp,
-                prefetch_off,
             ) {
                 format
                     .refusal
-                    .check(crate::report::db_subject::refuse_weak_records(
+                    .check(crate::report::db_subject::refuse_weak_batches(
                         &believed,
-                        |index| hits.has(index),
                         lookups,
+                        batch_prefetch.one_by_one_batches().map(|batch| {
+                            database::ListedTitles::reported_ranks(&hit_lists[batch])
+                        }),
                         args.app.name(),
                     ))?;
             }

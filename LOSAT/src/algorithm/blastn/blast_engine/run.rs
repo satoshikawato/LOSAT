@@ -9651,7 +9651,7 @@ fn run_in_pool(
                 let format = database::prefetch_format(&output_formats);
                 let read = database::batches_prefetch(
                     format,
-                    (&batch_hit_lists, &titles),
+                    (&batch_hit_lists, Some(&titles)),
                     0,
                     &[],
                     !args.ungapped,
@@ -10494,30 +10494,32 @@ fn write_reports_untimed(
         Vec::new()
     };
     // LOSAT's refusals of these records in outfmt 0 to 4, and those of the records that NCBI's
-    // scope takes for one where it looks them up one by one (`db_subject::refuse_weak_records`,
-    // of the hits of this call's batches and the stream's before), each such format's
-    // (`FormatRefusal`).
+    // scope takes for one where it looks them up one by one (`db_subject::refuse_weak_batches`),
+    // each such format's (`FormatRefusal`): of each query batch of this call whose prefetch is
+    // off (`database::batches_prefetch`, the batches `results.batches`), of the records with hits
+    // in that batch. A stream's batch is refused before its reports, after those of the batches
+    // before (`x_rpt_stream`), as the stream's other refusals.
     if !records_parsed.is_empty() {
         let believed: Vec<_> = subject_letters
             .records()
             .iter()
             .map(|record| record.believed())
             .collect();
-        let mut own_hits = crate::report::db_subject::RecordHits::default();
-        let hits = written.record_hits.take().unwrap_or(&mut own_hits);
-        hits.add(
-            database::seq_aligns_of(&hit_lists, !args.ungapped),
-            hit_lists.iter().flatten().flat_map(|hit_list| {
+        let prefetch = database::batches_prefetch(
+            database::prefetch_format(output_formats),
+            (&hit_lists, None),
+            written.queries,
+            results.batches,
+            !args.ungapped,
+        );
+        let batch_records = |batch: std::ops::Range<usize>| {
+            hit_lists[batch].iter().flatten().flat_map(|hit_list| {
                 let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
                 hit_list.hsplist_array[..count]
                     .iter()
                     .flat_map(|hsp_list| hsp_list.hsps.iter().map(|hsp| hsp.s_idx as usize))
-            }),
-        );
-        let prefetch_off = hits.prefetch_off(
-            database::prefetch_format(output_formats),
-            crate::algorithm::common::database::prefetch_seqs_limit(),
-        );
+            })
+        };
         for (format, output_format) in outputs.formats.iter_mut().zip(output_formats) {
             if output_format.is_pairwise() {
                 format
@@ -10532,14 +10534,13 @@ fn write_reports_untimed(
                 format.report_format(),
                 output_format.tabular_spec(),
                 crate::blastinput::app::Program::Blastn,
-                prefetch_off,
             ) {
                 format
                     .refusal
-                    .check(crate::report::db_subject::refuse_weak_records(
+                    .check(crate::report::db_subject::refuse_weak_batches(
                         &believed,
-                        |index| hits.has(index),
                         lookups,
+                        prefetch.one_by_one_batches().map(batch_records),
                         args.app().name(),
                     ))?;
             }

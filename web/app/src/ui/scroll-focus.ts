@@ -33,8 +33,12 @@ export const vScrollFocus: Directive<HTMLElement, string> = {
     names.set(element, binding.value);
     boxes().observe(element);
   },
-  updated(element, binding) {
+  updated(element, binding, vnode, prevVnode) {
+    const renamed = names.get(element) !== binding.value;
     names.set(element, binding.value);
+    // A box that shows the same text under the same name is as it was: a change of its size is the
+    // observer's. (A box whose text is drawn by elements is looked at again in every update.)
+    if (!renamed && typeof vnode.children === 'string' && vnode.children === prevVnode.children) return;
     const observer = boxes();
     observer.unobserve(element);
     observer.observe(element);

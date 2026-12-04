@@ -140,19 +140,9 @@ fn a_unit_gives_back_its_places_when_its_scan_ends() {
     units_scan_one_at_a_time(4, usize::MAX, 4);
 }
 
-/// The same for units of one place under the capped flow's bounds at K = 1 with a table of
-/// `LOSAT_X_BXW4CAP` (`flow_live`: two live, one place): the places bound the scans (each holds a
-/// lookup table) of units of one place too, and the next unit's scan starts during the batch end of
-/// the one before it.
-#[test]
-fn units_of_one_place_scan_one_at_a_time_under_the_cap() {
-    units_scan_one_at_a_time(1, 2, 1);
-}
-
-/// Where no more units may be live than scan (`flow_live` K with another table, `max_live` =
-/// `max_places`) or without the cap (`max_live` unbounded), a unit of one place is bound by
-/// `max_live` alone: it starts while the places are taken by a scan (of one place without the cap,
-/// of two under it).
+/// A unit of one place is bound by `max_live` alone (the capped flow's K, or unbounded without the
+/// cap): it starts while the places are taken by a scan (of one place without the cap, of two
+/// under a cap of K = 2).
 #[test]
 fn units_of_one_place_start_beside_a_scan_without_the_cap() {
     one_place_unit_starts_beside_a_scan(usize::MAX, 1, 1);
@@ -356,14 +346,14 @@ fn units_scan_one_at_a_time(places: usize, max_live: usize, max_places: usize) {
     assert_eq!(started.0.lock().unwrap().0, [0, 1, 2]);
 }
 
-/// Under the capped K = 1 flow bounds of a `LOSAT_X_BXW4CAP` table (`flow_bound(1) = 4`,
-/// `lookahead = 1`, `flow_live(1, ..) = 2`, `max_places = 1`), many units of one place with inner
-/// pool work (`xitems::x_map`) keep at most one scan active at a time (the first `HELD` units hold
-/// their scans for `SCAN_HOLD`, and the next unit does not start during them), start the next unit's
-/// scan during the previous unit's batch end, keep at most two units live, and write every unit in
+/// Under the capped flow's bounds at K = 1 (`LOSAT_X_BXW4CAP`'s table: `flow_bound(1) = 4`,
+/// `lookahead = 1`, K = 1 live and K = 1 place), many units of one place with inner pool work
+/// (`xitems::x_map`) are searched one at a time: the first `HELD` units hold their batch ends (after
+/// `scan_end`, which gives back the place) for `SCAN_HOLD`, and the next unit does not start during
+/// them, so no unit's table is built or scanned beside another's batch end; every unit is written in
 /// reader order. The wakeup of the flow's waiting thread is checked in `utils::threading`'s tests.
 #[test]
-fn capped_k1_flow_overlaps_batch_ends_and_wakes_reader_in_order() {
+fn capped_k1_flow_searches_one_unit_at_a_time_in_order() {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Condvar, Mutex};
 
@@ -380,8 +370,6 @@ fn capped_k1_flow_overlaps_batch_ends_and_wakes_reader_in_order() {
             vec![query]
         })
         .collect();
-    let active_scans = AtomicUsize::new(0);
-    let max_scans = AtomicUsize::new(0);
     let active_live = AtomicUsize::new(0);
     let max_live_seen = AtomicUsize::new(0);
     let started = (Mutex::new(Vec::<usize>::new()), Condvar::new());
@@ -403,8 +391,6 @@ fn capped_k1_flow_overlaps_batch_ends_and_wakes_reader_in_order() {
             let index: usize = unit.batch[0].internal_id.parse().expect("a unit's number");
             let live_now = active_live.fetch_add(1, Ordering::AcqRel) + 1;
             max_live_seen.fetch_max(live_now, Ordering::AcqRel);
-            let scans_now = active_scans.fetch_add(1, Ordering::AcqRel) + 1;
-            max_scans.fetch_max(scans_now, Ordering::AcqRel);
             {
                 let (lock, wake) = &started;
                 lock.lock().expect("started").push(index);
@@ -413,6 +399,9 @@ fn capped_k1_flow_overlaps_batch_ends_and_wakes_reader_in_order() {
             // Inner pool work on every unit.
             let sums: Vec<usize> = crate::utils::xitems::x_map(8, |i| index + i);
             assert_eq!(sums.len(), 8);
+            scan_end();
+            // Hold the batch end: under K live the next unit is not spawned before this search
+            // returns, though `scan_end` gave back the place.
             let next_started = index < HELD && {
                 let (lock, wake) = &started;
                 let state = lock.lock().expect("started");
@@ -421,30 +410,12 @@ fn capped_k1_flow_overlaps_batch_ends_and_wakes_reader_in_order() {
                     .expect("started");
                 state.contains(&(index + 1))
             };
-            active_scans.fetch_sub(1, Ordering::AcqRel);
-            assert_eq!(scans_now, 1, "unit {index} scanned beside another");
+            assert_eq!(live_now, 1, "unit {index} was searched beside another");
             assert!(
                 !next_started,
-                "unit {} started during the scan of unit {index}",
+                "unit {} started during the batch end of unit {index}",
                 index + 1
             );
-            scan_end();
-            // Wait for the next unit to enter its scan during this batch end so overlap is proven.
-            if index + 1 < UNITS {
-                let (lock, wake) = &started;
-                let state = lock.lock().expect("started");
-                let (state, waited) = wake
-                    .wait_timeout_while(state, std::time::Duration::from_secs(30), |s| {
-                        !s.contains(&(index + 1))
-                    })
-                    .expect("started");
-                drop(state);
-                assert!(
-                    !waited.timed_out(),
-                    "unit {} waited for batch end of unit {index}",
-                    index + 1
-                );
-            }
             active_live.fetch_sub(1, Ordering::AcqRel);
             Ok(unit_results(1, false))
         };
@@ -459,7 +430,7 @@ fn capped_k1_flow_overlaps_batch_ends_and_wakes_reader_in_order() {
         x_flow(
             super::super::search::x_bx_mem::flow_bound(1),
             1,
-            2,
+            1,
             1,
             None,
             &mut read,
@@ -476,8 +447,7 @@ fn capped_k1_flow_overlaps_batch_ends_and_wakes_reader_in_order() {
         )
     });
     result.expect("the flow's run");
-    assert_eq!(max_scans.load(Ordering::Acquire), 1);
-    assert_eq!(max_live_seen.load(Ordering::Acquire), 2);
+    assert_eq!(max_live_seen.load(Ordering::Acquire), 1);
     let expected: Vec<usize> = (0..UNITS).collect();
     assert_eq!(*written.lock().unwrap(), expected);
 }

@@ -157,7 +157,6 @@ fn compressed_and_four_letter_tables_keep_one_unit_at_a_time() {
     if super::cap_k() == Some(8) && super::w4_cap_k() == Some(1) {
         for options in &held {
             assert_eq!(super::search_cap_k(options), Some((1, true)));
-            assert_eq!(super::flow_live(1, options), 2);
             for subjects in [0, 1, 8, 40, 64, 65, 6_600] {
                 let bound = super::one_task_bound(options, subjects);
                 assert!(!bound, "{subjects} subjects");
@@ -168,7 +167,6 @@ fn compressed_and_four_letter_tables_keep_one_unit_at_a_time() {
         }
         for options in &standard {
             assert_eq!(super::search_cap_k(options), Some((8, false)));
-            assert_eq!(super::flow_live(8, options), 8);
             for subjects in [1, 40, 6_600] {
                 assert_eq!(
                     super::one_task_bound(options, subjects),

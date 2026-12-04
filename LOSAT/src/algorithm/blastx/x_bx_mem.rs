@@ -74,7 +74,13 @@
 //!   arm and to NCBI's), those runs take 0.52 to 1.00 times the time before it: cDNAs x scer_pep
 //!   0.50 s and 37 MiB at 8 threads instead of 0.50 s and 59 MiB (NCBI 98 MiB), cDNAs x 8 yeast
 //!   proteins (`-subject`) 0.12 s instead of 0.23 s at 32 threads. `LOSAT_X_BXCLUTCAP` went with
-//!   that rule: `LOSAT_X_BXW4CAP=0` gives either table `LOSAT_X_BXUNITCAP`'s K.
+//!   that rule: `LOSAT_X_BXW4CAP=0` gives either table `LOSAT_X_BXUNITCAP`'s K. The batch flow
+//!   keeps K units live with these tables as with the others (`native.rs` `x_flow`), not K more in
+//!   their batch ends: with 2K live at K = 1 (a form of #1893, 2026-12-04) the next unit built its
+//!   table and scanned beside the batch end of the one before (its redo and traceback, which hold
+//!   its matches), and `-word_size 4` took 1.10 to 1.27 times the maximum RSS of K live in 0.96
+//!   to 1.02 of its time (ws node 1, 5 rounds, 14 of 15 cases of 50 to 800 cDNAs at 4 to 32
+//!   threads; the batch ends of 50 cDNAs at 8 threads take 0.07 s of 1.4 s).
 //! - `LOSAT_X_BXCAPFILL[=f]` (built-in f = 4; acts where `LOSAT_X_BXUNITCAP` caps, and for a
 //!   reader batch searched whole, below): the capped units keep the threads busy with few subjects
 //!   too. A capped unit's subjects run as tasks of
@@ -657,23 +663,6 @@ pub(crate) fn in_capped_batch(pool: &crate::utils::threading::SearchPool<'_>) ->
 /// cap K: four per batch searched at a time.
 pub(crate) fn flow_bound(k: usize) -> usize {
     4 * k
-}
-
-/// No NCBI counterpart: batches the capped batch flow searches at a time under the cap K. With a
-/// table of `LOSAT_X_BXW4CAP` (`w4_capped`, K = 1 built in): K scanning (each with its lookup and
-/// diagonal tables; the flow's places, which then bound the scans of units of one place too,
-/// `native.rs` `x_flow`) and as many in their batch ends beside them (the redo and the traceback,
-/// which hold the batch's matches and no table), so that the next batch builds its table and scans
-/// while the one before ends: at K = 1 the threads would otherwise wait for each batch end. With
-/// another table (`LOSAT_X_BXUNITCAP`'s K = 8), K: K batches searched whole at a time, since K more
-/// in their batch ends would hold their matches beside the K scans, and the threads have K
-/// batches to share.
-pub(crate) fn flow_live(k: usize, options: &ResolvedOptions) -> usize {
-    if w4_capped(options) {
-        2 * k
-    } else {
-        k
-    }
 }
 
 thread_local! {

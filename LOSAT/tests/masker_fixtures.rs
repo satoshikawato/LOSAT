@@ -726,7 +726,7 @@ struct RefusedRow {
 }
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 46] = [
+const REFUSED_ROWS: [RefusedRow; 47] = [
     // NCBI's database reader does not open it: NCBI then asks its servers (its remote loader's
     // failure under `unshare -rn`).
     RefusedRow {
@@ -1112,6 +1112,18 @@ const REFUSED_ROWS: [RefusedRow; 46] = [
         ncbi_status: -6,
         ncbi_err: "double free or corruption",
         losat_err: "whose merge leaves out the subject's rows and on which NCBI BLAST+ aborts",
+    },
+    // A TBLASTN database sequence whose Seq-id names another query of the archive (line RG-KB
+    // item 12g): in that query's section, NCBI's scope finds the other query's protein Bioseq for
+    // the subject and shows its letters on the subject's rows, where LOSAT's section translates
+    // the subject. NCBI writes the report (exit status 0) in outfmt 1 to 4 (line RG-KB item 12h).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12g_tn_x_db_2",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a tblastn subject whose Seq-id names another query's protein record",
     },
     // An archive whose masks name more queries than the top-level entries of its query
     // Bioseq-set (`NESTED_MASKED_ROWS`): NCBI's `GetMasks` stores a mask after the end of its

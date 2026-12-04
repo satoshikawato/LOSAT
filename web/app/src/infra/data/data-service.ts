@@ -9,7 +9,9 @@
 import { RunOutputReceiver } from 'losat';
 import {
   CUSTOM_OUTPUT,
+  failureText,
   OUTPUT_FORMATS,
+  toError,
   type FastaReader,
   type IndexedRecord,
   type OutputPlace,
@@ -138,7 +140,7 @@ interface StagedToolRun {
   stderrSize: number;
   readonly files: Map<string, StagedToolFile>;
   readonly fileOrder: string[];
-  failure: Error | undefined;
+  failure: ToolFailure | undefined;
 }
 
 interface CommittedToolFile extends StoredToolFile {
@@ -597,39 +599,48 @@ export class DataService implements DataGateway {
     cmd: ToolOutputCommand,
     reply: (msg: ToolOutputReply) => void,
   ): Promise<void> {
-    const removeToolBlocks = () => this.deps.store.removeAll(toolRunPrefix(run.token)).catch(() => undefined);
+    // Best effort, and never throws: a store that throws at once is caught like one that rejects.
+    const removeToolBlocks = async () => {
+      try {
+        await this.deps.store.removeAll(toolRunPrefix(run.token));
+      } catch {
+        // Ignored, as a removal that failed always was.
+      }
+    };
     const requireOpenFile = (key: string) => {
       const file = run.files.get(key);
       if (file === undefined || file.closed) throw new Error(`tool output ${key} is not open`);
       return file;
     };
+    // Never throws (`toolFailure`, `removeToolBlocks`).
     const fail = (error: unknown) => {
-      const normalized = isStorageFull(error) ? asStorageFull(error) : toError(error);
-      run.failure ??= normalized;
+      const failure = (run.failure ??= toolFailure(error));
       void removeToolBlocks();
-      reply({ id: cmd.id, ok: false, error: { name: normalized.name, message: normalized.message } });
+      reply({ id: cmd.id, ok: false, error: failure });
     };
-    if (cmd.op === 'discard') {
-      if (this.toolRuns.get(runId) === run) {
-        this.toolRuns.delete(runId);
-        await removeToolBlocks();
-      }
-      reply({ id: cmd.id, ok: true });
-      return;
-    }
-    if (this.toolRuns.get(runId) !== run) {
-      reply({ id: cmd.id, ok: false, error: { name: 'Error', message: `run ${runId} was discarded` } });
-      return;
-    }
-    if (run.failure !== undefined) {
-      if (cmd.op === 'commit') {
-        this.toolRuns.delete(runId);
-        await removeToolBlocks();
-      }
-      reply({ id: cmd.id, ok: false, error: { name: run.failure.name, message: run.failure.message } });
-      return;
-    }
+    // Every command runs inside the try: whatever throws or rejects is the run's failure, answered and kept (line WQA,
+    // D49b), so the run's command chain (toolOutput) never rejects and its later commands are still answered.
     try {
+      if (cmd.op === 'discard') {
+        if (this.toolRuns.get(runId) === run) {
+          this.toolRuns.delete(runId);
+          await removeToolBlocks();
+        }
+        reply({ id: cmd.id, ok: true });
+        return;
+      }
+      if (this.toolRuns.get(runId) !== run) {
+        reply({ id: cmd.id, ok: false, error: { name: 'Error', message: `run ${runId} was discarded` } });
+        return;
+      }
+      if (run.failure !== undefined) {
+        if (cmd.op === 'commit') {
+          this.toolRuns.delete(runId);
+          await removeToolBlocks();
+        }
+        reply({ id: cmd.id, ok: false, error: run.failure });
+        return;
+      }
       if (cmd.op === 'stdout') {
         run.stdout.append(cmd.bytes);
         run.stdoutSize += cmd.bytes.length;
@@ -742,7 +753,7 @@ export class DataService implements DataGateway {
       if (writer === undefined) throw new Error(`The engine wrote output stream ${stream}, which this run does not write`);
       writer.append(bytes);
     } catch (error) {
-      run.failure = isStorageFull(error) ? asStorageFull(error) : toError(error);
+      run.failure = toRunFailure(error);
       // Give the space back at once; the commit reports the failure.
       void this.deps.store.removeAll(runPrefix(run.token)).catch(() => undefined);
       return;
@@ -915,6 +926,24 @@ async function readRanges(file: Blob, ranges: ReadonlyArray<readonly [number, nu
   return concatBytes(parts);
 }
 
-function toError(error: unknown): Error {
-  return error instanceof Error ? error : new Error(String(error));
+/**
+ * `error` as the failure a run keeps: its StorageFullError for a full store (a StorageFullError, the browser's
+ * QuotaExceededError), else `toError`'s Error. Never throws, as none of its parts does: `isStorageFull` and `toError`
+ * read a reason only through failure.ts, and StorageFullError's constructor reads nothing of it. A reason that
+ * `failureText` cannot read as a whole (a revoked Proxy) is kept as an Error with UNREADABLE_FAILURE.
+ */
+function toRunFailure(error: unknown): Error {
+  return isStorageFull(error) ? asStorageFull(error) : toError(error);
+}
+
+/** What a tool run answers for its failure: plain strings, read once, so answering with it again cannot throw. */
+type ToolFailure = Extract<ToolOutputReply, { ok: false }>['error'];
+
+/**
+ * The name and message of `toRunFailure(error)`, read once (`failureText`). Never throws: each field of the Error that
+ * cannot be read gives its fallback ("Error" for a `name` getter that throws, UNREADABLE_FAILURE for a `message` one),
+ * so an Error whose `name` getter throws keeps its message.
+ */
+function toolFailure(error: unknown): ToolFailure {
+  return failureText(toRunFailure(error));
 }

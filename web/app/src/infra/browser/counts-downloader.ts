@@ -5,9 +5,10 @@
 // Continue asks for `Range: bytes=<saved>-`; the saved part is dropped, and the file asked from its
 // start, when the answer is not a 206, its Content-Range starts elsewhere, or its Last-Modified is
 // not the first answer's (the file changed on the site). There is no automatic retry.
+import { failureName, failureText } from 'losat/domain';
 import { COUNTS_BUSY, COUNTS_CHANGED, COUNTS_IN_USE, type CountsCopy, type CountsDownloader, type CountsRequest, type CountsResult, type CountsStore } from '../../ports/counts';
 import type { DownloadProgress } from '../../ports/example';
-import { ask, contentLength, messageOf, PART_BYTES } from './http';
+import { ask, contentLength, PART_BYTES } from './http';
 
 export interface CountsDownloaderOptions {
   readonly store: Pick<CountsStore, 'beginCounts' | 'appendCounts' | 'finishCounts' | 'closeCounts'>;
@@ -41,11 +42,11 @@ export class BrowserCountsDownloader implements CountsDownloader {
       });
     } catch (error) {
       await body.response.body?.cancel().catch(() => undefined);
-      const name = (error as { name?: unknown }).name;
+      const name = failureName(error);
       if (name === COUNTS_BUSY) return { ok: false, reason: 'busy' };
       if (name === COUNTS_IN_USE) return { ok: false, reason: 'in-use' };
       if (name === COUNTS_CHANGED) return { ok: false, reason: 'changed' };
-      return { ok: false, reason: 'not-kept', detail: messageOf(error) };
+      return { ok: false, reason: 'not-kept', detail: failureText(error).message };
     }
     return this.read(request, body, token, onProgress, signal);
   }
@@ -141,7 +142,7 @@ export class BrowserCountsDownloader implements CountsDownloader {
           result = await reader.read();
         } catch (error) {
           if (signal.aborted) break;
-          failure = { ok: false, reason: 'unreachable', detail: messageOf(error) };
+          failure = { ok: false, reason: 'unreachable', detail: failureText(error).message };
           break;
         }
         if (result.done) break;
@@ -157,7 +158,7 @@ export class BrowserCountsDownloader implements CountsDownloader {
       // The storage refused a part (it is full), or could not be written.
       await reader.cancel().catch(() => undefined);
       if (token !== undefined) await store.closeCounts(token).catch(() => undefined);
-      return { ok: false, reason: 'not-kept', detail: messageOf(error) };
+      return { ok: false, reason: 'not-kept', detail: failureText(error).message };
     } finally {
       signal.removeEventListener('abort', onAbort);
     }
@@ -190,7 +191,7 @@ export class BrowserCountsDownloader implements CountsDownloader {
       return { ok: true, copy: saved.copy, file: saved.file, kept: true };
     } catch (error) {
       await store.closeCounts(token).catch(() => undefined);
-      return { ok: false, reason: 'not-kept', detail: messageOf(error) };
+      return { ok: false, reason: 'not-kept', detail: failureText(error).message };
     }
   }
 }

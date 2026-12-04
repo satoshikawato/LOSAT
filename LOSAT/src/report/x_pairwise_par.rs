@@ -585,7 +585,7 @@ pub(crate) fn described_subjects<I: IntoIterator<Item = u32>>(
 /// and whose hits `joins(previous, s_idx)` shows in `previous`'s hit, the subject that shows
 /// `previous`'s (asked where the subject changes, once per subject). [`QueryGroup::new`] and
 /// [`QueryGroup::read_order`] group by it.
-fn shown_subjects(
+pub(crate) fn shown_subjects(
     s_idxs: impl IntoIterator<Item = u32>,
     joins: impl Fn(u32, u32) -> bool,
 ) -> Vec<u32> {

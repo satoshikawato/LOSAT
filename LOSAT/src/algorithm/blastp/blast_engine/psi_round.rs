@@ -356,6 +356,8 @@ struct RoundsRun<'r> {
     pool: &'r crate::utils::threading::SearchPool<'r>,
     modes: RoundModes,
     xml2_carries: &'r crate::report::blast_xml2::Xml2Carries,
+    /// The `-subject` records with hits in the run's calls so far (`BlastpReports::record_hits`).
+    record_hits: &'r std::sync::Mutex<crate::report::db_subject::RecordHits>,
 }
 
 /// The query input of the rounds of the searched query `query` of the run's `query_input`, whose
@@ -717,7 +719,8 @@ fn round_io(
 /// records in NCBI's scope for the batch (`scope_records`), and the XML2 and JSON documents of the
 /// run's formats that every round's call continues (`xml2_carries`, `run_queries`' one per run,
 /// psiblast's and deltablast's, which starts them before its query loop, so no call writes a
-/// prolog).
+/// prolog), and the `-subject` records with hits in the run's calls before (`record_hits`, the
+/// run's one).
 #[allow(clippy::too_many_arguments)]
 fn round_reports<'r>(
     reader_warnings: &'r [Vec<u8>],
@@ -728,6 +731,7 @@ fn round_reports<'r>(
     searched_queries: &'r [FastaRecord],
     scope_records: super::ScopeRecords<'r>,
     xml2_carries: Option<&'r crate::report::blast_xml2::Xml2Carries>,
+    record_hits: &'r std::sync::Mutex<crate::report::db_subject::RecordHits>,
 ) -> BlastpReports<'r> {
     BlastpReports {
         reader_warnings,
@@ -749,6 +753,7 @@ fn round_reports<'r>(
         call_requests: None,
         x_plan_blocks: false,
         domain_results: None,
+        record_hits: Some(record_hits),
     }
 }
 
@@ -1117,6 +1122,8 @@ struct DomainCall<'d> {
     /// section joins its query's held report before the query's rounds, as NCBI's formatter
     /// holds it (`PrintOneResultSet` of the domain result, deltablast_app.cpp:371-375).
     xml2_carries: &'d crate::report::blast_xml2::Xml2Carries,
+    /// The `-subject` records with hits in the run's calls so far (`RoundsRun::record_hits`).
+    record_hits: &'d std::sync::Mutex<crate::report::db_subject::RecordHits>,
     /// Another query's report follows the section in its batch: with rounds, the first query's
     /// round 1 follows the sections of a batch of several queries, so no section is the batch's
     /// last report (`ScopeRecords::dropped`).
@@ -1170,6 +1177,7 @@ impl DomainCall<'_> {
                 lists: self.lists,
                 gapped_k: self.gapped_k,
             }),
+            record_hits: Some(self.record_hits),
         }
     }
 }
@@ -1208,6 +1216,7 @@ fn search_delta_batch(
         pool,
         modes,
         xml2_carries,
+        record_hits,
     } = *run;
     // The query of each PSSM (`CddQuery`): its searched letters, its record, where they lie in it
     // and its Seq-align id.
@@ -1433,6 +1442,7 @@ fn search_delta_batch(
                 searched_queries,
                 scope_records,
                 Some(xml2_carries),
+                record_hits,
             ),
             super::x_lookup_ahead::XAheadBlock::none(),
         );
@@ -1490,6 +1500,7 @@ fn search_delta_batch(
                 lists: std::slice::from_ref(domains.list()),
                 gapped_k: domains.gapped_k().map(std::slice::from_ref),
                 xml2_carries,
+                record_hits,
                 followed: !one_round && !alone,
             };
             let searched = search_call(
@@ -1574,6 +1585,7 @@ fn search_delta_batch(
                     searched_queries,
                     scope_records,
                     Some(xml2_carries),
+                    record_hits,
                 ),
             );
             match done {
@@ -1702,6 +1714,7 @@ fn search_delta_batch(
                 searched_queries,
                 round_scope,
                 Some(xml2_carries),
+                record_hits,
             ),
         );
         if let Err(error) = reported {
@@ -1803,6 +1816,8 @@ fn run_queries(
     // The XML2 and JSON documents of the run's formats, which every round's call continues: NCBI's
     // formatter holds a query's report across its rounds (`Xml2Carries`).
     let xml2_carries = crate::report::blast_xml2::Xml2Carries::default();
+    // The `-subject` records with hits in the run's calls so far (`BlastpReports::record_hits`).
+    let record_hits = std::sync::Mutex::default();
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:506-515
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:288
     // Their start comes before the query loop (`PrintProlog`; deltablast's before its batch loop),
@@ -1884,6 +1899,7 @@ fn run_queries(
                     pool,
                     modes,
                     xml2_carries: &xml2_carries,
+                    record_hits: &record_hits,
                 };
                 let before = calls;
                 let done = search_delta_batch(
@@ -2078,6 +2094,7 @@ fn run_queries(
                                 searched_queries,
                                 scope_records,
                                 Some(&xml2_carries),
+                                &record_hits,
                             ),
                             super::x_lookup_ahead::XAheadBlock::none(),
                         );

@@ -14,6 +14,7 @@
 //   browser can remove them under an open tab (WA2-SC-05). The two are asked apart: the
 //   Data worker's answer comes at once or not at all, while the check of the stored results
 //   takes longer the more runs there are, so it has no time limit.
+import { failureText } from 'losat/domain';
 import type { StoredResultsCheck } from '../ports/data';
 import type { PagePort, WakeLockHandle } from '../ports/page';
 import type { RunStatus } from '../domain/run';
@@ -163,7 +164,7 @@ export class Attention {
         },
         (error: unknown) => {
           this.refusedAt = occasion;
-          this.set({ wakeLock: 'failed', wakeLockError: error instanceof Error ? error.message : String(error) });
+          this.set({ wakeLock: 'failed', wakeLockError: failureText(error).message });
           // An occasion came while the request was made (the page was shown again): ask once more.
           if (occasion !== this.occasion) this.updateWakeLock();
         },

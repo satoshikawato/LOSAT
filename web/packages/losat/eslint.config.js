@@ -56,6 +56,14 @@ export default tseslint.config(
             "ConditionalExpression[test.type='BinaryExpression'][test.operator='instanceof'][test.right.name='Error'][test.left.type='Identifier'][consequent.type='Identifier']:not([consequent.name='undefined'])",
           message: 'Use toError from losat/domain: it returns the Error or one with the reason\'s words and never throws.',
         },
+        {
+          // `x instanceof Error && x.name === ...` and `x instanceof Error ? x.name : ...` throw for a reason with a throwing
+          // `name` getter or a revoked Proxy, in the path that reports it (line WQA's D49b, 2026-12-04): failureName and
+          // failureText never throw.
+          selector:
+            "ConditionalExpression[test.type='BinaryExpression'][test.operator='instanceof'][test.right.name='Error'][consequent.type='MemberExpression'][consequent.property.name='name'], LogicalExpression[operator='&&'][left.type='BinaryExpression'][left.operator='instanceof'][left.right.name='Error'] > MemberExpression.right[property.name='name'], LogicalExpression[operator='&&'][left.type='BinaryExpression'][left.operator='instanceof'][left.right.name='Error'] > BinaryExpression.right > MemberExpression.left[property.name='name']",
+          message: 'Use failureName/failureText from losat/domain: they read a failure\'s name and never throw.',
+        },
       ],
     },
   },

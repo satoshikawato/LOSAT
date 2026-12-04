@@ -12,7 +12,6 @@ import {
   failureText,
   OUTPUT_FORMATS,
   toError,
-  UNREADABLE_FAILURE,
   type FastaReader,
   type IndexedRecord,
   type OutputPlace,
@@ -929,23 +928,21 @@ async function readRanges(file: Blob, ranges: ReadonlyArray<readonly [number, nu
 
 /**
  * `error` as the failure a run keeps: its StorageFullError for a full store (a StorageFullError, the browser's
- * QuotaExceededError), else `toError`'s Error. Never throws, also for a reason whose `instanceof` or `name` getter
- * throws (a revoked Proxy, a getter that throws), which is kept as an Error with UNREADABLE_FAILURE.
+ * QuotaExceededError), else `toError`'s Error. Never throws, as none of its parts does: `isStorageFull` and `toError`
+ * read a reason only through failure.ts, and StorageFullError's constructor reads nothing of it. A reason that
+ * `failureText` cannot read as a whole (a revoked Proxy) is kept as an Error with UNREADABLE_FAILURE.
  */
 function toRunFailure(error: unknown): Error {
-  try {
-    return isStorageFull(error) ? asStorageFull(error) : toError(error);
-  } catch {
-    return new Error(UNREADABLE_FAILURE);
-  }
+  return isStorageFull(error) ? asStorageFull(error) : toError(error);
 }
 
 /** What a tool run answers for its failure: plain strings, read once, so answering with it again cannot throw. */
 type ToolFailure = Extract<ToolOutputReply, { ok: false }>['error'];
 
 /**
- * The name and message of `toRunFailure(error)`, read once (`failureText`). Never throws: a `name` or `message` getter
- * that throws (an Error's too) gives "Error" and UNREADABLE_FAILURE.
+ * The name and message of `toRunFailure(error)`, read once (`failureText`). Never throws: each field of the Error that
+ * cannot be read gives its fallback ("Error" for a `name` getter that throws, UNREADABLE_FAILURE for a `message` one),
+ * so an Error whose `name` getter throws keeps its message.
  */
 function toolFailure(error: unknown): ToolFailure {
   return failureText(toRunFailure(error));

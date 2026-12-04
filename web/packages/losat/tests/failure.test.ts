@@ -74,6 +74,8 @@ describe('failureName and isInstanceOf', () => {
     expect(failureName(null)).toBeUndefined();
     expect(failureName(revoked())).toBeUndefined();
     expect(failureName(throwingName())).toBeUndefined();
+    // A function reason has a name too (as the old `?.name` reads gave).
+    expect(failureName(function NotFoundError() {})).toBe('NotFoundError');
     expect(isInstanceOf(new TypeError('x'), Error)).toBe(true);
     expect(isInstanceOf('x', Error)).toBe(false);
     expect(isInstanceOf(revoked(), Error)).toBe(false);

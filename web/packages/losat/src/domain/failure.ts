@@ -16,9 +16,9 @@ export interface FailureText {
 
 /**
  * The name and message of `error`, each read on its own: an Error's own, else "Error" and the reason's string form.
- * Never throws: a reason whose `instanceof`, `name` or `message` getter or string form throws (a revoked Proxy, a getter
- * that throws, an object without a prototype) gives "Error" for the name and UNREADABLE_FAILURE for the message, and an
- * Error whose name getter throws keeps its message.
+ * Never throws: each field that cannot be read gives its fallback ("Error" for the name, UNREADABLE_FAILURE for the
+ * message), so an Error whose name getter throws keeps its message and one whose message getter throws keeps its name;
+ * a reason whose `instanceof` or string form throws (a revoked Proxy, an object without a prototype) gives both.
  */
 export function failureText(error: unknown): FailureText {
   let isError: boolean;
@@ -39,10 +39,12 @@ export function failureString(error: unknown): string {
   return readString(() => error, UNREADABLE_FAILURE);
 }
 
-/** The `name` of a reason that is an object, else undefined; never throws (a revoked Proxy, a getter that throws). */
+/** The `name` of a reason that is an object or a function, else undefined; never throws (a revoked Proxy, a getter that throws). */
 export function failureName(error: unknown): unknown {
   try {
-    return typeof error === 'object' && error !== null ? (error as { name?: unknown }).name : undefined;
+    return (typeof error === 'object' && error !== null) || typeof error === 'function'
+      ? (error as { name?: unknown }).name
+      : undefined;
   } catch {
     return undefined;
   }

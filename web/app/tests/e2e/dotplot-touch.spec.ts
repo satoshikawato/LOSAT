@@ -83,6 +83,9 @@ test.describe('a phone', () => {
   }) => {
     test.skip(browserName !== 'chromium', "touch events that scroll the page are Chromium's DevTools Protocol's");
     const canvas = await zoomedPlot(page);
+    // The plot is the page's last section: room under the page's end, so that a finger moving up over the plot centred
+    // in the window has page to scroll.
+    await page.evaluate(() => (document.body.style.paddingBottom = '100vh'));
     const cdp = await page.context().newCDPSession(page);
 
     // Up, in steps of 10 px and of 3 px (W5: both moved the plot by 7 to 10 % of its view), and down.

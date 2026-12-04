@@ -11976,6 +11976,7 @@ fn prefetch_call<'a>(
         pssm_making,
         psi_found_before,
         psiblast_hits_found,
+        record_reads,
         mut engine_counts,
     } = report_prep::report_values(
         &setup,
@@ -12263,9 +12264,12 @@ fn prefetch_call<'a>(
     // scope takes for one where it looks them up one by one (`db_subject::refuse_weak_batches`),
     // each such format's (`FormatRefusal`): of each query batch whose prefetch is off, by the
     // call's one answer (`batch_prefetch`, which counts the batch's Seq-aligns as `report_values`
-    // does: psiblast's before the cut), of the records with hits in that batch, against those of
-    // the run's earlier batches (the earlier calls', `BlastpReports::record_hits`, to which the
-    // call adds its own, and those of the call's earlier batches). A refusal comes before any
+    // does: psiblast's before the cut), of the records that the batch reads one by one, against
+    // those that the scope holds from the run's earlier batches (the earlier calls',
+    // `BlastpReports::record_hits`, to which the call adds its own, and those of the call's
+    // earlier batches): each batch's `ReportValues::record_reads`, which a batch whose prefetch is
+    // on loads before the formatter's cut and one whose prefetch is off reads for its reports and
+    // its PSSM. A refusal comes before any
     // byte of the call, in a run of one call the whole run's: the block search, whose later
     // blocks would refuse after the bytes of the earlier ones, does not run with such records
     // (`x_query_block_plan`, `db_subject::records_find_each_other`).
@@ -12304,17 +12308,14 @@ fn prefetch_call<'a>(
                         &believed,
                         lookups,
                         &earlier,
-                        batch_prefetch.report_batches().map(|(batch, one_by_one)| {
-                            (
-                                one_by_one,
-                                database::ListedTitles::reported_ranks(&hit_lists[batch]),
-                            )
-                        }),
+                        batch_prefetch
+                            .report_batches()
+                            .map(|(batch, one_by_one)| (one_by_one, record_reads.of(batch))),
                         args.app.name(),
                     ))?;
             }
         }
-        earlier.add(database::ListedTitles::reported_ranks(&hit_lists[..]));
+        earlier.add(record_reads.of(0..hit_lists.len()));
     }
     let subject_ids: std::borrow::Cow<'_, [crate::algorithm::common::tabular::SubjectId]> =
         if format_plans.iter().any(|outfmt| outfmt.is_tabular()) {

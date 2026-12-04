@@ -7189,7 +7189,8 @@ impl RecordLookups {
 
 /// The `-subject` records with hits in the query batches of a run so far, by subject index: the
 /// records that NCBI's scope holds after those batches, each batch's prefetch or reports having
-/// loaded its records with hits (`refuse_weak_batches`). A program that writes its reports in
+/// loaded its records with hits (`refuse_weak_batches`; psiblast's prefetch those beyond the
+/// formatter's cut, its PSSM those that it reads). A program that writes its reports in
 /// several calls keeps one for the run, to which each call adds its records after its refusals.
 #[derive(Debug, Default)]
 pub struct RecordHits {
@@ -7222,10 +7223,13 @@ impl RecordHits {
 /// otherwise per query batch of `batches`, the run's batches in order (or those of a call, whose
 /// earlier calls' records are `earlier`), each with whether its reports read the records one by
 /// one (its prefetch off or failing, `common::database::BatchPrefetch::report_batches`, or
-/// BLASTX's `native::BatchPrefetch::loads_one_by_one`) and its records with hits (by subject
-/// index, a record maybe more than once): in such a batch, of its records with hits that had none
-/// in the earlier batches, each against the batch's other records with hits and the records with
-/// hits of the earlier batches (`earlier` and those of the batches before it in `batches`). NCBI's
+/// BLASTX's `native::BatchPrefetch::loads_one_by_one`) and its records with hits that the scope
+/// reads (by subject index, a record maybe more than once: one that reads one by one, those that
+/// its reports show and psiblast's PSSM reads; another, those that its prefetch loads, psiblast's
+/// also beyond the formatter's cut, blastp's `ReportValues::record_reads`): in a batch that reads
+/// one by one, of its records that had no hits in the earlier batches, each against the batch's
+/// other records and the records of the earlier batches (`earlier` and those of the batches
+/// before it in `batches`). NCBI's
 /// prefetch counts the Seq-aligns of one batch, so a batch whose own count stays within the limit
 /// reads each record by its own id (probe `blastdb-ids-20261021/R/ad68/s7wkrv1/work/blk/`,
 /// xye_b1pf); its scope keeps the records loaded in the run's earlier batches, by their prefetch
@@ -7233,8 +7237,11 @@ impl RecordHits {
 /// `blastdb-ids-20261021/R/ad63/s7wk/i8/probe/`, p_b1pf0, p_A, and `i8c/probe/`, pe_A, n_A, xe_A,
 /// ps_A; a later batch whose prefetch is on reads its own: pe_B, n_B, xe_C; line DBID item S7),
 /// but a record that the scope holds finds itself by its own id (`refuse_weak_among`; probes
-/// `blastdb-ids-20261021/R/ad70/s7wkrv2/work/p/`, a1, a3b, a7, tx1). Where no batch reads one by
-/// one (the default prefetch), nothing is refused.
+/// `blastdb-ids-20261021/R/ad70/s7wkrv2/work/p/`, a1, a3b, a7, tx1). psiblast's prefetch loads
+/// the records beyond its `-max_target_seqs` cut, and the PSSM of a batch that reads one by one
+/// reads them too, taking a weakly found record's letters (probes
+/// `blastdb-ids-20261021/R/ad70/pscut/i1/probe/`, pscut, psi2off, psw2; line DBID item
+/// s7wk-pscut). Where no batch reads one by one (the default prefetch), nothing is refused.
 pub fn refuse_weak_batches<B: IntoIterator<Item = usize>>(
     records: &[Option<&crate::blastinput::fasta_reader::believed::BelievedIds>],
     lookups: RecordLookups,

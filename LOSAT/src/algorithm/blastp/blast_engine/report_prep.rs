@@ -2499,7 +2499,93 @@ pub(super) struct ReportValues<'a> {
     pub(super) pssm_making: psi_round::PssmMaking<'a>,
     pub(super) psi_found_before: Option<psi_round::FoundBefore>,
     pub(super) psiblast_hits_found: Option<Vec<usize>>,
+    /// The `-subject` records that NCBI's scope reads for each query (`RecordReads`): the batches
+    /// of `db_subject::refuse_weak_batches` and the records that the run's later calls find held
+    /// (`BlastpReports::record_hits`).
+    pub(super) record_reads: RecordReads,
     pub(super) engine_counts: EngineCounts,
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:756-776
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:440-450
+/// The `-subject` records (by subject index, ascending) that NCBI's scope reads for each query of
+/// a call, which it holds after the query's batch (`ReportValues::record_reads`): those of the
+/// batch's Seq-aligns before the formatter's cut where the batch prefetches
+/// (`BlastFormatter_PreFetchSequenceData` reads the subjects of all of them, as its count:
+/// psiblast's and deltablast's lists longer than `-max_target_seqs`, XML's too, whose cut comes
+/// before the PSSM); where it reads one by one (its prefetch off or failing,
+/// `BatchPrefetch::loads_one_by_one`), those that its reports show and those that a PSSM made from
+/// its lists reads by their Seq-align ids, those with a Seq-align below `-inclusion_ethresh`
+/// (`ListedTitles::pssm_reads`), each a lookup that can find another record weakly
+/// (`db_subject::refuse_weak_batches`). Probes of line DBID item s7wk-pscut
+/// (`blastdb-ids-20261021/R/ad70/pscut/i1/probe/`): pscut, pscutx (the prefetch loads a record
+/// beyond the cut, which a later batch that reads one by one finds), psi2off (the PSSM of such a
+/// batch reads one), psw2 (the PSSM takes a weakly found record's letters). Empty where the
+/// subjects are no `-subject` records with parsed ids.
+#[derive(Debug, Default)]
+pub(super) struct RecordReads(Vec<Vec<usize>>);
+
+impl RecordReads {
+    /// The records that the prefetch of each query's batch loads, of `hit_lists` before the
+    /// formatter's cut; none yet for a query whose batch reads one by one (`one_by_one`).
+    pub(super) fn prefetched(
+        hit_lists: &[Option<BlastpHitList>],
+        one_by_one: impl Fn(usize) -> bool,
+    ) -> Self {
+        RecordReads(
+            (0..hit_lists.len())
+                .map(|query| {
+                    if one_by_one(query) {
+                        Vec::new()
+                    } else {
+                        database::ListedTitles::reported_ranks(std::slice::from_ref(
+                            &hit_lists[query],
+                        ))
+                        .collect()
+                    }
+                })
+                .collect(),
+        )
+    }
+
+    /// Adds the reads of a PSSM made from `hit_lists` (as the PSSM takes them) for each query whose
+    /// batch reads one by one: its subjects with a Seq-align below `inclusion_ethresh`.
+    pub(super) fn add_pssm_reads(
+        &mut self,
+        hit_lists: &[Option<BlastpHitList>],
+        one_by_one: impl Fn(usize) -> bool,
+        inclusion_ethresh: f64,
+    ) {
+        for (query, reads) in self.0.iter_mut().enumerate() {
+            let Some(hit_list) = hit_lists[query].as_ref().filter(|_| one_by_one(query)) else {
+                continue;
+            };
+            let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
+            reads.extend(
+                hit_list.hsplist_array[..count]
+                    .iter()
+                    .flat_map(|hsp_list| &hsp_list.hsps)
+                    .filter(|hsp| psi_round::included(hsp.e_value, inclusion_ethresh))
+                    .map(|hsp| hsp.s_idx as usize),
+            );
+        }
+    }
+
+    /// Adds the records that the reports show, of `hit_lists` after the formatter's cut, last.
+    pub(super) fn add_shown(&mut self, hit_lists: &[Option<BlastpHitList>]) {
+        for (query, reads) in self.0.iter_mut().enumerate() {
+            reads.extend(database::ListedTitles::reported_ranks(
+                std::slice::from_ref(&hit_lists[query]),
+            ));
+            reads.sort_unstable();
+            reads.dedup();
+        }
+    }
+
+    /// The records of the queries `queries` (a query batch, or all of the call's).
+    pub(super) fn of(&self, queries: Range<usize>) -> impl Iterator<Item = usize> + '_ {
+        self.0.get(queries).into_iter().flatten().flatten().copied()
+    }
 }
 
 /// The first format of a call (of `requested_formats`, its reports) as NCBI's prefetch of
@@ -2686,6 +2772,14 @@ pub(super) fn report_values<'a>(
             },
         ),
     );
+    // The `-subject` records that NCBI's scope reads for each query, where `-parse_deflines` read
+    // their ids (`prefetch_call`'s `records_parsed`; none otherwise): first those that a batch's
+    // prefetch loads, before the formatter's cut (`RecordReads`).
+    let mut record_reads = if args.parse_deflines && listed_titles.is_none() {
+        RecordReads::prefetched(hit_lists, |query| batch_prefetch.loads_one_by_one(query))
+    } else {
+        RecordReads::default()
+    };
     // The numbers of HSPs of psiblast's lists before the formatter's cut (`# N hits found` of
     // outfmt 7), and the cut: here for psiblast's XML report, after the PSSMs otherwise.
     let mut psiblast_hits_found: Option<Vec<usize>> = None;
@@ -2805,9 +2899,19 @@ pub(super) fn report_values<'a>(
         parsed,
         made: pssm_made,
     };
+    // A PSSM reads its subjects from the lists as they stand here (XML's cut, the others' not
+    // yet).
+    if pssm_made {
+        record_reads.add_pssm_reads(
+            hit_lists,
+            |query| batch_prefetch.loads_one_by_one(query),
+            args.inclusion_ethresh,
+        );
+    }
     if prunes_lists && !cuts_before_pssm {
         cut_lists(hit_lists);
     }
+    record_reads.add_shown(hit_lists);
     // `-db_hard_mask`: the search read `X` over the masks of the database sequences, and the
     // reports count their stored letters (series NP, M4b).
     let searched_other_letters = psi_round::searched_other_letters(args)
@@ -2843,6 +2947,7 @@ pub(super) fn report_values<'a>(
         pssm_making,
         psi_found_before,
         psiblast_hits_found,
+        record_reads,
         engine_counts,
     })
 }

@@ -256,6 +256,13 @@ impl HeldHit<'_> {
             tax_note: self.tax_note,
         }
     }
+
+    /// Whether NCBI's making of the `Hit` throws (`CaughtException`): its subject's lookup
+    /// (`SubjectNames::lookup_throws`) or the letters of one of its HSPs (`thrown`). The report
+    /// ends there (`HspMaker::fill_hits`).
+    fn throws(&self) -> bool {
+        self.thrown.is_some() || self.names.lookup_throws.is_some()
+    }
 }
 
 /// One iteration or `-subject` search buffered for the currently held XML2/JSON query so
@@ -1337,7 +1344,11 @@ struct HeldPlace {
 /// Writes the XML2 or JSON report of `iter`, whose `Hit`s were made before it
 /// (`HspMaker::fill_hits`), at `place`, to `writer` and `output`: the posts of the making (the
 /// lines of the first load of a subject, the taxonomy notes) at the report's start
-/// (`HitSink::position`), where NCBI makes the report's data before it writes any of it.
+/// (`HitSink::position`), where NCBI makes the report's data before it writes any of it. What
+/// NCBI's object stream has written of the report after each `Hit` goes to `output` at once
+/// (`HitSink::drain`), so that the report's bytes are not held whole; a report whose making threw
+/// (`HeldHit::throws`: NCBI writes nothing of it) is decided before its first byte and written
+/// whole.
 fn write_held(
     iter: HeldIter<'_>,
     place: HeldPlace,
@@ -1355,7 +1366,7 @@ fn write_held(
         len,
         stats,
         masks,
-        hits,
+        mut hits,
         ..
     } = iter;
     let xml_query = XmlQuery {
@@ -1369,12 +1380,20 @@ fn write_held(
         joins_held: place.joins_held,
     };
     let mut hit_posts = HitPosts::default();
+    // The parts of the report written so far (`HitSink::drain`).
+    let mut carry = PartCarry::default();
+    // NCBI's making threw (`CaughtException`, `HeldHit::throws`): nothing of the report is
+    // written before the throw is caught, so no part is handed on before it.
+    let in_parts = !hits.iter().any(HeldHit::throws);
     buf.clear();
     let written = writer.query(run, &xml_query, buf, |sink| {
-        // Each `Hit` is dropped once written.
-        for h in hits {
-            let pos = sink.position();
-            for (text, cerr) in [(h.load_lines, true), (h.tax_note, false)] {
+        // The posts of the making, at the report's start, before its first part.
+        let pos = sink.position();
+        for h in &mut hits {
+            for (text, cerr) in [
+                (std::mem::take(&mut h.load_lines), true),
+                (std::mem::take(&mut h.tax_note), false),
+            ] {
                 if !text.is_empty() {
                     hit_posts.document(DocumentPosts {
                         posts: vec![crate::report::blast_xml::writer::DocumentPost {
@@ -1386,6 +1405,9 @@ fn write_held(
                     });
                 }
             }
+        }
+        // Each `Hit` is dropped once written.
+        for h in hits {
             let mut hit = XmlHit::of(&h.names, h.slen);
             if conflicted {
                 hit.unloaded = true;
@@ -1399,6 +1421,13 @@ fn write_held(
                     None => Ok(()),
                 }
             })?;
+            if in_parts {
+                sink.drain(|part, posts| {
+                    hit_posts.document(posts);
+                    let part_posts = std::mem::take(&mut hit_posts);
+                    output.write_structured_part(part, &part_posts, 0, &mut carry, false, diag)
+                })?;
+            }
         }
         Ok(())
     });
@@ -1412,7 +1441,7 @@ fn write_held(
         hit_posts.caught(post);
     }
     hit_posts.document(doc_posts);
-    flush_hit_posts(buf, &hit_posts, 0, serial_end, output, diag)
+    flush_report_end(buf, &hit_posts, 0, serial_end, &mut carry, output, diag)
 }
 
 /// Converts archive `MaskRange` values into `QueryMask` records (each of its frame: 0 for a
@@ -1695,7 +1724,7 @@ impl<'r> HspMaker<'_, '_, 'r> {
                     &mut ops,
                 )?;
             }
-            let ends = lookup_throws || hit.thrown.is_some();
+            let ends = hit.throws();
             hits.push(hit);
             if ends {
                 break;

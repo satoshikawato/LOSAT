@@ -513,13 +513,13 @@ pub trait HitWrite {
     /// Where NCBI loads the subject of the next `Hit`, in the query's output
     /// (`HitSink::position`): where the `Hit` starts for a document that writes each `Hit` as it
     /// is made (outfmt 5), the start of the query's report for one that makes the whole report
-    /// before it writes it (XML2 and JSON).
+    /// before it writes it (XML2 and JSON; in the output before its first part, `drain`).
     fn position(&self) -> usize;
 
     /// Hands `part` the query's output written since the last drain, with its posts and cuts
     /// (`DocumentPosts`, at offsets of those bytes), where every byte of it is final in NCBI's
-    /// order, and starts the output again (`HitSink::drain`). A document that makes the whole
-    /// report before it writes it (XML2 and JSON) has no such place among its `Hit`s: nothing.
+    /// order, and starts the output again (`HitSink::drain`). A writer without such places among
+    /// its `Hit`s: nothing.
     fn drain(&mut self, part: &mut dyn FnMut(&[u8], DocumentPosts) -> Result<()>) -> Result<()> {
         let _ = part;
         Ok(())
@@ -782,8 +782,9 @@ impl<'a> HitSink<'a> {
     /// offsets of those bytes; the program adds its own posts there), and the output starts
     /// again, so that a report is not held whole (BLAST XML: NCBI inserts each `Hit` into the
     /// stream as it is made, and a later `Hit` that throws leaves the ones before it written).
-    /// Positions after it (`position`) are in the new output. Nothing where the document writes
-    /// its report only once it is made whole (XML2 and JSON).
+    /// Positions after it (`position`) are in the new output. XML2 and JSON: what NCBI's object
+    /// stream's buffer has written of a report that the stream writes as it is made (not held,
+    /// not a side file); nothing for any other.
     pub fn drain(
         &mut self,
         mut part: impl FnMut(&[u8], DocumentPosts) -> Result<()>,

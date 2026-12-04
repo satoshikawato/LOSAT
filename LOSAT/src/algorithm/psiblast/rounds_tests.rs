@@ -227,3 +227,45 @@ fn a_key_is_unsure_against_a_previous_set_only_where_the_handles_can_be_one() {
     assert_eq!(index.unsure(&id("gb|X1|")), None);
     assert_eq!(index.unsure(&id("gb|Y1.1|")), None);
 }
+
+// deltablast.cpp:150-166 and psiblast_impl.cpp:114-119,182-190 (cited at `searched_letters`): a
+// deltablast round searched the query of its PSSM's Bioseq, in which the domain search's set-up
+// made each O an X, so its result has no O message; a psiblast round and every search outside
+// the rounds searched the record, whose O letters give it.
+#[test]
+fn a_deltablast_round_has_no_o_message_of_its_record() {
+    let record = b"MKOLAo";
+    let io = |pssm_letters: Option<&[u8]>| {
+        let plan = PsiRoundPlan::of(&PsiblastPssmOptions::default(), None).expect("rounds");
+        PsiRoundIo {
+            state: IterationState::new(1),
+            save_last: plan.save_last,
+            request: plan.request,
+            query_id: None,
+            fasta_query: true,
+            silent: false,
+            extra_result: false,
+            later_subject: false,
+            pssm_letters: pssm_letters.map(<[u8]>::to_vec),
+            first_round_ancillary: None,
+            outcome: std::sync::Mutex::new(None),
+            follows_query: false,
+            phi_handle: None,
+        }
+    };
+    let messages =
+        |letters: &[u8]| crate::report::query_warnings::query_messages(letters, true, false, false);
+    let o = [
+        "One or more O characters replaced by X for alignment score calculations at positions 2, 5",
+    ];
+    assert_eq!(messages(searched_letters(None, record)), o, "no round");
+    assert_eq!(
+        messages(searched_letters(Some(&io(None)), record)),
+        o,
+        "a psiblast round"
+    );
+    assert!(
+        messages(searched_letters(Some(&io(Some(&b"MKXLAX"[..]))), record)).is_empty(),
+        "a deltablast round"
+    );
+}

@@ -1,0 +1,3 @@
+qa	Query_2	N/A
+qa	Query_1	copy of qa
+qa	other3	qa with three substitutions

@@ -30,6 +30,7 @@ use super::serial::seqalign::{
     gapped_segments, seq_align_hsps, seqalign_evalue, translated_segments, ungapped_segments,
     untranslated, Segments, Strand, GAP_VALUE,
 };
+use crate::seqid::ParsedSeqId;
 
 /// The words of the custom specification of outfmt 17 that NCBI reads.
 ///
@@ -72,18 +73,161 @@ pub fn fasta_sam_id(record: &crate::blastinput::fasta_reader::FastaRecord) -> Se
     }
 }
 
-/// The Seq-id that SAM names a database sequence by: an id of its Bioseq where it has parsed
-/// Seq-ids (`ParsedSubject::sam_id`), else its `BL_ORD_ID` (the OID of `ordinal`).
+/// The Seq-id that SAM names a database sequence by, and the key of the reference that it is
+/// (`SamKey`): an id of its Bioseq where it has parsed Seq-ids (`ParsedSubject::sam_id`), else its
+/// `BL_ORD_ID` (the OID of `ordinal`); the sequence's own reference, keyed by `ordinal`. Where
+/// the scope finds a query's Bioseq `found` for its Seq-align id (`report::query_bioseq::FoundShown`,
+/// by the query's own, weak or generated id: line RG item X7-2b, decision XT-X7-2b-10),
+/// `GetAccVer` still answers the Seq-align id itself where that is an accession with a version,
+/// else reads the found Bioseq's ids, else keeps the Seq-align id
+/// (`ParsedSubject::sam_id_found_as`): never the found record's own Seq-align id. That reference is
+/// the found Bioseq, listed under that Seq-id's `CSeq_id_Handle` in the single run-wide handle
+/// set (`SamKey::Found`, decision XT-X7-2b-15).
 ///
-/// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:122-132
-pub fn database_sam_id<'a>(
+/// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:122-132, :179-187, :445-452
+/// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2735-2763
+pub fn database_reference<'a>(
     subject: Option<&'a crate::report::db_subject::ParsedSubject>,
+    found: Option<&'a crate::report::shown_bioseq::FoundBioseq>,
     oids: crate::seqdb::OidMap<'_>,
     ordinal: u32,
-) -> SeqId<'a> {
-    match subject {
-        Some(subject) => SeqId::Db(subject.sam_id()),
-        None => SeqId::BlOrdId(oids.oid(ordinal)),
+) -> (SeqId<'a>, SamKey) {
+    let number = u64::from(ordinal);
+    match (subject, found) {
+        (Some(subject), Some(found)) => {
+            let id = subject.sam_id_found_as(&found.record);
+            let own = subject.sam_id();
+            let own_number = (std::ptr::eq(id, own) || id == own).then_some(number);
+            let bioseq = std::ptr::from_ref(found) as usize;
+            (SeqId::Db(id), SamKey::Found { bioseq, own_number })
+        }
+        (Some(subject), None) => (SeqId::Db(subject.sam_id()), SamKey::Own(number)),
+        // Only a sequence with parsed Seq-ids is found as a query (`FoundShown::note` and
+        // `note_generated_find` read its `ParsedSubject`).
+        (None, _) => (SeqId::BlOrdId(oids.oid(ordinal)), SamKey::Own(number)),
+    }
+}
+
+/// Hashed `CSeq_id_Handle` key of `parsed` (`mask_handle::with_handle_key`), computed with no
+/// heap allocation: `None` for a `Textseq-id` without accession or name (NCBI's
+/// `CSeq_id_Textseq_Tree` allocates a fresh handle on every call, `seq_id_tree.cpp:1187-1198`) or
+/// a `giim` id (whose handle depends on process-wide `GiimTree` state,
+/// `seq_id_tree.cpp:2926-2941`).
+fn handle_hash(parsed: &ParsedSeqId) -> Option<u64> {
+    crate::seqid::mask_handle::with_handle_key(parsed, |key| {
+        let mut hasher = DefaultHasher::new();
+        hasher.write(key);
+        hasher.finish()
+    })
+}
+
+/// What tells two references of a document apart (`CSAM_CIGAR_Formatter::AddRow`'s set of the
+/// Bioseqs of a call, then `CSAM_Formatter`'s list of the handles of the run's references: a
+/// reference is listed in `@SQ` where its Bioseq is new in the call and its Seq-id's handle new in
+/// the run).
+///
+/// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:179-187, :445-452
+#[derive(Clone, Copy, Debug)]
+pub enum SamKey {
+    /// A sequence whose Bioseq and handle are its own: a query by its number in the run, a
+    /// database sequence by its ordinal id, a `-subject` record by its index.
+    Own(u64),
+    /// A database sequence whose Seq-align id the scope finds a query's Bioseq for: that Bioseq
+    /// (the address of its `FoundBioseq`, one per found query and batch) and, where the Seq-id
+    /// SAM writes for it is the sequence's own SAM id, its ordinal id (`own_number`, fallback
+    /// only when the parsed Seq-id has no handle key of its own).
+    Found {
+        bioseq: usize,
+        own_number: Option<u64>,
+    },
+}
+
+/// The references that a document has listed in `@SQ` ([`SamKey`]):
+/// - `numbers`: sequence keys (`SamKey::Own`, and the fallback for generated local / ordinal ids
+///   or parsed ids without a handle key of their own);
+/// - `seen_handles`: hashed `CSeq_id_Handle` keys of parsed reference Seq-ids (`SeqId::Db`)
+///   already listed in `@SQ` (`CSAM_Headers::AddSequence`), shared by own and found references
+///   alike, computed through `mask_handle::with_handle_key` with no per-reference heap allocation
+///   (empty when references have only generated local or ordinal ids);
+/// - `call_bioseqs`: the found Bioseqs already listed in the current query call
+///   (`CSAM_CIGAR_Formatter::AddRow`'s `m_KnownRefSeqs`).
+#[derive(Default)]
+struct Listed {
+    numbers: HashSet<u64>,
+    seen_handles: HashSet<u64>,
+    call_bioseqs: Vec<usize>,
+}
+
+impl Listed {
+    // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:179-187, :445-452
+    // `AddRow` lists a reference whose Bioseq its call has not listed (`m_KnownRefSeqs`) and
+    // whose `CSeq_id_Handle` the run has not (`CSAM_Headers::AddSequence`). Both own and found
+    // references read and write `seen_handles` for parsed Seq-ids (`SeqId::Db`). Generated local
+    // ids (`Query_N`, `Subject_N`) and database ordinal ids (`BL_ORD_ID`) are already distinct
+    // per `number`. When `with_handle_key` returns `None`:
+    // - `Ok(None)` (`Textseq-id` with neither accession nor name): NCBI's `CSeq_id_Textseq_Tree`
+    //   allocates a fresh `CSeq_id_Handle` on every call (`seq_id_tree.cpp:1187-1198`), so
+    //   references with distinct numbers never deduplicate;
+    // - `Err(TreeHandle::Giim)` (`giim` id, `seq_id_tree.cpp:2926-2941`): its handle depends on
+    //   process-wide `GiimTree` state and falls back to `numbers` (or is listed for a found
+    //   reference whose Seq-id is not the subject's own).
+    /// Whether `reference` is new: listed now.
+    fn first(&mut self, reference: &SamSequence<'_>, subject_as_reference: bool) -> bool {
+        match reference.key {
+            SamKey::Own(number) => self.first_own(reference, number, subject_as_reference),
+            SamKey::Found { bioseq, own_number } => {
+                if self.call_bioseqs.contains(&bioseq) {
+                    return false;
+                }
+                self.call_bioseqs.push(bioseq);
+                match reference.record.id() {
+                    SeqId::Db(parsed) => match handle_hash(parsed) {
+                        Some(hash) => self.seen_handles.insert(hash),
+                        None => own_number.is_none_or(|number| self.numbers.insert(number)),
+                    },
+                    SeqId::Local(_) | SeqId::BlOrdId(_) => {
+                        own_number.is_none_or(|number| self.numbers.insert(number))
+                    }
+                }
+            }
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:445-452
+    // `CSAM_Headers::AddSequence` skips a reference whose `CSeq_id_Handle` is already listed
+    // across the whole run (for example two query records with one parsed Seq-id in one batch
+    // or across batches). Generated local ids (`Query_N`, `Subject_N`) and database ordinal
+    // ids (`BL_ORD_ID`) are already distinct per `number`. When `with_handle_key` returns `None`
+    // (`Ok(None)` empty `Textseq-id` or `Err(TreeHandle::Giim)` `giim`), non-`SR` mode falls back
+    // to `numbers` (`SR` mode already checked `numbers` above).
+    fn first_own(
+        &mut self,
+        reference: &SamSequence<'_>,
+        number: u64,
+        subject_as_reference: bool,
+    ) -> bool {
+        match reference.record.id() {
+            SeqId::Db(parsed) => {
+                if subject_as_reference && !self.numbers.insert(number) {
+                    return false;
+                }
+                if let Some(hash) = handle_hash(parsed) {
+                    if !self.seen_handles.insert(hash) {
+                        return false;
+                    }
+                } else if !subject_as_reference && !self.numbers.insert(number) {
+                    return false;
+                }
+                true
+            }
+            SeqId::Local(_) | SeqId::BlOrdId(_) => self.numbers.insert(number),
+        }
+    }
+
+    fn clear(&mut self) {
+        self.numbers.clear();
+        self.seen_handles.clear();
+        self.call_bioseqs.clear();
     }
 }
 
@@ -93,9 +237,8 @@ pub struct SamSequence<'a> {
     /// The Seq-id and the searched length (`QueryRecord`, `SubjectRecord`) that the Dense-seg
     /// is made from.
     pub record: SamId<'a>,
-    /// A number that is the same for the same sequence in every call of a run: the references
-    /// listed in `@SQ` are told apart by it.
-    pub key: u64,
+    /// What tells the references listed in `@SQ` apart, in every call of a run.
+    pub key: SamKey,
     /// The sequence's index for [`SamLetters`].
     pub index: usize,
     /// The length of the whole Bioseq (`GetBioseqLength`, also where a range was searched;
@@ -145,6 +288,46 @@ pub trait SamLetters {
         to: usize,
         out: &mut Vec<u8>,
     ) -> Result<()>;
+}
+
+/// What BLASTN's SAM (`blastn::sam::add_blastn_sam`) and TBLASTX's
+/// (`tblastx::sam::write_tblastx_sam`) read of the scope's finds (line RG item X7-2b).
+pub(crate) struct SamFinds<'a, 's> {
+    /// The query Bioseq that NCBI's scope finds for a reported database sequence, by the call's
+    /// query and the subject's index (`report::query_bioseq::FoundFrom::of`; none for a subject
+    /// set).
+    pub of: &'a dyn Fn(usize, usize) -> Option<&'s crate::report::shown_bioseq::FoundBioseq>,
+}
+
+/// The letters of a query's SAM records where the scope finds a query for some of its subjects:
+/// those subjects' are the found queries' (`FoundBioseq::letters`), the others' are `letters`'.
+pub(crate) struct FoundLetters<'l, 'f> {
+    pub letters: &'l mut dyn SamLetters,
+    /// By subject index: the Bioseq that the scope finds for it.
+    pub found: &'l [(usize, &'f crate::report::shown_bioseq::FoundBioseq)],
+}
+
+impl SamLetters for FoundLetters<'_, '_> {
+    fn letters(
+        &mut self,
+        row: SamRow,
+        index: usize,
+        from: usize,
+        to: usize,
+        out: &mut Vec<u8>,
+    ) -> Result<()> {
+        match self.found.iter().find(|(s_idx, _)| *s_idx == index) {
+            Some((_, bioseq)) if row == SamRow::Subject => {
+                // `from` and `to` lie within the found query's length (`SamDocument::query`).
+                let letters = bioseq.letters().get(from..to).ok_or_else(|| {
+                    anyhow::anyhow!("a SAM record lies outside its found query's letters")
+                })?;
+                out.extend_from_slice(letters);
+                Ok(())
+            }
+            _ => self.letters.letters(row, index, from, to, out),
+        }
+    }
 }
 
 /// No letters (the specification has no `SQ`).
@@ -293,11 +476,7 @@ pub struct SamDocument {
     command_line: Option<Vec<u8>>,
     /// The `@SQ` lines, one per reference in order of first appearance.
     sq: Vec<u8>,
-    seen: HashSet<u64>,
-    /// Hashed `CSeq_id_Handle` keys of parsed reference Seq-ids already listed in `@SQ`
-    /// (`CSAM_Headers::AddSequence`), computed through `mask_handle::with_handle_key` with no
-    /// per-reference heap allocation. Empty when references have generated local or ordinal ids.
-    seen_handles: HashSet<u64>,
+    listed: Listed,
     body: ChunkedBytes,
     scratch: Scratch,
 }
@@ -315,8 +494,7 @@ impl SamDocument {
             program_name: "blastn",
             command_line: command_line.filter(|line| !line.is_empty()),
             sq: Vec::new(),
-            seen: HashSet::new(),
-            seen_handles: HashSet::new(),
+            listed: Listed::default(),
             body: ChunkedBytes::default(),
             scratch: Scratch::default(),
         }
@@ -348,6 +526,8 @@ impl SamDocument {
         hsps: &[HspRecord<'_>],
         letters: &mut dyn SamLetters,
     ) -> Result<usize> {
+        // NCBI's `CSAM_CIGAR_Formatter` of the call: its set of the Bioseqs listed.
+        self.listed.call_bioseqs.clear();
         if hsps.is_empty() {
             return Ok(0);
         }
@@ -386,6 +566,7 @@ impl SamDocument {
         aligns: &[SamAlign<'_>],
         letters: &mut dyn SamLetters,
     ) -> Result<bool> {
+        self.listed.call_bioseqs.clear();
         if aligns.is_empty() {
             return Ok(true);
         }
@@ -534,50 +715,12 @@ impl SamDocument {
         Ok(())
     }
 
-    /// Lists `reference` in `@SQ` the first time it is seen.
+    /// Lists `reference` in `@SQ` the first time it is seen ([`SamKey`]).
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:181-187, :445-452
     fn list_reference(&mut self, reference: &SamSequence<'_>, name: &mut Vec<u8>) {
-        // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:445-452
-        // `CSAM_Headers::AddSequence` skips a reference whose `CSeq_id_Handle` is already listed
-        // across the whole run (for example two query records with one parsed Seq-id in one batch
-        // or across batches). Generated local ids (`Query_N`, `Subject_N`) and database ordinal
-        // ids (`BL_ORD_ID`) are already distinct per `reference.key`.
-        //
-        // For `SeqId::Db(parsed)`:
-        // - In default query-reference mode, `list_reference` is called once per query, so we
-        //   check `seen_handles` directly (keeping `seen` empty and avoiding double storage).
-        // - In `SR` mode, `seen` short-circuits repeated hits to the same subject OID before
-        //   hashing its handle.
-        // - `with_handle_key` returns `None` only for:
-        //   (1) `Ok(false)` (`Textseq-id` with neither accession nor name): NCBI's
-        //       `CSeq_id_Textseq_Tree` allocates a fresh `CSeq_id_Handle` on every call
-        //       (`seq_id_tree.cpp:1187-1198`), so two references never deduplicate.
-        //   (2) `Err(TreeHandle::Giim)` (`giim` id, `seq_id_tree.cpp:2926-2941`): refused by
-        //       `believed::refused_id` for `-parse_deflines` inputs; its handle depends on
-        //       process-wide `GiimTree` state and passes through by `reference.key`.
-        match reference.record.id() {
-            SeqId::Db(parsed) => {
-                if self.spec.subject_as_reference && !self.seen.insert(reference.key) {
-                    return;
-                }
-                if let Some(hash) = crate::seqid::mask_handle::with_handle_key(parsed, |key| {
-                    let mut hasher = DefaultHasher::new();
-                    hasher.write(key);
-                    hasher.finish()
-                }) {
-                    if !self.seen_handles.insert(hash) {
-                        return;
-                    }
-                } else if !self.spec.subject_as_reference && !self.seen.insert(reference.key) {
-                    return;
-                }
-            }
-            SeqId::Local(_) | SeqId::BlOrdId(_) => {
-                if !self.seen.insert(reference.key) {
-                    return;
-                }
-            }
+        if !self.listed.first(reference, self.spec.subject_as_reference) {
+            return;
         }
         name.clear();
         reference.record.name(name);
@@ -952,8 +1095,7 @@ impl SamDocument {
         for block in std::mem::take(&mut self.body.blocks) {
             write_lines(out, &block)?;
         }
-        self.seen.clear();
-        self.seen_handles.clear();
+        self.listed.clear();
         Ok(())
     }
 

@@ -88,9 +88,10 @@ impl ReportSequences for AnchoredSequences<'_> {
 
     fn subject_letters(&self, s_idx: u32, from: u64, to: u64, out: &mut Vec<u8>) {
         let shift = self.subject_placements.offset(s_idx as usize);
+        // Outfmt 1-4 refuses found queries (X7-2c); only DBID holders are in `self.held`.
         let encoded = &self
             .held
-            .subject(s_idx as usize)
+            .subject(usize::MAX, s_idx as usize)
             .unwrap_or(&self.subjects[s_idx as usize])
             .aa_seq;
         let letters = encoded
@@ -98,7 +99,7 @@ impl ReportSequences for AnchoredSequences<'_> {
             .unwrap_or_default();
         let input = self
             .held
-            .letters(s_idx as usize)
+            .letters(usize::MAX, s_idx as usize)
             .or_else(|| self.shown_subjects.letters(s_idx as usize));
         for position in from as usize - shift..=to as usize - shift {
             let Some(&residue) = letters.get(position) else {

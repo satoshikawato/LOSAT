@@ -2090,9 +2090,9 @@ fn validate_object_hits<'r>(
                 .any(|&at| matches!(sources[at as usize], SubjectSource::Query(idx) if idx == q));
             let check_frees = ungapped && !nucleotide && zero_len_queries[q];
             let names_other_query = translated == Some(Translated::Tblastn)
-                && pq.runs.iter().any(|&at| {
-                    matches!(sources[at as usize], SubjectSource::Query(idx) if idx != q)
-                });
+                && pq.runs.iter().any(
+                    |&at| matches!(sources[at as usize], SubjectSource::Query(idx) if idx != q),
+                );
             if !has_self_hit && !check_frees && !names_other_query {
                 continue;
             }

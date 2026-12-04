@@ -4257,7 +4257,13 @@ pub(crate) fn tblastx_section_aborts(
         parsed,
         &is_query,
         |group| {
-            tblastx_section_hsps(num_alignments, group, (parsed, None), &is_query, query_length)
+            tblastx_section_hsps(
+                num_alignments,
+                group,
+                (parsed, None),
+                &is_query,
+                query_length,
+            )
         },
     )
 }

@@ -7313,19 +7313,19 @@ pub fn refuse_weak_records(
 /// confirms) is listed as that record, and any other as itself, which the scope has then read
 /// (probes of line DBID item s7wk-a11, `blastdb-ids-20261021/R/ad70/a11/NOTES.md` section 1:
 /// every program, whatever the hits, the query batches and the prefetch). Where the id finds
-/// several read records, the scope takes the one with the best of the ids found
-/// (`seqid::relation::better_handle`: an accession without a version lists the read record of its
-/// highest version, in any of GenBank, EMBL and DDBJ; probes of s7wk-a11 implementers 2 and 3,
+/// several read records, the scope takes the one of NCBI's choice among the ids found
+/// (`seqid::relation::weak_match_choice`: an accession without a version lists the read record of
+/// its highest version, in any of GenBank, EMBL and DDBJ; probes of s7wk-a11 implementers 2 and 3,
 /// `R/ad70/a11/i2/probe/` s_v2 to s_v4, s_ve). The search strategy lists the records as read.
-/// LOSAT's refusal where the found ids have no best one (the scope then takes the last of them in
-/// the order of its handles, which an id's text does not settle: `gb|X.1|` and `tpg|X.2|`, two
-/// trees, probe s_vo) or where the exact rule does not confirm a found record.
+/// LOSAT's refusal where that choice is not sure (it follows the order of the scope's handles,
+/// which an id's text does not settle for handles of one packed value: `gb|X.1|` and `tpg|X.2|`,
+/// two trees, probe s_vo) or where the exact rule does not confirm a found record.
 /// `program` names the running application.
 pub fn archive_listed(
     records: &[Option<&crate::blastinput::fasta_reader::believed::BelievedIds>],
     program: &str,
 ) -> anyhow::Result<Vec<usize>> {
-    use crate::seqid::relation::{better_handle, kind_keys, weak_keys, weak_match_holds};
+    use crate::seqid::relation::{kind_keys, weak_keys, weak_match_choice, weak_match_holds};
     // The kind keys of the read records, each with the read records that hold it, in read order.
     let mut held: std::collections::HashMap<u64, Vec<usize>> = std::collections::HashMap::new();
     let mut listed: Vec<usize> = (0..records.len()).collect();
@@ -7361,18 +7361,13 @@ pub fn archive_listed(
                     read_ids
                         .iter()
                         .filter(|id| weak_match_holds(&ids.best, id))
-                        .map(|id| (read, id)),
+                        .map(|id| (id, read)),
                 );
                 if handles.len() == before {
                     return Err(weak_refusal(&name(index), &name(read), program));
                 }
             }
-            let best = handles.iter().find(|(_, id)| {
-                handles
-                    .iter()
-                    .all(|(_, other)| std::ptr::eq(*id, *other) || better_handle(id, other))
-            });
-            let Some(&(best, _)) = best else {
+            let Some(best) = weak_match_choice(&handles) else {
                 return Err(weak_refusal(&name(index), &name(found[0]), program));
             };
             listed[index] = best;

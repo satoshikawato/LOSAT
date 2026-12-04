@@ -410,6 +410,55 @@ pub(crate) fn better_handle(better: &ParsedSeqId, other: &ParsedSeqId) -> bool {
             .is_some_and(|version| other_text.version.is_none_or(|other| version > other))
 }
 
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882
+// NCBI reference (598d8ae6): c++/include/objects/seq/seq_id_handle.hpp:193-200
+/// The holder that NCBI's scope takes for an id that no Bioseq of a data source holds itself
+/// (`CDataSource_ScopeInfo::x_GetSeqMatch`), of `held`: the distinct handles that the id matches
+/// weakly and a Bioseq of the data source holds, each with its holder (`x_FindBestTSE` of that
+/// handle). The scope walks the handles in their order (`GetMatchingHandles`, a set by
+/// `CSeq_id_Handle::operator<`) and takes each one that the one it took before is not better than
+/// ([`better_handle`]), so a handle better than every other wins in any order. That order is
+/// [`mask_handle_order`] of the packed values, then the memory address, which no pure function
+/// knows: the handles of one packed value (every unpacked one) are walked in each of their orders,
+/// and `None` where two orders end at two holders (`gb|X.1|` and `tpg|X.2|`, two trees). The one
+/// owner of this choice: the archive's listed record (`report::db_subject::archive_listed`) and
+/// blast_formatter's `-subject` Bioseqs and loaded database sequences (line DBID item s7wk-a11).
+pub(crate) fn weak_match_choice<T: Copy + PartialEq>(held: &[(&ParsedSeqId, T)]) -> Option<T> {
+    use super::mask_handle::{mask_handle_order, mask_handle_packed};
+    let better = |a: usize, b: usize| better_handle(held[a].0, held[b].0);
+    let mut order: Vec<(u64, usize)> = held
+        .iter()
+        .enumerate()
+        .map(|(at, (id, _))| (mask_handle_order(mask_handle_packed(id)), at))
+        .collect();
+    order.sort_unstable();
+    // The handles that the walk may have taken after the groups so far: within a group, of the
+    // handle taken before, the one it is better than every member of stays; else a member better
+    // than every other is taken (the one before is not better than it, as `better_handle` is
+    // transitive), else any member may be (a superset, which refuses at worst).
+    let mut taken: Vec<Option<usize>> = vec![None];
+    for group in order.chunk_by(|a, b| a.0 == b.0) {
+        let members = || group.iter().map(|&(_, at)| at);
+        let best = members().find(|&m| members().all(|o| o == m || better(m, o)));
+        let mut next = Vec::new();
+        for &before in &taken {
+            match (before, best) {
+                (Some(before), _) if members().all(|m| better(before, m)) => {
+                    next.push(Some(before))
+                }
+                (_, Some(best)) => next.push(Some(best)),
+                _ => next.extend(members().map(Some)),
+            }
+        }
+        next.sort_unstable();
+        next.dedup();
+        taken = next;
+    }
+    let mut holders = taken.into_iter().flatten().map(|at| held[at].1);
+    let first = holders.next()?;
+    holders.all(|holder| holder == first).then_some(first)
+}
+
 /// Adds to `keys` the keys of `id` that `weak_keys` gives for the ids that find it.
 pub(crate) fn kind_keys(id: &ParsedSeqId, keys: &mut impl Extend<u64>) {
     keys.extend(version_keys(id).map(|(own, _)| own));
@@ -468,8 +517,9 @@ pub(crate) const MATCH_FORMS_PDB: u8 = 0b11_1100;
 
 /// What [`ScopeIndex`] finds for an id: one Bioseq (its number), or several, alike (NCBI takes
 /// the better weak match, `IsBetter`, else the later handle, or throws its conflict of TSEs:
-/// `blast_formatter`'s loaded database sequences take NCBI's choice,
-/// `QueryLookups::loaded_sequence`; the other callers refuse them).
+/// `blast_formatter`'s loaded database sequences and `-subject` Bioseqs take NCBI's choice among
+/// weak matches, [`weak_match_choice`], `QueryLookups::loaded_sequence` and `subject_finds`; the
+/// other callers refuse them).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Finds {
     One(usize),

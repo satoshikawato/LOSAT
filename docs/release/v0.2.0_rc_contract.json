@@ -29,7 +29,7 @@
   },
   "certification_lineage": {
     "candidate_sha": "",
-    "candidate_sha_note": "must equal the commit every run of certification_set used (C); 40 lowercase hex digits when filled. Every GitHub run is dispatched on cert/<first 9 hex of C>, a branch whose head is C; the merge commit M of the promotion PR has C's tree (git diff --quiet C M), and R is M plus document-only commits on release/0.2",
+    "candidate_sha_note": "must equal the commit every run of certification_set used (C); 40 lowercase hex digits when filled. Every GitHub run is dispatched on cert/<first 9 hex of C>, a branch whose head is C; the merge commit M of the promotion PR has C's tree (git diff --quiet C M), and R is main's head after the release documents merge into main: M plus document-only commits",
     "runtime_input_paths": [
       "LOSAT/src",
       "LOSAT/Cargo.toml",
@@ -217,7 +217,7 @@
     {
       "id": "G",
       "title": "WASI threads and serial compatibility",
-      "cases": "native vs wasm32-wasip1-threads at 1, 2, 4, 8, 16 threads and serial wasm32-wasip1; psiblast's -subject rows (outfmt0_manifest.tsv) and -db rows (db_search_manifest, PSSM files under PD-LOSAT-PLATFORM-LIBM) on both WASI commands; reactor, fault, cap and thread-threshold checks; three consecutive green runs",
+      "cases": "native vs wasm32-wasip1-threads at 1, 2, 4, 8, 16 threads and serial wasm32-wasip1; psiblast's -subject rows (outfmt0_manifest.tsv) and -db rows (db_search_manifest, PSSM files included, byte for byte since #1344) on both WASI commands; reactor, fault, cap and thread-threshold checks; three consecutive green runs",
       "comparator": "mixed",
       "comparator_note": "NCBI executed (the workflow downloads and sha-verifies 2.17.0) + raw-byte equality",
       "tool": "wasm-threading.yml (candidate_sha=C, include_serial_compatibility=true) dispatched on cert/<9 hex of C>",
@@ -274,7 +274,7 @@
         "J"
       ],
       "claim": "certified",
-      "wording": "Supported: matches NCBI BLAST+ 2.17.0 on the release test set (blastn: megablast, blastn, dc-megablast, blastn-short; blastp: blastp, blastp-fast, blastp-short; blastx: blastx, blastx-fast; tblastn: tblastn, tblastn-fast; tblastx; psiblast; rpsblast; rpstblastn; and the tools makeblastdb, blastdbcmd, dustmasker, segmasker, convert2blastmask, blast_formatter, rpsbproc)"
+      "wording": "Supported: matches NCBI BLAST+ 2.17.0 on the release test set (every search program, task and tool that the set runs)"
     },
     {
       "platform": "Linux aarch64",
@@ -304,7 +304,7 @@
         "C"
       ],
       "claim": "certified",
-      "wording": "Supported: matches NCBI BLAST+ 2.17.0 on the release test set (43 cases compared with NCBI on the platform; every other case gives the same bytes as Linux x64)"
+      "wording": "Supported: matches NCBI BLAST+ 2.17.0 on the release test set (43 cases compared with NCBI on the platform; every other case gives the same bytes as Linux x64, apart from the last digit of a full-precision E value, PD-LOSAT-PLATFORM-LIBM)"
     },
     {
       "platform": "macOS x86_64",
@@ -314,7 +314,7 @@
         "C"
       ],
       "claim": "certified",
-      "wording": "Supported: matches NCBI BLAST+ 2.17.0 on the release test set (43 cases compared with NCBI on the platform; every other case gives the same bytes as Linux x64)"
+      "wording": "Supported: matches NCBI BLAST+ 2.17.0 on the release test set (43 cases compared with NCBI on the platform; every other case gives the same bytes as Linux x64, apart from the last digit of a full-precision E value, PD-LOSAT-PLATFORM-LIBM)"
     },
     {
       "platform": "WASI serial (wasm32-wasip1)",
@@ -324,7 +324,7 @@
         "G"
       ],
       "claim": "certified",
-      "wording": "Supported: matches NCBI BLAST+ 2.17.0 on the release test set (same bytes as the Linux x64 native binary on the Gate A set and the threading-regression set, except the last digit of a value in psiblast's ASN.1 PSSM, PD-LOSAT-PLATFORM-LIBM)"
+      "wording": "Supported: matches NCBI BLAST+ 2.17.0 on the release test set (same bytes as the Linux x64 native binary on the Gate A set and the threading-regression set)"
     },
     {
       "platform": "WASI threads (wasm32-wasip1-threads)",

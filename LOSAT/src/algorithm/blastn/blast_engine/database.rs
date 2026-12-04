@@ -38,7 +38,6 @@ use rayon::prelude::*;
 
 use crate::algorithm::blastn::coordination::SubjectMetadata;
 use crate::algorithm::blastn::hsp::{BlastnHitList, BlastnHspList, BlastnOutputFormat};
-pub(super) use crate::algorithm::common::database::PreliminaryReadError;
 use crate::algorithm::common::database::{self as shared, ParsedShown, ReportedHeader};
 use crate::blastinput::db_mask::{DbMaskOption, ResolvedMask};
 use crate::blastinput::fasta_reader::FastaRecord;

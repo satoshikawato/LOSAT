@@ -1,6 +1,8 @@
 use super::*;
 use crate::algorithm::blastn::hsp::{BlastnHsp, BlastnHspList};
 #[cfg(unix)]
+use crate::algorithm::common::database::PreliminaryReadError;
+#[cfg(unix)]
 use crate::cli::NativeError;
 
 /// No report as line RG item X7 sorts them (`reported_subjects`' `writers`).

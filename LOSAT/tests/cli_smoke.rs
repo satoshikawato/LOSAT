@@ -880,35 +880,164 @@ fn a_failed_write_of_a_blastp_pairwise_format_exits_as_ncbi() {
     }
 }
 
-/// A run of `words` whose standard output is `/dev/full`, or whose `-out` is (`to_out`).
+/// A report device whose writes fail (`on_failing_device`).
 #[cfg(target_os = "linux")]
-fn run_on_dev_full(words: &[String], to_out: bool) -> Output {
-    let mut command = clean_losat_command();
-    command.args(words);
-    if to_out {
-        command.args(["-out", "/dev/full"]);
-    } else {
-        command.stdout(
-            fs::OpenOptions::new()
-                .write(true)
-                .open("/dev/full")
-                .expect("open /dev/full"),
-        );
-    }
-    command.output().expect("run losat")
+#[derive(Clone, Copy, Debug)]
+enum FailingDevice {
+    /// `-out /dev/full`.
+    OutFull,
+    /// Standard output on `/dev/full`.
+    StdoutFull,
+    /// Standard output on a pipe whose reader closed it before the start.
+    StdoutClosed,
 }
 
-/// The end of a tool's run whose write failed (a full disk): status 6 and LOSAT's text of a
-/// failed write as the last line of the standard error, and no panic.
+/// `command` writing its report on `device`.
 #[cfg(target_os = "linux")]
-fn assert_failed_write_end(output: &Output, case: &str) {
+fn on_failing_device(command: &mut Command, device: FailingDevice) {
+    match device {
+        FailingDevice::OutFull => {
+            command.args(["-out", "/dev/full"]);
+        }
+        FailingDevice::StdoutFull => {
+            command.stdout(
+                fs::OpenOptions::new()
+                    .write(true)
+                    .open("/dev/full")
+                    .expect("open /dev/full"),
+            );
+        }
+        FailingDevice::StdoutClosed => {
+            let (reader, writer) = std::io::pipe().expect("make a pipe");
+            drop(reader);
+            command.stdout(writer);
+        }
+    }
+}
+
+/// The end of a run whose write of the report failed where NCBI's exit status is 0: LOSAT's run
+/// ends with "BLAST failed to write output", exit status 6 (Owner decision RGCUT-1, 2026-12-04,
+/// Q-RGCUT=A: a run that failed always ends non-zero), and nothing panics.
+#[cfg(target_os = "linux")]
+fn assert_failed_write_ends_with_6(output: &Output, context: &str) {
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert_eq!(output.status.code(), Some(6), "{case}: {stderr}");
+    assert_eq!(output.status.code(), Some(6), "{context}: {stderr}");
     assert!(
-        stderr.ends_with("BLAST failed to write output\n")
-            && stderr.matches("BLAST failed to write output").count() == 1
-            && !stderr.contains("panicked"),
-        "{case}: {stderr}"
+        stderr.ends_with("BLAST failed to write output\n"),
+        "{context}: {stderr}"
+    );
+    assert_eq!(
+        stderr.matches("BLAST failed to write output").count(),
+        1,
+        "{context}: {stderr}"
+    );
+    assert!(!stderr.contains("panicked"), "{context}: {stderr}");
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:313-316
+// NCBI reference (598d8ae6): c++/include/algo/blast/format/blast_format.hpp:415
+// A SAM report (outfmt 17) is written by `~CSAM_Formatter` after `~CBlastFormat` reset the stream's
+// exceptions: NCBI BLAST+ 2.17.0 does not report its failed write and exits 0 (rows
+// db.device.bn.outfull.17, db.device.bn.stdoutfull.17 and db.device.bn.stdoutclosed.17 of
+// tests/db_search_manifest/blastn.device.tsv, bn_17_out_full of tests/blast_formatter/streams.tsv);
+// LOSAT's search and blast_formatter end with exit status 6 on each failing device (RGCUT-1).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_failed_write_of_a_sam_report_ends_with_exit_status_6() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/blast_formatter/in");
+    for device in [
+        FailingDevice::OutFull,
+        FailingDevice::StdoutFull,
+        FailingDevice::StdoutClosed,
+    ] {
+        let mut search = clean_losat_command();
+        search.args(["blastn", "-outfmt", "17", "-query"]);
+        search
+            .arg(dir.join("q.fa"))
+            .arg("-subject")
+            .arg(dir.join("s.fa"));
+        search.current_dir(env!("CARGO_TARGET_TMPDIR"));
+        on_failing_device(&mut search, device);
+        let output = search.output().expect("run blastn");
+        assert_failed_write_ends_with_6(&output, &format!("blastn {device:?}"));
+        let mut formatter = clean_losat_command();
+        formatter.args(["blast_formatter", "-outfmt", "17", "-archive"]);
+        formatter.arg(dir.join("bn.asn"));
+        formatter.current_dir(env!("CARGO_TARGET_TMPDIR"));
+        on_failing_device(&mut formatter, device);
+        let output = formatter.output().expect("run blast_formatter");
+        assert_failed_write_ends_with_6(&output, &format!("blast_formatter {device:?}"));
+    }
+}
+
+// A SAM report in a file one byte short of its size (RLIMIT_FSIZE, SIGXFSZ ignored): the write
+// of its last bytes fails after `~CBlastFormat`; NCBI exits 0, LOSAT 6 (RGCUT-1).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_sam_report_one_byte_over_the_file_size_limit_ends_with_exit_status_6() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/blast_formatter/in");
+    let search = |out: &std::path::Path| {
+        let mut command = clean_losat_command();
+        command.args(["blastn", "-outfmt", "17", "-query"]);
+        command
+            .arg(dir.join("q.fa"))
+            .arg("-subject")
+            .arg(dir.join("s.fa"));
+        command.arg("-out").arg(out);
+        command
+    };
+    let whole = TempPath::new(temp_path("sam_fsize_whole", "sam"));
+    let output = search(&whole).output().expect("run blastn");
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let size = fs::metadata(&*whole).expect("the whole report").len();
+    assert!(size > 1, "{size}");
+    let short = TempPath::new(temp_path("sam_fsize_short", "sam"));
+    let plain = search(&short);
+    let mut command = Command::new("sh");
+    command
+        .arg("-c")
+        .arg(r#"trap '' XFSZ; l=$1; shift; exec prlimit --fsize="$l" -- "$@""#)
+        .arg("sh")
+        .arg((size - 1).to_string())
+        .arg(plain.get_program())
+        .args(plain.get_args());
+    for (variable, value) in plain.get_envs() {
+        match value {
+            Some(value) => command.env(variable, value),
+            None => command.env_remove(variable),
+        };
+    }
+    let output = command.output().expect("run blastn under the size limit");
+    assert_failed_write_ends_with_6(&output, &format!("fsize {}", size - 1));
+}
+
+// NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:317-324
+// An ASN.1 archive (outfmt 11) to `-out /dev/full` that the stream's buffer holds to the end: the
+// object stream's destructor posts 802.4 at its flush and NCBI's run goes on with a bad stream to
+// its end, exit status 0 (as blast_formatter's row bn_11_fsize_out_1000 of
+// tests/blast_formatter/streams.tsv); LOSAT's ends after the post with "BLAST failed to write
+// output", exit status 6 (RGCUT-1).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_failed_archive_write_ends_with_exit_status_6_after_its_post() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/blast_formatter/in");
+    let mut command = clean_losat_command();
+    command.args(["blastn", "-outfmt", "11", "-query"]);
+    command
+        .arg(dir.join("q.fa"))
+        .arg("-subject")
+        .arg(dir.join("s.fa"));
+    command.current_dir(env!("CARGO_TARGET_TMPDIR"));
+    on_failing_device(&mut command, FailingDevice::OutFull);
+    let output = command.output().expect("run blastn");
+    assert_failed_write_ends_with_6(&output, "blastn -outfmt 11");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let post = stderr
+        .find("(802.4)")
+        .expect("the post of the failed write");
+    assert!(
+        post < stderr.find("BLAST failed to write output").unwrap(),
+        "{stderr}"
     );
 }
 
@@ -917,8 +1046,9 @@ fn assert_failed_write_end(output: &Output, case: &str) {
 // status 0 and no text (dustmasker, segmasker, windowmasker, blastdbcmd, convert2blastmask, ws
 // 2026-12-04, line RG-T `T/rgt10/f2f3/result_dev.txt`). LOSAT's run goes on as NCBI's and ends
 // with "BLAST failed to write output", exit status 6 (line RG's RGCUT-1, Owner 2026-12-04
-// Q-RGCUT=A: a failed run never ends with exit status 0), to `-out /dev/full` and to a standard
-// output on `/dev/full`.
+// Q-RGCUT=A: a failed run never ends with exit status 0), to `-out /dev/full` to a standard
+// output on `/dev/full` and to a standard output whose pipe the reader closed first (Owner
+// 2026-12-04 16:38 Q-RGT-PIPE=A).
 #[cfg(target_os = "linux")]
 #[test]
 fn a_failed_write_of_a_tool_s_output_ends_with_status_6() {
@@ -981,9 +1111,16 @@ fn a_failed_write_of_a_tool_s_output_ends_with_status_6() {
         ],
     ];
     for words in &runs {
-        for to_out in [true, false] {
-            let output = run_on_dev_full(words, to_out);
-            assert_failed_write_end(&output, &format!("{words:?}, -out {to_out}"));
+        for device in [
+            FailingDevice::OutFull,
+            FailingDevice::StdoutFull,
+            FailingDevice::StdoutClosed,
+        ] {
+            let mut command = clean_losat_command();
+            command.args(words);
+            on_failing_device(&mut command, device);
+            let output = command.output().expect("run losat");
+            assert_failed_write_ends_with_6(&output, &format!("{words:?}, {device:?}"));
         }
     }
 }
@@ -1029,7 +1166,7 @@ fn a_failed_write_of_a_tool_s_file_or_log_ends_with_status_6() {
             .args(words)
             .output()
             .expect("run blastdb_aliastool");
-        assert_failed_write_end(&output, case);
+        assert_failed_write_ends_with_6(&output, case);
     }
 }
 
@@ -1091,19 +1228,114 @@ fn a_version_or_help_that_cannot_be_written_ends_with_status_6() {
         shims.to_string_lossy().into_owned(),
     ]);
     for words in &runs {
-        let output = run_on_dev_full(words, false);
-        assert_failed_write_end(&output, &format!("{words:?} on /dev/full"));
-        let (reader, writer) = std::io::pipe().expect("a pipe");
-        drop(reader);
-        let output = clean_losat_command()
-            .args(words)
-            .stdout(writer)
-            .output()
-            .expect("run losat");
-        assert_failed_write_end(&output, &format!("{words:?} on a closed pipe"));
+        for device in [FailingDevice::StdoutFull, FailingDevice::StdoutClosed] {
+            let mut command = clean_losat_command();
+            command.args(words);
+            on_failing_device(&mut command, device);
+            let output = command.output().expect("run losat");
+            assert_failed_write_ends_with_6(&output, &format!("{words:?}, {device:?}"));
+        }
     }
     // The shims are made before their names are written.
     assert!(shims.join("blastn").exists());
+}
+
+// blastdbcheck's report, on the standard output or in the file of `-logfile`: a failed write of it
+// (`/dev/full`) and a standard output whose pipe the reader closed first end the run with "BLAST
+// failed to write output", exit status 6 (RGCUT-1, Owner 2026-12-04 Q-RGCUT=A, and Q-RGT-PIPE=A,
+// 2026-12-04 16:38); before, both ended with exit status 0. The same run to a file is the control.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_failed_write_of_blastdbcheck_s_report_ends_with_status_6() {
+    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let work = TempPath::keep_on_failure(temp_path("blastdbcheck_report", "d"));
+    fs::create_dir_all(work.path()).expect("make the work directory");
+    for name in ["taxdb.bti", "taxdb.btd"] {
+        fs::copy(
+            fixtures.join("blastdbcheck/files/tax/good").join(name),
+            work.path().join(name),
+        )
+        .expect("copy the taxonomy database");
+    }
+    let database = fixtures.join("blastdb_aliastool/in/p5");
+    let run = |words: &[&str], device: Option<FailingDevice>| {
+        let mut command = clean_losat_command();
+        command
+            .current_dir(work.path())
+            .env("HOME", work.path())
+            .env("NCBI_CONFIG_PATH", work.path())
+            .env_remove("BLASTDB")
+            .args(["blastdbcheck", "-db"])
+            .arg(&database)
+            .args(words);
+        if let Some(device) = device {
+            on_failing_device(&mut command, device);
+        }
+        command.output().expect("run blastdbcheck")
+    };
+    let control_log = work.path().join("control.log");
+    let control = run(&["-logfile", &control_log.to_string_lossy()], None);
+    assert_eq!(control.status.code(), Some(0), "{control:?}");
+    assert!(control.stderr.is_empty(), "{control:?}");
+    assert!(
+        fs::metadata(&control_log).is_ok_and(|log| log.len() > 0),
+        "the control's log"
+    );
+    let control = run(&[], None);
+    assert_eq!(control.status.code(), Some(0), "{control:?}");
+    assert!(!control.stdout.is_empty(), "{control:?}");
+    for (case, device) in [
+        ("standard output /dev/full", FailingDevice::StdoutFull),
+        ("closed standard output", FailingDevice::StdoutClosed),
+    ] {
+        assert_failed_write_ends_with_6(&run(&[], Some(device)), case);
+    }
+    let logfile = run(&["-logfile", "/dev/full"], None);
+    assert_failed_write_ends_with_6(&logfile, "-logfile /dev/full");
+}
+
+// blast_formatter's `-logfile` (its posts, here the warning of `-max_target_seqs 1`): a failed write
+// of it and a `-logfile` whose pipe the reader closed first end the run with "BLAST failed to
+// write output", exit status 6 (RGCUT-1, Owner 2026-12-04 Q-RGCUT=A; later than exception 5's
+// Q-T8b-N2=A of 2026-11-28); before, both ended with exit status 0. A log in a file is the
+// control, and a run that posts nothing to a failing log ends with 0 as before.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_failed_write_of_blast_formatter_s_logfile_ends_with_status_6() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/blast_formatter/in");
+    let report = TempPath::new(temp_path("bf_logfile_report", "asn"));
+    let log = TempPath::new(temp_path("bf_logfile_control", "log"));
+    let run = |words: &[&str], logfile: &str, closed_stdout: bool| {
+        let mut command = clean_losat_command();
+        command
+            .args(["blast_formatter", "-outfmt", "11", "-archive"])
+            .arg(dir.join("bn.asn"))
+            .arg("-out")
+            .arg(report.path())
+            .args(words)
+            .args(["-logfile", logfile])
+            .current_dir(env!("CARGO_TARGET_TMPDIR"));
+        if closed_stdout {
+            let (reader, writer) = std::io::pipe().expect("make a pipe");
+            drop(reader);
+            command.stdout(writer);
+        }
+        command.output().expect("run blast_formatter")
+    };
+    let warning = ["-max_target_seqs", "1"];
+    let control = run(&warning, &log.to_string_lossy(), false);
+    assert_eq!(control.status.code(), Some(0), "{control:?}");
+    assert!(
+        fs::read_to_string(&*log).is_ok_and(|text| text.contains("recommended")),
+        "the control's log holds the warning"
+    );
+    let full = run(&warning, "/dev/full", false);
+    assert_failed_write_ends_with_6(&full, "-logfile /dev/full");
+    let closed = run(&warning, "/dev/stdout", true);
+    assert_failed_write_ends_with_6(&closed, "-logfile on a closed standard output");
+    let quiet = run(&[], "/dev/full", false);
+    assert_eq!(quiet.status.code(), Some(0), "no post: {quiet:?}");
+    assert!(quiet.stderr.is_empty(), "no post: {quiet:?}");
 }
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6695-6696
@@ -1111,11 +1343,12 @@ fn a_version_or_help_that_cannot_be_written_ends_with_status_6() {
 // with standard error on `/dev/full` too, `cerr` is bad before the report fails, and a bad
 // `cerr`'s post flushes no tie, so the failure ends as on a file (NCBI BLAST+ 2.17.0 blastn,
 // line RG item T8b, `T/t8b/tools/search_cerr.py`: exit status 0 for outfmt 8, 9, 11 and 12, 6
-// for outfmt 15 and 16); with a standard error that takes the warning the post's tie throws
-// (`std::terminate`, SIGABRT) in each of them.
+// for outfmt 15 and 16; LOSAT ends with exit status 6 in each, Owner decision RGCUT-1,
+// 2026-12-04, Q-RGCUT=A: a run that failed always ends non-zero); with a standard error that
+// takes the warning the post's tie throws (`std::terminate`, SIGABRT) in each of them.
 #[cfg(target_os = "linux")]
 #[test]
-fn a_failed_standard_output_after_a_failed_standard_error_ends_as_ncbi() {
+fn a_failed_standard_output_after_a_failed_standard_error_ends_non_zero() {
     use std::os::unix::process::ExitStatusExt;
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/blast_formatter/in");
     let full = || {
@@ -1124,14 +1357,7 @@ fn a_failed_standard_output_after_a_failed_standard_error_ends_as_ncbi() {
             .open("/dev/full")
             .expect("open /dev/full")
     };
-    for (outfmt, status) in [
-        ("8", 0),
-        ("9", 0),
-        ("11", 0),
-        ("12", 0),
-        ("15", 6),
-        ("16", 6),
-    ] {
+    for outfmt in ["8", "9", "11", "12", "15", "16"] {
         for bad_stderr in [true, false] {
             let mut command = clean_losat_command();
             command.args([
@@ -1155,7 +1381,7 @@ fn a_failed_standard_output_after_a_failed_standard_error_ends_as_ncbi() {
             let output = command.output().expect("run blastn");
             let got = (output.status.code(), output.status.signal());
             let want = if bad_stderr {
-                (Some(status), None)
+                (Some(6), None)
             } else {
                 (None, Some(6))
             };

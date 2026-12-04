@@ -2814,9 +2814,9 @@ fn blast_formatter_matches_library_for_subject_and_db_archives() {
     );
     let bn = format!("{bf_dir}/in/bn.asn");
     let batch = format!("{bf_dir}/in/batch.asn");
-    // A BLASTX archive: the structured formats (5, 13 to 16) of a translated search stay refused
-    // until PR 5c of line RG-F3, so this row keeps asserting a refusal after PRs 4c and 5b.
-    let bx = format!("{bf_dir}/in/bx.asn");
+    // An archive of queries given as locations (NCBI BLAST+ reads them from its servers): the
+    // structured formats (5, 13 to 16) refuse it.
+    let located = format!("{bf_dir}/in/pdq_acc.asn");
 
     for (label, words) in [
         (
@@ -2848,8 +2848,8 @@ fn blast_formatter_matches_library_for_subject_and_db_archives() {
         ("version", vec!["-version"]),
         ("rid refusal", vec!["-rid", "ABCDEFGH01R"]),
         (
-            "structured outfmt 5 of a translated search",
-            vec!["-archive", &bx, "-outfmt", "5"],
+            "structured outfmt 5 of queries given as locations",
+            vec!["-archive", &located, "-outfmt", "5"],
         ),
         (
             "missing archive",

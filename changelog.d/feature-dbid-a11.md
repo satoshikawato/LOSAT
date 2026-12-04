@@ -9,6 +9,9 @@
   (exit status 1). Still refused by name: the archive where NCBI's choice among such records is not decided by
   their ids (versions of one accession under two types of two id families, such as `gb|X.1|` and `tpg|X.2|`, before
   `gb|X|`, or two accessions of one name with equal versions before the name alone).
+- LOSAT Web reads such subject records as the command line does: only for a run that writes the archive. A run that
+  writes a search strategy (`-export_search_strategy`) without the archive refuses them by name, as there NCBI
+  BLAST+'s pairwise report and XML (`-outfmt 0` and `5`) list only the first of them.
 - `blast_formatter` on NCBI's archives of such searches (one record listed in another's place, or an accession
   without a version listed as the record of its highest version) now gives NCBI's output: a subject id finds the
   record NCBI's scope chooses. LOSAT refused these archives (exit status 1).

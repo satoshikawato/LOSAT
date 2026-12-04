@@ -435,6 +435,7 @@ impl TblastnArgs {
             // (`before_prolog`).
             let config = ReaderConfig::subject("TBLASTN", false, settings.data_loaders)
                 .with_defline(archive.is_some() || args.strategy.is_some())
+                .with_archive(archive.is_some())
                 .with_parse_deflines(args.parse_deflines);
             // EXPERIMENT (LOSAT_X_TBNSTORE): each record's letters packed as it is read
             // (`x_read_subject_stores`), with a subject range after the record is cut to its
@@ -587,7 +588,10 @@ impl TblastnArgs {
                 }
             }
         }
-        result
+        // The run's end: a failed write of the report that the run went on after (SAM's records,
+        // outfmt 11's 802.4 post, a write NCBI makes unchecked) ends it with exit status 6
+        // (`ReportStream::end`; Owner decision RGCUT-1, 2026-12-04, Q-RGCUT=A).
+        stream.end(result)
     }
 }
 

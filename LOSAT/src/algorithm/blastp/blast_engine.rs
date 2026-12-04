@@ -4995,6 +4995,7 @@ pub fn run(
             &settings,
             &mut *diagnostics,
             archive.is_some() || args.strategy.is_some(),
+            archive.is_some(),
         ) {
             Ok(subjects) => subjects,
             Err(error) => {
@@ -5105,7 +5106,10 @@ pub fn run(
             }
         }
     }
-    result
+    // The run's end: a failed write of the report that the run went on after (SAM's records,
+    // outfmt 11's 802.4 post, a write NCBI makes unchecked) ends it with exit status 6
+    // (`ReportStream::end`; Owner decision RGCUT-1, 2026-12-04, Q-RGCUT=A).
+    stream.end(result)
 }
 
 /// The error archive of a run that stopped in `Run` with `error` before its search wrote
@@ -5155,12 +5159,13 @@ fn open_out_file(args: &BlastpArgs) -> Result<Option<std::fs::File>> {
 /// The subjects of the command line's `-subject`, read where NCBI's handler of the
 /// database arguments reads them (`run`). `diagnostics` takes the reader's messages;
 /// `keep_deflines` is whether the BLAST archive or the search strategy is written (they need the
-/// deflines).
+/// deflines), `writes_archive` whether the archive is (`ReaderConfig::with_archive`).
 fn read_cli_subjects(
     args: &BlastpArgs,
     settings: &crate::blastinput::ncbi_environment::ApplicationSettings,
     diagnostics: &mut (dyn Write + Send),
     keep_deflines: bool,
+    writes_archive: bool,
 ) -> Result<SubjectSet<'static>> {
     use crate::blastinput::app;
     use crate::blastinput::fasta_reader::{read_subjects, FastaInputSource, ReaderConfig};
@@ -5196,6 +5201,7 @@ fn read_cli_subjects(
         subject_file,
         ReaderConfig::subject(args.app.name(), true, settings.data_loaders)
             .with_defline(keep_deflines)
+            .with_archive(writes_archive)
             .with_parse_deflines(args.parse_deflines),
     );
     subject_source.set_id_scope(args.id_scope.clone());

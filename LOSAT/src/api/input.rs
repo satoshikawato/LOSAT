@@ -73,15 +73,35 @@ impl<'a> QueryFile<'a> {
     }
 }
 
+/// The files of a search that show its input records as its reader gives them: the BLAST archive
+/// (outfmt 11) and the search strategy (`-export_search_strategy`). The command line's reader keeps
+/// the deflines for either (`ReaderConfig::with_defline`), and only the archive's list of the
+/// `-subject` records answers two records of one weak id family (`ReaderConfig::with_archive`):
+/// a run that writes the strategy alone reads as the command line's reader of that run does.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RecordFiles {
+    /// The search writes the BLAST archive (outfmt 11).
+    pub archive: bool,
+    /// The search writes a search strategy file (`-export_search_strategy`).
+    pub strategy: bool,
+}
+
+impl RecordFiles {
+    /// Whether the reader keeps the deflines: the search writes the archive or the strategy.
+    pub fn keeps_deflines(self) -> bool {
+        self.archive || self.strategy
+    }
+}
+
 /// The reader configuration of the command line for the input of `role`: the program's flags,
 /// and NCBI's data loaders on (the command line without `.ncbirc` or `DATA_LOADERS`) or as the
 /// application's settings give them (`data_loaders`, `ApplicationSettings::data_loaders`).
-/// `writes_archive` is whether the search writes the BLAST archive (outfmt 11), or `None` where its
+/// `files` is what the search writes of the records ([`RecordFiles`]), or `None` where its
 /// formats are not known yet (`read_inputs`).
 fn reader_config(
     program: Program,
     role: Role,
-    writes_archive: Option<bool>,
+    files: Option<RecordFiles>,
     data_loaders: bool,
 ) -> ReaderConfig {
     let name = program.reader_name();
@@ -90,13 +110,15 @@ fn reader_config(
         Role::Query => ReaderConfig::query(name, protein, data_loaders),
         Role::Subject => ReaderConfig::subject(name, protein, data_loaders),
     };
-    match writes_archive {
+    match files {
         // The archive (outfmt 11) shows each record's defline as it is written, and the formats of
         // the searches of the records are not known here (`check_archive_inputs`).
         None => config.with_defline(true).with_archive_unknown(),
-        // The command line's reader, which keeps the deflines for the archive and refuses as it
-        // reads what the archive cannot write (`refuse_range_in_archive`).
-        Some(writes) => config.with_defline(writes),
+        // The command line's reader, which keeps the deflines for the archive and the strategy and
+        // refuses as it reads what the archive cannot write (`refuse_range_in_archive`).
+        Some(files) => config
+            .with_defline(files.keeps_deflines())
+            .with_archive(files.archive),
     }
 }
 
@@ -470,10 +492,11 @@ fn strand_of(command: &Commands) -> Option<&str> {
 /// The query and subject FASTA bytes of a search of `program` with the parsed arguments `command`
 /// (the command line's, of that program), read as the command line reads its `-query` and
 /// `-subject` files: the reader of `read_fasta`, with `-parse_deflines` the ids of the deflines,
-/// read in one scope of ids, the subjects first, and the query's `-strand`. `writes_archive` is
-/// whether the search writes the BLAST archive (outfmt 11), whose Bioseqs show the deflines as
-/// read: the reader keeps them then, and refuses an id with a range as it reads it, as the command
-/// line's reader does (`refuse_range_in_archive`). `None` where the formats are not known yet
+/// read in one scope of ids, the subjects first, and the query's `-strand`. `files` is whether the
+/// search writes the BLAST archive (outfmt 11) or a search strategy ([`RecordFiles`]), whose
+/// Bioseqs show the deflines as read: the reader keeps them then, and refuses an id with a range as
+/// it reads it, as the command line's reader does (`refuse_range_in_archive`); two subject records
+/// of one weak id family are read for the archive alone. `None` where the formats are not known yet
 /// (`read_inputs`): every defline is kept, and the search refuses such a record when it writes the
 /// archive (`check_archive_inputs`). `data_loaders` is whether NCBI's data loaders are on
 /// (`ApplicationSettings::data_loaders` of the search's start; the library reads with them on,
@@ -486,7 +509,7 @@ fn strand_of(command: &Commands) -> Option<&str> {
 pub fn read_search_inputs(
     program: Program,
     command: &Commands,
-    writes_archive: Option<bool>,
+    files: Option<RecordFiles>,
     data_loaders: bool,
     query: &[u8],
     subject: &[u8],
@@ -494,8 +517,8 @@ pub fn read_search_inputs(
     let parse_deflines = parse_deflines_of(command);
     let scope = parse_deflines.then(Default::default);
     let source = |role: Role, bytes| {
-        let config = reader_config(program, role, writes_archive, data_loaders)
-            .with_parse_deflines(parse_deflines);
+        let config =
+            reader_config(program, role, files, data_loaders).with_parse_deflines(parse_deflines);
         let config = match strand_of(command) {
             Some(strand) if role == Role::Query => config.with_strand(strand),
             _ => config,

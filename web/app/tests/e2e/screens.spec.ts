@@ -262,7 +262,8 @@ for (const size of SIZES) {
     await expect(canvas).toHaveAttribute('data-segments', '2');
     await expect(canvas).toHaveAttribute('data-selected', /^0:\d+$/);
     await shoot(page, browserName, size.name, '08-results-dotplot');
-    await page.getByTestId('results-dotplot').scrollIntoViewIfNeeded();
+    // The section from its heading, so the shot holds the plot's top and not only its lower half.
+    await page.getByTestId('results-dotplot').evaluate((element) => element.scrollIntoView({ block: 'start' }));
     await shoot(page, browserName, size.name, '37-results-hits-dotplot-viewport', false);
 
     // An HSP that outfmt 0 does not show: the last subject of run 2, in the engine's order.

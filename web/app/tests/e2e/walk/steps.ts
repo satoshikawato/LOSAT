@@ -28,7 +28,7 @@ import { uploadableName } from '../support/artifact-names';
 import { axeViolations } from '../support/axe';
 import { NATIVE } from '../support/native';
 import { navigate, reload } from '../support/navigate';
-import { described, storedOutputs } from '../support/search';
+import { described, showDotPlot, storedOutputs } from '../support/search';
 import { alphabetOf, pickFor, type FixtureLibrary } from './fixtures';
 import {
   emptyModel,
@@ -1160,6 +1160,11 @@ const view: StepBody = async (walker, draws) => {
       const button = sorts.nth(draws.index(count));
       note += ` ${await button.getAttribute('data-testid')}`;
       await button.click();
+    }
+    // The Dot Plot mounts only as its section comes into view; sometimes bring it there.
+    if ((await page.getByTestId('results-dotplot').count()) > 0 && draws.next() < 0.3) {
+      await showDotPlot(page);
+      note += ' dotplot';
     }
   }
   return note;

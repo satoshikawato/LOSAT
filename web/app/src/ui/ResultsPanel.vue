@@ -77,8 +77,8 @@ const heading = ref<HTMLElement>();
 const alignments = ref<InstanceType<typeof AlignmentsView>>();
 const dotPlotSection = ref<HTMLElement | null>(null);
 /**
- * DotPlot and its HspTable mount only when the Dot Plot section comes within about one viewport of
- * view, and stay mounted for the run so initial Hits paint costs nothing extra on large runs.
+ * DotPlot and its HspTable mount only when the Dot Plot section comes within 300 px of the window,
+ * and stay mounted for the run so initial Hits paint costs nothing extra on large runs.
  */
 const dotPlotMounted = ref(false);
 let dotPlotObserver: IntersectionObserver | undefined;

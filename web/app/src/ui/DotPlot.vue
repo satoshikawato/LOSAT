@@ -622,24 +622,23 @@ const canvasTop = (): number | undefined => (inView ? topOf(base.value) : undefi
  */
 function choose(select: () => void): void {
   void keepInPlace(canvasTop, select);
-  const detail = props.state.detail;
+  // The store's state, not the props: they follow once the page updates.
+  const detail = props.results.state.get().detail;
   reading = detail?.state === 'loading' ? detail.id : undefined;
 }
-// Before the page is updated (the watcher's default flush), so that the canvas is measured where it was.
-watch(
-  () => props.state.detail,
-  (detail) => {
-    const id = reading;
-    if (id === undefined) return;
-    if (detail === undefined || !sameHsp(detail.id, id)) {
-      reading = undefined;
-      return;
-    }
-    if (detail.state === 'loading') return;
+// The store says that the alignment has been read before Vue updates the page: a watcher of the props would run after
+// the Alignments above the plot were updated, and measure the canvas where they had moved it.
+const stopReading = props.results.state.subscribe(({ detail }) => {
+  const id = reading;
+  if (id === undefined) return;
+  if (detail === undefined || !sameHsp(detail.id, id)) {
     reading = undefined;
-    void keepInPlace(canvasTop, () => undefined);
-  },
-);
+    return;
+  }
+  if (detail.state === 'loading') return;
+  reading = undefined;
+  void keepInPlace(canvasTop, () => undefined);
+});
 
 function step(offset: number): void {
   const list = hsps.value;
@@ -815,6 +814,7 @@ onMounted(() => {
 });
 onUnmounted(() => {
   mounted = false;
+  stopReading();
   observer?.disconnect();
   viewObserver?.disconnect();
   base.value?.removeEventListener('wheel', onWheel);

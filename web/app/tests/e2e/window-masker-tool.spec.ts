@@ -355,8 +355,9 @@ test('WindowMasker tab: stages, -xmlhelp option filtering, -out default, BLASTN 
   await expect(page.getByTestId('param-window_masker_db-make-counts')).toBeVisible();
   await page.getByTestId('param-window_masker_db-make-counts').click();
 
-  // Lands on WindowMasker tab, Make counts stage, with -xmlhelp loaded.
+  // Lands on WindowMasker tab, Make counts stage, with -xmlhelp loaded; the focus is on the tab, not on the hidden button.
   await expectWmTabSelected(page);
+  await expect(page.getByTestId('tab-windowmasker')).toBeFocused();
   await expectWmReady(page);
   await expect(page.getByTestId('wm-stage-mk_counts')).toBeChecked();
 

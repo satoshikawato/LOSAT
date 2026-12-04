@@ -165,12 +165,21 @@ async function showSearch(): Promise<void> {
   mainTabs.value?.focus();
 }
 
+/**
+ * A jump to a tool from another tab shows the tool's form from its top, with the focus on its tab in the Tools row:
+ * the button that was pressed is hidden now, and Tab goes on from the tool's tab into its form.
+ */
+async function toolFromTop(): Promise<void> {
+  await nextTick();
+  window.scrollTo(0, 0);
+  toolTabs.value?.focus({ preventScroll: true });
+}
+
 /** "Make counts…" in BLASTN's repeats row: switches to WindowMasker on Make counts. */
 async function showMakeCounts(): Promise<void> {
   props.toolDraft.setStage('mk_counts');
   tab.value = 'windowmasker';
-  await nextTick();
-  window.scrollTo(0, 0);
+  await toolFromTop();
 }
 
 /** "Use in BLASTN" on a counts output: selects the file in BLASTN's repeats row and focuses it (DESIGN §3). */
@@ -193,16 +202,14 @@ async function useTaxidInBlastn(taxid: number): Promise<void> {
 async function maskWithCounts(entry: SessionCountsEntry): Promise<void> {
   props.toolDraft.useCountsForMask(entry.runId, entry.runNumber, entry.key, entry.name, entry.size);
   tab.value = 'windowmasker';
-  await nextTick();
-  window.scrollTo(0, 0);
+  await toolFromTop();
 }
 
 /** "Format archive…" on a completed `-outfmt 11` search output: opens it in Format Archive. */
 async function formatArchiveFromRun(entry: SessionArchiveEntry): Promise<void> {
   props.blastFormatterDraft.useSessionArchive(entry);
   tab.value = 'blast_formatter';
-  await nextTick();
-  window.scrollTo(0, 0);
+  await toolFromTop();
 }
 
 /**
@@ -231,8 +238,7 @@ async function useAsMaskData(data: MaskDataHandover): Promise<void> {
   props.makeblastdbDraft.addMaskData(data.file, data.name, data.origin);
   makeblastdbPanel.value?.showMessagesAtTop();
   tab.value = 'makeblastdb';
-  await nextTick();
-  window.scrollTo(0, 0);
+  await toolFromTop();
 }
 
 /**

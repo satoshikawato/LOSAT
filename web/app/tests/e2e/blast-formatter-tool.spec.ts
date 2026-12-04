@@ -344,6 +344,7 @@ test('real engine: Format Archive matches native losat blast_formatter byte-for-
   // Click "Format archive…" -> opens Format Archive tab with session archive preselected.
   await page.getByTestId('format-archive-action').click();
   await expectBfPanelVisible(page);
+  await expect(page.getByTestId('tab-blast-formatter')).toBeFocused();
   await expect(page.getByTestId('bf-source-session')).toBeChecked();
   // Clear the -out of step 2 so that the session archive is formatted to the standard output in outfmt 8.
   await page.getByTestId('bf-out').fill('');

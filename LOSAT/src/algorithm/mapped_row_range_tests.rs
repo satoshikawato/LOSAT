@@ -9,7 +9,11 @@
 
 use crate::common::GapEditOp::{self, Del, Ins, Sub};
 
-const ROW_SEQIDS_MSG: &str = "CSeq_align::GetSeqRange(): Row seqids not consistent.";
+const ROW_SEQIDS_MSG: &str =
+    "CSeq_align::GetSeqRange(): Row seqids not consistent. Cannot determine range.";
+/// [`ROW_SEQIDS_MSG`] as the CLI writes it (a post or the error that ends the run), in LOSAT's
+/// words (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 12).
+const ROW_SEQIDS_POST: &str = "Seq-align range: Row seqids not consistent. Cannot determine range.";
 
 enum Expected {
     /// Report succeeds (exit 0) and writes the HSP / row with no exception.
@@ -31,6 +35,7 @@ enum Format {
 
 #[test]
 fn blastx_and_tblastn_subject_writers_handle_mapped_leading_gaps_identically() {
+    assert_eq!(crate::wording::losat_text(ROW_SEQIDS_MSG), ROW_SEQIDS_POST);
     let cases: &[(&str, Vec<GapEditOp>, Format, Expected)] = &[
         // `[Del(2), Ins(1), Sub(10)]` -> mapped `[Ins(1), Sub(10)]`: subject starts with gap.
         // XML (5 & 16) calls GetSeqStart(0) then GetSeqStart(1) -> caught exception, exit 0.
@@ -151,7 +156,7 @@ fn blastx_and_tblastn_subject_writers_handle_mapped_leading_gaps_identically() {
                         "{ctx}: XML must return exit 0, got {error:?}"
                     );
                     assert!(
-                        stderr.contains(ROW_SEQIDS_MSG),
+                        stderr.contains(ROW_SEQIDS_POST),
                         "{ctx}: missing caught exception in stderr {stderr:?}"
                     );
                     assert!(
@@ -182,7 +187,7 @@ fn blastx_and_tblastn_subject_writers_handle_mapped_leading_gaps_identically() {
                     assert_eq!(native.exit, 255, "{ctx}: expected exit 255");
                     let msg = String::from_utf8_lossy(&native.message);
                     assert!(
-                        msg.contains(ROW_SEQIDS_MSG),
+                        msg.contains(ROW_SEQIDS_POST),
                         "{ctx}: unexpected error message {msg:?}"
                     );
                     assert!(

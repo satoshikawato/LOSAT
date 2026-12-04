@@ -25,11 +25,11 @@ fn ids_of_no_words_are_skipped_with_ncbis_error() {
         let empty = set.insert(id.as_bytes()).unwrap_err();
         assert_eq!(empty.id, id.as_bytes());
         // NCBI BLAST+ 2.17.0 posts this error before it crashes (probes b3 ids_gt_mask and
-        // ids_pipe_mask of line NP M5, 2026-11-20; fixture rows e_* of tests/windowmasker).
+        // ids_pipe_mask of line NP M5, 2026-11-20; fixture rows e_* of tests/windowmasker),
+        // here in LOSAT's words.
         assert_eq!(
             empty.post(),
-            format!("CWinMaskConfig::CIdSet_TextMatch::insert(): bad id: {id}: ignoring")
-                .as_bytes()
+            format!("Id list: bad id: {id}: ignoring").as_bytes()
         );
     }
     assert!(set.is_empty());
@@ -248,16 +248,16 @@ fn an_id_that_cseq_id_cannot_read_is_posted_with_ncbi_s_report() {
     );
     assert_eq!(
         cannot_read(b"gb|", &error),
-        b"CWinMaskConfig::FillIdList(): can't understand id: gb|: Malformatted ID gb|\n: ignoring"
+        b"Id list: can't understand id: gb|: Malformatted ID gb|\n: ignoring"
     );
     let error = parse(b"caf\xe9\r").unwrap_err();
     assert_eq!(
         cannot_read(b"caf\xe9\r", &error),
-        b"CWinMaskConfig::FillIdList(): can't understand id: caf\xe9\r: Malformatted ID caf\xe9\n: ignoring"
+        b"Id list: can't understand id: caf\xe9\r: Malformatted ID caf\xe9\n: ignoring"
     );
     let error = parse(b"").unwrap_err();
     assert_eq!(
         cannot_read(b"", &error),
-        b"CWinMaskConfig::FillIdList(): can't understand id: : Empty bare accession supplied\n: ignoring"
+        b"Id list: can't understand id: : Empty bare accession supplied\n: ignoring"
     );
 }

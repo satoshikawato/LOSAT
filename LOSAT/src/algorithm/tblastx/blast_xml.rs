@@ -464,6 +464,9 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
                             hit.s_start.max(hit.s_end) as i32,
                         );
                         let plus = hit.query_frame > 0;
+                        // The HSP's frame is read in its own record: a later record of a
+                        // joined `Hit` keeps its length (the `Hit`'s is the first record's).
+                        let own_record_length = subjects.length(hit.s_idx as usize);
                         hsps.hsp(&XmlHsp {
                             score: hit.raw_score,
                             bit_score: hit.bit_score,
@@ -482,7 +485,7 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
                                 hsp.subject_frame > 0,
                                 hit_from,
                                 hit_to,
-                                subject_record_length,
+                                own_record_length,
                             ),
                             qrow: &query_row,
                             srow: &subject_row,

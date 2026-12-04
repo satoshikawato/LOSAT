@@ -276,7 +276,7 @@ pub(crate) fn write_blastn_xml<W: StructuredXml>(
                 return Ok(());
             };
             let lists = &hit_list.hsplist_array[..];
-            // A copy of one record that follows another is shown in its `Hit`.
+            // A subject that follows another whose `Hit` shows it (`XmlSubjects::joins`).
             let ranges = hit_ranges(
                 lists,
                 |hsp_list| hsp_list.hsps.first().map(|hsp| hsp.s_idx as usize),

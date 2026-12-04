@@ -3328,6 +3328,66 @@ fn the_rows_read_each_residue_by_the_operations() {
     );
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:116-121 (cited above
+// `restore_displayed_o`): a row reads the letters of its own residues' positions alone, so an O
+// elsewhere in the sequence changes none of its columns, and the test of the row's letters
+// (`ShownLetters::within`) shows each row as the test of the whole sequence did.
+#[test]
+fn the_rows_test_only_the_letters_they_read() {
+    // Subject side: an O outside the row's residues (positions 1..4 of `OKVAO`) leaves the row.
+    let subject = ShownLetters::Ascii(b"OKVAO");
+    assert!(subject.shows_other_letters() && !subject.within(1, 4).shows_other_letters());
+    let hit = row_hit((1, 3), (2, 4), None);
+    let shown = restore_displayed_o(Some("KVA".to_string()), subject, &hit, RowSide::Subject);
+    assert_eq!(shown.as_deref(), Some("KVA"));
+    // An O (or o) inside them is shown where the search read X.
+    for letters in [&b"AKOVA"[..], b"AKoVA"] {
+        let subject = ShownLetters::Ascii(letters);
+        assert!(subject.within(1, 4).shows_other_letters());
+        let shown = restore_displayed_o(Some("KXV".to_string()), subject, &hit, RowSide::Subject);
+        assert_eq!(shown.as_deref(), Some("KOV"));
+    }
+    // A database subject's stored residues: an O past the row's residues leaves it.
+    let residues = [1, 10, 19, STORED_O];
+    let stored = ShownLetters::Stored(&residues);
+    assert!(stored.has_o() && !stored.within(0, 3).has_o());
+    let hit = row_hit((1, 3), (1, 3), None);
+    let shown = restore_displayed_o(Some("AKV".to_string()), stored, &hit, RowSide::Subject);
+    assert_eq!(shown.as_deref(), Some("AKV"));
+    // Query side, with a gap: the query reads two residues (`A`, `K`), so its O at position 2 is
+    // outside its row; the subject reads three, its O in the deletion's column.
+    let ops = vec![GapEditOp::Sub(1), GapEditOp::Del(1), GapEditOp::Sub(1)];
+    let hit = row_hit((1, 2), (1, 3), Some(ops));
+    let query = ShownLetters::query(b"AKO", None);
+    assert!(query.shows_other_letters() && !query.within(0, 2).shows_other_letters());
+    let shown = restore_displayed_o(Some("A-K".to_string()), query, &hit, RowSide::Query);
+    assert_eq!(shown.as_deref(), Some("A-K"));
+    let query = ShownLetters::query(b"OK", None);
+    let shown = restore_displayed_o(Some("X-K".to_string()), query, &hit, RowSide::Query);
+    assert_eq!(shown.as_deref(), Some("O-K"));
+    let subject = ShownLetters::Ascii(b"AOK");
+    let shown = restore_displayed_o(Some("AXK".to_string()), subject, &hit, RowSide::Subject);
+    assert_eq!(shown.as_deref(), Some("AOK"));
+    // A PHI-BLAST row that runs past the end of the subject's letters: the letters it reads are
+    // those before the end; its columns past the end stay.
+    let subject = ShownLetters::Ascii(b"AKO");
+    let hit = row_hit((1, 4), (2, 5), Some(vec![GapEditOp::Sub(4)]));
+    assert!(subject.within(1, 5).shows_other_letters());
+    let shown = restore_displayed_o(Some("KX--".to_string()), subject, &hit, RowSide::Subject);
+    assert_eq!(shown.as_deref(), Some("KO--"));
+    // A row that starts past the end reads none of them.
+    let hit = row_hit((1, 2), (5, 6), None);
+    assert!(!subject.within(4, 6).shows_other_letters());
+    let shown = restore_displayed_o(Some("XX".to_string()), subject, &hit, RowSide::Subject);
+    assert_eq!(shown.as_deref(), Some("XX"));
+    // A PSSM query's Bioseq letters are tested as before: always shown as they are.
+    let bioseq = ShownLetters::query(b"MKV", Some(b"mKv"));
+    assert!(bioseq.within(3, 3).shows_other_letters());
+    let hit = row_hit((2, 3), (1, 2), None);
+    let shown = restore_displayed_o(Some("KV".to_string()), bioseq, &hit, RowSide::Query);
+    assert_eq!(shown.as_deref(), Some("Kv"));
+}
+
 // psiblast `-phi_pattern` (PS8a fix round 1): the rows of a batch whose first query has no letters
 // show a gap character at each position of the searched query, read as a Bioseq's letters
 // (`ShownQueries::phi_shown`; NCBI BLAST+ 2.17.0 `PS/tmp/rev8a/ncbi3/er.first.0`).

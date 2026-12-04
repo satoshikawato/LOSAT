@@ -2,6 +2,7 @@
 // (src/infra/engine-worker/gateway.ts) follows docs/web/abi_v2.md; LOSAT Web's development
 // build has a FakeEngine of its own (web/app/src/infra/fake/fake-engine.ts).
 import type { RecordKey, ShownIds } from '../domain/dataset.js';
+import { failureText } from '../domain/failure.js';
 import type { OutputFormat } from '../domain/output-format.js';
 import type { ResolvedDefault } from '../domain/parameters.js';
 import type { ProgramId } from '../domain/programs.js';
@@ -274,7 +275,7 @@ export class FileReadError extends Error {
 
 /** Whether an error is a FileReadError, also one rebuilt from its name after it crossed a worker. */
 export function isFileReadError(error: unknown): error is Error {
-  return error instanceof Error && error.name === 'FileReadError';
+  return failureText(error).name === 'FileReadError';
 }
 
 /**
@@ -292,7 +293,7 @@ export class UnavailableError extends Error {
 
 /** Whether an error is an UnavailableError, also one rebuilt from its name after it crossed a worker. */
 export function isUnavailable(error: unknown): error is Error {
-  return error instanceof Error && error.name === 'UnavailableError';
+  return failureText(error).name === 'UnavailableError';
 }
 
 /** Thrown (as a rejection) by `run` after `cancel` was called for that run. */
@@ -400,7 +401,11 @@ export interface EnginePrepareHint {
  * does both: `write({ type: 'write', position: offset, data: chunk })` and `truncate(length)`.
  */
 export interface ToolFileSink {
-  /** Writes `chunk` at `offset` of the file (bytes from 0); a write past the end leaves zero bytes between. */
+  /**
+   * Writes `chunk` at `offset` of the file (bytes from 0); a write past the end leaves zero bytes between. The chunk is
+   * the sink's own from the call on, as in `ToolSinks.onStdout`: the sink may move its buffer, so a caller reads the
+   * chunk's length before the call.
+   */
   write(chunk: Uint8Array, offset: number): void | Promise<void>;
   /**
    * The file's length becomes `length`: the file is cut, or, when it is shorter, zero bytes are added. The run asks it
@@ -432,7 +437,7 @@ export interface ToolFileSink {
 export interface ToolSinks {
   /** A chunk of the tool's standard output (ABI v2 stream 11); the chunk is the sink's own. */
   readonly onStdout?: (chunk: Uint8Array) => void | Promise<void>;
-  /** A chunk of the tool's standard error (stream 3), as the tool writes it. */
+  /** A chunk of the tool's standard error (stream 3), as the tool writes it; the chunk is the sink's own. */
   readonly onStderr?: (chunk: Uint8Array) => void | Promise<void>;
   /**
    * The run opens a file named `name`: returns the sink of its bytes, or undefined to have the file collected as a Blob

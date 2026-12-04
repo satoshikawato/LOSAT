@@ -48,7 +48,7 @@ use crate::report::archive::read::results::{MaskRange, Results};
 use crate::report::blast_xml::hsp::translation_frame;
 use crate::report::blast_xml::matrix::{unsupported_score_matrix, FormattingMatrix};
 use crate::report::blast_xml::records::{
-    HitTaxonomy, QueryMask, XmlHit, XmlHsp, XmlQuery, XmlRun, XmlStats,
+    HitTaxonomy, QueryMask, ResultSet, XmlHit, XmlHsp, XmlQuery, XmlRun, XmlStats,
 };
 use crate::report::blast_xml::subjects::SubjectNames;
 use crate::report::blast_xml::writer::{
@@ -278,6 +278,7 @@ struct HeldIter<'n> {
     len: i32,
     stats: XmlStats,
     masks: Vec<QueryMask>,
+    result: ResultSet,
     hits: Vec<HeldHit<'n>>,
 }
 
@@ -935,6 +936,8 @@ impl Document {
         for (q_idx, groups) in query_groups.iter().enumerate() {
             let q_masks = convert_masks(masks.get(q_idx).map(Vec::as_slice).unwrap_or(&[]));
             let q_stale = &self.stale_queries[q_idx];
+            // The result after the trim to the hitlist size that precedes the XML2 report.
+            let result = ResultSet::trimmed_to(self.head.hitlist, !sets[q_idx].is_empty());
             // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:750-760
             // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2358-2403
             // XML2 and JSON make the whole report's data (every `Hit`, loading its subject) before
@@ -974,6 +977,7 @@ impl Document {
                         len: q_stale.len,
                         stats: obj_stats,
                         masks: q_masks,
+                        result,
                         hits: hits.into_iter().map(HeldHit::into_owned).collect(),
                     });
                     continue;
@@ -996,6 +1000,7 @@ impl Document {
                     len: q_stale.len,
                     stats: obj_stats,
                     masks: q_masks,
+                    result,
                     hits,
                 };
                 let place = HeldPlace {
@@ -1023,7 +1028,7 @@ impl Document {
                 len: q_stale.len,
                 stats: obj_stats,
                 message: (!has_hits).then_some(b"No hits found".as_slice()),
-                searched: true,
+                result,
                 masks: &q_masks,
                 joins_held: false,
             };
@@ -1140,6 +1145,8 @@ impl Document {
                     len: q_stale.len,
                     stats: obj_stats,
                     masks: Vec::new(),
+                    // An Error object's result has no alignments: the trim keeps its empty set.
+                    result: ResultSet::Searched,
                     hits: Vec::new(),
                 });
                 continue;
@@ -1156,7 +1163,8 @@ impl Document {
                 len: q_stale.len,
                 stats: obj_stats,
                 message: Some(b"No hits found"),
-                searched: true,
+                // An Error object's result has no alignments: the trim keeps its empty set.
+                result: ResultSet::Searched,
                 masks: &[],
                 joins_held: false,
             };
@@ -1407,6 +1415,7 @@ fn write_held(
         len,
         stats,
         masks,
+        result,
         mut hits,
         ..
     } = iter;
@@ -1416,7 +1425,7 @@ fn write_held(
         len,
         stats,
         message: hits.is_empty().then_some(b"No hits found".as_slice()),
-        searched: true,
+        result,
         masks: &masks,
         joins_held: place.joins_held,
     };

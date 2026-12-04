@@ -403,9 +403,9 @@ fn write_statistics<E: Encoder>(enc: &mut E, run: &XmlRun<'_>, params: &Xml2Run,
     enc.end_member();
 }
 
-/// `NCBI_BlastOutput2::kNoHitsFound` joined to the message of a query of a batch that NCBI did
-/// not search (blastxml2_format.cpp:614-622).
-const UNSEARCHED_SUFFIX: &[u8] = b" \nNo hits found";
+/// `NCBI_BlastOutput2::kNoHitsFound` joined to the message of a query whose result has no
+/// alignment set (`ResultSet::has_alignment_set`, blastxml2_format.cpp:614-622).
+const NO_SET_SUFFIX: &[u8] = b" \nNo hits found";
 
 /// One `Search`: the query, the hits of `hits`, the statistics and the message
 /// (`s_SetBlastXMLSearch`, blastxml2_format.cpp:579-633). `masks` are the report's masks, which
@@ -446,8 +446,8 @@ where
         enc.end_list();
         enc.end_member();
     }
-    // A query of a batch that was not searched has no `hits` member.
-    if query.searched {
+    // A query whose result has no alignment set has no `hits` member.
+    if query.result.has_alignment_set() {
         enc.member("hits", 4);
         enc.begin_list(false);
         {
@@ -467,13 +467,13 @@ where
         enc.end_member();
     }
     write_statistics(enc, run, params, &query.stats);
-    if query.searched {
+    if query.result.has_alignment_set() {
         if let Some(message) = query.message {
             string_member(enc, "message", 6, message);
         }
     } else {
         let mut message = query.message.unwrap_or_default().to_vec();
-        message.extend_from_slice(UNSEARCHED_SUFFIX);
+        message.extend_from_slice(NO_SET_SUFFIX);
         string_member(enc, "message", 6, &message);
     }
     enc.end_sequence();
@@ -1033,7 +1033,7 @@ where
         len: searches.len,
         stats: query.stats,
         message: query.message,
-        searched: query.searched,
+        result: query.result,
         masks: &searches.masks,
         joins_held: true,
     };
@@ -1247,11 +1247,16 @@ impl<F: SideFiles> StructuredXml for Xml2Writer<F> {
                 );
             }
         }
-        // The masks that the report lists and applies: a query of a batch that was not searched
-        // lists none, NCBI makes its result without the search, so the masks the search would have
-        // reported (probe: `BATCH_SIZE=10 -lcase_masking`, an N-only query with a lower-case run)
-        // are not there.
-        let masks = if query.searched { query.masks } else { &[] };
+        // The masks that the report lists and applies: those of the result. A query of a batch
+        // that was not searched lists none, NCBI makes its result without the search, so the
+        // masks the search would have reported (probe: `BATCH_SIZE=10 -lcase_masking`, an N-only
+        // query with a lower-case run) are not there; a result that blast_formatter's hitlist
+        // size of 0 trimmed keeps them (probe 5NH: `-num_alignments 0` on in/mask_p.asn).
+        let masks = if query.result.has_masks() {
+            query.masks
+        } else {
+            &[]
+        };
         let mut search = 0..0;
         // A report of 16 or 15 that is not held is written in parts while it is made, as NCBI's
         // buffer writes it (`ReportParts`), after what the framing writes before it.

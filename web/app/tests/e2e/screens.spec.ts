@@ -28,15 +28,26 @@ const SIZES = [
 async function shoot(page: Page, browser: string, size: string, name: string, fullPage = true): Promise<void> {
   const directory = join(SCREENS!, browser);
   mkdirSync(directory, { recursive: true });
+  if (fullPage) await paintBlocks(page, true);
   // Let the elapsed time and the engine's checks settle.
   await page.waitForTimeout(300);
-  // The browser paints a block of lines (.output-chunk, `content-visibility: auto`) only near the
-  // view; a full-page image would show the blocks far from it empty, as no reader sees them.
-  await page.screenshot({
-    path: join(directory, `${size}-${name}.png`),
-    fullPage,
-    ...(fullPage ? { style: '.output-chunk { content-visibility: visible !important; }' } : {}),
-  });
+  await page.screenshot({ path: join(directory, `${size}-${name}.png`), fullPage });
+  if (fullPage) await paintBlocks(page, false);
+}
+
+/**
+ * The browser paints a block of lines (.output-chunk, `content-visibility: auto`) only near the
+ * view, where a reader who scrolls to it sees it; a full-page image would show the blocks far from
+ * the view empty. For such an image each block is painted, through its own style: the page's
+ * Content-Security-Policy refuses a <style> element, which Playwright's `style` option adds.
+ */
+async function paintBlocks(page: Page, paint: boolean): Promise<void> {
+  await page.evaluate((paint) => {
+    for (const block of document.querySelectorAll<HTMLElement>('.output-chunk')) {
+      if (paint) block.style.setProperty('content-visibility', 'visible');
+      else block.style.removeProperty('content-visibility');
+    }
+  }, paint);
 }
 
 /** The number of the run whose option is `option`. */

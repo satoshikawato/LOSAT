@@ -290,6 +290,34 @@ impl PlannedQuery<'_> {
         }
     }
 
+    /// The parsed Seq-ids of each subject of the query (`runs`, from `shown`), by which the
+    /// writers join following subjects in one hit (`db_subject::rank_joins_in_hit`). Where a hit
+    /// shows the Seq-aligns of other `-subject` Bioseqs (`joined_aligns`), each subject is that of
+    /// its hit ([`ParsedSubject::in_hit`]): the hits are the runs of matching Seq-align ids, which
+    /// a Bioseq found by several ids does not give.
+    fn subjects_parsed<'s>(
+        &'s self,
+        shown: &'s [SourceShown],
+    ) -> impl Iterator<Item = Option<Arc<ParsedSubject>>> + 's {
+        self.runs.iter().enumerate().map(move |(at, &source)| {
+            let parsed = shown[source as usize].parsed.as_ref()?;
+            if self.joined_aligns.is_empty() {
+                return Some(Arc::clone(parsed));
+            }
+            let hit = match at.checked_sub(self.hits) {
+                None => at,
+                Some(joined) => self
+                    .joined_aligns
+                    .iter()
+                    .find(|&&(_, of)| of == joined)
+                    .map_or(at, |&(align, _)| self.align_s_idx[align] as usize),
+            };
+            Some(Arc::new(
+                parsed.in_hit(u32::try_from(hit).unwrap_or(u32::MAX)),
+            ))
+        })
+    }
+
     /// Whether the report never converts the Seq-align `i` of the query (`end` without a sort, or
     /// `sorted_placeholders`), and the values that its placeholder carries.
     fn never_converted(&self, i: usize) -> Option<Option<&SortValues>> {
@@ -1180,7 +1208,7 @@ pub(super) fn print_object(
                 .map(|&at| Arc::clone(&shown[at as usize].title)),
         );
         q_run_parsed.clear();
-        q_run_parsed.extend(pq.runs.iter().map(|&at| shown[at as usize].parsed.clone()));
+        q_run_parsed.extend(pq.subjects_parsed(&shown));
         q_subject_sources.clear();
         q_subject_sources.extend(pq.runs.iter().map(|&at| shown[at as usize].source.clone()));
         let subject_oids: Option<Arc<[u32]>> = db.map(|db| {
@@ -1684,15 +1712,11 @@ fn write_query_range(
 /// `PlannedQuery::runs`, the plan's hit of each Seq-align `align_s_idx`): the writers join the
 /// subjects whose hits follow each other by `db_subject::rank_joins_in_hit` of their parsed
 /// Seq-ids (`QueryGroup::new`, `x_pairwise_par::shown_subjects`), here of each Seq-align's own
-/// subject (`PlannedQuery::subject_of`; `shown`, by source). Past it the runs are the writer's
-/// hits: the plan's counts, sorts and reads take a run as a hit.
+/// subject (`PlannedQuery::subject_of`, `PlannedQuery::subjects_parsed`). Past it the runs are
+/// the writer's hits: the plan's counts, sorts and reads take a run as a hit.
 fn refuse_writer_groups(planned: &[PlannedQuery<'_>], shown: &[SourceShown]) -> Result<()> {
     for pq in planned {
-        let parsed: Vec<Option<Arc<ParsedSubject>>> = pq
-            .runs
-            .iter()
-            .map(|&at| shown[at as usize].parsed.clone())
-            .collect();
+        let parsed: Vec<Option<Arc<ParsedSubject>>> = pq.subjects_parsed(shown).collect();
         let hits = crate::report::x_pairwise_par::shown_subjects(
             (0..pq.align_s_idx.len()).map(|i| pq.subject_of(i)),
             |previous, s_idx| rank_joins_in_hit(&parsed, previous as usize, s_idx as usize),
@@ -1869,11 +1893,7 @@ fn object_query_reads<'r>(
             (usize::MAX, 0),
             &mut hits,
         )?;
-        let parsed: Vec<Option<Arc<ParsedSubject>>> = pq
-            .runs
-            .iter()
-            .map(|&at| shown[at as usize].parsed.clone())
-            .collect();
+        let parsed: Vec<Option<Arc<ParsedSubject>>> = pq.subjects_parsed(shown).collect();
         let reads = crate::report::x_pairwise_par::QueryGroup::read_order(
             hits.iter().map(|hit| (hit.hit.s_idx, hit)),
             |hit| crate::report::hit_sort::HspScores::of(hit),
@@ -2084,7 +2104,7 @@ fn validate_object_hits<'r>(
                     .map(|&at| Arc::clone(&shown[at as usize].title)),
             );
             q_run_parsed.clear();
-            q_run_parsed.extend(pq.runs.iter().map(|&at| shown[at as usize].parsed.clone()));
+            q_run_parsed.extend(pq.subjects_parsed(shown));
             build_query_hits(
                 q,
                 pq,

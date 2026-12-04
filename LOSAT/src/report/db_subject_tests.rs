@@ -7794,3 +7794,24 @@ fn reports_without_a_prefetch_refuse_a_weak_family_against_the_runs_earlier_batc
     assert!(records_find_each_other(&records));
     assert!(!records_find_each_other(&[Some(&emb_y), None]));
 }
+
+/// blast_formatter's subjects of hits (`ParsedSubject::in_hit`) join where their hits are one,
+/// whatever their ids: an archive's Seq-aligns of `gb|LOCUSV.2|`, `gb|LOCUSV|` (found as the
+/// Bioseq of `gb|LOCUSV.3|`), `gb|LOCUSV.3|`, `gb|LOCUSV.1|` are two hits for NCBI BLAST+ 2.17.0
+/// (blastdb-ids-20261021/R/ad70/a11/i2/probe sv.sh bf_s_v4_f0), the first three matching in turn.
+#[test]
+fn subjects_of_formatter_hits_join_by_their_hits() {
+    let (v2, v3, v1) = (
+        record_subject(">gb|LOCUSV.2| second", true),
+        record_subject(">gb|LOCUSV.3| third", true),
+        record_subject(">gb|LOCUSV.1| first", true),
+    );
+    // Their ids do not match: two -subject records of two versions are two hits.
+    assert!(!joins_in_hit(&v2, &v3));
+    assert!(joins_in_hit(&v2.in_hit(0), &v3.in_hit(0)));
+    assert!(!joins_in_hit(&v3.in_hit(0), &v1.in_hit(1)));
+    // Untagged, the ids decide.
+    let unversioned = record_subject(">gb|LOCUSV| none", true);
+    assert!(joins_in_hit(&v2, &unversioned));
+    assert!(!joins_in_hit(&v2.in_hit(0), &unversioned.in_hit(1)));
+}

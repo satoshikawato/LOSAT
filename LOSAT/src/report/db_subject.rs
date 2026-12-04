@@ -101,6 +101,9 @@ pub struct ParsedSubject {
     reported_keys: std::sync::OnceLock<crate::seqid::relation::ReportedKeys>,
     /// `skipped_id`, made at the first line that asks.
     skipped_id: std::sync::OnceLock<Vec<u8>>,
+    /// blast_formatter's hit of this subject (`in_hit`), where the hit's Seq-aligns are not all
+    /// of one Bioseq: `None` elsewhere.
+    hit: Option<u32>,
 }
 
 /// The `use_this_seqid` strings of a database subject, `subject` when it has parsed Seq-ids: a
@@ -4680,6 +4683,7 @@ impl ParsedSubject {
             reported_keys: std::sync::OnceLock::new(),
             masks_id: None,
             skipped_id: std::sync::OnceLock::new(),
+            hit: None,
         })
     }
 
@@ -4724,6 +4728,7 @@ impl ParsedSubject {
             saccver: std::sync::OnceLock::new(),
             reported_keys: std::sync::OnceLock::new(),
             skipped_id: std::sync::OnceLock::new(),
+            hit: None,
         })
     }
 
@@ -4834,6 +4839,20 @@ impl ParsedSubject {
             reported_keys: std::sync::OnceLock::new(),
             masks_id: None,
             skipped_id: std::sync::OnceLock::new(),
+            hit: None,
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1743-1765
+    /// This subject as blast_formatter shows it in its hit `hit` of a query (an index of the
+    /// query's hits): NCBI joins each Seq-align to the hit of the one before where their own
+    /// Seq-ids match, which the ids of the Bioseqs do not decide where a Bioseq is found by several
+    /// ids (such as `gb|X|` and `gb|X.3|`, the Bioseq of `gb|X.3|` after `gb|X.2|`'s: one hit).
+    /// [`joins_in_hit`] of two such subjects is whether their hits are one.
+    pub fn in_hit(&self, hit: u32) -> Self {
+        Self {
+            hit: Some(hit),
+            ..self.clone()
         }
     }
 
@@ -7107,8 +7126,12 @@ pub fn joins_as_copy(earlier: &ParsedSubject, later: &ParsedSubject) -> bool {
 /// records (`of_record`), or copies of one database record (`joins_as_copy`).
 /// LOSAT refuses two other database sequences (`common::database::refuse_joined_hits`). Only
 /// copies are one Bioseq for NCBI's scope: two records are two, each alignment showing its own
-/// record (`pairwise::section_hsps`).
+/// record (`pairwise::section_hsps`). Two subjects of blast_formatter's hits
+/// ([`ParsedSubject::in_hit`]): whether the hits are one.
 pub fn joins_in_hit(earlier: &ParsedSubject, later: &ParsedSubject) -> bool {
+    if let (Some(earlier), Some(later)) = (earlier.hit, later.hit) {
+        return earlier == later;
+    }
     (earlier.record
         && later.record
         && joined_in_reports(&earlier.alignment_id, &later.alignment_id))

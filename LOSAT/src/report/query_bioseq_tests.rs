@@ -111,7 +111,7 @@ fn a_query_found_by_the_display_id_alone_is_noted_for_the_description() {
     assert!(disp.display_other_id().is_some());
     seen.note_described(
         (0, 4),
-        (&disp, &disp.reported_keys()),
+        (&disp, disp.reported_keys()),
         span.clone(),
         records(&queries),
         true,
@@ -129,7 +129,7 @@ fn a_query_found_by_the_display_id_alone_is_noted_for_the_description() {
     assert!(seen
         .note_described(
             (0, 5),
-            (&several, &several.reported_keys()),
+            (&several, several.reported_keys()),
             span.clone(),
             records(&queries),
             true,
@@ -142,7 +142,7 @@ fn a_query_found_by_the_display_id_alone_is_noted_for_the_description() {
     assert!(seen
         .note_described(
             (0, 6),
-            (&own, &own.reported_keys()),
+            (&own, own.reported_keys()),
             span.clone(),
             records(&queries),
             true,
@@ -162,7 +162,7 @@ fn a_query_found_by_the_display_id_alone_is_noted_for_the_description() {
     assert!(seen
         .note_described(
             (0, 7),
-            (&disp, &disp.reported_keys()),
+            (&disp, disp.reported_keys()),
             span,
             records(&queries),
             true,

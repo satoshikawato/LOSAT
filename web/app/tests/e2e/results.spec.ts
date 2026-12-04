@@ -220,8 +220,6 @@ const tableLocator = (page: Page, table: 'subject-table' | 'hsp-table') =>
   table === 'hsp-table' ? alignmentsSection(page).getByTestId('hsp-table') : page.getByTestId(table);
 const subjectRows = (page: Page) => page.getByTestId('subject-list').locator('[data-testid^="subject-row-"]');
 const hspRows = (page: Page) => alignmentsSection(page).getByTestId('hsp-list').locator('[data-testid^="hsp-row-"]');
-/** The HSP rows of the dot plot section's table (below Alignments inside Hits). */
-const dotRows = (page: Page) => page.getByTestId('results-dotplot').getByTestId('hsp-list').locator('[data-testid^="hsp-row-"]');
 const rangeBlocks = (page: Page) => page.getByTestId('alignments').locator('section.range-block');
 
 /**
@@ -866,7 +864,7 @@ for (const c of PROGRAM_CASES) {
     const frames = translated ? await text(alignmentsSection(page).getByTestId(`hsp-row-${selected!.replace(':', '-')}`).locator('[data-field="frames"]')) : '';
     await show(page, 'dotplot');
     const canvas = page.getByTestId('dotplot-canvas');
-    await expect(canvas).toHaveAttribute('data-segments', (await page.getByTestId('results-dotplot').getByTestId('hsp-list').getAttribute('data-count'))!);
+    await expect(canvas).toHaveAttribute('data-segments', (await alignmentsSection(page).getByTestId('hsp-list').getAttribute('data-count'))!);
     await expect(page.getByTestId('dotplot')).toContainText(new RegExp(`\\([\\d,]+\\u00a0${c.units.query}\\) against subject .* \\([\\d,]+\\u00a0${c.units.subject}\\)\\.`));
     await expect(page.getByTestId('dotplot-selected')).toContainText(
       `query ${fields[6]}–${fields[7]} ${c.units.query}, subject ${fields[8]}–${fields[9]} ${c.units.subject}` +
@@ -1685,10 +1683,10 @@ test('the dot plot: the HSPs of the pair on a canvas; zoom; choosing an HSP on i
   await openRun(page, 1);
   const rows = outfmt6Rows((await readOutputs(page, 1)).text[6]);
   await page.getByTestId('query-row-1').click();
-  // The Dot Plot tab has the HSP table under the plot.
+  // The HSPs of the pair are the rows of the Alignments' HSP table, just above the plot.
   await show(page, 'dotplot');
-  await expect(dotRows(page)).toHaveCount(2);
-  const [firstId, secondId] = [await hspId(dotRows(page).nth(0)), await hspId(dotRows(page).nth(1))];
+  await expect(hspRows(page)).toHaveCount(2);
+  const [firstId, secondId] = [await hspId(hspRows(page).nth(0)), await hspId(hspRows(page).nth(1))];
   const canvas = page.getByTestId('dotplot-canvas');
   await expect(canvas).toHaveAttribute('data-segments', '2');
   await expect(canvas).toHaveAttribute('data-selected', firstId);
@@ -1743,13 +1741,13 @@ test('the dot plot: the HSPs of the pair on a canvas; zoom; choosing an HSP on i
   await expect(canvas).toHaveCSS('touch-action', 'pan-y pinch-zoom');
   await expect(page.getByTestId('dotplot-legend-selected')).toBeVisible();
 
-  // An HSP chosen in the list is selected on the plot; "Zoom to HSP" frames it, from a view
-  // zoomed in away from it (with the same scale on both axes, the frame of an HSP that spans the
-  // whole query is the whole plot).
-  await dotRows(page).nth(1).click();
+  // An HSP chosen in the Alignments' list is selected on the plot; "Zoom to HSP" frames it, from a
+  // view zoomed in away from it (with the same scale on both axes, the frame of an HSP that spans
+  // the whole query is the whole plot).
+  await hspRows(page).nth(1).click();
   await expect(canvas).toHaveAttribute('data-selected', secondId);
-  const [qStart, qEnd] = (await text(dotRows(page).nth(1).locator('[data-field="query"]'))).split('–').map(Number);
-  const [sStart, sEnd] = (await text(dotRows(page).nth(1).locator('[data-field="subject"]'))).split('–').map(Number);
+  const [qStart, qEnd] = (await text(hspRows(page).nth(1).locator('[data-field="query"]'))).split('–').map(Number);
+  const [sStart, sEnd] = (await text(hspRows(page).nth(1).locator('[data-field="subject"]'))).split('–').map(Number);
   await page.getByTestId('dotplot-zoom-in').click();
   await page.getByTestId('dotplot-zoom-in').click();
   await expect.poll(async () => (await span()).x).toBeLessThan(30);
@@ -1769,9 +1767,9 @@ test('the dot plot: the HSPs of the pair on a canvas; zoom; choosing an HSP on i
   const target = targets.find((t) => t.hsp === firstId)!;
   await canvas.click({ position: { x: target.x, y: target.y } });
   await expect(canvas).toHaveAttribute('data-selected', firstId);
-  await expect(dotRows(page).nth(0)).toHaveAttribute('aria-selected', 'true');
-  await expect(dotRows(page).nth(1)).toHaveAttribute('aria-selected', 'false');
-  const firstQuery = await text(dotRows(page).nth(0).locator('[data-field="query"]'));
+  await expect(hspRows(page).nth(0)).toHaveAttribute('aria-selected', 'true');
+  await expect(hspRows(page).nth(1)).toHaveAttribute('aria-selected', 'false');
+  const firstQuery = await text(hspRows(page).nth(0).locator('[data-field="query"]'));
   await expect(page.getByTestId('dotplot-selected')).toContainText(`query ${firstQuery} nt`);
   const popup = page.getByTestId('dotplot-popup');
   await expect(popup).toHaveAttribute('data-hsp', firstId);
@@ -1795,7 +1793,7 @@ test('the dot plot: the HSPs of the pair on a canvas; zoom; choosing an HSP on i
   // closes it and gives the focus back to the plot.
   await page.keyboard.press('n');
   await expect(canvas).toHaveAttribute('data-selected', secondId);
-  await expect(dotRows(page).nth(1)).toHaveAttribute('aria-selected', 'true');
+  await expect(hspRows(page).nth(1)).toHaveAttribute('aria-selected', 'true');
   await page.keyboard.press('Enter');
   await expect(popup).toHaveAttribute('data-hsp', secondId);
   await expect(popup).toBeFocused();
@@ -2039,7 +2037,7 @@ test('the dot plot: "Show alignment" while the HSP is read keeps the Range jumpe
   await expect(label).toBeFocused();
 });
 
-test('the dot plot stays where it is as n, p or a row of its list chooses an HSP, whose alignment is read above it', async ({ page }) => {
+test('the dot plot stays where it is as n or p chooses an HSP, whose alignment is read above it', async ({ page }) => {
   test.skip(!BUILD_HAS_ENGINE, 'the FakeEngine writes one HSP');
   const reads = await holdReads(page);
   await openRepeats(page);
@@ -2050,8 +2048,6 @@ test('the dot plot stays where it is as n, p or a row of its list chooses an HSP
   await canvas.evaluate((element) => window.scrollBy(0, element.getBoundingClientRect().top - 300));
   await canvas.focus();
   const detail = page.getByTestId('hsp-detail');
-  // The HSPs chosen so far, whose sections have been read (the first: when the run opened).
-  const chosenSoFar = [(await canvas.getAttribute('data-selected'))!];
   // p: the last HSP, not read yet; p: the one before it, maybe read with the last's neighbours; n: the last again, read.
   for (const [key, unread] of [['p', true], ['p', false], ['n', false]] as const) {
     await reads.hold();
@@ -2060,7 +2056,6 @@ test('the dot plot stays where it is as n, p or a row of its list chooses an HSP
     await page.keyboard.press(key);
     await expect(canvas).not.toHaveAttribute('data-selected', selected);
     const chosen = (await canvas.getAttribute('data-selected'))!;
-    chosenSoFar.push(chosen);
     await expect(detail).toHaveAttribute('data-hsp', chosen);
     if (unread) await expect(detail).toHaveAttribute('data-state', 'loading');
     await reads.release();
@@ -2068,36 +2063,6 @@ test('the dot plot stays where it is as n, p or a row of its list chooses an HSP
     await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     expect(Math.abs((await topIn(canvas)) - before), `${key}: the plot moved`).toBeLessThanOrEqual(1);
   }
-  // A row of the plot's own list of HSPs, while the plot is still on the screen above it: an HSP whose Range is not read,
-  // and not chosen before (its section was read then, and its alignment would be shown at once). The row is in the
-  // list's box and the window, so that the click scrolls neither (the list scrolled to the last HSP chosen by p).
-  await canvas.evaluate((element) => window.scrollBy(0, element.getBoundingClientRect().bottom - 150));
-  const key = await page.evaluate((chosen) => {
-    const list = document.querySelector('[data-testid="results-dotplot"] [data-testid="hsp-list"]')!.getBoundingClientRect();
-    const rows = [...document.querySelectorAll('[data-testid="results-dotplot"] [data-testid^="hsp-row-"]')].filter((row) => {
-      const box = row.getBoundingClientRect();
-      return box.top >= list.top && box.bottom <= list.bottom && box.bottom <= window.innerHeight;
-    });
-    const keys = rows.map((row) => row.getAttribute('data-testid')!.slice('hsp-row-'.length));
-    const unread = (k: string) =>
-      !chosen.includes(k.replace('-', ':')) &&
-      document.querySelector(`[data-testid="range-${k}"] [data-testid="range-section"]`)?.getAttribute('data-state') === 'pending';
-    return keys.find((k) => unread(k) && document.querySelector(`[data-testid="range-${k}"] [data-testid="hsp-detail"]`) === null);
-  }, chosenSoFar);
-  expect(key).toBeDefined();
-  const row = page.getByTestId('results-dotplot').getByTestId(`hsp-row-${key}`);
-  await reads.hold();
-  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  const [rowBefore, canvasBefore] = [await topIn(row), await topIn(canvas)];
-  await row.click();
-  await expect(row).toHaveAttribute('aria-selected', 'true');
-  await expect(detail).toHaveAttribute('data-hsp', key!.replace('-', ':'));
-  await expect(detail).toHaveAttribute('data-state', 'loading');
-  expect(await reads.release()).toBeGreaterThan(0);
-  await expect(detail).toHaveAttribute('data-state', 'ready');
-  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  expect(Math.abs((await topIn(row)) - rowBefore)).toBeLessThanOrEqual(1);
-  expect(Math.abs((await topIn(canvas)) - canvasBefore)).toBeLessThanOrEqual(1);
 });
 
 test('the dot plot: a popup taller than a short plot is under it, and stays there', async ({ page }) => {
@@ -2342,9 +2307,6 @@ test('the Descriptions and HSP tables are grids: one Tab stop each, arrow keys b
   await expectFocusLeft(page, 'hsp-row-');
 
   expect(await axeViolations(page, ['[data-testid="subject-table"]', '[data-testid="section-alignments"] [data-testid="hsp-table"]', '[data-testid="query-list"]'])).toEqual([]);
-  await show(page, 'dotplot');
-  await expect(page.getByTestId('results-dotplot').getByRole('grid', { name: 'HSPs' })).toHaveAttribute('aria-rowcount', '3');
-  expect(await axeViolations(page, ['[data-testid="results-dotplot"] [data-testid="hsp-table"]'])).toEqual([]);
 });
 
 test('the query list: one Tab stop; the keys move the focus beyond the drawn rows, and a focused row scrolled out of view keeps it', async ({

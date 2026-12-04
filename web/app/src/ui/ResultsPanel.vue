@@ -37,7 +37,6 @@ import CommandText from './CommandText.vue';
 import DotPlot from './DotPlot.vue';
 import { formatCount } from './format';
 import GraphicSummary from './GraphicSummary.vue';
-import HspTable from './HspTable.vue';
 import LosatLoader from './LosatLoader.vue';
 import OutputsView from './OutputsView.vue';
 import QueryPicker from './QueryPicker.vue';
@@ -76,11 +75,9 @@ const state = useStore(props.results.state);
 const heading = ref<HTMLElement>();
 const alignments = ref<InstanceType<typeof AlignmentsView>>();
 const dotPlotSection = ref<HTMLElement | null>(null);
-/** The Dot Plot's part of the page, with its HSPs' list (one function: a new one at each render would render the plot again). */
-const dotPlotRegion = (): Element | undefined => dotPlotSection.value ?? undefined;
 /**
- * DotPlot and its HspTable mount only when the Dot Plot section comes within 300 px of the window,
- * and stay mounted for the run so initial Hits paint costs nothing extra on large runs.
+ * DotPlot mounts only when the Dot Plot section comes within 300 px of the window,
+ * and stays mounted for the run so initial Hits paint costs nothing extra on large runs.
  */
 const dotPlotMounted = ref(false);
 let dotPlotObserver: IntersectionObserver | undefined;
@@ -554,10 +551,7 @@ async function toAlignments(id: HspId): Promise<void> {
               data-testid="results-dotplot"
             >
               <h3 class="section-heading">Dot Plot</h3>
-              <template v-if="dotPlotMounted">
-                <DotPlot :results="results" :state="state" :region="dotPlotRegion" @show-alignment="toAlignments" />
-                <HspTable :results="results" :state="state" />
-              </template>
+              <DotPlot v-if="dotPlotMounted" :results="results" :state="state" @show-alignment="toAlignments" />
             </section>
           </template>
         </div>

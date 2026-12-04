@@ -461,7 +461,7 @@ async function finger(canvas: Locator, pointerId: number, points: readonly (read
 // --- WA2-OP-01: the HSP table's Identity and Orientation ---------------------------------------------
 
 for (const width of [1280, 375]) {
-  test(`at ${width} px, the HSP tables show Identity and Orientation whole: 100.000 and "Not in the record"`, async ({ page }) => {
+  test(`at ${width} px, the HSP table shows Identity and Orientation whole: 100.000 and "Not in the record"`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     // A one-letter BLASTN HSP (results.spec.ts's): its record has no orientation, and its identity is 100.000.
     const qIdx = BUILD_HAS_ENGINE ? 0 : 2;
@@ -474,27 +474,26 @@ for (const width of [1280, 375]) {
     await paste(page, 'subject', '>s\nYCAYAANTNCRGYACT\n');
     await runAndOpen(page);
     if (!BUILD_HAS_ENGINE) await page.getByTestId(`query-row-${qIdx}`).click();
-    await openDotPlot(page);
-    for (const section of ['results-dotplot', 'section-alignments'] as const) {
-      const table = page.getByTestId(section).getByTestId('hsp-table');
-      const single = table.locator('[data-testid^="hsp-row-"][data-orientation="unknown"]');
-      await expect(single).toHaveCount(1);
-      await expect(single.locator('[data-field="orientation"]')).toHaveText('Not in the record');
-      if (BUILD_HAS_ENGINE) await expect(single.locator('[data-field="pident"]')).toHaveText('100.000');
-      // The cells of the two columns, and a copy of the row with BLAST's widest identity (the
-      // FakeEngine writes FAKE): no text is cut.
-      const cut = await single.evaluate((row) => {
-        const copy = row.cloneNode(true) as HTMLElement;
-        copy.removeAttribute('data-testid');
-        copy.querySelector('[data-field="pident"]')!.textContent = '100.000';
-        row.after(copy);
-        const cells = [row, copy].flatMap((r) => [...r.querySelectorAll<HTMLElement>('[data-field="pident"], [data-field="orientation"]')]);
-        const out = cells.filter((cell) => cell.scrollWidth > cell.clientWidth).map((cell) => `${cell.dataset['field']} "${cell.textContent}" ${cell.scrollWidth} > ${cell.clientWidth}`);
-        copy.remove();
-        return out;
-      });
-      expect(cut, section).toEqual([]);
-    }
+    await page.getByTestId('results-view-hits').click();
+    const table = page.getByTestId('section-alignments').getByTestId('hsp-table');
+    const single = table.locator('[data-testid^="hsp-row-"][data-orientation="unknown"]');
+    await expect(single).toHaveCount(1);
+    await expect(single).toBeVisible();
+    await expect(single.locator('[data-field="orientation"]')).toHaveText('Not in the record');
+    if (BUILD_HAS_ENGINE) await expect(single.locator('[data-field="pident"]')).toHaveText('100.000');
+    // The cells of the two columns, and a copy of the row with BLAST's widest identity (the
+    // FakeEngine writes FAKE): no text is cut.
+    const cut = await single.evaluate((row) => {
+      const copy = row.cloneNode(true) as HTMLElement;
+      copy.removeAttribute('data-testid');
+      copy.querySelector('[data-field="pident"]')!.textContent = '100.000';
+      row.after(copy);
+      const cells = [row, copy].flatMap((r) => [...r.querySelectorAll<HTMLElement>('[data-field="pident"], [data-field="orientation"]')]);
+      const out = cells.filter((cell) => cell.scrollWidth > cell.clientWidth).map((cell) => `${cell.dataset['field']} "${cell.textContent}" ${cell.scrollWidth} > ${cell.clientWidth}`);
+      copy.remove();
+      return out;
+    });
+    expect(cut).toEqual([]);
   });
 }
 
@@ -537,8 +536,9 @@ test('Zoom to a short HSP of a 600-letter pair gives a view of 100 letters or fe
   await openDotPlot(page);
   const canvas = page.getByTestId('dotplot-canvas');
   await expect(canvas).toHaveAttribute('data-view', '0,600,0,430');
-  await expect(page.getByTestId('results-dotplot').getByTestId('hsp-list').locator('[data-testid^="hsp-row-"]')).toHaveCount(1);
-  await page.getByTestId('results-dotplot').getByTestId('hsp-list').locator('[data-testid^="hsp-row-"]').click();
+  const rows = page.getByTestId('section-alignments').getByTestId('hsp-list').locator('[data-testid^="hsp-row-"]');
+  await expect(rows).toHaveCount(1);
+  await rows.click();
   await page.getByTestId('dotplot-zoom-hsp').click();
   await expect(canvas).not.toHaveAttribute('data-view', '0,600,0,430');
   const [x0, x1, y0, y1] = await view(canvas);

@@ -224,9 +224,8 @@ for (const size of SIZES) {
     await navigate(page, '/');
     // The storage is open (its section shows nothing in the normal case, stop-describing-ui rule 4).
     await expect(page.getByTestId('storage-status')).toBeAttached();
-    // Hits holds Alignments and Dot Plot on one page: each has its own HSP table.
+    // Hits holds Alignments and Dot Plot on one page: the Alignments' HSP table chooses the HSP shown on the plot below.
     const hspRows = page.getByTestId('section-alignments').getByTestId('hsp-list').locator('[data-testid^="hsp-row-"]');
-    const dotRows = page.getByTestId('results-dotplot').getByTestId('hsp-list').locator('[data-testid^="hsp-row-"]');
     const subjectRow = (text: string) => page.getByTestId('subject-list').locator('[data-testid^="subject-row-"]', { hasText: text });
 
     // Run 1: three queries (one without hits, one on the minus strand) against six subjects;
@@ -255,9 +254,10 @@ for (const size of SIZES) {
     // The dot plot of a pair with an HSP on each strand (subject msD), the second HSP selected.
     await page.getByTestId('results-view-hits').click();
     await subjectRow('msD').click();
+    await expect(hspRows).toHaveCount(2);
+    await pressRow(page, hspRows.nth(1));
+    await expect(hspRows.nth(1)).toHaveAttribute('aria-selected', 'true');
     await showDotPlot(page);
-    await expect(dotRows).toHaveCount(2);
-    await pressRow(page, dotRows.nth(1));
     const canvas = page.getByTestId('dotplot-canvas');
     await expect(canvas).toHaveAttribute('data-segments', '2');
     await expect(canvas).toHaveAttribute('data-selected', /^0:\d+$/);

@@ -45,8 +45,6 @@ import './plots.css';
 const props = defineProps<{
   results: ResultsBrowser;
   state: ResultsState;
-  /** The plot's part of the page (its section, with its HSPs' list): the canvas keeps its place while the reader is at it. */
-  region?: () => Element | undefined;
 }>();
 const emit = defineEmits<{ 'show-alignment': [id: HspId] }>();
 
@@ -614,10 +612,10 @@ function onPointerLeave(): void {
 }
 
 // The canvas keeps its place while the reader is at the plot (keep-in-place.ts, the reader's place: the pointer over the
-// plot's part of the page, or the focus in it, and the canvas on the screen), as the views above it follow what is chosen
-// on it (a line, n and p, a subject, a row of its HSPs' list: the Alignments show the HSP's Range, the subject's heading,
-// the alignment as it is read). The store says that its state changed before Vue updates the page: a watcher of the
-// props would run after the Alignments above the plot were updated, and measure the canvas where they had moved it.
+// plot, or the focus in it, and the canvas on the screen), as the views above it follow what is chosen on it (a line, n
+// and p, a subject: the Alignments show the HSP's Range, the subject's heading, the alignment as it is read). The store
+// says that its state changed before Vue updates the page: a watcher of the props would run after the Alignments above
+// the plot were updated, and measure the canvas where they had moved it.
 const stopKeeping = props.results.state.subscribe(() => void keepInPlace(NOWHERE, () => undefined));
 
 function step(offset: number): void {
@@ -757,7 +755,7 @@ let stopPreferring: (() => void) | undefined;
 let mounted = false;
 onMounted(() => {
   mounted = true;
-  stopPreferring = preferPlace({ region: () => props.region?.() ?? figure.value, anchor: () => base.value });
+  stopPreferring = preferPlace({ region: () => figure.value, anchor: () => base.value });
   observer = new ResizeObserver((entries) => {
     const next = Math.floor(entries[0]?.contentRect.width ?? stageWidth.value);
     if (next > 0 && next !== stageWidth.value) stageWidth.value = next;

@@ -4,7 +4,7 @@
 // left out for the Alignments (styles.css), so the page keeps the place itself, the same in every browser.
 //
 // One place is kept for every change: the reader's place when the reader is at a part of the page that keeps one (the Dot
-// Plot: the pointer over its section, or the focus in it, with its canvas on the screen); else the place the change's
+// Plot: the pointer over it, or the focus in it, with its canvas on the screen); else the place the change's
 // caller gives (the Alignments: the Range being read). So the plot does not move from under the pointer as a Range above
 // it is read, nor as a subject chosen in it brings its heading, and a jump to the Alignments (the focus leaves the plot)
 // keeps the Range jumped to, not the plot (2026-12-05). A later keeping of what grows above the place by itself (a size

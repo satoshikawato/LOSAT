@@ -382,6 +382,18 @@ fn a_failed_write_of_the_ascii_pssm_file_ends_with_the_write_failure() {
                 "{label} {target}"
             );
         }
+        // The same with the reports in an `-out` file: the file has every report.
+        let out = dir.join("out.txt");
+        let failed = run(&["-out_ascii_pssm", "/dev/full", "-out", path(&out)]);
+        assert_eq!(failed.status.code(), Some(6), "{label} -out");
+        assert!(failed.stdout.is_empty(), "{label} -out");
+        assert_eq!(std::fs::read(&out).unwrap(), written.stdout, "{label} -out");
+        assert_eq!(
+            failed.stderr,
+            [written.stderr.as_slice(), b"BLAST failed to write output\n"].concat(),
+            "{label} -out"
+        );
+        std::fs::remove_file(&out).unwrap();
     }
     assert!(names(&dir).is_empty());
 }

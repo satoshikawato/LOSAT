@@ -11,6 +11,7 @@ import {
   CUSTOM_OUTPUT,
   failureText,
   OUTPUT_FORMATS,
+  toError,
   UNREADABLE_FAILURE,
   type FastaReader,
   type IndexedRecord,
@@ -924,19 +925,6 @@ async function readRanges(file: Blob, ranges: ReadonlyArray<readonly [number, nu
   const parts: Uint8Array[] = [];
   for (const [start, end] of joined) parts.push(await readRange(file, start, end));
   return concatBytes(parts);
-}
-
-/**
- * `error` as an Error: itself, else an Error with `failureText`'s message. Never throws, also for a reason whose
- * `instanceof` throws (a revoked Proxy) or that has no string form (an object without a prototype).
- */
-function toError(error: unknown): Error {
-  try {
-    if (error instanceof Error) return error;
-  } catch {
-    // A revoked Proxy: not an Error, and failureText gives its fixed words.
-  }
-  return new Error(failureText(error).message);
 }
 
 /**

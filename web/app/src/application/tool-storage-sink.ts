@@ -4,6 +4,7 @@
 // sink's own (losat/ports: ToolSinks), and its buffer moves to the Data worker with the command
 // (infra/data-worker/rpc.ts), as it did over the MessagePort that the Data worker made and moved
 // to the page before #1899: LOSAT Web moves no MessagePort (losat: infra/engine-worker/signals.ts).
+import { toError } from 'losat/domain';
 import type { ToolFileSink, ToolSinks } from 'losat/ports';
 import type { ToolOutputCommand, ToolOutputReply, ToolOutputsSummary } from '../ports/data';
 
@@ -77,7 +78,7 @@ export class ToolStorageSink {
 
   /** Fails every pending ack immediately (used on cancel or Data worker end). */
   fail(reason: unknown): void {
-    const error = reason instanceof Error ? reason : new Error(String(reason));
+    const error = toError(reason);
     if (this.broken === undefined) this.broken = error;
     for (const entry of this.pending.values()) entry.reject(error);
     this.pending.clear();
@@ -111,7 +112,7 @@ export class ToolStorageSink {
         },
         (error: unknown) => {
           // The Data worker ended or refused the call: every pending command fails with it.
-          this.fail(error instanceof Error ? error : new Error(String(error)));
+          this.fail(toError(error));
         },
       );
     });

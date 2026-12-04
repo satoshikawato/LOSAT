@@ -61,6 +61,12 @@ export default tseslint.config(
             "ConditionalExpression[test.type='BinaryExpression'][test.operator='instanceof'][test.right.name='Error'][consequent.type='MemberExpression'][consequent.property.name='message']",
           message: 'Use failureText from losat/domain: it reads a failure\'s name and message and never throws.',
         },
+        {
+          // `x instanceof Error ? x : new Error(String(x))` throws for a revoked Proxy reason: toError never throws.
+          selector:
+            "ConditionalExpression[test.type='BinaryExpression'][test.operator='instanceof'][test.right.name='Error'][test.left.type='Identifier'][consequent.type='Identifier']",
+          message: 'Use toError from losat/domain: it returns the Error or one with the reason\'s words and never throws.',
+        },
       ],
     },
   },

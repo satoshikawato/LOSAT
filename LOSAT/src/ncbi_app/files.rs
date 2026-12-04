@@ -327,14 +327,16 @@ pub(crate) fn input_lines(bytes: &[u8], platform: LineEnds) -> Vec<&[u8]> {
 ///
 /// A tag byte (`repr(u8)`) tells the variants apart: each insertion matches on it (`ReportWrite`),
 /// and a niche in `CallerOutput`'s flags, the layout without it, costs 4 instructions a match
-/// (blastdbcmd `-entry all`, +0.04 % instructions).
+/// (blastdbcmd `-entry all`, +0.04 % instructions). `Caller` is boxed, so the enum keeps 32 bytes,
+/// a tag and at most a `String`: inline, its 32 bytes made 40, and dustmasker's record loop kept a
+/// value on the stack (+0.0006 % instructions). The box is one allocation per library or Web run.
 #[repr(u8)]
 pub(crate) enum OutputFile<'a> {
     /// NCBI's stream: the command line's standard output, or a file.
     Stream(ReportStream),
     /// The caller's writer of a library run's standard output (`api::run_dustmasker` and the
     /// others) or LOSAT Web's: each insertion written at once, with NCBI's stream state.
-    Caller(CallerOutput<'a>),
+    Caller(Box<CallerOutput<'a>>),
     /// LOSAT's refusal of a name that LOSAT Web does not write (`Created::Refused`), which the
     /// program reports before it writes (`refusal`); every write fails.
     Refused(String),
@@ -738,7 +740,7 @@ pub(crate) fn standard_output_file<'a>(
     if files.command_line() {
         OutputFile::Stream(tool_stream(None, files))
     } else {
-        OutputFile::Caller(CallerOutput {
+        OutputFile::Caller(Box::new(CallerOutput {
             out: stdout,
             bad: false,
             closed: false,
@@ -746,7 +748,7 @@ pub(crate) fn standard_output_file<'a>(
             throws: false,
             sigpipe: true,
             notes: files.end_notes(),
-        })
+        }))
     }
 }
 
@@ -759,7 +761,7 @@ pub(crate) fn formatter_standard_output<'a>(
     stdout: &'a mut dyn Write,
     files: &OpenFiles,
 ) -> OutputFile<'a> {
-    OutputFile::Caller(CallerOutput {
+    OutputFile::Caller(Box::new(CallerOutput {
         out: stdout,
         bad: false,
         closed: false,
@@ -767,7 +769,7 @@ pub(crate) fn formatter_standard_output<'a>(
         throws: true,
         sigpipe: false,
         notes: files.end_notes(),
-    })
+    }))
 }
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:744-752

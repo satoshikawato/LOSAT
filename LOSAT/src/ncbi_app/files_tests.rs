@@ -177,7 +177,7 @@ impl Write for Room {
 
 /// The caller's writer `out` as NCBI's stream (`OutputFile::Caller`).
 fn caller(out: &mut dyn Write) -> OutputFile<'_> {
-    OutputFile::Caller(CallerOutput {
+    OutputFile::Caller(Box::new(CallerOutput {
         out,
         bad: false,
         closed: false,
@@ -185,7 +185,7 @@ fn caller(out: &mut dyn Write) -> OutputFile<'_> {
         throws: false,
         sigpipe: true,
         notes: OpenFiles::disk().end_notes(),
-    })
+    }))
 }
 
 /// Counts flush calls on a library caller's writer to verify `CallerOutput::write_all` does not

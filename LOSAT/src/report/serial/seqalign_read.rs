@@ -749,9 +749,10 @@ impl<'a> ReadAlign<'a> {
                         // `AlignRow::seq_stop`): in a row whose positions are all below 2^32,
                         // the interval's `to`. A row that also holds a position of 2^32 or more,
                         // which NCBI does not read, has no such stop.
-                        rows[row].wrapped |= to < from;
-                        rows[row].wide |= from.max(to) > u64::from(u32::MAX);
-                        if rows[row].wrapped && rows[row].wide {
+                        let std_row = &mut rows[row];
+                        std_row.wrapped |= to < from;
+                        std_row.wide |= from.max(to) > u64::from(u32::MAX);
+                        if std_row.wrapped && std_row.wide {
                             return Err(ReadStop::Unsupported(
                                 "a Std-seg row with an interval that runs backwards and a \
                                  position past 2^32 - 1",
@@ -773,16 +774,16 @@ impl<'a> ReadAlign<'a> {
                         }
                         if width > 0 {
                             determined[seg] = true;
-                            if rows[row].width > 0 && rows[row].width != width {
+                            if std_row.width > 0 && std_row.width != width {
                                 return Err(lengths_not_accurate(809));
                             }
-                            rows[row].width = width;
+                            std_row.width = width;
                         }
                         if let Some(strand) = value.get(member::seq_interval::STRAND) {
                             let strand = strand.int();
-                            if seg == 0 || rows[row].strand == 0 {
-                                rows[row].strand = strand;
-                            } else if rows[row].strand != strand {
+                            if seg == 0 || std_row.strand == 0 {
+                                std_row.strand = strand;
+                            } else if std_row.strand != strand {
                                 return Err(thrown(
                                     827,
                                     "CreateDensegFromStdseg(): Inconsistent strands!".into(),
@@ -917,16 +918,15 @@ impl<'a> ReadAlign<'a> {
             }
             pair_widths = [rows[0].width, rows[1].width];
         }
-        let mut ds = finish_pair::<CHECK_LETTERS>(
+        finish_pair::<CHECK_LETTERS>(
             starts,
             lens,
             [strand(rows[0].strand), strand(rows[1].strand)],
             pair_widths,
             true,
             false,
-        )?;
-        ds.wrapped = [rows[0].wrapped, rows[1].wrapped];
-        Ok(ds)
+            [rows[0].wrapped, rows[1].wrapped],
+        )
     }
 }
 
@@ -954,7 +954,15 @@ fn pair_of(
         .into_iter()
         .map(|len| u32::try_from(len).unwrap_or(u32::MAX))
         .collect();
-    finish_pair::<true>(starts, lens, strands, widths, translated, first_minus)
+    finish_pair::<true>(
+        starts,
+        lens,
+        strands,
+        widths,
+        translated,
+        first_minus,
+        [false; 2],
+    )
 }
 
 /// That each row of `starts` (two per segment) has letters in a segment (`finish_pair`).
@@ -972,11 +980,12 @@ fn starts_have_letters(starts: &[SubjectPos]) -> Result<(), ReadStop> {
 }
 
 /// The pair Dense-seg of `starts` (two per segment) and `lens`, the first segment's `strands`,
-/// the rows' `widths`, whether it was `translated` and whether the tabular formats reverse it
-/// (`first_minus`): at least one segment, the query row's (0) starts from -1 to 2^31 - 1 (NCBI's
-/// `TSignedSeqPos`), the subject row's from -1 (a start of 2^31 or more is a long subject's true
-/// position, which a BLAST archive's subject row holds: `Storage::Position`) with each segment's
-/// letters ending below 2^63, the lengths to 2^31 - 2 and, where `CHECK_LETTERS`
+/// the rows' `widths`, whether it was `translated`, whether the tabular formats reverse it
+/// (`first_minus`) and each row's `wrapped` (`PairDenseg::wrapped`: false in a Dense-seg): at
+/// least one segment, the query row's (0) starts from -1 to 2^31 - 1 (NCBI's `TSignedSeqPos`),
+/// the subject row's from -1 (a start of 2^31 or more is a long subject's true position, which a
+/// BLAST archive's subject row holds: `Storage::Position`) with each segment's letters ending
+/// below 2^63, the lengths to 2^31 - 2 and, where `CHECK_LETTERS`
 /// (`ReadAlign::std_alignment_length` reads none), letters in each row (`starts_have_letters`;
 /// `CAlnMap`'s rows of gaps only throw in NCBI's report: not modelled). The first start outside
 /// its row's range names the refusal. The one check of a Dense-seg's (`pair_of`) and a Std-seg's
@@ -989,6 +998,7 @@ fn finish_pair<const CHECK_LETTERS: bool>(
     widths: [u32; 2],
     translated: bool,
     first_minus: bool,
+    wrapped: [bool; 2],
 ) -> Result<PairDenseg, ReadStop> {
     let numseg = lens.len();
     if numseg == 0 {
@@ -1028,7 +1038,7 @@ fn finish_pair<const CHECK_LETTERS: bool>(
         widths,
         translated,
         first_minus,
-        wrapped: [false; 2],
+        wrapped,
     })
 }
 

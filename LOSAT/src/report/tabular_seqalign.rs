@@ -108,12 +108,24 @@ impl GeneticCodes {
     }
 }
 
-/// The vectors that the rows of a report reuse.
-#[derive(Default)]
+/// The vectors that the rows of a report reuse: the row's Dense-seg (`set_pair_denseg`), its
+/// map's and its rows' letters.
 pub(crate) struct RowBuffers {
+    ds: Denseg,
     map: MapBuffers,
     query: Vec<u8>,
     subject: Vec<u8>,
+}
+
+impl Default for RowBuffers {
+    fn default() -> Self {
+        Self {
+            ds: Denseg::new_pair([SeqKey::Query, SeqKey::Subject(0)]),
+            map: MapBuffers::default(),
+            query: Vec::new(),
+            subject: Vec::new(),
+        }
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:972-980
@@ -488,13 +500,14 @@ pub(crate) fn row_hsp<'r>(
     let Some(ds) = &plan.ds else {
         return Ok(hsp);
     };
-    let denseg = pair_denseg(ds);
     let RowBuffers {
+        ds: denseg,
         map,
         query,
         subject,
     } = buffers;
-    let aln = AlnMap::new_in(&denseg, &mut *map).map_err(ReadStop::Unsupported)?;
+    set_pair_denseg(denseg, ds);
+    let aln = AlnMap::new_in(denseg, &mut *map).map_err(ReadStop::Unsupported)?;
     if spec.has_any(&[
         AlignmentLength,
         Gaps,
@@ -511,14 +524,11 @@ pub(crate) fn row_hsp<'r>(
     let letters = reads_letters(spec, ctx.no_fetch);
     if letters {
         let row = |row: usize, out: &mut Vec<u8>| -> Result<(), ReadStop> {
-            let string = aln
-                .whole_aln_seq_string(row, 0, sequences)
+            aln.whole_aln_letters(row, sequences, out)
                 .map_err(|error| match translation_exception(&error, row, ctx) {
                     Ok(exception) => ReadStop::Stop(Stop::Exception(exception)),
                     Err(stop) => stop,
-                })?;
-            *out = string.buffer;
-            Ok(())
+                })
         };
         row(0, query)?;
         row(1, subject)?;
@@ -583,16 +593,23 @@ pub(crate) fn row_hsp<'r>(
 // NCBI reference (598d8ae6): c++/src/objects/seqalign/Dense_seg.cpp:644-681
 /// The Dense-seg of a row as `CAlnVec` reads it: reversed where its first strand is minus
 /// (`CDense_seg::Reverse` flips each strand in place without reversing the strands vector, so the
-/// reversed Dense-seg's first-segment strands are `ds.strands` flipped).
-fn pair_denseg(ds: &PairDenseg) -> Denseg {
-    Denseg::pair(
-        [SeqKey::Query, SeqKey::Subject(0)],
+/// reversed Dense-seg's first-segment strands are `ds.strands` flipped): set in `denseg` (a pair
+/// of the query and `SeqKey::Subject(0)`, `Denseg::new_pair`), whose vectors the rows reuse.
+pub(crate) fn set_pair_denseg(denseg: &mut Denseg, ds: &PairDenseg) {
+    denseg.set_pair(
         &ds.starts,
-        &ds.lens,
+        ds.lens.iter().copied(),
         ds.strands,
         ds.widths,
         ds.first_minus,
-    )
+    );
+}
+
+/// `set_pair_denseg` in a new Dense-seg, for a row that has no `RowBuffers`.
+fn pair_denseg(ds: &PairDenseg) -> Denseg {
+    let mut denseg = Denseg::new_pair([SeqKey::Query, SeqKey::Subject(0)]);
+    set_pair_denseg(&mut denseg, ds);
+    denseg
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:982-986
@@ -613,8 +630,8 @@ pub(crate) fn row_reads<E: From<ReadStop>>(
     else {
         return Ok(());
     };
-    let denseg = pair_denseg(ds);
-    let aln = AlnMap::new_in(&denseg, &mut buffers.map).map_err(ReadStop::Unsupported)?;
+    set_pair_denseg(&mut buffers.ds, ds);
+    let aln = AlnMap::new_in(&buffers.ds, &mut buffers.map).map_err(ReadStop::Unsupported)?;
     for row in 0..2 {
         let plus = aln.is_positive_strand(row);
         aln.seq_string_reads(row, |from, to| read(row, plus, from, to))?;

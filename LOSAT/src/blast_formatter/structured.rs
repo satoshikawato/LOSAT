@@ -67,7 +67,7 @@ use crate::report::query_warnings::HitPosts;
 use crate::report::record::ProgramType;
 use crate::report::serial::asn_types::view::V;
 use crate::report::serial::seqalign_read::{read_set, PairDenseg, ReadAlign, ReadStop};
-use crate::report::tabular_seqalign::row_extent;
+use crate::report::tabular_seqalign::{row_extent, set_pair_denseg};
 use crate::report::tabular_seqalign::{GeneticCodes, RowLetters};
 use crate::seqdb::{SeqDb, SeqType};
 use crate::seqid::defline_set::{compare, Sic};
@@ -874,6 +874,7 @@ impl Document {
             inputs: &inputs,
             codes: report_genetic_codes(inputs.options, is_xml2),
             letters: LetterCache::new(inputs.formats()),
+            denseg: Denseg::new_pair([SeqKey::Query, SeqKey::Subject(0)]),
             map_bufs: MapBuffers::default(),
             made,
         };
@@ -1461,14 +1462,15 @@ fn bioseq_subject_names(bioseq: Bioseq<'_>, protein: bool) -> Result<(SubjectNam
 
 /// What makes the HSPs of an object's Seq-aligns (`HspMaker::group_hsp`): the object's scope and
 /// inputs, the report's genetic codes (`report_genetic_codes`), the letters that the reads of the
-/// HSPs' rows hold, their sequence maps' buffers, and the sequence maps that NCBI's scope has
-/// made (`MadeMaps`: the prefetch's, then those of each HSP's rows), which a `Hit` reads its
-/// subject's length from (`HspMaker::hit_subject`).
+/// HSPs' rows hold, the HSP's Dense-seg and its sequence maps' buffers (reused from HSP to HSP),
+/// and the sequence maps that NCBI's scope has made (`MadeMaps`: the prefetch's, then those of
+/// each HSP's rows), which a `Hit` reads its subject's length from (`HspMaker::hit_subject`).
 struct HspMaker<'p, 'b, 'r> {
     scope: &'p ScopeBioseqs<'b, 'r>,
     inputs: &'p ObjectInputs<'p>,
     codes: GeneticCodes,
     letters: LetterCache<'r>,
+    denseg: Denseg,
     map_bufs: MapBuffers,
     made: MadeMaps,
 }
@@ -1635,15 +1637,8 @@ impl<'r> HspMaker<'_, '_, 'r> {
         } else {
             None
         };
-        let denseg = Denseg::pair(
-            [SeqKey::Query, SeqKey::Subject(0)],
-            &ds.starts,
-            &ds.lens,
-            ds.strands,
-            ds.widths,
-            ds.first_minus,
-        );
-        let aln = AlnMap::new_in(&denseg, &mut self.map_bufs).map_err(refused)?;
+        set_pair_denseg(&mut self.denseg, &ds);
+        let aln = AlnMap::new_in(&self.denseg, &mut self.map_bufs).map_err(refused)?;
         let query = (q_idx, &self.scope.queries[q_idx]);
         self.letters
             .read_rows(&aln, self.scope, query, source, &mut self.made)
@@ -1762,13 +1757,10 @@ fn build_xml_hsp(
         evalue,
         alignment_identities,
     } = scores;
-    let qrow = aln
-        .whole_aln_seq_string(0, 0, letters)
-        .map(|s| s.buffer)
+    let (mut qrow, mut srow) = (Vec::new(), Vec::new());
+    aln.whole_aln_letters(0, letters, &mut qrow)
         .map_err(|error| row_string_end(&error, 0, codes))?;
-    let srow = aln
-        .whole_aln_seq_string(1, 0, letters)
-        .map(|s| s.buffer)
+    aln.whole_aln_letters(1, letters, &mut srow)
         .map_err(|error| row_string_end(&error, 1, codes))?;
 
     // NCBI reference (598d8ae6): c++/src/objects/seqalign/Dense_seg.cpp:165-238

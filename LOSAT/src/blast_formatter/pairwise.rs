@@ -2835,14 +2835,7 @@ struct HspScratch {
 impl HspScratch {
     fn new() -> Self {
         Self {
-            denseg: Denseg::pair(
-                [SeqKey::Query, SeqKey::Subject(0)],
-                &[],
-                &[],
-                [Strand::Plus, Strand::Plus],
-                [1, 1],
-                false,
-            ),
+            denseg: Denseg::new_pair([SeqKey::Query, SeqKey::Subject(0)]),
             map: MapBuffers::default(),
             ops: Vec::new(),
             segments: Segments::default(),
@@ -2877,8 +2870,9 @@ fn read_aln_row(
     row: usize,
     letters: &RowLetters<'_>,
 ) -> std::result::Result<Vec<u8>, ReadStop> {
-    aln.whole_aln_seq_string(row, 0, letters)
-        .map(|string| string.buffer)
+    let mut buffer = Vec::new();
+    aln.whole_aln_letters(row, letters, &mut buffer)
+        .map(|()| buffer)
         .map_err(|_| ReadStop::Unsupported("an alignment row whose letters do not read"))
 }
 

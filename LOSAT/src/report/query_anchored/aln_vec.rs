@@ -483,6 +483,7 @@ impl<'d> AlnMap<'d> {
 
     // NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnmap.hpp:665-681
     /// `GetSeqStart` (the row's lowest position).
+    #[inline]
     pub(crate) fn seq_start(&self, row: usize) -> u64 {
         let seg = if self.is_positive_strand(row) {
             self.b.left_segs[row]
@@ -493,6 +494,7 @@ impl<'d> AlnMap<'d> {
     }
 
     /// `GetSeqStop` (the row's highest position).
+    #[inline]
     pub(crate) fn seq_stop(&self, row: usize) -> u64 {
         let seg = if self.is_positive_strand(row) {
             self.b.right_segs[row]
@@ -1121,6 +1123,29 @@ impl<'d> AlnMap<'d> {
             rights,
             wide,
         })
+    }
+
+    /// The letters of `GetWholeAlnSeqString` of row `row` without per-line coordinates
+    /// (`whole_aln_seq_string`'s `buffer` where `scrn_width` is 0), into `out`, which the caller
+    /// keeps to reuse: the rows of the tabular formats and of blast_formatter's pairwise and
+    /// structured HSPs, which read nothing else of the `RowString` (in an anchored map its
+    /// insertions are not kept).
+    pub(crate) fn whole_aln_letters(
+        &self,
+        row: usize,
+        sequences: &dyn Sequences,
+        out: &mut Vec<u8>,
+    ) -> io::Result<()> {
+        let mut inserts = VecDeque::new();
+        let mut wide = None;
+        let letters = Letters {
+            sequences,
+            buffer: out,
+            base: 0,
+            inserts: &mut inserts,
+            wide: &mut wide,
+        };
+        self.aln_seq_string(row, 0, Some(letters), FnScreenSink(|_, _| {}))
     }
 
     /// The reads of `GetWholeAlnSeqString` of row `row` of a map without an anchor (the tabular

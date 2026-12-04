@@ -1525,3 +1525,62 @@ fn wide_subject_jumps_and_boundary_offsets_do_not_truncate_or_collide() {
     assert_eq!(map.seq_start(1), 0);
     assert_eq!(map.seq_stop(1), 4_500_000_029);
 }
+
+// No NCBI counterpart (Owner 2026-11-30 Q-LS-OUT=A, PD-LOSAT-NCBI-DEFECTS exception 40): a
+// Dense-seg that a report keeps from row to row (`Denseg::new_pair` filled by `set_pair`: the
+// tabular formats' `RowBuffers`, blast_formatter's HSPs) holds each row's own starts and origins
+// after a row with a subject start of 2^32 - 2 or more and before one, plus and reversed, and
+// `AlnMap::whole_aln_letters` gives `whole_aln_seq_string`'s letters into a buffer that held
+// another row's.
+#[test]
+fn a_reused_pair_denseg_and_letters_buffer_keep_each_rows_own_values() {
+    use crate::report::serial::seqalign::Strand;
+
+    struct PosSeqs;
+    impl Sequences for PosSeqs {
+        fn letters(&self, _seq: SeqKey, from: u64, to: u64, out: &mut Vec<u8>) {
+            out.extend((from..=to).map(|pos| b'A' + (pos % 26) as u8));
+        }
+        fn label(&self, _seq: SeqKey, _out: &mut Vec<u8>) {}
+        fn masks(&self, _seq: SeqKey, _out: &mut Vec<Mask>) {}
+        fn rows_match(&self, a: SeqKey, b: SeqKey) -> bool {
+            a == b
+        }
+    }
+    let keys = [SeqKey::Query, SeqKey::Subject(0)];
+    let wide: [SubjectPos; 6] = [0, (u32::MAX - 1) as i64, 10, -1, 20, 5_000_000_000];
+    let narrow: [SubjectPos; 6] = [3, -1, 7, 40, 12, 45];
+    let rows: [(&[SubjectPos], [u32; 3]); 3] = [
+        (&wide, [10, 10, 10]),
+        (&narrow, [4, 5, 6]),
+        (&wide, [10, 10, 10]),
+    ];
+    for reverse in [false, true] {
+        let strands = if reverse {
+            [Strand::Minus, Strand::Plus]
+        } else {
+            [Strand::Plus, Strand::Plus]
+        };
+        let mut reused = Denseg::new_pair(keys);
+        let mut buffers = aln_vec::MapBuffers::default();
+        let mut out = b"letters of another row".to_vec();
+        for (starts, lens) in rows {
+            reused.set_pair(starts, lens, strands, [1, 1], reverse);
+            let fresh = Denseg::pair(keys, starts, &lens, strands, [1, 1], reverse);
+            assert_eq!(reused.full_starts(), fresh.full_starts(), "{starts:?}");
+            if !reverse {
+                assert_eq!(reused.full_starts(), starts);
+            }
+            let mut fresh_buffers = aln_vec::MapBuffers::default();
+            let fresh_map = aln_vec::AlnMap::new_in(&fresh, &mut fresh_buffers).unwrap();
+            let map = aln_vec::AlnMap::new_in(&reused, &mut buffers).unwrap();
+            for row in 0..2 {
+                assert_eq!(map.seq_start(row), fresh_map.seq_start(row));
+                assert_eq!(map.seq_stop(row), fresh_map.seq_stop(row));
+                map.whole_aln_letters(row, &PosSeqs, &mut out).unwrap();
+                let string = fresh_map.whole_aln_seq_string(row, 0, &PosSeqs).unwrap();
+                assert_eq!(out, string.buffer, "row {row} of {starts:?}");
+            }
+        }
+    }
+}

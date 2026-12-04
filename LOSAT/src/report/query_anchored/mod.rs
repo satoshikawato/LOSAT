@@ -455,16 +455,8 @@ struct HspRow {
 impl Default for HspAlnVec {
     fn default() -> Self {
         Self {
-            ds: Denseg {
-                // The rows' sequences, which `set` keeps.
-                ids: vec![SeqKey::Query, SeqKey::Subject(0)],
-                lens: Vec::new(),
-                origins: Vec::new(),
-                starts: Vec::new(),
-                wide_starts: Vec::new(),
-                plus: Vec::new(),
-                widths: Vec::new(),
-            },
+            // The rows' sequences, which `set` keeps.
+            ds: Denseg::new_pair([SeqKey::Query, SeqKey::Subject(0)]),
             map: aln_vec::MapBuffers::default(),
             rows: Default::default(),
             aln_stop: 0,
@@ -656,18 +648,21 @@ impl Denseg {
         self.origins.extend_from_slice(&[0, 0]);
         self.starts.clear();
         self.wide_starts.clear();
-        self.starts.reserve(starts.len());
+        // One pass in one form for every start: below `DENSEG_WIDE` as `u64` the start itself
+        // (row origins 0); a gap's -1 (`u64::MAX` as `u64`) `DENSEG_GAP`; a start of 2^32 - 2 or
+        // more sends the Dense-seg to `set_pair_wide`, which encodes it again from its rows'
+        // origins.
         let mut has_wide = false;
-        for &raw in starts {
-            if raw < 0 {
-                self.starts.push(DENSEG_GAP);
-            } else if (raw as u64) < u64::from(DENSEG_WIDE) {
-                self.starts.push(raw as u32);
+        self.starts.extend(starts.iter().map(|&raw| {
+            if (raw as u64) < u64::from(DENSEG_WIDE) {
+                raw as u32
+            } else if raw < 0 {
+                DENSEG_GAP
             } else {
                 has_wide = true;
-                break;
+                DENSEG_WIDE
             }
-        }
+        }));
         if has_wide {
             self.set_pair_wide(starts);
         }
@@ -732,7 +727,16 @@ impl Denseg {
         widths: [u32; 2],
         reverse: bool,
     ) -> Self {
-        let mut ds = Denseg {
+        let mut ds = Denseg::new_pair(keys);
+        ds.set_pair(starts, lens.iter().copied(), strands, widths, reverse);
+        ds
+    }
+
+    /// An empty Dense-seg of two rows, the sequences `keys`, which `set_pair` fills: the one that
+    /// a report keeps from HSP to HSP to reuse its vectors (`HspAlnVec`, the tabular formats'
+    /// `report::tabular_seqalign::RowBuffers`, blast_formatter's pairwise and structured HSPs).
+    pub(crate) fn new_pair(keys: [SeqKey; 2]) -> Self {
+        Denseg {
             ids: keys.to_vec(),
             lens: Vec::new(),
             origins: Vec::new(),
@@ -740,9 +744,7 @@ impl Denseg {
             wide_starts: Vec::new(),
             plus: Vec::new(),
             widths: Vec::new(),
-        };
-        ds.set_pair(starts, lens.iter().copied(), strands, widths, reverse);
-        ds
+        }
     }
 
     /// `CDense_seg::Reverse`: the segments in the other order, each row on the other strand

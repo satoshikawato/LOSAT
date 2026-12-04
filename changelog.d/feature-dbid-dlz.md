@@ -5,7 +5,9 @@
   (with NCBI's `Failed to retrieve sequence` warning where they end before the alignment); LOSAT wrote the
   `-db` sequence's. Where NCBI's load of such a domain sequence reads an empty `taxdb.btd` (NCBI crashes),
   LOSAT stops with the taxonomy database's error at that query batch. A domain sequence whose ids hold the id where
-  the definition line that NCBI builds its Bioseq from does not stays the `-db` sequence, as NCBI writes it.
+  the definition line that NCBI builds its Bioseq from does not stays the `-db` sequence, as NCBI writes it;
+  the other way round, a domain section's hit whose own domain sequence does not give its Bioseq that way is
+  now written as the `-db` sequence that holds the id, as NCBI writes it (LOSAT refused it).
   LOSAT refuses by name where the domain database's lookup does not answer as NCBI's, where the scopes of two
   queries answer the id differently, and, where the domain database serves the sequence, where its header
   holds a UTF8String before NCBI's `(803.10)` warning was written, where none of its definition lines holds

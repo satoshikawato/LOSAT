@@ -2382,96 +2382,17 @@ impl ListedTitles<'_> {
                     &ordinal_id
                 }
             };
-            let oid = match lookup.seqid_to_oid(id) {
-                Ok(Some(oid)) => oid,
-                Ok(None) => continue,
-                Err(_) => {
-                    return Err(refuse(
-                        rank,
-                        "has a Seq-align id whose lookup in the domain database fails",
-                    ))
-                }
-            };
-            let ordinal = db.ordinal_of(oid);
-            // NCBI's domain loader reads the header of the sequence its lookup gives
-            // (`GetSeqIDs`) before its test of the ids, and posts its warning of a UTF8String
-            // there where the run has not posted it (probe `u8b`, also for a subject without
-            // parsed Seq-ids, `u8b.pzn`): the place of that post among the call's loads is
-            // modelled for `-db`'s loads only (`SeqDb::scope_utf8_loads`), not for the domain
-            // database's.
-            if !utf8_posted
-                && db
-                    .location_of(ordinal)
-                    .and_then(|at| db.utf8_string_path_at(at))
-                    .is_some()
+            let loader = (
+                domain,
+                &*lookup,
+                utf8_posted,
+                ("the domain database", "domain sequence"),
+            );
+            if let Some(bioseq) =
+                self.loader_shown(loader, (rank, subject, id), &refuse, &mut faults)?
             {
-                return Err(refuse(
-                    rank,
-                    "has a Seq-align id that the domain database gives for a sequence whose \
-                     header holds a UTF8String, whose warning NCBI BLAST+ posts at its read",
-                ));
+                shown.push((rank, bioseq));
             }
-            let header = db
-                .read_header(ordinal)
-                .map_err(|error| shared::database_error(error, self.program))?;
-            let loader_id = subject.map_or(std::borrow::Cow::Borrowed(id), |subject| {
-                subject.loader_id()
-            });
-            // `x_GetOid` serves the sequence only where one of its ids compares equal to the id:
-            // else the scope asks `-db`'s loader (`lcl|AB000001` for `gb|AB000001|` and
-            // `gb|AB000001.1|` for `lcl|AB000001` are `-db`'s; probes `pl`, `pll`).
-            if !shared::loader_keeps_header(&header, &loader_id) {
-                continue;
-            }
-            let (Some(subject), crate::seqdb::SequenceHeader::Parsed(set)) = (subject, header)
-            else {
-                return Err(refuse(
-                    rank,
-                    "has a Seq-align id that a sequence of the domain database holds, where the \
-                     one or the other has no parsed Seq-ids (gnl|BL_ORD_ID|n): NCBI BLAST+ \
-                     shows that domain sequence in its place",
-                ));
-            };
-            let read = shared::kept_bioseq(&set, ordinal, &loader_id);
-            if read.throws {
-                return Err(refuse(
-                    rank,
-                    "has a Seq-align id that the domain database gives for a sequence none of \
-                     whose definition lines holds it or its local form, whose load throws in \
-                     NCBI BLAST+ (oid headers do not contain target gi/seq_id)",
-                ));
-            }
-            // NCBI's load of the domain sequence looks its taxids up (`x_GetTaxonomy`), which
-            // faults where `taxdb.btd` is empty (probe `tx.btd_empty` of review 1 of item dlz,
-            // S3): the run fails at the first query batch whose loads make it
-            // (PD-LOSAT-NCBI-DEFECTS 1.131), after the walk's own refusals. The load is made
-            // where the Bioseq it builds does not hold the id too.
-            if let Some(error) =
-                domain
-                    .taxdb
-                    .load_fault(db, &set.taxonomy_lookups(Some(&loader_id)), self.program)
-            {
-                faults.push((rank, error));
-            }
-            // `GetBioseq` builds the Bioseq from the first definition line that holds the id or
-            // its local form (`lcl|888` for `gi|888` of `lcl|888 ^A gi|888`): where its ids do
-            // not hold the id, the scope finds no Bioseq for it in that blob and asks `-db`'s
-            // loader, and the subject stays `-db`'s (probes `dg2.*` of review 2 of item dlz).
-            if !read.bioseq {
-                continue;
-            }
-            let line = set
-                .bioseq_defline(&loader_id)
-                .expect("`kept_bioseq` found the line that holds the id");
-            let record = shared::parsed_record(db, ordinal, set, self.program)?;
-            let bioseq = crate::report::shown_bioseq::ShownBioseq::new(
-                &record,
-                db.sequence(ordinal),
-                line,
-                subject,
-            )
-            .map_err(|reason| refuse(rank, &reason))?;
-            shown.push((rank, bioseq));
         }
         if !faults.is_empty() {
             // The fault of the first query batch whose loads reach a faulting sequence (each
@@ -2485,6 +2406,231 @@ impl ListedTitles<'_> {
             return Err(shared::batch_loads_error(query, error));
         }
         Ok(shown)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:363-378
+    /// deltablast's `-show_domain_hits`, a domain section (whose subjects, `self`, are the domain
+    /// database's) where the scope has a domain loader of its own (`DeltaRun::scope_domain`): NCBI
+    /// formats the domain search's results with the main search's scope, which asks the domain
+    /// database's loader (priority 9) and then `-db`'s (10) for each subject's Seq-align id, as for
+    /// the main report's subjects (`domain_shown`, the other direction of one rule). Where the
+    /// domain loader serves no Bioseq for the id (`shared::scope_bioseq`: the lookup finds
+    /// nothing, the loader does not keep what it gives, or the Bioseq it builds does not hold the
+    /// id; not a load that throws, a lookup that fails or throws, or a giim id, which no handle
+    /// takes again), the scope asks `-db`'s loader (`loader_shown`), and where that serves one,
+    /// every report that reads the subject's Bioseq writes that `-db` sequence's (ids, title,
+    /// taxid, length and letters at the Seq-align's coordinates; probe `dg.f6c` of review 2 of item
+    /// dlz: the domain hit `gi|777` of `lcl|777 ^A gi|777` is `-db`'s `gi|777`). Returns those
+    /// subjects of the section's hit lists `hit_lists`, by rank, with `-db`'s sequence's record
+    /// (`domain`, the domain database; `main`, `-db`). A subject that the scope of every query
+    /// reporting it finds as a query is the query's; LOSAT refuses by name where only some do,
+    /// and where `-db`'s lookup does not answer as NCBI's (`loader_shown`).
+    pub(super) fn section_shown(
+        &self,
+        hit_lists: &[Option<BlastpHitList>],
+        (domain, main): (&BlastpDatabase, &BlastpDatabase),
+    ) -> Result<Vec<(usize, crate::report::shown_bioseq::ShownBioseq)>> {
+        let mut shown = Vec::new();
+        let utf8_posted = domain.seqdb().utf8_posted() || main.seqdb().utf8_posted();
+        let refuse = |rank: usize, reason: &str| {
+            shared::parsed_refusal(
+                self.oid(rank),
+                &format!(
+                    "{reason} (deltablast -show_domain_hits: NCBI BLAST+ asks -db for the \
+                     Seq-align id of a domain hit for which the domain database (-rpsdb) serves no \
+                     sequence)"
+                ),
+                self.program,
+            )
+        };
+        let by_rank = std::cell::OnceCell::new();
+        let mut lookup = None;
+        let mut faults: Vec<(usize, anyhow::Error)> = Vec::new();
+        for rank in Self::reported(hit_lists) {
+            let Some(subject) = self.parsed.get(rank).and_then(Option::as_ref) else {
+                continue;
+            };
+            if matches!(subject.alignment_id(), crate::seqid::ParsedSeqId::Giim(_))
+                || matches!(
+                    subject.found(),
+                    Some(
+                        crate::report::db_subject::FoundInstead::Failed(_)
+                            | crate::report::db_subject::FoundInstead::ThrowsOnId(_)
+                    )
+                )
+            {
+                continue;
+            }
+            let ordinal = self.listed.ordinals[rank];
+            let read = shared::scope_bioseq(domain.seqdb(), ordinal, subject, self.program)?;
+            if read.bioseq || read.throws {
+                continue;
+            }
+            let queries_of = || {
+                by_rank
+                    .get_or_init(|| Self::queries_by_rank(hit_lists, &[], &[]))
+                    .get(&rank)
+                    .map_or(&[][..], Vec::as_slice)
+                    .iter()
+                    .copied()
+            };
+            match self.queries_finding(queries_of, rank) {
+                Some(true) => continue,
+                Some(false) => {
+                    return Err(refuse(
+                        rank,
+                        "has a Seq-align id that the scope of one query that reports it finds \
+                         as a query, and that of another in -db",
+                    ))
+                }
+                None => {}
+            }
+            let lookup = match &lookup {
+                Some(lookup) => lookup,
+                None => lookup.insert(main.seqdb().seqid_lookup().map_err(|_| {
+                    refuse(
+                        rank,
+                        "is not looked up as NCBI's: the lookup files of -db do not open",
+                    )
+                })?),
+            };
+            let loader = (main, &*lookup, utf8_posted, ("-db", "-db sequence"));
+            let id = subject.alignment_id();
+            if let Some(bioseq) =
+                self.loader_shown(loader, (rank, Some(subject), id), &refuse, &mut faults)?
+            {
+                shown.push((rank, bioseq));
+            }
+        }
+        if let Some((rank, error)) = faults.into_iter().next() {
+            // The fault of the first query batch whose loads reach a faulting sequence: a domain
+            // section is one query's.
+            let query = by_rank
+                .get_or_init(|| Self::queries_by_rank(hit_lists, &[], &[]))
+                .get(&rank)
+                .and_then(|queries| queries.first().copied())
+                .unwrap_or(0);
+            return Err(shared::batch_loads_error(query, error));
+        }
+        Ok(shown)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:380-424
+    /// One ask of a BLAST database data loader of deltablast's scope (`-show_domain_hits`, the
+    /// rules at `domain_shown`): `loader`'s (its lookup `lookup`, opened; `utf8_posted`: whether
+    /// the run has posted NCBI's warning of a UTF8String header; `place` and `sequence`, the
+    /// words of LOSAT's refusals for it and its sequences), asked for the Seq-align id `id` of the subject of rank `rank` (`subject`,
+    /// its parsed record; `None` for one without parsed Seq-ids, asked for by its
+    /// `gnl|BL_ORD_ID|<OID>`). Returns the record of the loader's sequence where the loader serves
+    /// a Bioseq for the id, `None` where the scope asks its next loader. A load that faults goes to
+    /// `faults`, with the rank; `refuse` makes LOSAT's refusals of the rank.
+    fn loader_shown(
+        &self,
+        (loader, lookup, utf8_posted, (place, sequence)): (
+            &BlastpDatabase,
+            &crate::seqdb::lookup::SeqidLookup<'_>,
+            bool,
+            (&str, &str),
+        ),
+        (rank, subject, id): (
+            usize,
+            Option<&Arc<ParsedSubject>>,
+            &crate::seqid::ParsedSeqId,
+        ),
+        refuse: &dyn Fn(usize, &str) -> anyhow::Error,
+        faults: &mut Vec<(usize, anyhow::Error)>,
+    ) -> Result<Option<crate::report::shown_bioseq::ShownBioseq>> {
+        let db = loader.seqdb();
+        let oid = match lookup.seqid_to_oid(id) {
+            Ok(Some(oid)) => oid,
+            Ok(None) => return Ok(None),
+            Err(_) => {
+                return Err(refuse(
+                    rank,
+                    &format!("has a Seq-align id whose lookup in {place} fails"),
+                ))
+            }
+        };
+        let ordinal = db.ordinal_of(oid);
+        // NCBI's loader reads the header of the sequence its lookup gives (`GetSeqIDs`) before
+        // its test of the ids, and posts its warning of a UTF8String there where the run has not
+        // posted it (probe `u8b` of item dlz, also for a subject without parsed Seq-ids,
+        // `u8b.pzn`): the place of that post among the call's loads is modelled for the loads of
+        // the call's own database only (`SeqDb::scope_utf8_loads`), not for another loader's.
+        if !utf8_posted
+            && db
+                .location_of(ordinal)
+                .and_then(|at| db.utf8_string_path_at(at))
+                .is_some()
+        {
+            return Err(refuse(
+                rank,
+                &format!(
+                    "has a Seq-align id that {place} gives for a sequence whose header holds a \
+                     UTF8String, whose warning NCBI BLAST+ posts at its read"
+                ),
+            ));
+        }
+        let header = db
+            .read_header(ordinal)
+            .map_err(|error| shared::database_error(error, self.program))?;
+        let loader_id = subject.map_or(std::borrow::Cow::Borrowed(id), |subject| {
+            subject.loader_id()
+        });
+        // `x_GetOid` serves the sequence only where one of its ids compares equal to the id:
+        // else the scope asks its next loader (`lcl|AB000001` for `gb|AB000001|` and
+        // `gb|AB000001.1|` for `lcl|AB000001` are `-db`'s; probes `pl`, `pll`).
+        if !shared::loader_keeps_header(&header, &loader_id) {
+            return Ok(None);
+        }
+        let (Some(subject), crate::seqdb::SequenceHeader::Parsed(set)) = (subject, header) else {
+            return Err(refuse(
+                rank,
+                &format!(
+                    "has a Seq-align id that a sequence of {place} holds, where the one or the \
+                     other has no parsed Seq-ids (gnl|BL_ORD_ID|n): NCBI BLAST+ shows that \
+                     {sequence} in its place"
+                ),
+            ));
+        };
+        let read = shared::kept_bioseq(&set, ordinal, &loader_id);
+        if read.throws {
+            return Err(refuse(
+                rank,
+                &format!(
+                    "has a Seq-align id that {place} gives for a sequence none of whose \
+                     definition lines holds it or its local form, whose load throws in NCBI \
+                     BLAST+ (oid headers do not contain target gi/seq_id)"
+                ),
+            ));
+        }
+        // NCBI's load of the sequence looks its taxids up (`x_GetTaxonomy`), which faults where
+        // `taxdb.btd` is empty (probe `tx.btd_empty` of review 1 of item dlz, S3): the run fails
+        // at the first query batch whose loads make it (PD-LOSAT-NCBI-DEFECTS 1.131), after the
+        // walk's own refusals. The load is made where the Bioseq it builds does not hold the id
+        // too.
+        if let Some(error) =
+            loader
+                .taxdb
+                .load_fault(db, &set.taxonomy_lookups(Some(&loader_id)), self.program)
+        {
+            faults.push((rank, error));
+        }
+        // `GetBioseq` builds the Bioseq from the first definition line that holds the id or its
+        // local form (`lcl|888` for `gi|888` of `lcl|888 ^A gi|888`): where its ids do not hold
+        // the id, the scope finds no Bioseq for it in that blob and asks its next loader (probes
+        // `dg2.*` and `dg.*` of review 2 of item dlz).
+        if !read.bioseq {
+            return Ok(None);
+        }
+        let line = set
+            .bioseq_defline(&loader_id)
+            .expect("`kept_bioseq` found the line that holds the id");
+        let record = shared::parsed_record(db, ordinal, set, self.program)?;
+        crate::report::shown_bioseq::ShownBioseq::new(&record, db.sequence(ordinal), line, subject)
+            .map(Some)
+            .map_err(|reason| refuse(rank, &reason))
     }
 
     /// The call's queries whose final hit lists `hit_lists`, further prefetched subjects

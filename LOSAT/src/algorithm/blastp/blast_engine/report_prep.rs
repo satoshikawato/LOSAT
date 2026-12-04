@@ -480,13 +480,17 @@ pub(super) struct ReportedPrefetch {
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256
-/// The subjects for which NCBI's scope gives a sequence of deltablast's domain database
-/// (`-show_domain_hits`, `database::ListedTitles::domain_shown`): the domain database, whose
-/// headers and letters the reports read for them (`check_reported_title`, `HeldLetters`), their
-/// records, by rank (ascending), which the checks of the reports take as the subjects' Bioseqs
+/// The subjects for which NCBI's scope gives a sequence of another loader's database than the
+/// call's (`-show_domain_hits`): of the main report, deltablast's domain database's
+/// (`database::ListedTitles::domain_shown`); of a domain section, `-db`'s
+/// (`ListedTitles::section_shown`). That database's headers and letters the reports read for them
+/// (`check_reported_title`, `HeldLetters`; `database_of`), and their records, by rank
+/// (ascending), the checks of the reports take as the subjects' Bioseqs
 /// (`ListedTitles::check_parsed_reports`) and `run_call` puts in their places with the holders'.
 pub(super) struct DomainRecords {
-    side: std::sync::Arc<super::delta_hooks::DomainSide>,
+    /// The domain database, for the main report's subjects; `None` for a domain section's, whose
+    /// records are `-db`'s (`DomainResults::scope_next`).
+    side: Option<std::sync::Arc<super::delta_hooks::DomainSide>>,
     records: Vec<(usize, crate::report::shown_bioseq::ShownBioseq)>,
 }
 
@@ -504,7 +508,10 @@ impl DomainRecords {
         hit_lists: &[Option<BlastpHitList>],
         call_reads: &mut crate::report::db_subject::CallReads,
     ) -> Self {
-        let domain = Self { side, records };
+        let domain = Self {
+            side: Some(side),
+            records,
+        };
         call_reads.found.extend(
             database::ListedTitles::walked_subjects(hit_lists, &call_reads.prefetched)
                 .filter(|&(_, rank)| domain.has(rank)),
@@ -522,26 +529,38 @@ impl DomainRecords {
             .is_ok()
     }
 
-    /// The domain database and the records, for the PSSMs' reads (`ListedTitles::pssm_holds`).
+    /// The domain database and the records, for the PSSMs' reads (`ListedTitles::pssm_holds`);
+    /// `None` for a domain section's records, whose call reads no PSSM.
     fn for_pssm(
         domain: Option<&Self>,
     ) -> Option<(
         &database::BlastpDatabase,
         &[(usize, crate::report::shown_bioseq::ShownBioseq)],
     )> {
-        domain.map(|domain| (domain.side.database(), domain.records.as_slice()))
+        let domain = domain?;
+        Some((
+            domain.side.as_deref()?.database(),
+            domain.records.as_slice(),
+        ))
     }
 
-    /// The database whose sequence the reports read for the subject of rank `rank`: the domain
-    /// database's where its record is (`has`), else `main`.
+    /// The database whose sequence the reports read for the subject of rank `rank`: the other
+    /// loader's where its record is (`has`; the domain database, or `-db` for a domain section,
+    /// `next`), else the call's, `call`.
     pub(super) fn database_of<'d>(
         domain: Option<&'d Self>,
         rank: usize,
-        main: &'d database::BlastpDatabase,
+        (call, next): (
+            &'d database::BlastpDatabase,
+            Option<&'d database::BlastpDatabase>,
+        ),
     ) -> &'d database::BlastpDatabase {
         match domain {
-            Some(domain) if domain.has(rank) => domain.side.database(),
-            _ => main,
+            Some(domain) if domain.has(rank) => match &domain.side {
+                Some(side) => side.database(),
+                None => next.expect("a domain section's records are -db's"),
+            },
+            _ => call,
         }
     }
 }
@@ -743,6 +762,10 @@ pub(super) fn prefetch_reported_subjects(
     if let Some(titles) = &listed_titles {
         call_reads.found = titles.found_keys(reported_lists, &call_reads.prefetched);
     }
+    // A domain section's `-db`, whose loader the scope asks after the domain database's.
+    let scope_next = reports
+        .domain_results
+        .and_then(|results| results.scope_next);
     // deltablast's `-show_domain_hits` with a domain database of its own: the subjects whose
     // Seq-align id NCBI's scope finds in the domain database (`ListedTitles::domain_shown`),
     // which the walk leaves out of `-db`'s loads as the found ones (one test per call otherwise).
@@ -764,6 +787,22 @@ pub(super) fn prefetch_reported_subjects(
             (!shown.is_empty())
                 .then(|| DomainRecords::of(side, shown, reported_lists, &mut call_reads))
         }
+        // A domain section, whose subjects the scope asks `-db`'s loader for where the domain
+        // loader serves no Bioseq for them (`ListedTitles::section_shown`): the walk of the
+        // section's own loads is the domain database's as before.
+        (None, Some(titles)) => match scope_next {
+            Some(main) => {
+                let records = titles.section_shown(
+                    reported_lists,
+                    (database.expect("listed titles are a database's"), main),
+                )?;
+                (!records.is_empty()).then_some(DomainRecords {
+                    side: None,
+                    records,
+                })
+            }
+            None => None,
+        },
         _ => None,
     };
     let domain_records = domain
@@ -882,7 +921,7 @@ pub(super) fn prefetch_reported_subjects(
         // sequence's from the domain database.
         for (rank, bioseq) in &shown_records {
             crate::algorithm::common::database::check_reported_title(
-                DomainRecords::database_of(domain.as_ref(), *rank, db).seqdb(),
+                DomainRecords::database_of(domain.as_ref(), *rank, (db, scope_next)).seqdb(),
                 bioseq.ordinal(),
                 bioseq.record.replaced_title_bytes(),
                 title_reads,
@@ -2133,7 +2172,11 @@ impl HeldLetters {
             Option<&F>,
         ),
         query_offsets: &crate::blastinput::seq_range::Placements,
-        (database, domain): (Option<&database::BlastpDatabase>, Option<&DomainRecords>),
+        (database, domain, next): (
+            Option<&database::BlastpDatabase>,
+            Option<&DomainRecords>,
+            Option<&database::BlastpDatabase>,
+        ),
         (hit_lists, engine_counts): (&mut [Option<BlastpHitList>], &mut EngineCounts),
         phi: Option<&mut super::phi_hooks::PhiCall>,
         (query_records, args, subjects): (
@@ -2156,7 +2199,7 @@ impl HeldLetters {
             .into_iter()
             .flat_map(|database| shown_records.iter().map(move |shown| (database, shown)))
         {
-            let block = DomainRecords::database_of(domain, *rank, database)
+            let block = DomainRecords::database_of(domain, *rank, (database, next))
                 .seqdb()
                 .x_read_sequence_pooled(bioseq.ordinal())
                 .map_err(|error| {

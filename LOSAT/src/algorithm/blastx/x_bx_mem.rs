@@ -282,12 +282,18 @@ fn one_task(subjects: usize) -> bool {
         && super::x_subject_flow::subjects_per_task().is_some_and(|most| subjects <= most)
 }
 
+/// No NCBI counterpart: whether `LOSAT_X_BXW4CAP` holds the search's units: its table
+/// (`w4_cap_table`) with the switch on.
+fn w4_capped(options: &ResolvedOptions) -> bool {
+    w4_cap_table(options) && w4_cap_k().is_some()
+}
+
 /// No NCBI counterpart (scheduling only): whether a capped batch of `subjects` subjects is left at
 /// most `ONE_TASK_SHARE` threads (`unit_share`): a batch of one task (`one_task`), unless its table
-/// is one of `LOSAT_X_BXW4CAP` (`w4_cap_table`), whose K units at a time are left all the threads
+/// is one of `LOSAT_X_BXW4CAP` (`w4_capped`), whose K units at a time are left all the threads
 /// (module comment).
 fn one_task_bound(options: &ResolvedOptions, subjects: usize) -> bool {
-    one_task(subjects) && !(w4_cap_table(options) && w4_cap_k().is_some())
+    one_task(subjects) && !w4_capped(options)
 }
 
 /// No NCBI counterpart (scheduling only): the threads a unit searched under the cap K with
@@ -653,12 +659,21 @@ pub(crate) fn flow_bound(k: usize) -> usize {
     4 * k
 }
 
-/// No NCBI counterpart: batches the capped batch flow searches at a time under the cap K: K scanning
-/// (each with its lookup and diagonal tables; the flow's places) and as many in their batch ends
-/// beside them (the redo and the traceback, which hold the batch's matches and no table), so that
-/// the next batch builds its table and scans while the one before ends.
-pub(crate) fn flow_live(k: usize) -> usize {
-    2 * k
+/// No NCBI counterpart: batches the capped batch flow searches at a time under the cap K. With a
+/// table of `LOSAT_X_BXW4CAP` (`w4_capped`, K = 1 built in): K scanning (each with its lookup and
+/// diagonal tables; the flow's places, which then bound the scans of units of one place too,
+/// `native.rs` `x_flow`) and as many in their batch ends beside them (the redo and the traceback,
+/// which hold the batch's matches and no table), so that the next batch builds its table and scans
+/// while the one before ends: at K = 1 the threads would otherwise wait for each batch end. With
+/// another table (`LOSAT_X_BXUNITCAP`'s K = 8), K: K batches searched whole at a time, since K more
+/// in their batch ends would hold their matches beside the K scans, and the threads have K
+/// batches to share.
+pub(crate) fn flow_live(k: usize, options: &ResolvedOptions) -> usize {
+    if w4_capped(options) {
+        2 * k
+    } else {
+        k
+    }
 }
 
 thread_local! {

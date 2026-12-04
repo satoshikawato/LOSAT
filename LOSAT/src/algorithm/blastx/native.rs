@@ -2448,7 +2448,7 @@ pub(super) fn run_query_batches(
                         Some(k) => (
                             super::search::x_bx_mem::flow_bound(k),
                             1,
-                            super::search::x_bx_mem::flow_live(k),
+                            super::search::x_bx_mem::flow_live(k, options),
                             k,
                         ),
                         None => (x_wave, pool.threads(), usize::MAX, pool.threads()),
@@ -3239,10 +3239,10 @@ fn x_flow(
 
         // Spawns the held units beyond the newest `lookahead` (all of them at the end of the
         // input, then searched alone) while fewer than `max_live` are spawned and unsearched,
-        // and a unit (`XUnit::places`: one, or several) while its places and those of the
-        // spawned units still scanning are at most `max_places`, or none is scanning, so that
-        // a unit of one place too waits while `max_places` are scanning (under the cap, `max_live`
-        // counts the units in their batch ends beside the scans, which hold no table): a reader
+        // and a unit of several places (`XUnit::places`), or of one place where more units may
+        // be live than scan (`max_live` over `max_places` under the cap: `flow_live` counts the
+        // batch ends beside the scans, which hold no table), while its places and those of the
+        // spawned units still scanning are at most `max_places`, or none is scanning: a reader
         // batch searched whole takes the places of the units the split would make of it, so
         // that the letters scanned at a time (each scan holds a lookup table and diagonal tables
         // of its letters) stay those of the split's units (one place each), and one of more
@@ -3259,8 +3259,14 @@ fn x_flow(
                 let next = {
                     let mut held = self.held();
                     let keep = if held.ended { 0 } else { self.lookahead };
+                    // Elsewhere (`max_live` = K = `max_places`, or no cap) a unit of one place
+                    // is bound by `max_live` alone.
+                    let one_place_waits =
+                        self.max_live != usize::MAX && self.max_live > self.max_places;
                     let fits = held.batches.front().is_some_and(|(_, unit)| {
-                        held.places == 0 || held.places + unit.places <= self.max_places
+                        (unit.places <= 1 && !one_place_waits)
+                            || held.places == 0
+                            || held.places + unit.places <= self.max_places
                     });
                     if !held.stopped
                         && held.batches.len() > keep

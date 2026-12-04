@@ -140,12 +140,109 @@ fn a_unit_gives_back_its_places_when_its_scan_ends() {
     units_scan_one_at_a_time(4, usize::MAX, 4);
 }
 
-/// The same for units of one place under the capped flow's bounds at K = 1 (`flow_live`: two live,
-/// one place): the places bound the scans (each holds a lookup table) of units of one place too,
-/// and the next unit's scan starts during the batch end of the one before it.
+/// The same for units of one place under the capped flow's bounds at K = 1 with a table of
+/// `LOSAT_X_BXW4CAP` (`flow_live`: two live, one place): the places bound the scans (each holds a
+/// lookup table) of units of one place too, and the next unit's scan starts during the batch end of
+/// the one before it.
 #[test]
 fn units_of_one_place_scan_one_at_a_time_under_the_cap() {
     units_scan_one_at_a_time(1, 2, 1);
+}
+
+/// Where no more units may be live than scan (`flow_live` K with another table, `max_live` =
+/// `max_places`) or without the cap (`max_live` unbounded), a unit of one place is bound by
+/// `max_live` alone: it starts while the places are taken by a scan (of one place without the cap,
+/// of two under it).
+#[test]
+fn units_of_one_place_start_beside_a_scan_without_the_cap() {
+    one_place_unit_starts_beside_a_scan(usize::MAX, 1, 1);
+}
+
+/// See `units_of_one_place_start_beside_a_scan_without_the_cap`.
+#[test]
+fn units_of_one_place_start_beside_a_scan_under_a_cap_of_k_live() {
+    one_place_unit_starts_beside_a_scan(2, 2, 2);
+}
+
+/// Unit 0 (`first_places` places) holds its scan until unit 1 (one place) has started.
+fn one_place_unit_starts_beside_a_scan(max_live: usize, max_places: usize, first_places: usize) {
+    use std::sync::{Condvar, Mutex};
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(4)
+        .build()
+        .expect("a pool of 4 threads");
+    let batches: Vec<Vec<FastaRecord>> = (0..2)
+        .map(|index| {
+            let mut query = record(30);
+            query.internal_id = index.to_string();
+            vec![query]
+        })
+        .collect();
+    let started = (Mutex::new(Vec::<usize>::new()), Condvar::new());
+    let written = Mutex::new(Vec::<usize>::new());
+    let result = pool.install(|| {
+        let split = |queries: &[FastaRecord]| {
+            let first = queries[0].internal_id == "0";
+            vec![XUnit {
+                batch: std::sync::Arc::new(queries.to_vec()),
+                range: 0..queries.len(),
+                last: true,
+                places: if first { first_places } else { 1 },
+                prep: None,
+            }]
+        };
+        let prepare = |_: &[FastaRecord],
+                       _: Option<&std::sync::Arc<ReaderBatchShape>>|
+         -> Result<UnitPrep> { unreachable!("no unit is prepared ahead") };
+        let search = |unit: &XUnit, _alone: bool, scan_end: &dyn Fn()| {
+            let index: usize = unit.batch[0].internal_id.parse().expect("a unit's number");
+            let (lock, wake) = &started;
+            let mut state = lock.lock().expect("the units started");
+            state.push(index);
+            wake.notify_all();
+            if index == 0 {
+                let (state, waited) = wake
+                    .wait_timeout_while(state, std::time::Duration::from_secs(30), |state| {
+                        !state.contains(&1)
+                    })
+                    .expect("the units started");
+                drop(state);
+                assert!(!waited.timed_out(), "unit 1 waited for the scan of unit 0");
+            } else {
+                drop(state);
+            }
+            scan_end();
+            Ok(unit_results(1, false))
+        };
+        let mut read = |deliver: &mut dyn FnMut(&[FastaRecord]) -> Result<()>,
+                        _: &mut dyn FnMut(&[u8]) -> Result<()>|
+         -> Result<()> {
+            for batch in &batches {
+                deliver(batch)?;
+            }
+            Ok(())
+        };
+        x_flow(
+            4,
+            0,
+            max_live,
+            max_places,
+            None,
+            &mut read,
+            &split,
+            &prepare,
+            &search,
+            &mut |batch: &[FastaRecord], _, _, results: Result<Vec<BatchResults>>| {
+                results?;
+                let index = batch[0].internal_id.parse().expect("a unit's number");
+                written.lock().expect("the units written").push(index);
+                Ok(())
+            },
+            &mut |_: &[u8]| Ok(()),
+        )
+    });
+    result.expect("the flow's run");
+    assert_eq!(*written.lock().unwrap(), [0, 1]);
 }
 
 fn units_scan_one_at_a_time(places: usize, max_live: usize, max_places: usize) {
@@ -238,10 +335,11 @@ fn units_scan_one_at_a_time(places: usize, max_live: usize, max_places: usize) {
     assert_eq!(started.0.lock().unwrap().0, [0, 1, 2]);
 }
 
-/// Under the capped K = 1 flow bounds (`flow_bound(1) = 4`, `lookahead = 1`, `flow_live(1) = 2`,
-/// `max_places = 1`), many units with ahead preparation and inner pool work keep at most one scan
-/// active at a time, overlap the next unit's scan with the previous unit's batch end, wake the
-/// bounded reader without waiting for a fixed timer, and write every unit in reader order.
+/// Under the capped K = 1 flow bounds of a `LOSAT_X_BXW4CAP` table (`flow_bound(1) = 4`,
+/// `lookahead = 1`, `flow_live(1, ..) = 2`, `max_places = 1`), many units with ahead preparation
+/// and inner pool work keep at most one scan active at a time, overlap the next unit's scan with
+/// the previous unit's batch end, wake the bounded reader without waiting for a fixed timer, and
+/// write every unit in reader order.
 #[test]
 fn capped_k1_flow_overlaps_batch_ends_and_wakes_reader_in_order() {
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -325,7 +423,7 @@ fn capped_k1_flow_overlaps_batch_ends_and_wakes_reader_in_order() {
         x_flow(
             super::super::search::x_bx_mem::flow_bound(1),
             1,
-            super::super::search::x_bx_mem::flow_live(1),
+            2,
             1,
             None,
             &mut read,

@@ -734,10 +734,9 @@ pub(crate) enum WrittenFinds {
     /// Finds by the query's own, weak and generated ids.
     All,
     /// Finds by a generated id only; a find by an own or weak id keeps LOSAT's refusal:
-    /// RPSBLAST's (its own-id finds of a profile have no NCBI-frozen row; DESIGN §7 of X7-2 plans
-    /// none) and psiblast's other PSSM searches (`-in_pssm`, `-in_msa` and the rounds after the
-    /// first, whose one query is the PSSM's, found by its id through the generated path;
-    /// `Refused` where the PSSM query's Bioseq letters are not its record's).
+    /// psiblast's PSSM searches (`-in_pssm`, `-in_msa` and the rounds after the first, whose one
+    /// query is the PSSM's, found by its id through the generated path; `Refused` where the PSSM
+    /// query's Bioseq letters are not its record's).
     GeneratedOnly,
     /// Only reports that read no letters of the found query (`tabular_shows`, the organism report
     /// and Seq-annots) write an own or weak find; letter-reading tables and generated-id finds

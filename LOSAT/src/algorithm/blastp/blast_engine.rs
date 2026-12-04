@@ -2422,10 +2422,11 @@ impl BlastpReport {
     /// non-letter-reading tables and the organism report with a pattern (`-phi_pattern`,
     /// `TabularSubjects::of_occurrences`, item PS8b, while letter-reading tables and generated-id
     /// finds stay refused per decision XT-X7-2b-12, and its archive is pairwise in
-    /// `found_writers`), generated ids only in rpsblast and psiblast's PSSM searches (`-in_pssm`,
-    /// `-in_msa` and the later rounds), else all (blastp, psiblast, and deltablast, which always
-    /// reads FASTA queries into its scope, deltablast_app.cpp:293; a `-query_loc` range's own ids
-    /// are the caller's refusal, `resolve_seen_queries`' `can_show`).
+    /// `found_writers`), generated ids only in psiblast's PSSM searches (`-in_pssm`, `-in_msa` and
+    /// the later rounds), else all (blastp, psiblast, deltablast, which always reads FASTA queries
+    /// into its scope, deltablast_app.cpp:293, and rpsblast, whose scope finds a query by a
+    /// profile's Seq-id as blastp's finds it by a subject's, line RG item X7-3 slice b-4; a
+    /// `-query_loc` range's own ids are the caller's refusal, `resolve_seen_queries`' `can_show`).
     fn written_finds(args: &ResolvedBlastpArgs) -> crate::report::query_bioseq::WrittenFinds {
         use crate::algorithm::pssm_search::BioseqLetters;
         use crate::report::query_bioseq::WrittenFinds;
@@ -2440,9 +2441,11 @@ impl BlastpReport {
             return WrittenFinds::WithoutRows;
         }
         match args.app {
-            BlastpApp::Rpsblast => WrittenFinds::GeneratedOnly,
             BlastpApp::Psiblast if args.psi_search.is_some() => WrittenFinds::GeneratedOnly,
-            BlastpApp::Blastp | BlastpApp::Psiblast | BlastpApp::Deltablast => WrittenFinds::All,
+            BlastpApp::Blastp
+            | BlastpApp::Psiblast
+            | BlastpApp::Deltablast
+            | BlastpApp::Rpsblast => WrittenFinds::All,
         }
     }
 

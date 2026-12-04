@@ -3,8 +3,9 @@
 //! it as the first residue (NCBIstdaa 0, a gap) before the residues as built: `-entry` and
 //! `-range` print `-` for it, `-outfmt %s` the byte 255, `%l` one residue more and `%h` the hash
 //! of those letters. The other protein reads as built. The expected texts are NCBI's (3 identical
-//! runs each, versions 4 and 5). The searches refuse such a database in LOSAT's words, naming
-//! the program the user ran (`rpstblastn` here, whose search NCBI completes).
+//! runs each, versions 4 and 5). The searches read the same letters (line RG item T8r): NCBI's
+//! complete where no left extension reaches the protein's first residue (`rpstblastn` always: its
+//! database's profiles are not the sequences its extensions read), with the output here.
 
 #![cfg(target_os = "linux")]
 
@@ -143,7 +144,7 @@ fn offset_0_rps_db(dir: &Path) {
 }
 
 #[test]
-fn rpstblastn_refuses_a_profile_at_offset_0_in_its_own_name() {
+fn rpstblastn_searches_a_profile_at_offset_0_as_ncbi_does() {
     let dir = scratch("rps");
     offset_0_rps_db(&dir);
     let query = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fasta/rps/ps15n.fna");
@@ -161,14 +162,48 @@ fn rpstblastn_refuses_a_profile_at_offset_0_in_its_own_name() {
             "6",
         ],
     );
-    let want = format!(
-        "Error: {}/rps_cdd.psq: unsupported database: sequence 0: start offset 0 leaves no byte \
-         before the sequence for the leading sentinel of LOSAT's search; this database is not \
-         supported by LOSAT's RPSTBLASTN\n",
-        dir.display()
+    // The hit is the profile at offset 0 (OID 0, 191 letters with the leading NUL).
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(
+        text(&out.stdout),
+        "lower\tCDD:177038\t11.170\t188\t166\t1\t1\t564\t2\t188\t8.78e-108\t295\n"
     );
-    assert_eq!(text(&out.stderr), want);
-    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
-    assert!(out.stdout.is_empty(), "{}", text(&out.stdout));
+    assert!(out.stderr.is_empty(), "{}", text(&out.stderr));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// blastp and psiblast of `P1` against the database of `offset_0_db`: no extension reaches the
+/// first residue of the protein at offset 0, and NCBI completes with these lines (3 identical runs
+/// each, versions 4 and 5, with the default composition-based statistics and with
+/// `-comp_based_stats 0`).
+#[test]
+fn a_search_that_no_extension_takes_to_offset_0_gives_ncbi_output() {
+    for version in ["4", "5"] {
+        let dir = scratch(&format!("q1-{version}"));
+        offset_0_db(&dir, version);
+        std::fs::write(dir.join("q1.faa"), format!(">q1\n{P1}\n")).unwrap();
+        for program in ["blastp", "psiblast"] {
+            for (cbs, want) in [
+                (
+                    None,
+                    "q1\tNP_000002.1\t100.000\t43\t0\t0\t1\t43\t1\t43\t1.42e-30\t87.0\n",
+                ),
+                (
+                    Some("0"),
+                    "q1\tNP_000002.1\t100.000\t43\t0\t0\t1\t43\t1\t43\t7.27e-33\t92.8\n",
+                ),
+            ] {
+                let mut args = vec![program, "-db", "db/db", "-query", "q1.faa", "-outfmt", "6"];
+                if let Some(cbs) = cbs {
+                    args.extend(["-comp_based_stats", cbs]);
+                }
+                let out = losat(&dir, &args);
+                let case = format!("v{version} {args:?}");
+                assert_eq!(out.status.code(), Some(0), "{case}: {}", text(&out.stderr));
+                assert_eq!(text(&out.stdout), want, "{case}");
+                assert!(out.stderr.is_empty(), "{case}: {}", text(&out.stderr));
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

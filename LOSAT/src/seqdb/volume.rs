@@ -312,8 +312,8 @@ impl Volume {
     /// sequence that starts at `start`: `start - lead()`, or 0 where the protein's residues start
     /// the file (`start` 0, no byte before them; NCBI's copying readers, `GetBioseq`,
     /// `GetSequenceAsString` and blastdbcheck's, read the residues only, so its letters are the
-    /// file's first bytes, the leading NUL included). The one owner of that byte; a search refuses
-    /// a protein at `start` 0 (`x_protein_read_range`).
+    /// file's first bytes, the leading NUL included). The one owner of that byte; a search block
+    /// holds its own NUL before such a protein (`read_protein_search_block_in`).
     fn block_start(&self, start: u64) -> u64 {
         start.saturating_sub(self.lead())
     }
@@ -387,38 +387,6 @@ impl Volume {
             return Ok(());
         }
         Err(self.x_empty_file_crash())
-    }
-
-    // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:375-380
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:4281-4287
-    /// The bytes of `file` that NCBI's search reads in place for protein `named` (its OID in the
-    /// messages) of positive NCBI length `len` that starts at offset `start`: the residues with
-    /// the sentinel bytes around them, `start - 1 .. start + len + 1` (the preliminary stage's
-    /// left extension reads the leading sentinel, `B[-1]`, where its band reaches the first
-    /// residue). The copying readers' refusals hold (`x_protein_copy_range`). At `start` 0 the
-    /// file has no byte before the residues for the leading sentinel that LOSAT's search block
-    /// holds, refused here in LOSAT's words alone: what NCBI BLAST+ 2.17.0 does there depends on
-    /// the search (in blastp, blastx and psiblast its read of the byte before the mapping ends by
-    /// `SIGSEGV` where the extension reaches it, and the search completes where none does; its
-    /// rpstblastn completes; probe of line RG item T8p).
-    fn x_protein_read_range(
-        &self,
-        file: &DbFile,
-        start: u64,
-        len: i32,
-        named: u64,
-    ) -> Result<(u64, u64), SeqDbError> {
-        let (_, read_end) = self.x_protein_copy_range(file, start, len)?;
-        let Some(lead_start) = start.checked_sub(1) else {
-            return Err(SeqDbError::Unsupported {
-                path: file.path().to_path_buf(),
-                message: format!(
-                    "sequence {named}: start offset 0 leaves no byte before the sequence for the \
-                     leading sentinel of LOSAT's search"
-                ),
-            });
-        };
-        Ok((lead_start, read_end))
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1784-1804
@@ -922,7 +890,7 @@ impl Volume {
             }
         }
         // A sequence file of no bytes takes the cold path, whose reads it refuses
-        // (`x_protein_read_range`) and which reads nothing of a non-positive length.
+        // (`x_protein_copy_range`) and which reads nothing of a non-positive length.
         let file = self.seq_file()?;
         if !file.is_empty()
             && (all_positive
@@ -943,8 +911,16 @@ impl Volume {
         // only computes pointer arithmetic without dereferencing `.psq`; negative lengths end
         // iteration in multithreaded DB-split mode (`seqdbimpl.cpp:699-707`), length 0 is skipped
         // in both single-thread and multithreaded modes, and a positive length is refused where
-        // the file has no bytes (NCBI crashes) or no byte before it (`start == 0`: no leading
-        // sentinel) (`x_protein_read_range`).
+        // the file has no bytes (NCBI crashes, `x_protein_copy_range`).
+        // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:375-380
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:862-866
+        // NCBI's search reads the residues in place, with the sentinel bytes around them: the
+        // byte before a protein is the one its left gapped extension reads as `B[-1]` where its
+        // band reaches the first residue. A protein at `start` 0 has no such byte in the file
+        // (NCBI reads the memory before its mapping there, an undefined read): the block holds
+        // LOSAT's own NUL before it, and the bytes read start at its residues. No score of NCBI's
+        // reads the value of that byte (the last cell of the row, `next_score`, is dropped), and
+        // no scan, extension or alignment of LOSAT's reads it.
         let count = seq_offsets.len() - 1;
         let mut data = vec![0u8];
         let mut packed_offsets = Vec::with_capacity(seq_offsets.len());
@@ -971,18 +947,22 @@ impl Volume {
                 packed_offsets.push(data.len() as u32);
                 prev_skipped = true;
             } else {
-                let (lead_start, read_end) = self.x_protein_read_range(
-                    file,
-                    u64::from(start),
-                    len_i32,
-                    u64::from(first_oid) + i as u64,
-                )?;
-                let raw = file.read_range(lead_start, read_end)?;
-                if i == 0 || prev_skipped {
-                    let last = data.len() - 1;
-                    data[last] = raw[0];
-                }
-                data.extend_from_slice(&raw[1..]);
+                let (read_start, read_end) =
+                    self.x_protein_copy_range(file, u64::from(start), len_i32)?;
+                let raw = file.read_range(read_start, read_end)?;
+                // Where the residues start the file, the block's last byte (a NUL: the block's
+                // first, or the one of a skipped sequence, as a start of 0 after the first
+                // sequence follows offsets that go down) stays before them.
+                let residues = if start == 0 {
+                    &raw[..]
+                } else {
+                    if i == 0 || prev_skipped {
+                        let last = data.len() - 1;
+                        data[last] = raw[0];
+                    }
+                    &raw[1..]
+                };
+                data.extend_from_slice(residues);
                 packed_offsets.push(data.len() as u32);
                 prev_skipped = false;
             }

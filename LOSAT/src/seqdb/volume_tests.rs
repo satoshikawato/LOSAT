@@ -955,8 +955,8 @@ fn mt_negative_length_stop_and_irregular_nucleotide_ambiguity_offsets() {
     // - `start = 0, next = 1` -> length 0: skipped, NOT a stop in MT mode.
     // - `start = 0, next = 0` -> length -1: negative stop in MT mode.
     // - `start = 0, next = 5` -> length 4 > 0: the copying readers read its residues from the
-    //   file's first byte (blastdbcheck's length, the block); the search is refused
-    //   (`Unsupported`: no byte before it for the leading sentinel of LOSAT's search block).
+    //   file's first byte (blastdbcheck's length, the block), and so does the search block, which
+    //   holds its own NUL before them (the file has no byte there; line RG item T8r).
     write_v4_index(
         &root.join("pstart0_len0.pin"),
         SeqType::Protein,
@@ -1006,10 +1006,13 @@ fn mt_negative_length_stop_and_irregular_nucleotide_ambiguity_offsets() {
         4
     );
     assert_eq!(s0_pos.read_sequence(0).unwrap().protein(0), &[1, 2, 3, 4]);
-    assert!(matches!(
-        s0_pos.read_protein_search_sequence(0),
-        Err(SeqDbError::Unsupported { .. })
-    ));
+    assert_eq!(
+        s0_pos
+            .read_protein_search_sequence(0)
+            .unwrap()
+            .protein_with_sentinels(0),
+        &[0, 1, 2, 3, 4, 0]
+    );
 
     // 1d. Poked `start` past `.psq` EOF with non-positive length does not fail range checks before
     // skipping/stopping, matching NCBI pointer-arithmetic-only `x_GetSequence`.

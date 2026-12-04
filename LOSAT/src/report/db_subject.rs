@@ -7307,11 +7307,11 @@ pub fn refuse_weak_records(
                     "where PRE_FETCH_SEQS_LIMIT turns the prefetch of a batch off, its reports show"
                 }
             };
-            anyhow::bail!(
+            return Err(crate::algorithm::common::database::parsed_records_refusal(format!(
                 "the subject records {} and {} have Seq-ids by which NCBI BLAST+ finds one for the other ({where_} the record found in the other's place); this is not supported by LOSAT's {program}",
                 name(first),
                 name(second)
-            );
+            )));
         }
         if lookups == RecordLookups::Archive {
             hold(&mut held, index, ids);

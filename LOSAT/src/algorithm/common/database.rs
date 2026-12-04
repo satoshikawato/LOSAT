@@ -4930,7 +4930,8 @@ pub(crate) fn refuse_reported_ids_of_queries<R: Fn() -> Vec<std::ops::Range<usiz
 }
 
 /// LOSAT's refusal of a reported database sequence with parsed Seq-ids (`parsed_refusal`,
-/// `refuse_joined_hits`). BLASTX finds one only when it reports a
+/// `refuse_joined_hits`), or of `-subject` records with parsed Seq-ids that NCBI's scope takes
+/// for one (`parsed_records_refusal`). BLASTX finds one only when it reports a
 /// batch, after the start of its document: a run that holds its XML, XML2 or JSON document
 /// drops it on this error (`ReportedSubjects::for_batch`).
 #[derive(Debug)]
@@ -4950,6 +4951,13 @@ pub(crate) fn parsed_refusal(oid: crate::seqdb::Oid, reason: &str, program: &str
     anyhow::Error::new(ParsedRefusal(format!(
         "database sequence {oid} {reason}; this is not supported by LOSAT's {program}"
     )))
+}
+
+/// LOSAT's refusal `text` of `-subject` records with parsed Seq-ids
+/// (`db_subject::refuse_weak_records`): a `ParsedRefusal`, so that BLASTX's reports pass it on as
+/// LOSAT's refusal (`native::report_error`), not as NCBI's engine error.
+pub(crate) fn parsed_records_refusal(text: String) -> anyhow::Error {
+    anyhow::Error::new(ParsedRefusal(text))
 }
 
 /// The check of a search program's database at the end of its opening (`restrict_database`):

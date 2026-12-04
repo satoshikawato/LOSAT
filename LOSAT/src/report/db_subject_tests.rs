@@ -7637,9 +7637,11 @@ fn reports_without_a_prefetch_refuse_records_with_hits_that_find_each_other_weak
     };
     let emb_y = believed(vec![name_alone(ParsedSeqId::Embl, "LOCUSY")]);
     let gb_y = believed(vec![name_alone(ParsedSeqId::Genbank, "LOCUSY")]);
-    let error = off(&[Some(&emb_y), Some(&gb_y)], &[0, 1])
-        .unwrap_err()
-        .to_string();
+    let refused = off(&[Some(&emb_y), Some(&gb_y)], &[0, 1]).unwrap_err();
+    // LOSAT's refusal of the refuse_joined_hits family, which BLASTX's reports pass on as such, not
+    // as NCBI's engine error (`blastx::native::report_error`; probe p2 bx6pf).
+    assert!(refused.is::<crate::algorithm::common::database::ParsedRefusal>());
+    let error = refused.to_string();
     assert!(error.contains("PRE_FETCH_SEQS_LIMIT"), "{error}");
     assert!(
         error.contains("emb||LOCUSY") && error.contains("gb||LOCUSY"),

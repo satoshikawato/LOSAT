@@ -167,6 +167,7 @@ batch-driver	LOSAT/src/algorithm/tblastx/extension/query_batch.rs	wrap	1	1
 batch-driver	LOSAT/src/algorithm/tblastx/report_stream.rs	loop	1	1	
 batch-driver	LOSAT/src/algorithm/tblastx/tabular.rs	prolog	1	1	
 batch-driver	LOSAT/src/api/batches.rs	reader	1	1	
+batch-driver	LOSAT/src/report/db_subject.rs	loop	1	0	#1918 (-subject records found weakly across query batches, line DBID S7: refuse_weak_batches walks, after they ran, the records with hits of a run's or a call's query batches with each batch's prefetch state, to carry NCBI's scope across batches (in a batch that reads its records one by one, a record new to the run finds those of earlier batches weakly, and one with hits in an earlier batch finds itself by its own id); it reads, runs or wraps no batch, and each program's run state holds the hits (RecordHits) and calls it; c++/src/app/blast/blast_app_util.cpp:728-753)
 db-u32	LOSAT/src/algorithm/blastn/blast_engine/database.rs	as i32	1	1	
 db-u32	LOSAT/src/algorithm/blastn/blast_engine/database.rs	as u32	6	6	
 db-u32	LOSAT/src/algorithm/common/database.rs	as i32	3	3	
@@ -178,7 +179,7 @@ db-u32	LOSAT/src/blast_formatter/archive.rs	as u32	4	4
 db-u32	LOSAT/src/blast_formatter/archive_out.rs	as i32	3	3	
 db-u32	LOSAT/src/blast_formatter/archive_out.rs	as u32	4	4	
 db-u32	LOSAT/src/blast_formatter/pairwise.rs	as i32	1	1	
-db-u32	LOSAT/src/blast_formatter/pairwise.rs	as u32	8	8	
+db-u32	LOSAT/src/blast_formatter/pairwise.rs	as u32	7	7	
 db-u32	LOSAT/src/blast_formatter/structured.rs	as i32	9	9	
 db-u32	LOSAT/src/blast_formatter/tabular.rs	as u32	3	3	
 db-u32	LOSAT/src/blastdbcheck/volume.rs	as i32	1	1	
@@ -398,7 +399,7 @@ os-text	LOSAT/src/writedb/mask_info/reader.rs	display	3	3
 os-text	LOSAT/src/writedb/mdb/mod.rs	display	1	1	
 scope	LOSAT/src/algorithm/blastn/blast_engine/database.rs	lookup	20	14	#1851 scope step 0: skip loading subjects found as queries in batch prefetch, reports, and loaded_subjects (c++/src/objmgr/scope_impl.cpp:3288-3297)
 scope	LOSAT/src/algorithm/blastn/blast_engine/database.rs	scope_walk	2	2	
-scope	LOSAT/src/algorithm/blastn/blast_engine/report_write.rs	lookup	3	3	
+scope	LOSAT/src/algorithm/blastn/blast_engine/report_write.rs	lookup	4	3	#1887 reads report.database_seen.of for found queries in BLASTN SAM output (NCBI sam_formatter.cpp:122-132,445-452)
 scope	LOSAT/src/algorithm/blastn/blast_engine/report_write.rs	query_refusal	1	1	
 scope	LOSAT/src/algorithm/blastn/blast_engine/run.rs	lookup	26	21	#1851 scope step 0: pass FoundFrom to batch prefetch and row taxdb checks (c++/src/objmgr/scope_impl.cpp:3288-3297); #1853 blastn attaches the query IdScope to QueryScopes on -subject runs (c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395; LOSAT/src/scope/ does not yet own query-batch scopes)
 scope	LOSAT/src/algorithm/blastn/blast_engine/run.rs	query_index_new	3	3	
@@ -406,13 +407,13 @@ scope	LOSAT/src/algorithm/blastn/blast_engine/run.rs	query_refusal	1	1
 scope	LOSAT/src/algorithm/blastn/blast_engine/run.rs	scope_walk	1	1	
 scope	LOSAT/src/algorithm/blastn/hsp.rs	lookup	1	1	
 scope	LOSAT/src/algorithm/blastn/x_tab_par.rs	lookup	1	1	
-scope	LOSAT/src/algorithm/blastp/blast_engine.rs	lookup	9	8	#1875 (deltablast -outfmt 13-16: held_report_scope calls scopes.of_query(after + maker) to inspect the batch scope active when NCBI flushes a held XML2/JSON report; c++/src/algo/blast/format/blast_format.cpp:2358-2416)
+scope	LOSAT/src/algorithm/blastp/blast_engine.rs	lookup	11	8	#1875 (deltablast -outfmt 13-16: held_report_scope calls scopes.of_query(after + maker) to inspect the batch scope active when NCBI flushes a held XML2/JSON report; c++/src/algo/blast/format/blast_format.cpp:2358-2416); #1887 checks listed_titles.seen().any() before reading found-query letters and tabular saccver (NCBI tabular.cpp:836-866,1006-1020)
 scope	LOSAT/src/algorithm/blastp/blast_engine.rs	query_refusal	2	2	
-scope	LOSAT/src/algorithm/blastp/blast_engine/database.rs	lookup	21	17	#1851 scope step 0: skip found subjects in batch prefetch, reports, and taxdb loads (c++/src/objmgr/scope_impl.cpp:3288-3297)
+scope	LOSAT/src/algorithm/blastp/blast_engine/database.rs	lookup	22	17	#1851 scope step 0: skip found subjects in batch prefetch, reports, and taxdb loads (c++/src/objmgr/scope_impl.cpp:3288-3297); #1887 reads FoundFrom::of for found query Bioseqs (NCBI tabular.cpp:836-866, scope_impl.cpp:3288-3297)
 scope	LOSAT/src/algorithm/blastp/blast_engine/database.rs	query_refusal	5	5	
 scope	LOSAT/src/algorithm/blastp/blast_engine/database.rs	scope_walk	1	1	
 scope	LOSAT/src/algorithm/blastp/blast_engine/psi_round.rs	lookup	2	2	
-scope	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	lookup	21	15	#1851 scope step 0: note found subjects for HitLoads::of_noted and skip row taxdb loads (c++/src/objmgr/scope_impl.cpp:3288-3297); #1855 `hit_loads.reaches` in that loop (NCBI rpsblast_local.cpp:250-262)
+scope	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	lookup	23	15	#1851 scope step 0: note found subjects for HitLoads::of_noted and skip row taxdb loads (c++/src/objmgr/scope_impl.cpp:3288-3297); #1855 `hit_loads.reaches` in that loop (NCBI rpsblast_local.cpp:250-262); #1887 reads BatchScopes::found_record for generated-id found query Bioseqs (NCBI tabular.cpp:474-507, scope_impl.cpp:3288-3297)
 scope	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	query_index_new	2	2	
 scope	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	query_refusal	2	2	
 scope	LOSAT/src/algorithm/blastp/blast_engine/report_write.rs	lookup	2	1	#1841 (PS8b: the PHI library rows read the occurrences of a query through `seen.of_occurrences`, the answer of the scope owner, and decide nothing of their own; c++/src/algo/blast/format/blast_format.cpp:2044-2246)
@@ -454,7 +455,7 @@ scope	LOSAT/src/algorithm/tblastx/blast_engine/run_impl.rs	scope_walk	1	1
 scope	LOSAT/src/algorithm/tblastx/blast_engine/run_impl.rs	subject_keys	1	1	
 scope	LOSAT/src/algorithm/tblastx/database.rs	lookup	15	10	#1851 scope step 0: skip found subjects in hit_loads, report_loads, and note_loaded (c++/src/objmgr/scope_impl.cpp:3288-3297)
 scope	LOSAT/src/algorithm/tblastx/database.rs	scope_walk	2	2	
-scope	LOSAT/src/algorithm/tblastx/report.rs	lookup	1	1	
+scope	LOSAT/src/algorithm/tblastx/report.rs	lookup	3	1	#1887 reads FoundFrom::any and FoundFrom::of to translate found query letters for TBLASTX tabular rows (NCBI tabular.cpp:836-866,1006-1020)
 scope	LOSAT/src/api/batches.rs	lookup	4	4	
 scope	LOSAT/src/blast_formatter/organism.rs	lookup	1	1	
 scope	LOSAT/src/blast_formatter/pairwise.rs	lookup	2	1	#1876 scope.display_holding(subject) in described_by_query (NCBI showdefline.cpp:432-433, 497-498); LOSAT/src/scope/ is not on dev yet, moves to Scope::find_display
@@ -474,7 +475,7 @@ scope	LOSAT/src/report/db_subject.rs	scope_walk	5	5
 scope	LOSAT/src/report/db_subject.rs	subject_keys	3	3	
 scope	LOSAT/src/report/pairwise.rs	lookup	7	7	
 scope	LOSAT/src/report/psiblast_round.rs	lookup	1	1	
-scope	LOSAT/src/report/query_bioseq.rs	lookup	10	8	#1851 scope step 0: note generated finds held at prefetch on FoundShown (c++/src/objmgr/scope_impl.cpp:3288-3297); #1875 (deltablast -outfmt 13-16: refuse_found_dropped_query calls scope.found(&keys) to check if a later batch's scope holds a dropped query's Seq-id; c++/src/algo/blast/format/blastxml2_format.cpp:586-594)
+scope	LOSAT/src/report/query_bioseq.rs	lookup	13	8	#1851 scope step 0: note generated finds held at prefetch on FoundShown (c++/src/objmgr/scope_impl.cpp:3288-3297); #1875 (deltablast -outfmt 13-16: refuse_found_dropped_query calls scope.found(&keys) to check if a later batch's scope holds a dropped query's Seq-id; c++/src/algo/blast/format/blastxml2_format.cpp:586-594); #1887 reads GeneratedQueries::found/found_record and FoundShown::of/note_generated to carry generated-id found query Bioseqs (NCBI tabular.cpp:474-507,836-866)
 scope	LOSAT/src/report/query_bioseq.rs	query_index_new	1	1	
 scope	LOSAT/src/report/query_bioseq.rs	query_refusal	2	2	
 scope	LOSAT/src/report/query_bioseq.rs	subject_keys	2	1	#1875 (deltablast -outfmt 13-16: refuse_found_dropped_query builds ReportedKeys::of(query_id, None) for the dropped query's own and weak scope keys; c++/src/algo/blast/format/blastxml2_format.cpp:586-594, c++/src/objects/seq/seq_id_tree.cpp:1494-1507)

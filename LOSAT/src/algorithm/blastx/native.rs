@@ -735,7 +735,7 @@ fn run_inner(
             if options.pairwise_view().is_some() {
                 crate::report::db_subject::check_pairwise_records(parsed, true, args.app().name())
             } else {
-                Ok(())
+                report::refuse_archived_records(&subjects, &options)
             }
         })?
     } else {
@@ -1475,6 +1475,31 @@ pub(super) struct BatchPrefetch {
     pub(super) fails: bool,
 }
 
+/// The Seq-aligns of the query batch `results` that `PRE_FETCH_SEQS_LIMIT` counts
+/// (`batch_prefetch`): one for each HSP that the reports show (`has_seqalign`) of a `gapped`
+/// search, one for each subject of an ungapped one; RPSTBLASTN's with the HSPs of the profiles
+/// that left the merged lists past the formatter's cut (`BatchResults::unlisted_hsps`; its search
+/// is gapped).
+pub(super) fn batch_seq_aligns(results: &[BatchResults], gapped: bool) -> usize {
+    results
+        .iter()
+        .flat_map(|batch| batch.queries.iter().flatten())
+        .map(|list| {
+            crate::algorithm::common::database::subject_seq_aligns(
+                list.hsps
+                    .iter()
+                    .filter(|hsp| super::report::has_seqalign(hsp, gapped))
+                    .count(),
+                gapped,
+            )
+        })
+        .sum::<usize>()
+        + results
+            .iter()
+            .map(|batch| batch.unlisted.iter().sum::<usize>())
+            .sum::<usize>()
+}
+
 /// What NCBI's prefetch does with the query batch `results` (`BatchPrefetch`) for the format of
 /// `options`, of a report of `loc`'s subjects (`-db`'s, `reported_batch`, or `-subject`'s,
 /// `report::render_queries_with`). The batch's Seq-aligns: one for each HSP that the reports show
@@ -1489,25 +1514,7 @@ pub(super) fn batch_prefetch(
     options: &super::args::ResolvedOptions,
     loc: super::empty_rows::SubjectLoc,
 ) -> BatchPrefetch {
-    // (RPSTBLASTN: with the HSPs of the profiles that left the merged lists past the formatter's
-    // cut, `BatchResults::unlisted_hsps`; its search is gapped.)
-    let seq_aligns: usize = results
-        .iter()
-        .flat_map(|batch| batch.queries.iter().flatten())
-        .map(|list| {
-            crate::algorithm::common::database::subject_seq_aligns(
-                list.hsps
-                    .iter()
-                    .filter(|hsp| super::report::has_seqalign(hsp, options.gapped))
-                    .count(),
-                options.gapped,
-            )
-        })
-        .sum::<usize>()
-        + results
-            .iter()
-            .map(|batch| batch.unlisted.iter().sum::<usize>())
-            .sum::<usize>();
+    let seq_aligns = batch_seq_aligns(results, options.gapped);
     let format = options.prefetch_format();
     let off = crate::algorithm::common::database::prefetch_off(format, seq_aligns);
     // A prefetch that runs reads the Seq-aligns (`PrefetchFormat::batch_prefetches`).
@@ -1522,6 +1529,15 @@ pub(super) fn batch_prefetch(
 }
 
 impl BatchPrefetch {
+    /// Whether the prefetch reads nothing of the batch's subjects, whose reports then read them
+    /// one by one: it is off, or throws at an unranged row first (`fails`). A `-subject` record's
+    /// lookup never throws (`ParsedSubject::of_record`), so this is how the batch's reports read
+    /// the records (`report::RecordsParsed::refuse_weak_records`); `report_read` adds the
+    /// database's subjects whose lookup throws on the id.
+    pub(super) fn loads_one_by_one(&self) -> bool {
+        self.off || self.fails
+    }
+
     /// How the batch's reports read its subjects (`ReportedSubjects::for_batch`, for the walk of
     /// their loads and their reads' texts): one by one where the prefetch is off, throws at an
     /// unranged row before it loads anything (`fails`), or fails at a subject of `titles` whose
@@ -1692,7 +1708,7 @@ pub(super) fn reported_batch(
     };
     let prefetch = batch_prefetch(results, options, super::empty_rows::SubjectLoc::Whole);
     // The prefetch reads nothing where it is off or throws at an unranged row first.
-    let unfetched = prefetch.off || prefetch.fails;
+    let unfetched = prefetch.loads_one_by_one();
     let read = prefetch.report_read(&titles, queries_before);
     let prefetch_queries =
         &crate::algorithm::common::database::PrefetchQueries::new(0, read.batch, batch_scope);
@@ -1746,9 +1762,11 @@ pub(super) fn reported_batch(
         let record = |query: usize| {
             let record = queries.get(query.checked_sub(first)?)?;
             Some(crate::report::query_bioseq::QueryRecordRef {
-                believed: record.believed()?,
+                believed: Some(record.believed()?),
+                local_id: &record.internal_id,
                 title: &record.title,
                 length: record.sequence.len(),
+                letters: &record.sequence,
             })
         };
         let writers = super::report::found_writers(options);

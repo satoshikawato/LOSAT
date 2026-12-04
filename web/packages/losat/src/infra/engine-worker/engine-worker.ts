@@ -2,6 +2,7 @@
 // thread ends it to cancel a search or to renew the instance; it keeps no working state
 // that cannot be rebuilt from the Data worker (design D01). This module is the worker's
 // composition root.
+import { failureText } from '../../domain/failure.js';
 import { InputMismatchError, runFilesOf, runOutputFailedOf } from '../../ports/engine.js';
 import type { OutputStream, RunOutputMessage, RunOutputSink } from '../../ports/run-output.js';
 import { EngineStoppedError } from '../reactor/abi.js';
@@ -130,7 +131,18 @@ function init(command: EngineInit): void {
   });
 }
 
+/** The failure a worker posts for `error`: total for any reason (a revoked Proxy, a throwing getter, no prototype). */
 function toWorkerError(error: unknown): WorkerError {
+  try {
+    return typedWorkerError(error);
+  } catch {
+    // A reason whose `instanceof` or fields throw: its plain words (failureText never throws), nothing typed.
+    const { name, message } = failureText(error);
+    return { name, message };
+  }
+}
+
+function typedWorkerError(error: unknown): WorkerError {
   if (error instanceof InputMismatchError) {
     const prefix = `The ${error.role} records that the engine read differ from the record table: `;
     return { name: error.name, message: error.message, role: error.role, detail: error.message.slice(prefix.length) };
@@ -145,7 +157,7 @@ function toWorkerError(error: unknown): WorkerError {
       ...(runOutputFailedOf(error) ? { outputFailed: true } : {}),
     };
   }
-  return { name: 'Error', message: String(error) };
+  return { name: 'Error', message: failureText(error).message };
 }
 
 async function prepare(threads: number, argv: readonly string[] | undefined): Promise<void> {

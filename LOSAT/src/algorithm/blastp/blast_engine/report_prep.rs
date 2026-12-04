@@ -66,6 +66,9 @@ pub(super) struct ReportPrep<'a, 'o> {
     pub(super) database: Option<&'a database::BlastpDatabase>,
     pub(super) listed_titles: &'a Option<database::ListedTitles<'a>>,
     pub(super) subject_records: &'a [FastaRecord],
+    /// The `-subject` records whose ids `-parse_deflines` read, by subject index
+    /// (`db_subject::parsed_records`; empty for a database search and without them).
+    pub(super) records_parsed: &'a [Option<Arc<crate::report::db_subject::ParsedSubject>>],
     pub(super) subject_titles: &'a [Arc<[u8]>],
     pub(super) format_plans: &'a [BlastpReport],
     pub(super) hit_lists: &'a [Option<BlastpHitList>],
@@ -203,6 +206,23 @@ impl<'a> BatchScopes<'a> {
         }
     }
 
+    /// The record of the number `item` of the batch's scope (`batch_scope` of `span`, `to_end`
+    /// true), as the reports write the Bioseq of a query that it finds by a generated id (line RG
+    /// item X7-2b, `query_batch::GeneratedQueries::with_records`): the PSSM's query of
+    /// `-in_pssm` (the scope's one query), else that record of `scope_records`, whole under
+    /// `-query_loc` as NCBI's reader adds it to its scope (`blast_fasta_input.cpp:395, 458-460`).
+    pub(super) fn found_record(
+        self,
+        span: &Range<usize>,
+        item: usize,
+    ) -> Option<crate::report::query_bioseq::QueryRecordRef<'a>> {
+        let record = match self.in_pssm() {
+            Some(psi) => (item == 0).then(|| psi.query())?,
+            None => self.scope_records(span, true).get(item)?,
+        };
+        Some(crate::report::query_bioseq::QueryRecordRef::of(record))
+    }
+
     /// NCBI's scope of queries of the batch of the searched queries `span`, the one producer for
     /// the prefetch (`shared::PrefetchQueries`), the check of line RG item X7 (`to_end` as
     /// `scope_records`; review 1 of X7-1, S1) and its notes before the holders are decided
@@ -238,12 +258,14 @@ pub(super) fn note_generated_ids(
     };
     for batch in scopes.query_batches {
         let scope = || scopes.batch_scope(&batch.searched, true);
+        let record = |item: usize| scopes.found_record(&batch.searched, item);
         let queries = crate::blastinput::query_batch::BatchQueries::Generated(
             crate::blastinput::query_batch::GeneratedQueries::new(
                 &scope,
                 None,
                 scopes.prefetch_end(&batch.searched),
-            ),
+            )
+            .with_records(&record, true),
         );
         titles.note_generated_ids(hit_lists, batch.searched.clone(), &queries);
     }
@@ -1337,7 +1359,14 @@ pub(super) fn prefetch_reported_subjects(
                 .title_posts(
                     database,
                     hit_lists,
-                    query_batches.iter().map(|batch| &batch.searched),
+                    query_batches.iter().map(|batch| {
+                        (
+                            &batch.searched,
+                            batch_prefetch
+                                .report_read(batch.searched.start, ranges.x_ordinal_base)
+                                .batch,
+                        )
+                    }),
                     prefetched,
                 )?
                 .into_iter()
@@ -1423,6 +1452,7 @@ pub(super) fn refuse_unreportable(
         listed_titles,
         subject_records,
         subject_titles,
+        records_parsed,
         format_plans,
         hit_lists,
         pairwise_hits,
@@ -1444,13 +1474,15 @@ pub(super) fn refuse_unreportable(
         }
         _ => None,
     });
+    // The subjects with parsed Seq-ids by subject index, whose hits the reports join
+    // (`db_subject::rank_joins_in_hit`): the database's, else the `-subject` records'.
+    let parsed = listed_titles
+        .as_ref()
+        .map_or(records_parsed, |titles| titles.parsed.as_slice());
     // Outfmt 1 to 4 of an `-ungapped` search that shows an HSP of length 0: the merge of NCBI's
     // query-anchored section can crash on it (`empty_alignments::refuse_merge_frees`), unless
     // the search ends with an exception first (`-subject`'s mapper).
     if let Some(view) = anchored_view {
-        let parsed = listed_titles
-            .as_ref()
-            .map_or(&[][..], |titles| titles.parsed.as_slice());
         super::empty_alignments::refuse_merge_frees(
             view,
             args.sort,
@@ -1459,13 +1491,7 @@ pub(super) fn refuse_unreportable(
             pairwise_hits.as_deref().map(Vec::as_slice),
             rows_of,
             subject_titles,
-            &|previous, s_idx| {
-                crate::report::db_subject::rank_joins_as_copy(
-                    parsed,
-                    previous as usize,
-                    s_idx as usize,
-                )
-            },
+            parsed,
             super::empty_alignments::subject_start_exception(
                 hit_lists,
                 ranges.subject_placements,
@@ -1490,6 +1516,7 @@ pub(super) fn refuse_unreportable(
                 q_idx,
                 &rows,
                 subject_titles,
+                parsed,
                 |s_idx| {
                     subject_records.get(s_idx as usize).is_some_and(|subject| {
                         crate::report::query_anchored::subject_is_query_record(record, subject)
@@ -1518,6 +1545,9 @@ pub(super) fn refuse_unreportable(
             _ => None,
         })
         .collect();
+    let listed_parsed = listed_titles
+        .as_ref()
+        .map_or(&[][..], |titles| titles.parsed.as_slice());
     let described = |q_idx: usize, anchored: bool| -> Result<Vec<u32>> {
         let rows = query_rows(pairwise_hits, rows_of, q_idx)?;
         let mut described: Vec<u32> = Vec::new();
@@ -1526,7 +1556,7 @@ pub(super) fn refuse_unreportable(
                 continue;
             }
             for s_idx in
-                described_subjects(view, args, &rows, listed_titles, psi_found_before, q_idx)
+                described_subjects(view, args, &rows, listed_parsed, psi_found_before, q_idx)
             {
                 if !described.contains(&s_idx) {
                     described.push(s_idx);
@@ -1752,12 +1782,15 @@ impl<'p, 'a, 'o> GeneratedIdCheck<'p, 'a, 'o> {
             found: &found,
         };
         let scope = || prep.batch_scope(&batch.searched, true);
+        let batch_scopes = prep.batch_scopes();
+        let record = |item: usize| batch_scopes.found_record(&batch.searched, item);
         let queries = crate::blastinput::query_batch::BatchQueries::Generated(
             crate::blastinput::query_batch::GeneratedQueries::new(
                 &scope,
                 None,
-                prep.batch_scopes().prefetch_end(&batch.searched),
-            ),
+                batch_scopes.prefetch_end(&batch.searched),
+            )
+            .with_records(&record, true),
         );
         let fail = |error| {
             anyhow::Error::new(crate::blastinput::app::ErrorAfterBatchReports::of_batch(
@@ -1843,24 +1876,39 @@ fn recount_of_call(
     ),
     engine_counts: &mut EngineCounts,
 ) {
-    if phi {
-        recount_shown_identities::<true>(
+    match (phi, counted.1.is_some()) {
+        (true, true) => recount_shown_identities::<true, true>(
             hit_lists,
             queries,
             subjects,
             matrix,
             counted,
             engine_counts,
-        );
-    } else {
-        recount_shown_identities::<false>(
+        ),
+        (true, false) => recount_shown_identities::<true, false>(
             hit_lists,
             queries,
             subjects,
             matrix,
             counted,
             engine_counts,
-        );
+        ),
+        (false, true) => recount_shown_identities::<false, true>(
+            hit_lists,
+            queries,
+            subjects,
+            matrix,
+            counted,
+            engine_counts,
+        ),
+        (false, false) => recount_shown_identities::<false, false>(
+            hit_lists,
+            queries,
+            subjects,
+            matrix,
+            counted,
+            engine_counts,
+        ),
     }
 }
 
@@ -1872,25 +1920,57 @@ fn recount_of_call(
 /// at the Seq-align's coordinates (`report::row_letters::shown_subject_row`: the gap residue past
 /// its end), the counts made on them are counted again (`HeldLetters::recounted`), and the lengths
 /// written are the holder's (`slen`, `Hit_len`, `len`, `Length=`). The Seq-aligns keep the
-/// search's counts (`EngineCounts`). Empty where no report writes a holder's record.
+/// search's counts (`EngineCounts`). Likewise, by the pair of a query and a subject's rank, the
+/// letters of the query whose Bioseq the scope finds for the subject in that query's reports
+/// (line RG item X7-2b, `report::query_bioseq::FoundShown`; decision XT-X7-2c: the one row builder
+/// on the found letters), which come before a holder's. Empty where no report writes a holder's
+/// or a found query's record.
 #[derive(Default)]
 pub(super) struct HeldLetters {
     /// By rank, ascending: the holder's residues between two sentinels, as the rows read them at
     /// the subject's ranges, and its length (`EncodedProtein::aa_len`).
     held: Vec<(u32, EncodedProtein)>,
+    /// By (call's query, rank), ascending: the found query's residues, as `held`.
+    found: Vec<((u32, u32), EncodedProtein)>,
+}
+
+/// The residues `residues` (NCBIstdaa, `len` of them) of a Bioseq that the rows read in a
+/// subject's place, as the rows read them to the end `end` of the subject's aligned range: between
+/// two sentinels, the gap residue past their end (`report::row_letters::shown_subject_row`).
+fn shown_residues(residues: &[u8], end: usize) -> EncodedProtein {
+    let row = crate::report::row_letters::shown_subject_row(
+        residues,
+        0,
+        &[crate::common::GapEditOp::Sub(end.max(residues.len()) as u32)],
+        false,
+        super::STORED_GAP,
+    );
+    let mut aa_seq = Vec::with_capacity(row.len() + 2);
+    aa_seq.push(super::STORED_GAP);
+    aa_seq.extend_from_slice(&row);
+    aa_seq.push(super::STORED_GAP);
+    EncodedProtein {
+        aa_seq,
+        aa_len: residues.len(),
+    }
 }
 
 impl HeldLetters {
     /// The holders' letters of the subjects of `shown_records` (by rank) read from `database`,
-    /// with the HSPs of those subjects in `hit_lists` (in the records' coordinates;
-    /// `query_offsets`: the starts of the queries' `-query_loc` intervals) counted again on them
-    /// (`recount_shown_identities`, with the rows' matrix, `ResolvedBlastpArgs::shown_matrix`;
-    /// the queries `query_records` of the run `args` and the subjects' letters `subjects` as the
-    /// reports read them), and those of PHI-BLAST's occurrence lists, which its reports read
-    /// (`phi`: `PhiCall::occurrences_mut`), after the checks of the reports and before any of
-    /// their rows.
-    pub(super) fn recounted(
-        shown_records: &[(usize, crate::report::shown_bioseq::ShownBioseq)],
+    /// and the found queries' letters of the pairs of `hit_lists` (`found(query, rank)`, the call's
+    /// query, `database::ListedTitles::found_at`; `None` where the scope finds no reported
+    /// subject, so that other calls pay one test), with the HSPs of those subjects in `hit_lists`
+    /// (in the records' coordinates; `query_offsets`: the starts of the queries' `-query_loc`
+    /// intervals) counted again on them (`recount_shown_identities`, with the rows' matrix,
+    /// `ResolvedBlastpArgs::shown_matrix`; the queries `query_records` of the run `args` and the
+    /// subjects' letters `subjects` as the reports read them), and those of PHI-BLAST's occurrence
+    /// lists, which its reports read (`phi`: `PhiCall::occurrences_mut`), after the checks of the
+    /// reports and before any of their rows.
+    pub(super) fn recounted<'f, F>(
+        (shown_records, found): (
+            &[(usize, crate::report::shown_bioseq::ShownBioseq)],
+            Option<&F>,
+        ),
         query_offsets: &crate::blastinput::seq_range::Placements,
         database: Option<&database::BlastpDatabase>,
         (hit_lists, engine_counts): (&mut [Option<BlastpHitList>], &mut EngineCounts),
@@ -1900,13 +1980,21 @@ impl HeldLetters {
             &ResolvedBlastpArgs,
             ShownSubjects<'_>,
         ),
-    ) -> Result<Self> {
+    ) -> Result<Self>
+    where
+        F: Fn(usize, usize) -> Option<&'f crate::report::shown_bioseq::FoundBioseq>,
+    {
         let program = args.app.name();
-        let Some(database) = database.filter(|_| !shown_records.is_empty()) else {
+        let found = found.map_or_else(Vec::new, |found| Self::found_pairs(hit_lists, found));
+        let database = database.filter(|_| !shown_records.is_empty());
+        if database.is_none() && found.is_empty() {
             return Ok(Self::default());
-        };
-        let mut held: Vec<(u32, EncodedProtein)> = Vec::with_capacity(shown_records.len());
-        for (rank, bioseq) in shown_records {
+        }
+        let mut held: Vec<(u32, EncodedProtein)> = Vec::new();
+        for (database, (rank, bioseq)) in database
+            .into_iter()
+            .flat_map(|database| shown_records.iter().map(move |shown| (database, shown)))
+        {
             let block = database
                 .seqdb()
                 .x_read_sequence_pooled(bioseq.ordinal())
@@ -1938,20 +2026,9 @@ impl HeldLetters {
             }
         }
         for ((_, holder), end) in held.iter_mut().zip(ends) {
-            let row = crate::report::row_letters::shown_subject_row(
-                &holder.aa_seq,
-                0,
-                &[crate::common::GapEditOp::Sub(end.max(holder.aa_len) as u32)],
-                false,
-                super::STORED_GAP,
-            );
-            let mut aa_seq = Vec::with_capacity(row.len() + 2);
-            aa_seq.push(super::STORED_GAP);
-            aa_seq.extend_from_slice(&row);
-            aa_seq.push(super::STORED_GAP);
-            holder.aa_seq = aa_seq;
+            *holder = shown_residues(&holder.aa_seq, end);
         }
-        let held = Self { held };
+        let held = Self { held, found };
         let is_phi = phi.is_some();
         let (occurrences, phi_shown) = match phi {
             Some(phi) => phi.occurrences_mut(),
@@ -1977,33 +2054,104 @@ impl HeldLetters {
     /// tests of the recount.
     #[cfg(test)]
     pub(super) fn of_holders(held: Vec<(u32, EncodedProtein)>) -> Self {
-        Self { held }
+        Self {
+            held,
+            found: Vec::new(),
+        }
     }
 
-    /// The holder's residues (between two sentinels) and length that the reports read for the
-    /// subject `s_idx`, if they read a holder's.
-    pub(super) fn subject(&self, s_idx: usize) -> Option<&EncodedProtein> {
+    /// The found queries' residues of the pairs of `hit_lists` whose subject the scope finds as
+    /// a query (`found(query, rank)`), by (query, rank), each to the end of the pair's HSPs
+    /// (`shown_residues`): the Bioseq's letters in NCBIstdaa as the formatter's `CSeqVector`
+    /// reads them (upper case, O stays O, `psiblast::pssm::ncbistdaa_letters`).
+    fn found_pairs<'f>(
+        hit_lists: &[Option<BlastpHitList>],
+        found: &dyn Fn(usize, usize) -> Option<&'f crate::report::shown_bioseq::FoundBioseq>,
+    ) -> Vec<((u32, u32), EncodedProtein)> {
+        let mut pairs = Vec::new();
+        for (query, hit_list) in hit_lists.iter().enumerate() {
+            let Some(hit_list) = hit_list else {
+                continue;
+            };
+            let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
+            for hsp_list in &hit_list.hsplist_array[..count] {
+                let Some(rank) = hsp_list.hsps.first().map(|hsp| hsp.s_idx as usize) else {
+                    continue;
+                };
+                let Some(bioseq) = found(query, rank) else {
+                    continue;
+                };
+                let end = hsp_list
+                    .hsps
+                    .iter()
+                    .map(|hsp| hsp.s_start.max(hsp.s_end))
+                    .max()
+                    .unwrap_or(0);
+                let residues =
+                    crate::algorithm::psiblast::pssm::ncbistdaa_letters(bioseq.letters());
+                pairs.push(((query as u32, rank as u32), shown_residues(&residues, end)));
+            }
+        }
+        pairs.sort_unstable_by_key(|&(pair, _)| pair);
+        pairs.dedup_by_key(|&mut (pair, _)| pair);
+        pairs
+    }
+
+    /// The residues (between two sentinels) and length that the reports of the call's query
+    /// `q_idx` read for the subject `s_idx`, if they read a found query's or a holder's.
+    #[inline]
+    pub(super) fn subject(&self, q_idx: usize, s_idx: usize) -> Option<&EncodedProtein> {
+        if self.held.is_empty() && self.found.is_empty() {
+            return None;
+        }
+        self.subject_nonempty(q_idx, s_idx)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn subject_nonempty(&self, q_idx: usize, s_idx: usize) -> Option<&EncodedProtein> {
+        if !self.found.is_empty() {
+            if let Ok(index) = self
+                .found
+                .binary_search_by_key(&(q_idx as u32, s_idx as u32), |&(pair, _)| pair)
+            {
+                return Some(&self.found[index].1);
+            }
+        }
         self.held
             .binary_search_by_key(&(s_idx as u32), |&(rank, _)| rank)
             .ok()
             .map(|index| &self.held[index].1)
     }
 
-    /// Whether the reports read no holder's letters.
+    /// Whether the reports read no holder's or found query's letters.
     pub(super) fn is_empty(&self) -> bool {
-        self.held.is_empty()
+        self.held.is_empty() && self.found.is_empty()
     }
 
-    /// The length that the reports write of the subject `s_idx` whose own length is `own`.
+    /// The length that the reports write of the subject `s_idx` whose own length is `own`: its
+    /// holder's where they read a holder's record. A found query's length is its Bioseq's, which
+    /// the writers read from the carrier (`report::shown_bioseq::FoundBioseq::length`).
     pub(super) fn length(&self, s_idx: usize, own: usize) -> usize {
-        self.subject(s_idx).map_or(own, |holder| holder.aa_len)
+        self.held
+            .binary_search_by_key(&(s_idx as u32), |&(rank, _)| rank)
+            .map_or(own, |index| self.held[index].1.aa_len)
     }
 
-    /// The letters that the reports read for the subject `s_idx` where they read a holder's: its
-    /// residues as the rows read them (`ShownLetters::Stored`, past its end the gap residue).
-    pub(super) fn letters(&self, s_idx: usize) -> Option<ShownLetters<'_>> {
-        self.subject(s_idx)
-            .map(|holder| ShownLetters::Stored(&holder.aa_seq[1..holder.aa_seq.len() - 1]))
+    /// The letters of one encoded holder or found query (`EncodedProtein` between two sentinels)
+    /// as the rows read them (`ShownLetters::Stored`).
+    #[inline]
+    pub(super) fn encoded_letters(holder: &EncodedProtein) -> ShownLetters<'_> {
+        ShownLetters::Stored(&holder.aa_seq[1..holder.aa_seq.len() - 1])
+    }
+
+    /// The letters that the reports of the call's query `q_idx` read for the subject `s_idx` where
+    /// they read a found query's or a holder's: its residues as the rows read them
+    /// (`ShownLetters::Stored`, past its end the gap residue).
+    #[cold]
+    #[inline(never)]
+    pub(super) fn letters(&self, q_idx: usize, s_idx: usize) -> Option<ShownLetters<'_>> {
+        self.subject(q_idx, s_idx).map(Self::encoded_letters)
     }
 }
 
@@ -2023,19 +2171,17 @@ pub(super) fn query_rows<'r>(
 /// The subjects whose description lines the report of query `q_idx` shows in the pairwise view
 /// `view`, by rank: `pairwise::blastp_described_subjects` of the rows `rows` that the reports read
 /// (`query_rows`), sorted by the view's `-sorthits` (none in psiblast and rpsblast), with the
-/// copies of a database record joined (`listed_titles`) and, in psiblast's round after the first,
-/// the lines of its two-part table (`psi_found_before`, `psiblast_round`).
+/// subjects shown in one hit joined (`parsed`, the subjects with parsed Seq-ids:
+/// `db_subject::joins_in_hit`) and, in psiblast's round after the first, the lines of its two-part
+/// table (`psi_found_before`, `psiblast_round`).
 pub(super) fn described_subjects(
     view: crate::report::pairwise::PairwiseView,
     args: &ResolvedBlastpArgs,
     rows: &[PairwiseHit],
-    listed_titles: &Option<database::ListedTitles<'_>>,
+    parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     psi_found_before: &Option<psi_round::FoundBefore>,
     q_idx: usize,
 ) -> Vec<u32> {
-    let parsed = listed_titles
-        .as_ref()
-        .map_or(&[][..], |titles| titles.parsed.as_slice());
     crate::report::pairwise::blastp_described_subjects(
         view.report_sort(args.sort),
         psi_found_before
@@ -2045,7 +2191,7 @@ pub(super) fn described_subjects(
         q_idx,
         rows,
         |previous, s_idx| {
-            crate::report::db_subject::rank_joins_as_copy(parsed, previous as usize, s_idx as usize)
+            crate::report::db_subject::rank_joins_in_hit(parsed, previous as usize, s_idx as usize)
         },
     )
 }
@@ -2058,7 +2204,7 @@ pub(super) fn described_in<'r>(
     args: &'r ResolvedBlastpArgs,
     pairwise_hits: &'r Option<Arc<Vec<PairwiseHit>>>,
     rows_of: &'r impl Fn(Range<usize>) -> Result<Vec<PairwiseHit>>,
-    listed_titles: &'r Option<database::ListedTitles<'r>>,
+    parsed: &'r [Option<Arc<crate::report::db_subject::ParsedSubject>>],
     psi_found_before: &'r Option<psi_round::FoundBefore>,
 ) -> impl Fn(usize) -> Result<Vec<u32>> + 'r {
     move |q_idx| {
@@ -2067,7 +2213,7 @@ pub(super) fn described_in<'r>(
             view,
             args,
             &rows,
-            listed_titles,
+            parsed,
             psi_found_before,
             q_idx,
         ))

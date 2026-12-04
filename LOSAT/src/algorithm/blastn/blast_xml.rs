@@ -275,7 +275,7 @@ pub(crate) fn write_blastn_xml<W: StructuredXml>(
                 return Ok(());
             };
             let lists = &hit_list.hsplist_array[..];
-            // A copy of one record that follows another is shown in its `Hit`.
+            // A subject that follows another whose `Hit` shows it (`XmlSubjects::joins`).
             let ranges = hit_ranges(
                 lists,
                 |hsp_list| hsp_list.hsps.first().map(|hsp| hsp.s_idx as usize),
@@ -341,6 +341,7 @@ pub(crate) fn write_blastn_xml<W: StructuredXml>(
                             hit_to: hsp.s_end as i32,
                             query_frame: 1,
                             hit_frame: if minus { -1 } else { 1 },
+                            framed: [false, false],
                             qrow: &query_row,
                             srow: &subject_row,
                             // NCBI reference (598d8ae6):

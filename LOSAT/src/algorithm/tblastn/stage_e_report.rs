@@ -652,7 +652,8 @@ pub(super) fn render(
     // The description lines of the `-subject` records whose ids `-parse_deflines` read
     // (`common::database::refuse_described_records`, review 2 of line RG-KB item 12): each pairwise
     // format's refusal (`FormatRefusal`), as the refusal of their titles
-    // (`db_subject::check_pairwise_records`). The report joins no hits of `-subject` records.
+    // (`db_subject::check_pairwise_records`). The records shown in one hit
+    // (`db_subject::joins_in_hit`) show one description line, the first's.
     if let (ShownSubjects::Fasta { parsed, .. }, Some(rows)) = (shown, pairwise_hits.as_deref()) {
         if !parsed.is_empty() {
             for format in outputs.formats.iter_mut() {
@@ -680,7 +681,13 @@ pub(super) fn render(
                                 report_counts.num_descriptions,
                                 q_idx,
                                 rows,
-                                |_, _| false,
+                                |previous, s_idx| {
+                                    crate::report::db_subject::rank_joins_in_hit(
+                                        parsed,
+                                        previous as usize,
+                                        s_idx as usize,
+                                    )
+                                },
                             ))
                         },
                         parsed,

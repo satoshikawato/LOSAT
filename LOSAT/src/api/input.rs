@@ -75,9 +75,12 @@ impl<'a> QueryFile<'a> {
 
 /// The files of a search that show its input records as its reader gives them: the BLAST archive
 /// (outfmt 11) and the search strategy (`-export_search_strategy`). The command line's reader keeps
-/// the deflines for either (`ReaderConfig::with_defline`), and only the archive's list of the
-/// `-subject` records answers two records of one weak id family (`ReaderConfig::with_archive`):
-/// a run that writes the strategy alone reads as the command line's reader of that run does.
+/// the deflines for either (`ReaderConfig::with_defline`), and the archive's list of the
+/// `-subject` records answers two records of one weak id family
+/// (`ReaderConfig::with_weak_subjects_answered`; the command line's tables answer them too,
+/// `app::ReportFormat::answers_weak_subjects`, but LOSAT Web writes the program's pairwise format
+/// with every run, which does not): a run that writes the strategy alone reads as the command
+/// line's reader of that run does.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RecordFiles {
     /// The search writes the BLAST archive (outfmt 11).
@@ -118,7 +121,7 @@ fn reader_config(
         // refuses as it reads what the archive cannot write (`refuse_range_in_archive`).
         Some(files) => config
             .with_defline(files.keeps_deflines())
-            .with_archive(files.archive),
+            .with_weak_subjects_answered(files.archive),
     }
 }
 

@@ -173,16 +173,20 @@ fn an_accession_with_and_without_a_version_is_refused_by_blastn_only() {
     one_scope(fasta, "TBLASTX").unwrap();
 }
 
-// Line DBID item s7wk-a11 (probes `blastdb-ids-20261021/R/ad70/a11/i2/probe/`, s_v2 to s_v4 and
-// n_v4; of its fix round 1, `R/ad72/a11/fix1/probe/` nd to n2): two subjects of one accession with
-// and without a version, or of one name with and without an accession (either order), are
-// refused, but in a run that writes the archive, whose list answers them
-// (`report::db_subject::archive_listed`), BLASTN's too.
+// Line DBID items s7wk-a11 (probes `blastdb-ids-20261021/R/ad70/a11/i2/probe/`, s_v2 to s_v4 and
+// n_v4; of its fix round 1, `R/ad72/a11/fix1/probe/` nd to n2) and s7v (`R/ad73/s7v/NOTES.md`):
+// two subjects of one accession with and without a version, or of one name with and without an
+// accession (either order), are refused, but in a run whose report answers them (the archive's
+// list, `report::db_subject::archive_listed`, and the tables), BLASTN's too.
 #[test]
-fn subjects_of_a_weak_family_are_left_to_the_archive() {
+fn subjects_of_a_weak_family_are_left_to_the_report() {
     for (fasta, refusal) in [
         (
             &b">gb|LOCUSV.1| a\nACGT\n>gb|LOCUSV| b\nACGT\n"[..],
+            "with and without a version",
+        ),
+        (
+            b">gb|AAA00001| a\nACGT\n>gb|AAA00001.1| b\nACGT\n",
             "with and without a version",
         ),
         (
@@ -195,11 +199,10 @@ fn subjects_of_a_weak_family_are_left_to_the_archive() {
         ),
     ] {
         for program in ["BLASTP", "BLASTN"] {
-            let read = |archive: bool| {
+            let read = |answered: bool| {
                 let config = ReaderConfig::subject(program, program == "BLASTP", false)
                     .with_parse_deflines(true)
-                    .with_defline(archive)
-                    .with_archive(archive);
+                    .with_weak_subjects_answered(answered);
                 let mut source = FastaInputSource::from_bytes(fasta, config);
                 read_all(&mut source, &mut |_| Ok(())).map_err(|error| error.to_string())
             };
@@ -207,6 +210,31 @@ fn subjects_of_a_weak_family_are_left_to_the_archive() {
             assert!(error.contains(refusal), "{error}");
             assert_eq!(read(true).unwrap().len(), 2);
         }
+    }
+}
+
+// Line DBID item s7v (`blastdb-ids-20261021/R/ad73/s7v/NOTES.md`): NCBI's tables (outfmt 6, 7, 10)
+// show each record of a weak family as itself at the default prefetch, and its archive lists the
+// record that its scope finds; its pairwise and XML reports show the two records as one hit.
+#[test]
+fn the_tables_and_the_archive_answer_a_weak_family_of_subjects() {
+    use crate::blastinput::app::{outfmt_answers_weak_subjects, ReportFormat};
+    for number in 0..=18 {
+        let answers =
+            ReportFormat::from_number(number).is_some_and(ReportFormat::answers_weak_subjects);
+        assert_eq!(answers, matches!(number, 6 | 7 | 10 | 11), "{number}");
+    }
+    for (outfmt, answers) in [
+        ("6", true),
+        ("7 qseqid sseqid slen", true),
+        ("10 sseqid", true),
+        ("11", true),
+        ("0", false),
+        ("5", false),
+        ("17", false),
+        ("x", false),
+    ] {
+        assert_eq!(outfmt_answers_weak_subjects(outfmt), answers, "{outfmt}");
     }
 }
 

@@ -437,6 +437,7 @@ fn heading_of(title: &[u8]) -> String {
         sort_subject_offset: 0,
         sort_subject_end: 10,
         has_sort_offsets: false,
+        e_value_read: false,
         gap_info: None,
         num_positives: 10,
     });
@@ -601,6 +602,7 @@ fn make_hit() -> Hit {
         sort_subject_offset: 0,
         sort_subject_end: 0,
         has_sort_offsets: false,
+        e_value_read: false,
         gap_info: None,
         num_positives: 95,
     }
@@ -1632,6 +1634,47 @@ fn the_shown_hsp_raises_the_highest_bit_score_from_zero() {
     assert_eq!(table_scores(shown_hsp(&[&nan, &five])), (5.0, 1e-50));
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:820-826
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:965-983
+// The E-value that the description table and the ` Expect = ` line print is the one the reader
+// of the Seq-align takes, read once: an archive's as written (blast_formatter's hits,
+// `Hit::e_value_read`; NCBI 2.17.0 prints its `NOT-A-NUMBER` as `-nan`, rows real_nan_* of
+// tests/blast_formatter/cases.tsv), a search's list value through `seqalign_evalue_read` (-1
+// where it is absent, which prints 0.0).
+#[test]
+fn the_report_prints_the_e_value_as_it_is_read() {
+    let hit = |e_value: f64, e_value_read: bool| {
+        PairwiseHit::from(Hit {
+            e_value,
+            e_value_read,
+            ..make_hit()
+        })
+    };
+    let printed = |hit: &PairwiseHit| format_evalue_ncbi_raw(table_scores(Some(hit)).1);
+    let negative_nan = -f64::NAN;
+    let archive_nan = hit(negative_nan, true);
+    assert!(archive_nan.hit.read_evalue().is_nan());
+    assert_eq!(printed(&archive_nan), "-nan");
+    assert_eq!(printed(&hit(negative_nan, false)), "0.0");
+    assert_eq!(hit(negative_nan, false).hit.read_evalue(), -1.0);
+    for e_value in [-1.0, 0.0, 1e-200, 1e-190, -1e-5] {
+        let archive = hit(e_value, true);
+        assert_eq!(
+            archive.hit.read_evalue().to_bits(),
+            e_value.to_bits(),
+            "{e_value}"
+        );
+        assert_eq!(hit(e_value, false).hit.read_evalue(), 0.0, "{e_value}");
+        assert_eq!(printed(&archive), "0.0", "{e_value}");
+        assert_eq!(printed(&hit(e_value, false)), "0.0", "{e_value}");
+    }
+    assert_eq!(printed(&hit(2e-3, true)), printed(&hit(2e-3, false)));
+    let mut out = Vec::new();
+    write_hsp_info(&mut out, &archive_nan, &PairwiseConfig::default()).unwrap();
+    let out = String::from_utf8(out).unwrap();
+    assert!(out.contains("Expect = -nan"), "{out}");
+}
+
 // Review R2 finding 4: with `-html` and a skipped database heading, a later part of a subject
 // (`LOSAT_X_PAIRWISEPAR`) that opens with class N HSPs must write their `alignment skipped` lines
 // before retrying the heading and placing its HTML posts at the part's first non-class-N HSP; a
@@ -2057,6 +2100,7 @@ fn write_hsp_identities_shows_positives_for_rpstblastn_and_psitblastn() {
         sort_subject_offset: 0,
         sort_subject_end: 0,
         has_sort_offsets: false,
+        e_value_read: false,
         gap_info: None,
         num_positives: 10,
     });

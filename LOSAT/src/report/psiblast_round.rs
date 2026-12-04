@@ -22,7 +22,7 @@ use super::{
 };
 use crate::api::local_blast::{FormatProbe, HspIndex};
 use crate::report::ostream::ReportWrite;
-use crate::report::outfmt6::{format_bitscore_ncbi, format_evalue_ncbi};
+use crate::report::outfmt6::{format_bitscore_ncbi, format_evalue_ncbi_raw};
 use crate::report::query_warnings::{ReportHook, ReportPlace};
 use crate::report::x_pairwise_par::{QueryGroup, QuerySections};
 use std::io::{self, Write};
@@ -264,7 +264,7 @@ impl<'a> RoundSections<'a> {
         for (index, (_, best, total)) in rows.iter().enumerate() {
             let (bits, e_value) = table_scores(*best);
             max_score = max_score.max(format_bitscore_ncbi(bits).len());
-            max_evalue = max_evalue.max(format_evalue_ncbi(e_value).len());
+            max_evalue = max_evalue.max(format_evalue_ncbi_raw(e_value).len());
             let total_len = format_bitscore_ncbi(*total).len();
             if index + 1 == rows.len() {
                 if max_total < total_len {
@@ -307,7 +307,7 @@ impl<'a> RoundSections<'a> {
                 html,
                 &mut *place,
             )?;
-            writeln!(writer, "  {:<max_evalue$}", format_evalue_ncbi(e_value))?;
+            writeln!(writer, "  {:<max_evalue$}", format_evalue_ncbi_raw(e_value))?;
         }
         Ok(())
     }

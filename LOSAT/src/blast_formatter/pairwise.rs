@@ -3036,6 +3036,7 @@ fn hsp_core<'s>(
         sort_subject_offset: 0,
         sort_subject_end: 0,
         has_sort_offsets: false,
+        e_value_read: true,
         gap_info: Some(std::mem::take(&mut scratch.ops)),
         num_positives: 0,
     };
@@ -3406,6 +3407,7 @@ fn unconverted_hit(
         sort_subject_offset: 0,
         sort_subject_end: 0,
         has_sort_offsets: false,
+        e_value_read: true,
         gap_info: None,
         num_positives: 0,
     };
@@ -3484,6 +3486,7 @@ fn empty_rows_hit(
         sort_subject_offset: s_from,
         sort_subject_end: s_from,
         has_sort_offsets: true,
+        e_value_read: true,
         gap_info: Some(vec![GapEditOp::Sub(0)]),
         num_positives: 0,
     };
@@ -3629,6 +3632,7 @@ fn pairwise_hit(
         sort_subject_offset: 0,
         sort_subject_end: 0,
         has_sort_offsets: false,
+        e_value_read: true,
         gap_info: Some(ops),
         num_positives: positives.unwrap_or(num_ident),
     };

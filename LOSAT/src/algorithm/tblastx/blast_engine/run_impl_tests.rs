@@ -1011,6 +1011,7 @@ fn held_results_are_split_into_the_batches_the_stream_takes() {
                 sort_subject_offset: 0,
                 sort_subject_end: 10,
                 has_sort_offsets: true,
+                e_value_read: false,
                 gap_info: None,
                 num_positives: 10,
             },

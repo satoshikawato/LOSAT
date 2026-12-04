@@ -128,6 +128,7 @@ fn the_sorthits_refusal_is_not_a_write_failure() {
         sort_subject_offset: 0,
         sort_subject_end: 50_000,
         has_sort_offsets: true,
+        e_value_read: false,
         gap_info: None,
         num_positives: 50_000,
     });

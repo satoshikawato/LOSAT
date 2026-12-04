@@ -187,7 +187,7 @@ pub(super) fn write_tblastx_tabular(
             if let Some(hsps) = &mut queries[hsp.hit.q_idx as usize].hsps {
                 hsps.push(crate::report::tax_report::TaxHsp {
                     subject: hsp.hit.s_idx as usize,
-                    evalue: hsp.hit.e_value,
+                    evalue: hsp.hit.read_evalue(),
                     bit_score: hsp.hit.bit_score,
                 });
             }

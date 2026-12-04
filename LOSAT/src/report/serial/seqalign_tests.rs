@@ -1697,6 +1697,7 @@ fn a_translated_rows_leading_gap_takes_the_rows_strand() {
             sort_subject_offset: 0,
             sort_subject_end: 0,
             has_sort_offsets: true,
+            e_value_read: false,
             gap_info: Some(ops),
             num_positives: 190,
         };

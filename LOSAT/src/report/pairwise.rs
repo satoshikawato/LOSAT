@@ -5,7 +5,7 @@
 //! NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp
 
 use super::html_ids::HtmlHeading;
-use super::outfmt6::{format_bitscore_ncbi, format_evalue_ncbi, format_total_bitscore_ncbi};
+use super::outfmt6::{format_bitscore_ncbi, format_evalue_ncbi_raw, format_total_bitscore_ncbi};
 use super::serial::asn_text::itoa_i32;
 use super::serial::seqalign::{AlignRow, RowRangeError};
 use crate::api::local_blast::{FormatProbe, HspIndex};
@@ -1981,7 +1981,7 @@ pub fn write_hsp_info<W: Write>(
     // Score line
     // NCBI: " Score = XXX bits (YYY),  Expect = Z.Ze-NN"
     let bit_score_str = format_bitscore_ncbi(h.bit_score);
-    let evalue_str = format_evalue_ncbi(h.e_value);
+    let evalue_str = format_evalue_ncbi_raw(h.read_evalue());
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3593-3598
     // An HSP of a linked set (psiblast's `-sum_stats true`) has its "sum_n" score, the set's size.
     let expect = expect_label(hit.sum_n);
@@ -4619,9 +4619,10 @@ pub(super) fn shown_hsp<'a>(hits: &[&'a PairwiseHit]) -> Option<&'a PairwiseHit>
 }
 
 /// The bit score and E-value that the description table shows for a subject whose shown HSP is
-/// `shown` (`shown_hsp`): 0.0 and 0.0 without one.
+/// `shown` (`shown_hsp`): the E-value that the Seq-align's reader takes (`Hit::read_evalue`); 0.0
+/// and 0.0 without one.
 pub(super) fn table_scores(shown: Option<&PairwiseHit>) -> (f64, f64) {
-    shown.map_or((0.0, 0.0), |hit| (hit.hit.bit_score, hit.hit.e_value))
+    shown.map_or((0.0, 0.0), |hit| (hit.hit.bit_score, hit.hit.read_evalue()))
 }
 
 // The description table of a report: BLASTN's, BLASTP's, TBLASTN's and TBLASTX's
@@ -4727,7 +4728,7 @@ fn write_description_table<W: Write>(
     let mut max_sum_n = 1;
     for (index, (_, best, total, sum_n, _)) in rows.iter().enumerate() {
         max_score = max_score.max(format_bitscore_ncbi(table_scores(*best).0).len());
-        max_evalue = max_evalue.max(format_evalue_ncbi(table_scores(*best).1).len());
+        max_evalue = max_evalue.max(format_evalue_ncbi_raw(table_scores(*best).1).len());
         max_sum_n = max_sum_n.max(sum_n.to_string().len());
         let total_len = format_total_bitscore_ncbi(*total).len();
         if index + 1 == rows.len() && last_row_counted {
@@ -4812,7 +4813,7 @@ fn write_description_table<W: Write>(
         write!(
             writer,
             "  {:<max_evalue$}",
-            format_evalue_ncbi(table_scores(*best).1)
+            format_evalue_ncbi_raw(table_scores(*best).1)
         )?;
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:961-965
         if show_sum_n {
@@ -5985,7 +5986,7 @@ pub fn write_tblastx_pairwise_prolog<W: ReportWrite>(
 fn write_tblastx_hsp_info<W: Write>(writer: &mut W, hit: &PairwiseHit) -> io::Result<()> {
     let h = &hit.hit;
     let bits = format_bitscore_ncbi(h.bit_score);
-    let evalue = format_evalue_ncbi(h.e_value);
+    let evalue = format_evalue_ncbi_raw(h.read_evalue());
     write!(writer, " Score = {bits} bits ({}),  Expect", h.raw_score)?;
     if let Some(sum_n) = hit.sum_n.filter(|&num| num > 1) {
         write!(writer, "({sum_n})")?;
@@ -7024,7 +7025,7 @@ fn write_tblastn_hsp_info<W: Write>(
 ) -> io::Result<()> {
     let h = &hit.hit;
     let bits = format_bitscore_ncbi(h.bit_score);
-    let evalue = format_evalue_ncbi(h.e_value);
+    let evalue = format_evalue_ncbi_raw(h.read_evalue());
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3599-3604:
     // Append the composition-adjustment method suffix for methods 1 and 2.
     let method = match hit.comp_adjust_method {

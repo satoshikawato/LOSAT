@@ -1519,7 +1519,7 @@ pub(super) fn hsp_scores(
     let (s_start, s_end) = subject_endpoints(hsp, i32::try_from(subject_len)?);
     Ok(crate::report::hit_sort::HspScores::of_values(
         payload.bit_score,
-        linked.evalue,
+        crate::report::serial::seqalign::seqalign_evalue_read(linked.evalue),
         usize::try_from(payload.num_ident)? as i64,
         payload.align_length,
         (
@@ -1732,6 +1732,7 @@ fn pairwise_hits(
                     sort_subject_offset: usize::try_from(hsp.s_start)?,
                     sort_subject_end: usize::try_from(hsp.s_end)?,
                     has_sort_offsets: true,
+                    e_value_read: false,
                     gap_info: Some(payload.edit_script.clone()),
                     num_positives: report_positives,
                 };

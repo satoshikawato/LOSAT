@@ -21,7 +21,7 @@ use std::io::{self, Write};
 
 use anyhow::Result;
 
-use crate::report::outfmt6::{format_bitscore_ncbi, format_evalue_ncbi};
+use crate::report::outfmt6::{format_bitscore_ncbi, format_evalue_ncbi_raw};
 use crate::report::query_warnings::ReadCursor;
 use crate::report::tabular::TabularNames;
 use crate::seqdb::taxdb::TaxNames;
@@ -321,7 +321,9 @@ pub(crate) fn generated_title(
 }
 
 /// One HSP of a query's final hit list, in report order: its subject (an index that the adapter's
-/// `TaxSubjects` reads) and its scores.
+/// `TaxSubjects` reads) and its scores, the E-value as the reader of its Seq-align takes it
+/// (`seqalign_evalue_read` of a search's list value, an archive's as written), which the report
+/// prints as it is.
 #[derive(Clone, Copy, Debug)]
 pub struct TaxHsp {
     pub subject: usize,
@@ -1427,7 +1429,7 @@ fn organism_report(
             shown = None;
         }
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:956-957
-        let evalue: std::rc::Rc<[u8]> = format_evalue_ncbi(hsp.evalue).into_bytes().into();
+        let evalue: std::rc::Rc<[u8]> = format_evalue_ncbi_raw(hsp.evalue).into_bytes().into();
         let bit_score: std::rc::Rc<[u8]> = format_bitscore_ncbi(hsp.bit_score).into_bytes().into();
         let loads = subjects.loads(hsp.subject);
         let deflines = subjects.deflines(hsp.subject);

@@ -25,6 +25,7 @@ fn hsp(q_idx: u32, s_idx: u32, raw_score: i32, e_value: f64, offset: usize) -> T
             sort_subject_offset: offset,
             sort_subject_end: offset + 10,
             has_sort_offsets: true,
+            e_value_read: false,
             gap_info: None,
             num_positives: 0,
         },

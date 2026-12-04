@@ -3169,6 +3169,7 @@ fn row_hit(q: (usize, usize), s: (usize, usize), ops: Option<Vec<GapEditOp>>) ->
         sort_subject_offset: 0,
         sort_subject_end: 0,
         has_sort_offsets: false,
+        e_value_read: false,
         gap_info: ops,
         num_positives: 0,
     }
@@ -3363,6 +3364,7 @@ fn the_recount_of_a_phi_call_reads_gaps_past_the_end_of_the_query() {
             sort_subject_offset: 0,
             sort_subject_end: 0,
             has_sort_offsets: false,
+            e_value_read: false,
             gap_info: Some(ops),
             num_positives: 5,
         })
@@ -3469,6 +3471,7 @@ fn the_recount_counts_an_uncounted_hsp_and_keeps_its_engine_counts_of_0() {
         sort_subject_offset: 0,
         sort_subject_end: 0,
         has_sort_offsets: false,
+        e_value_read: false,
         gap_info: Some(vec![GapEditOp::Sub(5)]),
         num_positives: 4,
     });
@@ -3548,6 +3551,7 @@ fn the_holders_recount_reads_the_query_letters_of_its_interval() {
         sort_subject_offset: 0,
         sort_subject_end: 0,
         has_sort_offsets: false,
+        e_value_read: false,
         gap_info: Some(vec![GapEditOp::Sub(5)]),
         num_positives: 2,
     });

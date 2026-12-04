@@ -176,6 +176,7 @@ pub(super) fn linked_hits_to_report<S: TbxScore>(
             sort_subject_offset: h.s_aa_start as usize,
             sort_subject_end: h.s_aa_end as usize,
             has_sort_offsets: true,
+            e_value_read: false,
             gap_info: None,
             num_positives: matches,
         };

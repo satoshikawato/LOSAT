@@ -2614,6 +2614,7 @@ fn the_model_and_the_writer_end_the_run_at_the_same_alignment() {
                     sort_subject_offset: 0,
                     sort_subject_end: 0,
                     has_sort_offsets: false,
+                    e_value_read: false,
                     gap_info: None,
                     num_positives: 10,
                 })

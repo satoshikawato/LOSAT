@@ -733,7 +733,7 @@ fn tax_hsps(hit_list: Option<&BlastpHitList>) -> Vec<crate::report::tax_report::
         .flat_map(|hsp_list| &hsp_list.hsps)
         .map(|hsp| crate::report::tax_report::TaxHsp {
             subject: hsp.s_idx as usize,
-            evalue: hsp.e_value,
+            evalue: hsp.read_evalue(),
             bit_score: hsp.bit_score,
         })
         .collect()

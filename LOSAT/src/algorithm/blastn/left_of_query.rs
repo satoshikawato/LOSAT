@@ -19,6 +19,7 @@
 use crate::blastinput::seq_range::Placements;
 use crate::ncbi_exception::{NcbiException, ThrowSite};
 use crate::report::hit_sort::HspScores;
+use crate::report::serial::seqalign::seqalign_evalue_read;
 use crate::report::tabular::{TabularField, TabularSpec};
 
 use super::hsp::{BlastnHitList, BlastnHsp};
@@ -226,7 +227,7 @@ pub(crate) fn blastn_hsp_scores(hsp: &BlastnHsp, offset: usize, ungapped: bool) 
         let (from, len) = record_query_from_len(hsp, offset, ungapped);
         return HspScores::of_left_of_record(
             hsp.bit_score,
-            hsp.e_value,
+            seqalign_evalue_read(hsp.e_value),
             hsp.num_ident as i64,
             hsp.length,
             (from as i32, len),
@@ -242,7 +243,7 @@ pub(crate) fn blastn_hsp_scores(hsp: &BlastnHsp, offset: usize, ungapped: bool) 
     };
     HspScores::of_values(
         hsp.bit_score,
-        hsp.e_value,
+        seqalign_evalue_read(hsp.e_value),
         hsp.num_ident as i64,
         hsp.length,
         query,

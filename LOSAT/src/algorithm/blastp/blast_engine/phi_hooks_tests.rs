@@ -425,6 +425,7 @@ fn remap_hsp_subject_past_end_truncates_and_invalidates_scores() {
         sort_subject_offset: 0,
         sort_subject_end: 0,
         has_sort_offsets: false,
+        e_value_read: false,
         gap_info: Some(vec![GapEditOp::Sub(6)]),
         num_positives: 5,
     });
@@ -478,6 +479,7 @@ fn remap_hsp_subject_past_end_truncates_and_invalidates_scores() {
         sort_subject_offset: 0,
         sort_subject_end: 0,
         has_sort_offsets: false,
+        e_value_read: false,
         gap_info: Some(vec![
             GapEditOp::Sub(4),
             GapEditOp::Ins(1),
@@ -523,6 +525,7 @@ fn remap_hsp_subject_past_end_truncates_and_invalidates_scores() {
         sort_subject_offset: 0,
         sort_subject_end: 0,
         has_sort_offsets: false,
+        e_value_read: false,
         gap_info: Some(vec![GapEditOp::Sub(3), GapEditOp::Del(1)]),
         num_positives: 3,
     });
@@ -582,6 +585,7 @@ fn remap_hsp_subject_past_end_truncates_and_invalidates_scores() {
         sort_subject_offset: 0,
         sort_subject_end: 0,
         has_sort_offsets: false,
+        e_value_read: false,
         gap_info: Some(vec![GapEditOp::Sub(3), GapEditOp::Del(2)]),
         num_positives: 3,
     });

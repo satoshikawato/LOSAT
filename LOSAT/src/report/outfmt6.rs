@@ -139,7 +139,7 @@ fn write_scientific_ncbi<W: Write + ?Sized>(
 }
 
 /// A number as the `write_*` function `write` writes it, as a `String`: the one form of NCBI's
-/// `GetScoreString` texts (`write_evalue_ncbi_base`, `write_evalue_ncbi_tabular`,
+/// `GetScoreString` texts (`write_evalue_ncbi_base_raw`, `write_evalue_ncbi_tabular`,
 /// `write_bitscore_ncbi`), which the writers of tabular rows write in place.
 fn formatted(write: impl FnOnce(&mut Vec<u8>) -> io::Result<()>) -> String {
     let mut out = Vec::with_capacity(16);
@@ -147,17 +147,17 @@ fn formatted(write: impl FnOnce(&mut Vec<u8>) -> io::Result<()>) -> String {
     String::from_utf8(out).expect("ASCII")
 }
 
-/// Format E-value exactly as NCBI BLAST does (base GetScoreString logic). The value is the
-/// one that NCBI's readers of the Seq-align take: -1 for the E-value that it lacks, a NaN
-/// (`seqalign_evalue_read`), which prints as 0.0.
+/// Format E-value exactly as NCBI BLAST does (base GetScoreString logic) for the value that
+/// NCBI's readers of the Seq-align take, as it is (`write_evalue_ncbi_base_raw`): the caller
+/// passes that value (`Hit::read_evalue`; -1 where the Seq-align lacks it, which prints as 0.0).
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:965-983
-pub fn format_evalue_ncbi(e_value: f64) -> String {
-    formatted(|out| write_evalue_ncbi_base(out, e_value))
+pub fn format_evalue_ncbi_raw(e_value: f64) -> String {
+    formatted(|out| write_evalue_ncbi_base_raw(out, e_value))
 }
 
-/// Format E-value exactly as NCBI BLAST does for tabular output (the readers' value, as
-/// `format_evalue_ncbi`).
+/// Format E-value exactly as NCBI BLAST does for tabular output, for a search's list value, which
+/// it reads once (`write_evalue_ncbi_tabular`).
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1332-1337
 pub fn format_evalue_ncbi_tabular(e_value: f64) -> String {
@@ -234,21 +234,6 @@ pub(crate) fn write_evalue_ncbi_base_raw<W: Write + ?Sized>(
     } else {
         write_nan(writer, e_value, 2)
     }
-}
-
-/// Write E-value exactly as NCBI BLAST does (base GetScoreString logic), the search readers' value
-/// (`seqalign_evalue_read`, turning an absent NaN into -1 so it prints `0.0`).
-///
-/// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:965-983
-#[inline]
-pub(crate) fn write_evalue_ncbi_base<W: Write + ?Sized>(
-    writer: &mut W,
-    e_value: f64,
-) -> io::Result<()> {
-    write_evalue_ncbi_base_raw(
-        writer,
-        crate::report::serial::seqalign::seqalign_evalue_read(e_value),
-    )
 }
 
 /// Write E-value exactly as NCBI BLAST does for tabular output for a `GetAlnScores` double as it

@@ -32,6 +32,7 @@ fn hsp(q_idx: u32, s_idx: u32, seed: u64) -> TblastxHsp {
             sort_subject_offset: s_start,
             sort_subject_end: s_start + length,
             has_sort_offsets: true,
+            e_value_read: false,
             gap_info: None,
             num_positives: num_ident,
         },

@@ -113,7 +113,7 @@ impl HspScores {
         if let Some(left) = hit.left_of_record() {
             return Self::of_left_of_record(
                 hit.hit.bit_score,
-                hit.hit.e_value,
+                hit.hit.read_evalue(),
                 hit.seqalign_num_ident,
                 hit.hit.length,
                 left,
@@ -129,7 +129,8 @@ impl HspScores {
     /// `HspScores` of a BLASTN `-db` HSP whose Seq-align query start `start` is below 0 in record
     /// coordinates (length `len`): `CDense_diag::GetSeqRange` on row 0 uses unsigned `TSeqPos`
     /// (`from = start as u32`, `to = from + len - 1`, empty when `from + len` wraps across 0),
-    /// while `SortHspByMasterStartAscending` casts `min(from, to)` to signed `int`.
+    /// while `SortHspByMasterStartAscending` casts `min(from, to)` to signed `int`. `e_value` is
+    /// the Seq-align reader's E-value, as [`Self::of_values`] takes it.
     pub(crate) fn of_left_of_record(
         bits: f64,
         e_value: f64,
@@ -148,7 +149,7 @@ impl HspScores {
         };
         Self {
             bits,
-            evalue: crate::report::serial::seqalign::seqalign_evalue(e_value),
+            evalue: e_value,
             num_ident: seqalign_num_ident,
             length: length as i64,
             query_from,
@@ -168,7 +169,7 @@ impl HspScores {
     pub(crate) fn of_hit(h: &crate::common::Hit, seqalign_num_ident: i64) -> Self {
         Self::of_values(
             h.bit_score,
-            h.e_value,
+            h.read_evalue(),
             seqalign_num_ident,
             h.length,
             (h.q_start, h.q_end),
@@ -177,9 +178,10 @@ impl HspScores {
     }
 
     /// The values of an HSP of the report whose row has the bit score `bits`, the E-value
-    /// `e_value`, the Seq-align identities `seqalign_num_ident`, `length` columns and the 1-based
-    /// coordinates `query` and `subject` (start, end) as the row's `Hit` holds them
-    /// ([`Self::of_hit`]).
+    /// `e_value` as the reader of its Seq-align takes it (`Hit::read_evalue`: a search's list
+    /// value read once by the caller, `seqalign_evalue_read`; an archive's as written), the
+    /// Seq-align identities `seqalign_num_ident`, `length` columns and the 1-based coordinates
+    /// `query` and `subject` (start, end) as the row's `Hit` holds them ([`Self::of_hit`]).
     pub(crate) fn of_values(
         bits: f64,
         e_value: f64,
@@ -191,10 +193,11 @@ impl HspScores {
         let zero_based = |position: usize| (position as u64).saturating_sub(1);
         Self {
             bits,
-            // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1185-1190
-            // The comparators read the Seq-align's E-value (`GetAlnScores`), 0 below 1e-180:
-            // two HSPs below it tie; -1 where the Seq-align has none.
-            evalue: crate::report::serial::seqalign::seqalign_evalue_read(e_value),
+            // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:820-826
+            // The comparators read the Seq-align's E-value (`GetAlnScores`) as it is: a search's
+            // is 0 below 1e-180 (two HSPs below it tie) and -1 where the Seq-align has none; an
+            // archive's may be anything, a NaN or a negative or tiny value too.
+            evalue: e_value,
             num_ident: seqalign_num_ident,
             length: length as i64,
             query_from: zero_based(query.0.min(query.1)),

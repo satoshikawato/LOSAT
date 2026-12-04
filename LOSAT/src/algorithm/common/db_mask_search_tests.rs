@@ -221,6 +221,7 @@ fn row(
         sort_subject_offset: s_start - 1,
         sort_subject_end: s_end,
         has_sort_offsets: true,
+        e_value_read: false,
         gap_info: None,
         num_positives: s_end + 1 - s_start,
     })

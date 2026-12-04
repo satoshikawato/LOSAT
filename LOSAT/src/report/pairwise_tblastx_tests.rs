@@ -133,6 +133,7 @@ fn rows_hit(query: &str, subject: &str, q_start: usize, s_start: usize) -> Hit {
         sort_subject_offset: 0,
         sort_subject_end: 0,
         has_sort_offsets: false,
+        e_value_read: false,
         gap_info: Some(ops),
         num_positives: 0,
     }
@@ -230,6 +231,7 @@ fn tblastx_hit(sum_n: i32) -> PairwiseHit {
             sort_subject_offset: 0,
             sort_subject_end: 61,
             has_sort_offsets: true,
+            e_value_read: false,
             gap_info: None,
             num_positives: 60,
         },
@@ -1417,6 +1419,7 @@ fn a_blastp_report_written_in_windows_is_the_report_written_at_once() {
             sort_subject_offset: 0,
             sort_subject_end: 0,
             has_sort_offsets: false,
+            e_value_read: false,
             gap_info: None,
             num_positives: 10,
         });
@@ -1602,6 +1605,7 @@ fn an_unreadable_query_writes_one_line_for_each_hsp_with_the_subjects_id() {
             sort_subject_offset: 0,
             sort_subject_end: 0,
             has_sort_offsets: false,
+            e_value_read: false,
             gap_info: None,
             num_positives: 10,
         });
@@ -1756,6 +1760,7 @@ fn psiblast_round_two_part_table_shows_zero_when_all_bit_scores_are_negative() {
             sort_subject_offset: 0,
             sort_subject_end: 0,
             has_sort_offsets: false,
+            e_value_read: false,
             gap_info: None,
             num_positives: 10,
         });
@@ -1909,6 +1914,7 @@ fn psiblast_html_two_part_table_restarts_rank_reads_empty_part_and_epilog_ends_h
             sort_subject_offset: 0,
             sort_subject_end: 0,
             has_sort_offsets: false,
+            e_value_read: false,
             gap_info: None,
             num_positives: 10,
         });

@@ -74,6 +74,7 @@ fn make_hit(score: i32, q_start: usize, q_end: usize, s_start: usize, s_end: usi
         sort_subject_offset: 0,
         sort_subject_end: 0,
         has_sort_offsets: false,
+        e_value_read: false,
         gap_info: None,
         num_positives: 0,
     }

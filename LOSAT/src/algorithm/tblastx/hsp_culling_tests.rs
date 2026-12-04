@@ -25,6 +25,7 @@ fn hsp(oid: u32, frame: i32, begin: usize, end: usize, score: i32) -> TblastxHsp
             sort_subject_offset: begin,
             sort_subject_end: end,
             has_sort_offsets: true,
+            e_value_read: false,
             gap_info: None,
             num_positives: 0,
         },

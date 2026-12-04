@@ -598,6 +598,7 @@ impl BlastnHsp {
             sort_subject_offset: 0,
             sort_subject_end: 0,
             has_sort_offsets: false,
+            e_value_read: false,
             gap_info: self.gap_info,
             num_positives: self.num_positives,
         }

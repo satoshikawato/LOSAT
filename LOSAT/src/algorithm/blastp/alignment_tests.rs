@@ -28,6 +28,7 @@ fn test_build_alignment_view_ungapped() {
         sort_subject_offset: 0,
         sort_subject_end: 0,
         has_sort_offsets: false,
+        e_value_read: false,
         gap_info: None,
         num_positives: 4,
     };
@@ -67,6 +68,7 @@ fn test_build_alignment_view_gapped() {
         sort_subject_offset: 0,
         sort_subject_end: 0,
         has_sort_offsets: false,
+        e_value_read: false,
         gap_info: Some(vec![
             GapEditOp::Sub(2),
             GapEditOp::Del(1),
@@ -113,6 +115,7 @@ fn test_build_alignment_view_of_length_zero() {
         sort_subject_offset: 0,
         sort_subject_end: 0,
         has_sort_offsets: false,
+        e_value_read: false,
         gap_info: Some(vec![GapEditOp::Sub(0)]),
         num_positives: 0,
     };
@@ -155,6 +158,7 @@ fn test_build_alignment_view_past_the_query_end_shows_gaps() {
         sort_subject_offset: 0,
         sort_subject_end: 0,
         has_sort_offsets: false,
+        e_value_read: false,
         gap_info: Some(vec![GapEditOp::Sub(4), GapEditOp::Ins(1)]),
         num_positives: 2,
     };

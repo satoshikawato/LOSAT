@@ -32,6 +32,7 @@ fn hsp_of(
             sort_subject_offset: offset,
             sort_subject_end: offset + len,
             has_sort_offsets: true,
+            e_value_read: false,
             gap_info: None,
             num_positives: 0,
         },

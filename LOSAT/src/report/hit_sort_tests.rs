@@ -56,6 +56,7 @@ fn hsp_scores_read_the_seqalign_identities() {
         sort_subject_offset: 0,
         sort_subject_end: 286,
         has_sort_offsets: true,
+        e_value_read: false,
         gap_info: None,
         num_positives: 285,
     });
@@ -279,6 +280,7 @@ fn pairwise_hit(e_value: f64) -> PairwiseHit {
         sort_subject_offset: 0,
         sort_subject_end: 400,
         has_sort_offsets: true,
+        e_value_read: false,
         gap_info: None,
         num_positives: 400,
     })
@@ -309,6 +311,69 @@ fn the_sorts_compare_the_seqalign_s_e_values() {
         assert_eq!(
             sorted(by(None, Some(hsp_sort)), false, &hsps).hsps,
             vec![vec![0, 1]],
+            "-sorthsps {hsp_sort}"
+        );
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:820-826
+// The sorts compare the E-value that the reader of the Seq-align takes (`GetAlnScores`). An
+// archive's (`Hit::e_value_read`, blast_formatter's hits) is that value as written: a NaN, a
+// negative value and values below 1e-180 stay, so HSPs of 1e-190 and 1e-200 do not tie (NCBI
+// 2.17.0 `blast_formatter -sorthsps 2/3/4`, rows tiny_ev_*, two_ev_*, nan_b_* and neg_ev_* of
+// tests/blast_formatter/cases.tsv). A search's list value is read once: -1 where it is absent
+// (a NaN), 0 below 1e-180.
+#[test]
+fn an_archive_s_e_value_is_compared_as_it_is_read() {
+    let archive = |e_value: f64| {
+        let mut hit = pairwise_hit(e_value);
+        hit.hit.e_value_read = true;
+        HspScores::of(&hit)
+    };
+    let search = |e_value: f64| HspScores::of(&pairwise_hit(e_value)).evalue;
+    let values = [-1.0, 0.0, 1e-200, 1e-190, -1e-5];
+    assert!(archive(f64::NAN).evalue.is_nan());
+    for e_value in values {
+        assert_eq!(
+            archive(e_value).evalue.to_bits(),
+            e_value.to_bits(),
+            "{e_value}"
+        );
+    }
+    assert_eq!(search(f64::NAN), -1.0);
+    for e_value in values {
+        assert_eq!(search(e_value), 0.0, "{e_value}");
+    }
+    // The other constructors take the reader's value as it is.
+    let of_values = HspScores::of_values(1.0, 1e-200, 0, 1, (1, 1), (1, 1));
+    assert_eq!(of_values.evalue, 1e-200);
+    let left = HspScores::of_left_of_record(1.0, -1.0, 0, 1, (-5, 10), (1, 1));
+    assert_eq!(left.evalue, -1.0);
+    // Equal starts and identities: the lower E-value first, 1e-200 before 1e-190, and an absent
+    // one (-1) or a negative one before both; a NaN compares as neither, so the order stays.
+    for hsp_sort in [2, 3, 4] {
+        let sort = |first: f64, second: f64| {
+            sorted(
+                by(None, Some(hsp_sort)),
+                false,
+                &[vec![archive(first), archive(second)]],
+            )
+            .hsps
+        };
+        assert_eq!(
+            sort(1e-190, 1e-200),
+            vec![vec![1, 0]],
+            "-sorthsps {hsp_sort}"
+        );
+        assert_eq!(sort(1e-200, -1.0), vec![vec![1, 0]], "-sorthsps {hsp_sort}");
+        assert_eq!(
+            sort(1e-5, f64::NAN),
+            vec![vec![0, 1]],
+            "-sorthsps {hsp_sort}"
+        );
+        assert_eq!(
+            sort(1e-190, -1e-5),
+            vec![vec![1, 0]],
             "-sorthsps {hsp_sort}"
         );
     }

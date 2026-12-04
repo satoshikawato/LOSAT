@@ -165,6 +165,7 @@ fn translated_query_hit(row: &str, ends: (usize, usize), frame: i8) -> PairwiseH
             sort_subject_offset: 0,
             sort_subject_end: 0,
             has_sort_offsets: false,
+            e_value_read: true,
             gap_info: None,
             num_positives: row.len(),
         },

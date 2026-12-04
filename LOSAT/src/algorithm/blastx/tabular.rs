@@ -998,7 +998,9 @@ fn write_blastx_tax_report(
                             .filter(|hsp| has_seqalign(hsp, options.gapped))
                             .map(move |hsp| TaxHsp {
                                 subject: list.oid,
-                                evalue: hsp.evalue,
+                                evalue: crate::report::serial::seqalign::seqalign_evalue_read(
+                                    hsp.evalue,
+                                ),
                                 bit_score: hsp.bit_score,
                             })
                     })

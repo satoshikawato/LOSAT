@@ -265,7 +265,10 @@ pub(super) fn write_tblastn_tabular(
                                 list.hsps.hsps.iter().zip(&list.payloads).map(
                                     move |(linked, payload)| crate::report::tax_report::TaxHsp {
                                         subject: list.oid as usize,
-                                        evalue: linked.evalue,
+                                        evalue:
+                                            crate::report::serial::seqalign::seqalign_evalue_read(
+                                                linked.evalue,
+                                            ),
                                         bit_score: payload.bit_score,
                                     },
                                 )

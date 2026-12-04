@@ -65,8 +65,8 @@ fn test_format_evalue_ncbi_integer() {
 #[test]
 fn test_format_evalue_ncbi_base_scientific() {
     // Base GetScoreString formatting uses no decimals for < 0.0009
-    assert_eq!(format_evalue_ncbi(1e-100), "1e-100");
-    assert_eq!(format_evalue_ncbi(1e-50), "1e-50");
+    assert_eq!(format_evalue_ncbi_raw(1e-100), "1e-100");
+    assert_eq!(format_evalue_ncbi_raw(1e-50), "1e-50");
 }
 
 // ==========================================================================
@@ -184,19 +184,21 @@ fn non_finite_scores_take_glibc_forms() {
     assert_eq!(raw_tab(f64::NEG_INFINITY), "0.0");
     assert_eq!(raw_base(negative_nan), "-nan");
     assert_eq!(raw_base(f64::INFINITY), "inf");
-    // Search-reader wrappers treat NaN as an absent Seq-align E-value (-1 -> "0.0").
+    // The tabular search-reader wrapper treats NaN as an absent Seq-align E-value (-1 -> "0.0");
+    // the base formatter prints the reader's value as it is.
     assert_eq!(format_evalue_ncbi_tabular(negative_nan), "0.0");
     assert_eq!(format_evalue_ncbi_tabular(f64::NAN), "0.0");
-    assert_eq!(format_evalue_ncbi(negative_nan), "0.0");
+    assert_eq!(format_evalue_ncbi_raw(negative_nan), "-nan");
+    assert_eq!(format_evalue_ncbi_raw(-1.0), "0.0");
     assert_eq!(format_evalue_ncbi_tabular(f64::INFINITY), "inf");
     assert_eq!(format_evalue_ncbi_tabular(f64::NEG_INFINITY), "0.0");
-    assert_eq!(format_evalue_ncbi(f64::INFINITY), "inf");
+    assert_eq!(format_evalue_ncbi_raw(f64::INFINITY), "inf");
     // The finite forms at the turned-around bounds.
     assert_eq!(format_bitscore_ncbi(99.9), "99.9");
     assert_eq!(format_bitscore_ncbi(99999.0), "99999");
     assert_eq!(format_bitscore_ncbi(99999.5), "1.000e+05");
-    assert_eq!(format_evalue_ncbi(10.0), "10");
-    assert_eq!(format_evalue_ncbi(9.95), "9.9");
+    assert_eq!(format_evalue_ncbi_raw(10.0), "10");
+    assert_eq!(format_evalue_ncbi_raw(9.95), "9.9");
 }
 
 // Line PS item PS7c: an infinite bit score (a PSSM whose gapped Lambda is `PLUS-INFINITY`) is

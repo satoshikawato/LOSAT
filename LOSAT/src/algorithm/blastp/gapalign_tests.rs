@@ -223,6 +223,7 @@ fn test_reevaluate_blastp_hit_keeps_best_subalignment() {
         sort_subject_offset: 0,
         sort_subject_end: 0,
         has_sort_offsets: false,
+        e_value_read: false,
         gap_info: Some(vec![GapEditOp::Sub(4)]),
         num_positives: 0,
     };
@@ -274,6 +275,7 @@ fn test_reevaluate_blastp_hit_trims_partial_leading_sub_run() {
         sort_subject_offset: 0,
         sort_subject_end: 0,
         has_sort_offsets: false,
+        e_value_read: false,
         gap_info: Some(vec![GapEditOp::Sub(4)]),
         num_positives: 0,
     };
@@ -323,6 +325,7 @@ fn test_reevaluate_blastp_hit_extends_left_over_exact_low_residue_match() {
         sort_subject_offset: 0,
         sort_subject_end: 0,
         has_sort_offsets: false,
+        e_value_read: false,
         gap_info: Some(vec![GapEditOp::Ins(1), GapEditOp::Sub(2)]),
         num_positives: 0,
     };
@@ -371,6 +374,7 @@ fn test_reevaluate_blastp_hit_masks_query_residue_with_ncbi_k_residue_mask() {
         sort_subject_offset: 0,
         sort_subject_end: 0,
         has_sort_offsets: false,
+        e_value_read: false,
         gap_info: Some(vec![GapEditOp::Sub(1)]),
         num_positives: 0,
     };

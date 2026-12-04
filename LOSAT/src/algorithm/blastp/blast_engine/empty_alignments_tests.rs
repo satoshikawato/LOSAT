@@ -28,6 +28,7 @@ fn hsp(q: (usize, usize), s: (usize, usize), s_idx: u32) -> BlastpHsp {
         sort_subject_offset: 0,
         sort_subject_end: 0,
         has_sort_offsets: false,
+        e_value_read: false,
         gap_info: None,
         num_positives: 0,
     })

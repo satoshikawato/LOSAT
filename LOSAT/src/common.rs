@@ -76,6 +76,12 @@ pub struct Hit {
     pub sort_subject_offset: usize,
     pub sort_subject_end: usize,
     pub has_sort_offsets: bool,
+    /// Whether `e_value` is already the E-value that a reader of the HSP's Seq-align takes
+    /// (`GetAlnScores`: -1 where the Seq-align lacks it, any other value as written, NaN and
+    /// negative ones included), as blast_formatter reads it from an archive; otherwise it is the
+    /// search's list value, which `seqalign_evalue_read` turns into that one (`read_evalue`). The
+    /// flag lives in the struct's spare bytes, so the size of `Hit` stays.
+    pub e_value_read: bool,
     /// Edit script for traceback trimming (NCBI: gap_info in BlastHSP)
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c BlastHSP.gap_info (GapEditScript*)
     ///
@@ -88,6 +94,20 @@ pub struct Hit {
 }
 
 impl Hit {
+    /// The E-value that a reader of the HSP's Seq-align takes (`GetAlnScores`), which every
+    /// report writer and sort key of a pairwise report reads as it is: `e_value` where it already
+    /// is that value (`e_value_read`), else the list value read once (`seqalign_evalue_read`).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:820-826
+    #[inline]
+    pub(crate) fn read_evalue(&self) -> f64 {
+        if self.e_value_read {
+            self.e_value
+        } else {
+            crate::report::serial::seqalign::seqalign_evalue_read(self.e_value)
+        }
+    }
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:746-824
     #[inline]
     pub fn gap_letters(&self) -> usize {

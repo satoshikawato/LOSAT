@@ -70,19 +70,24 @@ export class EngineSignals {
 
   /**
    * A thread worker whose thread stopped, or the ThreadHost for a thread that did not start: writes the fault unless
-   * another was written first.
+   * another was written first. The message is encoded and cut before the fault is claimed, and a claimed fault is always
+   * marked written, also when a store throws (then with what was stored), so that nextFault ends (line WQA, D49b): a
+   * claim left "being written" made the Gateway wait for good and kept a later thread's fault out.
    */
   fault(fault: ThreadFault): void {
-    if (Atomics.compareExchange(this.words, FAULT, FAULT_NONE, FAULT_WRITING) !== FAULT_NONE) return;
     const bytes = new TextEncoder().encode(fault.message);
     let length = Math.min(bytes.length, FAULT_TEXT_BYTES);
     // Not in the middle of a character: a byte 10xxxxxx continues one.
     if (length < bytes.length) while (length > 0 && (bytes[length]! & 0xc0) === 0x80) length--;
-    new Uint8Array(this.buffer, FAULT_TEXT, length).set(bytes.subarray(0, length));
-    Atomics.store(this.words, FAULT_TID, fault.tid);
-    Atomics.store(this.words, FAULT_LENGTH, length);
-    Atomics.store(this.words, FAULT, FAULT_WRITTEN);
-    Atomics.notify(this.words, FAULT);
+    if (Atomics.compareExchange(this.words, FAULT, FAULT_NONE, FAULT_WRITING) !== FAULT_NONE) return;
+    try {
+      new Uint8Array(this.buffer, FAULT_TEXT, length).set(bytes.subarray(0, length));
+      Atomics.store(this.words, FAULT_TID, fault.tid);
+      Atomics.store(this.words, FAULT_LENGTH, length);
+    } finally {
+      Atomics.store(this.words, FAULT, FAULT_WRITTEN);
+      Atomics.notify(this.words, FAULT);
+    }
   }
 
   /** The Gateway: the first fault of a thread of the generation, or undefined once the generation has ended (close). */

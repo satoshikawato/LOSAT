@@ -1,8 +1,9 @@
 // Streams a tool run's stdout, stderr and created files to the run that DataGateway.openToolRun
 // staged, as DataGateway.toolOutput commands, so bytes go straight into session OPFS (tmp/) with
-// each command's answer awaited (backpressure: nothing accumulates on the page). They went over a
-// MessagePort that the Data worker made and moved to the page: LOSAT Web moves no MessagePort
-// (losat: infra/engine-worker/signals.ts).
+// each command's answer awaited (backpressure: nothing accumulates on the page). Each chunk is the
+// sink's own (losat/ports: ToolSinks), and its buffer moves to the Data worker with the command
+// (infra/data-worker/rpc.ts), as it did over the MessagePort that the Data worker made and moved
+// to the page before #1899: LOSAT Web moves no MessagePort (losat: infra/engine-worker/signals.ts).
 import type { ToolFileSink, ToolSinks } from 'losat/ports';
 import type { ToolOutputCommand, ToolOutputReply, ToolOutputsSummary } from '../ports/data';
 

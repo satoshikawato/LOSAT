@@ -432,7 +432,7 @@ export interface ToolFileSink {
 export interface ToolSinks {
   /** A chunk of the tool's standard output (ABI v2 stream 11); the chunk is the sink's own. */
   readonly onStdout?: (chunk: Uint8Array) => void | Promise<void>;
-  /** A chunk of the tool's standard error (stream 3), as the tool writes it. */
+  /** A chunk of the tool's standard error (stream 3), as the tool writes it; the chunk is the sink's own. */
   readonly onStderr?: (chunk: Uint8Array) => void | Promise<void>;
   /**
    * The run opens a file named `name`: returns the sink of its bytes, or undefined to have the file collected as a Blob

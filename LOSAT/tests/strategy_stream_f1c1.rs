@@ -43,7 +43,9 @@
 //!     XML / archive / organism reports).
 //! - Linux, both tables: where NCBI posts the strategy's failed write and ends with exit status
 //!   0, LOSAT's run ends with exit status 6 and "BLAST failed to write output"
-//!   (`WRITE_FAILURE_ROWS`, `failed_write_form`); the other bytes are NCBI's.
+//!   (`WRITE_FAILURE_ROWS`, `failed_write_form`); the other bytes are NCBI's. Without a row:
+//!   `-export_search_strategy -` with `-out F` on a standard output on `/dev/full` or a closed
+//!   pipe ends the same way in every program, `F` the written run's report or its start.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -216,6 +218,70 @@ fn dash_standard_output_matches_across_threads() {
             }
         }
     }
+}
+
+/// `-export_search_strategy -` with the report in `-out F`, on a standard output that fails
+/// (`/dev/full`; a pipe whose reader is closed, where NCBI BLAST+ 2.17.0 dies of `SIGPIPE`), in
+/// every program: the run ends with exit status 6 and "BLAST failed to write output" once, after
+/// NCBI's posts of the strategy's failed write, and `F` holds the report of the run whose standard
+/// output is written, or the start of it (Owner decision RGCUT-1, 2026-12-04).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_strategy_on_a_failing_standard_output_ends_with_an_error() {
+    let dir = temp_run_dir("dash_fail");
+    for (prog, q, s, bsz) in BATCHES {
+        let run = |stdout: Stdio, out: &Path| {
+            clean_command(prog)
+                .env("BATCH_SIZE", bsz)
+                .args(["-query", q, "-subject", s, "-outfmt", "6"])
+                .arg("-out")
+                .arg(out)
+                .args(["-export_search_strategy", "-"])
+                .stdout(stdout)
+                .stderr(Stdio::piped())
+                .output()
+                .expect("run losat")
+        };
+        let written = dir.join(format!("{prog}.ok.o6"));
+        let ok = run(Stdio::piped(), &written);
+        assert_eq!(ok.status.code(), Some(0), "{prog}: the written run");
+        let report = std::fs::read(&written).unwrap();
+        let sinks: [(&str, &str, fn() -> Stdio); 2] = [
+            ("/dev/full", "full", || {
+                std::fs::OpenOptions::new()
+                    .write(true)
+                    .open("/dev/full")
+                    .unwrap()
+                    .into()
+            }),
+            ("closed pipe", "pipe", || {
+                let (reader, writer) = std::io::pipe().unwrap();
+                drop(reader);
+                writer.into()
+            }),
+        ];
+        for (sink, tag, stdout) in sinks {
+            let out = dir.join(format!("{prog}.{tag}.o6"));
+            let failed = run(stdout(), &out);
+            let stderr = String::from_utf8_lossy(&failed.stderr);
+            assert_eq!(failed.status.code(), Some(6), "{prog} {sink}: {stderr}");
+            let posts = stderr
+                .strip_suffix("BLAST failed to write output\n")
+                .unwrap_or_else(|| panic!("{prog} {sink}: {stderr}"));
+            assert!(
+                posts.contains("(802.") && !posts.contains("BLAST failed to write output"),
+                "{prog} {sink}: NCBI's posts of the failed write, then LOSAT's end once: {stderr}"
+            );
+            let got = std::fs::read(&out).unwrap_or_default();
+            assert!(
+                report.starts_with(&got),
+                "{prog} {sink}: the report ({} B) is the written run's ({} B) or its start",
+                got.len(),
+                report.len()
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[cfg(target_os = "linux")]

@@ -980,7 +980,8 @@ fn rpsbproc_refuses_reader_variables() {
 // LOSAT's is 6 with its text of a failed write: `without_failed_write_end`). A write that meets a closed pipe ends NCBI's
 // process by SIGPIPE (its frozen `rc` is `-13`, the signal): LOSAT has written what NCBI wrote
 // before it and ends there with exit status 0 and no text (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES
-// exception 10), also where the write is a post to a `-logfile` on that pipe (`-logfile /dev/stdout`,
+// exception 10; `-help` and `-version` end with its text of a failed write and exit status 6, as on
+// a full standard output, line RG-T item W2f), also where the write is a post to a `-logfile` on that pipe (`-logfile /dev/stdout`,
 // `-logfile /dev/stderr`). The `-o` file `out.txt` and the `-logfile` file `log.txt` are compared as
 // in `compare_rows` (a run that ends before `Init` opens them leaves none).
 #[cfg(target_os = "linux")]
@@ -1044,11 +1045,12 @@ fn rpsbproc_gives_ncbis_bytes_on_failed_and_closed_streams() {
         let code = status
             .code()
             .unwrap_or_else(|| panic!("{case}: ended by a signal ({status:?})"));
-        // A report on a full standard output; `-help`, `-xmlhelp` and `-version` there end as
-        // NCBI's (line RG-T item W2f).
-        let (err, status) = if case.starts_with("full.")
-            && !matches!(words[..], ["-help"] | ["-xmlhelp"] | ["-version"])
-            && frozen_status(&oracle, &case) == 0
+        // A full standard output where NCBI's run ends with exit status 0; `-help`, `-xmlhelp`
+        // and `-version` also on a closed pipe, which ends NCBI's run by SIGPIPE (line RG-T item
+        // W2f: their text cannot be written).
+        let info_text = matches!(words[..], ["-help"] | ["-xmlhelp"] | ["-version"]);
+        let (err, status) = if (case.starts_with("full.") && frozen_status(&oracle, &case) == 0)
+            || (case.starts_with("closed.") && info_text)
         {
             without_failed_write_end(&case, &err, code)
         } else {

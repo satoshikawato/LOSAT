@@ -281,14 +281,21 @@ fn writer_cout_on_closed_stdout_pipe_stops_without_cleanup_even_with_logfile() {
 fn help_version_and_dryrun_on_closed_stdout_pipe() {
     let dir = unique_dir("losat_mp_pipe_meta");
     copy_profiles(dir.path(), &["l_p3.lst", "pc.smp", "pe.smp", "pf.smp"]);
-    for words in [
-        &["-help"][..],
-        &["-version"][..],
-        &["-in", "in/l_p3.lst", "-out", "db_dry", "-dryrun"][..],
+    // The help and version texts cannot be written: "BLAST failed to write output", exit status
+    // 6 (line RG's RGCUT-1, Owner 2026-12-04 Q-RGCUT=A; Q-RGT-PIPE=A, line RG-T item W2f); a dry
+    // run writes nothing on the standard output.
+    for (words, status, stderr) in [
+        (&["-help"][..], 6, "BLAST failed to write output\n"),
+        (&["-version"][..], 6, "BLAST failed to write output\n"),
+        (
+            &["-in", "in/l_p3.lst", "-out", "db_dry", "-dryrun"][..],
+            0,
+            "",
+        ),
     ] {
         let out = run_makeprofiledb(dir.path(), words, closed_pipe());
-        assert_eq!(out.status.code(), Some(0), "{words:?}");
-        assert!(out.stderr.is_empty(), "{words:?}");
+        assert_eq!(out.status.code(), Some(status), "{words:?}");
+        assert_eq!(String::from_utf8_lossy(&out.stderr), stderr, "{words:?}");
     }
 }
 

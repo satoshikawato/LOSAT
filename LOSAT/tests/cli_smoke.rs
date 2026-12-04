@@ -1033,6 +1033,79 @@ fn a_failed_write_of_a_tool_s_file_or_log_ends_with_status_6() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:972-977 (cited at `ncbi_version::print`:
+// NCBI writes the version to `cout` and never checks the write)
+// The texts that a program prints in place of its run (`-version`, `-version-full`, `-help`,
+// `-help-full`, `-h`, `-xmlhelp`), the top level's help and version and the names that
+// `--install-shims` made, on a standard output that fails: a full device (`/dev/full`), or a pipe
+// whose reader closed it before the start. NCBI BLAST+ 2.17.0's programs end with exit status 0
+// and no text on the full device, and by SIGPIPE or with exit status 0 at the closed pipe (line
+// RG-T item W2f probe, 2026-12-05). LOSAT ends each with "BLAST failed to write output", exit
+// status 6, as a search ends at a failed write of its report (line RG's RGCUT-1, Owner 2026-12-04
+// Q-RGCUT=A: a failed run never ends with exit status 0; Owner 2026-12-04 Q-RGT-PIPE=A: a closed
+// pipe too). `cleanup-blastdb-volumes.py` ends as NCBI's Python script ends (exit status 120).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_version_or_help_that_cannot_be_written_ends_with_status_6() {
+    const PROGRAMS: [&str; 21] = [
+        "blastn",
+        "blastp",
+        "blastx",
+        "tblastn",
+        "tblastx",
+        "psiblast",
+        "deltablast",
+        "rpsblast",
+        "rpstblastn",
+        "makeblastdb",
+        "blastdbcmd",
+        "dustmasker",
+        "segmasker",
+        "windowmasker",
+        "convert2blastmask",
+        "makembindex",
+        "makeprofiledb",
+        "rpsbproc",
+        "blastdb_aliastool",
+        "blastdbcheck",
+        "blast_formatter",
+    ];
+    const WORDS: [&str; 6] = [
+        "-version",
+        "-version-full",
+        "-help",
+        "-help-full",
+        "-h",
+        "-xmlhelp",
+    ];
+    let shims = temp_support::unique_dir("shims");
+    let mut runs: Vec<Vec<String>> = PROGRAMS
+        .iter()
+        .flat_map(|program| WORDS.map(|word| vec![program.to_string(), word.to_string()]))
+        .collect();
+    for word in ["--help", "-help", "-h", "--version"] {
+        runs.push(vec![word.to_string()]);
+    }
+    runs.push(vec![
+        "--install-shims".to_string(),
+        shims.to_string_lossy().into_owned(),
+    ]);
+    for words in &runs {
+        let output = run_on_dev_full(words, false);
+        assert_failed_write_end(&output, &format!("{words:?} on /dev/full"));
+        let (reader, writer) = std::io::pipe().expect("a pipe");
+        drop(reader);
+        let output = clean_losat_command()
+            .args(words)
+            .stdout(writer)
+            .output()
+            .expect("run losat");
+        assert_failed_write_end(&output, &format!("{words:?} on a closed pipe"));
+    }
+    // The shims are made before their names are written.
+    assert!(shims.join("blastn").exists());
+}
+
 // NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6695-6696
 // A search whose standard output is on `/dev/full`, after a warning (`-max_target_seqs 1`):
 // with standard error on `/dev/full` too, `cerr` is bad before the report fails, and a bad

@@ -92,6 +92,59 @@ fn notes_the_query_of_the_span_that_holds_the_id() {
     assert!(from.of(0, 8).is_none());
 }
 
+/// Line RG item X7-3: a subject whose display id alone names a query of the span (`gi|779|lcl|qd1`
+/// and a query `lcl|qd1`) is noted for its description line (`FoundShown::note_described`), by
+/// (searched query, ordinal); not one found by its Seq-align id (its pair is the found query's),
+/// one whose display id is its Seq-align id, nor one whose display id names several queries.
+#[test]
+fn a_query_found_by_the_display_id_alone_is_noted_for_the_description() {
+    let queries = [
+        (believed("lcl|qd1"), &b"query disp"[..], 120),
+        (believed("lcl|qd2"), &b"query two"[..], 90),
+        (believed("lcl|qd2"), &b"query two again"[..], 90),
+        (believed("gb|AAQ00001.1|"), &b"query own"[..], 179),
+    ];
+    let span = (0..usize::MAX, 0..usize::MAX);
+    let mut seen = FoundShown::default();
+    assert!(!seen.describes_any());
+    let disp = subject("gi|779|lcl|qd1");
+    assert!(disp.display_other_id().is_some());
+    seen.note_described((0, 4), &disp, span.clone(), records(&queries), true)
+        .unwrap();
+    assert!(seen.describes_any());
+    assert_eq!(seen.described(0, 4).map(FoundBioseq::length), Some(120));
+    assert!(seen.described(1, 4).is_none());
+    assert!(seen.of(0, 4).is_none());
+    // Several queries hold the display id: not noted (the description table refuses it).
+    let several = subject("gi|780|lcl|qd2");
+    assert!(seen
+        .note_described((0, 5), &several, span.clone(), records(&queries), true)
+        .is_err());
+    assert!(seen.described(0, 5).is_none());
+    // The display id is the Seq-align id: no second lookup.
+    let own = subject("lcl|qd1");
+    assert!(own.display_other_id().is_none());
+    assert!(seen
+        .note_described((0, 6), &own, span.clone(), records(&queries), true)
+        .is_err());
+    // Found by its Seq-align id first: the pair is the found query's, not a description's.
+    seen.note(
+        0,
+        7,
+        (&keys("gb|AAQ00001.1|"), &id("gb|AAQ00001.1|")),
+        span.0.clone(),
+        span.1.clone(),
+        records(&queries),
+        true,
+    )
+    .unwrap();
+    assert!(seen
+        .note_described((0, 7), &disp, span, records(&queries), true)
+        .is_err());
+    assert!(seen.described(0, 7).is_none());
+    assert_eq!(seen.of(0, 7).map(FoundBioseq::length), Some(179));
+}
+
 /// The carrier of a found query (decision XT-X7-2b, X7-2a-2): one `FoundBioseq` per found query,
 /// whose record is the query record as NCBI's scope holds it (its ids and title, no Blast-def-line) and
 /// whose tabular view is that record's; per pair of a searched query and an ordinal, so the same

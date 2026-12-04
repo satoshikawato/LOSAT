@@ -10806,7 +10806,11 @@ fn resolve_seen_queries(
         // `-parse_deflines` ids only: the generated ids are `report_prep`'s.
         found: crate::report::query_bioseq::NOT_COMPARED,
     };
-    titles.refuse_ids_of_queries(hit_lists, scopes, &run)
+    // A found query's title in the pairwise report's description lines (line RG item X7-3).
+    let describes = can_show
+        && BlastpReport::found_writers(args, requested_formats, reports.psi_round)
+            .describes_found();
+    titles.refuse_ids_of_queries(hit_lists, scopes, &run, describes)
 }
 
 /// A call of `query_records` against `subject_source`: its search and NCBI's reads of its
@@ -12165,11 +12169,16 @@ fn prefetch_call<'a>(
     // (`pairwise_hits`) again where they show such a subject.
     // And the found queries' letters, which the reports read where the scope of a query finds
     // its Bioseq for a subject (line RG item X7-2b, `ListedTitles::found_at`).
+    // And the subjects' records whose description lines write a found query's title (line RG item
+    // X7-3, `ListedTitles::described_records`).
     let finding = listed_titles.as_ref().filter(|titles| titles.seen().any());
     let found_at = |query: usize, rank: usize| finding?.found_at(query, rank);
     let found = finding.map(|_| &found_at);
+    let described = listed_titles.as_ref().map_or_else(Vec::new, |titles| {
+        titles.described_records(&hit_lists, &prefetched.shown_records)
+    });
     let held = report_prep::HeldLetters::recounted(
-        (&prefetched.shown_records, found),
+        (&prefetched.shown_records, found, described),
         &ranges.query_input.placements,
         database,
         (&mut hit_lists, &mut engine_counts),

@@ -2229,6 +2229,69 @@ impl ListedTitles<'_> {
         self.seen().of(query, *self.listed.ordinals.get(rank)?)
     }
 
+    /// The query Bioseq that the scope of the call's query `query` finds by the display id of the
+    /// subject of rank `rank` only (`seen`, `FoundShown::note_described`): the Bioseq whose title
+    /// the subject's description line in the pairwise report writes (line RG item X7-3).
+    pub(super) fn described_at(
+        &self,
+        query: usize,
+        rank: usize,
+    ) -> Option<&crate::report::shown_bioseq::FoundBioseq> {
+        self.seen
+            .described(self.seen_first + query, *self.listed.ordinals.get(rank)?)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498
+    /// The record of the subject of rank `rank` whose description line in the pairwise report of
+    /// the call's query `query` writes the title of the query Bioseq that the scope finds by its
+    /// display id (`described_at`): the subject's own record with that title
+    /// (`ParsedSubject::set_described_as`; its id, heading, `Length=` and rows stay the subject's).
+    fn described_subject(&self, query: usize, rank: usize) -> Option<ParsedSubject> {
+        let bioseq = self.described_at(query, rank)?;
+        let mut record = ParsedSubject::clone(self.parsed.get(rank)?.as_deref()?);
+        record.set_described_as(ParsedSubject::clone(&bioseq.record), true);
+        Some(record)
+    }
+
+    /// The records that the pairwise reports write for the subjects of the final hit lists
+    /// `hit_lists` whose description line shows a found query's title (`described_subject`), by
+    /// (the call's query, rank), ascending. Not for a
+    /// subject found by its Seq-align id (`found_at`, whose record the reports write) nor one whose
+    /// loads give another sequence (`held`, `ReportedPrefetch::shown_records`: refused, line DBID
+    /// hr2dl D-6). Empty where no description line shows one.
+    pub(super) fn described_records(
+        &self,
+        hit_lists: &[Option<BlastpHitList>],
+        held: &[(usize, crate::report::shown_bioseq::ShownBioseq)],
+    ) -> Vec<crate::report::pairwise::FoundRecord> {
+        if !self.seen.describes_any() {
+            return Vec::new();
+        }
+        let mut records = Vec::new();
+        for (query, hit_list) in hit_lists.iter().enumerate() {
+            let Some(hit_list) = hit_list else {
+                continue;
+            };
+            let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
+            for hsp_list in &hit_list.hsplist_array[..count] {
+                let Some(rank) = hsp_list.hsps.first().map(|hsp| hsp.s_idx as usize) else {
+                    continue;
+                };
+                if held.iter().any(|&(held_rank, _)| held_rank == rank)
+                    || self.found_at(query, rank).is_some()
+                {
+                    continue;
+                }
+                if let Some(record) = self.described_subject(query, rank) {
+                    records.push(((query as u32, rank as u32), Arc::new(record)));
+                }
+            }
+        }
+        records.sort_unstable_by_key(|&(pair, _)| pair);
+        records.dedup_by_key(|&mut (pair, _)| pair);
+        records
+    }
+
     /// The subjects that the call's one walk leaves out of its loads
     /// (`report::db_subject::CallReads::found`), by report and rank: those of the final hit lists
     /// `hit_lists` (in the order of the reports) and of each report's further prefetched subjects
@@ -2348,23 +2411,55 @@ impl ListedTitles<'_> {
 
     /// With `-parse_deflines` (or a PSSM query shown with its ids) and a description table
     /// (outfmt 0 to 4): `common::database::refuse_display_id_of_a_query` of the subjects whose
-    /// description lines the reports show (`described`), with the scope of the query whose list
-    /// reaches each (`scopes`, as `refuse_ids_of_queries`, which refuses their Seq-align ids in
-    /// every format; review 3 of line RG T3a, D1: `gi|779|lcl|abc` and a query `lcl|abc`), by the
-    /// display ids of the records that the reports write (`held`, as `refuse_display_ids`).
+    /// description lines the reports show (`described(query, anchored)`: of outfmt 0 to 4, or of
+    /// outfmt 1 to 4 only), with the scope of the query whose list reaches each (`scopes`, as
+    /// `refuse_ids_of_queries`, which refuses their Seq-align ids in every format; review 3 of
+    /// line RG T3a, D1: `gi|779|lcl|abc` and a query `lcl|abc`), by the display ids of the records
+    /// that the reports write (`held`, as `refuse_display_ids`). Not a subject whose line only the
+    /// pairwise report shows with the found query's title (`described_at`, line RG item X7-3).
     pub(super) fn refuse_display_ids_of_queries(
         &self,
         hit_lists: &[Option<BlastpHitList>],
         scopes: crate::blastinput::query_batch::QueryScopesFrom<'_>,
-        held: &[(usize, crate::report::shown_bioseq::ShownBioseq)],
-        described: impl FnMut(usize) -> Result<Vec<u32>>,
+        (held, taxdb_found): (&[(usize, crate::report::shown_bioseq::ShownBioseq)], bool),
+        mut described: impl FnMut(usize, bool) -> Result<Vec<u32>>,
     ) -> Result<()> {
         self.refuse_display_ids(
             hit_lists,
             0..hit_lists.len(),
             |query| scopes.of_query(query),
             (false, held),
-            described,
+            |query| {
+                let ranks = described(query, false)?;
+                if !self.seen.describes_any() {
+                    return Ok(ranks);
+                }
+                // The pairwise report writes the found query's title (`described_records`), whose
+                // checks as a shown title run here (`check_shown_parsed_subject`: NCBI crashes on a
+                // title of punctuation): refused only where an anchored table (outfmt 1 to 4) also
+                // shows the line or the subject's loads give another sequence (`held`).
+                let anchored = described(query, true)?;
+                let mut refused = Vec::with_capacity(ranks.len());
+                for rank in ranks {
+                    let shown = (!anchored.contains(&rank)
+                        && !held.iter().any(|&(held_rank, _)| held_rank == rank as usize))
+                    .then(|| self.described_subject(query, rank as usize))
+                    .flatten();
+                    let Some(record) = shown else {
+                        refused.push(rank);
+                        continue;
+                    };
+                    let ordinal = self.listed.ordinals[rank as usize];
+                    shared::check_shown_parsed_subject(
+                        &record,
+                        true,
+                        taxdb_found,
+                        || self.oids.oid(ordinal),
+                        self.program,
+                    )?;
+                }
+                Ok(refused)
+            },
         )
     }
 

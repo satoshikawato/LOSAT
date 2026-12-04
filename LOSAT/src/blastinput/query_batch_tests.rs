@@ -33,6 +33,9 @@ fn every_searched_query_knows_where_its_batch_starts() {
     assert_eq!(batches.starts, vec![(0, 0), (2, 2), (4, 4)]);
     let starts: Vec<(usize, usize)> = (0..5).map(|q| batches.start_of(q)).collect();
     assert_eq!(starts, vec![(0, 0), (0, 0), (2, 2), (2, 2), (4, 4)]);
+    // The input records of each query's batch, the last batch's to the records read.
+    let inputs: Vec<_> = (0..5).map(|q| batches.input_span(q)).collect();
+    assert_eq!(inputs, vec![0..2, 0..2, 2..4, 2..4, 4..5]);
 }
 
 // Probe K4f of line RG (NCBI 2.17.0, `-matrix blosum62`): the strategy's last request is that

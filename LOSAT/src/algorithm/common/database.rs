@@ -4740,6 +4740,7 @@ pub(crate) fn refuse_id_of_a_query(
         subject,
         oid,
         found,
+        false,
         "the query batch that reports it (in any with outfmt 5",
         program,
     ))
@@ -4749,17 +4750,20 @@ pub(crate) fn refuse_id_of_a_query(
 /// `refuse_id_of_a_query` of a sequence that psiblast's or deltablast's XML2 and JSON report of a
 /// query (outfmt 13 to 16) shows, which NCBI makes after it drops the query from its scope, with
 /// the queries of the batch whose result makes the report in it: `found`, what that batch's scope
-/// finds for the sequence (`report::query_bioseq::DroppedReport::hit`).
+/// finds for the sequence (`report::query_bioseq::DroppedReport::hit`), by a generated id `Query_N`
+/// where `generated` (queries read without `-parse_deflines`, `ReportMaker::Generated`).
 pub(crate) fn refuse_id_of_a_held_query(
     subject: &crate::report::db_subject::ParsedSubject,
     oid: impl Fn() -> crate::seqdb::Oid,
     found: crate::seqid::relation::Found,
+    generated: bool,
     program: &str,
 ) -> Result<()> {
     Err(id_of_a_query_refusal(
         subject,
         oid,
         found,
+        generated,
         "the query batch whose result makes its XML2 and JSON report (outfmt 13 to 16, which \
          NCBI BLAST+ makes after it drops the reported query from its scope",
         program,
@@ -4768,14 +4772,27 @@ pub(crate) fn refuse_id_of_a_held_query(
 
 /// The refusal of `refuse_id_of_a_query` and `refuse_id_of_a_held_query`: the query that the
 /// scope of `batch` (the words that name that query batch, up to the parenthesis that the text
-/// closes) finds for the sequence (`found`).
+/// closes) finds for the sequence (`found`), by its generated id where `generated` (named as the
+/// refusals of a sequence found by a generated id name it, `GENERATED_QUERY_ID`).
 fn id_of_a_query_refusal(
     subject: &crate::report::db_subject::ParsedSubject,
     oid: impl Fn() -> crate::seqdb::Oid,
     found: crate::seqid::relation::Found,
+    generated: bool,
     batch: &str,
     program: &str,
 ) -> anyhow::Error {
+    if generated {
+        return parsed_refusal(
+            oid(),
+            &format!(
+                "has the Seq-id {}, {} in {batch}; NCBI BLAST+ shows the query for it)",
+                String::from_utf8_lossy(&subject.alignment_fasta()),
+                crate::report::query_bioseq::GENERATED_QUERY_ID
+            ),
+            program,
+        );
+    }
     let query = query_with_shown_ids(program);
     if !found.weak() {
         // A name without an accession keys no Seq-id type or release, which NCBI's scope weighs

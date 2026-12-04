@@ -3138,29 +3138,38 @@ fn a_dropped_reports_hit_is_the_database_the_catch_a_later_query_or_the_domain_d
     let (first_id, second_id) = (id("lcl|MyProt"), id("gb|AAQ00001.1|"));
     let scope = crate::seqid::relation::QueryIndex::of_shown([(0, &first_id), (1, &second_id)]);
     let maker = DroppedReport {
-        maker: Some(QueryFinds::Index(&scope)),
+        maker: Some(ReportMaker::Shown(QueryFinds::Index(&scope))),
         ..report_of(&plain)
     };
     assert_eq!(
         maker.hit(&subject("lcl|myprot")),
-        DroppedHit::Query(Found::Query {
-            item: 0,
-            weak: false
-        })
+        DroppedHit::Query {
+            found: Found::Query {
+                item: 0,
+                weak: false,
+            },
+            generated: false,
+        }
     );
     assert_eq!(
         maker.hit(&subject("gb|AAQ00001.1|")),
-        DroppedHit::Query(Found::Query {
-            item: 1,
-            weak: false
-        })
+        DroppedHit::Query {
+            found: Found::Query {
+                item: 1,
+                weak: false,
+            },
+            generated: false,
+        }
     );
     assert_eq!(
         maker.hit(&subject("gb|AAQ00001|")),
-        DroppedHit::Query(Found::Query {
-            item: 1,
-            weak: true
-        })
+        DroppedHit::Query {
+            found: Found::Query {
+                item: 1,
+                weak: true,
+            },
+            generated: false,
+        }
     );
     assert_eq!(maker.hit(&subject("lcl|other")), DroppedHit::Database);
 
@@ -3190,18 +3199,69 @@ fn a_dropped_reports_hit_is_the_database_the_catch_a_later_query_or_the_domain_d
     );
     let scope = crate::blastinput::query_batch::index_of_bioseq_ids(&[id("lcl|Query_1")]);
     let both = DroppedReport {
-        maker: Some(QueryFinds::Index(&scope)),
+        maker: Some(ReportMaker::Shown(QueryFinds::Index(&scope))),
         domain: Some(&domain),
         query: Some(&plain),
     };
     assert!(matches!(
         both.hit(&subject("lcl|Query_1")),
-        DroppedHit::Query(_)
+        DroppedHit::Query { .. }
     ));
     assert_eq!(both.hit(&subject("lcl|Query_2")), DroppedHit::Domain);
     // Past the domain database, the query's own catch.
     assert_eq!(both.hit(&subject("lcl|MyProt")), DroppedHit::Caught);
     assert_eq!(both.hit(&subject("lcl|other")), DroppedHit::Database);
+}
+
+/// `DroppedReport::hit` of a run without `-parse_deflines` (review 30 of line RG item X7-2c, C1:
+/// `ga.ps.serp_lig.f15`, the database's `lcl|Query_2` in the first query's report is the second
+/// query): the input records of the batch that makes the report (`ReportMaker::Generated`, the
+/// records 1 and 2, `Query_2` and `Query_3`) find a reported sequence by its generated id
+/// `lcl|Query_N` in any letter case, before the query's own catch; a generated id of a record
+/// outside that batch (the dropped batch's `Query_1`, a later batch's `Query_4`), a number with a
+/// leading zero and other ids are the database's.
+#[test]
+fn a_dropped_reports_hit_by_a_generated_id_is_a_query_of_the_maker_batch_alone() {
+    use crate::seqid::relation::Found;
+    let maker = DroppedReport {
+        maker: Some(ReportMaker::Generated { first: 1, end: 3 }),
+        ..DroppedReport::default()
+    };
+    for (text, item) in [("lcl|Query_2", 0), ("lcl|query_2", 0), ("lcl|QUERY_3", 1)] {
+        assert_eq!(
+            maker.hit(&subject(text)),
+            DroppedHit::Query {
+                found: Found::Query { item, weak: false },
+                generated: true,
+            },
+            "{text}"
+        );
+    }
+    for text in [
+        "lcl|Query_1",
+        "lcl|Query_4",
+        "lcl|Query_02",
+        "lcl|Query_",
+        "lcl|myprot",
+        "gb|AAQ00001.1|",
+    ] {
+        assert_eq!(maker.hit(&subject(text)), DroppedHit::Database, "{text}");
+    }
+    // The dropped query `lcl|Query_1` with no find: its own id in another case is the catch's,
+    // the maker batch's query still comes first.
+    let dropped = DroppedQuery::new(&id("lcl|Query_1"), None);
+    let with_query = DroppedReport {
+        query: Some(&dropped),
+        ..maker
+    };
+    assert_eq!(with_query.hit(&subject("lcl|query_1")), DroppedHit::Caught);
+    assert!(matches!(
+        with_query.hit(&subject("lcl|Query_2")),
+        DroppedHit::Query {
+            generated: true,
+            ..
+        }
+    ));
 }
 
 /// `DroppedHit::refuse`: the answers that the report writes are `Ok`; a later batch's query
@@ -3218,10 +3278,13 @@ fn a_dropped_hits_refusals_name_the_batch_or_the_domain_database() {
     assert!(DroppedHit::Caught
         .refuse(&reported, oid, "PSIBLAST")
         .is_ok());
-    let own = DroppedHit::Query(Found::Query {
-        item: 1,
-        weak: false,
-    })
+    let own = DroppedHit::Query {
+        found: Found::Query {
+            item: 1,
+            weak: false,
+        },
+        generated: false,
+    }
     .refuse(&reported, oid, "PSIBLAST")
     .unwrap_err()
     .to_string();
@@ -3232,10 +3295,13 @@ fn a_dropped_hits_refusals_name_the_batch_or_the_domain_database() {
     ] {
         assert!(own.contains(words), "{words}: {own}");
     }
-    let weak = DroppedHit::Query(Found::Query {
-        item: 1,
-        weak: true,
-    })
+    let weak = DroppedHit::Query {
+        found: Found::Query {
+            item: 1,
+            weak: true,
+        },
+        generated: false,
+    }
     .refuse(&subject("gb|AAQ00001|"), oid, "DELTABLAST")
     .unwrap_err()
     .to_string();
@@ -3247,6 +3313,26 @@ fn a_dropped_hits_refusals_name_the_batch_or_the_domain_database() {
     ] {
         assert!(weak.contains(words), "{words}: {weak}");
     }
+    // A query found by its generated id: named as the generated id's refusals name it.
+    let generated = DroppedHit::Query {
+        found: Found::Query {
+            item: 0,
+            weak: false,
+        },
+        generated: true,
+    }
+    .refuse(&subject("lcl|Query_2"), oid, "PSIBLAST")
+    .unwrap_err()
+    .to_string();
+    for words in [
+        "database sequence 7 has the Seq-id lcl|Query_2, the id of a query (generated, or the \
+         PSSM's) in the query batch whose result makes its XML2 and JSON report (outfmt 13 to 16",
+        "NCBI BLAST+ shows the query for it)",
+        "LOSAT's PSIBLAST",
+    ] {
+        assert!(generated.contains(words), "{words}: {generated}");
+    }
+    assert!(!generated.contains("-parse_deflines"), "{generated}");
     let domain = DroppedHit::Domain
         .refuse(&reported, oid, "DELTABLAST")
         .unwrap_err()

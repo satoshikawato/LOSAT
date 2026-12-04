@@ -7,6 +7,7 @@
 // i32 as a signed number, so a pointer of 2 GiB or more arrives negative: every pointer
 // and length is converted with `>>> 0` before it is used as an offset into the memory.
 import type { FastaReader, RecordKey, ShownIds } from '../../domain/dataset.js';
+import { failureText, isInstanceOf } from '../../domain/failure.js';
 import { isPrintedKind } from '../../domain/run-files.js';
 import { parseToolFrame, type ToolFrame } from '../../domain/tool-frames.js';
 import { FileReadError, type StartResult, type ToolValidation, type ValidationResult } from '../../ports/engine.js';
@@ -675,7 +676,7 @@ export class ReactorAbi {
       for (const [ptr, len] of allocations.splice(0)) this.exports.losat_web2_dealloc(ptr, len);
       return result;
     } catch (error) {
-      if (error instanceof EngineCallError) {
+      if (isInstanceOf(error, EngineCallError)) {
         for (const [ptr, len] of allocations) this.exports.losat_web2_dealloc(ptr, len);
         throw error;
       }
@@ -716,7 +717,7 @@ export async function loadFile(
       try {
         bytes = new Uint8Array(await file.slice(offset, Math.min(size, offset + FILE_CHUNK_BYTES)).arrayBuffer());
       } catch (error) {
-        throw new FileReadError(error instanceof Error ? error.message : String(error), { cause: error });
+        throw new FileReadError(failureText(error).message, { cause: error });
       }
       call(() => abi.fileChunk(handle, bytes, buffer!));
     }
@@ -744,9 +745,12 @@ export async function loadFile(
   }
 }
 
-/** The message of an instance that stopped: the trap and the last line the engine wrote. */
+/**
+ * The message of an instance that stopped: the trap and the last line the engine wrote. Never throws: a trap whose
+ * message cannot be read gives failureText's fixed words, so a thread's fault is always reported (thread-worker.ts).
+ */
 export function stopMessage(error: unknown, output: string): string {
-  const trap = error instanceof Error ? error.message : String(error);
+  const trap = failureText(error).message;
   const lines = output.split('\n').map((line) => line.trim()).filter((line) => line !== '');
   const last = lines[lines.length - 1];
   const memory = /memory allocation of \d+ bytes failed/.test(output) ? ' (it ran out of memory)' : '';

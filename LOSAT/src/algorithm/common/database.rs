@@ -7232,8 +7232,9 @@ fn reads_may_load_again(db: &SeqDb) -> bool {
 }
 
 /// The volume lookups of a run ([`TaxdbRun`]), in the order in which LOSAT records them
-/// ([`TaxdbRun::load`]): only what decides the texts of the offset error, which only a taxonomy
-/// database with that error records. Nothing grows with the taxids looked up.
+/// ([`TaxdbRun::load`]): only what decides the texts of opening and of the offset error, which
+/// only a taxonomy database that writes such texts records ([`TaxdbRun::records_lookups`]).
+/// Nothing grows with the taxids looked up.
 #[derive(Default)]
 struct VolumeLookups {
     /// By volume, what the slot of the offset error's taxid holds ([`OffsetSlot`]); only where

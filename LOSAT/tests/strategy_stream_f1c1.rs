@@ -41,6 +41,9 @@
 //!   - stdout redirected to `/dev/full` with `-export_search_strategy /dev/stdout` (`dsofull`:
 //!     exit 6 for outfmt 0, SIGABRT with Close failure chain + `std::__ios_failure` for tabular /
 //!     XML / archive / organism reports).
+//! - Linux, both tables: where NCBI posts the strategy's failed write and ends with exit status
+//!   0, LOSAT's run ends with exit status 6 and "BLAST failed to write output"
+//!   (`WRITE_FAILURE_ROWS`, `failed_write_form`); the other bytes are NCBI's.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -253,7 +256,166 @@ mod ncbi_frozen {
     /// to write output" after NCBI's standard error, on standard output where the row merges the
     /// two (`cli::NativeError::write_failure`; Owner decision RGCUT-1, 2026-12-04, Q-RGCUT=A);
     /// its other bytes are NCBI's.
-    const WRITE_FAILURE_ROWS: &[(&str, &str)] = &[];
+    const WRITE_FAILURE_ROWS: &[(&str, &str)] = &[
+        ("f1c1", "big.blastn.f11.fsz10000"),
+        ("f1c1", "big.blastn.f11.full"),
+        ("f1c1", "big.blastn.f6.fsz10000"),
+        ("f1c1", "big.blastn.f6.full"),
+        ("f1c1", "big.blastp.f0.fsz10000"),
+        ("f1c1", "big.blastp.f0.fsz3000"),
+        ("f1c1", "big.blastp.f0.full"),
+        ("f1c1", "big.blastp.f11.fsz10000"),
+        ("f1c1", "big.blastp.f11.fsz3000"),
+        ("f1c1", "big.blastp.f11.full"),
+        ("f1c1", "big.blastp.f6.fsz10000"),
+        ("f1c1", "big.blastp.f6.fsz3000"),
+        ("f1c1", "big.blastp.f6.full"),
+        ("f1c1", "big.blastx.f11.fsz10000"),
+        ("f1c1", "big.blastx.f11.full"),
+        ("f1c1", "big.blastx.f6.fsz10000"),
+        ("f1c1", "big.blastx.f6.full"),
+        ("f1c1", "big.rpsblast.f11.fsz10000"),
+        ("f1c1", "big.rpsblast.f11.full"),
+        ("f1c1", "big.rpsblast.f6.fsz10000"),
+        ("f1c1", "big.rpsblast.f6.full"),
+        ("f1c1", "big.tblastn.f0.fsz10000"),
+        ("f1c1", "big.tblastn.f0.fsz3000"),
+        ("f1c1", "big.tblastn.f0.full"),
+        ("f1c1", "big.tblastn.f11.fsz10000"),
+        ("f1c1", "big.tblastn.f11.fsz3000"),
+        ("f1c1", "big.tblastn.f11.full"),
+        ("f1c1", "big.tblastn.f6.fsz10000"),
+        ("f1c1", "big.tblastn.f6.fsz3000"),
+        ("f1c1", "big.tblastn.f6.full"),
+        ("f1c1", "fail.blastn.f0.fsz100"),
+        ("f1c1", "fail.blastn.f0.full"),
+        ("f1c1", "fail.blastn.f11.fsz100"),
+        ("f1c1", "fail.blastn.f11.full"),
+        ("f1c1", "fail.blastn.f18.full"),
+        ("f1c1", "fail.blastn.f5.full"),
+        ("f1c1", "fail.blastn.f6.fsz100"),
+        ("f1c1", "fail.blastn.f6.full"),
+        ("f1c1", "fail.blastn.f7.full"),
+        ("f1c1", "fail.blastp.f0.fsz100"),
+        ("f1c1", "fail.blastp.f0.full"),
+        ("f1c1", "fail.blastp.f11.fsz100"),
+        ("f1c1", "fail.blastp.f11.full"),
+        ("f1c1", "fail.blastp.f18.full"),
+        ("f1c1", "fail.blastp.f5.full"),
+        ("f1c1", "fail.blastp.f6.fsz100"),
+        ("f1c1", "fail.blastp.f6.full"),
+        ("f1c1", "fail.blastp.f7.full"),
+        ("f1c1", "fail.blastx.f0.full"),
+        ("f1c1", "fail.blastx.f11.full"),
+        ("f1c1", "fail.blastx.f6.full"),
+        ("f1c1", "fail.psiblast.f0.fsz100"),
+        ("f1c1", "fail.psiblast.f0.fsz5000"),
+        ("f1c1", "fail.psiblast.f0.full"),
+        ("f1c1", "fail.psiblast.f11.fsz100"),
+        ("f1c1", "fail.psiblast.f11.fsz5000"),
+        ("f1c1", "fail.psiblast.f11.full"),
+        ("f1c1", "fail.psiblast.f5.full"),
+        ("f1c1", "fail.psiblast.f6.fsz100"),
+        ("f1c1", "fail.psiblast.f6.fsz5000"),
+        ("f1c1", "fail.psiblast.f6.full"),
+        ("f1c1", "fail.psiblast.f7.full"),
+        ("f1c1", "fail.rpsblast.f0.full"),
+        ("f1c1", "fail.rpsblast.f11.full"),
+        ("f1c1", "fail.rpsblast.f6.full"),
+        ("f1c1", "fail.rpstblastn.f0.full"),
+        ("f1c1", "fail.rpstblastn.f11.full"),
+        ("f1c1", "fail.rpstblastn.f6.full"),
+        ("f1c1", "fail.tblastn.f0.fsz100"),
+        ("f1c1", "fail.tblastn.f0.full"),
+        ("f1c1", "fail.tblastn.f11.fsz100"),
+        ("f1c1", "fail.tblastn.f11.full"),
+        ("f1c1", "fail.tblastn.f18.full"),
+        ("f1c1", "fail.tblastn.f5.full"),
+        ("f1c1", "fail.tblastn.f6.fsz100"),
+        ("f1c1", "fail.tblastn.f6.full"),
+        ("f1c1", "fail.tblastn.f7.full"),
+        ("f1c1", "fail.tblastx.f0.full"),
+        ("f1c1", "fail.tblastx.f11.full"),
+        ("f1c1", "fail.tblastx.f6.full"),
+        ("f1c1", "held.blastx.f5.full"),
+        ("f1c1", "held.rpstblastn.f5.full"),
+        ("f1c1", "m.blastn.f0.fsz3000m"),
+        ("f1c1", "m.blastn.f0.fullm"),
+        ("f1c1", "m.blastn.f11.fullm"),
+        ("f1c1", "m.blastn.f5.fullm"),
+        ("f1c1", "m.blastn.f6.fsz3000m"),
+        ("f1c1", "m.blastn.f6.fullm"),
+        ("f1c1", "m.blastp.f0.fsz3000m"),
+        ("f1c1", "m.blastp.f0.fullm"),
+        ("f1c1", "m.blastp.f1.fsz3000m"),
+        ("f1c1", "m.blastp.f1.fullm"),
+        ("f1c1", "m.blastp.f11.fullm"),
+        ("f1c1", "m.blastp.f2.fsz3000m"),
+        ("f1c1", "m.blastp.f2.fullm"),
+        ("f1c1", "m.blastp.f3.fsz3000m"),
+        ("f1c1", "m.blastp.f3.fullm"),
+        ("f1c1", "m.blastp.f4.fsz3000m"),
+        ("f1c1", "m.blastp.f4.fullm"),
+        ("f1c1", "m.blastp.f5.fullm"),
+        ("f1c1", "m.blastp.f6.fullm"),
+        ("f1c1", "m.blastp.f7.fullm"),
+        ("f1c1", "m.blastx.f0.fsz3000m"),
+        ("f1c1", "m.blastx.f0.fullm"),
+        ("f1c1", "m.blastx.f11.fullm"),
+        ("f1c1", "m.blastx.f5.fullm"),
+        ("f1c1", "m.blastx.f6.fsz3000m"),
+        ("f1c1", "m.blastx.f6.fullm"),
+        ("f1c1", "m.psiblast.f0.fsz3000m"),
+        ("f1c1", "m.psiblast.f0.fullm"),
+        ("f1c1", "m.psiblast.f11.fullm"),
+        ("f1c1", "m.psiblast.f5.fullm"),
+        ("f1c1", "m.psiblast.f6.fullm"),
+        ("f1c1", "m.psiblast.f7.fullm"),
+        ("f1c1", "m.rpsblast.f0.fsz3000m"),
+        ("f1c1", "m.rpsblast.f0.fullm"),
+        ("f1c1", "m.rpsblast.f1.fsz3000m"),
+        ("f1c1", "m.rpsblast.f1.fullm"),
+        ("f1c1", "m.rpsblast.f11.fullm"),
+        ("f1c1", "m.rpsblast.f2.fsz3000m"),
+        ("f1c1", "m.rpsblast.f2.fullm"),
+        ("f1c1", "m.rpsblast.f3.fsz3000m"),
+        ("f1c1", "m.rpsblast.f3.fullm"),
+        ("f1c1", "m.rpsblast.f4.fsz3000m"),
+        ("f1c1", "m.rpsblast.f4.fullm"),
+        ("f1c1", "m.rpsblast.f5.fullm"),
+        ("f1c1", "m.rpsblast.f6.fullm"),
+        ("f1c1", "m.rpsblast.f7.fullm"),
+        ("f1c1", "m.rpstblastn.f0.fsz3000m"),
+        ("f1c1", "m.rpstblastn.f0.fullm"),
+        ("f1c1", "m.rpstblastn.f11.fullm"),
+        ("f1c1", "m.rpstblastn.f5.fullm"),
+        ("f1c1", "m.rpstblastn.f6.fsz3000m"),
+        ("f1c1", "m.rpstblastn.f6.fullm"),
+        ("f1c1", "m.tblastn.f0.fsz3000m"),
+        ("f1c1", "m.tblastn.f0.fullm"),
+        ("f1c1", "m.tblastn.f1.fsz3000m"),
+        ("f1c1", "m.tblastn.f1.fullm"),
+        ("f1c1", "m.tblastn.f11.fullm"),
+        ("f1c1", "m.tblastn.f2.fsz3000m"),
+        ("f1c1", "m.tblastn.f2.fullm"),
+        ("f1c1", "m.tblastn.f3.fsz3000m"),
+        ("f1c1", "m.tblastn.f3.fullm"),
+        ("f1c1", "m.tblastn.f4.fsz3000m"),
+        ("f1c1", "m.tblastn.f4.fullm"),
+        ("f1c1", "m.tblastn.f5.fullm"),
+        ("f1c1", "m.tblastn.f6.fullm"),
+        ("f1c1", "m.tblastn.f7.fullm"),
+        ("f1c1", "m.tblastx.f0.fsz3000m"),
+        ("f1c1", "m.tblastx.f0.fullm"),
+        ("f1c1", "m.tblastx.f11.fullm"),
+        ("f1c1", "m.tblastx.f5.fullm"),
+        ("f1c1", "m.tblastx.f6.fsz3000m"),
+        ("f1c1", "m.tblastx.f6.fullm"),
+        ("f1c1", "postpiece.blastp.f0.fullm"),
+        ("f1c1", "postpiece.blastp.f6.fullm"),
+        ("f1c2", "stratfull.psiblast.pssm2.f0"),
+        ("f1c2", "stratfullm.psiblast.pssm2.f0"),
+    ];
 
     /// The start of a `-outfmt 11` archive.
     const ARCHIVE_START: &[u8] = b"Blast4-archive ::= {\n";
@@ -567,11 +729,7 @@ mod ncbi_frozen {
             }
         }
 
-        let failed_write = write_failure_row(table, &case.name)
-            || (std::env::var_os("W2C_ENUM").is_some() && case.rc == "0" && got_rc == "6" && {
-                eprintln!("W2C_AUTO {} {} {threads}", table.0, case.name);
-                true
-            });
+        let failed_write = write_failure_row(table, &case.name);
         let want_rc = if failed_write {
             assert_eq!(
                 case.rc, "0",
@@ -702,22 +860,7 @@ mod ncbi_frozen {
                     let Some(&(case, threads)) = work.get(idx) else {
                         break;
                     };
-                    if std::env::var_os("W2C_ENUM").is_some() {
-                        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                            run_case(table, case, threads, &root, &rps_shared)
-                        }));
-                        if let Err(e) = r {
-                            let m = e
-                                .downcast_ref::<String>()
-                                .cloned()
-                                .or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string()))
-                                .unwrap_or_default();
-                            let first: String = m.chars().take(600).collect();
-                            eprintln!("W2C_FAIL {} {} {threads}: {}", table.0, case.name, first.replace('\n', " | "));
-                        }
-                    } else {
-                        run_case(table, case, threads, &root, &rps_shared);
-                    }
+                    run_case(table, case, threads, &root, &rps_shared);
                 });
             }
         });

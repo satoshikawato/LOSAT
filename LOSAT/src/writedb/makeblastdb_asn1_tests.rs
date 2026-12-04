@@ -372,7 +372,10 @@ fn all_frozen_ncbi_2_17_0_asn1_cases_match_byte_for_byte() {
         let ncbi_rc: i32 = rc_str.parse().unwrap();
         let failed_write = WRITE_FAILURE_ROWS.contains(name);
         let expected_rc = if failed_write {
-            assert_eq!(ncbi_rc, 0, "case {name}: NCBI's exit status of a write-failure row");
+            assert_eq!(
+                ncbi_rc, 0,
+                "case {name}: NCBI's exit status of a write-failure row"
+            );
             6
         } else {
             ncbi_rc
@@ -390,7 +393,7 @@ fn all_frozen_ncbi_2_17_0_asn1_cases_match_byte_for_byte() {
         let raw_expected_err = decode_hex(err_hex);
         let mut expected_err = crate::wording::losat_bytes(&raw_expected_err);
         if failed_write {
-            expected_err.push(b'\n');
+            expected_err.to_mut().push(b'\n');
         }
         let actual_err = replace_bytes(
             &replace_bytes(

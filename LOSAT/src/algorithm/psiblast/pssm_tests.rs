@@ -910,9 +910,14 @@ fn each_pssm_replaces_the_file_or_gets_a_numbered_one() {
     assert_eq!(std::fs::read(dir.join("a.txt.1")).unwrap(), b"first\n");
     assert_eq!(std::fs::read(dir.join("a.txt.2")).unwrap(), b"second\n");
     assert_eq!(std::fs::read(&file).unwrap(), b"second\n");
-    // An ASCII file that cannot be opened is not reported.
+    // An ASCII file that cannot be opened ends the call with the write failure (exit 6; Owner
+    // decision RGCUT-1, 2026-12-04), and no file is made.
     let missing = dir.join("nodir").join("a.txt");
-    write_files(&request(&missing, false), &[], &pssms).unwrap();
+    let error = write_files(&request(&missing, false), &[], &pssms).unwrap_err();
+    assert_eq!(
+        native(&error),
+        (6, "BLAST failed to write output\n".to_string())
+    );
     assert!(!missing.exists());
     // The same name for both files: each query's ASN.1 file, then its ASCII one.
     let both = PssmRequest {

@@ -2625,3 +2625,41 @@ l5_loc_tx9606_15	-archive in/loc_tx9606.asn -outfmt 15
 l5_loc_tx9606_16	-archive in/loc_tx9606.asn -outfmt 16
 l5_loc_tx9606_17	-archive in/loc_tx9606.asn -outfmt 17
 l5_loc_tx9606_18	-archive in/loc_tx9606.asn -outfmt 18
+# Rows of item 5l (agents 5L-9 and 5L-10 of ad-RG-F3-42, 2026-12-05; review R-5l-1's H rows): NCBI BLAST+ 2.17.0 on the local machine (the official release build, under unshare -rnu), by remaining-gaps-20261112/F/f3/tmp/5l/tools/probe_s9_3.py and probe_s9_4.py (rows *_pd: with -parse_deflines), each run twice with identical bytes, on archives that the line's probe scripts edited (locations and Seq-align query ids set by hand; see the rows from of6_loc_db_v2u_s on and of item 6e): loc_db_rqa2, loc_db_uv2, loc_db_uv2_b and loc_db_uv2_t at 5 and 13 to 16 (a location whose Seq-id matches an earlier location's, as gb AB000011 and gb AB000011.2: the report shows the earlier location's query), loc_db_unv_p, loc_db_v2u, loc_db_v2u_t, loc_db_ver_d and e6_one_d at 17 (SAM names the reference by the accession that NCBI's scope gives for the Seq-aligns' query id: for an id without a version the database's sequence of the id, not one loaded before), loc_subjl_ids and loc_subjl_ids_b at 13 to 16 (two locations of one -subject Bioseq under two ids: two reports).
+l5_loc_db_rqa2_5	-archive in/loc_db_rqa2.asn -outfmt 5
+l5_loc_db_rqa2_13	-archive in/loc_db_rqa2.asn -outfmt 13 -out @OUT@/o.json
+l5_loc_db_rqa2_14	-archive in/loc_db_rqa2.asn -outfmt 14 -out @OUT@/o.xml
+l5_loc_db_rqa2_15	-archive in/loc_db_rqa2.asn -outfmt 15
+l5_loc_db_rqa2_16	-archive in/loc_db_rqa2.asn -outfmt 16
+l5_loc_db_uv2_5	-archive in/loc_db_uv2.asn -outfmt 5
+l5_loc_db_uv2_13	-archive in/loc_db_uv2.asn -outfmt 13 -out @OUT@/o.json
+l5_loc_db_uv2_14	-archive in/loc_db_uv2.asn -outfmt 14 -out @OUT@/o.xml
+l5_loc_db_uv2_15	-archive in/loc_db_uv2.asn -outfmt 15
+l5_loc_db_uv2_16	-archive in/loc_db_uv2.asn -outfmt 16
+l5_loc_db_uv2_b_5	-archive in/loc_db_uv2_b.asn -outfmt 5
+l5_loc_db_uv2_b_13	-archive in/loc_db_uv2_b.asn -outfmt 13 -out @OUT@/o.json
+l5_loc_db_uv2_b_14	-archive in/loc_db_uv2_b.asn -outfmt 14 -out @OUT@/o.xml
+l5_loc_db_uv2_b_15	-archive in/loc_db_uv2_b.asn -outfmt 15
+l5_loc_db_uv2_b_16	-archive in/loc_db_uv2_b.asn -outfmt 16
+l5_loc_db_uv2_t_5	-archive in/loc_db_uv2_t.asn -outfmt 5
+l5_loc_db_uv2_t_13	-archive in/loc_db_uv2_t.asn -outfmt 13 -out @OUT@/o.json
+l5_loc_db_uv2_t_14	-archive in/loc_db_uv2_t.asn -outfmt 14 -out @OUT@/o.xml
+l5_loc_db_uv2_t_15	-archive in/loc_db_uv2_t.asn -outfmt 15
+l5_loc_db_uv2_t_16	-archive in/loc_db_uv2_t.asn -outfmt 16
+l5_loc_db_unv_p_17	-archive in/loc_db_unv_p.asn -outfmt 17
+l5_loc_db_v2u_17	-archive in/loc_db_v2u.asn -outfmt 17
+l5_loc_db_v2u_t_17	-archive in/loc_db_v2u_t.asn -outfmt 17
+l5_loc_db_ver_d_17	-archive in/loc_db_ver_d.asn -outfmt 17
+l5_e6_one_d_17	-archive in/e6_one_d.asn -outfmt 17
+l5_loc_subjl_ids_13	-archive in/loc_subjl_ids.asn -outfmt 13 -out @OUT@/o.json
+l5_loc_subjl_ids_14	-archive in/loc_subjl_ids.asn -outfmt 14 -out @OUT@/o.xml
+l5_loc_subjl_ids_15	-archive in/loc_subjl_ids.asn -outfmt 15
+l5_loc_subjl_ids_16	-archive in/loc_subjl_ids.asn -outfmt 16
+l5_loc_subjl_ids_b_13	-archive in/loc_subjl_ids_b.asn -outfmt 13 -out @OUT@/o.json
+l5_loc_subjl_ids_b_14	-archive in/loc_subjl_ids_b.asn -outfmt 14 -out @OUT@/o.xml
+l5_loc_subjl_ids_b_15	-archive in/loc_subjl_ids_b.asn -outfmt 15
+l5_loc_subjl_ids_b_16	-archive in/loc_subjl_ids_b.asn -outfmt 16
+l5_loc_subjl_ids_13_pd	-parse_deflines -archive in/loc_subjl_ids.asn -outfmt 13 -out @OUT@/o.json
+l5_loc_subjl_ids_14_pd	-parse_deflines -archive in/loc_subjl_ids.asn -outfmt 14 -out @OUT@/o.xml
+l5_loc_subjl_ids_15_pd	-parse_deflines -archive in/loc_subjl_ids.asn -outfmt 15
+l5_loc_subjl_ids_16_pd	-parse_deflines -archive in/loc_subjl_ids.asn -outfmt 16

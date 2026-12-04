@@ -69,7 +69,9 @@ mod x_redo_db_subjects;
 #[cfg(test)]
 pub(super) use x_listed_lean::x_assert_same_titles_and_letters;
 pub(super) use x_listed_lean::x_bp_listed_lean;
-pub(super) use x_redo_db_subjects::XShownResidues;
+#[cfg(test)]
+use x_redo_db_subjects::XShownPool;
+pub(super) use x_redo_db_subjects::{XShownEncoded, XShownResidues};
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_encoding.c:115-119
 /// NCBIstdaa code of the gap character (`-`), which is also the sentinel byte.
@@ -993,8 +995,9 @@ pub(super) struct ListedSubjects {
     /// The sequences as stored (O stays O), between two sentinel bytes, by rank: empty
     /// until the redo has run (it reads each match's subject from the database, `x_list`), and
     /// then what the reports read (`x_read_shown`): a subject whose residues no report reads holds
-    /// its length only (`aa_seq` empty).
-    pub(super) encoded: Vec<EncodedProtein>,
+    /// its length only (`aa_seq` empty). Each subject read is in its read's buffer, without a
+    /// copy (`XShownEncoded`).
+    pub(super) encoded: XShownEncoded,
     /// The number of residues of each subject, by rank (`x_list`).
     x_lengths: Vec<u32>,
     /// Whether a read of the redo or of the first Newton problems found a pyrrolysine (O) or a
@@ -1893,7 +1896,7 @@ impl ListedSubjects {
         for (rank, ((&ordinal, encoded), title)) in self
             .ordinals
             .iter()
-            .zip(&self.encoded)
+            .zip(self.encoded.iter())
             .zip(titles)
             .enumerate()
         {
@@ -2082,20 +2085,6 @@ fn listed_ordinals(
     ordinals.sort_unstable();
     ordinals.dedup();
     ordinals
-}
-
-/// Stored residues between two sentinel bytes.
-fn encoded_stored(residues: &[u8]) -> EncodedProtein {
-    // (A sequence with a gap residue or a foreign byte never reaches a hit
-    // list: `prepare_search_block` rejects its block.)
-    let mut aa_seq = Vec::with_capacity(residues.len() + 2);
-    aa_seq.push(NCBISTDAA_GAP);
-    aa_seq.extend_from_slice(residues);
-    aa_seq.push(NCBISTDAA_GAP);
-    EncodedProtein {
-        aa_seq,
-        aa_len: residues.len(),
-    }
 }
 
 /// Renames the subjects of `hit_lists` and `x_compact_hit_lists` to their ranks among `ordinals`.
@@ -3060,6 +3049,9 @@ impl ListedTitles<'_> {
         let mut read: std::collections::BTreeSet<usize> = std::collections::BTreeSet::new();
         // The included subjects without them, where such a load throws.
         let mut by_ordinal: std::collections::BTreeSet<usize> = std::collections::BTreeSet::new();
+        // By rank, the letters that the reads of the subjects with parsed Seq-ids take, of every
+        // query (`pssm_subject_end`).
+        let mut ends: std::collections::BTreeMap<usize, usize> = std::collections::BTreeMap::new();
         // The PSSM's reads one by one are kept for the run's record of loads
         // (`shared::TaxdbRun::note_loaded`).
         for (query, hit_list) in hit_lists.iter().enumerate() {
@@ -3073,7 +3065,8 @@ impl ListedTitles<'_> {
             // The PSSM's reads of the query in their order (the call's walk reads them after the
             // query's report, and NCBI's places may give another sequence for one,
             // `pssm_holds`), each with the fewest letters from which a read of one of its
-            // included Seq-aligns takes letters (`PssmAlignment::subject_end`).
+            // included Seq-aligns takes letters (`PssmAlignment::subject_end`), and the letters
+            // that its reads take (`pssm_subject_end`).
             let mut order = Vec::new();
             for (index, hsp_list) in hit_list.hsplist_array[..count]
                 .iter()
@@ -3091,7 +3084,11 @@ impl ListedTitles<'_> {
                         })
                         .min()
                         .unwrap_or(usize::MAX);
-                    order.push((hsp_list.oid as usize, reach));
+                    let end = pssm_subject_end(hsp_list);
+                    let rank = hsp_list.oid as usize;
+                    order.push((rank, reach, end));
+                    let read_end = ends.entry(rank).or_insert(0);
+                    *read_end = (*read_end).max(end);
                 }
                 if self.parsed_subject(hsp_list.oid as usize).is_none() {
                     if throws {
@@ -3190,7 +3187,10 @@ impl ListedTitles<'_> {
                 match scope.letters() {
                     Some(blob) if blob == ordinal => {}
                     Some(other) => {
-                        reads.read.insert(rank, self.pssm_letters(database, other)?);
+                        let end = ends.get(&rank).copied().unwrap_or(usize::MAX);
+                        reads
+                            .read
+                            .insert(rank, self.pssm_letters(database, other, end)?);
                     }
                     None => {
                         reads.read.insert(rank, None);
@@ -3226,7 +3226,7 @@ impl ListedTitles<'_> {
             reads
                 .order
                 .iter()
-                .filter(move |(_, order)| order.iter().any(|&(read, _)| read == rank))
+                .filter(move |(_, order)| order.iter().any(|&(read, ..)| read == rank))
                 .map(|&(query, _)| query)
         };
         if seen.hides_ordinal(readers(), ordinal) {
@@ -3251,10 +3251,16 @@ impl ListedTitles<'_> {
     // yields an empty sequence.
     /// The letters that psiblast's PSSM reads of the database sequence `ordinal` where NCBI's
     /// scope gives its Bioseq for a subject's Seq-align id, in NCBIstdaa (by the subject reader by
-    /// ordinal id); `None` where that Bioseq is null (`Failed to retrieve sequence`). Each read of
+    /// ordinal id), up to `end` (`pssm_subject_end`: the end of the subject's ranges that the
+    /// reads take); `None` where that Bioseq is null (`Failed to retrieve sequence`). Each read of
     /// an included Seq-align then takes them where they reach its range's end
-    /// (`psiblast::pssm::input_msa`).
-    fn pssm_letters(&self, database: &BlastpDatabase, ordinal: u32) -> Result<Option<Vec<u8>>> {
+    /// (`psiblast::pssm::input_msa`), which those up to `end` do as the whole sequence's do.
+    fn pssm_letters(
+        &self,
+        database: &BlastpDatabase,
+        ordinal: u32,
+        end: usize,
+    ) -> Result<Option<Vec<u8>>> {
         let len = database
             .db
             .protein_length_i32(ordinal)
@@ -3262,14 +3268,13 @@ impl ListedTitles<'_> {
         if len < 1 {
             return Ok(None);
         }
-        Ok(Some(
-            database
-                .db
-                .x_read_sequence_pooled(ordinal)
-                .map_err(|error| shared::database_error(error, self.program))?
-                .protein(0)
-                .to_vec(),
-        ))
+        // In a buffer of exactly those letters (`SeqDb::x_read_protein_head`: none of the pool's,
+        // which the reports keep for the subjects they show, and none past the reads' end).
+        database
+            .db
+            .x_read_protein_head(ordinal, end)
+            .map(Some)
+            .map_err(|error| shared::database_error(error, self.program))
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:259-299 (cited at
@@ -3310,7 +3315,7 @@ impl ListedTitles<'_> {
         let mut held = std::collections::BTreeMap::new();
         let mut refusal = None;
         for (query, order) in &reads.order {
-            for &(rank, reach) in order {
+            for &(rank, reach, end) in order {
                 let Some(subject) = self.parsed_subject(rank) else {
                     continue;
                 };
@@ -3361,7 +3366,7 @@ impl ListedTitles<'_> {
                     (Some(holder), ShownBy::Holder | ShownBy::Weak) => {
                         held.insert(
                             (*query, rank),
-                            self.pssm_letters(database, holder.ordinal())?,
+                            self.pssm_letters(database, holder.ordinal(), end)?,
                         );
                     }
                     _ => {
@@ -4518,11 +4523,12 @@ pub(super) struct PssmReads {
     /// (`one_by_one`).
     one_by_one: Vec<Vec<usize>>,
     /// The queries (of the call) whose PSSM reads subjects with parsed Seq-ids, each with the
-    /// ranks of those reads in their order and the fewest letters from which a read of one of the
-    /// subject's included Seq-aligns takes letters (`PssmAlignment::subject_end`): the call's walk
-    /// reads them after the query's report (`after_reads`, `HitLoads::read_after`), and
-    /// `ListedTitles::pssm_holds` answers those that another sequence holds (`held`).
-    order: Vec<(usize, Vec<(usize, usize)>)>,
+    /// ranks of those reads in their order, the fewest letters from which a read of one of the
+    /// subject's included Seq-aligns takes letters (`PssmAlignment::subject_end`) and the letters
+    /// that its reads take (`pssm_subject_end`): the call's walk reads them after the query's
+    /// report (`after_reads`, `HitLoads::read_after`), and `ListedTitles::pssm_holds` answers
+    /// those that another sequence holds (`held`).
+    order: Vec<(usize, Vec<(usize, usize, usize)>)>,
     /// By query (of the call) and rank, the letters of the reads that another sequence holds
     /// after the query's report (`ListedTitles::pssm_holds`: that sequence's, or `None` for no
     /// sequence), before `read`; set where a PSSM is made, after the call's walk, for the round
@@ -4537,6 +4543,19 @@ pub(super) struct PssmReads {
 struct QueryLoads {
     kept: usize,
     beyond: Vec<u32>,
+}
+
+/// The letters of a sequence that psiblast's PSSM reads take for the subject of `hsp_list` (by
+/// its Seq-align id): those before the end of the subject's range of any of its HSPs
+/// (`PssmAlignment::subject_end`), of which `psiblast::pssm::input_msa` reads each included
+/// Seq-align's range where they reach its end. `ListedTitles::pssm_letters` reads no more.
+fn pssm_subject_end(hsp_list: &crate::algorithm::blastp::hsp::BlastpHspList) -> usize {
+    hsp_list
+        .hsps
+        .iter()
+        .map(|hsp| crate::algorithm::psiblast::pssm::PssmAlignment::of_hsp(hsp, 0).subject_end())
+        .max()
+        .unwrap_or(0)
 }
 
 /// Whether psiblast's PSSM includes the subject of `hsp_list`, so reads its letters: one of its
@@ -4572,7 +4591,7 @@ impl PssmReads {
         let mut after = vec![Vec::new(); queries];
         for (query, order) in &self.order {
             if let Some(reads) = after.get_mut(*query) {
-                reads.extend(order.iter().map(|&(rank, _)| rank));
+                reads.extend(order.iter().map(|&(rank, ..)| rank));
             }
         }
         after

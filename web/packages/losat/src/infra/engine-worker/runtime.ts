@@ -21,7 +21,7 @@
 // filters) are the files of the instance's working directory for that run (run-directory.ts), which the
 // engine opens by name and reads in place; a run of -db takes no subject (line WQA D12a, 2026-11-20).
 import { recordMismatch, type RecordKey } from '../../domain/dataset.js';
-import { failureText } from '../../domain/failure.js';
+import { failureText, isInstanceOf } from '../../domain/failure.js';
 import { namedRunFiles, readStoredZip, type MessagePlace, type OutputPlace, type RunFile } from '../../domain/run-files.js';
 import { InputMismatchError, withRunFiles, withRunOutputFailed, type EnginePhase, type StartInfo, type ToolValidation } from '../../ports/engine.js';
 import { DIAGNOSTICS_STREAM, isRunOutput, OUTPUT_STREAMS, type OutputStream, type RunOutputSink } from '../../ports/run-output.js';
@@ -723,7 +723,7 @@ function readRunFiles(chunks: readonly Uint8Array[], start: StartInfo): RunFile[
  * be read is told after the run's error, which stays the run's.
  */
 function failedWithFiles(error: unknown, chunks: readonly Uint8Array[], start: StartInfo): unknown {
-  if (!(error instanceof Error)) return error;
+  if (!isInstanceOf(error, Error)) return error;
   const failed = withRunOutputFailed(error);
   let runFiles: RunFile[];
   try {

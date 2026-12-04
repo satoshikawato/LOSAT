@@ -2064,3 +2064,121 @@ fn a_report_written_in_parts_is_written_as_its_one_write() {
     // The failures inside the `Hit`s were caught (posted) on the file.
     assert!(caught >= 4, "{caught}");
 }
+
+/// `report`, a report of outfmt 16 made of NCBI's buffer writes `pieces`, written to a file of
+/// `room` bytes in the parts that end after the pieces `ends` (as `blast_xml2::writer::ReportParts`
+/// hands them on, each with its pieces, `Cuts::object_pieces`), then the formatter's end: what the
+/// file kept, the posts, and the run's end.
+fn xml2_report_in_parts(
+    report: &[u8],
+    pieces: &[BufferPiece],
+    ends: &[usize],
+    room: usize,
+) -> (Vec<u8>, String, (i32, String)) {
+    let site = Site::Xml2Report { json: false };
+    let kept = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut stream = ReportStream::file(
+        Box::new(KeptUntil {
+            kept: kept.clone(),
+            room,
+        }),
+        "blastn",
+        Site::Report,
+    );
+    let posts = posts_of(&stream);
+    let mut ostream = NcbiOstream::report(stream_of(&mut stream));
+    let (mut carry, mut first, mut from) = (CursorCarry::default(), 0, 0);
+    let mut result = Ok(());
+    for &end in ends.iter().chain([&pieces.len()]) {
+        let last = end == pieces.len();
+        let part = pieces[first..end].to_vec();
+        let size: usize = part.iter().map(|piece| piece.size).sum();
+        let bytes = &report[from..from + size];
+        let mut cuts = Cuts::default();
+        if first == 0 {
+            cuts.push(0, Cut::Site(site));
+        }
+        let mut at = 0;
+        for piece in &part {
+            at += piece.size;
+            if !last || at < size {
+                cuts.push(at, Cut::Insertion);
+            }
+        }
+        cuts.object_pieces(0, part);
+        if last {
+            cuts.push(size, Cut::Flush);
+            cuts.push(size, Cut::Site(Site::Report));
+        }
+        let mut cursor = cuts.cursor_after(carry);
+        result = if last {
+            cursor.write(&mut ostream, bytes, 0, size)
+        } else {
+            cursor.write_part_end(&mut ostream, bytes, 0)
+        };
+        if result.is_err() {
+            break;
+        }
+        carry = cursor.carry();
+        (first, from) = (end, from + size);
+    }
+    let result = match result {
+        Err(error) if !is_caught_report_write_failure(&error) => Err(error.into()),
+        _ => Ok(()),
+    };
+    drop(ostream);
+    let ended = native(stream.finish(result));
+    let kept = lock(&kept).clone();
+    let posts = String::from_utf8(lock(&posts).clone()).unwrap();
+    (kept, posts, ended)
+}
+
+#[test]
+fn an_xml2_report_in_parts_fails_at_the_device_where_the_report_written_whole_does() {
+    // M-F3b S3: a report of 16 handed on in parts, each ending after a write of NCBI's buffer
+    // that left nothing in it, on a file that fills inside a later part, at a part's end, or at
+    // the report's `Close`: the file keeps the same bytes, the same posts, the same end as the
+    // report written in one part.
+    let report = [
+        &b"<BlastOutput2>\n"[..],
+        &b"  <x>12345</x>\n".repeat(1500),
+        b"</BlastOutput2>\n",
+    ]
+    .concat();
+    let pieces = report_pieces(Site::Xml2Report { json: false }, &report);
+    assert!(pieces.len() > 4, "{} pieces", pieces.len());
+    // Every other write that leaves nothing in the buffer ends a part.
+    let ends: Vec<usize> = (1..pieces.len())
+        .filter(|&k| pieces[k - 1].leave == 0)
+        .step_by(2)
+        .collect();
+    assert!(ends.len() > 1, "{ends:?}");
+    // The byte where each part ends.
+    let part_ends: Vec<usize> = std::iter::once(0)
+        .chain(
+            ends.iter()
+                .map(|&end| pieces[..end].iter().map(|piece| piece.size).sum()),
+        )
+        .collect();
+    let rooms = [
+        100,
+        part_ends[1] - 1,
+        part_ends[1],
+        part_ends[1] + 1,
+        part_ends[2] + 700,
+        report.len() - 1,
+        report.len(),
+    ];
+    for room in rooms {
+        let whole = xml2_report_in_parts(&report, &pieces, &[], room);
+        let parts = xml2_report_in_parts(&report, &pieces, &ends, room);
+        assert_eq!(parts.1, whole.1, "room {room}");
+        assert_eq!(parts.2, whole.2, "room {room}");
+        assert!(
+            parts.0 == whole.0,
+            "room {room}: {} vs {} bytes",
+            parts.0.len(),
+            whole.0.len()
+        );
+    }
+}

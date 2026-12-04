@@ -2633,3 +2633,164 @@ fn a_report_framed_in_parts_gives_the_bytes_cuts_and_posts_of_the_report_framed_
         assert_eq!(parts_posts.cuts, whole_posts.cuts, "{kind:?}");
     }
 }
+
+/// A document of `kind` (16 or 15) put together from its parts: the bytes, the posts at offsets
+/// of the document, and where NCBI's insertions end (`ostream::Cuts::ends`).
+#[derive(Debug, Default, PartialEq)]
+struct PartsDocument {
+    bytes: Vec<u8>,
+    posts: Vec<crate::report::blast_xml::writer::DocumentPost>,
+    ends: Vec<usize>,
+}
+
+impl PartsDocument {
+    /// `bytes` after the document so far, with what the writer made in them (`made`).
+    fn append(&mut self, bytes: &[u8], made: crate::report::blast_xml::DocumentPosts) {
+        use crate::report::blast_xml::writer::DocumentPost;
+        let base = self.bytes.len();
+        self.posts
+            .extend(made.posts.into_iter().map(|post| DocumentPost {
+                at: base + post.at,
+                ..post
+            }));
+        self.ends
+            .extend(made.cuts.ends().into_iter().map(|end| base + end));
+        self.bytes.extend_from_slice(bytes);
+    }
+}
+
+/// The document of `kind` (16 or 15) of one query with `hits` `Hit`s titled `title(n)`, its report
+/// handed on after each `Hit` (`HitSink::drain`, `ReportParts::hand`) where `drain`, else written
+/// at its end (`ReportParts::end`); and the number of parts handed on before the report's end.
+fn hits_report(
+    kind: Xml2Kind,
+    hits: usize,
+    title: &dyn Fn(usize) -> &'static [u8],
+    drain: bool,
+) -> (PartsDocument, usize) {
+    let matrix = FormattingMatrix::new("BLOSUM62").unwrap();
+    let run = run(Some(&matrix), "db/sprot");
+    let mut writer = Xml2Writer::new(kind, params(Xml2Target::Database));
+    let query = XmlQuery {
+        id: b"Query_1",
+        title: b"q1",
+        len: 12,
+        stats: XmlStats::NONE,
+        message: None,
+        searched: true,
+        masks: &[],
+        joins_held: false,
+    };
+    let mut document = PartsDocument::default();
+    let mut out = Vec::new();
+    writer.start(None, &mut out).unwrap();
+    document.append(&out, writer.take_posts());
+    out.clear();
+    let mut parts = 0;
+    writer
+        .query(&run, &query, &mut out, |sink| {
+            for n in 0..hits {
+                sink.hit(
+                    &XmlHit {
+                        id: b"gnl|BL_ORD_ID|3",
+                        title: title(n),
+                        accession: b"3",
+                        len: 20,
+                        taxid: 0,
+                        taxonomy: crate::report::blast_xml::records::UNNAMED,
+                        descriptions: &[],
+                        defline_thrown: false,
+                        unloaded: false,
+                        lookup_throws: None,
+                    },
+                    |hsps| {
+                        hsps.hsp(&XmlHsp {
+                            score: 21,
+                            bit_score: 12.697412345,
+                            evalue: 1.515236,
+                            query_from: 3,
+                            query_to: 8,
+                            hit_from: 5,
+                            hit_to: 10,
+                            query_frame: 0,
+                            hit_frame: 0,
+                            framed: [false, false],
+                            qrow: b"WCNYFW",
+                            srow: b"WENYCW",
+                            ops: None,
+                            query_first: 2,
+                            query_step: 1,
+                            blastn: false,
+                            alignment_identities: 0,
+                        })
+                    },
+                )?;
+                if drain {
+                    sink.drain(|part, made| {
+                        document.append(part, made);
+                        parts += 1;
+                        Ok(())
+                    })?;
+                }
+            }
+            Ok(())
+        })
+        .unwrap();
+    document.append(&out, writer.take_posts());
+    out.clear();
+    writer.finish(&mut out).unwrap();
+    document.append(&out, writer.take_posts());
+    (document, parts)
+}
+
+#[test]
+fn a_report_handed_on_after_each_hit_gives_the_document_of_the_report_written_at_its_end() {
+    // M-F3b S3: a report of 16 or 15 that the stream writes as it is made goes to the output in
+    // parts, each what NCBI's object stream's buffer has written after a `Hit`; put together they
+    // are the report written at its end: the same bytes, the same posts at the same bytes (a
+    // control character's, in a later `Hit` at several places of the buffer; a throw's), the
+    // same insertions.
+    const PLAIN: &[u8] = b"s1 title";
+    for kind in [Xml2Kind::Single16, Xml2Kind::Single15] {
+        let cases: [(&str, usize, &dyn Fn(usize) -> &'static [u8]); 4] = [
+            ("plain", 90, &|_| PLAIN),
+            ("control character", 70, &|n| {
+                if n == 60 {
+                    b"\x01s1 a"
+                } else {
+                    PLAIN
+                }
+            }),
+            ("control characters", 70, &|n| {
+                if n % 7 == 3 {
+                    b"s1 \x02title"
+                } else {
+                    PLAIN
+                }
+            }),
+            ("throw", 70, &|n| {
+                if n == 50 {
+                    b"s1 a\xc3\xa9b"
+                } else {
+                    PLAIN
+                }
+            }),
+        ];
+        for (case, hits, title) in cases {
+            let (whole, none) = hits_report(kind, hits, title, false);
+            assert_eq!(none, 0);
+            let (parts, handed) = hits_report(kind, hits, title, true);
+            assert!(handed > 3, "{kind:?} {case}: {handed} parts");
+            assert!(
+                !whole.posts.is_empty() || case == "plain",
+                "{kind:?} {case}"
+            );
+            assert_eq!(
+                String::from_utf8_lossy(&parts.bytes),
+                String::from_utf8_lossy(&whole.bytes),
+                "{kind:?} {case}"
+            );
+            assert_eq!(parts, whole, "{kind:?} {case}");
+        }
+    }
+}

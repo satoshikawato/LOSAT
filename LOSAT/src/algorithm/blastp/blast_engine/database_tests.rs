@@ -1796,6 +1796,12 @@ fn shown_residues_take_resident_buffers_longest_first() {
     }
     // A pool of this test's own, which no parallel test takes from.
     static POOL: XPool<u8> = XPool::new(unbounded);
+    struct TestPool;
+    impl XShownPool for TestPool {
+        fn pool() -> &'static XPool<u8> {
+            &POOL
+        }
+    }
     let mf = X_MAPPED_FROM;
     // Idle buffers that touched 3 MiB + 2, 2 MiB + 2 and 1 MiB + 5 bytes.
     let mut idle: Vec<Vec<u8>> = [3 * mf + 2, 2 * mf + 2, mf + 5]
@@ -1816,7 +1822,7 @@ fn shown_residues_take_resident_buffers_longest_first() {
             aa_len,
         })
         .collect();
-    let shown = XShownEncoded::x_lend(&POOL, subjects, &[0, 1, 2, 3]);
+    let shown = XShownEncoded::<TestPool>::x_lend(subjects, &[0, 1, 2, 3]);
     let held: Vec<usize> = shown.iter().map(|s| s.aa_seq.as_ptr() as usize).collect();
     if X_MAPPED_ALLOCATOR {
         assert_eq!(shown.lent, vec![3, 2], "the longest subjects first");
@@ -1844,8 +1850,7 @@ fn shown_residues_take_resident_buffers_longest_first() {
     // A buffer that the pool did not lend is freed, not pooled, however long.
     let exact = Vec::with_capacity(2 * mf + 2);
     let exact_addr = exact.as_ptr() as usize;
-    let mut shown = XShownEncoded::x_lend(
-        &POOL,
+    let mut shown = XShownEncoded::<TestPool>::x_lend(
         vec![EncodedProtein {
             aa_seq: Vec::new(),
             aa_len: 2 * mf,

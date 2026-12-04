@@ -69,6 +69,8 @@ mod x_redo_db_subjects;
 #[cfg(test)]
 pub(super) use x_listed_lean::x_assert_same_titles_and_letters;
 pub(super) use x_listed_lean::x_bp_listed_lean;
+#[cfg(test)]
+use x_redo_db_subjects::XShownPool;
 pub(super) use x_redo_db_subjects::{XShownEncoded, XShownResidues};
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_encoding.c:115-119

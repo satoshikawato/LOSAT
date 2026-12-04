@@ -1,6 +1,7 @@
 //! The listed subjects of a `-db` search without a copy of their residues; the redo reads each
 //! match's subject from the database (`blastp/x_redo_subjects.rs`).
 
+use std::marker::PhantomData;
 use std::sync::atomic::Ordering;
 
 use anyhow::Result;
@@ -40,39 +41,51 @@ pub(in crate::algorithm::blastp::blast_engine) enum XShownResidues {
 /// No NCBI counterpart: where the bytes are kept; NCBI's formatter reads the residues of each
 /// subject from its scope (cited above `report_prep::read_shown_residues`), which keeps every
 /// subject of a query batch until its reports end.
-pub(in crate::algorithm::blastp::blast_engine) struct XShownEncoded {
+pub(in crate::algorithm::blastp::blast_engine) struct XShownEncoded<P: XShownPool = XBytesPool> {
     pub(super) subjects: Vec<EncodedProtein>,
-    /// The ranks whose buffer `pool` lent.
+    /// The ranks whose buffer `P`'s pool lent.
     pub(super) lent: Vec<usize>,
-    pool: &'static XPool<u8>,
+    pool: PhantomData<P>,
 }
 
-impl Default for XShownEncoded {
+/// No NCBI counterpart: the pool of an `XShownEncoded`, a type rather than a field, so that the
+/// pool's address stays a constant in the code of every call of the pool (`XPool::give`,
+/// `XPool::x_take_resident`): `XBytesPool` in the program, a pool of its own in a test.
+pub(in crate::algorithm::blastp::blast_engine) trait XShownPool {
+    fn pool() -> &'static XPool<u8>;
+}
+
+/// `utils::x_mapped::X_BYTES`, the pool of the database's reads.
+pub(in crate::algorithm::blastp::blast_engine) struct XBytesPool;
+
+impl XShownPool for XBytesPool {
+    fn pool() -> &'static XPool<u8> {
+        &X_BYTES
+    }
+}
+
+impl<P: XShownPool> Default for XShownEncoded<P> {
     fn default() -> Self {
         Self {
             subjects: Vec::new(),
             lent: Vec::new(),
-            pool: &X_BYTES,
+            pool: PhantomData,
         }
     }
 }
 
-impl XShownEncoded {
+impl<P: XShownPool> XShownEncoded<P> {
     /// `subjects` (by rank, with their lengths and no residues) with, for the ranks of `reads`,
-    /// the idle buffers of `pool` that have touched a subject's bytes (its residues and two
+    /// the idle buffers of `P`'s pool that have touched a subject's bytes (its residues and two
     /// sentinels) already (`XPool::x_take_resident`), given to the longest subjects first: in rank
     /// order a short subject could take the one idle buffer that a longer one needed, which would
     /// then take new pages.
-    pub(super) fn x_lend(
-        pool: &'static XPool<u8>,
-        mut subjects: Vec<EncodedProtein>,
-        reads: &[usize],
-    ) -> Self {
+    pub(super) fn x_lend(mut subjects: Vec<EncodedProtein>, reads: &[usize]) -> Self {
         let mut longest = reads.to_vec();
         longest.sort_by_key(|&rank| std::cmp::Reverse(subjects[rank].aa_len));
         let mut lent = Vec::new();
         for rank in longest {
-            if let Some(buffer) = pool.x_take_resident(subjects[rank].aa_len + 2) {
+            if let Some(buffer) = P::pool().x_take_resident(subjects[rank].aa_len + 2) {
                 subjects[rank].aa_seq = buffer;
                 lent.push(rank);
             }
@@ -80,12 +93,12 @@ impl XShownEncoded {
         Self {
             subjects,
             lent,
-            pool,
+            pool: PhantomData,
         }
     }
 }
 
-impl std::ops::Deref for XShownEncoded {
+impl<P: XShownPool> std::ops::Deref for XShownEncoded<P> {
     type Target = [EncodedProtein];
 
     fn deref(&self) -> &[EncodedProtein] {
@@ -93,10 +106,10 @@ impl std::ops::Deref for XShownEncoded {
     }
 }
 
-impl Drop for XShownEncoded {
+impl<P: XShownPool> Drop for XShownEncoded<P> {
     fn drop(&mut self) {
         for &rank in &self.lent {
-            self.pool.give(&mut self.subjects[rank].aa_seq);
+            P::pool().give(&mut self.subjects[rank].aa_seq);
         }
     }
 }
@@ -214,7 +227,7 @@ impl ListedSubjects {
                 aa_len: length as usize,
             })
             .collect();
-        let mut shown = XShownEncoded::x_lend(&X_BYTES, length_only, &reads);
+        let mut shown: XShownEncoded = XShownEncoded::x_lend(length_only, &reads);
         for &rank in &reads {
             // A subject without a buffer of the pool gets one of exactly its bytes. (A sequence
             // with a gap residue or a foreign byte never reaches a hit list:

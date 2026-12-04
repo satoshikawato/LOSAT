@@ -1302,8 +1302,8 @@ of13_mix_n_tx	-archive in/mix_n_tx.asn -outfmt 13 -out @OUT@/o
 of14_mix_n_tx	-archive in/mix_n_tx.asn -outfmt 14 -out @OUT@/o
 of15_mix_n_tx	-archive in/mix_n_tx.asn -outfmt 15
 of16_mix_n_tx	-archive in/mix_n_tx.asn -outfmt 16
-# Row refused_struct_mix_p_bx (line RG item F3 PR 5a, finding L2-3 of review R5a-2, agent 5A13 of ad-RG-F3-24, 2026-11-30): NCBI BLAST+ 2.17.0 blast_formatter, the official release build on the local machine (/home/kawato/tools/ncbi-blast-oracle), by remaining-gaps-20261112/F/f3/tmp/5a12/e/tools/probe_e.py, under unshare -rnu with the host name rgff3-probe, twice with identical bytes. New input: in/mix_p_bx.asn (in/bp_db.asn followed by in/bx.asn: a BLASTX archive after a BLASTP one). At outfmt 5 NCBI writes the BLASTX HSPs, their query rows translated with the formatter's query genetic code 1 (frames 2 and -2); LOSAT refuses a translated (Std-seg) Seq-align whose rows translate (the structured reports of the translated programs, PR 5c of line RG-F3) after it wrote the BLASTP object's report, NCBI's bytes in LOSAT's words up to the BLASTX iteration (refused/refused_struct_mix_p_bx.out, agent 5A15 of ad-RG-F3-25); NCBI's record stays.
-refused_struct_mix_p_bx	-archive in/mix_p_bx.asn -outfmt 5
+# Row of5_mix_p_bx (was refused_struct_mix_p_bx) (line RG item F3 PR 5a, finding L2-3 of review R5a-2, agent 5A13 of ad-RG-F3-24, 2026-11-30): NCBI BLAST+ 2.17.0 blast_formatter, the official release build on the local machine (/home/kawato/tools/ncbi-blast-oracle), by remaining-gaps-20261112/F/f3/tmp/5a12/e/tools/probe_e.py, under unshare -rnu with the host name rgff3-probe, twice with identical bytes. New input: in/mix_p_bx.asn (in/bp_db.asn followed by in/bx.asn: a BLASTX archive after a BLASTP one). At outfmt 5 NCBI writes the BLASTX HSPs, their query rows translated with the formatter's query genetic code 1 (frames 2 and -2); renamed of5_mix_p_bx by PR 5c of line RG-F3 (agent 5C-3 of ad-RG-F3-37, 2026-12-04), which writes the translated programs' structured reports: LOSAT writes NCBI's bytes.
+of5_mix_p_bx	-archive in/mix_p_bx.asn -outfmt 5
 # Rows of13_mix_p_bx to of16_mix_p_bx (line RG item F3 PR 5a, agent 5A15 of ad-RG-F3-25, 2026-11-30): NCBI BLAST+ 2.17.0 blast_formatter, the official release build on the local machine (/home/kawato/tools/ncbi-blast-oracle), by remaining-gaps-20261112/F/f3/tmp/5a12/e/tools/probe_e.py, under unshare -rnu with the host name rgff3-probe, twice with identical bytes. Input in/mix_p_bx.asn (above). The XML2 and JSON reports take query genetic code 0 for the BLASTX object, so its translation throws "Unable to find genetic code number 0": caught at 15 and 16 (exit status 0, the BLASTX report without HSPs), uncaught at 13 and 14 (exit status 255 after the BLASTP object's file).
 of13_mix_p_bx	-archive in/mix_p_bx.asn -outfmt 13 -out @OUT@/o
 of14_mix_p_bx	-archive in/mix_p_bx.asn -outfmt 14 -out @OUT@/o
@@ -2059,6 +2059,220 @@ refused_nest_mask_n2_0	-archive in/nest_mask_n2.asn
 refused_nest_mask_n2_5	-archive in/nest_mask_n2.asn -outfmt 5
 refused_nest_mask_n2_6	-archive in/nest_mask_n2.asn -outfmt 6
 refused_nest_mask_n2_11	-archive in/nest_mask_n2.asn -outfmt 11
+# Rows from of5_bx on (line RG item F3 PR 5c, agents 5C-1 to 5C-4 of ad-RG-F3-34/37, 2026-12-04): the structured XML and JSON formats (5, 13-16) and the organism report (18) of translated-search archives (blastx, tblastn, tblastn -in_pssm, tblastx, rpstblastn; -db and -subject, genetic codes other than 1, minus strands, masks, ungapped, a batch, BL2SEQ_LEGACY=1 -subject archives, a blastx+tblastn archive whose report ends with NCBI's caught exceptions). NCBI BLAST+ 2.17.0 blast_formatter, the official release build on the local machine, every NCBI run under unshare -rn and prlimit with NCBI_CONFIG_PATH = this directory and BLAST_USAGE_REPORT=false, run twice with identical bytes (F3/tmp/5c/tools/probe5c.py, freeze5c.py). New archives (the official 2.17.0 search programs, local, unshare -rn): in/t5b_bx.asn = blastx -query ../db_search/ids/ndup.fna -db pmv, in/t5b_tn.asn = tblastn -query ../db_search/ids/pdup.faa -db nmv, in/t5b_tx.asn = tblastx -query ../db_search/ids/ndup.fna -db nmv -evalue 1e-20 -max_hsps 2 (BLASTDB=../db_search/t5b, -outfmt 11; formatted with the taxonomy database ../seqdb/taxdb/good), in/mix_bx_p.asn = in/bx.asn followed by in/bp_db.asn (a blastx object before a blastp one). The tblastn -in_pssm rows read in/ptn.asn and in/ptn_subj.asn, the hand-edited archives of the of6_ptn rows (in/tn.asn and in/tn_subj.asn with their service changed to psi, as NCBI's servers save PSI-TBLASTN results): NCBI BLAST+ 2.17.0's own tblastn -in_pssm -outfmt 11 writes no results (an error archive, exit status 255).
+of5_bx	-archive in/bx.asn -outfmt 5
+of13_bx	-archive in/bx.asn -outfmt 13 -out @OUT@/o.json
+of14_bx	-archive in/bx.asn -outfmt 14 -out @OUT@/o.xml
+of15_bx	-archive in/bx.asn -outfmt 15
+of16_bx	-archive in/bx.asn -outfmt 16
+of5_bx_subj	-archive in/bx_subj.asn -outfmt 5
+of13_bx_subj	-archive in/bx_subj.asn -outfmt 13 -out @OUT@/o.json
+of14_bx_subj	-archive in/bx_subj.asn -outfmt 14 -out @OUT@/o.xml
+of15_bx_subj	-archive in/bx_subj.asn -outfmt 15
+of16_bx_subj	-archive in/bx_subj.asn -outfmt 16
+of18_bx_subj	-archive in/bx_subj.asn -outfmt 18
+of5_bx_gc2	-archive in/bx_gc2.asn -outfmt 5
+of13_bx_gc2	-archive in/bx_gc2.asn -outfmt 13 -out @OUT@/o.json
+of14_bx_gc2	-archive in/bx_gc2.asn -outfmt 14 -out @OUT@/o.xml
+of15_bx_gc2	-archive in/bx_gc2.asn -outfmt 15
+of16_bx_gc2	-archive in/bx_gc2.asn -outfmt 16
+of18_bx_gc2	-archive in/bx_gc2.asn -outfmt 18
+of5_bx_multi_mask	-archive in/bx_multi_mask.asn -outfmt 5
+of13_bx_multi_mask	-archive in/bx_multi_mask.asn -outfmt 13 -out @OUT@/o.json
+of14_bx_multi_mask	-archive in/bx_multi_mask.asn -outfmt 14 -out @OUT@/o.xml
+of15_bx_multi_mask	-archive in/bx_multi_mask.asn -outfmt 15
+of16_bx_multi_mask	-archive in/bx_multi_mask.asn -outfmt 16
+of18_bx_multi_mask	-archive in/bx_multi_mask.asn -outfmt 18
+of5_bx_ungapped	-archive in/bx_ungapped.asn -outfmt 5
+of13_bx_ungapped	-archive in/bx_ungapped.asn -outfmt 13 -out @OUT@/o.json
+of14_bx_ungapped	-archive in/bx_ungapped.asn -outfmt 14 -out @OUT@/o.xml
+of15_bx_ungapped	-archive in/bx_ungapped.asn -outfmt 15
+of16_bx_ungapped	-archive in/bx_ungapped.asn -outfmt 16
+of18_bx_ungapped	-archive in/bx_ungapped.asn -outfmt 18
+of5_tn	-archive in/tn.asn -outfmt 5
+of13_tn	-archive in/tn.asn -outfmt 13 -out @OUT@/o.json
+of14_tn	-archive in/tn.asn -outfmt 14 -out @OUT@/o.xml
+of15_tn	-archive in/tn.asn -outfmt 15
+of16_tn	-archive in/tn.asn -outfmt 16
+of18_tn	-archive in/tn.asn -outfmt 18
+of5_tn_subj	-archive in/tn_subj.asn -outfmt 5
+of13_tn_subj	-archive in/tn_subj.asn -outfmt 13 -out @OUT@/o.json
+of14_tn_subj	-archive in/tn_subj.asn -outfmt 14 -out @OUT@/o.xml
+of15_tn_subj	-archive in/tn_subj.asn -outfmt 15
+of16_tn_subj	-archive in/tn_subj.asn -outfmt 16
+of18_tn_subj	-archive in/tn_subj.asn -outfmt 18
+of5_tn_gc4	-archive in/tn_gc4.asn -outfmt 5
+of13_tn_gc4	-archive in/tn_gc4.asn -outfmt 13 -out @OUT@/o.json
+of14_tn_gc4	-archive in/tn_gc4.asn -outfmt 14 -out @OUT@/o.xml
+of15_tn_gc4	-archive in/tn_gc4.asn -outfmt 15
+of16_tn_gc4	-archive in/tn_gc4.asn -outfmt 16
+of18_tn_gc4	-archive in/tn_gc4.asn -outfmt 18
+of5_tn_ungapped	-archive in/tn_ungapped.asn -outfmt 5
+of13_tn_ungapped	-archive in/tn_ungapped.asn -outfmt 13 -out @OUT@/o.json
+of14_tn_ungapped	-archive in/tn_ungapped.asn -outfmt 14 -out @OUT@/o.xml
+of15_tn_ungapped	-archive in/tn_ungapped.asn -outfmt 15
+of16_tn_ungapped	-archive in/tn_ungapped.asn -outfmt 16
+of18_tn_ungapped	-archive in/tn_ungapped.asn -outfmt 18
+of5_tx	-archive in/tx.asn -outfmt 5
+of13_tx	-archive in/tx.asn -outfmt 13 -out @OUT@/o.json
+of14_tx	-archive in/tx.asn -outfmt 14 -out @OUT@/o.xml
+of15_tx	-archive in/tx.asn -outfmt 15
+of16_tx	-archive in/tx.asn -outfmt 16
+of18_tx	-archive in/tx.asn -outfmt 18
+of5_tx_subj	-archive in/tx_subj.asn -outfmt 5
+of13_tx_subj	-archive in/tx_subj.asn -outfmt 13 -out @OUT@/o.json
+of14_tx_subj	-archive in/tx_subj.asn -outfmt 14 -out @OUT@/o.xml
+of15_tx_subj	-archive in/tx_subj.asn -outfmt 15
+of16_tx_subj	-archive in/tx_subj.asn -outfmt 16
+of18_tx_subj	-archive in/tx_subj.asn -outfmt 18
+of5_tx_gc	-archive in/tx_gc.asn -outfmt 5
+of13_tx_gc	-archive in/tx_gc.asn -outfmt 13 -out @OUT@/o.json
+of14_tx_gc	-archive in/tx_gc.asn -outfmt 14 -out @OUT@/o.xml
+of15_tx_gc	-archive in/tx_gc.asn -outfmt 15
+of16_tx_gc	-archive in/tx_gc.asn -outfmt 16
+of18_tx_gc	-archive in/tx_gc.asn -outfmt 18
+of5_tx_batch	-archive in/tx_batch.asn -outfmt 5
+of13_tx_batch	-archive in/tx_batch.asn -outfmt 13 -out @OUT@/o.json
+of14_tx_batch	-archive in/tx_batch.asn -outfmt 14 -out @OUT@/o.xml
+of15_tx_batch	-archive in/tx_batch.asn -outfmt 15
+of16_tx_batch	-archive in/tx_batch.asn -outfmt 16
+of18_tx_batch	-archive in/tx_batch.asn -outfmt 18
+of5_rtn	-archive in/rtn.asn -outfmt 5
+of13_rtn	-archive in/rtn.asn -outfmt 13 -out @OUT@/o.json
+of14_rtn	-archive in/rtn.asn -outfmt 14 -out @OUT@/o.xml
+of15_rtn	-archive in/rtn.asn -outfmt 15
+of16_rtn	-archive in/rtn.asn -outfmt 16
+of5_ptn	-archive in/ptn.asn -outfmt 5
+of13_ptn	-archive in/ptn.asn -outfmt 13 -out @OUT@/o.json
+of14_ptn	-archive in/ptn.asn -outfmt 14 -out @OUT@/o.xml
+of15_ptn	-archive in/ptn.asn -outfmt 15
+of16_ptn	-archive in/ptn.asn -outfmt 16
+of18_ptn	-archive in/ptn.asn -outfmt 18
+of5_ptn_subj	-archive in/ptn_subj.asn -outfmt 5
+of13_ptn_subj	-archive in/ptn_subj.asn -outfmt 13 -out @OUT@/o.json
+of14_ptn_subj	-archive in/ptn_subj.asn -outfmt 14 -out @OUT@/o.xml
+of15_ptn_subj	-archive in/ptn_subj.asn -outfmt 15
+of16_ptn_subj	-archive in/ptn_subj.asn -outfmt 16
+of18_ptn_subj	-archive in/ptn_subj.asn -outfmt 18
+of5_mix_bx_tn	-archive in/mix_bx_tn.asn -outfmt 5
+of13_mix_bx_tn	-archive in/mix_bx_tn.asn -outfmt 13 -out @OUT@/o.json
+of14_mix_bx_tn	-archive in/mix_bx_tn.asn -outfmt 14 -out @OUT@/o.xml
+of15_mix_bx_tn	-archive in/mix_bx_tn.asn -outfmt 15
+of16_mix_bx_tn	-archive in/mix_bx_tn.asn -outfmt 16
+of18_mix_bx_tn	-archive in/mix_bx_tn.asn -outfmt 18
+of5_sh_bx_d1	BL2SEQ_LEGACY=1 -archive in/sh_bx_d1.asn -outfmt 5
+of13_sh_bx_d1	BL2SEQ_LEGACY=1 -archive in/sh_bx_d1.asn -outfmt 13 -out @OUT@/o.json
+of14_sh_bx_d1	BL2SEQ_LEGACY=1 -archive in/sh_bx_d1.asn -outfmt 14 -out @OUT@/o.xml
+of15_sh_bx_d1	BL2SEQ_LEGACY=1 -archive in/sh_bx_d1.asn -outfmt 15
+of16_sh_bx_d1	BL2SEQ_LEGACY=1 -archive in/sh_bx_d1.asn -outfmt 16
+of18_sh_bx_d1	BL2SEQ_LEGACY=1 -archive in/sh_bx_d1.asn -outfmt 18
+of5_sh_tn_h1	BL2SEQ_LEGACY=1 -archive in/sh_tn_h1.asn -outfmt 5
+of13_sh_tn_h1	BL2SEQ_LEGACY=1 -archive in/sh_tn_h1.asn -outfmt 13 -out @OUT@/o.json
+of14_sh_tn_h1	BL2SEQ_LEGACY=1 -archive in/sh_tn_h1.asn -outfmt 14 -out @OUT@/o.xml
+of15_sh_tn_h1	BL2SEQ_LEGACY=1 -archive in/sh_tn_h1.asn -outfmt 15
+of16_sh_tn_h1	BL2SEQ_LEGACY=1 -archive in/sh_tn_h1.asn -outfmt 16
+of18_sh_tn_h1	BL2SEQ_LEGACY=1 -archive in/sh_tn_h1.asn -outfmt 18
+of5_sh_tx_d1f	BL2SEQ_LEGACY=1 -archive in/sh_tx_d1f.asn -outfmt 5
+of13_sh_tx_d1f	BL2SEQ_LEGACY=1 -archive in/sh_tx_d1f.asn -outfmt 13 -out @OUT@/o.json
+of14_sh_tx_d1f	BL2SEQ_LEGACY=1 -archive in/sh_tx_d1f.asn -outfmt 14 -out @OUT@/o.xml
+of15_sh_tx_d1f	BL2SEQ_LEGACY=1 -archive in/sh_tx_d1f.asn -outfmt 15
+of16_sh_tx_d1f	BL2SEQ_LEGACY=1 -archive in/sh_tx_d1f.asn -outfmt 16
+of18_sh_tx_d1f	BL2SEQ_LEGACY=1 -archive in/sh_tx_d1f.asn -outfmt 18
+of5_t5b_bx	BLASTDB=../seqdb/taxdb/good:../db_search/t5b -archive in/t5b_bx.asn -outfmt 5
+of13_t5b_bx	BLASTDB=../seqdb/taxdb/good:../db_search/t5b -archive in/t5b_bx.asn -outfmt 13 -out @OUT@/o
+of14_t5b_bx	BLASTDB=../seqdb/taxdb/good:../db_search/t5b -archive in/t5b_bx.asn -outfmt 14 -out @OUT@/o
+of15_t5b_bx	BLASTDB=../seqdb/taxdb/good:../db_search/t5b -archive in/t5b_bx.asn -outfmt 15
+of16_t5b_bx	BLASTDB=../seqdb/taxdb/good:../db_search/t5b -archive in/t5b_bx.asn -outfmt 16
+of18_t5b_bx	BLASTDB=../seqdb/taxdb/good:../db_search/t5b -archive in/t5b_bx.asn -outfmt 18
+of18_t5b_bx_html	BLASTDB=../seqdb/taxdb/good:../db_search/t5b -archive in/t5b_bx.asn -outfmt 18 -html
+of5_t5b_tn	BLASTDB=../seqdb/taxdb/good:../db_search/t5b -archive in/t5b_tn.asn -outfmt 5
+of13_t5b_tn	BLASTDB=../seqdb/taxdb/good:../db_search/t5b -archive in/t5b_tn.asn -outfmt 13 -out @OUT@/o
+of14_t5b_tn	BLASTDB=../seqdb/taxdb/good:../db_search/t5b -archive in/t5b_tn.asn -outfmt 14 -out @OUT@/o
+of15_t5b_tn	BLASTDB=../seqdb/taxdb/good:../db_search/t5b -archive in/t5b_tn.asn -outfmt 15
+of16_t5b_tn	BLASTDB=../seqdb/taxdb/good:../db_search/t5b -archive in/t5b_tn.asn -outfmt 16
+of18_t5b_tn	BLASTDB=../seqdb/taxdb/good:../db_search/t5b -archive in/t5b_tn.asn -outfmt 18
+of18_t5b_tn_html	BLASTDB=../seqdb/taxdb/good:../db_search/t5b -archive in/t5b_tn.asn -outfmt 18 -html
+of5_t5b_tx	BLASTDB=../seqdb/taxdb/good:../db_search/t5b -archive in/t5b_tx.asn -outfmt 5
+of13_t5b_tx	BLASTDB=../seqdb/taxdb/good:../db_search/t5b -archive in/t5b_tx.asn -outfmt 13 -out @OUT@/o
+of14_t5b_tx	BLASTDB=../seqdb/taxdb/good:../db_search/t5b -archive in/t5b_tx.asn -outfmt 14 -out @OUT@/o
+of15_t5b_tx	BLASTDB=../seqdb/taxdb/good:../db_search/t5b -archive in/t5b_tx.asn -outfmt 15
+of16_t5b_tx	BLASTDB=../seqdb/taxdb/good:../db_search/t5b -archive in/t5b_tx.asn -outfmt 16
+of18_t5b_tx	BLASTDB=../seqdb/taxdb/good:../db_search/t5b -archive in/t5b_tx.asn -outfmt 18
+of18_t5b_tx_html	BLASTDB=../seqdb/taxdb/good:../db_search/t5b -archive in/t5b_tx.asn -outfmt 18 -html
+of5_mix_bx_p	-archive in/mix_bx_p.asn -outfmt 5
+of15_mix_bx_p	-archive in/mix_bx_p.asn -outfmt 15
+of16_mix_bx_p	-archive in/mix_bx_p.asn -outfmt 16
+of18_mix_bx_p	-archive in/mix_bx_p.asn -outfmt 18
+of13_mix_bx_p	-archive in/mix_bx_p.asn -outfmt 13 -out @OUT@/o
+of14_mix_bx_p	-archive in/mix_bx_p.asn -outfmt 14 -out @OUT@/o
+of18_mix_p_bx	-archive in/mix_p_bx.asn -outfmt 18
+# Rows of5_bx_empty to of15_sh_tn_d1_pf0 (line RG item F3 PR 5c, review R-5c-1 H1/H2, agents 5C-7/5C-8 of ad-RG-F3-40/41, 2026-12-04): NCBI BLAST+ 2.17.0 blast_formatter, the official release build on the local machine, every run under unshare -rn with BLAST_USAGE_REPORT=false, twice identical. H1: translated HSPs of zero length at 5 and 13-16 (in/bx_empty.asn and in/bx_empty_subj.asn are NCBI blastx -outfmt 11 archives; bx_empty_q0, bx_empty_s0, bx_w0 their variants): NCBI reads each row range of an HSP before its letters and catches the empty-row failure (5: rc 0 with empty Iteration_hits; 13/14: rc 255 and empty files; 15/16: rc 0 without a report). H2: each translated HSP reads the length of both rows for its frames (sh_tx_qd1 at 5 and 13-16 with and without BL2SEQ_LEGACY=1, and with PRE_FETCH_SEQS_LIMIT=0; sh_tx_d1f and sh_tn_d1 with BL2SEQ_LEGACY=1 PRE_FETCH_SEQS_LIMIT=0 at 5 and 15).
+of5_bx_empty	-archive in/bx_empty.asn -outfmt 5
+of13_bx_empty	-archive in/bx_empty.asn -outfmt 13 -out @OUT@/o.json
+of14_bx_empty	-archive in/bx_empty.asn -outfmt 14 -out @OUT@/o.xml
+of15_bx_empty	-archive in/bx_empty.asn -outfmt 15
+of16_bx_empty	-archive in/bx_empty.asn -outfmt 16
+of5_bx_empty_subj	-archive in/bx_empty_subj.asn -outfmt 5
+of13_bx_empty_subj	-archive in/bx_empty_subj.asn -outfmt 13 -out @OUT@/o.json
+of14_bx_empty_subj	-archive in/bx_empty_subj.asn -outfmt 14 -out @OUT@/o.xml
+of15_bx_empty_subj	-archive in/bx_empty_subj.asn -outfmt 15
+of16_bx_empty_subj	-archive in/bx_empty_subj.asn -outfmt 16
+of5_bx_empty_q0	-archive in/bx_empty_q0.asn -outfmt 5
+of13_bx_empty_q0	-archive in/bx_empty_q0.asn -outfmt 13 -out @OUT@/o.json
+of14_bx_empty_q0	-archive in/bx_empty_q0.asn -outfmt 14 -out @OUT@/o.xml
+of15_bx_empty_q0	-archive in/bx_empty_q0.asn -outfmt 15
+of16_bx_empty_q0	-archive in/bx_empty_q0.asn -outfmt 16
+of5_bx_empty_s0	-archive in/bx_empty_s0.asn -outfmt 5
+of13_bx_empty_s0	-archive in/bx_empty_s0.asn -outfmt 13 -out @OUT@/o.json
+of14_bx_empty_s0	-archive in/bx_empty_s0.asn -outfmt 14 -out @OUT@/o.xml
+of15_bx_empty_s0	-archive in/bx_empty_s0.asn -outfmt 15
+of16_bx_empty_s0	-archive in/bx_empty_s0.asn -outfmt 16
+of5_bx_w0	-archive in/bx_w0.asn -outfmt 5
+of13_bx_w0	-archive in/bx_w0.asn -outfmt 13 -out @OUT@/o.json
+of14_bx_w0	-archive in/bx_w0.asn -outfmt 14 -out @OUT@/o.xml
+of15_bx_w0	-archive in/bx_w0.asn -outfmt 15
+of16_bx_w0	-archive in/bx_w0.asn -outfmt 16
+of5_sh_tx_qd1	BL2SEQ_LEGACY=1 -archive in/sh_tx_qd1.asn -outfmt 5
+of13_sh_tx_qd1	BL2SEQ_LEGACY=1 -archive in/sh_tx_qd1.asn -outfmt 13 -out @OUT@/o.json
+of14_sh_tx_qd1	BL2SEQ_LEGACY=1 -archive in/sh_tx_qd1.asn -outfmt 14 -out @OUT@/o.xml
+of15_sh_tx_qd1	BL2SEQ_LEGACY=1 -archive in/sh_tx_qd1.asn -outfmt 15
+of16_sh_tx_qd1	BL2SEQ_LEGACY=1 -archive in/sh_tx_qd1.asn -outfmt 16
+of5_sh_tx_qd1_nl	-archive in/sh_tx_qd1.asn -outfmt 5
+of13_sh_tx_qd1_nl	-archive in/sh_tx_qd1.asn -outfmt 13 -out @OUT@/o.json
+of14_sh_tx_qd1_nl	-archive in/sh_tx_qd1.asn -outfmt 14 -out @OUT@/o.xml
+of15_sh_tx_qd1_nl	-archive in/sh_tx_qd1.asn -outfmt 15
+of16_sh_tx_qd1_nl	-archive in/sh_tx_qd1.asn -outfmt 16
+of5_sh_tx_qd1_pf0	BL2SEQ_LEGACY=1 PRE_FETCH_SEQS_LIMIT=0 -archive in/sh_tx_qd1.asn -outfmt 5
+of15_sh_tx_qd1_pf0	BL2SEQ_LEGACY=1 PRE_FETCH_SEQS_LIMIT=0 -archive in/sh_tx_qd1.asn -outfmt 15
+of5_sh_tx_d1f_pf0	BL2SEQ_LEGACY=1 PRE_FETCH_SEQS_LIMIT=0 -archive in/sh_tx_d1f.asn -outfmt 5
+of15_sh_tx_d1f_pf0	BL2SEQ_LEGACY=1 PRE_FETCH_SEQS_LIMIT=0 -archive in/sh_tx_d1f.asn -outfmt 15
+of5_sh_tn_d1_pf0	BL2SEQ_LEGACY=1 PRE_FETCH_SEQS_LIMIT=0 -archive in/sh_tn_d1.asn -outfmt 5
+of15_sh_tn_d1_pf0	BL2SEQ_LEGACY=1 PRE_FETCH_SEQS_LIMIT=0 -archive in/sh_tn_d1.asn -outfmt 15
+# Rows of5_sw_rtn_p to of18_z_bx_w (line RG item F3 PR 5c, review R-5c-2 L-N1 and D41-4, agent 5C-9 of ad-RG-F3-41, 2026-12-04): NCBI BLAST+ 2.17.0 blast_formatter, the official release build on the local machine, every run under unshare -rn with BLAST_USAGE_REPORT=false, twice identical (F3/tmp/5c/tools/probe5c.py, freeze5c.py). New archives of the official 2.17.0 search programs (local, unshare -rn, -outfmt 11): in/sw_rtn_p.asn, in/sw_rtn_m.asn and in/sw_rtn_pm.asn = rpstblastn -query ../fasta/rps/nest_p.fna, nest_m.fna and nest_pm.fna -db in/rps/rps_mini -use_sw_tback (a full copy of rps_mini with its .aux, .loo, .rps and .freq under that path): HSPs whose profile row starts with a gap, where NCBI reads the row ranges of each HSP before its letters and catches the inconsistent row ids as it catches an empty row (5: rc 0 with empty Iteration_hits; 13/14: rc 255; 15/16: rc 0 without a report; also with PRE_FETCH_SEQS_LIMIT=0). in/z_bx_w.asn = blastx -query ../fasta/outfmt0/x2g_s1w_q.fna -subject ../fasta/outfmt0/x2g_s1o_s.faa -ungapped -window_size 0 -comp_based_stats 0 -seg no -word_size 3 -threshold 3 -evalue 1e5, whose query row starts at 4294967294: rows at 0, 6, 7 and 18; at 5 and 13 to 16 LOSAT refuses the Std-seg interval that starts past 2^31 - 1 (exit status 1), where NCBI BLAST+ stops with an error of its own on the segment lengths (a failure-form difference, Owner 2026-12-04 Q-RGCUT=A).
+of5_sw_rtn_p	-archive in/sw_rtn_p.asn -outfmt 5
+of13_sw_rtn_p	-archive in/sw_rtn_p.asn -outfmt 13 -out @OUT@/o.json
+of14_sw_rtn_p	-archive in/sw_rtn_p.asn -outfmt 14 -out @OUT@/o.xml
+of15_sw_rtn_p	-archive in/sw_rtn_p.asn -outfmt 15
+of16_sw_rtn_p	-archive in/sw_rtn_p.asn -outfmt 16
+of18_sw_rtn_p	-archive in/sw_rtn_p.asn -outfmt 18
+of5_sw_rtn_m	-archive in/sw_rtn_m.asn -outfmt 5
+of13_sw_rtn_m	-archive in/sw_rtn_m.asn -outfmt 13 -out @OUT@/o.json
+of14_sw_rtn_m	-archive in/sw_rtn_m.asn -outfmt 14 -out @OUT@/o.xml
+of15_sw_rtn_m	-archive in/sw_rtn_m.asn -outfmt 15
+of16_sw_rtn_m	-archive in/sw_rtn_m.asn -outfmt 16
+of18_sw_rtn_m	-archive in/sw_rtn_m.asn -outfmt 18
+of5_sw_rtn_pm	-archive in/sw_rtn_pm.asn -outfmt 5
+of13_sw_rtn_pm	-archive in/sw_rtn_pm.asn -outfmt 13 -out @OUT@/o.json
+of14_sw_rtn_pm	-archive in/sw_rtn_pm.asn -outfmt 14 -out @OUT@/o.xml
+of15_sw_rtn_pm	-archive in/sw_rtn_pm.asn -outfmt 15
+of16_sw_rtn_pm	-archive in/sw_rtn_pm.asn -outfmt 16
+of18_sw_rtn_pm	-archive in/sw_rtn_pm.asn -outfmt 18
+of5_sw_rtn_p_pf0	PRE_FETCH_SEQS_LIMIT=0 -archive in/sw_rtn_p.asn -outfmt 5
+of15_sw_rtn_m_pf0	PRE_FETCH_SEQS_LIMIT=0 -archive in/sw_rtn_m.asn -outfmt 15
+of0_z_bx_w	-archive in/z_bx_w.asn
+of6_z_bx_w	-archive in/z_bx_w.asn -outfmt 6
+of7_z_bx_w	-archive in/z_bx_w.asn -outfmt 7
+of18_z_bx_w	-archive in/z_bx_w.asn -outfmt 18
 # Rows from s7own_0 on (line DBID item s7wk S1, 2026-12-04): NCBI BLAST+ 2.17.0 blast_formatter (the conda build on the local machine), every NCBI run twice identical under unshare -rn. in/s7own.asn: two -subject Bioseqs whose ids match (gb||LOCUSZ one, emb||LOCUSZ two; CSeq_id::Match), each holding the half of the query the other lacks (no HSPs overlap), so NCBI joins their Seq-aligns in one hit and shows each HSP with its own Bioseq's letters (outfmt 1 and 2 rows, identities). The archive is NCBI's own (blastp -query qz -subject -parse_deflines -evalue 1e-10 -outfmt 11, by blastdb-ids-20261021/R/ad63/s7wk/i9d/no) with its second subject Bioseq replaced by the emb||LOCUSZ record as read: NCBI's search writes the first Bioseq there again (its scope finds gb||LOCUSZ for emb||LOCUSZ), which LOSAT's search refuses.
 s7own_0	-archive in/s7own.asn
 s7own_1	-archive in/s7own.asn -outfmt 1

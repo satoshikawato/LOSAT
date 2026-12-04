@@ -453,7 +453,8 @@ BLAST+.
    those of makeprofiledb) or of the run's posts to the file of `-logfile`. A run that ends with
    another exit status keeps it, and a closed pipe ends as above (exit status 0). Not yet so:
    makeblastdb's log (`-logfile`, standard output), makembindex's outputs, blastdbcheck's log,
-   makeprofiledb's own log and standard output, which end as NCBI's (line RG-T items W2b, W2e).
+   makeprofiledb's own log and standard output, and blastdbcmd's `-metadata` (below), which end as
+   NCBI's (line RG-T items W2b, W2e).
    blastdbcmd's `-metadata` is not refused since version 1.28: its serial stream, its buffer
    and the stream under it (the `-out` file's `ofstream`, or `cout`) are NCBI's, so a failed write gives
    NCBI's lines, file bytes and exit status (6 when the flush of the part of the document that the buffers

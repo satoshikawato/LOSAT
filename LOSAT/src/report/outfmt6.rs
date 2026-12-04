@@ -322,6 +322,7 @@ fn write_nan<W: Write + ?Sized>(writer: &mut W, value: f64, width: usize) -> io:
     write!(writer, "{text:>width$}")
 }
 
+// NCBI reference (598d8ae6): c++/include/objtools/align_format/tabular.hpp:417-441
 /// One insertion of NCBI's (`ReportWrite::insertion`) of the text that `write` formats, however
 /// many writes it makes: NCBI formats a number (`num_put`) or a score string (`GetScoreString`,
 /// `NStr::DoubleToString`) whole before it inserts it, where Rust's formatting writes a float or a

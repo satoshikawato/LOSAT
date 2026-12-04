@@ -1220,4 +1220,57 @@ fn write_lines_matches_per_line_ncbi_buffer_boundaries() {
     let mut unbounded = UnboundedRoom(Vec::new());
     write_lines(&mut unbounded, b"line1\nline2\n").unwrap();
     assert_eq!(unbounded.0, b"line1\nline2\n");
+
+    // The room path at its edges: the stream's buffer filled so that each line of a short block
+    // (an empty line, a line without its `"\n"`, the empty block) ends before, exactly at and
+    // past the room of 8,191 bytes (`write_lines` pushes whole lines below the room only).
+    let mut block = Vec::new();
+    for len in [37usize, 0, 61, 1, 44] {
+        block.extend(std::iter::repeat_n(b'q', len));
+        block.push(b'\n');
+    }
+    let blocks: [&[u8]; 3] = [&block, &block[..block.len() - 1], b""];
+    for stdio in [
+        NcbiStdio::File,
+        NcbiStdio::Cout {
+            block: 4096,
+            lines: false,
+        },
+    ] {
+        for payload in blocks {
+            let edge = 8191 - payload.len();
+            for fill in (0..3)
+                .chain(edge - 3..=8195)
+                .chain(4094 - payload.len()..4099)
+            {
+                let log_ref = Log::default();
+                let mut r_ref = ReportStream::for_stdio_test(Box::new(log_ref.clone()), stdio);
+                r_ref.insertion(&vec![b'f'; fill]).unwrap();
+                for line in payload.split_inclusive(|&b| b == b'\n') {
+                    match line.strip_suffix(b"\n") {
+                        Some(text) => {
+                            r_ref.insertion(text).unwrap();
+                            r_ref.put(b'\n').unwrap();
+                        }
+                        None => r_ref.insertion(line).unwrap(),
+                    }
+                }
+                drop(r_ref);
+                let log_opt = Log::default();
+                let mut os = NcbiOstream::report(ReportStream::for_stdio_test(
+                    Box::new(log_opt.clone()),
+                    stdio,
+                ));
+                os.insertion(&vec![b'f'; fill]).unwrap();
+                write_lines(&mut os, payload).unwrap();
+                drop(os);
+                assert_eq!(
+                    *log_opt.0.lock().unwrap(),
+                    *log_ref.0.lock().unwrap(),
+                    "{stdio:?} fill {fill} payload {}",
+                    payload.len()
+                );
+            }
+        }
+    }
 }

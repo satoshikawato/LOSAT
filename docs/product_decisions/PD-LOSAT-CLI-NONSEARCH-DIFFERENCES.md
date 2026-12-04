@@ -130,11 +130,12 @@
   standing instruction; blast_formatter's cost above dev accepted by the Owner, 2026-12-01 16:36
   JST, verbatim 「推奨通り」 to line RG's question Q-T8e-P4b, option A (task-clock +1.41 % with
   outfmt 8 and +2.19 % with outfmt 11); numbered after line RG-F3 item TAG-A's 1.44, first 1.40);
-  1.46 2026-12-02 (exception 5: the pairwise reports of outfmt 0 to 4 and `-html`, the tabular
-  reports of outfmt 6, 7 and 10, and SAM of outfmt 17, of the search programs and blast_formatter,
-  insert each string, number and character as NCBI's formatters insert them so a buffer that fills
-  inside a line writes where NCBI's does; line RG item T8g; Owner-delegated, the same standing
-  instruction; numbered after line RG item T8e's 1.45)
+  1.46 2026-12-02 (exception 5: in a `-out` file, the pairwise reports of outfmt 0 to 4 and
+  `-html`, the tabular reports of outfmt 6, 7 and 10 (any fields) and SAM of outfmt 17, of the
+  search programs and blast_formatter, insert each string, number and character as NCBI's
+  formatters insert them, so a file buffer that fills inside a line writes where NCBI's does;
+  line RG item T8g; Owner-delegated, the same standing instruction; numbered after line RG item
+  T8e's 1.45)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++ (E2g), on the items
   that the BLASTN inventory (`docs/evidence/losat_web_e2g/INVENTORY.tsv`, moved to a release
   asset on 2026-10-23: [ARCHIVED.md](../evidence/losat_web_e2g/ARCHIVED.md); actions `S08` and
@@ -233,21 +234,22 @@ BLAST+.
    reported (exit code 0), as NCBI does not report a failed device there.
    The timing of version 1.2, as it happens since version 1.45 (line RG item T8e): a write to the
    pipe fails only when it comes after the reader has closed, in LOSAT as in NCBI, and LOSAT makes
-   each of NCBI's writes of the report where NCBI's stream makes it, as one write of the same
-   bytes, in every format (standard output's buffer of `st_blksize` bytes, 4,096 on a pipe,
-   written when it fills and at each flush; an object of outfmt 8, 9, 11, 12, 15 and 16, which
-   NCBI's object stream inserts in pieces of at most 4,096 bytes, is written a block at a time on
-   standard output, as NCBI's pieces write it). In a `-out` file (NCBI's file buffer of 8,191
-   bytes) the archive of outfmt 11, the Seq-align documents of outfmt 8, 9 and 12, the report of
-   outfmt 15 and 16 and each side file of outfmt 13 and 14 are inserted piece by piece as NCBI's
-   object stream inserts them, and the pairwise reports of outfmt 0 to 4 (HTML too), the tabular
-   reports of outfmt 6, 7 and 10 and SAM (outfmt 17), also blast_formatter's, are inserted as
-   NCBI's formatters insert them, each string, number and character that NCBI inserts one insertion
-   of the stream (a tabular row field by field with its delimiters and its line feed, SAM's header
-   tag by tag), so that a buffer that fills inside a line writes where NCBI's does (the writes
-   around LOSAT's own program and version words differ from NCBI's by the length of those words;
-   line RG item T8g). So the first write that meets the closed pipe is the one that ends NCBI's
-   run, and LOSAT ends there as
+   each of NCBI's writes of the report to standard output where NCBI's stream makes it, as one
+   write of the same bytes, in every format (standard output's buffer of `st_blksize` bytes, 4,096
+   on a pipe, written when it fills and at each flush; an object of outfmt 8, 9, 11, 12, 15 and
+   16, which NCBI's object stream inserts in pieces of at most 4,096 bytes, is written a block at
+   a time, as NCBI's pieces write it). In a `-out` file (NCBI's file buffer of 8,191 bytes) the
+   same holds for outfmt 0 to 12 (outfmt 0 to 4 with `-html` too), 15, 16 and 17 and for each side
+   file of outfmt 13 and 14, of the search programs and of blast_formatter: the archive of outfmt
+   11, the Seq-align documents of outfmt 8, 9 and 12, the report of outfmt 5, 15 and 16 and each
+   side file of outfmt 13 and 14 are inserted piece by piece as NCBI's object stream inserts them,
+   and the pairwise reports of outfmt 0 to 4 and `-html`, the tabular reports of outfmt 6, 7 and
+   10 (any fields) and SAM (outfmt 17) as NCBI's formatters insert them, each string, number and
+   character that NCBI inserts one insertion of the stream (a tabular row field by field with its
+   delimiters and its line feed, SAM's header tag by tag; line RG item T8g), so that the file's
+   buffer writes where NCBI's does (the writes around LOSAT's own program and version words differ
+   from NCBI's by the length of those words). So the first write that meets the closed pipe is
+   the one that ends NCBI's run, and LOSAT ends there as
    described above. A report whose writes all land before the reader closes ends with code 0 in
    LOSAT as in NCBI.
    When the reader closes while the run goes on, which write comes first after the close depends

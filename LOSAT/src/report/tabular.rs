@@ -2987,8 +2987,9 @@ fn push_all_ids(out: &mut CutBuffer, field: TabularField, subject: &TabularSubje
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:534-567
 /// The ids of `push_all_ids`, one by one (`m_SubjectIds`, which a row whose lookup fails keeps,
-/// `TabularRows`).
+/// `TabularRows`): one id list per definition line, or the subject's own ids when it has none.
 fn all_ids_list(field: TabularField, subject: &TabularSubject<'_>) -> Vec<Vec<u8>> {
     if subject.all_ids.is_empty() {
         let mut id = Vec::new();
@@ -3010,6 +3011,7 @@ fn all_ids_list(field: TabularField, subject: &TabularSubject<'_>) -> Vec<Vec<u8
         .collect()
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:224-264
 /// The ids `list` of a list field: each id and each `;` between them one insertion of NCBI's (no
 /// insertion of an empty list).
 fn insert_ids(out: &mut CutBuffer, list: &[Vec<u8>]) {
@@ -3112,10 +3114,14 @@ impl<'a> RowNames<'a> {
     }
 }
 
+/// An integer that `push_num` writes: its magnitude and its sign. A LOSAT helper, no NCBI
+/// counterpart: it feeds `utils::decimal::decimal_digits` the operands that NCBI inserts as
+/// integers (`num_put`).
 trait DecimalInt {
     fn decimal_parts(self) -> (u64, bool);
 }
 
+/// `DecimalInt` for the unsigned and the signed integer types of the tabular fields.
 macro_rules! impl_decimal_int {
     ($($u:ty),* ; $($s:ty),*) => {
         $(impl DecimalInt for $u {
@@ -3135,6 +3141,8 @@ macro_rules! impl_decimal_int {
 
 impl_decimal_int!(u32, u64, usize; i32, i64);
 
+/// Appends `value` in decimal (the bytes of NCBI's `m_Ostream << n`, `num_put`). A LOSAT helper,
+/// no NCBI counterpart.
 #[inline]
 fn push_num(out: &mut Vec<u8>, value: impl DecimalInt) {
     let (magnitude, negative) = value.decimal_parts();

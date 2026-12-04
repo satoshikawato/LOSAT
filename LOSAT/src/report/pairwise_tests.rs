@@ -2089,9 +2089,9 @@ fn write_hsp_identities_shows_positives_for_rpstblastn_and_psitblastn() {
         ..PairwiseConfig::default()
     };
     {
-            let (info, strands, frames) = hsp_identity_parts(&hit, &config);
-            insert_identity_info_to(&mut out, &info, strands, frames).unwrap();
-        }
+        let (info, strands, frames) = hsp_identity_parts(&hit, &config);
+        insert_identity_info_to(&mut out, &info, strands, frames).unwrap();
+    }
     let text = String::from_utf8(out).unwrap();
     assert!(
         !text.contains("Positives"),
@@ -2101,4 +2101,136 @@ fn write_hsp_identities_shows_positives_for_rpstblastn_and_psitblastn() {
         text.contains("Strand=Plus/Plus"),
         "blastn missing Strand: {text:?}"
     );
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3593-3606
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:304-336
+/// An HSP's header written by `insert_score_and_identity` (the stream's room path: the bytes
+/// appended to NCBI's buffer where the whole header fits, else each insertion through the locked
+/// stream) makes the same device writes as each of its insertions given to the stream one by one
+/// (`WriteInsertSink`), for every field shape (no, zero and positive `sum_n`, a method, strands,
+/// one, two and negative frames, the largest counts) with the stream's buffer filled so that the
+/// header ends before, at and past the 8,191 bytes of its room, in a file and on standard output.
+#[test]
+fn score_and_identity_room_path_matches_each_insertion() {
+    use crate::cli::NcbiStdio;
+    use crate::report::ostream::ReportStream;
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Clone, Default)]
+    struct Log(Arc<Mutex<Vec<Vec<u8>>>>);
+    impl std::io::Write for Log {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().push(buf.to_vec());
+            Ok(buf.len())
+        }
+        fn write_vectored(&mut self, bufs: &[std::io::IoSlice<'_>]) -> std::io::Result<usize> {
+            let all: Vec<u8> = bufs.iter().flat_map(|b| b.iter().copied()).collect();
+            let n = all.len();
+            self.0.lock().unwrap().push(all);
+            Ok(n)
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    type Shape<'a> = (
+        ScoreLine<'a>,
+        IdentityInfo,
+        Option<(&'a str, &'a str)>,
+        Option<(i32, Option<i32>)>,
+    );
+    let info = |identities, columns, positives| IdentityInfo {
+        identities,
+        columns,
+        identity_percent: 99,
+        positives,
+        gaps: identities,
+        gap_percent: 0,
+    };
+    let score = |bits, raw_score, sum_n, evalue, method| ScoreLine {
+        bits,
+        raw_score,
+        sum_n,
+        evalue,
+        method,
+    };
+    let method = ", Method: Compositional matrix adjust.";
+    let shapes: Vec<Shape<'_>> = vec![
+        (score("", 0, None, "", ""), info(0, 0, None), None, None),
+        (
+            score("1234.5", 678, Some(0), "1e-180", ""),
+            info(10, 12, Some((11, 92))),
+            None,
+            None,
+        ),
+        (
+            score("56.2", -7, Some(3), "0.002", method),
+            info(30, 31, Some((30, 97))),
+            None,
+            Some((-3, None)),
+        ),
+        (
+            score("40.1", i32::MIN, Some(-2), "4e-05", ""),
+            info(25, 40, None),
+            Some(("Plus", "Minus")),
+            None,
+        ),
+        (
+            score("99999", i32::MAX, Some(i32::MAX), "0.0", method),
+            info(usize::MAX, usize::MAX, Some((usize::MAX, 100))),
+            None,
+            Some((2, Some(-1))),
+        ),
+        (
+            score("17.3", 35, None, "8.1", ""),
+            info(5, 9, Some((6, 67))),
+            None,
+            Some((1, Some(3))),
+        ),
+    ];
+    for stdio in [
+        NcbiStdio::File,
+        NcbiStdio::Cout {
+            block: 4096,
+            lines: false,
+        },
+        NcbiStdio::Cout {
+            block: 1024,
+            lines: true,
+        },
+    ] {
+        for (score, info, strands, frames) in &shapes {
+            let mut header = Vec::new();
+            insert_score_line_to(&mut header, score).unwrap();
+            insert_identity_info_to(&mut header, info, *strands, *frames).unwrap();
+            let edge = 8191 - header.len();
+            for fill in (0..3)
+                .chain(edge - 3..=edge + 3)
+                .chain(4093 - header.len()..4099)
+            {
+                let run = |direct: bool| {
+                    let log = Log::default();
+                    let mut stream = ReportStream::for_stdio_test(Box::new(log.clone()), stdio);
+                    stream.insertion(&vec![b'x'; fill]).unwrap();
+                    if direct {
+                        insert_score_and_identity(&mut stream, score, info, *strands, *frames)
+                            .unwrap();
+                    } else {
+                        let mut sink = WriteInsertSink(&mut stream);
+                        insert_score_line_to(&mut sink, score).unwrap();
+                        insert_identity_info_to(&mut sink, info, *strands, *frames).unwrap();
+                    }
+                    stream.insertion(b"tail").unwrap();
+                    drop(stream);
+                    Arc::try_unwrap(log.0).unwrap().into_inner().unwrap()
+                };
+                let (direct, each) = (run(true), run(false));
+                assert_eq!(direct, each, "{stdio:?} fill {fill} header {header:?}");
+                let bytes: Vec<u8> = direct.concat();
+                assert_eq!(&bytes[fill..bytes.len() - 4], &header[..], "fill {fill}");
+            }
+        }
+    }
 }

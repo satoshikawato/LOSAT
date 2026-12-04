@@ -286,7 +286,7 @@ fn write_phi_footer<W: ReportWrite>(
     match footer {
         PhiFooter::Searched => sections.foot(writer, q_idx),
         PhiFooter::NoLetters => RoundSections::invalid_foot(writer),
-        PhiFooter::NoStatistics => write_tblastn_unsearched_query_footer_spacing(writer, false),
+        PhiFooter::NoStatistics => write_tblastn_unsearched_query_footer_spacing(writer),
     }
 }
 

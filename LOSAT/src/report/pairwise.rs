@@ -1989,6 +1989,8 @@ trait InsertSink {
     fn insert_part(&mut self, bytes: &[u8]) -> io::Result<()>;
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:304-336
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3593-3606
 /// The bytes that NCBI's buffer takes without a write (`StreamInserter::push_within_room`): each
 /// insertion appended to them, which is what the stream does with an insertion below its room.
 impl InsertSink for Vec<u8> {
@@ -1999,6 +2001,9 @@ impl InsertSink for Vec<u8> {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:304-336
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3593-3606
+/// The report's locked stream: each part one insertion (`StreamInserter::insert`).
 impl InsertSink for crate::report::ostream::StreamInserter<'_> {
     #[inline(always)]
     fn insert_part(&mut self, part: &[u8]) -> io::Result<()> {
@@ -2006,6 +2011,8 @@ impl InsertSink for crate::report::ostream::StreamInserter<'_> {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:304-336
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3593-3606
 /// The report's stream as an `InsertSink`: each part one `ReportWrite::insertion`.
 struct WriteInsertSink<'a, W: ReportWrite + ?Sized>(&'a mut W);
 
@@ -2053,7 +2060,9 @@ fn insert_score_line_to<S: InsertSink + ?Sized>(
     sink.insert_part(b"\n")
 }
 
-/// The counts of an HSP's identities line (`insert_identity_info_to`).
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:304-336
+/// The counts of an HSP's identities line (`s_DisplayIdentityInfo`'s `match`, `aln_stop + 1`,
+/// `identity`, `positive + match`, `gap` and their percents; `insert_identity_info_to`).
 struct IdentityInfo {
     identities: usize,
     columns: usize,
@@ -2064,6 +2073,9 @@ struct IdentityInfo {
     gap_percent: usize,
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:310-317,3597
+/// One integer's insertion (`out << n`, a count of `s_DisplayIdentityInfo` or `sum_n`): its
+/// decimal digits, one insertion.
 #[inline(always)]
 fn insert_u64<S: InsertSink + ?Sized>(
     sink: &mut S,
@@ -2073,6 +2085,10 @@ fn insert_u64<S: InsertSink + ?Sized>(
     sink.insert_part(crate::utils::decimal::decimal_digits(value, false, digits))
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3594
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:322-331
+/// One signed integer's insertion (`out << n`: the raw score, a frame): its sign and decimal
+/// digits, one insertion.
 #[inline(always)]
 fn insert_i32<S: InsertSink + ?Sized>(
     sink: &mut S,
@@ -2086,6 +2102,9 @@ fn insert_i32<S: InsertSink + ?Sized>(
     ))
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:310-317
+/// One ratio of the identities line: `label`, the count, `/`, the columns, ` (`, the percent,
+/// `%`, `)`, each its own insertion.
 #[inline(always)]
 fn insert_ratio<S: InsertSink + ?Sized>(
     sink: &mut S,
@@ -2563,33 +2582,10 @@ thread_local! {
 /// The labels of an HSP's rows in outfmt 0 (`eShowBlastStyleId`, `x_FillSeqid`).
 const ROW_LABELS: [&str; 2] = ["Query", "Sbjct"];
 
-/// Writes an HSP's rows in outfmt 0, `line_length` columns a line: each line's query row, the
-/// middle line, the subject row and a blank line. The rows' coordinates come from the HSP's
-/// `CAlnVec` (`query_anchored::HspAlnVec`) of its Seq-align's segments, which `segments_of` makes
-/// (the producer of the program, `report::serial::seqalign`, as the query-anchored reports'
-/// `section_hsps`), of row widths `widths` (`HspStrands::no_widths`: none); `letters` are the rows'
-/// letters (NCBI's row strings: an end gap is the end character, a space; a mask's letters in
-/// lower case), a line of a row written through `x_OutputSeq` (`query_anchored::write_output_seq`):
-/// under `-html` with the row's masks of `masks` (`HtmlRowMasks`), each in NCBI's span, else as
-/// the letters are (`masks` is `None`), and `write_middle(writer, columns)` writes the middle
-/// line's. `width` is the width
-/// of the coordinates (`maxStartLen`, `coordinate_width`).
-///
-/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1435-1438,1452-1453
-/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1486-1497
-/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1538-1543,1550-1551
-/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1781-1783
-/// The lines are those of the HSP's Dense-seg (`GetAlnStop`), whose columns the rows' letters
-/// are: a difference is an internal error. An HSP of length 0 (BLASTX's empty rows) has none
-/// (`aln_stop` cast to `int` is -1). `prev_stop` starts at 0 (`vector<int>`).
-///
-/// `decoration` adds the query's feature (`RowDecoration`; `PlainRows`: none): its row above the
-/// query row of each line that meets it, and the labels' width (`maxIdLen`) of its id.
-///
-/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1365-1373
-/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1518-1521
-/// Formats one alignment block (query row, middle line, subject row, trailing newline) into `out`
-/// for `write_hsp_rows`.
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1477-1552
+/// Formats one alignment block of `write_hsp_rows` (`x_DisplayRowDataSet`: the query row, the
+/// middle line, the subject row and the block's closing `"\n"`, made in a string stream) into
+/// `out`, which `write_hsp_rows` inserts as one string (`out << rowdata`, showalign.cpp:1468).
 #[inline]
 #[allow(clippy::too_many_arguments)]
 fn format_hsp_row_block<D: RowDecoration>(
@@ -2650,6 +2646,31 @@ fn format_hsp_row_block<D: RowDecoration>(
     Ok(())
 }
 
+/// Writes an HSP's rows in outfmt 0, `line_length` columns a line: each line's query row, the
+/// middle line, the subject row and a blank line. The rows' coordinates come from the HSP's
+/// `CAlnVec` (`query_anchored::HspAlnVec`) of its Seq-align's segments, which `segments_of` makes
+/// (the producer of the program, `report::serial::seqalign`, as the query-anchored reports'
+/// `section_hsps`), of row widths `widths` (`HspStrands::no_widths`: none); `letters` are the rows'
+/// letters (NCBI's row strings: an end gap is the end character, a space; a mask's letters in
+/// lower case), a line of a row written through `x_OutputSeq` (`query_anchored::write_output_seq`):
+/// under `-html` with the row's masks of `masks` (`HtmlRowMasks`), each in NCBI's span, else as
+/// the letters are (`masks` is `None`), and `write_middle(writer, columns)` writes the middle
+/// line's. `width` is the width
+/// of the coordinates (`maxStartLen`, `coordinate_width`).
+///
+/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1435-1438,1452-1453
+/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1486-1497
+/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1538-1543,1550-1551
+/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1781-1783
+/// The lines are those of the HSP's Dense-seg (`GetAlnStop`), whose columns the rows' letters
+/// are: a difference is an internal error. An HSP of length 0 (BLASTX's empty rows) has none
+/// (`aln_stop` cast to `int` is -1). `prev_stop` starts at 0 (`vector<int>`).
+///
+/// `decoration` adds the query's feature (`RowDecoration`; `PlainRows`: none): its row above the
+/// query row of each line that meets it, and the labels' width (`maxIdLen`) of its id.
+///
+/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1365-1373
+/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1518-1521
 #[allow(clippy::too_many_arguments)]
 fn write_hsp_rows<W: ReportWrite, D: RowDecoration>(
     writer: &mut W,
@@ -3837,22 +3858,16 @@ fn write_no_hits_found<W: ReportWrite + ?Sized>(writer: &mut W) -> io::Result<()
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:451-478 and
 // c++/src/objtools/align_format/align_format_util.cpp:581-613:
 // PrintKAParameters emits both -1 Karlin blocks with no Gumbel columns.
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:477-478
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1491-1491
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:476-478
 fn write_tblastn_unsearched_query_footer_spacing<W: crate::report::ostream::ReportWrite>(
     writer: &mut W,
-    trailing: bool,
 ) -> io::Result<()> {
     // `x_PrintOneQueryFooter`'s first `NcbiEndl` flushes the stream.
     crate::report::ostream::ncbi_endl(writer)?;
     write_ka_block(writer, false, false, &[-1.0; 3])?;
     writer.insertion(b"\n")?;
     write_ka_block(writer, true, false, &[-1.0; 3])?;
-    write_search_space_line(writer, 0)?;
-    if trailing {
-        write_query_gap(writer)?;
-    }
-    Ok(())
+    write_search_space_line(writer, 0)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2266-2268
@@ -4708,7 +4723,7 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
             // so only the blank lines and the zero search space are written
             // (blast_format.cpp:445-477), as TBLASTN does.
             if query.batch_skipped {
-                write_tblastn_unsearched_query_footer_spacing(writer, false)?;
+                write_tblastn_unsearched_query_footer_spacing(writer)?;
             } else if !query.valid {
                 write_invalid_query_footer(writer)?;
             } else {
@@ -4720,7 +4735,6 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
                         report.gumbel,
                         report.gapped,
                     ),
-                    false,
                 )?;
             }
             return Ok(());
@@ -4851,7 +4865,6 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
                 self.report.gumbel,
                 self.report.gapped,
             ),
-            false,
         )
     }
 }
@@ -5754,13 +5767,10 @@ impl Ancillary {
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:444-478
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:585-619
 /// `x_PrintOneQueryFooter` of `ancillary`: the first `NcbiEndl` (a flush), each block present
-/// (`PrintKAParameters`, with the Gumbel block's columns where it has one), the search space,
-/// and the two blank lines that follow it (the next query's preamble or the epilog) when
-/// `trailing`.
+/// (`PrintKAParameters`, with the Gumbel block's columns where it has one), and the search space.
 fn write_query_footer<W: crate::report::ostream::ReportWrite>(
     writer: &mut W,
     ancillary: &Ancillary,
-    trailing: bool,
 ) -> io::Result<()> {
     crate::report::ostream::ncbi_endl(writer)?;
     let gumbel = ancillary.gumbel;
@@ -5779,27 +5789,15 @@ fn write_query_footer<W: crate::report::ostream::ReportWrite>(
         }
         write_ka_block(writer, true, gumbel.is_some(), &values)?;
     }
-    write_search_space_line(writer, ancillary.search_space)?;
-    if trailing {
-        write_query_gap(writer)?;
-    }
-    Ok(())
+    write_search_space_line(writer, ancillary.search_space)
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:477-478
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:476-478
 /// The footer's last line: `"\n"`, `Effective search space used: `, the space, `"\n"`.
 fn write_search_space_line<W: ReportWrite + ?Sized>(writer: &mut W, space: i64) -> io::Result<()> {
     writer.end_insertion()?;
     writer.insertion(b"\n")?;
     crate::report::ostream::insert_each(writer, &[&"Effective search space used: ", &space, &"\n"])
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1491, 2249
-/// The two blank lines after a query's footer, one insertion (`"\n\n"` of the next query's
-/// preamble or of the epilog).
-fn write_query_gap<W: ReportWrite + ?Sized>(writer: &mut W) -> io::Result<()> {
-    writer.end_insertion()?;
-    writer.insertion(b"\n\n")
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:445-478
@@ -6034,12 +6032,11 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
                 return Ok(());
             }
             if report.unsearched.get(q_idx).copied().unwrap_or(false) {
-                write_tblastn_unsearched_query_footer_spacing(writer, false)?;
+                write_tblastn_unsearched_query_footer_spacing(writer)?;
             } else {
                 write_query_footer(
                     writer,
                     &query.footer(report.ancillary.as_deref(), report.gapped),
-                    false,
                 )?;
             }
             return Ok(());
@@ -6239,7 +6236,6 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
         write_query_footer(
             writer,
             &query.footer(self.report.ancillary.as_deref(), self.report.gapped),
-            false,
         )
     }
 }
@@ -6806,9 +6802,9 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
         let Some(group) = group else {
             write_no_hits_found(writer)?;
             if report.unsearched.get(q_idx).copied().unwrap_or(false) {
-                write_tblastn_unsearched_query_footer_spacing(writer, false)?;
+                write_tblastn_unsearched_query_footer_spacing(writer)?;
             } else {
-                write_query_footer(writer, &query.ancillary, false)?;
+                write_query_footer(writer, &query.ancillary)?;
             }
             return Ok(());
         };
@@ -6951,7 +6947,7 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
         writer: &mut W,
         q_idx: usize,
     ) -> io::Result<()> {
-        write_query_footer(writer, &self.queries[q_idx].ancillary, false)
+        write_query_footer(writer, &self.queries[q_idx].ancillary)
     }
 }
 
@@ -7163,7 +7159,7 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
             // The all-invalid batch uses -1 sentinel blocks. An invalid query
             // within a searched batch has null blocks (blast_results.cpp:82-103).
             if self.query_batch_skipped[q_idx] {
-                write_tblastn_unsearched_query_footer_spacing(writer, false)?;
+                write_tblastn_unsearched_query_footer_spacing(writer)?;
             } else if !self.query_validity[q_idx] {
                 write_invalid_query_footer(writer)?;
             } else {
@@ -8024,7 +8020,7 @@ fn write_translated_query_footer(
     gapped: bool,
 ) -> io::Result<()> {
     if query.batch_skipped {
-        return write_tblastn_unsearched_query_footer_spacing(writer, false);
+        return write_tblastn_unsearched_query_footer_spacing(writer);
     }
     if query.valid {
         return write_query_footer(
@@ -8035,7 +8031,6 @@ fn write_translated_query_footer(
                 report.gumbel,
                 gapped,
             ),
-            false,
         );
     }
     write_invalid_query_footer(writer)

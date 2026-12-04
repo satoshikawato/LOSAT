@@ -13,7 +13,8 @@ pub(crate) fn push_decimal(out: &mut Vec<u8>, value: i64) {
 /// The bytes of `push_decimal` held on the stack: the decimal digits of `magnitude`, after `-`
 /// where `negative`, at the end of `digits` (an unsigned integer up to `u64::MAX` too: the numbers
 /// of `report::ostream::insert_each`, which `core::fmt` had formatted at about 100 instructions
-/// a number, remaining-gaps T8g).
+/// a number, remaining-gaps T8g). A LOSAT helper with no NCBI counterpart: it formats the bytes
+/// that NCBI's `operator<<` of an integer inserts (`num_put`, no grouping, no padding).
 #[inline]
 pub(crate) fn decimal_digits(magnitude: u64, negative: bool, digits: &mut [u8; 21]) -> &[u8] {
     let mut n = magnitude;

@@ -456,7 +456,7 @@ impl QuerySections for RoundSections<'_> {
         let Some(group) = group else {
             write_no_hits_found(writer)?;
             if query.batch_skipped {
-                write_tblastn_unsearched_query_footer_spacing(writer, false)?;
+                write_tblastn_unsearched_query_footer_spacing(writer)?;
             } else if !query.valid {
                 Self::invalid_foot(writer)?;
             } else {
@@ -468,7 +468,6 @@ impl QuerySections for RoundSections<'_> {
                         report.gumbel,
                         report.gapped,
                     ),
-                    false,
                 )?;
             }
             return Ok(());
@@ -591,7 +590,6 @@ impl QuerySections for RoundSections<'_> {
                 self.report.gumbel,
                 self.report.gapped,
             ),
-            false,
         )
     }
 }

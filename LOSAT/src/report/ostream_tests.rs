@@ -2208,3 +2208,52 @@ fn ncbi_ostream_inserter_and_insert_built_match_serial_writes() {
         assert_eq!(*lock(&calls_cb), *lock(&calls_ref), "{stream:?} cutbuffer");
     }
 }
+
+/// `StreamInserter::insert_built` at the edge of the room: a block of `n` bytes (its bound
+/// exactly `n`, or none) after a fill that makes it end before, exactly at and past the room
+/// (8,191 bytes in a file, the block of 4,096 on standard output) makes the same device writes
+/// as one `ReportWrite::insertion` of it.
+#[test]
+fn insert_built_at_the_room_edge_matches_one_insertion() {
+    for stream in [
+        NcbiStdio::File,
+        NcbiStdio::Cout {
+            block: 4096,
+            lines: false,
+        },
+    ] {
+        for n in [0usize, 1, 100] {
+            let block = vec![b'b'; n];
+            for bound in [Some(n), None] {
+                let fills = (8188 - n..=8193 - n).chain(4093 - n..=4099 - n);
+                for fill in fills.chain([0, 1]) {
+                    let (dev_ref, calls_ref) = Recorder::new(&[]);
+                    let mut ref_stream = report_over(dev_ref, stream);
+                    ref_stream.insertion(&vec![b'f'; fill]).unwrap();
+                    ref_stream.insertion(&block).unwrap();
+                    ref_stream.insertion(b"t").unwrap();
+                    drop(ref_stream);
+
+                    let (dev_opt, calls_opt) = Recorder::new(&[]);
+                    let mut os = NcbiOstream::report(report_over(dev_opt, stream));
+                    os.insertion(&vec![b'f'; fill]).unwrap();
+                    let mut scratch = Vec::new();
+                    with_stream_inserter(&mut os, &mut |ins| {
+                        ins.insert_built(bound, &mut scratch, |out| {
+                            out.extend_from_slice(&block);
+                            Ok(())
+                        })
+                    })
+                    .unwrap();
+                    os.insertion(b"t").unwrap();
+                    drop(os);
+                    assert_eq!(
+                        *lock(&calls_opt),
+                        *lock(&calls_ref),
+                        "{stream:?} n {n} bound {bound:?} fill {fill}"
+                    );
+                }
+            }
+        }
+    }
+}

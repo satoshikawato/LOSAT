@@ -55,6 +55,10 @@ pub(crate) struct DeltaRun {
     /// list: written at the scope's first read of a domain section's subjects
     /// (`DomainFormatter::scope_posts`), once.
     shown_scope_cerr: Arc<Mutex<Vec<Vec<u8>>>>,
+    /// `-show_domain_hits`: whether NCBI's scope has a data loader of the domain database's own
+    /// (`open_shown_database`: `-rpsdb` does not name `-db`), which it asks before `-db`'s
+    /// (`DeltaRun::scope_domain`).
+    own_loader: std::sync::atomic::AtomicBool,
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:261-283
@@ -145,12 +149,19 @@ impl std::fmt::Debug for DeltaRun {
 
 /// The domain database and the RPS search's options (NCBI's factory of the RPS-BLAST options
 /// handle, with the domain inclusion threshold as its E-value and no filter).
-struct DomainSide {
+pub(super) struct DomainSide {
     args: ResolvedBlastpArgs,
     database: database::BlastpDatabase,
     /// `.wcounts` and `.obsr`, opened by the first query's PSSM (`x_FillHitsData`), after the
     /// domain search whether it found a domain or not.
     files: Mutex<Option<Arc<CdProfileFiles>>>,
+}
+
+impl DomainSide {
+    /// The domain database (`-rpsdb`).
+    pub(super) fn database(&self) -> &database::BlastpDatabase {
+        &self.database
+    }
 }
 
 /// One query's PSSM of conserved domains: what `CDeltaBlast::Run` makes for it before round 1.
@@ -237,6 +248,7 @@ impl DeltaRun {
             side: Mutex::new(None),
             shown_database: Mutex::new(None),
             shown_scope_cerr: Arc::new(Mutex::new(Vec::new())),
+            own_loader: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -294,6 +306,10 @@ impl DeltaRun {
         } else {
             scope_cerr
         };
+        self.own_loader.store(
+            search_db != Some(name),
+            std::sync::atomic::Ordering::Relaxed,
+        );
         *self
             .shown_database
             .lock()
@@ -306,6 +322,21 @@ impl DeltaRun {
     /// Whether the run reports each query's domain search (`-show_domain_hits`).
     pub(super) fn show_domain_hits(&self) -> bool {
         self.options.show_domain_hits
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256
+    /// `-show_domain_hits`: the domain database whose BLAST database data loader NCBI's scope asks
+    /// before `-db`'s (priority 9 before 10) for the Seq-align id of a subject of the main search
+    /// (`ListedTitles::domain_shown`); `None` without the option, before the domain search opened
+    /// it, and where `-rpsdb` names `-db` (the scope then takes `-db`'s loader,
+    /// `open_shown_database`).
+    pub(super) fn scope_domain(&self) -> Option<Arc<DomainSide>> {
+        if !self.options.show_domain_hits
+            || !self.own_loader.load(std::sync::atomic::Ordering::Relaxed)
+        {
+            return None;
+        }
+        self.side.lock().expect("deltablast's domain database").clone()
     }
 
     /// `-show_domain_hits`: the domain database's report for the outfmt 0 prolog and epilog

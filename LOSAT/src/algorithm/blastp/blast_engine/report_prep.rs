@@ -815,6 +815,7 @@ pub(super) fn prefetch_reported_subjects(
                     side.database(),
                     database.expect("listed titles are a database's"),
                 ),
+                side.answers(),
             )?;
             (!shown.0.is_empty() || !shown.1.is_empty())
                 .then(|| DomainRecords::of(side, shown, reported_lists, &mut call_reads))
@@ -823,10 +824,11 @@ pub(super) fn prefetch_reported_subjects(
         // loader serves no Bioseq for them (`ListedTitles::section_shown`): the walk of the
         // section's own loads is the domain database's as before.
         (None, Some(titles)) => match scope_next {
-            Some(main) => {
+            Some((main, answers)) => {
                 let records = titles.section_shown(
                     reported_lists,
                     (database.expect("listed titles are a database's"), main),
+                    answers,
                 )?;
                 (!records.is_empty()).then_some(DomainRecords {
                     side: None,
@@ -954,7 +956,12 @@ pub(super) fn prefetch_reported_subjects(
         // sequence's from the domain database.
         for (rank, bioseq) in &shown_records {
             crate::algorithm::common::database::check_reported_title(
-                DomainRecords::database_of(domain.as_ref(), *rank, (db, scope_next)).seqdb(),
+                DomainRecords::database_of(
+                    domain.as_ref(),
+                    *rank,
+                    (db, scope_next.map(|(main, _)| main)),
+                )
+                .seqdb(),
                 bioseq.ordinal(),
                 bioseq.record.replaced_title_bytes(),
                 title_reads,

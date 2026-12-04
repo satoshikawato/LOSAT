@@ -1118,8 +1118,12 @@ struct DomainCall<'d> {
     lists: &'d [Option<BlastpHitList>],
     /// The query's RPS gapped K from the batch's domain search (`CddDomains::gapped_k`).
     gapped_k: Option<&'d [f64]>,
-    /// `-db`, whose loader the scope asks after the domain database's (`DomainResults::scope_next`).
-    scope_next: Option<&'d super::database::BlastpDatabase>,
+    /// `-db`, whose loader the scope asks after the domain database's, and the run's answers of
+    /// the two loaders (`DomainResults::scope_next`).
+    scope_next: Option<(
+        &'d super::database::BlastpDatabase,
+        &'d std::sync::Mutex<super::database::LoaderAnswers>,
+    )>,
     /// The XML2 and JSON documents that the run's calls continue (`RoundsRun::xml2_carries`): the
     /// section joins its query's held report before the query's rounds, as NCBI's formatter
     /// holds it (`PrintOneResultSet` of the domain result, deltablast_app.cpp:371-375).
@@ -1491,7 +1495,11 @@ fn search_delta_batch(
     }
     let mut domain_held = Vec::with_capacity(sections * ids.len());
     // `-db`, whose loader the scope asks after a domain loader of its own.
-    let scope_next = delta.scope_domain().and_then(|_| subject_source.database());
+    let scope_side = delta.scope_domain();
+    let scope_next = scope_side
+        .as_deref()
+        .zip(subject_source.database())
+        .map(|(side, main)| (main, side.answers()));
     if let Some(domain) = domain_reports.as_ref() {
         for (index, domains) in domains.iter().enumerate() {
             let query = batch_queries.start + index;

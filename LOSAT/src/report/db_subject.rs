@@ -288,7 +288,7 @@ impl GivenBuild {
 /// The key of a `CSeq_id_Handle` (`seqid::mask_handle::mask_handle_key`) in NCBI's places that
 /// [`ScopeWalk`] keeps: 128 bits of the key's bytes (two 64-bit SipHash values), so a run keeps
 /// small keys. Two handles share a key with a chance below 2^-100 per pair.
-type HandleKey = u128;
+pub(crate) type HandleKey = u128;
 
 /// A subject of a batch's prefetch ([`ScopeWalk::bulk`]): its place in NCBI's pass (the piece,
 /// then its handle's order in the piece, [`pass_places`]), its handle, its key and the subject.
@@ -378,7 +378,7 @@ fn pass_places(keyed: &mut [BulkEntry<'_>]) {
 /// [`HandleKey`] of the handle of `id`; `None` for an id that no handle holds again (a
 /// Textseq-id with neither accession nor name) or whose handle depends on a tree's state (a
 /// `giim` id, which NCBI's handles never take for another).
-fn handle_key(id: &ParsedSeqId) -> Option<HandleKey> {
+pub(crate) fn handle_key(id: &ParsedSeqId) -> Option<HandleKey> {
     use std::hash::{Hash, Hasher};
     crate::seqid::mask_handle::with_handle_key(id, |key| {
         let mut low = std::hash::DefaultHasher::new();

@@ -9722,8 +9722,12 @@ struct DomainResults<'a> {
     gapped_k: Option<&'a [f64]>,
     /// `-db`, whose loader NCBI's scope asks after the domain database's for a subject's
     /// Seq-align id (`ListedTitles::section_shown`), where the scope has a domain loader of its
-    /// own (`DeltaRun::scope_domain`); `None` where `-rpsdb` names `-db` (one loader).
-    scope_next: Option<&'a database::BlastpDatabase>,
+    /// own (`DeltaRun::scope_domain`), with the run's answers of the two loaders
+    /// (`delta_hooks::DomainSide::answers`); `None` where `-rpsdb` names `-db` (one loader).
+    scope_next: Option<(
+        &'a database::BlastpDatabase,
+        &'a std::sync::Mutex<database::LoaderAnswers>,
+    )>,
 }
 
 /// What the reports of the searched batches need besides the search: the reader's
@@ -12243,7 +12247,8 @@ fn prefetch_call<'a>(
             prefetched.domain.as_ref(),
             reports
                 .domain_results
-                .and_then(|results| results.scope_next),
+                .and_then(|results| results.scope_next)
+                .map(|(main, _)| main),
         ),
         (&mut hit_lists, &mut engine_counts),
         phi_call.as_mut(),

@@ -405,7 +405,12 @@ fn the_binary_probes_are_read_as_ncbi_reads_them() {
             .iter()
             .flat_map(|post| post.line(Some("makeblastdb")))
             .collect();
-        assert_eq!(String::from_utf8_lossy(&lines), *posted, "{case}");
+        // NCBI's text in LOSAT's words (`crate::wording::losat_text`).
+        assert_eq!(
+            String::from_utf8_lossy(&lines),
+            crate::wording::losat_text(posted),
+            "{case}"
+        );
         match probe {
             Probe::Base => assert_eq!(value.unwrap(), base, "{case}"),
             Probe::Read => assert!(value.is_ok(), "{case}: {value:?}"),

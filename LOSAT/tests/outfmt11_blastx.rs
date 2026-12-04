@@ -788,7 +788,11 @@ fn a_non_ascii_title_before_a_reader_error_is_written_before_the_error() {
         assert_eq!(output.status.code(), Some(1), "{label}");
         crate::outfmt11_titles::assert_replaced("utf8", &output, &label);
         let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(stderr.contains("CFastaReader"), "{label}: {stderr}");
+        // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
+        assert!(
+            stderr.contains(&*losat::wording::losat_text("CFastaReader: ")),
+            "{label}: {stderr}"
+        );
         // Without outfmt 11 the run reaches the reader error alone.
         let output = run(
             &env,
@@ -802,8 +806,10 @@ fn a_non_ascii_title_before_a_reader_error_is_written_before_the_error() {
             ],
             "1",
         );
+        // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
         assert!(
-            String::from_utf8_lossy(&output.stderr).contains("CFastaReader"),
+            String::from_utf8_lossy(&output.stderr)
+                .contains(&*losat::wording::losat_text("CFastaReader: ")),
             "{label}"
         );
     }

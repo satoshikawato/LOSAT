@@ -1,0 +1,112 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: User specified sequence set (Input: tests/db_search/x7s7/ns_sh1.fa).
+           2 sequences; 870 total letters
+
+
+
+Query= qa
+
+Length=750
+                                                                      Score   Total  Query    E      Max
+Sequences producing significant alignments:                          (Bits)   Score  cover   Value   Ident
+
+pir|ABCD| x                                                           654      654    60%    0.0     93%       
+pir||ABCD y                                                           555      555    40%    5e-162  100%      
+
+
+>pir|ABCD| x
+Length=450
+
+ Score = 654 bits (354),  Expect = 0.0
+ Identities = 416/447 (93%), Gaps = 0/447 (0%)
+ Strand=Plus/Plus
+
+Query  1    TCTGCTAACGACCACGGTGAAACCGTTCACAACGGTGTTATGGCTAACGACTGGAACGGT  60
+            ||||||||||||||| | |||||||||||||||||||||||||||||||||   ||||||
+Sbjct  1    TCTGCTAACGACCACTGGGAAACCGTTCACAACGGTGTTATGGCTAACGACGCTAACGGT  60
+
+Query  61   CCGTGGGCTCGTACCGTTCCGCACGCTTGGCTGAAAGGTTCTTGCTGGCACGACGCTAAA  120
+            |||||||||||||||||||||||||||   ||||||||||||||||||||||||||||||
+Sbjct  61   CCGTGGGCTCGTACCGTTCCGCACGCTGCTCTGAAAGGTTCTTGCTGGCACGACGCTAAA  120
+
+Query  121  TGGTGGCACCCGCACTACGTTATCTTCGCTGACTGCCGTATCATCTCTAAATACTCTGGT  180
+            |||   |||||||||||||||||||||||||||||||||   ||||||||||||||||||
+Sbjct  121  TGGGCTCACCCGCACTACGTTATCTTCGCTGACTGCCGTTGGATCTCTAAATACTCTGGT  180
+
+Query  181  GCTATCAACGGTACCATGGGTATCGAATGCTGGGAAAACTACTTCTGCTCTCTGTGGGTT  240
+            |||||||||||||||  ||||||||||||||||||||||||||||||||||  |||||||
+Sbjct  181  GCTATCAACGGTACCTGGGGTATCGAATGCTGGGAAAACTACTTCTGCTCTTGGTGGGTT  240
+
+Query  241  TGGACCATCGCTAAAATCCACCAGAAAGTTTGGATCCAGAAAATCGGTGGTTGCCAGGAA  300
+            |||||||||||||||||||||||||||   ||||||||||||||||||||||||||||||
+Sbjct  241  TGGACCATCGCTAAAATCCACCAGAAATGGTGGATCCAGAAAATCGGTGGTTGCCAGGAA  300
+
+Query  301  ACCCCGATGCTGCTGCGTTACGACGAAGTTCAGCCGAACCAGAAACAGCGTCAGAACGAC  360
+            |||  ||||||||||||||||||||||||||||||||||  |||||||||||||||||||
+Sbjct  301  ACCTGGATGCTGCTGCGTTACGACGAAGTTCAGCCGAACTGGAAACAGCGTCAGAACGAC  360
+
+Query  361  TCTTACATGCAGTACGCTATGGACTTCCTGATCGGTCGTGCTACCCACTCTGTTAACCAC  420
+            |||||||||||||||   |||||||||||||||||||||||||||||||||   ||||||
+Sbjct  361  TCTTACATGCAGTACTGGATGGACTTCCTGATCGGTCGTGCTACCCACTCTTGGAACCAC  420
+
+Query  421  GACCAGATGGCTCCGCGTCACTACGGT  447
+            |||||||||||||||||||||||||||
+Sbjct  421  GACCAGATGGCTCCGCGTCACTACGGT  447
+
+
+>pir||ABCD y
+Length=420
+
+ Score = 555 bits (300),  Expect = 5e-162
+ Identities = 300/300 (100%), Gaps = 0/300 (0%)
+ Strand=Plus/Plus
+
+Query  451  TCTCCGTGGATGTACACCATGAAATGGGCTCTGACCCCGTCTGACATCTTCAACGCTCCG  510
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    TCTCCGTGGATGTACACCATGAAATGGGCTCTGACCCCGTCTGACATCTTCAACGCTCCG  60
+
+Query  511  AAATCTACCGGTCACCTGGGTAAAGACCTGCACATCAAACACATCTCTTGCGGTTTCTTC  570
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   AAATCTACCGGTCACCTGGGTAAAGACCTGCACATCAAACACATCTCTTGCGGTTTCTTC  120
+
+Query  571  TGCTGCCGTCGTCGTGGTGTTGACCGTTTCATGGCTAAATGCCTGCTGTTCATCGACCTG  630
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  121  TGCTGCCGTCGTCGTGGTGTTGACCGTTTCATGGCTAAATGCCTGCTGTTCATCGACCTG  180
+
+Query  631  CCGCCGACCTGGTCTATGTACGCTTGGGAATGCATCATCGCTCAGGGTGCTCTGATCGCT  690
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  181  CCGCCGACCTGGTCTATGTACGCTTGGGAATGCATCATCGCTCAGGGTGCTCTGATCGCT  240
+
+Query  691  CCGGCTGAAACCTTCCTGGCTAACGTTATGGAATGGGACTTCTGGACCTACCTGGCTACC  750
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  241  CCGGCTGAAACCTTCCTGGCTAACGTTATGGAATGGGACTTCTGGACCTACCTGGCTACC  300
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 624348
+
+
+  Database: User specified sequence set (Input: tests/db_search/x7s7/ns_sh1.fa).
+    Posted date:  Unknown
+  Number of letters in database: 870
+  Number of sequences in database:  2
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

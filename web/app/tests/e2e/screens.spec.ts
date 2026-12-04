@@ -274,6 +274,13 @@ for (const size of SIZES) {
     await expect(hspRows).toHaveCount(2);
     await pressRow(page, hspRows.nth(1));
     await expect(hspRows.nth(1)).toHaveAttribute('aria-selected', 'true');
+    // Down to the plot as a reader goes: past each Range, whose alignment is read as it comes into view.
+    const ranges = page.getByTestId('section-alignments').locator('section.range-block');
+    await expect(ranges).toHaveCount(2);
+    for (const block of await ranges.all()) {
+      await block.scrollIntoViewIfNeeded();
+      await expect(block.locator('[data-testid="range-section"], [data-testid="hsp-detail"]')).toHaveAttribute('data-state', 'ready');
+    }
     await showDotPlot(page);
     const canvas = page.getByTestId('dotplot-canvas');
     await expect(canvas).toHaveAttribute('data-segments', '2');

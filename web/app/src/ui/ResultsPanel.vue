@@ -82,42 +82,29 @@ const dotPlotSection = ref<HTMLElement | null>(null);
  */
 const dotPlotMounted = ref(false);
 let dotPlotObserver: IntersectionObserver | undefined;
-let dotPlotScrollListener: (() => void) | undefined;
 
 function stopDotPlotObserver(): void {
   dotPlotObserver?.disconnect();
   dotPlotObserver = undefined;
-  if (dotPlotScrollListener !== undefined) {
-    window.removeEventListener('scroll', dotPlotScrollListener);
-    dotPlotScrollListener = undefined;
-  }
 }
 
+// Only the observer mounts it: a section in a hidden pane (Outputs or Run details shown) never
+// intersects, where a test of its place in the window (a hidden element is at 0) found it in view.
 watch(
   [dotPlotSection, () => state.value.runId],
   ([element, runId], [, prevRunId]) => {
     if (runId !== prevRunId) dotPlotMounted.value = false;
     stopDotPlotObserver();
     if (element == null || dotPlotMounted.value) return;
-    if (typeof IntersectionObserver === 'undefined') {
-      dotPlotMounted.value = true;
-      return;
-    }
-    const mount = () => {
-      dotPlotMounted.value = true;
-      stopDotPlotObserver();
-    };
     dotPlotObserver = new IntersectionObserver(
       (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) mount();
+        if (!entries.some((entry) => entry.isIntersecting)) return;
+        dotPlotMounted.value = true;
+        stopDotPlotObserver();
       },
       { rootMargin: '300px 0px' },
     );
     dotPlotObserver.observe(element);
-    dotPlotScrollListener = () => {
-      if (element.getBoundingClientRect().top <= window.innerHeight + 300) mount();
-    };
-    window.addEventListener('scroll', dotPlotScrollListener, { passive: true });
   },
   { flush: 'post' },
 );
@@ -391,7 +378,8 @@ async function toAlignments(id: HspId): Promise<void> {
           </template>
           <template v-else-if="selectedSearch">
             <dt>Mode</dt>
-            <dd class="results-program">
+            <!-- data-level: the run's support level, which the badge shows only when it is not Supported (tests). -->
+            <dd class="results-program" data-testid="results-mode" :data-level="loaded?.badge?.level">
               <span data-testid="results-program">{{ programText }}</span>
               <VerificationBadge v-if="loaded?.badge && showSupportBadge(loaded.badge)" :badge="loaded.badge" compact @details="view = 'details'" />
             </dd>

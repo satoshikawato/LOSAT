@@ -1921,8 +1921,10 @@ label.inline {
   line-height: 1.45;
 }
 
+/* The Dot Plot's section before its plot is shown (ResultsPanel): about as tall as a plot on a phone with its legend and
+   HSP list, so that the page does not end at its heading, and what a taller plot adds comes below it. */
 .dotplot-placeholder {
-  min-height: 100vh;
+  min-height: 36rem;
 }
 
 .hits-view h4,
@@ -2874,17 +2876,12 @@ body {
 
 .db-single,
 .db-meta,
-.db-privacy,
 .db-status,
 .db-reload,
 .db-mismatch,
 .db-refused {
   margin: 0;
   overflow-wrap: anywhere;
-}
-
-.db-privacy {
-  font-size: 0.88em;
 }
 
 .db-filters {

@@ -37,11 +37,17 @@ const MODES: readonly Mode[] = [
   { id: 'tblastx', tasks: [], query: 'outfmt0/multi_query.fasta', subject: ['LC738870.fasta'] },
 ];
 
-/** Runs the search as the form is, and returns whether any support badge showed, its text/title, and the runtime path/threads. */
-async function runAndMark(page: Page, run: number): Promise<{ mark: string; why: string; engine: string }> {
+/**
+ * Runs the search as the form is, and returns the run's support level (the Mode row's data-level, there once the run is
+ * read), whether any support badge showed, its text/title, and the runtime path/threads.
+ */
+async function runAndMark(page: Page, run: number): Promise<{ level: string; mark: string; why: string; engine: string }> {
   await submit(page);
   await waitStatus(page, run, 'completed');
   await chooseRun(page, run);
+  const mode = page.getByTestId('results-mode');
+  await expect(mode).toHaveAttribute('data-level', /^(certified|outside|development)$/);
+  const level = (await mode.getAttribute('data-level')) ?? '';
   const badge = page.getByTestId('results-summary').getByTestId('verification-badge');
   const shown = (await badge.count()) > 0;
   const mark = shown ? ((await badge.textContent()) ?? '').trim() : '';
@@ -52,7 +58,7 @@ async function runAndMark(page: Page, run: number): Promise<{ mark: string; why:
   const threads = (await record.getAttribute('data-threads')) ?? '';
   const engine = `${path}, ${threads} ${threads === '1' ? 'thread' : 'threads'}`;
   await page.getByTestId('tab-search').click();
-  return { mark, why, engine };
+  return { level, mark, why, engine };
 }
 
 for (const mode of MODES) {
@@ -66,8 +72,9 @@ for (const mode of MODES) {
       if (value !== undefined) await task(page, value);
       for (const threads of ['1', 'auto']) {
         await page.getByTestId('threads').selectOption(threads);
-        const { mark, why, engine } = await runAndMark(page, ++run);
+        const { level, mark, why, engine } = await runAndMark(page, ++run);
         const name = `${mode.id}${value === undefined ? '' : ` -task ${value}`}, Threads ${threads} (${engine})`;
+        expect(level, `${name}: ${why}`).toBe('certified');
         expect(mark, `${name}: ${why}`).toBe('');
         expect(engine, name).toBe(threads === '1' ? 'serial, 1 thread' : 'threaded, 6 threads');
         test.info().annotations.push({ type: 'mark', description: `${name}: supported (no badge)` });
@@ -84,8 +91,9 @@ test('blastn: Auto with an input of 1 MB or more on 64 processors (32 threads) i
   const genomes = ['LC738868.fasta', 'LC738869.fasta', 'LC738870.fasta', 'LC738871.fasta'];
   await openFiles(page, 'subject', genomes.map((path) => ({ name: path, text: fasta(path) })));
   await page.getByTestId('threads').selectOption('auto');
-  const { mark, why, engine } = await runAndMark(page, 1);
+  const { level, mark, why, engine } = await runAndMark(page, 1);
   expect(engine).toBe('threaded, 32 threads');
+  expect(level, `${engine}: ${why}`).toBe('certified');
   expect(mark, `${engine}: ${why}`).toBe('');
   test.info().annotations.push({ type: 'mark', description: `blastn, 4 genomes, Threads auto (${engine}): supported (no badge)` });
 });

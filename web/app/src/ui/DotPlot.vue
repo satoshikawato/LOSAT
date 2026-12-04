@@ -39,6 +39,7 @@ import {
 import { axisTicks, axisUnit, identityClass, IDENTITY_CLASSES, tickLabel, type AxisTicks } from '../domain/plot-scale';
 import { withUnit } from '../domain/units';
 import { formatCount, formatCounted, framesLabel, framesPhrase, framesText } from './format';
+import { keepInPlace, topOf } from './keep-in-place';
 import './plots.css';
 
 const props = defineProps<{ results: ResultsBrowser; state: ResultsState }>();
@@ -596,7 +597,8 @@ function onPointerUp(event: PointerEvent): void {
     popupOpen.value = false;
     return;
   }
-  props.results.selectHsp(segments.value.list[i]!.id);
+  const id = segments.value.list[i]!.id;
+  choose(() => props.results.selectHsp(id));
   popupOpen.value = true;
   revealPopup = true;
 }
@@ -606,13 +608,46 @@ function onPointerLeave(): void {
   schedule(false);
 }
 
+/**
+ * The HSP chosen on the plot whose alignment is being read. The Alignments above the plot show it in its Range, which
+ * grows as it is read.
+ */
+let reading: HspId | undefined;
+/** The canvas's top in the window, while the plot is in view. */
+const canvasTop = (): number | undefined => (inView ? topOf(base.value) : undefined);
+/**
+ * Makes a selection on the plot (a line, n and p, a subject) and keeps the canvas where it was as the views above it
+ * follow (the Alignments show the HSP's Range), until the HSP's alignment is read: the plot does not move from under the
+ * pointer, nor the line chosen with the keys (keep-in-place.ts).
+ */
+function choose(select: () => void): void {
+  void keepInPlace(canvasTop, select);
+  const detail = props.state.detail;
+  reading = detail?.state === 'loading' ? detail.id : undefined;
+}
+// Before the page is updated (the watcher's default flush), so that the canvas is measured where it was.
+watch(
+  () => props.state.detail,
+  (detail) => {
+    const id = reading;
+    if (id === undefined) return;
+    if (detail === undefined || !sameHsp(detail.id, id)) {
+      reading = undefined;
+      return;
+    }
+    if (detail.state === 'loading') return;
+    reading = undefined;
+    void keepInPlace(canvasTop, () => undefined);
+  },
+);
+
 function step(offset: number): void {
   const list = hsps.value;
   if (list.length === 0) return;
   const id = props.state.hsp;
   const at = id === undefined ? -1 : list.findIndex((hsp) => sameHsp(hsp.id, id));
   const next = list[(Math.max(0, at) + offset + list.length) % list.length]!;
-  props.results.selectHsp(next.id);
+  choose(() => props.results.selectHsp(next.id));
 }
 
 function onKey(event: KeyboardEvent): void {
@@ -747,7 +782,11 @@ onMounted(() => {
     if (next > 0 && next !== stageWidth.value) stageWidth.value = next;
   });
   if (ruler.value !== undefined) {
-    stageWidth.value = Math.max(200, Math.floor(ruler.value.getBoundingClientRect().width));
+    // A plot mounted in a hidden pane has no width (display: none): it is drawn once its observer finds it shown, at
+    // the width that its ruler then has, never at a width made up for it.
+    const width = Math.floor(ruler.value.getBoundingClientRect().width);
+    if (width > 0) stageWidth.value = Math.max(200, width);
+    else inView = false;
     observer.observe(ruler.value);
   }
   viewObserver = new IntersectionObserver(
@@ -764,8 +803,7 @@ onMounted(() => {
   if (figure.value !== undefined) viewObserver.observe(figure.value);
   base.value?.addEventListener('wheel', onWheel, { passive: false });
   schedule(true);
-  // Draw the initial frame once Vue applies the measured canvas dimensions, avoiding a blank frame
-  // when the section mounts from a scroll event.
+  // The first frame is drawn once Vue has applied the measured canvas size, before the browser shows the canvas blank.
   void nextTick(() => {
     if (!mounted || !inView) return;
     if (frame !== 0) {
@@ -823,7 +861,8 @@ const targets = computed(() => {
 const viewText = computed(() => [view.value.x0, view.value.x1, view.value.y0, view.value.y1].map((n) => Math.round(n)).join(','));
 
 function pickSubject(event: Event): void {
-  props.results.selectSubject(Number((event.target as HTMLSelectElement).value));
+  const sIdx = Number((event.target as HTMLSelectElement).value);
+  choose(() => props.results.selectSubject(sIdx));
 }
 </script>
 

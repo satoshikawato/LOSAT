@@ -14,9 +14,9 @@ import { sameHsp, type HspId, type RangeEntry, type ResultsBrowser, type Results
 import { flagGiven, windowAround } from '../domain/result-index';
 import { formatCount } from './format';
 import HspTable from './HspTable.vue';
+import { keepInPlace, topOf } from './keep-in-place';
 import { placeParts } from './message-place-text';
 import PlaceWords from './PlaceWords.vue';
-import { pressHeld } from './press-hold';
 import LosatLoader from './LosatLoader.vue';
 import OptionName from './OptionName.vue';
 import OutputText from './OutputText.vue';
@@ -95,33 +95,32 @@ watch(
 const shown = computed(() => ranges.value.slice(win.value.start, win.value.end));
 
 /**
- * Applies a change of the blocks (Ranges added above, a section read) and keeps the first block
- * that starts on the screen where it was (else the one that the screen's top cuts): a block that
- * grows above it, or Ranges added above it, would push the Range being read down. The browsers'
- * own scroll anchoring is off for the blocks (styles.css), as WebKit has none. While a press keeps
- * the pressed control in its place (press-hold.ts: from the press until its click, while the pointer
- * is on it), that keeps the page instead: a scroll here would move the control from under the
- * pointer again, and its click would be lost (line WQA's D27, 2026-11-27).
+ * Applies a change of the blocks (Ranges added above, a section read) and keeps in its place what is
+ * read (keep-in-place.ts): the first block that starts on the screen; else, where the Alignments end
+ * on the screen, their end, so that what follows them (the Dot Plot) stays where it is; else the block
+ * that the screen's top cuts. A block that grows above it, or Ranges added above it, would push the
+ * Range being read down; a block that grew at the screen's top pushed the Dot Plot under the pointer
+ * down by as much (2026-12-04).
  */
-async function keepInPlace(change: () => void): Promise<void> {
+function keepRangesInPlace(change: () => void): Promise<void> {
   if (!inView) {
     change();
-    return;
+    return Promise.resolve();
   }
   const blocks = [...(root.value?.querySelectorAll<HTMLElement>('section.range-block') ?? [])];
-  const anchor =
-    blocks.find((block) => block.getBoundingClientRect().top >= 0 && block.getBoundingClientRect().top < window.innerHeight) ??
-    blocks.find((block) => block.getBoundingClientRect().bottom > 0);
-  const before = anchor?.getBoundingClientRect().top;
-  change();
-  await nextTick();
-  if (anchor === undefined || before === undefined || !anchor.isConnected || pressHeld()) return;
-  const moved = anchor.getBoundingClientRect().top - before;
-  if (Math.abs(moved) >= 1) window.scrollBy(0, moved);
+  const onScreen = (y: number) => y >= 0 && y < window.innerHeight;
+  const first = blocks.find((block) => onScreen(block.getBoundingClientRect().top));
+  if (first !== undefined) return keepInPlace(() => topOf(first), change);
+  const end = root.value;
+  if (end !== undefined && onScreen(end.getBoundingClientRect().bottom)) {
+    return keepInPlace(() => (end.isConnected ? end.getBoundingClientRect().bottom : undefined), change);
+  }
+  const cut = blocks.find((block) => block.getBoundingClientRect().top < 0 && block.getBoundingClientRect().bottom > 0);
+  return keepInPlace(() => topOf(cut), change);
 }
 
 function showEarlier(): void {
-  void keepInPlace(() => (win.value = { start: Math.max(0, win.value.start - REACH), end: win.value.end }));
+  void keepRangesInPlace(() => (win.value = { start: Math.max(0, win.value.start - REACH), end: win.value.end }));
 }
 function showLater(): void {
   win.value = { start: win.value.start, end: Math.min(ranges.value.length, win.value.end + REACH) };
@@ -181,7 +180,7 @@ function flushArrived(): void {
     arrival = 0;
     const batch = [...arrived];
     arrived.clear();
-    void keepInPlace(() => {
+    void keepRangesInPlace(() => {
       for (const [k, value] of batch) sections.set(k, value);
     });
   });
@@ -268,7 +267,7 @@ onMounted(() => {
         observeDirty = true;
         return;
       }
-      if (winDirty) syncWin();
+      if (winDirty) void keepRangesInPlace(syncWin);
       flushArrived();
       if (observeDirty) void nextTick(observe);
     },

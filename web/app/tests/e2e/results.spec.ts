@@ -888,8 +888,10 @@ for (const c of PROGRAM_CASES) {
       .locator('[data-testid="run-snapshot"] > dd, [data-testid="run-record"] > dd')
       .evaluateAll((values) => [...new Set(values.map((dd) => Math.round(dd.getBoundingClientRect().left)))]);
     expect(valueStarts).toHaveLength(1);
-    const badge = page.getByTestId('verification-badge');
+    // The header's badge (the compact one), beside the run's Mode, and the level that it reads.
+    const badge = page.getByTestId('results-summary').getByTestId('verification-badge');
     if (!BUILD_HAS_ENGINE) {
+      await expect(page.getByTestId('results-mode')).toHaveAttribute('data-level', 'development');
       await expect(badge).toHaveAttribute('data-level', 'development');
       await expect(badge).toHaveText('Development build');
       await expect(page.getByTestId('verification-details')).toHaveAttribute('data-level', 'development');
@@ -899,10 +901,10 @@ for (const c of PROGRAM_CASES) {
       const path = (await record.getAttribute('data-path'))!;
       const threads = Number((await record.getAttribute('data-threads'))!);
       const level = tableLevel(c.id, argv, path, threads);
+      await expect(page.getByTestId('results-mode')).toHaveAttribute('data-level', level);
       if (level === 'certified') {
         await expect(badge).toHaveCount(0);
         await expect(page.getByTestId('verification-details')).toHaveCount(0);
-        await expect(page.getByTestId('results-summary').getByTestId('verification-badge')).toHaveCount(0);
       } else {
         await expect(badge).toHaveAttribute('data-level', level);
         await expect(badge).toHaveText('Not yet supported');
@@ -1828,6 +1830,34 @@ test('the dot plot: the HSP popup is outside the plot, so a click on any line se
     await expect.poll(() => coversPlot(popup, canvas), `the popup of ${target.hsp} covers the plot`).toBe(false);
   }
   await expectNoSideScroll(page, 'dot plot popup');
+});
+
+test('the dot plot: the section shows its plot only as it comes near the window, never from a scroll while Outputs or Run details shows', async ({ page }) => {
+  // A short window: the section starts past its reach when the results open.
+  await page.setViewportSize({ width: 1280, height: 400 });
+  const record = repeats(300, 6).toString();
+  await program(page, 'blastn');
+  await paste(page, 'query', record);
+  await paste(page, 'subject', record);
+  await run(page, 1);
+  await openRun(page, 1);
+  const section = page.getByTestId('results-dotplot');
+  await expect(section).toBeAttached();
+  await expect(section.getByTestId('dotplot')).toHaveCount(0);
+  for (const tab of ['outputs', 'details'] as const) {
+    await show(page, tab);
+    // The window scrolled to its end, and a scroll event whatever the page's height: the hidden section is at the
+    // window's top by its box.
+    await page.evaluate(() => {
+      window.scrollTo(0, document.documentElement.scrollHeight);
+      window.dispatchEvent(new Event('scroll'));
+    });
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await expect(section.getByTestId('dotplot')).toHaveCount(0);
+  }
+  // Back on Hits, the section brought into view: the plot is there, drawn.
+  await show(page, 'dotplot');
+  await expect(section.getByTestId('dotplot-canvas')).toHaveAttribute('data-drawn', /^[1-9]/);
 });
 
 test('the dot plot: a popup taller than a short plot is under it, and stays there', async ({ page }) => {

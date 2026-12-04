@@ -726,7 +726,7 @@ struct RefusedRow {
 }
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 61] = [
+const REFUSED_ROWS: [RefusedRow; 69] = [
     // A Seq-id of the archive's alignments that the database lacks (a subject's, or a row's
     // query): NCBI asks its servers, which fails here (`unshare -rn`) with posts; its exit status
     // is the row's.
@@ -899,6 +899,70 @@ const REFUSED_ROWS: [RefusedRow; 61] = [
     RefusedRow {
         program: "blast_formatter",
         name: "refused_tabular_locations_tn",
+        kind: "NotCovered",
+        ncbi_status: 255,
+        ncbi_err: "www.ncbi.nlm.nih.gov",
+        losat_err: "queries given as locations that neither the database nor the subjects hold",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "e6_bx_0",
+        kind: "NotCovered",
+        ncbi_status: 255,
+        ncbi_err: "www.ncbi.nlm.nih.gov",
+        losat_err: "queries given as locations that neither the database nor the subjects hold",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "e6_bx_0p0",
+        kind: "NotCovered",
+        ncbi_status: 255,
+        ncbi_err: "www.ncbi.nlm.nih.gov",
+        losat_err: "queries given as locations that neither the database nor the subjects hold",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "e6_bx_1",
+        kind: "NotCovered",
+        ncbi_status: 255,
+        ncbi_err: "www.ncbi.nlm.nih.gov",
+        losat_err: "queries given as locations that neither the database nor the subjects hold",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "e6_bx_3",
+        kind: "NotCovered",
+        ncbi_status: 255,
+        ncbi_err: "www.ncbi.nlm.nih.gov",
+        losat_err: "queries given as locations that neither the database nor the subjects hold",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "e6_tbn_0",
+        kind: "NotCovered",
+        ncbi_status: 255,
+        ncbi_err: "www.ncbi.nlm.nih.gov",
+        losat_err: "queries given as locations that neither the database nor the subjects hold",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "e6_tbn_0p0",
+        kind: "NotCovered",
+        ncbi_status: 255,
+        ncbi_err: "www.ncbi.nlm.nih.gov",
+        losat_err: "queries given as locations that neither the database nor the subjects hold",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "e6_tbn_1",
+        kind: "NotCovered",
+        ncbi_status: 255,
+        ncbi_err: "www.ncbi.nlm.nih.gov",
+        losat_err: "queries given as locations that neither the database nor the subjects hold",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "e6_tbn_3",
         kind: "NotCovered",
         ncbi_status: 255,
         ncbi_err: "www.ncbi.nlm.nih.gov",

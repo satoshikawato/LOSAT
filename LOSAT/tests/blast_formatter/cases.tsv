@@ -2388,3 +2388,42 @@ refused_nest_mask_n2_0	-archive in/nest_mask_n2.asn
 refused_nest_mask_n2_5	-archive in/nest_mask_n2.asn -outfmt 5
 refused_nest_mask_n2_6	-archive in/nest_mask_n2.asn -outfmt 6
 refused_nest_mask_n2_11	-archive in/nest_mask_n2.asn -outfmt 11
+# Rows of item 6e, translated programs (line RG item F3 PR 6e, agent 6E10 of ad-RG-F3-37, 2026-12-04): NCBI BLAST+ 2.17.0 as the rows above, by remaining-gaps-20261112/F/f3/tmp/6e/tools/probe6e4.py: archives of -parse_deflines searches whose queries are a list of sequence locations, of TBLASTX on a database that holds the query (e6_tx_*, e6_tx_ql_* with -query_loc 21-300) or with -subject sequences that hold it (e6_tx_subj_*), and of TBLASTN on a nucleotide database whose entry has the protein query's Seq-id (e6_tbn_x_*), at -outfmt 0 to 4. e6_bx_*, e6_tbn_*: BLASTX and TBLASTN queries that no place holds (NCBI asks its servers; LOSAT refuses the queries given as locations that neither the database nor the subjects hold).
+e6_bx_0	-archive in/e6_bx.asn -outfmt 0
+e6_bx_0p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/e6_bx.asn -outfmt 0
+e6_bx_1	-archive in/e6_bx.asn -outfmt 1
+e6_bx_3	-archive in/e6_bx.asn -outfmt 3
+e6_tbn_0	-archive in/e6_tbn.asn -outfmt 0
+e6_tbn_0p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/e6_tbn.asn -outfmt 0
+e6_tbn_1	-archive in/e6_tbn.asn -outfmt 1
+e6_tbn_3	-archive in/e6_tbn.asn -outfmt 3
+e6_tbn_x_0	-archive in/e6_tbn_x.asn -outfmt 0
+e6_tbn_x_0p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/e6_tbn_x.asn -outfmt 0
+e6_tbn_x_1	-archive in/e6_tbn_x.asn -outfmt 1
+e6_tbn_x_3	-archive in/e6_tbn_x.asn -outfmt 3
+e6_tx_0	-archive in/e6_tx.asn -outfmt 0
+e6_tx_0g	-archive in/e6_tx.asn -show_gis -outfmt 0
+e6_tx_0h	-archive in/e6_tx.asn -html -outfmt 0
+e6_tx_0l	-archive in/e6_tx.asn -line_length 50 -outfmt 0
+e6_tx_0n	-archive in/e6_tx.asn -num_alignments 0 -outfmt 0
+e6_tx_0p	-archive in/e6_tx.asn -parse_deflines -outfmt 0
+e6_tx_0p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/e6_tx.asn -outfmt 0
+e6_tx_1	-archive in/e6_tx.asn -outfmt 1
+e6_tx_2	-archive in/e6_tx.asn -outfmt 2
+e6_tx_3	-archive in/e6_tx.asn -outfmt 3
+e6_tx_4	-archive in/e6_tx.asn -outfmt 4
+e6_tx_ql_0	-archive in/e6_tx_ql.asn -outfmt 0
+e6_tx_ql_0g	-archive in/e6_tx_ql.asn -show_gis -outfmt 0
+e6_tx_ql_0h	-archive in/e6_tx_ql.asn -html -outfmt 0
+e6_tx_ql_0l	-archive in/e6_tx_ql.asn -line_length 50 -outfmt 0
+e6_tx_ql_0n	-archive in/e6_tx_ql.asn -num_alignments 0 -outfmt 0
+e6_tx_ql_0p	-archive in/e6_tx_ql.asn -parse_deflines -outfmt 0
+e6_tx_ql_0p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/e6_tx_ql.asn -outfmt 0
+e6_tx_ql_1	-archive in/e6_tx_ql.asn -outfmt 1
+e6_tx_ql_2	-archive in/e6_tx_ql.asn -outfmt 2
+e6_tx_ql_3	-archive in/e6_tx_ql.asn -outfmt 3
+e6_tx_ql_4	-archive in/e6_tx_ql.asn -outfmt 4
+e6_tx_subj_0	-archive in/e6_tx_subj.asn -outfmt 0
+e6_tx_subj_0p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/e6_tx_subj.asn -outfmt 0
+e6_tx_subj_1	-archive in/e6_tx_subj.asn -outfmt 1
+e6_tx_subj_3	-archive in/e6_tx_subj.asn -outfmt 3

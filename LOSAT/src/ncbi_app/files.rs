@@ -349,6 +349,10 @@ pub(crate) enum OutputFile<'a> {
 ///
 /// `sigpipe`: a closed pipe ends the run (`closed`); unset where NCBI's process ignores SIGPIPE
 /// (blast_formatter, `OutputFile::ignore_sigpipe`), where it fails as any write fails.
+///
+/// A failed write that does not throw and is no closed pipe is noted in the run's files
+/// (`OpenFiles::note_failed_write`), whose end makes the run's end "BLAST failed to write
+/// output", exit status 6 (`report::ostream::StreamEnd::Failed`), as on the command line.
 pub(crate) struct CallerOutput<'a> {
     out: &'a mut dyn Write,
     bad: bool,
@@ -356,6 +360,7 @@ pub(crate) struct CallerOutput<'a> {
     cut_aware: bool,
     throws: bool,
     sigpipe: bool,
+    files: OpenFiles,
 }
 
 impl CallerOutput<'_> {
@@ -370,6 +375,7 @@ impl CallerOutput<'_> {
                 self.closed = true;
                 return Err(error);
             }
+            self.files.note_failed_write();
         }
         Ok(())
     }
@@ -731,6 +737,7 @@ pub(crate) fn standard_output_file<'a>(
             cut_aware: files.tool_log_stdout(),
             throws: false,
             sigpipe: true,
+            files: files.clone(),
         })
     }
 }
@@ -751,6 +758,7 @@ pub(crate) fn formatter_standard_output<'a>(
         cut_aware: files.tool_log_stdout(),
         throws: true,
         sigpipe: false,
+        files: files.clone(),
     })
 }
 

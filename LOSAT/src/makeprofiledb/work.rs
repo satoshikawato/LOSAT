@@ -226,6 +226,9 @@ struct Params<'a> {
     db_ver: DbVersion,
     taxids: TaxIdSet,
     user_taxids: bool,
+    /// The run's files, which note a failed write of a file that the run makes by its name
+    /// (`writedb::alias_file::create_alias_file`).
+    files: crate::report::run_files::OpenFiles,
 }
 
 impl Params<'_> {
@@ -397,6 +400,7 @@ fn init<'a>(
         (TaxIdSet::default(), false)
     };
     Ok(Params {
+        files: args.files().clone(),
         stdout,
         log_file,
         in_list,
@@ -784,6 +788,7 @@ fn create_alias_file(
         FilterType::None,
         &path,
         &mut cerr,
+        &params.files,
     );
     match created {
         Ok(line) => post_diag(&mut params.stdout, diag, |diag| diag.post_bytes(&line)),

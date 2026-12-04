@@ -1664,8 +1664,11 @@ fn redo_subjects_give_the_residues_and_the_sentinel_after_them() {
         assert_eq!(in_place.split_last(), Some((&0, &residues[..])));
     }
     let masked = read_all(&fixture("mask_prot_v4"), Some(21));
-    for (rank, (residues, in_place, _)) in masked.iter().enumerate() {
-        assert_eq!(in_place.split_last(), Some((&0, &residues[..])));
+    for (rank, (residues, in_place, stored)) in masked.iter().enumerate() {
+        assert_eq!(
+            in_place.split_last(),
+            Some((&stored[stored.len() - 1], &residues[..]))
+        );
         assert_eq!(*residues != intact[rank].0, rank % 2 == 0, "rank {rank}");
     }
 

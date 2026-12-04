@@ -90,10 +90,13 @@ pub(crate) struct XDbSubjects<'a> {
     pub(crate) hard_mask: Option<i32>,
 }
 
-/// A subject as the redo reads it: its residues, without the sentinels.
+/// A subject as the redo reads it: its residues, without the sentinels
+/// ([`XRedoSubject::residues`]), and for PHI-BLAST's traceback the residues followed by the
+/// sentinel after them ([`XRedoSubject::residues_and_sentinel`]).
 pub(crate) enum XRedoSubject<'a> {
     /// An encoded subject (`EncodedProtein::aa_seq`): its residues, and the residues followed by
-    /// the sentinel after them ([`XRedoSubject::residues_and_sentinel`]).
+    /// the sentinel after them, two slices of the one `aa_seq` (`XRedoSubjects::read`; one
+    /// field for each, so that `residues` reads as it did before the second came).
     Encoded {
         residues: &'a [u8],
         residues_and_sentinel: &'a [u8],
@@ -121,7 +124,11 @@ impl XRedoSubject<'_> {
     /// sequence file (NUL in a well-formed volume; the byte that the preliminary stage read after
     /// them in its block). With `-db_hard_mask` the residues carry the masks
     /// (`XDbSubjects::mask_hard`). PHI-BLAST's traceback reads the subject from here
-    /// (`phi_hooks::phi_traceback`).
+    /// (`phi_hooks::phi_traceback`; `psiblast` has no `-db_hard_mask`, so there the letters are
+    /// the file's, as NCBI's traceback reads them). A database subject has a byte before it in
+    /// the file: the preliminary stage refuses a protein at offset 0 of the file
+    /// (`Volume::x_protein_read_range`), and the traceback reads only the subjects that stage
+    /// kept, so `protein_with_sentinels` has the byte it needs.
     #[inline]
     pub(crate) fn residues_and_sentinel(&self) -> &[u8] {
         match self {

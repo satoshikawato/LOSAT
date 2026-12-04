@@ -393,7 +393,7 @@ pub(crate) fn weak_match_holds(reported: &ParsedSeqId, query: &ParsedSeqId) -> b
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_mapper.cpp:301-311
-// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:99-103 and 1564-1571
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:99-103 and 1564-1572
 /// `CSeq_id_Handle::IsBetter`: whether NCBI's scope takes the handle of the id `better` over that
 /// of `other` among the handles that an id finds weakly (`CDataSource_ScopeInfo::x_GetSeqMatch`
 /// skips a handle that the one it holds is better than): both in one tree

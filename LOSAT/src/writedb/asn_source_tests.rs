@@ -545,3 +545,130 @@ fn lazy_autodef_on_later_bioseq_resolves_features_and_versionless_ids() {
         "Escherichia coli lazy resolved protein gene, complete cds; and 16S ribosomal RNA gene, complete sequence"
     );
 }
+
+/// The gene an automatic title looks up for a feature over the origin of a circular Bioseq
+/// (NCBI BLAST+ 2.17.0 makeblastdb, probes s2_* of the D3c-5 wording PR): the search that
+/// ignores strands keeps the location's strand in its two ranges, so on minus they do not go
+/// back and the gene NCBI picks is named (on minus, with strands ignored, both genes hold the
+/// feature alike and NCBI's order of the genes decides), also with a third gene beside them and
+/// for an RNA feature. On `both-rev` the two ranges go back in NCBI too, which LOSAT does not
+/// model (`FEAT_CIRCULAR`).
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:1034-1062,1366-1412
+/// NCBI reference (598d8ae6): c++/src/objmgr/annot_types_ci.cpp:148-150
+/// NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:2696-2740
+#[test]
+fn autodef_gene_over_the_origin_keeps_the_strand_of_the_location() {
+    let seq = "ACGT".repeat(30);
+    let entry = |feats: &[String]| {
+        format!(
+            r#"Seq-entry ::= seq {{
+  id {{ local str "c1" }},
+  descr {{ source {{ org {{ taxname "Escherichia coli" }} }}, user {{ type str "AutodefOptions", data {{}} }} }},
+  inst {{ repr raw, mol dna, length 120, topology circular, seq-data iupacna "{seq}" }},
+  annot {{ {{ data ftable {{ {} }} }} }}
+}}
+"#,
+            feats.join(", ")
+        )
+    };
+    let iv = |from: u32, to: u32, strand: &str| {
+        format!(r#"int {{ from {from}, to {to}, strand {strand}, id local str "c1" }}"#)
+    };
+    // Two pieces over the origin, in the order of the strand.
+    let over = |a: u32, b: u32, c: u32, d: u32, strand: &str| {
+        if strand == "plus" {
+            format!("mix {{ {}, {} }}", iv(c, d, strand), iv(a, b, strand))
+        } else {
+            format!("mix {{ {}, {} }}", iv(a, b, strand), iv(c, d, strand))
+        }
+    };
+    let gene = |locus: &str, loc: String| {
+        format!(r#"{{ data gene {{ locus "{locus}" }}, location {loc} }}"#)
+    };
+    let cds = |loc: String| {
+        format!(
+            r#"{{ data cdregion {{}}, location {loc}, xref {{ {{ data prot {{ name {{ "myprot" }} }} }} }} }}"#
+        )
+    };
+    let rrna = |loc: String| {
+        format!(r#"{{ data rna {{ type rRNA, ext name "16S ribosomal RNA" }}, location {loc} }}"#)
+    };
+    let one_two = |s: &str, tight: &str, wide: &str, feat: &dyn Fn(String) -> String| {
+        vec![
+            gene(tight, over(0, 29, 90, 119, s)),
+            gene(wide, over(0, 39, 80, 119, s)),
+            feat(over(0, 19, 100, 119, s)),
+        ]
+    };
+    let pair = |a: &str, b: &str| {
+        format!("Escherichia coli {a} gene, complete sequence; and myprot ({b}) gene, complete cds")
+    };
+    let mut gc = one_two("minus", "gA", "gB", &cds);
+    gc.push(gene("gC", iv(40, 59, "minus")));
+    let mg1 = "Escherichia coli gA gene, complete sequence; myprot (gB) gene, complete cds; and \
+               gC gene, complete sequence";
+    let cases: Vec<(&str, Vec<String>, String)> = vec![
+        ("s2_m", one_two("minus", "gA", "gB", &cds), pair("gA", "gB")),
+        (
+            "s2_m_w",
+            one_two("minus", "gB", "gA", &cds),
+            pair("gB", "gA"),
+        ),
+        (
+            "s2_m_r",
+            vec![
+                gene("gB", over(0, 39, 80, 119, "minus")),
+                gene("gA", over(0, 29, 90, 119, "minus")),
+                cds(over(0, 19, 100, 119, "minus")),
+            ],
+            pair("gA", "gB"),
+        ),
+        (
+            "s2_m_eq",
+            vec![
+                gene("gB", over(0, 29, 90, 119, "minus")),
+                gene("gA", over(0, 29, 90, 119, "minus")),
+                cds(over(0, 19, 100, 119, "minus")),
+            ],
+            pair("gB", "gA"),
+        ),
+        (
+            "s2_m1",
+            vec![
+                gene("gB", over(0, 39, 80, 119, "minus")),
+                cds(over(0, 19, 100, 119, "minus")),
+            ],
+            "Escherichia coli myprot (gB) gene, complete cds".into(),
+        ),
+        ("s2_mg1", gc, mg1.into()),
+        ("s2_p", one_two("plus", "gA", "gB", &cds), pair("gB", "gA")),
+        (
+            "s2_p_w",
+            one_two("plus", "gB", "gA", &cds),
+            pair("gA", "gB"),
+        ),
+        (
+            "s2_rm",
+            one_two("minus", "gA", "gB", &rrna),
+            "Escherichia coli gA and 16S ribosomal RNA (gB) genes, complete sequence".into(),
+        ),
+        (
+            "s2_rm_w",
+            one_two("minus", "gB", "gA", &rrna),
+            "Escherichia coli gB and 16S ribosomal RNA (gA) genes, complete sequence".into(),
+        ),
+    ];
+    for (name, feats, title) in &cases {
+        let bios = read_text_ok(entry(feats).as_bytes());
+        assert_eq!(bios.len(), 1, "{name}");
+        assert_eq!(String::from_utf8_lossy(&bios[0].title), *title, "{name}");
+    }
+    // makeblastdb refuses where it keeps the title: the reader gives both titles and the code.
+    let mut br = one_two("minus", "gA", "gB", &cds);
+    br[2] = cds(over(0, 19, 100, 119, "both-rev"));
+    let both_rev = read_text_ok(entry(&br).as_bytes());
+    assert_eq!(both_rev[0].title_alternatives.len(), 1, "s2_br");
+    let code = both_rev[0].title_pick_order.unwrap_or_default();
+    assert!(code.contains("circular range"), "s2_br: {code}");
+}

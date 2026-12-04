@@ -46,14 +46,17 @@
 # Policy, one `#policy` line per family below. reasons: a change may add a site by raising the
 # count of its row (or adding a row with frozen 0) and naming its pull request in case; a count
 # above frozen with an empty case fails. shrink-only: no count may rise above frozen, case or not.
-# Until 2026-12-04 18:00 JST (v0.2.0's cut C5) every family is reasons; after it a pull request
+# Until v0.2.0's cut (C5, which has no fixed date) every family is reasons; after it a pull request
 # flips the families that have an owner to shrink-only. That pull request runs --list on its base,
 # which gives each row the count found there, and then sets frozen to count by hand in each row of
 # the families it flips: the one time frozen rises, and --base accepts it only in the pull request
 # that flips that family, and only to the count found (never above the base's count; --list keeps
 # a lower frozen, so that no pull request can regenerate the list past the ratchet). A row raised
 # for a pull request that has not merged by then falls back to the count found, and that pull
-# request goes through the owner.
+# request goes through the owner. Under --base, a family that is shrink-only here or at the base
+# may not have more sites per key, summed over the files, nor an exemption more matches, than the
+# tree at the base has, so a row or an exemption left above what is found (STALE) gives no room
+# for a new site.
 # A count above its row fails CI (UNEXPECTED). A count below its row (STALE) is printed with a
 # warning and does not fail: lower the row in the same change when you can. Never edit a count by
 # hand, except to carry a moved site's frozen (lower the source row's frozen and raise the target's
@@ -175,7 +178,7 @@ db-u32	LOSAT/src/blast_formatter/archive.rs	as u32	4	4
 db-u32	LOSAT/src/blast_formatter/archive_out.rs	as i32	3	3	
 db-u32	LOSAT/src/blast_formatter/archive_out.rs	as u32	4	4	
 db-u32	LOSAT/src/blast_formatter/pairwise.rs	as i32	1	1	
-db-u32	LOSAT/src/blast_formatter/pairwise.rs	as u32	10	9	feature/rg-ff3-6c (PR 6c of line RG-F3): the key of a database subject's first load in the query's list of subjects (an index in memory, not a database length or position), which the shared subject_read_texts takes as u32
+db-u32	LOSAT/src/blast_formatter/pairwise.rs	as u32	8	8	
 db-u32	LOSAT/src/blast_formatter/structured.rs	as i32	9	9	
 db-u32	LOSAT/src/blast_formatter/tabular.rs	as u32	3	3	
 db-u32	LOSAT/src/blastdbcheck/volume.rs	as i32	1	1	
@@ -403,13 +406,13 @@ scope	LOSAT/src/algorithm/blastn/blast_engine/run.rs	query_refusal	1	1
 scope	LOSAT/src/algorithm/blastn/blast_engine/run.rs	scope_walk	1	1	
 scope	LOSAT/src/algorithm/blastn/hsp.rs	lookup	1	1	
 scope	LOSAT/src/algorithm/blastn/x_tab_par.rs	lookup	1	1	
-scope	LOSAT/src/algorithm/blastp/blast_engine.rs	lookup	11	8	#1875 (deltablast -outfmt 13-16: held_report_scope calls scopes.of_query(after + maker)); #1887 checks listed_titles.seen().any() before reading found-query letters and tabular saccver (NCBI tabular.cpp:836-866,1006-1020)
-scope	LOSAT/src/algorithm/blastp/blast_engine.rs	query_refusal	2	2	feature/rg-xt-x72c (X7-2c, XT-X7-2c-6): resolve_seen_queries checks a call's batches one by one, with `record` limited to the queries searched up to that batch, because BLASTP's one call holds every batch and a find of a later batch's query would otherwise reach the earlier batch's span holders (NCBI: CSeqVector_CI refusal, c++/src/objmgr/scope_impl.cpp:3288-3297)
-scope	LOSAT/src/algorithm/blastp/blast_engine/database.rs	lookup	22	17	#1851 scope step 0; #1887 reads FoundFrom::of for found query Bioseqs (NCBI tabular.cpp:836-866, scope_impl.cpp:3288-3297)
+scope	LOSAT/src/algorithm/blastp/blast_engine.rs	lookup	11	8	#1875 (deltablast -outfmt 13-16: held_report_scope calls scopes.of_query(after + maker) to inspect the batch scope active when NCBI flushes a held XML2/JSON report; c++/src/algo/blast/format/blast_format.cpp:2358-2416); #1887 checks listed_titles.seen().any() before reading found-query letters and tabular saccver (NCBI tabular.cpp:836-866,1006-1020)
+scope	LOSAT/src/algorithm/blastp/blast_engine.rs	query_refusal	2	2	
+scope	LOSAT/src/algorithm/blastp/blast_engine/database.rs	lookup	22	17	#1851 scope step 0: skip found subjects in batch prefetch, reports, and taxdb loads (c++/src/objmgr/scope_impl.cpp:3288-3297); #1887 reads FoundFrom::of for found query Bioseqs (NCBI tabular.cpp:836-866, scope_impl.cpp:3288-3297)
 scope	LOSAT/src/algorithm/blastp/blast_engine/database.rs	query_refusal	5	5	
 scope	LOSAT/src/algorithm/blastp/blast_engine/database.rs	scope_walk	1	1	
 scope	LOSAT/src/algorithm/blastp/blast_engine/psi_round.rs	lookup	2	2	
-scope	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	lookup	23	15	#1851 scope step 0; #1887 reads BatchScopes::found_record for generated-id found query Bioseqs (NCBI tabular.cpp:474-507, scope_impl.cpp:3288-3297); #1855 hit_loads.reaches in rpsblast loop
+scope	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	lookup	23	15	#1851 scope step 0: note found subjects for HitLoads::of_noted and skip row taxdb loads (c++/src/objmgr/scope_impl.cpp:3288-3297); #1855 `hit_loads.reaches` in that loop (NCBI rpsblast_local.cpp:250-262); #1887 reads BatchScopes::found_record for generated-id found query Bioseqs (NCBI tabular.cpp:474-507, scope_impl.cpp:3288-3297)
 scope	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	query_index_new	2	2	
 scope	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	query_refusal	2	2	
 scope	LOSAT/src/algorithm/blastp/blast_engine/report_write.rs	lookup	2	1	#1841 (PS8b: the PHI library rows read the occurrences of a query through `seen.of_occurrences`, the answer of the scope owner, and decide nothing of their own; c++/src/algo/blast/format/blast_format.cpp:2044-2246)
@@ -471,7 +474,7 @@ scope	LOSAT/src/report/db_subject.rs	scope_walk	5	5
 scope	LOSAT/src/report/db_subject.rs	subject_keys	3	3	
 scope	LOSAT/src/report/pairwise.rs	lookup	7	7	
 scope	LOSAT/src/report/psiblast_round.rs	lookup	1	1	
-scope	LOSAT/src/report/query_bioseq.rs	lookup	13	8	#1851 scope step 0; #1875 (deltablast -outfmt 13-16: refuse_found_dropped_query calls scope.found(&keys)); #1887 reads GeneratedQueries::found/found_record and FoundShown::of/note_generated to carry generated-id found query Bioseqs (NCBI tabular.cpp:474-507,836-866)
+scope	LOSAT/src/report/query_bioseq.rs	lookup	13	8	#1851 scope step 0: note generated finds held at prefetch on FoundShown (c++/src/objmgr/scope_impl.cpp:3288-3297); #1875 (deltablast -outfmt 13-16: refuse_found_dropped_query calls scope.found(&keys) to check if a later batch's scope holds a dropped query's Seq-id; c++/src/algo/blast/format/blastxml2_format.cpp:586-594); #1887 reads GeneratedQueries::found/found_record and FoundShown::of/note_generated to carry generated-id found query Bioseqs (NCBI tabular.cpp:474-507,836-866)
 scope	LOSAT/src/report/query_bioseq.rs	query_index_new	1	1	
 scope	LOSAT/src/report/query_bioseq.rs	query_refusal	1	1	
 scope	LOSAT/src/report/query_bioseq.rs	subject_keys	2	1	#1875 (deltablast -outfmt 13-16: refuse_found_dropped_query builds ReportedKeys::of(query_id, None) for the dropped query's own and weak scope keys; c++/src/algo/blast/format/blastxml2_format.cpp:586-594, c++/src/objects/seq/seq_id_tree.cpp:1494-1507)

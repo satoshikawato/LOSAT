@@ -130,6 +130,16 @@ fn display_table_gives_the_residues_of_the_scan() {
                 );
             }
         }
+        // `translate` reads the codons of frame +1 or -1 in order, as `residue` reads each
+        // (61 letters: not whole codons).
+        for (minus, frame) in [(false, 1i8), (true, -1)] {
+            let mut row = Vec::new();
+            display.translate(&sequence, minus, &mut row);
+            let each: Vec<u8> = (0..sequence.len() / 3)
+                .map(|offset| display.residue(&sequence, frame, offset))
+                .collect();
+            assert_eq!(row, each, "code {id} frame {frame}");
+        }
     }
     assert!(codes > 20);
 }

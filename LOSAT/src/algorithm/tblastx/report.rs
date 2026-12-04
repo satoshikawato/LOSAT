@@ -153,44 +153,47 @@ impl DisplayCode {
         }
     }
 
-    /// `display_residue` with this code. Inlined, with `codon_at`, into the rows' loops as it was
-    /// before `found_rows_into` shared `codon_at`: a call per residue cost the identity counts of
-    /// a TBLASTX table +24 k instructions net on one 136-row run (line RG item X7-2b, P4-1).
-    #[inline(always)]
+    /// `display_residue` with this code.
     pub(crate) fn residue(&self, sequence: &[u8], frame: i8, offset: usize) -> u8 {
+        let table = self.table;
         let first = 3 * offset + frame.unsigned_abs() as usize - 1;
-        let plus = frame > 0;
-        let at = if plus {
-            first
-        } else {
-            sequence.len() - first - 1
-        };
-        self.codon_at(sequence, plus, at)
-    }
-
-    /// The displayed residue of the codon of `sequence` whose first base read is at `at` on the
-    /// strand `plus` (on the minus strand the codon reads `at`, `at - 1`, `at - 2`, complemented).
-    #[inline(always)]
-    pub(crate) fn codon_at(&self, sequence: &[u8], plus: bool, at: usize) -> u8 {
         let base = |i: usize| -> usize {
-            if plus {
-                DISPLAY_BASE_PLUS[sequence[at + i] as usize] as usize
+            if frame > 0 {
+                DISPLAY_BASE_PLUS[sequence[first + i] as usize] as usize
             } else {
-                DISPLAY_BASE_MINUS[sequence[at - i] as usize] as usize
+                DISPLAY_BASE_MINUS[sequence[sequence.len() - first - i - 1] as usize] as usize
             }
         };
-        self.table[(base(0) << 8) | (base(1) << 4) | base(2)]
+        table[(base(0) << 8) | (base(1) << 4) | base(2)]
     }
 
     /// `CAlnVec::TranslateNAToAA` of the codons of `nucleotides` (IUPAC letters, whole codons), or
     /// of their reverse complement's when `minus` (the letters of a minus-strand row,
-    /// `CAlnVec::GetSeqString`): `residue` of each codon (the query-anchored reports,
-    /// `report::query_anchored`).
+    /// `CAlnVec::GetSeqString`): `residue` of each codon of frame +1 or -1, the codons read in
+    /// order, from the start or from the end, without `residue`'s offset arithmetic (the
+    /// query-anchored reports, `report::query_anchored`, and the rows of a found Bioseq,
+    /// `found_rows_into`). A slice that is not whole codons leaves its last letters on the plus
+    /// strand and its first on the minus strand, as `residue` does.
     pub(crate) fn translate(&self, nucleotides: &[u8], minus: bool, out: &mut Vec<u8>) {
-        let frame = if minus { -1 } else { 1 };
-        out.extend(
-            (0..nucleotides.len() / 3).map(|offset| self.residue(nucleotides, frame, offset)),
-        );
+        let table = self.table;
+        // `residue`'s codon of `first`, `second`, `third`, read on the strand of `bases`.
+        let codon = |bases: &[u8; 256], first: u8, second: u8, third: u8| -> u8 {
+            let base = |letter: u8| bases[letter as usize] as usize;
+            table[(base(first) << 8) | (base(second) << 4) | base(third)]
+        };
+        if minus {
+            out.extend(
+                nucleotides
+                    .rchunks_exact(3)
+                    .map(|c| codon(&DISPLAY_BASE_MINUS, c[2], c[1], c[0])),
+            );
+        } else {
+            out.extend(
+                nucleotides
+                    .chunks_exact(3)
+                    .map(|c| codon(&DISPLAY_BASE_PLUS, c[0], c[1], c[2])),
+            );
+        }
     }
 }
 
@@ -246,7 +249,6 @@ fn displayed_rows(
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:982-986
 /// The residues of the displayed rows of `hsp` (`displayed_rows`), query and subject, in row
 /// order, each translated as it is read.
-#[inline]
 fn displayed_residues<'r>(
     hsp: &'r TblastxHsp,
     query: &'r [u8],
@@ -346,20 +348,18 @@ pub(crate) fn found_rows_into(
     );
     let residues = hit.sort_subject_end - hit.sort_subject_offset;
     subject_row.clear();
-    subject_row.extend((0..residues).map(|k| {
-        if plus {
-            let at = start0 + 3 * k;
-            if at + 3 <= found.len() {
-                display.codon_at(found, true, at)
-            } else {
-                b'-'
-            }
-        } else if end <= found.len() {
-            display.codon_at(found, false, end - 1 - 3 * k)
-        } else {
-            b'-'
-        }
-    }));
+    // The codons of `found` that the row reads, translated in order (`DisplayCode::translate`):
+    // on the plus strand the HSP's codons from `start0` on that end within `found`; on the minus
+    // strand the HSP's codons of `found[..end]`, read back from `end`, all or, where `end` is
+    // past `found`'s end, none. The others show the gap character.
+    if plus {
+        let letters = found.get(start0..).unwrap_or_default();
+        let read = (letters.len() / 3).min(residues);
+        display.translate(&letters[..3 * read], false, subject_row);
+    } else if end <= found.len() {
+        display.translate(&found[end - 3 * residues..end], true, subject_row);
+    }
+    subject_row.resize(residues, b'-');
 }
 
 /// The letters of the subjects that the displayed rows read, by subject index.
@@ -914,7 +914,7 @@ pub(crate) fn xml_query_masks(
 /// `mask_seek_lowercases_the_letters_of_the_full_scan`). The ranges it keeps go back into the
 /// order of the shown masks (each range's place in the list, which `MaskSeek` holds,
 /// `HspMasks::add_meeting`).
-fn query_row_masks(
+pub(crate) fn query_row_masks(
     row: &mut [u8],
     frame: i8,
     low: i32,
@@ -1089,27 +1089,85 @@ pub(crate) fn row_pairs(
 /// The subject's row of an HSP whose Seq-ids match (`query_row_masks`): its letters, its first and
 /// last nucleotide (0-based, in the record) and its strand.
 #[derive(Clone, Copy)]
-struct SubjectRow<'a> {
+pub(crate) struct SubjectRow<'a> {
     letters: &'a [u8],
     low: i32,
     high: i32,
     plus: bool,
 }
 
+impl<'a> SubjectRow<'a> {
+    /// The subject's row `letters` of the record positions `ends` (`s_start`, `s_end`) on a frame
+    /// of the plus strand (`plus`) or the minus strand.
+    #[inline(always)]
+    pub(crate) fn new(letters: &'a [u8], ends: (usize, usize), plus: bool) -> Self {
+        let (start, end) = (ends.0 as i32, ends.1 as i32);
+        Self {
+            letters,
+            low: start.min(end) - 1,
+            high: start.max(end) - 1,
+            plus,
+        }
+    }
+}
+
 /// The shown SEG masks of one frame of a query (`shown_query_masks`), arranged for the scans of
 /// the rows (`query_anchored::MaskSeek`, which holds each mask's place in the frame's shown list).
-struct FrameMasks {
+pub(crate) struct FrameMasks {
     frame: i8,
     seek: crate::report::query_anchored::MaskSeek<i32>,
 }
 
 impl FrameMasks {
-    fn new(frame: i8, ranges: Vec<(i32, i32)>) -> Self {
+    pub(crate) fn new(frame: i8, ranges: Vec<(i32, i32)>) -> Self {
         Self {
             frame,
             seek: crate::report::query_anchored::MaskSeek::new(ranges),
         }
     }
+
+    /// The shown masks `masks` (record positions with their frames, in the order of the shown
+    /// masks, as an archive keeps them) by frame: the frames in the order of their first masks,
+    /// each frame's ranges in their order, as `shown_query_masks` gives them to `new`.
+    pub(crate) fn by_frame(masks: &[(i32, i32, i8)]) -> Vec<FrameMasks> {
+        let mut frames: Vec<i8> = Vec::new();
+        for &(_, _, frame) in masks {
+            if !frames.contains(&frame) {
+                frames.push(frame);
+            }
+        }
+        frames
+            .into_iter()
+            .map(|frame| {
+                let ranges = masks
+                    .iter()
+                    .filter(|mask| mask.2 == frame)
+                    .map(|&(from, to, _)| (from, to))
+                    .collect();
+                FrameMasks::new(frame, ranges)
+            })
+            .collect()
+    }
+}
+
+/// One row's step of the pairwise rows' masks, as TBLASTX's search (`PairwiseRows::hit`) and
+/// blast_formatter take it: the query row `row` of the record positions `ends` (`q_start`,
+/// `q_end`) on `frame`, its nucleotides `[low, high]` on the plus strand, with its masks in lower
+/// case (`query_row_masks`, through the subject's row `subject` where the rows' Seq-ids match). The
+/// rows' one `HspMasks` is never cleared: the lists are left to the next row
+/// (`query_anchored::output_seq`).
+#[inline(always)]
+pub(crate) fn lower_row_masks(
+    row: &mut [u8],
+    frame: i8,
+    ends: (usize, usize),
+    masks: &[FrameMasks],
+    subject: Option<SubjectRow<'_>>,
+    row_masks: &mut crate::report::query_anchored::HspMasks,
+) {
+    let (start, end) = (ends.0 as i32, ends.1 as i32);
+    let (low, high) = (start.min(end) - 1, start.max(end) - 1);
+    query_row_masks(row, frame, low, high, masks, subject, row_masks);
 }
 
 /// What the outfmt 0 row of an HSP (`PairwiseRows::hit`) reads besides the HSP: the inputs of
@@ -1209,32 +1267,23 @@ impl<'a> PairwiseRows<'a> {
         shift_hit(&mut hit, query_placements, subject_placements);
         let query_length = query_placements.length(q_idx, query.seq().len());
         let subject_length = subject_placements.length(s_idx, subject_letters.length(s_idx));
-        let (low, high) = (
-            hit.q_start.min(hit.q_end) as i32 - 1,
-            hit.q_start.max(hit.q_end) as i32 - 1,
-        );
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:430-440
         // The frames that the report prints come from the records' coordinates and
         // lengths (`seq_range::record_frame`); without ranges they are the search's.
         let query_frame = record_frame(hit.query_frame > 0, hit.q_start - 1, query_length) as i8;
         let subject_frame =
             record_frame(hsp.subject_frame > 0, hit.s_start - 1, subject_length) as i8;
-        // The row holds its masks in lower case; the lists are left to the next row
-        // (`query_anchored::output_seq`).
-        let subject_loc = self
-            .pairs
-            .matches(q_idx as u32, s_idx as u32)
-            .then_some(SubjectRow {
-                letters: &subject_row,
-                low: hit.s_start.min(hit.s_end) as i32 - 1,
-                high: hit.s_start.max(hit.s_end) as i32 - 1,
-                plus: hsp.subject_frame > 0,
-            });
-        query_row_masks(
+        let subject_loc = self.pairs.matches(q_idx as u32, s_idx as u32).then(|| {
+            SubjectRow::new(
+                &subject_row,
+                (hit.s_start, hit.s_end),
+                hsp.subject_frame > 0,
+            )
+        });
+        lower_row_masks(
             &mut query_row,
             query_frame,
-            low,
-            high,
+            (hit.q_start, hit.q_end),
             &self.query_masks[q_idx],
             subject_loc,
             row_masks,

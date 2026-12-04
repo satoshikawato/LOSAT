@@ -325,7 +325,9 @@ impl FoundShown {
         // A name-only text id (no accession) found by its own key goes through the same rule: its key
         // holds no type and no release, which NCBI's exact handle (the same Seq-id choice and
         // release) needs (review 1 A2 of line XT item X7-2b, B2; the exact rule itself is a later
-        // item, decision XT-115-5): `sp||NAMEY` does not take `gb||NAMEY`, LOSAT refuses it.
+        // item, decision XT-115-5): `sp||NAMEY` is not noted for `gb||NAMEY` (where the refusal's
+        // lookup finds the pair, LOSAT keeps its refusal; since line RG-X item X7-1w it finds none,
+        // and row `db.x72.bp.name_only.f6.reject` writes NCBI's bytes).
         let name_only = reported
             .textseq()
             .is_some_and(|text| text.accession.is_none() && text.name.is_some());

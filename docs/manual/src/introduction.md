@@ -49,7 +49,7 @@ The Rust library (`losat::api`) is the same crate, and the Python binding `pylos
 These are on the list for a later release:
 
 - `makeprofiledb -dbtype cobalt`;
-- `blast_formatter` output formats `0` to `5`, `13` to `16` and `18` of translated searches.
+- `blast_formatter` structured (`5`, `13` to `16`) and organism-report (`18`) output formats of archives of translated searches.
 
 LOSAT does not provide these NCBI programs: `blast_formatter_vdb`, `blast_vdb_cmd`, `blastn_vdb`, `tblastn_vdb`, `legacy_blast.pl`, `update_blastdb.pl` and `get_species_taxids.sh`.
 

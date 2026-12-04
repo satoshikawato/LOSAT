@@ -29,7 +29,12 @@ const DEFAULT_REPEAT_DB: &[u8] = b"repeat/repeat_9606";
 /// The values of the options that the reports print (`CBlastFormat::PrintEpilog`,
 /// blast_format.cpp:2249-2292, `s_SetBlastXMLParameters`, blastxml_format.cpp:598-626,
 /// blastxml2_format.cpp:514-555, and the formatters' matrix): those of the factory options of the
-/// program (`CBlastOptionsFactory::Create`), then the archive's calls on them in order.
+/// program (`CBlastOptionsFactory::Create`: `SetTraditionalBlastnDefaults` for blastn,
+/// megablast's, dc-megablast's, the RPS handle of rpsblast and rpstblastn, which sets no word
+/// threshold, the protein handles of blastp, psiblast, deltablast and PHI-BLAST, and the
+/// translated handles of blastx, tblastn, tblastx and PSI-TBLASTN, whose hit-saving defaults turn
+/// sum statistics on, as the `N` column of TBLASTX's description table shows), then the
+/// archive's calls on them in order.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct FormatterOptions {
     pub(super) reward: i32,
@@ -65,7 +70,9 @@ impl FormatterOptions {
                 EProgram::Blastn => (2, -3, 5, 2, 0, 0),
                 EProgram::Megablast => (1, -2, 0, 0, 0, 0),
                 EProgram::DiscMegablast => (2, -3, 5, 2, 0, 40),
-                EProgram::RpsBlast => (0, 0, 11, 1, 0, 40),
+                // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_rps_options.cpp:61-82
+                // NCBI reference (598d8ae6): c++/src/algo/blast/api/rpstblastn_options.cpp:46-57
+                EProgram::RpsBlast | EProgram::RpsTblastn => (0, 0, 11, 1, 0, 40),
                 _ => (0, 0, 11, 1, 11, 40),
             };
         let cbs = match options.program {
@@ -96,7 +103,14 @@ impl FormatterOptions {
             word_threshold,
             window_size,
             gapped: options.program != EProgram::Tblastx,
-            sum_statistics: false,
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_options.c:1463-1471
+            // NCBI reference (598d8ae6): c++/src/algo/blast/api/blastx_options.cpp:86-90
+            // NCBI reference (598d8ae6): c++/src/algo/blast/api/tblastn_options.cpp:67-71
+            // NCBI reference (598d8ae6): c++/src/algo/blast/api/tblastx_options.cpp:77-81
+            sum_statistics: matches!(
+                options.program,
+                EProgram::Blastx | EProgram::Tblastn | EProgram::Tblastx | EProgram::PsiTblastn
+            ),
             expect: DEFAULT_EXPECT,
             cbs,
             phi_pattern: None,

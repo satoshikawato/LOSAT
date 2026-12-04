@@ -1,0 +1,169 @@
+<HTML>
+<HEAD><TITLE>BLAST Search Results</TITLE></HEAD>
+<BODY BGCOLOR="#FFFFFF" LINK="#0000FF" VLINK="#660099" ALINK="#660099">
+<PRE>
+
+<b>TBLASTX 2.17.0+</b>
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=9254694&dopt=Citation">Reference</a>:</b>
+Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer,
+Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997),
+"Gapped BLAST and PSI-BLAST: a new generation of protein database
+search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: User specified sequence set.
+           3 sequences; 1,000 total letters
+
+
+
+<b>Query=</b> q1 query one
+
+Length=120
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value  N
+
+s1 subject one                                                        <a href=#Subject_1>96.8</a>    1e-25  1
+s2 subject two                                                        <a href=#Subject_2>93.2</a>    1e-24  1
+s3 subject three                                                      <a href=#Subject_3>18.0</a>    0.057  1
+
+
+
+For reading frame +1 of query sequence:
+
+Query_1    1    RSWVLSEQSAILK*TRSRAHNILL*DIGFASNVKRRHF*R  120
+Subject_1  101  .............*......H...*.............*.  220
+Subject_2  104   ............S......H...*.............*.  220
+Subject_3  3                                      ....*.  20
+
+For reading frame +2 of query sequence:
+
+Query_1    2    AVGYCPSNPLSLSRHGLVPTIYCYETLDLPAMLSAAISR  118
+Subject_1  102  .......................................  218
+Subject_2  102  ..........................*............  218
+Subject_3  1                                     ......  18
+
+For reading frame +3 of query sequence:
+
+Query_1    3    QLGIVRAIRYP*VDTVSCPQYTVMRHWICQQC*APPFLE  119
+Subject_1  103  ...........*.......P............*......  219
+Subject_2  103  ...........*.......P......R.....*......  219
+Subject_3  2                                     ......  19
+
+For reading frame -1 of query sequence:
+
+Query_1    120  SLEMAALNIAGKSNVS*QYIVGTRPCLLKDSGLLGQYPTA  1
+Subject_1  220  ................*..M....................  101
+Subject_2  220  .............Y..*..M......R.............  101
+Subject_3  20   ......                                    3
+
+For reading frame -2 of query sequence:
+
+Query_1    119  L*KWRRLTLLANPMSHNSILWARDRVYLRIADCSDNTQL  3
+Subject_1  219  .*.................W...................  103
+Subject_2  219  .*.................W......D............  103
+Subject_3  19   .*....                                   2
+
+For reading frame -3 of query sequence:
+
+Query_1    118  SRNGGA*HCWQIQCLITVYCGHETVST*G*RIARTIPNC  2
+Subject_1  218  ......*............G.......*.*.........  102
+Subject_1  388               ..GA.SPRYG.T..*             344
+Subject_2  218  ......*.....L......G.......*.*.........  102
+Subject_2  388               ..VA.SPRYG.T..*             344
+Subject_3  188               ..GA.SPRYG.T..*             144
+Subject_3  18   ......                                   1
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+Gapped
+Lambda      K        H
+   -1.00    -1.00    -1.00 
+
+Effective search space used: 7566
+
+
+<b>Query=</b> q2 query two
+
+Length=100
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value  N
+
+s3 subject three                                                      <a href=#Subject_3>90.0</a>    1e-23  1
+s1 subject one                                                        <a href=#Subject_1>90.0</a>    1e-23  1
+s2 subject two                                                        <a href=#Subject_2>86.3</a>    1e-22  1
+
+
+
+For reading frame +1 of query sequence:
+
+Query_2    1    RWWSTTVVSRGAGTQLALFTP*TRKQISSHPVP  99
+Subject_3  31   .....................*...........  129
+Subject_1  231  .....................*...........  329
+Subject_2  231  ..........S..........*.Q.........  329
+
+For reading frame +2 of query sequence:
+
+Query_2    2    GGGRRLWLVVALAPNWRCSLPKRGNRSPHTPYQ  100
+Subject_3  32   .................................  130
+Subject_1  232  .................................  330
+Subject_2  232  .......................R.........  330
+
+For reading frame +3 of query sequence:
+
+Query_2    3    VVVDDCG*SWRWHPIGVVHSLNAETDLLTPRT  98
+Subject_3  33   .......*........................  128
+Subject_1  233  .......*........................  328
+Subject_2  233  .......*.*......................  328
+
+For reading frame -1 of query sequence:
+
+Query_2    100  LVRGVRRSVSAFRE*TTPIGCQRHD*PQSSTTT  2
+Subject_3  130  ..............*..........*.......  32
+Subject_1  330  ..............*..........*.......  232
+Subject_2  330  ..............*........Y.*.......  232
+
+For reading frame -2 of query sequence:
+
+Query_2    99   WYGV*GDLFPRLGSEQRQLGASATTNHSRRPPP  1
+Subject_3  129  ....*............................  31
+Subject_1  329  ....*............................  231
+Subject_2  329  ....*....L.......................  231
+
+For reading frame -3 of query sequence:
+
+Query_2    98   GTGCEEICFRV*GVNNANWVPAPRLTTVVDHH  3
+Subject_3  128  ...........*....................  33
+Subject_1  328  ...........*....................  233
+Subject_2  328  .........C.*..........L.........  233
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+Gapped
+Lambda      K        H
+   -1.00    -1.00    -1.00 
+
+Effective search space used: 7566
+
+
+  Database: User specified sequence set.
+    Posted date:  Unknown
+  Number of letters in database: 1,000
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Neighboring words threshold: 13
+Window for multiple hits: 40
+</PRE>
+</BODY>
+</HTML>

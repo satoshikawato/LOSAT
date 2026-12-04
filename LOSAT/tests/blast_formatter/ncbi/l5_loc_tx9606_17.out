@@ -1,6 +1,6 @@
 @HD	VN:1.2	SO:coordinate	GO:reference
 @SQ	SN:AB000011.1	LN:400
-@PG	ID:0	VN:2.17.0+	CL:/home/kawato/tools/ncbi-blast-oracle/ncbi-blast-2.17.0+/bin/blast_formatter -archive in/loc_tx9606.asn -outfmt 17 	PN:blastn
+@PG	ID:0	VN:2.17.0+	CL:@BLAST_FORMATTER@ -archive in/loc_tx9606.asn -outfmt 17 	PN:blastn
 AB000011.1	0	AB000011.1	1	255	400M	*	0	0	*	*	AS:i:400	EV:f:0	NM:i:0	PI:f:100.00	BS:f:739.78
 AB000012.1	0	AB000011.1	1	255	400M	*	0	0	*	*	AS:i:370	EV:f:0	NM:i:0	PI:f:97.50	BS:f:684.381
 AB000013.2	0	AB000011.1	201	255	200M	*	0	0	*	*	AS:i:200	EV:f:1.13836e-106	NM:i:0	PI:f:100.00	BS:f:370.45

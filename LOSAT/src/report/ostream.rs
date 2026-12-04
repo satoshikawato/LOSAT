@@ -29,8 +29,10 @@ pub enum Site {
     Tabular,
     /// SAM (outfmt 17): `CSAM_Formatter` holds the report and writes it in its destructor
     /// (`sam_formatter.cpp:313-316`), a member of `CBlastFormat` destroyed after the body of
-    /// `~CBlastFormat` resets the stream's exceptions (`blast_format.hpp:415`): a failed write is
-    /// not reported.
+    /// `~CBlastFormat` resets the stream's exceptions (`blast_format.hpp:415`): NCBI does not
+    /// report a failed write (exit status 0); the run goes on, and LOSAT's run ends with "BLAST
+    /// failed to write output", exit status 6 (`ReportStream::end`; Owner decision RGCUT-1,
+    /// 2026-12-04, Q-RGCUT=A: a run that failed always ends non-zero).
     Silent,
     /// One query's `Iteration` of BLAST XML (outfmt 5), from its first insertion to its last
     /// (`s_BlastXMLAddIteration`, inside the `try` of `BlastXML_FormatReport`,
@@ -348,8 +350,10 @@ fn iteration_post(program: &str) -> String {
 ///   `exceptions(badbit)` and `~CBlastFormat` resets it, `finish`), that insertion and every later
 ///   one fail (`ReportWriteFailure`: an insertion into a bad stream throws, as NCBI's runs show),
 ///   and what NCBI does then is the region's (`Site`, `finish`);
-/// - after `~CBlastFormat` a bad stream drops the insertions, and a failed write is not reported
-///   (the exit flushes C's `stdout` without a check).
+/// - after `~CBlastFormat` a bad stream drops the insertions, and NCBI does not report a failed
+///   write (the exit flushes C's `stdout` without a check; exit status 0); LOSAT's run ends with
+///   "BLAST failed to write output", exit status 6, there (`end`; Owner decision RGCUT-1,
+///   2026-12-04, Q-RGCUT=A: a run that failed always ends non-zero).
 ///
 /// `cerr` is tied to `cout`: a write to standard error writes what standard output holds first
 /// (`tie_standard_output`, `CliStderr`); where that fails while the formatter lives, the post's
@@ -1614,8 +1618,8 @@ impl Core {
     }
 
     /// `~CBlastFormat` and the application's `CATCH_ALL`: the stream no longer throws and
-    /// writes what it holds (a failure unreported); the run's end is NCBI's for the failure, or
-    /// `result`.
+    /// writes what it holds (a failure is not reported here, `end`); the run's end is NCBI's for
+    /// the failure, or `result`.
     fn finish(&mut self, result: anyhow::Result<()>) -> anyhow::Result<()> {
         // A tabular report's bytes reach the device while its `CBlastTabularInfo` lives (the
         // destructor of each query's, and of the epilog's, flushes): what is held fails there.
@@ -1637,6 +1641,29 @@ impl Core {
             }
             .into()),
         }
+    }
+
+    /// The run's end, after `finish` and the writes NCBI makes after it (SAM's records, outfmt
+    /// 11's error archive): a run that ends well writes what the stream holds, and where a write
+    /// of the device failed (`bad`, including one NCBI does not report: `Site::Silent`, a write
+    /// after `~CBlastFormat`, a failure whose post the run went on after), it ends with "BLAST
+    /// failed to write output", exit status 6 (`NativeError::write_failure`), where NCBI's exit
+    /// status is 0 (Owner decision RGCUT-1, 2026-12-04, Q-RGCUT=A: a run that failed always ends
+    /// non-zero). A failed run (`result` is an error other than `NativeError::silent_end`) ends
+    /// with its error, the bytes held left for the drop, as before.
+    fn end(&mut self, result: anyhow::Result<()>) -> anyhow::Result<()> {
+        if result
+            .as_ref()
+            .is_err_and(|error| !crate::cli::is_silent_end(error))
+        {
+            return result;
+        }
+        self.throws = false;
+        let _ = self.flush();
+        if self.bad {
+            return Err(crate::cli::NativeError::write_failure().into());
+        }
+        result
     }
 }
 
@@ -2005,13 +2032,21 @@ impl ReportStream {
     }
 
     /// `~CBlastFormat` and the application's `CATCH_ALL`, after the run's `result`: the stream
-    /// stops throwing and writes what it holds, unchecked; a failure of the stream while the
-    /// formatter lived ends the run as NCBI's does (`Site`: the region's posts and "BLAST failed
-    /// to write output", exit 6, or `std::terminate`'s text and an abort, `NativeError` of exit
-    /// -6), whatever `result` is (the failure's error, `ReportWriteFailure`, or what the run made
-    /// of it); otherwise `result`.
+    /// stops throwing and writes what it holds, unchecked here (`end` checks it); a failure of the
+    /// stream while the formatter lived ends the run as NCBI's does (`Site`: the region's posts and
+    /// "BLAST failed to write output", exit 6, or `std::terminate`'s text and an abort,
+    /// `NativeError` of exit -6), whatever `result` is (the failure's error, `ReportWriteFailure`,
+    /// or what the run made of it); otherwise `result`.
     pub fn finish(&mut self, result: anyhow::Result<()>) -> anyhow::Result<()> {
         lock(&self.0).finish(result)
+    }
+
+    /// The run's end, after `finish` and the writes made after it (`Core::end`): a run that
+    /// ends well writes what the stream holds and ends with "BLAST failed to write output", exit
+    /// status 6, if a write of the device failed, where NCBI's exit status is 0 (Owner decision
+    /// RGCUT-1, 2026-12-04, Q-RGCUT=A); otherwise `result`.
+    pub fn end(&mut self, result: anyhow::Result<()>) -> anyhow::Result<()> {
+        lock(&self.0).end(result)
     }
 
     /// Whether a write of the stream's device failed (`badbit`) among NCBI's writes so far.
@@ -2111,6 +2146,11 @@ impl ReportHandle {
     /// `ReportStream::finish`.
     pub fn finish(&self, result: anyhow::Result<()>) -> anyhow::Result<()> {
         lock(&self.0).finish(result)
+    }
+
+    /// `ReportStream::end`.
+    pub fn end(&self, result: anyhow::Result<()>) -> anyhow::Result<()> {
+        lock(&self.0).end(result)
     }
 }
 

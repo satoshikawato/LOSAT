@@ -492,6 +492,9 @@ pub(super) struct DomainRecords {
     /// records are `-db`'s (`DomainResults::scope_next`).
     side: Option<std::sync::Arc<super::delta_hooks::DomainSide>>,
     records: Vec<(usize, crate::report::shown_bioseq::ShownBioseq)>,
+    /// The main report's subjects without parsed Seq-ids for which the domain loader serves its
+    /// sequence without them, by rank (ascending; `database::OrdinalShown`).
+    ordinals: Vec<(usize, database::OrdinalShown)>,
 }
 
 impl DomainRecords {
@@ -504,13 +507,14 @@ impl DomainRecords {
     /// and none of `-db`'s (the walk's `load_after`).
     fn of(
         side: std::sync::Arc<super::delta_hooks::DomainSide>,
-        records: Vec<(usize, crate::report::shown_bioseq::ShownBioseq)>,
+        (records, ordinals): database::DomainShown,
         hit_lists: &[Option<BlastpHitList>],
         call_reads: &mut crate::report::db_subject::CallReads,
     ) -> Self {
         let domain = Self {
             side: Some(side),
             records,
+            ordinals,
         };
         call_reads.found.extend(
             database::ListedTitles::walked_subjects(hit_lists, &call_reads.prefetched)
@@ -518,30 +522,49 @@ impl DomainRecords {
         );
         call_reads
             .domain
-            .extend(domain.records.iter().map(|&(rank, _)| rank));
+            .extend(domain.held().map(|(rank, _)| rank));
         domain
     }
 
-    /// Whether the subject of rank `rank` is the domain database's.
+    /// Whether the subject of rank `rank` is the other loader's.
     fn has(&self, rank: usize) -> bool {
         self.records
             .binary_search_by_key(&rank, |&(shown, _)| shown)
             .is_ok()
+            || self
+                .ordinals
+                .binary_search_by_key(&rank, |&(shown, _)| shown)
+                .is_ok()
+    }
+
+    /// The subjects of the other loader's sequences and those sequences' ordinal ids, by which
+    /// the reports read their letters and lengths (`HeldLetters`) and the PSSMs theirs
+    /// (`ListedTitles::pssm_holds`), with parsed Seq-ids and without (by rank, ascending in each).
+    fn held(&self) -> impl Iterator<Item = (usize, u32)> + '_ {
+        let records = self
+            .records
+            .iter()
+            .map(|(rank, bioseq)| (*rank, bioseq.ordinal()));
+        let ordinals = self
+            .ordinals
+            .iter()
+            .map(|(rank, sequence)| (*rank, sequence.ordinal));
+        records.chain(ordinals)
+    }
+
+    /// The main report's subjects without parsed Seq-ids whose places show a domain sequence
+    /// without them (`database::ListedTitles::show_ordinals`).
+    pub(super) fn ordinals(&self) -> &[(usize, database::OrdinalShown)] {
+        &self.ordinals
     }
 
     /// The domain database and the records, for the PSSMs' reads (`ListedTitles::pssm_holds`);
     /// `None` for a domain section's records, whose call reads no PSSM.
-    fn for_pssm(
-        domain: Option<&Self>,
-    ) -> Option<(
-        &database::BlastpDatabase,
-        &[(usize, crate::report::shown_bioseq::ShownBioseq)],
-    )> {
+    fn for_pssm(domain: Option<&Self>) -> Option<(&database::BlastpDatabase, Vec<(usize, u32)>)> {
         let domain = domain?;
-        Some((
-            domain.side.as_deref()?.database(),
-            domain.records.as_slice(),
-        ))
+        let mut held: Vec<(usize, u32)> = domain.held().collect();
+        held.sort_unstable_by_key(|&(rank, _)| rank);
+        Some((domain.side.as_deref()?.database(), held))
     }
 
     /// The database whose sequence the reports read for the subject of rank `rank`: the other
@@ -784,7 +807,7 @@ pub(super) fn prefetch_reported_subjects(
                     database.expect("listed titles are a database's"),
                 ),
             )?;
-            (!shown.is_empty())
+            (!shown.0.is_empty() || !shown.1.is_empty())
                 .then(|| DomainRecords::of(side, shown, reported_lists, &mut call_reads))
         }
         // A domain section, whose subjects the scope asks `-db`'s loader for where the domain
@@ -799,6 +822,7 @@ pub(super) fn prefetch_reported_subjects(
                 (!records.is_empty()).then_some(DomainRecords {
                     side: None,
                     records,
+                    ordinals: Vec::new(),
                 })
             }
             None => None,
@@ -1591,10 +1615,7 @@ fn make_pssms(
     prep: &ReportPrep<'_, '_>,
     (hit_loads, domain): (
         &crate::report::db_subject::HitLoads,
-        Option<(
-            &database::BlastpDatabase,
-            &[(usize, crate::report::shown_bioseq::ShownBioseq)],
-        )>,
+        Option<(&database::BlastpDatabase, Vec<(usize, u32)>)>,
     ),
     files: &mut Option<PssmFiles>,
 ) -> Result<Option<anyhow::Error>> {
@@ -1606,7 +1627,10 @@ fn make_pssms(
         (true, Some(titles), Some(database)) => titles.pssm_holds(
             database,
             prep.pssm_reads,
-            (hit_loads, domain),
+            (
+                hit_loads,
+                domain.as_ref().map(|(db, held)| (*db, held.as_slice())),
+            ),
             prep.batch_prefetch,
         )?,
         _ => None,
@@ -2156,7 +2180,8 @@ fn shown_residues(residues: &[u8], end: usize) -> EncodedProtein {
 
 impl HeldLetters {
     /// The holders' letters of the subjects of `shown_records` (by rank) read from `database`
-    /// (deltablast's domain sequences from the domain database, `domain`),
+    /// (deltablast's domain sequences from the domain database, `domain`, and the domain
+    /// sequences without parsed Seq-ids shown for subjects without them, `DomainRecords::ordinals`),
     /// and the found queries' letters of the pairs of `hit_lists` (`found(query, rank)`, the call's
     /// query, `database::ListedTitles::found_at`; `None` where the scope finds no reported
     /// subject, so that other calls pay one test), with the HSPs of those subjects in `hit_lists`
@@ -2190,24 +2215,35 @@ impl HeldLetters {
     {
         let program = args.app.name();
         let found = found.map_or_else(Vec::new, |found| Self::found_pairs(hit_lists, found));
-        let database = database.filter(|_| !shown_records.is_empty());
+        // The domain sequences without parsed Seq-ids shown for subjects without them
+        // (`DomainRecords::ordinals`), which are not holders' records.
+        let ordinals = domain.map_or(&[][..], DomainRecords::ordinals);
+        let database = database.filter(|_| !shown_records.is_empty() || !ordinals.is_empty());
         if database.is_none() && found.is_empty() {
             return Ok(Self::default());
         }
         let mut held: Vec<(u32, EncodedProtein)> = Vec::new();
-        for (database, (rank, bioseq)) in database
+        let shown = shown_records
+            .iter()
+            .map(|(rank, bioseq)| (*rank, bioseq.ordinal()))
+            .chain(
+                ordinals
+                    .iter()
+                    .map(|(rank, sequence)| (*rank, sequence.ordinal)),
+            );
+        for (database, (rank, ordinal)) in database
             .into_iter()
-            .flat_map(|database| shown_records.iter().map(move |shown| (database, shown)))
+            .flat_map(|database| shown.clone().map(move |shown| (database, shown)))
         {
-            let block = DomainRecords::database_of(domain, *rank, (database, next))
+            let block = DomainRecords::database_of(domain, rank, (database, next))
                 .seqdb()
-                .x_read_sequence_pooled(bioseq.ordinal())
+                .x_read_sequence_pooled(ordinal)
                 .map_err(|error| {
                     crate::algorithm::common::database::database_error(error, program)
                 })?;
             let residues = block.protein(0);
             held.push((
-                *rank as u32,
+                rank as u32,
                 EncodedProtein {
                     aa_seq: residues.to_vec(),
                     aa_len: residues.len(),

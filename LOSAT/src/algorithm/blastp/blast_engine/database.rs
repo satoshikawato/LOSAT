@@ -1784,6 +1784,7 @@ impl ListedSubjects {
             utf8: headers.first_utf8(),
             seen: Default::default(),
             seen_first: 0,
+            ordinal_taxonomy: Vec::new(),
         })
     }
 }
@@ -2015,6 +2016,10 @@ pub(super) struct ListedTitles<'a> {
     seen: crate::report::query_bioseq::FoundShown,
     /// The run's searched query of the call's first query (`refuse_ids_of_queries`).
     seen_first: usize,
+    /// deltablast's `-show_domain_hits`: the taxonomies of the domain sequences without parsed
+    /// Seq-ids shown in the places of subjects without them (`show_ordinals`), by rank
+    /// (ascending; `tabular_taxonomy`).
+    ordinal_taxonomy: Vec<(usize, crate::report::tabular::TabularTaxonomy)>,
 }
 
 /// `ListedTitles` without its borrows of the listed subjects and of the database's OIDs
@@ -2029,6 +2034,7 @@ pub(super) struct HeldTitles {
     utf8: Option<shared::Utf8Read>,
     seen: crate::report::query_bioseq::FoundShown,
     seen_first: usize,
+    ordinal_taxonomy: Vec<(usize, crate::report::tabular::TabularTaxonomy)>,
 }
 
 impl ListedTitles<'_> {
@@ -2043,6 +2049,7 @@ impl ListedTitles<'_> {
             utf8: self.utf8,
             seen: self.seen,
             seen_first: self.seen_first,
+            ordinal_taxonomy: self.ordinal_taxonomy,
         }
     }
 }
@@ -2070,6 +2077,7 @@ impl HeldTitles {
             utf8: self.utf8,
             seen: self.seen,
             seen_first: self.seen_first,
+            ordinal_taxonomy: self.ordinal_taxonomy,
         }
     }
 }
@@ -2112,6 +2120,42 @@ impl ParsedSubjects {
             }
         }
     }
+}
+
+/// What `ListedTitles::domain_shown` returns: the subjects whose Seq-align id the domain
+/// database's loader serves, by rank, with parsed Seq-ids (the domain sequence's record) and
+/// without them (`OrdinalShown`).
+pub(super) type DomainShown = (
+    Vec<(usize, crate::report::shown_bioseq::ShownBioseq)>,
+    Vec<(usize, OrdinalShown)>,
+);
+
+/// What one ask of a BLAST database data loader serves for a subject's Seq-align id
+/// (`ListedTitles::loader_shown`).
+enum LoaderShown {
+    /// The loader's sequence with parsed Seq-ids, viewed as the reports read it for the id.
+    Bioseq(crate::report::shown_bioseq::ShownBioseq),
+    /// The loader's sequence without parsed Seq-ids, for a subject without them.
+    Ordinal(OrdinalShown),
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:397-414
+/// deltablast's `-show_domain_hits`: the domain sequence without parsed Seq-ids that NCBI's scope
+/// gives for the `gnl|BL_ORD_ID|<OID>` of a reported `-db` subject without them (probe `nn` of
+/// item dlz fix 1; `ListedTitles::ordinal_shown`). Every report writes it in the subject's place:
+/// its stored title (`sseqid` its first word, `stitle`, the description lines) and its source,
+/// put in the subject's place of the listed titles (`ListedTitles::show_ordinals`), its taxonomy
+/// (`ListedTitles::tabular_taxonomy`), and its letters and length
+/// (`report_prep::HeldLetters`, read by `ordinal` from the domain database); the Seq-align's
+/// coordinates, scores and gaps stay the subject's.
+#[derive(Clone, Debug)]
+pub(super) struct OrdinalShown {
+    /// The domain sequence's ordinal id.
+    pub(super) ordinal: u32,
+    /// Its stored title and source, as the reports read a subject's own (`shared::stored_title`).
+    title: shared::StoredTitle,
+    /// Its taxonomy of the custom tabular fields (`staxid`, `staxids`).
+    taxonomy: crate::report::tabular::TabularTaxonomy,
 }
 
 /// The titles (and letters) of the listed subjects as the reports read them, by rank.
@@ -2286,15 +2330,18 @@ impl ListedTitles<'_> {
     /// hit lists `hit_lists`, of the further prefetched subjects `prefetched` (psiblast's, by
     /// report) and of the PSSMs' reads `after` (by report, `ListedTitles::pssm_holds`, which read
     /// the domain sequence's letters), by rank, with the domain sequence's record (`ShownBioseq`
-    /// of the domain database's sequence, `shared::sequence_record`). A subject without parsed
-    /// Seq-ids is looked up by its `gnl|BL_ORD_ID|<OID>`, which the lookup gives as the domain
-    /// sequence of that OID (probes `pz`, `pzc`, `pzn` of item dlz). LOSAT refuses by name where
+    /// of the domain database's sequence, `shared::sequence_record`), and apart those without
+    /// parsed Seq-ids that the loader serves a sequence without them for (`OrdinalShown`). A
+    /// subject without parsed Seq-ids is looked up by its `gnl|BL_ORD_ID|<OID>`, which the lookup
+    /// gives as the domain sequence of that OID (probes `pz`, `pzc`, `pzn` of item dlz), served
+    /// where that sequence has no parsed Seq-ids either (probe `nn` of item dlz fix 1: NCBI shows
+    /// the domain sequence in the subject's place). LOSAT refuses by name where
     /// the domain database's lookup does not answer as NCBI's (its files do not open, the lookup
     /// fails), where none of the definition lines of the sequence it serves holds the id or its
-    /// local form (`shared::kept_bioseq`: NCBI stops), where the subject or that sequence has no
-    /// parsed Seq-ids and the loader serves it (probe
-    /// `nn` of item dlz fix 1: NCBI shows the domain sequence in the subject's place), where the
-    /// header that the loader reads holds a UTF8String and the run has not posted NCBI's warning
+    /// local form (`shared::kept_bioseq`: NCBI stops), where the one of the subject and that
+    /// sequence has parsed Seq-ids and the other has none (`loader_shown`), where a stored title of
+    /// the two holds a byte outside ' ' to '~' for a subject without them (`ordinal_shown`), where
+    /// the header that the loader reads holds a UTF8String and the run has not posted NCBI's warning
     /// of one (`main`'s or the domain database's `SeqDb::utf8_posted`; NCBI's read of it posts it,
     /// probe `u8b`), and where the scope of one query that reports or reads the subject finds a
     /// query for the id and that of another does not (`queries_finding`). A subject that the
@@ -2305,8 +2352,9 @@ impl ListedTitles<'_> {
         hit_lists: &[Option<BlastpHitList>],
         (prefetched, after): (&[Vec<usize>], &[Vec<usize>]),
         (domain, main): (&BlastpDatabase, &BlastpDatabase),
-    ) -> Result<Vec<(usize, crate::report::shown_bioseq::ShownBioseq)>> {
+    ) -> Result<DomainShown> {
         let mut shown = Vec::new();
+        let mut ordinals = Vec::new();
         let mut ranks = Self::reported(hit_lists);
         ranks.extend(prefetched.iter().chain(after).flatten().copied());
         let db = domain.seqdb();
@@ -2384,14 +2432,14 @@ impl ListedTitles<'_> {
             };
             let loader = (
                 domain,
-                &*lookup,
+                lookup,
                 utf8_posted,
                 ("the domain database", "domain sequence"),
             );
-            if let Some(bioseq) =
-                self.loader_shown(loader, (rank, subject, id), &refuse, &mut faults)?
-            {
-                shown.push((rank, bioseq));
+            match self.loader_shown(loader, (rank, subject, id), &refuse, &mut faults)? {
+                Some(LoaderShown::Bioseq(bioseq)) => shown.push((rank, bioseq)),
+                Some(LoaderShown::Ordinal(sequence)) => ordinals.push((rank, sequence)),
+                None => {}
             }
         }
         if !faults.is_empty() {
@@ -2405,7 +2453,7 @@ impl ListedTitles<'_> {
                 .expect("a fault");
             return Err(shared::batch_loads_error(query, error));
         }
-        Ok(shown)
+        Ok((shown, ordinals))
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256
@@ -2495,9 +2543,10 @@ impl ListedTitles<'_> {
                     )
                 })?),
             };
-            let loader = (main, &*lookup, utf8_posted, ("-db", "-db sequence"));
+            let loader = (main, lookup, utf8_posted, ("-db", "-db sequence"));
             let id = subject.alignment_id();
-            if let Some(bioseq) =
+            // A subject with parsed Seq-ids: never a sequence without them (`loader_shown`).
+            if let Some(LoaderShown::Bioseq(bioseq)) =
                 self.loader_shown(loader, (rank, Some(subject), id), &refuse, &mut faults)?
             {
                 shown.push((rank, bioseq));
@@ -2522,8 +2571,9 @@ impl ListedTitles<'_> {
     /// the run has posted NCBI's warning of a UTF8String header; `place` and `sequence`, the
     /// words of LOSAT's refusals for it and its sequences), asked for the Seq-align id `id` of the subject of rank `rank` (`subject`,
     /// its parsed record; `None` for one without parsed Seq-ids, asked for by its
-    /// `gnl|BL_ORD_ID|<OID>`). Returns the record of the loader's sequence where the loader serves
-    /// a Bioseq for the id, `None` where the scope asks its next loader. A load that faults goes to
+    /// `gnl|BL_ORD_ID|<OID>`). Returns what the loader serves for the id (`LoaderShown`): the
+    /// record of its sequence, or for a subject without parsed Seq-ids a sequence without them
+    /// (`ordinal_shown`); `None` where the scope asks its next loader. A load that faults goes to
     /// `faults`, with the rank; `refuse` makes LOSAT's refusals of the rank.
     fn loader_shown(
         &self,
@@ -2540,7 +2590,7 @@ impl ListedTitles<'_> {
         ),
         refuse: &dyn Fn(usize, &str) -> anyhow::Error,
         faults: &mut Vec<(usize, anyhow::Error)>,
-    ) -> Result<Option<crate::report::shown_bioseq::ShownBioseq>> {
+    ) -> Result<Option<LoaderShown>> {
         let db = loader.seqdb();
         let oid = match lookup.seqid_to_oid(id) {
             Ok(Some(oid)) => oid,
@@ -2584,15 +2634,28 @@ impl ListedTitles<'_> {
         if !shared::loader_keeps_header(&header, &loader_id) {
             return Ok(None);
         }
-        let (Some(subject), crate::seqdb::SequenceHeader::Parsed(set)) = (subject, header) else {
-            return Err(refuse(
-                rank,
-                &format!(
-                    "has a Seq-align id that a sequence of {place} holds, where the one or the \
-                     other has no parsed Seq-ids (gnl|BL_ORD_ID|n): NCBI BLAST+ shows that \
-                     {sequence} in its place"
-                ),
-            ));
+        let (subject, set) = match (subject, header) {
+            (Some(subject), crate::seqdb::SequenceHeader::Parsed(set)) => (subject, set),
+            // Both without parsed Seq-ids (probe `nn` of item dlz): the loader serves its
+            // sequence of the subject's `gnl|BL_ORD_ID|<OID>`.
+            (None, crate::seqdb::SequenceHeader::Ordinal(lines)) => {
+                return self
+                    .ordinal_shown((loader, place), (rank, ordinal), lines, refuse, faults)
+                    .map(|shown| Some(LoaderShown::Ordinal(shown)));
+            }
+            // A `gnl|BL_ORD_ID|n` that the one side holds as a parsed Seq-id and the other as
+            // its ordinal id: the reports would write a sequence of the other kind in the
+            // subject's place, which LOSAT's records of either kind do not carry.
+            _ => {
+                return Err(refuse(
+                    rank,
+                    &format!(
+                        "has a Seq-align id that a sequence of {place} holds, where the one has \
+                         parsed Seq-ids and the other has none (gnl|BL_ORD_ID|n): NCBI BLAST+ \
+                         shows that {sequence} in its place"
+                    ),
+                ));
+            }
         };
         let read = shared::kept_bioseq(&set, ordinal, &loader_id);
         if read.throws {
@@ -2629,8 +2692,65 @@ impl ListedTitles<'_> {
             .expect("`kept_bioseq` found the line that holds the id");
         let record = shared::parsed_record(db, ordinal, set, self.program)?;
         crate::report::shown_bioseq::ShownBioseq::new(&record, db.sequence(ordinal), line, subject)
-            .map(Some)
+            .map(|bioseq| Some(LoaderShown::Bioseq(bioseq)))
             .map_err(|reason| refuse(rank, &reason))
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:397-414
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1069-1092
+    /// `loader_shown` of a subject without parsed Seq-ids (rank `rank`) for which `loader`'s lookup
+    /// of its `gnl|BL_ORD_ID|<OID>` gives the sequence `ordinal` without them, whose definition
+    /// lines are `lines`: `x_GetOid` compares the ids equal and the loader serves that sequence
+    /// (probe `nn` of item dlz), whose load looks its taxids up (`load_fault`, to `faults`). Its
+    /// stored title, source and taxonomy are read as the reports read a subject's own
+    /// (`shared::stored_title`, `HeaderReader::stored_source`, `tabular_taxonomy`). LOSAT refuses
+    /// by name (`refuse`) where the stored title of that sequence or of the subject holds a byte
+    /// outside ' ' to '~': NCBI's formatters post an error at each read of such a title, which
+    /// LOSAT writes for the subject's own title (`title_decodes`), not for another sequence's.
+    fn ordinal_shown(
+        &self,
+        (loader, place): (&BlastpDatabase, &str),
+        (rank, ordinal): (usize, u32),
+        lines: Vec<crate::seqdb::OrdinalDefline>,
+        refuse: &dyn Fn(usize, &str) -> anyhow::Error,
+        faults: &mut Vec<(usize, anyhow::Error)>,
+    ) -> Result<OrdinalShown> {
+        let db = loader.seqdb();
+        if self
+            .replaced_title_bytes
+            .get(rank)
+            .copied()
+            .unwrap_or(false)
+            || lines.iter().any(|line| line.replaced_title_bytes > 0)
+        {
+            return Err(refuse(
+                rank,
+                &format!(
+                    "has a Seq-align id gnl|BL_ORD_ID|n for which {place} serves its sequence n, \
+                     where the stored title of the one or the other holds a byte outside ' ' to \
+                     '~', whose reads post errors that LOSAT does not write for another sequence"
+                ),
+            ));
+        }
+        let lookups: Vec<i32> = lines
+            .iter()
+            .map(|line| line.taxid)
+            .filter(|&taxid| taxid > 0)
+            .collect();
+        if let Some(error) = loader.taxdb.load_fault(db, &lookups, self.program) {
+            faults.push((rank, error));
+        }
+        let mut title = shared::stored_title(Ok(lines), || db.oid(ordinal), 0, self.program)?;
+        title.source = shared::HeaderReader::new(db, loader.taxdb.unrecorded_calls())
+            .stored_source(&title.title, title.taxid, ordinal);
+        let set = db
+            .defline_set(ordinal)
+            .map_err(|error| shared::database_error(error, self.program))?;
+        Ok(OrdinalShown {
+            ordinal,
+            title,
+            taxonomy: crate::report::tabular::TabularTaxonomy::of_deflines(&set.deflines),
+        })
     }
 
     /// The call's queries whose final hit lists `hit_lists`, further prefetched subjects
@@ -3592,13 +3712,7 @@ impl ListedTitles<'_> {
         &self,
         database: &BlastpDatabase,
         reads: &PssmReads,
-        (hit_loads, domain): (
-            &HitLoads,
-            Option<(
-                &BlastpDatabase,
-                &[(usize, crate::report::shown_bioseq::ShownBioseq)],
-            )>,
-        ),
+        (hit_loads, domain): (&HitLoads, Option<(&BlastpDatabase, &[(usize, u32)])>),
         prefetch: &shared::BatchPrefetch,
     ) -> Result<Option<anyhow::Error>> {
         let mut held = std::collections::BTreeMap::new();
@@ -3644,7 +3758,7 @@ impl ListedTitles<'_> {
                         }
                         held.insert(
                             (*query, rank),
-                            self.pssm_letters(domain_db, records[index].1.ordinal())?,
+                            self.pssm_letters(domain_db, records[index].1)?,
                         );
                         continue;
                     }
@@ -4070,6 +4184,13 @@ impl ListedTitles<'_> {
             if rank >= ranks || !loads.loaded(rank) {
                 continue;
             }
+            if let Ok(index) = self
+                .ordinal_taxonomy
+                .binary_search_by_key(&rank, |&(shown, _)| shown)
+            {
+                taxonomy[rank] = self.ordinal_taxonomy[index].1.clone();
+                continue;
+            }
             taxonomy[rank] = match self.parsed_subject(rank) {
                 Some(subject) => TabularTaxonomy::of_deflines(subject.deflines()),
                 None => {
@@ -4117,6 +4238,31 @@ impl ListedTitles<'_> {
                 *place = Some(Arc::clone(&bioseq.record));
             }
         }
+    }
+
+    /// deltablast's `-show_domain_hits`: the domain sequences without parsed Seq-ids `shown` (by
+    /// rank, `domain_shown`) in the places of their subjects among the listed titles: the stored
+    /// title and source that every writer reads by rank (`shown`, `sources`;
+    /// `report_prep::shown_of`, `tabular_subject_ids`, `stitles`) and the taxonomy
+    /// (`tabular_taxonomy`). Their letters and lengths are `report_prep::HeldLetters`'.
+    pub(super) fn show_ordinals(&mut self, shown: &[(usize, OrdinalShown)]) {
+        let ranks = self.listed.ordinals.len();
+        for (rank, sequence) in shown {
+            let title = &sequence.title;
+            match &mut self.shown {
+                ListedShown::Records(records) => records[*rank].title.clone_from(&title.title),
+                ListedShown::Lean(titles) => titles[*rank] = Arc::from(title.title.as_slice()),
+            }
+            self.replaced_title_bytes[*rank] = title.replaced_bytes;
+            if !self.sources.is_empty() {
+                self.sources[*rank] = Default::default();
+            }
+            shared::keep_source(&mut self.sources, *rank, ranks, title.source.clone());
+        }
+        self.ordinal_taxonomy = shown
+            .iter()
+            .map(|(rank, sequence)| (*rank, sequence.taxonomy.clone()))
+            .collect();
     }
 
     /// The subject of rank `rank` when it has parsed Seq-ids.

@@ -264,9 +264,10 @@ fn a_query_found_weakly_is_noted_when_pair_rule_holds() {
 
 // Review 1 of line XT item X7-2a-1, S3 and N3; updated by line RG item X7-2b (decision XT-X7-2b-2):
 // `check` notes a subject whose Seq-align id is a query's own or weakly matched where NCBI's pair
-// rule holds (`gb|AAQ00001|` for `gb|AAQ00001.1|`), and refuses weak finds that fail the pair rule
-// (`sp|P0C000|NAMEA_HUMAN` for `gb||NAMEA_HUMAN`) or match several queries (`gb|AAQ00002|`), in the
-// words of how the scope finds them (decision XT-X7-2a1-2).
+// rule holds (`gb|AAQ00001|` for `gb|AAQ00001.1|`). NCBI's scope does not find
+// `sp|P0C000|NAMEA_HUMAN` for `gb||NAMEA_HUMAN` (no refusal); the refused weak finds are
+// `gb|AAQ00002|` (it matches several queries) and `pir|AB12|` (it packs), in the words of how the
+// scope finds them (decision XT-X7-2a1-2).
 #[test]
 fn check_notes_a_query_found_by_the_id_itself_and_refuses_a_weak_find() {
     use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
@@ -1759,8 +1760,8 @@ fn a_generated_id_find_carries_the_found_querys_bioseq() {
     ));
     assert!(seen.of(0, 7).is_none());
     // A later batch's query of outfmt 5 (Query_4 is past prefetch_end 2) is not held at the prefetch
-    // (`held_at_prefetch` is false), so `note_generated_find` notes nothing (the `Found::Later`
-    // arm of `found_record` is not reached from `note_generated_find`); `check` keeps the
+    // (`held_at_prefetch` is false), so `note_generated_find` notes nothing (`found_record` gives no
+    // record for `Found::Later`); `check` keeps the
     // comparison of `FoundWriters::generated_effect`.
     let later = GeneratedQueries::new(&make, Some(3..5), 2).with_records(&records, true);
     let mut seen = FoundShown::default();
@@ -1951,7 +1952,9 @@ fn a_query_found_weakly_is_noted() {
     );
     // A name-only text id found by its own key (the name, no type, no release) goes through the
     // same rule (review 1 A2 of line XT item X7-2b, B2; decision XT-115-5): NCBI's scope gives the
-    // database sequence `sp||NAMEY` for `gb||NAMEY` or `tr||NAMEY`, LOSAT refuses them.
+    // database sequence `sp||NAMEY` for `gb||NAMEY` or `tr||NAMEY`, so they are not noted
+    // (where the refusal's lookup finds the pair, LOSAT keeps its refusal; since line RG-X item
+    // X7-1w it finds none, and row `db.x72.bp.name_only.f6.reject` writes NCBI's bytes).
     assert_eq!(
         by_name("sp||NAMEY", "gb||NAMEY"),
         (Err(NotNoted::NoHolder), false)

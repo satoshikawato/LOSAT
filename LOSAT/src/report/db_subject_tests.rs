@@ -1435,7 +1435,7 @@ fn a_held_report_that_throws_ends_the_run_at_the_next_arrival() {
     assert!(loads.prefetches(1) && !loads.prefetches(2));
     // psiblast made query 0's PSSM and wrote its file before query 1's search; query 1's report,
     // whose arrival threw, makes none.
-    assert!(loads.ends_run() && loads.passes(0) && !loads.passes(1));
+    assert!(loads.run_ended() && loads.passes(0) && !loads.passes(1));
     assert_eq!(
         loads.made(),
         &[HeldMade {
@@ -1449,7 +1449,7 @@ fn a_held_report_that_throws_ends_the_run_at_the_next_arrival() {
     let written = walk(reports(), &CallReads::default());
     assert_eq!(written.load(2), HitLoad::Unread);
     assert!(!written.reaches(1) && !written.prefetches(1));
-    assert!(written.ends_run() && !written.passes(0));
+    assert!(written.run_ended() && !written.passes(0));
     assert!(written.made().is_empty());
     // The next query reads one by one too: its `Hit`s are never loaded.
     let loads = walk(vec![report(true, 0, &[0, 1]), report(true, 1, &[2])], &held);
@@ -1471,16 +1471,16 @@ fn a_held_report_that_throws_ends_the_run_at_the_next_arrival() {
     ));
     assert!(loads.made().is_empty());
     assert_eq!(loads.load(0), HitLoad::Unread);
-    assert!(!loads.ends_run() && loads.passes(0));
+    assert!(!loads.run_ended() && loads.passes(0));
     // The last report: the epilog makes it and ends the run, after the reads after the report
     // (its PSSM, whose file is written).
     let loads = walk(vec![report(true, 0, &[0, 1])], &held);
     assert!(loads.reaches(0) && !loads.reaches(1));
     assert!(loads.prefetches(1) && !loads.prefetches(2));
-    assert!(loads.ends_run() && loads.passes(0));
+    assert!(loads.run_ended() && loads.passes(0));
     let written = walk(vec![report(true, 0, &[0, 1])], &CallReads::default());
     assert!(!written.reaches(1) && !written.prefetches(1));
-    assert!(written.ends_run() && !written.passes(0));
+    assert!(written.run_ended() && !written.passes(0));
     // A call whose end is not the run's epilog (psiblast's round) hands the held report on.
     let open = CallReads {
         held: true,
@@ -1489,7 +1489,7 @@ fn a_held_report_that_throws_ends_the_run_at_the_next_arrival() {
     };
     let loads = walk(vec![report(true, 0, &[0, 1])], &open);
     assert!(loads.reaches(1) && loads.made().is_empty());
-    assert!(!loads.ends_run() && loads.passes(0));
+    assert!(!loads.run_ended() && loads.passes(0));
     assert_eq!(loads.held_out(), &[HeldKey::Key(0), HeldKey::Key(1)]);
     // Until then its bytes are made as the lookups give them: the first `Hit` throws, the next
     // loads nothing.
@@ -1513,7 +1513,7 @@ fn a_held_report_that_throws_ends_the_run_at_the_next_arrival() {
     assert_eq!(loads.carried(1), HitLoad::Loaded);
     assert!(!loads.reaches(0) && loads.prefetches(0));
     // The query whose arrival threw makes no PSSM.
-    assert!(loads.ends_run() && !loads.passes(0));
+    assert!(loads.run_ended() && !loads.passes(0));
     // A report whose results join it (the query's next round) makes nothing; the epilog makes the
     // report with that round's `Hit`s too.
     let joined = CallReads {

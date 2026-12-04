@@ -12916,12 +12916,12 @@ fn report_call(
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:319-321
     // NCBI writes each query's PSSM file after its report, before the next query's search, so a
     // load that ends the run (NCBI's exception at a report, or at a held report's arrival or the
-    // epilog, `HitLoads::ends_run`) leaves the files of the queries that the run passed, the only
+    // epilog, `HitLoads::run_ended`) leaves the files of the queries that the run passed, the only
     // ones staged (`psiblast_pssms`), as the rounds write each query's file at once
     // (`psi_round::write_round_pssm`). Any other error drops the staged files, and no PSSM file
     // has changed (`PssmFiles`).
     let ended_by_load = output_result.as_ref().is_err_and(|error| {
-        prefetched.hit_loads.ends_run() && error.is::<crate::cli::NativeError>()
+        prefetched.hit_loads.run_ended() && error.is::<crate::cli::NativeError>()
     });
     if output_result.is_ok() || ended_by_load {
         pssm_posts_after.write(&mut *outputs.diagnostics, args.archive.as_ref())?;

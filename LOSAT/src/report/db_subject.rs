@@ -10265,7 +10265,7 @@ impl HitLoads {
     /// Whether a load ended NCBI's run in this call or an earlier one ([`HitLoads::reaches`]): the
     /// run ends with NCBI's exception of that load, after the files of the reports it passed
     /// ([`HitLoads::passes`]).
-    pub fn ends_run(&self) -> bool {
+    pub fn run_ended(&self) -> bool {
         self.reached.is_some()
     }
 

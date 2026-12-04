@@ -7537,8 +7537,9 @@ fn record_lookups_are_the_archives_and_those_of_the_reports_that_read_the_subjec
         fields: parse_fields(fields),
         delimiter: b"\t".to_vec(),
     };
+    let unsorted = crate::report::hit_sort::ReportSort::default();
     let of = |format: ReportFormat, spec: Option<&TabularSpec>, program: Program| {
-        RecordLookups::of(Some(format), spec, program)
+        RecordLookups::of(Some(format), spec, unsorted, program)
     };
     assert_eq!(
         of(ReportFormat::ArchiveFormat, None, Program::Blastp),
@@ -7574,6 +7575,29 @@ fn record_lookups_are_the_archives_and_those_of_the_reports_that_read_the_subjec
         of(ReportFormat::Tabular, Some(&read), Program::Blastp),
         Some(RecordLookups::PrefetchOff)
     );
+    // `slen` alone reads no record: the scope's length does not take a weakly found one (review 2
+    // of line DBID item s7wk-pscut, probes sl1, sl2, bxsl); with `sseqid` it does (sl3).
+    for program in [
+        Program::Blastp,
+        Program::Blastx,
+        Program::Blastn,
+        Program::Tblastn,
+    ] {
+        assert_eq!(
+            of(ReportFormat::Tabular, Some(&spec("qseqid slen")), program),
+            None,
+            "{program:?}"
+        );
+        assert_eq!(
+            of(
+                ReportFormat::Tabular,
+                Some(&spec("qseqid sseqid slen")),
+                program
+            ),
+            Some(RecordLookups::PrefetchOff),
+            "{program:?}"
+        );
+    }
     // BLASTN's identities read no letters of the subject; BLASTP's do.
     let identities = spec("qseqid pident");
     assert_eq!(
@@ -7584,7 +7608,42 @@ fn record_lookups_are_the_archives_and_those_of_the_reports_that_read_the_subjec
         of(ReportFormat::Tabular, Some(&identities), Program::Blastp),
         Some(RecordLookups::PrefetchOff)
     );
-    assert_eq!(RecordLookups::of(None, None, Program::Blastp), None);
+    assert_eq!(
+        RecordLookups::of(None, None, unsorted, Program::Blastp),
+        None
+    );
+    // A pairwise report (outfmt 0 to 4) that sorts its hits (`-sorthits` 1 to 4) reads them in
+    // that order; `-sorthits 0` and `-sorthsps` alone keep the Seq-aligns' order.
+    let sort =
+        |hits: Option<u8>, hsps: Option<u8>| crate::report::hit_sort::ReportSort { hits, hsps };
+    for format in [
+        ReportFormat::Pairwise,
+        ReportFormat::FlatQueryAnchoredNoIdentities,
+    ] {
+        for hits in 1..=4 {
+            assert_eq!(
+                RecordLookups::of(Some(format), None, sort(Some(hits), None), Program::Blastx),
+                Some(RecordLookups::PrefetchOffSorted),
+                "{format:?} {hits}"
+            );
+        }
+        for unsorted in [sort(Some(0), None), sort(None, Some(3))] {
+            assert_eq!(
+                RecordLookups::of(Some(format), None, unsorted, Program::Blastx),
+                Some(RecordLookups::PrefetchOff),
+                "{format:?} {unsorted:?}"
+            );
+        }
+    }
+    assert_eq!(
+        RecordLookups::of(
+            Some(ReportFormat::Tabular),
+            Some(&read),
+            sort(Some(3), None),
+            Program::Blastp
+        ),
+        Some(RecordLookups::PrefetchOff)
+    );
 }
 
 // Line DBID item S7 (probes `blastdb-ids-20261021/R/ad63/s7wk/p1/`, HANDOVER1): NCBI 2.17.0's
@@ -7891,8 +7950,15 @@ fn a_pssm_reads_after_the_reports_in_its_order_whatever_the_format() {
     // finds nothing (NCBI's bytes); the other way round (p2m2i1), `pir||ABCD` finds the earlier.
     assert!(refuse(&p1, off, &mut none, vec![(true, vec![0, 1], vec![])]).is_ok());
     assert!(refuse(&p1, off, &mut none, vec![(true, vec![1, 0], vec![])]).is_err());
+    // Reports that sort the hits (`-sorthits` 1 to 4, `RecordLookups::PrefetchOffSorted`) read
+    // them in the sorted order (probes of line DBID item s7wk-dl fix 1, `R/ad72/s7dl/fix1b/p/`
+    // b1s3, b2s3), which LOSAT does not take: a pair is refused either way.
+    let sorted = Some(RecordLookups::PrefetchOffSorted);
+    assert!(refuse(&p1, sorted, &mut none, vec![(true, vec![0, 1], vec![])]).is_err());
     // p2: the reports read pir||ABCD, then the PSSM pir|ABCD|, which finds it.
     let p2 = [Some(&pir_name), Some(&pir_acc)];
+    assert!(refuse(&p2, off, &mut none, vec![(true, vec![1, 0], vec![])]).is_ok());
+    assert!(refuse(&p2, sorted, &mut none, vec![(true, vec![1, 0], vec![])]).is_err());
     let error = refuse(&p2, off, &mut none, vec![(true, vec![0], vec![0, 1])])
         .unwrap_err()
         .to_string();

@@ -2508,10 +2508,12 @@ pub(super) struct ReportValues<'a> {
 /// formatter's cut (`seq_align_subjects`: `BlastFormatter_PreFetchSequenceData` reads them, as its
 /// count; psiblast's and deltablast's lists longer than `-max_target_seqs`, XML's too, whose cut
 /// comes before the PSSM); where it reads one by one (its prefetch off or failing, or not run for
-/// the format, `BatchPrefetch::loads_one_by_one`), those that the rows of the first format's
-/// reports read, of the lists after the cut, in the Seq-aligns' order
+/// the format, `BatchPrefetch::loads_one_by_one`), those that the rows of each format's reports
+/// read (`reports`, by the format's rows, the first format's first: the reads that the scope
+/// holds after them), of the lists after the cut, in the Seq-aligns' order
 /// (`ListedTitles::fetched_ranks` of `BlastpReport::report_rows`: none for outfmt 8, 9 and 12 and
-/// a table of fields that read no subject). Its PSSM's reads (`pssm`): where the batch reads one
+/// a table of fields that read no subject; a library call that writes several formats checks
+/// each format by its own, review 2 of line DBID item s7wk-pscut, S3). Its PSSM's reads (`pssm`): where the batch reads one
 /// by one and the call makes a PSSM (a next round, or `-out_pssm` with
 /// `-save_pssm_after_last_round`), the records that the PSSM, made after the reports, reads by
 /// their Seq-align ids, every subject with a Seq-align below `-inclusion_ethresh`, in their order
@@ -2526,6 +2528,7 @@ pub(super) struct ReportValues<'a> {
 #[derive(Debug, Default)]
 pub(super) struct RecordReads {
     loads: Vec<Vec<usize>>,
+    reports: Vec<(crate::report::tabular::SubjectFetch, Vec<Vec<usize>>)>,
     pssm: Vec<Vec<usize>>,
 }
 
@@ -2570,6 +2573,7 @@ impl RecordReads {
                     }
                 })
                 .collect(),
+            reports: Vec::new(),
             pssm: Vec::new(),
         }
     }
@@ -2596,32 +2600,53 @@ impl RecordReads {
     }
 
     /// Adds the reads of the reports of each query whose batch reads one by one, of `hit_lists`
-    /// after the formatter's cut, by the rows of the first format that read the subjects (`rows`).
+    /// after the formatter's cut, by each of the rows `rows` that the call's formats read the
+    /// subjects by (the first format's first), each once.
     pub(super) fn add_report_reads(
         &mut self,
         hit_lists: &[Option<BlastpHitList>],
         one_by_one: impl Fn(usize) -> bool,
-        rows: crate::report::tabular::SubjectFetch,
+        rows: impl IntoIterator<Item = crate::report::tabular::SubjectFetch>,
     ) {
-        for (query, reads) in self.loads.iter_mut().enumerate() {
-            if one_by_one(query) {
-                push_subjects(
-                    reads,
-                    database::ListedTitles::fetched_ranks(
-                        std::slice::from_ref(&hit_lists[query]),
-                        rows,
-                    ),
-                );
+        for rows in rows {
+            if self.reports.iter().any(|(added, _)| *added == rows) {
+                continue;
             }
+            let reads = (0..self.loads.len())
+                .map(|query| {
+                    let mut reads = Vec::new();
+                    if one_by_one(query) {
+                        push_subjects(
+                            &mut reads,
+                            database::ListedTitles::fetched_ranks(
+                                std::slice::from_ref(&hit_lists[query]),
+                                rows,
+                            ),
+                        );
+                    }
+                    reads
+                })
+                .collect();
+            self.reports.push((rows, reads));
         }
     }
 
-    /// The loads of the queries `queries` (a query batch): where it reads one by one, its
-    /// reports' reads in their order.
-    pub(super) fn loads(&self, queries: Range<usize>) -> impl Iterator<Item = usize> + '_ {
+    /// The loads of the queries `queries` (a query batch) for a format whose reports read the
+    /// subjects by the rows `rows` (`None`: the first format's): its prefetch's or, where it
+    /// reads one by one, its reports' reads in their order.
+    pub(super) fn format_loads(
+        &self,
+        queries: Range<usize>,
+        rows: Option<crate::report::tabular::SubjectFetch>,
+    ) -> impl Iterator<Item = usize> + '_ {
+        let reports = match rows {
+            Some(rows) => self.reports.iter().find(|(added, _)| *added == rows),
+            None => self.reports.first(),
+        };
         self.loads
-            .get(queries)
+            .get(queries.clone())
             .into_iter()
+            .chain(reports.and_then(|(_, reads)| reads.get(queries)))
             .flatten()
             .flatten()
             .copied()
@@ -2633,7 +2658,14 @@ impl RecordReads {
     /// subject 0 is the run's (`first_subject` 0: nothing to renumber).
     pub(super) fn numbered_from(mut self, first_subject: usize) -> Self {
         if first_subject > 0 {
-            for subject in self.loads.iter_mut().chain(&mut self.pssm).flatten() {
+            let reports = self.reports.iter_mut().flat_map(|(_, reads)| reads);
+            for subject in self
+                .loads
+                .iter_mut()
+                .chain(reports)
+                .chain(&mut self.pssm)
+                .flatten()
+            {
                 *subject += first_subject;
             }
         }
@@ -2651,9 +2683,10 @@ impl RecordReads {
     }
 
     /// The records that the scope holds after the queries `queries` (a record maybe more than
-    /// once): their loads and their PSSMs' reads.
+    /// once): their loads (the first format's) and their PSSMs' reads.
     pub(super) fn held(&self, queries: Range<usize>) -> impl Iterator<Item = usize> + '_ {
-        self.loads(queries.clone()).chain(self.pssm_reads(queries))
+        self.format_loads(queries.clone(), None)
+            .chain(self.pssm_reads(queries))
     }
 }
 
@@ -2688,6 +2721,18 @@ fn first_report_rows(
         prefetch_format.report_rows(crate::report::tabular::SubjectFetch::Every),
         |first| first.report_rows(archive_after_prefetch),
     )
+}
+
+/// Which rows of the reports of a call's format `outfmt` read the subjects' Bioseqs, as its
+/// writer reads them (`BlastpReport::read_as` of `phi`, `BlastpReport::report_rows`): the reads of
+/// the `-subject` records of each format after the first (`RecordReads::add_report_reads`, whose
+/// reads `prefetch_call`'s refusals take by it).
+pub(super) fn format_report_rows(
+    outfmt: BlastpReport,
+    phi: bool,
+    archive_after_prefetch: bool,
+) -> crate::report::tabular::SubjectFetch {
+    outfmt.read_as(phi).report_rows(archive_after_prefetch)
 }
 
 /// What the reports read of the Seq-aligns of the final hit lists, made from them before any
@@ -2996,7 +3041,16 @@ pub(super) fn report_values<'a>(
     record_reads.add_report_reads(
         hit_lists,
         |query| batch_prefetch.loads_one_by_one(query),
-        first_report_rows(first_read, prefetch_format, archive_after_prefetch),
+        std::iter::once(first_report_rows(
+            first_read,
+            prefetch_format,
+            archive_after_prefetch,
+        ))
+        .chain(
+            requested_formats.iter().skip(1).map(|&outfmt| {
+                format_report_rows(outfmt, args.phi.is_some(), archive_after_prefetch)
+            }),
+        ),
     );
     // `-db_hard_mask`: the search read `X` over the masks of the database sequences, and the
     // reports count their stored letters (series NP, M4b).

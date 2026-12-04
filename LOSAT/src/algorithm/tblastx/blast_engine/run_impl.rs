@@ -2394,6 +2394,7 @@ fn write_tblastx_outputs(
             if let Some(lookups) = crate::report::db_subject::RecordLookups::of(
                 format.report_format(),
                 output_format.tabular_spec(),
+                args.formatting.report_sort(),
                 crate::blastinput::app::Program::Tblastx,
             ) {
                 format

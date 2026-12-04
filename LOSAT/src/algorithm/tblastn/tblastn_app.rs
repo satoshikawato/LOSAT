@@ -1962,6 +1962,7 @@ fn refuse_parsed_records(
     results: &[super::stage_d_results::KappaResultHitList],
     batch_spans: &[std::ops::Range<usize>],
     gapped: bool,
+    sort: crate::report::hit_sort::ReportSort,
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
     let believed: Vec<_> = subjects.iter().map(|record| record.believed()).collect();
@@ -1987,6 +1988,7 @@ fn refuse_parsed_records(
         if let Some(lookups) = crate::report::db_subject::RecordLookups::of(
             format.report_format(),
             super::tabular::tabular_spec(format.outfmt).as_ref(),
+            sort,
             crate::blastinput::app::Program::Tblastn,
         ) {
             format
@@ -3313,6 +3315,7 @@ fn search(
                 &results,
                 &batch_spans,
                 resolved.gapped,
+                resolved.formatting.report_sort(),
                 outputs,
             )?;
         }

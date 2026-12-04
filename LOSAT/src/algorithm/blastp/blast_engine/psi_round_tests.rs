@@ -121,14 +121,14 @@ fn the_scope_holds_the_records_that_a_prefetch_or_a_pssm_reads_beyond_the_cut() 
             reads.add_pssm_reads(&hit_lists, one_by_one, 0.002);
         }
         cut(&mut hit_lists);
-        reads.add_report_reads(&hit_lists, one_by_one, rows);
+        reads.add_report_reads(&hit_lists, one_by_one, [rows]);
         reads
     };
     let all = |reads: &RecordReads,
                part: fn(&RecordReads, std::ops::Range<usize>) -> Vec<usize>| {
         [part(reads, 0..1), part(reads, 1..2), part(reads, 0..2)]
     };
-    let loads = |reads: &RecordReads, queries| reads.loads(queries).collect();
+    let loads = |reads: &RecordReads, queries| reads.format_loads(queries, None).collect();
     let pssm = |reads: &RecordReads, queries| reads.pssm_reads(queries).collect();
     let held = |reads: &RecordReads, queries| reads.held(queries).collect();
     // The prefetch loads the record beyond the cut (pscut); the reports of the batch that reads
@@ -155,6 +155,37 @@ fn the_scope_holds_the_records_that_a_prefetch_or_a_pssm_reads_beyond_the_cut() 
     assert_eq!(
         all(&reads(false, SubjectFetch::Never), held),
         [vec![2, 0], vec![], vec![2, 0]]
+    );
+    // A library call that writes several formats reads by each format's rows (review 2 of line
+    // DBID item s7wk-pscut, S3: formats 8, then 6 with `sseqid`); the scope holds the first's.
+    let mut hit_lists = uncut();
+    let mut formats = RecordReads::prefetched(&hit_lists, one_by_one);
+    cut(&mut hit_lists);
+    formats.add_report_reads(
+        &hit_lists,
+        one_by_one,
+        [
+            SubjectFetch::Never,
+            SubjectFetch::Every,
+            SubjectFetch::Never,
+        ],
+    );
+    let of = |rows| {
+        [0..1, 1..2, 0..2].map(|queries| formats.format_loads(queries, rows).collect::<Vec<_>>())
+    };
+    assert_eq!(of(None), [vec![2, 0], vec![], vec![2, 0]]);
+    assert_eq!(of(Some(SubjectFetch::Never)), of(None));
+    assert_eq!(
+        of(Some(SubjectFetch::Every)),
+        [vec![2, 0], vec![1], vec![2, 0, 1]]
+    );
+    assert_eq!(all(&formats, held), [vec![2, 0], vec![], vec![2, 0]]);
+    let later = formats.numbered_from(5);
+    assert_eq!(
+        later
+            .format_loads(1..2, Some(SubjectFetch::Every))
+            .collect::<Vec<_>>(),
+        [6]
     );
     // No `-subject` records with parsed ids: none.
     assert_eq!(all(&RecordReads::default(), held), [vec![], vec![], vec![]]);

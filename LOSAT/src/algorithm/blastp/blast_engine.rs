@@ -12327,7 +12327,8 @@ fn prefetch_call<'a>(
     // `BlastpReports::record_hits`, to which the call adds its own, and those of the call's
     // earlier batches): each batch's `ReportValues::record_reads`, which a batch whose prefetch is
     // on loads before the formatter's cut and one whose prefetch is off reads for its reports and
-    // then for its PSSM, whatever the format (`db_subject::refuse_weak_reads`: the PSSM's reads
+    // then for its PSSM, whatever the format (each format's reports by its own rows,
+    // `report_prep::format_report_rows`; `db_subject::refuse_weak_reads`: the PSSM's reads
     // are refused in every format's run, also one whose reports look nothing up, such as outfmt
     // 8). A refusal comes before any
     // byte of the call, in a run of one call the whole run's: the block search, whose later
@@ -12354,7 +12355,16 @@ fn prefetch_call<'a>(
             .unwrap_or(&own_hits)
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        for (format, outfmt) in outputs.formats.iter_mut().zip(format_plans.iter()) {
+        for (index, (format, outfmt)) in outputs.formats.iter_mut().zip(format_plans).enumerate() {
+            // The rows by which the format's reports read the records: the first format's, which
+            // the scope holds after the call (`RecordReads::held`), or a later format's own.
+            let rows = (index > 0).then(|| {
+                report_prep::format_report_rows(
+                    *outfmt,
+                    args.phi.is_some(),
+                    args.archive_after_prefetch(),
+                )
+            });
             if matches!(outfmt, BlastpReport::Pairwise(_)) {
                 format
                     .refusal
@@ -12370,6 +12380,7 @@ fn prefetch_call<'a>(
                     BlastpReport::CustomTabular(spec) => Some(*spec),
                     _ => None,
                 },
+                args.sort,
                 crate::blastinput::app::Program::Blastp,
             );
             format
@@ -12385,7 +12396,7 @@ fn prefetch_call<'a>(
                     batch_prefetch.report_batches().map(|(batch, one_by_one)| {
                         (
                             one_by_one,
-                            record_reads.loads(batch.clone()),
+                            record_reads.format_loads(batch.clone(), rows),
                             record_reads.pssm_reads(batch),
                         )
                     }),

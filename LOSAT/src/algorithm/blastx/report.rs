@@ -445,6 +445,7 @@ impl RecordsParsed {
         let Some(lookups) = crate::report::db_subject::RecordLookups::of(
             crate::blastinput::app::ReportFormat::from_number(i32::from(options.outfmt)),
             options.tabular_report(),
+            options.report_sort(),
             crate::blastinput::app::Program::Blastx,
         ) else {
             return Ok(());

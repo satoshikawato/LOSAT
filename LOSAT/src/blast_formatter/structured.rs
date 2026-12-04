@@ -22,7 +22,7 @@ use super::archive::{
     Output,
 };
 use super::formatter_options::FormatterOptions;
-use super::pairwise::{pairwise_covered, subject_range};
+use super::pairwise::denseg_program;
 use super::refusals::{Refusal, STRUCTURED_FORMATS};
 use super::search_program::{formatter_program, program_type};
 use super::tabular::{
@@ -66,6 +66,7 @@ use crate::report::query_warnings::HitPosts;
 use crate::report::record::ProgramType;
 use crate::report::serial::asn_types::view::V;
 use crate::report::serial::seqalign_read::{read_set, PairDenseg, ReadAlign, ReadStop};
+use crate::report::tabular_seqalign::row_extent;
 use crate::report::tabular_seqalign::{GeneticCodes, RowLetters};
 use crate::seqdb::{SeqDb, SeqType};
 use crate::seqid::defline_set::{compare, Sic};
@@ -472,7 +473,7 @@ impl Document {
         let program = args.options.program;
         // The programs of one Dense-seg or Dense-diag per HSP, as the pairwise formats (the
         // translated programs' Std-segs follow in PR 5c of line RG-F3).
-        if !pairwise_covered(program) {
+        if !denseg_program(program) {
             return Err(refused(
                 "a translated search or a program other than blastn, blastp, psiblast, deltablast, \
                  PHI-BLAST of a protein query and rpsblast",
@@ -1639,14 +1640,14 @@ impl<'r> HspMaker<'_, '_, 'r> {
         self.letters
             .read_rows(&aln, self.scope, query, source, &mut self.made)
             .map_err(letter_failure)?;
-        let span = subject_range(&ds);
+        let span = row_extent(&ds, 1);
         let plus = crate::report::query_anchored::pair_plus(ds.strands, ds.first_minus);
         let row_letters = self
             .letters
             .letters(
                 span,
                 Some(plus),
-                &self.codes,
+                self.codes.display_for_widths(ds.widths),
                 self.scope,
                 self.inputs,
                 source,

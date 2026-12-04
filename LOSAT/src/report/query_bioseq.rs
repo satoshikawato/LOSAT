@@ -1599,13 +1599,18 @@ pub(crate) fn check(
         }
     };
     let keys = subject.reported_keys();
+    let finds = scopes.of_query(query);
     // One lookup of the scope per reported sequence: the note and the refusal read the same find
     // (`common::database::refuse_id_of_a_query`).
-    let Some(found) = scopes.of_query(query).found(keys) else {
+    let Some(found) = finds.found(keys) else {
         // Line RG item X7-3: the pairwise report's description line looks the title up again by
         // the display id (`FoundShown::note_described`); what it does not note, the description
-        // tables refuse (`common::database::refuse_display_id_of_a_query`).
-        if run.writers.is_some_and(FoundWriters::describes_found) {
+        // tables refuse (`common::database::refuse_display_id_of_a_query`). Only where the scope
+        // finds a query by that id (`QueryFinds::display_found`, the refusal's own lookup): a
+        // sequence whose display id no query has is noted by neither.
+        if finds.display_found(keys).is_some()
+            && run.writers.is_some_and(FoundWriters::describes_found)
+        {
             let _ = seen.note_described(
                 (query, ordinal),
                 (subject, keys),

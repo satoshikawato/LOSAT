@@ -4419,6 +4419,7 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
         // The records of the subjects as this query's report reads them, a found query's in its
         // subject's place (line RG item X7-3, `FoundRecords`).
         let parsed = self.found.parsed_of(self.parsed_subjects, q_idx);
+        let parsed = &parsed[..];
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:606-611
         // The table follows `x_InitDeflineTable` (`write_blastn_description_table`): the
         // subject's highest bit score and that HSP's E-value, and the protein title of the
@@ -4438,7 +4439,7 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
                 database_description_label(
                     title,
                     stored_source(self.subject_sources, s_idx),
-                    parsed_subject(&parsed, s_idx),
+                    parsed_subject(parsed, s_idx),
                     true,
                     self.loads.describes_thrown(s_idx as usize),
                 )
@@ -4447,7 +4448,7 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
             self.config.html_rows().map(|(report, after)| HtmlRows {
                 report,
                 after,
-                parsed: &parsed,
+                parsed,
                 loads: self.loads,
             }),
             None,

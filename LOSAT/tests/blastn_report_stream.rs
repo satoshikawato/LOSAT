@@ -1119,13 +1119,13 @@ fn a_database_with_parsed_seqids_gives_the_off_bytes() {
         assert!(batches >= 2, "{what}");
     }
     // `-parse_deflines`: the same queries under ids of their own stream; under their own ids (the
-    // database's) a batch's pairwise report (outfmt 0) refuses a sequence with the id of one of
-    // that batch's queries (`refuse_id_of_a_query`: NCBI empties its scope after each batch, line
-    // RG, Q1c), while the tables write NCBI's bytes for it, the found query's letters in `sseq`
-    // too (line RG-XT item X7-2b). Every query reports the database's last sequences
-    // (`-max_target_seqs 3`), so with the records in reverse order the third batch holds their ids
-    // and its report refuses them, after the reports of the first two with the switch; in their
-    // own order no batch of them reports its own (a later batch's refusal).
+    // database's) the reports of a batch write NCBI's bytes for a sequence with the id of one of
+    // that batch's queries (NCBI empties its scope after each batch, line RG, Q1c): the tables
+    // the found query's letters in `sseq` too (line RG-XT item X7-2b), the pairwise report
+    // (outfmt 0) the found query's record and letters (line RG item X7-3). Every query reports
+    // the database's last sequences (`-max_target_seqs 3`), so with the records in reverse order
+    // the third batch holds their ids and its reports write them as found; in their own order no
+    // batch of them reports its own.
     let reversed = dir.path("reversed.fna");
     {
         let text = std::fs::read_to_string(&query).unwrap();
@@ -1164,7 +1164,7 @@ fn a_database_with_parsed_seqids_gives_the_off_bytes() {
         (renamed, "17", 4, false),
         (late_reversed, "7", 4, false),
         (late_reversed, "7 qseqid sseqid sseq", 4, false),
-        (late_reversed, "0", 1, true),
+        (late_reversed, "0", 1, false),
     ] {
         let path = ids("nucl_v5");
         let mut args = [

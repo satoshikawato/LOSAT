@@ -45,7 +45,7 @@ use crate::report::blast_xml::{
     XmlQuery, XmlRun, XmlStats, REFERENCE_GAPPED_BLAST,
 };
 use crate::report::blast_xml2::{Xml2Run, Xml2Target};
-use crate::report::query_warnings::{query_messages, QueryWarnings};
+use crate::report::query_warnings::{query_messages, query_messages_repeat, QueryWarnings};
 use crate::report::serial::seqalign::{
     read_num_ident, reported_std_seg_rows_range, row_range_exception, seqalign_evalue_read,
 };
@@ -183,6 +183,46 @@ pub(super) fn query_stats(
         .collect()
 }
 
+// No NCBI counterpart for the attribute: the reports' map makes every query's text with it as one
+// body, as dev's map did, so that the per-query code stays dev's; the repeated queries' texts
+// (made after the others) take a copy of their own.
+/// The `QueryText` of query `q_idx` of the call (`reports` written, `holds_back`: whether every
+/// document holds back the last query's report) with its `messages`: its labelled text when no
+/// written result shows its names (`query_batch::names_unshown_in`), else its names' text.
+#[inline(always)]
+fn query_text_of(
+    scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'_>>,
+    reports: usize,
+    holds_back: bool,
+    q_idx: usize,
+    query: &FastaRecord,
+    hitlist: &KappaResultHitList,
+    messages: &[String],
+) -> Result<QueryText> {
+    let has_hits = hitlist
+        .lists()
+        .iter()
+        .any(|list| !list.hsps.hsps.is_empty());
+    if crate::blastinput::query_batch::names_unshown_in(scopes, reports, holds_back, q_idx) {
+        return Ok(names::labelled_query_text(
+            query.warning_id(),
+            query.title(),
+            messages,
+            has_hits,
+        ));
+    }
+    names::query_text(
+        PROGRAM,
+        query.local_id.as_bytes(),
+        query.warning_id(),
+        query.believed(),
+        query.title(),
+        true,
+        messages,
+        has_hits,
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn prepare(
     values: XmlValues,
@@ -213,12 +253,6 @@ pub(super) fn prepare(
     // reports (`stage_e_report::xml_matrix_failure`, `render`): here only a run without a query.
     let positives = FormattingMatrix::new(matrix_name);
     let stats = query_stats(parameters, query_validity, scoring, ungapped_karlin, pssm);
-    let has_hits = |hitlist: &KappaResultHitList| {
-        hitlist
-            .lists()
-            .iter()
-            .any(|list| !list.hsps.hsps.is_empty())
-    };
     let target = match shown {
         ShownSubjects::Fasta { .. } => Xml2Target::Subjects(subject_records.len()),
         ShownSubjects::Database { .. } => Xml2Target::Database,
@@ -238,46 +272,38 @@ pub(super) fn prepare(
         holds_back,
         crate::blastinput::query_batch::held_start_of(scopes, query_records.len()),
     );
-    let texts = query_records[..reports]
+    let mut texts = query_records[..reports]
         .iter()
         .zip(hitlists)
         .zip(query_validity)
         .enumerate()
         .map(|(q_idx, ((query, hitlist), &valid))| {
-            let identity_cbs_reset = q_idx < values.identity_warned;
-            let empty_database = values.filtered_empty && !query_batch_skipped[q_idx];
-            let messages = match scopes {
-                None => query_messages(query.seq(), valid, identity_cbs_reset, empty_database),
-                Some(scopes) => scopes.query_messages(
-                    query.seq(),
-                    q_idx,
-                    valid,
-                    identity_cbs_reset,
-                    empty_database,
-                ),
-            };
-            // A query whose names no written result shows (`names_unshown_in`) has its message.
-            if crate::blastinput::query_batch::names_unshown_in(scopes, reports, holds_back, q_idx)
-            {
-                return Ok(names::labelled_query_text(
-                    query.warning_id(),
-                    query.title(),
-                    &messages,
-                    has_hits(hitlist),
-                ));
-            }
-            names::query_text(
-                PROGRAM,
-                query.local_id.as_bytes(),
-                query.warning_id(),
-                query.believed(),
-                query.title(),
-                true,
-                &messages,
-                has_hits(hitlist),
+            let messages = query_messages(
+                query.seq(),
+                valid,
+                q_idx < values.identity_warned,
+                values.filtered_empty && !query_batch_skipped[q_idx],
+            );
+            query_text_of(
+                scopes, reports, holds_back, q_idx, query, hitlist, &messages,
             )
         })
         .collect::<Result<Vec<_>>>()?;
+    // A query whose ids repeat an earlier record's has the messages of that record's Bioseq
+    // (`query_messages_repeat`), set after the others.
+    for (q_idx, repeat) in crate::blastinput::query_batch::call_repeats(scopes, reports) {
+        let messages = query_messages_repeat(
+            query_records[q_idx].seq(),
+            repeat,
+            query_validity[q_idx],
+            q_idx < values.identity_warned,
+            values.filtered_empty && !query_batch_skipped[q_idx],
+        );
+        let (query, hitlist) = (&query_records[q_idx], &hitlists[q_idx]);
+        texts[q_idx] = query_text_of(
+            scopes, reports, holds_back, q_idx, query, hitlist, &messages,
+        )?;
+    }
     // The names of the subjects with hits, made once each.
     let mut subject_names: Vec<Option<HitNames>> = Vec::new();
     let count = match shown {

@@ -883,7 +883,7 @@ pub(crate) fn pairwise_hits(
     query_code: &GeneticCode,
     db_code: &GeneticCode,
     query_placements: &Placements,
-    query_scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'_>>,
+    query_lengths: &[usize],
     subject_placements: &Placements,
     pairs: impl FnOnce() -> crate::seqid::relation::RowPairs,
     mut html_masks: Option<&mut Vec<crate::report::query_anchored::HspMasks>>,
@@ -896,7 +896,7 @@ pub(crate) fn pairwise_hits(
         query_code,
         db_code,
         query_placements,
-        query_scopes,
+        query_lengths,
         subject_placements,
         pairs,
     );
@@ -1083,7 +1083,9 @@ pub(crate) struct PairwiseRows<'a> {
     query_code: &'a GeneticCode,
     db_code: &'a GeneticCode,
     query_placements: &'a Placements,
-    query_scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'a>>,
+    /// The length of each query's Bioseq (`TblastxReportRun::query_lengths`; empty: the searched
+    /// length).
+    query_lengths: &'a [usize],
     subject_placements: &'a Placements,
     /// The pairs whose rows' Seq-ids match (`query_row_masks`; none asked when no query shows a
     /// mask).
@@ -1100,7 +1102,7 @@ impl<'a> PairwiseRows<'a> {
         query_code: &'a GeneticCode,
         db_code: &'a GeneticCode,
         query_placements: &'a Placements,
-        query_scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'a>>,
+        query_lengths: &'a [usize],
         subject_placements: &'a Placements,
         pairs: impl FnOnce() -> crate::seqid::relation::RowPairs,
     ) -> Self {
@@ -1132,7 +1134,7 @@ impl<'a> PairwiseRows<'a> {
             query_code,
             db_code,
             query_placements,
-            query_scopes,
+            query_lengths,
             subject_placements,
             pairs,
         }
@@ -1171,25 +1173,18 @@ impl<'a> PairwiseRows<'a> {
         let (q_idx, s_idx) = (hsp.hit.q_idx as usize, hsp.hit.s_idx as usize);
         let mut hit = hsp.hit.clone();
         shift_hit(&mut hit, query_placements, subject_placements);
+        let query_length = self
+            .query_lengths
+            .get(q_idx)
+            .copied()
+            .unwrap_or(query.seq().len());
+        let subject_length = subject_placements.length(s_idx, subject_letters.length(s_idx));
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:411-422,430-440
         // The frames that the report prints come from the records' coordinates and
-        // lengths (`seq_range::record_frame`); without ranges they are the search's.
-        // The minus frame is read in the length of the query's Bioseq in NCBI's scope
-        // (`RepeatQuery::first_length` for a query whose ids repeat an earlier record's);
-        // the plus frame does not depend on the record's length.
-        let subject_length = subject_placements.length(s_idx, subject_letters.length(s_idx));
-        let query_frame = if hit.query_frame > 0 {
-            record_frame(true, hit.q_start - 1, 0) as i8
-        } else {
-            let query_length = match self.query_scopes {
-                Some(scopes) => scopes.repeat(q_idx).map_or_else(
-                    || query_placements.length(q_idx, query.seq().len()),
-                    |repeat| repeat.first_length,
-                ),
-                None => query_placements.length(q_idx, query.seq().len()),
-            };
-            record_frame(false, hit.q_start - 1, query_length) as i8
-        };
+        // lengths (`seq_range::record_frame`); without ranges they are the search's. The
+        // query's is the length of its Bioseq in NCBI's scope (`RepeatQuery::first_length` for
+        // a query whose ids repeat an earlier record's), which only the minus frame reads.
+        let query_frame = record_frame(hit.query_frame > 0, hit.q_start - 1, query_length) as i8;
         let subject_frame =
             record_frame(hsp.subject_frame > 0, hit.s_start - 1, subject_length) as i8;
         let subject_loc = self.pairs.matches(q_idx as u32, s_idx as u32).then(|| {

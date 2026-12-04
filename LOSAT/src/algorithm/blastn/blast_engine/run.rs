@@ -4995,26 +4995,19 @@ fn blastn_pairwise_report(
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:82-104
     // The first valid context of a query is its minus context with `-strand minus`.
     let first_context = report.first_context;
-    let queries = report
+    let mut queries: Vec<BlastnPairwiseQuery> = report
         .queries
         .iter()
         .enumerate()
         .map(|(q_idx, query)| BlastnPairwiseQuery {
             query_name: query_titles[q_idx].to_vec(),
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:742-744
-            // The length of the query's record, also where `-query_loc` searches part of it; of a
-            // query read past its earlier record, the earlier record's, whose Bioseq NCBI's scope
-            // finds for the id (`RepeatQuery::first_length`, line RG-KB item 7d).
+            // The length of the query's record, also where `-query_loc` searches part of it.
             query_length: report
-                .query_scopes
-                .and_then(|scopes| scopes.repeat(q_idx))
-                .map_or_else(
-                    || {
-                        let placements = &report.ranges.queries.placements;
-                        placements.length(q_idx, query.seq().len())
-                    },
-                    |repeat| repeat.first_length,
-                ),
+                .ranges
+                .queries
+                .placements
+                .length(q_idx, query.seq().len()),
             karlin: context_karlin[2 * q_idx + first_context]
                 .map(|blocks| (blocks.ungapped, blocks.gapped)),
             // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:82-104
@@ -5026,6 +5019,14 @@ fn blastn_pairwise_report(
             },
         })
         .collect();
+    // A query read past its earlier record shows the earlier record's length, whose Bioseq NCBI's
+    // scope finds for the id (`RepeatQuery::first_length`, line RG-KB item 7d).
+    let call_queries = queries.len();
+    for (q_idx, repeat) in
+        crate::blastinput::query_batch::call_repeats(report.query_scopes, call_queries)
+    {
+        queries[q_idx].query_length = repeat.first_length;
+    }
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2910-2928
     // The defaults are 500 descriptions and 250 alignments (format_flags.cpp:219,221).
     let (num_descriptions, num_alignments) = (report.num_descriptions, report.num_alignments);

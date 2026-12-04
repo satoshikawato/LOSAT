@@ -2060,6 +2060,9 @@ pub(crate) struct TblastxReportRun<'a> {
     /// Under `-parse_deflines`, the run's scopes of the reported queries: how NCBI's XML family
     /// formats show each query's result (`query_batch::QueryScopesFrom::xml_show`).
     pub query_scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'a>>,
+    /// The length of each reported query's Bioseq (`query_bioseq_length`, `bioseq_lengths`):
+    /// empty when no query has a `-query_loc` range and none repeats an earlier record's ids.
+    pub query_lengths: &'a [usize],
 }
 
 impl TblastxReportRun<'_> {
@@ -2069,13 +2072,34 @@ impl TblastxReportRun<'_> {
     /// id): its record's, also with `-query_loc`, or for a query read past its earlier record that
     /// earlier record's (`query_batch::RepeatQuery::first_length`).
     pub(crate) fn query_bioseq_length(&self, q_idx: usize, searched: usize) -> usize {
-        self.query_scopes
-            .and_then(|scopes| scopes.repeat(q_idx))
-            .map_or_else(
-                || self.ranges.input.placements.length(q_idx, searched),
-                |repeat| repeat.first_length,
-            )
+        self.query_lengths.get(q_idx).copied().unwrap_or(searched)
     }
+}
+
+/// `TblastxReportRun::query_lengths` of the reported `queries` (`placements`: their ranges,
+/// `scopes`: their scopes, `None` without `-parse_deflines`): each query's record length
+/// (`Placements::length`), then for a query whose ids repeat an earlier record's that record's
+/// (`query_batch::call_repeats`); empty when no query has a range and none repeats, each query
+/// then showing its searched length, so that no query tests its scope.
+fn bioseq_lengths(
+    queries: &[FastaRecord],
+    placements: &Placements,
+    scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'_>>,
+) -> Vec<usize> {
+    let mut repeats =
+        crate::blastinput::query_batch::call_repeats(scopes, queries.len()).peekable();
+    if !placements.ranged() && repeats.peek().is_none() {
+        return Vec::new();
+    }
+    let mut lengths: Vec<usize> = queries
+        .iter()
+        .enumerate()
+        .map(|(q_idx, query)| placements.length(q_idx, query.seq().len()))
+        .collect();
+    for (q_idx, repeat) in repeats {
+        lengths[q_idx] = repeat.first_length;
+    }
+    lengths
 }
 
 /// The database of a `-db` search as its reports show it.
@@ -2730,7 +2754,7 @@ fn write_tblastx_outputs(
                                 &query_code,
                                 &db_code,
                                 &run.ranges.input.placements,
-                                run.query_scopes,
+                                run.query_lengths,
                                 run.ranges.subject_placements,
                                 || report::row_pairs(&hits, run.queries, &seqalign_subjects(run)),
                             );
@@ -3167,7 +3191,7 @@ fn report_counts<S: TbxScore>(
                     query_code,
                     db_code,
                     &run.ranges.input.placements,
-                    run.query_scopes,
+                    run.query_lengths,
                     run.ranges.subject_placements,
                     || report::row_pairs(hits, run.queries, &seqalign_subjects(run)),
                 ),
@@ -3183,7 +3207,7 @@ fn report_counts<S: TbxScore>(
                 query_code,
                 db_code,
                 &run.ranges.input.placements,
-                run.query_scopes,
+                run.query_lengths,
                 run.ranges.subject_placements,
                 || report::row_pairs(hits, run.queries, &seqalign_subjects(run)),
                 pairwise_masks.as_mut(),
@@ -5331,6 +5355,10 @@ impl BatchReports<'_> {
             _ => Default::default(),
         };
         let query_scopes = self.query_scopes.borrow();
+        let call_scopes = query_scopes
+            .as_ref()
+            .map(|scopes| scopes.numbered_from(first));
+        let query_lengths = bioseq_lengths(queries, &ranges.input.placements, call_scopes);
         let written = write_tblastx_outputs(
             hits,
             outputs,
@@ -5357,9 +5385,8 @@ impl BatchReports<'_> {
                 archive_spans: &done.spans,
                 x_pool: crate::algorithm::tblastx::x_rpt_par::pool(self.x_search_pool),
                 x_pairwise_pool: crate::report::x_pairwise_par::pool(self.x_search_pool),
-                query_scopes: query_scopes
-                    .as_ref()
-                    .map(|scopes| scopes.numbered_from(first)),
+                query_scopes: call_scopes,
+                query_lengths: &query_lengths,
             },
         );
         crate::utils::xtiming::add(crate::utils::xtiming::Phase::Output, t_output);

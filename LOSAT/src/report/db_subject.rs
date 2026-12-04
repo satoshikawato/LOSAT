@@ -5552,6 +5552,17 @@ impl ParsedSubject {
         }
     }
 
+    /// The reason of LOSAT's refusal of a subject of a held report (psiblast's XML2 and JSON
+    /// documents) for which the call that found it wrote the record of `holder`, which its
+    /// lookups gave then, where NCBI's load, where it makes the report later, gives the subject
+    /// itself (`BlastpDatabase::check_held_in`).
+    pub fn held_written_reason(&self, holder: DbSequence) -> String {
+        format!(
+            "has the Seq-align id {}, for which LOSAT writes the names and letters of database sequence {holder} in a report that NCBI BLAST+ 2.17.0 makes later (at the next query's or round's report, or at the end of the run), where its load gives the sequence itself",
+            String::from_utf8_lossy(&self.alignment_fasta())
+        )
+    }
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:357-360, 412-417
     // Where the batch's prefetch is off, the `Hit` loads its subject by the Seq-align id: the
     // lookup throws on the file there, and again in the `catch` (`GetLength` loads by the same id),
@@ -8579,12 +8590,16 @@ pub struct CallReads {
 
 /// A `Hit` of a held report that a call hands on to the next ([`CallReads::held_in`],
 /// [`HitLoads::held_out`]): the subject that its load asks for (the first of the `Hit`'s copies;
-/// `None` for one without parsed Seq-ids, which every load finds as itself) and its ordinal id in
-/// the database (the texts of its load).
+/// `None` for one without parsed Seq-ids, which every load finds as itself), its ordinal id in
+/// the database (the texts of its load), and the holder whose record the reports of the call that
+/// found it write for it (`written`, [`HitLoads::written_holder`] of that call, with its line;
+/// `None` where they write the subject's own): the bytes of the `Hit`, made before NCBI makes
+/// the report.
 #[derive(Clone, Debug)]
 pub struct HeldHit {
     pub subject: Option<std::sync::Arc<ParsedSubject>>,
     pub ordinal: u32,
+    pub written: Option<(DbSequence, usize)>,
 }
 
 /// What a call of a run whose reports are written by several calls (psiblast's rounds and

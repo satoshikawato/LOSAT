@@ -1499,6 +1499,7 @@ fn a_held_report_that_throws_ends_the_run_at_the_next_arrival() {
     let carried = |key: usize| crate::report::db_subject::HeldHit {
         subject: Some(std::sync::Arc::new(parsed[key].clone())),
         ordinal: key as u32,
+        written: None,
     };
     let next = CallReads {
         held: true,
@@ -1640,6 +1641,7 @@ fn a_refused_run_checks_the_hits_handed_on_where_it_makes_their_report() {
     let carried = |subject: &ParsedSubject, ordinal: u32| HeldHit {
         subject: Some(std::sync::Arc::new(subject.clone())),
         ordinal,
+        written: None,
     };
     let next = |held_in: Vec<HeldHit>| CallReads {
         held: true,

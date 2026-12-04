@@ -736,8 +736,8 @@ pub(super) fn prefetch_reported_subjects(
             )
         }
     };
-    // A `Hit` that the calls before handed on and whose load gives another sequence here is
-    // refused as the call's own are (`ListedTitles::check_parsed_reports`).
+    // A `Hit` that the calls before handed on and whose load here gives another record than the
+    // one that the call of its report wrote is refused (`BlastpDatabase::check_held_in`).
     if let Some(database) = database.filter(|_| !call_reads.held_in.is_empty()) {
         database.check_held_in(&call_reads.held_in, &hit_loads)?;
     }
@@ -745,7 +745,7 @@ pub(super) fn prefetch_reported_subjects(
     // before handed on (its place in `held_in`).
     let held_hit = |key: &crate::report::db_subject::HeldKey| match *key {
         crate::report::db_subject::HeldKey::Key(rank) => {
-            listed_titles.as_ref().map(|titles| titles.held_hit(rank))
+            listed_titles.as_ref().map(|titles| titles.held_hit(rank, &hit_loads))
         }
         crate::report::db_subject::HeldKey::Carried(place) => {
             call_reads.held_in.get(place).cloned()

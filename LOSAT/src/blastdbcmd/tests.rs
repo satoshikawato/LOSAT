@@ -210,9 +210,14 @@ fn a_failed_write_of_the_metadata_is_ncbi_s_report() {
         )
     };
     assert_eq!(run_on(&words, "", &mut FullDisk), expected);
-    // A closed pipe ends the program silently outside Windows, where SIGPIPE ends NCBI's.
+    // A closed pipe, where SIGPIPE ends NCBI's program outside Windows, ends LOSAT's with its
+    // text of a failed write and exit status 6 (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10,
+    // the Owner's answer 「Q-RGT-PIPE=A」 of 2026-12-04).
     if !cfg!(windows) {
-        assert_eq!(run_on(&words, "", &mut ClosedPipe), (0, String::new()));
+        assert_eq!(
+            run_on(&words, "", &mut ClosedPipe),
+            (6, "BLAST failed to write output\n".to_string())
+        );
     }
 }
 

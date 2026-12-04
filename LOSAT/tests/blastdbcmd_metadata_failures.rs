@@ -125,7 +125,9 @@ fn a_metadata_write_that_fails_is_reported_as_ncbi_reports_it() {
             panic!("row {row:?}");
         };
         let (code, err, file) = run(where_, prefix.parse().unwrap(), limit, dir);
-        let cut = size.parse::<usize>().is_ok_and(|size| size < document[prefix]);
+        let cut = size
+            .parse::<usize>()
+            .is_ok_and(|size| size < document[prefix]);
         let failed = status == "0" && (!stderr.is_empty() || cut);
         let mut want_err =
             losat::wording::losat_output_bytes(stderr.replace("\\n", "\n").as_bytes()).into_owned();

@@ -142,7 +142,7 @@ pub(crate) fn rename_overwrite(src: &Path, dst: &Path) -> bool {
 
 /// `GetType` with `eIgnoreLinks` of a `CDirEntry` of `path`, when it is not `eUnknown`: `lstat` on
 /// Unix, `stat` elsewhere.
-fn entry_type(path: &Path) -> Option<std::fs::Metadata> {
+pub(super) fn entry_type(path: &Path) -> Option<std::fs::Metadata> {
     #[cfg(unix)]
     let meta = std::fs::symlink_metadata(path);
     #[cfg(not(unix))]

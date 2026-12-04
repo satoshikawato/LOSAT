@@ -213,11 +213,13 @@ pub(crate) struct FileBuf<F: RawFile> {
 /// (`report::run_files::note_failed_file_write`) but at a closed pipe, which ends the run as a
 /// closed pipe (`StreamBuf::closed_pipe`). NCBI's stream drops the failure (exit status 0); the
 /// run's end reports it (LOSAT's text of a failed write, exit status 6; line RG's RGCUT-1, Owner
-/// 2026-12-04 Q-RGCUT=A). Nothing is noted on success.
-fn note_failed(error: &io::Error) {
-    if !crate::ncbi_app::files::ends_like_sigpipe(error) {
+/// 2026-12-04 Q-RGCUT=A). Nothing is noted on success. Whether `error` is that of a closed pipe.
+fn note_failed(error: &io::Error) -> bool {
+    let closed = crate::ncbi_app::files::ends_like_sigpipe(error);
+    if !closed {
         crate::report::run_files::note_failed_file_write();
     }
+    closed
 }
 
 impl<F: RawFile> FileBuf<F> {
@@ -248,8 +250,7 @@ impl<F: RawFile> FileBuf<F> {
                 Ok(n) => n,
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
                 Err(e) => {
-                    *closed_pipe |= crate::ncbi_app::files::ends_like_sigpipe(&e);
-                    note_failed(&e);
+                    *closed_pipe |= note_failed(&e);
                     return false;
                 }
             };

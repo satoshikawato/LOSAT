@@ -1359,9 +1359,10 @@ impl Drop for RunGuard {
 
 /// Notes a failed write of a file stream of the active run (`OpenFiles::enter_run`) other than
 /// at a closed pipe: a file that the system did not open, a write, `lseek` or `close(2)` that
-/// failed (`writedb::ofstream::FileBuf`), which NCBI's `ofstream` drops (exit status 0) and the
-/// run's end reports (`OpenFiles::finish_streams`: exit status 6, line RG's RGCUT-1, Owner
-/// 2026-12-04 Q-RGCUT=A). Nothing outside a run (the stream's own tests).
+/// failed (`writedb::ofstream::FileBuf`), a volume file left under its old name by a rename that
+/// failed (`writedb::files`), which NCBI's writer drops (exit status 0) and the run's end reports
+/// (`OpenFiles::finish_streams`: exit status 6, line RG's RGCUT-1, Owner 2026-12-04 Q-RGCUT=A).
+/// Nothing outside a run (the stream's own tests).
 pub(crate) fn note_failed_file_write() {
     ACTIVE_RUN.with(|slot| {
         if let Some(active) = slot.borrow().as_ref() {

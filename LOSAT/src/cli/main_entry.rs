@@ -227,10 +227,11 @@ fn run_main_entry() -> Result<()> {
     // included.
     // A program of exception 10 on the reader (makeblastdb, `Tool::closed_pipe_ends_run`) posts
     // them as its reader's posts (`ncbi_app::Diag::write_text`): the first that meets a closed
-    // pipe ends the run there with exit status 0, as SIGPIPE ends NCBI's process (NCBI BLAST+
-    // 2.17.0 makeblastdb with a malformed `.ncbirc`, a missing or malformed `-conffile`, its
-    // standard error or `-logfile /dev/stdout` a pipe whose reader has closed; line RG item T8c
-    // round 4).
+    // pipe ends the run there, as SIGPIPE ends NCBI's process (NCBI BLAST+ 2.17.0 makeblastdb with
+    // a malformed `.ncbirc`, a missing or malformed `-conffile`, its standard error or `-logfile
+    // /dev/stdout` a pipe whose reader has closed; line RG item T8c round 4), with LOSAT's text of
+    // a failed write and exit status 6 (`Diag::write_failure`; PD-LOSAT-CLI-NONSEARCH-DIFFERENCES
+    // exception 10, Owner 2026-12-04 Q-RGT-PIPE=A).
     if let Some(start) = &start {
         let ends_at_closed_pipe =
             crate::cli::reader::tool(start.program()).filter(|tool| tool.closed_pipe_ends_run);
@@ -240,7 +241,7 @@ fn run_main_entry() -> Result<()> {
                 let mut diag = crate::ncbi_app::Diag::new(&target, &mut stderr, tool);
                 let loaded = start.config_load(&mut |text, _| diag.write_text(text));
                 if diag.closed() {
-                    std::process::exit(0);
+                    std::process::exit(diag.write_failure());
                 }
                 loaded
             }
@@ -288,8 +289,9 @@ fn run_main_entry() -> Result<()> {
         &crate::report::run_files::OpenFiles::disk(),
     );
     let args = match read {
-        // A post of the reader that met a closed pipe ended the run (`Diag::closed`; makeblastdb).
-        Ok(_) if diag.closed() => std::process::exit(0),
+        // A post of the reader that met a closed pipe ended the run (`Diag::closed`; makeblastdb),
+        // as a failed write ends it (`Diag::write_failure`, Owner 2026-12-04 Q-RGT-PIPE=A).
+        Ok(_) if diag.closed() => std::process::exit(diag.write_failure()),
         Ok(args) => args,
         Err(crate::ncbi_app::ReadEnd::Exit(status)) => std::process::exit(status),
         Err(crate::ncbi_app::ReadEnd::Refused(reason)) => std::process::exit(diag.refuse(&reason)),

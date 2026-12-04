@@ -489,7 +489,13 @@ mod x_flow_signal {
         }
     }
 
-    pub(super) fn wait(seen: u64, mut has_ready: impl FnMut() -> bool) {
+    pub(super) fn wait(seen: u64, has_ready: impl FnMut() -> bool) {
+        wait_up_to(seen, has_ready, FALLBACK_TIMEOUT);
+    }
+
+    /// `wait` with `timeout` for the longest sleep without a wakeup (`FALLBACK_TIMEOUT`; the tests
+    /// sleep longer, so that only a wakeup ends their sleep at once).
+    pub(super) fn wait_up_to(seen: u64, mut has_ready: impl FnMut() -> bool, timeout: Duration) {
         for _ in 0..WAIT_SPINS {
             if SIGNAL.seq.load(Ordering::Acquire) != seen {
                 return;
@@ -513,7 +519,7 @@ mod x_flow_signal {
         }
         let _ = SIGNAL
             .cv
-            .wait_timeout(guard, FALLBACK_TIMEOUT)
+            .wait_timeout(guard, timeout)
             .unwrap_or_else(PoisonError::into_inner);
     }
 }

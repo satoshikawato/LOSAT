@@ -104,6 +104,9 @@ pub struct ParsedSubject {
     /// blast_formatter's hit of this subject (`in_hit`), where the hit's Seq-aligns are not all
     /// of one Bioseq: `None` elsewhere.
     hit: Option<u32>,
+    /// The Seq-align id of this subject's Seq-aligns in its hit (`in_hit`), where they all have
+    /// that one id: `None` elsewhere.
+    hit_id: Option<std::sync::Arc<ParsedSeqId>>,
 }
 
 /// The `use_this_seqid` strings of a database subject, `subject` when it has parsed Seq-ids: a
@@ -4684,6 +4687,7 @@ impl ParsedSubject {
             masks_id: None,
             skipped_id: std::sync::OnceLock::new(),
             hit: None,
+            hit_id: None,
         })
     }
 
@@ -4729,6 +4733,7 @@ impl ParsedSubject {
             reported_keys: std::sync::OnceLock::new(),
             skipped_id: std::sync::OnceLock::new(),
             hit: None,
+            hit_id: None,
         })
     }
 
@@ -4840,6 +4845,7 @@ impl ParsedSubject {
             masks_id: None,
             skipped_id: std::sync::OnceLock::new(),
             hit: None,
+            hit_id: None,
         }
     }
 
@@ -4848,10 +4854,13 @@ impl ParsedSubject {
     /// query's hits): NCBI joins each Seq-align to the hit of the one before where their own
     /// Seq-ids match, which the ids of the Bioseqs do not decide where a Bioseq is found by several
     /// ids (such as `gb|X|` and `gb|X.3|`, the Bioseq of `gb|X.3|` after `gb|X.2|`'s: one hit).
-    /// [`joins_in_hit`] of two such subjects is whether their hits are one.
-    pub fn in_hit(&self, hit: u32) -> Self {
+    /// [`joins_in_hit`] of two such subjects is whether their hits are one, or, where a sort put
+    /// two hits next to each other, whether the ids of their Seq-aligns (`id`: the one id of the
+    /// subject's Seq-aligns in that hit, `None` where they have several) match.
+    pub fn in_hit(&self, hit: u32, id: Option<&ParsedSeqId>) -> Self {
         Self {
             hit: Some(hit),
+            hit_id: id.map(|id| std::sync::Arc::new(id.clone())),
             ..self.clone()
         }
     }
@@ -7129,8 +7138,13 @@ pub fn joins_as_copy(earlier: &ParsedSubject, later: &ParsedSubject) -> bool {
 /// record (`pairwise::section_hsps`). Two subjects of blast_formatter's hits
 /// ([`ParsedSubject::in_hit`]): whether the hits are one.
 pub fn joins_in_hit(earlier: &ParsedSubject, later: &ParsedSubject) -> bool {
-    if let (Some(earlier), Some(later)) = (earlier.hit, later.hit) {
-        return earlier == later;
+    if let (Some(earlier_hit), Some(later_hit)) = (earlier.hit, later.hit) {
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1099-1101
+        // One hit; or two that a sort put next to each other, which NCBI's readers of the
+        // sorted Seq-aligns join where their ids match (`x_pairwise_par::sort_group`).
+        return earlier_hit == later_hit
+            || matches!((&earlier.hit_id, &later.hit_id),
+                (Some(a), Some(b)) if joined_in_reports(a, b));
     }
     (earlier.record
         && later.record

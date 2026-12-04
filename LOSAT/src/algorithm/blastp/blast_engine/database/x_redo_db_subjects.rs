@@ -6,12 +6,11 @@ use std::sync::atomic::Ordering;
 use anyhow::Result;
 
 use super::{
-    listed_ordinals, rename_to_ranks, BlastpDatabase, BlastpHitList, EncodedProtein,
-    ListedSubjects, XPrelimHsp,
+    encoded_stored, listed_ordinals, rename_to_ranks, BlastpDatabase, BlastpHitList,
+    EncodedProtein, ListedSubjects, XPrelimHsp,
 };
 use crate::algorithm::blastp::x_redo_subjects::{XDbSubjects, XRedoSubjects};
 use crate::algorithm::common::database::database_error;
-use crate::utils::x_mapped::X_BYTES;
 
 /// The residues that the reports of a search read
 /// (`ListedSubjects::x_read_shown`).
@@ -140,31 +139,14 @@ impl ListedSubjects {
                 encoded.push(length_only);
                 continue;
             }
-            // The read's buffer holds the residues for the reports, between two sentinel bytes
-            // (a sequence with a gap residue or a foreign byte never reaches a hit list:
-            // `prepare_search_block` rejects its block).
             let stored = database
                 .db
                 .x_read_sequence_pooled(ordinal)
                 .map_err(|error| database_error(error, database.program))?;
-            let aa_seq = stored.x_into_protein_between_sentinels();
-            encoded.push(EncodedProtein {
-                aa_len: aa_seq.len() - 2,
-                aa_seq,
-            });
+            let stored = stored.protein(0);
+            encoded.push(encoded_stored(stored));
         }
-        self.x_give_back_shown();
         self.encoded = encoded;
         Ok(())
-    }
-
-    /// No NCBI counterpart: gives the buffers of the residues that the reports read
-    /// (`x_read_shown`, the database reads' buffers) back to the pool of mapped buffers
-    /// (`utils::x_mapped::X_BYTES`, which takes those of `X_MAPPED_FROM` bytes or more), so that
-    /// the reads of a later round or batch reuse their pages; `encoded` keeps the lengths.
-    pub(super) fn x_give_back_shown(&mut self) {
-        for protein in &mut self.encoded {
-            X_BYTES.give(&mut protein.aa_seq);
-        }
     }
 }

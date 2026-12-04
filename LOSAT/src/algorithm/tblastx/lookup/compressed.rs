@@ -31,21 +31,48 @@ pub const COMPRESSED_OVERFLOW_CELLS_IN_BANK: usize = 209_710;
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1303-1306
 pub type CompressedScoreMatrix = [[i32; BLASTAA_SIZE]; BLASTAA_SIZE];
 
+// No NCBI counterpart: the value of a cell index that names no cell (NCBI's NULL `next` and
+// `head` pointers). No cell has this index: a `Vec` of cells holds fewer than `isize::MAX` bytes.
+pub const COMPRESSED_NO_CELL: usize = usize::MAX;
+
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_aalookup.h:203-208
+// `next` is the index of the next cell (`COMPRESSED_NO_CELL` at the end of the list) in place of
+// NCBI's pointer, of the pointer's width: the cell is NCBI's size (24 bytes on 64-bit targets, 20
+// on wasm32), and the table takes as many cells as memory holds (Q-BANK,
+// `compressed_list_get_new_cell`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CompressedOverflowCell {
-    pub next: Option<usize>,
+    pub next: usize,
     pub query_offsets: [i32; COMPRESSED_HITS_PER_OVERFLOW_CELL],
+}
+
+impl CompressedOverflowCell {
+    // No NCBI counterpart: the list's next cell as an index, `None` at the end.
+    #[inline(always)]
+    pub(crate) fn next_cell(&self) -> Option<usize> {
+        (self.next != COMPRESSED_NO_CELL).then_some(self.next)
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:763-775
 impl Default for CompressedOverflowCell {
     fn default() -> Self {
         Self {
-            next: None,
+            next: COMPRESSED_NO_CELL,
             query_offsets: [0; COMPRESSED_HITS_PER_OVERFLOW_CELL],
         }
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:343-384
+// The first cell of a list that a cell of more than 5 offsets must have (`head` is not NULL).
+#[inline(always)]
+pub(crate) fn overflow_head_cell(head: usize) -> usize {
+    assert_ne!(
+        head, COMPRESSED_NO_CELL,
+        "NCBI BLAST compressed overflow head must exist"
+    );
+    head
 }
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_aalookup.h:210-231
@@ -54,7 +81,8 @@ pub enum CompressedBackbonePayload {
     Inline([i32; COMPRESSED_HITS_PER_BACKBONE_CELL]),
     Overflow {
         query_offsets: [i32; COMPRESSED_HITS_PER_BACKBONE_CELL - 2],
-        head: Option<usize>,
+        /// The newest overflow cell (an index; `COMPRESSED_NO_CELL` while the list is empty).
+        head: usize,
     },
 }
 
@@ -193,13 +221,14 @@ impl BlastCompressedAaLookupTable {
                     *query_offsets
                 };
                 let new_cell = self.compressed_list_get_new_cell();
-                self.overflow_cells[new_cell].next = None;
-                self.overflow_cells[new_cell].query_offsets[0] = query_offsets[2];
-                self.overflow_cells[new_cell].query_offsets[1] = query_offsets[3];
-                self.overflow_cells[new_cell].query_offsets[2] = query_offset;
+                let cell = &mut self.overflow_cells[new_cell];
+                cell.next = COMPRESSED_NO_CELL;
+                cell.query_offsets[0] = query_offsets[2];
+                cell.query_offsets[1] = query_offsets[3];
+                cell.query_offsets[2] = query_offset;
                 self.backbone[index].payload = CompressedBackbonePayload::Overflow {
                     query_offsets: [query_offsets[0], query_offsets[1]],
-                    head: Some(new_cell),
+                    head: new_cell,
                 };
             }
             _ => {
@@ -220,10 +249,10 @@ impl BlastCompressedAaLookupTable {
                     else {
                         unreachable!("NCBI BLAST entry 7+ requires overflow storage");
                     };
-                    *head = Some(new_cell);
+                    *head = new_cell;
                     new_cell
                 } else {
-                    head.expect("NCBI BLAST compressed overflow head must exist")
+                    overflow_head_cell(head)
                 };
                 self.overflow_cells[head].query_offsets[cell_index] = query_offset;
             }
@@ -413,12 +442,12 @@ impl BlastCompressedAaLookupTable {
         let first_cell_entries = usize::try_from(numhits - 3)
             .expect("NCBI compressed overflow hit count must fit usize")
             & COMPRESSED_HITS_CELL_MASK;
-        let mut curr_cell = head.expect("NCBI BLAST compressed overflow head must exist");
+        let mut curr_cell = overflow_head_cell(*head);
         for i in 0..first_cell_entries {
             offsets.push(self.overflow_cells[curr_cell].query_offsets[i]);
         }
         if first_cell_entries != 0 {
-            if let Some(next) = self.overflow_cells[curr_cell].next {
+            if let Some(next) = self.overflow_cells[curr_cell].next_cell() {
                 curr_cell = next;
             } else {
                 return offsets;
@@ -428,7 +457,7 @@ impl BlastCompressedAaLookupTable {
             for i in 0..COMPRESSED_HITS_PER_OVERFLOW_CELL {
                 offsets.push(self.overflow_cells[curr_cell].query_offsets[i]);
             }
-            let Some(next) = self.overflow_cells[curr_cell].next else {
+            let Some(next) = self.overflow_cells[curr_cell].next_cell() else {
                 break;
             };
             curr_cell = next;
@@ -482,7 +511,7 @@ impl BlastCompressedAaLookupTable {
 
         let first_cell_entries = (numhits - 3) & COMPRESSED_HITS_CELL_MASK;
         let mut written = 3usize;
-        let mut curr_cell = head.expect("NCBI BLAST compressed overflow head must exist");
+        let mut curr_cell = overflow_head_cell(*head);
         for i in 0..first_cell_entries {
             dest[written] = OffsetPair {
                 q_off: self.overflow_cells[curr_cell].query_offsets[i] as u32,
@@ -491,7 +520,7 @@ impl BlastCompressedAaLookupTable {
             written += 1;
         }
         if first_cell_entries != 0 {
-            let Some(next) = self.overflow_cells[curr_cell].next else {
+            let Some(next) = self.overflow_cells[curr_cell].next_cell() else {
                 return;
             };
             curr_cell = next;
@@ -507,7 +536,7 @@ impl BlastCompressedAaLookupTable {
                 };
                 written += 1;
             }
-            let Some(next) = self.overflow_cells[curr_cell].next else {
+            let Some(next) = self.overflow_cells[curr_cell].next_cell() else {
                 break;
             };
             curr_cell = next;

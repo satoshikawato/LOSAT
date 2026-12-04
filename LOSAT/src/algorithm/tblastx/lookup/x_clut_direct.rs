@@ -58,13 +58,15 @@
 //! `XWords::neighbors_paired`): the same cells of each query offset, those of the last two positions
 //! in the row's order instead of the loops'. A cell gets at most one append per query offset (its
 //! cells are distinct, `XWords::for_each_word_in`), so each cell still gets o_0..o_{n-1}, and every
-//! test of the passes (the count chunks, the bound `x_max_appends`, the bucket and piece cuts) runs
+//! test of the passes (the count chunks, the bounds `x_max_appends` and `x_max_bucket_appends`, the
+//! bucket and piece cuts) runs
 //! at the end of a query offset: the order within an offset changes no value.
 //!
 //! The overflow banks. The reference's overflow cells grow without NCBI's limit of 1024 banks
 //! (PD-LOSAT-NCBI-DEFECTS approved exception Q-BANK, stated at `compressed_list_get_new_cell` in
-//! `compressed.rs`), so it refuses no table, and neither do the builders here; their only bound is
-//! `x_max_appends` (`TooLarge`, below), past which the reference builder makes the table.
+//! `compressed.rs`), so it refuses no table, and neither do the builders here; their only bounds
+//! are `x_max_appends` and `x_max_bucket_appends` (`TooLarge`, below), past which the reference
+//! builder makes the table.
 //!
 //! The scans. `scan_subject` is the reference's `scan_subject` (NCBI's `s_BlastCompressedAaScanSubject`)
 //! statement for statement, with a cell's hits copied from its slice: the same `numhits` (the slice's
@@ -76,9 +78,9 @@
 //! unless `=0`) makes the same table with the count pass's random updates of the counts and the fill
 //! pass's random writes replaced by passes within buckets of 2^10 cells:
 //! - appends: the count pass's appends, in its order, recorded as it records them (the cell of each
-//!   append and the appends of each query offset), not counted. The bound `x_max_appends` is tested
-//!   after each query offset, as the count pass tests it, so `TooLarge` comes at the same offset; the
-//!   reference builder then makes the table.
+//!   append and the appends of each query offset), not counted. The bound `x_max_bucket_appends` is
+//!   tested after each query offset, as the count pass tests its own; past it the reference builder
+//!   makes the table.
 //! - partition: the appends sorted by bucket (the cell's index over 2^10), stably (a counting sort),
 //!   each packed as `query_offset << 10 | index & (2^10 - 1)` (the bucket fill declines a query of
 //!   2^22 letters or more, whose offsets would not fit). A bucket's cells are consecutive, so its
@@ -1557,27 +1559,51 @@ fn x_for_each_offset(
     true
 }
 
-// No NCBI counterpart: the most appends the flat table takes; past it the reference builder runs
-// (`TooLarge`, the same table). Two facts bound it. A query offset appends to each cell at most
-// twice (its word and a neighbor), and the bound is tested after each query offset, so the
-// counts and the slices' `u32` offsets stay below `i32::MAX` (`num_used` is an Int4) and the
-// record holds at most the bound plus `2 * backbone_size` appends. And a `Vec` of `u32` grows
-// by doubling: a full capacity `c` asks for `2c`, which panics ("capacity overflow") when
-// `2c * 4` bytes pass `isize::MAX`, so a 32-bit target (isize::MAX = 2^31 - 1) must take the
-// fallback before the record gets there. `X_APPENDS_LIMIT` is the smaller of the two bounds
-// on the record's length: `i32::MAX` on a 64-bit target, 268,435,455 on a 32-bit one.
-const X_APPENDS_LIMIT: usize = {
-    let counts = i32::MAX as usize;
+// No NCBI counterpart: the most appends a flat table takes; past it the reference builder runs
+// (`TooLarge`, the same table, in NCBI's cells: as many as the words need, each of NCBI's size).
+// The bound of each builder is the most its types hold where its peak stays at or below the
+// reference table's (6 bytes per append in the cells of 4 offsets, NCBI's 24-byte cell):
+// - The count-and-fill builders (`x_flat_of`, `x_clut_par.rs`) hold the record of the appends and
+//   the hits together, 8 bytes per append, so they keep the bound `X_APPENDS_LIMIT`: past it the
+//   reference table is smaller than their peak. A query offset appends to each cell at most twice
+//   (its word and a neighbor), and the bound is tested after each query offset, so the counts and
+//   the slices' `u32` offsets stay below `i32::MAX` (`num_used` is an Int4) and the record holds at
+//   most the bound plus `2 * backbone_size` appends.
+// - The bucket fills (`x_buckets_with`, which frees each block of its record once read, 4 bytes
+//   per append, and BLASTX's `x_bx_buckets_with`, 4 bytes of chunks and 2 of `u16` hits) take
+//   `X_BUCKET_APPENDS_LIMIT`, as many appends as the slices' `u32` offsets and the chunks' `u32`
+//   indices hold: the record plus one query offset's appends (`2 * backbone_size`) and the chunks'
+//   unfilled ends (fewer than `X_BX_CHUNK` entries per bucket of 2^`X_BUCKET_SHIFT` cells, at most
+//   the backbone's cells in whole buckets). A cell's count stays below 2^23 there: they take
+//   queries of fewer than 2^22 letters (`x_bucket_packs`, `X_U16_LETTERS`), two appends per query
+//   offset.
+// And a `Vec` of `u32` grows by doubling: a full capacity `c` asks for `2c`, which panics
+// ("capacity overflow") when `2c * 4` bytes pass `isize::MAX`, so a 32-bit target (isize::MAX =
+// 2^31 - 1) must take the fallback before the record gets there: both bounds are 268,435,455 there,
+// and on a 64-bit target `i32::MAX` and `u32::MAX`.
+const X_APPENDS_LIMIT: usize = x_appends_limit(i32::MAX as usize);
+const X_BUCKET_APPENDS_LIMIT: usize = x_appends_limit(u32::MAX as usize);
+
+// No NCBI counterpart: `types`, or less where the record's doubling would pass `isize::MAX` bytes.
+const fn x_appends_limit(types: usize) -> usize {
     let growth = isize::MAX as usize / (2 * core::mem::size_of::<u32>());
-    if counts < growth {
-        counts
+    if types < growth {
+        types
     } else {
         growth
     }
-};
+}
+
+// The unfilled ends of BLASTX's chunks fit in the whole buckets that `x_max_bucket_appends` keeps.
+const _: () = assert!(X_BX_CHUNK <= 1 << X_BUCKET_SHIFT);
 
 fn x_max_appends(backbone_size: usize) -> usize {
     X_APPENDS_LIMIT.saturating_sub(2 * backbone_size)
+}
+
+fn x_max_bucket_appends(backbone_size: usize) -> usize {
+    let whole_buckets = backbone_size.next_multiple_of(1 << X_BUCKET_SHIFT);
+    X_BUCKET_APPENDS_LIMIT.saturating_sub(2 * backbone_size + whole_buckets)
 }
 
 /// EXPERIMENT (LOSAT_X_BPCLUT): `try_build_blosum62_compressed_lookup` as a flat table. With
@@ -1707,8 +1733,8 @@ fn x_try_build_flat_of(
 }
 
 // The body of both builders above, so that BLOSUM62's keeps its constant matrix. `max_appends` is
-// the bound on the appends (`None`: `x_max_appends`, the builders' bound; a unit test takes smaller
-// ones, as the parallel builder's `XParallelCuts::max_appends`).
+// the bound on the appends (`None`: `x_max_appends`, the count-and-fill builders' bound; a unit
+// test takes smaller ones, as the parallel builder's `XParallelCuts::max_appends`).
 #[inline(always)]
 fn x_flat_of<S: CompressedScores>(
     scores: S,
@@ -2894,7 +2920,7 @@ fn x_buckets_fill_wave<const SET_PV: bool>(
 // record's (`XRecord`; a unit test takes smaller blocks), `CHUNK` the least appends a run makes
 // between its reports to `appended` (`X_COUNT_CHUNK`; a unit test takes 1, so that the runs'
 // stops before the build's end show), `max_appends` the bound on the appends (`None`:
-// `x_max_appends`; a unit test takes smaller ones, as `x_flat_of`).
+// `x_max_bucket_appends`; a unit test takes smaller ones, as `x_flat_of`).
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1168-1175 (the loop),
 // :787-849 (the appends), :1182-1242 (`finalize`)
 // NCBI builds a query chunk's table on one thread before the search threads start
@@ -2905,9 +2931,9 @@ fn x_buckets_fill_wave<const SET_PV: bool>(
 /// `X_WAVE_CELLS` (word sizes 6 and 7), the build proceeds in waves of last letters (reusing the
 /// workers' `XRecord` blocks and growing `hits` wave-by-wave so intermediate buffers stay one wave
 /// wide instead of the whole table, cutting page faults and unmaps). A run stops only where the
-/// build's appends pass `x_max_appends` (`TooLarge` at any part or wave). On the final wave (or the
-/// sole wave for word size 5), each worker reads its record from its last append back and frees
-/// each block once read (`XRecord::pop_back_with::<false>`).
+/// build's appends pass `x_max_bucket_appends` (`TooLarge` at any part or wave). On the final wave
+/// (or the sole wave for word size 5), each worker reads its record from its last append back and
+/// frees each block once read (`XRecord::pop_back_with::<false>`).
 #[inline(always)]
 fn x_buckets_with<S: CompressedScores, const BLOCK: usize, const CHUNK: usize>(
     scores: S,
@@ -2930,7 +2956,7 @@ fn x_buckets_with<S: CompressedScores, const BLOCK: usize, const CHUNK: usize>(
     };
     let info = CompressedNeighborInfo::new(&matrix, header.alphabet);
     let words = XWords::new(&header, scaled_threshold, &matrix, &info);
-    let max_appends = max_appends.unwrap_or_else(|| x_max_appends(backbone_size));
+    let max_appends = max_appends.unwrap_or_else(|| x_max_bucket_appends(backbone_size));
     let pooled = fill.pooled;
 
     // The vectors in the count-and-fill builder's order: the starts (its counts) first, the hits
@@ -3776,7 +3802,7 @@ fn x_offset_parts(
 struct XBucketRun {
     appends: XBucketChunks,
     /// Whether the run stopped: its appends, or the runs' together, passed the table's most
-    /// (`x_max_appends`), or another run stopped.
+    /// (`x_max_bucket_appends`), or another run stopped.
     stop: bool,
 }
 
@@ -3905,10 +3931,10 @@ fn x_bucket_pieces(parts: usize) -> usize {
 /// words: 2^`X_BUCKET_SHIFT` cells), are counted, laid out and filled as on one thread, each range
 /// into its own slices of `starts`, `hits` and `pv` (`x_bucket_ranges`). The work is the serial
 /// fill's but for a pass over each bucket's runs. A run stops only where the build's appends pass
-/// `x_max_appends` (its own, the runs' together, or another run's stop, which follows one of
-/// those), where the serial fill stops: `TooLarge` at any part. `max_appends` is that bound
-/// (`None`: `x_max_appends`; a unit test takes smaller ones, as `x_buckets_with`), `CHUNK` the
-/// least appends a run makes between its reports to `appended` (as `x_buckets_with`'s).
+/// `x_max_bucket_appends` (its own, the runs' together, or another run's stop, which follows one
+/// of those), where the serial fill stops: `TooLarge` at any part. `max_appends` is that bound
+/// (`None`: `x_max_bucket_appends`; a unit test takes smaller ones, as `x_buckets_with`), `CHUNK`
+/// the least appends a run makes between its reports to `appended` (as `x_buckets_with`'s).
 /// `word_of` gives `scores`' query word type of a word of the word length.
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
@@ -3940,7 +3966,7 @@ where
     };
     let info = CompressedNeighborInfo::new(&matrix, header.alphabet);
     let words = XWords::new(&header, scaled_threshold, &matrix, &info);
-    let max_appends = max_appends.unwrap_or_else(|| x_max_appends(backbone_size));
+    let max_appends = max_appends.unwrap_or_else(|| x_max_bucket_appends(backbone_size));
     let buckets = backbone_size.div_ceil(1 << X_BUCKET_SHIFT);
     let mask = (1u32 << X_BUCKET_SHIFT) - 1;
 

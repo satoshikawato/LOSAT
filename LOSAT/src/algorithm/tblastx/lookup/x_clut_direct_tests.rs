@@ -1,19 +1,50 @@
 use super::*;
 
-// The bound on the appends leaves the record's doubling below `isize::MAX` bytes (a 32-bit
-// target takes the `TooLarge` fallback instead of panicking), and is `i32::MAX` where
-// `usize` has 64 bits.
+// The bounds on the appends leave the record's doubling below `isize::MAX` bytes (a 32-bit
+// target takes the `TooLarge` fallback instead of panicking), and are `i32::MAX` (the
+// count-and-fill builders) and `u32::MAX` (the bucket fills) where `usize` has 64 bits. The bucket
+// fills' record and one query offset's appends, with the unfilled ends of BLASTX's chunks, keep
+// the slices' and the chunks' `u32` offsets.
 #[test]
-fn the_appends_bound_keeps_the_records_doubling_inside_isize() {
-    for backbone_size in [0, 1, 15usize.pow(5) + 2, 1 << 20] {
-        let record = x_max_appends(backbone_size) + 2 * backbone_size;
+fn the_appends_bounds_keep_the_records_doubling_inside_isize() {
+    for backbone_size in [0, 1, 15usize.pow(5) + 2, 1 << 20, 15usize.pow(6)] {
+        for record in [
+            x_max_appends(backbone_size) + 2 * backbone_size,
+            x_max_bucket_appends(backbone_size) + 2 * backbone_size,
+        ] {
+            assert!(
+                record * 2 * core::mem::size_of::<u32>() <= isize::MAX as usize,
+                "{backbone_size}"
+            );
+        }
+        let chunks_ends = backbone_size.div_ceil(1 << X_BUCKET_SHIFT) * (X_BX_CHUNK as usize - 1);
         assert!(
-            record * 2 * core::mem::size_of::<u32>() <= isize::MAX as usize,
+            x_max_bucket_appends(backbone_size) + 2 * backbone_size + chunks_ends
+                <= u32::MAX as usize,
             "{backbone_size}"
         );
+        assert!(x_max_appends(backbone_size) + 2 * backbone_size <= i32::MAX as usize);
     }
+    // The bucket fills' cells: two appends per query offset of their longest queries stay below
+    // `i32::MAX` (`num_used`).
+    const { assert!(2 * X_U16_LETTERS < 1 << 23) };
+    assert!(!x_bucket_packs(1 << 22));
+    const { assert!(2usize << 22 <= i32::MAX as usize) };
     #[cfg(target_pointer_width = "64")]
-    assert_eq!(x_max_appends(0), i32::MAX as usize);
+    {
+        assert_eq!(x_max_appends(0), i32::MAX as usize);
+        assert_eq!(x_max_bucket_appends(0), u32::MAX as usize);
+        assert_eq!(
+            x_max_bucket_appends(1 << 20),
+            u32::MAX as usize - 3 * (1 << 20)
+        );
+        assert_eq!(
+            x_max_bucket_appends(15usize.pow(6)),
+            u32::MAX as usize - 2 * 15usize.pow(6) - (15usize.pow(6) / 1024 + 1) * 1024
+        );
+    }
+    #[cfg(target_pointer_width = "32")]
+    assert_eq!(x_max_bucket_appends(0), x_max_appends(0));
 }
 use crate::utils::matrix::ncbistdaa;
 
@@ -1683,8 +1714,9 @@ fn x_in_order<R: Send>(build: impl FnOnce() -> R + Send) -> (R, usize) {
 }
 
 // No NCBI counterpart: the bound on the appends of the record fill in parts (`x_buckets_with`,
-// `x_max_appends`; line RG item X-bxmem-r, reviews 1 and 2): `TooLarge` exactly when the appends
-// pass the bound, else the one-part table slot for slot, and where the runs stop. BLOSUM62's and
+// `x_max_bucket_appends`; line RG item X-bxmem-r, reviews 1 and 2): `TooLarge` exactly when the
+// appends pass the bound, else the one-part table slot for slot, and where the runs stop.
+// BLOSUM62's and
 // BLOSUM45's tables at word size 6, in 2, 3 and 64 parts (`x_bucket_pieces` runs) on a pool of 4
 // threads, in record blocks of `X_RECORD_BLOCK` entries with a report to `appended` every
 // `X_COUNT_CHUNK` appends (`Pool`) and of 64 entries with a report after each query offset with
@@ -2103,7 +2135,8 @@ fn blastx_bucket_fill_at_word_sizes_six_and_seven_is_the_count_and_fill_build() 
 }
 
 // No NCBI counterpart: the bound on the appends of BLASTX's bucket fill in parts
-// (`x_bx_buckets_with`, `x_max_appends`; line RG item Q-BANK=B, review 1; line RG item X-bxmem-r,
+// (`x_bx_buckets_with`, `x_max_bucket_appends`; line RG item Q-BANK=B, review 1; line RG item
+// X-bxmem-r,
 // review 2), BLOSUM62's (`u16`) and BLOSUM45's (`i32`), in 1, 2, 3 and 64 parts: `TooLarge` exactly
 // when the appends pass the bound, else the one-part table, and where the runs stop. The bounds:
 // none; 0, where each run stops at its first query offset with appends (its own appends pass the

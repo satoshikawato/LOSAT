@@ -3045,6 +3045,13 @@ impl PrefetchFormat {
     pub(crate) fn batch_prefetches(self, seq_aligns: usize) -> bool {
         self.runs_at(prefetch_seqs_limit(), seq_aligns)
     }
+
+    /// Whether the prefetch of each query batch of a run of this format runs where that of a run
+    /// of `other` runs, at the limit `limit`: the formats differ only in whether the application
+    /// reads the Seq-aligns at all (`reads_at`); the count of a batch decides the same for both.
+    pub(crate) fn batches_as(self, other: PrefetchFormat, limit: Option<i32>) -> bool {
+        self.reads_at(limit) == other.reads_at(limit)
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:727-753 (cited at

@@ -993,77 +993,88 @@ fn outfmt_0_of_a_query_that_is_also_a_subject_with_masks_is_written() {
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:673-678
-// deltablast's round 1 makes one call of each query and subject (`DeltaResult`); each format of a
-// library call is its command line's run, whose scope holds what its own reports read in the
-// run's earlier calls (`db_subject::FormatRecordHits`). With outfmt 8 first the call's batches
-// read their records one by one (NCBI's prefetch limit of outfmt 8 is 0): outfmt 8's reports read
-// nothing, outfmt 6's read pir||ABCD in the first call, which pir|ABCD| finds weakly in the second
-// (probe `blastdb-ids-20261021/R/ad73/s7cmbrv/work/p/` deltablast.B.p0.f6: NCBI shows pir||ABCD
-// twice; row db.x7.s7.dl.p1.reject). The run kept outfmt 8's reads for every format and wrote
-// pir|ABCD| (line DBID item s7wk-pscut, combined review S1); outfmt 6 first prefetches.
-#[test]
-fn a_later_format_holds_what_its_own_reports_read_in_the_runs_earlier_calls() {
-    let query = Path::new("tests/db_search/x7s7/q_one.fa");
-    let subject = Path::new("tests/db_search/x7s7/s_dp1.fa");
-    let run = |formats: &[&str]| {
-        let argv = [
-            "losat",
-            "deltablast",
-            "-query",
-            "tests/db_search/x7s7/q_one.fa",
-            "-subject",
-            "tests/db_search/x7s7/s_dp1.fa",
-            "-rpsdb",
-            "tests/db_search/delta/deltatest",
-            "-parse_deflines",
-            "-evalue",
-            "1e-5",
-        ];
-        let args = match try_parse_from(argv).expect("deltablast argv").command {
-            Commands::Deltablast(args) => args.into_blastp_args().expect("deltablast args"),
-            _ => unreachable!("deltablast subcommand"),
-        };
-        let mut sinks: Vec<Vec<u8>> = vec![Vec::new(); formats.len()];
-        let mut diagnostics = Vec::new();
-        let result = run_local_blastp(
-            args,
-            &queries(query),
-            &crate::api::QueryEnd::Input,
-            &subjects(subject),
-            "",
-            "",
-            &mut ReportOutputs {
-                other_outfmts: &[],
-                html_posts: None,
-                formats: formats
-                    .iter()
-                    .zip(sinks.iter_mut())
-                    .map(|(outfmt, sink)| FormatOutput {
-                        outfmt: outfmt.as_bytes(),
-                        refusal: crate::api::local_blast::FormatRefusal::FailsCall,
-                        sink: OutputSink::Writer(sink),
-                    })
-                    .collect(),
-                diagnostics: &mut diagnostics,
-                later_warnings: None,
-                hits: None,
-                observer: None,
-            },
-        );
-        (result, sinks)
+/// A search of BLASTP's engine with psiblast's command line `argv` that writes the formats
+/// `formats` in one call, each to its own writer: the call's result and each format's bytes.
+fn search_formats(argv: &[&str], formats: &[&str]) -> (anyhow::Result<()>, Vec<Vec<u8>>) {
+    let value = |option: &str| {
+        let at = argv.iter().position(|word| *word == option).expect(option);
+        Path::new(argv[at + 1])
     };
-    let six = "6 qseqid sseqid slen pident";
-    let (result, _) = run(&["8", six]);
-    let error = result
-        .expect_err("outfmt 6 after outfmt 8 refuses")
-        .to_string();
-    assert!(error.contains("finds one for the other"), "{error}");
-    let (result, sinks) = run(&[six, "8"]);
-    result.expect("outfmt 6 first prefetches");
-    let rows = String::from_utf8(sinks[0].clone()).unwrap();
-    assert!(
-        rows.contains("pir||ABCD") && rows.contains("pir|ABCD|"),
-        "{rows}"
+    let Commands::Psiblast(args) = try_parse_from(argv).expect("argv").command else {
+        unreachable!("psiblast's arguments")
+    };
+    // The records with their ids, as the command line's `-parse_deflines` reads them.
+    let read = |option, config: ReaderConfig| {
+        reader_records(value(option), config.with_parse_deflines(true))
+    };
+    let mut sinks: Vec<Vec<u8>> = vec![Vec::new(); formats.len()];
+    let mut diagnostics = Vec::new();
+    let result = run_local_blastp(
+        args.into_blastp_args().expect("psiblast args"),
+        &read("-query", ReaderConfig::query("BLASTP", true, true)),
+        &crate::api::QueryEnd::Input,
+        &read("-subject", ReaderConfig::subject("BLASTP", true, true)),
+        "",
+        "",
+        &mut ReportOutputs {
+            other_outfmts: &[],
+            html_posts: None,
+            formats: formats
+                .iter()
+                .zip(sinks.iter_mut())
+                .map(|(outfmt, sink)| FormatOutput {
+                    outfmt: outfmt.as_bytes(),
+                    refusal: crate::api::local_blast::FormatRefusal::FailsCall,
+                    sink: OutputSink::Writer(sink),
+                })
+                .collect(),
+            diagnostics: &mut diagnostics,
+            later_warnings: None,
+            hits: None,
+            observer: None,
+        },
     );
+    (result, sinks)
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
+// Each format of a library call is checked by its own command line's batches
+// (`report_prep::FormatReads`): psiblast's outfmt 8 never prefetches, so its run's PSSM reads the
+// records one by one and the read of emb||LOCUSZ finds gb||LOCUSZ (row db.x7.s7.ps.ge8.reject),
+// also after outfmt 6 or 0, whose run prefetches; the call of outfmt 6 and 0 prefetches and writes.
+// The call of outfmt 6 and 8 was checked by outfmt 6's batches and wrote outfmt 8 from the PSSM
+// of the prefetched records (line DBID item s7wk-pscut, fix round 1d; probes
+// `blastdb-ids-20261021/R/ad74/s7dl/fix1d3/p/`, lib.*.pd.f6f8 and f0f8).
+#[test]
+fn a_later_format_is_checked_by_its_own_runs_prefetch() {
+    let run = |formats: &[&str]| {
+        search_formats(
+            &[
+                "losat",
+                "psiblast",
+                "-query",
+                "tests/db_search/x7s7/q_ge.fa",
+                "-subject",
+                "tests/db_search/x7s7/s_ur.fa",
+                "-parse_deflines",
+                "-num_iterations",
+                "2",
+            ],
+            formats,
+        )
+    };
+    let six = "6 qseqid sseqid";
+    for formats in [[six, "8"], ["0", "8"], ["8", six]] {
+        let error = run(&formats)
+            .0
+            .expect_err("a run of outfmt 8 refuses")
+            .to_string();
+        assert!(
+            error.contains("finds one for the other"),
+            "{formats:?}: {error}"
+        );
+    }
+    let (result, sinks) = run(&[six, "0"]);
+    result.expect("outfmt 6 and 0 prefetch");
+    assert!(sinks.iter().all(|sink| !sink.is_empty()));
 }

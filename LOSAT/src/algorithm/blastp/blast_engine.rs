@@ -12324,8 +12324,10 @@ fn prefetch_call<'a>(
     // LOSAT's refusals of these records in outfmt 0 to 4, and those of the records that NCBI's
     // scope takes for one where it looks them up one by one (`db_subject::refuse_weak_batches`),
     // each such format's (`FormatRefusal`): of each query batch whose prefetch is off, by the
-    // call's one answer (`batch_prefetch`, which counts the batch's Seq-aligns as `report_values`
-    // does: psiblast's before the cut), of the records that the batch reads one by one, against
+    // format's own run's answer (`report_prep::FormatReads::format`: the call's `batch_prefetch`,
+    // which counts the batch's Seq-aligns as `report_values` does, psiblast's before the cut, or
+    // that of a later format whose prefetch reads otherwise), of the records that the batch reads
+    // one by one, against
     // those that the scope holds from the run's earlier batches (the earlier calls' of the
     // format, `BlastpReports::record_hits`, one set for each format, to which the call adds the
     // format's own, `db_subject::FormatRecordHits`, and those of the call's earlier batches):
@@ -12360,8 +12362,10 @@ fn prefetch_call<'a>(
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         for (index, (format, outfmt)) in outputs.formats.iter_mut().zip(format_plans).enumerate() {
-            // The rows by which the format's reports read the records: the first format's
-            // (`None`), or a later format's own.
+            // The format's own batches and reads (`report_prep::FormatReads`), and the rows by
+            // which its reports read the records: the first format's (`None`), or a later
+            // format's own.
+            let (batches, reads) = record_reads.format(index, &batch_prefetch);
             let rows = (index > 0).then(|| {
                 report_prep::format_report_rows(
                     *outfmt,
@@ -12397,13 +12401,13 @@ fn prefetch_call<'a>(
                     },
                     lookups,
                     held.format(index),
-                    batch_prefetch.report_batches().map(|(batch, one_by_one)| {
+                    batches.report_batches().map(|(batch, one_by_one)| {
                         (
                             one_by_one,
                             crate::report::db_subject::SeqAlignReads::of_report(
-                                record_reads.format_loads(batch.clone(), rows),
+                                reads.format_loads(batch.clone(), rows),
                             ),
-                            record_reads.pssm_reads(batch),
+                            reads.pssm_reads(batch),
                         )
                     }),
                     args.app.name(),
@@ -12411,9 +12415,9 @@ fn prefetch_call<'a>(
             // The format's run holds what its batches read (`db_subject::FormatRecordHits`).
             let queries = 0..hit_lists.len();
             held.format(index).add(
-                record_reads
+                reads
                     .format_loads(queries.clone(), rows)
-                    .chain(record_reads.pssm_reads(queries)),
+                    .chain(reads.pssm_reads(queries)),
             );
         }
     }

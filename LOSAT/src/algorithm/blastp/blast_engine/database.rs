@@ -3663,8 +3663,10 @@ impl ListedTitles<'_> {
     /// other in a hit list with matching Seq-align ids where outfmt 0, 5 or 13 to 16 is written,
     /// but for copies of one record, which those reports show in one hit (`joined`,
     /// `shared::refuse_joined_hits`), and a word of a title made from the taxids that a table
-    /// prints (`words`, `ParsedSubject::check_printed_word`). `taxonomy`: whether a format
-    /// writes the subjects' taxids or their names (13 to 16, a table of taxonomy fields).
+    /// prints (`words`, `ParsedSubject::check_printed_word`). `reads`: what the formats that
+    /// read a subject's Bioseq write of it (`report::db_subject::BioseqReads`: its taxids or
+    /// their names, 13 to 16, a table of taxonomy fields and the organism report; a subject whose
+    /// handle is empty, every one but the organism report).
     /// `hit_lists` are in the order of the reports. `loads`: what the reports do at each
     /// subject's `Hit` (`hit_loads`, the one answer: a `Hit` that throws, a subject that no
     /// report loads, one for which NCBI's places give another sequence). Returns, by rank, the
@@ -3679,7 +3681,7 @@ impl ListedTitles<'_> {
         hit_lists: &[Option<BlastpHitList>],
         fetched: bool,
         joined: bool,
-        taxonomy: bool,
+        reads: crate::report::db_subject::BioseqReads,
         loads: &HitLoads,
         (words, holder_tables, writers): (
             crate::report::tabular::PrintedIds,
@@ -3738,7 +3740,7 @@ impl ListedTitles<'_> {
                     written
                         .record
                         .fetched_with_scope(
-                            taxonomy,
+                            reads,
                             written.load,
                             written.seen_by_scope(seen_by_scope),
                         )

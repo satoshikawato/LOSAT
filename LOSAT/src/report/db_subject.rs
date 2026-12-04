@@ -133,6 +133,19 @@ pub fn forced_accession<'a>(
     found.unwrap_or(alignment_id)
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:996-998
+/// What the reports that read a subject's Bioseq by its Seq-align id write of it
+/// ([`ParsedSubject::fetched_with_scope`]): its taxids or their names (`taxonomy`: outfmt 13 to
+/// 16, a table of taxonomy fields, the organism report of outfmt 18), and the subject where
+/// NCBI's scope gets no Bioseq for that id (`empty_handle`: every such report but the organism
+/// report, which leaves the HSPs of an empty handle out,
+/// `report::tax_report::TaxSubjects::throws`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BioseqReads {
+    pub taxonomy: bool,
+    pub empty_handle: bool,
+}
+
 /// What NCBI's lookup of a subject's Seq-align id in its database finds where that is not the
 /// subject (`ParsedSubject::found_instead`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -5211,6 +5224,18 @@ impl ParsedSubject {
         self.scope_finds_none
     }
 
+    /// Whether the lookup of the Seq-align id gives another database sequence first whose
+    /// Bioseq NCBI's scope does not get for that id (`FoundInstead::Sequence`,
+    /// `GivenBuild::Null`: `pdb|1ABC|` of `pdb|1ABC|AB`, line RG-KB item 12i): the Bioseq handle
+    /// that the formatters get is empty, as with `scope_finds_none`. The organism report leaves
+    /// its HSPs out (`report::tax_report::TaxSubjects::throws`); the other formats write
+    /// `Unknown` with that sequence's ids and title, or stop, which LOSAT refuses
+    /// (`fetched_with_scope`).
+    pub fn scope_finds_none_of_other(&self) -> bool {
+        matches!(self.resolution.found, Some(FoundInstead::Sequence(_)))
+            && self.resolution.gives_build == GivenBuild::Null
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1576-1589
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:886-892
     /// Whether the outfmt 0 to 4 description line of the subject prints a GI that nothing set:
@@ -5490,26 +5515,37 @@ impl ParsedSubject {
     /// another sequence's record for a subject yet); every other subject (`HitLoad::Loaded`,
     /// `HitLoad::Refused`) is refused as above, a lookup that fails on a file among them (outfmt
     /// 17 here, before any byte is written; the reason of a run whose formats refuse it,
-    /// `HitLoad::Refused`).
+    /// `HitLoad::Refused`), for reports that write a subject whose handle is empty
+    /// (`BioseqReads::empty_handle`).
     pub fn fetched(&self, taxonomy: bool, load: HitLoad) -> Result<(), String> {
-        self.fetched_with_scope(taxonomy, load, false)
+        self.fetched_with_scope(
+            BioseqReads {
+                taxonomy,
+                empty_handle: true,
+            },
+            load,
+            false,
+        )
     }
 
-    /// `fetched` with `seen_by_scope`: whether every reporting query's scope finds a query for this
-    /// subject's Seq-align id (`report::query_bioseq::FoundShown::scope_finds`: a noted query
-    /// Bioseq or a generated id), in which case NCBI's scope returns the query Bioseq before
-    /// calling the BLAST database data loader (nothing that the id's lookup finds applies).
+    /// `fetched` with what the reports that read the subject's Bioseq write of it (`reads`:
+    /// where the organism report alone reads it, a subject whose Bioseq the scope does not get,
+    /// `scope_finds_none_of_other`, is left out as NCBI leaves it out) and `seen_by_scope`:
+    /// whether every reporting query's scope finds a query for this subject's Seq-align id
+    /// (`report::query_bioseq::FoundShown::scope_finds`: a noted query Bioseq or a generated id),
+    /// in which case NCBI's scope returns the query Bioseq before calling the BLAST database data
+    /// loader (nothing that the id's lookup finds applies).
     pub fn fetched_with_scope(
         &self,
-        taxonomy: bool,
+        reads: BioseqReads,
         load: HitLoad,
         seen_by_scope: bool,
     ) -> Result<(), String> {
         match load {
             HitLoad::Unread | HitLoad::Throws => Ok(()),
             HitLoad::Shown(shown) => Err(self.shown_reason(shown)),
-            HitLoad::Loaded => self.found_fetched(taxonomy, None, seen_by_scope),
-            HitLoad::Refused(refused) => self.found_fetched(taxonomy, Some(refused), seen_by_scope),
+            HitLoad::Loaded => self.found_fetched(reads, None, seen_by_scope),
+            HitLoad::Refused(refused) => self.found_fetched(reads, Some(refused), seen_by_scope),
         }
     }
 
@@ -5623,7 +5659,7 @@ impl ParsedSubject {
     /// (`found_instead`), whatever the batch's prefetch.
     fn found_fetched(
         &self,
-        taxonomy: bool,
+        reads: BioseqReads,
         refused: Option<ThrowRefusal>,
         seen_by_scope: bool,
     ) -> Result<(), String> {
@@ -5647,8 +5683,11 @@ impl ParsedSubject {
         }
         match &self.resolution.found {
             None => Ok(()),
+            // The organism report leaves out the HSPs of a subject whose Bioseq the scope does
+            // not get (`report::tax_report::TaxSubjects::throws`), as NCBI does.
+            Some(_) if !reads.empty_handle && self.scope_finds_none_of_other() => Ok(()),
             Some(found) => self
-                .found_reason(found, taxonomy, refused)
+                .found_reason(found, reads.taxonomy, refused)
                 .map_or(Ok(()), Err),
         }
     }
@@ -5674,6 +5713,9 @@ impl ParsedSubject {
             ),
             FoundInstead::CopyApart(other, CopyApart::TaxonomyTexts) => format!(
                 "has the Seq-align id {id}, which database sequence {other} also holds with the same definition lines and letters: where NCBI BLAST+ 2.17.0 shows that sequence for it, the volume of that sequence looks its taxids up, and the taxonomy database writes a text at such a lookup"
+            ),
+            FoundInstead::Sequence(other) if self.scope_finds_none_of_other() => format!(
+                "has the Seq-align id {id}, by which NCBI BLAST+'s lookup gives database sequence {other} first, whose Bioseq NCBI BLAST+'s scope does not get for that id (NCBI BLAST+ 2.17.0 writes Unknown for it with that sequence's ids and title and no letters, or stops at outfmt 10; LOSAT does not write that yet)"
             ),
             FoundInstead::Sequence(other) => format!(
                 "has the Seq-align id {id}, by which NCBI BLAST+'s lookup gives database sequence {other} first (NCBI BLAST+ 2.17.0 writes that sequence's names and letters, or stops)"

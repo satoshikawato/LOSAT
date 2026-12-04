@@ -293,7 +293,11 @@ fn expected(program: &str, case: &Case) -> Streams {
     }
     if program == "blast_formatter" && WRITE_FAILURE_ROWS.contains(&case.name.as_str()) {
         let (out, mut err, status) = expected_row(program, &case.name);
-        assert_eq!(status, 0, "{}: NCBI's exit status of a write-failure row", case.name);
+        assert_eq!(
+            status, 0,
+            "{}: NCBI's exit status of a write-failure row",
+            case.name
+        );
         err.extend_from_slice(b"BLAST failed to write output\n");
         return (out, err, 6);
     }
@@ -1946,7 +1950,10 @@ fn blast_formatter_failed_streams_give_ncbis_results() {
             .parse()
             .unwrap();
         if write_failure {
-            assert_eq!(status, 0, "{name}: write-failure on NCBI's exit status {status}");
+            assert_eq!(
+                status, 0,
+                "{name}: write-failure on NCBI's exit status {status}"
+            );
             status = 6;
         }
         // A negative status is the signal that ended NCBI's run (SIGABRT of `std::terminate`).

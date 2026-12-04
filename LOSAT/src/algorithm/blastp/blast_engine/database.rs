@@ -2262,9 +2262,9 @@ impl ListedTitles<'_> {
     /// `-db`'s (probes `pz`, `pzc`, `pzn` of line DBID item dlz). LOSAT refuses by name where the
     /// domain database's lookup does not answer as NCBI's (its files do not open, the lookup
     /// fails), where the sequence it gives holds no line with the id or a header with a
-    /// UTF8String (whose warning NCBI's load of it posts), and where the scope of a query that
-    /// reports the subject finds a query for the id too (the queries' entries and the domain
-    /// loader are at one priority).
+    /// UTF8String (whose warning NCBI's load of it posts), and where the scope of one query that
+    /// reports the subject finds a query for the id and that of another does not. A subject that
+    /// the scope of every query reporting it finds as a query is the query's (`found_keys`).
     pub(super) fn domain_shown(
         &self,
         hit_lists: &[Option<BlastpHitList>],
@@ -2294,6 +2294,37 @@ impl ListedTitles<'_> {
             let Some(subject) = self.parsed.get(rank).and_then(Option::as_ref) else {
                 continue;
             };
+            // The queries come first (step 0 of line RG item X7-2a-2; probe `pzx.f0nopd` of item
+            // dlz, a generated `lcl|Query_1`): a subject that the scope of every query reporting
+            // it finds as a query is the query's (`found_keys`), and the domain loader is not
+            // asked. Where only some of them find it, its Bioseq differs by query, which one
+            // record cannot carry.
+            let queries: Vec<usize> = (0..hit_lists.len())
+                .filter(|&query| {
+                    hit_lists[query].as_ref().is_some_and(|list| {
+                        let count = list.hsplist_count.min(list.hsplist_array.len());
+                        list.hsplist_array[..count]
+                            .iter()
+                            .any(|hsp_list| hsp_list.oid as usize == rank)
+                    }) || prefetched
+                        .get(query)
+                        .is_some_and(|ranks| ranks.contains(&rank))
+                })
+                .collect();
+            let listed = self.listed.ordinals[rank];
+            if seen.hides_ordinal(queries.iter().copied(), listed) {
+                continue;
+            }
+            if queries
+                .iter()
+                .any(|&query| seen.hides_ordinal([query], listed))
+            {
+                return Err(refuse(
+                    rank,
+                    "has a Seq-align id that the scope of one query that reports it finds as a \
+                     query, and that of another in the domain database",
+                ));
+            }
             let lookup = match &lookup {
                 Some(lookup) => lookup,
                 None => lookup.insert(db.seqid_lookup().map_err(|_| {
@@ -2312,26 +2343,6 @@ impl ListedTitles<'_> {
                 }
             };
             let ordinal = db.ordinal_of(oid);
-            let queries = hit_lists.iter().enumerate().filter_map(|(query, list)| {
-                let list = list.as_ref()?;
-                let count = list.hsplist_count.min(list.hsplist_array.len());
-                list.hsplist_array[..count]
-                    .iter()
-                    .any(|hsp_list| hsp_list.oid as usize == rank)
-                    .then_some(query)
-            });
-            // Any query whose scope finds the id: the domain loader and the queries' entries
-            // answer it at one priority.
-            let ordinal_listed = self.listed.ordinals[rank];
-            if queries
-                .into_iter()
-                .any(|query| seen.hides_ordinal([query], ordinal_listed))
-            {
-                return Err(refuse(
-                    rank,
-                    "has a Seq-align id that both a query and a domain database sequence hold",
-                ));
-            }
             // NCBI's domain loader reads the header where it loads the sequence and posts its
             // warning of a UTF8String there, which LOSAT does not model for the domain database.
             if db

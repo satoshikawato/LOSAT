@@ -30,6 +30,7 @@ use std::collections::VecDeque;
 use std::io::{self, Write};
 
 use aln_vec::AlnMap;
+use rustc_hash::FxHashMap;
 
 /// A sequence of a query's section, as NCBI's `CAlnMix` tells sequences apart (by their Bioseq
 /// handle, `x_IdentifyAlnMixSeq`): the query, or a subject by the caller's key. The caller gives
@@ -1334,8 +1335,9 @@ fn prepare_rows(
         max_id_len: 0,
         max_start_len: 0,
     };
-    // The index of each sequence's list in `data.masks`, made once for the section.
-    let mut lists: std::collections::HashMap<SeqKey, usize> = std::collections::HashMap::new();
+    // The index of each sequence's list in `data.masks`, made once for the section. (Fx: a row's
+    // key is hashed once per row of every report of these formats; nothing iterates the map.)
+    let mut lists: FxHashMap<SeqKey, usize> = FxHashMap::default();
     let mut intervals = Vec::new();
     for row in 0..num_rows {
         let key = map.seq_key(row);
@@ -1391,7 +1393,7 @@ fn fill_loc_list(
     let mut list = Vec::new();
     // Whether the id of another sequence's rows matches the mask's, asked once for each sequence
     // whose rows a mask meets before its own.
-    let mut asked: std::collections::HashMap<SeqKey, bool> = std::collections::HashMap::new();
+    let mut asked: FxHashMap<SeqKey, bool> = FxHashMap::default();
     let mut matches = |row_key: SeqKey| {
         row_key == key
             || *asked

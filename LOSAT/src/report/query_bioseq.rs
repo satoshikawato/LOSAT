@@ -123,6 +123,12 @@ pub struct FoundShown {
     /// ordinal id, which answers in O(1) expected time which queries find a sequence without a
     /// walk of all pairs ([`FoundShown::finds`], [`FoundShown::finds_in`]).
     by_ordinal: rustc_hash::FxHashMap<u32, FoundQueries>,
+    /// By the searched query of the run and the ordinal id of a reported sequence whose display
+    /// id (not its Seq-align id) the scope of that query finds as a query: that query's Bioseq,
+    /// whose title the sequence's description line writes ([`FoundShown::note_described`], line
+    /// RG item X7-3). Apart from `pairs` and `by_ordinal`: the sequence's heading, `Length=`,
+    /// rows and loads stay its own.
+    described: rustc_hash::FxHashMap<(usize, u32), Arc<FoundBioseq>>,
 }
 
 /// Why [`FoundShown::note_found`] does not note a sequence that the scope finds as a query: the
@@ -302,24 +308,100 @@ impl FoundShown {
         record: impl Fn(usize) -> Option<QueryRecordRef<'r>>,
         protein: bool,
     ) -> Result<(), NotNoted> {
+        let (holder, weak) = self.span_holder(span, known, &record, |holders| holders.found(keys))?;
+        if expected_weak.is_some_and(|scope_weak| scope_weak != weak) {
+            return Err(NotNoted::NoHolder);
+        }
+        let made = self.holder_bioseq((holder, weak), reported, &record, protein)?;
+        self.add_pair(query, ordinal, made);
+        Ok(())
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498
+    /// Notes the query of `span` whose Bioseq NCBI's scope finds by the display id of the reported
+    /// sequence `subject` (`ordinal`, reported by the searched query `query`; `span`, `known`,
+    /// `record` and `protein` as [`FoundShown::note_found`]'s): the description line (outfmt 0 to
+    /// 4) looks its title up again by that id and writes that query's title, the line's id and
+    /// the sequence's heading, `Length=` and rows staying the sequence's own (line RG item X7-3,
+    /// [`FoundShown::described`]). Not where the display id is the Seq-align id's
+    /// (`ParsedSubject::display_other_id`), where the scope finds the Seq-align id itself (the
+    /// found query is then written whole, [`FoundShown::of`]), nor where it does not note a
+    /// Seq-align id's find ([`NotNoted`]: several queries, a weak find that NCBI's exact rule
+    /// does not surely take).
+    pub(crate) fn note_described<'r>(
+        &mut self,
+        (query, ordinal): (usize, u32),
+        subject: &ParsedSubject,
+        (span, known): (std::ops::Range<usize>, std::ops::Range<usize>),
+        record: impl Fn(usize) -> Option<QueryRecordRef<'r>>,
+        protein: bool,
+    ) -> Result<(), NotNoted> {
+        let Some(display) = subject.display_other_id() else {
+            return Err(NotNoted::NoHolder);
+        };
+        if self.pairs.contains_key(&(query, ordinal)) {
+            return Err(NotNoted::NoHolder);
+        }
+        let keys = subject.reported_keys();
+        let holder = self.span_holder(span, known, &record, |holders| {
+            holders.display_found(keys)
+        })?;
+        let made = self.holder_bioseq(holder, display, &record, protein)?;
+        self.described.insert((query, ordinal), made);
+        Ok(())
+    }
+
+    /// The query whose description title the reported sequence `ordinal` of the searched query
+    /// `query` writes ([`FoundShown::note_described`]), if any.
+    pub fn described(&self, query: usize, ordinal: u32) -> Option<&FoundBioseq> {
+        if self.described.is_empty() {
+            return None;
+        }
+        self.described.get(&(query, ordinal)).map(Arc::as_ref)
+    }
+
+    /// Whether a description line writes a found query's title ([`FoundShown::described`]).
+    pub fn describes_any(&self) -> bool {
+        !self.described.is_empty()
+    }
+
+    /// The searched query of `span` that NCBI's scope finds by `find` of the span's queries
+    /// (`holders_of`, made at the span's first find), and whether weakly: `Err` where `known` does
+    /// not hold the whole span or the scope finds no single query.
+    fn span_holder<'r>(
+        &mut self,
+        span: std::ops::Range<usize>,
+        known: std::ops::Range<usize>,
+        record: &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
+        find: impl FnOnce(&crate::seqid::relation::QueryIndex) -> Option<crate::seqid::relation::Found>,
+    ) -> Result<(usize, bool), NotNoted> {
         if span.start < known.start || span.end > known.end {
             return Err(NotNoted::NoHolder);
         }
         let holders = self
             .holders
             .entry(span.start)
-            .or_insert_with(|| holders_of(span, &record));
+            .or_insert_with(|| holders_of(span, record));
         // Several queries of the span (`Found::Several`): which Bioseq the scope gives is not
         // determined, LOSAT keeps its refusal (decision XT-X7-2g); a query found weakly is
         // written as one found by its own id where NCBI's exact rule of the pair takes it, else
         // LOSAT keeps its refusal (decision XT-X7-2b-2).
-        let Some(crate::seqid::relation::Found::Query { item: holder, weak }) = holders.found(keys)
-        else {
-            return Err(NotNoted::NoHolder);
-        };
-        if expected_weak.is_some_and(|scope_weak| scope_weak != weak) {
-            return Err(NotNoted::NoHolder);
+        match find(holders) {
+            Some(crate::seqid::relation::Found::Query { item, weak }) => Ok((item, weak)),
+            _ => Err(NotNoted::NoHolder),
         }
+    }
+
+    /// The Bioseq of the searched query `holder` that the scope finds for the reported id
+    /// `reported` (`weak`: weakly), made once per query: `Err` where a weak or name-only find is
+    /// not one that NCBI's exact rule surely takes, or LOSAT refuses the query's tabular ids.
+    fn holder_bioseq<'r>(
+        &mut self,
+        (holder, weak): (usize, bool),
+        reported: &crate::seqid::model::ParsedSeqId,
+        record: &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
+        protein: bool,
+    ) -> Result<Arc<FoundBioseq>, NotNoted> {
         // A name-only text id (no accession) found by its own key goes through the same rule: its key
         // holds no type and no release, which NCBI's exact handle (the same Seq-id choice and
         // release) needs (review 1 A2 of line XT item X7-2b, B2; the exact rule itself is a later
@@ -340,8 +422,7 @@ impl FoundShown {
         {
             return Err(NotNoted::NoHolder);
         }
-        let made = self
-            .made
+        self.made
             .entry(holder)
             .or_insert_with(|| {
                 record(holder)
@@ -349,9 +430,7 @@ impl FoundShown {
                     .map(Arc::new)
             })
             .clone()
-            .ok_or(NotNoted::Refused)?;
-        self.add_pair(query, ordinal, made);
-        Ok(())
+            .ok_or(NotNoted::Refused)
     }
 }
 
@@ -813,6 +892,19 @@ impl FoundWriters<'_> {
             }
             _ => self.finds,
         }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498
+    /// Whether the call's pairwise report (outfmt 0, also with `-html` and `-show_gis`) writes in
+    /// a description line the title of the query that NCBI's scope finds by the line's display id
+    /// (line RG item X7-3, [`FoundShown::note_described`]): where it writes own and weak finds
+    /// ([`Self::finds_of`]). The query-anchored formats' description tables keep LOSAT's refusal
+    /// (`common::database::refuse_display_id_of_a_query`).
+    pub(crate) fn describes_found(&self) -> bool {
+        self.writers
+            .iter()
+            .any(|writer| matches!(writer, FoundWriter::Pairwise))
+            && self.finds_of(&FoundWriter::Pairwise) == WrittenFinds::All
     }
 
     /// Whether every report of the run writes NCBI's bytes for a reported sequence from the

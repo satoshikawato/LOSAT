@@ -2119,12 +2119,17 @@ impl ListedTitles<'_> {
     /// With `-parse_deflines`, the check of line RG item X7 (`report::query_bioseq::check` with
     /// `run`) of each subject with parsed Seq-ids of the final hit lists `hit_lists`, with the
     /// scope of the query whose list reaches it (`scopes`): the reports of each query batch ask for
-    /// the batch's own, also of a subject that a list of another batch reached first.
+    /// the batch's own, also of a subject that a list of another batch reached first. Where the
+    /// pairwise report writes a found query's title in a description line (`describes`,
+    /// `FoundWriters::describes_found`), also the query that the scope finds by the subject's
+    /// display id (`FoundShown::note_described`, line RG item X7-3; `refuse_display_ids_of_queries`
+    /// refuses what it does not note).
     pub(super) fn refuse_ids_of_queries(
         &mut self,
         hit_lists: &[Option<BlastpHitList>],
         scopes: crate::blastinput::query_batch::QueryScopesFrom<'_>,
         run: &crate::report::query_bioseq::SeenRun<'_, '_>,
+        describes: bool,
     ) -> Result<()> {
         if self.parsed.is_empty() {
             return Ok(());
@@ -2153,6 +2158,18 @@ impl ListedTitles<'_> {
                         run,
                         self.program,
                     )?;
+                    if describes && subject.display_other_id().is_some() {
+                        let query = scopes.first() + query;
+                        // Not noted: the description tables refuse it
+                        // (`refuse_display_ids_of_queries`).
+                        let _ = self.seen.note_described(
+                            (query, ordinal),
+                            subject,
+                            (scopes.run().span_of(query), run.known.clone()),
+                            run.record,
+                            run.protein,
+                        );
+                    }
                 }
             }
         }

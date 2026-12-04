@@ -1,7 +1,7 @@
 # Product Decision: CLI behaviour outside the search results
 
 - Decision ID: `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES`
-- Version: 1.47 (pending: the Owner's review of exception 14 and of exception 12's prefixes, line NW2's pull request)
+- Version: 1.48 (pending: the Owner's review of exception 14 and of exception 12's prefixes, line NW2's pull request)
 - Date: 2026-10-02 (1.0); 1.1 the same day (exception 5, Session S07+++b); 1.2 the same day
   (the timing of a closed pipe, exceptions 3 and 5, Session S07+++b); 1.3 2026-10-03
   (exception 6, a standard output closed at the start, Session S08b); 1.4 2026-10-05 (NCBI
@@ -138,7 +138,11 @@
   1.47 2026-12-04 (exceptions 5 and 17: a failed write of the report of a search program or
   blast_formatter that NCBI BLAST+ 2.17.0 ends with exit code 0 ends LOSAT's run with `BLAST
   failed to write output`, exit code 6; the Owner's decision RGCUT-1 of 2026-12-04, verbatim
-  「すべて推奨通り」 to line RG's question Q-RGCUT, option A; line RG-T)
+  「すべて推奨通り」 to line RG's question Q-RGCUT, option A; line RG-T);
+  1.48 2026-12-05 (exception 17: a failed write of psiblast's and deltablast's ASCII PSSM file,
+  `-out_ascii_pssm`, which NCBI writes through an `ofstream` it never checks, ends LOSAT's run
+  with `BLAST failed to write output`, exit code 6; the same decision RGCUT-1; line RG-T item
+  W2d; numbered after 1.47)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++ (E2g), on the items
   that the BLASTN inventory (`docs/evidence/losat_web_e2g/INVENTORY.tsv`, moved to a release
   asset on 2026-10-23: [ARCHIVED.md](../evidence/losat_web_e2g/ARCHIVED.md); actions `S08` and
@@ -928,8 +932,8 @@ BLAST+.
    variables (`SERIAL_VERIFY_DATA_READ`, `SERIAL_VERIFY_DATA_GET`, and `SERIAL_VERIFY_DATA_WRITE`)
    at any value and always applies NCBI BLAST+'s default ASN.1/XML checks.
 
-17. **A failed write of the report that NCBI ends with exit code 0** (version 1.47, 2026-12-04;
-   the Owner's decision RGCUT-1 of 2026-12-04 13:2x JST, verbatim 「すべて推奨通り」 to line RG's
+17. **A failed write of the report that NCBI ends with exit code 0** (version 1.47, 2026-12-04; version 1.48, 2026-12-05,
+   adds the ASCII PSSM file; the Owner's decision RGCUT-1 of 2026-12-04 13:2x JST, verbatim 「すべて推奨通り」 to line RG's
    question Q-RGCUT, option A: LOSAT no longer matches the way NCBI fails, and on a failure it
    ends with an exit code other than 0, writes no silently different output and does not panic;
    line RG-T). NCBI BLAST+ 2.17.0's search programs and blast_formatter end with exit code 0
@@ -943,12 +947,22 @@ BLAST+.
    stream once at the end of the run (`report::ostream::Core::end`): where a write of the device
    failed, the run ends with `BLAST failed to write output`, exit code 6 (NCBI's text and code
    of a failed write, `cli::NativeError::write_failure`). A run that ends with an error of its
-   own keeps that error. A run whose writes all succeed is identical to NCBI's. Not in this
-   version: a failed write of a side file of outfmt 13 or 14 and of `-export_search_strategy`'s
-   file still ends with exit code 0 after its post (line RG-T item W2c, a later version).
+   own keeps that error. Since version 1.48 the same holds for the ASCII PSSM file of psiblast
+   and deltablast (`-out_ascii_pssm`, of one round and of every round): NCBI writes it through
+   an `ofstream` that it never checks (NCBI 2.17.0 ends with exit code 0 with the file on
+   `/dev/full`: frozen row `dashm.psiblast.asciifull.f20` of `f1c2_cases.tsv` up to version 1.47,
+   whose form is now an arm of the test `an_unwritable_pssm_file_of_in_pssm_stops_before_round_1`),
+   LOSAT writes the same bytes at the same points, goes on
+   with the rounds and the other files, and ends the run, after its reports, with `BLAST failed
+   to write output`, exit code 6, for a file that cannot be opened or written; a stop error of
+   the run comes first (line RG-T item W2d). A run whose writes all succeed is identical to
+   NCBI's. Not in this version: a failed write of a side file of outfmt 13 or 14 and of
+   `-export_search_strategy`'s file still ends with exit code 0 after its post (line RG-T item
+   W2c, a later version).
    Release-notes sentence: A failed write of the report (a full disk, a file size limit, a closed
    pipe) now ends with an error in SAM output, and in the other formats when only the end of the
-   report failed. Before, these ended with exit status 0.
+   report failed. Before, these ended with exit status 0. psiblast and deltablast end with an
+   error too when the ASCII PSSM file (`-out_ascii_pssm`) cannot be written.
 
 ## Decided handling that is not an exception
 

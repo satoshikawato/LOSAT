@@ -258,7 +258,9 @@ pub fn run_blast_formatter(
 /// `Ok(())`, as the command line prints it and exits with status 0, and as the library's other
 /// tools do. The call runs NCBI's application start, as the command line does:
 /// the file of `-logfile` gets its messages, the file of `-conffile` is loaded, the versions are
-/// printed to `output`, and `-dryrun` ends the call after the arguments and the settings.
+/// printed to `output`, and `-dryrun` ends the call after the arguments and the settings. A help
+/// or a version that `output` does not take (its write or flush fails) is an error, `BLAST failed
+/// to write output`, as the command line ends with exit status 6 (line RG-T item W2f).
 pub fn run_makeblastdb(
     argv: &[&str],
     input: &mut dyn Read,

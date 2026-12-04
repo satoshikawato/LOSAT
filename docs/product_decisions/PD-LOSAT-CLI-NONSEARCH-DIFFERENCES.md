@@ -743,7 +743,7 @@ BLAST+.
    `a_reader_gone_before_the_sequences_leaves_the_volume_empty`), `writedb/tests.rs`
    (`a_closed_pipe_ends_the_build_at_its_line`), `tests/makembindex_closed_pipe.rs`
    (`normal_index_builds_complete_with_a_closed_stdout_pipe`,
-   `show_filters_help_and_version_on_a_closed_pipe_end_silently`,
+   `show_filters_ends_silently_and_help_and_version_end_with_6_on_a_closed_pipe`,
    `stat_on_a_closed_pipe_stops_at_once`, `stat_pipe_closed_after_first_line_stops_at_once`,
    `volume_and_idmap_named_fifos_stop_at_once`,
    `volume_fifo_matches_ncbi_partial_bytes_and_stat_progress`), `makembindex/tests.rs`

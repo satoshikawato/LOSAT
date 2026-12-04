@@ -980,9 +980,9 @@ fn rpsbproc_refuses_reader_variables() {
 // LOSAT's is 6 with its text of a failed write: `without_failed_write_end`). A write that meets a closed pipe ends NCBI's
 // process by SIGPIPE (its frozen `rc` is `-13`, the signal): LOSAT has written what NCBI wrote
 // before it and ends there with exit status 0 and no text (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES
-// exception 10; `-help` and `-version` end with its text of a failed write and exit status 6, as on
-// a full standard output, line RG-T item W2f), also where the write is a post to a `-logfile` on that pipe (`-logfile /dev/stdout`,
-// `-logfile /dev/stderr`). The `-o` file `out.txt` and the `-logfile` file `log.txt` are compared as
+// exception 10; `-help`, `-xmlhelp` and `-version` end with its text of a failed write and exit
+// status 6, as on a full standard output, line RG-T item W2f), also where the write is a post to a
+// `-logfile` on that pipe (`-logfile /dev/stdout`, `-logfile /dev/stderr`). The `-o` file `out.txt` and the `-logfile` file `log.txt` are compared as
 // in `compare_rows` (a run that ends before `Init` opens them leaves none).
 #[cfg(target_os = "linux")]
 #[test]

@@ -3691,6 +3691,76 @@ fn a_closed_pipe_at_the_diagnostics_keeps_a_library_runs_result() {
     );
 }
 
+/// A library tool's version or help that cannot be written on `output` (a writer that fails, one
+/// whose reader has closed it) ends the call with the error of a failed write, "BLAST failed to
+/// write output" (no `Error::Argv`), as the command line ends with exit status 6 (line RG's
+/// RGCUT-1, Owner 2026-12-04 Q-RGCUT=A; Q-RGT-PIPE=A; line RG-T item W2f), where the call
+/// returned `Ok(())`. makeblastdb prints its versions itself (`api::tools::makeblastdb_started`).
+#[test]
+fn a_tools_version_or_help_that_cannot_be_written_is_a_failed_write() {
+    /// An output writer whose writes and flushes fail with `kind`.
+    struct Failing(std::io::ErrorKind);
+    impl std::io::Write for Failing {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(self.0.into())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Err(self.0.into())
+        }
+    }
+    type Tool = fn(
+        &[&str],
+        &mut dyn std::io::Read,
+        &mut dyn std::io::Write,
+        &mut dyn std::io::Write,
+    ) -> Result<(), Error>;
+    let tools: [(&str, Tool); 8] = [
+        ("makeblastdb", run_makeblastdb),
+        ("blastdbcmd", run_blastdbcmd),
+        ("dustmasker", run_dustmasker),
+        ("segmasker", run_segmasker),
+        ("windowmasker", run_windowmasker),
+        ("convert2blastmask", run_convert2blastmask),
+        ("makembindex", run_makembindex),
+        ("blast_formatter", losat::api::run_blast_formatter),
+    ];
+    for (name, tool) in tools {
+        for word in ["-version", "-version-full", "-help", "-h"] {
+            let mut written = Vec::new();
+            let ok = tool(
+                &[word],
+                &mut std::io::empty(),
+                &mut written,
+                &mut Vec::new(),
+            );
+            assert_eq!(ok, Ok(()), "{name} {word}: a writable output");
+            assert!(!written.is_empty(), "{name} {word}: a writable output");
+            for kind in [std::io::ErrorKind::Other, std::io::ErrorKind::BrokenPipe] {
+                let case = format!("{name} {word} ({kind:?})");
+                let mut diagnostics = Vec::new();
+                let error = tool(
+                    &[word],
+                    &mut std::io::empty(),
+                    &mut Failing(kind),
+                    &mut diagnostics,
+                )
+                .expect_err(&case);
+                assert!(!matches!(error, Error::Argv(_)), "{case}: {error:?}");
+                assert_eq!(
+                    error.message(),
+                    b"BLAST failed to write output".as_slice(),
+                    "{case}"
+                );
+                assert_eq!(
+                    String::from_utf8_lossy(&diagnostics),
+                    "BLAST failed to write output\n",
+                    "{case}"
+                );
+            }
+        }
+    }
+}
+
 /// A message of NCBI's is its bytes with its newline (`Error`'s first rule): the engine's error
 /// of a `-query_loc` that ends before it starts (exit status 3), and the formatter's of an
 /// `-outfmt` out of range (an `Error::Argv`, exit status 255).

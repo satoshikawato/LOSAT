@@ -1450,6 +1450,52 @@ pub(super) fn prefetch_reported_subjects(
             search_posts.push((batch.searched.start, search));
             scope_posts.push((batch.searched.start, scope));
         }
+    } else if let Some(lines) = args.delta.as_deref().and_then(super::DeltaRun::scope_lines) {
+        // deltablast's main report under `-show_domain_hits` with a domain loader of the scope's
+        // own: the first batch whose loads ask that loader for a subject (one that the batch's
+        // scope does not find as a query, `HitLoads::found_in`, or one it shows from the domain
+        // database: its prefetch, a row that reads it, or its PSSM's read) posts the domain
+        // database's lines that no domain section's read took (`delta_hooks::ScopeLines`),
+        // before the prefetch's own posts (probes `gxn.*` and `pg2n.f6c` of review 2 of item
+        // dlz, S2).
+        let asked = |reports: std::ops::Range<usize>, rank: usize| {
+            !hit_loads.found_in(reports, rank) || domain_ref.is_some_and(|domain| domain.has(rank))
+        };
+        for batch in query_batches {
+            if !lines.pending() || !hit_loads.reaches(batch.searched.start) {
+                break;
+            }
+            let span = batch.searched.clone();
+            let seq_aligns = batch_seq_aligns(span.clone());
+            let loads =
+                crate::algorithm::common::database::batch_loads(prefetch_format, seq_aligns, rows);
+            let reads = seq_aligns > 0
+                && match loads {
+                    crate::algorithm::common::database::BatchLoads::Prefetched => {
+                        prefetched_ranks(span.clone())
+                            .into_iter()
+                            .any(|rank| asked(span.clone(), rank))
+                    }
+                    crate::algorithm::common::database::BatchLoads::Read(rows) => {
+                        loads.report_spans(xml_cuts, span.clone()).any(|reports| {
+                            hit_lists.get(reports.clone()).is_some_and(|hits| {
+                                database::ListedTitles::fetched_ranks(hits, rows)
+                                    .any(|rank| asked(reports.clone(), rank))
+                            })
+                        })
+                    }
+                };
+            let pssm_asks = || {
+                pssm_made
+                    && span.clone().any(|query| {
+                        pssm_reads
+                            .one_by_one(query)
+                            .iter()
+                            .any(|&rank| asked(query..query + 1, rank))
+                    })
+            };
+            scope_posts.push((batch.searched.start, lines.posts(reads || pssm_asks())));
+        }
     }
     let prefetch_posts: Vec<_> = scope_posts
         .into_iter()

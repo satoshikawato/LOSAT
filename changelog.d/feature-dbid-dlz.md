@@ -4,9 +4,14 @@
   format), and the PSSM of the next round (`-num_iterations 2` and more) reads the domain sequence's letters
   (with NCBI's `Failed to retrieve sequence` warning where they end before the alignment); LOSAT wrote the
   `-db` sequence's. Where NCBI's load of such a domain sequence reads an empty `taxdb.btd` (NCBI crashes),
-  LOSAT stops with the taxonomy database's error at that query batch. LOSAT refuses by name where the domain
-  database's lookup does not answer as NCBI's, where the scopes of two queries answer the id differently,
-  where the domain sequence's header holds a UTF8String before NCBI's `(803.10)` warning was written, where
-  the reported or the domain sequence has no parsed Seq-ids, and where only the PSSM reads such a sequence and
-  a taxonomy database writes texts or throws. A taxonomy database's error (such as its wrong magic number) is
+  LOSAT stops with the taxonomy database's error at that query batch. A domain sequence whose ids hold the id where
+  the definition line that NCBI builds its Bioseq from does not stays the `-db` sequence, as NCBI writes it.
+  LOSAT refuses by name where the domain database's lookup does not answer as NCBI's, where the scopes of two
+  queries answer the id differently, and, where the domain database serves the sequence, where its header
+  holds a UTF8String before NCBI's `(803.10)` warning was written, where none of its definition lines holds
+  the id or its local form, where the reported or the domain sequence has no parsed Seq-ids, and where only
+  the PSSM reads it and a taxonomy database writes texts or throws. The warnings of a `-rpsdb` alias with
+  `NSEQ` whose id list NCBI reads at the scope's first ask (such as `WARNING:  ... is not a valid seqid
+  string.`) are now written once where the main report asks for a sequence before any domain section read
+  one; LOSAT wrote none. A taxonomy database's error (such as its wrong magic number) is
   now written once, as NCBI writes it, where it was written twice.

@@ -4063,7 +4063,7 @@ impl<'a> HeaderReader<'a> {
                         if let Ok(crate::seqdb::SequenceHeader::Parsed(set)) =
                             self.db.read_header(other)
                         {
-                            resolution.gives_keys = loader_keeps(&set, subject)
+                            resolution.gives_keys = loader_keeps(&set, &subject.loader_id())
                                 .then(|| subject.shown_keys(&set, sequence));
                             // Where `x_GetOid` keeps it and no line holds the id, `GetBioseq`
                             // throws (`scope_bioseq`): NCBI's prefetch stops there, and with the
@@ -13859,13 +13859,21 @@ pub(crate) fn other_bioseq(
     other: u32,
     subject: &crate::report::db_subject::ParsedSubject,
 ) -> Option<ScopeBioseq> {
-    if !loader_keeps(set, subject) {
-        return None;
-    }
     let id = subject.loader_id();
-    let id = &*id;
+    loader_keeps(set, &id).then(|| kept_bioseq(set, other, &id))
+}
+
+/// [`ScopeBioseq`] of the sequence `other`, of the definition lines `set`, that `x_GetOid` keeps
+/// for the handle's Seq-id `id` ([`loader_keeps_header`] holds): the scope gets its Bioseq where
+/// the line `GetBioseq` builds it from (the first that holds `id` or its local form) holds `id`;
+/// `GetBioseqNoData` throws where no line does.
+pub(crate) fn kept_bioseq(
+    set: &crate::seqid::DeflineSet,
+    other: u32,
+    id: &crate::seqid::ParsedSeqId,
+) -> ScopeBioseq {
     let kept = set.bioseq_defline(id);
-    Some(ScopeBioseq {
+    ScopeBioseq {
         blob: Some(other),
         bioseq: kept.is_some_and(|line| {
             set.deflines[line].ids.iter().any(|held| {
@@ -13873,17 +13881,12 @@ pub(crate) fn other_bioseq(
             })
         }),
         throws: kept.is_none(),
-    })
+    }
 }
 
-/// Whether NCBI's data loader keeps the sequence of the definition lines `set` that the lookup of
-/// the Seq-align id of `subject` gives (`CBlastDbDataLoader::x_GetOid`, bdbloader.cpp): one of its
-/// ids compares equal to the Seq-id of that id's handle (`ParsedSubject::loader_id`).
-fn loader_keeps(
-    set: &crate::seqid::DeflineSet,
-    subject: &crate::report::db_subject::ParsedSubject,
-) -> bool {
-    holds_loader_id(set.ids(), &subject.loader_id())
+/// [`loader_keeps_header`] of a header with parsed Seq-ids, the definition lines `set`.
+fn loader_keeps(set: &crate::seqid::DeflineSet, loader_id: &crate::seqid::ParsedSeqId) -> bool {
+    holds_loader_id(set.ids(), loader_id)
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:397-414
@@ -13900,7 +13903,7 @@ pub(crate) fn loader_keeps_header(
     loader_id: &crate::seqid::ParsedSeqId,
 ) -> bool {
     match header {
-        crate::seqdb::SequenceHeader::Parsed(set) => holds_loader_id(set.ids(), loader_id),
+        crate::seqdb::SequenceHeader::Parsed(set) => loader_keeps(set, loader_id),
         crate::seqdb::SequenceHeader::Ordinal(lines) => lines
             .iter()
             .any(|line| holds_loader_id(std::iter::once(&bl_ord_id(line.bl_ord_id)), loader_id)),

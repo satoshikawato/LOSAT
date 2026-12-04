@@ -2277,7 +2277,9 @@ impl ListedTitles<'_> {
     /// domain database's lookup of the id gives (`SeqidLookup::seqid_to_oid`) only where one of
     /// that sequence's ids compares equal to it (`x_GetOid`, `shared::loader_keeps_header`: no
     /// local form of a content label counts; probes `pl` and `pll` of review 1 of line DBID item
-    /// dlz); else the scope asks `-db`'s. Where it serves it, every report that reads the
+    /// dlz), and where the Bioseq it builds of the line that holds the id or its local form holds
+    /// the id (probes `dg2.*` of review 2); else the scope asks `-db`'s (after the domain load's
+    /// taxonomy lookup). Where it serves it, every report that reads the
     /// subject's Bioseq writes that domain sequence's (ids, title, taxid, length and letters at
     /// the Seq-align's coordinates; `report_prep::HeldLetters`) and `-db`'s loader is never asked
     /// for the id (`report::db_subject::CallReads::found`). Returns those subjects of the final
@@ -2288,8 +2290,9 @@ impl ListedTitles<'_> {
     /// Seq-ids is looked up by its `gnl|BL_ORD_ID|<OID>`, which the lookup gives as the domain
     /// sequence of that OID (probes `pz`, `pzc`, `pzn` of item dlz). LOSAT refuses by name where
     /// the domain database's lookup does not answer as NCBI's (its files do not open, the lookup
-    /// fails), where the sequence it serves builds no Bioseq that holds the id (`other_bioseq`),
-    /// where the subject or that sequence has no parsed Seq-ids and the loader serves it (probe
+    /// fails), where none of the definition lines of the sequence it serves holds the id or its
+    /// local form (`shared::kept_bioseq`: NCBI stops), where the subject or that sequence has no
+    /// parsed Seq-ids and the loader serves it (probe
     /// `nn` of item dlz fix 1: NCBI shows the domain sequence in the subject's place), where the
     /// header that the loader reads holds a UTF8String and the run has not posted NCBI's warning
     /// of one (`main`'s or the domain database's `SeqDb::utf8_posted`; NCBI's read of it posts it,
@@ -2429,20 +2432,20 @@ impl ListedTitles<'_> {
                      shows that domain sequence in its place",
                 ));
             };
-            if !shared::other_bioseq(&set, ordinal, subject).is_some_and(|read| read.bioseq) {
+            let read = shared::kept_bioseq(&set, ordinal, &loader_id);
+            if read.throws {
                 return Err(refuse(
                     rank,
-                    "has a Seq-align id that the domain database gives for a sequence whose \
-                     definition line that NCBI BLAST+'s load builds the Bioseq of does not hold it",
+                    "has a Seq-align id that the domain database gives for a sequence none of \
+                     whose definition lines holds it or its local form, whose load throws in \
+                     NCBI BLAST+ (oid headers do not contain target gi/seq_id)",
                 ));
             }
-            let line = set
-                .bioseq_defline(&loader_id)
-                .expect("`other_bioseq` found the line that holds the id");
             // NCBI's load of the domain sequence looks its taxids up (`x_GetTaxonomy`), which
             // faults where `taxdb.btd` is empty (probe `tx.btd_empty` of review 1 of item dlz,
             // S3): the run fails at the first query batch whose loads make it
-            // (PD-LOSAT-NCBI-DEFECTS 1.131), after the walk's own refusals.
+            // (PD-LOSAT-NCBI-DEFECTS 1.131), after the walk's own refusals. The load is made
+            // where the Bioseq it builds does not hold the id too.
             if let Some(error) =
                 domain
                     .taxdb
@@ -2450,6 +2453,16 @@ impl ListedTitles<'_> {
             {
                 faults.push((rank, error));
             }
+            // `GetBioseq` builds the Bioseq from the first definition line that holds the id or
+            // its local form (`lcl|888` for `gi|888` of `lcl|888 ^A gi|888`): where its ids do
+            // not hold the id, the scope finds no Bioseq for it in that blob and asks `-db`'s
+            // loader, and the subject stays `-db`'s (probes `dg2.*` of review 2 of item dlz).
+            if !read.bioseq {
+                continue;
+            }
+            let line = set
+                .bioseq_defline(&loader_id)
+                .expect("`kept_bioseq` found the line that holds the id");
             let record = shared::parsed_record(db, ordinal, set, self.program)?;
             let bioseq = crate::report::shown_bioseq::ShownBioseq::new(
                 &record,

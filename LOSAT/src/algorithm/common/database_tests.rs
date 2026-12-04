@@ -1648,3 +1648,63 @@ fn loaded_parts_reach_the_flipped_and_mirrored_ends() {
     merged.merge(right);
     assert_eq!(merged, right);
 }
+
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:397-414
+// `x_GetOid` serves the sequence its lookup gives only where one of its ids compares equal to the
+// asked id (`CSeq_id::Compare` gives `e_YES`); else the scope asks its next loader (review 1 of
+// line DBID item dlz, B1: probes `pl` and `pll`). A sequence without parsed Seq-ids holds its
+// `gnl|BL_ORD_ID|n` alone.
+#[test]
+fn loader_keeps_header_compares_as_x_get_oid() {
+    use crate::seqdb::{OrdinalDefline, SequenceHeader};
+    use crate::seqid::{BlastDefline, DeflineSet, ParsedSeqId};
+    let id = |text: &str| -> ParsedSeqId {
+        crate::seqid::parse::parse_ids(text.as_bytes(), 0, &mut |_| {}).unwrap()[0]
+            .clone()
+            .unwrap()
+    };
+    let parsed = |text: &str| {
+        let set = DeflineSet {
+            deflines: vec![BlastDefline {
+                title: Some(b"t".to_vec()),
+                ids: vec![id(text)],
+                ..BlastDefline::default()
+            }],
+            utf8: false,
+        };
+        SequenceHeader::Parsed(set)
+    };
+    // `lcl|AB000001` for `gb|AB000001|`: the line that NCBI builds the Bioseq of holds it (its local
+    // form of the content label), but no id compares equal, so `-db` answers (probe `pl`).
+    let local = parsed("lcl|AB000001");
+    let SequenceHeader::Parsed(set) = &local else {
+        unreachable!()
+    };
+    assert!(set.bioseq_defline(&id("gb|AB000001|")).is_some());
+    assert!(!loader_keeps_header(&local, &id("gb|AB000001|")));
+    // `gb|AB000001.1|` for `lcl|AB000001` (probe `pll`).
+    assert!(!loader_keeps_header(
+        &parsed("gb|AB000001.1|"),
+        &id("lcl|AB000001")
+    ));
+    // An accession without a version compares equal to the versioned one.
+    assert!(loader_keeps_header(
+        &parsed("gb|AB000001.1|"),
+        &id("gb|AB000001|")
+    ));
+    assert!(loader_keeps_header(
+        &parsed("gb|AB000001.1|"),
+        &id("gb|AB000001.1|")
+    ));
+    // A sequence without parsed Seq-ids is asked for by its `gnl|BL_ORD_ID|n`.
+    let ordinal = SequenceHeader::Ordinal(vec![OrdinalDefline {
+        title: b"t".to_vec(),
+        bl_ord_id: 7,
+        replaced_title_bytes: 0,
+        taxid: 0,
+        utf8: false,
+    }]);
+    assert!(loader_keeps_header(&ordinal, &id("gnl|BL_ORD_ID|7")));
+    assert!(!loader_keeps_header(&ordinal, &id("gnl|BL_ORD_ID|8")));
+    assert!(!loader_keeps_header(&ordinal, &id("lcl|7")));
+}

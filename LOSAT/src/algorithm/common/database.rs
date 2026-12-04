@@ -8984,6 +8984,34 @@ impl TaxdbRun {
         looked_up.any(|taxid| taxdb.lookup(taxid, &mut Vec::new()).is_err())
     }
 
+    /// The rejection of a load of a sequence of `db` whose lookups are `lookups` (the positive
+    /// taxids in `CSeqDBVol::x_GetTaxonomy`'s order) where it faults
+    /// ([`TaxdbRun::load_faults`]): the words of its first lookup that reads a record of the empty
+    /// `taxdb.btd` (`SeqDbError::TaxdbNullMap`, [`taxdb_error`], naming `program`), a
+    /// [`TaxonomyRefusal`] where NCBI crashes, which fails the query batch whose loads make it
+    /// ([`batch_loads_error`]); `None` where the load does not fault. The loads of deltablast's
+    /// domain database (`-rpsdb`) that NCBI's scope makes for the subjects whose Seq-align ids it
+    /// holds (`ListedTitles::domain_shown`; PD-LOSAT-NCBI-DEFECTS 1.131, review 1 of line DBID
+    /// item dlz, S3), which no walk of `-db`'s loads makes.
+    pub(crate) fn load_fault(
+        &self,
+        db: &SeqDb,
+        lookups: &[i32],
+        program: &str,
+    ) -> Option<anyhow::Error> {
+        if !self.load_faults(db, Some(lookups)) {
+            return None;
+        }
+        // `load_faults` holds only where the database opens (`prefetch_texts`), so it opens
+        // apart too.
+        let taxdb = self.apart_taxdb(db)?;
+        lookups
+            .iter()
+            .filter(|&&taxid| taxid > 0)
+            .find_map(|&taxid| taxdb.lookup(taxid, &mut Vec::new()).err())
+            .map(|error| taxdb_error(error, program))
+    }
+
     /// [`PrefetchTexts`] of the run, read once ([`PrefetchTexts::of`]): none without `taxdb.bti`
     /// on the search path.
     fn prefetch_texts(&self, db: &SeqDb) -> PrefetchTexts {

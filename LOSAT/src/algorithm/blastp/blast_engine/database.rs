@@ -2334,6 +2334,8 @@ impl ListedTitles<'_> {
             .any()
             .then(|| Self::queries_by_rank(hit_lists, prefetched, after));
         let mut lookup = None;
+        // The loads of shown sequences that fault, with their ranks (S3, below).
+        let mut faults: Vec<(usize, anyhow::Error)> = Vec::new();
         for rank in ranks {
             let subject = self.parsed.get(rank).and_then(Option::as_ref);
             if let Some(queries) = &queries {
@@ -2434,6 +2436,17 @@ impl ListedTitles<'_> {
             let line = set
                 .bioseq_defline(&loader_id)
                 .expect("`other_bioseq` found the line that holds the id");
+            // NCBI's load of the domain sequence looks its taxids up (`x_GetTaxonomy`), which
+            // faults where `taxdb.btd` is empty (probe `tx.btd_empty` of review 1 of item dlz,
+            // S3): the run fails at the first query batch whose loads make it
+            // (PD-LOSAT-NCBI-DEFECTS 1.131), after the walk's own refusals.
+            if let Some(error) =
+                domain
+                    .taxdb
+                    .load_fault(db, &set.taxonomy_lookups(Some(&loader_id)), self.program)
+            {
+                faults.push((rank, error));
+            }
             let record = shared::parsed_record(db, ordinal, set, self.program)?;
             let bioseq = crate::report::shown_bioseq::ShownBioseq::new(
                 &record,
@@ -2443,6 +2456,22 @@ impl ListedTitles<'_> {
             )
             .map_err(|reason| refuse(rank, &reason))?;
             shown.push((rank, bioseq));
+        }
+        if !faults.is_empty() {
+            // The fault of the first query batch whose loads reach a faulting sequence (each
+            // query's batch is the one its first query reaching it names, `of_batch`), the first
+            // of the walk in that batch.
+            let queries =
+                queries.unwrap_or_else(|| Self::queries_by_rank(hit_lists, prefetched, after));
+            let (query, error) = faults
+                .into_iter()
+                .map(|(rank, error)| {
+                    let first = queries.get(&rank).and_then(|of| of.first().copied());
+                    (first.unwrap_or(0), error)
+                })
+                .min_by_key(|&(query, _)| query)
+                .expect("a fault");
+            return Err(shared::batch_loads_error(query, error));
         }
         Ok(shown)
     }

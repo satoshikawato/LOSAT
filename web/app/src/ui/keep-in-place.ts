@@ -35,19 +35,36 @@ const preferred = new Set<{ place: PreferredPlace }>();
 let act: { x?: number; y?: number; over?: Element | null; focus: Element | null } | undefined;
 /** Where the pointer was at its last event, acts or not. */
 let pointer: { x: number; y: number } | undefined;
-function onPointer(event: Event): void {
-  const { clientX, clientY, target } = event as MouseEvent;
+/** The pointer's act at `event`, over what it names (nothing: the region's box alone decides). */
+function pointerAct(event: Event, over?: Element | null): void {
+  const { clientX, clientY } = event as MouseEvent;
+  const focus = document.activeElement;
   pointer = { x: clientX, y: clientY };
-  act = { x: clientX, y: clientY, over: target as Element | null, focus: document.activeElement };
+  act = over === undefined ? { x: clientX, y: clientY, focus } : { x: clientX, y: clientY, over, focus };
+}
+function onPointer(event: Event): void {
+  pointerAct(event, event.target as Element | null);
 }
 /**
- * A move where the pointer already was is not an act: the page moved under a still pointer (WebKit sends one after a
- * scroll, over what the scroll brought there), and the reader did nothing. Else the move is an act like the others.
+ * A move of a still pointer is not an act: the page moved under it (WebKit sends one after a scroll, over what the scroll
+ * brought there), and the reader did nothing. The move says so by its movement, 0 both ways (the first move after the
+ * page began to listen too), or by its place, where the pointer already was. Else the move is an act like the others.
  */
 function onPointerMove(event: Event): void {
-  const { clientX, clientY } = event as MouseEvent;
+  const { clientX, clientY, movementX, movementY } = event as MouseEvent;
+  if (movementX === 0 && movementY === 0) {
+    pointer = { x: clientX, y: clientY };
+    return;
+  }
   if (pointer?.x === clientX && pointer.y === clientY) return;
   onPointer(event);
+}
+/**
+ * The wheel scrolls the page under the pointer: what the pointer was over before that scroll is not what it is over
+ * after it, so the act names nothing, and the region's box decides.
+ */
+function onWheel(event: Event): void {
+  pointerAct(event);
 }
 function onKey(): void {
   act = { focus: document.activeElement };
@@ -56,7 +73,7 @@ const ACTS = [
   ['pointermove', onPointerMove],
   ['pointerdown', onPointer],
   ['pointerup', onPointer],
-  ['wheel', onPointer],
+  ['wheel', onWheel],
   ['keydown', onKey],
 ] as const;
 const LISTENING = { capture: true, passive: true } as const;

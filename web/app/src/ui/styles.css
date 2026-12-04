@@ -1921,8 +1921,8 @@ label.inline {
   line-height: 1.45;
 }
 
-/* The Dot Plot's section before its plot is shown (ResultsPanel): about as tall as a plot on a phone with its legend and
-   HSP list, so that the page does not end at its heading, and what a taller plot adds comes below it. */
+/* The Dot Plot's section before its plot is shown (ResultsPanel): about as tall as its plot with the tools and the legend
+   on a phone, so that the page does not end at its heading, and what a taller plot adds comes below it. */
 .dotplot-placeholder {
   min-height: 36rem;
 }

@@ -265,6 +265,32 @@ describe('the reader’s place', () => {
     expect(readerPlace()).toBeDefined();
   });
 
+  it('is not the plot that a scroll brought under a still pointer at the first move the page hears', () => {
+    const top = { at: 200 };
+    const { region } = plot(top);
+    // Keys only since the plot came: a jump to a Range focused its label, and its scroll brought the plot under the
+    // pointer, which has not moved. The browser's move there is the first: no place of the pointer's to compare with,
+    // but no movement either.
+    page.activeElement = { name: 'label' };
+    act('pointermove', { clientX: 300, clientY: 400, movementX: 0, movementY: 0, target: region });
+    expect(readerPlace()).toBeUndefined();
+    // The reader moves the pointer over the plot.
+    act('pointermove', { clientX: 300, clientY: 401, movementX: 0, movementY: 1, target: region });
+    expect(readerPlace()).toBeDefined();
+  });
+
+  it('is the plot that the wheel brought under the pointer, though the wheel was over something else before its scroll', () => {
+    const top = { at: 900 };
+    plot(top);
+    const range = element(() => ({ top: 0, bottom: 800 }));
+    act('pointermove', { clientX: 300, clientY: 400, movementX: 4, movementY: 2, target: range });
+    expect(readerPlace()).toBeUndefined();
+    // The wheel over a Range scrolls the page by 600 px: the plot comes under the still pointer.
+    act('wheel', { clientX: 300, clientY: 400, target: range });
+    top.at = 300;
+    expect(readerPlace()).toBeDefined();
+  });
+
   it('goes with the focus once the focus moved from where the pointer left it (a jump to a Range)', () => {
     const top = { at: 200 };
     const { focusable } = plot(top);

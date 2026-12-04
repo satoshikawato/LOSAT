@@ -1353,7 +1353,7 @@
   1.153 writes it in the tables; outfmt 5 keeps its scope for the whole run, so a later batch's hit on an earlier batch's
   query is written as NCBI writes it, and psiblast's and deltablast's outfmt 13 to 16 of a FASTA query that the database
   holds write the report's query from that database sequence; what stays refused is narrowed in that item; inside the
-  class accepted 2026-11-02, as 1.24, 1.28, 1.39 and 1.153; decisions XT-X7-2c-1 to XT-X7-2c-6, Owner-delegated,
+  class accepted 2026-11-02, as 1.24, 1.28, 1.39 and 1.153; decisions XT-X7-2c-1 to XT-X7-2c-9, Owner-delegated,
   standing instruction 2026-09-29, restated 2026-10-07; numbered after dev's 1.155 (line PS-SW) at dev b61b9b11c2,
   past the 1.156 of an open pull request)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++b (E2g), on the
@@ -6573,8 +6573,8 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   title and letters, and stops with an exception from `CSeqVector_CI` (exit status 3) where the query is longer than the
   sequence, in BLASTP, BLASTN and TBLASTX alike (rows `db.pd.q1c.bp.clash.before.b1.5`,
   `db.pd.q1c.bn.clash.before.b1.5` and `db.pd.q1c.tx.clash.before.b1.5`, of which only BLASTP's query is the longer); in
-  RPSBLAST it writes the profile's record (item X7-2f). psiblast's and deltablast's XML2 and JSON reports (13 to 16) of a FASTA query
-  against a database, which NCBI makes after it drops the query from its scope, write the database sequence that holds
+  RPSBLAST it writes the profile's record (item X7-2f). psiblast's XML2 and JSON reports (13 to 16) of a FASTA query
+  against a database, and deltablast's of the last query of each query batch, which NCBI makes after it drops the query from its scope, write the database sequence that holds
   the query's Seq-id as the query: its Seq-id, generated title and letters at the query's positions, and the Hits written
   after the drop show that sequence (decisions XT-X7-2c-4 and XT-X7-2c-5, rows `db.ps15b4.r.nzp.self.15` and `.16`,
   `db.dl15b6.r.nzp.self.it1.15`, `db.dl15b6.r.nzp.last.it1.16`, `db.dl15b6.r.dom.q2nd0.15` and `db.dl15b6.r.dom.qpd.16`).
@@ -6587,15 +6587,15 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   alone; the command line writes one format per call, and deltablast has no library call). Where a query's id (the one
   that `-parse_deflines` reads, or the generated `lcl|Query_N`) differs from a database sequence's id in letter case
   alone, a run of one query batch writes NCBI's bytes (the query by its own id, and the sequence's Hit with its id and length only, without its accession and title;
-  rows `db.x72c.ps.qc_case.f13` to `f16` and `db.x72c.dl.qc_case.f15`), and a run of several is refused: NCBI then
+  rows `db.x72c.ps.qc_case.f13` to `f16`, `db.x72c.dl.qc_case.f15` and, by the generated id, `db.x72c.ps.gen_case.one.f15`), and a run of several is refused: NCBI then
   shows the database sequence for the query once another batch's search has found that sequence (rows
-  `db.x72c.ps.qc_then_other.f15` and `db.x72c.ps.other_then_qc.f15`), and writes the report as in one batch where none
-  has (row `db.x72c.ps.q2_mut_then_c.f15`, an over-refusal; item X7-2g). A reported database sequence with the id of a
-  query of the batch that NCBI searches just before it writes the report (psiblast writes a query's report after it
-  searches the next query) is refused too, as NCBI shows that query for it: by the id that `-parse_deflines` reads, or
-  without the option by the generated id `lcl|Query_N` in any letter case (rows
-  `db.x72c.ps.other_then_exact.f15`, `db.x72c.ps.gen_maker.f15`, `db.x72c.ps.gen_maker3.f15` and
-  `db.x72c.dl.gen_maker.bs1.f15`; item X7-2g). deltablast's `-show_domain_hits` refuses a main-database sequence whose id
+  `db.x72c.ps.qc_then_other.f15`, `db.x72c.ps.other_then_qc.f15` and `db.x72c.ps.gen_case.two.f15`), and writes the report as in one batch where none
+  has (row `db.x72c.ps.q2_mut_then_c.f15`, an over-refusal; item X7-2g). In such a report made after the drop, a reported database sequence with the id of a
+  query of the next query batch, which NCBI searches just before it writes the report (psiblast writes a query's report after it
+  searches the next query), is refused too, as NCBI shows that query for it: by the id that `-parse_deflines` reads, or
+  without the option by the generated id `lcl|Query_N` in any letter case, which a record that `-query_loc` skips keeps (rows
+  `db.x72c.ps.other_then_exact.f15`, `db.x72c.ps.gen_maker.f15`, `db.x72c.ps.gen_maker3.f15`,
+  `db.x72c.ps.gen_maker.qloc.f15` and `db.x72c.dl.gen_maker.bs1.f15`; item X7-2g). deltablast's `-show_domain_hits` refuses a main-database sequence whose id
   the domain database also holds, where NCBI shows the domain database's sequence (line DBID item dlz). The refusal stays in BLASTX, TBLASTN and RPSTBLASTN (line RG-XT item X7-4),
   in the pairwise and query-anchored reports (outfmt 0 to 4, item X7-3), with psiblast's `-phi_pattern`, with an
   `-in_pssm` whose PSSM query has iupacaa letters in lower case (version 1.153), and in psiblast's and deltablast's next

@@ -1273,9 +1273,10 @@ pub(crate) struct QueryScopes {
     adding: QueryScope,
     /// The first searched query of each scope.
     starts: Vec<usize>,
-    /// With `QueryScopeSpan::Run`, where the call also writes outfmt 13 to 16
-    /// (`with_batch_keys`): each batch's first searched query and the keys of its records' ids
-    /// alone, the scope of one batch that NCBI's formatter of those formats keeps (`of_query_batch`).
+    /// With `QueryScopeSpan::Run`, where the call also writes outfmt 13 to 16 reports that NCBI
+    /// makes after it drops their queries (`with_batch_keys`): each batch's first searched query
+    /// and the keys of its records' ids alone, the scope of one batch that NCBI's formatter of
+    /// those formats keeps (`of_query_batch`).
     batch_keys: Option<Vec<(usize, crate::seqid::relation::ScopeKeySet)>>,
     /// The ids of every query of the run, for the reported database sequences where they come
     /// before the batches add theirs (`with_whole_run`).
@@ -1980,13 +1981,16 @@ impl QueryScopes {
         self
     }
 
-    /// With `xml2` (the call writes outfmt 13 to 16) and the run's span (`QueryScopeSpan::Run`,
-    /// where the call also writes BLAST XML): each batch keeps the keys of its records' ids alone,
-    /// for the scope of one batch that NCBI's formatter of outfmt 13 to 16 keeps (`of_query_batch`; a
-    /// library call writes outfmt 5 with them from one search, review 31 of line RG item X7-2c,
-    /// C2-1). Other calls keep none.
-    pub(crate) fn with_batch_keys(mut self, xml2: bool) -> Self {
-        if xml2 && self.span == QueryScopeSpan::Run {
+    /// With `dropped_xml2` (the call writes outfmt 13 to 16 reports that NCBI makes after it drops
+    /// their queries, `report::blast_xml2::queries_dropped`: psiblast and deltablast against a
+    /// database) and the run's span (`QueryScopeSpan::Run`, where the call also writes BLAST XML:
+    /// a psiblast library call, which writes outfmt 5 with them from one search; review 31 of line
+    /// RG item X7-2c, C2-1): each batch keeps the keys of its records' ids alone, for the scope of
+    /// one batch that NCBI's formatter of outfmt 13 to 16 keeps, which the maker of such a report
+    /// asks (`of_query_batch`). Other calls, `-subject` searches among them, keep none (review 32,
+    /// R32a F1).
+    pub(crate) fn with_batch_keys(mut self, dropped_xml2: bool) -> Self {
+        if dropped_xml2 && self.span == QueryScopeSpan::Run {
             self.batch_keys = Some(Vec::new());
         }
         self

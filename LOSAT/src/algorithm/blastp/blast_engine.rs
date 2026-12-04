@@ -7359,14 +7359,21 @@ fn search(
                 outputs,
                 database.is_some(),
             ))
-            // A held XML2 or JSON report's maker asks its batch's scope alone
-            // (`held_report_maker`), also where BLAST XML gives the call the run's scope.
-            .with_batch_keys(outputs.formats.iter().any(|format| {
-                format
-                    .report_format()
-                    .and_then(crate::report::blast_xml2::Xml2Kind::of)
-                    .is_some()
-            }))
+            // A held XML2 or JSON report made after NCBI drops its query asks its maker's batch
+            // scope alone (`held_report_maker`), also where BLAST XML gives the call the run's
+            // scope: the batches keep their keys only in such a call (a psiblast library call).
+            .with_batch_keys(
+                outputs.formats.iter().any(|format| {
+                    format
+                        .report_format()
+                        .and_then(crate::report::blast_xml2::Xml2Kind::of)
+                        .is_some()
+                }) && report_write::xml2_query_dropped(
+                    &args,
+                    database.is_some(),
+                    (args.psi_search.is_none(), true),
+                ),
+            )
     });
     let batches = match args.app {
         // NCBI reference (598d8ae6): c++/src/app/blast/rpsblast_app.cpp:158-159

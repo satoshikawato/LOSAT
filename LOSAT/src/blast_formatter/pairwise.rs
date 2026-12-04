@@ -543,8 +543,9 @@ pub(super) fn print_object(
             let row = if located {
                 let row = scope.row_query(query_id, &mut lookups, &scope_inputs, &mut subjects)?;
                 // A row's query id Matches its block's location id (the split of the results):
-                // a local id only as itself, which finds the block's own query; another id that
-                // no place holds goes to NCBI's servers, which `row_query` refuses. So a row's
+                // an id that NCBI asks no server for (local, or of the database SRA) only as
+                // itself, which finds the block's own query; another id that no place holds goes
+                // to NCBI's servers, which `row_query` refuses. So a row's
                 // query is a sequence that the scope gives.
                 if !lookups.entry(&queries, row).found() {
                     return Err(anyhow::anyhow!(

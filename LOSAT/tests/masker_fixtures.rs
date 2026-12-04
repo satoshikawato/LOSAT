@@ -726,7 +726,7 @@ struct RefusedRow {
 }
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 70] = [
+const REFUSED_ROWS: [RefusedRow; 74] = [
     // A Seq-id of the archive's alignments that the database lacks (a subject's, or a row's
     // query): NCBI asks its servers, which fails here (`unshare -rn`) with posts; its exit status
     // is the row's.
@@ -976,7 +976,46 @@ const REFUSED_ROWS: [RefusedRow; 70] = [
         kind: "NotInDatabase",
         ncbi_status: 255,
         ncbi_err: "Attempt to access NULL pointer",
-        losat_err: "for a local Seq-id NCBI BLAST+ asks no server",
+        losat_err: "for a local or SRA Seq-id NCBI BLAST+ asks no server",
+    },
+    // An SRA Seq-id that neither holds, at -outfmt 7: NCBI follows the null Bioseq handle of the
+    // query (its exception with a stack trace of its own binary), as for a local id.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "loc_sra_c_7",
+        kind: "Undecided",
+        ncbi_status: 255,
+        ncbi_err: "x_PrintTabularReport",
+        losat_err: "a query location of a local or SRA Seq-id that neither the database nor the subjects hold",
+    },
+    // The same archive at -outfmt 11: NCBI follows the null Bioseq handle as for a local id.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "loc_sra_c_11",
+        kind: "Undecided",
+        ncbi_status: 255,
+        ncbi_err: "GetBioseqCore",
+        losat_err: "a query location of a local or SRA Seq-id that neither the database nor the subjects hold",
+    },
+    // A Seq-align subject of an SRA Seq-id that the database lacks, at -outfmt 6: NCBI asks no
+    // server and throws a null-pointer exception with a stack trace of its own binary.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "r_bn_subjsra_6",
+        kind: "NotInDatabase",
+        ncbi_status: 255,
+        ncbi_err: "Attempt to access NULL pointer",
+        losat_err: "for a local or SRA Seq-id NCBI BLAST+ asks no server",
+    },
+    // A query location of a general Seq-id of another database than SRA that neither holds:
+    // NCBI asks its servers (no network here).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "r_ps_gnlx_0",
+        kind: "NotCovered",
+        ncbi_status: 255,
+        ncbi_err: "www.ncbi.nlm.nih.gov",
+        losat_err: "queries given as locations that neither the database nor the subjects hold",
     },
     // A location `gnl|BL_ORD_ID|0` that the database does not hold under that id: NCBI asks its
     // servers; LOSAT names the sequence's definition line, which does not hold it.
@@ -998,7 +1037,7 @@ const REFUSED_ROWS: [RefusedRow; 70] = [
         kind: "Undecided",
         ncbi_status: 255,
         ncbi_err: "x_PrintTabularReport",
-        losat_err: "a query location of a local id that neither the database nor the subjects hold",
+        losat_err: "a query location of a local or SRA Seq-id that neither the database nor the subjects hold",
     },
     RefusedRow {
         program: "blast_formatter",
@@ -1006,7 +1045,7 @@ const REFUSED_ROWS: [RefusedRow; 70] = [
         kind: "Undecided",
         ncbi_status: 255,
         ncbi_err: "InsertSubjectScores",
-        losat_err: "qcovs and qcovus of a query location of a local id",
+        losat_err: "qcovs and qcovus of a query location of a local or SRA Seq-id",
     },
     RefusedRow {
         program: "blast_formatter",
@@ -1014,7 +1053,7 @@ const REFUSED_ROWS: [RefusedRow; 70] = [
         kind: "Undecided",
         ncbi_status: 255,
         ncbi_err: "GetFrame",
-        losat_err: "the query frame on the minus strand of a query location of a local id",
+        losat_err: "the query frame on the minus strand of a query location of a local or SRA Seq-id",
     },
     RefusedRow {
         program: "blast_formatter",
@@ -1022,7 +1061,7 @@ const REFUSED_ROWS: [RefusedRow; 70] = [
         kind: "Undecided",
         ncbi_status: 255,
         ncbi_err: "GetFrame",
-        losat_err: "the query frame on the minus strand of a query location of a local id",
+        losat_err: "the query frame on the minus strand of a query location of a local or SRA Seq-id",
     },
     // `-subject` sequences with `BL2SEQ_LEGACY` at outfmt 0: NCBI writes the legacy bl2seq
     // report, which LOSAT's search programs refuse too (decision O8 of PR 4).
@@ -1207,7 +1246,7 @@ const REFUSED_ROWS: [RefusedRow; 70] = [
         kind: "Undecided",
         ncbi_status: 255,
         ncbi_err: "GetBioseqCore",
-        losat_err: "a query location of a local id that neither the database nor the subjects hold",
+        losat_err: "a query location of a local or SRA Seq-id that neither the database nor the subjects hold",
     },
     // A GenBank, EMBL or DDBJ id that qseqid, sseqid or the sallseqid of a -subject Bioseq shows,
     // of a family that the run also meets under another of these types where LOSAT does not model

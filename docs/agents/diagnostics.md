@@ -7703,7 +7703,8 @@ Scheduling (each value computed by one thread with the original function; order 
   on unless `=0` or `LOSAT_X_DEFAULT=0`; a value switch, K from 2 to 4,096, otherwise 8; acts with more than K
   threads, `LOSAT_X_BXDIAGKEEP` on, and K units with tasks for every thread): at most K query batches are searched
   at a time by the batch flow (`LOSAT_X_BXFLOW`), each with the pool inside (its subjects as the subject flow),
-  instead of one batch per thread. The flow counts the batches being searched, not the batches not yet written:
+  instead of one batch per thread (with a table of `LOSAT_X_BXW4CAP`, K scan at a time and K more are in their batch
+  ends, which hold no lookup table: that entry). The flow counts the batches being searched, not the batches not yet written:
   it reads up to 4K batches ahead of the writing (`x_bx_mem::flow_bound`), so a slow batch at the head of the
   output does not stop the others; a search that ends spawns the next batch itself instead of waiting for the
   writing thread; and the subject flow's helpers inside a capped batch leave once every task of the chunk is
@@ -7742,7 +7743,12 @@ Scheduling (each value computed by one thread with the original function; order 
   (the 4-letter table had at first the clause ceil(threads / subjects) where that is more, removed on 2026-11-14), and a
   capped unit of such a table is left ceil(threads / K) threads, also where its subjects are one task (no
   `ONE_TASK_SHARE` bound), on which its table is built in parts (`LOSAT_X_BXBUILDPAR`; `blastx/x_bx_mem.rs`). With
-  K = 1 one query unit is searched at a time with all the threads, as NCBI searches one query chunk at a time. The
+  K = 1 one query unit is searched at a time with all the threads, as NCBI searches one query chunk at a time. Since
+  2026-12-04 (#1893) the same rule (`x_bx_mem::w4_capped`) also keeps 2K units live in the batch flow, K scanning
+  and K in their batch ends (the redo and the traceback, which hold the unit's matches and no lookup table;
+  `x_bx_mem::flow_live`), and makes units of one place wait for the K places, as units of several places do
+  (`native.rs` `x_flow`), so that the next unit builds its table and scans while the one before ends; `=0` turns
+  both off with the rest of the rule. The
   order of the report is the writing order of the units and of the subjects' tasks, as for `LOSAT_X_BXUNITCAP`, so
   reports do not change (`tests/blastx_unit_cap.rs`: 4 threads with the switch on, `=0` and every BLASTX memory switch
   off, several batches, one subject task per batch, a split query, any number of subjects; `tests/blastx_fast_flat.rs`:

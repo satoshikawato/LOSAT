@@ -294,7 +294,10 @@ impl NcbiException {
             .into_owned()
     }
 
-    /// NCBI's text of [`NcbiException::what`], which LOSAT's maps (`crate::wording::losat_bytes`).
+    /// NCBI's report of [`NcbiException::what`] (its frame: the header, each exception's place and
+    /// code), which LOSAT's maps (`crate::wording::losat_bytes`); the message of an exception with
+    /// a position is already in LOSAT's words there ([`NcbiException::text`]), which the mapping
+    /// leaves as it is.
     pub(crate) fn ncbi_what(&self) -> Vec<u8> {
         self.ncbi_what_in(NCBI_BUILD_ROOT)
     }

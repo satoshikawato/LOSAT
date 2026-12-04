@@ -4,6 +4,20 @@
 
 use super::*;
 
+// The sizes of the structs that hold a key index (`id_scope::ScopeIndex`) on 64-bit targets at
+// origin/dev 29eb1e3c71 (line DBID, item F3 PR-1): a change of either fails here, so that its
+// memory is measured (P4) and the size here is updated with it.
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(
+    std::mem::size_of::<ScopeBioseqs<'static, 'static>>() == 304,
+    "ScopeBioseqs changed size"
+);
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(
+    std::mem::size_of::<QueryLookups<'static>>() == 448,
+    "QueryLookups changed size"
+);
+
 #[test]
 fn the_formatter_matrix_is_ncbis_standard_matrix_of_the_name() {
     assert_eq!(formatter_matrix(None), None);

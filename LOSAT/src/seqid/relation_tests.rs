@@ -8,6 +8,21 @@ use crate::seqdb::Oid;
 use crate::seqid::accguide::parse_flags;
 use crate::seqid::parse::seq_id_from_text;
 
+// The sizes of the key index of the queries and of an archive's Bioseqs (`ScopeIndex`) and of
+// its holder `QueryIndex` on 64-bit targets at origin/dev 29eb1e3c71 (line DBID, item F3 PR-1): a
+// change of either fails here, so that its memory per scope is measured (P4) and the size here
+// is updated with it.
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(
+    std::mem::size_of::<ScopeIndex>() == 72,
+    "ScopeIndex changed size"
+);
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(
+    std::mem::size_of::<QueryIndex>() == 152,
+    "QueryIndex changed size"
+);
+
 /// The Seq-id of the FASTA id `text`.
 fn id(text: &str) -> ParsedSeqId {
     seq_id_from_text(text.as_bytes(), parse_flags::ANY_RAW, &mut |_| {}).expect("a Seq-id")

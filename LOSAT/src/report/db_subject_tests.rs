@@ -4,6 +4,21 @@ use crate::seqdb::{SeqDb, SeqType};
 use crate::seqid::model::ObjectId;
 use crate::seqid::model::{Dbtag, PdbSeqId};
 
+// The sizes of the key index of a scope's database loads (`ScopeIndex`) and of its holder
+// `ScopePlaces` on 64-bit targets at origin/dev 29eb1e3c71 (line DBID, item F3 PR-1): a change of
+// either fails here, so that its memory per scope is measured (P4) and the size here is updated
+// with it.
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(
+    std::mem::size_of::<ScopeIndex>() == 96,
+    "ScopeIndex changed size"
+);
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(
+    std::mem::size_of::<ScopePlaces>() == 352,
+    "ScopePlaces changed size"
+);
+
 /// The subjects of `tests/db_search/ids/prot_v4` (`make_ids.py`), by the FASTA form of the
 /// first id of their first definition line.
 fn subject(first: &str) -> ParsedSubject {

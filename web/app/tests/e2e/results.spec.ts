@@ -1683,7 +1683,7 @@ test('the dot plot: the HSPs of the pair on a canvas; zoom; choosing an HSP on i
   await openRun(page, 1);
   const rows = outfmt6Rows((await readOutputs(page, 1)).text[6]);
   await page.getByTestId('query-row-1').click();
-  // The HSPs of the pair are the rows of the Alignments' HSP table, just above the plot.
+  // The HSPs of the pair are the rows of the Alignments' HSP table, above the Ranges and the plot.
   await show(page, 'dotplot');
   await expect(hspRows(page)).toHaveCount(2);
   const [firstId, secondId] = [await hspId(hspRows(page).nth(0)), await hspId(hspRows(page).nth(1))];

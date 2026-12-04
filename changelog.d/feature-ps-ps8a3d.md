@@ -12,4 +12,4 @@
   subject's letters from another database sequence that also holds the subject's id, reads that
   sequence only up to the end of the subject's aligned ranges instead of whole, with the same
   PSSM: a two-round search whose subject of 1.2 million residues shares its id with a sequence of
-  8 million residues peaks 2 to 3 MiB lower, below NCBI BLAST+ 2.17.0 as before.
+  8 million residues peaks up to 3 MiB lower, below NCBI BLAST+ 2.17.0 as before.

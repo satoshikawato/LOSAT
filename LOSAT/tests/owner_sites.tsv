@@ -404,7 +404,6 @@ scope	LOSAT/src/algorithm/blastn/blast_engine/run.rs	query_refusal	1	1
 scope	LOSAT/src/algorithm/blastn/blast_engine/run.rs	scope_walk	1	1	
 scope	LOSAT/src/algorithm/blastn/hsp.rs	lookup	1	1	
 scope	LOSAT/src/algorithm/blastn/sam.rs	lookup	1	0	feature/rg-kb7d: repeated query id lookup in QueryScopes/QueryScopesFrom (NCBI c++/src/algo/blast/api/blast_setup_cxx.cpp:629-652)
-scope	LOSAT/src/algorithm/blastn/tabular.rs	lookup	1	0	feature/rg-kb7d: repeated query id lookup in QueryScopes/QueryScopesFrom (NCBI c++/src/algo/blast/api/blast_setup_cxx.cpp:629-652)
 scope	LOSAT/src/algorithm/blastn/x_tab_par.rs	lookup	1	1	
 scope	LOSAT/src/algorithm/blastp/blast_engine.rs	lookup	10	8	#1875 (deltablast -outfmt 13-16: held_report_scope calls scopes.of_query(after + maker) to inspect the batch scope active when NCBI flushes a held XML2/JSON report; c++/src/algo/blast/format/blast_format.cpp:2358-2416); feature/rg-kb7d: repeated query id lookup in QueryScopes/QueryScopesFrom (NCBI c++/src/algo/blast/api/blast_setup_cxx.cpp:629-652)
 scope	LOSAT/src/algorithm/blastp/blast_engine.rs	query_refusal	2	2	

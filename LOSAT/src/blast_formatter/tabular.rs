@@ -62,7 +62,7 @@ use crate::report::tabular_seqalign::{
 };
 use crate::seqdb::lookup::SeqidLookup;
 use crate::seqdb::{NucleotideAmbiguity, RebuildDna, SeqDb, SeqType};
-use crate::seqid::defline_set::{compare_ordered, tabular_id, TabularId};
+use crate::seqid::defline_set::{compare, compare_ordered, tabular_id, Sic, TabularId};
 use crate::seqid::id_scope::{scope_finds, Finds, ScopeIndex};
 use crate::seqid::mask_handle::{
     mask_handle_key, mask_handle_key_into, mask_handle_order, mask_handle_packed,
@@ -709,6 +709,26 @@ impl<'r> QueryEntry<'r> {
     /// Whether NCBI's scope gives the query's Bioseq (not `QuerySequence::Unresolved`).
     pub(super) fn found(&self) -> bool {
         !matches!(self.sequence, QuerySequence::Unresolved)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:710-719
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2366-2372, 2394-2413
+    /// The query that NCBI's XML, XML2 and JSON reports show for the result of the query `q` of
+    /// `queries`: the first query given as a location whose Seq-id matches that of `q`
+    /// (`CSeq_id::Match`), whose location and masks the report reads (two locations of one
+    /// sequence show the first's); `q` itself for a query Bioseq.
+    pub(super) fn first_matching(queries: &[QueryEntry<'_>], q: usize) -> usize {
+        let Some(id) = &queries[q].location else {
+            return q;
+        };
+        queries[..q]
+            .iter()
+            .position(|each| {
+                each.location
+                    .as_ref()
+                    .is_some_and(|other| compare(other, id) == Sic::Yes)
+            })
+            .unwrap_or(q)
     }
 
     /// Whether NCBI's scope gives one sequence for this query and `other` (`scope_sequence`).

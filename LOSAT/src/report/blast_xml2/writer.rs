@@ -426,17 +426,17 @@ impl<E: Encoder> HspWrite for Xml2Hsps<'_, E> {
         !self.unloaded
     }
 
-    fn hsp(&mut self, hsp: &XmlHsp<'_>) -> Result<()> {
+    fn caught_hsp(&mut self, hsp: &XmlHsp<'_>) -> Result<()> {
         self.hsps += 1;
+        crate::report::blast_xml::writer::write_caught_hsp(&mut *self.enc, self.hsps, hsp, true);
+        Ok(())
+    }
+
+    fn hsp(&mut self, hsp: &XmlHsp<'_>) -> Result<()> {
         if self.unloaded {
-            crate::report::blast_xml::writer::write_caught_hsp(
-                &mut *self.enc,
-                self.hsps,
-                hsp,
-                true,
-            );
-            return Ok(());
+            return self.caught_hsp(hsp);
         }
+        self.hsps += 1;
         let program = self.run.program;
         let blastn = hsp.blastn;
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:159-170

@@ -947,16 +947,17 @@ impl Document {
         // Prepare query identities (and save stale queries for any following Error object, D3).
         let query_protein = !self.head.nucleotide;
         let mut stale = Vec::with_capacity(queries.len());
-        let mut locs = request_queries.seq_locs();
+        let locs: Vec<_> = request_queries.seq_locs().collect();
         for (q, query) in queries.iter().enumerate() {
             // A location's query is its block's (`block_query`; a query without a result set
-            // its own), whose length is the location's.
+            // its own), whose length is that of the first location of its Seq-id
+            // (`QueryEntry::first_matching`).
             let block = blocks
                 .get(q)
                 .map_or(query, |&at| lookups.entry(&queries, at));
             let (id, title, fasta_id, seq_id) = located_identity(block, query_protein)?;
-            let len = match locs.next() {
-                Some(loc) => location_length(loc, block),
+            let len = match locs.get(QueryEntry::first_matching(&queries, q)) {
+                Some(&loc) => location_length(loc, block),
                 None => query.length as i32,
             };
             stale.push(StaleQuery {
@@ -1004,7 +1005,9 @@ impl Document {
         };
 
         for (q_idx, groups) in query_groups.iter().enumerate() {
-            let q_masks = convert_masks(masks.get(q_idx).map(Vec::as_slice).unwrap_or(&[]));
+            // The masks of the query that the report shows (`QueryEntry::first_matching`).
+            let shown = QueryEntry::first_matching(&scope.queries, q_idx);
+            let q_masks = convert_masks(masks.get(shown).map(Vec::as_slice).unwrap_or(&[]));
             let q_stale = &self.stale_queries[q_idx];
             if holds_back {
                 if !self.held_iters.is_empty()
@@ -1426,7 +1429,11 @@ fn flush_held_iters(
                 }
                 sink.hit(&hit, |hsp_sink| {
                     for (owned, ops) in &h.hsps {
-                        hsp_sink.hsp(&owned.as_xml_hsp(ops))?;
+                        if owned.caught {
+                            hsp_sink.caught_hsp(&owned.as_xml_hsp(ops))?;
+                        } else {
+                            hsp_sink.hsp(&owned.as_xml_hsp(ops))?;
+                        }
                     }
                     match &h.thrown {
                         Some(exception) => Err(CaughtException(exception.clone()).into()),
@@ -1662,7 +1669,8 @@ impl<'p, 'r> HspMaker<'p, '_, 'r> {
     )> {
         let mut out = Vec::with_capacity(aligns.len());
         for (align, &row) in aligns.iter().zip(rows) {
-            let Some(source) = source.filter(|_| self.query(row).found()) else {
+            let found = self.query(row).found();
+            let Some(source) = source.filter(|_| found) else {
                 let scores = align.scores().map_err(read_stop)?;
                 let raw_score = scores.int_score().map_err(read_stop)?;
                 out.push((
@@ -1682,6 +1690,7 @@ impl<'p, 'r> HspMaker<'p, '_, 'r> {
                         query_first: 0,
                         blastn: false,
                         alignment_identities: scores.int_num_ident().map_err(read_stop)?,
+                        caught: !found,
                     },
                     Vec::new(),
                 ));
@@ -1717,7 +1726,8 @@ impl<'p, 'r> HspMaker<'p, '_, 'r> {
         let source = source.filter(|_| hsp_sink.reads_alignment());
         let mut ops = Vec::new();
         for (align, &row) in aligns.iter().zip(rows) {
-            let Some(source) = source.filter(|_| self.query(row).found()) else {
+            let found = self.query(row).found();
+            let Some(source) = source.filter(|_| found) else {
                 let scores = align.scores().map_err(read_stop)?;
                 let raw_score = scores.int_score().map_err(read_stop)?;
                 let hsp = XmlHsp::unaligned(
@@ -1726,7 +1736,11 @@ impl<'p, 'r> HspMaker<'p, '_, 'r> {
                     scores.evalue,
                     scores.int_num_ident().map_err(read_stop)?,
                 );
-                hsp_sink.hsp(&hsp)?;
+                if found {
+                    hsp_sink.hsp(&hsp)?;
+                } else {
+                    hsp_sink.caught_hsp(&hsp)?;
+                }
                 continue;
             };
             let hsp = self.group_hsp(align, row, source, blastn, &mut ops)?;
@@ -1833,6 +1847,9 @@ struct OwnedHsp {
     query_first: i32,
     blastn: bool,
     alignment_identities: i32,
+    /// The Seq-align's query is a location that no place holds (`QueryEntry::found`): the
+    /// report writes the HSP as NCBI's `catch` does (`HspSink::caught_hsp`).
+    caught: bool,
 }
 
 impl OwnedHsp {
@@ -1953,6 +1970,7 @@ fn build_xml_hsp(
         query_first: aln.seq_start(0) as i32,
         blastn,
         alignment_identities,
+        caught: false,
     })
 }
 

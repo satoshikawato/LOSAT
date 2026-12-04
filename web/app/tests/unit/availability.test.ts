@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { sha256Hex, UnavailableError } from 'losat';
 import type { ProgramDescription, StartResult } from 'losat/ports';
-import { Availability, failureText, unavailableOf, withRemedy } from '../../src/application/availability';
+import { Availability, failureSentence, unavailableOf, withRemedy } from '../../src/application/availability';
 import type { EnqueueAllResult } from '../../src/application/coordinator';
 import { SearchDraft, type DraftSource } from '../../src/application/draft';
 import { ExampleLoader } from '../../src/application/examples';
@@ -528,7 +528,7 @@ describe('the remedy', () => {
   it('is given only for a part of LOSAT that is unavailable, also after the error crossed a worker', () => {
     const crossed = new Error(SERIAL);
     crossed.name = 'UnavailableError';
-    expect(failureText(crossed)).toBe(`${SERIAL}. Reload the page.`);
-    expect(failureText(new Error('LOSAT engine error: x'))).toBe('LOSAT engine error: x');
+    expect(failureSentence(crossed)).toBe(`${SERIAL}. Reload the page.`);
+    expect(failureSentence(new Error('LOSAT engine error: x'))).toBe('LOSAT engine error: x');
   });
 });

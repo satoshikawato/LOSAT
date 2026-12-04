@@ -43,6 +43,13 @@ export default tseslint.config(
             "NewExpression[callee.name='BroadcastChannel']:not(IfStatement[test.name='__LOSAT_TEST_HOOKS__'] *, ConditionalExpression[test.name='__LOSAT_TEST_HOOKS__'] *)",
           message: 'The browser refuses a BroadcastChannel where the site\'s data is blocked: signal on a shared buffer (src/infra/engine-worker/signals.ts).',
         },
+        {
+          // `x instanceof Error ? x.message : ...` throws for a reason that is a revoked Proxy or has a throwing getter, in
+          // the very path that reports it (line WQA's D49b, 2026-12-04): failureText never throws.
+          selector:
+            "ConditionalExpression[test.type='BinaryExpression'][test.operator='instanceof'][test.right.name='Error'][consequent.type='MemberExpression'][consequent.property.name='message']",
+          message: 'Use failureText from losat/domain: it reads a failure\'s name and message and never throws.',
+        },
       ],
     },
   },

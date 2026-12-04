@@ -4,7 +4,7 @@
 // cookies, no referrer. The answers to an unknown accession, measured on 2026-11-03
 // (losat-baselines/web-fetch-20261103): NCBI efetch 200 with "Error: …" (nuccore) or 400
 // (protein), ENA 404 (400 for a RefSeq accession), UniProt 400, GenBase 200 with no body.
-import type { SequenceKind } from 'losat/domain';
+import { failureText, type SequenceKind } from 'losat/domain';
 import type { FetchSourceId } from '../../domain/accession';
 import type { AccessionFetcher, FetchRequest, FetchResult } from '../../ports/fetch';
 
@@ -121,5 +121,5 @@ function delay(ms: number, signal: AbortSignal): Promise<void> {
 }
 
 function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  return failureText(error).message;
 }

@@ -2,6 +2,8 @@
 // for the WindowMasker counts): the request (the file's URL only: no cookies, no referrer, a time
 // limit on the answer's headers), and the reading of the headers that the sites send.
 
+import { failureText } from 'losat/domain';
+
 /** Milliseconds to the answer's headers; the body may take longer. */
 export const TIMEOUT_MS = 60_000;
 /** Downloaded bytes gathered into one part, so that what is held in memory stays small. */
@@ -59,5 +61,5 @@ export function contentLength(response: Response): number | undefined {
 }
 
 export function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  return failureText(error).message;
 }

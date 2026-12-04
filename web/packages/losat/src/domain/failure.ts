@@ -1,8 +1,8 @@
 // The words of a failure: the name and message that a page shows, or a worker posts, for whatever a call threw or a
-// promise rejected with. One owner (line WQA's D49b, review r2, 2026-12-04) for the engine's faults and file read
-// errors (reactor/abi.ts), the threaded engine's reasons (engine-worker/runtime.ts), the Data worker's answers (web/app
-// rpc.ts) and the failures of runs (web/app data-service.ts), so that a failure path that reports a reason cannot
-// itself throw.
+// promise rejected with. One owner (line WQA's D49b, reviews r2 and r3, 2026-12-04) for every read of a reason in web/
+// (the engine's faults and file read errors, the threaded engine's reasons, the Data worker's answers, the failures of
+// runs, the application's and the pages' messages), so that a failure path that reports a reason cannot itself throw.
+// The lint rule `no-restricted-syntax` of web/app and web/packages/losat flags a new `x instanceof Error ? x.message : ...`.
 
 /** The message of a failure whose reason cannot be read. */
 export const UNREADABLE_FAILURE = 'an error without a message';

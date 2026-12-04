@@ -6,6 +6,7 @@
 // downloads at a time: another click, Cancel, or a failure ends it, and a failure names the site and
 // leaves what was saved. A tab that keeps nothing across sessions holds the file it downloaded
 // in this tab only.
+import { failureText } from 'losat/domain';
 import { COUNTS_HOST, countsEntryOf, countsUrl, type CountsMadeMeta, type CountsOrigin } from '../domain/counts';
 import { refusedSentence, unreachableSentence } from '../domain/download-sentences';
 import {
@@ -641,5 +642,5 @@ function refusedSave(error: unknown, taxid: number, writer: BusyWriter): Extract
 }
 
 function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  return failureText(error).message;
 }

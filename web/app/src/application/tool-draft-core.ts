@@ -9,7 +9,7 @@
 // waits for the check before it queues the runs on the shared Coordinator queue, recording on each run that
 // can write masking information the `-outfmt` default of its tool's `-xmlhelp` (`maskOutfmtDefault`). A tool supplies its inputs
 // and its argv through the abstract members.
-import type { DirectoryFile, PrintedKind, SequenceKind, ToolDescription } from 'losat/domain';
+import { failureText, type DirectoryFile, type PrintedKind, type SequenceKind, type ToolDescription } from 'losat/domain';
 import { isUnavailable, type EngineGateway, type ToolEngine, type ToolValidation } from 'losat/ports';
 import { duplicateRunFileMessage, normalizeRunPath, pickedFilePath, primaryBlastDbName, RunDirectoryBuilder } from '../domain/blast-db';
 import type { FieldValue } from '../domain/parameters';
@@ -18,7 +18,7 @@ import { isSeqdbList, listNameRefusal, seqdbNameList, type ListOption } from '..
 import { fileListNames, maskOutfmtDefault, namesOption, runFileNames, toolCommandWords, toolValidationSummary } from '../domain/tool-argv';
 import { TOOL_FILE_LIST_FLAGS, type ToolId } from '../domain/tools';
 import { ArgvAnswers } from './argv-answer';
-import { failureText } from './availability';
+import { failureSentence } from './availability';
 import type { EnqueueAllResult, ToolDirectoryFile, ToolRequest } from './coordinator';
 import type { SubmitResult, Validation } from './draft';
 import type { SessionFiles } from './session-files';
@@ -408,7 +408,7 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
         this.core.sessionFiles?.release(holder);
       }
     } catch (error) {
-      const message = failureText(error);
+      const message = failureSentence(error);
       this.reportError(message);
       return { ok: false, message };
     } finally {
@@ -689,5 +689,5 @@ function checkKey(check: Check): string {
 }
 
 export function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  return failureText(error).message;
 }

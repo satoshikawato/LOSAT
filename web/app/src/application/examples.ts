@@ -10,6 +10,7 @@
 // could not be loaded or stopped, a set is not loaded: the line says what the page says (line WQA's
 // sweep, D1; its review, M2, 2026-11-19).
 import { isUnavailable } from 'losat/ports';
+import { failureText } from 'losat/domain';
 import {
   EXAMPLE_BYTE_LIMIT,
   EXAMPLE_SETS,
@@ -359,5 +360,5 @@ function downloadProblem(result: Exclude<DownloadResult, { ok: true } | { reason
 }
 
 function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  return failureText(error).message;
 }

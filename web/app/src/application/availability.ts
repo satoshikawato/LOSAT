@@ -6,6 +6,7 @@
 // Algorithm parameters. What the page says comes from what the search form found (`unavailableOf`), so it goes
 // once the form reads its inputs and options again, and from the Data worker, which comes back only with a reload.
 import { isUnavailable } from 'losat/ports';
+import { failureText } from 'losat/domain';
 import type { DraftState, SearchDraft } from './draft';
 import { Store } from './store';
 import type { ToolForm } from './tool-draft-core';
@@ -90,8 +91,8 @@ export function unavailableOf(state: DraftState): string | undefined {
 }
 
 /** An error's message as the sentence that a refusal or a failed run shows: with the remedy when a part of LOSAT is unavailable. */
-export function failureText(error: unknown): string {
-  const message = error instanceof Error ? error.message : String(error);
+export function failureSentence(error: unknown): string {
+  const message = failureText(error).message;
   return isUnavailable(error) ? withRemedy(message) : message;
 }
 

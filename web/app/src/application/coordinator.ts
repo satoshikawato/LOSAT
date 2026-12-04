@@ -12,6 +12,7 @@
 // gets a record table (a dataset revision), and the run snapshot holds the bytes of the
 // included records with their IDs and lengths, which the engine checks at `register`.
 import {
+  failureText,
   CUSTOM_OUTPUT,
   WINDOW_MASKER_FLAG,
   WINDOW_MASKER_TAXID_FLAG,
@@ -65,7 +66,7 @@ import { toolOutputDownloadName, toolOutputFileName, type ToolId, type ToolStage
 import type { CountsLocks } from '../ports/counts';
 import type { DataGateway, KeptRun, ResultSetRef, RunInput, StorageInfo } from '../ports/data';
 import type { Downloader } from '../ports/download';
-import { failureText } from './availability';
+import { failureSentence } from './availability';
 import { registryName, unreadableConffile } from './conffile';
 import type { SessionFiles } from './session-files';
 import { Store } from './store';
@@ -544,7 +545,7 @@ export class Coordinator {
             ? await this.noInput(subjectName)
             : await this.snapshotInput('Subject', request.subject!, subjectName, reader('subject'), made);
       } catch (error) {
-        return { ok: false, reason: 'argv', message: failureText(error) };
+        return { ok: false, reason: 'argv', message: failureSentence(error) };
       }
       const title = request.title?.trim();
       // The run reads the file under the name that its argv gives the option.
@@ -1121,7 +1122,7 @@ export class Coordinator {
         ...(kept?.result === undefined ? {} : { result: kept.result }),
         record: {
           endedAt: this.deps.now(),
-          ...(cancelled ? {} : { error: failureText(error) }),
+          ...(cancelled ? {} : { error: failureSentence(error) }),
           ...(cancelled || runFiles === undefined ? {} : { runFiles }),
           ...(cancelled || !kept?.diagnostics ? {} : { diagnostics: kept.diagnostics }),
         },
@@ -1226,7 +1227,7 @@ export class Coordinator {
         status: cancelled ? 'cancelled' : 'failed',
         record: {
           endedAt: this.deps.now(),
-          ...(cancelled ? {} : { error: failureText(error) }),
+          ...(cancelled ? {} : { error: failureSentence(error) }),
         },
       });
     } finally {
@@ -1368,12 +1369,12 @@ function stageOutputs<T>(open: Promise<T>, stopped: Promise<never>, drop: () => 
 }
 
 function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  return failureText(error).message;
 }
 
 /** Why the engine could not check the options of a request: a part of LOSAT that is unavailable is said as the page says it. */
 function uncheckedOptions(error: unknown): string {
-  return isUnavailable(error) ? failureText(error) : `The options could not be checked: ${errorMessage(error)}`;
+  return isUnavailable(error) ? failureSentence(error) : `The options could not be checked: ${errorMessage(error)}`;
 }
 
 /**

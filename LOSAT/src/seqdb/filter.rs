@@ -156,31 +156,47 @@ pub(crate) struct OidWalk {
 impl OidFilter {
     /// The list of the OIDs whose bits are set in `words` (bits at `num_oids` and above
     /// are cleared), with the iteration range of every OID.
-    pub(super) fn new(mut words: Vec<u64>, num_oids: u32) -> Self {
-        words.resize((num_oids as usize).div_ceil(64), 0);
-        if !num_oids.is_multiple_of(64) {
+    #[cfg(test)]
+    pub(super) fn new(words: Vec<u64>, num_oids: u32) -> Self {
+        Self::new_with_bitset_end(words, num_oids, num_oids)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdboidlist.cpp:80-99
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:272-298
+    // When a later negative-count volume cuts `m_NumOIDs` below an earlier volume's `vol_end`,
+    // `m_AllBits` keeps bits up to `bitset_end` (`>= num_oids`): searches still iterate inside
+    // `begin..end <= num_oids`, while `x_CheckOrFindOID` can step from `end - 1` onto `end`
+    // (`OidFilter::walk`).
+    /// The list of the OIDs whose bits are set in `words` (bits at `bitset_end.max(num_oids)`
+    /// and above are cleared), with the iteration range `0..num_oids`.
+    pub(super) fn new_with_bitset_end(mut words: Vec<u64>, num_oids: u32, bitset_end: u32) -> Self {
+        let bitset_end = bitset_end.max(num_oids);
+        words.resize((bitset_end as usize).div_ceil(64), 0);
+        if !bitset_end.is_multiple_of(64) {
             if let Some(last) = words.last_mut() {
-                *last &= (1u64 << (num_oids % 64)) - 1;
+                *last &= (1u64 << (bitset_end % 64)) - 1;
             }
         }
         let mut supers = Vec::with_capacity(words.len().div_ceil(SUPER_WORDS));
-        let mut count = 0u32;
+        let mut total = 0u32;
         for (at, word) in words.iter().enumerate() {
             if at % SUPER_WORDS == 0 {
-                supers.push(count);
+                supers.push(total);
             }
-            count += word.count_ones();
+            total += word.count_ones();
         }
-        Self {
+        let mut filter = Self {
             words,
             supers,
             num_oids,
-            total: count,
+            total,
             begin: 0,
             end: num_oids,
             below: 0,
-            count,
-        }
+            count: 0,
+        };
+        filter.count = filter.listed_below(num_oids);
+        filter
     }
 
     /// The same list with the iteration range `(begin, end)` (as `SetIterationRange` leaves it:
@@ -618,6 +634,17 @@ impl DeflineList for DeflineSet {
     }
 }
 
+/// The file beside the LMDB file `lmdb` (the path's bytes) whose name has `letters` in place of
+/// the last two letters of the LMDB file's extension (`GetFileNameFromExistingLMDBFile`,
+/// seqdb_lmdb.cpp:763-790): the lookup files `tf`, `to`, `ot` and `os` of [`LmdbEntry`], and
+/// the files of the `-logfile` check (`SeqDb::read_paths`).
+pub(super) fn lmdb_file_beside(lmdb: &[u8], letters: &str) -> Vec<u8> {
+    let mut name = lmdb.to_vec();
+    name.truncate(name.len().saturating_sub(2));
+    name.extend_from_slice(letters.as_bytes());
+    name
+}
+
 /// The volumes of a database that share one LMDB file (`CSeqDBLMDBEntry`).
 pub(super) struct LmdbEntry {
     /// The LMDB file (`.pdb`, `.ndb`).
@@ -636,13 +663,11 @@ pub(super) struct LmdbEntry {
 
 impl LmdbEntry {
     /// The file beside the LMDB file with the last two letters of its extension replaced
-    /// (`GetFileNameFromExistingLMDBFile`, seqdb_lmdb.cpp:763-790): `tf`, `to`, `ot`.
-    /// The name's bytes are the volume's header's (line LIB-B).
+    /// ([`lmdb_file_beside`]): `tf`, `to`, `ot`, `os`. The name's bytes are the volume's
+    /// header's (line LIB-B).
     fn lookup_file(&self, letters: &str) -> PathBuf {
-        let mut name = crate::utils::os_bytes::path_bytes(&self.lmdb).into_owned();
-        name.truncate(name.len().saturating_sub(2));
-        name.extend_from_slice(letters.as_bytes());
-        crate::utils::os_bytes::path_from_bytes(name)
+        let name = crate::utils::os_bytes::path_bytes(&self.lmdb);
+        crate::utils::os_bytes::path_from_bytes(lmdb_file_beside(&name, letters))
     }
 
     /// The name NCBI's messages give the entry: the LMDB file's name without directory and
@@ -1742,7 +1767,7 @@ impl SeqDb {
             }
             entries.push(LmdbEntry {
                 lmdb,
-                oid_start: self.volume_starts[range.start],
+                oid_start: self.volume_ranges[range.start].first(),
                 partial: included != total,
                 num_oids: total as u32,
                 volumes,
@@ -1765,7 +1790,27 @@ impl SeqDb {
     ///
     /// Errors: NCBI's (`SeqDbError::NotFound`): a version 4 database, a positive list that
     /// selects no OID, a missing lookup file; the reader's for damaged lookup files.
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdboidlist.cpp:80-82
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbbitset.hpp:104-114,248-251
+    // `CSeqDBOIDList` allocates `CSeqDB_BitSet` over `0..m_NumOIDs` before resolving any list:
+    // a negative signed total throws `std::bad_alloc` (`<= -8`) or wraps to 0 bytes and crashes
+    // (`-7..-1`, SIGSEGV).
+    fn negative_oid_list_refusal(path: &Path) -> SeqDbError {
+        SeqDbError::Unsupported {
+            path: path.to_path_buf(),
+            message: super::NEGATIVE_OID_LIST_REFUSAL.to_string(),
+        }
+    }
+
+    fn check_signed_oids_for_list(&self) -> Result<(), SeqDbError> {
+        if self.volume_signed_oids() < 0 {
+            return Err(Self::negative_oid_list_refusal(self.volumes[0].base()));
+        }
+        Ok(())
+    }
+
     pub fn restrict_taxids(&mut self, list: &TaxidList) -> Result<Option<Vec<u8>>, SeqDbError> {
+        self.check_signed_oids_for_list()?;
         let (negative, tax_ids) = match list {
             TaxidList::Positive(tax_ids) => (false, tax_ids),
             TaxidList::Negative(tax_ids) => (true, tax_ids),
@@ -1783,10 +1828,8 @@ impl SeqDb {
             }
             warning = Some(text);
         }
-        let num_oids = self.volume_starts[self.volumes.len()];
-        let fill = if negative { u64::MAX } else { 0 };
-        let mut words = vec![fill; (num_oids as usize).div_ceil(64)];
-        for oid in oids {
+        let num_oids = self.num_oids();
+        for &oid in &oids {
             if oid >= num_oids {
                 return Err(SeqDbError::Format {
                     path: entries[0].lmdb.clone(),
@@ -1795,13 +1838,16 @@ impl SeqDb {
                     ),
                 });
             }
-            let (word, bit) = ((oid / 64) as usize, oid % 64);
-            if negative {
-                words[word] &= !(1u64 << bit);
-            } else {
-                words[word] |= 1u64 << bit;
-            }
         }
+        let action = if negative {
+            UserOidAction::NegativeExcluded(oids)
+        } else {
+            let mut words = vec![0u64; (num_oids as usize).div_ceil(64)];
+            for oid in oids {
+                words[(oid / 64) as usize] |= 1u64 << (oid % 64);
+            }
+            UserOidAction::Positive(words)
+        };
         // A positive list is the object that `tax_ids.swap` with `rv_tax_ids` narrows to the found
         // ids; a negative one is a copy (uniform_search.cpp:277-280), so the search's list keeps
         // all.
@@ -1821,7 +1867,7 @@ impl SeqDb {
         } else {
             DeflineRule::Taxids(found)
         };
-        self.apply_filter(Some(words), num_oids, Some(rule), user)?;
+        self.apply_filter(action, num_oids, Some(rule), user)?;
         Ok(warning)
     }
 
@@ -1865,7 +1911,7 @@ impl SeqDb {
             base,
             self.seqtype,
             kind,
-            self.volumes[at].num_oids(),
+            self.volumes[at].ncbi_num_oids(),
         )? {
             Some(isam_num::Opened::Ready(isam)) => Ok(isam),
             Some(isam_num::Opened::Uninitialized) => Err(isam::batch_mode_error()),
@@ -1891,34 +1937,31 @@ impl SeqDb {
     // keep the original file order on `m_NegativeGiList` for archives and search strategies.
     /// Restricts the database to the OIDs of a GI list (`-gilist`, `-negative_gilist`).
     pub fn restrict_gis(&mut self, list: &GiList) -> Result<(), SeqDbError> {
-        let num_oids = self.volume_starts[self.volumes.len()];
+        self.check_signed_oids_for_list()?;
+        let num_oids = self.num_oids();
         let word_count = (num_oids as usize).div_ceil(64);
         if list.negative {
             self.list_gis = list.gis.iter().map(|&gi| i64::from(gi)).collect();
             let mut sorted = self.list_gis.clone();
             sorted.sort_unstable();
             sorted.dedup();
-            let mut out = isam::NegativeOids::new();
-            if !sorted.is_empty() {
+            let action = if sorted.is_empty() {
+                UserOidAction::NegativeExcluded(Vec::new())
+            } else {
+                let mut out = isam::NegativeOids::new();
                 for at in 0..self.volumes.len() {
                     self.numeric_isam(at, isam_num::ListIsam::Gi, "GI")?
                         .negative_scan(
-                            self.volume_starts[at],
-                            self.volume_starts[at + 1],
+                            self.volume_ranges[at].start(),
+                            self.volume_ranges[at].start() + self.volumes[at].ncbi_num_oids(),
                             &sorted,
                             &mut out,
                         )?;
                 }
-            }
-            let mut words = vec![u64::MAX; word_count];
-            let max = out.num_oids().min(num_oids);
-            for oid in 0..num_oids {
-                if oid >= max || !out.get_oid_status(oid) {
-                    words[(oid / 64) as usize] &= !(1u64 << (oid % 64));
-                }
-            }
+                UserOidAction::NegativeScan(out)
+            };
             return self.apply_filter(
-                Some(words),
+                action,
                 num_oids,
                 Some(DeflineRule::NegativeGis(sorted)),
                 super::alias::UserList::None,
@@ -1936,10 +1979,10 @@ impl SeqDb {
         self.list_gis = entries.iter().map(|entry| entry.key).collect();
         if !entries.is_empty() {
             let mut order: Vec<usize> = (0..self.volumes.len()).collect();
-            order.sort_by_key(|&at| std::cmp::Reverse(self.volumes[at].num_oids()));
+            order.sort_by_key(|&at| std::cmp::Reverse(self.volumes[at].ncbi_num_oids()));
             for at in order {
                 self.numeric_isam(at, isam_num::ListIsam::Gi, "GI")?
-                    .ids_to_oids(self.volume_starts[at], &mut entries)?;
+                    .ids_to_oids(self.volume_ranges[at].start(), &mut entries)?;
             }
         }
         let mut words = vec![0u64; word_count];
@@ -1950,7 +1993,7 @@ impl SeqDb {
         }
         let gis = self.list_gis.clone();
         self.apply_filter(
-            Some(words),
+            UserOidAction::Positive(words),
             num_oids,
             Some(DeflineRule::Gis(gis)),
             super::alias::UserList::PositiveGis(&entries),
@@ -1965,7 +2008,8 @@ impl SeqDb {
     // and clear only the resolved OIDs, leaving OIDs without a PIG included.
     /// Restricts the database to the OIDs of an IPG (PIG) list (`-ipglist`, `-negative_ipglist`).
     pub fn restrict_pigs(&mut self, list: &PigList) -> Result<(), SeqDbError> {
-        let num_oids = self.volume_starts[self.volumes.len()];
+        self.check_signed_oids_for_list()?;
+        let num_oids = self.num_oids();
         let word_count = (num_oids as usize).div_ceil(64);
         let mut entries: Vec<isam_num::NumOid> = list
             .pigs
@@ -1980,17 +2024,12 @@ impl SeqDb {
             if !entries.is_empty() {
                 for at in 0..self.volumes.len() {
                     self.numeric_isam(at, isam_num::ListIsam::Pig, "IPG")?
-                        .ids_to_oids(self.volume_starts[at], &mut entries)?;
+                        .ids_to_oids(self.volume_ranges[at].start(), &mut entries)?;
                 }
             }
-            let mut words = vec![u64::MAX; word_count];
-            for oid in entries.iter().filter_map(|entry| entry.oid) {
-                if oid < num_oids {
-                    words[(oid / 64) as usize] &= !(1u64 << (oid % 64));
-                }
-            }
+            let excluded = entries.iter().filter_map(|entry| entry.oid).collect();
             return self.apply_filter(
-                Some(words),
+                UserOidAction::NegativeExcluded(excluded),
                 num_oids,
                 Some(DeflineRule::NegativePigs),
                 super::alias::UserList::None,
@@ -1998,10 +2037,10 @@ impl SeqDb {
         }
         if !entries.is_empty() {
             let mut order: Vec<usize> = (0..self.volumes.len()).collect();
-            order.sort_by_key(|&at| std::cmp::Reverse(self.volumes[at].num_oids()));
+            order.sort_by_key(|&at| std::cmp::Reverse(self.volumes[at].ncbi_num_oids()));
             for at in order {
                 self.numeric_isam(at, isam_num::ListIsam::Pig, "IPG")?
-                    .ids_to_oids(self.volume_starts[at], &mut entries)?;
+                    .ids_to_oids(self.volume_ranges[at].start(), &mut entries)?;
             }
         }
         let mut words = vec![0u64; word_count];
@@ -2011,7 +2050,7 @@ impl SeqDb {
             }
         }
         self.apply_filter(
-            Some(words),
+            UserOidAction::Positive(words),
             num_oids,
             Some(DeflineRule::Pigs),
             super::alias::UserList::PositivePigs,
@@ -2032,7 +2071,7 @@ impl SeqDb {
     // clears every OID of `m_AllBits` (the code above): no OID is searched and each query
     // gets `Filtering resulted in an empty database.` (two or more volumes, or one volume
     // whose every path in the alias files crosses an OID range that cuts it). When `m_AllBits`
-    // is the special all-set (`alias::AliasOids::all_bits_special_set`), the clearing (`ClearBit` below
+    // is the special all-set (`alias::BitSetSpecial::AllSet`), the clearing (`ClearBit` below
     // 24 OIDs, a `memset` from 24; a release build compiles the `_ASSERT` that `m_Special` is
     // `eNone` out) writes into the array its copy left behind, and the set still answers every OID:
     // NCBI searches the whole database
@@ -2059,6 +2098,7 @@ impl SeqDb {
         list: &SeqidList,
         warnings: &mut Vec<ListWarning>,
     ) -> Result<(), SeqDbError> {
+        self.check_signed_oids_for_list()?;
         if !self.is_version5() {
             return self.restrict_seqids_v4(list, warnings);
         }
@@ -2077,18 +2117,17 @@ impl SeqDb {
                 // The emptied list is still the volumes' list (`DeflineRule`): no OID is
                 // excluded by its ids, and its lines without a Seq-id are erased.
                 warnings.push(ListWarning::Posted(EMPTY_LIST_WARNING.to_string()));
-                let num_oids = self.volume_starts[self.volumes.len()];
+                let num_oids = self.num_oids();
                 if list.negative {
-                    let words = vec![u64::MAX; (num_oids as usize).div_ceil(64)];
                     return self.apply_filter(
-                        Some(words),
+                        UserOidAction::NegativeExcluded(Vec::new()),
                         num_oids,
                         Some(DeflineRule::NegativeSeqids(Vec::new())),
                         super::alias::UserList::None,
                     );
                 }
                 return self.apply_filter(
-                    None,
+                    UserOidAction::EmptyPositive,
                     num_oids,
                     Some(DeflineRule::Seqids(Vec::new())),
                     super::alias::UserList::Positive { ids: 0 },
@@ -2105,15 +2144,15 @@ impl SeqDb {
             ids.sort();
             ids
         };
-        let num_oids = self.volume_starts[self.volumes.len()];
-        let words = self.seqid_words_v5(&ids, list.negative, num_oids)?;
+        let num_oids = self.num_oids();
+        let action = self.seqid_action_v5(&ids, list.negative, num_oids)?;
         let user = user_seqids(list, ids.len());
         let rule = if list.negative {
             DeflineRule::NegativeSeqids(ids)
         } else {
             DeflineRule::Seqids(ids)
         };
-        self.apply_filter(Some(words), num_oids, Some(rule), user)
+        self.apply_filter(action, num_oids, Some(rule), user)
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1580-1586
@@ -2211,31 +2250,30 @@ impl SeqDb {
         self.volumes[at.volume].erases_a_line(at.vol_oid)
     }
 
-    /// The bitmap of the OIDs a seqid list keeps in a version 5 database (`ids`: sorted and
-    /// unique, as the lookup wants them).
-    fn seqid_words_v5(
+    /// The OID action of a seqid list in a version 5 database (`ids`: sorted and unique, as the
+    /// lookup wants them).
+    fn seqid_action_v5(
         &self,
         ids: &[Vec<u8>],
         negative: bool,
         num_oids: u32,
-    ) -> Result<Vec<u64>, SeqDbError> {
+    ) -> Result<UserOidAction, SeqDbError> {
         let entries = self.lmdb_entries()?;
-        let word_count = (num_oids as usize).div_ceil(64);
         if negative {
-            let mut words = vec![u64::MAX; word_count];
+            let mut excluded = Vec::new();
             for entry in &entries {
                 for oid in entry.negative_seqids_to_oids(ids)? {
                     if oid >= num_oids {
                         return Err(bad_lookup_oid(&entry.lmdb, oid, num_oids));
                     }
-                    words[(oid / 64) as usize] &= !(1u64 << (oid % 64));
+                    excluded.push(oid);
                 }
             }
-            return Ok(words);
+            return Ok(UserOidAction::NegativeExcluded(excluded));
         }
-        let mut words = vec![0u64; word_count];
+        let mut words = vec![0u64; (num_oids as usize).div_ceil(64)];
         entries_accessions_to_bits(&entries, ids, num_oids, &[], &mut words)?;
-        Ok(words)
+        Ok(UserOidAction::Positive(words))
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbgilistset.cpp:265-301
@@ -2287,34 +2325,35 @@ impl SeqDb {
             }
             isam::StringIsam::open_volume(base, protein)
         };
-        let num_oids = self.volume_starts[self.volumes.len()];
+        let num_oids = self.num_oids();
         let word_count = (num_oids as usize).div_ceil(64);
-        let words = if list.negative {
-            let mut out = isam::NegativeOids::new();
-            for at in 0..self.volumes.len() {
-                string_isam(at)?.negative_scan(
-                    self.volume_starts[at],
-                    self.volume_starts[at + 1],
-                    &mut ids,
-                    &mut out,
-                )?;
-            }
-            let mut words = vec![u64::MAX; word_count];
-            let max = out.num_oids().min(num_oids);
-            for oid in 0..num_oids {
-                if oid >= max || !out.get_oid_status(oid) {
-                    words[(oid / 64) as usize] &= !(1u64 << (oid % 64));
+        let action = if list.negative {
+            if ids.is_empty() {
+                UserOidAction::NegativeExcluded(Vec::new())
+            } else {
+                let mut out = isam::NegativeOids::new();
+                for at in 0..self.volumes.len() {
+                    string_isam(at)?.negative_scan(
+                        self.volume_ranges[at].start(),
+                        self.volume_ranges[at].start() + self.volumes[at].ncbi_num_oids(),
+                        &mut ids,
+                        &mut out,
+                    )?;
                 }
+                UserOidAction::NegativeScan(out)
             }
-            words
         } else {
             let mut entries: Vec<isam::SiOid> =
                 ids.iter().map(|id| isam::SiOid::new(id.clone())).collect();
             let mut sorted = false;
             let mut order: Vec<usize> = (0..self.volumes.len()).collect();
-            order.sort_by_key(|&at| std::cmp::Reverse(self.volumes[at].num_oids()));
+            order.sort_by_key(|&at| std::cmp::Reverse(self.volumes[at].ncbi_num_oids()));
             for at in order {
-                string_isam(at)?.ids_to_oids(self.volume_starts[at], &mut entries, &mut sorted)?;
+                string_isam(at)?.ids_to_oids(
+                    self.volume_ranges[at].start(),
+                    &mut entries,
+                    &mut sorted,
+                )?;
             }
             let mut words = vec![0u64; word_count];
             for oid in entries.iter().filter_map(|entry| entry.oid) {
@@ -2322,7 +2361,7 @@ impl SeqDb {
                     words[(oid / 64) as usize] |= 1u64 << (oid % 64);
                 }
             }
-            words
+            UserOidAction::Positive(words)
         };
         ids.sort();
         let user = user_seqids(list, ids.len());
@@ -2331,7 +2370,172 @@ impl SeqDb {
         } else {
             DeflineRule::Seqids(ids)
         };
-        self.apply_filter(Some(words), num_oids, Some(rule), user)
+        self.apply_filter(action, num_oids, Some(rule), user)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdboidlist.cpp:80-99
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbbitset.cpp:142-191,309-336
+    /// Builds NCBI's `m_AllBits` (`(shape, words)`) from the volume loop of `CSeqDBOIDList::x_Setup`
+    /// when the alias tree has no filters: starts at a normal `CSeqDB_BitSet` over `0..num_oids`
+    /// and unions each volume's all-set `CSeqDB_BitSet` over its signed OID range.
+    fn initial_all_bits(
+        &self,
+        num_oids: u32,
+    ) -> Result<(super::alias::BitSetShape, Vec<u64>), SeqDbError> {
+        use super::alias::{
+            bitset_alloc_bytes, bound, set_bits, BitSetShape, BitSetSpecial, BitSetUnion,
+        };
+        let fill_all_set = |words: &mut Vec<u64>, start: u64, end: u64, word_len: usize| {
+            words.clear();
+            words.resize(word_len, 0);
+            if start < end {
+                set_bits(words, start, end);
+            }
+        };
+        let mut all = BitSetShape::new(0, u64::from(num_oids), BitSetSpecial::None);
+        let mut words = vec![0u64; (num_oids as usize).div_ceil(64)];
+        for (volume, range) in self.volumes.iter().zip(&self.volume_ranges) {
+            let vs = bound(range.start());
+            let ve = bound(range.start() + volume.ncbi_num_oids());
+            let vol = BitSetShape::new(vs, ve, BitSetSpecial::AllSet);
+            match all.union_with(vol) {
+                BitSetUnion::Left => {}
+                BitSetUnion::Right => all = vol,
+                BitSetUnion::Array(new_shape) => {
+                    if bitset_alloc_bytes(new_shape.start, new_shape.end).is_none() {
+                        return Err(Self::negative_oid_list_refusal(volume.base()));
+                    }
+                    let word_len = (new_shape.end as usize).div_ceil(64);
+                    if all.special == BitSetSpecial::AllSet {
+                        fill_all_set(&mut words, all.start, all.end, word_len);
+                    } else if words.len() < word_len {
+                        words.resize(word_len, 0);
+                    }
+                    if vs < ve && ve <= i32::MAX as u64 {
+                        set_bits(&mut words, vs, ve);
+                    }
+                    all = new_shape;
+                }
+            }
+        }
+        if matches!(all.special, BitSetSpecial::AllSet) {
+            let limit = u64::from(all.bitset_end(num_oids));
+            fill_all_set(&mut words, all.start, limit, (limit as usize).div_ceil(64));
+        }
+        Ok((all, words))
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdboidlist.cpp:100-118,294-404
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbbitset.cpp:75-88,193-293
+    /// Applies NCBI's `x_ApplyUserGiList` or `x_ApplyNegativeList` (`action`) to `m_AllBits`
+    /// (`shape`, `words`), refusing only where NCBI's `x_Alloc` or `ClearBit` fails or writes
+    /// outside the allocated `m_Bits` byte buffer.
+    fn apply_user_action(
+        &self,
+        action: UserOidAction,
+        num_oids: u32,
+        shape: &mut super::alias::BitSetShape,
+        words: &mut Vec<u64>,
+    ) -> Result<(), SeqDbError> {
+        use super::alias::{bitset_alloc_bytes, clear_bits, BitSetShape, BitSetSpecial};
+        let refusal = || Self::negative_oid_list_refusal(self.volumes[0].base());
+        match action {
+            UserOidAction::EmptyPositive => {
+                if shape.special != BitSetSpecial::AllSet {
+                    words.fill(0);
+                }
+            }
+            UserOidAction::Positive(mut gi_words) => {
+                let g_bytes = u64::from(num_oids).div_ceil(8);
+                match shape.special {
+                    BitSetSpecial::AllClear => words.fill(0),
+                    BitSetSpecial::AllSet => {
+                        if shape.start > 0 && (shape.start - 1) / 8 >= g_bytes {
+                            return Err(refusal());
+                        }
+                        let limit = u64::from(num_oids);
+                        clear_bits(&mut gi_words, 0, shape.start.min(limit));
+                        if shape.end < limit {
+                            clear_bits(&mut gi_words, shape.end, limit);
+                        }
+                        *words = gi_words;
+                        *shape = BitSetShape::new(0, limit, BitSetSpecial::None);
+                    }
+                    BitSetSpecial::None => {
+                        if shape.start == 0 && shape.bytes() == g_bytes {
+                            for (word, gi) in words
+                                .iter_mut()
+                                .zip(gi_words.iter().copied().chain(std::iter::repeat(0)))
+                            {
+                                *word &= gi;
+                            }
+                        } else {
+                            // `CSeqDB_BitSet::IntersectWith` slow loop (`seqdbbitset.cpp:288-292`):
+                            // `gilist_oids` starts at 0 (`<= shape.start`), so every bit at or
+                            // below its highest set bit stays and every bit above is cleared.
+                            let last = gi_words.iter().rposition(|&word| word != 0).map(|at| {
+                                at as u64 * 64 + 63 - u64::from(gi_words[at].leading_zeros())
+                            });
+                            match last {
+                                Some(last) => {
+                                    clear_bits(
+                                        words,
+                                        last + 1,
+                                        u64::from(shape.bitset_end(num_oids)),
+                                    );
+                                }
+                                None => words.fill(0),
+                            }
+                        }
+                    }
+                }
+            }
+            UserOidAction::NegativeExcluded(_) | UserOidAction::NegativeScan(_) => {
+                let byte_cap = bitset_alloc_bytes(shape.start, shape.end)
+                    .ok_or_else(refusal)?
+                    .saturating_mul(8);
+                if shape.special == BitSetSpecial::AllClear {
+                    words.fill(0);
+                }
+                shape.special = BitSetSpecial::None;
+                if let UserOidAction::NegativeScan(ref out) = action {
+                    let max = out.num_oids();
+                    if max < num_oids {
+                        if u64::from(max) < shape.start {
+                            return Err(refusal());
+                        }
+                        clear_bits(words, u64::from(max), u64::from(shape.bitset_end(num_oids)));
+                    }
+                }
+                let mut clear_all =
+                    |oids: &mut dyn Iterator<Item = u32>| -> Result<(), SeqDbError> {
+                        for oid in oids {
+                            let oid_u64 = u64::from(oid);
+                            if oid_u64 < shape.start || oid_u64 - shape.start >= byte_cap {
+                                return Err(refusal());
+                            }
+                            if oid_u64 < shape.end {
+                                if let Some(slot) = words.get_mut((oid / 64) as usize) {
+                                    *slot &= !(1u64 << (oid % 64));
+                                }
+                            }
+                        }
+                        Ok(())
+                    };
+                match action {
+                    UserOidAction::NegativeExcluded(excluded) => {
+                        clear_all(&mut excluded.into_iter())?;
+                    }
+                    UserOidAction::NegativeScan(out) => {
+                        clear_all(
+                            &mut (0..out.num_oids()).filter(|&oid| !out.get_oid_status(oid)),
+                        )?;
+                    }
+                    UserOidAction::EmptyPositive | UserOidAction::Positive(_) => unreachable!(),
+                }
+            }
+        }
+        Ok(())
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdboidlist.cpp:100-113
@@ -2344,15 +2548,13 @@ impl SeqDb {
     // file of a `-db` (`OidFilter::walk` of a list not set up), and then the constructor's
     // `SetIterationRange` from 0 to 0 sets the range back to every OID, so the search reads every
     // listed OID (line RG D1a-2, survey A M4, M6).
-    /// Makes `words` (bit `oid` set for an OID the list includes; `None` for a positive list
-    /// left without ids, which clears every OID of NCBI's bit set: every OID stays where that set
-    /// is the special all-set, `restrict_seqids`) and the alias files' ranges and lists under the
-    /// search's positive list `user` and rule `rule` (`SeqDb::translate_alias_lists`) the
-    /// database's OID list with the iteration range of every OID: the ordinal ids, NCBI's scanned
-    /// totals and the definition lines `rule` keeps.
+    /// Applies `action` and the alias files' ranges and lists under the search's positive list
+    /// `user` and rule `rule` (`SeqDb::translate_alias_lists`) to form the database's OID list
+    /// with the iteration range of every OID: the ordinal ids, NCBI's scanned totals and the
+    /// definition lines `rule` keeps.
     fn apply_filter(
         &mut self,
-        words: Option<Vec<u64>>,
+        action: UserOidAction,
         num_oids: u32,
         rule: Option<DeflineRule>,
         user: super::alias::UserList<'_>,
@@ -2370,34 +2572,28 @@ impl SeqDb {
         if needs_alias_pass {
             self.translate_alias_lists(user, rule.as_ref());
         }
-        let mut words = words.unwrap_or_else(|| {
-            let kept = if self.all_bits_special_set {
-                u64::MAX
-            } else {
-                0
-            };
-            vec![kept; (num_oids as usize).div_ceil(64)]
-        });
         // The constructor builds the OID list to scan: an alias file's OID list that fails is
         // its error, after the list's own (`CSeqDBGiListSet` resolves the list first).
         self.build_oid_list()?;
-        let range = match &self.filter {
-            Some(alias) => {
-                for (word, kept) in words.iter_mut().zip(&alias.words) {
-                    *word &= kept;
-                }
-                self.alias_range
+        let (mut shape, mut words, range) = match &self.filter {
+            Some(alias) => (self.all_bits_shape, alias.words.clone(), self.alias_range),
+            None => {
+                let (shape, words) = self.initial_all_bits(num_oids)?;
+                (shape, words, (0, num_oids))
             }
-            None => (0, num_oids),
         };
+        self.apply_user_action(action, num_oids, &mut shape, &mut words)?;
         if let Some(rule) = rule.map(Arc::new) {
-            for (volume, &start) in self.volumes.iter_mut().zip(&self.volume_starts) {
-                volume.set_defline_rule(Arc::clone(&rule), start);
+            for (volume, range) in self.volumes.iter_mut().zip(&self.volume_ranges) {
+                volume.set_defline_rule(Arc::clone(&rule), range.start());
             }
         }
         self.list_applied = true;
-        self.constructor_scan(OidFilter::new(words, num_oids).with_range(range))
-            .map(|_| ())
+        let bitset_end = shape.bitset_end(num_oids);
+        self.constructor_scan(
+            OidFilter::new_with_bitset_end(words, num_oids, bitset_end).with_range(range),
+        )
+        .map(|_| ())
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:117-132
@@ -2433,7 +2629,7 @@ impl SeqDb {
         self.counts = super::Counts {
             num_seqs: scan.count as i32,
             total_length: scan.total,
-            max_length: scan.longest,
+            max_length: Some(scan.longest),
             min_length: scan
                 .shortest
                 .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
@@ -2442,7 +2638,6 @@ impl SeqDb {
         // The scan is that of `included_length` when it visited every included OID.
         self.set_included_length((scan.count == filter.count()).then_some(scan.searchable_total));
         self.filter = Some(Box::new(filter));
-        self.update_first_oid_length()?;
         Ok(scan)
     }
 
@@ -2450,17 +2645,18 @@ impl SeqDb {
     /// a test's list on a fixture without the ids or taxids of one (several volumes).
     #[cfg(test)]
     pub(crate) fn x_keep_oids(&mut self, keep: impl Fn(u32) -> bool) {
-        let num_oids = self
-            .volumes
-            .iter()
-            .map(|volume| volume.num_oids())
-            .sum::<u32>();
+        let num_oids = self.num_oids();
         let mut words = vec![0u64; (num_oids as usize).div_ceil(64)];
         for oid in (0..num_oids).filter(|&oid| keep(oid)) {
             words[(oid / 64) as usize] |= 1 << (oid % 64);
         }
-        self.apply_filter(Some(words), num_oids, None, super::alias::UserList::None)
-            .unwrap();
+        self.apply_filter(
+            UserOidAction::Positive(words),
+            num_oids,
+            None,
+            super::alias::UserList::None,
+        )
+        .unwrap();
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:1569-1593
@@ -2492,7 +2688,7 @@ impl SeqDb {
     pub fn exact_totals(&self) -> Result<(u64, u64), SeqDbError> {
         let filter = match &self.filter {
             Some(filter) if self.alias_scanned || self.list_applied => filter,
-            _ => return Ok((self.counts.total_length, self.counts.max_length)),
+            _ => return Ok((self.counts.total_length, self.max_length()?)),
         };
         let mut totals = ScanTotals::default();
         for oid in filter.walk(true).oids(filter) {
@@ -2515,8 +2711,24 @@ impl SeqDb {
     fn scan_walk(&self, list: &OidFilter, walk: OidWalk) -> Result<ScanTotals, SeqDbError> {
         let mut totals = self.scan_totals(list, walk.from, walk.to)?;
         for oid in walk.first.into_iter().chain(walk.last) {
-            totals.add(self.scan_totals(list, oid, oid + 1)?);
+            totals.add(self.scan_one_oid(oid)?);
         }
+        Ok(totals)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:1571-1595
+    /// Scans the single OID `oid` through `locate_oid` (`FindVol`), covering an OID at
+    /// `self.num_oids` when `m_AllBits` expanded past `m_NumOIDs`.
+    fn scan_one_oid(&self, oid: u32) -> Result<ScanTotals, SeqDbError> {
+        let at = self.locate_oid(oid)?;
+        let index = self.volumes[at.volume].index();
+        let seq = index.sequence_offsets(at.vol_oid, at.vol_oid + 1)?;
+        let amb = index.ambiguity_offsets(at.vol_oid, at.vol_oid + 1)?;
+        let mut totals = ScanTotals::default();
+        totals.add_length(match self.seqtype {
+            SeqType::Protein => i64::from(approx_protein_length(&seq, 0)),
+            SeqType::Nucleotide => approx_nucleotide_length(&seq, &amb, 0, at.vol_oid),
+        });
         Ok(totals)
     }
 
@@ -2526,12 +2738,15 @@ impl SeqDb {
     fn scan_totals(&self, list: &OidFilter, from: u32, to: u32) -> Result<ScanTotals, SeqDbError> {
         let mut totals = ScanTotals::default();
         for (at, volume) in self.volumes.iter().enumerate() {
-            let start = self.volume_starts[at];
-            let mut first = from.max(start) - start;
-            let stop = to.min(start + volume.num_oids()).saturating_sub(start);
+            let range = self.volume_ranges[at];
+            if range.is_empty() || from >= range.end() || to <= range.first() {
+                continue;
+            }
+            let mut first = range.local(from.max(range.first()));
+            let stop = range.local(to.min(range.end()));
             while first < stop {
                 let end = stop.min(first.saturating_add(SCAN_WINDOW));
-                if list.listed_below(start + end) == list.listed_below(start + first) {
+                if list.listed_below(range.oid(end)) == list.listed_below(range.oid(first)) {
                     first = end;
                     continue;
                 }
@@ -2540,7 +2755,7 @@ impl SeqDb {
                 let amb = index.ambiguity_offsets(first, end)?;
                 for i in 0..(end - first) as usize {
                     let oid = first + i as u32;
-                    if !list.listed(start + oid) {
+                    if !list.listed(range.oid(oid)) {
                         continue;
                     }
                     totals.add_length(match self.seqtype {
@@ -2586,12 +2801,13 @@ impl SeqDb {
     #[cfg(any(feature = "parallel", test))]
     pub fn x_approx_lengths(&self, mut visit: impl FnMut(u64)) -> Result<(), SeqDbError> {
         for (at, volume) in self.volumes.iter().enumerate() {
-            let start = self.volume_starts[at];
-            let mut first = 0;
-            while first < volume.num_oids() {
-                let end = volume.num_oids().min(first.saturating_add(SCAN_WINDOW));
+            let range = self.volume_ranges[at];
+            let locals = range.locals();
+            let mut first = locals.start;
+            while first < locals.end {
+                let end = locals.end.min(first.saturating_add(SCAN_WINDOW));
                 if let Some(filter) = &self.filter {
-                    if filter.rank(start + end) == filter.rank(start + first) {
+                    if filter.rank(range.oid(end)) == filter.rank(range.oid(first)) {
                         first = end;
                         continue;
                     }
@@ -2604,7 +2820,7 @@ impl SeqDb {
                     if self
                         .filter
                         .as_ref()
-                        .is_some_and(|filter| !filter.contains(start + oid))
+                        .is_some_and(|filter| !filter.contains(range.oid(oid)))
                     {
                         continue;
                     }
@@ -2619,6 +2835,22 @@ impl SeqDb {
         }
         Ok(())
     }
+}
+
+/// What a user list does to `m_AllBits` in `CSeqDBOIDList::x_Setup` (`x_ApplyUserGiList` /
+/// `x_ApplyNegativeList`, `seqdboidlist.cpp:109-114,294-404`).
+enum UserOidAction {
+    /// Positive list emptied after processing (`gis.Empty()`): `x_ClearBitRange` over `0..m_NumOIDs`.
+    EmptyPositive,
+    /// Positive list (`x_ApplyUserGiList`): `gilist_oids` over `0..num_oids` intersected with
+    /// `m_AllBits`.
+    Positive(Vec<u64>),
+    /// Negative list clearing explicit OIDs (`excluded_oids`: `-negative_ipglist`, v5
+    /// `-negative_seqidlist`, v5 `-negative_taxids`).
+    NegativeExcluded(Vec<u32>),
+    /// Negative list built from a full ISAM scan (`CSeqDBNegativeList`: v4 `-negative_seqidlist`,
+    /// `-negative_gilist`).
+    NegativeScan(isam::NegativeOids),
 }
 
 /// What NCBI's `x_ScanTotals` adds up of the OIDs it visits.

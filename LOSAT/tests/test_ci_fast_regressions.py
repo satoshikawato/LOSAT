@@ -196,6 +196,12 @@ class DbSearchFixtureTests(unittest.TestCase):
                 if own is not None:
                     self.assertEqual((r["kind"], near, r["stdout_bytes"]), ("losat-rejection", None, str(own)),
                                      r["row_id"])
+                # A rejection row of outfmt 13 or 14 without `ncbi-near:` has the frozen master and side files
+                # of NCBI's run of its own command (`rejection_files`); one with `ncbi-near:` checks its side
+                # files against its near row (`rejection_side_problems`).
+                if xinclude.wants_files(r) and near is None:
+                    self.assertEqual((own, db_fixtures.ncbi_stderr(r)), (None, False), r["row_id"])
+                    self.assertEqual(xinclude.frozen_files(r, db_fixtures.FROZEN)[2], [], r["row_id"])
                 # A rejection row's frozen stderr is NCBI's up to its exception report (`ncbi-stderr`), or none.
                 err = db_fixtures.FROZEN / f"{r['row_id']}.err"
                 self.assertEqual(db_fixtures.sha256(err.read_bytes()) if err.exists() else "", r["stderr_sha256"], r["row_id"])
@@ -281,6 +287,65 @@ class DbSearchFixtureTests(unittest.TestCase):
         self.assertFalse(db_fixtures.under_valgrind({"covers": "ncbi-near: db.x | expect: valgrind"}))
         self.assertTrue(db_fixtures.valgrind_messages(b"Warning\n==1234== Invalid read of size 1\n"))
         self.assertFalse(db_fixtures.valgrind_messages(b"Warning: [blastx] Query_1: no hits == none\n"))
+
+    def test_mem_marker_is_a_part_of_covers(self):
+        def mem(covers):
+            return db_fixtures.mem_gib({"row_id": "r", "covers": covers})
+        self.assertIsNone(mem("Q-BANK: 1025 overflow banks"))
+        self.assertEqual(mem("Q-BANK: 1025 overflow banks | mem: 7 GiB"), 7)
+        self.assertEqual(mem("a | ncbi-near: db.x | mem: 12 GiB | expect: b"), 12)
+        # Only a part after a ` | `; any other words in that part stop the tool.
+        self.assertIsNone(mem("mem: 7 GiB"))
+        for bad in ("a | mem: 0 GiB", "a | mem: x GiB", "a | mem: 7 GB", "a | mem: 7", "a | mem: -1 GiB",
+                    "a | mem: 7 GiB at most", "a | Mem: 7 GiB", "a | MEM: 7 GiB", "a | mem 7 GiB",
+                    "a | mem:7 GiB", "a | memory: 7 GiB", "a | mem"):
+            with self.assertRaises(SystemExit, msg=bad):
+                mem(bad)
+
+    MEM_ROWS = [{"row_id": row_id, "program": "blastx", "outfmt": "6", "covers": covers} for row_id, covers in [
+        ("a", "a | mem: 7 GiB"), ("b", "b"), ("c", "c | mem: 6 GiB"), ("d", "d | ncbi-stderr")]]
+
+    def test_mem_rows_selects_the_rows_with_a_mem_part_or_the_others(self):
+        def kept(**mem_rows: str) -> list[str]:
+            args = argparse.Namespace(only="", program="blastx", outfmts="", **mem_rows)
+            return [row["row_id"] for row in self.MEM_ROWS if db_fixtures.selected(row, args)]
+
+        self.assertEqual(kept(mem_rows="all"), ["a", "b", "c", "d"])
+        self.assertEqual(kept(mem_rows="skip"), ["b", "d"])
+        self.assertEqual(kept(mem_rows="only"), ["a", "c"])
+        # `freeze` has no --mem-rows: every row.
+        self.assertEqual(kept(), ["a", "b", "c", "d"])
+
+    def test_check_runs_the_rows_with_a_mem_part_after_the_others(self):
+        def order(mem_rows: str) -> list[str]:
+            ran = []
+
+            def check_row(row, losat, threads, env, library):
+                ran.append(row["row_id"])
+                return "same", ""
+            args = argparse.Namespace(losat=Path("no-such-losat"), threads=1, program="", only="", outfmts="",
+                                      mem_rows=mem_rows, out=None, library=False)
+            # The stand-in rows own no N-thread freeze, so the files of the real rows are no stray freezes here.
+            with unittest.mock.patch.object(db_fixtures, "read_manifest", lambda: ({}, self.MEM_ROWS)), \
+                    unittest.mock.patch.object(db_fixtures, "stray_thread_freezes", lambda rows: []), \
+                    unittest.mock.patch.object(db_fixtures, "check_row", check_row), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(db_fixtures.check(args), 0)
+            return ran
+
+        # The others in their order, then the rows with the part in theirs.
+        self.assertEqual(order("all"), ["b", "d", "a", "c"])
+        self.assertEqual(order("skip"), ["b", "d"])
+        self.assertEqual(order("only"), ["a", "c"])
+
+    def test_every_mem_part_parses_and_the_bank_filling_rows_carry_one(self):
+        # Every row's part parses (a bad part stops every runner); the rows whose lookup tables fill 1025 or more
+        # overflow banks (line RG item Q-BANK=B, 5.3 to 7.0 GB) carry `mem: 7 GiB`, and no other row has one.
+        found = {row["row_id"]: db_fixtures.mem_gib(row) for row in db_fixtures.read_manifest()[1]}
+        self.assertEqual({row_id: gib for row_id, gib in found.items() if gib is not None},
+                         {row_id: 7 for row_id in ("db.xs.blastp.qbank.S.6", "db.xs.tblastn.qbank.S.6",
+                                                   "db.xs.blastx.qbank.S.6", "db.xs.blastx.qbank.C.b1.6",
+                                                   "db.xs.blastx.qbank.C.6")})
 
     def test_env_tokens_are_environment_not_arguments(self):
         row = {"extra_args": "BLASTDB=tests/seqdb/taxdb/good BATCH_SIZE=100 -evalue 1e-5 -word_size 3",
@@ -951,7 +1016,8 @@ class ThreadFreezeRuleTests(unittest.TestCase):
 
     def test_a_rejection_row_with_side_files_is_refused_only_where_it_takes_ncbi_stdout(self):
         # `ncbi-stderr` alone (side files from the near row) freezes NCBI's stderr up to its exception report; a
-        # rejection row with NCBI's own stdout and side files is refused.
+        # rejection row with side files and no near row takes them from NCBI's run of its own command
+        # (`rejection_files`), which refuses one with `ncbi-stderr` before any run.
         near = self.row("db.ps.near", outfmt="13")
         report = "pre\nError: NCBI C++ Exception:\n  rest\n"
         self.spec({1: {**self.ONE, "err": report, "rc": 3}})
@@ -962,8 +1028,8 @@ class ThreadFreezeRuleTests(unittest.TestCase):
         self.assertTrue(rejection["stderr_sha256"])
         own = self.row("db.ps.own", kind="losat-rejection", outfmt="13", files="xinclude", rc="3",
                        stdout_bytes="2", covers="x | ncbi-stderr")
-        with self.assertRaisesRegex(SystemExit, "db.ps.own: a rejection row with side files takes them from an "
-                                                "ncbi-near row"):
+        with self.assertRaisesRegex(SystemExit, "db.ps.own: a rejection row with files takes NCBI's files of its "
+                                                "own -db or -subject run"):
             self.freeze(only="db.ps.own")
         self.assertEqual(self.ran(), [])
         self.assertIs(own["stdout_bytes"], "2")
@@ -1586,6 +1652,26 @@ class OutputFormatSelectionTests(unittest.TestCase):
             self.assertEqual(run.returncode, 0, (name, run.stderr))
             self.assertRegex(run.stdout.splitlines()[-1], r"^# (fixtures=0 differing=\[\]|rows=0 differing=0 )", name)
 
+    def test_the_wasi_section_runs_every_rpstblastn_xml_and_json_row(self):
+        import check_wasm_threading as wasm
+
+        formats = wasm.BLASTX_PRESCAN_FORMATS.split(",")
+        args = argparse.Namespace(only="", program="rpstblastn", outfmts=wasm.BLASTX_PRESCAN_FORMATS)
+        every = [row for row in db_fixtures.read_manifest()[1] if row["program"] == "rpstblastn"]
+        selected = [row for row in every if db_fixtures.selected(row, args)]
+        self.assertEqual(sorted({db_fixtures.format_number(row) for row in selected}, key=int), formats)
+        self.assertEqual(selected, [row for row in every if db_fixtures.format_number(row) in formats])
+        selected_ids = {row["row_id"] for row in selected}
+        for row_id in ("db.rpstbn.of5.stdin", "db.rpstbn.of5.stdinfile",
+                       "db.kb7e.rpstbn.empty.5", "db.kb7e.rpstbn.empty.15", "db.kb7e.rpstbn.empty.16",
+                       "db.kb7e.rpstbn.pipe.15", "db.kb7e.rpstbn.pipe.16",
+                       "db.kb7e.rpstbn.file.15", "db.kb7e.rpstbn.file.16"):
+            self.assertIn(row_id, selected_ids)
+        for name, checker, _ in wasm.rpstblastn_stdin_checkers(Path("no-such-losat")):
+            run = subprocess.run([sys.executable, *checker, "--only", "no-such-row"], capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, (name, run.stderr))
+            self.assertRegex(run.stdout.splitlines()[-1], r"^# rows=0 differing=0 ", name)
+
 
 class StartupTraceNoticeTests(unittest.TestCase):
     """`check_startup_trace_notice` against stub executables standing in for `losat`."""
@@ -1708,6 +1794,80 @@ class RunTasksTests(unittest.TestCase):
     def test_the_default_jobs_are_the_cpus_this_process_may_use(self):
         expected = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 4
         self.assertEqual(fast.default_jobs(), expected)
+
+
+class MemRowTaskTests(unittest.TestCase):
+    """The `-db` rows with a `mem: N GiB` part (db_search_fixtures.py `mem_gib`): the fixture phase leaves them
+    out, and `main` checks them after it, one check at a time (`mem_row_tasks`)."""
+
+    PROGRAMS = {row["program"] for row in db_fixtures.read_manifest()[1] if db_fixtures.mem_gib(row) is not None}
+
+    @staticmethod
+    def option(task: fast.Task, name: str) -> str:
+        return task.argv[task.argv.index(name) + 1]
+
+    def test_the_fixture_phase_skips_the_mem_rows(self):
+        tasks = [task for task in fast.fixture_tasks(Path("/x/losat"), set(fast.PROGRAMS), Path("/x/out"),
+                                                     Path("/x/library"))
+                 if task.name.startswith("db ")]
+        self.assertEqual(len(tasks), 3 * len(fast.DB_SEARCH_PROGRAMS))
+        for task in tasks:
+            self.assertEqual(self.option(task, "--mem-rows"), "skip", task.name)
+            self.assertFalse(self.option(task, "--out").endswith("-mem.tsv"), task.name)
+
+    def test_mem_row_tasks_check_the_programs_with_such_rows_at_1_and_4_threads_and_through_the_library(self):
+        self.assertEqual(self.PROGRAMS, {"blastp", "tblastn", "blastx"})
+        tasks = fast.mem_row_tasks(Path("/x/losat"), set(fast.PROGRAMS), Path("/x/out"), Path("/x/library"))
+        self.assertEqual([task.name for task in tasks],
+                         [f"db {program} {mode}-mem" for program in ("blastp", "tblastn", "blastx")
+                          for mode in ("n1", "n4", "library")])
+        for task in tasks:
+            self.assertEqual(self.option(task, "--mem-rows"), "only", task.name)
+            self.assertTrue(self.option(task, "--out").endswith("-mem.tsv"), task.name)
+            library = task.name.endswith("library-mem")
+            self.assertEqual(self.option(task, "--losat"), "/x/library" if library else "/x/losat", task.name)
+            self.assertEqual("--library" in task.argv, library, task.name)
+            if not library:
+                self.assertEqual(self.option(task, "--threads"), task.name.split()[2][1], task.name)
+        # Without the library example, n1 and n4; programs without such rows, none.
+        self.assertEqual([task.name for task in fast.mem_row_tasks(Path("/x/losat"), {"blastx", "blastn"},
+                                                                    Path("/x/out"), None)],
+                         ["db blastx n1-mem", "db blastx n4-mem"])
+        self.assertEqual(fast.mem_row_tasks(Path("/x/losat"), {"blastn", "tblastx", "psiblast"}, Path("/x/out"),
+                                            Path("/x/library")), [])
+
+    def test_main_runs_the_mem_rows_after_the_fixture_phase_one_at_a_time(self):
+        calls = []
+
+        def run_tasks(tasks, jobs):
+            calls.append(([task.name for task in tasks], jobs))
+            # The mem phase's `threads-skip` rows join the fixture phase's in summary.json.
+            skipped = {task.name: ["db.mem"] for task in tasks if task.name == "db blastx n4-mem"}
+            return [], {task.name: 1.0 for task in tasks}, skipped
+        with tempfile.TemporaryDirectory() as tmp:
+            losat, out = Path(tmp) / "losat", Path(tmp) / "out"
+            losat.write_bytes(b"stand-in")
+            argv = ["ci_fast_regressions.py", "--losat", str(losat), "--out", str(out), "--programs", "blastx",
+                    "--jobs", "4", "--library-example", str(losat)]
+            with unittest.mock.patch.object(sys, "argv", argv), \
+                    unittest.mock.patch.object(fast, "stage_lexical_fixtures", lambda: None), \
+                    unittest.mock.patch.object(fast.capture_outputs, "all_cases", lambda programs: []), \
+                    unittest.mock.patch.object(fast, "run_capture", lambda cases, losat, out, jobs: []), \
+                    unittest.mock.patch.object(fast, "check_rows", lambda *args: ([], [])), \
+                    unittest.mock.patch.object(fast, "check_startup_trace_notice", lambda losat: []), \
+                    unittest.mock.patch.object(fast, "run_tasks", run_tasks), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(fast.main(), 0)
+            summary = json.loads((out / "summary.json").read_text())
+        self.assertEqual(len(calls), 2)
+        (fixture_names, fixture_jobs), (mem_names, mem_jobs) = calls
+        self.assertEqual(fixture_jobs, 4)
+        self.assertIn("db blastx n1", fixture_names)
+        self.assertFalse([name for name in fixture_names if name.endswith("-mem")])
+        self.assertEqual((mem_names, mem_jobs), (["db blastx n1-mem", "db blastx n4-mem", "db blastx library-mem"], 1))
+        self.assertIn("mem_row_seconds", summary)
+        self.assertEqual(summary["task_seconds"]["db blastx library-mem"], 1.0)
+        self.assertEqual(summary["threads_skipped"], {"db blastx n4-mem": ["db.mem"]})
 
 
 class DbSearchTaskTests(unittest.TestCase):

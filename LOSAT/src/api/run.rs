@@ -106,6 +106,11 @@ pub struct HspRecord {
     /// `# Iteration: N`); 1 in a search without rounds. The HSPs of each round of a query follow
     /// those of the round before, each round's in the order of its own hit list.
     pub round: u32,
+    /// psiblast's PHI-BLAST round (`Inputs::phi_pattern`): the pattern occurrence in the query
+    /// whose result holds the HSP (1-based, NCBI's `Significant alignments for pattern occurrence
+    /// N`); each occurrence's HSPs follow those of the occurrence before, as the reports write
+    /// them. `None` in every other search and round.
+    pub occurrence: Option<u32>,
     /// The query's id (`qaccver`): the first word of its title, its generated `Query_N` without a
     /// title, and with `-parse_deflines` the accession and version of its id; the bytes of the
     /// reports, also those that are not UTF-8 ([`Id`]). Cloning is cheap; it does not copy the
@@ -283,6 +288,10 @@ pub struct Outcome {
 pub(super) struct CountingWriter {
     pub(super) bytes: Vec<u8>,
     pub(super) position: Arc<AtomicUsize>,
+    /// Where `bytes` holds texts that NCBI inserts into `cerr` itself
+    /// (`ostream::writing_cerr`), in order: a run's gathered messages keep them apart from its
+    /// posts (`RunLog::route`).
+    cerr: Vec<Range<usize>>,
 }
 
 impl CountingWriter {
@@ -290,12 +299,33 @@ impl CountingWriter {
         Self {
             bytes: Vec::new(),
             position: Arc::new(AtomicUsize::new(0)),
+            cerr: Vec::new(),
         }
+    }
+
+    /// The bytes from `start` on, and where their `cerr` texts are (`cerr`, counted from `start`).
+    pub(super) fn since(mut self, start: usize) -> (Vec<u8>, Vec<Range<usize>>) {
+        let start = start.min(self.bytes.len());
+        self.bytes.drain(..start);
+        let cerr = self
+            .cerr
+            .into_iter()
+            .filter(|range| range.end > start)
+            .map(|range| range.start.max(start) - start..range.end - start)
+            .collect();
+        (self.bytes, cerr)
     }
 }
 
 impl Write for CountingWriter {
     fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        let at = self.bytes.len();
+        if crate::report::ostream::writing_cerr() && !data.is_empty() {
+            match self.cerr.last_mut() {
+                Some(last) if last.end == at => last.end += data.len(),
+                _ => self.cerr.push(at..at + data.len()),
+            }
+        }
         self.bytes.extend_from_slice(data);
         self.position.fetch_add(data.len(), Ordering::SeqCst);
         Ok(data.len())
@@ -450,6 +480,10 @@ impl FormatObserver for RangeRecorder {
 
     fn pssm_query(&mut self, query: &FastaRecord) {
         self.parts.pssm_query(query);
+    }
+
+    fn phi_occurrences(&mut self, occurrences: Vec<u32>) {
+        self.parts.phi_occurrences(occurrences);
     }
 }
 
@@ -849,7 +883,6 @@ fn psiblast_args(
             format.side_out(args.out.as_deref()),
             false,
             crate::algorithm::blastp::args::BlastpApp::Psiblast,
-            false,
         )?;
     }
     args.into_blastp_args()
@@ -1247,6 +1280,7 @@ pub(super) fn records(
                 s_idx: subject_index,
                 rank: this_rank,
                 round: 1,
+                occurrence: None,
                 query_id: shared_id(&mut query_ids, q_idx, || {
                     inputs.query[q_idx].shown_id().to_vec()
                 }),

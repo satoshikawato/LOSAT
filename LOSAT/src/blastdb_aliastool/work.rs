@@ -147,13 +147,17 @@ fn gi_ids(bytes: &[u8]) -> Vec<i64> {
         .collect()
 }
 
-// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdb_aliastool.cpp:343-382
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdb_aliastool.cpp:343-384
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdb_aliastool.cpp:446-450
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdb_aliastool.cpp:644-648
 // The output (`CNcbiOfstream` in binary mode, whose failure is not reported) is made, or emptied,
 // after the input is opened and before it is read: an output that is the input leaves nothing to
-// read. `ConvertGiFile` writes the list into the stream and then posts its count, and the stream
-// closes at the end of the caller's scope, after the post: the post that meets a closed pipe ends
-// NCBI's process with the bytes its file buffer still holds unwritten (an empty file for a list
-// of fewer than 8,192 bytes; NCBI BLAST+ 2.17.0, line RG item T8c round 3).
+// read. `ConvertGiFile` writes the list into the stream a word at a time and then posts its
+// count, and the stream closes at the end of the caller's scope, after the post: the bytes that
+// the stream's buffer still holds reach the file after the line (over its start where `-logfile`
+// names the list), and the post that meets a closed pipe ends NCBI's process with them unwritten
+// (an empty file for a list of fewer than 8,192 bytes; NCBI BLAST+ 2.17.0, line RG item T8c
+// round 3).
 /// `ConvertGiFile` of the opened input `input` into the binary GI list file `output`: the stream,
 /// still open (its caller posts the count, then drops it), and the number of GIs.
 fn convert_gi_list(mut input: impl Read, output: &Path) -> (OfStream, usize) {
@@ -212,29 +216,45 @@ fn split_names(text: &[u8]) -> Vec<&[u8]> {
     text.split(|&byte| byte == b' ').collect()
 }
 
-// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdb_aliastool.cpp:548-570
-// The file's lines are read by `getline` and their white space is cut (`NStr::TruncateSpaces`).
-/// `x_GetDbsToAggregate`: the names of `dbs` split at spaces, else the non-empty lines of the
-/// file `file`, as bytes.
+/// `x_GetDbsToAggregate` of the arguments `dbs` and `file` ([`aggregate_names`]).
 fn names_to_aggregate(
     args: &Args,
     dbs: &str,
     file: &str,
     stdin: &mut Cin<'_>,
 ) -> Result<Vec<Vec<u8>>, Failure> {
-    if let Some(names) = args.bytes(dbs) {
-        return Ok(split_names(&names)
-            .into_iter()
-            .map(<[u8]>::to_vec)
-            .collect());
+    aggregate_names(args.bytes(dbs).as_deref(), || input_file(args, file, stdin))
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdb_aliastool.cpp:548-570
+/// `x_GetDbsToAggregate`: the names of the value `dbs` (`None`: not given) split at spaces, else
+/// the names of the list file whose bytes `list` reads ([`list_file_names`]), as bytes. Also the
+/// databases of the new alias file that the `-logfile` check reads (`report::log_inputs`).
+pub(crate) fn aggregate_names<E>(
+    dbs: Option<&[u8]>,
+    list: impl FnOnce() -> Result<Vec<u8>, E>,
+) -> Result<Vec<Vec<u8>>, E> {
+    if let Some(names) = dbs {
+        return Ok(split_names(names).into_iter().map(<[u8]>::to_vec).collect());
     }
-    let bytes = input_file(args, file, stdin)?;
-    Ok(bytes
+    let bytes = list()?;
+    Ok(list_file_names(&bytes)
+        .into_iter()
+        .map(<[u8]>::to_vec)
+        .collect())
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdb_aliastool.cpp:556-564
+// The lines are read by `getline` and their white space is cut (`NStr::TruncateSpaces`); a line
+// that is then empty is skipped, and every other line is a name (no comment lines).
+/// The names in the bytes `bytes` of a `-dblist_file` or `-vdblist_file`: its lines that are not
+/// empty once their white space is cut.
+fn list_file_names(bytes: &[u8]) -> Vec<&[u8]> {
+    bytes
         .split(|&byte| byte == b'\n')
         .map(truncate_spaces)
         .filter(|line| !line.is_empty())
-        .map(<[u8]>::to_vec)
-        .collect())
+        .collect()
 }
 
 /// Whether the argument `name` has a value (`HasValue`, also the `bool` of `args[name]`).
@@ -245,7 +265,9 @@ fn has(args: &Args, name: &str) -> bool {
 // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdb_aliastool.cpp:386-517
 // The text GI list given to `-gilist` is converted first to `<out>.<p|n>.gil`, which the alias
 // file names (`ConvertGiFile` with the names: its log line names both files). A `-dblist` is
-// opened by the reader before the alias file is made (`CSeqDBExpert`), a `-dblist_file` is not.
+// opened by the reader before the alias file is made (`CSeqDBExpert`); the databases of a
+// `-dblist_file` are opened only after it is made, when the reader opens the new alias file for
+// its counts (`alias_file::create_alias_file`).
 // `-seqidlist`, `-taxidlist` and `-oid_masks` are ignored with `-dblist` or `-dblist_file`.
 /// `CreateAliasFile`: the alias file that the arguments name, then the VDB names.
 fn create_alias_file(
@@ -254,107 +276,47 @@ fn create_alias_file(
     stdin: &mut Cin<'_>,
     diag: &mut Diag,
 ) -> Result<(), Failure> {
-    let has_list = ["gilist", "seqidlist", "taxidlist", "oid_masks"]
-        .iter()
-        .any(|&name| has(args, name));
-    if has(args, "db") && !has_list {
-        return Err(Failure::Input(
-            "Either gilist, seqid_list, taxidlist or oid_masks must be specified if database name \
-             is used",
-        ));
-    }
-    let title: Vec<u8> = match args.bytes("title") {
-        Some(title) => title.into_owned(),
-        None => match args.bytes("db") {
-            Some(db) => {
-                let limit: Cow<'_, [u8]> = if let Some(list) = args.bytes("gilist") {
-                    list
-                } else if let Some(list) = args.bytes("seqidlist") {
-                    list
-                } else if let Some(list) = args.bytes("taxidlist") {
-                    list
-                } else if args.integer("oid_masks").is_some_and(exclude_model) {
-                    Cow::Borrowed(b"exclude model oid masks")
-                } else {
-                    Cow::Borrowed(b"")
-                };
-                [path_base_name(&db), b" limited by ", &*limit].concat()
-            }
-            None => Vec::new(),
-        },
-    };
+    let options = AliasOptions::of_args(args);
+    options.require_list()?;
     let seqtype = seq_type(args)?;
     let out = args.bytes("out").unwrap_or_default();
-    let mut gilist = args.bytes("gilist").unwrap_or_default().into_owned();
-    if !gilist.is_empty() {
-        if !path_of_bytes(&gilist).is_file() {
-            return Err(Failure::SeqDb([gilist.as_slice(), b" not found"].concat()));
-        }
-        // NCBI maps the file with `CMemoryFile` outside the reader (`SeqDB_IsBinaryGiList`), whose
-        // exception reaches the application as it is.
-        let bytes = std::fs::read(path_of_bytes(&gilist)).map_err(|source| {
-            let error = SeqDbError::Open {
-                path: path_from_bytes(gilist.as_slice()),
-                source,
-            };
-            match error.memory_file_exception() {
-                Some(exception) => Failure::Exception(exception),
-                None => Failure::Reader(error),
-            }
-        })?;
-        let binary =
-            id_list::is_binary_gi_list(&bytes).map_err(|text| Failure::SeqDb(text.into_bytes()))?;
-        if !binary {
-            let mol_type = args.as_string("dbtype")?.bytes().next().unwrap_or(b'p');
-            let gil = [&*out, b".", &[mol_type], b".gil"].concat();
-            let ifname = std::mem::replace(&mut gilist, gil);
-            // An input that does not open reads as empty (`ifstream`).
-            let input = files::open_text_file(path_of_bytes(&ifname).as_os_str())
-                .unwrap_or_else(|_| Box::new(std::io::empty()));
-            let (file, count) = convert_gi_list(input, &path_of_bytes(&gilist));
-            let converted = format!("Converted {count} GIs from ");
-            let line = [
-                converted.as_bytes(),
-                ifname.as_slice(),
-                b" to binary format in ",
-                gilist.as_slice(),
-            ];
-            diag.post_bytes(&line.concat());
-            drop(file);
-            if diag.closed() {
-                return Ok(());
-            }
+    let AliasPlan {
+        gi_text,
+        title,
+        mode,
+    } = alias_plan(&options, &out, seqtype)?;
+    if let Some((ifname, gilist)) = gi_text {
+        // An input that does not open reads as empty (`ifstream`).
+        let input = files::open_text_file(path_of_bytes(&ifname).as_os_str())
+            .unwrap_or_else(|_| Box::new(std::io::empty()));
+        let (file, count) = convert_gi_list(input, &path_of_bytes(&gilist));
+        let converted = format!("Converted {count} GIs from ");
+        let line = [
+            converted.as_bytes(),
+            ifname.as_slice(),
+            b" to binary format in ",
+            gilist.as_slice(),
+        ];
+        diag.post_bytes(&line.concat());
+        drop(file);
+        if diag.closed() {
+            return Ok(());
         }
     }
+    // Each `CSeqDB` writes the lines of the alias files' id lists it reads as it builds its OID
+    // list (`SeqDb::open_in_cerr`), before the log line or the error that follows.
     if let Some(dblist) = args.bytes("dblist") {
-        SeqDb::open_in(&dblist, seqtype, &search_path(settings)).map_err(Failure::Reader)?;
+        let mut cerr = Vec::new();
+        let opened = SeqDb::open_in_cerr(&dblist, seqtype, &search_path(settings), &mut cerr);
+        diag.cerr_lines(cerr);
+        opened.map_err(Failure::Reader)?;
     }
-    let created = if has(args, "dblist") || has(args, "dblist_file") {
-        let databases = names_to_aggregate(args, "dblist", "dblist_file", stdin)?;
-        let databases: Vec<&[u8]> = databases.iter().map(Vec::as_slice).collect();
-        Some(alias_file::create_alias_file(
-            &out,
-            &databases,
-            seqtype,
-            &gilist,
-            &title,
-            FilterType::GiList,
-            &search_path(settings),
-        )?)
-    } else if let Some(num_volumes) = args.integer("num_volumes") {
-        Some(alias_file::create_volumes_alias_file(
-            &out,
-            u32::try_from(num_volumes).unwrap_or_default(),
-            seqtype,
-            &title,
-            &search_path(settings),
-        )?)
-    } else if let Some(db) = args.bytes("db") {
-        list_alias_file(args, &db, &out, seqtype, &gilist, &title, settings)?
-    } else {
-        None
-    };
-    if let Some(line) = created {
+    let mut cerr = Vec::new();
+    let created = create_alias_from_mode(
+        mode, args, settings, stdin, seqtype, &out, &title, &mut cerr,
+    );
+    diag.cerr_lines(cerr);
+    if let Some(line) = created? {
         diag.post_bytes(&line);
         if diag.closed() {
             return Ok(());
@@ -377,49 +339,291 @@ fn create_alias_file(
     Ok(())
 }
 
+/// The alias file of `mode` (`-dblist`, `-dblist_file`, `-num_volumes` or `-db`); `Ok(Some)` is
+/// the log line, the lines of the reader's opens go to `cerr`.
+fn create_alias_from_mode(
+    mode: AliasMode,
+    args: &Args,
+    settings: &ApplicationSettings,
+    stdin: &mut Cin<'_>,
+    seqtype: SeqType,
+    out: &[u8],
+    title: &[u8],
+    cerr: &mut Vec<Vec<u8>>,
+) -> Result<Option<Vec<u8>>, Failure> {
+    Ok(match mode {
+        AliasMode::Names {
+            names,
+            list,
+            filter,
+        } => {
+            let names = match names {
+                Some(names) => names,
+                None => names_to_aggregate(args, "dblist", "dblist_file", stdin)?,
+            };
+            let names: Vec<&[u8]> = names.iter().map(Vec::as_slice).collect();
+            Some(alias_file::create_alias_file(
+                out,
+                &names,
+                seqtype,
+                &list,
+                title,
+                filter,
+                &search_path(settings),
+                cerr,
+            )?)
+        }
+        AliasMode::Volumes(num_volumes) => Some(alias_file::create_volumes_alias_file(
+            out,
+            u32::try_from(num_volumes).unwrap_or_default(),
+            seqtype,
+            title,
+            &search_path(settings),
+            cerr,
+        )?),
+        AliasMode::OidMasks { db, mask } => {
+            alias_file::create_oid_mask_db(
+                &db,
+                out,
+                seqtype,
+                mask,
+                title,
+                &search_path(settings),
+                cerr,
+            )?;
+            None
+        }
+        AliasMode::None => None,
+    })
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdb_aliastool.cpp:440-445
+// The letter is the first of `-dbtype`, whose only values are `prot` and `nucl`.
+/// The binary GI list `<out>.p.gil` (`<out>.n.gil` for a nucleotide database, `seqtype`) that a
+/// text `-gilist` is converted to, which the alias file names.
+fn converted_gi_list(out: &[u8], seqtype: SeqType) -> Vec<u8> {
+    let letter = match seqtype {
+        SeqType::Protein => b'p',
+        SeqType::Nucleotide => b'n',
+    };
+    [out, b".", &[letter], b".gil"].concat()
+}
+
 /// Whether `-oid_masks` names the exclude-model masks (`fExcludeModel` of NCBI's `int`).
 fn exclude_model(mask: i32) -> bool {
     (mask as u64) & crate::seqdb::oid_mask::EXCLUDE_MODEL != 0
 }
 
-// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdb_aliastool.cpp:461-500
-// `-db` is split at spaces as `-dblist` is (the overload of `CWriteDB_CreateAliasFile` with a
-// name, writedb.cpp:330-340). A `-seqidlist` or `-taxidlist` file must exist; the OID mask
-// database writes no log line.
-/// The alias file of `-db` and its list or OID masks; `Ok(Some)` is the log line.
-fn list_alias_file(
-    args: &Args,
-    db: &[u8],
+/// The options of blastdb_aliastool that choose the alias file that its run makes and opens
+/// ([`alias_plan`]): their values as the run reads them ([`AliasOptions::of_args`]), also those
+/// of the command line that the `-logfile` check reads (`report::log_inputs`). `None`: not given.
+#[derive(Debug, Default)]
+pub(crate) struct AliasOptions {
+    pub(crate) db: Option<Vec<u8>>,
+    pub(crate) dblist: Option<Vec<u8>>,
+    pub(crate) dblist_file: bool,
+    pub(crate) gilist: Option<Vec<u8>>,
+    pub(crate) seqidlist: Option<Vec<u8>>,
+    pub(crate) taxidlist: Option<Vec<u8>>,
+    pub(crate) oid_masks: Option<i32>,
+    pub(crate) num_volumes: Option<i32>,
+    pub(crate) title: Option<Vec<u8>>,
+    /// One of `-seqid_file_info`, `-seqid_file_in` and `-gi_file_in`, whose operations come
+    /// before `CreateAliasFile` (`run`).
+    pub(crate) converts: bool,
+}
+
+impl AliasOptions {
+    /// The options of the run's arguments `args`.
+    fn of_args(args: &Args) -> Self {
+        let bytes = |name: &str| args.bytes(name).map(Cow::into_owned);
+        Self {
+            db: bytes("db"),
+            dblist: bytes("dblist"),
+            dblist_file: has(args, "dblist_file"),
+            gilist: bytes("gilist"),
+            seqidlist: bytes("seqidlist"),
+            taxidlist: bytes("taxidlist"),
+            oid_masks: args.integer("oid_masks"),
+            num_volumes: args.integer("num_volumes"),
+            title: bytes("title"),
+            converts: ["seqid_file_info", "seqid_file_in", "gi_file_in"]
+                .iter()
+                .any(|&name| args.given(name)),
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdb_aliastool.cpp:396-402
+    /// The run's stop when `-db` is given without a list or OID masks, before it reads anything.
+    fn require_list(&self) -> Result<(), Failure> {
+        let has_list = self.gilist.is_some()
+            || self.seqidlist.is_some()
+            || self.taxidlist.is_some()
+            || self.oid_masks.is_some();
+        if self.db.is_some() && !has_list {
+            return Err(Failure::Input(
+                "Either gilist, seqid_list, taxidlist or oid_masks must be specified if database \
+                 name is used",
+            ));
+        }
+        Ok(())
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdb_aliastool.cpp:404-426
+    /// The title of the alias file: `-title`, else for `-db` its base name `limited by` its list.
+    fn title(&self) -> Vec<u8> {
+        if let Some(title) = &self.title {
+            return title.clone();
+        }
+        let Some(db) = &self.db else {
+            return Vec::new();
+        };
+        let limit: &[u8] = if let Some(list) = &self.gilist {
+            list
+        } else if let Some(list) = &self.seqidlist {
+            list
+        } else if let Some(list) = &self.taxidlist {
+            list
+        } else if self.oid_masks.is_some_and(exclude_model) {
+            b"exclude model oid masks"
+        } else {
+            b""
+        };
+        [path_base_name(db), b" limited by ", limit].concat()
+    }
+}
+
+/// The alias file that the run makes ([`alias_plan`]).
+pub(crate) struct AliasPlan {
+    /// The text GI list of `-gilist` and the binary list that the run converts it to first.
+    gi_text: Option<(Vec<u8>, Vec<u8>)>,
+    /// Its title ([`AliasOptions::title`]).
+    pub(crate) title: Vec<u8>,
+    pub(crate) mode: AliasMode,
+}
+
+/// How the run makes its alias file ([`alias_plan`]).
+#[derive(Debug)]
+pub(crate) enum AliasMode {
+    /// `alias_file::create_alias_file`, which writes the alias file and then opens it: the
+    /// databases that it names (`-dblist`, or `-db` split at spaces; `None`: the names of the
+    /// list file of `-dblist_file`, read then), and the list `list` under the key of `filter`
+    /// (empty: none).
+    Names {
+        names: Option<Vec<Vec<u8>>>,
+        list: Vec<u8>,
+        filter: FilterType,
+    },
+    /// `alias_file::create_volumes_alias_file` of `-num_volumes`, which opens the volumes before
+    /// it writes the alias file.
+    Volumes(i32),
+    /// `alias_file::create_oid_mask_db` of `-db` and `-oid_masks`.
+    OidMasks { db: Vec<u8>, mask: i32 },
+    /// No alias file.
+    None,
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdb_aliastool.cpp:433-500
+// A `-gilist` must be a regular file (`CFile::Exists`); NCBI maps it with `CMemoryFile` outside
+// the reader (`SeqDB_IsBinaryGiList`), whose exception reaches the application as it is, and a
+// text list is converted to `<out>.p.gil` or `<out>.n.gil`, which the alias file names. Then the
+// mode: `-dblist` or `-dblist_file`, else `-num_volumes`, else `-db` with `-gilist`, else
+// `-seqidlist` (a file that must exist), else `-taxidlist` (the same), else `-oid_masks`. `-db` is
+// split at spaces as `-dblist` is (the overload of `CWriteDB_CreateAliasFile` with a name,
+// writedb.cpp:330-340); `-seqidlist`, `-taxidlist` and `-oid_masks` are ignored with `-dblist`,
+// `-dblist_file` or `-num_volumes`.
+/// The one reader of what `CreateAliasFile` makes of `options` for the alias file `out` of
+/// `seqtype`, for the run and for the `-logfile` check ([`alias_mode`]): `Err` where the run stops
+/// before it writes or opens anything (a `-gilist` that is not a regular file or not a GI list, a
+/// `-seqidlist` or `-taxidlist` that is not a regular file).
+fn alias_plan(options: &AliasOptions, out: &[u8], seqtype: SeqType) -> Result<AliasPlan, Failure> {
+    let mut gilist = options.gilist.clone().unwrap_or_default();
+    let mut gi_text = None;
+    if !gilist.is_empty() {
+        if !path_of_bytes(&gilist).is_file() {
+            return Err(Failure::SeqDb([gilist.as_slice(), b" not found"].concat()));
+        }
+        let bytes = std::fs::read(path_of_bytes(&gilist)).map_err(|source| {
+            let error = SeqDbError::Open {
+                path: path_from_bytes(gilist.as_slice()),
+                source,
+            };
+            match error.memory_file_exception() {
+                Some(exception) => Failure::Exception(exception),
+                None => Failure::Reader(error),
+            }
+        })?;
+        let binary =
+            id_list::is_binary_gi_list(&bytes).map_err(|text| Failure::SeqDb(text.into_bytes()))?;
+        if !binary {
+            let gil = converted_gi_list(out, seqtype);
+            gi_text = Some((std::mem::replace(&mut gilist, gil.clone()), gil));
+        }
+    }
+    let names = |text: &[u8]| -> Vec<Vec<u8>> {
+        split_names(text).into_iter().map(<[u8]>::to_vec).collect()
+    };
+    let mode = if options.dblist.is_some() || options.dblist_file {
+        AliasMode::Names {
+            names: options.dblist.as_deref().map(names),
+            list: gilist,
+            filter: FilterType::GiList,
+        }
+    } else if let Some(num_volumes) = options.num_volumes {
+        AliasMode::Volumes(num_volumes)
+    } else if let Some(db) = &options.db {
+        let (list, filter) = if options.gilist.is_some() {
+            (gilist, FilterType::GiList)
+        } else if let Some(list) = &options.seqidlist {
+            (list.clone(), FilterType::SeqIdList)
+        } else if let Some(list) = &options.taxidlist {
+            (list.clone(), FilterType::TaxIdList)
+        } else if let Some(mask) = options.oid_masks {
+            return Ok(AliasPlan {
+                gi_text,
+                title: options.title(),
+                mode: AliasMode::OidMasks {
+                    db: db.clone(),
+                    mask,
+                },
+            });
+        } else {
+            return Ok(AliasPlan {
+                gi_text,
+                title: options.title(),
+                mode: AliasMode::None,
+            });
+        };
+        if filter != FilterType::GiList && !list.is_empty() && !path_of_bytes(&list).is_file() {
+            return Err(Failure::SeqDb([&*list, b" not found"].concat()));
+        }
+        AliasMode::Names {
+            names: Some(names(db)),
+            list,
+            filter,
+        }
+    } else {
+        AliasMode::None
+    };
+    Ok(AliasPlan {
+        gi_text,
+        title: options.title(),
+        mode,
+    })
+}
+
+/// [`alias_plan`] for the `-logfile` check: `None` where the run does another operation (`run`)
+/// or stops before it writes or opens anything ([`AliasOptions::require_list`]).
+pub(crate) fn alias_mode(
+    options: &AliasOptions,
     out: &[u8],
     seqtype: SeqType,
-    gilist: &[u8],
-    title: &[u8],
-    settings: &ApplicationSettings,
-) -> Result<Option<Vec<u8>>, Failure> {
-    let (list, filter) = if has(args, "gilist") {
-        (Cow::Borrowed(gilist), FilterType::GiList)
-    } else if let Some(list) = args.bytes("seqidlist") {
-        (list, FilterType::SeqIdList)
-    } else if let Some(list) = args.bytes("taxidlist") {
-        (list, FilterType::TaxIdList)
-    } else if let Some(mask) = args.integer("oid_masks") {
-        alias_file::create_oid_mask_db(db, out, seqtype, mask, title, &search_path(settings))?;
-        return Ok(None);
-    } else {
-        return Ok(None);
-    };
-    if filter != FilterType::GiList && !list.is_empty() && !path_of_bytes(&list).is_file() {
-        return Err(Failure::SeqDb([&*list, b" not found"].concat()));
+) -> Option<AliasPlan> {
+    if options.converts {
+        return None;
     }
-    Ok(Some(alias_file::create_alias_file(
-        out,
-        &split_names(db),
-        seqtype,
-        &list,
-        title,
-        filter,
-        &search_path(settings),
-    )?))
+    options.require_list().ok()?;
+    alias_plan(options, out, seqtype).ok()
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdb_aliastool.cpp:519-546

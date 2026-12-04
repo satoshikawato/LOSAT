@@ -8,13 +8,13 @@
 // suites against the real reactor and Engine worker, and the runtime checks.
 // First, so that each worker that the page starts is traced (workers.ts).
 import './workers';
-import type { OutputStream } from 'losat/ports';
+import type { OutputStream, RunOutputSink } from 'losat/ports';
 import { startDataWorker } from '../../../src/infra/data-worker/gateway';
 import * as engine from './engine';
 import type { StorageBackend } from '../../../src/ports/data';
-import { runCases, type CaseResult } from '../../contract/contract';
+import { resultLine, runCases, type CaseResult } from '../../contract/contract';
 import { RUN_OUTPUT_CASES, type RemoteWriter } from '../../contract/run-output.contract';
-import type { BlockStorePageMessage, BlockStoreWorkerMessage, EngineDoubleCommand, EngineDoubleReply } from './protocol';
+import { pageUnavailable, type BlockStorePageMessage, type BlockStoreWorkerMessage, type EngineDoubleCommand, type EngineDoubleReply } from './protocol';
 
 export interface Harness {
   blockStore(backend: 'opfs' | 'memory'): Promise<CaseResult[]>;
@@ -25,7 +25,10 @@ export interface Harness {
 declare global {
   interface Window {
     losatHarness?: Harness;
-    /** Exposed by Playwright: sets the origin's storage quota in bytes, or resets it (null). */
+    /**
+     * Exposed by Playwright where it can set the origin's storage quota (Chromium): sets it in bytes, or resets it
+     * (null). Without it, the cases that need the quota do not run (`pageUnavailable`).
+     */
     setStorageQuota?: (bytes: number | null) => Promise<void>;
   }
 }
@@ -40,7 +43,7 @@ async function exhaust(): Promise<void> {
 }
 
 function logResult(label: string, result: CaseResult): void {
-  console.log(`${result.ok ? 'pass' : 'FAIL'} [${label}] ${result.name}${result.error ? `: ${result.error}` : ''}`);
+  console.log(resultLine(label, result));
 }
 
 async function restore(): Promise<void> {
@@ -65,7 +68,7 @@ function blockStore(backend: 'opfs' | 'memory'): Promise<CaseResult[]> {
       }
       void (message.type === 'exhaust' ? exhaust() : restore()).then(() => post({ type: 'done', id: message.id }));
     };
-    post({ type: 'start', backend });
+    post({ type: 'start', backend, unavailable: pageUnavailable() });
   });
 }
 
@@ -73,11 +76,17 @@ function blockStore(backend: 'opfs' | 'memory'): Promise<CaseResult[]> {
 class EngineDouble {
   private readonly worker = new Worker(new URL('./engine-double-worker.ts', import.meta.url), { type: 'module' });
   private readonly pending = new Map<number, { resolve(value: number | undefined): void; reject(error: Error): void }>();
+  private readonly outputs = new Map<number, RunOutputSink>();
   private nextId = 0;
 
   constructor() {
     this.worker.onmessage = (event: MessageEvent<EngineDoubleReply>) => {
       const reply = event.data;
+      if ('type' in reply) {
+        const transfer = reply.message.type === 'chunk' ? [reply.message.bytes.buffer] : [];
+        this.outputs.get(reply.writer)?.postMessage(reply.message, transfer);
+        return;
+      }
       const call = this.pending.get(reply.id);
       this.pending.delete(reply.id);
       if (reply.ok) {
@@ -90,8 +99,9 @@ class EngineDouble {
     };
   }
 
-  async writer(port: MessagePort): Promise<RemoteWriter> {
-    const writer = (await this.call({ type: 'open', port }, [port]))!;
+  async writer(output: RunOutputSink): Promise<RemoteWriter> {
+    const writer = (await this.call({ type: 'open' }))!;
+    this.outputs.set(writer, output);
     return {
       write: async (stream: OutputStream, bytes: Uint8Array) => {
         await this.call({ type: 'write', writer, stream, bytes });
@@ -130,12 +140,12 @@ async function runOutput(): Promise<{ backend: StorageBackend; results: CaseResu
       RUN_OUTPUT_CASES,
       () => ({
         data,
-        writer: (port: MessagePort) => engine.writer(port),
+        writer: (output: RunOutputSink) => engine.writer(output),
         usage: async () => (await data.storageInfo()).sessionBytes,
         exhaust,
         restore,
       }),
-      { onResult: (result) => logResult('run output', result) },
+      { onResult: (result) => logResult('run output', result), unavailable: pageUnavailable() },
     );
     return { backend, results };
   } finally {

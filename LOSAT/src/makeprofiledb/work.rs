@@ -580,12 +580,12 @@ fn destroy(built: &Built, out_db_name: &[u8], op_mode: OpMode) {
     };
     if !built.done {
         for name in &built.vol_names {
-            for extension in ["rps", "loo", "aux", "freq"] {
+            for extension in crate::seqdb::rps::RPS_EXTENSIONS {
                 remove(name, extension);
             }
             if op_mode == OpMode::Delta {
-                for extension in ["wcounts", "obsr"] {
-                    remove(name, extension);
+                for kind in crate::seqdb::rps::CDD_DELTA_FILES {
+                    remove(name, &kind.ext()[1..]);
                 }
             }
         }
@@ -773,6 +773,8 @@ fn create_alias_file(
         .map(|name| crate::seqdb::alias::base_name(name))
         .collect();
     let path = crate::seqdb::SearchPath::from_environment(settings.blastdb.as_deref());
+    // The new volumes carry no alias file id list: the open writes no line (`cerr`).
+    let mut cerr = Vec::new();
     let created = alias_file::create_alias_file(
         &params.out_db_name,
         &names,
@@ -781,6 +783,7 @@ fn create_alias_file(
         &params.title,
         FilterType::None,
         &path,
+        &mut cerr,
     );
     match created {
         Ok(line) => post_diag(&mut params.stdout, diag, |diag| diag.post_bytes(&line)),

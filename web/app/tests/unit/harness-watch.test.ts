@@ -116,7 +116,7 @@ describe('stalled: the failure of a call', () => {
     ...(running === undefined ? {} : { running }),
     workers,
   });
-  const threads = "The browser's 40 threads over 2 s used 0.00 CPUs. Busy: none.";
+  const threads = "The browser's 40 threads over 2 s used 0.00 CPUs. Main thread of each process: none. Other busy threads: none.";
 
   it('a search: which one of the list, its run, the workers and the threads', () => {
     const running = { id: 'width.blastp n=1', search: true, elapsedMs: 121_000, run: application({ status: 'preparing', sinceStartMs: 120_500 }) };

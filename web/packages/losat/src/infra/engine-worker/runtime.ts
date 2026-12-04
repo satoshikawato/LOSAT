@@ -6,7 +6,7 @@
 // -num_threads and validate that argv (ABI v2 §7), register the query and, unless the
 // instance holds it, the subject, compare the records that the engine read with the
 // record tables (plan §5.4; a difference stops the run before any output), run, and send
-// the output streams to the Data worker's port, with the engine's signal of each output that
+// the output streams to the Data worker (through the page; ports/run-output.ts), with the engine's signal of each output that
 // failed (stream 9: the Data worker drops what it received of that output). A BLASTN search
 // with -window_masker_db also gives the engine the counts file, which the instance holds for
 // later BLASTN searches. A search with -conffile gives the engine the registry file for that
@@ -23,7 +23,7 @@
 import { recordMismatch, type RecordKey } from '../../domain/dataset.js';
 import { namedRunFiles, readStoredZip, type MessagePlace, type OutputPlace, type RunFile } from '../../domain/run-files.js';
 import { InputMismatchError, withRunFiles, withRunOutputFailed, type EnginePhase, type StartInfo, type ToolValidation } from '../../ports/engine.js';
-import { DIAGNOSTICS_STREAM, isRunOutput, OUTPUT_STREAMS, type OutputStream } from '../../ports/run-output.js';
+import { DIAGNOSTICS_STREAM, isRunOutput, OUTPUT_STREAMS, type OutputStream, type RunOutputSink } from '../../ports/run-output.js';
 import type { CountsUse } from '../../domain/counts.js';
 import type { RunOutput } from '../../domain/output-format.js';
 import { ownedFrame, type ToolFrame } from '../../domain/tool-frames.js';
@@ -49,7 +49,6 @@ import { RunDirectory, TABLE_BYTES } from '../reactor/run-directory.js';
 import { createSharedMemory } from '../reactor/shared-memory.js';
 import { RunOutputWriter } from '../run-output/writer.js';
 import type { InstanceUse } from './instance-use.js';
-import type { MainLinks } from './link.js';
 import type {
   RuntimePath,
   WorkerCounts,
@@ -67,8 +66,6 @@ export interface RuntimeOptions {
   readonly serial: () => Promise<WebAssembly.Module>;
   readonly threads: () => Promise<{ readonly module: WebAssembly.Module; readonly artifact: ReactorArtifact }>;
   readonly builds: { readonly serial: string; readonly threads: string };
-  /** The links of the thread workers and the keeper of the threaded instance's shared memory to the main thread (link.ts). */
-  readonly main: MainLinks;
   /**
    * Whether the threaded instance is in use, shared with the Gateway (instance-use.ts): the
    * calls into it and the threads of its search pool count, and the Gateway ends this worker
@@ -139,7 +136,7 @@ export class EngineRuntime {
 
   constructor(private readonly options: RuntimeOptions) {}
 
-  async run(request: WorkerRun, phase: (phase: EnginePhase) => void): Promise<WorkerRunResult> {
+  async run(request: WorkerRun, output: RunOutputSink, phase: (phase: EnginePhase) => void): Promise<WorkerRunResult> {
     phase('preparing');
     // A search of more than one thread that cannot run threaded runs on the serial module
     // with -num_threads 1 and the reason (plan §4.7).
@@ -194,7 +191,7 @@ export class EngineRuntime {
     if (use !== undefined && !use.enter()) throw new Error(ENDING);
     try {
       if (use !== undefined) this.options.onUse?.();
-      return this.search(loaded, request, fallbackReason, phase, windowMasker, registry);
+      return this.search(loaded, request, output, fallbackReason, phase, windowMasker, registry);
     } finally {
       use?.leave();
     }
@@ -289,6 +286,7 @@ export class EngineRuntime {
   private search(
     loaded: Loaded,
     request: WorkerRun,
+    output: RunOutputSink,
     fallbackReason: string | undefined,
     phase: (phase: EnginePhase) => void,
     windowMasker: CountsUse | undefined,
@@ -390,7 +388,7 @@ export class EngineRuntime {
           : { ...(readQuery === undefined ? {} : { query: readQuery }), ...(readSubject === undefined ? {} : { subject: readSubject }) };
       const shownIds = together?.shownIds;
 
-      const writer = new RunOutputWriter(request.output);
+      const writer = new RunOutputWriter(output);
       const linearBytesBefore = abi.memoryBytes();
       // The engine's standard error of this search only, for a stop message.
       loaded.instance.wasi.clear();
@@ -601,7 +599,7 @@ export class EngineRuntime {
   private async load(path: RuntimePath): Promise<Loaded> {
     const current = this.loaded;
     if (current?.path === path && current.instance.abi.stoppedBy === undefined) return current;
-    // The Gateway asks the keeper whose link came last (gateway.ts): the keeper of the other memory ends first.
+    // The keeper of the latest ThreadHost answers the Gateway (signals.ts, keep): the keeper of the other memory ends first.
     if (!this.dispose()) throw new Error(ENDING);
     if (path === 'serial') {
       const directory = new RunDirectory();
@@ -619,7 +617,7 @@ export class EngineRuntime {
     const { memory, maximumPages } = createSharedMemory(artifact.memory);
     // The table of the directory's descriptors, which every thread of the instance shares.
     const directory = new RunDirectory(new SharedArrayBuffer(TABLE_BYTES));
-    const threads = new ThreadHost({ module, memory, maximumPages, main: this.options.main, use, directory });
+    const threads = new ThreadHost({ module, memory, maximumPages, use, directory });
     try {
       const instance = await instantiateThreadedMain(module, memory, threads.spawn, directory);
       this.loaded = { path, instance, directory, threads, runs: 0, retained: undefined, counts: undefined, ran: new Set(), checkOnly: false };

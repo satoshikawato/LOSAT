@@ -467,11 +467,11 @@ fn a_batch_loads_its_seq_aligns_subjects_or_what_its_reports_read() {
             hits: &hits,
             spans: &[0..2, 2..4, 4..6],
             format: table,
+            limit,
             rows: Never,
             cuts,
         }
-        .subjects_at(
-            limit,
+        .subjects(
             |hits, span| hits.get(span),
             |span, hits| {
                 counted.borrow_mut().push(span);
@@ -1038,47 +1038,60 @@ fn a_parsed_title_made_from_a_null_mapped_source_fails_its_batch() {
     assert!(check(null_mapped, HitLoad::Throws).is_ok());
 }
 
-// RG-KB 9(b): only NCBI's Seq-aligns read a reported subject's definition line where every
+// RG-KB 9(b), 9b-2: only NCBI's Seq-aligns read a reported subject's definition line where every
 // format writes them as they are (outfmt 8, 9, 11, 12) and the first does not prefetch the
 // subjects (8, 9 and 12 prefetch with a PRE_FETCH_SEQS_LIMIT of INT_MAX, which the test process
-// may set), for the five search programs (not psiblast, rpsblast or rpstblastn);
-// the others read it again (`TitleReads::Reports`, LOSAT's refusal).
+// may set), for the five search programs (not psiblast, rpsblast or rpstblastn); a run of one
+// format (any: LOSAT writes NCBI's posts of every formatter's reads) whose batches all prefetch
+// is `TitleReads::Prefetched`; the others read it again (`TitleReads::Reports`, LOSAT's refusal).
 #[test]
 fn only_the_seq_align_formats_read_titles_at_the_seq_aligns_alone() {
     use crate::report::archive::options::RequestKind;
-    for app in [
+    // The run's limit, which the caller reads once (review 3 of line RG-KB item 9b-2, R3-L2):
+    // unset, 0, a positive count and `INT_MAX`.
+    let limits = [None, Some(0), Some(3), Some(i32::MAX)];
+    for (app, limit) in [
         RequestKind::Blastn,
         RequestKind::Blastp,
         RequestKind::Blastx,
         RequestKind::Tblastn,
         RequestKind::Tblastx,
-    ] {
-        let of = |outfmts: &[i32]| TitleReads::of_outfmts(app, outfmts.iter().copied());
+    ]
+    .into_iter()
+    .flat_map(|app| limits.map(|limit| (app, limit)))
+    {
+        let of = |outfmts: &[i32]| TitleReads::of_outfmts(app, outfmts.iter().copied(), limit);
         assert_eq!(of(&[11]), TitleReads::SeqAligns, "{app:?}");
         assert_eq!(of(&[11, 11]), TitleReads::SeqAligns, "{app:?}");
-        for outfmts in [
-            &[][..],
-            &[0],
-            &[3],
-            &[5],
-            &[6],
-            &[7],
-            &[10],
-            &[13],
-            &[17],
-            &[18],
-            &[11, 6],
-            &[11, 0],
-        ] {
+        for outfmts in [&[][..], &[11, 6], &[11, 0], &[6, 6], &[6, 11], &[0, 0]] {
             assert_eq!(of(outfmts), TitleReads::Reports, "{app:?} {outfmts:?}");
         }
+        // Every batch prefetches where the limit is unset or `INT_MAX`; a positive count or 0 may
+        // turn a batch's prefetch off. The tables 10 and 20 and the organism report 18 prefetch as
+        // 6 does; the pairwise reports read at their lines, the structured ones at their `Hit`s
+        // (the expected values are written out, not made by the helpers under test: review 5 of
+        // line RG-KB item 9b-2, R5b-N2).
+        let every_batch = match limit {
+            None | Some(i32::MAX) => TitleReads::Prefetched,
+            Some(_) => TitleReads::Reports,
+        };
+        for outfmt in [6, 7, 10, 20, 18, 17, 0, 1, 2, 3, 4, 5, 13, 14, 15, 16] {
+            assert_eq!(of(&[outfmt]), every_batch, "{app:?} {outfmt} {limit:?}");
+        }
+        // Only `INT_MAX` prefetches the Seq-aligns 8, 9 and 12, and every batch then; alone they
+        // read the titles there, with the archive 11 (written without the prefetch) again; at any
+        // other limit only their Seq-aligns read them.
+        let (alone, with_archive) = match limit {
+            Some(i32::MAX) => (TitleReads::Prefetched, TitleReads::Reports),
+            _ => (TitleReads::SeqAligns, TitleReads::SeqAligns),
+        };
         for outfmt in [8, 9, 12] {
-            let expected = if prefetches_subjects(Some(PrefetchFormat::of(outfmt, false))) {
-                TitleReads::Reports
-            } else {
-                TitleReads::SeqAligns
-            };
-            assert_eq!(of(&[outfmt, 11]), expected, "{app:?} {outfmt}");
+            assert_eq!(of(&[outfmt]), alone, "{app:?} {outfmt} {limit:?}");
+            assert_eq!(
+                of(&[outfmt, 11]),
+                with_archive,
+                "{app:?} {outfmt} {limit:?}"
+            );
         }
     }
     // psiblast, deltablast, rpsblast and rpstblastn always stay `TitleReads::Reports`.
@@ -1090,7 +1103,7 @@ fn only_the_seq_align_formats_read_titles_at_the_seq_aligns_alone() {
     ] {
         for outfmts in [&[][..], &[8], &[9], &[11], &[12], &[8, 11], &[0], &[6]] {
             assert_eq!(
-                TitleReads::of_outfmts(app, outfmts.iter().copied()),
+                TitleReads::of_outfmts(app, outfmts.iter().copied(), None),
                 TitleReads::Reports,
                 "{app:?} {outfmts:?}"
             );
@@ -1470,4 +1483,168 @@ fn the_tables_read_of_a_holder_by_one_rule() {
         assert_eq!(tables(&[Some(&ids)]).search_identities, search);
         assert!(!tables(&[Some(&rows), Some(&light)]).search_identities);
     }
+}
+
+// Review 1 of item DBID hr2c3, fix round 1 (probe tn/tx.0aP_a.3, 0mP_m.3): a query-anchored row
+// of a holder (751 bases, ordinal 0) and its copy (600 bases, its letters placed at 600) reads the
+// holder's store, which holds the holder's HSPs past base 600; of two placed copies of an
+// unreported holder, the one that holds more of its letters; a sequence of its own reads itself.
+#[test]
+fn a_bioseq_is_read_from_the_rank_that_holds_most_of_it() {
+    assert_eq!(bioseq_ranks(&[(0, 751), (0, 600)]), [0, 0]);
+    assert_eq!(bioseq_ranks(&[(0, 600), (0, 751)]), [1, 1]);
+    assert_eq!(
+        bioseq_ranks(&[(5, 520), (5, 751), (5, 751), (3, 9)]),
+        [1, 1, 1, 3]
+    );
+    assert!(bioseq_ranks(&[]).is_empty());
+}
+
+// Line DBID hr2dl, review B1 and N1: the refusal of a description line's display id that is a
+// query's id reads the record that the reports write. A subject `gi|9001|ref|XX_000001.1|` whose
+// Seq-align id `gi|9001` the holder's line `gi|9001|ref|XX_000009.1|` holds is written as that
+// line: a query `ref|XX_000009.1|` is refused (NCBI writes the query's title there), a query
+// `ref|XX_000001.1|`, the subject's own display id, is not (NCBI writes the holder's line).
+#[test]
+fn the_display_id_refusal_reads_the_holders_line_where_the_reports_write_it() {
+    use crate::blastinput::query_batch::index_of_shown_records;
+    use crate::report::db_subject::ParsedSubject;
+    use crate::report::shown_bioseq::ShownBioseq;
+    use crate::seqid::defline_set::{BlastDefline, DeflineSet};
+    use crate::seqid::model::{ParsedSeqId, TextseqId};
+    let refseq = |accession: &str| {
+        ParsedSeqId::Other(TextseqId {
+            accession: Some(accession.as_bytes().to_vec()),
+            version: Some(1),
+            ..Default::default()
+        })
+    };
+    let record = |lines: Vec<Vec<ParsedSeqId>>| {
+        ParsedSubject::new(DeflineSet {
+            deflines: lines
+                .into_iter()
+                .map(|ids| BlastDefline {
+                    title: Some(b"t".to_vec()),
+                    ids,
+                    ..BlastDefline::default()
+                })
+                .collect(),
+            utf8: false,
+        })
+        .unwrap()
+    };
+    let alignment_id = ParsedSeqId::Gi(9001);
+    let own = record(vec![vec![alignment_id.clone(), refseq("XX_000001")]]);
+    let holder = crate::seqdb::DbSequence::of_unrestricted(1);
+    let holder_record = record(vec![
+        vec![refseq("YA_000001")],
+        vec![alignment_id.clone(), refseq("XX_000009")],
+    ])
+    .in_database(holder);
+    let held = [(
+        0,
+        ShownBioseq::new(&holder_record, holder, 1, &own).unwrap(),
+    )];
+    let parsed = [Some(std::sync::Arc::new(own))];
+    let query = |id: &str| {
+        let config = crate::blastinput::fasta_reader::ReaderConfig::query("BLASTP", true, false)
+            .with_parse_deflines(true);
+        let fasta = format!(">ref|{id}| q\n{}\n", "A".repeat(60));
+        let mut source =
+            crate::blastinput::fasta_reader::FastaInputSource::from_bytes(fasta.as_bytes(), config);
+        let records =
+            crate::blastinput::fasta_reader::read_all(&mut source, &mut |_| Ok(())).unwrap();
+        index_of_shown_records(&records)
+    };
+    let refuse = |scope: &crate::seqid::relation::QueryIndex, held: &[(usize, ShownBioseq)]| {
+        refuse_display_ids_of_queries(
+            0..1,
+            |_| vec![0],
+            |_| Ok(vec![0]),
+            (&parsed, held),
+            |_| crate::seqdb::Oid::of_unrestricted(2),
+            |_| crate::seqid::relation::QueryFinds::Index(scope),
+            false,
+            "BLASTP",
+        )
+    };
+    let (holders, owns) = (query("XX_000009.1"), query("XX_000001.1"));
+    let refused = refuse(&holders, &held).unwrap_err();
+    assert!(
+        format!("{refused:#}").contains("has the display id ref|XX_000009.1|"),
+        "{refused:#}"
+    );
+    refuse(&owns, &held).unwrap();
+    // Without a holder's record (BLASTN, BLASTX, TBLASTN and TBLASTX place the written records
+    // in `parsed` themselves), the subject's own display id is read.
+    refuse(&holders, &[]).unwrap();
+    assert!(refuse(&owns, &[]).is_err());
+}
+
+// blast_seqsrc.c:467-519: each HSP widened by 1024 bases within the sequence, sorted by
+// start, merged unless it starts more than 1024 bases after the range before.
+#[test]
+fn partial_ranges_are_ncbis() {
+    assert_eq!(x_partial_ranges_padded([], 100, 1024), vec![]);
+    assert_eq!(
+        x_partial_ranges_padded([(10, 20)], 100, 1024),
+        vec![(0, 100)]
+    );
+    // 3976..7024, 5476..8024, 8976..11124: each within 1024 of the one before.
+    assert_eq!(
+        x_partial_ranges_padded([(6500, 7000), (5000, 6000), (10000, 10100)], 20000, 1024),
+        vec![(3976, 11124)]
+    );
+    // 0..1124 and 3172..6124: 3172 > 1124 + 1024.
+    assert_eq!(
+        x_partial_ranges_padded([(4196, 5100), (0, 100)], 5500, 1024),
+        vec![(0, 1124), (3172, 5500)]
+    );
+    // 0..1124 and 2148..: exactly 1024 apart merges.
+    assert_eq!(
+        x_partial_ranges_padded([(0, 100), (3172, 3200)], 10000, 1024),
+        vec![(0, 4224)]
+    );
+    // A range inside the one before.
+    assert_eq!(
+        x_partial_ranges_padded([(5000, 9000), (6000, 6100)], 20000, 1024),
+        vec![(3976, 10024)]
+    );
+}
+
+// blast_traceback.c:1346-1363: a translated HSP's span, turned over the sequence for a frame
+// below 0, clipped to it.
+#[test]
+fn translated_partial_spans_are_ncbis() {
+    assert_eq!(translated_partial_span(10, 20, 1, 100), (24, 66));
+    assert_eq!(translated_partial_span(0, 20, 2, 100), (0, 66));
+    assert_eq!(translated_partial_span(10, 33, 3, 100), (24, 100));
+    // 24..66 turned over 100 bases.
+    assert_eq!(translated_partial_span(10, 20, -1, 100), (34, 76));
+    assert_eq!(translated_partial_span(0, 31, -3, 100), (1, 100));
+}
+
+#[test]
+fn loaded_parts_reach_the_flipped_and_mirrored_ends() {
+    // A plus range [4465, 4705) of 70,000 bases: read as it is, flipped by a prefetch to end at
+    // L - s + 2, mirrored by a minus subject row's strings to end at L - s.
+    let read = |prefetch, strings| {
+        let mut parts = LoadedParts::default();
+        parts.add((4465, 4705), prefetch, strings);
+        parts.to(70_000)
+    };
+    assert_eq!(LoadedParts::default().to(70_000), 0);
+    assert_eq!(read(Some(false), None), 4705);
+    assert_eq!(read(Some(true), None), 65_537);
+    assert_eq!(read(None, Some(false)), 4705);
+    assert_eq!(read(None, Some(true)), 65_535);
+    // A flipped prefetch reads no plus range; the ends stay inside the sequence.
+    let mut right = LoadedParts::default();
+    right.add((65_400, 65_640), Some(true), None);
+    assert_eq!(right.to(70_000), 4602);
+    right.add((0, 240), Some(true), None);
+    assert_eq!(right.to(70_000), 70_000);
+    let mut merged = LoadedParts::default();
+    merged.merge(right);
+    assert_eq!(merged, right);
 }

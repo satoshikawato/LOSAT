@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "phQ1",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "phQ1.fa",
+  "number-of-letters": 600,
+  "number-of-sequences": 2,
+  "last-updated": "2026-12-01T02:30:00",
+  "number-of-volumes": 1,
+  "bytes-total": 50125,
+  "bytes-to-cache": 707,
+  "files": [
+    "phQ1.pdb",
+    "phQ1.phr",
+    "phQ1.pin",
+    "phQ1.pog",
+    "phQ1.pos",
+    "phQ1.pot",
+    "phQ1.psq",
+    "phQ1.ptf",
+    "phQ1.pto"
+  ]
+}

@@ -1,0 +1,240 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "blastp",
+      service "psi",
+      queries bioseq-set {
+        seq-set {
+          seq {
+            id {
+              local str "kcd8"
+            },
+            descr {
+              user {
+                type str "CFastaReader",
+                data {
+                  {
+                    label str "DefLine",
+                    data str ">lcl|kcd8 q disp pos2"
+                  }
+                }
+              },
+              title "q disp pos2"
+            },
+            inst {
+              repr raw,
+              mol aa,
+              length 320,
+              seq-data ncbieaa "EYFYPDFKYNNMVYPFVETMMWRALEYTITNKLMFDRRHEDSKGSE
+FKRCINMMKQKQHNEMRLSFLMWHHPVMPRGEEQGPVNKTMNSHSEHADLCEWDHYTPTTAFDKCYDEWCHKEGIMFS
+KENPPYCIYHLSTYTCPKDQPIDNMYRMNRRVTGHIRQPEHYCNGVKFKSRAWATKRHGWLSTWENRHYYHAHEQQEY
+KFEWYAHSTVCYGYEPPSKSSFWEMGDCVWARVTWWGNESNQNCKNDVDLEPDECKNTTKTATQVNFHQLGCHMCNGK
+HLKLTTRVGPIIFHYMLYMQDNADMACDQKENTPFIQRFV"
+            }
+          }
+        }
+      },
+      subject database "../db_search/kbx73/kcp",
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, -10 }
+        },
+        {
+          name "InclusionThreshold",
+          value real { 2, 10, -3 }
+        },
+        {
+          name "PseudoCountWeight",
+          value integer 0
+        },
+        {
+          name "MaskAtHash",
+          value boolean FALSE
+        },
+        {
+          name "SegFiltering",
+          value boolean FALSE
+        },
+        {
+          name "WordThreshold",
+          value integer 11
+        },
+        {
+          name "WindowSize",
+          value integer 40
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "CompositionBasedStats",
+          value integer 2
+        },
+        {
+          name "SmithWatermanMode",
+          value boolean FALSE
+        },
+        {
+          name "GapTrigger",
+          value real { 22, 10, 0 }
+        },
+        {
+          name "IgnoreMsaMaster",
+          value boolean FALSE
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 656080
+        }
+      },
+      format-options {
+        {
+          name "Web_StepNumber",
+          value integer 1
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 1096
+          },
+          {
+            id str "blast_score",
+            value int 1096
+          },
+          {
+            id str "e_value",
+            value real { 126779819977272, 10, -170 }
+          },
+          {
+            id str "bit_score",
+            value real { 426786967485463, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 200
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 200
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 63, 10, 0 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            local str "kcd8",
+            local str "kcb7"
+          },
+          starts {
+            0,
+            0
+          },
+          lens {
+            200
+          },
+          strands {
+            unknown,
+            unknown
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 661
+          },
+          {
+            id str "blast_score",
+            value int 661
+          },
+          {
+            id str "e_value",
+            value real { 100461104747952, 10, -105 }
+          },
+          {
+            id str "bit_score",
+            value real { 259225151961415, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 120
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 120
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 38, 10, 0 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            local str "kcd8",
+            gi 91008
+          },
+          starts {
+            200,
+            0
+          },
+          lens {
+            120
+          },
+          strands {
+            unknown,
+            unknown
+          }
+        }
+      }
+    },
+    masks {
+    },
+    ka-blocks {
+      {
+        lambda { 321779353128444, 10, -15 },
+        k { 134210154032147, 10, -15 },
+        h { 467376465958759, 10, -15 },
+        gapped FALSE
+      },
+      {
+        lambda { 267, 10, -3 },
+        k { 41, 10, -3 },
+        h { 14, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 656080",
+      "Effective search space used: 656080",
+      "Length adjustment: 42"
+    }
+  }
+}

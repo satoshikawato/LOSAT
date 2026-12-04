@@ -167,11 +167,69 @@ impl<'a> XStageSubjects<'a> {
                 drop(slot);
                 let store = stream.read_stage(oid)?;
                 // NCBI reads the subject's ambiguity data here (the traceback's and the redo's
-                // fetch, `AmbiguityFetch::Traceback`).
-                stream.fetched(oid, stream.traceback_fetch())?;
+                // fetch, `AmbiguityFetch::Traceback`): of the subject whole, or where its slices
+                // are read (`damaged`) of those (`slices`), and at a fence of the whole (`whole`).
+                if !stream.x_descending(oid)? {
+                    stream.fetched(oid, stream.traceback_fetch())?;
+                }
                 slot = stores[at].lock().unwrap_or_else(|e| e.into_inner());
                 Ok(XHeld::Store(Arc::clone(slot.get_or_insert(store))))
             }
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:971-1022
+    /// Subject `oid`, held as `held`, with the letters that the reports count their identities
+    /// and mismatches on (the rows of the subject's Bioseq, NCBI's data loader's letters,
+    /// `XDbStream::loader_of`: the stored letters, without `-db_hard_mask`'s `B`) where they
+    /// differ from the store's; `None` otherwise (the search's own subjects, a sequence of at most
+    /// one loader slice, or runs whose offsets do not decrease). The stages' report counts read
+    /// these letters, as the reports' rows do (`database::reported_subjects`).
+    pub(super) fn shown(&self, oid: usize, held: &XHeld<'_>) -> Option<PackedNucleotide> {
+        match (self, held) {
+            (Self::Read { stream, .. }, XHeld::Store(store)) => stream.loader_of(oid, store),
+            _ => None,
+        }
+    }
+
+    /// Whether the slices of NCBI's partial fetch of subject `oid` can have other letters than its
+    /// store (`XDbStream::x_descending`: only a damaged database). Valid once `held(oid)` has read it.
+    /// Its ambiguity data are read by its slices (`slices`) and its fetch whole (`whole`). The
+    /// error is that of `XDbStream::x_descending`.
+    pub(super) fn damaged(&self, oid: usize) -> Result<bool> {
+        match self {
+            Self::All(_) => Ok(false),
+            Self::Read { stream, .. } => stream.x_descending(oid),
+        }
+    }
+
+    /// Subject `oid` as NCBI's partial fetch reads it (`XDbStream::slices`) on the ranges that
+    /// `ranges_of` gives for its number of bases (`common::database::x_partial_ranges`), or `None`
+    /// where its slices have its store's letters (`damaged` false; the search's own subjects).
+    pub(super) fn slices(
+        &self,
+        oid: usize,
+        ranges_of: impl FnOnce(usize) -> Vec<(usize, usize)>,
+    ) -> Result<Option<PackedNucleotide>> {
+        match self {
+            Self::All(_) => Ok(None),
+            Self::Read { stream, .. } => {
+                if !stream.x_descending(oid)? {
+                    return Ok(None);
+                }
+                let length = stream.read_shared(oid)?.len();
+                stream.slices(oid, &ranges_of(length))
+            }
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1640-1688
+    /// The fetch of subject `oid` whole after an alignment of its slices met a fence: the error of
+    /// its ambiguity data (`XDbStream::fetched`). Valid once `held(oid)` has read it.
+    pub(super) fn whole(&self, oid: usize) -> Result<()> {
+        match self {
+            Self::All(_) => Ok(()),
+            Self::Read { stream, .. } => stream.fetched(oid, stream.traceback_fetch()),
         }
     }
 

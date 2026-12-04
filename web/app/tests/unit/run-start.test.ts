@@ -39,7 +39,6 @@ import {
   type AbiExports,
   type FileLoader,
 } from '../../../packages/losat/src/infra/reactor/abi';
-import type { MainLinks } from '../../../packages/losat/src/infra/engine-worker/link';
 
 /** The adapter's reading of an argv (web/adapter/src/lib.rs `words`): NUL-separated words, the empty one after the last NUL dropped. */
 function words(argv: string): string[] {
@@ -47,14 +46,6 @@ function words(argv: string): string[] {
   if (split.at(-1) === '') split.pop();
   return split;
 }
-
-/** The runtime's links to the main thread (link.ts): these tests start no threaded instance. */
-const NO_LINKS: MainLinks = {
-  link: () => {
-    throw new Error('unused');
-  },
-  fault: () => undefined,
-};
 
 const encode = (text: string) => new TextEncoder().encode(text);
 
@@ -674,7 +665,6 @@ function runtimeWith(abi: ReactorAbi) {
     },
     builds: { serial: 'serial', threads: 'threads' },
     use: undefined,
-    main: NO_LINKS,
   });
   // The runtime holds this instance as one that a search loaded.
   (runtime as unknown as { loaded: unknown }).loaded = {
@@ -689,11 +679,10 @@ function runtimeWith(abi: ReactorAbi) {
   return runtime;
 }
 
-/** A run of `words` after the inputs, whose output port records what the Engine worker sent. */
+/** A run of `words` after the inputs, whose output sink records what the Engine worker sent. */
 function workerRun(words: readonly string[], conffile?: RegistryFile) {
-  const channel = new MessageChannel();
   const received: Array<{ readonly type: string }> = [];
-  channel.port2.onmessage = (event: MessageEvent<{ type: string }>) => received.push(event.data);
+  const sink = { postMessage: (message: { readonly type: string }) => void received.push(message) };
   const input = (role: string) => ({ bytes: new Uint8Array([62, 10, 65]), records: [{ id: role, length: 3 }], key: `k-${role}` });
   const run: WorkerRun = {
     type: 'run',
@@ -705,22 +694,10 @@ function workerRun(words: readonly string[], conffile?: RegistryFile) {
     query: input('q'),
     subject: input('s'),
     ...(conffile === undefined ? {} : { conffile }),
-    output: channel.port1,
   };
-  /**
-   * What the run sent on its port, all of it: a port delivers in order, so once a mark posted after
-   * the run has arrived, every message that the run posted has.
-   */
-  const delivered = async () => {
-    channel.port1.postMessage({ type: 'mark' });
-    await expect.poll(() => received.some((message) => message.type === 'mark')).toBe(true);
-    return received.filter((message) => message.type !== 'mark');
-  };
-  const close = () => {
-    channel.port1.close();
-    channel.port2.close();
-  };
-  return { run, delivered, close };
+  const delivered = async () => received;
+  const close = () => undefined;
+  return { run, sink, delivered, close };
 }
 
 const LOG: RunFile = { name: 'run.log', bytes: encode('LOSAT engine error: The average subject length is too short\n') };
@@ -730,8 +707,8 @@ describe("the Engine worker's runtime and the files of a run", () => {
   it('registers the file of -conffile before validate, keeps stream 8 apart from the outputs, and releases the file before the end', async () => {
     const { abi, calls } = fakeAbi({ runFiles: storedZip([[LOG.name, LOG.bytes]]) });
     const runtime = runtimeWith(abi);
-    const { run, delivered, close } = workerRun(['-conffile', 'c.ini', '-logfile', 'run.log'], CONFFILE);
-    const result = await runtime.run(run, () => undefined);
+    const { run, sink, delivered, close } = workerRun(['-conffile', 'c.ini', '-logfile', 'run.log'], CONFFILE);
+    const result = await runtime.run(run, sink, () => undefined);
     expect(result.runFiles).toEqual([LOG]);
     expect(calls).toEqual([
       'begin 2 c.ini 8',
@@ -752,7 +729,7 @@ describe("the Engine worker's runtime and the files of a run", () => {
     // A search without the option registers nothing, and one without files gives none.
     const plain = fakeAbi();
     const next = workerRun([]);
-    expect('runFiles' in (await runtimeWith(plain.abi).run(next.run, () => undefined))).toBe(false);
+    expect('runFiles' in (await runtimeWith(plain.abi).run(next.run, next.sink, () => undefined))).toBe(false);
     expect(plain.calls.some((call) => call.startsWith('begin') || call.startsWith('file release'))).toBe(false);
     next.close();
   });
@@ -763,7 +740,7 @@ describe("the Engine worker's runtime and the files of a run", () => {
     const strategy = encode('Blast4-request ::= {\n}\n');
     const both = fakeAbi({ runFiles: storedZip([['out/s.asn', strategy], [LOG.name, LOG.bytes]]) });
     const run = workerRun(['-export_search_strategy', 'out/s.asn', '-logfile', 'run.log']);
-    expect((await runtimeWith(both.abi).run(run.run, () => undefined)).runFiles).toEqual([
+    expect((await runtimeWith(both.abi).run(run.run, run.sink, () => undefined)).runFiles).toEqual([
       { name: 'out/s.asn', bytes: strategy, option: 'export_search_strategy' },
       LOG,
     ]);
@@ -771,26 +748,26 @@ describe("the Engine worker's runtime and the files of a run", () => {
     const failed = fakeAbi({ runFiles: storedZip([['out/s.asn', strategy]]), fail: 'LOSAT engine error: x' });
     const second = workerRun(['-export_search_strategy', 'out/s.asn']);
     const error = await runtimeWith(failed.abi)
-      .run(second.run, () => undefined)
+      .run(second.run, second.sink, () => undefined)
       .catch((e: unknown) => e);
     expect(runFilesOf(error)).toEqual([{ name: 'out/s.asn', bytes: strategy, option: 'export_search_strategy' }]);
     second.close();
     const unnamed = fakeAbi({ runFiles: storedZip([['other.asn', strategy]]) });
     const third = workerRun(['-export_search_strategy', 'out/s.asn']);
-    await expect(runtimeWith(unnamed.abi).run(third.run, () => undefined)).rejects.toThrow('has a file that the argv does not name: "other.asn"');
+    await expect(runtimeWith(unnamed.abi).run(third.run, third.sink, () => undefined)).rejects.toThrow('has a file that the argv does not name: "other.asn"');
     third.close();
     // Normalized -logfile host names (logs/ -> logs, ./run.log -> run.log) match `logFileName`, and
     // win over `strategyFile` when both would give the same normalized name.
     const normalized = fakeAbi({ logFileName: 'logs', runFiles: storedZip([['out/s.asn', strategy], ['logs', LOG.bytes]]) });
     const fourth = workerRun(['-export_search_strategy', 'out/s.asn', '-logfile', 'logs/']);
-    expect((await runtimeWith(normalized.abi).run(fourth.run, () => undefined)).runFiles).toEqual([
+    expect((await runtimeWith(normalized.abi).run(fourth.run, fourth.sink, () => undefined)).runFiles).toEqual([
       { name: 'out/s.asn', bytes: strategy, option: 'export_search_strategy' },
       { name: 'logs', bytes: LOG.bytes },
     ]);
     fourth.close();
     const sameName = fakeAbi({ logFileName: 'logs', runFiles: storedZip([['logs', LOG.bytes]]) });
     const fifth = workerRun(['-export_search_strategy', 'logs', '-logfile', 'logs/']);
-    expect((await runtimeWith(sameName.abi).run(fifth.run, () => undefined)).runFiles).toEqual([
+    expect((await runtimeWith(sameName.abi).run(fifth.run, fifth.sink, () => undefined)).runFiles).toEqual([
       { name: 'logs', bytes: LOG.bytes },
     ]);
     fifth.close();
@@ -799,13 +776,13 @@ describe("the Engine worker's runtime and the files of a run", () => {
     // makes (line RG item F1w-r2, review 3 S1), and a label that the start's name does not give is the engine's error.
     const labeled = fakeAbi({ logFileName: 'X', runFiles: storedZip([['X', strategy, 'export_search_strategy']]) });
     const sixth = workerRun(['-export_search_strategy', 'X', '-logfile', 'sub/../X']);
-    expect((await runtimeWith(labeled.abi).run(sixth.run, () => undefined)).runFiles).toEqual([
+    expect((await runtimeWith(labeled.abi).run(sixth.run, sixth.sink, () => undefined)).runFiles).toEqual([
       { name: 'X', bytes: strategy, option: 'export_search_strategy' },
     ]);
     sixth.close();
     const mislabeled = fakeAbi({ runFiles: storedZip([['run.log', LOG.bytes, 'export_search_strategy']]) });
     const seventh = workerRun(['-export_search_strategy', 'out/s.asn', '-logfile', 'run.log']);
-    await expect(runtimeWith(mislabeled.abi).run(seventh.run, () => undefined)).rejects.toThrow(
+    await expect(runtimeWith(mislabeled.abi).run(seventh.run, seventh.sink, () => undefined)).rejects.toThrow(
       'has a file of -export_search_strategy that the argv names otherwise: "run.log"',
     );
     seventh.close();
@@ -817,10 +794,10 @@ describe("the Engine worker's runtime and the files of a run", () => {
     const { abi, calls } = fakeAbi();
     const runtime = runtimeWith(abi);
     const first = workerRun([]);
-    expect((await runtime.run(first.run, () => undefined)).subjectRetained).toBe(false);
+    expect((await runtime.run(first.run, first.sink, () => undefined)).subjectRetained).toBe(false);
     first.close();
     const parsed = workerRun(['-parse_deflines']);
-    const result = await runtime.run(parsed.run, () => undefined);
+    const result = await runtime.run(parsed.run, parsed.sink, () => undefined);
     expect(result.subjectRetained).toBe(false);
     expect(result.shownIds).toEqual({ query: ['Q.1'], subject: ['S.1'] });
     parsed.close();
@@ -839,7 +816,7 @@ describe("the Engine worker's runtime and the files of a run", () => {
     ]);
     // The next run without the option registers its subject again.
     const again = workerRun([]);
-    expect((await runtime.run(again.run, () => undefined)).subjectRetained).toBe(false);
+    expect((await runtime.run(again.run, again.sink, () => undefined)).subjectRetained).toBe(false);
     again.close();
     expect(calls.slice(-5)).toEqual(['validate tblastx -query q.fa -subject s.fa -num_threads 1', 'register query', 'register subject', 'run', 'release 105']);
   });
@@ -854,7 +831,7 @@ describe("the Engine worker's runtime and the files of a run", () => {
     const runtime = runtimeWith(abi);
     const once = async () => {
       const one = workerRun([]);
-      const { subjectRetained } = await runtime.run(one.run, () => undefined);
+      const { subjectRetained } = await runtime.run(one.run, one.sink, () => undefined);
       one.close();
       return subjectRetained;
     };
@@ -890,8 +867,8 @@ describe("the Engine worker's runtime and the files of a run", () => {
       [PLACE_RUN, 'run'],
     ] as const) {
       const { abi } = fakeAbi({ discard: signal(6, place) });
-      const { run, delivered, close } = workerRun([]);
-      await runtimeWith(abi).run(run, () => undefined);
+      const { run, sink, delivered, close } = workerRun([]);
+      await runtimeWith(abi).run(run, sink, () => undefined);
       expect(await delivered()).toEqual([
         { type: 'chunk', stream: 6, bytes: encode('q\ts\n') },
         { type: 'discard', stream: 6, error },
@@ -913,7 +890,7 @@ describe("the Engine worker's runtime and the files of a run", () => {
       [signal(6, 6), 'on stream 6, which holds no error'],
     ] as const) {
       const broken = workerRun([]);
-      await expect(runtimeWith(fakeAbi({ discard: bytes }).abi).run(broken.run, () => undefined)).rejects.toThrow(error);
+      await expect(runtimeWith(fakeAbi({ discard: bytes }).abi).run(broken.run, broken.sink, () => undefined)).rejects.toThrow(error);
       broken.close();
     }
   });
@@ -923,8 +900,8 @@ describe("the Engine worker's runtime and the files of a run", () => {
   it("runs an argv that prints the command line's text without inputs, and gives the text with its result", async () => {
     const help = encode('USAGE\n  losat tblastx [OPTIONS]\n');
     const { abi, calls } = fakeAbi({ printed: help });
-    const { run, delivered, close } = workerRun(['-help']);
-    const result = await runtimeWith(abi).run(run, () => undefined);
+    const { run, sink, delivered, close } = workerRun(['-help']);
+    const result = await runtimeWith(abi).run(run, sink, () => undefined);
     expect(result.printed).toEqual(help);
     expect(result.messages).toBe('diagnostics');
     expect(calls).toEqual(['validate tblastx -query q.fa -subject s.fa -help -num_threads 1', 'run', 'run handles 0 0']);
@@ -932,7 +909,7 @@ describe("the Engine worker's runtime and the files of a run", () => {
     close();
     // A search gives no printed text.
     const search = workerRun([]);
-    expect('printed' in (await runtimeWith(fakeAbi().abi).run(search.run, () => undefined))).toBe(false);
+    expect('printed' in (await runtimeWith(fakeAbi().abi).run(search.run, search.sink, () => undefined))).toBe(false);
     search.close();
   });
 
@@ -946,8 +923,8 @@ describe("the Engine worker's runtime and the files of a run", () => {
       [PLACE_NOWHERE, 'nowhere'],
     ] as const) {
       const { abi } = fakeAbi({ messages: placeSignal(place) });
-      const { run, delivered, close } = workerRun([]);
-      expect((await runtimeWith(abi).run(run, () => undefined)).messages).toBe(messages);
+      const { run, sink, delivered, close } = workerRun([]);
+      expect((await runtimeWith(abi).run(run, sink, () => undefined)).messages).toBe(messages);
       expect(await delivered()).toEqual([{ type: 'chunk', stream: 6, bytes: encode('q\ts\n') }, { type: 'end', chunks: 1, bytes: 4 }]);
       close();
     }
@@ -961,16 +938,16 @@ describe("the Engine worker's runtime and the files of a run", () => {
       [new Uint8Array(3), 'a signal of stream 10 has 3 bytes, not 4'],
     ] as const) {
       const broken = workerRun([]);
-      await expect(runtimeWith(fakeAbi({ messages }).abi).run(broken.run, () => undefined)).rejects.toThrow(error);
+      await expect(runtimeWith(fakeAbi({ messages }).abi).run(broken.run, broken.sink, () => undefined)).rejects.toThrow(error);
       broken.close();
     }
   });
 
   it("gives a failed run's files with its error, releases what it registered, and sends fail, not end", async () => {
     const { abi, calls } = fakeAbi({ runFiles: storedZip([[LOG.name, LOG.bytes]]), fail: 'LOSAT engine error: The average subject length is too short' });
-    const { run, delivered, close } = workerRun(['-logfile', 'run.log'], CONFFILE);
+    const { run, sink, delivered, close } = workerRun(['-logfile', 'run.log'], CONFFILE);
     const error = await runtimeWith(abi)
-      .run(run, () => undefined)
+      .run(run, sink, () => undefined)
       .catch((e: unknown) => e);
     expect(error).toBeInstanceOf(EngineCallError);
     expect((error as Error).message).toBe('LOSAT engine error: The average subject length is too short');
@@ -994,9 +971,9 @@ describe("the Engine worker's runtime and the files of a run", () => {
     const cut = text.indexOf(0xc3) + 1;
     const warnings = [text.subarray(0, cut), text.subarray(cut)];
     const { abi } = fakeAbi({ warnings, fail: 'LOSAT engine error: The average subject length is too short' });
-    const { run, delivered, close } = workerRun([]);
+    const { run, sink, delivered, close } = workerRun([]);
     const error = await runtimeWith(abi)
-      .run(run, () => undefined)
+      .run(run, sink, () => undefined)
       .catch((e: unknown) => e);
     expect((error as Error).message).toBe('LOSAT engine error: The average subject length is too short');
     expect(runOutputFailedOf(error)).toBe(true);
@@ -1011,8 +988,8 @@ describe("the Engine worker's runtime and the files of a run", () => {
     close();
     // A failed run without warnings ends with `fail` too; a stop sends nothing after its chunks.
     const silent = workerRun([]);
-    const failed = await runtimeWith(fakeAbi({ fail: 'LOSAT engine error: Empty CBlastQueryVector' }).abi)
-      .run(silent.run, () => undefined)
+    const failed = await runtimeWith(fakeAbi({ fail: 'LOSAT engine error: Empty sequence list' }).abi)
+      .run(silent.run, silent.sink, () => undefined)
       .catch((e: unknown) => e);
     expect(runOutputFailedOf(failed)).toBe(true);
     expect(await silent.delivered()).toEqual([
@@ -1022,7 +999,7 @@ describe("the Engine worker's runtime and the files of a run", () => {
     silent.close();
     const stopped = workerRun([]);
     const stop = await runtimeWith(fakeAbi({ warnings, stop: true }).abi)
-      .run(stopped.run, () => undefined)
+      .run(stopped.run, stopped.sink, () => undefined)
       .catch((e: unknown) => e);
     expect(stop).toBeInstanceOf(Error);
     expect(runOutputFailedOf(stop)).toBe(false);
@@ -1033,8 +1010,8 @@ describe("the Engine worker's runtime and the files of a run", () => {
   it('fails a run whose file of -conffile the engine refuses, with nothing registered and nothing searched', async () => {
     // `-window_masker_db x -conffile x` on an instance that holds the counts file x: the adapter refuses the name.
     const { abi, calls } = fakeAbi({ heldName: 'c.ini' });
-    const { run, delivered, close } = workerRun(['-conffile', 'c.ini'], CONFFILE);
-    await expect(runtimeWith(abi).run(run, () => undefined)).rejects.toThrow('a file named c.ini is registered: release it before registering another');
+    const { run, sink, delivered, close } = workerRun(['-conffile', 'c.ini'], CONFFILE);
+    await expect(runtimeWith(abi).run(run, sink, () => undefined)).rejects.toThrow('a file named c.ini is registered: release it before registering another');
     expect(calls).toEqual(['begin 2 c.ini 8']);
     expect(await delivered()).toEqual([]);
     close();
@@ -1042,9 +1019,9 @@ describe("the Engine worker's runtime and the files of a run", () => {
 
   it('gives no files of a run that stopped, and calls the stopped instance no more', async () => {
     const { abi, calls } = fakeAbi({ runFiles: storedZip([[LOG.name, LOG.bytes]]), stop: true });
-    const { run, close } = workerRun(['-logfile', 'run.log'], CONFFILE);
+    const { run, sink, close } = workerRun(['-logfile', 'run.log'], CONFFILE);
     const error = await runtimeWith(abi)
-      .run(run, () => undefined)
+      .run(run, sink, () => undefined)
       .catch((e: unknown) => e);
     expect(error).toBeInstanceOf(EngineStoppedError);
     expect(runFilesOf(error)).toBeUndefined();
@@ -1057,13 +1034,13 @@ describe("the Engine worker's runtime and the files of a run", () => {
     broken[8] = 8;
     const completed = fakeAbi({ runFiles: broken });
     const first = workerRun(['-logfile', 'run.log']);
-    await expect(runtimeWith(completed.abi).run(first.run, () => undefined)).rejects.toThrow('entry 1 is not stored (method 8)');
+    await expect(runtimeWith(completed.abi).run(first.run, first.sink, () => undefined)).rejects.toThrow('entry 1 is not stored (method 8)');
     expect(await first.delivered()).toEqual([{ type: 'chunk', stream: 6, bytes: encode('q\ts\n') }]);
     first.close();
     const failed = fakeAbi({ runFiles: broken, fail: 'LOSAT engine error: x' });
     const second = workerRun(['-logfile', 'run.log']);
     const error = await runtimeWith(failed.abi)
-      .run(second.run, () => undefined)
+      .run(second.run, second.sink, () => undefined)
       .catch((e: unknown) => e);
     expect((error as Error).message).toMatch(/^LOSAT engine error: x \(the engine's archive of the run's files \(ABI v2 stream 8\) cannot be read: entry 1 is not stored/);
     expect(runFilesOf(error)).toBeUndefined();
@@ -1073,7 +1050,7 @@ describe("the Engine worker's runtime and the files of a run", () => {
   it("gives the engine the BLASTDB of the run's command for that run alone, with the run's files (line NP WW4l R2)", async () => {
     const { abi } = fakeAbi();
     const runtime = runtimeWith(abi);
-    const { run, close } = workerRun([]);
+    const { run, sink, close } = workerRun([]);
     const withoutSubject: WorkerRun = { ...run };
     delete (withoutSubject as { subject?: unknown }).subject;
     const files = [{ name: 'blast/custom/my.nal', file: new Blob(['TITLE my\nDBLIST nt\n']) }];
@@ -1086,14 +1063,14 @@ describe("the Engine worker's runtime and the files of a run", () => {
       seen.push(loaded.directory.blastdb);
       return validate(argv);
     };
-    await runtime.run(database, () => undefined);
+    await runtime.run(database, sink, () => undefined);
     expect(opened.mock.calls).toEqual([[files, { blastdb: 'blast', threads: 1 }], [[]]]);
     expect(seen).toEqual(['blast']);
     // After the run, and for a run whose command sets none, the directory has no BLASTDB.
     expect(loaded.directory.blastdb).toBeUndefined();
     const withoutBlastdb: WorkerRun = { ...database };
     delete (withoutBlastdb as { blastdb?: unknown }).blastdb;
-    await runtime.run(withoutBlastdb, () => undefined);
+    await runtime.run(withoutBlastdb, sink, () => undefined);
     expect(seen).toEqual(['blast', undefined]);
     opened.mockRestore();
     close();
@@ -1127,13 +1104,13 @@ describe("the Engine worker's runtime and the files of a run", () => {
   it("runs -db with the run's files in its directory, no subject and subject handle 0 (line WQA D12a)", async () => {
     const { abi, calls } = fakeAbi();
     const runtime = runtimeWith(abi);
-    const { run, close } = workerRun([]);
+    const { run, sink, close } = workerRun([]);
     const withoutSubject: WorkerRun = { ...run };
     delete (withoutSubject as { subject?: unknown }).subject;
     const files = [{ name: 'db/x.nal', file: new Blob(['TITLE x\n']) }];
     const database: WorkerRun = { ...withoutSubject, argv: ['tblastx', '-query', 'q.fa', '-db', 'db/x'], files };
     const opened = vi.spyOn(RunDirectory.prototype, 'open');
-    const result = await runtime.run(database, () => undefined);
+    const result = await runtime.run(database, sink, () => undefined);
     expect(calls).toEqual(['validate tblastx -query q.fa -db db/x -num_threads 1', 'register query', 'run without a subject', 'release 101']);
     expect(result.subjectRetained).toBe(false);
     // The run's files are in its directory while it runs, and let go after it (review of D12a, low 6).
@@ -1143,7 +1120,7 @@ describe("the Engine worker's runtime and the files of a run", () => {
     expect(loaded.directory.list).toEqual([]);
     // -parse_deflines reads the query alone; the shown IDs of the subjects are the database's.
     calls.length = 0;
-    const together = await runtime.run({ ...database, argv: [...database.argv, '-parse_deflines'] }, () => undefined);
+    const together = await runtime.run({ ...database, argv: [...database.argv, '-parse_deflines'] }, sink, () => undefined);
     expect(calls).toEqual([
       'validate tblastx -query q.fa -db db/x -parse_deflines -num_threads 1',
       'register inputs tblastx -query q.fa -db db/x -parse_deflines -num_threads 1',
@@ -1152,8 +1129,8 @@ describe("the Engine worker's runtime and the files of a run", () => {
     ]);
     expect(together.shownIds).toEqual({ query: ['Q.1'], subject: [] });
     // A subject with -db, and a run of neither: refused before the inputs are read.
-    await expect(runtime.run({ ...database, subject: run.subject! }, () => undefined)).rejects.toThrow('a run of -db has no subject: give no subject');
-    await expect(runtime.run({ ...withoutSubject }, () => undefined)).rejects.toThrow('this run needs a subject (or -db)');
+    await expect(runtime.run({ ...database, subject: run.subject! }, sink, () => undefined)).rejects.toThrow('a run of -db has no subject: give no subject');
+    await expect(runtime.run({ ...withoutSubject }, sink, () => undefined)).rejects.toThrow('this run needs a subject (or -db)');
     close();
   });
 });
@@ -1200,8 +1177,8 @@ describe('the gateway and the files of a run', () => {
 
   it('posts the registry file with the run, and hands on the files of a completed run and of a failed one', async () => {
     const { engine, request, send, runPosted } = gateway();
-    const channel = new MessageChannel();
-    const completed = engine.run(request('r1'), channel.port1, () => undefined);
+    const sink = { postMessage: () => undefined };
+    const completed = engine.run(request('r1'), sink, () => undefined);
     // The Blob itself: it crosses to the Engine worker without a copy of its bytes.
     const posted = (await runPosted(1)).conffile!;
     expect(posted.name).toBe('c.ini');
@@ -1210,19 +1187,17 @@ describe('the gateway and the files of a run', () => {
     send({ type: 'done', generation: 1, runId: 'r1', ok: true, result: { ...result, runFiles: [LOG] } });
     expect((await completed).runFiles).toEqual([LOG]);
 
-    const failed = engine.run(request('r2'), channel.port1, () => undefined);
+    const failed = engine.run(request('r2'), sink, () => undefined);
     await runPosted(2);
     send({ type: 'done', generation: 1, runId: 'r2', ok: false, error: { name: 'EngineCallError', message: 'LOSAT engine error: x', runFiles: [LOG] } });
     const error = await failed.catch((e: unknown) => e);
     expect(error).toMatchObject({ name: 'EngineCallError', message: 'LOSAT engine error: x' });
     expect(runFilesOf(error)).toEqual([LOG]);
 
-    const plain = engine.run(request('r3'), channel.port1, () => undefined);
+    const plain = engine.run(request('r3'), sink, () => undefined);
     await runPosted(3);
     send({ type: 'done', generation: 1, runId: 'r3', ok: false, error: { name: 'Error', message: 'no files' } });
     expect(runFilesOf(await plain.catch((e: unknown) => e))).toBeUndefined();
-    channel.port1.close();
-    channel.port2.close();
   });
 
   it('reads the files of an error only where a failed run gave them', () => {
@@ -1364,21 +1339,30 @@ describe.skipIf(reactors === undefined)('the start and the files of a run in the
   // holds it nor grows, however large the file.
   it('reads the registry file of -conffile on an instance of its own: the shared instance holds no file and does not grow', async () => {
     const shared = (await instantiateSerial(module!)).abi;
-    const control = reactorControl(async () => shared, async () => (await instantiateSerial(module!)).abi);
+    let sharedUses = 0;
+    const control = reactorControl(async () => (sharedUses++, shared), async () => (await instantiateSerial(module!)).abi);
     const argv = ['tblastx', '-query', 'q.fa', '-subject', 's.fa', '-conffile', 'settings.ini'];
     const missing = { ok: false, message: 'Critical: (106.23) Registry file "settings.ini" not found, aborting.' };
     expect(await control.validate(argv)).toEqual(missing);
+    // A validation without a file runs on the shared instance, so it comes before the shared instance's size is taken:
+    // the size measured is that of the validations with a file only. Where it was measured across this one too, a
+    // build whose heap had no room for the blastn validation after the tblastx one grew by a page (64 KiB) in every run
+    // (PR #1806 at 74ec2d6acd and 65bc3376ff; line WQA's D47, 2026-12-01), though no file came near the shared instance.
+    expect(await control.validate(['blastn', '-query', 'q.fa', '-subject', 's.fa', '-parse_deflines', '-dryrun'])).toEqual({ ok: true, dataLoaders: true, parseDeflines: false });
     const before = shared.memoryBytes();
+    const usesBefore = sharedUses;
     expect(await control.validate(argv, { name: 'settings.ini', file: new Blob(['[BLAST]\n']) })).toEqual({ ok: true, dataLoaders: true, parseDeflines: false });
     // The registry's `[BLAST] DATA_LOADERS=none` turns the data loaders off, as the CLI reads it (line WQA's D16, 2026-11-20).
     expect(await control.validate(argv, { name: 'settings.ini', file: new Blob(['[BLAST]\nDATA_LOADERS=none\n']) })).toEqual({ ok: true, dataLoaders: false, parseDeflines: false });
     expect(await control.validate([...argv, '-parse_deflines'], { name: 'settings.ini', file: new Blob(['[BLAST]\n']) })).toEqual({ ok: true, dataLoaders: true, parseDeflines: true });
-    expect(await control.validate(['blastn', '-query', 'q.fa', '-subject', 's.fa', '-parse_deflines', '-dryrun'])).toEqual({ ok: true, dataLoaders: true, parseDeflines: false });
     expect((await control.validate(argv, { name: 'settings.ini', file: new Blob(['[x\n']) })).ok).toBe(false);
     // A file of 24 MiB and 26 bytes (four chunks, the last of 26 bytes): a section and comment lines.
     const large = new Blob(['[BLAST]\n', '; a comment line of the registry file\n'.repeat(Math.ceil((24 * 1024 * 1024) / 38))]);
     expect(large.size).toBe(3 * FILE_CHUNK_BYTES + 26);
     expect(await control.validate(argv, { name: 'settings.ini', file: large })).toEqual({ ok: true, dataLoaders: true, parseDeflines: false });
+    // No validation with a file reached the shared instance (counted, so a call put into the window fails on every
+    // build, not only on one whose heap has no room), and none of them grew it.
+    expect(sharedUses).toBe(usesBefore);
     expect(shared.memoryBytes()).toBe(before);
     expect(await control.validate(argv)).toEqual(missing);
   }, 120_000);

@@ -1,0 +1,85 @@
+<HTML>
+<HEAD><TITLE>BLAST Search Results</TITLE></HEAD>
+<BODY BGCOLOR="#FFFFFF" LINK="#0000FF" VLINK="#660099" ALINK="#660099">
+<PRE>
+
+<b>BLASTP 2.17.0+</b>
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=9254694&dopt=Citation">Reference</a>:</b>
+Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer,
+Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997),
+"Gapped BLAST and PSI-BLAST: a new generation of protein database
+search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=11452024&dopt=Citation">Reference for
+composition-based statistics</a>:</b>
+Alejandro A. Sch&auml;ffer, L. Aravind, Thomas L. Madden, Sergei
+Shavirin, John L. Spouge, Yuri I. Wolf, Eugene V. Koonin, and
+Stephen F. Altschul (2001), "Improving the accuracy of PSI-BLAST
+protein database searches with composition-based statistics and
+other refinements", Nucleic Acids Res. 29:2994-3005.
+
+
+
+Database: kd12d s blastp
+Masked using: 'seg', options: 'window=12; locut=2.2; hicut=2.5'
+           3 sequences; 480 total letters
+
+
+
+<b>Query=</b> KCW92103 q blastp.V.p
+
+Length=100
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+<a title="Show report for KCW92103.1" href="https://www.ncbi.nlm.nih.gov/protein/KCW92103.1?report=genbank&log$=prottop&blast_rank=1&RID=" >KCW92103.1 </a>kd12d blastp.V.p subject                                   <a href=#KCW92103.1>199</a>     5e-72
+
+
+><a title="Show report for KCW92103.1" href="https://www.ncbi.nlm.nih.gov/protein/KCW92103.1?report=genbank&log$=protalign&blast_rank=1&RID=0" >KCW92103.1</a><a name=KCW92103.1></a> kd12d blastp.V.p subject
+Length=160
+
+ Score = 199 bits (506),  Expect = 5e-72, Method: Compositional matrix adjust.
+ Identities = 100/100 (100%), Positives = 100/100 (100%), Gaps = 0/100 (0%)
+
+Query  1    CAWCNKVQQPRFEECCKWLMIGGEYRWYHKCWQVQQQQQQQQQQQQQQQQQQQQENHQQV  60
+            CAWCNKVQQPRFEECCKWLMIGGEYRWYHKCWQVQQQQQQQQQQQQQQQQQQQQENHQQV
+Sbjct  21   CAWCNKVQQPRFEECCKWLMIGGEYRWYHKCWQVQQQQQQQQQQQQQQQQQQQQ<font color="#000000">enhqqv</font>  80
+
+Query  61   IFNPHGMLCTKISWASWFGNDTALQQIIMHGKEWYAESCI  100
+            IFNPHGMLCTKISWASWFGNDTALQQIIMHGKEWYAESCI
+Sbjct  81   <font color="#000000">ifnphgmlctkisw</font>ASWFGNDTALQQIIMHGKEWYAESCI  120
+
+
+
+Lambda      K        H        a         alpha
+   0.323    0.130    0.473    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 32943
+
+
+  Database: kd12d s blastp
+  Masked using: 'seg', options: 'window=12; locut=2.2; hicut=2.5'
+    Posted date:  Nov 29, 2026  9:50 PM
+  Number of letters in database: 480
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40
+</PRE>
+</BODY>
+</HTML>

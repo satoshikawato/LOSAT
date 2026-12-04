@@ -286,6 +286,79 @@ standard error and exit status (a signal as `-N`) are the row's `.out`, `.err` a
   at OID 0, reported as `sequence failed; oid=0: sequence data is empty` (the volume's test stops
   there), with the metadata test's `Taxid 9606 not found` (no taxonomy database); exit status 1. The
   run directory is `<RUN>`.
+- `pf_<shape>_<row>_<outfmt>_t<threads>` (RG-D2 item 6 "pf", frozen 2026-11-30; rows listed in
+  `pf_rows.tsv`; test `descending_ambiguity_runs_parity`): NCBI `blastn` (megablast and
+  `-task blastn`), `tblastn` (`-comp_based_stats` 0 and 2, batches of several queries) and
+  `tblastx` with `-db swap` in `pf_<shape>/`, a one-sequence database (`makeblastdb
+  -blastdb_version 4`) whose ambiguity runs were reversed in `swap.nsq`, so their offsets
+  decrease. NCBI rebuilds each slice of its partial fetch after the preliminary stage and each
+  65,536-base slice of its data loader as its own region, and such a slice leaves out a run that
+  the whole sequence's rebuild writes there: the alignments, `sseq` and the pairwise letters show
+  the slice's letters (`big70k`: an `R` at 1000 stored after an `N` at 66000; `big70k_c1`: both in
+  the second slice; `base8k`, `fence`, `quiet`, `stops`, `batch`, `nbatch`: the slices of the
+  partial fetch). Each row's arguments are in `pf_rows.tsv` (label, directory, threads, program,
+  then one argument per field); NCBI's two runs of each row gave the same bytes. Rows: every
+  cell of the round-8 probe (`pf_probe.py`, 776 cells) where LOSAT before the change differed
+  from NCBI, at outfmt 0 with 1 thread and at `6 std sseq qseq` with 1 and 4 threads.
+- `pf_q3_<shape>_<row>_dm<K>_<outfmt>_t<threads>` (RG-D2 item 6 "pf", question 3, frozen 2026-11-30;
+  rows in `pf_rows.tsv`; test `descending_ambiguity_runs_parity`): NCBI `blastn` (megablast and
+  `-task blastn`) and `tblastn` (`-comp_based_stats 2`, the default) with `-db dm<K>` in
+  `pf_q3_<shape>/`, a database (`makeblastdb -blastdb_version 4`) whose first sequence's ambiguity
+  data count more runs than they store: `dm0` count + 1, `dm1` the runs reversed and count + 1,
+  `ov8k`'s `dm2` count 0x7FFFFFF0; `ov8k_long` (the long format, whose count is in words): `dm0`
+  count + 1 word, `dm1` count + 2 words, `dm2` the runs reversed and count + 2 words. NCBI's rebuild
+  of a region stops at the first stored run at or past the region's end, so it reads only stored
+  runs where every region it rebuilds ends at or before the last stored run's offset: `ov70k`
+  (70,000 bases, an `R` at 1000, an `N` at 66000) and `q70k` (tblastn, a coding stretch at 1000 in
+  poly-A, an `N` at 66000) at `-outfmt` 0, 6, `6 std sseq qseq`, 8 and 11; `ov8k`, `ov8k_long` and
+  `ovmulti` (8,000 bases, an `R` near 150 and an `N` at 7040, `ov8k_long` 20 `N` there; `ovmulti`:
+  three sequences) and `q8k` (as `q70k` in 8,000 bases, the `N` at 7040) at `-outfmt` 8 and 11,
+  which do not prefetch the reported sequences.
+  Rows: every damaged-database search cell of the question-3 probe (`q3_probe.py`, 980 cells) where
+  NCBI's three runs were equal, LOSAT before the change refused and LOSAT after it matches NCBI
+  (124 rows); 1 and 4 threads.
+- `pf_r15_*` to `pf_r18_*` (RG-D2 item 6 "pf", rounds 15-18, frozen 2026-12-01; rows in
+  `pf_rows.tsv`, 62 rows, in `pf_r<N>_<shape>/`; test `descending_ambiguity_runs_parity`): NCBI's
+  results (each row ran twice with the same bytes) on the databases above, for the readers that
+  the first rounds left out. `pf_r15_w1_*` and `pf_r15_w2_*`: `tblastn` (`-comp_based_stats` 0 and
+  the default 2; `-outfmt` 6, `6 std sseq qseq` and 0; `-ungapped -comp_based_stats 0` at one
+  thread) and `blastn -ungapped` (megablast; `-outfmt` 6 and `6 std sseq qseq`) on `swap`, a
+  sequence of 70,000 bases (`w1`) or 8,000 (`w2`) with decreasing runs, at 1 and 4 threads: the
+  report's identities count on the data loader's letters and `-ungapped` fetches the sequence
+  whole. `pf_r15_ov70k_bf_*` (`blast_formatter -archive <db>.blastn.asn`, `-outfmt` `6 std sseq
+  qseq` and 0) and `pf_r16_a1_bf_*` (`<db>.e10.asn`, `6 std sseq qseq`): NCBI's archives of the
+  count-overrun databases `dm0` (count + 1) and `dm1` (the runs reversed, count + 1).
+  `pf_r16_w9_*`, `pf_r16_w11_*` and `pf_r18_w11_*`: `-db dm/ab`, an alias of two volumes that hold
+  the same Seq-id (`ref|NM_999999.1|`) with `-parse_seqids`, so that the sequence of volume `a`
+  (OID 0, its ambiguity count + 1; `w9` 70,000 bases with an `N` at 66000, blastn; `w11` 70,000
+  bases of `A` with the `N`, tblastn) is the holder whose letters the table of OID 1 shows;
+  `-outfmt` `6 std sseq qseq`, 6 and 8 (`pf_r18_w11_*` `-outfmt 6` at 1 and 4 threads, previously
+  refused before TBLASTN recounted holder identities, now matches NCBI's frozen output).
+  `pf_r18_pssm_*`: `tblastn -in_pssm q.pssm` on `swap` (70,000 bases), `-comp_based_stats` default
+  and 0, `-outfmt` 6, `6 std sseq qseq` and 0.
+  Rows with `_refuse_` in their label (`pf_r17_refuse_*`, 10 of the 62) have no NCBI results: LOSAT
+  refuses there with the text of `<label>.refusal`, because NCBI reads past its ambiguity data
+  (valgrind: an invalid read in `x_GetAmbigSeq` for `w6`, a holder of 8,000 bases in `blastn`).
+  Rows: `w6` (blastn) and `w7` (tblastn) holders of 8,000 bases at `-outfmt` 6 and `6 std sseq qseq`,
+  1 and 4 threads; `ov70k` `tblastn` archives `dm0` and `dm1`.
+- `pf_r22_*` (RG-D2 item 6 "pf", round 22, frozen 2026-12-01; rows in `pf_rows.tsv`, 18 rows, in
+  `pf_r22_x9/` and `pf_r22_s9/`; test `descending_ambiguity_runs_parity`): the reads of alignments on
+  the minus strand and of holders in `tblastx`. `x9/dm` holds volume `a` (OID 0, 70,000 bases with
+  an `N` at 66000, its ambiguity count + 1) and volume `b` with the same Seq-id (`-parse_seqids`;
+  `dm/ab` is their alias, so `a` is the holder whose letters the reports of OID 1 show). For a
+  Seq-align with the query on the minus strand and the subject on the plus strand, NCBI's fetch
+  ahead reads the subject's bases `[L - e - 1, L - s + 1]` of the plus range `[s, e]` (0-based) in
+  place of the aligned ones, and a report that reads the aligned strings of a subject row on the
+  minus strand reads `[L - e - 1, L - s)` as well; `p4465`/`pb4465` (`s` = 4465, so the read ends
+  at base 65,537, past the first 65,536-base slice: NCBI reads past, valgrind one invalid read in
+  `x_GetAmbigSeq`) and `p4466`/`pb65400` (ending at or before 65,536: NCBI prints) mark the
+  boundary on the subject itself (`dm/a`) and on the holder (`dm/ab`). `rc` rows: a reversed query
+  (`blastn`, `tblastn`) on the holder and on the subject; `fw` rows: the forward controls.
+  `tblastx` on the holder: `-strand plus` prints (`-outfmt` `6 std sseq qseq` at 1 and 4 threads,
+  and 6), `-strand minus` reads past. `s9` (`pf_r22_s9_*`): a holder whose letters equal the
+  subject's before the slice that reads past its data, `tblastn -evalue 1e-10 -outfmt 6` at 1 and
+  4 threads (NCBI prints, valgrind 0 errors). The 9 `_refuse_` rows are reads past (valgrind: an
+  invalid read for each shape).
 - `pt3db` and `psi_rows.tsv` (RG-D2 item 5, frozen 2026-11-29; test
   `nonasc_psi_search_first_read_parity`): `pt3db` holds three nucleotide volumes `v0`, `v1`, `v2` of
   three sequences each (GIs 9001-9009), made with NCBI `makeblastdb -dbtype nucl -parse_seqids

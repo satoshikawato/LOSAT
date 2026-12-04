@@ -20,8 +20,9 @@ vi.mock('../../../packages/losat/src/infra/engine-worker/runtime', () => ({
     constructor(options: unknown) {
       made.options = options;
     }
-    run(request: { readonly runId: string }): Promise<unknown> {
+    run(request: { readonly runId: string }, output?: { postMessage(message: unknown, transfer: Transferable[]): void }): Promise<unknown> {
       done.push(`search ${request.runId}`);
+      output?.postMessage({ type: 'end', chunks: 0, bytes: 0 }, []);
       return Promise.resolve({ path: 'serial', threads: 1, engineBuild: 'serial', memory: {}, subjectRetained: false });
     }
     prepare(): Promise<void> {
@@ -55,7 +56,7 @@ const INIT: EngineInit = {
 const PREPARE: WorkerPrepare = { type: 'prepare', generation: 1, threads: 1 };
 
 function run(runId: string): WorkerRun {
-  return { type: 'run', generation: 1, runId, output: { close: () => undefined } } as unknown as WorkerRun;
+  return { type: 'run', generation: 1, runId } as unknown as WorkerRun;
 }
 
 /** Starts the worker's module with `locks` as its Web Locks; returns how to post a command to it. */
@@ -108,7 +109,7 @@ describe('Engine worker', () => {
     expect(done).toEqual(['started']);
     locks.grant();
     await settle();
-    expect(done).toEqual(['started', 'life', 'search r1', 'done']);
+    expect(done).toEqual(['started', 'life', 'search r1', 'output', 'done']);
     expect(events.find((event) => event.type === 'life')).toEqual({ type: 'life', generation: 1, held: true });
   });
 
@@ -129,38 +130,19 @@ describe('Engine worker', () => {
     post(INIT);
     post(run('r1'));
     await settle();
-    expect(done).toEqual(['started', 'life', 'search r1', 'done']);
+    expect(done).toEqual(['started', 'life', 'search r1', 'output', 'done']);
     expect(events.find((event) => event.type === 'life')).toEqual({ type: 'life', generation: 1, held: false });
   });
 
-  // Line WQA's sweep, D8 (2026-11-20): the thread workers and the keeper reached the page on BroadcastChannels, which
-  // Firefox refuses where the site's data is blocked. The worker makes their links and posts the page's end of each.
-  it("posts the page's end of each link that its runtime makes, and the faults of its thread host", async () => {
-    vi.stubGlobal(
-      'BroadcastChannel',
-      class {
-        constructor() {
-          throw new DOMException('The operation is insecure.', 'SecurityError');
-        }
-      },
-    );
+  it('posts run output messages with generation and runId and transfers chunk buffers', async () => {
     const { post, events, transfers } = await startWorker(undefined);
     post({ ...INIT, generation: 3 });
-    const { main } = made.options as { main: { link(role: 'thread' | 'keeper'): MessagePort; fault(fault: unknown): void } };
-    const keeper = main.link('keeper');
-    const linked = events.at(-1) as { type: string; generation: number; role: string; port: MessagePort };
-    expect(linked).toMatchObject({ type: 'link', generation: 3, role: 'keeper' });
-    expect(transfers.at(-1)).toEqual([linked.port]);
-    // The two ends are one channel.
-    const heard = new Promise((resolve) => {
-      linked.port.onmessage = (event: MessageEvent) => resolve(event.data);
-    });
-    keeper.postMessage({ type: 'hello' });
-    expect(await heard).toEqual({ type: 'hello' });
-    keeper.close();
-    linked.port.close();
-    main.fault({ type: 'fault', tid: 2, message: 'The engine stopped: thread 2 did not start in time' });
-    expect(events.at(-1)).toEqual({ type: 'fault', generation: 3, tid: 2, message: 'The engine stopped: thread 2 did not start in time' });
+    post({ ...run('r-out'), generation: 3 });
+    await settle();
+    const outIdx = events.findIndex((event) => event.type === 'output');
+    expect(outIdx).toBeGreaterThanOrEqual(0);
+    expect(events[outIdx]).toEqual({ type: 'output', generation: 3, runId: 'r-out', message: { type: 'end', chunks: 0, bytes: 0 } });
+    expect(transfers[outIdx]).toEqual([]);
   });
 
   // Line NP WW4k (2026-11-29): `init` carries the serial module only; the Gateway posts the threaded one (`threads`) before

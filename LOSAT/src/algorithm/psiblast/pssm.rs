@@ -56,6 +56,9 @@ pub struct PsiblastPssmOptions {
     /// `-phi_pattern`: the pattern file of a PHI-BLAST round 1 (`algorithm::phi_search`), read
     /// with the options (`BlastpArgs::check_options`).
     pub phi_pattern: Option<std::path::PathBuf>,
+    /// The library API's pattern (`api::Inputs::phi_pattern`, item PS8b): the bytes of the
+    /// pattern file, read in place of `phi_pattern`'s file (the parser's name for it).
+    pub phi_pattern_bytes: Option<std::sync::Arc<[u8]>>,
 }
 
 impl PartialEq for PsiblastPssmOptions {
@@ -71,6 +74,7 @@ impl PartialEq for PsiblastPssmOptions {
             && self.check_scope == other.check_scope
             && self.rounds == other.rounds
             && self.phi_pattern == other.phi_pattern
+            && self.phi_pattern_bytes == other.phi_pattern_bytes
     }
 }
 
@@ -451,14 +455,15 @@ impl PssmSeqAligns {
 /// the PSI blocks are copies of the standard ones (`kbp_psi` and `kbp_gap_psi` of the search's
 /// score block are its standard blocks, blast_setup.c:114-120); in a round that searched a PSSM
 /// they are the PSSM's, and `kbp_gap` is `kbp_gap_psi` (blast_setup.c:113-126, cited at
-/// `algorithm::pssm_search`).
+/// `algorithm::pssm_search`). After PHI-BLAST's round 1 there are no PSI blocks (`None`, item
+/// PS8b: `psi_round::next_pssm`).
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:99-111
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct PssmAncillary {
     pub(crate) ungapped: KarlinBlk,
     pub(crate) gapped: KarlinBlk,
-    pub(crate) psi_ungapped: KarlinBlk,
-    pub(crate) psi_gapped: KarlinBlk,
+    pub(crate) psi_ungapped: Option<KarlinBlk>,
+    pub(crate) psi_gapped: Option<KarlinBlk>,
 }
 
 /// The query of a PSSM: its letters (the whole record, without masks), its Seq-align id
@@ -560,7 +565,9 @@ pub(crate) fn query_pssm(
     app: BlastpApp,
 ) -> Result<QueryPssm> {
     let mut sbp = score_block(scoring.matrix, gapped)?;
-    sbp.set_ungapped_statistical_params(ancillary.psi_gapped);
+    if let Some(psi_gapped) = ancillary.psi_gapped {
+        sbp.set_ungapped_statistical_params(psi_gapped);
+    }
     let encoded = crate::algorithm::blastp::encoding::encode_protein_sequence(query.letters);
     let letters = &encoded.aa_seq[1..=encoded.aa_len];
     let msa = input_msa(
@@ -1089,12 +1096,13 @@ pub(crate) fn print_ascii_pssm(pssm: &PsiPssm, query: &[u8], ancillary: PssmAnci
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:296-326
 pub(crate) fn ancillary_blocks(ancillary: &PssmAncillary) -> Vec<(&'static str, KarlinBlk)> {
     [
-        ("Standard Ungapped    ", ancillary.ungapped),
-        ("Standard Gapped      ", ancillary.gapped),
+        ("Standard Ungapped    ", Some(ancillary.ungapped)),
+        ("Standard Gapped      ", Some(ancillary.gapped)),
         ("PSI Ungapped         ", ancillary.psi_ungapped),
         ("PSI Gapped           ", ancillary.psi_gapped),
     ]
     .into_iter()
+    .filter_map(|(label, block)| Some((label, block?)))
     .filter(|(_, block)| crate::stats::tables::ancillary_kept(block.lambda))
     .collect()
 }
@@ -1463,6 +1471,9 @@ fn owner(_metadata: &std::fs::Metadata) -> u32 {
 ///   query of some thousand residues) and written by `commit`. A device that takes zero bytes but
 ///   not the PSSM's would fail only after the reports;
 /// - a directory or a socket: NCBI's open fails, and so does LOSAT's;
+/// - a name that ends in a directory by its form (`sub/`, `sub/.`, `nodir/..`,
+///   `ends_in_directory`): opened as NCBI opens it, which fails without making a file (`EISDIR`,
+///   or a folder's error);
 /// - a named pipe, a block device, a symbolic link to no file: refused (also before the search,
 ///   `check_pssm_files`).
 ///
@@ -1696,15 +1707,25 @@ impl PssmFiles {
             {
                 PssmTarget::File(target) => Ok(Staged::Receiver(target, asn.to_vec())),
                 PssmTarget::Discard => Ok(Staged::Null),
-                PssmTarget::Full => Err(cannot_write(std::io::Error::from(
-                    std::io::ErrorKind::StorageFull,
+                PssmTarget::Full => Err(cannot_write(crate::utils::os_error_text::oracle_error(
+                    crate::utils::os_error_text::NO_SPACE,
                 ))),
-                PssmTarget::Unopened => Err(cannot_write(std::io::Error::new(
-                    std::io::ErrorKind::NotFound,
-                    "cannot open file",
-                ))),
+                PssmTarget::Unopened(failure) => Err(cannot_write(failure.error())),
                 PssmTarget::Refused(reason) => Err(anyhow::anyhow!("{reason}")),
             };
+        }
+        if ends_in_directory(path) {
+            // No file is made of such a name: the open fails as NCBI's fails (`EISDIR`, or the
+            // error of a folder on the way), and that error is the refusal's. Where a system
+            // opens it all the same, it is a target as any other.
+            if let Err(error) = std::fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .open(path)
+            {
+                return Err(cannot_write(error));
+            }
         }
         let existing = match target_kind(path) {
             TargetKind::Absent => false,
@@ -1718,12 +1739,6 @@ impl PssmFiles {
             }
             TargetKind::Unreachable(error) => return Err(cannot_write(error)),
         };
-        if path.file_name().is_none() {
-            return Err(cannot_write(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "not a file name",
-            )));
-        }
         let directory = match path.parent() {
             Some(parent) if !parent.as_os_str().is_empty() => parent,
             _ => std::path::Path::new("."),
@@ -1882,6 +1897,20 @@ fn test_device(path: &std::path::Path, null: bool, asn: &[u8]) -> std::io::Resul
     } else {
         Staged::Device(asn.to_vec())
     })
+}
+
+/// Whether the name `path` ends in a directory by its form: a final separator (`sub/`), or a last
+/// component `.` or `..` (`sub/.`, `nodir/..`). The system makes no file of such a name, while
+/// `std::path::Path` reads `sub/` and `sub/.` as `sub`, a file that `PssmFiles::stage` would
+/// foresee in the working directory and the open of `commit` would then fail to make, after the
+/// reports (line WQA D34 review r1, M1).
+fn ends_in_directory(path: &std::path::Path) -> bool {
+    let name = path.as_os_str().as_encoded_bytes();
+    let last = name
+        .rsplit(|byte| std::path::is_separator(char::from(*byte)))
+        .next()
+        .unwrap_or(name);
+    !name.is_empty() && matches!(last, b"" | b"." | b"..")
 }
 
 /// `app`: the program's name (`BlastpApp::ncbi_name`), psiblast or deltablast.

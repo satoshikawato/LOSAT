@@ -1,5 +1,6 @@
-//! blast_formatter's tabular driver: the formatter's matrix, the options' matrix name and the
-//! ids that the rows show for a local id.
+//! blast_formatter's tabular driver: the formatter's matrix, the options' matrix name, the
+//! ids that the rows show for a local id, the GenBank/EMBL/DDBJ families whose ids it refuses and
+//! the handles by which a row's query id finds its sequence.
 
 use super::*;
 
@@ -118,7 +119,13 @@ fn the_prefetch_makes_the_maps_up_to_the_first_throw() {
             .map(|&at| (Some(BioseqKey::Subject(at)), 0, 3))
             .collect();
         let mut made = MadeMaps::new(0, 4);
-        resolve_maps(&intervals, &bioseq_of, &mut made).unwrap();
+        resolve_maps(
+            &intervals,
+            &bioseq_of,
+            &mut made,
+            super::super::refusals::TABULAR_FORMATS,
+        )
+        .unwrap();
         made
     };
     let length = |made: &MadeMaps, at: usize| {
@@ -152,4 +159,433 @@ fn the_prefetch_makes_the_maps_up_to_the_first_throw() {
     assert_eq!(length(&made, 2), None);
     made.make(BioseqKey::Subject(2));
     assert_eq!(length(&made, 2), Some(Ok(8)));
+}
+
+#[test]
+fn a_shown_id_whose_family_the_run_meets_under_two_types_is_refused() {
+    let text = |accession: &[u8], version| crate::seqid::model::TextseqId {
+        accession: Some(accession.to_vec()),
+        version: Some(version),
+        ..Default::default()
+    };
+    let gb = ParsedSeqId::Genbank(text(b"AB000011", 1));
+    let emb = ParsedSeqId::Embl(text(b"AB000011", 1));
+    let ddbj = ParsedSeqId::Ddbj(text(b"AB000011", 1));
+    // Another accession of the family: the same prefix, number of digits and version.
+    let emb_14 = ParsedSeqId::Embl(text(b"AB000014", 1));
+    let gb_2 = ParsedSeqId::Genbank(text(b"AB000011", 2));
+    let gi = ParsedSeqId::Gi(5);
+    assert!(one_handle(&gb, &emb) && one_handle(&emb, &ddbj));
+    assert!(!one_handle(&gb, &gb_2) && !one_handle(&emb, &emb_14));
+    let refuse =
+        |met: &[&ParsedSeqId], order: &[(bool, Vec<&ParsedSeqId>)], shown: &[&ParsedSeqId]| {
+            let mut shown_families = rustc_hash::FxHashMap::default();
+            for id in shown {
+                if let Some(family) = packed_genbank_family(id) {
+                    record_family_alternative(&mut shown_families, family, id.alternative());
+                }
+            }
+            let mut met_families = rustc_hash::FxHashMap::default();
+            for id in met {
+                if let Some(family) = packed_genbank_family(id) {
+                    if shown_families.contains_key(&family) {
+                        record_family_alternative(&mut met_families, family, id.alternative());
+                    }
+                }
+            }
+            decide_mixed_alternatives(&shown_families, &met_families, order).is_err()
+        };
+    // One alternative of each family: nothing is refused.
+    assert!(!refuse(&[&gb, &gb_2, &gi], &[], &[&gb, &gb_2]));
+    // Two alternatives and no known first handle.
+    assert!(refuse(&[&gb, &emb], &[], &[&gb]));
+    assert!(refuse(&[&ddbj, &emb], &[], &[&emb]));
+    assert!(refuse(&[&gb, &emb_14], &[], &[&emb_14]));
+    // Another version is another family; a shown id outside the family.
+    assert!(!refuse(&[&gb_2, &emb], &[], &[&emb, &gb_2]));
+    assert!(!refuse(&[&gb, &emb, &gb_2], &[], &[&gi, &gb_2]));
+    // The first group that holds the family decides where its ids have one alternative.
+    let gb_first = [(true, vec![&gi]), (true, vec![&gb]), (true, vec![&emb])];
+    assert!(!refuse(&[&gb, &emb], &gb_first, &[&gb]));
+    assert!(refuse(&[&gb, &emb], &gb_first, &[&emb_14]));
+    assert!(refuse(&[&gb, &emb], &gb_first, &[&gb, &emb]));
+    assert!(refuse(&[&gb, &emb], &[(true, vec![&gb, &emb])], &[&gb]));
+    assert!(refuse(
+        &[&gb, &emb],
+        &[(false, vec![&gb]), (true, vec![&gb])],
+        &[&gb]
+    ));
+}
+
+#[test]
+fn a_later_lookup_of_a_registered_id_gives_the_oid_of_the_load_while_the_map_holds_it() {
+    // NCBI's `x_GetOid` reads the loader's map (1000 handles, written by every load) before the
+    // database's lookup, so the OID of the latest load is the answer, also where the lookup says
+    // another one or none, until the map may have dropped the handle.
+    let format = super::super::refusals::TABULAR_FORMATS;
+    let gi = |n: i64| ParsedSeqId::Gi(n);
+    let database: LoaderDatabase = (b"db".to_vec(), false);
+    let run = LoaderRun::default();
+    let (one, two) = (gi(900011), gi(900012));
+    run.note_load_in(&database, 4, [&one]);
+    // This object's load is not an earlier one yet: the scope finds the sequences that it holds
+    // before the loader is asked, so the lookup decides.
+    assert_eq!(
+        run.resolve_in(&database, &one, Some(0), format).ok(),
+        Some(None)
+    );
+    run.next_object();
+    // The load's OID, where the lookup says another, none, or the same; no load: the lookup.
+    for found in [Some(0), None, Some(4)] {
+        assert_eq!(
+            run.resolve_in(&database, &one, found, format).ok(),
+            Some(Some(4))
+        );
+    }
+    assert_eq!(
+        run.resolve_in(&database, &two, Some(2), format).ok(),
+        Some(None)
+    );
+    // Another database's loader has its own map.
+    let other: LoaderDatabase = (b"db".to_vec(), true);
+    assert_eq!(
+        run.resolve_in(&other, &one, Some(0), format).ok(),
+        Some(None)
+    );
+    // Two loads of one object: the later one's OID.
+    run.note_load_in(&database, 5, [&two]);
+    run.note_load_in(&database, 6, [&two]);
+    run.next_object();
+    assert_eq!(
+        run.resolve_in(&database, &two, Some(5), format).ok(),
+        Some(Some(6))
+    );
+    // A later object's load replaces an earlier one's.
+    run.note_load_in(&database, 7, [&two]);
+    run.next_object();
+    assert_eq!(
+        run.resolve_in(&database, &two, Some(5), format).ok(),
+        Some(Some(7))
+    );
+    // 1000 handles may have dropped one: the load's OID is kept only where the lookup agrees.
+    // (each of another sequence: the scope loads one sequence once, `loaded_oids`)
+    for n in 0..MAP_HANDLES as i64 {
+        run.note_load_in(&database, 100 + n as u32, [&gi(1_000_000 + n)]);
+    }
+    run.next_object();
+    assert_eq!(
+        run.resolve_in(&database, &two, Some(7), format).ok(),
+        Some(Some(7))
+    );
+    assert!(run.resolve_in(&database, &two, Some(5), format).is_err());
+    assert!(run.resolve_in(&database, &two, None, format).is_err());
+    // An id that no load registered is the lookup's, however many handles the map has held.
+    assert_eq!(
+        run.resolve_in(&database, &gi(5), Some(3), format).ok(),
+        Some(None)
+    );
+}
+
+#[test]
+fn a_row_query_id_finds_what_the_scope_found_for_its_handle() {
+    let text = |accession: &[u8], version| crate::seqid::model::TextseqId {
+        accession: Some(accession.to_vec()),
+        version: Some(version),
+        ..Default::default()
+    };
+    let gb = FoundKey::of(&ParsedSeqId::Genbank(text(b"AB000011", 1)));
+    // One handle without case, and one for GenBank, EMBL and DDBJ where the accession packs.
+    assert!(gb.is_some());
+    assert!(gb == FoundKey::of(&ParsedSeqId::Genbank(text(b"ab000011", 1))));
+    assert!(gb == FoundKey::of(&ParsedSeqId::Embl(text(b"AB000011", 1))));
+    assert!(gb != FoundKey::of(&ParsedSeqId::Genbank(text(b"AB000011", 2))));
+    assert!(gb != FoundKey::of(&ParsedSeqId::Embl(text(b"AB000014", 1))));
+    // No record: a Textseq-id with neither accession nor name gets a new handle on every call.
+    let nameless = ParsedSeqId::Genbank(crate::seqid::model::TextseqId::default());
+    assert!(FoundKey::of(&nameless).is_none());
+}
+
+#[test]
+fn resolve_database_oid_refuses_lookup_errors_without_an_earlier_load() {
+    let format = super::super::refusals::TABULAR_FORMATS;
+    assert_eq!(
+        resolve_database_oid::<()>(Some(4), Ok(Some(0)), format).unwrap(),
+        Some((4, true))
+    );
+    assert_eq!(
+        resolve_database_oid::<()>(Some(4), Ok(None), format).unwrap(),
+        Some((4, true))
+    );
+    assert_eq!(
+        resolve_database_oid(Some(4), Err(()), format).unwrap(),
+        Some((4, true))
+    );
+    assert_eq!(
+        resolve_database_oid::<()>(None, Ok(Some(2)), format).unwrap(),
+        Some((2, false))
+    );
+    assert_eq!(
+        resolve_database_oid::<()>(None, Ok(None), format).unwrap(),
+        None
+    );
+    let err = resolve_database_oid(None, Err(()), format).unwrap_err();
+    assert!(
+        err.to_string().contains(LOOKUP_THROWS),
+        "unexpected error: {err}"
+    );
+}
+
+#[test]
+fn a_local_id_whose_database_lookup_throws_is_refused_in_located_and_row_queries() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    use crate::seqdb::{SearchPath, SeqDb, SeqType};
+    use std::path::Path;
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let search = SearchPath::new(&root, None, None);
+    let open = |rel: &str| {
+        let path = root.join(rel);
+        let name = path.to_str().unwrap().as_bytes().to_vec();
+        let db = SeqDb::open_in(&name, SeqType::Protein, &search).unwrap();
+        (name, db)
+    };
+    // `bpgb`: version 5 with an accession table (`seqid_to_oid` returns `Ok(None)` for `q9`).
+    let (ok_name, ok_db) = open("blast_formatter/in/db/bpgb");
+    // `lda`: version 5 without an accession table (`seqid_to_oid` returns `Err` for `q9`).
+    let (err_name, err_db) = open("db_search/multidb/lda");
+
+    let local = ParsedSeqId::Local(ObjectId::Str(b"q9".to_vec()));
+    assert!(ok_db
+        .seqid_lookup()
+        .unwrap()
+        .seqid_to_oid(&local)
+        .unwrap()
+        .is_none());
+    assert!(err_db.seqid_lookup().unwrap().seqid_to_oid(&local).is_err());
+
+    let (value, posts) = read_document(
+        b"Seq-loc ::= whole local str \"q9\"",
+        named::SEQ_LOC,
+        Names::STRATEGY,
+    );
+    assert!(posts.is_empty(), "{posts:?}");
+    let queries = Queries::SeqLocList(vec![value.unwrap()]);
+    let taxdb = TaxdbRun::default();
+    let loaders = LoaderRun::default();
+    let format = super::super::refusals::TABULAR_FORMATS;
+
+    let ok_inputs = ScopeInputs {
+        database: Some((&ok_name, &ok_db)),
+        taxdb: &taxdb,
+        loaders: &loaders,
+        believe: false,
+        format,
+    };
+    let Located::Found(entries) = located_queries(&ok_inputs, &[], &queries).unwrap() else {
+        panic!("expected unresolved local query entry on bpgb");
+    };
+    assert_eq!(entries.len(), 1);
+    assert!(!entries[0].found());
+
+    let err_inputs = ScopeInputs {
+        database: Some((&err_name, &err_db)),
+        taxdb: &taxdb,
+        loaders: &loaders,
+        believe: false,
+        format,
+    };
+    let Err(err) = located_queries(&err_inputs, &[], &queries) else {
+        panic!("located_queries should refuse lookup Err");
+    };
+    assert!(
+        err.to_string().contains(LOOKUP_THROWS),
+        "located_queries should refuse lookup Err: {err}"
+    );
+
+    // `QueryLookups::database`: `Ok(None)` falls back to the unresolved query; `Err` refuses.
+    let scope = ScopeBioseqs::new(&entries, &[]);
+    let mut ok_lookups = QueryLookups::new();
+    let mut ok_subjects = Subjects::default();
+    assert_eq!(
+        ok_lookups
+            .database(
+                &scope,
+                &local,
+                &ok_inputs,
+                (&ok_name, &ok_db),
+                &mut ok_subjects
+            )
+            .unwrap(),
+        0
+    );
+
+    let mut err_lookups = QueryLookups::new();
+    let mut err_subjects = Subjects::default();
+    let err = err_lookups
+        .database(
+            &scope,
+            &local,
+            &err_inputs,
+            (&err_name, &err_db),
+            &mut err_subjects,
+        )
+        .unwrap_err();
+    assert!(
+        err.to_string().contains(LOOKUP_THROWS),
+        "QueryLookups::database should refuse lookup Err: {err}"
+    );
+}
+
+#[test]
+fn loader_run_defers_indexing_until_next_object_and_tracks_gb_families() {
+    let format = super::super::refusals::TABULAR_FORMATS;
+    let text = |accession: &[u8], version| crate::seqid::model::TextseqId {
+        accession: Some(accession.to_vec()),
+        version: Some(version),
+        ..Default::default()
+    };
+    let gb = ParsedSeqId::Genbank(text(b"AB000011", 1));
+    let emb = ParsedSeqId::Embl(text(b"ab000014", 1));
+    let refseq = ParsedSeqId::Other(text(b"XP_000001", 1));
+    let nameless = ParsedSeqId::Genbank(crate::seqid::model::TextseqId::default());
+
+    let fam = packed_genbank_family(&gb).expect("packed gb family");
+    assert_eq!(packed_genbank_family(&emb), Some(fam));
+    assert!(packed_genbank_family(&refseq).is_none());
+    assert!(packed_genbank_family(&nameless).is_none());
+
+    let run = LoaderRun::default();
+    let database: LoaderDatabase = (b"db".to_vec(), false);
+    run.note_load_in(&database, 10, [&gb]);
+    // Duplicate OID in the same object is ignored on flush (scope loads an OID once).
+    run.note_load_in(&database, 10, [&refseq]);
+    run.note_met_gb(fam, &gb);
+    run.note_met_gb(fam, &emb);
+    // Before next_object(), earlier maps remain empty and nothing is indexed yet.
+    assert!(run.earlier_families().is_empty());
+    assert!(run.state.borrow().earlier.iter().all(|m| m.is_empty()));
+    assert_eq!(
+        run.resolve_in(&database, &nameless, None, format).ok(),
+        Some(None)
+    );
+    assert_eq!(
+        run.resolve_in(&database, &gb, Some(0), format).ok(),
+        Some(None)
+    );
+    run.next_object();
+    // After next_object(), object 1's loads, unkeyed handle, and met families are materialized.
+    assert_eq!(
+        run.resolve_in(&database, &gb, Some(0), format).ok(),
+        Some(Some(10))
+    );
+    assert_eq!(
+        run.resolve_in(&database, &refseq, Some(9), format).ok(),
+        Some(None)
+    );
+    assert_eq!(run.state.borrow().handles[0].1, 1);
+    assert_eq!(run.earlier_families(), vec![gb, emb]);
+}
+
+#[test]
+fn current_object_loads_count_toward_map_handles_before_next_object() {
+    let format = super::super::refusals::TABULAR_FORMATS;
+    let gi = |n: i64| ParsedSeqId::Gi(n);
+    let database: LoaderDatabase = (b"db".to_vec(), false);
+    let other_db: LoaderDatabase = (b"db".to_vec(), true);
+    let two = gi(900012);
+
+    // Same-object probe: object 1 registers gi|900012 at OID 7; object 2 loads MAP_HANDLES
+    // distinct sequences; a lookup of gi|900012 with a differing database OID in the SAME object
+    // (before next_object) must be refused, while an agreeing lookup still succeeds.
+    let run = LoaderRun::default();
+    run.note_load_in(&database, 7, [&two]);
+    run.next_object();
+    for n in 0..MAP_HANDLES as i64 {
+        run.note_load_in(&database, 100 + n as u32, [&gi(1_000_000 + n)]);
+    }
+    assert_eq!(
+        run.resolve_in(&database, &two, Some(7), format).ok(),
+        Some(Some(7))
+    );
+    assert!(run.resolve_in(&database, &two, Some(5), format).is_err());
+    assert!(run.resolve_in(&database, &two, None, format).is_err());
+
+    // Exact boundary: 1 earlier handle + (MAP_HANDLES - 2) new pending handles = 999 (< 1000).
+    // Duplicate OID in the same object, already-registered keys, and loads in another database
+    // do not inflate the count; one more distinct keyed or unkeyed handle crosses MAP_HANDLES.
+    let boundary = LoaderRun::default();
+    boundary.note_load_in(&database, 7, [&two]);
+    boundary.next_object();
+    for n in 0..(MAP_HANDLES as i64 - 2) {
+        boundary.note_load_in(&database, 100 + n as u32, [&gi(2_000_000 + n)]);
+    }
+    // Duplicate OID 100 (ignored by scope), duplicate key `two`, and another database slot.
+    boundary.note_load_in(&database, 100, [&gi(8_000_000)]);
+    boundary.note_load_in(&database, 5_000, [&two]);
+    boundary.note_load_in(&other_db, 1, [&gi(9_000_000)]);
+    assert_eq!(
+        boundary.resolve_in(&database, &two, Some(5), format).ok(),
+        Some(Some(7))
+    );
+    // One unkeyed handle in a new OID reaches MAP_HANDLES.
+    let nameless = ParsedSeqId::Genbank(crate::seqid::model::TextseqId::default());
+    boundary.note_load_in(&database, 6_000, [&nameless]);
+    assert!(boundary
+        .resolve_in(&database, &two, Some(5), format)
+        .is_err());
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:150-166, 211-219
+/// Probe 2 of line DBID item U1d (2026-12-01, NCBI BLAST+ 2.17.0 blast_formatter of the outfmt 11
+/// archives of rpsblast, rpstblastn and deltablast, `-outfmt 0` and `6`, rc 0): a query record
+/// repeated exactly is a second query Bioseq equal to the first, for whose ids the scope finds
+/// the first (its names and letters are the repeat's own); a Bioseq of the same id with other
+/// letters stays several.
+#[test]
+fn the_scope_finds_the_first_of_two_equal_query_bioseqs() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    let seq = |id: &str, title: &str, letters: &str| {
+        format!(
+            "seq {{ id {{ local str \"{id}\" }}, descr {{ title \"{title}\" }}, inst {{ repr raw, \
+             mol aa, length {}, seq-data ncbieaa \"{letters}\" }} }}",
+            letters.len()
+        )
+    };
+    let seqs = [
+        seq("a", "same title", "MKVL"),
+        seq("b", "other", "MKV"),
+        seq("a", "same title", "MKVL"),
+        seq("b", "other", "MKW"),
+        seq("a", "same title", "MKVL"),
+    ];
+    let text = format!("Bioseq-set ::= {{ seq-set {{ {} }} }}", seqs.join(", "));
+    let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ_SET, Names::STRATEGY);
+    assert!(posts.is_empty(), "{posts:?}");
+    let value = value.unwrap();
+    let set = V::new(named::BIOSEQ_SET, &value);
+    let queries: Vec<QueryEntry<'_>> = (0..seqs.len())
+        .map(|n| {
+            let bioseq = set
+                .field(member::bioseq_set::SEQ_SET)
+                .item(n)
+                .unwrap()
+                .choice()
+                .1;
+            QueryEntry::new(Bioseq::of(bioseq), true)
+        })
+        .collect();
+    let scope = ScopeBioseqs::new(&queries, &[]);
+    let id = |q: usize| queries[q].bioseq().unwrap().ids().next().unwrap();
+    // The repeats of the first (2 and 4) find it, as it finds itself.
+    assert_eq!(scope.queries_holding(id(0)), Some(Finds::One(0)));
+    assert_eq!(
+        [0, 2, 4].map(|q| scope.query_found(q)),
+        [0, 0, 0],
+        "the repeats find the first"
+    );
+    // The fourth has the second's id with other letters: several, each its own.
+    assert_eq!(scope.queries_holding(id(1)), Some(Finds::Several));
+    assert_eq!([1, 3].map(|q| scope.query_found(q)), [1, 3]);
 }

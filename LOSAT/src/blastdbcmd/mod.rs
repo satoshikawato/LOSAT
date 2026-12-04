@@ -22,6 +22,8 @@ mod range;
 mod retrieve;
 mod taxonomy;
 
+pub(crate) use retrieve::OutputReads;
+
 use std::ffi::OsString;
 use std::io::{Read, Write};
 
@@ -121,6 +123,19 @@ fn run_body(
             Ok(opened) => opened,
             Err(error) => return database_error(diag, error),
         };
+        write_alias_cerr(&db, diag);
+        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
+        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1739-1745
+        // The metadata of a version 5 database read its OID list (`GetDBMetaData`'s
+        // `GetDBTaxIds`): a database whose constructor did not build it builds it here; a version
+        // 4 database's metadata read no list (probes O4-20 and O4-21, rows `-metadata` of lazy
+        // v5 and v4 aliases).
+        if db.is_version5() {
+            if let Err(error) = db.build_oid_list() {
+                return database_error(diag, error);
+            }
+            write_alias_cerr(&db, diag);
+        }
         return metadata::metadata(&db, &name, args, &path, diag, device);
     }
     let mut out_file = match args.output_file("out", out) {
@@ -179,6 +194,7 @@ fn run_body(
             Ok(opened) => opened,
             Err(error) => return database_error(diag, error),
         };
+        write_alias_cerr(&db, diag);
         let dbtype_protein = dbtype == "prot";
         return retrieve::process(&db, args, diag, stdin, out, Some(&tax_ids), dbtype_protein);
     }
@@ -186,6 +202,7 @@ fn run_body(
         Ok(opened) => opened,
         Err(error) => return database_error(diag, error),
     };
+    write_alias_cerr(&db, diag);
     if !args.given("info") {
         if args.given("tax_info") {
             return taxonomy::tax_info(&db, args, diag, out);
@@ -201,16 +218,22 @@ fn run_body(
             String::from_utf8_lossy(&name)
         )));
     }
-    let exact = if args.given("exact_length") {
-        match db.exact_totals() {
-            Ok(totals) => Some(totals),
-            Err(error) => return database_error(diag, error),
-        }
+    // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:533-558
+    // The longest length is printed after the title, but NCBI's open read it
+    // (seqdbfile.cpp:206): one past the mapping of an index file is refused before the
+    // first line, as the open of a database that needs it is.
+    let totals = if args.given("exact_length") {
+        db.exact_totals()
     } else {
-        None
+        db.max_length()
+            .map(|longest| (db.printed_total_length(), longest))
+    };
+    let totals = match totals {
+        Ok(totals) => totals,
+        Err(error) => return database_error(diag, error),
     };
     let mut text = CutBuffer::default();
-    write_info_head(&mut text, &db, exact);
+    write_info_head(&mut text, &db, totals);
     let masks = db
         .mask_algorithms()
         .and_then(|algorithms| algorithms.descriptions());
@@ -273,19 +296,35 @@ fn open_database(
     })
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:109-124
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
+// The build of NCBI's OID list writes these lines to its standard error stream: in the constructor where the
+// alias files make it scan the totals, else at the list's first use (an entry's lookup, the
+// walk of `-entry all`; `-info` none), before the retrieval's posts (probe O4 of line RG-F3:
+// `-entry X` writes the line before `Entry not found`).
+/// Writes the lines that NCBI's build of `db`'s OID list has inserted into `cerr` by now and that
+/// were not written yet (`SeqDb::take_cerr`: a token of an alias file's `SEQIDLIST` that is not a
+/// Seq-id): the opening (`run`) and the retrieval (`retrieve::process`) write them.
+pub(super) fn write_alias_cerr(db: &SeqDb, diag: &mut Diag) {
+    for line in db.take_cerr() {
+        diag.cerr(&line);
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:533-573
 /// The text of `-info` for `db` up to its filtering algorithms.
 ///
 /// The counts are `GetNumSeqs` and `GetTotalLength` of the database opened without a list:
 /// the walks of the alias tree, or the scan of the included OIDs that an alias file's
-/// `OIDLIST` asks for (`SeqDb::printed_num_seqs`). `exact` is `-exact_length`'s exact total and
-/// the longest length after it (`SeqDb::exact_totals`), which differ from the others only where
-/// NCBI scanned the totals (the OID ranges `FIRST_OID`, `LAST_OID` do not make it scan).
+/// `OIDLIST` asks for (`SeqDb::printed_num_seqs`). `totals` are the total and the longest
+/// length: `SeqDb::printed_total_length` and `SeqDb::max_length`, or `-exact_length`'s exact
+/// total and the longest length after it (`SeqDb::exact_totals`), which differ from the others
+/// only where NCBI scanned the totals (the OID ranges `FIRST_OID`, `LAST_OID` do not make it
+/// scan).
 ///
 /// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:545-558
 /// Each string and number is one of NCBI's insertions, each line end an `endl`.
-fn write_info_head(out: &mut CutBuffer, db: &SeqDb, exact: Option<(u64, u64)>) {
-    let (total, longest) = exact.unwrap_or((db.printed_total_length(), db.max_length()));
+fn write_info_head(out: &mut CutBuffer, db: &SeqDb, (total, longest): (u64, u64)) {
     let letters: &[u8] = match db.seqtype() {
         SeqType::Protein => b"residues",
         SeqType::Nucleotide => b"bases",

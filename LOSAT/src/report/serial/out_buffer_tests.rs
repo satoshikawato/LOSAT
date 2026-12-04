@@ -285,3 +285,104 @@ fn a_call_in_the_room_puts_what_its_calls_put() {
         }
     }
 }
+
+/// A document like a report of outfmt 16 (`xml`) or 15 (JSON) with `hits` `Hit`s of growing
+/// strings (past the buffer's 4,096 bytes and 1,024-byte strings), and the offsets after each
+/// `Hit`, where a report written in parts ends a part.
+fn report_like(xml: bool, hits: usize) -> (Vec<u8>, Vec<usize>, Vec<usize>) {
+    let mut doc = Vec::new();
+    let (mut ends, mut posts) = (Vec::new(), Vec::new());
+    if xml {
+        doc.extend_from_slice(
+            b"<BlastOutput2>\n  <report>\n    <Report>\n      \
+              <program>blastn</program>\n      <results>\n        <Results>\n          <search>\n            \
+              <Search>\n              <hits>",
+        );
+    } else {
+        doc.extend_from_slice(b"{\n  \"report\": {\n    \"program\": \"blastn\",\n    \"hits\": [");
+    }
+    for k in 0..hits {
+        let seq: Vec<u8> = (0..(k * 37) % 1500).map(|i| b"ACGT&<"[i % 6]).collect();
+        if xml {
+            let seq = String::from_utf8(seq)
+                .unwrap()
+                .replace('&', "&amp;")
+                .replace('<', "&lt;");
+            let start = doc.len();
+            doc.extend_from_slice(
+                format!(
+                    "\n                <Hit>\n                  <num>{}</num>\n                  \
+                     <title>a&#x1;b {k}</title>\n                  <qseq>{seq}</qseq>\n                  \
+                     <len>{}</len>\n                </Hit>",
+                    k + 1,
+                    seq.len()
+                )
+                .as_bytes(),
+            );
+            let title = start + doc[start..].windows(5).position(|w| w == b"&#x1;").unwrap();
+            posts.push(title);
+        } else {
+            let seq = String::from_utf8(seq).unwrap();
+            let sep = if k == 0 { "" } else { "," };
+            doc.extend_from_slice(
+                format!(
+                    "{sep}\n      {{\n        \"num\": {},\n        \"title\": \"a\\u0001b \\\"{k}\\\"\",\n        \
+                     \"qseq\": \"{seq}\",\n        \"len\": {}\n      }}",
+                    k + 1,
+                    seq.len()
+                )
+                .as_bytes(),
+            );
+        }
+        ends.push(doc.len());
+    }
+    if xml {
+        doc.extend_from_slice(
+            b"\n              </hits>\n            </Search>\n          </search>\n        </Results>\n      \
+              </results>\n    </Report>\n  </report>\n</BlastOutput2>\n",
+        );
+    } else {
+        doc.extend_from_slice(b"\n    ]\n  }\n}\n");
+    }
+    (doc, ends, posts)
+}
+
+#[test]
+fn a_document_fed_in_parts_after_its_hits_gives_the_writes_of_one_feed() {
+    use super::{json_pieces, xml_pieces, xml_written_at, ObjectPieces};
+    let is_string = |tag: &[u8]| matches!(tag, b"program" | b"title" | b"qseq");
+    let (doc, ends, posts) = report_like(true, 60);
+    let whole = xml_pieces(&doc, is_string);
+    let whole_written = xml_written_at(&doc, &posts, is_string);
+    assert!(whole.len() > 4, "{} writes", whole.len());
+    let mut parts = ObjectPieces::xml_document();
+    let (mut from, mut written) = (0, Vec::new());
+    for end in ends.iter().copied().chain([doc.len()]) {
+        let here: Vec<usize> = posts
+            .iter()
+            .filter(|&&at| (from..end).contains(&at))
+            .map(|&at| at - from)
+            .collect();
+        parts.feed_xml(&doc[from..end], &here, &mut written, is_string);
+        // A part ends at most a buffer's room after what the buffer wrote.
+        assert!(parts.written() <= end as u64);
+        from = end;
+    }
+    parts.end();
+    assert_eq!(parts.pieces(), &whole[..]);
+    assert_eq!(written, whole_written);
+
+    let (doc, ends, _) = report_like(false, 60);
+    let whole = json_pieces(&doc);
+    assert!(whole.len() > 4, "{} writes", whole.len());
+    let mut parts = ObjectPieces::json();
+    let mut from = 0;
+    for end in ends.iter().copied().chain([doc.len()]) {
+        parts.feed_json(&doc[from..end]);
+        from = end;
+    }
+    parts.end();
+    assert_eq!(parts.pieces(), &whole[..]);
+    let lines = doc.iter().filter(|&&b| b == b'\n').count() as u64;
+    assert_eq!(parts.lines(), lines);
+}

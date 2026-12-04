@@ -1640,9 +1640,10 @@ pub(super) fn refuse_unreportable(
     // with the refusals above, before any format is written
     // (`ListedTitles::refuse_display_ids_of_queries`; by its Seq-align id where the reports
     // resolve it, `ListedTitles::refuse_ids_of_queries`), except where only the pairwise report
-    // shows the line, which writes that title (`ListedTitles::described_records`, line RG item
-    // X7-3). It runs in the search of all queries, as the refusal above: before any byte of the
-    // call, in a psiblast round after the first after the earlier rounds' output.
+    // shows the line, which writes that title or the found query's record
+    // (`ListedTitles::described_records`, `found_records`, line RG item X7-3). It runs in the
+    // search of all queries, as the refusal above: before any byte of the call, in a psiblast
+    // round after the first after the earlier rounds' output.
     if let (false, Some(titles), Some(scopes)) = (
         pairwise_views.is_empty(),
         listed_titles.as_ref(),

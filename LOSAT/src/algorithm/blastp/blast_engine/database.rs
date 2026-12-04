@@ -2240,6 +2240,18 @@ impl ListedTitles<'_> {
         Some(record)
     }
 
+    /// The record that the description line of the subject of rank `rank` in the pairwise report
+    /// of the call's query `query` writes in place of the subject's own: the record of the query
+    /// Bioseq that the scope finds by the subject's Seq-align id (`found_at`, whose record the
+    /// reports write, line RG item X7-2b) or the subject's with the title of the query that its
+    /// display id names (`described_subject`, X7-3).
+    fn shown_query_record(&self, query: usize, rank: usize) -> Option<Arc<ParsedSubject>> {
+        match self.found_at(query, rank) {
+            Some(bioseq) => Some(Arc::clone(&bioseq.record)),
+            None => self.described_subject(query, rank).map(Arc::new),
+        }
+    }
+
     /// The records that the pairwise reports write for the subjects of the final hit lists
     /// `hit_lists` whose description line shows a found query's title (`described_subject`), by
     /// (the call's query, rank), ascending. Not for a
@@ -2403,7 +2415,8 @@ impl ListedTitles<'_> {
     /// `refuse_ids_of_queries`, which refuses their Seq-align ids in every format; review 3 of
     /// line RG T3a, D1: `gi|779|lcl|abc` and a query `lcl|abc`), by the display ids of the records
     /// that the reports write (`held`, as `refuse_display_ids`). Not a subject whose line only the
-    /// pairwise report shows with the found query's title (`described_at`, line RG item X7-3).
+    /// pairwise report shows with a found query's record or title (`shown_query_record`, line RG
+    /// item X7-3).
     pub(super) fn refuse_display_ids_of_queries(
         &self,
         hit_lists: &[Option<BlastpHitList>],
@@ -2418,13 +2431,11 @@ impl ListedTitles<'_> {
             (false, held),
             |query| {
                 let ranks = described(query, false)?;
-                if !self.seen.describes_any() {
-                    return Ok(ranks);
-                }
-                // The pairwise report writes the found query's title (`described_records`), whose
-                // checks as a shown title run here (`check_shown_parsed_subject`: NCBI crashes on a
-                // title of punctuation): refused only where an anchored table (outfmt 1 to 4) also
-                // shows the line or the subject's loads give another sequence (`held`).
+                // The pairwise report writes the found query's record or title
+                // (`shown_query_record`), whose checks as a shown title run here
+                // (`check_shown_parsed_subject`: NCBI crashes on a title of punctuation): refused
+                // only where an anchored table (outfmt 1 to 4) also shows the line or the
+                // subject's loads give another sequence (`held`).
                 let anchored = described(query, true)?;
                 let mut refused = Vec::with_capacity(ranks.len());
                 for rank in ranks {
@@ -2432,7 +2443,7 @@ impl ListedTitles<'_> {
                         && !held
                             .iter()
                             .any(|&(held_rank, _)| held_rank == rank as usize))
-                    .then(|| self.described_subject(query, rank as usize))
+                    .then(|| self.shown_query_record(query, rank as usize))
                     .flatten();
                     let Some(record) = shown else {
                         refused.push(rank);

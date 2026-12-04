@@ -1,7 +1,7 @@
 # Product Decision: CLI behaviour outside the search results
 
 - Decision ID: `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES`
-- Version: 1.48 (pending: the Owner's review of exception 14 and of exception 12's prefixes, line NW2's pull request)
+- Version: 1.53 (pending: the Owner's review of exception 14 and of exception 12's prefixes, line NW2's pull request)
 - Date: 2026-10-02 (1.0); 1.1 the same day (exception 5, Session S07+++b); 1.2 the same day
   (the timing of a closed pipe, exceptions 3 and 5, Session S07+++b); 1.3 2026-10-03
   (exception 6, a standard output closed at the start, Session S08b); 1.4 2026-10-05 (NCBI
@@ -142,7 +142,11 @@
   1.48 2026-12-05 (exception 17: a failed write of psiblast's and deltablast's ASCII PSSM file,
   `-out_ascii_pssm`, which NCBI writes through an `ofstream` it never checks, ends LOSAT's run
   with `BLAST failed to write output`, exit code 6; the same decision RGCUT-1; line RG-T item
-  W2d; numbered after 1.47)
+  W2d; numbered after 1.47);
+  1.53 2026-12-05 (exceptions 7 and 17: a failed write of a side file of `-outfmt 13` or `14`, of
+  the file of `-export_search_strategy`, and of an object's text that NCBI's object manager writes
+  to its failed diagnostic stream, which NCBI BLAST+ 2.17.0 ends with exit code 0, ends LOSAT's run
+  with exit code 6; the same decision RGCUT-1; line RG-T item W2c; numbered after 1.52)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++ (E2g), on the items
   that the BLASTN inventory (`docs/evidence/losat_web_e2g/INVENTORY.tsv`, moved to a release
   asset on 2026-10-23: [ARCHIVED.md](../evidence/losat_web_e2g/ARCHIVED.md); actions `S08` and
@@ -343,6 +347,9 @@ BLAST+.
    file); a failure of the file's last flush alone posts NCBI's chain of `cannot close output
    stream` and the run goes on. The earlier text above recorded an observation that the probe
    does not repeat (NCBI does not write the remaining side files).
+   Since version 1.53 both end LOSAT's run with exit code 6 (exception 17): the write fault
+   after its post, with `BLAST failed to write output`, and the failed last flush at the end of
+   the run.
 
 8. **A `-query` or `-subject` whose name ends in `.gz`, `.bz2` or `.zst`** (version 1.6,
    2026-11-03, `.gz`; version 1.7, 2026-11-04, `.bz2` and `.zst`; version 1.8, 2026-11-04, the
@@ -933,7 +940,8 @@ BLAST+.
    at any value and always applies NCBI BLAST+'s default ASN.1/XML checks.
 
 17. **A failed write of the report that NCBI ends with exit code 0** (version 1.47, 2026-12-04; version 1.48, 2026-12-05,
-   adds the ASCII PSSM file; the Owner's decision RGCUT-1 of 2026-12-04 13:2x JST, verbatim 「すべて推奨通り」 to line RG's
+   adds the ASCII PSSM file; version 1.53, 2026-12-05, adds the side files of outfmt 13 and 14,
+   the strategy file and the object manager's failed write; the Owner's decision RGCUT-1 of 2026-12-04 13:2x JST, verbatim 「すべて推奨通り」 to line RG's
    question Q-RGCUT, option A: LOSAT no longer matches the way NCBI fails, and on a failure it
    ends with an exit code other than 0, writes no silently different output and does not panic;
    line RG-T). NCBI BLAST+ 2.17.0's search programs and blast_formatter end with exit code 0
@@ -955,14 +963,44 @@ BLAST+.
    LOSAT writes the same bytes at the same points, goes on
    with the rounds and the other files, and ends the run, after its reports, with `BLAST failed
    to write output`, exit code 6, for a file that cannot be opened or written; a stop error of
-   the run comes first (line RG-T item W2d). A run whose writes all succeed is identical to
-   NCBI's. Not in this version: a failed write of a side file of outfmt 13 or 14 and of
-   `-export_search_strategy`'s file still ends with exit code 0 after its post (line RG-T item
-   W2c, a later version).
+   the run comes first (line RG-T item W2d). Since version 1.53 (line RG-T item W2c) the same
+   holds for the other files of a search and for the object manager's failed write:
+   - A side file of `-outfmt 13` or `14` (exception 7). A write that fails inside the document
+     posts NCBI's `Error: (802.5) [<program>] CObjectOStream: error at byte <N>: stack is empty:
+     write fault`, and NCBI's run stops there with exit code 0 (`CATCH_ALL`); LOSAT's stops at
+     the same point after the same post, with `BLAST failed to write output`, exit code 6
+     (`cli::NativeError::write_failure_after`). A failure of the file's last flush alone posts
+     NCBI's chain of `cannot close output stream` and NCBI's run goes on to exit code 0; LOSAT's
+     goes on in the same way, notes the failure on the run's report stream, and ends the run,
+     after its reports, with `BLAST failed to write output`, exit code 6 (`Core::end`).
+   - The file of `-export_search_strategy`, a file or `-` (the standard output). NCBI posts the
+     strategy's write fault or the chain of its failed `Close` and ends with exit code 0 (a
+     closed pipe on `-` ends NCBI's run by the signal); LOSAT writes the same bytes and posts,
+     and ends the run, after the search, with `BLAST failed to write output`, exit code 6
+     (`report::archive::strategy::end_run`, once per run, also in LOSAT Web's runs). With
+     `-outfmt 11`, the error archive that NCBI writes after the strategy's write fault holds
+     that message too (`{ code 2, message "BLAST failed to write output" }`, after NCBI's
+     messages); where NCBI writes its whole archive (the failed `Close`), an error archive of
+     that message alone follows it. A strategy written into the report's own stream (`-` with
+     the report on the standard output) fails with the report (`Core::end`).
+   - The object manager's write of an object's ASN.1 text to NCBI's failed diagnostic stream:
+     once one of its messages has left the main thread's diagnostic stream failed, an empty
+     location of a later annotation of a PSSM query, a subject or an ASN.1 input makes NCBI's
+     object manager write the object's text to the failed stream, and its `CATCH_ALL` ends the run
+     there with nothing more and exit code 0 (`objmgr::annot_index::End::FailedWrite`; the
+     cases f33, k04, k07, k08, k09, k13, k16, k17 and w1 of the object manager's survey, and
+     makeblastdb's D3c-6 x48 and x51). LOSAT's run, cut at the same point with NCBI's messages
+     before it, ends as a failed write, exit code 6; its text is the line feed that NCBI's
+     `CATCH_ALL` writes after a failed stream (`cli::catch_all_text`), and in `-outfmt 11` the
+     error archive holds NCBI's messages and that line feed's empty message.
+   A run whose writes all succeed is identical to NCBI's.
    Release-notes sentence: A failed write of the report (a full disk, a file size limit, a closed
    pipe) now ends with an error in SAM output, and in the other formats when only the end of the
    report failed. Before, these ended with exit status 0. psiblast and deltablast end with an
-   error too when the ASCII PSSM file (`-out_ascii_pssm`) cannot be written.
+   error too when the ASCII PSSM file (`-out_ascii_pssm`) cannot be written, every search
+   program when a side file of `-outfmt 13` or `14` or the strategy file of
+   `-export_search_strategy` cannot be written, and a run that NCBI's object manager cuts at a
+   failed write of a message.
 
 ## Decided handling that is not an exception
 

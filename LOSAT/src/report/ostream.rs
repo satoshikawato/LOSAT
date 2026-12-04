@@ -29,9 +29,12 @@ pub enum Site {
     Tabular,
     /// SAM (outfmt 17): `CSAM_Formatter` holds the report and writes it in its destructor
     /// (`sam_formatter.cpp:313-316`), a member of `CBlastFormat` destroyed after the body of
-    /// `~CBlastFormat` resets the stream's exceptions (`blast_format.hpp:415`): a failed write is
-    /// not reported.
-    Silent,
+    /// `~CBlastFormat` resets the stream's exceptions (`blast_format.hpp:415`): NCBI does not
+    /// report a failed write and exits 0. LOSAT ends that run as a failed write of `Report` ends
+    /// ("BLAST failed to write output", exit 6), and the bytes the stream holds at its end reach
+    /// the device while it still throws (`Core::finish`), as a tabular report's do: a failed
+    /// run never ends with status 0 (a known difference, Owner 2026-12-04 Q-RGCUT=A).
+    Sam,
     /// One query's `Iteration` of BLAST XML (outfmt 5), from its first insertion to its last
     /// (`s_BlastXMLAddIteration`, inside the `try` of `BlastXML_FormatReport`,
     /// blastxml_format.cpp:745-764): the exception is caught there, the failure post that names
@@ -97,7 +100,7 @@ impl Site {
                 | ReportFormat::CommaSeparatedValues
                 | ReportFormat::CommaSeparatedValuesWithHeader,
             ) => Site::Tabular,
-            Some(ReportFormat::Sam) => Site::Silent,
+            Some(ReportFormat::Sam) => Site::Sam,
             _ => Site::Report,
         }
     }
@@ -1334,7 +1337,7 @@ impl Core {
     #[inline(never)]
     fn thrown(&mut self, site: Site, flushing: bool) -> std::io::Result<()> {
         let failure = match site {
-            Site::Report => Failure::Thrown {
+            Site::Report | Site::Sam => Failure::Thrown {
                 posts: String::new(),
             },
             // On standard output a failed write leaves nothing held (NCBI BLAST+ 2.17.0 posts no
@@ -1355,10 +1358,6 @@ impl Core {
                 posts: cannot_close_post(self.program),
             },
             Site::Tabular => Failure::Terminate,
-            Site::Silent => {
-                self.throws = false;
-                return Ok(());
-            }
             // The catch's post, once for the `Iteration`; the run goes on.
             Site::XmlIteration => {
                 if !std::mem::replace(&mut self.region_posted, true) {
@@ -1577,7 +1576,8 @@ impl Core {
     fn finish(&mut self, result: anyhow::Result<()>) -> anyhow::Result<()> {
         // A tabular report's bytes reach the device while its `CBlastTabularInfo` lives (the
         // destructor of each query's, and of the epilog's, flushes): what is held fails there.
-        if self.site == Site::Tabular {
+        // SAM's reach it while the stream throws too (`Site::Sam`, LOSAT's end of its failure).
+        if matches!(self.site, Site::Tabular | Site::Sam) {
             let _ = self.flush();
         }
         self.throws = false;

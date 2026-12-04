@@ -195,12 +195,13 @@ impl CddDomains {
 }
 
 /// The PSSM of a query's conserved domains and the query of the PSSM's Bioseq, which every later
-/// round reads: the record's letters with the lower case of `-lcase_masking` as X
-/// (`CCddInputData`'s query, the domain search's query block). NCBI's later rounds start from that
+/// round reads (`bioseq_query`): the letters of the domain search's query block, the record's with
+/// each O as X and the lower case of `-lcase_masking` as X. NCBI's later rounds start from that
 /// Bioseq (deltablast_app.cpp:420-431): its later PSSMs are made of those letters
 /// (`PsiBlastComputePssmFromAlignment`), and its round queries are made of them, without a
 /// lower-case mask (`CPsiBlast` makes its query factory of the PSSM's Bioseq,
-/// psiblast_impl.cpp:59-68 and 114-119).
+/// psiblast_impl.cpp:59-68 and 114-119), so their results carry no O message
+/// (`PsiRoundIo::searched_letters`).
 pub(super) struct CddPssm {
     pub(super) pssm: QueryPssm,
     pub(super) query: FastaRecord,
@@ -710,20 +711,28 @@ impl DeltaRun {
             &defline,
             &args.matrix_name,
         )?;
-        let mut cdd_query = query.record.clone();
-        cdd_query.warnings.clear();
-        if self.lcase_masking {
-            for letter in &mut cdd_query.sequence {
-                if letter.is_ascii_lowercase() {
-                    *letter = b'X';
-                }
-            }
-        }
         Ok(CddPssm {
             pssm,
-            query: cdd_query,
+            query: bioseq_query(query.record, letters),
         })
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/cdd_pssm_input.cpp:461-466
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:893-896
+/// The query of the PSSM's Bioseq (`CddPssm::query`) of query record `record`: `CCddInputData`
+/// copies the letters of the domain search's query block (`letters`, NCBIstdaa,
+/// `DeltaRun::letters`) into the Bioseq, so its letters are the record's as the set-up left them:
+/// each O an X (`GetSequenceProtein`), and with `-lcase_masking` the lower case X. The Bioseq has
+/// none of the reader's messages.
+fn bioseq_query(record: &FastaRecord, letters: &[u8]) -> FastaRecord {
+    let mut bioseq = record.clone();
+    bioseq.warnings.clear();
+    bioseq.sequence = letters
+        .iter()
+        .map(|&letter| crate::algorithm::blastp::encoding::ncbistdaa_to_ascii(letter) as u8)
+        .collect();
+    bioseq
 }
 
 impl DomainSide {

@@ -311,7 +311,7 @@ fn expected(program: &str, case: &Case) -> Streams {
 /// write (its later writes dropped, or a `maskinfo_*` object's `Close` that posts its failed
 /// flush), LOSAT writes the same bytes and texts and ends with "BLAST failed to write output",
 /// exit status 6 (line RG's RGCUT-1, Owner 2026-12-04 Q-RGCUT=A: a failed run ends with an exit
-/// status other than 0; `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 10, version 1.48). A row
+/// status other than 0; `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 10, version 1.50). A row
 /// that NCBI ends otherwise is NCBI's; blast_formatter's write-failure rows are ended by the
 /// caller (`WRITE_FAILURE_ROWS`).
 fn failed_write_end(program: &str, case: &Case, ncbi: Streams) -> Streams {

@@ -221,7 +221,7 @@ fn expected(name: &str) -> Run {
 /// that LOSAT gives it: NCBI's blastdb_aliastool makes no file and ends with exit status 0 (rows
 /// V10, C14), LOSAT writes the same bytes and texts and ends with "BLAST failed to write output",
 /// exit status 6 (line RG's RGCUT-1, Owner 2026-12-04 Q-RGCUT=A: a failed run ends with an exit
-/// status other than 0; `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 10, version 1.48). A row
+/// status other than 0; `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 10, version 1.50). A row
 /// that NCBI ends otherwise is NCBI's.
 fn failed_write_end(dir: &Path, words: &[String], ncbi: Run) -> Run {
     let unmade = words.windows(2).any(|pair| {

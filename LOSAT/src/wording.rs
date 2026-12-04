@@ -20,12 +20,12 @@
 //!   producer for every program.
 //! - NCBI's message texts that name NCBI's C++ Toolkit (a class, a function, a member, an
 //!   enumerator, a text of the C++ library: `[Error in x_Finalize()] Exception: `,
-//!   `CSeq_align::GetSeqRange(): `, `Empty CBlastQueryVector`): LOSAT's words for each, one
-//!   table (`INTERNAL_NAMES`; the Owner's 「Q-O3F-TAG：C」, 2026-11-30), and one rule for the
-//!   getters of NCBI's serial objects (`serial_getter`). A writer of a message whose other
-//!   words are LOSAT's already (an engine's error, a post of NCBI's text after LOSAT's prefix)
-//!   applies that table and that rule alone ([`internal_names_text`]), on the command line and
-//!   in the library alike.
+//!   `CSeq_align::GetSeqRange(): `, `CFastaReader: `, `Empty CBlastQueryVector`): LOSAT's words
+//!   for each, one table (`INTERNAL_NAMES`; the Owner's 「Q-O3F-TAG：C」, 2026-11-30), and one
+//!   rule for the getters of NCBI's serial objects (`serial_getter`). A writer of a message
+//!   whose other words are LOSAT's already (an engine's error, a post of NCBI's text after
+//!   LOSAT's prefix) applies that table and that rule alone ([`internal_names_text`]), on the
+//!   command line and in the library alike.
 //!
 //! NCBI's diagnostic codes such as `(106.15)`, the message bodies (but for the texts of
 //! `INTERNAL_NAMES` and `serial_getter`), the exit statuses and every

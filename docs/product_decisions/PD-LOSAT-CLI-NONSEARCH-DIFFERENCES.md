@@ -137,9 +137,10 @@
   hex or as text; the Owner's answer Q-O3F-TAG = C of 2026-11-30; line RG-F3 item TAG-B)
   1.47 2026-12-05 (exception 12: the messages that start with an NCBI C++ class's name
   (`CFastaReader: `, `CObjectOStream: `) read in LOSAT's words, in the same table, LOSAT Web's
-  scan of a FASTA input included, and the test of the table also reads the merged streams, the
-  `*.exception`, `*.stdout` and `*.txt` freezes and the manifests without a header row; the
-  Owner's answer Q-O3F-TAG = C of 2026-11-30; line RG-F3 item TAG-C)
+  scan of a FASTA input included, and the test of the table also reads the `*.exception`
+  freezes, the messages of the standard outputs and merged streams, and the streams that the
+  manifests without columns of streams and the other text freezes hold; the Owner's answer
+  Q-O3F-TAG = C of 2026-11-30; line RG-F3 item TAG-C)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++ (E2g), on the items
   that the BLASTN inventory (`docs/evidence/losat_web_e2g/INVENTORY.tsv`, moved to a release
   asset on 2026-10-23: [ARCHIVED.md](../evidence/losat_web_e2g/ARCHIVED.md); actions `S08` and
@@ -814,14 +815,24 @@ BLAST+.
    C++ library such as `basic_ios::clear: iostream error`) join the table in the pull requests
    that follow within the same release; until then a test of
    `LOSAT/src/wording_tests.rs` (`frozen_messages_name_no_internals_of_ncbis_toolkit`) lists them
-   and fails on any other such name in the frozen files it reads: a standard error, a standard
-   output, a merged stream, an exception or a log (`*.err`, `*.stderr`, a name with `stderr`,
-   `*.stdout`, `*.merged`, `*.exception`, `*.log`) and the other text freezes (`*.txt`), each
-   line but those of binary data (a line that holds a zero byte, such as a binary archive's), the
-   message strings of an archive or a report (`*.out`, `*.asn`, `*.xml`), and the standard
-   streams of NCBI's runs that a test manifest (`*.tsv`) holds: with a header row, as hex
-   (columns `*_hex`) or as text (columns `stdout` and `stderr`, and `error` and
-   `<program>_error` for NCBI's error message); without one, every field as text. The
+   and fails on any other such name in the frozen files it reads: every line of a standard
+   error, an exception's report or a log (`*.err`, `*.stderr`, a name with `stderr`,
+   `*.exception`, `*.log`); the lines of a standard output or a merged stream (`*.stdout`,
+   `*.merged`) that name an error or a warning (`Error: `, `error: `, `Warning: `,
+   `warning: `), as NCBI's messages do, since their other lines are the report's (an archive's
+   strings, which hold the type `CFastaReader` of NCBI's user object, and sequence letters in
+   lower and upper case, which the test cannot tell from a name), so that there it does not read
+   the lines that continue a message of several lines (the object frames); the message strings of
+   an archive or a report (`*.out`, `*.asn`, `*.xml`); and the standard streams of NCBI's runs
+   that a test manifest (`*.tsv`) or another text freeze (`*.txt`) holds: as hex (columns
+   `*_hex`) or as text (columns `stdout` and `stderr`, and `error` and `<program>_error` for
+   NCBI's error message) where its first row names such columns, and otherwise each field that
+   holds an escaped line end (`\n`), as a stream of NCBI's messages ends. It does not read a
+   line that holds a zero byte (binary data, such as a binary archive's), the other fields of
+   those files (names, command lines, counts, definition lines), the other text of a `*.txt`
+   file (inputs, reports written with `-out`), and the table's own samples
+   (`LOSAT/tests/fixtures/wording/samples.tsv` and `output_samples.tsv`), which are no run of
+   NCBI's. The
    names that NCBI's ASN.1 specifications define (`Seq-align`, `Seq-inst.length`,
    `Blast4-request`) are words of the data formats and stay. Since version 1.25 the error
    category prefixes, the version

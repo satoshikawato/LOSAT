@@ -297,6 +297,15 @@ BLAST+.
    output; LOSAT exits 6 there since version 1.47, exception 17); in the tabular formats (6, 7,
    10, 20) a failed write aborts, exit status 134, as
    NCBI's does with a full standard error (line RG item T8b merge 3). NCBI 2.17.0 observed, line RG item T8b, review 2 N1 and N2, fix 3.
+   Since version 1.48, a failed write to blast_formatter's `-logfile` (the file or device that takes
+   its messages, also a closed pipe) ends a run that would end with exit code 0 with `BLAST failed
+   to write output`, exit code 6, as the tools' `-logfile` does (exception 10): the Owner's
+   decision RGCUT-1 of 2026-12-04 13:2x JST, verbatim 「すべて推奨通り」 to line RG's question
+   Q-RGCUT, option A (a failed run ends with an exit status other than 0), which is later than the
+   Owner's Q-T8b-N2=A of 2026-11-28 above and applies to the program as to the others, with no
+   switch of its own; a run that posts nothing to a failing `-logfile`, and a failing standard error
+   without `-logfile`, end as above. The search programs' own `-logfile` ends with exit code 0
+   until line RG-T item W2c.
 6. **Standard output closed at the start** (version 1.3, accepted by the maintainer on
    2026-10-03 in Session S08b, plan DW-17). When a program starts with its standard output
    closed (`>&-`), NCBI's first write to `cout` fails: outfmt 0 reports `BLAST failed to
@@ -407,7 +416,7 @@ BLAST+.
    on ws, 2026-11-27, the same bytes and exit status in each). A closed pipe is exception 10.
    Version 1.48: such a run that NCBI's rpsbproc ends with exit status 0 ends with `BLAST failed to
    write output` on standard error and exit status 6 (exception 10, version 1.48).
-10. **Closed pipe in blastdbcmd's, dustmasker's, segmasker's, windowmasker's and convert2blastmask's output,
+10. **Closed pipe in blastdbcmd's, dustmasker's, segmasker's, windowmasker's, convert2blastmask's and blastdbcheck's output,
    in makeblastdb's log, in makembindex's `-show_filters`, `-stat` and index outputs that are named pipes, in makeprofiledb's log and
    standard output, in rpsbproc's report and standard error, in the messages of those tools and of blastdb_aliastool
    and blastdbcheck to a `-logfile` or a standard error that is the closed pipe, and in every program's version and help**
@@ -480,9 +489,13 @@ BLAST+.
    blastdb_aliastool writes by its name (`-seqid_file_out`, `-gi_file_out`, its alias files and
    those of makeprofiledb) or of the run's posts to the file of `-logfile`. A run that ends with
    another exit status keeps it, and a closed pipe ends as above (exit status 6). Not yet so:
-   makeblastdb's log (`-logfile`, standard output), makembindex's outputs, blastdbcheck's log,
+   makeblastdb's log (`-logfile`, standard output), makembindex's outputs,
    makeprofiledb's own log and standard output, and blastdbcmd's `-metadata` (below), which end as
-   NCBI's (line RG-T items W2b, W2e).
+   NCBI's (line RG-T items W2b, W2e). blastdbcheck's report (its standard output, or the file of
+   `-logfile`) is covered as the tools above: a failed write of it ends a run that ended with exit
+   status 0 with `BLAST failed to write output`, exit status 6 (a run that ends with another exit
+   status keeps it), and a closed pipe on it ends the run so at once (line RG-T item W2a, review
+   round 1; before, both ended with exit status 0).
    blastdbcmd's `-metadata` is not refused since version 1.28: its serial stream, its buffer
    and the stream under it (the `-out` file's `ofstream`, or `cout`) are NCBI's, so a failed write gives
    NCBI's lines, file bytes and exit status (6 when the flush of the part of the document that the buffers
@@ -653,7 +666,8 @@ BLAST+.
    bytes) and no alias file after it (`blastdb_aliastool::work::convert_gi_list`); an alias file
    written before its post stays. blastdbcheck ends at the post (`blastdbcheck::volume::Stop::Closed`).
    Before, LOSAT dropped the post and ran on to its end, exit status and files (1, 2 or 255 by
-   the case). blast_formatter's `-logfile` and standard error are exception 5 (Q-T8b-N2=A).
+   the case). blast_formatter's `-logfile` and standard error are exception 5 (Q-T8b-N2=A); a failed write to its
+   `-logfile` ends it with exit status 6 since version 1.48 (exception 5, RGCUT-1).
    Since version 1.41 the same holds for the messages of those tools (blastdbcmd, dustmasker,
    segmasker, windowmasker, convert2blastmask, makembindex, makeprofiledb, blastdb_aliastool and
    blastdbcheck) to a standard error whose reader has closed it, without `-logfile` (line RG item

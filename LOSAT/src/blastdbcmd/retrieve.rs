@@ -57,8 +57,9 @@ pub(super) enum Stop {
         after: Box<Stop>,
     },
     /// A write found the pipe closed where SIGPIPE ends NCBI's process (`OutputFile::closed`):
-    /// the retrieval ends at once, exit status 0, no message. Any other failed write is
-    /// dropped by the `OutputFile` and the retrieval goes on.
+    /// the retrieval ends at once; the stop's status is 0, and the run's end makes it `BLAST failed
+    /// to write output`, exit status 6 (`StreamEnd::Closed`, Q-RGT-PIPE=A, 2026-12-04). Any other
+    /// failed write is dropped by the `OutputFile` and the retrieval goes on.
     ClosedPipe,
 }
 

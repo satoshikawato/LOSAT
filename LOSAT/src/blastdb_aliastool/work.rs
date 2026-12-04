@@ -671,7 +671,8 @@ fn add_vdbs(
         .truncate(!append)
         .open(path_of_bytes(filename))
         .and_then(|mut file| file.write_all(&text));
-    // NCBI's `ofstream` drops a failure; the run's end reports it (`OpenFiles::note_write`).
+    // NCBI's `ofstream` drops a failure (a closed pipe ends it by SIGPIPE); the run's end reports
+    // both (`OpenFiles::note_write`).
     let _ = args.files().note_write(written);
     Ok(())
 }
@@ -700,8 +701,9 @@ fn convert_seqid_file(
         Some(title) => title.into_owned(),
         None => base_name(&input_name).to_vec(),
     };
-    // A list that is made or written as NCBI's `ofstream` fails (its failure dropped) ends the
-    // run with "BLAST failed to write output" (`OpenFiles::note_write`).
+    // A list that is made or written as NCBI's `ofstream` fails (its failure dropped, or a closed
+    // pipe, where SIGPIPE ends NCBI's run) ends the run with "BLAST failed to write output"
+    // (`OpenFiles::note_write`).
     let mut output = args
         .files()
         .note_write(std::fs::File::create(&out_filename));
@@ -766,8 +768,8 @@ fn seqid_file_info(
             error => Failure::Reader(error),
         })?;
     let text = seqidlist::info_text(&bytes).map_err(|text| Failure::SeqDb(text.into_bytes()))?;
-    // A failed write (`cout`'s, which NCBI drops) ends the run with "BLAST failed to write
-    // output" (`OpenFiles::note_write`).
+    // A failed write (`cout`'s, which NCBI drops) or a closed pipe (where SIGPIPE ends NCBI's
+    // run) ends the run with "BLAST failed to write output" (`OpenFiles::note_write`).
     let _ = args
         .files()
         .note_write(out.write_all(&text).and_then(|()| out.flush()));

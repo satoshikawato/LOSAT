@@ -85,6 +85,7 @@ type Act =
       readonly testid: string;
       readonly to: 'start' | 'end';
     }
+  | { readonly kind: 'scroll-into-view'; readonly testid: string }
   /** The clock starts at the event of an `arm`ed element (Playwright's own mouse or keyboard acts). */
   | { readonly kind: 'armed' };
 
@@ -157,6 +158,8 @@ async function step(page: Page, act: Act, until: readonly Cond[], timeoutMs = 60
       else if (action.kind === 'scroll') {
         const element = find(action.testid)!;
         element.scrollTop = action.to === 'end' ? element.scrollHeight : 0;
+      } else if (action.kind === 'scroll-into-view') {
+        find(action.testid)!.scrollIntoView({ block: 'start' });
       } else {
         const input = find(action.testid) as HTMLInputElement;
         input.value = action.value;
@@ -387,15 +390,11 @@ async function search(
   const record = page.getByTestId('run-record');
   const elapsed =
     (await record
-      .locator('dt', { hasText: 'Took' })
+      .locator('dt', { hasText: 'Time' })
       .locator('+ dd')
       .textContent()
       .catch(() => '')) ?? '';
-  const path =
-    (await record
-      .locator('[data-detail="path"]')
-      .textContent()
-      .catch(() => '')) ?? '';
+  const path = (await record.getAttribute('data-path')) ?? '';
   await page.getByTestId('results-view-hits').click();
   return {
     indexMs: t1 - t0,
@@ -678,17 +677,18 @@ async function pairRepetition(page: Page, number: number, other: number): Promis
   await showRun(page, other);
   // The run opens on the Hits view, whose Alignments show the selected HSP's detail.
   await page.getByTestId('results-view-hits').click();
+  await page.evaluate(() => window.scrollTo(0, 0));
   const open = await step(page, choose(number), [
     { testid: 'results-hits', attr: 'data-run', equals: String(number) },
     { testid: 'hsp-detail', attr: 'data-state', equals: 'ready' },
   ]);
-  await page.getByTestId('results-view-hits').click();
-  const hsps = Number(await page.getByTestId('hsp-list').getAttribute('data-count'));
-  const hspRowsDrawn = await rowsDrawn(page, 'hsp-row-');
+  const alignments = page.getByTestId('section-alignments');
+  const hsps = Number(await alignments.getByTestId('hsp-list').getAttribute('data-count'));
+  const hspRowsDrawn = await alignments.locator('[data-testid^="hsp-row-"]').count();
 
   // Each clock of the dot plot stops at the frame that drew its change (`data-drawn`).
   const drew: Cond = { testid: 'dotplot-canvas', attr: 'data-drawn', changed: true };
-  const showDotPlot = await step(page, { kind: 'click', testid: 'pane-dotplot' }, [
+  const showDotPlot = await step(page, { kind: 'scroll-into-view', testid: 'results-dotplot' }, [
     { testid: 'dotplot-canvas', attr: 'data-segments', equals: String(hsps) },
     drew,
   ]);
@@ -785,8 +785,8 @@ async function pairRepetition(page: Page, number: number, other: number): Promis
     drew,
   ]);
 
-  await page.getByTestId('results-view-hits').click();
-  const row = page.getByTestId('hsp-list').locator('[data-testid^="hsp-row-"][aria-selected="false"]').nth(2);
+  await alignments.scrollIntoViewIfNeeded();
+  const row = alignments.getByTestId('hsp-list').locator('[data-testid^="hsp-row-"][aria-selected="false"]').nth(2);
   await quiet(page);
   const rowId = (await row.getAttribute('data-testid'))!.replace('hsp-row-', '').replace('-', ':');
   const selectInList = await step(page, { kind: 'click', testid: `hsp-row-${rowId.replace(':', '-')}` }, [
@@ -803,7 +803,7 @@ async function pairRepetition(page: Page, number: number, other: number): Promis
     },
   ]);
   // Not the list's Tab stop (tabindex 0, the selected HSP), which stays drawn out of view.
-  const firstRow = '[data-testid="hsp-list"] [data-testid^="hsp-row-"][tabindex="-1"]';
+  const firstRow = '[data-testid="section-alignments"] [data-testid="hsp-list"] [data-testid^="hsp-row-"][tabindex="-1"]';
   const lastRow = await step(
     page,
     { kind: 'scroll', testid: 'hsp-list', to: 'end' },

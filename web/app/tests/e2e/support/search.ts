@@ -80,6 +80,25 @@ export async function openSearch(page: Page): Promise<void> {
   await described(page);
 }
 
+export type ToolTabName = 'windowmasker' | 'masking' | 'makeblastdb' | 'blast-formatter';
+export type ToolTabId = `tab-${ToolTabName}`;
+
+/** Opens the top-level Tools tab and chooses one of its tool sub-tabs. */
+export async function openToolTab(page: Page, tab: ToolTabName | ToolTabId): Promise<void> {
+  const testid = tab.startsWith('tab-') ? tab : `tab-${tab}`;
+  await page.getByTestId('tab-tools').click();
+  await page.getByTestId(testid).click();
+  await expect(page.getByTestId(testid)).toHaveAttribute('aria-selected', 'true');
+}
+
+/** Shows Hits and brings the Dot Plot section into view so its canvas mounts. */
+export async function showDotPlot(page: Page): Promise<void> {
+  await page.getByTestId('results-view-hits').click();
+  const section = page.getByTestId('results-dotplot');
+  await section.scrollIntoViewIfNeeded();
+  await expect(section.getByTestId('dotplot-canvas')).toBeVisible();
+}
+
 /** Waits until input source `index` of a role is read, and its engine check (if any) has answered. */
 export async function settled(page: Page, role: Role, index = 0): Promise<void> {
   const source = page.getByTestId(`${role}-source-${index}`);

@@ -450,6 +450,8 @@ input[type='radio'] {
   display: inline-flex;
   flex-wrap: wrap;
   gap: 2px;
+  max-width: 100%;
+  box-sizing: border-box;
   margin: 8px 0;
   padding: 4px;
   border-radius: var(--radius-sm);
@@ -1919,6 +1921,10 @@ label.inline {
   line-height: 1.45;
 }
 
+.dotplot-placeholder {
+  min-height: 100vh;
+}
+
 .hits-view h4,
 .hsp-detail h4 {
   margin: 10px 0 4px;
@@ -2316,6 +2322,10 @@ pre.range-text {
   padding-top: 12px;
 }
 
+.run-details > .notice:first-child {
+  margin-top: 0;
+}
+
 .details-list {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
@@ -2347,11 +2357,11 @@ pre.range-text {
   overflow-wrap: anywhere;
 }
 
-.commands {
-  padding-left: 18px;
+.command-line {
+  margin: 4px 0 8px;
 }
 
-.commands code {
+.command-line code {
   overflow-wrap: anywhere;
 }
 

@@ -54,8 +54,15 @@ const unavailable = computed(() => {
   const problem = availabilityState.value.problem;
   return problem === undefined ? undefined : withRemedy(problem, state.value.runs.some(holdsResults));
 });
+type ToolTab = Exclude<MainTab, 'search' | 'results'>;
+type TopTab = 'search' | 'results' | 'tools';
+function isToolTab(value: MainTab): value is ToolTab {
+  return value !== 'search' && value !== 'results';
+}
 /** The tab shown. Choosing one goes through the page's history, so Back on the results returns to the form (tab-history.ts). */
 const shown = ref<MainTab>('search');
+/** The tool sub-tab shown when the top Tools tab is chosen. */
+const lastTool = ref<ToolTab>('windowmasker');
 const navigation = tabNavigation(window.history);
 /** How far each form tab was scrolled, and what had the focus, when it was left: Back returns there, as between pages. */
 const forms = {
@@ -75,7 +82,21 @@ const tab = computed<MainTab>({
   set: (value) => {
     if (value !== shown.value) leave();
     shown.value = value;
+    if (isToolTab(value)) lastTool.value = value;
     navigation.choose(value);
+  },
+});
+const topTab = computed<TopTab>({
+  get: () => (isToolTab(shown.value) ? 'tools' : shown.value),
+  set: (value) => {
+    tab.value = value === 'tools' ? lastTool.value : value;
+  },
+});
+const toolTab = computed<ToolTab>({
+  get: () => lastTool.value,
+  set: (value) => {
+    lastTool.value = value;
+    tab.value = value;
   },
 });
 // Load tool `-xmlhelp` descriptions (and saved counts) lazily on the first visit to each tool tab
@@ -96,11 +117,15 @@ const searchPanel = ref<InstanceType<typeof SearchPanel>>();
 const makeblastdbPanel = ref<InstanceType<typeof MakeblastdbPanel>>();
 const resultsPanel = ref<InstanceType<typeof ResultsPanel>>();
 const mainTabs = ref<{ focus: (options?: FocusOptions) => void }>();
-/** Search, Results, WindowMasker, Masking, makeblastdb, and Format Archive: tabs, each with its panel (WA2-AX-12). */
+const toolTabs = ref<{ focus: (options?: FocusOptions) => void }>();
+/** Search, Results, and Tools (with sub-tabs for WindowMasker, Masking, makeblastdb, and Format Archive): tabs, each with its panel (WA2-AX-12). */
 const ids = useId();
 const MAIN_TABS = [
   { value: 'search', label: 'Search', testid: 'tab-search', id: `${ids}-search-tab`, panel: `${ids}-search` },
   { value: 'results', label: 'Results', testid: 'tab-results', id: `${ids}-results-tab`, panel: `${ids}-results` },
+  { value: 'tools', label: 'Tools', testid: 'tab-tools', id: `${ids}-tools-tab`, panel: `${ids}-tools` },
+] as const;
+const TOOL_TABS = [
   { value: 'windowmasker', label: 'WindowMasker', testid: 'tab-windowmasker', id: `${ids}-wm-tab`, panel: `${ids}-wm` },
   { value: 'masking', label: 'Masking', testid: 'tab-masking', id: `${ids}-ms-tab`, panel: `${ids}-ms` },
   { value: 'makeblastdb', label: 'makeblastdb', testid: 'tab-makeblastdb', id: `${ids}-mk-tab`, panel: `${ids}-mk` },
@@ -223,6 +248,7 @@ async function arrived(): Promise<void> {
   if (next === shown.value) return;
   leave();
   shown.value = next;
+  if (isToolTab(next)) lastTool.value = next;
   await nextTick();
   if (next === 'results') {
     resultsPanel.value?.showHeading();
@@ -230,14 +256,17 @@ async function arrived(): Promise<void> {
   }
   const saved = forms[next];
   window.scrollTo(0, saved.scroll);
-  const panelId = MAIN_TABS.find((main) => main.value === next)!.panel;
+  const panelId = isToolTab(next)
+    ? TOOL_TABS.find((tool) => tool.value === next)!.panel
+    : MAIN_TABS.find((main) => main.value === next)!.panel;
   const panel = document.getElementById(panelId);
   const active = document.activeElement;
-  const onTab = MAIN_TABS.some((main) => main.id === active?.id);
+  const onTab = MAIN_TABS.some((main) => main.id === active?.id) || TOOL_TABS.some((tool) => tool.id === active?.id);
   if (saved.focus instanceof HTMLElement && saved.focus.isConnected && panel?.contains(saved.focus)) {
     saved.focus.focus({ preventScroll: true });
   } else if (active === null || active === document.body || !active.isConnected || onTab) {
-    mainTabs.value?.focus({ preventScroll: true });
+    if (isToolTab(next)) toolTabs.value?.focus({ preventScroll: true });
+    else mainTabs.value?.focus({ preventScroll: true });
   }
 }
 const onPopState = () => void arrived();
@@ -297,7 +326,7 @@ onUnmounted(() => {
   <ResumeNotice v-if="resumeShown" :report="resumeShown" @dismiss="dismissResume" />
   <!-- The tabs stay in the page's navigation landmark, which they were before they were tabs (WA2-AX-12). -->
   <nav aria-label="Main">
-    <TabList ref="mainTabs" v-model="tab" class="main-tabs" label="Main" :tabs="MAIN_TABS" />
+    <TabList ref="mainTabs" v-model="topTab" class="main-tabs" label="Main" :tabs="MAIN_TABS" />
   </nav>
   <!-- data-losat: whether LOSAT works now, also while a press keeps the alert above as it was (the E2E tests wait for it). -->
   <main ref="mainArea" class="layout" :data-losat="unavailable === undefined ? 'available' : 'unavailable'">
@@ -338,43 +367,53 @@ onUnmounted(() => {
         @use-as-repeats-database="useAsRepeatsDatabase"
         @use-as-mask-data="useAsMaskData"
       />
-      <WindowMaskerPanel
-        v-show="tab === 'windowmasker'"
+      <div
+        v-show="topTab === 'tools'"
         :id="MAIN_TABS[2].panel"
         role="tabpanel"
         :aria-labelledby="MAIN_TABS[2].id"
-        :draft="toolDraft"
-        :coordinator="coordinator"
-        :counts="counts"
-        @submitted="openResults"
-      />
-      <MaskingPanel
-        v-show="tab === 'masking'"
-        :id="MAIN_TABS[3].panel"
-        role="tabpanel"
-        :aria-labelledby="MAIN_TABS[3].id"
-        :draft="maskingDraft"
-        @submitted="openResults"
-      />
-      <MakeblastdbPanel
-        v-show="tab === 'makeblastdb'"
-        :id="MAIN_TABS[4].panel"
-        ref="makeblastdbPanel"
-        role="tabpanel"
-        :aria-labelledby="MAIN_TABS[4].id"
-        :draft="makeblastdbDraft"
-        :coordinator="coordinator"
-        @submitted="openResults"
-      />
-      <FormatArchivePanel
-        v-show="tab === 'blast_formatter'"
-        :id="MAIN_TABS[5].panel"
-        role="tabpanel"
-        :aria-labelledby="MAIN_TABS[5].id"
-        :draft="blastFormatterDraft"
-        :coordinator="coordinator"
-        @submitted="openResults"
-      />
+        class="tools-panel"
+        data-testid="tools-panel"
+      >
+        <TabList ref="toolTabs" v-model="toolTab" class="tool-tabs" label="Tools" :tabs="TOOL_TABS" />
+        <WindowMaskerPanel
+          v-show="tab === 'windowmasker'"
+          :id="TOOL_TABS[0].panel"
+          role="tabpanel"
+          :aria-labelledby="TOOL_TABS[0].id"
+          :draft="toolDraft"
+          :coordinator="coordinator"
+          :counts="counts"
+          @submitted="openResults"
+        />
+        <MaskingPanel
+          v-show="tab === 'masking'"
+          :id="TOOL_TABS[1].panel"
+          role="tabpanel"
+          :aria-labelledby="TOOL_TABS[1].id"
+          :draft="maskingDraft"
+          @submitted="openResults"
+        />
+        <MakeblastdbPanel
+          v-show="tab === 'makeblastdb'"
+          :id="TOOL_TABS[2].panel"
+          ref="makeblastdbPanel"
+          role="tabpanel"
+          :aria-labelledby="TOOL_TABS[2].id"
+          :draft="makeblastdbDraft"
+          :coordinator="coordinator"
+          @submitted="openResults"
+        />
+        <FormatArchivePanel
+          v-show="tab === 'blast_formatter'"
+          :id="TOOL_TABS[3].panel"
+          role="tabpanel"
+          :aria-labelledby="TOOL_TABS[3].id"
+          :draft="blastFormatterDraft"
+          :coordinator="coordinator"
+          @submitted="openResults"
+        />
+      </div>
     </section>
     <!-- Under the page: the storage's warnings, when there are any (design §3.4). -->
     <aside class="notes">

@@ -13,7 +13,7 @@ import { expect, type CDPSession, type Locator, type Page } from '@playwright/te
 import { test } from './support/test';
 import { axeViolations } from './support/axe';
 import { BUILD_HAS_ENGINE } from './support/browser';
-import { chooseRun, openParameters, openSearch, paste, program, submit, task, waitStatus } from './support/search';
+import { chooseRun, openParameters, openSearch, paste, program, showDotPlot, submit, task, waitStatus } from './support/search';
 
 test.setTimeout(180_000);
 
@@ -39,10 +39,8 @@ async function runAndOpen(page: Page): Promise<void> {
   await chooseRun(page, 1);
 }
 
-async function showTab(page: Page, id: 'pane-dotplot' | 'results-view-hits'): Promise<void> {
-  const tab = page.getByTestId(id);
-  await tab.click();
-  await expect(tab).toHaveAttribute('aria-selected', 'true');
+async function openDotPlot(page: Page): Promise<void> {
+  await showDotPlot(page);
 }
 
 /** Puts an element in the middle of the window. */
@@ -63,7 +61,7 @@ async function zoomedPlot(page: Page): Promise<Locator> {
   await paste(page, 'query', `>q\n${LONG}\n`);
   await paste(page, 'subject', `>s\n${LONG}\n`);
   await runAndOpen(page);
-  await showTab(page, 'pane-dotplot');
+  await openDotPlot(page);
   const canvas = page.getByTestId('dotplot-canvas');
   await expect(canvas).toHaveAttribute('data-segments', /^[1-9]/);
   const full = (await canvas.getAttribute('data-view'))!;
@@ -163,7 +161,7 @@ test.describe('a phone', () => {
     await paste(page, 'subject', `>s1\n${a}${dna(12, 60)}${a}\n`);
     await runAndOpen(page);
     await page.getByTestId('query-row-1').click();
-    await showTab(page, 'pane-dotplot');
+    await openDotPlot(page);
     const canvas = page.getByTestId('dotplot-canvas');
     await expect(canvas).toHaveAttribute('data-segments', '2');
     const selected = (await canvas.getAttribute('data-selected'))!;
@@ -476,9 +474,9 @@ for (const width of [1280, 375]) {
     await paste(page, 'subject', '>s\nYCAYAANTNCRGYACT\n');
     await runAndOpen(page);
     if (!BUILD_HAS_ENGINE) await page.getByTestId(`query-row-${qIdx}`).click();
-    for (const tab of ['pane-dotplot', 'results-view-hits'] as const) {
-      await showTab(page, tab);
-      const table = page.locator(tab === 'pane-dotplot' ? '[data-testid="results-dotplot"]' : '[data-testid="results-hits"]').getByTestId('hsp-table');
+    await openDotPlot(page);
+    for (const section of ['results-dotplot', 'section-alignments'] as const) {
+      const table = page.getByTestId(section).getByTestId('hsp-table');
       const single = table.locator('[data-testid^="hsp-row-"][data-orientation="unknown"]');
       await expect(single).toHaveCount(1);
       await expect(single.locator('[data-field="orientation"]')).toHaveText('Not in the record');
@@ -495,7 +493,7 @@ for (const width of [1280, 375]) {
         copy.remove();
         return out;
       });
-      expect(cut, tab).toEqual([]);
+      expect(cut, section).toEqual([]);
     }
   });
 }
@@ -519,7 +517,7 @@ test('the dot plot numbers both axes of a view shorter than 100 letters: a short
   await paste(page, 'subject', '>s\nYCAYAANTNCRGYACT\n');
   await runAndOpen(page);
   if (!BUILD_HAS_ENGINE) await page.getByTestId(`query-row-${qIdx}`).click();
-  await showTab(page, 'pane-dotplot');
+  await openDotPlot(page);
   const canvas = page.getByTestId('dotplot-canvas');
   await expect(canvas).toHaveAttribute('data-view', '0,8,0,16');
   // Steps of 2 letters on the query's 8, of 5 on the subject's 16 (blast2dotplot.py's 100 gave each axis its 0 only).
@@ -536,7 +534,7 @@ test('Zoom to a short HSP of a 600-letter pair gives a view of 100 letters or fe
   await paste(page, 'query', `>q\n${LONG}\n`);
   await paste(page, 'subject', `>s\n${dna(91, 200)}${LONG.slice(300, 330)}${dna(92, 200)}\n`);
   await runAndOpen(page);
-  await showTab(page, 'pane-dotplot');
+  await openDotPlot(page);
   const canvas = page.getByTestId('dotplot-canvas');
   await expect(canvas).toHaveAttribute('data-view', '0,600,0,430');
   await expect(page.getByTestId('results-dotplot').getByTestId('hsp-list').locator('[data-testid^="hsp-row-"]')).toHaveCount(1);
@@ -554,7 +552,7 @@ test('the dot plot numbers both axes of a view zoomed to under 100 letters, and 
   await paste(page, 'query', `>q\n${LONG}\n`);
   await paste(page, 'subject', `>s\n${LONG}\n`);
   await runAndOpen(page);
-  await showTab(page, 'pane-dotplot');
+  await openDotPlot(page);
   const canvas = page.getByTestId('dotplot-canvas');
   await expect(canvas).toHaveAttribute('data-view', '0,600,0,600');
   // The whole 600 letters: blast2dotplot.py's 100 a major tick.

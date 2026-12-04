@@ -2,11 +2,11 @@
 // The results screen (plan §5.7, design §3.4), in the order and words of NCBI BLAST's results
 // page (S13b, docs/web/ncbi_ui_mapping.md §2): the run's header block with "Filter Results"
 // beside it, "Results for" (the query) and the notices, then the hits as NCBI's classic page
-// shows them, on one page from top to bottom: the Graphic Summary, the Descriptions and the
-// Alignments of the selected subject (Owner, 2026-10-10 and 2026-11-02: not behind tabs). The
-// Dot Plot and LOSAT's Run details and Outputs are tabs beside the hits. A run that has not
-// finished shows its status here (RunStatus) until it completes. Every view follows one
-// selection, held by the HSP's identity (application/results.ts).
+// shows them, on one page from top to bottom: Graphic Summary, Descriptions, Alignments of the
+// selected subject, and Dot Plot (Owner, 2026-10-10, 2026-11-02 and 2026-12-01). LOSAT's Outputs
+// and Run details are tabs beside Hits. A run that has not finished shows its status here
+// (RunStatus) until it completes. Every view follows one selection, held by the HSP's identity
+// (application/results.ts).
 import { computed, nextTick, onMounted, onUnmounted, ref, useId, watch } from 'vue';
 import { CUSTOM_OUTPUT, runFileOption, type RunOutput } from 'losat/domain';
 import {
@@ -21,7 +21,7 @@ import {
 } from '../application/coordinator';
 import type { CountsLoader } from '../application/counts';
 import { OutputSaver } from '../application/outputs';
-import { keptOutputsWritten, noHspReason, type HspId, type ResultsBrowser } from '../application/results';
+import { keptOutputsWritten, type HspId, type ResultsBrowser } from '../application/results';
 import { shellWords } from '../domain/argv';
 import { recordName } from '../domain/dataset';
 import { fromText, inputLabel, leavesOut, readDifferenceText } from '../domain/input-parts';
@@ -30,6 +30,7 @@ import { programById, residueUnit } from '../domain/programs';
 import { isTerminal, runInputRecords } from '../domain/run';
 import { toolLabel, toolRunTitle, toolStageLabel } from '../domain/tools';
 import { withUnit } from '../domain/units';
+import { showSupportBadge } from '../domain/verification';
 import { useStore } from './useStore';
 import AlignmentsView from './AlignmentsView.vue';
 import CommandText from './CommandText.vue';
@@ -38,7 +39,6 @@ import { formatCount } from './format';
 import GraphicSummary from './GraphicSummary.vue';
 import HspTable from './HspTable.vue';
 import LosatLoader from './LosatLoader.vue';
-import { NO_HSP_TEXT } from './no-hsp-text';
 import OutputsView from './OutputsView.vue';
 import QueryPicker from './QueryPicker.vue';
 import ResultFilters from './ResultFilters.vue';
@@ -52,7 +52,7 @@ import TabList from './TabList.vue';
 import ToolRunView from './ToolRunView.vue';
 import VerificationBadge from './VerificationBadge.vue';
 
-export type ResultsView = 'hits' | 'dotplot' | 'details' | 'outputs';
+export type ResultsView = 'hits' | 'outputs' | 'details';
 
 const props = defineProps<{ coordinator: Coordinator; results: ResultsBrowser; runs: readonly AnyRunView[]; counts?: CountsLoader | undefined }>();
 /**
@@ -75,25 +75,67 @@ const toolSection = ref<'outputs' | 'details'>('outputs');
 const state = useStore(props.results.state);
 const heading = ref<HTMLElement>();
 const alignments = ref<InstanceType<typeof AlignmentsView>>();
+const dotPlotSection = ref<HTMLElement | null>(null);
+/**
+ * DotPlot and its HspTable mount only when the Dot Plot section comes within about one viewport of
+ * view, and stay mounted for the run so initial Hits paint costs nothing extra on large runs.
+ */
+const dotPlotMounted = ref(false);
+let dotPlotObserver: IntersectionObserver | undefined;
+let dotPlotScrollListener: (() => void) | undefined;
+
+function stopDotPlotObserver(): void {
+  dotPlotObserver?.disconnect();
+  dotPlotObserver = undefined;
+  if (dotPlotScrollListener !== undefined) {
+    window.removeEventListener('scroll', dotPlotScrollListener);
+    dotPlotScrollListener = undefined;
+  }
+}
+
+watch(
+  [dotPlotSection, () => state.value.runId],
+  ([element, runId], [, prevRunId]) => {
+    if (runId !== prevRunId) dotPlotMounted.value = false;
+    stopDotPlotObserver();
+    if (element == null || dotPlotMounted.value) return;
+    if (typeof IntersectionObserver === 'undefined') {
+      dotPlotMounted.value = true;
+      return;
+    }
+    const mount = () => {
+      dotPlotMounted.value = true;
+      stopDotPlotObserver();
+    };
+    dotPlotObserver = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) mount();
+      },
+      { rootMargin: '300px 0px' },
+    );
+    dotPlotObserver.observe(element);
+    dotPlotScrollListener = () => {
+      if (element.getBoundingClientRect().top <= window.innerHeight + 300) mount();
+    };
+    window.addEventListener('scroll', dotPlotScrollListener, { passive: true });
+  },
+  { flush: 'post' },
+);
 
 /**
- * The hits (Graphic Summary, Descriptions and Alignments on one page), NCBI's Dot Plot, then
- * LOSAT's views: tabs, each with its panel (WA2-AX-12). The test IDs are W4's (the hits view, the
- * dot plot's pane, the run's views).
+ * Hits (Graphic Summary, Descriptions, Alignments, and Dot Plot on one page), Outputs, and Run
+ * details: tabs, each with its panel (WA2-AX-12).
  */
 const ids = useId();
 const TABS = (
   [
     { value: 'hits', label: 'Hits', testid: 'results-view-hits' },
-    { value: 'dotplot', label: 'Dot Plot', testid: 'pane-dotplot' },
-    { value: 'details', label: 'Run details', testid: 'results-view-details' },
     { value: 'outputs', label: 'Outputs', testid: 'results-view-outputs' },
+    { value: 'details', label: 'Run details', testid: 'results-view-details' },
   ] as const
 ).map((tab) => ({ ...tab, id: `${ids}-${tab.value}-tab`, panel: `${ids}-${tab.value}` }));
 /** The attributes of a view's panel. */
 const panel = (value: ResultsView) => ({ id: `${ids}-${value}`, role: 'tabpanel', 'aria-labelledby': `${ids}-${value}-tab` });
-
-const emptyPlot = computed(() => (state.value.hsps.length > 0 ? undefined : noHspReason(state.value)));
 
 /**
  * "Download All" lists the outputs of the run, as NCBI's lists its formats, by BLAST+'s names of
@@ -174,6 +216,7 @@ onMounted(() => {
 onUnmounted(() => {
   document.removeEventListener('pointerdown', onPointerDown);
   document.removeEventListener('keydown', onDownloadsKey);
+  stopDotPlotObserver();
 });
 
 /**
@@ -336,7 +379,7 @@ async function toAlignments(id: HspId): Promise<void> {
             <dt>Tool</dt>
             <dd class="results-program">
               <span data-testid="results-program">{{ toolRunTitle(selectedTool.snapshot.tool, selectedTool.snapshot.stage) }}</span>
-              <VerificationBadge v-if="state.toolBadge" :badge="state.toolBadge" compact @details="toolSection = 'details'" />
+              <VerificationBadge v-if="state.toolBadge && showSupportBadge(state.toolBadge)" :badge="state.toolBadge" compact @details="toolSection = 'details'" />
             </dd>
             <dt>Options</dt>
             <dd class="run-inputs" data-testid="results-run-options">
@@ -350,7 +393,7 @@ async function toAlignments(id: HspId): Promise<void> {
             <dt>Mode</dt>
             <dd class="results-program">
               <span data-testid="results-program">{{ programText }}</span>
-              <VerificationBadge v-if="loaded?.badge" :badge="loaded.badge" compact @details="view = 'details'" />
+              <VerificationBadge v-if="loaded?.badge && showSupportBadge(loaded.badge)" :badge="loaded.badge" compact @details="view = 'details'" />
             </dd>
             <dt>Options</dt>
             <dd class="run-inputs" data-testid="results-run-options">
@@ -498,8 +541,7 @@ async function toAlignments(id: HspId): Promise<void> {
 
         <TabList v-model="view" class="results-tabs" label="Results view" :tabs="TABS" />
 
-        <!-- NCBI's classic results page: the three sections on one page, in its order. The Alignments
-             show the selected subject; a row of the Descriptions or a bar of the Graphic Summary selects it. -->
+        <!-- NCBI's classic results page: Graphic Summary, Descriptions, Alignments, and Dot Plot on one page. -->
         <div v-show="view === 'hits'" v-bind="panel('hits')" class="hits-view" data-testid="results-hits" :data-run="loaded.run.snapshot.number">
           <template v-if="state.subjects.length > 0">
             <section class="hits-section" data-testid="section-graphic">
@@ -514,20 +556,26 @@ async function toAlignments(id: HspId): Promise<void> {
               <h3 class="section-heading">Alignments</h3>
               <AlignmentsView ref="alignments" :results="results" :state="state" />
             </section>
+            <section
+              v-if="state.hsps.length > 0"
+              ref="dotPlotSection"
+              class="hits-section"
+              :class="{ 'dotplot-placeholder': !dotPlotMounted }"
+              data-testid="results-dotplot"
+            >
+              <h3 class="section-heading">Dot Plot</h3>
+              <template v-if="dotPlotMounted">
+                <DotPlot :results="results" :state="state" @show-alignment="toAlignments" />
+                <HspTable :results="results" :state="state" />
+              </template>
+            </section>
           </template>
-        </div>
-        <div v-if="view === 'dotplot' && state.hsps.length > 0" v-bind="panel('dotplot')" class="hits-view results-group" data-testid="results-dotplot">
-          <DotPlot :results="results" :state="state" @show-alignment="toAlignments" />
-          <HspTable :results="results" :state="state" />
-        </div>
-        <p v-else-if="view === 'dotplot' && emptyPlot" v-bind="panel('dotplot')" class="results-message" data-testid="results-dotplot-empty" :data-kind="emptyPlot">
-          {{ NO_HSP_TEXT[emptyPlot] }}
-        </p>
-        <div v-if="view === 'details'" v-bind="panel('details')" class="results-group">
-          <RunDetails :run="loaded.run" :loaded="loaded" />
         </div>
         <div v-if="view === 'outputs'" v-bind="panel('outputs')" class="results-group">
           <OutputsView :coordinator="coordinator" :run="loaded.run" @format-archive="emit('format-archive', $event)" />
+        </div>
+        <div v-if="view === 'details'" v-bind="panel('details')" class="results-group">
+          <RunDetails :run="loaded.run" :loaded="loaded" />
         </div>
       </template>
     </template>

@@ -17,7 +17,7 @@ import { join } from 'node:path';
 import { expect, type Page } from '@playwright/test';
 import { test } from './support/test';
 import { BUILD_HAS_ENGINE } from './support/browser';
-import { checked, described, openSearch } from './support/search';
+import { checked, described, openSearch, openToolTab } from './support/search';
 
 const SCREENSHOT_DIR = process.env['LOSAT_E2E_SCREENSHOT_DIR'];
 const FASTA_ASKED = 'Enter sequences or open FASTA files.';
@@ -91,7 +91,7 @@ for (const { tool, database } of MASKING) {
   test(`${tool}: the empty Masking form shows no refusal, Run LOSAT asks for the input, and the check reports -out`, async ({ page }) => {
     const msReady = () => described(page, 'ms-panel', 'ready');
     await openSearch(page);
-    await page.getByTestId('tab-masking').click();
+    await openToolTab(page, 'masking');
     await msReady();
     if (tool !== 'dustmasker') {
       await page.getByTestId(`ms-tool-${tool}`).check();
@@ -134,7 +134,7 @@ test("WindowMasker's Mask stage: the empty form shows no refusal, Run LOSAT asks
   page,
 }) => {
   await openSearch(page);
-  await page.getByTestId('tab-windowmasker').click();
+  await openToolTab(page, 'windowmasker');
   await described(page, 'wm-panel', 'ready');
   await page.getByTestId('wm-stage-mask').check();
   await checkIs(page, 'wm', 'ok');

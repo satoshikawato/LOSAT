@@ -525,8 +525,16 @@ export class ResultsBrowser {
   }
 
   setHspSort(hspSort: SortSpec<HspSortKey>): void {
-    this.set({ hspSort });
-    this.refresh();
+    const state = this.state.get();
+    const loaded = state.loaded;
+    if (loaded === undefined || state.qIdx === undefined || state.hsps.length === 0) {
+      this.set({ hspSort });
+      return;
+    }
+    const byRow = new Map(state.hsps.map((entry) => [entry.row, entry]));
+    const rows = state.ranges.map((range) => range.row);
+    const hsps = sortHsps(rows, hspSort, loaded.index.table).map((row) => byRow.get(row) ?? this.hspEntry(loaded, row));
+    this.set({ hspSort, hsps });
   }
 
   /** The outfmt 6 row of a table row of the loaded run, split into its fields. */

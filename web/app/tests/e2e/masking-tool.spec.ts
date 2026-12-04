@@ -27,7 +27,7 @@ import { BUILD_HAS_ENGINE, ORIGIN } from './support/browser';
 import { REPOSITORY } from './support/harness-server';
 import { NATIVE } from './support/native';
 import { asNative, downloadAll, maskedFiles, nativeRun } from './support/makeblastdb-native';
-import { checked, described, openSearch, waitStatus } from './support/search';
+import { checked, described, openSearch, openToolTab, waitStatus } from './support/search';
 
 const SCREENSHOT_DIR = process.env['LOSAT_E2E_SCREENSHOT_DIR'];
 const FAKE_MARKER = 'FAKE ENGINE OUTPUT';
@@ -49,8 +49,7 @@ function trackNet(page: Page): string[] {
 }
 
 async function openMasking(page: Page): Promise<void> {
-  await page.getByTestId('tab-masking').click();
-  await expect(page.getByTestId('tab-masking')).toHaveAttribute('aria-selected', 'true');
+  await openToolTab(page, 'masking');
   await described(page, 'ms-panel', 'ready');
 }
 
@@ -407,8 +406,8 @@ test.describe('Masking tab: each tool run, its output, and its mask data in make
       await expect(page.getByTestId('results-program')).toHaveText(
         { dustmasker: 'DustMasker', segmasker: 'SegMasker', convert2blastmask: 'convert2blastmask' }[c.tool],
       );
-      // Each case's options are in a set that NCBI froze (the typed -masking_options text by its class, WW4c).
-      if (real) await expect(page.getByTestId('verification-badge')).toHaveText('Supported');
+      // Supported runs hide the verification badge (each case's options are in a set that NCBI froze, WW4c).
+      if (real) await expect(page.getByTestId('verification-badge')).toHaveCount(0);
       // The -out file's tab: the option and the name of the file that the run made.
       if (outFile !== undefined) await expect(page.getByTestId('tool-tab-file-0')).toHaveText(`-out ${outFile}`);
       await page.getByTestId(outFile === undefined ? 'tool-tab-stdout' : 'tool-tab-file-0').click();

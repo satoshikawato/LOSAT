@@ -21,6 +21,7 @@ import {
   openFiles,
   openParameters,
   openSearch,
+  openToolTab,
   pickRun,
   program,
   storedOutputs,
@@ -121,7 +122,7 @@ function ensureDir(dir: string): string {
 }
 
 async function showWmTab(page: Page): Promise<void> {
-  await page.getByTestId('tab-windowmasker').click();
+  await openToolTab(page, 'windowmasker');
 }
 
 async function expectWmTabSelected(page: Page): Promise<void> {

@@ -59,14 +59,35 @@ const heading = computed(() => {
 // --- the window of Ranges ------------------------------------------------------------------------
 
 const win = ref({ start: 0, end: 0 });
+let inView = true;
+let winDirty = false;
+let observeDirty = false;
 const windowKey = computed(() => `${props.state.runId}:${props.state.qIdx}:${props.state.round ?? 0}:${props.state.sIdx}:${ranges.value.length}`);
+function syncWin(): void {
+  winDirty = false;
+  const at = selectedAt.value;
+  const inside = at >= win.value.start && at < win.value.end;
+  if (!inside) win.value = windowAround(Math.max(0, at), ranges.value.length, REACH);
+}
 // Another subject (or other filters) centres the window on the selected Range; so does a selection
-// outside it. A selection inside it keeps the Ranges where they are.
+// outside it. A selection inside it keeps the Ranges where they are. When the Alignments section
+// is scrolled off-screen (e.g. while working in the Dot Plot below), moving the window on a
+// selection change waits until the section comes back into view or reveal() runs.
 watch(
   [windowKey, selectedAt],
   ([key, at], before) => {
+    if (before === undefined || key !== before[0]) {
+      winDirty = false;
+      win.value = windowAround(Math.max(0, at), ranges.value.length, REACH);
+      return;
+    }
     const inside = at >= win.value.start && at < win.value.end;
-    if (before === undefined || key !== before[0] || !inside) win.value = windowAround(Math.max(0, at), ranges.value.length, REACH);
+    if (inside) return;
+    if (!inView) {
+      winDirty = true;
+      return;
+    }
+    win.value = windowAround(Math.max(0, at), ranges.value.length, REACH);
   },
   { immediate: true },
 );
@@ -82,6 +103,10 @@ const shown = computed(() => ranges.value.slice(win.value.start, win.value.end))
  * pointer again, and its click would be lost (line WQA's D27, 2026-11-27).
  */
 async function keepInPlace(change: () => void): Promise<void> {
+  if (!inView) {
+    change();
+    return;
+  }
   const blocks = [...(root.value?.querySelectorAll<HTMLElement>('section.range-block') ?? [])];
   const anchor =
     blocks.find((block) => block.getBoundingClientRect().top >= 0 && block.getBoundingClientRect().top < window.innerHeight) ??
@@ -112,6 +137,8 @@ const sectionKey = (id: HspId) => `${id.qIdx}-${id.round}-${id.rank}`;
  * buttons); with `focus`, the keyboard's focus moves to its label too.
  */
 async function reveal(id: HspId, focus = false): Promise<void> {
+  if (winDirty) syncWin();
+  flushArrived();
   await nextTick();
   const label = root.value?.querySelector<HTMLElement>(`[data-testid="range-${key(id)}"] .range-label`);
   if (label === null || label === undefined) return;
@@ -147,9 +174,8 @@ const away = new Set<string>();
  */
 const arrived = new Map<string, string | null>();
 let arrival = 0;
-function arrive(k: string, text: string | null): void {
-  arrived.set(k, text);
-  if (arrival !== 0) return;
+function flushArrived(): void {
+  if (arrived.size === 0 || arrival !== 0) return;
   arrival = requestAnimationFrame(() => {
     arrival = 0;
     const batch = [...arrived];
@@ -158,6 +184,11 @@ function arrive(k: string, text: string | null): void {
       for (const [k, value] of batch) sections.set(k, value);
     });
   });
+}
+function arrive(k: string, text: string | null): void {
+  arrived.set(k, text);
+  if (!inView) return;
+  flushArrived();
 }
 
 watch(
@@ -195,15 +226,22 @@ function retry(range: RangeEntry): void {
 }
 
 let observer: IntersectionObserver | undefined;
+let viewObserver: IntersectionObserver | undefined;
 /** Observes the blocks whose section waits to be read, or could not be read (after each change of the blocks shown). */
 function observe(): void {
   if (observer === undefined || root.value === undefined) return;
   observer.disconnect();
+  if (!inView) {
+    observeDirty = true;
+    return;
+  }
+  observeDirty = false;
   for (const element of root.value.querySelectorAll<HTMLElement>('[data-lazy]')) observer.observe(element);
 }
 onMounted(() => {
   observer = new IntersectionObserver(
     (entries) => {
+      if (!inView) return;
       for (const item of entries) {
         const k = (item.target as HTMLElement).dataset['range'];
         const range = shown.value.find((r) => key(r.id) === k);
@@ -217,10 +255,30 @@ onMounted(() => {
     },
     { rootMargin: '300px 0px' },
   );
+  // Zero top margin so scrolling past Alignments down to Dot Plot stops observing off-screen
+  // Range blocks immediately, while 300px bottom margin pre-loads ranges approaching from below.
+  viewObserver = new IntersectionObserver(
+    (entries) => {
+      const visible = entries.some((entry) => entry.isIntersecting);
+      if (visible === inView) return;
+      inView = visible;
+      if (!visible) {
+        observer?.disconnect();
+        observeDirty = true;
+        return;
+      }
+      if (winDirty) syncWin();
+      flushArrived();
+      if (observeDirty) void nextTick(observe);
+    },
+    { rootMargin: '0px 0px 300px 0px' },
+  );
+  if (root.value !== undefined) viewObserver.observe(root.value);
   observe();
 });
 onUnmounted(() => {
   observer?.disconnect();
+  viewObserver?.disconnect();
   if (arrival !== 0) cancelAnimationFrame(arrival);
 });
 watch([shown, () => props.state.hsp, () => sections.size], () => void nextTick(observe), { flush: 'post' });

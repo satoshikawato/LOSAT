@@ -80,6 +80,7 @@ const MINOR_PX = 4;
 const AXIS_PX = PAD + TITLE_PX + GAP + LABEL_PX + GAP + MAJOR_PX;
 const MARGIN = { left: AXIS_PX, top: AXIS_PX, right: 14, bottom: 10 } as const;
 
+const figure = ref<HTMLElement>();
 /** An empty line as wide as the plot's stage (its width is the room the plot has). */
 const ruler = ref<HTMLElement>();
 const base = ref<HTMLCanvasElement>();
@@ -133,9 +134,18 @@ interface Segments {
   readonly batch: Uint8Array;
   readonly batches: readonly Int32Array[];
 }
+/** The HSPs drawn on the base canvas: decoupled from table sort order so sorting does not redraw all segments. */
+const baseHsps = shallowRef<readonly HspEntry[]>(props.state.hsps);
+watch(
+  () => props.state.ranges,
+  () => {
+    baseHsps.value = props.state.hsps;
+  },
+  { immediate: true, flush: 'sync' },
+);
 const segments = computed<Segments>(() => {
   const table = loaded.value?.index.table;
-  const list = table === undefined ? [] : hsps.value;
+  const list = table === undefined ? [] : baseHsps.value;
   const n = list.length;
   const [x0, y0, x1, y1] = [new Float64Array(n), new Float64Array(n), new Float64Array(n), new Float64Array(n)];
   const batch = new Uint8Array(n);
@@ -190,10 +200,16 @@ let frame = 0;
 let drawn = 0;
 let baseDirty = true;
 let hoverDirty = false;
+let inView = true;
+let pendingDraw = false;
 
 /** Asks for a frame: the overlay and the popup are always redrawn, the base when `withBase`. */
 function schedule(withBase: boolean): void {
   if (withBase) baseDirty = true;
+  if (!inView) {
+    pendingDraw = true;
+    return;
+  }
   if (frame === 0) frame = requestAnimationFrame(render);
 }
 
@@ -591,9 +607,11 @@ function onPointerLeave(): void {
 }
 
 function step(offset: number): void {
-  const list = segments.value.list;
+  const list = hsps.value;
   if (list.length === 0) return;
-  const next = list[(Math.max(0, selectedIndex.value) + offset + list.length) % list.length]!;
+  const id = props.state.hsp;
+  const at = id === undefined ? -1 : list.findIndex((hsp) => sameHsp(hsp.id, id));
+  const next = list[(Math.max(0, at) + offset + list.length) % list.length]!;
   props.results.selectHsp(next.id);
 }
 
@@ -720,7 +738,10 @@ function placePopup(): void {
 // and the plot's height decides whether the page scrolls: where scroll bars take space, the page's width followed the
 // plot until the page always kept its scroll bar (styles.css, html; S2-2 review M1).
 let observer: ResizeObserver | undefined;
+let viewObserver: IntersectionObserver | undefined;
+let mounted = false;
 onMounted(() => {
+  mounted = true;
   observer = new ResizeObserver((entries) => {
     const next = Math.floor(entries[0]?.contentRect.width ?? stageWidth.value);
     if (next > 0 && next !== stageWidth.value) stageWidth.value = next;
@@ -729,11 +750,35 @@ onMounted(() => {
     stageWidth.value = Math.max(200, Math.floor(ruler.value.getBoundingClientRect().width));
     observer.observe(ruler.value);
   }
+  viewObserver = new IntersectionObserver(
+    (entries) => {
+      const visible = entries.some((entry) => entry.isIntersecting);
+      inView = visible;
+      if (visible && pendingDraw) {
+        pendingDraw = false;
+        schedule(false);
+      }
+    },
+    { rootMargin: '50px 0px' },
+  );
+  if (figure.value !== undefined) viewObserver.observe(figure.value);
   base.value?.addEventListener('wheel', onWheel, { passive: false });
   schedule(true);
+  // Draw the initial frame once Vue applies the measured canvas dimensions, avoiding a blank frame
+  // when the section mounts from a scroll event.
+  void nextTick(() => {
+    if (!mounted || !inView) return;
+    if (frame !== 0) {
+      cancelAnimationFrame(frame);
+      frame = 0;
+    }
+    render();
+  });
 });
 onUnmounted(() => {
+  mounted = false;
   observer?.disconnect();
+  viewObserver?.disconnect();
   base.value?.removeEventListener('wheel', onWheel);
   if (frame !== 0) cancelAnimationFrame(frame);
 });
@@ -783,7 +828,7 @@ function pickSubject(event: Event): void {
 </script>
 
 <template>
-  <figure class="dot-plot" data-testid="dotplot">
+  <figure ref="figure" class="dot-plot" data-testid="dotplot">
     <div class="plot-tools tool-band">
       <label class="plot-subject">
         <span>Subject</span>
@@ -875,19 +920,19 @@ function pickSubject(event: Event): void {
       </div>
     </div>
     <p v-if="!size.toScale" class="muted small plot-note" data-testid="dotplot-scale-note">
-      Axes not to scale: the shorter sequence is drawn {{ Math.min(size.width, size.height) }} px long so that its HSPs can be seen.
+      Axes not to scale.
     </p>
     <ul class="plot-legend">
-      <li><span class="plot-swatch" :style="{ background: COLORS.forward }" />Forward: both sequences in the same direction</li>
-      <li><span class="plot-swatch" :style="{ background: COLORS.reverse }" />Reverse: one sequence on its minus strand (or reverse frame)</li>
-      <li v-if="hasUnknown"><span class="plot-swatch" :style="{ background: COLORS.unknown }" />One letter: the HSP record does not say its strand</li>
+      <li><span class="plot-swatch" :style="{ background: COLORS.forward }" />Forward</li>
+      <li><span class="plot-swatch" :style="{ background: COLORS.reverse }" />Reverse</li>
+      <li v-if="hasUnknown"><span class="plot-swatch" :style="{ background: COLORS.unknown }" />One letter: strand unknown</li>
       <li class="plot-legend-group">
         Identity (%, whole part):
         <span v-for="item in IDENTITY_CLASSES" :key="item.label" class="plot-legend-item"
           ><span class="plot-swatch" :style="{ background: COLORS.forward, opacity: item.opacity }" />{{ item.label }}</span
         >
       </li>
-      <li v-if="selected" data-testid="dotplot-legend-selected"><span class="plot-swatch plot-swatch-selected" />Yellow halo: the selected HSP</li>
+      <li v-if="selected" data-testid="dotplot-legend-selected"><span class="plot-swatch plot-swatch-selected" />Selected HSP</li>
     </ul>
     <p v-if="selected" class="muted small" data-testid="dotplot-selected">{{ selectedText }}</p>
     <p class="visually-hidden" aria-live="polite" data-testid="dotplot-spoken">{{ stepped && !popupOpen ? selectedText : '' }}</p>

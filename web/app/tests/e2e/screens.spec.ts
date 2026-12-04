@@ -6,14 +6,14 @@
 // whole page, right after "Run LOSAT" (the results page of the run with its status; S13 screen review M3). W4b added 19 to 23: the
 // Descriptions, the Graphic Summary, the Alignments with two Ranges, the dot plot's popup and a
 // TBLASTN dot plot.
-import { mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, type Locator, type Page } from '@playwright/test';
 import { test } from './support/test';
 import { BUILD_HAS_ENGINE } from './support/browser';
 import { REPOSITORY } from './support/harness-server';
 import { navigate } from './support/navigate';
-import { checked, chooseRun, described, fasta, openFiles, openParameters, pickRun, program, showRecords, submit, task, waitStatus } from './support/search';
+import { checked, chooseRun, described, fasta, openFiles, openParameters, openToolTab, pickRun, program, showDotPlot, showRecords, submit, task, waitStatus } from './support/search';
 
 const SCREENS = process.env['LOSAT_WEB_SCREENS'] || undefined;
 test.skip(SCREENS === undefined, 'screen records are taken only with LOSAT_WEB_SCREENS');
@@ -224,8 +224,8 @@ for (const size of SIZES) {
     await navigate(page, '/');
     // The storage is open (its section shows nothing in the normal case, stop-describing-ui rule 4).
     await expect(page.getByTestId('storage-status')).toBeAttached();
-    // The Hits view stays mounted (hidden) beside the dot plot: each has its own HSP table.
-    const hspRows = page.getByTestId('results-hits').getByTestId('hsp-list').locator('[data-testid^="hsp-row-"]');
+    // Hits holds Alignments and Dot Plot on one page: each has its own HSP table.
+    const hspRows = page.getByTestId('section-alignments').getByTestId('hsp-list').locator('[data-testid^="hsp-row-"]');
     const dotRows = page.getByTestId('results-dotplot').getByTestId('hsp-list').locator('[data-testid^="hsp-row-"]');
     const subjectRow = (text: string) => page.getByTestId('subject-list').locator('[data-testid^="subject-row-"]', { hasText: text });
 
@@ -255,13 +255,15 @@ for (const size of SIZES) {
     // The dot plot of a pair with an HSP on each strand (subject msD), the second HSP selected.
     await page.getByTestId('results-view-hits').click();
     await subjectRow('msD').click();
-    await page.getByTestId('pane-dotplot').click();
+    await showDotPlot(page);
     await expect(dotRows).toHaveCount(2);
     await pressRow(page, dotRows.nth(1));
     const canvas = page.getByTestId('dotplot-canvas');
     await expect(canvas).toHaveAttribute('data-segments', '2');
     await expect(canvas).toHaveAttribute('data-selected', /^0:\d+$/);
     await shoot(page, browserName, size.name, '08-results-dotplot');
+    await page.getByTestId('results-dotplot').scrollIntoViewIfNeeded();
+    await shoot(page, browserName, size.name, '37-results-hits-dotplot-viewport', false);
 
     // An HSP that outfmt 0 does not show: the last subject of run 2, in the engine's order.
     await openResults(page, 2);
@@ -294,9 +296,9 @@ for (const size of SIZES) {
     await page.getByTestId('results-notice-clear').click();
     await expect(page.getByTestId('subject-table')).toBeVisible();
 
-    // The run's details with the verification badge, then its outputs.
+    // The run's details (trimmed; Supported hides the badge), then its outputs.
     await page.getByTestId('results-view-details').click();
-    await expect(page.getByTestId('verification-details')).toBeVisible();
+    await expect(page.getByTestId('run-record')).toBeVisible();
     await shoot(page, browserName, size.name, '12-results-run-details');
     await page.getByTestId('results-view-outputs').click();
     await page.getByTestId('format-0').click();
@@ -335,7 +337,7 @@ for (const size of SIZES) {
     await shoot(page, browserName, size.name, '21-results-alignments-two-ranges');
 
     // The dot plot's popup of the selected HSP (the pair of state 08).
-    await page.getByTestId('pane-dotplot').click();
+    await showDotPlot(page);
     await canvas.focus();
     await page.keyboard.press('Enter');
     await expect(page.getByTestId('dotplot-popup')).toBeVisible();
@@ -344,7 +346,7 @@ for (const size of SIZES) {
 
     // The dot plot of TBLASTN (run 4): amino acids along the query, nucleotides along the subject.
     await openResults(page, 4);
-    await page.getByTestId('pane-dotplot').click();
+    await showDotPlot(page);
     await expect(canvas).toHaveAttribute('data-segments', /^[1-9]/);
     await expect(page.getByTestId('dotplot-selected')).toContainText('subject frame');
     await shoot(page, browserName, size.name, '23-results-tblastn-dotplot');
@@ -396,7 +398,7 @@ for (const size of SIZES) {
     const run3 = await select.locator('option', { hasText: /^Run 3 · / }).textContent();
     await select.selectOption({ label: run3!.trim() });
     await expect(page.getByTestId('results-hits')).toHaveAttribute('data-run', '3', { timeout: 60_000 });
-    await page.getByTestId('pane-dotplot').click();
+    await showDotPlot(page);
     await expect(page.getByTestId('dotplot-canvas')).toHaveAttribute('data-segments', /^[1-9]/);
     await expect(page.getByTestId('dotplot-selected')).toContainText('frames');
     await shoot(page, browserName, size.name, '17-results-translated-dotplot');
@@ -419,7 +421,7 @@ for (const size of SIZES) {
 // --- the WindowMasker tab and tool results (WW3b1) -----------------------------------------
 
 async function showWmTab(page: Page): Promise<void> {
-  await page.getByTestId('tab-windowmasker').click();
+  await openToolTab(page, 'windowmasker');
 }
 
 async function expandWmOptions(page: Page): Promise<void> {
@@ -507,5 +509,63 @@ for (const size of SIZES) {
     await page.getByTestId('wm-ustat-file').setInputFiles({ name: 'garbage.counts', mimeType: 'application/octet-stream', buffer: garbage });
     await runWm(page, 3, 'failed');
     await shoot(page, browserName, size.name, '31-wm-failed-result');
+  });
+}
+
+// --- Tools sub-tabs, database Run details, and Not-yet-supported badge ---------------------
+
+for (const size of SIZES) {
+  test(`tools tabs, database run details, and unsupported badge at the ${size.name} size`, async ({ page, browserName }) => {
+    await page.setViewportSize({ width: size.width, height: size.height });
+    await navigate(page, '/');
+    await expect(page.getByTestId('storage-status')).toBeAttached();
+
+    // 33-36: Tools tab with each sub-tab.
+    for (const [tab, panel, name] of [
+      ['windowmasker', 'wm-panel', '33-tools-windowmasker'],
+      ['masking', 'ms-panel', '34-tools-masking'],
+      ['makeblastdb', 'mk-panel', '35-tools-makeblastdb'],
+      ['blast-formatter', 'bf-panel', '36-tools-blast-formatter'],
+    ] as const) {
+      await openToolTab(page, tab);
+      await described(page, panel, 'ready');
+      await shoot(page, browserName, size.name, name);
+    }
+
+    // 38: Run details for blastn with a database (trimmed).
+    await page.getByTestId('tab-search').click();
+    await program(page, 'blastn');
+    const taxDir = join(REPOSITORY, 'LOSAT/tests/db_search/taxfilter');
+    const dbFiles = readdirSync(taxDir)
+      .filter((name) => name.startsWith('tfe_n.'))
+      .map((name) => ({ name, mimeType: 'application/octet-stream', buffer: readFileSync(join(taxDir, name)) }));
+    await openFiles(page, 'query', [{ name: 'q.fna', text: readFileSync(join(taxDir, 'q.fna'), 'utf8') }]);
+    await page.getByTestId('subject-source-database').check();
+    await page.getByTestId('subject-db-files-input').setInputFiles(dbFiles);
+    await expect(page.getByTestId('subject-db-selected')).toContainText('tfe_n');
+    await submit(page);
+    await waitStatus(page, 1, 'completed');
+    await chooseRun(page, 1);
+    await page.getByTestId('results-view-details').click();
+    await expect(page.getByTestId('run-record')).toBeVisible();
+    await shoot(page, browserName, size.name, '38-run-details-blastn-db');
+
+    // 39-40: A Not-yet-supported run (option outside the certified rows).
+    await page.getByTestId('tab-search').click();
+    await page.getByTestId('subject-source-fasta').check();
+    await clearInputs(page);
+    await openFiles(page, 'query', [{ name: 'multi_query.fasta', text: fasta('outfmt0/multi_query.fasta') }]);
+    await openFiles(page, 'subject', [{ name: 'multi_subject.fasta', text: fasta('outfmt0/multi_subject.fasta') }]);
+    await openParameters(page);
+    await page.getByTestId('param-evalue').fill('0.123');
+    await expect(page.getByTestId('argv-validation')).toHaveAttribute('data-state', 'ok');
+    await submit(page);
+    await waitStatus(page, 2, 'completed');
+    await openResults(page, 2);
+    await expect(page.getByTestId('results-summary').getByTestId('verification-badge')).toHaveText('Not yet supported');
+    await shoot(page, browserName, size.name, '39-results-not-yet-supported-hits');
+    await page.getByTestId('results-view-details').click();
+    await expect(page.getByTestId('verification-details')).toHaveAttribute('data-level', 'outside');
+    await shoot(page, browserName, size.name, '40-results-not-yet-supported-details');
   });
 }

@@ -1,1 +1,1 @@
-- The masking and database tools now end with an error when their output cannot be written, for example on a full disk; before, they ended with exit status 0.
+- The masking and database tools now end with an error (`BLAST failed to write output`, exit status 6) when their output cannot be written, for example on a full disk, or when the program reading their output stops early (`| head`), as the search programs do; before, they ended with exit status 0.

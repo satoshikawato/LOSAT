@@ -540,14 +540,50 @@ pub(crate) enum ToolLog {
 /// The tools' output streams that the run opened (`keep_stream`: NCBI's `-out` and `cout`,
 /// `ncbi_app::files::tool_stream`) are ended after the run and its texts (`finish_streams`), as
 /// NCBI's arguments close their streams after `Run`.
+/// The tools' output streams of a run (`OpenFiles::keep_stream`) and how its other outputs ended
+/// (`EndNotes`), in one allocation of the run.
+#[derive(Default)]
+struct RunStreams {
+    list: Mutex<Vec<crate::report::ostream::ReportStream>>,
+    /// `NOTED_FAILED` where a write of an output of the run that is none of `list` failed other
+    /// than at a closed pipe (a file that a tool writes by its name, the caller's writer of a
+    /// library run's standard output), `NOTED_CLOSED` where a write of that caller's writer met a
+    /// pipe whose reader has closed it.
+    noted: std::sync::atomic::AtomicU8,
+}
+
+/// `RunStreams::noted`: a failed write.
+const NOTED_FAILED: u8 = 1;
+/// `RunStreams::noted`: a closed pipe.
+const NOTED_CLOSED: u8 = 2;
+
+/// The handle by which an output of a run that is none of its streams notes how its writes ended
+/// (`OpenFiles::end_notes`: the caller's writer of a library run's standard output,
+/// `ncbi_app::files::CallerOutput`), which the run's end reads (`OpenFiles::finish_streams`).
+#[derive(Clone)]
+pub(crate) struct EndNotes(Arc<RunStreams>);
+
+impl EndNotes {
+    /// Notes a failed write other than at a closed pipe (`report::ostream::StreamEnd::Failed`).
+    pub(crate) fn note_failed_write(&self) {
+        self.0
+            .noted
+            .fetch_or(NOTED_FAILED, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Notes a write that met a pipe whose reader has closed it, which ends the run as a stream's
+    /// closed pipe ends it (`report::ostream::StreamEnd::Closed`).
+    pub(crate) fn note_closed_pipe(&self) {
+        self.0
+            .noted
+            .fetch_or(NOTED_CLOSED, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct OpenFiles {
     table: Option<Arc<FileTable>>,
-    streams: Arc<Mutex<Vec<crate::report::ostream::ReportStream>>>,
-    /// A write of an output of the run that is no stream of `streams` failed (`note_failed_write`:
-    /// the caller's writer of a library run's standard output, a file that a tool writes by its
-    /// name), other than at a closed pipe.
-    write_failed: Arc<std::sync::atomic::AtomicBool>,
+    streams: Arc<RunStreams>,
     /// The run is the command line's process (`ncbi_app::run`, `of_command_line`): its output
     /// streams are NCBI's and tied to its standard error (`ncbi_app::files::tool_stream`).
     command_line: bool,
@@ -645,7 +681,6 @@ impl OpenFiles {
                 RunFiles::Receiver(table) => Some(table.clone()),
             },
             streams: Arc::default(),
-            write_failed: Arc::default(),
             command_line: false,
             tool_log_stdout: false,
         }
@@ -695,7 +730,6 @@ impl OpenFiles {
         OpenFiles {
             table: None,
             streams: Arc::default(),
-            write_failed: Arc::default(),
             command_line: false,
             tool_log_stdout: false,
         }
@@ -705,6 +739,7 @@ impl OpenFiles {
     /// (`finish_streams`).
     pub(crate) fn keep_stream(&self, stream: crate::report::ostream::ReportStream) {
         self.streams
+            .list
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push(stream);
@@ -714,8 +749,13 @@ impl OpenFiles {
     /// tool writes by its name, the caller's writer of a library run's standard output), other
     /// than at a closed pipe: the run's end reads it (`finish_streams`).
     pub(crate) fn note_failed_write(&self) {
-        self.write_failed
-            .store(true, std::sync::atomic::Ordering::Relaxed);
+        self.end_notes().note_failed_write();
+    }
+
+    /// The handle by which an output of the run that is none of its streams notes how its writes
+    /// ended (`EndNotes`), which the run's end reads (`finish_streams`).
+    pub(crate) fn end_notes(&self) -> EndNotes {
+        EndNotes(self.streams.clone())
     }
 
     /// `note_failed_write` where `result`, the outcome of making or writing such an output (a file
@@ -738,6 +778,7 @@ impl OpenFiles {
         let streams = std::mem::take(
             &mut *self
                 .streams
+                .list
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner),
         );
@@ -748,10 +789,14 @@ impl OpenFiles {
         end
     }
 
-    /// `Failed` where a failed write was noted (`note_failed_write`).
+    /// `Failed` where a failed write was noted (`EndNotes::note_failed_write`), then `Closed`
+    /// where a closed pipe was (`EndNotes::note_closed_pipe`).
     fn noted_end(&self) -> crate::report::ostream::StreamEnd {
-        if self.write_failed.load(std::sync::atomic::Ordering::Relaxed) {
+        let noted = self.streams.noted.load(std::sync::atomic::Ordering::Relaxed);
+        if noted & NOTED_FAILED != 0 {
             crate::report::ostream::StreamEnd::Failed
+        } else if noted & NOTED_CLOSED != 0 {
+            crate::report::ostream::StreamEnd::Closed
         } else {
             crate::report::ostream::StreamEnd::Written
         }
@@ -773,6 +818,7 @@ impl OpenFiles {
         let streams = std::mem::take(
             &mut *self
                 .streams
+                .list
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner),
         );

@@ -83,11 +83,13 @@ impl Write for FullDisk {
 }
 
 // A closed pipe ends NCBI's process by SIGPIPE outside Windows (exit status 141, no
-// message), whatever the format: the run ends at once, silently (PD-LOSAT-CLI-NONSEARCH-
-// DIFFERENCES exception 10; review of line RG item K1b, F2).
+// message), whatever the format: the run ends at once (review of line RG item K1b, F2), with
+// LOSAT's text of a failed write and exit status 6, also where the caller's flush succeeds
+// (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10, the Owner's answer 「Q-RGT-PIPE=A」 of
+// 2026-12-04).
 #[test]
 #[cfg(not(windows))]
-fn a_closed_pipe_ends_the_run_silently() {
+fn a_closed_pipe_ends_the_run_at_once_as_a_failed_write() {
     /// A pipe whose reader has closed.
     struct ClosedPipe;
 
@@ -113,7 +115,11 @@ fn a_closed_pipe_ends_the_run_silently() {
         ];
         let mut err = Vec::new();
         let status = run_with(&words, &mut std::io::empty(), &mut ClosedPipe, &mut err);
-        assert_eq!((status, err), (0, Vec::new()), "{outfmt}");
+        assert_eq!(
+            (status, err),
+            (6, b"BLAST failed to write output\n".to_vec()),
+            "{outfmt}"
+        );
     }
 }
 

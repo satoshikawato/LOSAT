@@ -55,8 +55,9 @@ pub(crate) struct Tool {
     pub(crate) dry_run: Option<Body>,
     /// Whether a text that meets a pipe whose reader has closed it, a post to the file of
     /// `-logfile` (`Diag::write_log_file`) or a write to the standard error itself (`Diag::cerr`,
-    /// a post to `cerr`), ends the run there with exit status 0, where SIGPIPE ends NCBI's process
-    /// (`Diag::end_at_closed_pipe`): the programs that PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception
+    /// a post to `cerr`), ends the run there, where SIGPIPE ends NCBI's process
+    /// (`Diag::end_at_closed_pipe`; the run's end is a failed write's, exit status 6: Owner
+    /// 2026-12-04 Q-RGT-PIPE=A): the programs that PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception
     /// 10 names. Otherwise the failed write is dropped and the run goes on (blast_formatter and the
     /// search programs' reader, whose closed standard error exception 5 names).
     pub(crate) closed_pipe_ends_run: bool,
@@ -237,8 +238,9 @@ impl Diag<'_> {
 
     /// Whether a write of the run's output met a closed pipe before a text (`before_text`), or a
     /// text to the file of `-logfile` (`write_log_file`) or to the standard error (`write_stderr`)
-    /// did: the run ends at once, exit status 0, no text (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES
-    /// exception 10).
+    /// did: the run ends at once, with LOSAT's text of a failed write and exit status 6
+    /// (`write_failure`; PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10, Owner 2026-12-04
+    /// Q-RGT-PIPE=A).
     pub(crate) fn closed(&self) -> bool {
         self.closed
     }
@@ -306,8 +308,9 @@ impl Diag<'_> {
     /// status 6 where NCBI's is 0; line RG's RGCUT-1, Owner 2026-12-04 Q-RGCUT=A), except one that
     /// meets a pipe whose reader has closed it, which ends NCBI's process by SIGPIPE at that post.
     /// In the programs of exception 10 (`Tool::closed_pipe_ends_run`; `sigpipe` until
-    /// `ignore_sigpipe`) the run ends there (`end_at_closed_pipe`: exit status 0, no later text;
-    /// the program stops where it looks at `closed` after a post), and the command line's output
+    /// `ignore_sigpipe`) the run ends there (`end_at_closed_pipe`: no later NCBI text, the run's
+    /// end is a failed write's, exit status 6, Owner 2026-12-04 Q-RGT-PIPE=A; the program stops
+    /// where it looks at `closed` after a post), and the command line's output
     /// streams lose what their buffers hold
     /// (`report::run_files::OpenFiles::end_streams_at_closed_pipe`): NCBI BLAST+ 2.17.0 with
     /// `-logfile /dev/stdout` or `/dev/stderr` on a pipe closed before the start, line RG item T8d
@@ -336,10 +339,13 @@ impl Diag<'_> {
     // `cli::NativeError::write_failure`)
     /// The end of a run whose output or `-logfile` could not be written
     /// (`report::ostream::StreamEnd::Failed`), which NCBI's tools end with exit status 0 and no
-    /// text: LOSAT's text of a failed write, "BLAST failed to write output", on the standard error
-    /// stream itself (as LOSAT's refusals, `refuse`: `-logfile` does not hide it), and its exit
-    /// status 6 (line RG's RGCUT-1, Owner 2026-12-04 Q-RGCUT=A: a failed run never ends with 0).
-    /// No text where a write to the standard error failed (`failed`, a closed pipe there too).
+    /// text, or met a pipe whose reader has closed it (`StreamEnd::Closed`, `closed`), where
+    /// SIGPIPE ends NCBI's process: LOSAT's text of a failed write, "BLAST failed to write
+    /// output", on the standard error stream itself (as LOSAT's refusals, `refuse`: `-logfile`
+    /// does not hide it), and its exit status 6, as the search programs end (line RG's RGCUT-1,
+    /// Owner 2026-12-04 Q-RGCUT=A: a failed run never ends with 0; a closed pipe too, Owner
+    /// 2026-12-04 Q-RGT-PIPE=A). No text where a write to the standard error failed (`failed`, a
+    /// closed pipe there too).
     pub(crate) fn write_failure(&mut self) -> i32 {
         let failure = crate::cli::NativeError::write_failure();
         if !self.failed {
@@ -1068,7 +1074,7 @@ fn run_app_target<'a>(
         None => start.config_load(&mut |text, _| diag.write_text(text)),
     };
     if diag.closed() {
-        return 0;
+        return diag.write_failure();
     }
     match loaded {
         Ok(None) => {}
@@ -1113,12 +1119,13 @@ fn run_app_target<'a>(
     };
     // NCBI's arguments close the program's output streams after `Run` and its texts (the `-out`
     // file's buffer is written then, standard output's at the exit). Where a write of them met a
-    // closed pipe, NCBI's process ended there by SIGPIPE: exit status 0, no message
-    // (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10). Where a text met it (`Diag::closed`),
-    // NCBI's process ended before its streams' end: their buffers' bytes are lost. Where a write
-    // of an output or of `-logfile` failed otherwise, which NCBI's tools never read (exit status
-    // 0), a run that ended well ends with LOSAT's text of a failed write, exit status 6
-    // (`Diag::write_failure`; line RG's RGCUT-1, Owner 2026-12-04 Q-RGCUT=A).
+    // closed pipe, NCBI's process ended there by SIGPIPE (exit status 141). Where a text met it
+    // (`Diag::closed`), NCBI's process ended before its streams' end: their buffers' bytes are
+    // lost. Where a write of an output or of `-logfile` failed otherwise, which NCBI's tools never
+    // read (exit status 0), a run that ended well ends with LOSAT's text of a failed write, exit
+    // status 6 (`Diag::write_failure`; line RG's RGCUT-1, Owner 2026-12-04 Q-RGCUT=A); a closed
+    // pipe ends so too, the status of the run after it aside, as the search programs end
+    // (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10; Owner 2026-12-04 Q-RGT-PIPE=A).
     let mut end = if diag.closed() {
         files.end_streams_at_closed_pipe()
     } else {
@@ -1133,7 +1140,7 @@ fn run_app_target<'a>(
     }
     match end.and(diag.log_end()) {
         StreamEnd::Failed if status == 0 => diag.write_failure(),
-        StreamEnd::Closed if !diag.argument_error() => 0,
+        StreamEnd::Closed if !diag.argument_error() => diag.write_failure(),
         _ => status,
     }
 }

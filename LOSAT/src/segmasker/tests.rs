@@ -204,11 +204,13 @@ impl Write for ClosedPipe {
     }
 }
 
-// A closed pipe ends NCBI's process by SIGPIPE outside Windows: the run ends at once,
-// silently, exit status 0, as dustmasker's (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10).
+// A closed pipe ends NCBI's process by SIGPIPE outside Windows: the run ends at once, with
+// LOSAT's text of a failed write and exit status 6, as dustmasker's
+// (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10, the Owner's answer 「Q-RGT-PIPE=A」 of
+// 2026-12-04).
 #[test]
 #[cfg(not(windows))]
-fn a_closed_pipe_ends_the_run_silently() {
+fn a_closed_pipe_ends_the_run_at_once_as_a_failed_write() {
     for outfmt in ["interval", "fasta", "seqloc_asn1_text", "maskinfo_asn1_bin"] {
         let words = [OsString::from("-outfmt"), OsString::from(outfmt)];
         let mut err = Vec::new();
@@ -218,7 +220,11 @@ fn a_closed_pipe_ends_the_run_silently() {
             &mut ClosedPipe,
             &mut err,
         );
-        assert_eq!((status, err), (0, Vec::new()), "{outfmt}");
+        assert_eq!(
+            (status, err),
+            (6, b"BLAST failed to write output\n".to_vec()),
+            "{outfmt}"
+        );
     }
 }
 

@@ -247,8 +247,9 @@ pub(crate) fn caught_failure() -> std::io::Error {
 /// Whether the failed write `error` is one that ends NCBI's process by SIGPIPE: a closed pipe,
 /// outside Windows (exit status 141, no text). LOSAT's runtime ignores the signal: a tool's stream
 /// (`ReportStream::tool_file`) returns the error from that write, and the tool ends at once with
-/// exit status 0 and no text (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10). On Windows NCBI's
-/// write fails without a signal, as any failed write.
+/// LOSAT's text of a failed write, exit status 6, as the search programs end
+/// (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10; Owner 2026-12-04 Q-RGT-PIPE=A). On Windows
+/// NCBI's write fails without a signal, as any failed write.
 pub(crate) fn ends_like_sigpipe(error: &std::io::Error) -> bool {
     cfg!(not(windows)) && error.kind() == std::io::ErrorKind::BrokenPipe
 }
@@ -260,7 +261,9 @@ pub(crate) enum StreamEnd {
     /// Every write was made.
     Written,
     /// A write met a pipe whose reader has closed it (`ends_like_sigpipe`), where NCBI's process
-    /// ended: exit status 0, no text (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10).
+    /// ended (SIGPIPE, exit status 141): the run ends as `Failed` ends it, the status of the run
+    /// after that write aside (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10; Owner 2026-12-04
+    /// Q-RGT-PIPE=A, which replaced the exit status 0 of Q-KD-1=A).
     Closed,
     /// A write failed otherwise (a full disk, a file size limit; NCBI's `badbit`, which NCBI's
     /// tools never read, exit status 0): the run ends with "BLAST failed to write output", exit

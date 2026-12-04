@@ -184,7 +184,7 @@ fn caller(out: &mut dyn Write) -> OutputFile<'_> {
         cut_aware: false,
         throws: false,
         sigpipe: true,
-        files: OpenFiles::disk(),
+        notes: OpenFiles::disk().end_notes(),
     })
 }
 
@@ -312,7 +312,8 @@ fn a_tool_stream_writes_at_its_end_and_reports_a_closed_pipe() {
 
 // The caller's writer of a library run's standard output (`CallerOutput`): a failed write that is
 // no closed pipe is noted in the run's files, whose end reports it (`StreamEnd::Failed`); a closed
-// pipe is the run's closed pipe (exit status 0, exception 10), not a failed write.
+// pipe is noted as the run's closed pipe (`StreamEnd::Closed`, which ends the run as a failed
+// write: exception 10, Owner 2026-12-04 Q-RGT-PIPE=A), whatever the caller's later flush gives.
 #[test]
 fn a_caller_s_failed_write_is_noted_in_the_run_s_files() {
     let files = OpenFiles::disk();
@@ -334,7 +335,7 @@ fn a_caller_s_failed_write_is_noted_in_the_run_s_files() {
         assert_eq!(files.finish_streams(), StreamEnd::Failed);
     } else {
         assert!(closed.is_err());
-        assert_eq!(files.finish_streams(), StreamEnd::Written);
+        assert_eq!(files.finish_streams(), StreamEnd::Closed);
     }
 }
 

@@ -754,36 +754,8 @@ pub(super) fn print_object(
             break 'queries;
         }
     }
-    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:213-260
-    // The sequences of the rows by their Bioseqs (`x_IdentifyAlnMixSeq`), once every subject of
-    // the object is known.
-    for pq in &mut planned {
-        let block_query = lookups.entry(&queries, pq.block);
-        let run_of = |query: &QueryEntry<'_>| {
-            pq.runs
-                .iter()
-                .position(|&at| subjects.sources[at as usize].is_sequence_of(&scope, query))
-        };
-        pq.self_runs = pq
-            .runs
-            .iter()
-            .map(|&at| subjects.sources[at as usize].is_sequence_of(&scope, block_query))
-            .collect();
-        pq.hsp_queries = pq
-            .rows
-            .iter()
-            .map(|&row| {
-                let query = lookups.entry(&queries, row);
-                if row == pq.block || query.is_sequence_of(block_query) {
-                    SeqKey::Query
-                } else if let Some(run) = run_of(query) {
-                    SeqKey::Subject(u32::try_from(run).expect("a run index of u32 runs"))
-                } else {
-                    SeqKey::Row(u32::try_from(row).expect("a row query index below the Seq-aligns"))
-                }
-            })
-            .collect();
-    }
+    // The sequences of the rows by their Bioseqs, once every subject of the object is known.
+    identify_row_sequences(&mut planned, &queries, &lookups, &subjects, &scope);
     // The query of each block as the report shows it (its `Query=` lines), by query index.
     let block_queries: Vec<&QueryEntry<'_>> = (0..queries.len())
         .map(|q| match blocks.get(q) {
@@ -818,38 +790,8 @@ pub(super) fn print_object(
             formatting.show_gis,
         )?);
     }
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:913-917
-    // Every subject of a query may print a description line (a superset of those that the
-    // counts show: the refusal is the same); checked once per unique subject source.
-    {
-        let source_parsed: Vec<Option<Arc<ParsedSubject>>> =
-            shown.iter().map(|source| source.parsed.clone()).collect();
-        let reported = |q: usize| -> Vec<u32> {
-            let mut found = planned[q].runs.clone();
-            found.dedup();
-            found
-        };
-        match db {
-            Some(db) => refuse_described_lines(
-                planned.len(),
-                reported,
-                |q| Ok(reported(q)),
-                &source_parsed,
-                |_| HitLoad::Loaded,
-                |at| shown[at as usize].oid.unwrap_or_else(|| db.oid(0)),
-                protein_subjects,
-                PROGRAM,
-            )?,
-            None => refuse_described_records(
-                planned.len(),
-                reported,
-                |q| Ok(reported(q)),
-                &source_parsed,
-                protein_subjects,
-                PROGRAM,
-            )?,
-        }
-    }
+    // Every subject of a query may print a description line: checked once per subject source.
+    refuse_description_lines(&planned, &shown, db, protein_subjects)?;
 
     // The texts of the loads of the database subjects at the prefetch (`tabular`'s rule); the
     // subjects that it does not load (PRE_FETCH_SEQS_LIMIT, or Seq-aligns that NCBI BLAST+'s
@@ -963,30 +905,8 @@ pub(super) fn print_object(
         psi_task,
         matches!(options.program, EProgram::PsiBlast | EProgram::DeltaBlast),
     );
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:131-154
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:533-552
-    // The database as it is now, or the `-subject` Bioseqs (`FillScanModeBlastDbInfo`: their
-    // number and their total length cast to an `int`, no name).
-    // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:363-370,402-416
-    // The formatter's database lines carry the archive's filtering algorithm (`Masked using:`),
-    // which `opened_database` found in every name's database.
-    let filtering = options.db_filtering_algorithm_id.filter(|&id| id != -1);
-    let database: Option<PairwiseDatabase> = match (db, filtering) {
-        (Some(db), Some(id)) => {
-            let shown = db
-                .name_mask_details(id)
-                .map_err(|_| refused("a filtering algorithm that the database does not hold"))?;
-            Some(pairwise_database_masked(db, Some(&shown)))
-        }
-        (db, _) => db.map(pairwise_database),
-    };
-    let (num_sequences, total_letters) = {
-        let total: i64 = subject_bioseqs
-            .iter()
-            .map(|bioseq| bioseq.length().unwrap_or(0))
-            .fold(0i64, i64::wrapping_add);
-        (subject_bioseqs.len() as i64, i64::from(total as i32))
-    };
+    let (database, num_sequences, total_letters) =
+        database_lines(db, options.db_filtering_algorithm_id, &subject_bioseqs)?;
     let counts = &formatting.counts;
 
     let cell = SinkCell::new(sink);
@@ -1267,30 +1187,7 @@ pub(super) fn print_object(
             std::mem::swap(&mut report.subject_sources, &mut q_subject_sources);
         }
         if let Some(links) = &links {
-            let shown_ref = &shown;
-            config.html = Some(
-                crate::report::html_ids::HtmlReport::new(
-                    links,
-                    db.into_iter().flat_map(|db| {
-                        pq.runs
-                            .iter()
-                            .map(move |&at| shown_ref[at as usize].oid.unwrap_or_else(|| db.oid(0)))
-                    }),
-                )
-                // A Bioseq's local id `Subject_N` (NCBI's anchor and id link) is the search's.
-                .with_record_ids(
-                    pq.runs
-                        .iter()
-                        .map(|&at| {
-                            shown_ref[at as usize]
-                                .parsed
-                                .as_deref()
-                                .filter(|subject| subject.shown_as_record())
-                                .map(|subject| subject.alignment_id().clone())
-                        })
-                        .collect(),
-                ),
-            );
+            config.html = Some(html_report(links, db, &pq.runs, &shown));
         }
 
         // The alignment display's exception at the query's first Seq-align that does not convert
@@ -1446,6 +1343,148 @@ pub(super) fn print_object(
     .and_then(|()| out.flush())
     .map_err(|error| cell.error_of(error))?;
     Err(error)
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:213-260
+/// The sequences of the rows of each planned query by their Bioseqs (`x_IdentifyAlnMixSeq`), once
+/// every subject of the object is known: whether each run's subject is the block query's
+/// sequence (`PlannedQuery::self_runs`), and the key of each Seq-align's query row
+/// (`PlannedQuery::hsp_queries`).
+fn identify_row_sequences(
+    planned: &mut [PlannedQuery<'_>],
+    queries: &[QueryEntry<'_>],
+    lookups: &QueryLookups<'_>,
+    subjects: &Subjects<'_>,
+    scope: &ScopeBioseqs<'_, '_>,
+) {
+    for pq in planned {
+        let block_query = lookups.entry(queries, pq.block);
+        let run_of = |query: &QueryEntry<'_>| {
+            pq.runs
+                .iter()
+                .position(|&at| subjects.sources[at as usize].is_sequence_of(scope, query))
+        };
+        pq.self_runs = pq
+            .runs
+            .iter()
+            .map(|&at| subjects.sources[at as usize].is_sequence_of(scope, block_query))
+            .collect();
+        pq.hsp_queries = pq
+            .rows
+            .iter()
+            .map(|&row| {
+                let query = lookups.entry(queries, row);
+                if row == pq.block || query.is_sequence_of(block_query) {
+                    SeqKey::Query
+                } else if let Some(run) = run_of(query) {
+                    SeqKey::Subject(u32::try_from(run).expect("a run index of u32 runs"))
+                } else {
+                    SeqKey::Row(u32::try_from(row).expect("a row query index below the Seq-aligns"))
+                }
+            })
+            .collect();
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:913-917
+/// Every subject of a query may print a description line (a superset of those that the counts
+/// show: the refusal is the same); checked once per unique subject source (`shown`).
+fn refuse_description_lines(
+    planned: &[PlannedQuery<'_>],
+    shown: &[SourceShown],
+    db: Option<&crate::seqdb::SeqDb>,
+    protein_subjects: bool,
+) -> Result<()> {
+    let source_parsed: Vec<Option<Arc<ParsedSubject>>> =
+        shown.iter().map(|source| source.parsed.clone()).collect();
+    let reported = |q: usize| -> Vec<u32> {
+        let mut found = planned[q].runs.clone();
+        found.dedup();
+        found
+    };
+    match db {
+        Some(db) => refuse_described_lines(
+            planned.len(),
+            reported,
+            |q| Ok(reported(q)),
+            &source_parsed,
+            |_| HitLoad::Loaded,
+            |at| shown[at as usize].oid.unwrap_or_else(|| db.oid(0)),
+            protein_subjects,
+            PROGRAM,
+        )?,
+        None => refuse_described_records(
+            planned.len(),
+            reported,
+            |q| Ok(reported(q)),
+            &source_parsed,
+            protein_subjects,
+            PROGRAM,
+        )?,
+    }
+    Ok(())
+}
+
+/// The HTML links of a query's report: the OIDs of its runs' database subjects, and the local id
+/// `Subject_N` of each run's Bioseq that the search names (NCBI's anchor and id link).
+fn html_report(
+    links: &Arc<crate::report::html_ids::HtmlLinks>,
+    db: Option<&crate::seqdb::SeqDb>,
+    runs: &[u32],
+    shown: &[SourceShown],
+) -> crate::report::html_ids::HtmlReport {
+    crate::report::html_ids::HtmlReport::new(
+        links,
+        db.into_iter().flat_map(|db| {
+            runs.iter()
+                .map(move |&at| shown[at as usize].oid.unwrap_or_else(|| db.oid(0)))
+        }),
+    )
+    // A Bioseq's local id `Subject_N` (NCBI's anchor and id link) is the search's.
+    .with_record_ids(
+        runs.iter()
+            .map(|&at| {
+                shown[at as usize]
+                    .parsed
+                    .as_deref()
+                    .filter(|subject| subject.shown_as_record())
+                    .map(|subject| subject.alignment_id().clone())
+            })
+            .collect(),
+    )
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:131-154
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:533-552
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:363-370,402-416
+/// The report's database lines: the database as it is now (`None` for `-subject` Bioseqs), with
+/// the archive's filtering algorithm (`Masked using:`), which `opened_database` found in every
+/// name's database; and the number of sequences and letters that the report shows of the
+/// `-subject` Bioseqs (`FillScanModeBlastDbInfo`: their number and their total length cast to
+/// an `int`, no name).
+fn database_lines(
+    db: Option<&crate::seqdb::SeqDb>,
+    filtering_id: Option<i32>,
+    subject_bioseqs: &[crate::report::archive::read::request::Bioseq<'_>],
+) -> Result<(Option<PairwiseDatabase>, i64, i64)> {
+    let filtering = filtering_id.filter(|&id| id != -1);
+    let database: Option<PairwiseDatabase> = match (db, filtering) {
+        (Some(db), Some(id)) => {
+            let shown = db
+                .name_mask_details(id)
+                .map_err(|_| refused("a filtering algorithm that the database does not hold"))?;
+            Some(pairwise_database_masked(db, Some(&shown)))
+        }
+        (db, _) => db.map(pairwise_database),
+    };
+    let (num_sequences, total_letters) = {
+        let total: i64 = subject_bioseqs
+            .iter()
+            .map(|bioseq| bioseq.length().unwrap_or(0))
+            .fold(0i64, i64::wrapping_add);
+        (subject_bioseqs.len() as i64, i64::from(total as i32))
+    };
+    Ok((database, num_sequences, total_letters))
 }
 
 /// Writes the object's prolog (the program's: `write_blastn_pairwise_prolog`,

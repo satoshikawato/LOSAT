@@ -1,0 +1,21 @@
+{
+  "version": "1.2",
+  "dbname": "plow",
+  "dbtype": "Protein",
+  "db-version": 4,
+  "description": "plow.fa",
+  "number-of-letters": 30,
+  "number-of-sequences": 1,
+  "last-updated": "2026-12-01T13:49:00",
+  "number-of-volumes": 1,
+  "bytes-total": 288,
+  "bytes-to-cache": 112,
+  "files": [
+    "plow.phr",
+    "plow.pin",
+    "plow.pog",
+    "plow.psd",
+    "plow.psi",
+    "plow.psq"
+  ]
+}

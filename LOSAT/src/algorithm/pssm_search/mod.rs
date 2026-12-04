@@ -41,6 +41,42 @@ pub(crate) struct PssmStats {
     pub(crate) h: Option<f64>,
 }
 
+/// The letters of a PSSM search's query Bioseq that NCBI's reports read where they are not the
+/// query record's (`PsiSearch::bioseq_letters`), by where they come from. The reports read the
+/// letters alike (`Deref`); the rule of the finds a call writes reads the source
+/// (`blastp::blast_engine`'s `written_finds`: a lower-case PSSM query's finds are refused,
+/// decision XT-X7-2b-17; a deltablast range's are not, XT-X7-2b-20).
+#[derive(Debug, Clone)]
+pub(crate) enum BioseqLetters {
+    /// A PSSM query (`-in_pssm`, `-in_msa`) of iupacaa letters with one in lower case, as they are: the
+    /// search reads each as its capital (the record's letter), and the reports show and compare
+    /// it as it is (`in_pssm::query_residues`, `report::row_letters::QueryLetters`).
+    LowerCasePssm(std::sync::Arc<[u8]>),
+    /// deltablast's query of a `-query_loc` range: the letters of the query's Bioseq in NCBI's
+    /// scope, the record's in upper case (as NCBI's reader keeps them), which the reports read at
+    /// the range's coordinates (`blast_engine::psi_round::pssm_round_args`).
+    QueryLocRecord(std::sync::Arc<[u8]>),
+}
+
+impl BioseqLetters {
+    /// The letters, shared.
+    pub(crate) fn shared(&self) -> std::sync::Arc<[u8]> {
+        match self {
+            Self::LowerCasePssm(letters) | Self::QueryLocRecord(letters) => letters.clone(),
+        }
+    }
+}
+
+impl std::ops::Deref for BioseqLetters {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        match self {
+            Self::LowerCasePssm(letters) | Self::QueryLocRecord(letters) => letters,
+        }
+    }
+}
+
 /// A query given as a PSSM (psiblast `-in_pssm`): its rows, the statistical values of its file,
 /// the query record made from its Bioseq, and NCBI's errors of the PSSM before its search
 /// (`stop_before_search`: the check of the PSSM, the PSSM engine's scores), which NCBI raises after
@@ -55,12 +91,11 @@ pub struct PsiSearch {
     /// The query record as the reports show it without `-parse_deflines` (`query_record`).
     pub(crate) query: FastaRecord,
     /// The letters of the query's Bioseq as NCBI's reports read them where they are not the
-    /// record's (`query`): a PSSM query (`-in_pssm`) of iupacaa letters with one in lower case,
-    /// which the search reads as its capital (the record's letter) and the reports show and
-    /// compare as it is (`in_pssm::query_residues`, `report::row_letters::QueryLetters`). `None`
-    /// otherwise. The query source is fixed for the run: a PSSM query's later rounds keep it
-    /// (`blast_engine::psi_round`); a FASTA query's rounds have none.
-    pub(crate) bioseq_letters: Option<std::sync::Arc<[u8]>>,
+    /// record's (`query`), by their source ([`BioseqLetters`]): a PSSM query (`-in_pssm`) of
+    /// iupacaa letters with one in lower case, or deltablast's query of a `-query_loc` range.
+    /// `None` otherwise. The query source is fixed for the run: a PSSM query's later rounds keep
+    /// it (`blast_engine::psi_round`); a FASTA query's rounds have none but deltablast's range.
+    pub(crate) bioseq_letters: Option<BioseqLetters>,
     /// The Seq-ids of the PSSM's query Bioseq of `-in_pssm` (at least one), the one owner of them:
     /// the first is the id of the query's Seq-loc (psiblast_app.cpp:540, `GetFirstId()`), which
     /// its Seq-aligns, the later rounds' PSSMs and the warnings take; the reports show them as

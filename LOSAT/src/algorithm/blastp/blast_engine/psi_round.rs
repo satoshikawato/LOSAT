@@ -485,7 +485,11 @@ fn pssm_round_args(
     // Bioseq in NCBI's scope, the record's (in upper case, as NCBI's reader keeps them), at the
     // range's coordinates (`delta_round_query_input`).
     if let (Some(_), Some(input)) = (cdd_query, ranged_record) {
-        search.bioseq_letters = Some(Arc::from(input.seq().to_ascii_uppercase()));
+        search.bioseq_letters = Some(
+            crate::algorithm::pssm_search::BioseqLetters::QueryLocRecord(Arc::from(
+                input.seq().to_ascii_uppercase(),
+            )),
+        );
     }
     // And its molecule: a query of the molecule `other` is unreadable for the
     // reports of every round (`PsiSearch::query_other_coding`).

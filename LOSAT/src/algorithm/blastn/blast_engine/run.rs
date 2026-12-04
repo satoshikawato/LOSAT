@@ -5572,6 +5572,7 @@ fn post_process_hits_and_write(
             report_write::subject_names_of(report),
             report.ungapped,
         )
+        .with_found(report.database_seen, report.database_ordinals)
     });
     // The rendered hits of the queries `queries`, under `-html` with their rows' masks in
     // `html_masks` (`pairwise_hits`).
@@ -5667,6 +5668,19 @@ fn post_process_hits_and_write(
         } else {
             std::borrow::Cow::Owned(Vec::new())
         };
+    // The records that the pairwise report writes in the places of the reported sequences whose
+    // Bioseq NCBI's scope finds as a query (line RG item X7-3, `report_write::found_records`).
+    let found_list = if output_formats.iter().any(|format| {
+        matches!(
+            format,
+            BlastnOutputFormat::Pairwise(crate::report::pairwise::PairwiseView::Pairwise)
+        )
+    }) {
+        report_write::found_records(report, &hit_lists)
+    } else {
+        Vec::new()
+    };
+    let found_records = crate::report::pairwise::FoundRecords::new(&found_list);
     // The query-anchored formats (outfmt 1 to 4) refuse the call before any format of it is written.
     report_write::refuse_anchored_reports(
         output_formats,
@@ -5676,6 +5690,7 @@ fn post_process_hits_and_write(
         &subject_titles,
         // The check reads the hits' segments only, not the rows' masks of `-html`'s spans.
         &|queries| rows_of(queries, None),
+        found_records,
     )?;
     report_write::refuse_described_records(
         output_formats,
@@ -5840,6 +5855,11 @@ fn post_process_hits_and_write(
                         }),
                         masks,
                         report.database_loads,
+                        if view == crate::report::pairwise::PairwiseView::Pairwise {
+                            found_records
+                        } else {
+                            crate::report::pairwise::FoundRecords::default()
+                        },
                     )
                     // A subject whose load throws may end the run there
                     // (`x_pairwise_par::alignment_end`).

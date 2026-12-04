@@ -145,6 +145,22 @@ impl<'a> Rows<'a> {
             subject_masks,
             subject_names,
             ungapped,
+            found: Default::default(),
+        }
+    }
+
+    /// These rows' inputs, where the scope `seen` finds a query for a reported sequence of a
+    /// database search (by the call's query and the ordinal ids `ordinals`, by rank; `None` for
+    /// a subject set): its rows show that query's letters and `Length=` its length (line RG item
+    /// X7-3, as the tables', `found_rows_into`).
+    pub(crate) fn with_found(
+        self,
+        seen: crate::report::query_bioseq::FoundFrom<'a>,
+        ordinals: Option<&'a [u32]>,
+    ) -> Self {
+        Self {
+            found: ordinals.map_or_else(Default::default, |ordinals| (seen, ordinals)),
+            ..self
         }
     }
 }
@@ -314,6 +330,9 @@ pub(crate) struct Rows<'a> {
     subject_names: crate::report::record::SubjectNames<'a>,
     /// Whether the search is ungapped (`-ungapped`, Dense-diag Seq-aligns).
     ungapped: bool,
+    /// The query Bioseqs that NCBI's scope finds for the reported sequences of a database search
+    /// and their ordinal ids by rank (`Rows::with_found`; the default finds none).
+    found: (crate::report::query_bioseq::FoundFrom<'a>, &'a [u32]),
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1568-1601
@@ -413,6 +432,14 @@ impl Rows<'_> {
                     )
                 })
         });
+        // The query Bioseq that the scope finds for the list's subject (`with_found`).
+        let found = hsp_list.hsps.first().and_then(|hsp| {
+            let (seen, ordinals) = self.found;
+            if !seen.any() {
+                return None;
+            }
+            seen.of(hsp.q_idx as usize, *ordinals.get(hsp.s_idx as usize)?)
+        });
         for hsp in &hsp_list.hsps {
             let query = queries
                 .record(hsp.q_idx as usize)
@@ -422,7 +449,7 @@ impl Rows<'_> {
                 .records()
                 .get(s_idx)
                 .context("BLASTN HSP of an unknown subject")?;
-            let subject_length = subjects.len(s_idx);
+            let subject_length = found.map_or_else(|| subjects.len(s_idx), |found| found.length());
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1950-1982
             // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmerger.cpp:365-377
             // A BLASTN `-db` HSP whose Seq-align query start lies below 0 in record coordinates
@@ -465,12 +492,20 @@ impl Rows<'_> {
                 });
                 continue;
             }
-            let (mut query_row, mut subject_row) = displayed_rows(
-                hsp,
-                query,
-                (subject_length, subjects.held(s_idx)),
-                |from, to| subjects.upper_letters(s_idx, from, to),
-            )?;
+            let (mut query_row, mut subject_row) = match found {
+                // The found query's letters in the sequence's place (line RG item X7-3).
+                Some(found) => {
+                    let mut rows = (Vec::new(), Vec::new());
+                    found_rows_into(hsp, queries, found.letters(), &mut rows.0, &mut rows.1)?;
+                    rows
+                }
+                None => displayed_rows(
+                    hsp,
+                    query,
+                    (subject_length, subjects.held(s_idx)),
+                    |from, to| subjects.upper_letters(s_idx, from, to),
+                )?,
+            };
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1794-1798
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2127-2140
             // The identities that outfmt 0 shows are those of the displayed rows (the stored

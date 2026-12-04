@@ -1431,6 +1431,7 @@ fn write_query_range(
                 anchored,
                 row_masks,
                 loads,
+                crate::report::pairwise::FoundRecords::default(),
             );
         }
     }
@@ -1721,6 +1722,7 @@ fn write_blastn_epilog(
         anchored,
         row_masks,
         loads,
+        crate::report::pairwise::FoundRecords::default(),
     )
 }
 

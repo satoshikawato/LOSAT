@@ -159,10 +159,12 @@ impl FoundShown {
         self.pairs.get(&(query, ordinal)).map(Arc::as_ref)
     }
 
-    /// The view of a call whose queries are the run's searched queries from `first`.
+    /// The view of a call whose queries are the run's searched queries from `first`: of these
+    /// finds, and of the description lines that write a found query's title
+    /// ([`FoundShown::described_query`], which a run with no find may hold alone).
     pub fn numbered_from(&self, first: usize) -> FoundFrom<'_> {
         FoundFrom {
-            seen: (!self.is_empty()).then_some(self),
+            seen: (!self.is_empty() || self.describes_any()).then_some(self),
             first,
             end: usize::MAX,
         }
@@ -469,10 +471,18 @@ impl<'a> FoundFrom<'a> {
         self.seen?.of(self.first + query, ordinal)
     }
 
-    /// Whether some reported sequence is found as a query.
+    /// Whether some reported sequence is found as a query (not only described as one,
+    /// [`FoundFrom::described`]).
     #[inline]
     pub fn any(&self) -> bool {
-        self.seen.is_some()
+        self.seen.is_some_and(|seen| !seen.is_empty())
+    }
+
+    /// The query Bioseq whose title the description line of the database sequence `ordinal` in
+    /// the pairwise report of the call's query `query` writes (`FoundShown::described_query`).
+    #[inline]
+    pub fn described(&self, query: usize, ordinal: u32) -> Option<&'a FoundBioseq> {
+        self.seen?.described_query(self.first + query, ordinal)
     }
 
     /// Whether the scope of some query of the run finds a query for the database sequence
@@ -707,9 +717,11 @@ fn rows_read_found(program: crate::blastinput::app::Program) -> bool {
 /// scope finds as a query from that query's Bioseq (line RG item X7-3: NCBI's formatter reads
 /// the found Bioseq for the description line, the heading, `Length=` and the rows): BLASTP's,
 /// with psiblast's and deltablast's (`report::pairwise::FoundRecords`, which
-/// `blastp::blast_engine::report_prep::HeldLetters` keeps beside the found letters).
+/// `blastp::blast_engine::report_prep::HeldLetters` keeps beside the found letters), and
+/// BLASTN's (`blastn::blast_engine::run`'s records, its rows `blastn::pairwise::Rows::list`).
 fn pairwise_reads_found(program: crate::blastinput::app::Program) -> bool {
-    program == crate::blastinput::app::Program::Blastp
+    use crate::blastinput::app::Program;
+    matches!(program, Program::Blastp | Program::Blastn)
 }
 
 /// Which finds of a reported database sequence as a query the call's reports may write as the

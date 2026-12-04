@@ -2113,14 +2113,7 @@ impl HeldLetters {
                     (query as u32, rank as u32),
                     (
                         shown_residues(&residues, end),
-                        if show_gis {
-                            std::sync::Arc::new(
-                                crate::report::db_subject::ParsedSubject::clone(&bioseq.record)
-                                    .showing_gis(true),
-                            )
-                        } else {
-                            std::sync::Arc::clone(&bioseq.record)
-                        },
+                        crate::report::pairwise::found_record(bioseq, show_gis),
                     ),
                 ));
             }

@@ -2235,9 +2235,11 @@ impl ListedTitles<'_> {
     /// (`ParsedSubject::set_described_as`; its id, heading, `Length=` and rows stay the subject's).
     fn described_subject(&self, query: usize, rank: usize) -> Option<ParsedSubject> {
         let bioseq = self.described_at(query, rank)?;
-        let mut record = ParsedSubject::clone(self.parsed.get(rank)?.as_deref()?);
-        record.set_described_as(ParsedSubject::clone(&bioseq.record), true);
-        Some(record)
+        Some(crate::report::pairwise::described_record(
+            self.parsed.get(rank)?.as_deref()?,
+            bioseq,
+            true,
+        ))
     }
 
     /// The record that the description line of the subject of rank `rank` in the pairwise report
@@ -2437,28 +2439,19 @@ impl ListedTitles<'_> {
                 // only where an anchored table (outfmt 1 to 4) also shows the line or the
                 // subject's loads give another sequence (`held`).
                 let anchored = described(query, true)?;
-                let mut refused = Vec::with_capacity(ranks.len());
-                for rank in ranks {
-                    let shown = (!anchored.contains(&rank)
-                        && !held
-                            .iter()
-                            .any(|&(held_rank, _)| held_rank == rank as usize))
-                    .then(|| self.shown_query_record(query, rank as usize))
-                    .flatten();
-                    let Some(record) = shown else {
-                        refused.push(rank);
-                        continue;
-                    };
-                    let ordinal = self.listed.ordinals[rank as usize];
-                    shared::check_shown_parsed_subject(
-                        &record,
-                        true,
-                        taxdb_found,
-                        || self.oids.oid(ordinal),
-                        self.program,
-                    )?;
-                }
-                Ok(refused)
+                shared::pairwise_unshown_ranks(
+                    ranks,
+                    |rank| {
+                        anchored.contains(&rank)
+                            || held
+                                .iter()
+                                .any(|&(held_rank, _)| held_rank == rank as usize)
+                    },
+                    |rank| self.shown_query_record(query, rank as usize),
+                    (true, taxdb_found),
+                    |rank| self.oids.oid(self.listed.ordinals[rank as usize]),
+                    self.program,
+                )
             },
         )
     }

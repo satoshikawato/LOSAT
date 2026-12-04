@@ -1208,12 +1208,7 @@ fn the_pairwise_report_writes_blastp_finds() {
         assert_eq!(narrower.finds_of(&FoundWriter::Pairwise), finds);
         assert!(!narrower.shows_shown(), "{finds:?}");
     }
-    for program in [
-        Program::Blastn,
-        Program::Blastx,
-        Program::Tblastn,
-        Program::Tblastx,
-    ] {
+    for program in [Program::Blastx, Program::Tblastn, Program::Tblastx] {
         let other = pairwise(program, WrittenFinds::All);
         assert_eq!(
             other.finds_of(&FoundWriter::Pairwise),
@@ -1242,6 +1237,54 @@ fn the_pairwise_report_writes_blastp_finds() {
         );
         assert!(!rounds.shows_shown());
     }
+}
+
+// Line RG item X7-3 slice b-3: BLASTN's pairwise report writes own and weak finds and the
+// titles that display ids name, as BLASTP's; a call whose only note is a described title still
+// gives its view (`FoundFrom::described`) while `any` stays false (the tables' gate).
+#[test]
+fn the_pairwise_report_writes_blastn_finds() {
+    use crate::blastinput::app::Program;
+    let pairwise = |writers| FoundWriters {
+        program: Program::Blastn,
+        writers,
+        search_reads: SearchReads::None,
+        finds: WrittenFinds::All,
+    };
+    let blastn = pairwise(vec![FoundWriter::Pairwise]);
+    assert_eq!(blastn.finds_of(&FoundWriter::Pairwise), WrittenFinds::All);
+    assert!(blastn.shows_shown());
+    assert!(blastn.describes_found());
+    // Generated-id finds keep `PAIRWISE_EFFECT` (`writes_found`).
+    assert!(!blastn.writes_found());
+    for writer in [FoundWriter::Anchored, FoundWriter::Structured] {
+        assert_eq!(blastn.finds_of(&writer), WrittenFinds::Refused);
+        let run = pairwise(vec![FoundWriter::Pairwise, writer]);
+        assert!(!run.shows_shown());
+        assert!(!run.describes_found());
+    }
+
+    let queries = [(believed("lcl|kcd8"), &b"q disp pos1"[..], 360)];
+    let span = (0..usize::MAX, 0..usize::MAX);
+    let mut seen = FoundShown::default();
+    assert!(seen.numbered_from(0).described(0, 4).is_none());
+    let disp = subject("gi|91008|lcl|kcd8");
+    seen.note_described(
+        (0, 4),
+        (&disp, disp.reported_keys()),
+        span,
+        records(&queries),
+        false,
+    )
+    .unwrap();
+    assert!(seen.is_empty());
+    let call = seen.numbered_from(0);
+    assert!(!call.any());
+    assert_eq!(call.described(0, 4).map(FoundBioseq::length), Some(360));
+    assert!(call.of(0, 4).is_none());
+    assert!(call.described(1, 4).is_none());
+    // A later call's query 0 is the run's query 1.
+    assert!(seen.numbered_from(1).described(0, 4).is_none());
 }
 
 #[test]

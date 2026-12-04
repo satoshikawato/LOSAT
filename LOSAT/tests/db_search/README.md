@@ -3449,6 +3449,12 @@ query's title on its line; the heading `>`, `Length=` and the rows stay the sequ
   which its x_CleanAndCompress reads past the end of, and NCBI crashes; LOSAT's refusal (row `kbx73_bp_t6w_pd_0`,
   `refused/`). tblastn and blastx archives of these titles (NCBI writes the query's title by the rules of the query's
   molecule) have no row: blast_formatter's pairwise formats refuse translated searches.
+- `q_bn_tpe1.fna` (`>tpe|BN000025.1| q own_tpe`, the letters of `../ids/nucl.fna`'s 25 records) and `q_bp_tpg1.faa`
+  (`>tpg|DAA00016.1| q own_tpg`, the letters of that record of `../ids/prot.faa`): rows `db.x73.bn.own_tpe.*` and
+  `db.x73.bp.own_tpg.f0` (`../db_search_manifest/blastn.x73.tsv`, `blastp.x73.tsv`; line RG-KB item X7-3 PR-B, slice
+  b-4u, 2026-12-05, against `../ids/nucl_v5` and `prot_v5`): a database sequence with a third-party id found as the
+  query by its own id; NCBI's heading prefixes the query's title with `TPA: ` (`CDeflineGenerator` of a Bioseq
+  without a Blast-def-line), its description line does not (`fLeavePrefixSuffix`).
 
 ## `bptg/`: BLASTP's holder check with `taxdb.bti` found (line RG series D, item bp-taxgate)
 

@@ -354,6 +354,24 @@ impl Volume {
         }
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:312-323,1828-1838
+    /// The refusal of nucleotide `named` (its OID in the message) whose ambiguity offset `amb`
+    /// (such as 0) puts the byte that NCBI reads for the count of its last bases
+    /// (`GetSeqLengthExact`, `x_GetSequence`) before the start of this volume's sequence file
+    /// mapping: an undefined read, whose result depends on the memory there (NCBI BLAST+ 2.17.0
+    /// ends by `SIGSEGV` in the searches, `blastdbcheck` and `blastdbcmd -outfmt '%a %l %s'`, and
+    /// exits 0 without the entry in `blastdbcmd -entry`, `-range` and `-outfmt %b`; probe of line
+    /// RG item T8p). The one producer of that refusal.
+    fn x_before_mapping(&self, file: &DbFile, named: u64, amb: u32) -> SeqDbError {
+        SeqDbError::Unsupported {
+            path: file.path().to_path_buf(),
+            message: format!(
+                "sequence {named}: ambiguity offset {amb} causes NCBI to read before the start of \
+                 the sequence file mapping, an undefined read"
+            ),
+        }
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1817-1838
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:694-710
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:375-378
@@ -463,14 +481,7 @@ impl Volume {
             let whole_bytes = ncbi_whole_bytes(start, amb);
             let last_pos = i64::from(start) + i64::from(whole_bytes);
             if last_pos < 0 {
-                return Err(SeqDbError::NcbiCrashes {
-                    path: file.path().to_path_buf(),
-                    message: format!(
-                        "sequence {}: ambiguity offset {amb} causes NCBI to read before the \
-                         start of the sequence file mapping",
-                        u64::from(first_oid) + i as u64
-                    ),
-                });
+                return Err(self.x_before_mapping(file, u64::from(first_oid) + i as u64, amb));
             }
             if (last_pos as u64) >= readable {
                 file.x_check_range(last_pos as u64, last_pos as u64 + 1)?;
@@ -1129,14 +1140,7 @@ impl Volume {
                 let whole_bytes = ncbi_whole_bytes(start, amb);
                 let last_pos = i64::from(start) + i64::from(whole_bytes);
                 if last_pos < 0 {
-                    return Err(SeqDbError::NcbiCrashes {
-                        path: file.path().to_path_buf(),
-                        message: format!(
-                            "sequence {}: ambiguity offset {amb} causes NCBI to read before the \
-                             start of the sequence file mapping",
-                            u64::from(first_oid) + i as u64
-                        ),
-                    });
+                    return Err(self.x_before_mapping(file, u64::from(first_oid) + i as u64, amb));
                 }
                 // NCBI's `x_GetSequence` (`seqdbvol.cpp:1817-1838`) does pointer arithmetic on
                 // `start` and dereferences only `file[start + whole_bytes]` to compute the length.
@@ -2124,13 +2128,7 @@ impl Volume {
         named: u32,
     ) -> Result<i64, SeqDbError> {
         if at < 0 {
-            return Err(SeqDbError::NcbiCrashes {
-                path: file.path().to_path_buf(),
-                message: format!(
-                    "sequence {named}: ambiguity offset {amb_start} causes NCBI to read before \
-                     the start of the sequence file mapping"
-                ),
-            });
+            return Err(self.x_before_mapping(file, u64::from(named), amb_start));
         }
         let last = file.with_range(at as u64, at as u64 + 1, |b| b[0])?;
         Ok(ncbi_nucleotide_length(

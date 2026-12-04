@@ -1185,7 +1185,7 @@ fn mt_negative_length_stop_and_irregular_nucleotide_ambiguity_offsets() {
         "2d: {err_excl:?}"
     );
 
-    // 3. Nucleotide volume with amb[0] == 0 -> reads before mmap -> NcbiCrashes refusal.
+    // 3. Nucleotide volume with amb[0] == 0 -> reads before mmap, an undefined read -> refusal.
     write_v4_index(
         &root.join("namb0.nin"),
         SeqType::Nucleotide,
@@ -1199,11 +1199,11 @@ fn mt_negative_length_stop_and_irregular_nucleotide_ambiguity_offsets() {
     let zdb = SeqDb::open_search_in(b"namb0", SeqType::Nucleotide, &path).unwrap();
     assert!(matches!(
         zdb.nucleotide_length_i64(0),
-        Err(SeqDbError::NcbiCrashes { .. })
+        Err(SeqDbError::Unsupported { .. })
     ));
     assert!(matches!(
         zdb.read_nucleotide_search_sequence(0),
-        Err(SeqDbError::NcbiCrashes { .. })
+        Err(SeqDbError::Unsupported { .. })
     ));
 }
 

@@ -1732,7 +1732,8 @@ fn a_protein_at_offset_0_reads_from_the_first_byte_and_the_searches_refuse_it() 
 /// A nucleotide whose sequence and ambiguity data both start at offset 0 of the sequence file
 /// (line RG item T8p): NCBI reads the byte before the ambiguity data, which lies before the
 /// mapping (NCBI BLAST+ 2.17.0: `SIGSEGV` in the searches and blastdbcheck, an empty entry in
-/// `blastdbcmd -entry`, from the memory there), and every reader of LOSAT's refuses it; the other
+/// `blastdbcmd -entry`, from the memory there), and every reader of LOSAT's refuses it in words
+/// that claim no crash (an undefined read; line RG item T8r, N1 of the review of #1873); the other
 /// sequence reads as built. With the sequence offset alone at 0 (the ambiguity data where built),
 /// the sequence takes in the file's first byte as NCBI's does. Versions 4 and 5.
 #[test]
@@ -1741,16 +1742,16 @@ fn a_nucleotide_at_offset_0_with_its_ambiguity_data_there_is_refused() {
         let intact = open_in_dir(&fixture_dir(), stem, SeqType::Nucleotide);
         let (dir, count) = index_with_first_offsets_0(stem, SeqType::Nucleotide, &[1, 2]);
         let db = open_in_dir(&dir, stem, SeqType::Nucleotide);
-        let refusal = "sequence 0: ambiguity offset 0 causes NCBI to read before the start of \
-                       the sequence file mapping";
+        let refusal = "unsupported database: sequence 0: ambiguity offset 0 causes NCBI to read \
+                       before the start of the sequence file mapping, an undefined read";
         for (reader, result) in [
             ("search", db.read_nucleotide_search_sequence(0).map(drop)),
             ("length", db.nucleotide_length_i64(0).map(drop)),
         ] {
             let error = result.unwrap_err();
             assert!(
-                matches!(error, SeqDbError::NcbiCrashes { .. })
-                    && error.to_string().contains(refusal),
+                matches!(error, SeqDbError::Unsupported { .. })
+                    && error.to_string().ends_with(refusal),
                 "{stem} {reader}: {error}"
             );
         }

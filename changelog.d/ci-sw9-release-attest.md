@@ -3,5 +3,5 @@
   the build provenance of the eight release files and the SBOM, and the SBOM attestation of the
   eight files. A downloaded file can be checked with
   `gh attestation verify <file> --repo satoshikawato/LOSAT`. The workflow is dispatched on
-  `release/0.2`, whose head must be the candidate. Binaries are still not code-signed or notarized.
+  `main`, whose head must be the candidate. Binaries are still not code-signed or notarized.
   No engine change.

@@ -57,7 +57,7 @@ use crate::report::tabular::{
 };
 use crate::report::tabular_seqalign::{
     caught_hsp, reads_letters, row_hsp, row_plan, row_reads, row_scores, subject_scores,
-    GeneticCodes, RowBuffers, RowContext, RowLetters, RowPlan, RowSequence, RowSource,
+    GeneticCodes, RowBuffers, RowCodes, RowContext, RowLetters, RowPlan, RowSequence, RowSource,
     SubjectScores,
 };
 use crate::seqdb::lookup::SeqidLookup;
@@ -610,6 +610,11 @@ fn replaced_ids<'i>(
 }
 
 impl<'r> QueryEntry<'r> {
+    /// Whether the query is a nucleotide sequence.
+    pub(super) fn nucleotide(&self) -> bool {
+        self.nucleotide
+    }
+
     /// The query Bioseq `bioseq` (at least one id, `check_queries`) of a formatter whose
     /// `-parse_deflines` is `believe`, with its `# Query:` text (`acknowledged_title`).
     pub(super) fn new(bioseq: Bioseq<'r>, believe: bool) -> Self {
@@ -3648,7 +3653,7 @@ fn prefetch_reads(
 ) -> Result<bool> {
     for set in sets {
         for align in read_set(&alignments[set.clone()], false) {
-            let read = seq_align_id(align.align, 1)
+            let read = seq_align_id(align.align_value(), 1)
                 .map_err(ReadStop::Stop)
                 .and_then(|_| match align.variant() {
                     "denseg" | "dendiag" => align.dense_seg(false).map(|_| ()),
@@ -4278,7 +4283,7 @@ pub(super) fn prefetch_object<'db, 'r>(
     let unheld = |id: &ParsedSeqId| inputs.database.is_none() && scope.holds_none(id);
     for set in sets {
         for align in read_set(&alignments[set.clone()], false) {
-            let id = seq_align_id(align.align, 1).map_err(super::archive::stop_error)?;
+            let id = seq_align_id(align.align_value(), 1).map_err(super::archive::stop_error)?;
             if unheld(id) && prefetch_flipped(&align, formats)? {
                 return Ok(false);
             }
@@ -4375,7 +4380,7 @@ fn prefetch_maps<'db, 'r>(
     let mut entries: Vec<(&ParsedSeqId, Option<usize>, u64, u64, bool)> = Vec::new();
     for set in sets {
         for align in read_set(&alignments[set.clone()], false) {
-            let id = seq_align_id(align.align, 1).map_err(super::archive::stop_error)?;
+            let id = seq_align_id(align.align_value(), 1).map_err(super::archive::stop_error)?;
             let (from, to) = if align.variant() == "std" {
                 // `prefetch_reads` read this range without NCBI's exceptions.
                 align.std_range(1).map_err(read_stop)?
@@ -4663,15 +4668,13 @@ impl<'r> LetterCache<'r> {
         source: &SubjectSource,
         (q_idx, query): (usize, &QueryEntry<'_>),
     ) -> std::result::Result<RowLetters<'c>, LetterEnd> {
-        self.letters(
-            plan.subject_range(ctx),
-            plan.rows_plus(),
-            ctx.codes,
-            scope,
-            inputs,
-            source,
-            (q_idx, query),
-        )
+        let range = plan.subject_range(ctx);
+        let plus = plan.rows_plus();
+        let codes = match (range, plus, plan.widths()) {
+            (Some(_), Some(_), Some(widths)) => ctx.codes.display_for_widths(widths),
+            _ => [None; 2],
+        };
+        self.letters(range, plus, codes, scope, inputs, source, (q_idx, query))
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:893-904
@@ -4718,7 +4721,7 @@ impl<'r> LetterCache<'r> {
         &'c mut self,
         range: Option<(u64, u64)>,
         plus: Option<[bool; 2]>,
-        codes: &'c GeneticCodes,
+        codes: RowCodes,
         scope: &ScopeBioseqs<'_, 'r>,
         inputs: &ObjectInputs<'_>,
         source: &SubjectSource,
@@ -4728,7 +4731,7 @@ impl<'r> LetterCache<'r> {
             return Ok(RowLetters {
                 query: RowSequence::NONE,
                 subject: RowSequence::NONE,
-                codes,
+                codes: [None; 2],
             });
         };
         let keys = row_keys((q_idx, query), source);

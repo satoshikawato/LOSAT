@@ -6071,12 +6071,14 @@ fn another_sequence_without_a_bioseq_is_left_out_by_the_organism_report_alone() 
         null.fetched_with_scope(organism_report, HitLoad::Loaded, false),
         Ok(())
     );
+    // A build that throws is no empty handle: the organism report still refuses it, with the
+    // refusal of the load that throws (`bioseq_load_throws_reason`), as for any other report.
     let thrown = subject(GivenBuild::Throws(150));
     assert!(!thrown.scope_finds_none_of_other());
-    assert!(thrown
+    let refused = thrown
         .fetched_with_scope(organism_report, HitLoad::Loaded, false)
-        .unwrap_err()
-        .contains("writes that sequence's names and letters, or stops"));
+        .unwrap_err();
+    assert!(refused.contains(LookupFailure::NCBI_THROWS), "{refused}");
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-423

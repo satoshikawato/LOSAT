@@ -63,18 +63,17 @@ fn encode(text: &str) -> Vec<u8> {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:780-815
 // The traceback reads the kept preliminary HSPs as the hit lists hold them (`phi_hsp_of` with
-// their `PhiPrelimTag`): the same `PhiHsp`s, in the kept order, that the traceback took before
-// from a second preliminary search of the subject (its HSPs selected by their place in the list),
+// their `PhiPrelimTag`): the `PhiHsp`s of the subject's preliminary search, in the kept order,
 // for variable-length subject hits at one start, two query occurrences and the linked sets of
-// `-sum_stats true`; so the same traced HSPs.
+// `-sum_stats true`; so the same traced HSPs as from the search's own HSPs.
 #[test]
-fn the_traceback_reads_the_kept_hsps_as_a_second_preliminary_search_gives_them() {
+fn the_traceback_reads_the_kept_hsps_from_their_preliminary_tags() {
     let pattern = std::sync::Arc::new(
         crate::algorithm::phi_search::pattern::PhiPattern::compile(b"G-x(1,3)-K").unwrap(),
     );
     let matrix = crate::utils::matrix::protein_score_rows(ScoringMatrix::Blosum62);
     let score = |q: u8, s: u8| matrix.score(q, s);
-    let query = encode("MWLWCGAKWYHWCPMWHGAAKWCYWM");
+    let query = encode("MWLWCGAKWYHWCPMDDDDDDDDDDDDDDHWCYWHGAAKWCYWMH");
     let segments = [(0, query.len() - 1)];
     let mut search = engine::setup(&PhiSetup {
         pattern,
@@ -101,13 +100,15 @@ fn the_traceback_reads_the_kept_hsps_as_a_second_preliminary_search_gives_them()
         context: stats::link_context(&search.karlin, query.len(), 3, 1_000_000),
         prelim_evalue: f64::MAX,
     });
-    let mut subject = encode("MWLWCGAKKWYHWCPWWPMWHGAAKWCYWMRSTPPMWLWCGAKWYHWCPMWHGAKKWCYWM");
+    let mut subject = encode("MWLWCGAKKWYHWCPMIIIIIIIIIIIIIIHWCYWHGAAKWCYWMH");
     let length = subject.len();
     subject.push(0);
     let mut scratch = PssmGapScratch::new();
     let (all, _) = subject_prelim(&search, &subject, length, &mut scratch).unwrap();
-    // The fixture holds what the old selection by place told apart: two subject hits at one
-    // start (lengths 3 and 4), both occurrences, and linked sets of more than one HSP.
+    // Each query occurrence has its own region of the subject, and the letters between the two
+    // regions score too low for an extension to cross them: two HSPs in order on both sequences
+    // that `-sum_stats true` links into a set of two, two subject hits at one start (lengths 3
+    // and 4) and both occurrences.
     assert!(all.iter().any(
         |a| all.iter().any(|b| a.s_pattern_offset == b.s_pattern_offset
             && a.occurrence == b.occurrence
@@ -122,6 +123,7 @@ fn the_traceback_reads_the_kept_hsps_as_a_second_preliminary_search_gives_them()
     // A hit list that dropped one HSP and keeps the rest in another order (`-culling_limit`).
     let kept: Vec<usize> = (1..all.len()).rev().collect();
     let before: Vec<PhiHsp> = kept.iter().map(|&index| all[index].clone()).collect();
+    assert!(before.iter().any(|hsp| hsp.num > 1));
     let after: Vec<PhiHsp> = kept
         .iter()
         .map(|&index| {

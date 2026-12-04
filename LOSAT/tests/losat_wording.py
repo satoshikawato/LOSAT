@@ -263,7 +263,9 @@ def _xmlhelp_version(out: bytearray, text: bytes, i: int) -> int | None:
     return m.end() if m else None
 
 
-_BAD_CHAR_LINE = re.compile(rb"Bad char \[0x([0-9A-F]{1,2})\] in string at (?:line|byte) [0-9]+[\n ]")
+# The start of a byte post (`wording::quoted_piece`).
+_BAD_CHAR_START = b"Bad char [0x"
+_BAD_CHAR_LINE = re.compile(re.escape(_BAD_CHAR_START) + rb"([0-9A-F]{1,2})\] in string at (?:line|byte) [0-9]+[\n ]")
 
 
 def _quoted_piece(text: bytes, i: int) -> int | None:
@@ -301,7 +303,8 @@ def _kept_piece(text: bytes, i: int, before: bytes) -> int | None:
     return None
 
 
-_KEPT_PIECE_START = re.compile(rb"Bad char \[0x|Unknown (?:gap-type|linkage-evidence|gap modifier name\(s\)): ")
+# Where a kept piece can start: built from the starts above, so that each is spelled once.
+_KEPT_PIECE_START = re.compile(b"|".join(re.escape(start) for start in (_BAD_CHAR_START, *_GAP_MODIFIER_POSTS)))
 
 
 def _outside_kept(text: bytes) -> list[tuple[bool, bytes]]:

@@ -84,8 +84,12 @@
 //!
 //! Each rule keeps its text on its line and maps a collapsed space as it maps a line break with
 //! an indentation, so the mapping of an archive's message (white space collapsed,
-//! `report::archive::error_lines`) is the collapsed mapping of the message. LOSAT's prefixes have
-//! the length of NCBI's, so an archive's message keeps NCBI's wraps.
+//! `report::archive::error_lines`) is the collapsed mapping of the message, but for the text after
+//! a piece that a message quotes from the input (`quoted_piece`, `quoted_modifier`): that piece
+//! runs to the end of its line, which in a collapsed message is the message's end, so the text
+//! after it there stays as it is. (Each warning that quotes a gap modifier is a message of its
+//! own, in an archive too.) LOSAT's prefixes have the length of NCBI's, so an archive's message
+//! keeps NCBI's wraps.
 
 use std::borrow::Cow;
 

@@ -822,9 +822,11 @@ BLAST+.
    and fails on any other such name in the frozen files it reads: every line of a standard
    error, an exception's report or a log (`*.err`, `*.stderr`, a name with `stderr`,
    `*.exception`, `*.log`); the lines of a standard output or a merged stream (`*.stdout`,
-   `*.merged`) that name an error or a warning (`Error: `, `error: `, `Warning: `,
-   `warning: `) or that start as a post without a severity does, with a name and `: ` or `::`
-   (a FASTA reader's warning `FASTA-Reader: ...` or `CFastaReader: ...`, `Critical: ...`), since
+   `*.merged`), in LOSAT's words as the comparisons map them, that name an error or a warning
+   (`Error: `, `error: `, `Warning: `, `warning: `), that start as a post without a severity
+   does, with a name and `: ` or `::` (a FASTA reader's warning `FASTA-Reader: ...`,
+   `Critical: ...`), or that start with LOSAT's text for an NCBI text of the table (a FASTA
+   reader's warning `FASTA input: ...`, NCBI's `CFastaReader: ...`), since
    their other lines are the report's (an archive's strings, which hold the type `CFastaReader`
    of NCBI's user object after spaces, and sequence letters in lower and upper case, which the
    test cannot tell from a name), so that there it does not read the lines that continue a

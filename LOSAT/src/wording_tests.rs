@@ -361,7 +361,8 @@ fn text_without_ncbis_words_is_borrowed() {
     }
 }
 
-// A collapsed message (an archive's) maps to the collapsed mapping of the message.
+// A collapsed message (an archive's) maps to the collapsed mapping of the message (no sample has
+// text after a piece quoted from the input: see the next test).
 #[test]
 fn the_mapping_of_a_collapsed_message_is_the_collapsed_mapping() {
     let collapse = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -373,6 +374,21 @@ fn the_mapping_of_a_collapsed_message_is_the_collapsed_mapping() {
             "{ncbi:?}"
         );
     }
+}
+
+// The module doc's exception: a piece quoted from the input runs to the end of its line, which in a
+// collapsed message is the message's end, so the text after it there stays as it is.
+#[test]
+fn a_quoted_piece_runs_to_the_end_of_a_collapsed_message() {
+    let own =
+        "CFastaReader: Gap mods are ignored because gaps are becoming N's or X's in this case.";
+    let lines = format!("Unknown gap-type: x\n{own}");
+    assert_eq!(
+        losat_text(&lines),
+        format!("Unknown gap-type: x\n{}", losat_text(own))
+    );
+    let collapsed = format!("Unknown gap-type: x {own}");
+    assert_eq!(losat_text(&collapsed), collapsed);
 }
 
 // A FASTA reader's warning that quotes a gap line's modifier value or name (NCBI BLAST+ 2.17.0's
@@ -962,12 +978,14 @@ fn archive_messages_are_the_strings_of_message() {
     );
 }
 
-/// Whether `line` of a standard output or a merged stream is one of NCBI's posts: a line that
-/// names an error or a warning (`Error: `, `Warning: `, `BLAST query/options error: `), or that
-/// starts as a post without a severity does, with a name and `: ` or `::` (a reader's warning
-/// `FASTA-Reader: ` or `CFastaReader: `, `Critical: `, `CObjectOStream: `). The report's lines (an
-/// archive's strings, such as the type `CFastaReader` of NCBI's user object, after spaces;
-/// sequence letters in lower and upper case) do not.
+/// Whether `line` of a standard output or a merged stream, in LOSAT's words (`losat_output_bytes`),
+/// is a post: a line that names an error or a warning (`Error: `, `Warning: `, `LOSAT query/options
+/// error: `), that starts as a post without a severity does, with a name and `: ` or `::` (a
+/// reader's warning `FASTA-Reader: `, `Critical: `, `CSeqDBColumn::`), or that starts with LOSAT's
+/// text for an NCBI text of `INTERNAL_NAMES` (the head of a post that names an NCBI class, such
+/// as the reader's `FASTA input: ` for NCBI's `CFastaReader: `). The report's lines (an archive's
+/// strings, such as the type `CFastaReader` of NCBI's user object, after spaces; sequence letters
+/// in lower and upper case) are not.
 fn message_line(line: &[u8]) -> bool {
     let name = line
         .iter()
@@ -985,23 +1003,30 @@ fn message_line(line: &[u8]) -> bool {
     ]
     .iter()
     .any(|severity| contains(line, severity))
+        || INTERNAL_NAMES
+            .iter()
+            .flat_map(|family| family.iter())
+            .any(|(_, losat)| line.starts_with(losat.as_bytes()))
 }
 
 #[test]
 fn message_lines_are_the_posts() {
+    // Lines in LOSAT's words, as the guard reads them.
     assert!(message_line(
-        b"Error: (802.5) [blastn] CObjectOStream: error at byte 884"
+        b"Error: (802.5) [blastn] Output stream: error at byte 884"
     ));
     assert!(message_line(
-        b"BLAST query/options error: CFastaReader: Near line 4"
+        b"LOSAT query/options error: FASTA input: Near line 4"
     ));
     assert!(message_line(b"Warning: [blastp] Title ends"));
-    // NCBI's posts without a severity: the reader's warnings and a `Critical: ` post.
+    // Posts without a severity: the reader's warnings and a `Critical: ` post.
     assert!(message_line(
         b"FASTA-Reader: Title is very long: 1001 characters (max is 1000)"
     ));
+    // The same warning in LOSAT's words (`windowmasker/ncbi/r_gap_fasta_ps.merged`): the head
+    // that the table maps, with a space in it.
     assert!(message_line(
-        b"CFastaReader: Gap mods are ignored because gaps are becoming N's or X's in this case."
+        b"FASTA input: Gap mods are ignored because gaps are becoming N's or X's in this case."
     ));
     assert!(message_line(
         b"Critical: (CBlastException::eCoreBlastError) x"

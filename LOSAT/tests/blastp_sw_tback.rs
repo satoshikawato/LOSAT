@@ -348,10 +348,11 @@ fn x5_a_failure_in_the_redo_comes_before_a_later_batchs_refusal() {
     }
 }
 
-/// A row of a `db_search_manifest` TSV: its id, kind, `db` cell, query, extra arguments (the
+/// A row of a `db_search_manifest` TSV: its id, program, kind, `db` cell, query, extra arguments (the
 /// `NAME=VALUE` words are the run's environment), outfmt and exit status.
 struct ManifestRow {
     row_id: String,
+    program: String,
     kind: String,
     db: String,
     query: String,
@@ -373,6 +374,7 @@ fn manifest_rows(name: &str, prefix: &str) -> Vec<ManifestRow> {
             assert!(cells[0].starts_with(prefix), "{}", cells[0]);
             ManifestRow {
                 row_id: cells[0].to_owned(),
+                program: cells[1].to_owned(),
                 kind: cells[2].to_owned(),
                 db: cells[3].to_owned(),
                 query: cells[4].to_owned(),
@@ -384,7 +386,7 @@ fn manifest_rows(name: &str, prefix: &str) -> Vec<ManifestRow> {
         .collect()
 }
 
-/// The exit status, stdout and stderr of `losat blastp` on `row` at `threads` threads, with `env`
+/// The exit status, stdout and stderr of `losat` on `row` (its program, `blastp` or `psiblast`) at `threads` threads, with `env`
 /// as the only variables that choose a code path besides the row's own `NAME=VALUE` words. The
 /// paths of the row are relative to LOSAT/, where the fixture tool runs both programs; no
 /// `.ncbirc` is in that directory.
@@ -410,7 +412,7 @@ fn row_run(
         .env_remove("BLASTDB")
         .envs(row_env.iter().filter_map(|word| word.split_once('=')))
         .envs(env.iter().copied())
-        .args(["blastp", "-query", row.query.as_str()])
+        .args([row.program.as_str(), "-query", row.query.as_str()])
         .args(subjects)
         .args(args)
         .args([
@@ -906,5 +908,35 @@ fn c0_manifest_rows_match_ncbi_at_every_thread_count_and_path() {
                 String::from_utf8_lossy(&again.2)
             );
         }
+    }
+}
+
+// The rows `db.sw.phi.later.*` (`tests/db_search_manifest/psiblast.sw.tsv`): `psiblast -phi_pattern`
+// with `-use_sw_tback`, whose rounds after the first run the Smith-Waterman redo. The tabular rows
+// (outfmt 6) must exit with the row's status and write NCBI's frozen stdout in this test's binary,
+// which has debug assertions (the other rows are compared by `db_search_fixtures.py check`).
+#[test]
+fn phi_later_rounds_with_use_sw_tback_give_ncbis_bytes() {
+    let rows = manifest_rows("psiblast.sw.tsv", "db.sw.");
+    let rows: Vec<&ManifestRow> = rows
+        .iter()
+        .filter(|row| row.row_id.starts_with("db.sw.phi.later.") && row.outfmt == "6")
+        .collect();
+    assert_eq!(rows.len(), 8, "the tabular rows db.sw.phi.later.*");
+    for row in rows {
+        let run = row_run(row, 1, &[]);
+        assert_eq!(
+            run.0,
+            Some(row.rc),
+            "{}: {}",
+            row.row_id,
+            String::from_utf8_lossy(&run.2)
+        );
+        assert_eq!(
+            run.1,
+            frozen_stdout(row),
+            "{}: the frozen NCBI stdout",
+            row.row_id
+        );
     }
 }

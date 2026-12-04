@@ -2104,6 +2104,93 @@ fn query_warning_text(
     }
 }
 
+/// Each query's warnings (`search`'s `QueryWarnings`): the reader's messages of its batch
+/// (`batches.warnings`), then, where the first format writes them (`result_warnings`), its own
+/// (`query_warning_text`), else, where a later format writes them (`later`), its own kept by query
+/// for that format (the second list, `later_lines`, one line per query). A query whose ids repeat
+/// an earlier record's has the messages of its read (`query_messages_repeat`) in place of those
+/// of its letters.
+fn own_query_warnings(
+    queries: &[FastaRecord],
+    query_validity: &[bool],
+    query_batch_skipped: &[bool],
+    batches: &QueryBatches,
+    identity_warned: usize,
+    filtered_empty: bool,
+    pssm: Option<&crate::algorithm::pssm_search::PsiSearch>,
+    first_query_ordinal: usize,
+    query_input: &QueryInput,
+    (result_warnings, later): (bool, bool),
+) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
+    let mut later_lines: Vec<Vec<u8>> = Vec::new();
+    let mut query_warning_lines: Vec<Vec<u8>> = queries
+        .iter()
+        .zip(query_validity)
+        .enumerate()
+        .map(|(index, (query, valid))| {
+            let mut lines = batches.warnings[index].clone();
+            if !result_warnings && !later {
+                return lines;
+            }
+            let messages = crate::report::query_warnings::query_messages(
+                query.seq(),
+                *valid,
+                index < identity_warned,
+                filtered_empty && !query_batch_skipped[index],
+            );
+            let text = query_warning_text(
+                pssm,
+                first_query_ordinal,
+                query_input,
+                index,
+                query,
+                &messages,
+            );
+            match result_warnings {
+                true => lines.extend(text),
+                false => later_lines.push(text),
+            }
+            lines
+        })
+        .collect();
+    // A query whose ids repeat an earlier record's has the messages of its read
+    // (`query_messages_repeat`): its warning replaces the one made above. Every query has one line
+    // of `later_lines`.
+    if result_warnings || later {
+        let call_queries = query_warning_lines.len();
+        crate::blastinput::query_batch::fix_run_repeats(
+            batches.query_scopes.as_ref(),
+            call_queries,
+            |index, repeat| {
+                let query = &queries[index];
+                let messages = crate::report::query_warnings::query_messages_repeat(
+                    query.seq(),
+                    repeat,
+                    query_validity[index],
+                    index < identity_warned,
+                    filtered_empty && !query_batch_skipped[index],
+                );
+                let text = query_warning_text(
+                    pssm,
+                    first_query_ordinal,
+                    query_input,
+                    index,
+                    query,
+                    &messages,
+                );
+                match result_warnings {
+                    true => {
+                        query_warning_lines[index].truncate(batches.warnings[index].len());
+                        query_warning_lines[index].extend(text);
+                    }
+                    false => later_lines[index] = text,
+                }
+            },
+        );
+    }
+    (query_warning_lines, later_lines)
+}
+
 fn search(
     args: &TblastnArgs,
     resolved: ResolvedTblastnArgs,
@@ -2915,7 +3002,6 @@ fn search(
         // (`later_lines`, `Posts::later`, `ReportOutputs::later_warnings`).
         let result_warnings = outputs.first_writes_query_warnings();
         let later = outputs.keeps_later_query_warnings();
-        let mut later_lines: Vec<Vec<u8>> = Vec::new();
         let filtered_empty = database.is_some_and(|database| database.filtered_empty());
         // The texts of the subjects that the reports of the queries whose batch's prefetch is
         // off read one by one, by query, where the first format places them (`places_reads`).
@@ -2947,71 +3033,18 @@ fn search(
         let xml_cuts = crate::algorithm::common::database::XmlCuts::of(xml_first, &xml_cut);
         // The posts of each batch's prefetch, with its first query (`query_warnings::query_posts`).
         let mut prefetch_posts = Vec::new();
-        let mut query_warning_lines: Vec<Vec<u8>> = queries
-            .iter()
-            .zip(&query_validity)
-            .enumerate()
-            .map(|(index, (query, valid))| {
-                let mut lines = batches.warnings[index].clone();
-                if !result_warnings && !later {
-                    return lines;
-                }
-                let messages = crate::report::query_warnings::query_messages(
-                    query.seq(),
-                    *valid,
-                    index < identity_warned,
-                    filtered_empty && !query_batch_skipped[index],
-                );
-                let text = query_warning_text(
-                    pssm.as_deref(),
-                    args.first_query_ordinal,
-                    &query_input,
-                    index,
-                    query,
-                    &messages,
-                );
-                match result_warnings {
-                    true => lines.extend(text),
-                    false => later_lines.push(text),
-                }
-                lines
-            })
-            .collect();
-        // A query whose ids repeat an earlier record's has the messages of its read
-        // (`query_messages_repeat`): its warning replaces the one made above. Every query has one
-        // line of `later_lines`.
-        if result_warnings || later {
-            let call_queries = query_warning_lines.len();
-            crate::blastinput::query_batch::fix_run_repeats(
-                batches.query_scopes.as_ref(),
-                call_queries,
-                |index, repeat| {
-                    let query = &queries[index];
-                    let messages = crate::report::query_warnings::query_messages_repeat(
-                        query.seq(),
-                        repeat,
-                        query_validity[index],
-                        index < identity_warned,
-                        filtered_empty && !query_batch_skipped[index],
-                    );
-                    let text = query_warning_text(
-                        pssm.as_deref(),
-                        args.first_query_ordinal,
-                        &query_input,
-                        index,
-                        query,
-                        &messages,
-                    );
-                    match result_warnings {
-                        true => {
-                            query_warning_lines[index].truncate(batches.warnings[index].len());
-                            query_warning_lines[index].extend(text);
-                        }
-                        false => later_lines[index] = text,
-                    }
-                },
-            );
-        }
+        let (mut query_warning_lines, mut later_lines) = own_query_warnings(
+            queries,
+            &query_validity,
+            &query_batch_skipped,
+            &batches,
+            identity_warned,
+            filtered_empty,
+            pssm.as_deref(),
+            args.first_query_ordinal,
+            &query_input,
+            (result_warnings, later),
+        );
         // The query batches that were read and searched, by their searched queries (the batches
         // before a database failure or a reader stop): each is reported.
         let mut batch_spans = spans;

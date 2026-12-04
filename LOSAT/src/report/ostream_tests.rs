@@ -368,18 +368,42 @@ fn stream_of(stream: &mut ReportStream) -> ReportStream {
 }
 
 #[test]
-fn a_failure_after_the_formatter_or_of_sam_is_not_reported() {
+fn a_failure_after_the_formatter_or_of_sam_ends_the_run_with_exit_status_6() {
     use std::io::Write;
-    // Held to the end, written after `~CBlastFormat`: unreported.
+    let failed = (6, "BLAST failed to write output\n".to_string());
+    // Held to the end, written after `~CBlastFormat`: NCBI does not report it (exit status 0),
+    // `finish` neither; the run's `end` does (Owner decision RGCUT-1, 2026-12-04, Q-RGCUT=A).
     let mut stream = ReportStream::file(Box::new(FailAt(0)), "blastn", Site::Report);
     stream.write_all(b"held").unwrap();
     assert!(stream.finish(Ok(())).is_ok());
     assert!(stream.failed());
-    // SAM writes after `~CBlastFormat`.
+    assert_eq!(native(stream.end(Ok(()))), failed);
+    // SAM writes after `~CBlastFormat` (`Site::Silent`).
     let mut stream = ReportStream::file(Box::new(FailAt(0)), "blastn", Site::Silent);
     stream.write_all(&[b'x'; 9000]).unwrap();
     stream.write_all(b"more").unwrap();
     assert!(stream.finish(Ok(())).is_ok());
+    assert_eq!(native(stream.end(Ok(()))), failed);
+    // A run that ended without a post (`NativeError::silent_end`) and failed a write ends so too.
+    let mut stream = ReportStream::file(Box::new(FailAt(0)), "blastn", Site::Report);
+    stream.write_all(b"held").unwrap();
+    let silent = stream.finish(Err(crate::cli::NativeError::silent_end().into()));
+    assert_eq!(native(stream.end(silent)), failed);
+    // A failed run ends with its error, the bytes held left for the drop.
+    let mut stream = ReportStream::file(Box::new(FailAt(0)), "blastn", Site::Report);
+    stream.write_all(b"held").unwrap();
+    let ended = stream.end(Err(anyhow::anyhow!("the run's error")));
+    assert_eq!(ended.unwrap_err().to_string(), "the run's error");
+    // A stream whose writes all succeed writes what it holds and ends with `result`.
+    let written = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut stream = ReportStream::file(Box::new(Writes2(written.clone())), "blastn", Site::Silent);
+    stream.write_all(b"held").unwrap();
+    assert!(stream.finish(Ok(())).is_ok());
+    assert!(stream.end(Ok(())).is_ok());
+    assert_eq!(*lock(&written), b"held");
+    let mut stream = ReportStream::file(Box::new(Writes2(written.clone())), "blastn", Site::Silent);
+    let silent = stream.end(Err(crate::cli::NativeError::silent_end().into()));
+    assert!(crate::cli::is_silent_end(&silent.unwrap_err()));
 }
 
 /// The posts of `stream` go to a buffer, which is returned.

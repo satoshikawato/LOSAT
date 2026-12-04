@@ -167,6 +167,7 @@ batch-driver	LOSAT/src/algorithm/tblastx/extension/query_batch.rs	wrap	1	1
 batch-driver	LOSAT/src/algorithm/tblastx/report_stream.rs	loop	1	1	
 batch-driver	LOSAT/src/algorithm/tblastx/tabular.rs	prolog	1	1	
 batch-driver	LOSAT/src/api/batches.rs	reader	1	1	
+batch-driver	LOSAT/src/report/db_subject.rs	loop	1	0	#1918 (-subject records found weakly across query batches, line DBID S7: refuse_weak_batches walks, after they ran, the records with hits of a run's or a call's query batches with each batch's prefetch state, to carry NCBI's scope across batches (in a batch that reads its records one by one, a record new to the run finds those of earlier batches weakly, and one with hits in an earlier batch finds itself by its own id); it reads, runs or wraps no batch, and each program's run state holds the hits (RecordHits) and calls it; c++/src/app/blast/blast_app_util.cpp:728-753)
 db-u32	LOSAT/src/algorithm/blastn/blast_engine/database.rs	as i32	1	1	
 db-u32	LOSAT/src/algorithm/blastn/blast_engine/database.rs	as u32	6	6	
 db-u32	LOSAT/src/algorithm/common/database.rs	as i32	3	3	
@@ -178,8 +179,8 @@ db-u32	LOSAT/src/blast_formatter/archive.rs	as u32	4	4
 db-u32	LOSAT/src/blast_formatter/archive_out.rs	as i32	3	3	
 db-u32	LOSAT/src/blast_formatter/archive_out.rs	as u32	4	4	
 db-u32	LOSAT/src/blast_formatter/pairwise.rs	as i32	1	1	
-db-u32	LOSAT/src/blast_formatter/pairwise.rs	as u32	8	8	
-db-u32	LOSAT/src/blast_formatter/structured.rs	as i32	8	8	
+db-u32	LOSAT/src/blast_formatter/pairwise.rs	as u32	7	7	
+db-u32	LOSAT/src/blast_formatter/structured.rs	as i32	9	9	feature/rg-ff3-5c: NCBI Int4 query length of a translated HSP's frame, the Bioseq length read as int (c++/src/algo/blast/format/blastxml_format.cpp:121, 147; blastxml2_format.cpp:109, 135)
 db-u32	LOSAT/src/blast_formatter/tabular.rs	as u32	4	3	feature/rg-d2-ls NCBI Int4: CSeqVector TSeqPos for request Bioseq (ls P1)
 db-u32	LOSAT/src/blastdbcheck/volume.rs	as i32	1	1	
 db-u32	LOSAT/src/blastdbcheck/volume.rs	as u32	2	2	

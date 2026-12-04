@@ -6413,7 +6413,10 @@ pub fn run(
             }
         }
     }
-    result
+    // The run's end: a failed write of the report that the run went on after (SAM's records,
+    // outfmt 11's 802.4 post, a write NCBI makes unchecked) ends it with exit status 6
+    // (`ReportStream::end`; Owner decision RGCUT-1, 2026-12-04, Q-RGCUT=A).
+    report.end(result)
 }
 
 /// The subjects of `-subject` as the handler of the database arguments reads them (`run`):
@@ -9730,7 +9733,7 @@ fn run_in_pool(
                 let format = database::prefetch_format(&output_formats);
                 let read = database::batches_prefetch(
                     format,
-                    (&batch_hit_lists, &titles),
+                    (&batch_hit_lists, Some(&titles)),
                     0,
                     &[],
                     !args.ungapped,
@@ -10572,8 +10575,36 @@ fn write_reports_untimed(
     } else {
         Vec::new()
     };
-    // LOSAT's refusals of these records in outfmt 0 to 4, each such format's (`FormatRefusal`).
+    // LOSAT's refusals of these records in outfmt 0 to 4, and those of the records that NCBI's
+    // scope takes for one where it looks them up one by one (`db_subject::refuse_weak_batches`),
+    // each such format's (`FormatRefusal`): of each query batch of this call whose prefetch is
+    // off (`database::batches_prefetch`, the batches `results.batches`), of the records with hits
+    // in that batch, against those of the run's earlier batches (a stream's earlier calls',
+    // `Written::record_hits`). A stream's batch is refused before its reports, after those of the
+    // batches before (`x_rpt_stream`), as the stream's other refusals.
     if !records_parsed.is_empty() {
+        let believed: Vec<_> = subject_letters
+            .records()
+            .iter()
+            .map(|record| record.believed())
+            .collect();
+        let prefetch = database::batches_prefetch(
+            database::prefetch_format(output_formats),
+            (&hit_lists, None),
+            written.queries,
+            results.batches,
+            !args.ungapped,
+        );
+        let batch_records = |batch: std::ops::Range<usize>| {
+            hit_lists[batch].iter().flatten().flat_map(|hit_list| {
+                let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
+                hit_list.hsplist_array[..count]
+                    .iter()
+                    .flat_map(|hsp_list| hsp_list.hsps.iter().map(|hsp| hsp.s_idx as usize))
+            })
+        };
+        let mut own_hits = crate::report::db_subject::RecordHits::default();
+        let earlier = written.record_hits.take().unwrap_or(&mut own_hits);
         for (format, output_format) in outputs.formats.iter_mut().zip(output_formats) {
             if output_format.is_pairwise() {
                 format
@@ -10584,7 +10615,25 @@ fn write_reports_untimed(
                         args.app().name(),
                     ))?;
             }
+            if let Some(lookups) = crate::report::db_subject::RecordLookups::of(
+                format.report_format(),
+                output_format.tabular_spec(),
+                crate::blastinput::app::Program::Blastn,
+            ) {
+                format
+                    .refusal
+                    .check(crate::report::db_subject::refuse_weak_batches(
+                        &believed,
+                        lookups,
+                        earlier,
+                        prefetch
+                            .report_batches()
+                            .map(|(batch, one_by_one)| (one_by_one, batch_records(batch))),
+                        args.app().name(),
+                    ))?;
+            }
         }
+        earlier.add(batch_records(0..hit_lists.len()));
     }
     // The texts of the reads, made before the hit lists named the subjects by rank
     // (`database::reported_subjects`), by rank as the writers name them.

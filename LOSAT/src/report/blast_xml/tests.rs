@@ -165,7 +165,7 @@ fn write_hits(writer: &mut BlastXmlWriter, matrix: &FormattingMatrix, out: &mut 
         len: 32,
         stats: STATS,
         message: Some(b"No hits found"),
-        searched: true,
+        result: ResultSet::Searched,
         masks: &[],
         joins_held: false,
     };
@@ -176,7 +176,7 @@ fn write_hits(writer: &mut BlastXmlWriter, matrix: &FormattingMatrix, out: &mut 
         len: 45,
         stats: STATS,
         message: None,
-        searched: true,
+        result: ResultSet::Searched,
         masks: &[],
         joins_held: false,
     };
@@ -206,6 +206,7 @@ fn write_hits(writer: &mut BlastXmlWriter, matrix: &FormattingMatrix, out: &mut 
                         hit_to: 40,
                         query_frame: 0,
                         hit_frame: 0,
+                        framed: [false, false],
                         qrow: b"WCNYFW",
                         srow: b"WENYCW",
                         ops: None,
@@ -224,6 +225,7 @@ fn write_hits(writer: &mut BlastXmlWriter, matrix: &FormattingMatrix, out: &mut 
                         hit_to: 9,
                         query_frame: 0,
                         hit_frame: 0,
+                        framed: [false, false],
                         qrow: b"LWKEHLTFQ",
                         srow: b"MWMEHSVLK",
                         ops: None,
@@ -263,7 +265,7 @@ fn a_later_call_continues_the_document() {
         len: 45,
         stats: STATS,
         message: None,
-        searched: true,
+        result: ResultSet::Searched,
         masks: &[],
         joins_held: false,
     };
@@ -294,7 +296,7 @@ fn blastn_parameters_and_the_statistics_without_a_valid_context() {
         len: 0,
         stats: XmlStats::NONE,
         message: Some(b"x"),
-        searched: true,
+        result: ResultSet::Searched,
         masks: &[],
         joins_held: false,
     };
@@ -321,7 +323,7 @@ fn a_db_len_of_minus_two_to_the_63_is_written_as_its_digits() {
         len: 0,
         stats: XmlStats::NONE,
         message: Some(b"x"),
-        searched: true,
+        result: ResultSet::Searched,
         masks: &[],
         joins_held: false,
     };
@@ -552,7 +554,7 @@ fn a_header_exception_comes_back_after_its_posts() {
         len: 32,
         stats: STATS,
         message: None,
-        searched: true,
+        result: ResultSet::Searched,
         masks: &[],
         joins_held: false,
     };
@@ -630,7 +632,7 @@ fn the_posts_of_a_cross_program_run_name_the_running_application() {
         len: 32,
         stats: STATS,
         message: None,
-        searched: true,
+        result: ResultSet::Searched,
         masks: &[],
         joins_held: false,
     };
@@ -707,7 +709,7 @@ fn a_hit_whose_lookup_throws_is_ncbis_catch() {
         len: 150,
         stats: STATS,
         message: None,
-        searched: true,
+        result: ResultSet::Searched,
         masks: &[],
         joins_held: false,
     };
@@ -817,7 +819,7 @@ fn long_hit_document(len: SubjectPos, hit_from: SubjectPos) -> String {
         len: 45,
         stats: STATS,
         message: None,
-        searched: true,
+        result: ResultSet::Searched,
         masks: &[],
         joins_held: false,
     };
@@ -849,6 +851,7 @@ fn long_hit_document(len: SubjectPos, hit_from: SubjectPos) -> String {
                         hit_to: hit_from + 5,
                         query_frame: 0,
                         hit_frame: 0,
+                        framed: [false, false],
                         qrow: b"WCNYFW",
                         srow: b"WENYCW",
                         ops: None,
@@ -899,7 +902,7 @@ fn a_phi_pattern_follows_the_filter_in_the_parameters() {
         len: 32,
         stats: STATS,
         message: Some(b"No hits found"),
-        searched: true,
+        result: ResultSet::Searched,
         masks: &[],
         joins_held: false,
     };

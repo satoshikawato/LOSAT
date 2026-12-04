@@ -257,6 +257,51 @@ fn coverage_merges_touching_ranges() {
     assert_eq!(coverage_percent(1000, 1000), 100);
 }
 
+// Line DBID item S7 (NCBI BLAST+ 2.17.0's blastp with `-subject -parse_deflines`, probes
+// `blastdb-ids-20261021/R/ad63/s7wk/p1/`): the hit lists of a query whose subjects' Seq-align ids
+// match follow each other as one hit (`InsertSubjectScores`), whose first list's rows show the
+// coverage of the HSPs of all its lists; a later list's rows keep it while each subject is a copy
+// of the one before it (`x_SetQueryCovSubject` compares the FASTA ids), then show `N/A`, as does a
+// list without HSPs.
+#[test]
+fn subject_coverage_shows_a_joined_group_on_its_first_list() {
+    use SubjectCoverage::{Group, Kept, Unset};
+    let coverage = |lists: &[Option<usize>], families: &[&[usize]], copies: &[(usize, usize)]| {
+        let family = |subject: usize| families.iter().position(|family| family.contains(&subject));
+        subject_coverage(
+            lists,
+            |list| *list,
+            |earlier, later| family(earlier).is_some() && family(earlier) == family(later),
+            |earlier, later| copies.contains(&(earlier, later)),
+        )
+    };
+    // One family of three records, a copy then another record, and a record of its own after a
+    // list without HSPs.
+    assert_eq!(
+        coverage(
+            &[Some(0), Some(1), Some(2), None, Some(3)],
+            &[&[0, 1, 2]],
+            &[(0, 1)]
+        ),
+        [Group(0..3), Kept, Unset, Unset, Group(4..5)]
+    );
+    // `N/A` after a list that is no copy, even for a copy of that list.
+    assert_eq!(
+        coverage(&[Some(0), Some(1), Some(2)], &[&[0, 1, 2]], &[(1, 2)]),
+        [Group(0..3), Unset, Unset]
+    );
+    // A list without HSPs inside the group neither ends it nor breaks the copies.
+    assert_eq!(
+        coverage(&[Some(0), None, Some(1)], &[&[0, 1]], &[(0, 1)]),
+        [Group(0..3), Unset, Kept]
+    );
+    // Lists of the same subject join without `joins`; unrelated subjects stand alone.
+    assert_eq!(
+        coverage(&[None, Some(4), Some(4), Some(5)], &[], &[]),
+        [Unset, Group(1..3), Kept, Group(3..4)]
+    );
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1397-1447
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3162-3205
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:737-747

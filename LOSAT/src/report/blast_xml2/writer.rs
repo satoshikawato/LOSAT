@@ -15,7 +15,6 @@ use crate::report::blast_xml::writer::{
     count_hsp, int_member, real_member, replaced_posts, string_member, subject_pos_member,
     BufferSizes, DocumentPost, HitSink, HitWrite, HspSink, HspWrite, Scratch, StructuredXml,
 };
-use crate::report::record::ProgramType;
 use crate::report::serial::encoder::{Encoder, SerialError};
 use crate::report::serial::json::JsonEncoder;
 use crate::report::serial::xml::XmlEncoder;
@@ -116,9 +115,9 @@ fn write_statistics<E: Encoder>(enc: &mut E, run: &XmlRun<'_>, params: &Xml2Run,
     enc.end_member();
 }
 
-/// `NCBI_BlastOutput2::kNoHitsFound` joined to the message of a query of a batch that NCBI did
-/// not search (blastxml2_format.cpp:614-622).
-const UNSEARCHED_SUFFIX: &[u8] = b" \nNo hits found";
+/// `NCBI_BlastOutput2::kNoHitsFound` joined to the message of a query whose result has no
+/// alignment set (`ResultSet::has_alignment_set`, blastxml2_format.cpp:614-622).
+const NO_SET_SUFFIX: &[u8] = b" \nNo hits found";
 
 /// One `Search`: the query, the hits of `hits`, the statistics and the message
 /// (`s_SetBlastXMLSearch`, blastxml2_format.cpp:579-633). `masks` are the report's masks, which
@@ -158,8 +157,8 @@ where
         enc.end_list();
         enc.end_member();
     }
-    // A query of a batch that was not searched has no `hits` member.
-    if query.searched {
+    // A query whose result has no alignment set has no `hits` member.
+    if query.result.has_alignment_set() {
         enc.member("hits", 4);
         enc.begin_list(false);
         {
@@ -178,13 +177,13 @@ where
         enc.end_member();
     }
     write_statistics(enc, run, params, &query.stats);
-    if query.searched {
+    if query.result.has_alignment_set() {
         if let Some(message) = query.message {
             string_member(enc, "message", 6, message);
         }
     } else {
         let mut message = query.message.unwrap_or_default().to_vec();
-        message.extend_from_slice(UNSEARCHED_SUFFIX);
+        message.extend_from_slice(NO_SET_SUFFIX);
         string_member(enc, "message", 6, &message);
     }
     enc.end_sequence();
@@ -389,7 +388,6 @@ impl<E: Encoder> HitWrite for Xml2Hits<'_, E> {
             let mut writer = Xml2Hsps {
                 enc: &mut *enc,
                 run: self.run,
-                program_type: self.params.program_type,
                 masks: self.masks,
                 scratch: &mut *self.scratch,
                 hsps: 0,
@@ -410,8 +408,6 @@ impl<E: Encoder> HitWrite for Xml2Hits<'_, E> {
 struct Xml2Hsps<'a, E> {
     enc: &'a mut E,
     run: &'a XmlRun<'a>,
-    /// `Xml2Run::program_type`.
-    program_type: Option<ProgramType>,
     masks: &'a [crate::report::blast_xml::QueryMask],
     scratch: &'a mut Scratch,
     hsps: i32,
@@ -437,18 +433,12 @@ impl<E: Encoder> HspWrite for Xml2Hsps<'_, E> {
             );
             return Ok(());
         }
-        let program = self.run.program;
         let blastn = hsp.blastn;
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:159-170
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:247-259
-        // A frame is written for a nucleotide sequence of a Std-seg (translated) Seq-align: the
-        // query of blastx, tblastx and RPSTBLASTN (whose profiles are proteins), the subject of
-        // tblastn, PSI-TBLASTN (tblastn's `-in_pssm`) and tblastx. The program types that the
-        // program name does not name are read as types (`Xml2Run::program_type`).
-        let query_translated = matches!(program, "blastx" | "tblastx")
-            || self.program_type == Some(ProgramType::RpsTblastn);
-        let subject_translated = matches!(program, "tblastn" | "tblastx")
-            || self.program_type == Some(ProgramType::PsiTblastn);
+        // A frame is written where the HSP sets it (`XmlHsp::framed`): for a nucleotide sequence
+        // of a Std-seg (translated) Seq-align.
+        let [query_translated, subject_translated] = hsp.framed;
         // The query's regions are applied by the frame of a translated query, else frame 0
         // (blastxml2_format.cpp:211, :253): a nucleotide query's regions of frame 0 are
         // applied too, which outfmt 5 does not do.
@@ -724,7 +714,7 @@ where
         len: searches.len,
         stats: query.stats,
         message: query.message,
-        searched: query.searched,
+        result: query.result,
         masks: &searches.masks,
         joins_held: true,
     };
@@ -936,11 +926,16 @@ impl<F: SideFiles> StructuredXml for Xml2Writer<F> {
                 );
             }
         }
-        // The masks that the report lists and applies: a query of a batch that was not searched
-        // lists none, NCBI makes its result without the search, so the masks the search would have
-        // reported (probe: `BATCH_SIZE=10 -lcase_masking`, an N-only query with a lower-case run)
-        // are not there.
-        let masks = if query.searched { query.masks } else { &[] };
+        // The masks that the report lists and applies: those of the result. A query of a batch
+        // that was not searched lists none, NCBI makes its result without the search, so the
+        // masks the search would have reported (probe: `BATCH_SIZE=10 -lcase_masking`, an N-only
+        // query with a lower-case run) are not there; a result that blast_formatter's hitlist
+        // size of 0 trimmed keeps them (probe 5NH: `-num_alignments 0` on in/mask_p.asn).
+        let masks = if query.result.has_masks() {
+            query.masks
+        } else {
+            &[]
+        };
         let mut search = 0..0;
         let mut threw = false;
         // The report is made after the framing's separator, where the `Hit`s load their subjects

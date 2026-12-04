@@ -552,7 +552,31 @@ pub(super) fn write_blastx_tabular(
                     writer.flush()?;
                     return Err(NativeError::exception(&row_range_exception(error)).into());
                 }
-                for list in listed {
+                // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:595-605
+                // The HSPs of the subjects that follow one in its hit are of its group of
+                // `InsertSubjectScores` (`report::tabular::subject_coverage`).
+                let coverage = if needs.qcovs {
+                    let parsed = shown.parsed_subjects();
+                    crate::report::tabular::subject_coverage(
+                        listed,
+                        |list| {
+                            list.hsps
+                                .iter()
+                                .any(|hsp| has_seqalign(hsp, options.gapped))
+                                .then_some(list.oid)
+                        },
+                        |previous, oid| {
+                            crate::report::db_subject::rank_joins_in_hit(parsed, previous, oid)
+                        },
+                        |previous, oid| {
+                            crate::report::db_subject::rank_joins_as_copy(parsed, previous, oid)
+                        },
+                    )
+                } else {
+                    Vec::new()
+                };
+                let mut group_qcovs = -1;
+                for (list_index, list) in listed.iter().enumerate() {
                     let shown_hsps = || {
                         list.hsps
                             .iter()
@@ -591,40 +615,64 @@ pub(super) fn write_blastx_tabular(
                     let mapped = (shown_count == 1)
                         .then(|| subject_mapped_rows(loc, list, options.gapped, query, subject))
                         .flatten();
-                    let qcovs = if needs.qcovs {
-                        query_ranges.clear();
-                        query_ranges.extend(shown_hsps().map(|hsp| {
-                            let raw = &hsp.hsp;
-                            if let Some(MappedRows::Letters(mapped)) = &mapped {
-                                let (start, end) = (mapped.q_start as u64, mapped.q_end as u64);
-                                return (start.min(end) - 1, start.max(end) - 1);
-                            }
-                            // The one nucleotide of `-subject`'s mapped empty row
-                            // (`seqalign::mapped_empty_query_nucleotide`); `-db` stopped above.
-                            if rows_empty(hsp) {
-                                let at = mapped_empty_query_nucleotide(
-                                    ungapped_interval(
-                                        raw.q_start.into(),
-                                        raw.q_end.into(),
+                    let qcovs = match coverage.get(list_index) {
+                        Some(crate::report::tabular::SubjectCoverage::Group(range)) => {
+                            query_ranges.clear();
+                            for list in &listed[range.clone()] {
+                                // Each list's HSPs as its own subject's Seq-aligns show them.
+                                let list_shown = || {
+                                    list.hsps
+                                        .iter()
+                                        .filter(|hsp| has_seqalign(hsp, options.gapped))
+                                };
+                                let mapped = (list_shown().count() == 1)
+                                    .then(|| {
+                                        subject_mapped_rows(
+                                            SubjectLoc::of(shown).of_list(list, options.gapped),
+                                            list,
+                                            options.gapped,
+                                            query,
+                                            &subjects[list.oid],
+                                        )
+                                    })
+                                    .flatten();
+                                query_ranges.extend(list_shown().map(|hsp| {
+                                    let raw = &hsp.hsp;
+                                    if let Some(MappedRows::Letters(mapped)) = &mapped {
+                                        let (start, end) =
+                                            (mapped.q_start as u64, mapped.q_end as u64);
+                                        return (start.min(end) - 1, start.max(end) - 1);
+                                    }
+                                    // The one nucleotide of `-subject`'s mapped empty row
+                                    // (`seqalign::mapped_empty_query_nucleotide`); `-db` stopped above.
+                                    if rows_empty(hsp) {
+                                        let at = mapped_empty_query_nucleotide(
+                                            ungapped_interval(
+                                                raw.q_start.into(),
+                                                raw.q_end.into(),
+                                                raw.frame,
+                                                searched_length as i64,
+                                            )
+                                            .0 as i32,
+                                            raw.frame,
+                                        ) as u64;
+                                        return (at, at);
+                                    }
+                                    let (start, end) = query_endpoints(
+                                        searched_length,
                                         raw.frame,
-                                        searched_length as i64,
-                                    )
-                                    .0 as i32,
-                                    raw.frame,
-                                ) as u64;
-                                return (at, at);
+                                        raw.q_start,
+                                        hsp.seqalign_ends().0,
+                                    );
+                                    (start.min(end) as u64 - 1, start.max(end) as u64 - 1)
+                                }));
                             }
-                            let (start, end) = query_endpoints(
-                                searched_length,
-                                raw.frame,
-                                raw.q_start,
-                                hsp.seqalign_ends().0,
-                            );
-                            (start.min(end) as u64 - 1, start.max(end) as u64 - 1)
-                        }));
-                        coverage_percent(union_length(&mut query_ranges), query_length)
-                    } else {
-                        -1
+                            group_qcovs =
+                                coverage_percent(union_length(&mut query_ranges), query_length);
+                            group_qcovs
+                        }
+                        Some(crate::report::tabular::SubjectCoverage::Kept) => group_qcovs,
+                        Some(crate::report::tabular::SubjectCoverage::Unset) | None => -1,
                     };
                     let tabular_subject = values.subject(names, qcovs, list.oid);
                     // A subject whose lookups fail shows what the last found subject set

@@ -508,13 +508,28 @@ impl XmlSubjects<'_> {
     }
 
     /// Whether the HSPs of subject `s_idx`, which follows subject `previous` in a hit list, are
-    /// shown in `previous`'s `Hit`: copies of one record of a database
-    /// (`db_subject::joins_as_copy`).
+    /// shown in `previous`'s `Hit` (`db_subject::joins_in_hit`): `-subject` records whose
+    /// Seq-align ids (`BelievedIds::best`, the `alignment_id` of `ParsedSubject::of_record`) match
+    /// (`db_subject::joined_in_reports`), or copies of one record of a database. NCBI's scope holds
+    /// each record, which the batch's prefetch reads by its own id, so its alignments show its own
+    /// letters and the hit the names and length of the first record (probes of line DBID item S7,
+    /// `blastdb-ids-20261021/R/ad63/s7wk/HANDOVER1.md`; where the reports read the records one by
+    /// one, `db_subject::refuse_weak_records`).
     pub fn joins(&self, previous: usize, s_idx: usize) -> bool {
         match self {
-            XmlSubjects::Records { .. } => false,
+            XmlSubjects::Records { records, .. } => {
+                match (
+                    records.get(previous).and_then(FastaRecord::believed),
+                    records.get(s_idx).and_then(FastaRecord::believed),
+                ) {
+                    (Some(earlier), Some(later)) => {
+                        crate::report::db_subject::joined_in_reports(&earlier.best, &later.best)
+                    }
+                    _ => false,
+                }
+            }
             XmlSubjects::Database { parsed, .. } => {
-                crate::report::db_subject::rank_joins_as_copy(parsed, previous, s_idx)
+                crate::report::db_subject::rank_joins_in_hit(parsed, previous, s_idx)
             }
         }
     }
@@ -523,8 +538,8 @@ impl XmlSubjects<'_> {
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:465-487
 // (XML2 and JSON: blastxml2_format.cpp:480-497, the same.)
 /// The HSP lists of a query's hit list `lists` that the XML, XML2 and JSON reports show as one
-/// `Hit` each, in order: ranges of the lists, each of a subject and the copies that follow it
-/// (`joins`, `XmlSubjects::joins`; a list of the same subject as the one before goes on its
+/// `Hit` each, in order: ranges of the lists, each of a subject and the subjects that follow it
+/// whose hits it shows (`joins`, `XmlSubjects::joins`; a list of the same subject as the one before goes on its
 /// `Hit`, as an id matches itself). `subject_of` gives the subject of a list, `None` for a list
 /// without HSPs, which shows nothing (it can lie inside a range).
 pub fn hit_ranges<T>(

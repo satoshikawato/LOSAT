@@ -3511,3 +3511,10 @@ p1, p2 and p3 of `blastdb-ids-20261021/R/ad63/s7wk`). Every row runs with `-subj
   Seq-align) after one that holds the other record (`q_a.fa`, `nq_a.fa`; `-evalue 1` for the protein subjects) shows
   that record in the found one's place (the `*.reject` rows), and one whose prefetch is on reads its own (`q_b.fa`,
   `nq_b.fa`; probes in `blastdb-ids-20261021/R/ad63/s7wk/i8c/probe/`, `tags.log`).
+- `q_yxx.fa` (`qy` = `emb||LOCUSZ`'s letters, `qx` = `gb||LOCUSZ`'s, then `q_b.fa`'s `qx3`), `nq_yxx.fa` (`ny` =
+  `emb||LOCUSW`'s nt, `nx` = `gb||LOCUSW`'s, then `nq_b.fa`'s `nx3`), `nq_yx.fa` (`ny`, then `nx3`) and `ns_gr.fa`
+  (`ns_ur.fa`'s records with `gb||LOCUSW` first): a record with hits in an earlier batch is held by its own id and
+  shown as itself in a later batch whose prefetch is off (`*.held.f6`: `q_yxx.fa` and `nq_yxx.fa` with
+  `PRE_FETCH_SEQS_LIMIT=1`, `q_a.fa` against `ns_gr.fa` with `PRE_FETCH_SEQS_LIMIT=2`), while a record new to that batch
+  finds the earlier one (`nq_yx.fa`, `db.x7.s7.tx.xb.reject`); fix round 1 of review 2, probes in
+  `blastdb-ids-20261021/R/ad70/s7wkrv2/work/p/` (a1, a3, tx1) and `R/ad70/fix1/probe/` (tx5).

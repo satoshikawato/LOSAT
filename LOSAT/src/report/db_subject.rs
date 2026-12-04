@@ -7223,15 +7223,18 @@ impl RecordHits {
 /// earlier calls' records are `earlier`), each with whether its reports read the records one by
 /// one (its prefetch off or failing, `common::database::BatchPrefetch::report_batches`, or
 /// BLASTX's `native::BatchPrefetch::loads_one_by_one`) and its records with hits (by subject
-/// index, a record maybe more than once): in such a batch, of its records with hits, each against
-/// the others and against the records with hits of the earlier batches (`earlier` and those of
-/// the batches before it in `batches`). NCBI's prefetch counts the Seq-aligns of one batch, so a
-/// batch whose own count stays within the limit reads each record by its own id (probe
-/// `blastdb-ids-20261021/R/ad68/s7wkrv1/work/blk/`, xye_b1pf); its scope keeps the records loaded
-/// in the run's earlier batches, by their prefetch or by their reports, and a batch that reads one
-/// by one finds them weakly (probes `blastdb-ids-20261021/R/ad63/s7wk/i8/probe/`, p_b1pf0, p_A,
-/// and `i8c/probe/`, pe_A, n_A, xe_A, ps_A; a later batch whose prefetch is on reads its own:
-/// pe_B, n_B, xe_C; line DBID item S7).
+/// index, a record maybe more than once): in such a batch, of its records with hits that had none
+/// in the earlier batches, each against the batch's other records with hits and the records with
+/// hits of the earlier batches (`earlier` and those of the batches before it in `batches`). NCBI's
+/// prefetch counts the Seq-aligns of one batch, so a batch whose own count stays within the limit
+/// reads each record by its own id (probe `blastdb-ids-20261021/R/ad68/s7wkrv1/work/blk/`,
+/// xye_b1pf); its scope keeps the records loaded in the run's earlier batches, by their prefetch
+/// or by their reports, and a batch that reads one by one finds them weakly (probes
+/// `blastdb-ids-20261021/R/ad63/s7wk/i8/probe/`, p_b1pf0, p_A, and `i8c/probe/`, pe_A, n_A, xe_A,
+/// ps_A; a later batch whose prefetch is on reads its own: pe_B, n_B, xe_C; line DBID item S7),
+/// but a record that the scope holds finds itself by its own id (`refuse_weak_among`; probes
+/// `blastdb-ids-20261021/R/ad70/s7wkrv2/work/p/`, a1, a3b, a7, tx1). Where no batch reads one by
+/// one (the default prefetch), nothing is refused.
 pub fn refuse_weak_batches<B: IntoIterator<Item = usize>>(
     records: &[Option<&crate::blastinput::fasta_reader::believed::BelievedIds>],
     lookups: RecordLookups,
@@ -7241,6 +7244,10 @@ pub fn refuse_weak_batches<B: IntoIterator<Item = usize>>(
 ) -> anyhow::Result<()> {
     if lookups == RecordLookups::Archive {
         return refuse_weak_records(records, |_| true, lookups, program);
+    }
+    let batches: Vec<(bool, B)> = batches.into_iter().collect();
+    if !batches.iter().any(|&(one_by_one, _)| one_by_one) {
+        return Ok(());
     }
     let mut held = earlier.indices();
     let mut with_hits: Vec<usize> = Vec::new();
@@ -7276,11 +7283,11 @@ pub fn records_find_each_other(
 /// the scope finds another such record weakly (`seqid::relation::weak_keys` of the id among the
 /// other's `kind_keys`): of all the records, one before it in the file for the archive; of the
 /// records with hits (`with_hits`: those of one query batch, `refuse_weak_batches`, which also
-/// holds those of the earlier batches), one either way for the reports of a batch whose prefetch
-/// is off (one record of such a family with hits shows itself). NCBI then shows the record found
-/// in the other's place (probes of line DBID item S7,
-/// `blastdb-ids-20261021/R/ad63/s7wk/HANDOVER1.md` and `p2/`), which LOSAT does not act on (a
-/// weak find is only refused, decision XT-X7-2a1-11). At the default prefetch the batch reads
+/// holds those of the earlier batches and looks up only the batch's records new to the run), one
+/// either way for the reports of a batch whose prefetch is off (one record of such a family with
+/// hits shows itself). NCBI then shows the record found in the other's place (probes of line DBID
+/// item S7, `blastdb-ids-20261021/R/ad63/s7wk/HANDOVER1.md` and `p2/`), which LOSAT does not act
+/// on (a weak find is only refused, decision XT-X7-2a1-11). At the default prefetch the batch reads
 /// each record by its own id, and its reports show each record's letters
 /// (`blast_xml::subjects::XmlSubjects::joins`).
 /// `program` names the running application.
@@ -7297,8 +7304,10 @@ pub fn refuse_weak_records(
 }
 
 /// `refuse_weak_records` of the records `considered` (subject indices in ascending order), where
-/// the scope also holds the records `earlier` (those of the run's earlier query batches, for the
-/// reports that read the records one by one).
+/// the scope also holds the records `earlier` (those of the run's earlier query batches, in
+/// ascending order, for the reports that read the records one by one). A considered record among
+/// `earlier` is found by its own id, which the scope holds (`seqid::relation::weak_keys`: no weak
+/// lookup where a held sequence has the id itself), and only the others look it up.
 fn refuse_weak_among(
     records: &[Option<&crate::blastinput::fasta_reader::believed::BelievedIds>],
     considered: &[usize],
@@ -7338,6 +7347,9 @@ fn refuse_weak_among(
     }
     let mut weak = Vec::new();
     for &(index, ids) in &considered {
+        if earlier.binary_search(&index).is_ok() {
+            continue;
+        }
         weak.clear();
         for id in &ids.ids {
             weak_keys(id, &mut weak);
@@ -7359,7 +7371,7 @@ fn refuse_weak_among(
             let where_ = match lookups {
                 RecordLookups::Archive => "the archive (-outfmt 11) lists",
                 RecordLookups::PrefetchOff => {
-                    "where one has hits in a query batch whose prefetch is off (PRE_FETCH_SEQS_LIMIT) or fails and the other in that batch or an earlier one, its reports show"
+                    "where one without hits in an earlier query batch has hits in one whose prefetch is off (PRE_FETCH_SEQS_LIMIT) or fails and the other in that batch or an earlier one, its reports show"
                 }
             };
             return Err(crate::algorithm::common::database::parsed_records_refusal(format!(

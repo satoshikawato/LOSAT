@@ -381,7 +381,7 @@ impl<'o> Output<'o> {
                 OutStream::Report(ReportStream::formatter_output(None, posts, !tied))
             }
             OutputDevice::File(file) => OutStream::Report(ReportStream::formatter_output(
-                Some(Box::new(file)),
+                Some(crate::report::ostream::out_file_device(file)),
                 posts,
                 !tied,
             )),

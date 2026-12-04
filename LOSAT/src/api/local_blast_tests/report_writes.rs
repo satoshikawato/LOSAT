@@ -7,7 +7,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use super::support::reader_records;
+use super::support::{reader_records, temp_path};
 use crate::api::local_blast::{
     run_local_database_blastn, run_local_database_blastx, run_local_database_tblastn,
     run_local_database_tblastx, OutputSink, ReportOutputs,
@@ -16,7 +16,7 @@ use crate::api::QueryEnd;
 use crate::blastinput::fasta_reader::ReaderConfig;
 use crate::blastinput::ncbi_environment::ApplicationSettings;
 use crate::cli::{try_parse_from, Cli, Commands, NcbiStdio};
-use crate::report::ostream::{ReportStream, Site, WriteSizes};
+use crate::report::ostream::{ReportStream, Site, WriteSizes, OUT_FILE_DEVICE};
 
 /// The sizes of the write calls that `program`'s report of `query` against `database` with
 /// `arguments` (`-outfmt N` first) at `threads` threads makes to the report stream on `device`:
@@ -103,6 +103,69 @@ fn report_writes(
     drop(stream);
     let sizes = sizes.lock().unwrap().clone();
     sizes
+}
+
+/// The sizes of the write calls that the command line's run of `program` with the words `words`
+/// (`-num_threads` `threads` added where it is `Some`: blast_formatter takes none) makes to its
+/// `-out` file, run in this process with a device that keeps them
+/// (`report::ostream::OUT_FILE_DEVICE`) in place of the file.
+fn command_line_out_writes(program: &str, words: &[String], threads: Option<&str>) -> Vec<usize> {
+    let out = temp_path(&format!("{program}_out_writes"));
+    let out_name = out.display().to_string();
+    let mut words: Vec<&str> = words.iter().map(String::as_str).collect();
+    if let Some(threads) = threads {
+        words.extend(["-num_threads", threads]);
+    }
+    words.extend(["-out", &out_name]);
+    let context = format!("{program} {words:?}");
+    let sizes = Arc::new(Mutex::new(Vec::new()));
+    let device: Box<dyn std::io::Write + Send> = Box::new(WriteSizes(sizes.clone()));
+    OUT_FILE_DEVICE.with(|cell| *cell.borrow_mut() = Some(device));
+    let result = if program == "blast_formatter" {
+        let words: Vec<std::ffi::OsString> = words.iter().map(Into::into).collect();
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let status =
+            crate::blast_formatter::run_with(&words, &mut std::io::empty(), &mut out, &mut err);
+        (status == 0)
+            .then_some(())
+            .ok_or_else(|| String::from_utf8_lossy(&err).into_owned())
+    } else {
+        let cli: Cli = try_parse_from(["losat", program].into_iter().chain(words.iter().copied()))
+            .expect("argv");
+        let settings = ApplicationSettings::default();
+        match cli.command {
+            Commands::Blastn(args) => crate::algorithm::blastn::run(args, settings),
+            Commands::Blastp(args) => crate::algorithm::blastp::run(args, settings),
+            Commands::Psiblast(args) => crate::algorithm::psiblast::run(args, settings),
+            Commands::Deltablast(args) => crate::algorithm::deltablast::run(args, settings),
+            Commands::Rpsblast(args) => crate::algorithm::rpsblast::run(args, settings),
+            Commands::Rpstblastn(args) => crate::algorithm::rpstblastn::run(args, settings),
+            _ => unreachable!("a program of the table"),
+        }
+        .map_err(|error| format!("{error:#}"))
+    };
+    let unused = OUT_FILE_DEVICE.with(|cell| cell.borrow_mut().take());
+    let _ = std::fs::remove_file(&out);
+    result.unwrap_or_else(|error| panic!("{context}: {error}"));
+    assert!(unused.is_none(), "{context}: the run opened no -out file");
+    let sizes = sizes.lock().unwrap().clone();
+    sizes
+}
+
+/// The words of `text`, split at its spaces; a word in double quotes keeps its spaces (an
+/// `-outfmt` of fields).
+fn words(text: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut rest = text.trim();
+    while !rest.is_empty() {
+        let (word, tail) = match rest.strip_prefix('"') {
+            Some(quoted) => quoted.split_once('"').expect("a closing quote"),
+            None => rest.split_once(' ').unwrap_or((rest, "")),
+        };
+        words.push(word.to_string());
+        rest = tail.trim_start();
+    }
+    words
 }
 
 /// Checks that each row of `table` (its `#` lines are notes: program, database, query,

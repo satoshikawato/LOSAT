@@ -1539,6 +1539,36 @@ fn standard_output_device() -> Box<dyn std::io::Write + Send> {
     Box::new(crate::cli::standard_output())
 }
 
+/// No NCBI counterpart: the device of a run's `-out` file `file` (`ReportStream::of_cli`, and
+/// blast_formatter's `-out`): the file itself. Tests build this function with a seam
+/// (`OUT_FILE_DEVICE`); a build without tests has none, so the file is the device as before.
+#[cfg(not(test))]
+pub(crate) fn out_file_device(
+    file: impl std::io::Write + Send + 'static,
+) -> Box<dyn std::io::Write + Send> {
+    Box::new(file)
+}
+
+/// No NCBI counterpart (test plumbing): `out_file_device` of a test build, which gives the device
+/// that this thread put in `OUT_FILE_DEVICE` (once) in place of the file, so that a test sees each
+/// write call that a whole command line's run makes to its `-out` file (`WriteSizes`).
+#[cfg(test)]
+pub(crate) fn out_file_device(
+    file: impl std::io::Write + Send + 'static,
+) -> Box<dyn std::io::Write + Send> {
+    OUT_FILE_DEVICE
+        .with(|device| device.borrow_mut().take())
+        .unwrap_or_else(|| Box::new(file))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// No NCBI counterpart (test plumbing): the device that the next `-out` file of this thread's
+    /// run writes to (`out_file_device`).
+    pub(crate) static OUT_FILE_DEVICE: std::cell::RefCell<Option<Box<dyn std::io::Write + Send>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 /// The run's report stream, which a write to standard error makes NCBI's writes of first
 /// (`tie_standard_output`): standard output (the process's, tied to standard error) or the
 /// command line's `-out` file.
@@ -1613,7 +1643,7 @@ impl ReportStream {
         let number = crate::blastinput::app::parse_formatting_string(outfmt)
             .map_or(0, |choice| choice.number);
         let stream = match out_file {
-            Some(file) => Self::file(Box::new(file), program, Site::of_format(number)),
+            Some(file) => Self::file(out_file_device(file), program, Site::of_format(number)),
             None => {
                 Self::standard_output(standard_output_device(), program, Site::of_format(number))
             }

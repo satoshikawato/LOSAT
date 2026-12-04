@@ -107,6 +107,10 @@ pub(crate) struct CutSettings {
     /// Whether an input of no record (blank lines alone) gives one empty batch (NCBI's query
     /// factory refuses it, `Empty CBlastQueryVector`; every caller but ABI v1's).
     pub(crate) blank_batch: bool,
+    /// Whether the reader's `IdScope` already marked each uncut record as it read it, so that a
+    /// record that `range` cuts or skips does not hash its uncut letters a second time (BLASTX's
+    /// `FastaRecord::uncut_query_mark`).
+    pub(crate) skip_cut_mark: bool,
 }
 
 /// Where `read_source_batches` gives each batch.

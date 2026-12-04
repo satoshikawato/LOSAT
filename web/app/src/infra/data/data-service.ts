@@ -3,8 +3,8 @@
 // - the sources: File references, read with `File.slice`, never copied into storage;
 // - the record tables (dataset revisions), built with the index scan port;
 //   both until `dropSource` (the application's SourceRefs says when no one uses a source);
-// - the run registry: staged runs, whose outputs arrive over a MessagePort from the
-//   engine, and committed runs. Staged and committed runs use the same blocks; the
+// - the run registry: staged runs, whose outputs arrive from the engine (openRun's sink, or
+//   postRunOutput in the Data worker), and committed runs. Staged and committed runs use the same blocks; the
 //   registry, not a move of files, says which runs are committed (plan §2.3).
 import { RunOutputReceiver } from 'losat';
 import {
@@ -25,9 +25,11 @@ import {
   type InputChecker,
   type OutputStream,
   type RecordScanner,
+  type RunOutputSink,
 } from 'losat/ports';
-import { includedRecords, normalizeExclusion, recordKey, type DatasetRevision } from '../../domain/dataset';
+import { includedRecords, normalizeExclusion, recordKey, type DatasetRecord, type DatasetRevision } from '../../domain/dataset';
 import { fastaParser, programById } from '../../domain/programs';
+import { estimateKind } from '../../domain/sequence-kind';
 import { hspTable, type HspTable } from '../../domain/hsp-table';
 import type {
   CleanupState,
@@ -128,7 +130,8 @@ interface StagedToolFile {
 interface StagedToolRun {
   readonly state: 'staged';
   readonly token: string;
-  readonly port: MessagePort;
+  /** The commands of the run, one after another (toolOutput). */
+  chain: Promise<unknown>;
   readonly stdout: BlockWriter;
   readonly stderr: BlockWriter;
   stdoutSize: number;
@@ -178,17 +181,15 @@ export class DataService implements DataGateway {
     return { sourceId, name: file.name, size: file.size };
   }
 
-  async indexSource(sourceId: string, reader: FastaReader): Promise<DatasetRevision> {
+  async indexSource(sourceId: string, reader: FastaReader, onRead?: (read: number, size: number) => void): Promise<DatasetRevision> {
     const file = this.source(sourceId);
     const parser = fastaParser(programById(reader.program), reader.role);
-    const { records, reader_error: stop } = await this.deps.scanner.scan(reader, readChunks(file, this.chunkBytes));
-    checkRecordTable(records, file.size, stop?.offset);
-    const hashes = await this.hashRecords(file, records);
+    const { records, reader_error: stop } = await this.deps.scanner.scan(reader, readChunks(file, this.chunkBytes, onRead));
     const revision = this.keep({
       revisionId: this.deps.newToken(),
       sourceId,
       parser,
-      records: Object.freeze(records.map((record, i) => Object.freeze({ ...record, sha256: hashes[i]! }))),
+      records: recordTable(records, file.size, stop?.offset),
       excluded: Object.freeze([]),
       ...(stop === undefined ? {} : { readerError: Object.freeze({ offset: stop.offset, defline: stop.defline, message: stop.message }) }),
     });
@@ -289,7 +290,7 @@ export class DataService implements DataGateway {
 
   // --- runs -----------------------------------------------------------------------------
 
-  async openRun(runId: string, outputs: readonly RunOutput[] = OUTPUT_FORMATS): Promise<MessagePort> {
+  async openRun(runId: string, outputs: readonly RunOutput[] = OUTPUT_FORMATS): Promise<RunOutputSink> {
     if (this.runs.has(runId)) throw new Error(`run ${runId} already exists`);
     const token = this.deps.newToken();
     const writers = new Map<OutputStream, BlockWriter>();
@@ -300,14 +301,12 @@ export class DataService implements DataGateway {
       await this.deps.store.removeAll(runPrefix(token)).catch(() => undefined);
       throw isStorageFull(error) ? asStorageFull(error) : error;
     }
-    const channel = new MessageChannel();
     const lengths: Lengths = Object.fromEntries(streams.map((stream) => [stream, 0]));
     const run: StagedRun = {
       state: 'staged',
       token,
       writers,
       receiver: new RunOutputReceiver(
-        channel.port2,
         (stream, bytes) => this.append(run, stream, bytes),
         (stream, error) => this.clear(run, stream, error),
       ),
@@ -319,7 +318,16 @@ export class DataService implements DataGateway {
       commit: undefined,
     };
     this.runs.set(runId, run);
-    return channel.port1;
+    return run.receiver;
+  }
+
+  /**
+   * A message of the output of staged run `runId`, which the page posted to the Data worker (data-worker.ts): as if posted to
+   * the sink of `openRun`. A run that is not staged (discarded, committed) drops it.
+   */
+  postRunOutput(runId: string, message: unknown): void {
+    const run = this.runs.get(runId);
+    if (run?.state === 'staged') run.receiver.postMessage(message);
   }
 
   commitRun(runId: string): Promise<ResultSetRef> {
@@ -450,7 +458,7 @@ export class DataService implements DataGateway {
 
   // --- tool runs and OPFS-backed session files (WW3b) -----------------------------------
 
-  async openToolRun(runId: string): Promise<MessagePort> {
+  async openToolRun(runId: string): Promise<void> {
     if (this.runs.has(runId) || this.toolRuns.has(runId)) throw new Error(`run ${runId} already exists`);
     const token = this.deps.newToken();
     let stdout: BlockWriter;
@@ -462,11 +470,10 @@ export class DataService implements DataGateway {
       await this.deps.store.removeAll(toolRunPrefix(token)).catch(() => undefined);
       throw isStorageFull(error) ? asStorageFull(error) : error;
     }
-    const channel = new MessageChannel();
     const run: StagedToolRun = {
       state: 'staged',
       token,
-      port: channel.port2,
+      chain: Promise.resolve(),
       stdout,
       stderr,
       stdoutSize: 0,
@@ -476,12 +483,16 @@ export class DataService implements DataGateway {
       failure: undefined,
     };
     this.toolRuns.set(runId, run);
-    let chain: Promise<void> = Promise.resolve();
-    channel.port2.onmessage = (event: MessageEvent<ToolOutputCommand>) => {
-      const cmd = event.data;
-      chain = chain.then(() => this.handleToolCommand(runId, run, cmd));
-    };
-    return channel.port1;
+  }
+
+  toolOutput(runId: string, cmd: ToolOutputCommand): Promise<ToolOutputReply> {
+    const run = this.toolRuns.get(runId);
+    if (run?.state !== 'staged') {
+      return Promise.resolve({ id: cmd.id, ok: false, error: { name: 'Error', message: `run ${runId} was discarded` } });
+    }
+    const answer = run.chain.then(() => this.handleToolCommand(runId, run, cmd));
+    run.chain = answer;
+    return answer;
   }
 
   async readToolOutputRange(runId: string, key: string, start: number, end: number): Promise<Uint8Array> {
@@ -573,36 +584,41 @@ export class DataService implements DataGateway {
     return isStorageRemoved(failure.error) ? 'removed' : 'unreadable';
   }
 
-  private async handleToolCommand(runId: string, run: StagedToolRun, cmd: ToolOutputCommand): Promise<void> {
-    const reply = (msg: ToolOutputReply, close = false) => {
-      try {
-        run.port.postMessage(msg);
-      } finally {
-        if (close) run.port.close();
-      }
-    };
+  /** Runs `cmd` of staged tool run `runId` and returns its answer (toolOutput). */
+  private async handleToolCommand(runId: string, run: StagedToolRun, cmd: ToolOutputCommand): Promise<ToolOutputReply> {
+    let answer: ToolOutputReply | undefined;
+    await this.runToolCommand(runId, run, cmd, (msg) => (answer ??= msg));
+    return answer ?? { id: cmd.id, ok: false, error: { name: 'Error', message: `tool output command ${cmd.op} got no answer` } };
+  }
+
+  private async runToolCommand(
+    runId: string,
+    run: StagedToolRun,
+    cmd: ToolOutputCommand,
+    reply: (msg: ToolOutputReply) => void,
+  ): Promise<void> {
     const removeToolBlocks = () => this.deps.store.removeAll(toolRunPrefix(run.token)).catch(() => undefined);
     const requireOpenFile = (key: string) => {
       const file = run.files.get(key);
       if (file === undefined || file.closed) throw new Error(`tool output ${key} is not open`);
       return file;
     };
-    const fail = (error: unknown, close = false) => {
+    const fail = (error: unknown) => {
       const normalized = isStorageFull(error) ? asStorageFull(error) : toError(error);
       run.failure ??= normalized;
       void removeToolBlocks();
-      reply({ id: cmd.id, ok: false, error: { name: normalized.name, message: normalized.message } }, close);
+      reply({ id: cmd.id, ok: false, error: { name: normalized.name, message: normalized.message } });
     };
     if (cmd.op === 'discard') {
       if (this.toolRuns.get(runId) === run) {
         this.toolRuns.delete(runId);
         await removeToolBlocks();
       }
-      reply({ id: cmd.id, ok: true }, true);
+      reply({ id: cmd.id, ok: true });
       return;
     }
     if (this.toolRuns.get(runId) !== run) {
-      reply({ id: cmd.id, ok: false, error: { name: 'Error', message: `run ${runId} was discarded` } }, cmd.op === 'commit');
+      reply({ id: cmd.id, ok: false, error: { name: 'Error', message: `run ${runId} was discarded` } });
       return;
     }
     if (run.failure !== undefined) {
@@ -610,7 +626,7 @@ export class DataService implements DataGateway {
         this.toolRuns.delete(runId);
         await removeToolBlocks();
       }
-      reply({ id: cmd.id, ok: false, error: { name: run.failure.name, message: run.failure.message } }, cmd.op === 'commit');
+      reply({ id: cmd.id, ok: false, error: { name: run.failure.name, message: run.failure.message } });
       return;
     }
     try {
@@ -669,7 +685,7 @@ export class DataService implements DataGateway {
         }
         if (this.toolRuns.get(runId) !== run) {
           await removeToolBlocks();
-          reply({ id: cmd.id, ok: false, error: { name: 'Error', message: `run ${runId} was discarded` } }, true);
+          reply({ id: cmd.id, ok: false, error: { name: 'Error', message: `run ${runId} was discarded` } });
           return;
         }
         this.toolRuns.set(runId, {
@@ -680,11 +696,11 @@ export class DataService implements DataGateway {
           files: committedFiles,
         });
         const summary: ToolOutputsSummary = { stdoutSize, stderrSize, files: summaryFiles };
-        reply({ id: cmd.id, ok: true, summary }, true);
+        reply({ id: cmd.id, ok: true, summary });
       }
     } catch (error) {
       if (cmd.op === 'commit') this.toolRuns.delete(runId);
-      fail(error, cmd.op === 'commit');
+      fail(error);
     }
   }
 
@@ -700,7 +716,6 @@ export class DataService implements DataGateway {
 
   private async dropTool(runId: string, run: StagedToolRun | CommittedToolRun): Promise<void> {
     this.toolRuns.delete(runId);
-    if (run.state === 'staged') run.port.close();
     await this.deps.store.removeAll(toolRunPrefix(run.token));
   }
 
@@ -785,24 +800,6 @@ export class DataService implements DataGateway {
     await this.deps.store.removeAll(runPrefix(run.token));
   }
 
-  private async hashRecords(file: File, records: readonly IndexedRecord[]): Promise<string[]> {
-    const hashes: string[] = [];
-    let first = 0;
-    while (first < records.length) {
-      // Read the following records together while their span fits in one read.
-      const start = records[first]!.header_offset;
-      let last = first;
-      while (last + 1 < records.length && records[last + 1]!.end_offset - start <= this.chunkBytes) last++;
-      const span = await readRange(file, start, records[last]!.end_offset);
-      for (let i = first; i <= last; i++) {
-        const record = records[i]!;
-        hashes.push(await this.deps.digest(span.subarray(record.header_offset - start, record.end_offset - start)));
-      }
-      first = last + 1;
-    }
-    return hashes;
-  }
-
   private keep(revision: DatasetRevision): DatasetRevision {
     const frozen = Object.freeze(revision);
     this.revisions.set(frozen.revisionId, frozen);
@@ -852,13 +849,17 @@ function sessionFilePrefix(token: string): string {
 }
 
 /**
- * Rejects a record table whose offsets do not describe ordered records inside the source, and the
- * offset of a reader's error (`stop`) that is not after them inside the source. Only a first record
- * without a defline starts its sequence at its header offset (both 0).
+ * The record table of a revision, made in one pass over the index scan's records: each record's fields
+ * without its residue counts, and the kind that they suggest (`estimateKind`). Rejects a record table
+ * whose offsets do not describe ordered records inside the source, and the offset of a reader's error
+ * (`stop`) that is not after them inside the source. Only a first record without a defline starts its
+ * sequence at its header offset (both 0).
  */
-function checkRecordTable(records: readonly IndexedRecord[], size: number, stop: number | undefined): void {
+function recordTable(records: readonly IndexedRecord[], size: number, stop: number | undefined): readonly DatasetRecord[] {
+  const table: DatasetRecord[] = [];
   let previousEnd = 0;
-  records.forEach((record, i) => {
+  for (let i = 0; i < records.length; i++) {
+    const record = records[i]!;
     const ordered =
       record.index === i &&
       previousEnd <= record.header_offset &&
@@ -867,15 +868,33 @@ function checkRecordTable(records: readonly IndexedRecord[], size: number, stop:
       record.end_offset <= size;
     if (!ordered) throw new Error(`the index scan returned an invalid record table (record ${i + 1})`);
     previousEnd = record.end_offset;
-  });
+    const entry: { -readonly [K in keyof DatasetRecord]: DatasetRecord[K] } = {
+      index: record.index,
+      id: record.id,
+      header_offset: record.header_offset,
+      sequence_offset: record.sequence_offset,
+      end_offset: record.end_offset,
+      length: record.length,
+    };
+    const kind = estimateKind(record.residue_counts);
+    if (kind !== undefined) entry.kind = kind;
+    table.push(Object.freeze(entry));
+  }
   if (stop !== undefined && !(Number.isSafeInteger(stop) && previousEnd <= stop && stop <= size)) {
     throw new Error('the index scan returned an invalid offset of the reader\'s error');
   }
+  return Object.freeze(table);
 }
 
-async function* readChunks(file: Blob, chunkBytes: number): AsyncGenerator<Uint8Array> {
+/**
+ * The bytes of a source in ranges of `chunkBytes`, in order. `onRead` is told, once the reader has taken
+ * a range and asks for the next one (or ends), how many bytes it has taken and the source's size.
+ */
+async function* readChunks(file: Blob, chunkBytes: number, onRead?: (read: number, size: number) => void): AsyncGenerator<Uint8Array> {
   for (let offset = 0; offset < file.size; offset += chunkBytes) {
-    yield readRange(file, offset, Math.min(file.size, offset + chunkBytes));
+    const end = Math.min(file.size, offset + chunkBytes);
+    yield readRange(file, offset, end);
+    onRead?.(end, file.size);
   }
 }
 

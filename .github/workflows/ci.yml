@@ -79,6 +79,47 @@ jobs:
         run: python3 LOSAT/tests/check_program_edges.py --root .
       - name: Program-edge ratchet tests
         run: python3 -m unittest discover -s LOSAT/tests -p 'test_check_program_edges.py'
+      # No new site that goes around a concept's one owner. NCBI environment variables, OS names as
+      # text, direct output, 32-bit database lengths and fixed waits in the Web tests have no NCBI
+      # counterpart. The batch driver: NCBI reads, searches and reports the query batches in one
+      # loop per application (NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:253-304:
+      # prolog, each batch, then the epilog; an exception ends the loop), so the constructions of
+      # ErrorAfterBatchReports and the callers of the helpers that make it, the callers of the
+      # query-batch reader and planner, the programs' prolog writers, and the loops over the query
+      # batches are counted outside LOSAT/src/blastinput/batch_run.rs, the one driver (and, for the
+      # reader and the loops, the reader's own module); a loop under a `batches` name that iterates
+      # something else is an `#exempt` line with its reason. The scope: NCBI answers which holder a
+      # Seq-id resolves to, and whether a query of the batch takes a subject, with one scope
+      # (CScope), so the sites that decide it are counted outside LOSAT/src/scope/ (one `Scope`,
+      # line DBID), with the methods of the owners that LOSAT/tests/scope_owners.tsv lists
+      # (LOSAT/tests/check_scope_sites.py finds them). LOSAT/tests/owner_sites.tsv freezes the
+      # sites per family, file and key: a count above its row fails, a row rises above its frozen
+      # count only with the pull request named at the start of its case (and not at all once its
+      # family is shrink-only; until the v0.2.0 cut, 2026-12-04 18:00 JST, every family is
+      # reasons, and after it the code moves onto its owner instead), and a count below its row,
+      # or an exemption that takes fewer loops than its count, is printed with a warning (lower the
+      # row when you can). `--strict` fails on that too. The list and scope_owners.tsv of a pull
+      # request into dev are compared with those at its base commit (a policy cannot return from
+      # shrink-only to reasons, a frozen count rises only with a site moving files or in the pull
+      # request that flips that family to shrink-only, and a cased excess, an exemption or an
+      # owners' row that narrows the count needs a case of its own and is refused under
+      # shrink-only); a promotion into main is checked against its own list only (each change was
+      # compared when it merged into dev).
+      - name: Owner-site ratchet
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [[ "${GITHUB_ACTIONS:-}" == true && -n "$BASE_SHA" && "$BASE_REF" == dev ]]; then
+            git fetch --no-tags --depth=1 origin "$BASE_SHA"
+            python3 LOSAT/tests/check_owner_sites.py --root . --base "$BASE_SHA"
+          else
+            python3 LOSAT/tests/check_owner_sites.py --root .
+          fi
+      - name: Owner-site ratchet tests
+        run: |
+          python3 -m unittest discover -s LOSAT/tests -p 'test_check_owner_sites.py'
+          python3 -m unittest discover -s LOSAT/tests -p 'test_check_scope_sites.py'
       # No NCBI counterpart: LOSAT/tests/db_search_manifest/ keeps one fixture list per program; a file over
       # 512 KiB is split by row family before it reaches the 1 MB limit on committed files.
       - name: Manifest size check
@@ -146,6 +187,10 @@ jobs:
       # (soft RLIMIT_CORE 1 byte; line PS item PS-RPSFULL).
       - name: Fixture harness limit tests
         run: python3 -m unittest discover -s LOSAT/tests -p 'test_db_search_fixtures.py'
+      # No NCBI counterpart: the trace reader, candidate list, allow-table check and row comparison
+      # of the read-set guard (below, in the fast output regressions job).
+      - name: Read-set guard tests
+        run: python3 -m unittest discover -s LOSAT/tests -p 'test_readset_guard.py'
       # No NCBI counterpart: the one replacement of a checkout-path prefix (Owner 2026-11-05): the
       # Stage G runs pass a run root of the frozen prefix's length, which outputs get back as the prefix.
       - name: Frozen path prefix tests
@@ -563,6 +608,17 @@ jobs:
       - name: Floating-point contract (release binary)
         if: steps.select.outputs.programs != 'none'
         run: python3 LOSAT/tests/check_fp_contract.py binary --losat LOSAT/target/release/losat
+      # No NCBI counterpart: LOSAT refuses a -logfile that names a file the run reads (line WQA D23).
+      # Each row of LOSAT/tests/readset_guard_rows.tsv runs under strace; every file it opens to read
+      # is refused as -logfile, and every file refused is opened or allowed by readset_guard_allow.tsv;
+      # a path it looks for and does not find, as -logfile, is refused or changes nothing in the run;
+      # a row's known column lists the findings that open items own, and any other difference fails.
+      # GitHub's Ubuntu 24.04 image (20261122.23.1) has /usr/bin/strace; an image without it gets it from apt.
+      - name: Read-set guard (strace)
+        if: steps.select.outputs.programs != 'none'
+        run: |
+          command -v strace || { sudo apt-get update -qq && sudo apt-get install -y -qq strace; }
+          python3 LOSAT/tests/readset_guard.py --losat LOSAT/target/release/losat --out .tmp/readset-guard
       - name: Output hashes, frozen hashes and outfmt 0 fixtures
         if: steps.select.outputs.programs != 'none'
         # LOSAT_X_REACH (LOSAT/src/utils/xreach.rs): every run records which side its conditional

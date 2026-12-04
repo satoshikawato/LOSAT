@@ -82,7 +82,7 @@ pub(crate) fn hsp_filtering_error(
 /// NCBI's engine error of a traceback that fails (`engine_error`): the traceback's own setup of a
 /// split batch whose chunks found nothing (`blastn::query_split::UnmetChecks`), a failed
 /// Smith-Waterman redo of a batch (`sw_batch_failed_error`). The one text of BLASTN's, BLASTP's,
-/// psiblast's and TBLASTN's error there.
+/// BLASTX's, PSIBLAST's, DELTABLAST's and TBLASTN's error there.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/traceback_stage.cpp:251-252
 pub const TRACEBACK_FAILED: &str = "Traceback failed";
@@ -129,7 +129,7 @@ pub fn query_error(message: &str) -> anyhow::Error {
 /// `-use_sw_tback` redo whose batch's last redone match fails, `Traceback failed`) or LOSAT's
 /// refusal of a step where NCBI crashes, does not finish or stops (exit 1: a fetch of a header
 /// that cannot be read under a negative seqid list, a Smith-Waterman redo without end, a query
-/// chunk split again or without a query, a compressed table that fills NCBI's overflow banks, a
+/// chunk split again or without a query, a
 /// lookup of a batch's loads that reads a record of an empty `taxdb.btd`,
 /// `common::database::batch_loads_error`).
 /// The batch loop that meets it writes those reports (for the first batch, the prologs), then the
@@ -921,20 +921,21 @@ pub(crate) fn html_links(
 ) -> anyhow::Result<Option<std::sync::Arc<crate::report::html_ids::HtmlLinks>>> {
     html_links_of(
         html,
-        app.application(),
+        Some(app.application()),
         engine.subject_is_nucleotide(),
         database,
         formats,
     )
 }
 
-/// [`html_links`] of the application named `application` (in lower case: the name of its
-/// registry posts and, in upper case, of its refusals) whose subjects are nucleotides where
-/// `nucleotide` (`RequestKind::subject_is_nucleotide` of the engine; blast_formatter's of the
-/// archive's program).
+/// [`html_links`] of the application named `application` (in lower case: the prefix of its
+/// registry posts and, in upper case, the name in its refusals; `None`: blast_formatter, which
+/// sets no prefix of its posts) whose subjects are nucleotides where `nucleotide`
+/// (`RequestKind::subject_is_nucleotide` of the engine; blast_formatter's of the archive's
+/// program).
 pub(crate) fn html_links_of(
     html: bool,
-    application: &str,
+    application: Option<&str>,
     nucleotide: bool,
     database: Option<&[u8]>,
     formats: &[i32],
@@ -958,12 +959,16 @@ fn html_links_with(
     engine: RequestKind,
     database: Option<&[u8]>,
     formats: &[i32],
-    read_ncbirc: impl FnOnce(&str) -> Result<crate::report::formatter_registry::FormatterNcbirc, String>,
-    read_registry: impl FnOnce(&str) -> Result<crate::report::formatter_registry::InitConfig, String>,
+    read_ncbirc: impl FnOnce(
+        Option<&str>,
+    ) -> Result<crate::report::formatter_registry::FormatterNcbirc, String>,
+    read_registry: impl FnOnce(
+        Option<&str>,
+    ) -> Result<crate::report::formatter_registry::InitConfig, String>,
 ) -> anyhow::Result<Option<std::sync::Arc<crate::report::html_ids::HtmlLinks>>> {
     html_links_named_with(
         html,
-        app.application(),
+        Some(app.application()),
         engine.subject_is_nucleotide(),
         database,
         formats,
@@ -975,17 +980,21 @@ fn html_links_with(
 /// [`html_links_of`] with the `./.ncbirc` and `InitConfig` readers supplied by the caller.
 fn html_links_named_with(
     html: bool,
-    lower: &str,
+    lower: Option<&str>,
     nucleotide: bool,
     database: Option<&[u8]>,
     formats: &[i32],
-    read_ncbirc: impl FnOnce(&str) -> Result<crate::report::formatter_registry::FormatterNcbirc, String>,
-    read_registry: impl FnOnce(&str) -> Result<crate::report::formatter_registry::InitConfig, String>,
+    read_ncbirc: impl FnOnce(
+        Option<&str>,
+    ) -> Result<crate::report::formatter_registry::FormatterNcbirc, String>,
+    read_registry: impl FnOnce(
+        Option<&str>,
+    ) -> Result<crate::report::formatter_registry::InitConfig, String>,
 ) -> anyhow::Result<Option<std::sync::Arc<crate::report::html_ids::HtmlLinks>>> {
     if !html || !formats_link_ids(formats) {
         return Ok(None);
     }
-    let upper = lower.to_ascii_uppercase();
+    let upper = lower.unwrap_or("blast_formatter").to_ascii_uppercase();
     // The prolog's references read `./.ncbirc` before the first id link reads InitConfig's file.
     let ncbirc = read_ncbirc(lower).map_err(|what| anyhow::anyhow!("{what}'s {upper}"))?;
     let registry = read_registry(lower).map_err(|what| anyhow::anyhow!("{what}'s {upper}"))?;

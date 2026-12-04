@@ -348,6 +348,19 @@ impl<'a> ShownSubjects<'a> {
         }
     }
 
+    /// NCBI's posts of each read of a reported sequence's definition line by a custom table's
+    /// rows or the pairwise report, by rank (`ReportedSubjects::title_decodes`); `None` for a
+    /// subject set or when no read posts.
+    pub(crate) fn title_decodes(&self) -> Option<&crate::report::query_warnings::TitleDecodes> {
+        match self {
+            ShownSubjects::Database { reported, .. } => {
+                let titles = reported.title_decodes();
+                (!titles.is_empty()).then_some(titles)
+            }
+            ShownSubjects::Fasta { .. } => None,
+        }
+    }
+
     /// The texts of the subjects that the query `ordinal`'s report reads one by one, which its
     /// writer places where it reads each (`ReportedSubjects::query_reads`); empty otherwise.
     pub(crate) fn query_reads(&self, ordinal: usize) -> &crate::report::query_warnings::QueryReads {
@@ -938,12 +951,12 @@ fn write_pairwise(
                 .collect(),
         );
         crate::algorithm::common::database::refuse_display_ids_of_queries(
-            queries.len(),
+            0..queries.len(),
             |q_idx| std::mem::take(&mut reported_ranks[q_idx]),
             described,
-            parsed,
+            (parsed, &[]),
             |rank| reported.oid(rank as usize),
-            |q_idx| scopes.of_query(q_idx),
+            |q_idx| crate::seqid::relation::QueryFinds::Index(scopes.of_query(q_idx)),
             scopes.generated(),
             options.program().refusal,
         )?;
@@ -1000,12 +1013,14 @@ fn write_pairwise(
                 .collect()
         });
     // The warnings of each query and the texts of its subjects' reads, at the shared writer's places
-    // (`QueryWarnings::before_query`, `subject_read`).
+    // (`QueryWarnings::before_query`, `subject_read`), and NCBI's posts of each read of a reported
+    // sequence's definition line (`title_read`).
     let mut warnings =
         crate::report::query_warnings::QueryWarnings::of_posts(&warnings, None, stderr)
             .with_subject_reads(&reads)
             .for_report(report_index)
-            .with_html_posts(html_posts.map(|posts| posts as &mut dyn Write));
+            .with_html_posts(html_posts.map(|posts| posts as &mut dyn Write))
+            .with_title_decodes(shown.title_decodes());
     // A subject set's subjects are all loaded.
     let every_loaded = crate::report::db_subject::HitLoads::default();
     write_blastx_pairwise_report(

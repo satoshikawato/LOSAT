@@ -1893,18 +1893,22 @@ Rebuilding less:
   offsets for BLASTP's diagonal offset of the next block. Without it the whole index file is read into a buffer when the
   volume is opened and the arrays are held until the end of the run: 4 bytes per sequence for the header offsets and 4
   for the sequence offsets (and 4 for the ambiguity offsets of a nucleotide volume), 296 MiB for UniRef50 (38.8 M
-  sequences, five volumes) with a 133 MB buffer of the largest volume while it is checked. The arrays are checked as
-  before when the volume is opened (ascending offsets, the protein sentinel bytes, the nucleotide ambiguity offsets
-  inside their sequence's data, the arrays inside the file), in one pass that reads 1 MiB at a time, with the same
-  errors in the same order. The checks of every title that the block search of `LOSAT_X_BPQBLOCK` runs before it
-  starts (and, until 2026-11-03, the report streaming of `LOSAT_X_RPTSTREAM` of blastn) read the headers in ranges of
-  1,024 sequences (one read of the index file and one read of the header file per MiB, `SeqDb::visit_deflines`) instead
-  of two reads per sequence (blastn's check also read the ambiguity data of every sequence in such ranges until
-  2026-11-03, when the check and its readers `SeqDb::check_ambiguity` and `visit_ambiguity` were removed). Every value read is the one of the held arrays, so blocks, reports and
-  errors do not change; a read of the index file that fails after the volume was opened is a LOSAT error of the read of
-  the block (or title) that needs it. After the open, every range of the arrays read again must keep the order the open
+  sequences, five volumes) with a 133 MB buffer of the largest volume while it was checked. The open checked the arrays
+  in both forms (ascending offsets, the protein sentinel bytes, the nucleotide ambiguity offsets inside their sequence's
+  data), this one in one pass that read 1 MiB at a time, with the same errors in the same order, until line D2b
+  (2026-11-26) dropped those checks from the open, as NCBI's constructor makes none of them (an offset out of order is
+  handled where it is read); since line RG item T8k (2026-12-01) neither form checks at the open that the arrays lie
+  inside the file either, as NCBI's constructor reads none of them: an entry past NCBI's mapping of the file is refused
+  where it is read (`IndexFile::entries_at`), alike in both forms. The checks of every title that the block search of
+  `LOSAT_X_BPQBLOCK` runs before it starts (and, until 2026-11-03, the report streaming of `LOSAT_X_RPTSTREAM` of
+  blastn) read the headers in ranges of 1,024 sequences (one read of the index file and one read of the header file per
+  MiB, `SeqDb::visit_deflines`) instead of two reads per sequence (blastn's check also read the ambiguity data of every
+  sequence in such ranges until 2026-11-03, when the check and its readers `SeqDb::check_ambiguity` and
+  `visit_ambiguity` were removed). Every value read is the one of the held arrays, so blocks, reports and errors do not
+  change; a read of the index file that fails after the volume was opened is a LOSAT error of the read of the block (or
+  title) that needs it. Until D2b, every range of the arrays read again after the open had to keep the order the open
   checked (the header and sequence offsets ascending, each ambiguity offset inside its sequence's data): an index file
-  changed in place during a run is a database format error ("... differ from those checked at open (the file changed)")
+  changed in place during a run was a database format error ("... differ from those checked at open (the file changed)")
   instead of a subtraction that underflows. Like NCBI (which keeps the index file mapped, `seqdbfile.hpp` `m_Lease`), a
   volume now holds three open files (index, header, sequence) instead of two. Evidence 2026-10-19 (perf/db-index-pread,
   ws node 0, untimed memory with `RssAnon` sampled every 0.2 s; `blastp -db` UniRef50 outfmt 6, every output equal to
@@ -2427,8 +2431,8 @@ Rebuilding less:
   in one slice of one array (an array of starts, and the reference's PV array and longest chain from the counts);
   a fill pass writes the hits in the order of their appends and then moves the hits of each cell of more than 5
   to NCBI's scan order (`x_emission_position`: the first three, the overflow cell filled last, then the older
-  cells newest first). The test for NCBI's overflow banks (the per-batch refusal) is the reference's, with the
-  same message. Each block of `LOSAT_X_BPQBLOCK` builds its own flat table. The scans read a cell as its slice:
+  cells newest first). The overflow cells take as many banks as the words need, as the reference's (approved
+  exception Q-BANK: no cap at NCBI's 1024 banks, no refusal). Each block of `LOSAT_X_BPQBLOCK` builds its own flat table. The scans read a cell as its slice:
   the fused loop (`blastp/x_seed_fused_clut.rs`) (`-window_size 0`: the offset-pair scan,
   `scan_subject`'s statements). The table holds 4 bytes per hit plus 4 per backbone cell (the
   reference: 32 bytes per backbone cell plus 8 per overflowed hit), and its build holds another 4 bytes per hit.
@@ -3165,8 +3169,7 @@ Rebuilding less:
   its letters reach the value, and each block is a search of its own (its lookup table, its diagonal table,
   its hit lists) whose rows are written before the next block is searched, as NCBI searches and reports one
   batch at a time. Both lookup tables take it: the default one, and the compressed one of `-task blastp-fast`
-  (word size 5), whose table each block builds for its own batches and tests for NCBI's overflow banks with
-  them. Taken only where a block's report is its rows: one output of outfmt 0, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15 or
+  (word size 5), whose table each block builds for its own batches. Taken only where a block's report is its rows: one output of outfmt 0, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15 or
   16, or a `run_local` call with several outputs, hit records or an observer (no `-db`; no outfmt 11 or 13 to 16 in
   such a call), no `-query_loc`, every batch read, more than one block, no subject whose tabular ID the reference path rejects, and none of the
   reference path's other refusals that come before its rows (a `-window_size` whose diagonal table with all
@@ -3217,8 +3220,9 @@ Rebuilding less:
   the rows of the blocks before.
   With `LOSAT_TIMING=1` each block prints its own `[TIMING]` lines.
   The block search's set-up uses its thread pool (no value changes): the count of the query batches' words
-  for the overflow banks runs on the pool before the first block (groups of consecutive batches, one counter
-  per group; when it fails nothing has been written and the search of all queries runs); the subjects are
+  that closes the blocks of the compressed table runs on the pool before the first block (groups of
+  consecutive batches, one counter per group; when it fails nothing has been written and the search of all
+  queries runs); the subjects are
   encoded once for all blocks (attached to the pool, `x_query_blocks::XBlockSubjects`); and with the
   compressed table and more than one thread, the contexts' Karlin blocks of each block are computed on the
   pool's threads (`tblastx/lookup/backbone.rs` `x_prepare_blosum62_lookup_query_in_pool`: each context's
@@ -5398,8 +5402,14 @@ Scheduling (each value computed by one thread with the original function; order 
   observer, a file sink, or two or more formats, which the library API allows on one stream and the batch
   writes would interleave: the Web adapter; the command line and ABI v1 are streamed), `debug` (`-verbose`,
   `BLEMIR_DEBUG`, `LOSAT_DEBUG_BLASTN`, `LOSAT_DEBUG_COORDS[_START]`, the blastn trace,
-  `LOSAT_WASI_THREADS_DEBUG`: `run.rs` `x_debug_output`), `xml` (outfmt 5, 15 and 16);
-  the reasons `subject_ids`, `titles`, `joined`, `large_parsed`, `ambiguity`, `taxonomy`, `search_space`,
+  `LOSAT_WASI_THREADS_DEBUG`: `run.rs` `x_debug_output`);
+  the reasons `xml` (outfmt 5, 15 and 16, until 2026-11-27: since line RG series D, remaining-gaps DECISIONS
+  D-SO-2, BLAST XML and the XML2 and JSON documents of outfmt 5 and 13 to 16 are written batch by batch as NCBI's
+  formatter writes them, the header or start with the first report, the end and the 13/14 master file in the
+  epilog, the document's state of 13 to 16 handed from call to call (`Xml2Carry`); their refusals of a title NCBI
+  crashes on come after the output of the batches before (OWNER_DECISIONS 44 + D-SO-2, Owner-delegated; the form of Q-X2c), and the refusal of the
+  held report of a `-subject` XML2 or JSON search comes from the call that writes it, the next batch's or the
+  epilog's, or not at all where an error of NCBI's stops the run first), `subject_ids`, `titles`, `joined`, `large_parsed`, `ambiguity`, `taxonomy`, `search_space`,
   `chunk_size` (a negative `CHUNK_SIZE`, whose refusals come after the reports of the batches before
   in both paths since line RG item X-short-bat-2), `scoring` and `ungapped_cutoff` (no Karlin-Altschul
   values, matrix-only scoring with the greedy extension, and `-ungapped` or matrix-only scoring with a
@@ -5522,12 +5532,17 @@ Scheduling (each value computed by one thread with the original function; order 
   part per thread is read (the size mixer's first batches are smaller than a part), and the records after the batch
   wait for the next batches. The switch also does not act (`off=reports`) where `LOSAT_X_RPTSTREAM` keeps the reports
   after the loop for a reason the search shows before the reading (several formats or a file sink, verbose or debug
-  output, BLAST XML: `x_rpt_stream::refused_before_reading`): every record would be kept
+  output: `x_rpt_stream::refused_before_reading`; BLAST XML until 2026-11-27): every record would be kept
   for those reports, so reading twice would only cost time. A file changed between the readings so that a part no longer starts
   at a record start, ends elsewhere or has other lines is LOSAT's error at the batch that needs the part's first
   record. Without it the second reading ran on the loop's thread between the batches while the search's threads
   waited, which kept `-task megablast` out of the switch (megablast at 16 threads on the workstation, the reason
   removed: x1.10-1.15 of the time in 7 of 9 cases, NCMEM2 p1); the megablast reason went with it.
+  Since 2026-11-29 (line RG series D, item xml-stream), wherever `x_query_scan_par` does not read the file in
+  parts (one thread, a file of fewer than `LOSAT_X_QSCANPARMIN` bytes, a target without unix and the `parallel`
+  feature, a file with a `\r` or a `>?`, or a reader error), the switch reads each batch's records with the reader
+  `search_cli` made of the file when the loop takes the batch (`x_query_stream.rs` `Mode::Live`): the file is read
+  once, not first in full for its lengths and then again batch by batch (`scan_s=0.0000 scan_par=0`).
   With `LOSAT_X_STATS` and the switch, `[X_STATS] QSTREAM records= read= batches=
   kept= scan_s= scan_par= read_s= peak_window= off=` (kept: the searched records kept for a writer after their batch, 0 where
   `LOSAT_X_RPTSTREAM` writes each batch's reports; scan_s / read_s: the first

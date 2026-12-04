@@ -66,23 +66,39 @@ impl<'a> ValueWriter<'a> {
 
     /// `write_value` of `value`, a value of the type `ty`.
     pub(crate) fn write<E: Encoder>(&mut self, enc: &mut E, ty: u16, value: &'a Value) {
-        write_until_with(&mut self.todo, enc, ty, value, |_| false);
+        write_steps(&mut self.todo, enc, ty, value, |_| false, |_| {});
+    }
+
+    // NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:880-898
+    /// `write_value` of `value`, calling `on_element` before each nested container element so a
+    /// streaming writer can flush finalized bytes inside a large single value (such as an
+    /// ungapped `diags` `Seq-align` carrying many `Std-seg`s).
+    pub(crate) fn write_spilling<E: Encoder>(
+        &mut self,
+        enc: &mut E,
+        ty: u16,
+        value: &'a Value,
+        on_element: impl FnMut(&mut E),
+    ) {
+        write_steps(&mut self.todo, enc, ty, value, |_| false, on_element);
     }
 }
 
 /// `write_value` until `stop(enc)` holds before a step (a value opened or one call of the
 /// encoder): whether the value was written whole.
 fn write_until<E: Encoder>(enc: &mut E, ty: u16, value: &Value, stop: impl Fn(&E) -> bool) -> bool {
-    write_until_with(&mut Vec::new(), enc, ty, value, stop)
+    write_steps(&mut Vec::new(), enc, ty, value, stop, |_| {})
 }
 
-/// `write_until` with `todo` as the list of what is left to write (emptied first).
-fn write_until_with<'a, E: Encoder>(
+/// `write_until` with `todo` as the list of what is left to write (emptied first), calling
+/// `on_element` before each `Step::Element`.
+fn write_steps<'a, E: Encoder>(
     todo: &mut Vec<Step<'a>>,
     enc: &mut E,
     ty: u16,
     value: &'a Value,
     stop: impl Fn(&E) -> bool,
+    mut on_element: impl FnMut(&mut E),
 ) -> bool {
     todo.clear();
     todo.push(Step::Value(ty, value));
@@ -95,7 +111,10 @@ fn write_until_with<'a, E: Encoder>(
             Step::Member(member, tag, value) => open_member(enc, member, tag, value, todo),
             Step::EndMember => enc.end_member(),
             Step::EndSequence => enc.end_sequence(),
-            Step::Element => enc.element(),
+            Step::Element => {
+                on_element(enc);
+                enc.element();
+            }
             Step::NullElement(element) => enc.null_element(type_info(element).name()),
             Step::EndList => enc.end_list(),
             Step::EndVariant => enc.end_variant(),
@@ -391,7 +410,7 @@ fn write_elements<'a, E: Encoder>(
                             &mut |_| {},
                         )
                         .expect("a text that the modifier checked when it made the list");
-                        write_value(enc, element, &Value::SeqId(Box::new(id)));
+                        write_value(enc, element, &Value::SeqId(std::sync::Arc::new(id)));
                     } else {
                         write_value(enc, element, &Value::Str(text.to_vec()));
                     }

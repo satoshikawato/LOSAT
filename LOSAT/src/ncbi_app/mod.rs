@@ -262,8 +262,11 @@ impl Diag<'_> {
     }
 
     /// Writes `text`, diagnostic lines that end with their line feeds (an NCBI report made by
-    /// `crate::ncbi_exception`: `err_post_x`, `NcbiException::report_default_ex`).
+    /// `crate::ncbi_exception`: `err_post_x`, `NcbiException::report_default_ex`). NCBI's texts
+    /// that name NCBI's C++ Toolkit are written in LOSAT's words (`crate::wording::internal_names_bytes`,
+    /// `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 12).
     pub(crate) fn write_text(&mut self, text: &[u8]) {
+        let text = &*crate::wording::internal_names_bytes(text);
         // NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6695-6696
         // When `self.stdout` is set (`ToolLog::Stdout`), `-logfile` is `/dev/stdout`, a log file
         // rather than `cerr`, so it does not trigger `cerr`'s tie to `cout`.
@@ -354,11 +357,16 @@ impl Diag<'_> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/makeindex/mkindex_app.cpp:360-367
     /// Writes `text` to the standard error stream itself (an insertion into `cerr`), not to the
     /// target of `-logfile`: segmasker's and convert2blastmask's report of an exception their `Run`
-    /// catches, makembindex's progress. A closed pipe there ends the run (`write_stderr`).
+    /// catches, makembindex's progress; the terminal's where the standard error is the file of
+    /// `-logfile` (`ostream::terminal_cerr`). A closed pipe there ends the run (`write_stderr`).
     pub(crate) fn cerr(&mut self, text: &[u8]) {
-        if self.before_text(TextPlace::StandardError) {
-            self.write_stderr(text, true);
+        if !self.before_text(TextPlace::StandardError) {
+            return;
         }
+        if crate::report::ostream::terminal_cerr(text).is_some() {
+            return;
+        }
+        self.write_stderr(text, true);
     }
 
     // NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6695-6696 (cited at
@@ -379,6 +387,14 @@ impl Diag<'_> {
         DiagTarget::Stderr.write_text(text, &mut stderr);
         if stderr.broken && ncbi && self.sigpipe {
             self.end_at_closed_pipe();
+        }
+    }
+
+    /// Writes each of `lines` to the standard error stream itself ([`Diag::cerr`]): the lines that
+    /// NCBI's build of a database's OID list inserts into `cerr` (`SeqDb::take_cerr`).
+    pub(crate) fn cerr_lines(&mut self, lines: Vec<Vec<u8>>) {
+        for line in lines {
+            self.cerr(&line);
         }
     }
 
@@ -534,6 +550,35 @@ pub(crate) fn database_error(diag: &mut Diag, error: crate::seqdb::SeqDbError) -
                 &error, program,
             ))
         }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:926-1015 (the version words, cited at
+// `preparse`)
+// NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:2856-2932 (the reader's help words, cited
+// at `args::parse_in`)
+/// What a run of `tool` with `words` (the arguments after the program's name) prints in place of
+/// its run, as `run_app_target` prints it: `"version"` for a version word (`preparse`), which
+/// NCBI's application reads before the configuration and the arguments; `"help"` where the
+/// argument reader stops at a help word (`-h`, `-help`, `-help-full`, `-xmlhelp`), the words
+/// before it read as the reader reads them (`-out -help` names the file `-help`); `None` for words
+/// that run or that the reader refuses. Read from the words alone, without the run's files: the
+/// configuration (`-conffile`, `<program>.ini`) is loaded after the version words and before the
+/// reader, so a run whose configuration fails (a `-conffile` that it does not find, exit status
+/// 255; a registry file that does not read, exit status 2) ends with that error where this says
+/// `"help"` (review of line WQA WSR-B2, F5: `-conffile missing.ini -help`, NCBI 2.17.0 and the run
+/// alike). LOSAT Web's *start* of a tool's argv (`web_adapter::tool_prints`; line WQA WSR-B2,
+/// 2026-12-01): no tool of LOSAT Web has an `fPreOpen` argument, so the reading opens no file.
+pub(crate) fn prints(tool: &Tool, words: &[OsString]) -> Option<&'static str> {
+    let words = match preparse(words) {
+        Preparsed::Version(_) => return Some("version"),
+        Preparsed::Words { words, .. } => words,
+    };
+    match args::parse_in(tool, &words, &OpenFiles::disk()) {
+        Err(ArgsError::Usage | ArgsError::Help | ArgsError::HelpFull | ArgsError::XmlHelp) => {
+            Some("help")
+        }
+        Ok(_) | Err(ArgsError::Invalid(_)) => None,
     }
 }
 

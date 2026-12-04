@@ -28,7 +28,7 @@ use crate::report::serial::seqalign::{
     translate_na_to_aa_exception, unknown_genetic_code_exception, Strand,
 };
 use crate::report::serial::seqalign_read::{PairDenseg, ReadAlign, ReadStop};
-use crate::report::tabular::{TabularField, TabularHsp, TabularSpec};
+use crate::report::tabular::{SubjectFetch, TabularField, TabularHsp, TabularSpec};
 use crate::seqid::defline_set::{compare, Sic};
 use TabularField::*;
 
@@ -47,6 +47,10 @@ pub(crate) struct RowContext<'s> {
     pub(crate) nucleotide: [bool; 2],
     /// The formatter's genetic codes (`SetQueryGeneticCode`, `SetDbGeneticCode`).
     pub(crate) codes: &'s GeneticCodes,
+    /// Whether NCBI's scope gives the query's Bioseq for the row's query id: not for a query
+    /// location of a local id that neither the database nor the subjects hold, whose query block
+    /// catches (`RowPlan::leaves`).
+    pub(crate) query_found: bool,
 }
 
 /// The formatter's genetic codes, of the query's rows and of the others (`m_QueryGenCode`,
@@ -181,6 +185,11 @@ pub(crate) fn row_plan(
     if !counts && !query_block {
         return Ok(plan(0, None, false));
     }
+    // A query that the scope does not give: `SetQueryId` of its null Bioseq handle throws in the
+    // query block, whose catch ends the row there.
+    if query_block && !ctx.query_found {
+        return Ok(plan(-1, None, true));
+    }
     let translated = align.variant() == "std";
     // The coverage of the query block (`x_SetQueryCovSeqalign`) reads the Seq-align's range
     // of the query: a Std-seg's own (whose exceptions the block catches), else its Dense-seg's.
@@ -225,6 +234,19 @@ pub(crate) fn row_plan(
 }
 
 impl RowPlan {
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:829-873
+    /// Whether NCBI's formatter looks the row's subject up by its Seq-align id, `lookup` being
+    /// the field list's [`TabularSpec::subject_lookup`]: a row that ends at the query block's
+    /// `catch` (`leaves`) reaches only the subject block (`reads_subject_bioseq`), the others
+    /// also `slen` and the counts' block (by the engine's identities, as `opens_counts`).
+    pub(crate) fn looks_up_subject(&self, spec: &TabularSpec, lookup: SubjectFetch) -> bool {
+        if self.leaves {
+            spec.reads_subject_bioseq()
+        } else {
+            lookup.reads(usize::try_from(self.scores.num_ident).unwrap_or(0))
+        }
+    }
+
     /// Whether the row's query and subject rows are on the plus strand, as `CAlnVec` reads them
     /// (`pair_denseg`), where the counts' block opens.
     pub(crate) fn rows_plus(&self) -> Option<[bool; 2]> {
@@ -285,7 +307,6 @@ impl RowPlan {
         let aln = AlnMap::new_in(&denseg, &mut buffers).map_err(ReadStop::Unsupported)?;
         let counted = LengthsOnly {
             sizes: lengths.map(|length| length.clamp(0, i64::from(u32::MAX)) as u32),
-            minus: [0, 1].map(|r| !aln.is_positive_strand(r)),
             codes: ctx.codes,
         };
         match aln.whole_aln_seq_string(row, 0, &counted) {
@@ -344,36 +365,21 @@ pub(crate) fn translation_failure(
     }
 }
 
-// NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnvec.hpp:287-313
-// NCBI reference (598d8ae6): c++/include/objmgr/seq_vector_ci.hpp:517-525
-// NCBI reference (598d8ae6): c++/src/objmgr/seq_vector_ci.cpp:631-644
-/// The plus-strand letter range `from..end` that `CAlnVec::GetSeqString` reads from a sequence
-/// vector of `size` letters on `minus`: on the plus strand `GetSeqData(from, to + 1)` up to
-/// `size`; on the minus strand `GetSeqData(size - to - 1, size - from)` in unsigned `TSeqPos`,
-/// which wraps past `size` and returns none whenever `to >= size`.
-fn seq_string_range(size: u32, minus: bool, from: u32, to: u32) -> Option<(u32, u32)> {
-    if minus && to >= size {
-        return None;
-    }
-    let end = to.saturating_add(1).min(size);
-    (from < end).then_some((from, end))
-}
-
 /// The letters of a row's sequences as many as their lengths and strands hold (each an `A`), with
 /// the formatter's genetic codes: the translation of a row reads what `RowLetters` would give it
 /// without its letters (`RowPlan::translation_stop`).
 struct LengthsOnly<'c> {
     sizes: [u32; 2],
-    minus: [bool; 2],
     codes: &'c GeneticCodes,
 }
 
 impl Sequences for LengthsOnly<'_> {
-    fn letters(&self, seq: SeqKey, from: u32, to: u32, out: &mut Vec<u8>) {
-        let row = usize::from(!matches!(seq, SeqKey::Query));
-        if let Some((from, end)) = seq_string_range(self.sizes[row], self.minus[row], from, to) {
-            out.resize(out.len() + (end - from) as usize, b'A');
-        }
+    fn letters(&self, _seq: SeqKey, from: u32, to: u32, out: &mut Vec<u8>) {
+        out.resize(out.len() + (to - from + 1) as usize, b'A');
+    }
+
+    fn size(&self, seq: SeqKey) -> Option<u32> {
+        Some(self.sizes[usize::from(!matches!(seq, SeqKey::Query))])
     }
 
     fn genetic_code(&self, master: bool) -> Option<DisplayCode> {
@@ -648,8 +654,10 @@ pub(crate) type SubjectScores = Vec<(i32, i32)>;
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:572-660
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:707-735
 /// `InsertSubjectScores` over the pruned Seq-aligns `aligns` of a query of length
-/// `query_length`, then `x_SetQueryCovSubject` and `x_SetQueryCovUniqSubject` of each row that
-/// prints them (`spec`): the coverages that the rows print. `qcovs` is computed where `spec_text`
+/// `query_length` (`None`: a query whose Bioseq the scope does not give, whose null Bioseq
+/// handle NCBI dereferences where it computes a score: `Stop::NullPointer`), then
+/// `x_SetQueryCovSubject` and `x_SetQueryCovUniqSubject` of each row that prints them (`spec`):
+/// the coverages that the rows print. `qcovs` is computed where `spec_text`
 /// (the format's field list as typed) holds `qcovs`, `qcovus` where it holds `qcovus` and the
 /// program is BLASTN (`blastn`), each unless the first Seq-align has its score, and none where
 /// the query's length as an `int` is not above 0; per group of adjacent Seq-aligns whose subject
@@ -690,8 +698,17 @@ pub(crate) fn subject_scores(
             *flag &= !held;
         }
     }
+    // `GetCompleteBioseq` of the query's Bioseq handle, once a score is computed.
+    let Some(query_length) = query_length
+        .or_else(|| (!compute.iter().any(|&kind| kind) || aligns.is_empty()).then_some(0))
+    else {
+        return Err(ReadStop::Stop(Stop::NullPointer(
+            "qcovs and qcovus of a query location of a local id that neither the database nor \
+             the subjects hold",
+        )));
+    };
     // `query_len`, an `int` of the Bioseq's length: the scores are computed above 0 only.
-    let query_length = query_length
+    let query_length = Some(query_length)
         .and_then(|length| i32::try_from(length).ok())
         .filter(|&length| length > 0);
     let mut inserted: Vec<[Option<i32>; 2]> = vec![[None, None]; aligns.len()];
@@ -842,14 +859,13 @@ pub(crate) struct RowLetters<'a> {
     pub(crate) codes: &'a GeneticCodes,
 }
 
-/// One row's sequence (`RowLetters`): its letters, the size of its vector and its strand.
+/// One row's sequence (`RowLetters`): its letters, the size of its vector and whether it is a protein.
 #[derive(Clone, Copy)]
 pub(crate) struct RowSequence<'a> {
     pub(crate) letters: RowSource<'a>,
-    /// The vector's size: the sequence's length (`GetBioseqLength`).
+    /// The vector's size: the sequence's length (`GetBioseqLength`), of which a row on the minus
+    /// strand reads as `GetSeqString` does (`Sequences::size`, `AlnMap::seq_string`).
     pub(crate) size: u32,
-    /// Whether the row is on the minus strand (`AlnMap::is_positive_strand`, `RowPlan::rows_plus`).
-    pub(crate) minus: bool,
     /// Whether the underlying Bioseq or database sequence is a protein.
     pub(crate) protein: bool,
 }
@@ -870,29 +886,20 @@ impl RowSequence<'_> {
     pub(crate) const NONE: RowSequence<'static> = RowSequence {
         letters: RowSource::Held(&[], 0),
         size: 0,
-        minus: false,
         protein: false,
     };
 }
 
 impl Sequences for RowLetters<'_> {
     fn is_protein(&self, seq: SeqKey) -> bool {
-        match seq {
-            SeqKey::Query => self.query.protein,
-            SeqKey::Subject(_) => self.subject.protein,
-        }
+        self.row(seq).protein
     }
     // NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnvec.hpp:287-313
-    /// `GetSeqString`'s letters (`seq_string_range`).
+    /// `GetSeqString`'s letters (of the range that `seq_string_range` gives of the vector's
+    /// `size`, `AlnMap::seq_string`).
     fn letters(&self, seq: SeqKey, from: u32, to: u32, out: &mut Vec<u8>) {
-        let sequence = match seq {
-            SeqKey::Query => &self.query,
-            SeqKey::Subject(_) => &self.subject,
-        };
-        let Some((from, end)) = seq_string_range(sequence.size, sequence.minus, from, to) else {
-            return;
-        };
-        match sequence.letters {
+        let end = to + 1;
+        match self.row(seq).letters {
             RowSource::Held(letters, offset) => {
                 let (Some(from), Some(end)) = (from.checked_sub(offset), end.checked_sub(offset))
                 else {
@@ -907,6 +914,10 @@ impl Sequences for RowLetters<'_> {
         }
     }
 
+    fn size(&self, seq: SeqKey) -> Option<u32> {
+        Some(self.row(seq).size)
+    }
+
     fn genetic_code(&self, master: bool) -> Option<DisplayCode> {
         self.codes.tables[usize::from(!master)]
     }
@@ -918,6 +929,16 @@ impl Sequences for RowLetters<'_> {
     // A row of a Seq-align file shows no masks (`masks`), so `fill_loc_list` asks no relation.
     fn rows_match(&self, a: SeqKey, b: SeqKey) -> bool {
         a == b
+    }
+}
+
+impl RowLetters<'_> {
+    /// The row's sequence of `seq`.
+    fn row(&self, seq: SeqKey) -> &RowSequence<'_> {
+        match seq {
+            SeqKey::Query => &self.query,
+            SeqKey::Subject(_) => &self.subject,
+        }
     }
 }
 

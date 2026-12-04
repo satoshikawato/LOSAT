@@ -935,6 +935,9 @@ pub(crate) fn make_index(
     let mut stop_chunk: SeqNum = 0;
     while i < *stop {
         let sd = input.next();
+        for line in input.take_cerr() {
+            cerr(&line);
+        }
         for line in input.take_warnings() {
             if !post(&line) {
                 return Err(Stop::ClosedPipe);

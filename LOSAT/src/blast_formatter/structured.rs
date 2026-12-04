@@ -18,7 +18,8 @@ use std::sync::Arc;
 use anyhow::Result;
 
 use super::archive::{
-    check_queries, invalid_archive, post_line, prune_seqalign, psi_round, stop_error, Output,
+    cerr_line, check_queries, invalid_archive, post_line, prune_seqalign, psi_round, stop_error,
+    Output,
 };
 use super::formatter_options::FormatterOptions;
 use super::pairwise::{pairwise_covered, subject_range};
@@ -261,6 +262,9 @@ struct DocHead {
     db_num: i64,
     db_len: i64,
     db_len_overflow: bool,
+    /// `XmlRun::db_lines`: what NCBI's report data reads of the database's names again for each
+    /// query writes to the diagnostics (`PairwiseDatabase::reopen_cerr`).
+    db_lines: Vec<Vec<u8>>,
     choice: FormatChoice,
     hitlist: u32,
     believe: bool,
@@ -296,6 +300,7 @@ impl DocHead {
             db_num: self.db_num,
             db_len: self.db_len,
             db_len_overflow: self.db_len_overflow,
+            db_lines: &self.db_lines,
             positives: self.positives.as_ref(),
         }
     }
@@ -383,6 +388,9 @@ pub(super) struct ObjectArgs<'a> {
     pub(super) options: &'a BuiltOptions,
     pub(super) database: Option<&'a SeqDb>,
     pub(super) taxdb: &'a TaxdbRun,
+    /// What the archive's earlier objects left in NCBI's database loaders
+    /// (`tabular::ObjectInputs::loaders`).
+    pub(super) loaders: &'a super::tabular::LoaderRun,
     pub(super) iteration: std::result::Result<Option<u32>, ()>,
     /// The run's index of outfmt 7's subjects (`tabular::ObjectInputs::subject_index`), which the
     /// scope's inputs carry.
@@ -493,7 +501,8 @@ impl Document {
         let xml2_kind = Xml2Kind::of(report_format);
         let reference = xml_reference(program, xml2_kind.is_some());
 
-        let (db_name, db_num, db_len, db_len_overflow, database_key) = match args.database {
+        let (db_name, db_num, db_len, db_len_overflow, db_lines, database_key) = match args.database
+        {
             Some((name, protein, db)) => {
                 let info = pairwise_database(db);
                 (
@@ -501,10 +510,11 @@ impl Document {
                     info.num_sequences,
                     info.total_letters,
                     info.total_letters_overflow,
+                    info.reopen_cerr,
                     Some((name.to_vec(), protein)),
                 )
             }
-            None => (Vec::new(), 0, 0, false, None),
+            None => (Vec::new(), 0, 0, false, Vec::new(), None),
         };
         let matrix_name = args
             .formatter
@@ -536,6 +546,12 @@ impl Document {
                     query_gencode: None,
                     db_gencode: None,
                     program_type: xml2_program_type,
+                    // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:398-415
+                    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1425-1427
+                    // blast_formatter's queries stay in its scope: its loop resets no scope, and
+                    // `PrintOneResultSet` resets it only for a remote search (`-rid`, or a
+                    // database read from NCBI's servers).
+                    query_dropped: false,
                 };
                 let out_opt = (!args.out_path.as_os_str().is_empty()
                     && args.out_path.as_os_str() != "-")
@@ -560,6 +576,7 @@ impl Document {
             db_num,
             db_len,
             db_len_overflow,
+            db_lines,
             choice: args.choice.clone(),
             hitlist: args.hitlist,
             believe: args.believe,
@@ -679,6 +696,7 @@ impl Document {
             hitlist: self.head.hitlist,
             database: args.database.map(|db| (self.head.db_name.as_slice(), db)),
             taxdb: args.taxdb,
+            loaders: args.loaders,
             iteration: args.iteration,
             subject_index: args.subject_index,
         };
@@ -776,6 +794,23 @@ impl Document {
         if prefetches && !prefetched {
             post_line(output, diag, &prefetch_warning_of(None));
         }
+        // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:658-690
+        // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:455-456
+        // The prefetch's first look-up of a subject by its Seq-id builds the OID list of a
+        // database whose constructor did not (`tabular`'s rule): its lines after the prolog
+        // (15 and 16: the document's head) and before outfmt 5's header; where the prefetch does
+        // not run, the first `Hit`'s load of its subject builds it (`first_load` below; review
+        // R-O4-1f H3 of line RG-F3, rows `aff_g4n_5`, `aff_g4n_15`, `aff_g4n_16`, `aff_g4n_5pf`).
+        let mut first_load = match inputs.database {
+            Some((_, db)) if prefetched => {
+                for line in db.take_cerr() {
+                    cerr_line(output, diag, &line);
+                }
+                None
+            }
+            Some((_, db)) => Some(db),
+            None => None,
+        };
         post_line(output, diag, &load_texts);
 
         // `GetPsiNumberOfIterations` check per object (matches `blast_formatter.cpp:458-462`).
@@ -945,6 +980,22 @@ impl Document {
                     )?;
                     let names = thrown_names.as_ref().unwrap_or(&subject_names[*src_idx]);
                     let pos = sink.position();
+                    // The lines of the OID list's build at the object's first load of a subject
+                    // (`first_load`), before the texts of that load.
+                    if let Some(db) = first_load.filter(|_| !conflicted) {
+                        first_load = None;
+                        let lines = db.take_cerr().concat();
+                        if !lines.is_empty() {
+                            hit_posts.document(DocumentPosts {
+                                posts: vec![crate::report::blast_xml::writer::DocumentPost {
+                                    at: pos,
+                                    text: lines,
+                                    cerr: true,
+                                }],
+                                ..Default::default()
+                            });
+                        }
+                    }
                     if is_xml2 {
                         let mut note_buf = Vec::new();
                         tax_printer.at_names(names, &mut note_buf)?;
@@ -953,6 +1004,7 @@ impl Document {
                                 posts: vec![crate::report::blast_xml::writer::DocumentPost {
                                     at: pos,
                                     text: note_buf,
+                                    cerr: false,
                                 }],
                                 ..Default::default()
                             });
@@ -1228,6 +1280,7 @@ fn flush_held_iters(
                         posts: vec![crate::report::blast_xml::writer::DocumentPost {
                             at: pos,
                             text: h.tax_note.clone(),
+                            cerr: false,
                         }],
                         ..Default::default()
                     });
@@ -1575,8 +1628,9 @@ impl<'r> HspMaker<'_, '_, 'r> {
             ds.first_minus,
         );
         let aln = AlnMap::new_in(&denseg, &mut self.map_bufs).map_err(refused)?;
+        let query = (q_idx, &self.scope.queries[q_idx]);
         self.letters
-            .read_rows(&aln, self.scope, q_idx, source, &mut self.made)
+            .read_rows(&aln, self.scope, query, source, &mut self.made)
             .map_err(letter_failure)?;
         let span = subject_range(&ds);
         let plus = crate::report::query_anchored::pair_plus(ds.strands, ds.first_minus);
@@ -1589,7 +1643,7 @@ impl<'r> HspMaker<'_, '_, 'r> {
                 self.scope,
                 self.inputs,
                 source,
-                q_idx,
+                query,
             )
             .map_err(letter_failure)?;
         let scores = HspScores {

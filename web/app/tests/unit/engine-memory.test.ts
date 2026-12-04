@@ -13,7 +13,7 @@ import { instantiateSerial } from 'losat';
 import { OUTPUT_FORMATS } from 'losat/domain';
 import { findReactors } from '../../build/reactors';
 import { MemoryKeeper } from '../../../packages/losat/src/infra/engine-worker/memory-keeper';
-import type { KeeperGrown } from '../../../packages/losat/src/infra/engine-worker/protocol';
+import { EngineSignals, SIGNAL_BYTES } from '../../../packages/losat/src/infra/engine-worker/signals';
 import { ReactorAbi, ROLE_QUERY, ROLE_SUBJECT, type AbiExports } from '../../../packages/losat/src/infra/reactor/abi';
 import {
   candidateMaximums,
@@ -209,15 +209,12 @@ describe('endWaits', () => {
   });
 });
 
-// Line WQA's sweep, D8 (2026-11-20): the keeper opened a BroadcastChannel, which Firefox refuses with SecurityError where
-// the site's data is blocked; it listens on its link now (link.ts). The browser here refuses BroadcastChannel.
 describe('MemoryKeeper', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });
 
-  /** The keeper's link: the keeper's end, and the main thread's, which answers the hello as the Gateway does (answerLink). */
-  function keeperLink(): { readonly port: MessagePort; readonly gateway: MessagePort; readonly received: unknown[] } {
+  function keeperSignals() {
     vi.stubGlobal(
       'BroadcastChannel',
       class {
@@ -226,51 +223,42 @@ describe('MemoryKeeper', () => {
         }
       },
     );
-    const channel = new MessageChannel();
-    const received: unknown[] = [];
-    channel.port2.onmessage = (event: MessageEvent<{ type?: string }>) => {
-      if (event.data?.type === 'hello') channel.port2.postMessage({ type: 'hello' });
-      else received.push(event.data);
-    };
-    return { port: channel.port1, gateway: channel.port2, received };
+    const buffer = new SharedArrayBuffer(SIGNAL_BYTES);
+    const signals = new EngineSignals(buffer);
+    const host = signals.nextHost();
+    return { buffer, signals, host };
   }
 
-  async function grown(received: unknown[]): Promise<void> {
-    for (let i = 0; i < 1000 && received.length === 0; i++) await new Promise((resolve) => setTimeout(resolve, 1));
-    expect(received).toEqual<KeeperGrown[]>([{ type: 'grown' }]);
-  }
-
-  it('is ready once its link carried messages both ways, then grows the memory to its maximum when asked there, and answers there', async () => {
+  it('grows the memory to its maximum when asked on the shared buffer, and answers there', async () => {
     const keeper = new MemoryKeeper();
     const memory = new WebAssembly.Memory({ initial: 1, maximum: 6, shared: true });
-    const { port, gateway, received } = keeperLink();
+    const { buffer, signals, host } = keeperSignals();
     try {
-      // The answer to its hello came back: the link carries messages also while the Engine worker runs synchronously.
-      expect(await keeper.receive({ type: 'keep', memory, maximumPages: 6, port })).toEqual({ type: 'ready' });
-      gateway.postMessage({ type: 'grow' });
-      await grown(received);
+      expect(keeper.receive({ type: 'keep', memory, maximumPages: 6, signals: buffer, host })).toEqual({ type: 'ready' });
+      expect(await signals.grow()).toBe(true);
       expect(memory.buffer.byteLength).toBe(6 * PAGE);
       // and ended the waits of the memory's threads (endWaits).
       expect(Atomics.load(new Int32Array(memory.buffer), WAITS_ENDING_ADDRESS / 4)).toBe(1);
     } finally {
-      gateway.close();
-      keeper.close();
+      signals.close();
     }
   });
 
-  it('is not ready while no answer to its hello came', async () => {
+  it('ignores a grow request once a newer host has taken over', async () => {
     const keeper = new MemoryKeeper();
     const memory = new WebAssembly.Memory({ initial: 1, maximum: 6, shared: true });
-    const channel = new MessageChannel();
-    let ready = false;
-    void keeper.receive({ type: 'keep', memory, maximumPages: 6, port: channel.port1 }).then(() => (ready = true));
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(ready).toBe(false);
-    channel.port2.postMessage({ type: 'hello' });
-    for (let i = 0; i < 1000 && !ready; i++) await new Promise((resolve) => setTimeout(resolve, 1));
-    expect(ready).toBe(true);
-    channel.port2.close();
-    keeper.close();
+    const { buffer, signals, host } = keeperSignals();
+    try {
+      expect(keeper.receive({ type: 'keep', memory, maximumPages: 6, signals: buffer, host })).toEqual({ type: 'ready' });
+      signals.nextHost();
+      const growPromise = signals.grow();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(memory.buffer.byteLength).toBe(1 * PAGE);
+      signals.close();
+      expect(await growPromise).toBe(false);
+    } finally {
+      signals.close();
+    }
   });
 
   it('answers also when the grow throws: the Gateway ends the runtime only on the answer', async () => {
@@ -280,14 +268,12 @@ describe('MemoryKeeper', () => {
         throw new Error('not readable');
       },
     } as unknown as WebAssembly.Memory;
-    const { port, gateway, received } = keeperLink();
+    const { buffer, signals, host } = keeperSignals();
     try {
-      await keeper.receive({ type: 'keep', memory: broken, maximumPages: 6, port });
-      gateway.postMessage({ type: 'grow' });
-      await grown(received);
+      keeper.receive({ type: 'keep', memory: broken, maximumPages: 6, signals: buffer, host });
+      expect(await signals.grow()).toBe(true);
     } finally {
-      gateway.close();
-      keeper.close();
+      signals.close();
     }
   });
 });

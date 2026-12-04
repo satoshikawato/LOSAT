@@ -1,0 +1,65 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: User specified sequence set.
+           2 sequences; 800 total letters
+
+
+
+Query= query one
+
+Length=300
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AB000011.1 subject one                                                555     2e-162
+s2 subject two                                                        514     3e-150
+
+
+
+q1          1    AGTGGTGGACGCTTATGAGTTTTGTGATAGACCACGGGTCAATGAGACAAAGTCGAGACA  60
+AB000011.1  21   ............................................................  80
+s2          22    .......................................C...................  80
+
+q1          61   AGACCATTGTGGTAAAAGTTCGCAGTTGGGTATTGTCCGAGCAATCCGCTATCCTTAAGT  120
+AB000011.1  81   ............................................................  140
+s2          81   ....................A.......................................  140
+
+q1          121  AGACACGGTCTCGTGCCCACCATATACTGTTATGAGACATTGGATTTGCCAGCAATGTTA  180
+AB000011.1  141  ............................................................  200
+s2          141  C.......................................A...................  200
+
+q1          181  AGCGCCGCCATTTCTAGAGATTTAGGTTGGAGGTGGTGGTCGACGACTGTGGTTAGTCGT  240
+AB000011.1  201  ............................................................  260
+s2          201  ....................A.......................................  260
+
+q1          241  GGCGCTGGCACCCAATTGGCGTTGTTCACTCCCTAAACGCGGAAACAGATCTCCTCACAC  300
+AB000011.1  261  ............................................................  320
+s2          261  A.......................................A...................  320
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 224842
+
+
+  Database: User specified sequence set.
+    Posted date:  Unknown
+  Number of letters in database: 800
+  Number of sequences in database:  2
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

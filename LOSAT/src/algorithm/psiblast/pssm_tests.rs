@@ -35,6 +35,7 @@ fn options(save_last: bool, save_each: bool, ascii: Option<&str>) -> PsiblastPss
         rounds: None,
         run_files: Default::default(),
         phi_pattern: None,
+        phi_pattern_bytes: None,
     }
 }
 
@@ -503,26 +504,33 @@ fn a_block_of_a_lambda_below_zero_or_not_a_number_is_left_out_of_the_footer() {
     let all = PssmAncillary {
         ungapped: BLOSUM62_11_1,
         gapped: BLOSUM62_11_1,
-        psi_ungapped: BLOSUM62_11_1,
-        psi_gapped: BLOSUM62_11_1,
+        psi_ungapped: Some(BLOSUM62_11_1),
+        psi_gapped: Some(BLOSUM62_11_1),
     };
     assert_eq!(labels(all).len(), 4);
+    // After PHI-BLAST's round 1 (item PS8b): no PSI blocks.
+    let phi = PssmAncillary {
+        psi_ungapped: None,
+        psi_gapped: None,
+        ..all
+    };
+    assert_eq!(labels(phi), ["Standard Ungapped", "Standard Gapped"]);
     for lambda in [f64::NEG_INFINITY, f64::NAN, -1.0] {
         let gapped_out = PssmAncillary {
             gapped: block(lambda),
-            psi_gapped: block(lambda),
+            psi_gapped: Some(block(lambda)),
             ..all
         };
         assert_eq!(labels(gapped_out), ["Standard Ungapped", "PSI Ungapped"]);
         let ungapped_out = PssmAncillary {
             ungapped: block(lambda),
-            psi_ungapped: block(lambda),
+            psi_ungapped: Some(block(lambda)),
             ..all
         };
         assert_eq!(labels(ungapped_out), ["Standard Gapped", "PSI Gapped"]);
     }
     let infinite = PssmAncillary {
-        psi_gapped: block(f64::INFINITY),
+        psi_gapped: Some(block(f64::INFINITY)),
         ..all
     };
     assert_eq!(labels(infinite).len(), 4);
@@ -611,12 +619,12 @@ const ANCILLARY: PssmAncillary = PssmAncillary {
         h: 0.4,
     },
     gapped: BLOSUM62_11_1,
-    psi_ungapped: KarlinBlk {
+    psi_ungapped: Some(KarlinBlk {
         lambda: 0.31998,
         k: 0.13697,
         h: 0.4,
-    },
-    psi_gapped: BLOSUM62_11_1,
+    }),
+    psi_gapped: Some(BLOSUM62_11_1),
 };
 
 const SCORING: PssmScoring<'static> = PssmScoring {
@@ -1138,6 +1146,42 @@ fn a_long_target_name_is_staged_and_a_too_long_one_refused() {
     assert_eq!(names(&dir), ["L".repeat(245)]);
 }
 
+// Line WQA D34 review r1 (M1): a name that ends in a directory by its form is refused at its query
+// with the error of the open that NCBI makes of it (as the rounds' files and LOSAT Web give it):
+// not staged in the folder that `std::path::Path` reads (`nosuch/` as `nosuch` in `.`) and refused
+// after the reports, nor refused with words of LOSAT's own (`nodir/..`); nothing is made.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_name_that_ends_in_a_directory_is_refused_with_its_open_error() {
+    let dir = scratch("dirname");
+    std::fs::write(dir.join("in.fa"), b">q\nM\n").unwrap();
+    for (name, reason) in [
+        ("nosuch/", "Is a directory (os error 21)"),
+        ("nosuch//", "Is a directory (os error 21)"),
+        ("in.fa/", "Is a directory (os error 21)"),
+        ("nodir/.", "No such file or directory (os error 2)"),
+        ("nodir/..", "No such file or directory (os error 2)"),
+        ("nodir/x/", "No such file or directory (os error 2)"),
+        ("in.fa/..", "Not a directory (os error 20)"),
+        (".", "Is a directory (os error 21)"),
+        ("..", "Is a directory (os error 21)"),
+    ] {
+        let path = dir.join(name);
+        let mut files = PssmFiles::new(&asn_request(&path, false));
+        let error = files.add(Some(b"pssm\n"), None).unwrap_err().to_string();
+        assert_eq!(
+            error,
+            format!(
+                "a -out_pssm file that cannot be written ({}: {reason}), where NCBI BLAST+'s psiblast stops after the query's report with a serial-stream write error, is not supported by LOSAT's PSIBLAST",
+                path.display()
+            ),
+            "{name}"
+        );
+        drop(files);
+        assert_eq!(names(&dir), ["in.fa"], "{name}");
+    }
+}
+
 // The re-review of PS3 (RS2): an existing file that opens for writing in a directory that takes no
 // new file is written in place after the reports, as NCBI's version 0 (which cannot remove its
 // name) and numbered files are (NCBI 2.17.0 `rodir`); nothing changes before the commit.
@@ -1375,6 +1419,80 @@ fn a_pssm_title_outside_the_visible_range_is_written_with_ncbis_posts() {
     .into_bytes();
     want.extend_from_slice(b"t\xe9tle\n");
     assert_eq!(file_posts("psiblast", &replaced).text(), want);
+}
+
+/// A `-out_pssm` name that LOSAT Web cannot open fails with the words of the native CLI's open
+/// (`No such file or directory (os error 2)`), in the staging of a search's PSSM and in the
+/// rounds' files, as it does for `-out_pssm sub/x.asn` run natively (line WQA D34, 2026-11-28).
+#[test]
+fn a_receiver_names_the_system_error_of_an_unopenable_pssm_file() {
+    use crate::algorithm::psiblast::rounds::RoundFiles;
+    use crate::report::run_files::{FileReceiver, RunFiles};
+    use std::sync::Arc;
+
+    struct Nothing(Vec<Vec<u8>>);
+
+    impl FileReceiver for Nothing {
+        fn receive(&self, _name: &[u8], _bytes: &[u8]) -> std::io::Result<()> {
+            Ok(())
+        }
+
+        fn registered_files(&self) -> &[Vec<u8>] {
+            &self.0
+        }
+    }
+
+    let run_files = RunFiles::receiver(Arc::new(Nothing(vec![b"in.fa".to_vec()])));
+    let request = |name: &str| PssmRequest {
+        asn_path: Some(std::path::PathBuf::from(name)),
+        ascii_path: None,
+        save_each: false,
+        pseudocount: 0,
+        versions: Default::default(),
+        run_files: run_files.clone(),
+    };
+    let cannot = |name: &str, reason: &str| {
+        format!(
+            "a -out_pssm file that cannot be written ({name}: {reason}), where NCBI BLAST+'s psiblast stops after the query's report with a serial-stream write error, is not supported by LOSAT's PSIBLAST"
+        )
+    };
+    for (name, reason) in [
+        ("sub/x.asn", "No such file or directory (os error 2)"),
+        (
+            "nodir/deeper/x.asn",
+            "No such file or directory (os error 2)",
+        ),
+        ("<b>bold</b>.asn", "No such file or directory (os error 2)"),
+        ("in.fa/x.asn", "Not a directory (os error 20)"),
+        ("sub/", "Is a directory (os error 21)"),
+        ("..", "Is a directory (os error 21)"),
+        ("/root/../x.asn", "Permission denied (os error 13)"),
+        ("/dev/full", "No space left on device (os error 28)"),
+        // Line WQA D34 review r1: L1, L2, L3.
+        ("/home/x.asn", "Permission denied (os error 13)"),
+        ("/root/x/", "Permission denied (os error 13)"),
+        ("/dev/fd/3", "No such file or directory (os error 2)"),
+        ("/proc/x.asn", "No such file or directory (os error 2)"),
+    ] {
+        let mut files = PssmFiles::new(&request(name));
+        let error = files.add(Some(b"asn"), None).unwrap_err();
+        assert_eq!(error.to_string(), cannot(name, reason), "{name}");
+        let mut rounds = RoundFiles::new(&request(name), None, "psiblast");
+        let error = rounds.write(Some(b"asn"), None).unwrap_err();
+        assert!(
+            error.to_string().starts_with(&format!(
+                "a -out_pssm file that cannot be written ({name}: {reason}), where NCBI BLAST+'s psiblast stops with"
+            )),
+            "{name}: {error}"
+        );
+    }
+    // A deltablast run's rounds name deltablast, with the words of its native refusal
+    // (`rounds::unwritable`, one text for both).
+    let mut rounds = RoundFiles::new(&request("sub/x.asn"), None, "deltablast");
+    assert_eq!(
+        rounds.write(Some(b"asn"), None).unwrap_err().to_string(),
+        "a -out_pssm file that cannot be written (sub/x.asn: No such file or directory (os error 2)) is not supported by LOSAT's DELTABLAST"
+    );
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:598-602

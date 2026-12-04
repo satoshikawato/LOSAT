@@ -133,17 +133,29 @@ impl BatchRecord for FastaRecord {
                 // The letter before the interval is the only one outside it that a split query's
                 // chunks read (`split::x_chunk_masks`); a record keeps its whole letters for it.
                 let keep_whole = settings.keep_whole || self.lower_case_before(from);
+                let cut_mark = (!keep_whole && !settings.skip_cut_mark)
+                    .then(|| self.uncut_query_mark())
+                    .flatten();
                 self.keep_around(from, to + 1, settings.around);
+                self.note_cut_mark(cut_mark);
                 self.cut_in_place(from, to + 1, keep_whole);
                 batch.push(self);
             }
             Some(RecordInterval::Empty) => {
+                let cut_mark = (!settings.keep_whole && !settings.skip_cut_mark)
+                    .then(|| self.uncut_query_mark())
+                    .flatten();
+                self.note_cut_mark(cut_mark);
                 self.cut_in_place(length, length, settings.keep_whole);
                 batch.push(self);
             }
             Some(RecordInterval::PastEnd) => {
                 if settings.keep_skipped {
-                    skipped.push(SkippedRecord::of(&self, batch.len()));
+                    skipped.push(SkippedRecord::of(
+                        &self,
+                        batch.len(),
+                        !settings.skip_cut_mark,
+                    ));
                 }
             }
         }
@@ -196,22 +208,35 @@ impl QueryStreamSettings {
             // (`input::scope_records`).
             keep_skipped: self.parse_deflines,
             batch_count: self.batch_count.clone(),
+            has_id_scope: self.id_scope.is_some(),
         }
     }
 
     /// A stream of the query file for a read before the search: its ids go to a copy of the
     /// search's (`IdScope::copy`), so that it stops at the record the search refuses (a query
     /// with the id of a subject) and the search reads its records into its ids as before.
+    #[cfg(test)]
     pub(crate) fn stream_before_search(
         &self,
         file: impl Into<crate::blastinput::input_files::InputFile>,
     ) -> QueryStream<crate::blastinput::input_files::InputFile> {
+        let scope = self
+            .id_scope
+            .as_deref()
+            .map(|scope| std::sync::Arc::new(scope.copy()));
+        self.stream_before_search_with_id_scope(file, scope)
+    }
+
+    /// `stream_before_search` using an explicit `id_scope` copy so `prescan_queries` can share
+    /// the same copy between the reader and `QueryScopes`.
+    pub(crate) fn stream_before_search_with_id_scope(
+        &self,
+        file: impl Into<crate::blastinput::input_files::InputFile>,
+        id_scope: Option<std::sync::Arc<crate::seqid::id_scope::IdScope>>,
+    ) -> QueryStream<crate::blastinput::input_files::InputFile> {
         let mut stream = self.stream(file, false);
-        stream.source.set_id_scope(
-            self.id_scope
-                .as_deref()
-                .map(|scope| std::sync::Arc::new(scope.copy())),
-        );
+        stream.has_id_scope = id_scope.is_some();
+        stream.source.set_id_scope(id_scope);
         stream
     }
 }
@@ -234,6 +259,8 @@ pub(crate) struct QueryStream<R: Read> {
     /// Under `-parse_deflines`, NCBI's count of the records into the reader batches
     /// (`BatchCount`); `None` counts each record by its own letters.
     batch_count: Option<BatchCount>,
+    /// Whether an `IdScope` is attached to `source` (already marks uncut records).
+    has_id_scope: bool,
 }
 
 impl<R: Read + Seek> QueryStream<R> {
@@ -315,6 +342,7 @@ impl<R: Read> QueryStream<R> {
             batch_size,
             count: self.batch_count.take(),
             blank_batch: true,
+            skip_cut_mark: self.has_id_scope,
         }
     }
 }
@@ -364,6 +392,7 @@ pub(crate) fn read_web_queries(
         batch_size,
         count: None,
         blank_batch: false,
+        skip_cut_mark: false,
     };
     read_source_batches(
         &mut source,

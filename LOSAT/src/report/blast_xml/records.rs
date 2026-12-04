@@ -9,6 +9,7 @@ use super::matrix::FormattingMatrix;
 use super::subjects::SubjectNames;
 
 /// What a whole search contributes to every document (`BlastOutput` and `Parameters`).
+#[derive(Clone, Copy)]
 pub struct XmlRun<'a> {
     /// `BlastOutput_program`: `Blast_ProgramNameFromType` (`blastn`, `blastp`, ...).
     pub program: &'static str,
@@ -37,7 +38,10 @@ pub struct XmlRun<'a> {
     pub reward_penalty: Option<(i32, i32)>,
     /// `Parameters_filter` (`filter::filter_string`).
     pub filter: &'a [u8],
-    /// `Parameters_pattern` (`GetPHIPattern`, PHI-BLAST); `None` for other programs.
+    /// `Parameters_pattern` (`GetPHIPattern`, PHI-BLAST): psiblast's `-phi_pattern` as read from
+    /// its file (NCBI's options keep the text before the compiler upper-cases it,
+    /// `PhiPattern::as_read`), or `blast_formatter`'s from a PHI-BLAST archive's options; `None`
+    /// for other programs.
     pub pattern: Option<&'a [u8]>,
     /// `Statistics_db-num` and `Statistics_db-len`: the database's sequences and letters (the
     /// sums over the names of the `-db` list, `PairwiseDatabase`); 0 and 0 for `-subject`. The
@@ -49,6 +53,11 @@ pub struct XmlRun<'a> {
     /// Whether the sum of `db_len` passes NCBI's `Int8` (`PairwiseDatabase::total_letters_overflow`),
     /// which LOSAT refuses when it writes a document (`XmlRun::check_sums`).
     pub db_len_overflow: bool,
+    /// The lines that each query's report data writes to the diagnostics before the query's report
+    /// (`PairwiseDatabase::reopen_cerr` of the database whose counts these are; empty for
+    /// `-subject`): NCBI's `CCmdLineBlastXMLReportData` reads the database's names again for each
+    /// query (`BlastXmlWriter::query`).
+    pub db_lines: &'a [Vec<u8>],
     /// The positives table of the recount; `None` for BLASTN (NCBI passes no matrix for a
     /// nucleotide search).
     pub positives: Option<&'a FormattingMatrix>,

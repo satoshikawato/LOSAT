@@ -25,7 +25,7 @@ const HELP: &str = include_str!("help.txt");
 /// segmasker as NCBI's application runs it (`ncbi_app`): LOSAT's version where NCBI's states its
 /// own (`ncbi_version::print`), the arguments of its XML (`ncbi_xmlhelp/segmasker.xml`) and no
 /// prefix on its diagnostics.
-static TOOL: Tool = Tool {
+pub(crate) static TOOL: Tool = Tool {
     program: "segmasker",
     refusal_name: PROGRAM,
     help: HELP,
@@ -95,8 +95,8 @@ pub(crate) fn check_in(
 // opens for reading, so a write name equal to a missing input is refused instead of diverging
 // from the command line, which makes the file and then reads it (line WQA D19; line NP WW4c).
 /// The input file names that a `segmasker` run with `words` opens for reading: `(for_logfile,
-/// for_out)` (`log_inputs::masker_read_parts`: `-in`, or the files that `seqdb` looks up for the
-/// database of `-infmt blastdb`).
+/// for_out)` (`log_inputs::masker_read_parts`: `-in`, or the files that reading the database of
+/// `-infmt blastdb` checks or opens, `log_inputs::tool_read_files`).
 pub(crate) fn read_files<S: AsRef<OsStr> + Clone>(words: &[S]) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
     crate::report::log_inputs::tool_read_files(
         TOOL.program,

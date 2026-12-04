@@ -1,0 +1,3 @@
+nq	Query_2	0.0
+nq	Query_1	0.0
+nq	other3	0.0

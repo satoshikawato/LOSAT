@@ -150,25 +150,76 @@ pub(super) fn has_post_read(ty: u16) -> bool {
 }
 
 /// The hook of the type `ty` after its value was read (not after a skip), its posts given to
-/// `posts`: a type without one (`has_post_read`) gives the value back.
-pub(super) fn post_read(ty: u16, value: Value, posts: &mut dyn PostSink) -> R<Value> {
+/// `posts`: a type without one (`has_post_read`) gives the value back. When `track_autodef` is
+/// set, `Seq-descr` also records in `saw_autodef` whether any `User-object` descriptor names
+/// `AutodefOptions` (case-insensitive) while the descriptor list is still hot in cache.
+pub(super) fn post_read(
+    ty: u16,
+    value: Value,
+    posts: &mut dyn PostSink,
+    track_autodef: bool,
+    saw_autodef: &mut bool,
+) -> R<Value> {
     match ty {
-        named::SEQ_DESCR => seq_descr_post_read(value),
+        named::SEQ_DESCR => seq_descr_post_read(value, track_autodef, saw_autodef),
         named::VARIATION_REF => Ok(variation_ref_post_read(value, posts)),
         _ => Ok(value),
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objects/general/User_object.cpp:625-644
+#[cold]
+#[inline(never)]
+fn find_user_object_type(members: &[(u16, Value)]) -> Option<&Value> {
+    members
+        .iter()
+        .find(|(pos, _)| *pos == member::user_object::TYPE.at)
+        .map(|(_, v)| v)
+}
+
 // NCBI reference (598d8ae6): c++/src/objects/seq/Seq_descr.cpp:62-68
+// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3974-3991
+// NCBI reference (598d8ae6): c++/src/objects/general/User_object.cpp:625-644
 // (`OBJECTS_SEQ_DESCR_ALLOW_EMPTY` is false unless NCBI's environment or configuration file sets
 // it, which LOSAT does not read; NCBI 2.17.0 gives the error with the variable set too, c23 of
 // SURVEY_D3.)
-fn seq_descr_post_read(value: Value) -> R<Value> {
+fn seq_descr_post_read(value: Value, track_autodef: bool, saw_autodef: &mut bool) -> R<Value> {
     match &value {
         Value::List(items) if items.is_empty() => Err(Fail::serial(NcbiException::new(
             SEQ_DESCR_POST_READ,
             "empty Seq-descr is not allowed",
         ))),
+        Value::List(items) if track_autodef && !*saw_autodef => {
+            const USER: u16 = member::seqdesc::USER.at;
+            const TYPE: u16 = member::user_object::TYPE.at;
+            const STR: u16 = member::object_id::STR.at;
+            for desc in items {
+                let Value::Choice(c, inner) = desc else {
+                    continue;
+                };
+                if *c != USER {
+                    continue;
+                }
+                let Value::Sequence(members) = inner.as_ref() else {
+                    continue;
+                };
+                let ty = match members.first() {
+                    Some((pos, v)) if *pos == TYPE => Some(v),
+                    _ => find_user_object_type(members),
+                };
+                if let Some(Value::Choice(oc, ov)) = ty {
+                    if *oc == STR {
+                        if let Value::Str(bytes) = ov.as_ref() {
+                            if bytes.len() == 14 && bytes.eq_ignore_ascii_case(b"AutodefOptions") {
+                                *saw_autodef = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            Ok(value)
+        }
         _ => Ok(value),
     }
 }

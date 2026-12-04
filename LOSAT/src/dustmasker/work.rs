@@ -99,6 +99,11 @@ pub(super) fn unsupported(what: &str) -> String {
 /// `CMaskReader::GetNextSequence` of a source of sequences.
 pub(super) trait SequenceSource {
     fn next_record(&mut self) -> Result<Option<Record>, Failure>;
+    /// The lines that the source's database reader wrote to `cerr` and that were not written yet
+    /// (`MaskBdbReader::take_cerr`); none for FASTA.
+    fn take_cerr(&self) -> Vec<Vec<u8>> {
+        Vec::new()
+    }
 }
 
 /// What the application posts and returns for a failure: the diagnostic lines and the exit
@@ -219,10 +224,16 @@ fn masks_of_input(
     out: &mut OutputFile<'_>,
     diag: &mut Diag,
 ) -> Result<(), Failure> {
+    diag.cerr_lines(source.take_cerr());
     let level = options.level as u32;
     let window = options.window as u32;
     let linker = options.linker as u32;
-    while let Some(record) = source.next_record()? {
+    loop {
+        let next = source.next_record();
+        diag.cerr_lines(source.take_cerr());
+        let Some(record) = next? else {
+            break;
+        };
         post_read_texts::<Failure>(&record.texts, diag)?;
         if record.iupac.is_empty() {
             continue;
@@ -302,6 +313,10 @@ fn database_failure(error: BdbError) -> Failure {
 }
 
 impl SequenceSource for DatabaseSource {
+    fn take_cerr(&self) -> Vec<Vec<u8>> {
+        self.reader.take_cerr()
+    }
+
     fn next_record(&mut self) -> Result<Option<Record>, Failure> {
         let record = self.reader.next_record().map_err(database_failure)?;
         // NCBI reference (598d8ae6): c++/src/app/dustmasker/dust_mask_app.cpp:292-296

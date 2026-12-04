@@ -52,6 +52,7 @@ fn cutter_count_wraps_at_two_to_the_32_letters_as_ncbis_tseqpos() {
         batch_size: 10,
         count: None,
         blank_batch: true,
+        skip_cut_mark: false,
     };
     let mut cutter = BatchCutter::new(settings);
     // 5 letters, then 2^32 - 3: the count wraps to 2, below the size.

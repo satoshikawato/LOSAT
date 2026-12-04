@@ -81,8 +81,10 @@ impl FastaStore {
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:260-266
 // Catch standard exceptions and report their message through `LOG_POST`.
 // Preserve the Rust engine context and its underlying cause across the ABI.
+// NCBI's texts that name NCBI's C++ Toolkit leave in LOSAT's words
+// (`wording::internal_names_text`, PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 12).
 fn engine_error(err: anyhow::Error) -> String {
-    format!("{err:#}")
+    crate::wording::internal_names_text(&format!("{err:#}")).into_owned()
 }
 
 fn set_result(bytes: Vec<u8>) {
@@ -584,6 +586,7 @@ fn parse_blastp_args(
         app: blastp::args::BlastpApp::Blastp,
         taxdb_setting: None,
         matrix_search: None,
+        db_handler_writes: Default::default(),
         inclusion_ethresh: None,
         gap_trigger: None,
         sum_stats: false,

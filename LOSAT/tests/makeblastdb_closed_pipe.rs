@@ -549,6 +549,12 @@ fn a_post_on_a_closed_standard_error_ends_the_build_where_ncbis_ends() {
             .env("LOSAT_BLASTX_WORKER_LOG", "/dev/null")
             .stdout(Stdio::piped())
             .stderr(closed_pipe());
+        // An instrumented build (cargo llvm-cov, the nightly coverage jobs) writes its profile where
+        // this names it; without it the profile is a `default_*.profraw` in `dir`, a file the run
+        // would seem to have made.
+        if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
+            command.env("LLVM_PROFILE_FILE", profile);
+        }
         if matches!(row.setting, Setting::Ncbirc | Setting::NcbircReport) {
             std::fs::write(dir.join(".ncbirc"), "[BLAST]\nBLASTDB=db\ngarbage\n").unwrap();
         }

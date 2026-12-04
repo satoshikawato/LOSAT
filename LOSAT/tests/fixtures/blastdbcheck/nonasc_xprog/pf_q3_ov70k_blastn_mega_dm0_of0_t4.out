@@ -1,0 +1,67 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: s.fna
+           1 sequences; 70,000 total letters
+
+
+
+Query= qn
+
+Length=240
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+s1 probe                                                              440     4e-126
+
+
+>s1 probe
+Length=70000
+
+ Score = 440 bits (238),  Expect = 4e-126
+ Identities = 239/240 (99%), Gaps = 0/240 (0%)
+ Strand=Plus/Plus
+
+Query  1     GAAGCCTGGTCGCTGCCAACAAACTATTCACCAGGTAGCTAGATGACCTTATCATGGCCA  60
+             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  875   GAAGCCTGGTCGCTGCCAACAAACTATTCACCAGGTAGCTAGATGACCTTATCATGGCCA  934
+
+Query  61    ATGAAATGGCTGTATCATTTTTGCGAAGATCAGAACCGTCCGGGCATTTGGACCTCTGTG  120
+             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  935   ATGAAATGGCTGTATCATTTTTGCGAAGATCAGAACCGTCCGGGCATTTGGACCTCTGTG  994
+
+Query  121   GCCAAAATGATGTATCATTGGTTTTGCGAAGATCTGCAGAACCGTCCGAAATGGCATTAT  180
+             |||||| |||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  995   GCCAAARTGATGTATCATTGGTTTTGCGAAGATCTGCAGAACCGTCCGAAATGGCATTAT  1054
+
+Query  181   GTCACGCGAATTACTATTCTAACATTCAAAAGGGATGTGCGAAAAATATAACCGAACGTT  240
+             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1055  GTCACGCGAATTACTATTCTAACATTCAAAAGGGATGTGCGAAAAATATAACCGAACGTT  1114
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 15676416
+
+
+  Database: s.fna
+    Posted date:  Nov 30, 2026  12:37 PM
+  Number of letters in database: 70,000
+  Number of sequences in database:  1
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

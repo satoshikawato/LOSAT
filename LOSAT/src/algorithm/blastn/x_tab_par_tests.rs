@@ -123,8 +123,9 @@ fn case(rng: &mut Rng, queries: usize, max_rows: u64) -> Case {
     }
 }
 
-/// What the report's writer and the warnings' sink saw, in order: the report's bytes (writes
-/// one after another joined), the report's flushes and the sink's bytes.
+/// What the report's writer and the warnings' sink saw, in order: each write of the report (one
+/// insertion of NCBI's, `ReportWrite::insert_cut_run`), the report's flushes and the sink's bytes
+/// (writes one after another joined).
 #[derive(Debug, PartialEq)]
 enum Event {
     Report(Vec<u8>),
@@ -147,9 +148,7 @@ impl Write for Side {
         }
         let mut events = self.log.lock().unwrap();
         match (self.sink, events.last_mut()) {
-            (false, Some(Event::Report(bytes))) | (true, Some(Event::Sink(bytes))) => {
-                bytes.extend_from_slice(buf)
-            }
+            (true, Some(Event::Sink(bytes))) => bytes.extend_from_slice(buf),
             (false, _) => events.push(Event::Report(buf.to_vec())),
             (true, _) => events.push(Event::Sink(buf.to_vec())),
         }

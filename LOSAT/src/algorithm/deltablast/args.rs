@@ -236,15 +236,14 @@ impl DeltablastArgs {
     }
 
     /// blastp's arguments for deltablast's search, after LOSAT's refusal of the output formats
-    /// that it does not write yet (outfmt 13 to 16; psiblast's reading of `-outfmt`,
-    /// `PsiblastArgs::check_outfmt`, names deltablast in it).
+    /// that it does not write (psiblast's reading of `-outfmt`, `PsiblastArgs::check_outfmt`,
+    /// names deltablast in it).
     pub fn into_blastp_args(self) -> Result<BlastpArgs> {
         PsiblastArgs::check_outfmt(
             os_str_bytes(&self.outfmt),
             self.out.as_deref(),
             self.export_search_strategy.is_some(),
             BlastpApp::Deltablast,
-            false,
         )?;
         let domain_inclusion_ethresh = self.domain_inclusion_ethresh;
         let mut domain =
@@ -315,6 +314,7 @@ impl DeltablastArgs {
             msa_master_idx: None,
             ignore_msa_master: false,
             phi_pattern: None,
+            phi_pattern_bytes: None,
             first_query_ordinal: self.first_query_ordinal,
             scope_refusal: self.scope_refusal,
             pssm_versions: self.pssm_versions,

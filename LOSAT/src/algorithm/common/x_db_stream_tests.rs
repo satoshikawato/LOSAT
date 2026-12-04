@@ -809,3 +809,74 @@ fn lead_start_rejects_unmasked_and_non_lead_ordinals() {
         "unexpected error: {err}"
     );
 }
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:804-832, 1565-1595
+/// A sequence whose ambiguity data hold one word fewer than their count, on a database that NCBI
+/// fetches in parts (`SeqDb::supports_partial_fetching`; `pf_base8k`, its runs reversed): the
+/// stream's store and views keep every stored entry and its slices are read (`x_descending`); a
+/// fetch of the bases before an end fails exactly where NCBI's rebuild reads past the data
+/// (`fetched_to`, `AmbiguityReach::reads_past`), with the error of the fetch of the whole
+/// sequence (`fetched`), and so do its slices at the last one's end (`slices`).
+#[test]
+fn an_overrun_fails_only_the_reads_that_pass_its_reach() {
+    let from = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/blastdbcheck/nonasc_xprog/pf_base8k");
+    let dir = crate::utils::test_dir::temp_dir().join(format!(
+        "losat-x-db-stream-overrun-{}",
+        crate::utils::test_dir::process_id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    for ext in ["nhr", "nin", "nsq"] {
+        std::fs::copy(
+            from.join(format!("swap.{ext}")),
+            dir.join(format!("swap.{ext}")),
+        )
+        .unwrap();
+    }
+    // `.nin` ends with the ambiguity offsets (one sequence: 2 words); the data start with their
+    // count.
+    let nin = std::fs::read(dir.join("swap.nin")).unwrap();
+    let amb = u32::from_be_bytes(nin[nin.len() - 8..][..4].try_into().unwrap()) as usize;
+    let nsq_path = dir.join("swap.nsq");
+    let mut nsq = std::fs::read(&nsq_path).unwrap();
+    let count = u32::from_be_bytes(nsq[amb..amb + 4].try_into().unwrap());
+    nsq[amb..amb + 4].copy_from_slice(&(count + 1).to_be_bytes());
+    std::fs::write(&nsq_path, &nsq).unwrap();
+
+    let db = SeqDb::open(dir.join("swap").to_str().unwrap(), SeqType::Nucleotide).unwrap();
+    assert!(db.supports_partial_fetching().unwrap());
+    let block = db.read_nucleotide_search_sequence(0).unwrap();
+    let length = block.nucleotide_len(0).unwrap();
+    let (runs, reach) = block.ambiguity_runs_reach(0, length).unwrap();
+    let reach = reach.expect("the data hold fewer entries than their count");
+    assert!(!runs.is_empty());
+    let first = (1..=length).find(|&end| reach.reads_past(end)).unwrap();
+    assert!(first > 2 && first <= length, "reach {first} of {length}");
+
+    let stream = XDbStream::new(&db, 1, "TBLASTN").unwrap();
+    let store = stream.read(0).unwrap();
+    assert!(stream.ambiguity_unread(0));
+    assert!(stream.x_descending(0).unwrap());
+    let held = PackedNucleotide::from_stored(block.nucleotide_packed(0), length, &runs);
+    assert_eq!(store.ambiguity_runs(), held.ambiguity_runs());
+    assert!(!store.ambiguity_runs().is_empty());
+    let fetch = stream.traceback_fetch();
+    let whole = format!("{:#}", stream.fetched(0, fetch).unwrap_err());
+    for end in [0, 1, first - 1, first, first + 1, length] {
+        let end = end.min(length);
+        match stream.fetched_to(0, end, fetch) {
+            Ok(()) => assert!(!reach.reads_past(end), "end {end}"),
+            Err(error) => {
+                assert!(reach.reads_past(end), "end {end}");
+                assert_eq!(format!("{error:#}"), whole, "end {end}");
+            }
+        }
+    }
+    let before = stream.slices(0, &[(0, 1), (2, first - 1)]).unwrap();
+    assert_eq!(before.map(|sliced| sliced.len()), Some(length));
+    for ranges in [vec![(0, first)], vec![(0, 1), (first - 1, length + 5)]] {
+        let error = stream.slices(0, &ranges).unwrap_err();
+        assert_eq!(format!("{error:#}"), whole, "{ranges:?}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

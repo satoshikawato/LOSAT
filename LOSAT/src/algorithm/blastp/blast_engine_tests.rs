@@ -538,6 +538,7 @@ fn make_blastp_args() -> BlastpArgs {
         app: BlastpApp::Blastp,
         taxdb_setting: None,
         matrix_search: None,
+        db_handler_writes: Default::default(),
         inclusion_ethresh: None,
         gap_trigger: None,
         sum_stats: false,
@@ -2263,12 +2264,11 @@ fn test_build_restricted_align_array_uses_qoff_not_cached_context() {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:206-215
-// The compressed tables of NCBI's query batches as ranges of lookup segments: a batch that
-// NCBI splits (19,800 letters or more with the default CHUNK_SIZE) has none and its queries'
-// segments leave the call's table, a query chunk's search is one table, and an ungapped search
-// splits no batch.
+// The lookup segments of the compressed table's queries: a batch that NCBI splits (19,800
+// letters or more with the default CHUNK_SIZE) has no table and its queries' segments leave the
+// call's table, a query chunk's search keeps them all, and an ungapped search splits no batch.
 #[test]
-fn test_ncbi_compressed_lookup_tables_are_unsplit_batches() {
+fn test_call_table_segments_leave_out_split_batches() {
     let lengths = [5000usize, 6000, 3000, 25000];
     let contexts = vec![
         make_query_context(0, 0),
@@ -2301,28 +2301,14 @@ fn test_ncbi_compressed_lookup_tables_are_unsplit_batches() {
     let gapped = args.resolve().expect("gapped");
     args.ungapped = true;
     let ungapped = args.resolve().expect("ungapped");
-    let tables = |args: &ResolvedBlastpArgs, query_chunk: bool| {
+    let kept = |args: &ResolvedBlastpArgs, query_chunk: bool| {
         let mut kept = locations.to_vec();
-        let tables = ncbi_compressed_lookup_tables(
-            args,
-            &batches,
-            &lengths,
-            &contexts,
-            &mut kept,
-            query_chunk,
-        )
-        .unwrap();
-        (tables, kept)
+        call_table_segments(args, &batches, &lengths, &contexts, &mut kept, query_chunk).unwrap();
+        kept
     };
-    assert_eq!(
-        tables(&gapped, false),
-        (vec![0..3, 3..3], locations[..3].to_vec())
-    );
-    assert_eq!(tables(&gapped, true), (vec![0..4], locations.to_vec()));
-    assert_eq!(
-        tables(&ungapped, false),
-        (vec![0..3, 3..3, 3..4], locations.to_vec())
-    );
+    assert_eq!(kept(&gapped, false), locations[..3].to_vec());
+    assert_eq!(kept(&gapped, true), locations.to_vec());
+    assert_eq!(kept(&ungapped, false), locations.to_vec());
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:206-215
@@ -2411,17 +2397,17 @@ fn x_block_test_records(lengths: &[usize]) -> Vec<FastaRecord> {
         .collect()
 }
 
-// EXPERIMENT (LOSAT_X_BPQBLOCK): a block's compressed table is tested with the tables of the
-// block's own query batches, as ranges of the block's lookup segments.
+// EXPERIMENT (LOSAT_X_BPQBLOCK): a block's compressed table keeps the lookup segments of the
+// block's own query batches.
 // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:257-260
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:206-215
 // The block search gives `run_resolved_in_pool` a block's records as the whole input, whose
-// batches are those of the whole input; the blocks' tables, each with the segments of its
-// queries shifted by the block's first offset, are the tables of the search of all queries, and
-// the blocks' lookup segments are those of the search of all queries. The split batch (25,000
-// letters) has no table, and its segments are in no table.
+// batches are those of the whole input; the blocks' kept segments, each shifted by the block's
+// first offset, are the kept segments of the search of all queries, and the blocks' lookup
+// segments are those of the search of all queries. The split batch (25,000 letters) has no
+// table, and its segments are not kept.
 #[test]
-fn test_x_query_block_compressed_tables_are_the_blocks_batches() {
+fn test_x_query_block_compressed_segments_are_the_blocks_batches() {
     let lengths = [
         3000usize, 4000, 2500, 6000, 25000, 0, 7000, 1500, 9000, 200, 12000, 800,
     ];
@@ -2446,12 +2432,12 @@ fn test_x_query_block_compressed_tables_are_the_blocks_batches() {
             );
         (locations, contexts)
     };
-    // Each table's segments, shifted by `base`.
-    let tables = |records: &[FastaRecord], base: i32| {
+    // The kept segments, shifted by `base`.
+    let kept = |records: &[FastaRecord], base: i32| {
         let (mut locations, contexts) = lookup_query(records);
         let lengths: Vec<usize> = records.iter().map(|record| record.seq().len()).collect();
         let batches = seq_range::QueryInput::whole(records).batches(10000);
-        let tables = ncbi_compressed_lookup_tables(
+        call_table_segments(
             &resolved,
             &batches,
             &lengths,
@@ -2460,34 +2446,22 @@ fn test_x_query_block_compressed_tables_are_the_blocks_batches() {
             false,
         )
         .unwrap();
-        let covered: usize = tables.iter().map(|table| table.len()).sum();
-        assert_eq!(
-            covered,
-            locations.len(),
-            "the tables cover the kept segments"
-        );
-        tables
+        locations
             .into_iter()
-            .map(|table| {
-                locations[table]
-                    .iter()
-                    .map(|&(left, right)| (left + base, right + base))
-                    .collect::<Vec<_>>()
-            })
+            .map(|(left, right)| (left + base, right + base))
             .collect::<Vec<_>>()
     };
     let (whole_locations, whole_contexts) = lookup_query(&records);
-    let whole_tables = tables(&records, 0);
+    let whole_kept = kept(&records, 0);
     assert!(
         whole_locations.len() > lengths.len(),
         "SEG splits some queries"
     );
-    assert!(whole_tables.len() >= 4);
     let split = &whole_contexts[4];
     let in_split =
         |&(left, _): &(i32, i32)| left >= split.frame_base && left < whole_contexts[5].frame_base;
     assert!(whole_locations.iter().any(in_split));
-    assert!(!whole_tables.iter().flatten().any(in_split));
+    assert!(!whole_kept.iter().any(in_split));
     let whole_batches = seq_range::QueryInput::whole(&records).batches(10000);
     for block_letters in [1, 20000] {
         let blocks = super::super::x_query_blocks::x_query_blocks(
@@ -2508,15 +2482,15 @@ fn test_x_query_block_compressed_tables_are_the_blocks_batches() {
                 .map(|&(left, right)| (left - base, right - base))
                 .collect();
             assert_eq!(block_locations, expected, "block {block:?}");
-            shifted.extend(tables(&records[block.clone()], base));
+            shifted.extend(kept(&records[block.clone()], base));
         }
-        assert_eq!(shifted, whole_tables, "blocks of {block_letters}");
+        assert_eq!(shifted, whole_kept, "blocks of {block_letters}");
     }
 }
 
 // EXPERIMENT (LOSAT_X_BPQBLOCK): the refusals of the search of all queries that the block
-// search would make only in a later block keep the reference path.
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:759-768
+// search would make only in a later block keep the reference path; the words of a table refuse
+// nothing (approved exception Q-BANK).
 #[test]
 #[cfg_attr(
     not(feature = "parallel"),
@@ -2536,14 +2510,10 @@ fn test_x_block_search_refusals_of_the_search_of_all_queries() {
     assert!(x_block_search_refuses_nothing(
         &resolved, &records, &batches, &lengths
     ));
-    // A threshold below every score: each offset can add all 15^5 compressed words, more
-    // than the banks take for a batch of 4,500 letters, so the bound does not clear it
-    // (`x_word_blocks`, on one thread and on three; with batches of one query each, the
-    // queries of 1,500 and 2,000 letters fail and the one of 1,000 passes).
-    let mut low = resolved.clone();
-    low.threshold = -1000.0;
-    let mut low_aa = low.clone();
-    // The default lookup table has no overflow banks.
+    // `x_word_blocks`, on one thread and on three, with batches of 10,000 letters and of one
+    // query each; the default lookup table with a threshold below every score too.
+    let mut low_aa = resolved.clone();
+    low_aa.threshold = -1000.0;
     low_aa.lookup_table_type = BlastpLookupTableType::AaLookupTable;
     let input = seq_range::QueryInput::whole(&records);
     let letter_blocks = [0..3];
@@ -2556,41 +2526,14 @@ fn test_x_block_search_refusals_of_the_search_of_all_queries() {
                     &input,
                     batch_size,
                     &letter_blocks,
-                    true,
                     pool
                 )
                 .is_some());
-                assert!(x_word_blocks(
-                    &low,
-                    &records,
-                    &input,
-                    batch_size,
-                    &letter_blocks,
-                    true,
-                    pool
-                )
-                .is_none());
-                assert!(x_word_blocks(
-                    &low_aa,
-                    &records,
-                    &input,
-                    batch_size,
-                    &letter_blocks,
-                    true,
-                    pool
-                )
-                .is_some());
+                assert!(
+                    x_word_blocks(&low_aa, &records, &input, batch_size, &letter_blocks, pool)
+                        .is_some()
+                );
             }
-            assert!(x_word_blocks(
-                &low,
-                &records[2..],
-                &seq_range::QueryInput::whole(&records[2..]),
-                1,
-                &[0..1],
-                true,
-                pool
-            )
-            .is_some());
             Ok(())
         })
         .expect("pool");
@@ -2782,53 +2725,6 @@ fn x_query_block_plan_is_kept_without_the_gumbel_block_but_for_a_count_of_0() {
     assert_eq!(plan(&searchsp, &counts_0), None);
     assert_eq!(plan(&old_fsc, &counts_0), None);
     assert!(plan(&gumbel, &counts_0).is_some_and(|blocks| blocks > 1));
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/api/split_query_aux_priv.cpp:192-201
-// Line RG item X-short-bat-2: the refusal of a compressed table whose words fill NCBI's overflow
-// banks is the failure of the batch of the first table that fills them (`banks_filled_refusal`):
-// a batch that NCBI splits has no table among NCBI's tables (its chunks are searches of their own,
-// whose one table names the chunk's call's first query, made its batch's by
-// `search_split_query_batches`); an ungapped search splits none. One query per batch; the second
-// of 20,000 letters is split at the default chunk size.
-#[test]
-fn banks_filled_refusal_names_the_batch_of_the_table() {
-    let records = x_block_test_records(&[100, 20000, 100, 100]);
-    let lengths: Vec<usize> = records.iter().map(|record| record.seq().len()).collect();
-    let batches = seq_range::QueryInput::whole(&records).batches(1);
-    assert_eq!(batches.len(), 4);
-    let resolve = |ungapped: bool| {
-        let mut args = make_blastp_args();
-        args.task = "blastp-fast".to_string();
-        // An ungapped search takes no composition adjustment.
-        args.comp_based_stats = std::ffi::OsString::from("0");
-        args.ungapped = ungapped;
-        args.resolve().expect("resolved blastp-fast args")
-    };
-    let gapped = resolve(false);
-    let ungapped = resolve(true);
-    let named = |args: &ResolvedBlastpArgs, filled: usize, chunk: bool| {
-        let failure = banks_filled_refusal(args, &batches, &lengths, chunk, BanksFilled(filled))
-            .downcast::<crate::blastinput::app::ErrorAfterBatchReports>()
-            .expect("a batch's failure");
-        assert!(
-            failure.error.to_string().contains("1024 overflow banks"),
-            "{}",
-            failure.error
-        );
-        failure.query
-    };
-    for (filled, query) in [(0, 0), (1, 2), (2, 3)] {
-        assert_eq!(named(&gapped, filled, false), Some(query), "table {filled}");
-    }
-    for filled in 0..4 {
-        assert_eq!(
-            named(&ungapped, filled, false),
-            Some(filled),
-            "table {filled}"
-        );
-    }
-    assert_eq!(named(&gapped, 0, true), Some(0));
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:257-276 (cited at
@@ -3089,24 +2985,21 @@ fn test_x_word_blocks_close_on_the_words_of_a_lowered_threshold() {
         .iter()
         .map(|record| {
             let encoded = encode_protein_sequence(record.seq());
-            counter
-                .batch_words(&mut std::iter::once(
-                    &encoded.aa_seq[1..encoded.aa_seq.len() - 1],
-                ))
-                .expect("within the banks")
+            counter.batch_words(&mut std::iter::once(
+                &encoded.aa_seq[1..encoded.aa_seq.len() - 1],
+            ))
         })
         .collect();
     let most = 4 * 15u64.pow(5) + words.iter().copied().max().expect("words");
     for threads in [1, 3] {
         crate::utils::threading::with_search_pool(threads, "blastp", |pool| {
             assert_eq!(
-                x_word_blocks(&resolved, &records, &input, batch_size, &whole, true, pool)
+                x_word_blocks(&resolved, &records, &input, batch_size, &whole, pool)
                     .map(|(blocks, _)| blocks),
                 Some(whole.to_vec())
             );
             let (blocks, block_words) =
-                x_word_blocks(&low, &records, &input, batch_size, &whole, true, pool)
-                    .expect("blocks");
+                x_word_blocks(&low, &records, &input, batch_size, &whole, pool).expect("blocks");
             // Each block's words are its batches' (one batch per query here).
             assert_eq!(
                 block_words,
@@ -3133,7 +3026,7 @@ fn test_x_word_blocks_close_on_the_words_of_a_lowered_threshold() {
                 );
             }
             assert_eq!(
-                x_word_blocks(&low_aa, &records, &input, batch_size, &whole, true, pool),
+                x_word_blocks(&low_aa, &records, &input, batch_size, &whole, pool),
                 Some((whole.to_vec(), Vec::new()))
             );
             Ok(())
@@ -3146,9 +3039,7 @@ fn test_x_word_blocks_close_on_the_words_of_a_lowered_threshold() {
 // EXPERIMENT (LOSAT_X_BPQBLOCK): a batch that NCBI splits adds no word to a block's table
 // (`CallTableWords`): the blocks' words are those of the other batches, in the block search and
 // in the preliminary-stage plan, on one thread and on three; an ungapped search splits no batch
-// and counts them all. With every word a neighbor, the block search (whose blocks search the
-// chunks) leaves a chunk that could fill the banks to the search of all queries, and the
-// preliminary-stage plan (whose chunks are searched after the blocks) plans the blocks.
+// and counts them all.
 #[test]
 #[cfg_attr(
     not(feature = "parallel"),
@@ -3177,160 +3068,26 @@ fn test_x_word_blocks_leave_out_the_words_of_a_split_batch() {
         .iter()
         .map(|record| {
             let encoded = encode_protein_sequence(record.seq());
-            counter
-                .batch_words(&mut std::iter::once(
-                    &encoded.aa_seq[1..encoded.aa_seq.len() - 1],
-                ))
-                .expect("within the banks")
+            counter.batch_words(&mut std::iter::once(
+                &encoded.aa_seq[1..encoded.aa_seq.len() - 1],
+            ))
         })
         .collect();
     assert!(words[1] > 0);
     for threads in [1, 3] {
         crate::utils::threading::with_search_pool(threads, "blastp", |pool| {
-            let plan = |args: &ResolvedBlastpArgs, chunks_in_blocks: bool| {
-                x_word_blocks(
-                    args,
-                    &records,
-                    &input,
-                    batch_size,
-                    &whole,
-                    chunks_in_blocks,
-                    pool,
-                )
+            let total = |args: &ResolvedBlastpArgs| {
+                let (blocks, block_words) =
+                    x_word_blocks(args, &records, &input, batch_size, &whole, pool)
+                        .expect("blocks");
+                assert_eq!(blocks, whole.to_vec());
+                block_words.iter().sum::<u64>()
             };
-            for chunks_in_blocks in [true, false] {
-                let total = |args: &ResolvedBlastpArgs| {
-                    let (blocks, block_words) = plan(args, chunks_in_blocks).expect("blocks");
-                    assert_eq!(blocks, whole.to_vec());
-                    block_words.iter().sum::<u64>()
-                };
-                assert_eq!(total(&gapped), words[0] + words[2] + words[3]);
-                assert_eq!(total(&ungapped), words.iter().sum::<u64>());
-            }
-            // Every word a neighbor (`-threshold` 1e10): each chunk of the split batch has more
-            // words than the banks can be shown to take. The block search, whose block would
-            // build the chunks' tables after the reports of its batches before, leaves the search
-            // to the search of all queries; the preliminary-stage plan, whose chunks build their
-            // tables after the blocks in the call of all queries, plans the blocks. Unsplit, the
-            // batch leaves the search to the reference path in both.
-            let mut every = gapped.clone();
-            every.threshold = 1e10;
-            let mut every_ungapped = ungapped.clone();
-            every_ungapped.threshold = 1e10;
-            assert!(plan(&every, true).is_none());
-            assert!(plan(&every, false).is_some());
-            assert!(plan(&every_ungapped, true).is_none());
-            assert!(plan(&every_ungapped, false).is_none());
+            assert_eq!(total(&gapped), words[0] + words[2] + words[3]);
+            assert_eq!(total(&ungapped), words.iter().sum::<u64>());
             Ok(())
         })
         .expect("pool");
-    }
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/api/split_query_aux_priv.cpp:188-202
-// NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:219-283
-// EXPERIMENT (LOSAT_X_BPQBLOCK): the block search tests each chunk of a split batch as a table of
-// its own, the shape of review 1's input (two short queries around a long one, batches of one
-// query, every word a neighbor): a long query whose two runs of W, at its two ends with X's
-// between (letters without a compressed letter, no word), would fill the banks as one table, but
-// each chunk holds one run, whose words the banks take, so the blocks are planned with the split
-// batch counting no word; a long query of W's only has chunks that could fill them, and the block
-// search leaves it to the search of all queries. The preliminary-stage plan plans both; unsplit
-// (an ungapped search), both long queries leave the search to the reference path.
-#[test]
-#[cfg_attr(
-    not(feature = "parallel"),
-    ignore = "needs threads: a build without the parallel feature has none"
-)]
-fn test_x_word_blocks_test_each_chunk_that_a_block_searches() {
-    use crate::algorithm::blastp::protein_query_split::split_protein_batch;
-    use crate::algorithm::tblastx::lookup::compressed::{
-        CompressedWordCount, COMPRESSED_HITS_PER_OVERFLOW_CELL, COMPRESSED_OVERFLOW_CELLS_IN_BANK,
-        COMPRESSED_OVERFLOW_MAX_BANKS,
-    };
-    let mut args = make_blastp_args();
-    args.task = "blastp-fast".to_string();
-    args.comp_based_stats = std::ffi::OsString::from("0");
-    let mut every = args.resolve().expect("resolved blastp-fast args");
-    every.threshold = 1e10;
-    args.ungapped = true;
-    let mut every_ungapped = args.resolve().expect("ungapped blastp-fast args");
-    every_ungapped.threshold = 1e10;
-    let word_size = every.word_size;
-    let counter = CompressedWordCount::new_of(
-        every.scoring.matrix,
-        word_size,
-        crate::core::blast_util::ncbi_int4_from_double(100.0 * every.threshold),
-    )
-    .expect("a compressed word size");
-    let aa_letters = |sequence: &[u8]| {
-        let encoded = encode_protein_sequence(sequence);
-        encoded.aa_seq[1..encoded.aa_seq.len() - 1].to_vec()
-    };
-    let words = |letters: &[u8]| counter.batch_words(&mut std::iter::once(letters));
-    // The most words that the banks are shown to take, and a run of W with as many windows of
-    // them as that allows.
-    let most = (COMPRESSED_HITS_PER_OVERFLOW_CELL
-        * COMPRESSED_OVERFLOW_CELLS_IN_BANK
-        * COMPRESSED_OVERFLOW_MAX_BANKS) as u64;
-    let window_words = words(&aa_letters(&vec![b'W'; word_size])).expect("one window");
-    let run = (most / window_words) as usize + word_size - 1;
-    let length = 20000;
-    let mut two_runs = vec![b'W'; run];
-    two_runs.resize(length - run, b'X');
-    two_runs.extend(std::iter::repeat_n(b'W', run));
-    let all_w = vec![b'W'; length];
-    let sizes = protein_query_split_sizes(10000).expect("split sizes");
-    let chunks = split_protein_batch(&[length], sizes).expect("a split query");
-    let in_chunks = |sequence: &[u8]| {
-        let letters = aa_letters(sequence);
-        assert!(
-            words(&letters).is_none(),
-            "one table of the long query fits"
-        );
-        chunks
-            .iter()
-            .map(|chunk| {
-                let [part] = chunk.queries.as_slice() else {
-                    panic!("a chunk of one query has one part");
-                };
-                words(&letters[part.from..part.to]).is_some()
-            })
-            .collect::<Vec<bool>>()
-    };
-    assert!(in_chunks(&two_runs).iter().all(|&fits| fits));
-    assert!(in_chunks(&all_w).iter().all(|&fits| !fits));
-    let short = x_block_test_records(&[31, 31]);
-    let short_words: u64 = short
-        .iter()
-        .map(|record| words(&aa_letters(record.seq())).expect("a short query fits"))
-        .sum();
-    for (long, chunks_fit) in [(&two_runs, true), (&all_w, false)] {
-        let records = vec![
-            short[0].clone(),
-            FastaRecord::new("", b"long", long),
-            short[1].clone(),
-        ];
-        let input = seq_range::QueryInput::whole(&records);
-        let blocks = [0..2, 2..3];
-        for threads in [1, 3] {
-            crate::utils::threading::with_search_pool(threads, "blastp", |pool| {
-                let plan = |args: &ResolvedBlastpArgs, chunks_in_blocks: bool| {
-                    x_word_blocks(args, &records, &input, 1, &blocks, chunks_in_blocks, pool)
-                };
-                let block_search = plan(&every, true);
-                assert_eq!(block_search.is_some(), chunks_fit, "threads {threads}");
-                if let Some((_, block_words)) = block_search {
-                    assert_eq!(block_words.iter().sum::<u64>(), short_words);
-                }
-                let (_, block_words) = plan(&every, false).expect("the preliminary-stage plan");
-                assert_eq!(block_words.iter().sum::<u64>(), short_words);
-                assert!(plan(&every_ungapped, true).is_none());
-                assert!(plan(&every_ungapped, false).is_none());
-                Ok(())
-            })
-            .expect("pool");
-        }
     }
 }
 
@@ -3569,13 +3326,18 @@ fn hard_mask_starts_and_ends_move_the_table() {
 
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:282-300
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1006-1020
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:739-818
 // The recount of a PHI-BLAST call (`recount_shown_identities::<true>`) of an HSP whose Seq-align
 // runs past the end of its query (a long subject's merged HSP, review PS8a-2 B1): the letters the
 // query lacks are the row's gap character, so a column of one facing the subject's gap is an
 // identity and a positive, one facing a subject letter neither. The recount of another call
 // leaves an HSP whose letters are not all there as it is (as before PS8a-2: such an HSP is no
 // other program's); both recount an HSP inside its letters alike. The subject's O (outside the
-// HSPs) makes the recount count its HSPs again.
+// HSPs) makes the recount count its HSPs again. The call's engine counts, made with the recount
+// (`report_prep::recounted_call_counts`), are PHI-BLAST's 0 for every HSP, whatever the HSP's
+// counts before the recount (its traceback counts no identities; line DBID phirc review 1 S1,
+// where a count above 0 made the check of a query found by a subject's id refuse `nident`), and
+// another call's the counts that the recount replaced.
 #[test]
 fn the_recount_of_a_phi_call_reads_gaps_past_the_end_of_the_query() {
     let hsp = |q_end: usize, length: usize, ops: Vec<GapEditOp>| {
@@ -3627,32 +3389,18 @@ fn the_recount_of_a_phi_call_reads_gaps_past_the_end_of_the_query() {
         let mut hit_list = BlastpHitList::new(10);
         hit_list.update(list);
         let mut hit_lists = vec![Some(hit_list)];
-        let mut engine_counts = super::super::seqalign::EngineCounts::default();
         let shown_queries = ShownQueries {
             records: &queries,
             bioseq: None,
             phi_shown: &[],
         };
         let shown_subjects = ShownSubjects::Records(&subjects);
-        if phi {
-            recount_shown_identities::<true>(
-                &mut hit_lists,
-                shown_queries,
-                shown_subjects,
-                ScoringMatrix::Blosum62,
-                (false, None),
-                &mut engine_counts,
-            );
-        } else {
-            recount_shown_identities::<false>(
-                &mut hit_lists,
-                shown_queries,
-                shown_subjects,
-                ScoringMatrix::Blosum62,
-                (false, None),
-                &mut engine_counts,
-            );
-        }
+        let engine_counts = report_prep::recounted_call_counts(
+            phi,
+            &mut hit_lists,
+            (shown_queries, shown_subjects, ScoringMatrix::Blosum62),
+            false,
+        );
         let hsps = hit_lists[0].take().unwrap().hsplist_array[0].hsps.clone();
         (hsps, engine_counts)
     };
@@ -3663,20 +3411,33 @@ fn the_recount_of_a_phi_call_reads_gaps_past_the_end_of_the_query() {
     assert_eq!(hsps[0].mismatch, -1);
     assert_eq!(hsps[0].identity, 87.5);
     assert_eq!(hsps[0].gap_letters(), 2);
-    assert_eq!(engine_counts.num_ident((0, 0, 0), 0), 5);
     assert_eq!((hsps[1].num_ident, hsps[1].num_positives), (4, 4));
     // Trailing `Ins(2)` is a subject end gap (spaces, not `-`), so `-` past the query end does not
     // match it (`alnvec.cpp:361-373`).
     assert_eq!((hsps[2].num_ident, hsps[2].num_positives), (5, 5));
     assert_eq!(hsps[2].mismatch, 1);
+    // PHI-BLAST's Seq-aligns: 0 for every HSP (the engine's 5, 1 and 1 before the recount).
+    for (hsp_index, hsp) in hsps.iter().enumerate() {
+        assert_eq!(
+            engine_counts.num_ident((0, 0, hsp_index as u32), hsp.num_ident),
+            0
+        );
+    }
     let (hsps, engine_counts) = recount(false);
     assert_eq!(
         (hsps[0].num_ident, hsps[0].num_positives, hsps[0].mismatch),
         (5, 5, 0)
     );
-    assert_eq!(engine_counts.num_ident((0, 0, 0), 0), 0);
     assert_eq!((hsps[1].num_ident, hsps[1].num_positives), (4, 4));
     assert_eq!((hsps[2].num_ident, hsps[2].num_positives), (1, 5));
+    // Another call's: the engine's 1 of the HSP that the recount counted again (4), the shown
+    // counts of the others, which it left as they were.
+    let seqalign_num_ident: Vec<usize> = hsps
+        .iter()
+        .enumerate()
+        .map(|(hsp_index, hsp)| engine_counts.num_ident((0, 0, hsp_index as u32), hsp.num_ident))
+        .collect();
+    assert_eq!(seqalign_num_ident, [5, 1, 1]);
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3724-3733
@@ -3728,7 +3489,7 @@ fn the_recount_counts_an_uncounted_hsp_and_keeps_its_engine_counts_of_0() {
         best_evalue: 0.0,
     });
     let mut hit_lists = vec![Some(hit_list)];
-    let mut engine_counts = super::super::seqalign::EngineCounts::default();
+    let mut engine_counts = super::super::seqalign::EngineCounts::of_call(false);
     recount_shown_identities::<false>(
         &mut hit_lists,
         ShownQueries {
@@ -3805,7 +3566,7 @@ fn the_holders_recount_reads_the_query_letters_of_its_interval() {
         best_evalue: 0.0,
     });
     let mut hit_lists = vec![Some(hit_list)];
-    let mut engine_counts = super::super::seqalign::EngineCounts::default();
+    let mut engine_counts = super::super::seqalign::EngineCounts::of_call(false);
     recount_shown_identities::<false>(
         &mut hit_lists,
         ShownQueries {

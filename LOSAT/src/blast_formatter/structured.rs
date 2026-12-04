@@ -1687,6 +1687,7 @@ impl<'r> HspMaker<'_, '_, 'r> {
             // the record's nucleotides of a translated row, lower first), the frame of each
             // nucleotide sequence's row by the strand of the Dense-seg's row and the record's
             // length, as the search programs' reports write them.
+            // NCBI's `int query_length` of `GetBioseqLength` (Int4 truncation).
             let lengths = [self.scope.queries[q_idx].length as i32, slen];
             let ends = [(hsp.query_from, hsp.query_to), (hsp.hit_from, hsp.hit_to)];
             let frames: [i32; 2] = std::array::from_fn(|row| {

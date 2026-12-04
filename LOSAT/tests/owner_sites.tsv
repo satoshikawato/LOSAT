@@ -46,7 +46,7 @@
 # Policy, one `#policy` line per family below. reasons: a change may add a site by raising the
 # count of its row (or adding a row with frozen 0) and naming its pull request in case; a count
 # above frozen with an empty case fails. shrink-only: no count may rise above frozen, case or not.
-# Until 2026-12-04 18:00 JST (v0.2.0's cut C5) every family is reasons; after it a pull request
+# Until v0.2.0's cut (C5, which has no fixed date) every family is reasons; after it a pull request
 # flips the families that have an owner to shrink-only. That pull request runs --list on its base,
 # which gives each row the count found there, and then sets frozen to count by hand in each row of
 # the families it flips: the one time frozen rises, and --base accepts it only in the pull request
@@ -175,9 +175,19 @@ db-u32	LOSAT/src/blast_formatter/archive.rs	as u32	4	4
 db-u32	LOSAT/src/blast_formatter/archive_out.rs	as i32	3	3	
 db-u32	LOSAT/src/blast_formatter/archive_out.rs	as u32	4	4	
 db-u32	LOSAT/src/blast_formatter/pairwise.rs	as i32	1	1	
+<<<<<<< ours
 db-u32	LOSAT/src/blast_formatter/pairwise.rs	as u32	10	9	feature/rg-ff3-6c (PR 6c of line RG-F3): the key of a database subject's first load in the query's list of subjects (an index in memory, not a database length or position), which the shared subject_read_texts takes as u32
 db-u32	LOSAT/src/blast_formatter/structured.rs	as i32	8	8	
 db-u32	LOSAT/src/blast_formatter/tabular.rs	as u32	4	3	feature/rg-d2-ls NCBI Int4: CSeqVector TSeqPos for request Bioseq (ls P1)
+||||||| base
+db-u32	LOSAT/src/blast_formatter/pairwise.rs	as u32	10	9	feature/rg-ff3-6c (PR 6c of line RG-F3): the key of a database subject's first load in the query's list of subjects (an index in memory, not a database length or position), which the shared subject_read_texts takes as u32
+db-u32	LOSAT/src/blast_formatter/structured.rs	as i32	9	9	
+db-u32	LOSAT/src/blast_formatter/tabular.rs	as u32	3	3	
+=======
+db-u32	LOSAT/src/blast_formatter/pairwise.rs	as u32	8	8	
+db-u32	LOSAT/src/blast_formatter/structured.rs	as i32	9	9	
+db-u32	LOSAT/src/blast_formatter/tabular.rs	as u32	3	3	
+>>>>>>> theirs
 db-u32	LOSAT/src/blastdbcheck/volume.rs	as i32	1	1	
 db-u32	LOSAT/src/blastdbcheck/volume.rs	as u32	2	2	
 db-u32	LOSAT/src/blastdbcheck/work.rs	as u32	1	1	

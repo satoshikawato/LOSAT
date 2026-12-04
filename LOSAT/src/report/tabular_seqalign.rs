@@ -54,27 +54,57 @@ pub(crate) struct RowContext<'s> {
     pub(crate) query_found: bool,
 }
 
+/// Resolved display translation tables for a row's query (`[0]`) and subject (`[1]`), passed by
+/// value into [`RowLetters`] and [`LengthsOnly`] so [`Sequences::genetic_code`] is a plain load.
+pub(crate) type RowCodes = [Option<DisplayCode>; 2];
+
 /// The formatter's genetic codes, of the query's rows and of the others (`m_QueryGenCode`,
-/// `m_DbGenCode`, blast_format.cpp:233-234): each number, and its table where NCBI's has one.
-#[derive(Clone, Copy)]
+/// `m_DbGenCode`, blast_format.cpp:233-234): each number, and its table built lazily on first
+/// translated-row use where NCBI's has one.
 pub(crate) struct GeneticCodes {
     pub(crate) numbers: [i32; 2],
-    tables: [Option<DisplayCode>; 2],
+    tables: [std::sync::OnceLock<Option<DisplayCode>>; 2],
 }
 
 impl GeneticCodes {
     /// The codes `query` and `db`.
     pub(crate) fn new(query: i32, db: i32) -> Self {
-        let table = |code: i32| {
-            u8::try_from(code)
+        GeneticCodes {
+            numbers: [query, db],
+            tables: [std::sync::OnceLock::new(), std::sync::OnceLock::new()],
+        }
+    }
+
+    /// The display translation of the query's code (`row` 0) or the database's (`row` 1);
+    /// `None` for a number that names no code (the database's 0 where the subjects are not
+    /// translated).
+    #[inline]
+    pub(crate) fn display(&self, row: usize) -> Option<DisplayCode> {
+        if let Some(&cached) = self.tables[row].get() {
+            return cached;
+        }
+        self.init_display(row)
+    }
+
+    #[cold]
+    fn init_display(&self, row: usize) -> Option<DisplayCode> {
+        *self.tables[row].get_or_init(|| {
+            u8::try_from(self.numbers[row])
                 .ok()
                 .and_then(|id| crate::utils::genetic_code::GeneticCode::try_from_id(id).ok())
                 .map(|code| DisplayCode::new(&code))
-        };
-        GeneticCodes {
-            numbers: [query, db],
-            tables: [table(query), table(db)],
-        }
+        })
+    }
+
+    /// Resolves display translation tables only for translated rows (`widths[row] == 3`), leaving
+    /// non-translated rows as `None` so non-translated archives never initialize the 4,096-entry
+    /// display tables.
+    #[inline]
+    pub(crate) fn display_for_widths(&self, widths: [u32; 2]) -> RowCodes {
+        [
+            (widths[0] == 3).then(|| self.display(0)).flatten(),
+            (widths[1] == 3).then(|| self.display(1)).flatten(),
+        ]
     }
 }
 
@@ -265,6 +295,11 @@ impl RowPlan {
             .map(|ds| ds.strands)
     }
 
+    /// The row widths (`1` or `3` for translated rows), where the counts' block opens.
+    pub(crate) fn widths(&self) -> Option<[u32; 2]> {
+        self.ds.as_ref().map(|ds| ds.widths)
+    }
+
     /// The subject letters that the row reads: from the first to the last letter of row 1's
     /// segments (inclusive, plus strand, whatever their strands; a segment's letters are its
     /// length times the row's width), `None` where it reads none (`reads_letters`).
@@ -297,20 +332,24 @@ impl RowPlan {
             return Ok(None);
         };
         let lengths = [ctx.query_length, ctx.subject_length];
-        let risky = ds.widths[row] == 3
-            && (ctx.codes.tables[row].is_none()
+        let code = (ds.widths[row] == 3).then(|| ctx.codes.display(row));
+        let risky = code.is_some_and(|code| {
+            code.is_none()
                 || row_extent(ds, row).is_some_and(|(_, last)| {
                     i64::try_from(last).map_or(true, |last| last >= lengths[row])
-                }));
+                })
+        });
         if !risky {
             return Ok(None);
         }
         let denseg = pair_denseg(ds);
         let mut buffers = MapBuffers::default();
         let aln = AlnMap::new_in(&denseg, &mut buffers).map_err(ReadStop::Unsupported)?;
+        let mut codes = [None; 2];
+        codes[row] = code.flatten();
         let counted = LengthsOnly {
             sizes: lengths.map(|length| u64::try_from(length).unwrap_or(0)),
-            codes: ctx.codes,
+            codes,
         };
         match aln.whole_aln_seq_string(row, 0, &counted) {
             Ok(_) => Ok(None),
@@ -322,7 +361,7 @@ impl RowPlan {
 /// The first and the last position (plus strand) of `row`'s letters in `ds`: from the first to
 /// the last letter of its segments with a start, `None` where it has none. A subject's positions
 /// are their values past 2^32 (line RG-D2 item ls).
-fn row_extent(ds: &PairDenseg, row: usize) -> Option<(u64, u64)> {
+pub(crate) fn row_extent(ds: &PairDenseg, row: usize) -> Option<(u64, u64)> {
     let mut range: Option<(u64, u64)> = None;
     for (seg, &len) in ds.lens.iter().enumerate() {
         let Ok(start) = u64::try_from(ds.starts[seg * 2 + row]) else {
@@ -372,12 +411,12 @@ pub(crate) fn translation_failure(
 /// The letters of a row's sequences as many as their lengths and strands hold (each an `A`), with
 /// the formatter's genetic codes: the translation of a row reads what `RowLetters` would give it
 /// without its letters (`RowPlan::translation_stop`).
-struct LengthsOnly<'c> {
+struct LengthsOnly {
     sizes: [u64; 2],
-    codes: &'c GeneticCodes,
+    codes: RowCodes,
 }
 
-impl Sequences for LengthsOnly<'_> {
+impl Sequences for LengthsOnly {
     fn letters(&self, _seq: SeqKey, from: u64, to: u64, out: &mut Vec<u8>) {
         out.resize(out.len() + (to - from + 1) as usize, b'A');
     }
@@ -387,7 +426,7 @@ impl Sequences for LengthsOnly<'_> {
     }
 
     fn genetic_code(&self, master: bool) -> Option<DisplayCode> {
-        self.codes.tables[usize::from(!master)]
+        self.codes[usize::from(!master)]
     }
 
     fn label(&self, _seq: SeqKey, _out: &mut Vec<u8>) {}
@@ -404,7 +443,7 @@ impl Sequences for LengthsOnly<'_> {
 /// `GetFrame` of the 0-based `start` of a row of strand `strand` in a sequence of `length`:
 /// `start % 3 + 1` on the plus strand, `-((length - start - 1) % 3 + 1)` on the minus strand,
 /// 0 on any other (a protein's).
-fn frame(start: i64, strand: Strand, length: i64) -> i32 {
+pub(crate) fn frame(start: i64, strand: Strand, length: i64) -> i32 {
     // `GetBioseqLength` cast to an `int`: the `TSeqPos` length cut to 32 signed bits.
     let length = i64::from(length as u32 as i32);
     match strand {
@@ -878,8 +917,8 @@ pub(crate) fn uniq_seq_coverage(group: &[ReadAlign<'_>]) -> Result<u32, ReadStop
 pub(crate) struct RowLetters<'a> {
     pub(crate) query: RowSequence<'a>,
     pub(crate) subject: RowSequence<'a>,
-    /// The formatter's genetic codes, which translate the rows of width 3.
-    pub(crate) codes: &'a GeneticCodes,
+    /// The formatter's resolved genetic codes, which translate the rows of width 3.
+    pub(crate) codes: RowCodes,
 }
 
 /// One row's sequence (`RowLetters`): its letters, the size of its vector and whether it is a protein.
@@ -951,7 +990,7 @@ impl Sequences for RowLetters<'_> {
     }
 
     fn genetic_code(&self, master: bool) -> Option<DisplayCode> {
-        self.codes.tables[usize::from(!master)]
+        self.codes[usize::from(!master)]
     }
 
     fn label(&self, _seq: SeqKey, _out: &mut Vec<u8>) {}

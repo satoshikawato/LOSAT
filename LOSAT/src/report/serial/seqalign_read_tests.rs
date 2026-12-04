@@ -317,3 +317,39 @@ fn the_query_row_keeps_ncbis_tseqpos_and_its_guards() {
         );
     }
 }
+
+#[test]
+fn segs_variant_matches_schema_order_and_iter_set_matches_read_set() {
+    let variants = crate::report::serial::asn_types::members(member::seq_align::SEGS.ty);
+    assert_eq!(variants.len(), 7);
+    for (idx, variant) in variants.iter().enumerate() {
+        assert_eq!(SegsVariant::from_index(idx as u16).as_str(), variant.name());
+    }
+
+    let dendiag = value(DENDIAG);
+    let denseg = value(DENSEG);
+    let set = [
+        V::new(named::SEQ_ALIGN, &dendiag),
+        V::new(named::SEQ_ALIGN, &denseg),
+    ];
+    for align in set {
+        let segs = align.field(member::seq_align::SEGS);
+        let (name, by_name) = segs.choice();
+        let (idx, by_idx) = segs.choice_index();
+        assert_eq!(SegsVariant::from_index(idx).as_str(), name);
+        assert_eq!(by_name.ty, by_idx.ty);
+        assert!(std::ptr::eq(by_name.value, by_idx.value));
+    }
+    for ungapped in [false, true] {
+        let mut iter = iter_set(&set, ungapped);
+        assert_eq!(iter.size_hint(), (2, if ungapped { None } else { Some(2) }));
+        let from_iter: Vec<_> = (&mut iter).collect();
+        assert_eq!(iter.size_hint(), (0, if ungapped { None } else { Some(0) }));
+        let from_read = read_set(&set, ungapped);
+        assert_eq!(from_iter.len(), from_read.len());
+        for (a, b) in from_iter.iter().zip(&from_read) {
+            assert_eq!(a.variant(), b.variant());
+            assert_eq!(a.scores().unwrap(), b.scores().unwrap());
+        }
+    }
+}

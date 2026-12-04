@@ -259,6 +259,9 @@ impl<'h> QueryGroup<'h> {
     /// `x_DisplayDeflines` and `PruneSeqalign` read the sorted Seq-align set. Nothing is done
     /// (or allocated) when `sort` sorts nothing.
     pub(crate) fn sort(&mut self, sort: super::hit_sort::ReportSort, tblastx: bool) {
+        if !sort.sorts() {
+            return;
+        }
         let Some(sorted) = sort_group(
             &self.subject_order,
             &self.subject_hits,
@@ -328,6 +331,54 @@ impl<'h> QueryGroup<'h> {
     /// (PruneSeqalign keeps the alignments of the first `m_NumAlignments` subjects).
     pub(crate) fn aligned(&self, num_alignments: usize) -> &[u32] {
         first(&self.subject_order, num_alignments)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3065-3097
+    /// The order in which one query's pairwise report reads its HSPs, for the models made before
+    /// the rows exist (`blast_formatter`'s Std-seg Seq-aligns that do not convert): the HSPs
+    /// `s_idxs` (each one's subject, in the order of the rows) with their values `scores`, grouped
+    /// as [`Self::new`] groups the rows (`joins`) and sorted as [`Self::sort`] sorts them (`sort`,
+    /// `tblastx`), as the groups in their order, each the indices of its HSPs (into `s_idxs`) in
+    /// their order, and the first HSP of which the sort read what does not read (its alignment
+    /// length while it is unconverted, or the range of a row that does not read), with what it
+    /// read (`hit_sort::SortedHits::unconverted_read`); `None` where `sort` sorts nothing.
+    pub(crate) fn sorted_reads(
+        s_idxs: &[u32],
+        scores: &[super::hit_sort::HspScores],
+        joins: impl Fn(u32, u32) -> bool,
+        sort: super::hit_sort::ReportSort,
+        tblastx: bool,
+    ) -> Option<(
+        Vec<Vec<usize>>,
+        Option<(usize, super::hit_sort::FailedRead)>,
+    )> {
+        let mut order: Vec<u32> = Vec::new();
+        let mut grouped: HashMap<u32, Vec<usize>> = HashMap::new();
+        for (at, shown) in shown_subjects(s_idxs.iter().copied(), joins)
+            .into_iter()
+            .enumerate()
+        {
+            grouped
+                .entry(shown)
+                .or_insert_with(|| {
+                    order.push(shown);
+                    Vec::new()
+                })
+                .push(at);
+        }
+        let sorted = sort_group(&order, &grouped, |&at| scores[at], sort, tblastx)?;
+        let hsp = |group: usize, k: usize| grouped[&order[group]][k];
+        let groups = sorted
+            .hits
+            .iter()
+            .map(|&group| sorted.hsps[group].iter().map(|&k| hsp(group, k)).collect())
+            .collect();
+        Some((
+            groups,
+            sorted
+                .unconverted_read
+                .map(|(group, k, read)| (hsp(group, k), read)),
+        ))
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1523-1530
@@ -666,6 +717,16 @@ pub(crate) trait QuerySections: Sync {
         None
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1943-1948
+    /// The exception of NCBI's conversion to a Dense-seg (`CreateDensegFromStdseg`) that the
+    /// alignment display throws at the first of the query's HSPs marked
+    /// `PairwiseEdge::unconverted` (`unconverted_at`), where `blast_formatter` read a Std-seg
+    /// Seq-align that NCBI cannot convert and that the description table does not read;
+    /// `None` by default (every HSP converts).
+    fn unconverted(&self) -> Option<&crate::ncbi_exception::NcbiException> {
+        None
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2002-2009
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1817-1824
     /// NCBI's Dense-segs of the Std-segs of aligned subject `s_idx`'s HSPs (`group`), made before
@@ -734,7 +795,7 @@ pub(crate) fn write<S: QuerySections, W: ReportWrite>(
     pool: Option<&SearchPool<'_>>,
 ) -> io::Result<()> {
     let written = match pool {
-        Some(pool) if probe.is_none() => {
+        Some(pool) if probe.is_none() && sections.unconverted().is_none() => {
             crate::utils::xreach::x_reach!("LOSAT_X_PAIRWISEPAR", true);
             write_parallel(
                 writer,
@@ -815,6 +876,29 @@ pub(super) fn end_here(
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1943-1948
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1997-2009
+/// Where the alignment display throws the conversion of the query's HSPs that NCBI cannot
+/// convert (`QuerySections::unconverted`) at aligned subject `s_idx` of `group`: the position of
+/// its first HSP marked `PairwiseEdge::unconverted` (the HSPs before it convert and are shown
+/// whole) and the exception. The writers return it there (`unconverted_end`), where NCBI makes
+/// that HSP's Dense-seg, after the load of its subject (the first alignment's, by `GetDbType`)
+/// and before its alignment.
+fn unconverted_at(group: &QueryGroup<'_>, s_idx: u32) -> Option<usize> {
+    group.subject_hits[&s_idx]
+        .iter()
+        .position(|hit| hit.edge.as_unconverted().is_some())
+}
+
+/// The end of the run at an unconverted HSP: the writer's flushed text, then the exception.
+fn unconverted_end<W: ReportWrite>(
+    writer: &mut W,
+    exception: &crate::ncbi_exception::NcbiException,
+) -> io::Result<()> {
+    writer.flush()?;
+    Err(exception.clone().into_io_error())
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1881-1885
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1907-1914
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1921-1934
@@ -875,6 +959,7 @@ fn html_links_densegs<S: QuerySections, W: ReportWrite>(
     if sections.merges_alignments() {
         return Ok(());
     }
+    let unconverted_err = sections.unconverted();
     let mut last: [Vec<u8>; 2] = Default::default();
     for &s_idx in group.aligned(sections.num_alignments()) {
         let Some(texts) = sections.alignment_id_texts(s_idx) else {
@@ -885,6 +970,11 @@ fn html_links_densegs<S: QuerySections, W: ReportWrite>(
             continue;
         }
         sections.subject_densegs(writer, group, s_idx)?;
+        if let Some(exception) = unconverted_err {
+            if unconverted_at(group, s_idx).is_some() {
+                return unconverted_end(writer, exception);
+            }
+        }
         last = texts;
     }
     Ok(())
@@ -972,6 +1062,7 @@ fn write_serial<S: QuerySections, W: ReportWrite>(
     mut probe: Option<&mut FormatProbe<'_>>,
     mut warnings: Option<&mut QueryWarnings<'_>>,
 ) -> io::Result<()> {
+    let unconverted_err = sections.unconverted();
     for (q_idx, query_hits) in (first_query..).zip(hits_by_query) {
         // The query's warnings (and those of its batch's reading) come before its preamble
         // (`QueryWarnings`).
@@ -1016,6 +1107,11 @@ fn write_serial<S: QuerySections, W: ReportWrite>(
                             &mut place,
                         )?;
                         sections.subject_densegs(writer, group, s_idx)?;
+                        if let Some(exception) = unconverted_err {
+                            if unconverted_at(group, s_idx).is_some() {
+                                return unconverted_end(writer, exception);
+                            }
+                        }
                     }
                     display.enter(writer)?;
                     sections.alignments(writer, q_idx, group)?;
@@ -1027,6 +1123,41 @@ fn write_serial<S: QuerySections, W: ReportWrite>(
                 for (position, &s_idx) in
                     group.aligned(sections.num_alignments()).iter().enumerate()
                 {
+                    if let Some(exception) = unconverted_err {
+                        // NCBI converts each HSP's Seq-align as it reaches it: an HSP that does
+                        // not convert ends the run before its subject's load, or, for the first
+                        // alignment's subject, which `GetDbType` has loaded, after it.
+                        let unconverted = unconverted_at(group, s_idx);
+                        if unconverted == Some(0) && position > 0 {
+                            return unconverted_end(writer, exception);
+                        }
+                        alignment_start(
+                            sections,
+                            group,
+                            end,
+                            position,
+                            s_idx,
+                            &mut *writer,
+                            &mut place,
+                        )?;
+                        display.enter(writer)?;
+                        let hsps = group.subject_hits[&s_idx].len();
+                        let shown = unconverted.unwrap_or(hsps);
+                        if shown > 0 {
+                            sections.subject(
+                                writer,
+                                probe.as_deref_mut(),
+                                group,
+                                s_idx,
+                                0..shown,
+                                &mut place,
+                            )?;
+                        }
+                        if unconverted.is_some() {
+                            return unconverted_end(writer, exception);
+                        }
+                        continue;
+                    }
                     alignment_start(
                         sections,
                         group,

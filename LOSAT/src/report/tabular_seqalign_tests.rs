@@ -81,7 +81,7 @@ fn a_row_of_the_minus_strand_counts_its_columns() {
             size: 20,
             protein: false,
         },
-        codes: &BLASTN_CODES,
+        codes: [None; 2],
     };
     let mut buffers = RowBuffers::default();
     let row = hsp(&read[0], &ctx, &letters, &mut buffers).unwrap();
@@ -105,7 +105,7 @@ fn a_row_without_counted_fields_reads_no_letters() {
     let empty = RowLetters {
         query: RowSequence::NONE,
         subject: RowSequence::NONE,
-        codes: &BLASTN_CODES,
+        codes: [None; 2],
     };
     let mut buffers = RowBuffers::default();
     let row = hsp(&read[0], &ctx, &empty, &mut buffers).unwrap();
@@ -184,7 +184,7 @@ fn a_blastx_std_seg_reads_its_query_translated_in_its_frame() {
             size: 4,
             protein: false,
         },
-        codes: &codes,
+        codes: codes.display_for_widths([3, 1]),
     };
     let mut buffers = RowBuffers::default();
     let row = hsp(&read[0], &ctx, &letters, &mut buffers).unwrap();
@@ -221,7 +221,7 @@ fn a_minus_strand_query_row_runs_down_in_a_negative_frame() {
             size: 4,
             protein: false,
         },
-        codes: &codes,
+        codes: codes.display_for_widths([3, 1]),
     };
     let mut buffers = RowBuffers::default();
     let row = hsp(&read[0], &ctx, &letters, &mut buffers).unwrap();
@@ -249,7 +249,7 @@ fn a_query_row_without_letters_ends_the_row_at_the_query_block() {
     let empty = RowLetters {
         query: RowSequence::NONE,
         subject: RowSequence::NONE,
-        codes: &codes,
+        codes: [None; 2],
     };
     let row = row_hsp(&plan, &ctx, &empty, &mut buffers).unwrap();
     assert_eq!((row.q_start, row.length, row.qcovhsp), (0, 0, -1));
@@ -358,7 +358,7 @@ fn a_minus_translated_row_past_its_sequence_reads_no_letters_without_throwing() 
                 size: 3,
                 protein: false,
             },
-            codes: &codes,
+            codes: codes.display_for_widths([3, 1]),
         };
         let mut buffers = RowBuffers::default();
         let row = row_hsp(&plan, &ctx, &letters, &mut buffers).unwrap();
@@ -424,7 +424,7 @@ fn a_subject_row_past_int4_reads_its_letters_at_their_positions() {
                 size,
                 protein: false,
             },
-            codes: &BLASTN_CODES,
+            codes: [None; 2],
         };
         let mut out = Vec::new();
         letters.letters(SeqKey::Subject(0), base + 12, base + 15, &mut out);
@@ -446,7 +446,7 @@ fn a_query_row_that_ends_past_int4_prints_ncbis_int() {
     let empty = RowLetters {
         query: RowSequence::NONE,
         subject: RowSequence::NONE,
-        codes: &BLASTN_CODES,
+        codes: [None; 2],
     };
     for (q, strands, expected) in [
         (
@@ -510,7 +510,7 @@ fn a_std_seg_interval_that_runs_backwards_ends_where_ncbis_does() {
     let empty = RowLetters {
         query: RowSequence::NONE,
         subject: RowSequence::NONE,
-        codes: &BLASTN_CODES,
+        codes: [None; 2],
     };
     let align = value(
         "Seq-align ::= { type diags, segs std { { dim 2, ids { local str \"q1\", \

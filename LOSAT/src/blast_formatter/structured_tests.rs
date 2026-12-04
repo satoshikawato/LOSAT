@@ -250,7 +250,7 @@ fn hit_positions_past_int4_are_their_values() {
                     size: s0 + 12,
                     protein: false,
                 },
-                codes: &codes,
+                codes: codes.display_for_widths(ds.widths),
             };
             let mut ops = Vec::new();
             let hsp = build_xml_hsp(

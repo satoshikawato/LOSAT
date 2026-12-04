@@ -2683,13 +2683,6 @@ impl RecordReads {
             .flatten()
             .copied()
     }
-
-    /// The records that the scope holds after the queries `queries` (a record maybe more than
-    /// once): their loads (the first format's) and their PSSMs' reads.
-    pub(super) fn held(&self, queries: Range<usize>) -> impl Iterator<Item = usize> + '_ {
-        self.format_loads(queries.clone(), None)
-            .chain(self.pssm_reads(queries))
-    }
 }
 
 /// The first format of a call (of `requested_formats`, its reports) as NCBI's prefetch of

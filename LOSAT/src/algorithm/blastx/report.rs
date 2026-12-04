@@ -414,7 +414,7 @@ pub(crate) struct RecordsParsed {
     /// each format's reports are those of its command line's run, `render_queries_with`), for
     /// LOSAT's refusal of the records that NCBI's scope takes for one
     /// (`db_subject::refuse_weak_batches`).
-    hits: std::cell::RefCell<Vec<crate::report::db_subject::RecordHits>>,
+    hits: std::cell::RefCell<crate::report::db_subject::FormatRecordHits>,
 }
 
 /// `sseqid`, `sacc` and `saccver` (`None` where the lookup throws, `ParsedSubject::tabular_ids`),
@@ -462,20 +462,18 @@ impl RecordsParsed {
                 .map(|list| list.oid)
         };
         let mut hits = self.hits.borrow_mut();
-        if hits.len() <= report {
-            hits.resize_with(report + 1, Default::default);
-        }
+        let hits = hits.format(report);
         crate::report::db_subject::refuse_weak_batches(
             &believed,
             lookups,
-            &mut hits[report],
+            hits,
             [(
                 prefetch.loads_one_by_one(),
                 crate::report::db_subject::SeqAlignReads::of_report(with_hits()),
             )],
             options.app.name(),
         )?;
-        hits[report].add(with_hits());
+        hits.add(with_hits());
         Ok(())
     }
 

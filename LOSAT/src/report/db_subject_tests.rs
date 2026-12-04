@@ -7758,7 +7758,9 @@ fn reports_without_a_prefetch_refuse_a_weak_family_against_the_runs_earlier_batc
             &records,
             RecordLookups::PrefetchOff,
             earlier,
-            batches,
+            batches
+                .into_iter()
+                .map(|(one_by_one, reads)| (one_by_one, SeqAlignReads::of_report(reads))),
             "blastp",
         )
     };
@@ -7816,7 +7818,9 @@ fn reports_without_a_prefetch_refuse_a_weak_family_against_the_runs_earlier_batc
             &records,
             RecordLookups::Archive,
             &mut RecordHits::default(),
-            batches,
+            batches
+                .into_iter()
+                .map(|(one_by_one, reads)| (one_by_one, SeqAlignReads::of_report(reads))),
             "blastp",
         )
     };
@@ -7844,7 +7848,7 @@ fn deltablast_results_read_one_by_one_find_the_records_of_earlier_results_weakly
                     records,
                     RecordLookups::PrefetchOff,
                     &mut earlier,
-                    [(one_by_one, subject)],
+                    [(one_by_one, SeqAlignReads::of_report(subject))],
                     "deltablast",
                 )?;
                 earlier.add(subject);
@@ -7938,6 +7942,9 @@ fn a_pssm_reads_after_the_reports_in_its_order_whatever_the_format() {
                   lookups: Option<RecordLookups>,
                   earlier: &mut RecordHits,
                   batches: Vec<Batch>| {
+        let batches = batches
+            .into_iter()
+            .map(|(one_by_one, reads, pssm)| (one_by_one, SeqAlignReads::of_report(reads), pssm));
         refuse_weak_reads(records, lookups, earlier, batches, "PSIBLAST")
     };
     let mut none = RecordHits::default();

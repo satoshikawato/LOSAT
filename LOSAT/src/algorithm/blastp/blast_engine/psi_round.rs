@@ -347,7 +347,7 @@ struct RoundsRun<'r> {
     modes: RoundModes,
     xml2_carries: &'r crate::report::blast_xml2::Xml2Carries,
     /// The `-subject` records with hits in the run's calls so far (`BlastpReports::record_hits`).
-    record_hits: &'r std::sync::Mutex<crate::report::db_subject::RecordHits>,
+    record_hits: &'r std::sync::Mutex<crate::report::db_subject::FormatRecordHits>,
 }
 
 /// The query input of the rounds of the searched query `query` of the run's `query_input`, whose
@@ -721,7 +721,7 @@ fn round_reports<'r>(
     searched_queries: &'r [FastaRecord],
     scope_records: super::ScopeRecords<'r>,
     xml2_carries: Option<&'r crate::report::blast_xml2::Xml2Carries>,
-    record_hits: &'r std::sync::Mutex<crate::report::db_subject::RecordHits>,
+    record_hits: &'r std::sync::Mutex<crate::report::db_subject::FormatRecordHits>,
 ) -> BlastpReports<'r> {
     BlastpReports {
         reader_warnings,
@@ -1117,7 +1117,7 @@ struct DomainCall<'d> {
     /// holds it (`PrintOneResultSet` of the domain result, deltablast_app.cpp:371-375).
     xml2_carries: &'d crate::report::blast_xml2::Xml2Carries,
     /// The `-subject` records with hits in the run's calls so far (`RoundsRun::record_hits`).
-    record_hits: &'d std::sync::Mutex<crate::report::db_subject::RecordHits>,
+    record_hits: &'d std::sync::Mutex<crate::report::db_subject::FormatRecordHits>,
     /// Another query's report follows the section in its batch: with rounds, the first query's
     /// round 1 follows the sections of a batch of several queries, so no section is the batch's
     /// last report (`ScopeRecords::dropped`).

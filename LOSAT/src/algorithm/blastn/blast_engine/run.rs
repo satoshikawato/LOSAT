@@ -4853,11 +4853,6 @@ struct BlastnReportInputs<'a> {
     /// `-line_length`, `-sorthits` and `-sorthsps` of the pairwise report
     /// (`BlastnArgs::formatting`).
     formatting: crate::blastinput::report_counts::FormattingArgs,
-    /// `-culling_limit` (0: no culling), read when the hit lists are finished.
-    culling_limit: i32,
-    /// `-best_hit_overhang` and `-best_hit_score_edge` (`None`: neither given), read when the
-    /// hit lists are finished.
-    best_hit: Option<crate::core::hspfilter_besthit::BestHitParams>,
     db_num_seqs: i32,
     /// NCBI's `Int8` (`SubjectMetadata::db_len_total`).
     db_len_total: i64,
@@ -10621,16 +10616,14 @@ fn write_reports_untimed(
                         &believed,
                         lookups,
                         &mut *earlier,
-                        prefetch
-                            .report_batches()
-                            .map(|(batch, one_by_one)| {
-                                (
-                                    one_by_one,
-                                    crate::report::db_subject::SeqAlignReads::of_report(
-                                        batch_records(batch),
-                                    ),
-                                )
-                            }),
+                        prefetch.report_batches().map(|(batch, one_by_one)| {
+                            (
+                                one_by_one,
+                                crate::report::db_subject::SeqAlignReads::of_report(batch_records(
+                                    batch,
+                                )),
+                            )
+                        }),
                         args.app().name(),
                     ))?;
             }
@@ -10692,8 +10685,6 @@ fn write_reports_untimed(
         num_descriptions: args.report_counts.num_descriptions,
         num_alignments: args.report_counts.num_alignments,
         formatting: args.formatting,
-        culling_limit: args.culling_limit_value(),
-        best_hit: args.best_hit(),
         db_num_seqs: subjects.shown.num_seqs,
         db_len_total: subjects.shown.total_letters,
         database: subjects.shown.database.as_ref(),

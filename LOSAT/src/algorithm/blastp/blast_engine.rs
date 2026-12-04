@@ -9845,7 +9845,7 @@ struct BlastpReports<'a> {
     /// which all of its calls share (the search of all queries, the batches before a failing
     /// one, a block of the block search, psiblast's and deltablast's rounds); `None`: the call's
     /// own (a call of the preliminary stage only, which reports nothing).
-    record_hits: Option<&'a std::sync::Mutex<crate::report::db_subject::RecordHits>>,
+    record_hits: Option<&'a std::sync::Mutex<crate::report::db_subject::FormatRecordHits>>,
     /// The prefetch of a call of deltablast's round 1 (`DeltaResult`): its batch's count and its
     /// subjects among the run's; `None` for every other call, whose batches are its own.
     delta_result: Option<DeltaResult<'a>>,
@@ -12326,11 +12326,12 @@ fn prefetch_call<'a>(
     // each such format's (`FormatRefusal`): of each query batch whose prefetch is off, by the
     // call's one answer (`batch_prefetch`, which counts the batch's Seq-aligns as `report_values`
     // does: psiblast's before the cut), of the records that the batch reads one by one, against
-    // those that the scope holds from the run's earlier batches (the earlier calls',
-    // `BlastpReports::record_hits`, to which the call adds its own, and those of the call's
-    // earlier batches): each batch's `ReportValues::record_reads`, which a batch whose prefetch is
-    // on loads before the formatter's cut and one whose prefetch is off reads for its reports and
-    // then for its PSSM, whatever the format (each format's reports by its own rows,
+    // those that the scope holds from the run's earlier batches (the earlier calls' of the
+    // format, `BlastpReports::record_hits`, one set for each format, to which the call adds the
+    // format's own, `db_subject::FormatRecordHits`, and those of the call's earlier batches):
+    // each batch's `ReportValues::record_reads`, which a batch whose prefetch is on loads before
+    // the formatter's cut and one whose prefetch is off reads for its reports and then for its
+    // PSSM, whatever the format (each format's reports by its own rows,
     // `report_prep::format_report_rows`; `db_subject::refuse_weak_reads`: the PSSM's reads
     // are refused in every format's run, also one whose reports look nothing up, such as outfmt
     // 8). A refusal comes before any
@@ -12353,14 +12354,14 @@ fn prefetch_call<'a>(
         };
         let call_believed = &believed[first_subject..first_subject + subject_records.len()];
         let own_hits = std::sync::Mutex::default();
-        let mut earlier = reports
+        let mut held = reports
             .record_hits
             .unwrap_or(&own_hits)
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         for (index, (format, outfmt)) in outputs.formats.iter_mut().zip(format_plans).enumerate() {
-            // The rows by which the format's reports read the records: the first format's, which
-            // the scope holds after the call (`RecordReads::held`), or a later format's own.
+            // The rows by which the format's reports read the records: the first format's
+            // (`None`), or a later format's own.
             let rows = (index > 0).then(|| {
                 report_prep::format_report_rows(
                     *outfmt,
@@ -12395,18 +12396,26 @@ fn prefetch_call<'a>(
                         believed
                     },
                     lookups,
-                    &mut earlier,
+                    held.format(index),
                     batch_prefetch.report_batches().map(|(batch, one_by_one)| {
                         (
                             one_by_one,
-                            record_reads.format_loads(batch.clone(), rows),
+                            crate::report::db_subject::SeqAlignReads::of_report(
+                                record_reads.format_loads(batch.clone(), rows),
+                            ),
                             record_reads.pssm_reads(batch),
                         )
                     }),
                     args.app.name(),
                 ))?;
+            // The format's run holds what its batches read (`db_subject::FormatRecordHits`).
+            let queries = 0..hit_lists.len();
+            held.format(index).add(
+                record_reads
+                    .format_loads(queries.clone(), rows)
+                    .chain(record_reads.pssm_reads(queries)),
+            );
         }
-        earlier.add(record_reads.held(0..hit_lists.len()));
     }
     let subject_ids: std::borrow::Cow<'_, [crate::algorithm::common::tabular::SubjectId]> =
         if format_plans.iter().any(|outfmt| outfmt.is_tabular()) {

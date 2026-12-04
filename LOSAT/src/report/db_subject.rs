@@ -7257,8 +7257,9 @@ impl SeqAlignReads {
 /// records that NCBI's scope holds after those batches, each batch's prefetch or reports having
 /// loaded its records with hits (`refuse_weak_batches`; psiblast's prefetch those beyond the
 /// formatter's cut, and its PSSM every subject that it includes, `refuse_weak_reads`). A program
-/// that writes its reports in several calls keeps one for the run, to which each call adds its
-/// records after its refusals. It keeps the kind keys of the held records with parsed ids
+/// that writes its reports in several calls keeps one for the run (one for each format where its
+/// reads depend on the format, `FormatRecordHits`), to which each call adds its records after its
+/// refusals. It keeps the kind keys of the held records with parsed ids
 /// (`HeldKinds`), which a refusal first needs (`RecordHits::keyed`), and then those of the records
 /// added since only: a call's refusal costs its own records, not the run's (deltablast's round 1
 /// makes one call for each query and subject; line DBID item s7wk-dl, review 1 B1).
@@ -7302,6 +7303,29 @@ impl RecordHits {
             }
         }
         self
+    }
+}
+
+/// The `-subject` records with hits in a run's calls so far, one set for each of the run's formats
+/// (by the format's index among them): each format's reports are those of its command line's run
+/// (a library search that writes several formats, `api::local_blast`), whose scope holds what that
+/// run's batches read, its reports by its own rows. A program whose reads depend on the format
+/// keeps one for the run: blastx (`RecordsParsed::hits`; its reports read the records where the
+/// format's lookups do) and blastp, psiblast and deltablast (`BlastpReports::record_hits`; each
+/// format's reports read the rows that it shows, `report_prep::RecordReads::format_loads`, and
+/// the PSSM reads every format's). Line DBID item s7wk-pscut, combined review S1
+/// (`blastdb-ids-20261021/R/ad73/s7cmbrv/`): a later format's check in a later call missed the
+/// records that only its reports read in an earlier call where the run kept the first format's.
+#[derive(Debug, Default)]
+pub struct FormatRecordHits(Vec<RecordHits>);
+
+impl FormatRecordHits {
+    /// The records with hits held for the format `format` (its index among the run's formats).
+    pub fn format(&mut self, format: usize) -> &mut RecordHits {
+        if self.0.len() <= format {
+            self.0.resize_with(format + 1, RecordHits::default);
+        }
+        &mut self.0[format]
     }
 }
 

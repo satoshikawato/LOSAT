@@ -4229,9 +4229,10 @@ impl SeqDb {
     /// `utils::x_mapped::X_BYTES`, and no copy. For the reads of BLASTP's reports that keep a
     /// sequence's letters while the reports keep the pool's idle buffers for the subjects they show
     /// (`ListedSubjects::x_read_shown`): another sequence's letters shown for a subject
-    /// (`report_prep::HeldLetters`, psiblast's PSSM reads), a found query's sequence; a long
-    /// sequence then maps no buffer of the pool beside the one that keeps its letters. The reads,
-    /// checks and errors of `protein_length`, then of `read_sequence`.
+    /// (`report_prep::HeldLetters`), a found query's sequence; a long sequence then maps no buffer
+    /// of the pool beside the one that keeps its letters (psiblast's PSSM reads take fewer:
+    /// [`SeqDb::x_read_protein_head`]). The reads, checks and errors of `protein_length`, then of
+    /// `read_sequence`.
     pub(crate) fn x_read_protein_exact(
         &self,
         ordinal: u32,
@@ -4244,6 +4245,22 @@ impl SeqDb {
         let block = self.x_read_sequence_into(ordinal, &mut buffer)?;
         let residues = block.protein(0).len();
         Ok((block.x_into_protein_between(sentinel), residues))
+    }
+
+    /// No NCBI counterpart (only where the bytes are kept): the first `end` residues of protein
+    /// `ordinal` (all of them where it has fewer), in NCBIstdaa, in a new buffer of exactly those
+    /// bytes (`read_protein_slice_at`: the checks of the whole sequence's range, then the read of
+    /// those bytes alone). For psiblast's PSSM reads of another sequence's letters
+    /// (`ListedTitles::pssm_letters`), which take a subject's ranges up to their end `end`: a
+    /// long sequence is not read past it.
+    pub(crate) fn x_read_protein_head(
+        &self,
+        ordinal: u32,
+        end: usize,
+    ) -> Result<Vec<u8>, SeqDbError> {
+        let at = self.find_volume(ordinal)?;
+        let residues = self.protein_length_at(at)? as usize;
+        self.read_protein_slice_at(at, 0, residues.min(end))
     }
 
     /// The number of residues of protein `ordinal`, read from the index

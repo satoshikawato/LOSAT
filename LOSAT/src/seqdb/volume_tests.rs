@@ -1700,7 +1700,8 @@ fn pooled_sequence_read_matches_read_sequence_and_returns_long_buffer_to_pool() 
 // around them; where the residues start the file (no byte before them) it moves them one byte up,
 // in place when the buffer has room for it. `SeqDb::x_read_protein_exact` gives them in a new
 // buffer of exactly those bytes, or of `least` residues and the two bytes where that is more (not
-// one of the pool's, whose buffers are whole pages), with their number.
+// one of the pool's, whose buffers are whole pages), with their number; `SeqDb::x_read_protein_head`
+// the first `end` of them alone (all where there are fewer), in a buffer of exactly those bytes.
 #[test]
 fn protein_between_sentinels_keeps_the_read_buffer() {
     use crate::seqdb::{SearchPath, SeqDb, SeqDbError};
@@ -1761,8 +1762,23 @@ fn protein_between_sentinels_keeps_the_read_buffer() {
             );
         }
     }
+    for (ordinal, residues) in [(0, &short[..]), (1, &letters[..])] {
+        for end in [0, 1, 39, residues.len(), residues.len() + 7, usize::MAX] {
+            let head = db.x_read_protein_head(ordinal, end).unwrap();
+            let kept = residues.len().min(end);
+            assert_eq!(
+                (&head[..], head.capacity()),
+                (&residues[..kept], kept),
+                "ordinal {ordinal}, end {end}: exactly the first letters"
+            );
+        }
+    }
     assert!(matches!(
         db.x_read_protein_exact(2, 0, 0),
+        Err(SeqDbError::Range(_))
+    ));
+    assert!(matches!(
+        db.x_read_protein_head(2, 1),
         Err(SeqDbError::Range(_))
     ));
     // Residues that start the file: no byte before them.

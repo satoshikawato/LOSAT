@@ -542,3 +542,47 @@ fn reported_ids_match_as_their_built_seq_ids() {
     // sequence's OID and its `general` id), so the oracle is not trivially false.
     assert!(found > ids.len());
 }
+
+// Line XT item X7-2b (decision XT-X7-2b-2): the exact rule of a weak pair, which a writer of the
+// found query asks; the weak keys are a superset of it (review 1 of X7-2a-1, B1).
+#[test]
+fn a_weak_pair_holds_only_where_ncbi_takes_it() {
+    let holds = |reported: &str, query: &str| weak_match_holds(&id(reported), &id(query));
+    // By the accession: a version-less accession takes every version, in any letter case.
+    assert!(holds("gb|FFF00040|", "gb|FFF00040.1|"));
+    assert!(holds("gb|fff00040|", "emb|FFF00040.2|"));
+    assert!(!holds("gb|FFF00040.2|", "gb|FFF00040.1|"));
+    // By the name: the release of a `sp|` id is on the query's `sp|` id too (rows
+    // db.id.blastp.weak.q.name / .alone, NCBI 2.17.0).
+    assert!(holds("sp|P00041.1|NAMEW", "sp||NAMEW"));
+    assert!(holds("sp||NAMEX", "sp|P00045.1|NAMEX"));
+    // ... but not on a GenBank id (`X7-1w` keys the release, so the index skips it too).
+    assert!(!holds("sp|P0C000|NAMEA_HUMAN", "gb||NAMEA_HUMAN"));
+    let sp_for_gb = ReportedKeys::of(&id("sp|P0C000|NAMEA_HUMAN"), None);
+    let mut index = QueryIndex::default();
+    index.add(0, &id("gb||NAMEA_HUMAN"));
+    assert_eq!(index.found(&sp_for_gb), None);
+    // A reported id without a release takes the name of any query's id; two accessions never.
+    assert!(holds("gb||NAMEQ", "gb|AAQ00001.1|NAMEQ"));
+    assert!(!holds("gb|AAQ00002.1|NAMEQ", "gb|AAQ00001.1|NAMEQ"));
+    // A `pir` accession alone takes a name alone where it does not pack; one that packs is not
+    // sure (NCBI may skip that lookup: the weak keys find it, `weak_match_holds` refuses it).
+    assert!(holds("pir|PIRW1|", "pir||PIRW1"));
+    assert!(!holds("pir|AB12|", "pir||AB12"));
+    let pir_packed = ReportedKeys::of(&id("pir|AB12|"), None);
+    let mut pir_index = QueryIndex::default();
+    pir_index.add(0, &id("pir||AB12"));
+    assert_eq!(
+        pir_index.found(&pir_packed),
+        Some(Found::Query {
+            item: 0,
+            weak: true
+        })
+    );
+    // A `tr|` id's release (unreviewed) is not a `sp|` id's (reviewed).
+    assert!(!holds("tr|Q00041.1|NAMEW", "sp||NAMEW"));
+    // The own id holds (an exact find); a local or generated id is never a weak pair.
+    assert!(holds("gb|FFF00040.1|", "gb|FFF00040.1|"));
+    assert!(!holds("lcl|NAMEW", "sp||NAMEW"));
+    assert!(!holds("lcl|Query_1", "lcl|Query_1"));
+}

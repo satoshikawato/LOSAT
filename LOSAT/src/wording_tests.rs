@@ -376,8 +376,8 @@ fn the_mapping_of_a_collapsed_message_is_the_collapsed_mapping() {
 }
 
 // A FASTA reader's warning that quotes a gap line's modifier value or name (NCBI BLAST+ 2.17.0's
-// windowmasker, makembindex, makeblastdb and search programs on `>?5 [gap-type=CFastaReader: x]`,
-// `[linkage-evidence=CObjectOStream: z]`, `[CFastaReader: y=1]`) keeps the input's bytes, both
+// windowmasker, makembindex, makeblastdb and search programs on a `>?5` gap line whose gap type,
+// linkage evidence or modifier name holds an NCBI class name) keeps the input's bytes, both
 // where a post is put in LOSAT's words (`internal_names_bytes`) and in the one mapping
 // (`losat_bytes`), also after makembindex's progress text on the same line; the reader's own
 // text on another line is still LOSAT's.

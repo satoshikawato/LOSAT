@@ -7817,3 +7817,83 @@ fn deltablast_results_read_one_by_one_find_the_records_of_earlier_results_weakly
     assert!(results(&[Some(&pir_name), Some(&pir_accession)], &both).is_err());
     assert!(results(&[Some(&pir_accession), Some(&pir_name)], &both).is_ok());
 }
+
+// Line DBID item s7wk-pscut (review 1 B1, B2; probes `blastdb-ids-20261021/R/ad71/pscutrv1/work/p/`
+// p1, p2, pw2f, ge8 and `R/ad70/pscut/i1/probe/` psw2, psi2off): NCBI 2.17.0 makes a query batch's
+// PSSM after its reports, whatever the format, and reads each included subject by its Seq-align id
+// in their order: in a batch that reads one by one, a PSSM read that finds weakly a record held
+// before it is refused; a record of the reports is never refused for one that the PSSM alone reads
+// after them (p1: `pir|ABCD|` finds `pir||ABCD`, not the reverse).
+#[test]
+fn a_pssm_reads_after_the_reports_in_its_order_whatever_the_format() {
+    let pir_acc = believed(vec![ParsedSeqId::Pir(crate::seqid::model::TextseqId {
+        accession: Some(b"ABCD".to_vec()),
+        ..Default::default()
+    })]);
+    let pir_name = believed(vec![name_alone(ParsedSeqId::Pir, "ABCD")]);
+    let emb_y = believed(vec![name_alone(ParsedSeqId::Embl, "LOCUSY")]);
+    let gb_y = believed(vec![name_alone(ParsedSeqId::Genbank, "LOCUSY")]);
+    type Batch = (bool, Vec<usize>, Vec<usize>);
+    let refuse = |records: &[Option<&crate::blastinput::fasta_reader::believed::BelievedIds>],
+                  lookups: Option<RecordLookups>,
+                  earlier: &RecordHits,
+                  batches: Vec<Batch>| {
+        refuse_weak_reads(records, lookups, earlier, batches, "PSIBLAST")
+    };
+    let none = RecordHits::default();
+    let off = Some(RecordLookups::PrefetchOff);
+    // p1: the reports read pir|ABCD| (0), then the PSSM pir||ABCD (1): NCBI's bytes.
+    let p1 = [Some(&pir_acc), Some(&pir_name)];
+    assert!(refuse(&p1, off, &none, vec![(true, vec![0], vec![0, 1])]).is_ok());
+    // Both read by the reports: refused either way (refuse_weak_batches).
+    assert!(refuse(&p1, off, &none, vec![(true, vec![0, 1], vec![])]).is_err());
+    // p2: the reports read pir||ABCD, then the PSSM pir|ABCD|, which finds it.
+    let p2 = [Some(&pir_name), Some(&pir_acc)];
+    let error = refuse(&p2, off, &none, vec![(true, vec![0], vec![0, 1])])
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("the PSSM takes the letters of the record found in the other's place")
+            && error.contains("pir||ABCD")
+            && error.contains("pir|ABCD|"),
+        "{error}"
+    );
+    // Reports that look nothing up (outfmt 8, a table of fields that read no subject): the PSSM's
+    // reads alone, in their order (ge8: gb, then emb, which finds it; pw2f).
+    let family = [Some(&emb_y), None, Some(&gb_y)];
+    assert!(refuse(&family, None, &none, vec![(true, vec![], vec![2, 0])]).is_err());
+    assert!(refuse(&p1, None, &none, vec![(true, vec![], vec![0, 1])]).is_ok());
+    assert!(refuse(&p2, None, &none, vec![(true, vec![], vec![0, 1])]).is_err());
+    // Without a PSSM nothing, nor where the batch prefetches.
+    assert!(refuse(&family, None, &none, vec![(true, vec![2, 0], vec![])]).is_ok());
+    assert!(refuse(&family, None, &none, vec![(false, vec![2, 0], vec![])]).is_ok());
+    // psw2: an earlier batch held emb (prefetch on); the later one's PSSM reads gb.
+    assert!(refuse(
+        &family,
+        None,
+        &none,
+        vec![(false, vec![0], vec![]), (true, vec![1], vec![1, 2])]
+    )
+    .is_err());
+    let mut earlier = RecordHits::default();
+    earlier.add([0]);
+    assert!(refuse(&family, off, &earlier, vec![(true, vec![], vec![2])]).is_err());
+    // A record held before is found by its own id.
+    let mut both = RecordHits::default();
+    both.add([0, 2]);
+    assert!(refuse(&family, None, &both, vec![(true, vec![], vec![2, 0])]).is_ok());
+    // The scope holds the PSSM's reads for the later batches, whose reports find them (psi2off).
+    assert!(refuse(
+        &family,
+        off,
+        &none,
+        vec![(true, vec![], vec![0]), (true, vec![2], vec![])]
+    )
+    .is_err());
+    // A read of the reports that finds another record holds nothing: the PSSM's read of it looks
+    // again (outfmt 18, whose reports read the records but show NCBI's bytes).
+    assert!(refuse(&p2, None, &none, vec![(true, vec![0, 1], vec![1])]).is_err());
+    assert!(refuse(&p1, None, &none, vec![(true, vec![0, 1], vec![1])]).is_ok());
+    // The archive refuses the family whatever the batches.
+    assert!(refuse(&family, Some(RecordLookups::Archive), &none, vec![]).is_err());
+}

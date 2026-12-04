@@ -2,7 +2,7 @@
 // engine wrote it, and its export. The stored results can go while they are shown (the browser
 // clears the site's data): a read or an export that fails says why where the output is, and once
 // the read of the format chosen has failed, the text of the format shown before goes (WA2-BR-01).
-import type { RunOutput } from 'losat/domain';
+import { failureText, type RunOutput } from 'losat/domain';
 import type { Coordinator, RunView } from './coordinator';
 import { unreadableResults } from './results';
 import { Store } from './store';
@@ -45,7 +45,7 @@ export class OutputSaver {
     try {
       await this.outputs.exportRunFile(run.snapshot.runId, index);
     } catch (error) {
-      problem = `Not saved: ${error instanceof Error ? error.message : String(error)}`;
+      problem = `Not saved: ${failureText(error).message}`;
     }
     if (save === this.saves) this.set(problem);
   }
@@ -60,7 +60,7 @@ export class OutputSaver {
     try {
       await this.outputs.exportInput(run.snapshot.runId, role);
     } catch (error) {
-      problem = `Not saved: ${error instanceof Error ? error.message : String(error)}`;
+      problem = `Not saved: ${failureText(error).message}`;
     }
     if (save === this.saves) this.set(problem);
   }
@@ -75,7 +75,7 @@ export class OutputSaver {
     try {
       await this.outputs.exportPrinted(run.snapshot.runId);
     } catch (error) {
-      problem = `Not saved: ${error instanceof Error ? error.message : String(error)}`;
+      problem = `Not saved: ${failureText(error).message}`;
     }
     if (save === this.saves) this.set(problem);
   }
@@ -147,6 +147,6 @@ export async function saveOutput(outputs: Pick<OutputPort, 'exportOutput'>, run:
     await outputs.exportOutput(run.snapshot.runId, format);
     return '';
   } catch (error) {
-    return `Not saved: ${error instanceof Error ? error.message : String(error)}`;
+    return `Not saved: ${failureText(error).message}`;
   }
 }

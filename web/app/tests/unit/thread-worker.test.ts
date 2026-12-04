@@ -14,11 +14,14 @@ import {
   type ThreadCommand,
 } from '../../../packages/losat/src/infra/engine-worker/protocol';
 
+/** What the fake thread throws when it starts: a Wasm trap, unless a test gives another reason. */
+const thrown = vi.hoisted(() => ({ reason: (): unknown => new Error('unreachable') }));
+
 vi.mock('../../../packages/losat/src/infra/reactor/instance', () => ({
   instantiateThread: () =>
     Promise.resolve({
       start: () => {
-        throw new Error('unreachable');
+        throw thrown.reason();
       },
     }),
 }));
@@ -31,46 +34,57 @@ async function until(condition: () => boolean): Promise<void> {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  thrown.reason = () => new Error('unreachable');
 });
+
+/**
+ * Starts a thread, as ThreadHost.spawn does, in a thread worker where the site's data is blocked: its start throws
+ * `thrown.reason()`. Gives the thread's fault, its slot, the instance's use count, the worker's scope and the run's
+ * kept bytes.
+ */
+async function startFailingThread() {
+  vi.stubGlobal(
+    'BroadcastChannel',
+    class {
+      constructor() {
+        throw new DOMException('The operation is insecure.', 'SecurityError');
+      }
+    },
+  );
+  const scope = { onmessage: null as ((event: MessageEvent<ThreadCommand>) => void) | null, postMessage: vi.fn() };
+  vi.stubGlobal('self', scope);
+  vi.resetModules();
+  await import('../../../packages/losat/src/infra/engine-worker/thread-worker');
+
+  const slot = new Int32Array(new SharedArrayBuffer(4));
+  const use = InstanceUse.create();
+  const signals = new EngineSignals(use.buffer);
+  const faultPromise = signals.nextFault();
+  const prepare: ThreadCommand = {
+    type: 'prepare',
+    module: {} as WebAssembly.Module,
+    memory: {} as WebAssembly.Memory,
+    slot: slot.buffer as SharedArrayBuffer,
+    use: use.buffer,
+    directory: new SharedArrayBuffer(TABLE_BYTES),
+  };
+  scope.onmessage?.({ data: prepare } as MessageEvent<ThreadCommand>);
+  await until(() => Atomics.load(slot, 0) === SLOT_READY);
+
+  // As ThreadHost.spawn claims the slot, counts the thread and starts it.
+  Atomics.store(slot, 0, SLOT_RUNNING);
+  use.startThread();
+  const started = new Int32Array(new SharedArrayBuffer(4));
+  const kept = makeStore(2, true) as SharedArrayBuffer;
+  const start: ThreadCommand = { type: 'start', tid: 3, startArg: 0, started: started.buffer as SharedArrayBuffer, files: [], kept };
+  scope.onmessage?.({ data: start } as MessageEvent<ThreadCommand>);
+  return { fault: await faultPromise, signals, slot, use, scope, kept };
+}
 
 describe("a thread worker where the site's data is blocked", () => {
   it('becomes ready and reports a thread that stops on the shared signal buffer', async () => {
-    vi.stubGlobal(
-      'BroadcastChannel',
-      class {
-        constructor() {
-          throw new DOMException('The operation is insecure.', 'SecurityError');
-        }
-      },
-    );
-    const scope = { onmessage: null as ((event: MessageEvent<ThreadCommand>) => void) | null, postMessage: vi.fn() };
-    vi.stubGlobal('self', scope);
-    vi.resetModules();
-    await import('../../../packages/losat/src/infra/engine-worker/thread-worker');
-
-    const slot = new Int32Array(new SharedArrayBuffer(4));
-    const use = InstanceUse.create();
-    const signals = new EngineSignals(use.buffer);
-    const faultPromise = signals.nextFault();
-    const prepare: ThreadCommand = {
-      type: 'prepare',
-      module: {} as WebAssembly.Module,
-      memory: {} as WebAssembly.Memory,
-      slot: slot.buffer as SharedArrayBuffer,
-      use: use.buffer,
-      directory: new SharedArrayBuffer(TABLE_BYTES),
-    };
-    scope.onmessage?.({ data: prepare } as MessageEvent<ThreadCommand>);
-    await until(() => Atomics.load(slot, 0) === SLOT_READY);
-
-    // As ThreadHost.spawn claims the slot, counts the thread and starts it.
-    Atomics.store(slot, 0, SLOT_RUNNING);
-    use.startThread();
-    const started = new Int32Array(new SharedArrayBuffer(4));
-    const kept = makeStore(2, true) as SharedArrayBuffer;
-    const start: ThreadCommand = { type: 'start', tid: 3, startArg: 0, started: started.buffer as SharedArrayBuffer, files: [], kept };
-    scope.onmessage?.({ data: start } as MessageEvent<ThreadCommand>);
-    expect(await faultPromise).toEqual({ type: 'fault', tid: 3, message: 'The engine stopped: unreachable' });
+    const { fault, signals, slot, use, scope, kept } = await startFailingThread();
+    expect(fault).toEqual({ type: 'fault', tid: 3, message: 'The engine stopped: unreachable' });
     signals.close();
     expect(Atomics.load(slot, 0)).toBe(SLOT_FAILED);
     expect(use.uses()).toBe(0);
@@ -81,5 +95,27 @@ describe("a thread worker where the site's data is blocked", () => {
     const read = (at: number, stop: number) => (reads.push(at), new Uint8Array(stop - at));
     for (const thread of [new KeptStore(kept), new KeptStore(kept)]) thread.read(0, 1_000_000, 0, 10, read, () => {});
     expect(reads).toEqual([0]);
+  });
+
+  // Review r2 of line WQA's D49b, L-b (2026-12-04): a reason whose message cannot be read (a revoked Proxy, a message
+  // getter that throws) no longer throws out of the worker's catch, where the fault went untold and the slot stayed.
+  it('reports a thread that stops with a reason whose message cannot be read, and ends its slot failed', async () => {
+    const revoked = Proxy.revocable({}, {});
+    revoked.revoke();
+    const unreadable = new Error('kept');
+    Object.defineProperty(unreadable, 'message', {
+      get() {
+        throw new Error('no message');
+      },
+    });
+    for (const reason of [revoked.proxy, unreadable]) {
+      thrown.reason = () => reason;
+      const { fault, signals, slot, use, scope } = await startFailingThread();
+      expect(fault).toEqual({ type: 'fault', tid: 3, message: 'The engine stopped: an error without a message' });
+      signals.close();
+      expect(Atomics.load(slot, 0)).toBe(SLOT_FAILED);
+      expect(use.uses()).toBe(0);
+      expect(scope.postMessage).not.toHaveBeenCalled();
+    }
   });
 });

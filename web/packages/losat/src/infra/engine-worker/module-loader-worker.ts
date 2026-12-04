@@ -1,5 +1,6 @@
 // The worker of the module loader (module-loader.ts): fetches, checks and compiles one engine module (loadReactor) off the
 // page's main thread and posts it to the page.
+import { failureText } from '../../domain/failure.js';
 import { loadReactor } from '../reactor/instance.js';
 import type { LoaderAnswer, LoaderCommand } from './protocol.js';
 
@@ -16,7 +17,7 @@ async function answer(command: LoaderCommand): Promise<void> {
     loaded = await loadReactor(command.asset);
   } catch (error) {
     // An error that crosses a worker keeps its name only (ports/engine.ts, isUnavailable): the page rebuilds it.
-    const thrown = error instanceof Error ? error : new Error(String(error));
+    const thrown = failureText(error);
     scope.postMessage({ type: 'failed', name: thrown.name, message: thrown.message });
     return;
   }

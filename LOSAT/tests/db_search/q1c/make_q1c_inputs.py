@@ -212,6 +212,7 @@ write('pf1_tx.fna', [('q1 a', txr[1000:1100]), ('q1 b', txr[1000:1400])])
 write('pf1_bn.fna', [('q1 a', bnr[1000:1100]), ('q1 b', bnr[1000:1400])])
 write('pf1r_bn.fna', [('q1 a', bnr[1000:1400]), ('q1 b', bnr[1000:1100])])
 write('pf1r_bx.fna', [('q1 a', bxr[:240]), ('q1 b', bxr[:90])])
+write('pf1r_bp.faa', [('q1 a', bpr[:80]), ('q1 b', bpr[:30])])
 write('pf1_rp.faa', [('q1 a', P1[:30]), ('q1 b', P1[:80])])
 write('pf1_rt.fna', [('q1 a', nt_of(P1[:30])), ('q1 b', nt_of(P1[:80]))])
 # Line RG-KB item 7d review 2 (B2-F4 and B2-F1):

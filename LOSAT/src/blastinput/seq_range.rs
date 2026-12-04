@@ -363,18 +363,6 @@ impl QueryInput {
         }
     }
 
-    /// Appends `batch`, the query input of the next reader batch (numbered from 0 as an input of
-    /// its own, `whole` or `cut_queries` of its records): its records follow those read before.
-    pub fn extend_batch(&mut self, batch: QueryInput) {
-        let first = self.input_lengths.len();
-        self.ordinals
-            .extend(batch.ordinals.iter().map(|&ordinal| first + ordinal));
-        self.placements.0.extend(batch.placements.0);
-        self.input_lengths.extend(batch.input_lengths);
-        self.skipped.extend(batch.skipped);
-        self.range_length = batch.range_length;
-    }
-
     /// The query batches of the input with a fixed batch size: NCBI reads batches while
     /// records remain (`End` of the input is false), so a batch can hold only skipped records (NCBI then
     /// stops with `Empty CBlastQueryVector`, and no batch follows). A batch size of 0

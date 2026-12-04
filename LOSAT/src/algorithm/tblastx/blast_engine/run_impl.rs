@@ -3410,7 +3410,8 @@ fn run_in_pool(
     let x_check = Instant::now();
     let stream = report_stream::check(
         outputs,
-        report_stream::first_batch_takes_all(query_runs.input, sizes.current()),
+        query_runs.input,
+        sizes.current(),
         stream_family,
         writes_debug_output,
     );

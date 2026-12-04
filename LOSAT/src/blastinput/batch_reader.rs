@@ -287,9 +287,9 @@ pub(crate) trait NextBatch<T> {
     }
 
     /// Whether no batch follows the batch given last, known without a read or a wait: the reading
-    /// ended with it, or its input's end was seen after it (`BatchReader::reading_ends`, the
-    /// `last` of `ReaderBatch`). `false` where that is not known before the next call (records in
-    /// memory, which their loop reads on in place at once).
+    /// ended with it, or its input's end was seen after it (`BatchReader::reading_ends`). `false`
+    /// where that is not known before the next call (records in memory, which their loop reads on
+    /// in place at once).
     #[cfg(feature = "parallel")]
     fn ends_reading(&mut self) -> bool {
         false
@@ -339,13 +339,11 @@ pub(crate) struct ReadFailure {
     pub(crate) warnings: Vec<u8>,
 }
 
-/// A reader batch taken out of the reader (`BatchReader::next_batch_ended`): its records, the
-/// reader's error that ended it (`failure`; the records are those read before it), and whether no
-/// batch follows it (`last`: the reading ended with it, or its input's end was seen after it).
+/// A reader batch taken out of the reader (`BatchReader::next_batch_ended`): its records and the
+/// reader's error that ended it (`failure`; the records are those read before it).
 pub(crate) struct ReaderBatch<T> {
     pub(crate) records: Vec<T>,
     pub(crate) failure: Option<ReadFailure>,
-    pub(crate) last: bool,
 }
 
 impl<R: Read, S: DerefMut<Target = FastaInputSource<R>>, T: BatchRecord> BatchReader<S, T> {
@@ -377,11 +375,9 @@ impl<R: Read, S: DerefMut<Target = FastaInputSource<R>>, T: BatchRecord> BatchRe
         let Some(failure) = self.read_batch(batch_size, warn, wait)? else {
             return Ok(None);
         };
-        let last = self.reading_ends();
         Ok(Some(ReaderBatch {
             records: self.cutter.take_batch(),
             failure,
-            last,
         }))
     }
 

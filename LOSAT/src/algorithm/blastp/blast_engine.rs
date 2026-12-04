@@ -12383,9 +12383,44 @@ fn prefetch_call<'a>(
                     BlastpReport::CustomTabular(spec) => Some(*spec),
                     _ => None,
                 },
-                args.sort,
                 crate::blastinput::app::Program::Blastp,
             );
+            // A batch that reads one by one reads the records in its reports' order: a pairwise
+            // report that sorts its hits, in the sorted order (`sorted_pairwise_reads`, of the
+            // model of the `-db` reports' loads, `report_prep::pairwise_read_order`; psiblast and
+            // deltablast never sort), the others in the Seq-aligns' (`RecordReads::format_loads`).
+            let reading = report_prep::pairwise_reading(&args, *outfmt);
+            let batches = batch_prefetch
+                .report_batches()
+                .map(|(batch, one_by_one)| {
+                    let sorted = if one_by_one {
+                        crate::report::db_subject::sorted_pairwise_reads(
+                            reading,
+                            batch.clone(),
+                            |query, reading| {
+                                Ok(report_prep::pairwise_read_order(
+                                    &records_parsed,
+                                    std::slice::from_ref(&hit_lists[query]),
+                                    query,
+                                    &engine_counts,
+                                    reading,
+                                    None,
+                                ))
+                            },
+                        )?
+                    } else {
+                        None
+                    };
+                    let reads: Vec<usize> = match sorted {
+                        Some(reads) => reads
+                            .into_iter()
+                            .map(|subject| subject + first_subject)
+                            .collect(),
+                        None => record_reads.format_loads(batch.clone(), rows).collect(),
+                    };
+                    Ok((one_by_one, reads, record_reads.pssm_reads(batch)))
+                })
+                .collect::<Result<Vec<_>>>()?;
             format
                 .refusal
                 .check(crate::report::db_subject::refuse_weak_reads(
@@ -12396,13 +12431,7 @@ fn prefetch_call<'a>(
                     },
                     lookups,
                     &mut earlier,
-                    batch_prefetch.report_batches().map(|(batch, one_by_one)| {
-                        (
-                            one_by_one,
-                            record_reads.format_loads(batch.clone(), rows),
-                            record_reads.pssm_reads(batch),
-                        )
-                    }),
+                    batches,
                     args.app.name(),
                 ))?;
         }

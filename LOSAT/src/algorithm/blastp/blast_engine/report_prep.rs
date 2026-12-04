@@ -424,11 +424,13 @@ pub(super) fn phi_result_warnings(
         })
         .collect()
 }
-/// What query `query`'s pairwise report (outfmt 0 to 4) of its hit list `shown` reads, by rank
-/// (`QueryGroup::read_order` of the rows' hits as the writer reads them, `reading`; psiblast's
-/// later round's two-part table, `found_before`).
-fn pairwise_read_order(
-    titles: &database::ListedTitles<'_>,
+/// What query `query`'s pairwise report (outfmt 0 to 4) of its hit list `shown` reads, by the key
+/// that the list names the subjects by, a database's rank or a `-subject` record's index
+/// (`QueryGroup::read_order` of the rows' hits as the writer reads them, `reading`; a copy of a
+/// subject with parsed Seq-ids in `parsed`, by that key, joins the hit before; psiblast's later
+/// round's two-part table, `found_before`).
+pub(super) fn pairwise_read_order(
+    parsed: &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
     shown: &[Option<BlastpHitList>],
     query: usize,
     engine_counts: &EngineCounts,
@@ -443,16 +445,33 @@ fn pairwise_read_order(
             crate::report::hit_sort::HspScores::of_hit(hit, *seqalign_num_ident as i64)
         },
         |previous, s_idx| {
-            crate::report::db_subject::rank_joins_as_copy(
-                &titles.parsed,
-                previous as usize,
-                s_idx as usize,
-            )
+            crate::report::db_subject::rank_joins_as_copy(parsed, previous as usize, s_idx as usize)
         },
         reading,
         false,
         found_before,
     )
+}
+
+/// How the report of the format `outfmt` reads each query's subjects where it is a pairwise one
+/// (outfmt 0 to 4; `PairwiseView::reading` of `-sorthits`, `-sorthsps`, `-num_descriptions` and
+/// `-num_alignments`): the one answer for a database's loads (`report_values`, the first pairwise
+/// format's) and the reads of the `-subject` records (`db_subject::sorted_pairwise_reads`, each
+/// format's). `None` for the other formats.
+pub(super) fn pairwise_reading(
+    args: &ResolvedBlastpArgs,
+    outfmt: BlastpReport,
+) -> Option<crate::report::pairwise::PairwiseReading> {
+    match outfmt {
+        BlastpReport::Pairwise(view) => Some(view.reading(
+            args.sort,
+            crate::report::db_subject::Shown {
+                descriptions: args.num_descriptions,
+                alignments: args.num_alignments,
+            },
+        )),
+        _ => None,
+    }
 }
 
 /// What the prefetch of the reported subjects gives the reports (`prefetch_reported_subjects`).
@@ -537,16 +556,9 @@ pub(super) fn prefetch_reported_subjects(
     // writers read them (`PairwiseView::reading`; the formats of a run whose loads they make share
     // one view's order, `FormatThrow::and`), and psiblast's later round's previous set (its
     // two-part table, `psiblast_round`).
-    let pairwise_reading = format_plans.iter().find_map(|outfmt| match outfmt {
-        BlastpReport::Pairwise(view) => Some(view.reading(
-            args.sort,
-            crate::report::db_subject::Shown {
-                descriptions: args.num_descriptions,
-                alignments: args.num_alignments,
-            },
-        )),
-        _ => None,
-    });
+    let pairwise_reading = format_plans
+        .iter()
+        .find_map(|outfmt| pairwise_reading(args, *outfmt));
     let found_before = psi_found_before
         .as_ref()
         .map(|found| found.found.as_slice());
@@ -687,7 +699,7 @@ pub(super) fn prefetch_reported_subjects(
                 |query| {
                     pairwise_reading.map_or_else(Default::default, |reading| {
                         pairwise_read_order(
-                            titles,
+                            &titles.parsed,
                             std::slice::from_ref(&reported_lists[query]),
                             query,
                             engine_counts,
@@ -1184,7 +1196,7 @@ pub(super) fn prefetch_reported_subjects(
                                         let ranks: Vec<usize> =
                                             match pairwise_reading.filter(|_| pairwise_first) {
                                                 Some(reading) => pairwise_read_order(
-                                                    titles,
+                                                    &titles.parsed,
                                                     shown,
                                                     query,
                                                     engine_counts,

@@ -245,7 +245,11 @@ fn the_pairwise_reads_are_those_of_the_writers_rows() {
                     },
                 };
                 assert_eq!(
-                    pairwise_read_order(&ordered, &titles, reading),
+                    pairwise_read_order(
+                        &ordered,
+                        |ordinal| titled_parsed(&titles, ordinal),
+                        reading
+                    ),
                     crate::report::x_pairwise_par::writer_reads(
                         &rows,
                         |_, _| false,

@@ -32,7 +32,13 @@ impl ReportSort {
     /// Whether the report sorts each query's hits (when either `m_HitsSortOption` or `m_HspsSortOption`
     /// is positive): a value of 0 (by E-value, the order of the search's results) sorts nothing.
     pub fn sorts(&self) -> bool {
-        self.hits.is_some_and(|hits| hits > 0) || self.hsps.is_some_and(|hsps| hsps > 0)
+        self.sorts_hits() || self.hsps.is_some_and(|hsps| hsps > 0)
+    }
+
+    /// Whether the report puts each query's hits in another order than the search's (`-sorthits`
+    /// 1 to 4, `sort_query_hits`): `-sorthsps` alone orders the HSPs of each hit only.
+    pub fn sorts_hits(&self) -> bool {
+        self.hits.is_some_and(|hits| hits > 0)
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:518-522

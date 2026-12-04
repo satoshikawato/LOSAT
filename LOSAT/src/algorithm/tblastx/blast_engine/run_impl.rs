@@ -2397,21 +2397,50 @@ fn write_tblastx_outputs(
             if let Some(lookups) = crate::report::db_subject::RecordLookups::of(
                 format.report_format(),
                 output_format.tabular_spec(),
-                args.formatting.report_sort(),
                 crate::blastinput::app::Program::Tblastx,
             ) {
+                // A pairwise report that sorts its hits reads the records in the sorted order
+                // (`db_subject::sorted_pairwise_reads` of each query's hits, in report order, by
+                // the model of the `-db` reports' loads, `database::pairwise_read_order`).
+                let reading = crate::report::pairwise::PairwiseReading::of_format(
+                    format.report_format(),
+                    args.formatting.report_sort(),
+                    args.report_counts.shown(),
+                );
+                debug_assert!(hits.is_sorted_by_key(|hsp| hsp.hit.q_idx));
+                let batches = prefetch
+                    .report_batches()
+                    .map(|(batch, one_by_one)| {
+                        let sorted = crate::report::db_subject::sorted_pairwise_reads(
+                            reading.filter(|_| one_by_one),
+                            batch.clone(),
+                            |query, reading| {
+                                let from = hits.partition_point(|hsp| (hsp.hit.q_idx as usize) < query);
+                                let to = hits.partition_point(|hsp| (hsp.hit.q_idx as usize) <= query);
+                                Ok(super::super::database::pairwise_read_order(
+                                    &hits[from..to.max(from)],
+                                    |subject| records_parsed.get(subject).and_then(Option::as_deref),
+                                    reading,
+                                ))
+                            },
+                        )?;
+                        let reads: Vec<usize> = match sorted {
+                            Some(reads) => reads,
+                            None => of_queries(batch)
+                                .iter()
+                                .map(|&(_, subject)| subject)
+                                .collect(),
+                        };
+                        Ok((one_by_one, reads))
+                    })
+                    .collect::<Result<Vec<_>>>()?;
                 format
                     .refusal
                     .check(crate::report::db_subject::refuse_weak_batches(
                         &believed,
                         lookups,
                         &mut run.record_hits.borrow_mut(),
-                        prefetch.report_batches().map(|(batch, one_by_one)| {
-                            (
-                                one_by_one,
-                                of_queries(batch).iter().map(|&(_, subject)| subject),
-                            )
-                        }),
+                        batches,
                         args.app().name(),
                     ))?;
             }

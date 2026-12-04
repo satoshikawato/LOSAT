@@ -303,6 +303,19 @@ pub struct PairwiseReading {
     pub shown: crate::report::db_subject::Shown,
 }
 
+impl PairwiseReading {
+    /// How the report of the format `format` reads each query's subjects where it is a pairwise
+    /// one (outfmt 0 to 4, `PairwiseView::of`): `PairwiseView::reading` of `sort` and `shown`.
+    /// `None` for the other formats and a `format` of `None`.
+    pub fn of_format(
+        format: Option<crate::blastinput::app::ReportFormat>,
+        sort: super::hit_sort::ReportSort,
+        shown: crate::report::db_subject::Shown,
+    ) -> Option<Self> {
+        Some(PairwiseView::of(format?)?.reading(sort, shown))
+    }
+}
+
 impl PairwiseConfig {
     /// The run's `-html` data of the report's prolog (`write_prolog`), `None` for the plain report.
     pub(crate) fn html_links(&self) -> Option<&super::html_ids::HtmlLinks> {

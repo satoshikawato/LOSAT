@@ -433,7 +433,10 @@ impl RecordsParsed {
     /// one by one (`native::BatchPrefetch::loads_one_by_one`), of the records with hits in this
     /// batch, against those of the format's earlier batches (`RecordsParsed::hits`, to which this
     /// batch's are added; `db_subject::refuse_weak_batches`; the format's prefetch as its command
-    /// line's, `ResolvedOptions::prefetch_format`).
+    /// line's, `ResolvedOptions::prefetch_format`), read in the order of the reports' reads: a
+    /// pairwise report that sorts its hits, in the sorted order (`db_subject::sorted_pairwise_reads`
+    /// of the lists that it shows, `BatchResults::shown_lists`, by the model of the `-db` reports'
+    /// loads, `database::pairwise_read_order`), the others in the Seq-aligns'.
     pub(super) fn refuse_weak_records(
         &self,
         subjects: &[FastaRecord],
@@ -445,7 +448,6 @@ impl RecordsParsed {
         let Some(lookups) = crate::report::db_subject::RecordLookups::of(
             crate::blastinput::app::ReportFormat::from_number(i32::from(options.outfmt)),
             options.tabular_report(),
-            options.report_sort(),
             crate::blastinput::app::Program::Blastx,
         ) else {
             return Ok(());
@@ -458,6 +460,36 @@ impl RecordsParsed {
                 .filter(|list| !list.hsps.is_empty())
                 .map(|list| list.oid)
         };
+        let one_by_one = prefetch.loads_one_by_one();
+        // The batch's queries, each with its batch's results.
+        let queries: Vec<(&BatchResults, usize)> = batches
+            .iter()
+            .flat_map(|batch| (0..batch.queries.len()).map(move |query| (batch, query)))
+            .collect();
+        let sorted = crate::report::db_subject::sorted_pairwise_reads(
+            options.pairwise_reading().filter(|_| one_by_one),
+            0..queries.len(),
+            |at, reading| {
+                let (batch, query) = queries[at];
+                super::database::pairwise_read_order(
+                    batch.shown_lists(query, options),
+                    batch.prepared.original_lengths[query],
+                    options.gapped,
+                    |previous, oid| {
+                        crate::report::db_subject::rank_joins_as_copy(
+                            &self.subjects,
+                            previous as usize,
+                            oid as usize,
+                        )
+                    },
+                    reading,
+                )
+            },
+        )?;
+        let reads: Vec<usize> = match sorted {
+            Some(reads) => reads,
+            None => with_hits().collect(),
+        };
         let mut hits = self.hits.borrow_mut();
         if hits.len() <= report {
             hits.resize_with(report + 1, Default::default);
@@ -466,7 +498,7 @@ impl RecordsParsed {
             &believed,
             lookups,
             &mut hits[report],
-            [(prefetch.loads_one_by_one(), with_hits())],
+            [(one_by_one, reads)],
             options.app.name(),
         )?;
         hits[report].add(with_hits());

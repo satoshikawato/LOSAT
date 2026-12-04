@@ -1674,18 +1674,27 @@ fn pairwise_reading(
     resolved: &ResolvedTblastnArgs,
     formats: &[crate::api::local_blast::FormatOutput<'_>],
 ) -> Option<crate::report::pairwise::PairwiseReading> {
-    let view = formats.iter().find_map(|format| {
-        format
-            .report_format()
-            .and_then(crate::report::pairwise::PairwiseView::of)
-    })?;
-    Some(view.reading(
+    formats
+        .iter()
+        .find_map(|format| format_pairwise_reading(resolved, format))
+}
+
+/// How the report of `format` reads each query's subjects where it is a pairwise one
+/// (`PairwiseReading::of_format`): the one answer for the loads (`pairwise_reading`, the first
+/// pairwise format's) and the reads of the `-subject` records (`refuse_parsed_records`, each
+/// format's).
+fn format_pairwise_reading(
+    resolved: &ResolvedTblastnArgs,
+    format: &crate::api::local_blast::FormatOutput<'_>,
+) -> Option<crate::report::pairwise::PairwiseReading> {
+    crate::report::pairwise::PairwiseReading::of_format(
+        format.report_format(),
         resolved.formatting.report_sort(),
         crate::report::db_subject::Shown {
             descriptions: resolved.num_descriptions,
             alignments: resolved.num_alignments,
         },
-    ))
+    )
 }
 
 /// The query records that NCBI's scope holds for the batch whose input records are `input`, the
@@ -1958,16 +1967,20 @@ fn posts_from_failed<T>(
 /// (`batch_spans`, of the queries of `results`) whose prefetch is off (`shared::BatchPrefetch`, of
 /// the batch's Seq-aligns, `gapped` or not; a record's prefetch never fails,
 /// `ParsedSubject::of_record`), of the records with hits in that batch, against those of the
-/// run's earlier batches (the run's one call of `search` holds them all).
+/// run's earlier batches (the run's one call of `search` holds them all), read in the order of
+/// the reports' reads: a pairwise report that sorts its hits (`format_pairwise_reading`), in the
+/// sorted order (`db_subject::sorted_pairwise_reads` of each query's lists as the report reads
+/// them, `KappaResultHitList::put_in_report_order` of a copy, by the model of the `-db` reports'
+/// loads, `database::pairwise_read_order`), the others in the Seq-aligns'.
 fn refuse_parsed_records(
     records_parsed: &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
     subjects: &[FastaRecord],
     results: &[super::stage_d_results::KappaResultHitList],
     batch_spans: &[std::ops::Range<usize>],
-    gapped: bool,
-    sort: crate::report::hit_sort::ReportSort,
+    resolved: &ResolvedTblastnArgs,
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
+    let gapped = resolved.gapped;
     let believed: Vec<_> = subjects.iter().map(|record| record.believed()).collect();
     let prefetch = crate::algorithm::common::database::BatchPrefetch::of(
         super::database::prefetch_format(&outputs.formats),
@@ -1991,23 +2004,52 @@ fn refuse_parsed_records(
         if let Some(lookups) = crate::report::db_subject::RecordLookups::of(
             format.report_format(),
             super::tabular::tabular_spec(format.outfmt).as_ref(),
-            sort,
             crate::blastinput::app::Program::Tblastn,
         ) {
+            let reading = format_pairwise_reading(resolved, format);
+            let length = |oid: usize| subjects[oid].seq().len();
+            let batches = prefetch
+                .report_batches()
+                .map(|(batch, one_by_one)| {
+                    let sorted = crate::report::db_subject::sorted_pairwise_reads(
+                        reading.filter(|_| one_by_one),
+                        batch.clone(),
+                        |query, reading| {
+                            let mut shown = results[query].clone();
+                            shown.put_in_report_order(true, length);
+                            super::database::pairwise_read_order(
+                                shown.lists().iter().filter(|list| {
+                                    super::database::reads_subject(list, SubjectFetch::Every)
+                                }),
+                                |oid| Ok(length(oid)),
+                                |previous, oid| {
+                                    crate::report::db_subject::rank_joins_as_copy(
+                                        records_parsed,
+                                        previous as usize,
+                                        oid as usize,
+                                    )
+                                },
+                                reading,
+                            )
+                        },
+                    )?;
+                    let reads: Vec<usize> = match sorted {
+                        Some(reads) => reads,
+                        None => results[batch]
+                            .iter()
+                            .flat_map(super::stage_d_results::KappaResultHitList::aligned_subjects)
+                            .collect(),
+                    };
+                    Ok((one_by_one, reads))
+                })
+                .collect::<Result<Vec<_>>>()?;
             format
                 .refusal
                 .check(crate::report::db_subject::refuse_weak_batches(
                     &believed,
                     lookups,
                     &mut crate::report::db_subject::RecordHits::default(),
-                    prefetch.report_batches().map(|(batch, one_by_one)| {
-                        (
-                            one_by_one,
-                            results[batch].iter().flat_map(
-                                super::stage_d_results::KappaResultHitList::aligned_subjects,
-                            ),
-                        )
-                    }),
+                    batches,
                     "TBLASTN",
                 ))?;
         }
@@ -3317,8 +3359,7 @@ fn search(
                 subjects,
                 &results,
                 &batch_spans,
-                resolved.gapped,
-                resolved.formatting.report_sort(),
+                resolved,
                 outputs,
             )?;
         }

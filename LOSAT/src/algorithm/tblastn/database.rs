@@ -1636,8 +1636,10 @@ pub(super) fn after_throw(
 /// that `lists` names the subjects by, a rank or an ordinal id (`QueryGroup::read_order` of the
 /// rows' hits as the writer reads them, `reading`: each list's HSPs in the reports' order,
 /// `stage_d_results::evalue_order`, with the values of their rows, `stage_e_report::hsp_scores`,
-/// of the subject of `length(key)` nucleotides; `joins`: a copy joins the hit before).
-fn pairwise_read_order<'l>(
+/// of the subject of `length(key)` nucleotides; `joins`: a copy joins the hit before): the one
+/// model of those reads, for the loads of a database's subjects and the reads of the `-subject`
+/// records (`tblastn_app::refuse_parsed_records`).
+pub(super) fn pairwise_read_order<'l>(
     lists: impl IntoIterator<Item = &'l KappaResultList>,
     length: impl Fn(usize) -> Result<usize>,
     joins: impl Fn(u32, u32) -> bool,

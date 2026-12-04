@@ -10612,7 +10612,7 @@ fn write_reports_untimed(
                     .check(crate::report::db_subject::refuse_weak_batches(
                         &believed,
                         lookups,
-                        earlier,
+                        &mut *earlier,
                         prefetch
                             .report_batches()
                             .map(|(batch, one_by_one)| (one_by_one, batch_records(batch))),

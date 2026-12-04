@@ -1544,6 +1544,13 @@ fn search_delta_batch(
         .iter()
         .map(|(_, searched)| super::blastp_seq_aligns(&searched.hit_lists, !searched.args.ungapped))
         .sum();
+    // The ids of the run's records, which each result's call refuses by (`DeltaResult`), made
+    // once for the batch (line DBID item s7wk-dl, review 1 B1).
+    let run_believed: Vec<_> = subject_source
+        .fasta_records()
+        .iter()
+        .map(FastaRecord::believed)
+        .collect();
     let phases = if one_round {
         [false, true]
     } else {
@@ -1585,7 +1592,7 @@ fn search_delta_batch(
                 &super::BlastpReports {
                     delta_result: Some(super::DeltaResult {
                         batch_seq_aligns,
-                        run_subjects: subject_source.fasta_records(),
+                        run_believed: &run_believed,
                         first_subject: call.first_subject,
                     }),
                     ..round_reports(

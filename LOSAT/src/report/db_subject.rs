@@ -7191,11 +7191,17 @@ impl RecordLookups {
 /// records that NCBI's scope holds after those batches, each batch's prefetch or reports having
 /// loaded its records with hits (`refuse_weak_batches`; psiblast's prefetch those beyond the
 /// formatter's cut, and its PSSM every subject that it includes, `refuse_weak_reads`). A program
-/// that writes its reports in
-/// several calls keeps one for the run, to which each call adds its records after its refusals.
+/// that writes its reports in several calls keeps one for the run, to which each call adds its
+/// records after its refusals. It keeps the kind keys of the held records with parsed ids
+/// (`HeldKinds`), which a refusal first needs (`RecordHits::keyed`), and then those of the records
+/// added since only: a call's refusal costs its own records, not the run's (deltablast's round 1
+/// makes one call for each query and subject; line DBID item s7wk-dl, review 1 B1).
 #[derive(Debug, Default)]
 pub struct RecordHits {
     with_hits: Vec<bool>,
+    /// The records added since `kinds` last took them (`keyed`).
+    unkeyed: Vec<usize>,
+    kinds: HeldKinds,
 }
 
 impl RecordHits {
@@ -7205,15 +7211,31 @@ impl RecordHits {
             if self.with_hits.len() <= subject {
                 self.with_hits.resize(subject + 1, false);
             }
-            self.with_hits[subject] = true;
+            if !self.with_hits[subject] {
+                self.with_hits[subject] = true;
+                self.unkeyed.push(subject);
+            }
         }
     }
 
-    /// The records with hits so far, in ascending order.
-    fn indices(&self) -> Vec<usize> {
-        (0..self.with_hits.len())
-            .filter(|&index| self.with_hits[index])
-            .collect()
+    /// Whether the record `index` has hits so far.
+    fn holds(&self, index: usize) -> bool {
+        self.with_hits.get(index).copied().unwrap_or(false)
+    }
+
+    /// The records with hits so far, with the kind keys of those of them with parsed ids in
+    /// `records` (the run's records, by the same subject indices), each key with the least record
+    /// that holds it.
+    fn keyed(
+        &mut self,
+        records: &[Option<&crate::blastinput::fasta_reader::believed::BelievedIds>],
+    ) -> &Self {
+        for index in self.unkeyed.drain(..) {
+            if let Some(ids) = records.get(index).copied().flatten() {
+                self.kinds.hold_least(index, ids);
+            }
+        }
+        self
     }
 }
 
@@ -7227,16 +7249,17 @@ impl RecordHits {
 /// BLASTX's `native::BatchPrefetch::loads_one_by_one`) and its records with hits that the scope
 /// reads (by subject index, a record maybe more than once: one that reads one by one, those that
 /// its reports read; another, those that its prefetch loads, psiblast's also beyond the
-/// formatter's cut, blastp's `ReportValues::record_reads`): in a batch that reads one by one, of its records that had no hits in the earlier batches, each against the batch's
-/// other records and the records of the earlier batches (`earlier` and those of the batches
-/// before it in `batches`). NCBI's
+/// formatter's cut, blastp's `ReportValues::record_reads`): in a batch that reads one by one, of
+/// its records that had no hits in the earlier batches, each in the order of the batch's reads
+/// against the batch's records read before it and the records of the earlier batches (`earlier`
+/// and those of the batches before it in `batches`; `refuse_batch_reads`). NCBI's
 /// prefetch counts the Seq-aligns of one batch, so a batch whose own count stays within the limit
 /// reads each record by its own id (probe `blastdb-ids-20261021/R/ad68/s7wkrv1/work/blk/`,
 /// xye_b1pf); its scope keeps the records loaded in the run's earlier batches, by their prefetch
 /// or by their reports, and a batch that reads one by one finds them weakly (probes
 /// `blastdb-ids-20261021/R/ad63/s7wk/i8/probe/`, p_b1pf0, p_A, and `i8c/probe/`, pe_A, n_A, xe_A,
 /// ps_A; a later batch whose prefetch is on reads its own: pe_B, n_B, xe_C; line DBID item S7),
-/// but a record that the scope holds finds itself by its own id (`refuse_weak_among`; probes
+/// but a record that the scope holds finds itself by its own id (`refuse_batch_reads`; probes
 /// `blastdb-ids-20261021/R/ad70/s7wkrv2/work/p/`, a1, a3b, a7, tx1). psiblast's prefetch loads
 /// the records beyond its `-max_target_seqs` cut (probes `blastdb-ids-20261021/R/ad70/pscut/i1/
 /// probe/`, pscut; line DBID item s7wk-pscut); the reads of its PSSM are `refuse_weak_reads`'s.
@@ -7244,7 +7267,7 @@ impl RecordHits {
 pub fn refuse_weak_batches<B: IntoIterator<Item = usize>>(
     records: &[Option<&crate::blastinput::fasta_reader::believed::BelievedIds>],
     lookups: RecordLookups,
-    earlier: &RecordHits,
+    earlier: &mut RecordHits,
     batches: impl IntoIterator<Item = (bool, B)>,
     program: &str,
 ) -> anyhow::Result<()> {
@@ -7270,11 +7293,11 @@ pub fn refuse_weak_batches<B: IntoIterator<Item = usize>>(
 /// reads one by one, every subject that it includes, in their order (none where the call makes
 /// no PSSM or the batch prefetches: the prefetch loaded them). NCBI makes a batch's PSSM after its
 /// reports (`PrintOneResultSet`, then `ComputePssmForNextIteration`), whatever the format, and
-/// reads each subject's letters by its Seq-align id (`refuse_pssm_reads`): in a batch that reads
+/// reads each subject's letters by its Seq-align id (`refuse_batch_reads`): in a batch that reads
 /// one by one, the reports' records are refused as `refuse_weak_batches` does (where `lookups`
 /// says so), then the PSSM's reads in their order, each against the records held before it, never
-/// a record of the reports against one that the PSSM alone reads after them (`seqid::relation::
-/// weak_keys` is one-way for some ids, `pir|ABCD|` finding `pir||ABCD`). Probes of line DBID item
+/// a record against one read after it (`seqid::relation::weak_keys` is one-way for some ids,
+/// `pir|ABCD|` finding `pir||ABCD`). Probes of line DBID item
 /// s7wk-pscut: psw2 (`blastdb-ids-20261021/R/ad70/pscut/i1/probe/`) and pw2f, ge8, ge6f (outfmt
 /// 8 and a table of fields that read no subject, `R/ad71/pscutrv1/work/p/`): the PSSM takes the
 /// weakly found record's letters; p1: the reports' `pir|ABCD|`, then the PSSM's `pir||ABCD`,
@@ -7283,7 +7306,7 @@ pub fn refuse_weak_batches<B: IntoIterator<Item = usize>>(
 pub fn refuse_weak_reads<R, P>(
     records: &[Option<&crate::blastinput::fasta_reader::believed::BelievedIds>],
     lookups: Option<RecordLookups>,
-    earlier: &RecordHits,
+    earlier: &mut RecordHits,
     batches: impl IntoIterator<Item = (bool, R, P)>,
     program: &str,
 ) -> anyhow::Result<()>
@@ -7304,57 +7327,45 @@ where
     {
         return Ok(());
     }
-    let mut held = earlier.indices();
+    let mut held = HeldBefore::of(earlier.keyed(records));
     let mut reads: Vec<usize> = Vec::new();
-    let mut with_hits: Vec<usize> = Vec::new();
     for (one_by_one, batch, pssm) in batches {
         reads.clear();
         reads.extend(batch);
-        with_hits.clear();
-        with_hits.extend_from_slice(&reads);
-        with_hits.sort_unstable();
-        with_hits.dedup();
         if one_by_one {
-            if let Some(lookups) = lookups {
-                refuse_weak_among(records, &with_hits, &held, lookups, program)?;
-            }
-            if !pssm.is_empty() {
-                refuse_pssm_reads(records, &held, &reads, &pssm, program)?;
-            }
+            refuse_batch_reads(records, &held, (&reads, lookups.is_some()), &pssm, program)?;
         }
-        held.extend_from_slice(&with_hits);
-        held.extend_from_slice(&pssm);
-        held.sort_unstable();
-        held.dedup();
+        held.add(records, reads.iter().chain(&pssm).copied());
     }
     Ok(())
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:420-450 (cited at
 // `refuse_weak_reads`)
-/// LOSAT's refusal of the PSSM's reads `pssm` of one query batch that reads one by one, in their
-/// order, where NCBI's scope holds the records `held` (those of the earlier batches, in ascending
-/// order) and the batch's reports read the records `reports` before it (in their order): a read
-/// of a record that the scope does not hold finds a held record weakly (`seqid::relation::
-/// weak_keys` of its ids among the other's `kind_keys`), whose letters the PSSM takes. A record
-/// held before is found by its own id; a read that finds none holds its record for the later
-/// reads. A read of the reports that finds another record weakly holds nothing (the PSSM's read
-/// of that record looks again); the reports' own refusal is `refuse_weak_among`'s.
-fn refuse_pssm_reads(
+/// LOSAT's refusal of the reads of one query batch that reads its records one by one, in NCBI's
+/// order: its reports' (`reports.0`, in the Seq-aligns' order; refused where `reports.1`, the
+/// format's lookups, says that its reports show them), then its PSSM's (`pssm`, in their order),
+/// each against the records that NCBI's scope holds before it (`held`, those of the earlier calls
+/// and batches, and the batch's reads before it that found none): a read of a record that the
+/// scope does not hold that finds a held record weakly (`seqid::relation::weak_keys` of its ids
+/// among the other's `kind_keys`) shows that record in its place, or the PSSM takes its letters.
+/// The lookups are one-way for some ids (`pir|ABCD|` finds `pir||ABCD`, not the reverse), so a
+/// read never finds a record read after it (probes of line DBID item s7wk-pscut review 2,
+/// `blastdb-ids-20261021/R/ad72/pscutrv2/work/p/`: p1m2i1, p1m2, bp1m2, bp1m2f0 NCBI's bytes,
+/// p2m2i1 refused). A record held before is found by its own id; a read that finds none holds its
+/// record for the later reads; a read of reports whose finds are not refused (outfmt 18, whose
+/// bytes stay NCBI's) holds nothing, and a later read of that record looks again.
+fn refuse_batch_reads(
     records: &[Option<&crate::blastinput::fasta_reader::believed::BelievedIds>],
-    held: &[usize],
-    reports: &[usize],
+    held: &HeldBefore<'_>,
+    reports: (&[usize], bool),
     pssm: &[usize],
     program: &str,
 ) -> anyhow::Result<()> {
+    // The records that the reads hold, after those held before them.
     let mut scope = HeldKinds::default();
     let mut holds = std::collections::HashSet::new();
-    for &index in held {
-        if let Some(ids) = records.get(index).copied().flatten() {
-            scope.hold(index, ids);
-            holds.insert(index);
-        }
-    }
+    let (reports, shown) = reports;
     let reads = reports
         .iter()
         .map(|&index| (false, index))
@@ -7363,16 +7374,25 @@ fn refuse_pssm_reads(
         let Some(ids) = records.get(index).copied().flatten() else {
             continue;
         };
-        if holds.contains(&index) {
+        if held.holds(index) || holds.contains(&index) {
             continue;
         }
-        match scope.finds(index, ids) {
+        match scope.finds(Some(held), index, ids) {
             Some(found) if by_pssm => {
                 return Err(weak_refusal(
                     records,
                     index,
                     found,
-                    "where the PSSM of a query batch whose prefetch is off (PRE_FETCH_SEQS_LIMIT; always for -outfmt 8, 9 and 12) or fails reads one after the scope holds the other, the PSSM takes the letters of",
+                    "where the PSSM of a query batch whose prefetch is off (PRE_FETCH_SEQS_LIMIT, which -outfmt 8, 9 and 12 take as 0 below 2147483647) or fails reads one after the scope holds the other, the PSSM takes the letters of",
+                    program,
+                ));
+            }
+            Some(found) if shown => {
+                return Err(weak_refusal(
+                    records,
+                    index,
+                    found,
+                    PREFETCH_OFF_SHOWN,
                     program,
                 ));
             }
@@ -7385,6 +7405,10 @@ fn refuse_pssm_reads(
     }
     Ok(())
 }
+
+/// Where NCBI shows a record found weakly in the reports of a query batch that reads its records
+/// one by one (`weak_refusal`'s `where_`).
+const PREFETCH_OFF_SHOWN: &str = "where one without hits in an earlier query batch has hits in one whose prefetch is off (PRE_FETCH_SEQS_LIMIT) or fails and the other in that batch or an earlier one, its reports show";
 
 /// Whether two of the `-subject` records `records` (as `refuse_weak_records`) find each other
 /// weakly where NCBI's scope looks them up one by one (`RecordLookups::PrefetchOff`, all of them
@@ -7402,10 +7426,9 @@ pub fn records_find_each_other(
 /// them up one by one (`lookups`, `RecordLookups::of` the format): a record with an id by which
 /// the scope finds another such record weakly (`seqid::relation::weak_keys` of the id among the
 /// other's `kind_keys`): of all the records, one before it in the file for the archive; of the
-/// records with hits (`with_hits`: those of one query batch, `refuse_weak_batches`, which also
-/// holds those of the earlier batches and looks up only the batch's records new to the run), one
-/// either way for the reports of a batch whose prefetch is off (one record of such a family with
-/// hits shows itself). NCBI then shows the record found in the other's place (probes of line DBID
+/// records with hits (`with_hits`), one either way where the reports of a batch whose prefetch is
+/// off may read them in either order (`records_find_each_other`; the reports of a batch read them
+/// in their order, `refuse_batch_reads`). NCBI then shows the record found in the other's place (probes of line DBID
 /// item S7, `blastdb-ids-20261021/R/ad63/s7wk/HANDOVER1.md` and `p2/`), which LOSAT does not act
 /// on (a weak find is only refused, decision XT-X7-2a1-11). At the default prefetch the batch reads
 /// each record by its own id, and its reports show each record's letters
@@ -7420,18 +7443,13 @@ pub fn refuse_weak_records(
     let considered: Vec<usize> = (0..records.len())
         .filter(|&index| lookups == RecordLookups::Archive || with_hits(index))
         .collect();
-    refuse_weak_among(records, &considered, &[], lookups, program)
+    refuse_weak_among(records, &considered, lookups, program)
 }
 
-/// `refuse_weak_records` of the records `considered` (subject indices in ascending order), where
-/// the scope also holds the records `earlier` (those of the run's earlier query batches, in
-/// ascending order, for the reports that read the records one by one). A considered record among
-/// `earlier` is found by its own id, which the scope holds (`seqid::relation::weak_keys`: no weak
-/// lookup where a held sequence has the id itself), and only the others look it up.
+/// `refuse_weak_records` of the records `considered` (subject indices in ascending order).
 fn refuse_weak_among(
     records: &[Option<&crate::blastinput::fasta_reader::believed::BelievedIds>],
     considered: &[usize],
-    earlier: &[usize],
     lookups: RecordLookups,
     program: &str,
 ) -> anyhow::Result<()> {
@@ -7445,23 +7463,15 @@ fn refuse_weak_among(
     // The records held so far (all of them where the lookups go either way).
     let mut held = HeldKinds::default();
     if lookups == RecordLookups::PrefetchOff {
-        let earlier = earlier
-            .iter()
-            .filter_map(|&index| Some((index, records.get(index).copied().flatten()?)));
-        for (index, ids) in earlier.chain(considered.iter().copied()) {
+        for &(index, ids) in &considered {
             held.hold(index, ids);
         }
     }
     for &(index, ids) in &considered {
-        if earlier.binary_search(&index).is_ok() {
-            continue;
-        }
-        if let Some(found) = held.finds(index, ids) {
+        if let Some(found) = held.finds(None, index, ids) {
             let where_ = match lookups {
                 RecordLookups::Archive => "the archive (-outfmt 11) lists",
-                RecordLookups::PrefetchOff => {
-                    "where one without hits in an earlier query batch has hits in one whose prefetch is off (PRE_FETCH_SEQS_LIMIT) or fails and the other in that batch or an earlier one, its reports show"
-                }
+                RecordLookups::PrefetchOff => PREFETCH_OFF_SHOWN,
             };
             return Err(weak_refusal(records, index, found, where_, program));
         }
@@ -7475,31 +7485,56 @@ fn refuse_weak_among(
 // No NCBI counterpart: LOSAT refuses where NCBI's scope finds a record weakly
 // (`seqid::relation::weak_keys`).
 /// The kind keys (`seqid::relation::kind_keys`) of the ids of the `-subject` records that NCBI's
-/// scope holds, each with the first record that holds it: the one store of the lookups of
-/// `refuse_weak_among` and `refuse_pssm_reads`, in which a record's ids (`weak_keys`) find a held
-/// record weakly.
-#[derive(Default)]
+/// scope holds, each with one record that holds it: the one store of the lookups of
+/// `refuse_weak_among` and `refuse_batch_reads`, in which a record's ids (`weak_keys`) find a held
+/// record weakly. A key's record is the first that holds it in the scope's order (`hold`) or,
+/// for the records held before a batch (`HeldBefore`, `RecordHits`), which NCBI's scope holds
+/// whatever the order in which LOSAT learns them, the least (`hold_least`): that of the records in
+/// ascending order.
+#[derive(Debug, Default)]
 struct HeldKinds {
     keys: std::collections::HashMap<u64, usize>,
     scratch: Vec<u64>,
 }
 
 impl HeldKinds {
-    /// Holds the record `index` of the ids `ids`.
-    fn hold(&mut self, index: usize, ids: &crate::blastinput::fasta_reader::believed::BelievedIds) {
+    /// The kind keys of the ids `ids`, in `scratch`.
+    fn kind_keys(&mut self, ids: &crate::blastinput::fasta_reader::believed::BelievedIds) {
         self.scratch.clear();
         for id in &ids.ids {
             crate::seqid::relation::kind_keys(id, &mut self.scratch);
         }
+    }
+
+    /// Holds the record `index` of the ids `ids`, under each key not yet held.
+    fn hold(&mut self, index: usize, ids: &crate::blastinput::fasta_reader::believed::BelievedIds) {
+        self.kind_keys(ids);
         for &key in &self.scratch {
             self.keys.entry(key).or_insert(index);
         }
     }
 
+    /// Holds the record `index` of the ids `ids`, under each key held by no lesser record.
+    fn hold_least(
+        &mut self,
+        index: usize,
+        ids: &crate::blastinput::fasta_reader::believed::BelievedIds,
+    ) {
+        self.kind_keys(ids);
+        for &key in &self.scratch {
+            self.keys
+                .entry(key)
+                .and_modify(|held| *held = (*held).min(index))
+                .or_insert(index);
+        }
+    }
+
     /// The held record other than `index` that a lookup by the ids `ids` (the record `index`'s)
-    /// finds weakly, if any.
+    /// finds weakly, if any: by each weak key in turn, the record that `before` holds under it
+    /// (the records held before these, `HeldBefore::holder`), else the one that these hold.
     fn finds(
         &mut self,
+        before: Option<&HeldBefore<'_>>,
         index: usize,
         ids: &crate::blastinput::fasta_reader::believed::BelievedIds,
     ) -> Option<usize> {
@@ -7509,9 +7544,62 @@ impl HeldKinds {
         }
         self.scratch
             .iter()
-            .filter_map(|key| self.keys.get(key))
-            .copied()
+            .filter_map(|key| {
+                before
+                    .and_then(|before| before.holder(*key))
+                    .or_else(|| self.keys.get(key).copied())
+            })
             .find(|&found| found != index)
+    }
+}
+
+/// The records that NCBI's scope holds when a query batch of a call starts to read its records one
+/// by one (`refuse_weak_reads`): those of the run's earlier calls (`RecordHits`, its kind keys made
+/// before) and those of the call's earlier batches (`call`), each kind key with the least record
+/// that holds it.
+struct HeldBefore<'e> {
+    earlier: &'e RecordHits,
+    call: HeldKinds,
+    call_held: std::collections::HashSet<usize>,
+}
+
+impl<'e> HeldBefore<'e> {
+    /// The records held after the run's earlier calls (`RecordHits::keyed`).
+    fn of(earlier: &'e RecordHits) -> Self {
+        HeldBefore {
+            earlier,
+            call: HeldKinds::default(),
+            call_held: std::collections::HashSet::new(),
+        }
+    }
+
+    /// Whether the record `index` is held.
+    fn holds(&self, index: usize) -> bool {
+        self.earlier.holds(index) || self.call_held.contains(&index)
+    }
+
+    /// The least held record that holds the kind key `key`.
+    fn holder(&self, key: u64) -> Option<usize> {
+        let earlier = self.earlier.kinds.keys.get(&key).copied();
+        match (earlier, self.call.keys.get(&key).copied()) {
+            (Some(earlier), Some(call)) => Some(earlier.min(call)),
+            (earlier, call) => earlier.or(call),
+        }
+    }
+
+    /// Holds the records `indices` of `records` (the run's), a batch's after its reads.
+    fn add(
+        &mut self,
+        records: &[Option<&crate::blastinput::fasta_reader::believed::BelievedIds>],
+        indices: impl IntoIterator<Item = usize>,
+    ) {
+        for index in indices {
+            if self.call_held.insert(index) {
+                if let Some(ids) = records.get(index).copied().flatten() {
+                    self.call.hold_least(index, ids);
+                }
+            }
+        }
     }
 }
 

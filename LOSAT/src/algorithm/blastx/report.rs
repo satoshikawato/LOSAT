@@ -464,7 +464,7 @@ impl RecordsParsed {
         crate::report::db_subject::refuse_weak_batches(
             &believed,
             lookups,
-            &hits[report],
+            &mut hits[report],
             [(prefetch.loads_one_by_one(), with_hits())],
             options.app.name(),
         )?;

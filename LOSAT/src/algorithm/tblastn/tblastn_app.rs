@@ -1994,7 +1994,7 @@ fn refuse_parsed_records(
                 .check(crate::report::db_subject::refuse_weak_batches(
                     &believed,
                     lookups,
-                    &crate::report::db_subject::RecordHits::default(),
+                    &mut crate::report::db_subject::RecordHits::default(),
                     prefetch.report_batches().map(|(batch, one_by_one)| {
                         (
                             one_by_one,

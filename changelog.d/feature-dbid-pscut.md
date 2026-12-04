@@ -2,7 +2,11 @@
   for one sequence (such as `emb||X` and `gb||X`) now also counts a record that an earlier query batch's prefetch
   loaded beyond the `-max_target_seqs` cut, and each record whose letters a batch's PSSM reads one by one: every
   subject that the PSSM includes, in a search that makes one (`-num_iterations` above 1, or
-  `-save_pssm_after_last_round`) where the batch's prefetch is off (`PRE_FETCH_SEQS_LIMIT`, or always with `-outfmt` 8,
-  9 and 12). NCBI then shows the record it loaded in the other's place, or makes the PSSM from the other record's
+  `-save_pssm_after_last_round`) where the batch's prefetch is off (`PRE_FETCH_SEQS_LIMIT`, which `-outfmt` 8,
+  9 and 12 take as 0 below 2147483647). NCBI then shows the record it loaded in the other's place, or makes the PSSM from the other record's
   letters; LOSAT wrote the other record, or other scores in the next round, with exit status 0. Refused by name
   instead (exit status 1).
+- `blastp` and `psiblast` with `-subject -parse_deflines`, a query batch whose prefetch is off: two records that one
+  way only take each other for one sequence (such as `pir|ABCD|`, which finds `pir||ABCD`, and `pir||ABCD`, which does
+  not find `pir|ABCD|`) are no longer refused where the reports read the one that finds nothing first, as NCBI reads
+  them in the alignments' order and shows each record (LOSAT refused them with exit status 1).

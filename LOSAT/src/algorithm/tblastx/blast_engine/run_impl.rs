@@ -2401,7 +2401,7 @@ fn write_tblastx_outputs(
                     .check(crate::report::db_subject::refuse_weak_batches(
                         &believed,
                         lookups,
-                        &run.record_hits.borrow(),
+                        &mut run.record_hits.borrow_mut(),
                         prefetch.report_batches().map(|(batch, one_by_one)| {
                             (
                                 one_by_one,

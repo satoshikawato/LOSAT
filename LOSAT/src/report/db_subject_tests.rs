@@ -7694,7 +7694,7 @@ fn reports_without_a_prefetch_refuse_a_weak_family_against_the_runs_earlier_batc
     let emb_y = believed(vec![name_alone(ParsedSeqId::Embl, "LOCUSY")]);
     let gb_y = believed(vec![name_alone(ParsedSeqId::Genbank, "LOCUSY")]);
     let records = [Some(&emb_y), None, Some(&gb_y)];
-    let refuse = |earlier: &RecordHits, batches: Vec<(bool, Vec<usize>)>| {
+    let refuse = |earlier: &mut RecordHits, batches: Vec<(bool, Vec<usize>)>| {
         refuse_weak_batches(
             &records,
             RecordLookups::PrefetchOff,
@@ -7703,57 +7703,63 @@ fn reports_without_a_prefetch_refuse_a_weak_family_against_the_runs_earlier_batc
             "blastp",
         )
     };
-    let none = RecordHits::default();
+    let mut none = RecordHits::default();
     // Each batch prefetches (xye_b1pf), or the one that reads one by one comes first (p_B).
-    assert!(refuse(&none, vec![(false, vec![0, 0]), (false, vec![2])]).is_ok());
-    assert!(refuse(&none, vec![(true, vec![0]), (false, vec![2])]).is_ok());
-    assert!(refuse(&none, vec![(true, vec![2]), (true, vec![1])]).is_ok());
-    assert!(refuse(&none, vec![]).is_ok());
+    assert!(refuse(&mut none, vec![(false, vec![0, 0]), (false, vec![2])]).is_ok());
+    assert!(refuse(&mut none, vec![(true, vec![0]), (false, vec![2])]).is_ok());
+    assert!(refuse(&mut none, vec![(true, vec![2]), (true, vec![1])]).is_ok());
+    assert!(refuse(&mut none, vec![]).is_ok());
     // A later batch reads one by one (p_b1pf0, p_A), or one batch has both.
-    let error = refuse(&none, vec![(false, vec![0]), (true, vec![2])])
+    let error = refuse(&mut none, vec![(false, vec![0]), (true, vec![2])])
         .unwrap_err()
         .to_string();
     assert!(
         error.contains("emb||LOCUSY") && error.contains("gb||LOCUSY"),
         "{error}"
     );
-    assert!(refuse(&none, vec![(true, vec![2]), (true, vec![0])]).is_err());
-    assert!(refuse(&none, vec![(true, vec![1, 2, 0])]).is_err());
-    assert!(refuse(&none, vec![(false, vec![1, 2, 0])]).is_ok());
+    assert!(refuse(&mut none, vec![(true, vec![2]), (true, vec![0])]).is_err());
+    assert!(refuse(&mut none, vec![(true, vec![1, 2, 0])]).is_err());
+    assert!(refuse(&mut none, vec![(false, vec![1, 2, 0])]).is_ok());
     // The records of an earlier call of the run.
     let mut earlier = RecordHits::default();
     earlier.add([2, 2]);
-    assert!(refuse(&earlier, vec![(true, vec![0])]).is_err());
-    assert!(refuse(&earlier, vec![(false, vec![0])]).is_ok());
-    assert!(refuse(&earlier, vec![(true, vec![2, 1])]).is_ok());
-    assert!(refuse(&earlier, vec![(true, vec![0, 2])]).is_err());
+    assert!(refuse(&mut earlier, vec![(true, vec![0])]).is_err());
+    assert!(refuse(&mut earlier, vec![(false, vec![0])]).is_ok());
+    assert!(refuse(&mut earlier, vec![(true, vec![2, 1])]).is_ok());
+    assert!(refuse(&mut earlier, vec![(true, vec![0, 2])]).is_err());
     // Both records had hits in earlier batches: each finds itself, in either order in the file (a1:
     // the later record looks; a2 and a3b: the one with hits in the later batch comes first, or
     // last, in the file).
     let mut both = RecordHits::default();
     both.add([0, 2]);
-    assert!(refuse(&both, vec![(true, vec![2])]).is_ok());
-    assert!(refuse(&both, vec![(true, vec![0])]).is_ok());
-    assert!(refuse(&both, vec![(true, vec![0, 1, 2])]).is_ok());
+    assert!(refuse(&mut both, vec![(true, vec![2])]).is_ok());
+    assert!(refuse(&mut both, vec![(true, vec![0])]).is_ok());
+    assert!(refuse(&mut both, vec![(true, vec![0, 1, 2])]).is_ok());
     assert!(refuse(
-        &none,
+        &mut none,
         vec![(false, vec![0]), (false, vec![2]), (true, vec![2, 1])]
     )
     .is_ok());
     assert!(refuse(
-        &none,
+        &mut none,
         vec![(false, vec![2]), (false, vec![0]), (true, vec![1, 0])]
     )
     .is_ok());
     // A record new to the batch still finds the earlier record weakly (a5, a6).
-    assert!(refuse(&none, vec![(false, vec![0]), (true, vec![2, 1])]).is_err());
+    assert!(refuse(&mut none, vec![(false, vec![0]), (true, vec![2, 1])]).is_err());
     assert!(refuse(
-        &none,
+        &mut none,
         vec![(false, vec![2]), (false, vec![1]), (true, vec![1, 0])]
     )
     .is_err());
     let archive = |batches: Vec<(bool, Vec<usize>)>| {
-        refuse_weak_batches(&records, RecordLookups::Archive, &none, batches, "blastp")
+        refuse_weak_batches(
+            &records,
+            RecordLookups::Archive,
+            &mut RecordHits::default(),
+            batches,
+            "blastp",
+        )
     };
     assert!(archive(vec![]).is_err());
     assert!(records_find_each_other(&records));
@@ -7778,7 +7784,7 @@ fn deltablast_results_read_one_by_one_find_the_records_of_earlier_results_weakly
                 refuse_weak_batches(
                     records,
                     RecordLookups::PrefetchOff,
-                    &earlier,
+                    &mut earlier,
                     [(one_by_one, subject)],
                     "deltablast",
                 )?;
@@ -7818,6 +7824,41 @@ fn deltablast_results_read_one_by_one_find_the_records_of_earlier_results_weakly
     assert!(results(&[Some(&pir_accession), Some(&pir_name)], &both).is_ok());
 }
 
+// Line DBID item s7wk-dl (review 1 B1): the run's held records keep their kind keys from call to
+// call (`RecordHits::keyed`), made once for each record, each key with the least record that holds
+// it whatever the order in which the calls add them, so that a weak lookup finds the record that
+// the held records in ascending order give (as each call rebuilt them before); the call's earlier
+// batches add theirs the same way (`HeldBefore::add`).
+#[test]
+fn the_runs_held_records_keep_their_kind_keys_from_call_to_call() {
+    let emb_z = believed(vec![name_alone(ParsedSeqId::Embl, "LOCUSZ")]);
+    let gb_z = believed(vec![name_alone(ParsedSeqId::Genbank, "LOCUSZ")]);
+    let records = [Some(&emb_z), Some(&gb_z), Some(&emb_z), None];
+    let mut hits = RecordHits::default();
+    hits.add([2, 3]);
+    hits.keyed(&records);
+    hits.add([0, 2]);
+    let held = HeldBefore::of(hits.keyed(&records));
+    assert!(held.holds(0) && held.holds(2) && held.holds(3) && !held.holds(1));
+    assert_eq!(HeldKinds::default().finds(Some(&held), 1, &gb_z), Some(0));
+    assert!(hits.unkeyed.is_empty());
+    let mut later = RecordHits::default();
+    later.add([2]);
+    let mut held = HeldBefore::of(later.keyed(&records));
+    assert_eq!(HeldKinds::default().finds(Some(&held), 1, &gb_z), Some(2));
+    held.add(&records, [3, 0]);
+    assert!(held.holds(0) && held.holds(3));
+    assert_eq!(HeldKinds::default().finds(Some(&held), 1, &gb_z), Some(0));
+    // Nothing held: the lookup's own records alone.
+    let mut own = HeldKinds::default();
+    own.hold(2, &emb_z);
+    assert_eq!(own.finds(None, 1, &gb_z), Some(2));
+    assert_eq!(
+        own.finds(Some(&HeldBefore::of(&RecordHits::default())), 1, &gb_z),
+        Some(2)
+    );
+}
+
 // Line DBID item s7wk-pscut (review 1 B1, B2; probes `blastdb-ids-20261021/R/ad71/pscutrv1/work/p/`
 // p1, p2, pw2f, ge8 and `R/ad70/pscut/i1/probe/` psw2, psi2off): NCBI 2.17.0 makes a query batch's
 // PSSM after its reports, whatever the format, and reads each included subject by its Seq-align id
@@ -7836,20 +7877,23 @@ fn a_pssm_reads_after_the_reports_in_its_order_whatever_the_format() {
     type Batch = (bool, Vec<usize>, Vec<usize>);
     let refuse = |records: &[Option<&crate::blastinput::fasta_reader::believed::BelievedIds>],
                   lookups: Option<RecordLookups>,
-                  earlier: &RecordHits,
+                  earlier: &mut RecordHits,
                   batches: Vec<Batch>| {
         refuse_weak_reads(records, lookups, earlier, batches, "PSIBLAST")
     };
-    let none = RecordHits::default();
+    let mut none = RecordHits::default();
     let off = Some(RecordLookups::PrefetchOff);
     // p1: the reports read pir|ABCD| (0), then the PSSM pir||ABCD (1): NCBI's bytes.
     let p1 = [Some(&pir_acc), Some(&pir_name)];
-    assert!(refuse(&p1, off, &none, vec![(true, vec![0], vec![0, 1])]).is_ok());
-    // Both read by the reports: refused either way (refuse_weak_batches).
-    assert!(refuse(&p1, off, &none, vec![(true, vec![0, 1], vec![])]).is_err());
+    assert!(refuse(&p1, off, &mut none, vec![(true, vec![0], vec![0, 1])]).is_ok());
+    // Both read by the reports, in the Seq-aligns' order (review 2 S1; probes
+    // `R/ad72/pscutrv2/work/p/` p1m2i1, p1m2, bp1m2, bp1m2f0): `pir|ABCD|`, then `pir||ABCD`, which
+    // finds nothing (NCBI's bytes); the other way round (p2m2i1), `pir||ABCD` finds the earlier.
+    assert!(refuse(&p1, off, &mut none, vec![(true, vec![0, 1], vec![])]).is_ok());
+    assert!(refuse(&p1, off, &mut none, vec![(true, vec![1, 0], vec![])]).is_err());
     // p2: the reports read pir||ABCD, then the PSSM pir|ABCD|, which finds it.
     let p2 = [Some(&pir_name), Some(&pir_acc)];
-    let error = refuse(&p2, off, &none, vec![(true, vec![0], vec![0, 1])])
+    let error = refuse(&p2, off, &mut none, vec![(true, vec![0], vec![0, 1])])
         .unwrap_err()
         .to_string();
     assert!(
@@ -7861,39 +7905,39 @@ fn a_pssm_reads_after_the_reports_in_its_order_whatever_the_format() {
     // Reports that look nothing up (outfmt 8, a table of fields that read no subject): the PSSM's
     // reads alone, in their order (ge8: gb, then emb, which finds it; pw2f).
     let family = [Some(&emb_y), None, Some(&gb_y)];
-    assert!(refuse(&family, None, &none, vec![(true, vec![], vec![2, 0])]).is_err());
-    assert!(refuse(&p1, None, &none, vec![(true, vec![], vec![0, 1])]).is_ok());
-    assert!(refuse(&p2, None, &none, vec![(true, vec![], vec![0, 1])]).is_err());
+    assert!(refuse(&family, None, &mut none, vec![(true, vec![], vec![2, 0])]).is_err());
+    assert!(refuse(&p1, None, &mut none, vec![(true, vec![], vec![0, 1])]).is_ok());
+    assert!(refuse(&p2, None, &mut none, vec![(true, vec![], vec![0, 1])]).is_err());
     // Without a PSSM nothing, nor where the batch prefetches.
-    assert!(refuse(&family, None, &none, vec![(true, vec![2, 0], vec![])]).is_ok());
-    assert!(refuse(&family, None, &none, vec![(false, vec![2, 0], vec![])]).is_ok());
+    assert!(refuse(&family, None, &mut none, vec![(true, vec![2, 0], vec![])]).is_ok());
+    assert!(refuse(&family, None, &mut none, vec![(false, vec![2, 0], vec![])]).is_ok());
     // psw2: an earlier batch held emb (prefetch on); the later one's PSSM reads gb.
     assert!(refuse(
         &family,
         None,
-        &none,
+        &mut none,
         vec![(false, vec![0], vec![]), (true, vec![1], vec![1, 2])]
     )
     .is_err());
     let mut earlier = RecordHits::default();
     earlier.add([0]);
-    assert!(refuse(&family, off, &earlier, vec![(true, vec![], vec![2])]).is_err());
+    assert!(refuse(&family, off, &mut earlier, vec![(true, vec![], vec![2])]).is_err());
     // A record held before is found by its own id.
     let mut both = RecordHits::default();
     both.add([0, 2]);
-    assert!(refuse(&family, None, &both, vec![(true, vec![], vec![2, 0])]).is_ok());
+    assert!(refuse(&family, None, &mut both, vec![(true, vec![], vec![2, 0])]).is_ok());
     // The scope holds the PSSM's reads for the later batches, whose reports find them (psi2off).
     assert!(refuse(
         &family,
         off,
-        &none,
+        &mut none,
         vec![(true, vec![], vec![0]), (true, vec![2], vec![])]
     )
     .is_err());
     // A read of the reports that finds another record holds nothing: the PSSM's read of it looks
     // again (outfmt 18, whose reports read the records but show NCBI's bytes).
-    assert!(refuse(&p2, None, &none, vec![(true, vec![0, 1], vec![1])]).is_err());
-    assert!(refuse(&p1, None, &none, vec![(true, vec![0, 1], vec![1])]).is_ok());
+    assert!(refuse(&p2, None, &mut none, vec![(true, vec![0, 1], vec![1])]).is_err());
+    assert!(refuse(&p1, None, &mut none, vec![(true, vec![0, 1], vec![1])]).is_ok());
     // The archive refuses the family whatever the batches.
-    assert!(refuse(&family, Some(RecordLookups::Archive), &none, vec![]).is_err());
+    assert!(refuse(&family, Some(RecordLookups::Archive), &mut none, vec![]).is_err());
 }

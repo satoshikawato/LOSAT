@@ -9756,9 +9756,10 @@ struct DeltaResult<'a> {
     /// The Seq-aligns of all results of the batch (`blastp_seq_aligns`, before the cut), the
     /// count of each of its calls' prefetch (`report_prep::report_values`).
     batch_seq_aligns: usize,
-    /// The run's `-subject` records, by the run's subject indices, in which NCBI's scope holds
-    /// them from result to result (`BlastpReports::record_hits`); empty for a database.
-    run_subjects: &'a [FastaRecord],
+    /// The ids of the run's `-subject` records (`FastaRecord::believed`), by the run's subject
+    /// indices, in which NCBI's scope holds them from result to result
+    /// (`BlastpReports::record_hits`), made once for the batch's calls; empty for a database.
+    run_believed: &'a [Option<&'a crate::blastinput::fasta_reader::believed::BelievedIds>],
     /// The run's index of the call's subject 0: the subject of a later result's call, whose
     /// subject set is that one record (`psi_round::subject_results`); 0 for the first.
     first_subject: usize,
@@ -12333,15 +12334,20 @@ fn prefetch_call<'a>(
     // blocks would refuse after the bytes of the earlier ones, does not run with such records
     // (`x_query_block_plan`, `db_subject::records_find_each_other`). A call of deltablast's round
     // 1 is one result of its batch (`DeltaResult`), whose records are the run's, by the run's
-    // indices (`RecordReads::numbered_from`); the run's earlier results are read before it.
+    // indices (`RecordReads::numbered_from`), made once for the batch's calls
+    // (`DeltaResult::run_believed`); the run's earlier results are read before it. The archive
+    // lists the call's records: a later result's call has one, which the first result's call,
+    // whose records are the run's, checked with the others (line DBID item s7wk-dl, review 1 B1).
     if !records_parsed.is_empty() {
-        let run_subjects = reports
-            .delta_result
-            .map_or(subject_records, |result| result.run_subjects);
-        let believed: Vec<_> = run_subjects
-            .iter()
-            .map(|record| record.believed())
-            .collect();
+        let own_believed: Vec<_>;
+        let (believed, first_subject) = match reports.delta_result {
+            Some(result) => (result.run_believed, result.first_subject),
+            None => {
+                own_believed = subject_records.iter().map(FastaRecord::believed).collect();
+                (own_believed.as_slice(), 0)
+            }
+        };
+        let call_believed = &believed[first_subject..first_subject + subject_records.len()];
         let own_hits = std::sync::Mutex::default();
         let mut earlier = reports
             .record_hits
@@ -12369,9 +12375,13 @@ fn prefetch_call<'a>(
             format
                 .refusal
                 .check(crate::report::db_subject::refuse_weak_reads(
-                    &believed,
+                    if lookups == Some(crate::report::db_subject::RecordLookups::Archive) {
+                        call_believed
+                    } else {
+                        believed
+                    },
                     lookups,
-                    &earlier,
+                    &mut earlier,
                     batch_prefetch.report_batches().map(|(batch, one_by_one)| {
                         (
                             one_by_one,

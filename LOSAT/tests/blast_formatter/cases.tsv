@@ -2452,3 +2452,10 @@ loc_sra_c_7	-archive in/loc_sra_c.asn -outfmt 7
 loc_sra_c_11	-archive in/loc_sra_c.asn -outfmt 11
 r_bn_subjsra_6	-archive in/r_bn_subjsra.asn -outfmt 6
 r_ps_gnlx_0	-archive in/r_ps_gnlx.asn -outfmt 0
+# Rows from s7own_0 on (line DBID item s7wk S1, 2026-12-04): NCBI BLAST+ 2.17.0 blast_formatter (the conda build on the local machine), every NCBI run twice identical under unshare -rn. in/s7own.asn: two -subject Bioseqs whose ids match (gb||LOCUSZ one, emb||LOCUSZ two; CSeq_id::Match), each holding the half of the query the other lacks (no HSPs overlap), so NCBI joins their Seq-aligns in one hit and shows each HSP with its own Bioseq's letters (outfmt 1 and 2 rows, identities). The archive is NCBI's own (blastp -query qz -subject -parse_deflines -evalue 1e-10 -outfmt 11, by blastdb-ids-20261021/R/ad63/s7wk/i9d/no) with its second subject Bioseq replaced by the emb||LOCUSZ record as read: NCBI's search writes the first Bioseq there again (its scope finds gb||LOCUSZ for emb||LOCUSZ), which LOSAT's search refuses.
+s7own_0	-archive in/s7own.asn
+s7own_1	-archive in/s7own.asn -outfmt 1
+s7own_2	-archive in/s7own.asn -outfmt 2
+s7own_5	-archive in/s7own.asn -outfmt 5
+s7own_6	-archive in/s7own.asn -outfmt "6 std sseq nident positive"
+s7own_15	-archive in/s7own.asn -outfmt 15

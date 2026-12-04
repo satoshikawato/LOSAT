@@ -290,6 +290,16 @@ impl<'a> TabularSubjects<'a> {
         }
     }
 
+    /// The subjects with parsed Seq-ids by subject index: the records whose ids `-parse_deflines`
+    /// read, or the reported database sequences with them (empty without them).
+    pub(super) fn parsed(&self) -> &'a [Option<Arc<ParsedSubject>>] {
+        match *self {
+            TabularSubjects::Records { parsed, .. } | TabularSubjects::Database { parsed, .. } => {
+                parsed
+            }
+        }
+    }
+
     /// What LOSAT's refusal at a row of subject `s_idx` where NCBI has no result
     /// (`report::tabular::RowStop`) says of it: a `-subject` record's title
     /// (`failed_record_title`), or the database sequence and the load that throws
@@ -1027,28 +1037,51 @@ fn write_tabular_rows<const RPS: bool>(
         let mut row_index = 0usize;
         // The query's (or round's) formatter (`TabularRows`).
         let mut table_rows = TabularRows::default();
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:595-605
+        // The HSPs of one subject are one group of `InsertSubjectScores` (a hit list holds a
+        // subject once), with those of the subjects that follow it in its hit
+        // (`report::tabular::subject_coverage`); `qcovus` is blastn's only
+        // (blast_format.cpp:818-820).
+        let lists =
+            &hit_list.hsplist_array[..hit_list.hsplist_count.min(hit_list.hsplist_array.len())];
+        let coverage = if needs.qcovs {
+            let parsed = tab.subjects.parsed();
+            crate::report::tabular::subject_coverage(
+                lists,
+                |list| list.hsps.first().map(|hsp| hsp.s_idx as usize),
+                |previous, s_idx| {
+                    crate::report::db_subject::rank_joins_in_hit(parsed, previous, s_idx)
+                },
+                |previous, s_idx| {
+                    crate::report::db_subject::rank_joins_as_copy(parsed, previous, s_idx)
+                },
+            )
+        } else {
+            Vec::new()
+        };
+        let mut group_qcovs = -1;
         for (list_index, hsp_list) in reported(hit_list).enumerate() {
             let Some(first) = hsp_list.hsps.first() else {
                 continue;
             };
             let s_idx = first.s_idx as usize;
             let values = tab.subjects.values_for(q_idx, s_idx, spec, tab.app)?;
-            // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:595-605
-            // The HSPs of one subject are one group of `InsertSubjectScores` (a hit list holds a
-            // subject once); `qcovus` is blastn's only (blast_format.cpp:818-820).
-            let qcovs = if needs.qcovs {
-                query_ranges.clear();
-                // An HSP of length 0 has no letter to cover (its range is empty).
-                query_ranges.extend(
-                    hsp_list
-                        .hsps
-                        .iter()
-                        .filter(|hsp| hsp.length > 0)
-                        .map(|hsp| (hsp.q_start as u64 - 1, hsp.seqalign_ends().0 as u64 - 1)),
-                );
-                coverage_percent(union_length(&mut query_ranges), query_length)
-            } else {
-                -1
+            let qcovs = match coverage.get(list_index) {
+                Some(crate::report::tabular::SubjectCoverage::Group(range)) => {
+                    query_ranges.clear();
+                    // An HSP of length 0 has no letter to cover (its range is empty).
+                    query_ranges.extend(
+                        lists[range.clone()]
+                            .iter()
+                            .flat_map(|list| &list.hsps)
+                            .filter(|hsp| hsp.length > 0)
+                            .map(|hsp| (hsp.q_start as u64 - 1, hsp.seqalign_ends().0 as u64 - 1)),
+                    );
+                    group_qcovs = coverage_percent(union_length(&mut query_ranges), query_length);
+                    group_qcovs
+                }
+                Some(crate::report::tabular::SubjectCoverage::Kept) => group_qcovs,
+                Some(crate::report::tabular::SubjectCoverage::Unset) | None => -1,
             };
             let subject = values.subject(tab.names, qcovs, s_idx);
             // A subject whose lookups fail shows what the last found subject set

@@ -62,7 +62,7 @@ pub(super) fn refuse_anchored_reports(
             q_idx,
             &rows,
             |previous, s_idx| {
-                crate::report::db_subject::rank_joins_as_copy(
+                crate::report::db_subject::rank_joins_in_hit(
                     report.database_parsed,
                     previous as usize,
                     s_idx as usize,
@@ -141,12 +141,13 @@ pub(super) fn refuse_anchored_reports(
                     q_idx,
                     &rows,
                     subject_titles,
+                    report.database_parsed,
                     is_query,
                     |group| {
                         crate::report::pairwise::blastn_section_hsps(
                             report.num_alignments,
                             group,
-                            (&[], None),
+                            (report.database_parsed, None),
                             is_query,
                             |_| crate::report::query_anchored::SeqKey::Query,
                         )
@@ -190,8 +191,8 @@ fn reported_subjects(hit_lists: &[Option<BlastnHitList>], q_idx: usize) -> Vec<u
 /// read (`report.database_parsed` of a call without `-db`;
 /// `common::database::refuse_described_records`, review 2 of line RG-KB item 12, N2), before any
 /// format of the call is written: each pairwise format's own (`FormatRefusal`), as the refusal of
-/// their titles (`db_subject::check_pairwise_records`). The report joins no hits of `-subject`
-/// records.
+/// their titles (`db_subject::check_pairwise_records`). The records shown in one hit
+/// (`db_subject::joins_in_hit`) show one description line, the first's.
 pub(super) fn refuse_described_records(
     output_formats: &[BlastnOutputFormat],
     formats: &mut [crate::api::local_blast::FormatOutput<'_>],
@@ -220,7 +221,13 @@ pub(super) fn refuse_described_records(
                         report.num_descriptions,
                         q_idx,
                         &rows,
-                        |_, _| false,
+                        |previous, s_idx| {
+                            crate::report::db_subject::rank_joins_in_hit(
+                                report.database_parsed,
+                                previous as usize,
+                                s_idx as usize,
+                            )
+                        },
                     ))
                 },
                 report.database_parsed,

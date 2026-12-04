@@ -324,6 +324,11 @@ pub(crate) fn input_lines(bytes: &[u8], platform: LineEnds) -> Vec<&[u8]> {
 ///
 /// On Windows NCBI's stream of a text output (opened without `fBinary`) writes each `\n` as
 /// `\r\n`; LOSAT's programs write their bytes as they are on every platform.
+///
+/// A tag byte (`repr(u8)`) tells the variants apart: each insertion matches on it (`ReportWrite`),
+/// and a niche in `CallerOutput`'s flags, the layout without it, costs 4 instructions a match
+/// (blastdbcmd `-entry all`, +0.04 % instructions).
+#[repr(u8)]
 pub(crate) enum OutputFile<'a> {
     /// NCBI's stream: the command line's standard output, or a file.
     Stream(ReportStream),

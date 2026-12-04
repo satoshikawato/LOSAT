@@ -792,7 +792,10 @@ impl OpenFiles {
     /// `Failed` where a failed write was noted (`EndNotes::note_failed_write`), then `Closed`
     /// where a closed pipe was (`EndNotes::note_closed_pipe`).
     fn noted_end(&self) -> crate::report::ostream::StreamEnd {
-        let noted = self.streams.noted.load(std::sync::atomic::Ordering::Relaxed);
+        let noted = self
+            .streams
+            .noted
+            .load(std::sync::atomic::Ordering::Relaxed);
         if noted & NOTED_FAILED != 0 {
             crate::report::ostream::StreamEnd::Failed
         } else if noted & NOTED_CLOSED != 0 {

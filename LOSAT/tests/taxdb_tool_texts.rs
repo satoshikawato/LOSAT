@@ -596,7 +596,7 @@ const PIPE_CASES: &[(&str, &str, &str, &str, &[&str], i32)] = &[
         OFFSET,
         "dustmasker",
         DUST_ACCLIST,
-        0,
+        6,
     ),
     (
         "pipe.long_cmd_all.offset_last_past_end",

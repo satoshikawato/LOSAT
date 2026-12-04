@@ -136,8 +136,8 @@
   2026-12-04 13:2x JST, verbatim 「すべて推奨通り」 (question Q-RGCUT, option A: a failed run ends with
   an exit status other than 0, the failure's form is not matched to NCBI's); line RG-T item W2a;
   and a closed pipe of their outputs or messages, which ended them with exit status 0, ends so too
-  (the Owner's answer of 2026-12-04 16:38 JST, verbatim 「Q-RGT-PIPE=A」, which replaces the exit
-  status 0 of the Owner's choice Q-KD-1=A of 2026-11-24))
+  (exception 10 lists the paths not yet so; the Owner's answer of 2026-12-04 16:38 JST, verbatim
+  「Q-RGT-PIPE=A」, which replaces the exit status 0 of the Owner's choice Q-KD-1=A of 2026-11-24))
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++ (E2g), on the items
   that the BLASTN inventory (`docs/evidence/losat_web_e2g/INVENTORY.tsv`, moved to a release
   asset on 2026-10-23: [ARCHIVED.md](../evidence/losat_web_e2g/ARCHIVED.md); actions `S08` and
@@ -420,7 +420,12 @@ BLAST+.
    RG-T's question Q-RGT-PIPE with 「Q-RGT-PIPE=A」, choosing the option 「道具も 0 以外で終える（検索と同じ
    exit 6「BLAST failed to write output」）。例外 10 の終了コードの文を書き換える。」 (the tools also end with an
    exit status other than 0, exit status 6 and `BLAST failed to write output` as the searches;
-   rewrite the exit-status sentence of exception 10).
+   rewrite the exit-status sentence of exception 10). Not yet so: blastdbcmd's `-metadata`,
+   makeblastdb's log, makembindex's `-show_filters`, `-stat` and index outputs, makeprofiledb's own
+   log and standard output, rpsbproc's report and standard error, and the version and help texts
+   still end with exit status 0 and no message, as told below (line RG-T items W2b, W2e, W2f); their
+   messages to a `-logfile` or a standard error that is the closed pipe end with exit status 6
+   (makembindex's and makeprofiledb's too), except makeblastdb's and rpsbproc's.
    Since version 1.36 (line RG item T8a) the output goes through NCBI's stream (its buffer, its
    insertions and flushes), so LOSAT meets the closed pipe at NCBI's write that meets it: at the
    flush of a `-out` file's buffer when it fills or is flushed, or, as NCBI's `cerr` is tied to

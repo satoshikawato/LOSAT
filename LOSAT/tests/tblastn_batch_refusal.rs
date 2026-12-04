@@ -700,8 +700,9 @@ fn a_split_batch_meets_a_failing_read_of_the_database_where_ncbi_does() {
     }
 }
 
-/// A batch that LOSAT refuses for two queries of one id under `-parse_deflines` (`q1`, `q2`, `q1`
-/// of 300 residues each, `tests/db_search/q1c/avgdup_bp.faa`; line WQA D10) gives NCBI's error of
+/// A batch of two queries of one id under `-parse_deflines` (`q1`, `q2`, `q1` of 300 residues each,
+/// the second `q1` of other letters, which NCBI searches in the first's, line DBID item U1e;
+/// `tests/db_search/q1c/avgdup_bp.faa`; line WQA D10) gives NCBI's error of
 /// the batch's set-up where NCBI's search of the batch meets it, also where NCBI splits the batch
 /// (review 4 of line RG item X-short-bat, M1; rows `db.pd.q1c.tn.avgdup.split*.subj.6` and
 /// `db.pd.q1c.tn.nsm1.split.6`). NCBI splits the batch by all three records, and its chunks meet
@@ -711,9 +712,8 @@ fn a_split_batch_meets_a_failing_read_of_the_database_where_ncbi_does() {
 ///   and for the hit-saving parameters of `dbcounts/nsm1` (`NSEQ 4294967295`) with `-searchsp`;
 /// - `403` and `202`: 4 chunks, none split again, where `q1` and `q2` alone would make a chunk
 ///   that NCBI splits again: the error;
-/// - `453` and `227`: NCBI's chunk 0 would be split again (NCBI stops there, exit status 3), where
-///   `q1` and `q2` alone would make 2 chunks that are not: LOSAT's refusal of the repeated id,
-///   which stands for a stop of NCBI's chunks;
+/// - `453` and `227`: NCBI's chunk 0 would be split again (NCBI stops there with a null reference,
+///   exit status 3, NCBI 2.17.0, 2026-12-04): LOSAT's refusal of that split;
 /// - unsplit: the error, as before.
 #[test]
 fn a_refused_batch_that_ncbi_splits_meets_the_set_up_errors_where_ncbi_does() {
@@ -725,14 +725,14 @@ fn a_refused_batch_that_ncbi_splits_meets_the_set_up_errors_where_ncbi_does() {
     let nsm1 = tests.join("dbcounts/nsm1");
     let short = "LOSAT engine error: The average subject length is too short";
     let hit_saving = "LOSAT engine error: Unknown error code 1";
-    let repeated = "two query records have the Seq-id lcl|q1";
+    let split_again = "would split a query chunk again";
     let subjects = ["-subject", subject.to_str().unwrap(), "-searchsp", "1000"];
     let database = ["-db", nsm1.to_str().unwrap(), "-searchsp", "1000000"];
     // (subjects, CHUNK_SIZE and OVERLAP_CHUNK_SIZE, NCBI's error (exit status 3) or the refusal)
     let cases: [(&[&str], Option<(&str, &str)>, Result<&str, &str>); 5] = [
         (&subjects, Some(("300", "10")), Err(short)),
         (&subjects, Some(("403", "202")), Err(short)),
-        (&subjects, Some(("453", "227")), Ok(repeated)),
+        (&subjects, Some(("453", "227")), Ok(split_again)),
         (&subjects, None, Err(short)),
         (&database, Some(("300", "10")), Err(hit_saving)),
     ];

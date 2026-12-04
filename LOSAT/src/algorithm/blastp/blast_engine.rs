@@ -7031,6 +7031,7 @@ fn search(
     .map(|scopes| {
         scopes
             .with_refusal(args.scope_refusal.clone())
+            .with_repeats_in_first()
             .with_query_range(args.query_range)
             .with_xml_matrix_failure(blastp_xml_matrix_failure(
                 &args,
@@ -7053,20 +7054,14 @@ fn search(
                 query_scopes,
             )
         }
-        BlastpApp::Psiblast => psiblast_stop_at_invalid_query(
-            &args,
-            (query_records, &query_input),
+        BlastpApp::Psiblast => crate::blastinput::query_batch::read_psiblast_query_batches(
+            query_records,
             &searched_queries,
-            database,
-            crate::blastinput::query_batch::read_psiblast_query_batches(
-                query_records,
-                &searched_queries,
-                &query_input,
-                reading,
-                query_scopes,
-                // PHI-BLAST's one round (`phi_hooks::PhiBatch`), or its rounds against `-subject`.
-                args.psiblast_phi(database.is_some()),
-            ),
+            &query_input,
+            reading,
+            query_scopes,
+            // PHI-BLAST's one round (`phi_hooks::PhiBatch`), or its rounds against `-subject`.
+            args.psiblast_phi(database.is_some()),
         ),
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:83-156
         // deltablast's batches are NCBI's (`read_deltablast_query_batches`); a query whose letters
@@ -7081,6 +7076,22 @@ fn search(
             batch_size,
             query_scopes,
         ),
+    };
+    // A query whose ids find an earlier query of its scope is searched in that query's letters
+    // and shown as it (`QueryBatches::in_first`).
+    let mut query_input = query_input;
+    let searched_queries = batches.in_first(query_records, searched_queries, &mut query_input);
+    let query_input = query_input;
+    let batches = if args.app == BlastpApp::Psiblast {
+        psiblast_stop_at_invalid_query(
+            &args,
+            (query_records, &query_input),
+            &searched_queries,
+            database,
+            batches,
+        )
+    } else {
+        batches
     };
     // psiblast `-in_pssm`: the object manager's stop as the query joins the scope, NCBI's check of
     // the PSSM, or the search strategy's request without a database, stops the run at its query

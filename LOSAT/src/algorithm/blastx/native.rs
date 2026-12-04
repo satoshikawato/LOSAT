@@ -2103,11 +2103,13 @@ pub(super) fn add_batch_scope(
     };
     // Every record read, those that the range skipped among them (`input::scope_records`).
     let ordered = super::input::scope_records(queries);
-    let scopes = scopes.add_batch_records(
-        ordered.iter().map(|&(record, _)| record),
-        prior,
-        queries_before,
-    );
+    let scopes = scopes
+        .add_batch_records(
+            ordered.iter().map(|&(record, _)| record),
+            prior,
+            queries_before,
+        )
+        .map(|_| ());
     drop(borrowed);
     scopes.or_else(|refusal| {
         use crate::blastinput::query_batch::BatchSetUp;

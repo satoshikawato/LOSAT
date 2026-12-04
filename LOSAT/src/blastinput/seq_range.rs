@@ -208,6 +208,21 @@ impl Placements {
             .map_or(searched, |placement| placement.length)
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:783-791
+    /// The query length that NCBI's tabular reports show for query `index`, searched in
+    /// `searched` letters (`qlen`, and the length of `qcovs`): the `-query_loc` range's length as
+    /// given (`range_length`, NCBI's `m_QueryRange`), else the length of the record that the
+    /// query's ids find (`length`: its own, or the earlier record of its scope in whose letters
+    /// it is searched, `query_batch::RepeatInFirst`).
+    pub fn tabular_length(
+        &self,
+        index: usize,
+        searched: usize,
+        range_length: Option<usize>,
+    ) -> usize {
+        range_length.unwrap_or_else(|| self.length(index, searched))
+    }
+
     /// Whether a range applies (some record may then be searched in part).
     pub fn ranged(&self) -> bool {
         !self.0.is_empty()

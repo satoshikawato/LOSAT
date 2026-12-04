@@ -2035,6 +2035,7 @@ pub(super) fn write_custom_tabular(
         query_titles,
         searched_lengths: query_lengths,
         range_length: ranges.query_input.range_length,
+        query_placements: &ranges.query_input.placements,
         ungapped: args.ungapped,
         database: context
             .database_name
@@ -2175,6 +2176,12 @@ pub(super) fn write_custom_tabular(
                 .iter()
                 .map(|&q_idx| query_lengths[q_idx])
                 .collect();
+            let placements = crate::blastinput::seq_range::Placements(
+                result_queries
+                    .iter()
+                    .filter_map(|&q_idx| ranges.query_input.placements.get(q_idx))
+                    .collect(),
+            );
             let unsearched = vec![unsearched; results];
             let last = batch_index + 1 == phi.call.batches.len();
             // A reported sequence that the scope finds as the query shows the query in the
@@ -2189,6 +2196,7 @@ pub(super) fn write_custom_tabular(
                 query_records: &records,
                 query_titles: &titles,
                 searched_lengths: &lengths,
+                query_placements: &placements,
                 unsearched: &unsearched,
                 hits_found: None,
                 epilog: (reports.epilog && last).then_some(0),

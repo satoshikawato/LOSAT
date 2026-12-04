@@ -112,6 +112,7 @@ fn one_scope(fasta: &[u8], program: &'static str) -> Result<(), String> {
         program,
     )
     .add_batch(&records, &vec![false; records.len()], 0)
+    .map(|_| ())
     .map_err(|error| error.to_string())
 }
 

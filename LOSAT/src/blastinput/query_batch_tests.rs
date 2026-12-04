@@ -730,15 +730,13 @@ fn the_xml_matrix_failure_takes_a_refusal_in_every_batch_up_to_the_failing_one()
         xml_refusal(held, Run, &[(pair, two), (q1b, one)]).0,
         Some(false)
     );
-    // A repeat that a range skips is never set up, searched or formatted (review F3).
+    // A repeat that a range skips is never set up, searched or formatted (review F3): it joins
+    // its scope without a refusal (line DBID U1e), and the held report fails as without it.
     assert_eq!(
         xml_refusal(held, Run, &[(dup, &[false, true])]),
-        (Some(true), at(None))
+        (None, at(None))
     );
-    assert_eq!(
-        xml_refusal(first, Run, &[(dup, &[false, true])]).0,
-        Some(true)
-    );
+    assert_eq!(xml_refusal(first, Run, &[(dup, &[false, true])]).0, None);
     assert_eq!(xml_refusal(None, Run, &[(dup, two)]), (Some(false), None));
     // No repeat: the held report fails with the second query of another Seq-id, as without the
     // scopes.
@@ -1382,6 +1380,94 @@ fn a_call_of_one_query_shows_a_label_that_stands_before_it() {
         assert_eq!((show.label, show.before), (Some(1), None));
         assert_eq!(super::xml_shown_of(Some(call), 2), 1);
     }
+}
+
+// Line DBID item U1e (2026-12-04; NCBI BLAST+ 2.17.0, probe R/ad63/dupq/probe of line DBID): a
+// query record whose ids find an earlier record of its scope, with another title or other letters,
+// whose letters lie within the earlier record's, is searched in the earlier record's letters and
+// shown as it (`RepeatInFirst`, `FastaRecord::in_first`) where the program applies it
+// (`with_repeats_in_first`); a longer one, one whose earlier record is not in hand, and every one
+// of a program that does not apply it stay refused.
+#[test]
+fn a_query_record_whose_id_finds_a_longer_record_is_searched_in_its_letters() {
+    use super::{in_first_records, QueryScopeSpan, QueryScopes, RecordAt, RepeatInFirst};
+    let records = parsed_records(b">lcl|a x\nMKVLAA\n>b y\nMKV\n>lcl|a z\nWWwW\n");
+    let refused = |error: anyhow::Error| {
+        let error = error.to_string();
+        assert!(
+            error.contains("two query records have the Seq-id lcl|a"),
+            "{error}"
+        );
+    };
+    for span in [QueryScopeSpan::Batch, QueryScopeSpan::Run] {
+        let mut one = QueryScopes::new(span, "BLASTP").with_repeats_in_first();
+        let repeats = one.add_batch(&records, &[false; 3], 0).unwrap();
+        let expected = RepeatInFirst {
+            place: 2,
+            first: RecordAt::Batch(0),
+        };
+        assert_eq!(repeats, [expected]);
+        assert_eq!(expected.first.input_index(0), 0);
+        // A program that does not apply them refuses it.
+        let mut plain = QueryScopes::new(span, "BLASTP");
+        refused(plain.add_batch(&records, &[false; 3], 0).unwrap_err());
+        // Skipped by a range: never set up, not refused.
+        let mut skipped = QueryScopes::new(span, "BLASTP");
+        assert_eq!(
+            skipped
+                .add_batch(&records, &[false, false, true], 0)
+                .unwrap(),
+            []
+        );
+    }
+    // Across the batches of a run's scope, with the records before in hand.
+    let mut run = QueryScopes::new(QueryScopeSpan::Run, "BLASTP").with_repeats_in_first();
+    run.add_batch_with_prior(&records[..2], &[false; 2], Some(&[]), 0)
+        .unwrap();
+    let repeats = run
+        .add_batch_with_prior(&records[2..], &[false], Some(&records[..2]), 2)
+        .unwrap();
+    assert_eq!(
+        repeats,
+        [RepeatInFirst {
+            place: 0,
+            first: RecordAt::Prior(0)
+        }]
+    );
+    assert_eq!(repeats[0].first.input_index(2), 0);
+    // Without them in hand, or longer than its earlier record: refused.
+    let mut unheld = QueryScopes::new(QueryScopeSpan::Run, "BLASTP").with_repeats_in_first();
+    unheld.add_batch(&records[..2], &[false; 2], 0).unwrap();
+    refused(unheld.add_batch(&records[2..], &[false], 2).unwrap_err());
+    let longer = parsed_records(b">lcl|a x\nMKV\n>lcl|a z\nMKVLA\n");
+    let mut past = QueryScopes::new(QueryScopeSpan::Batch, "BLASTP").with_repeats_in_first();
+    refused(past.add_batch(&longer, &[false; 2], 0).unwrap_err());
+    // The record searched and shown: the first's letters in its own case, title and ids, its own
+    // local id; the first's length shown (`Placements`).
+    let searched = records[2].in_first(&records[0]);
+    assert_eq!(searched.sequence, b"MKvL");
+    assert_eq!(searched.title, b"x");
+    assert_eq!(searched.local_id, records[2].local_id);
+    assert!(
+        searched.believed().map(|believed| &believed.ids)
+            == records[0].believed().map(|believed| &believed.ids)
+    );
+    let mut input = crate::blastinput::seq_range::QueryInput::whole(&records);
+    let shown = in_first_records(
+        &[(2, 0)],
+        &records,
+        std::borrow::Cow::Borrowed(&records[..]),
+        &mut input,
+    );
+    assert_eq!(shown[2].sequence, b"MKvL");
+    assert_eq!(shown[0].sequence, records[0].sequence);
+    let lengths: Vec<(usize, usize)> = input
+        .placements
+        .0
+        .iter()
+        .map(|placement| (placement.offset, placement.length))
+        .collect();
+    assert_eq!(lengths, [(0, 6), (0, 3), (0, 6)]);
 }
 
 // Line DBID item U1d (2026-12-01; NCBI BLAST+ 2.17.0, probes R/ad59/u1dup and

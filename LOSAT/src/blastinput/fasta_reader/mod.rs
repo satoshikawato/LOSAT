@@ -328,6 +328,55 @@ impl FastaRecord {
         }
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:438-466
+    // (the record's Seq-loc: its own interval, of the Bioseq that its id finds in the scope)
+    /// The query record that NCBI's set-up searches and its formatter shows for `self`, a searched
+    /// query (cut to its interval where a range cut it) whose ids find the earlier record `first`
+    /// of its scope (`query_batch::RepeatInFirst`), whose letters hold `self`'s interval: `first`'s
+    /// letters over that interval, each in `self`'s case (its own `-lcase_masking` mask), with
+    /// `first`'s title, ids and defline, as `cut` of `first` keeps them (`first`'s whole letters
+    /// for the archive's Bioseq where the interval is not all of them), and `self`'s generated
+    /// local ID (the reader's number of the record) and messages.
+    pub fn in_first(&self, first: &Self) -> Self {
+        let from = self.source.as_ref().map_or(0, |source| source.cut_from);
+        let whole = first
+            .source
+            .as_ref()
+            .and_then(|source| source.uncut.as_deref())
+            .unwrap_or(&first.sequence);
+        let first_from = first.source.as_ref().map_or(0, |source| source.cut_from);
+        let mut record = if first_from == 0 && whole.len() == first.sequence.len() {
+            first.cut(from, from + self.sequence.len())
+        } else {
+            // `first` is itself cut: its whole record.
+            let mut uncut = first.clone();
+            uncut.sequence = whole.to_vec();
+            if let Some(source) = uncut.source.as_mut() {
+                source.uncut = None;
+                source.cut_from = 0;
+                source.uncut_length = 0;
+            }
+            uncut.cut(from, from + self.sequence.len())
+        };
+        if from == 0 && self.sequence.len() == whole.len() {
+            // All of `first`'s letters: no cut (`cut` keeps the uncut letters and length).
+            if let Some(source) = record.source.as_mut() {
+                source.uncut = None;
+                source.uncut_length = 0;
+            }
+        }
+        for (letter, own) in record.sequence.iter_mut().zip(&self.sequence) {
+            *letter = if own.is_ascii_lowercase() {
+                letter.to_ascii_lowercase()
+            } else {
+                letter.to_ascii_uppercase()
+            };
+        }
+        record.local_id = self.local_id.clone();
+        record.warnings = self.warnings.clone();
+        record
+    }
+
     /// The defline line as read (with its `>`), when the reader kept it and the record has one.
     pub fn archive_defline(&self) -> Option<&[u8]> {
         self.source

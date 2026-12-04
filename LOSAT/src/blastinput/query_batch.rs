@@ -401,6 +401,51 @@ enum Meets {
     Other,
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395 (each
+// record joins the scope) and 438-463 (its Seq-loc: its own interval, of the Bioseq its id finds)
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:783-791 (`qlen`: the
+// length of the Bioseq that the query's id finds)
+/// A searched query record of a batch whose ids all find one earlier record of its scope
+/// (`Meets::Repeat`) though its letters, title or defline are not that record's
+/// (`QueryScope::repeats_record`), and whose searched interval lies within the earlier record's
+/// letters (`SetUpRead::InFirst`, `SetUpRead::Empty`): NCBI's scope holds both records under one
+/// id and finds the earlier one, so its set-up reads the record's own interval in the earlier
+/// record's letters, and its formatter shows the earlier record's ids, title and length for it.
+/// The program searches and shows it so (`FastaRecord::in_first`); the record's own lower-case
+/// mask (`-lcase_masking`) and reader messages stay its own. NCBI BLAST+ 2.17.0 (probe of line
+/// DBID item U1e, `R/ad63/dupq/probe`, 1278 cases: every program, `-db` and `-subject`, one batch
+/// and `BATCH_SIZE=1`, outfmt 0 to 18 and `blast_formatter`): a repeat of 140 letters after a
+/// record of 146 is searched in letters 1 to 140 of the first, shown as `Query= u1 first` with
+/// `Length=146` (tabular `qlen` 146, `qcovs` of 146, `qcovhsp` of its own 140), its e-values of
+/// its own length.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct RepeatInFirst {
+    /// The record's place in the batch's records.
+    pub(crate) place: usize,
+    /// Where the earlier record is.
+    pub(crate) first: RecordAt,
+}
+
+/// Where an earlier record of a scope is (`RepeatInFirst::first`): in the run's records before
+/// the batch (`QueryScopes::add_batch_with_prior`'s `prior`, by index) or in the batch's own
+/// records (by place).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RecordAt {
+    Prior(usize),
+    Batch(usize),
+}
+
+impl RecordAt {
+    /// The record of the run's input records `records` that this is, for a batch that starts at
+    /// the input record `batch_start` (`prior` being the records before it).
+    pub(crate) fn input_index(self, batch_start: usize) -> usize {
+        match self {
+            Self::Prior(index) => index,
+            Self::Batch(place) => batch_start + place,
+        }
+    }
+}
+
 /// Source record carried by [`ScopeRecord`] so title, defline, letters, and mark are read only on
 /// the cold `Meets::Repeat` / `store_marks` path (zero per-record field reads on normal runs).
 #[derive(Clone, Copy)]
@@ -644,6 +689,14 @@ impl QueryScope {
     }
 
     /// Cold branch of `add_batch_records` when `meets` is `Meets::Repeat { first: Some(first) }`.
+    /// Whether an earlier id of the scope may be one of the record's in another form, and whether
+    /// the record is searched in the earlier record's letters (`RepeatInFirst`): a record of other
+    /// letters, title or defline whose searched interval NCBI's set-up reads within the earlier
+    /// record (`read`: `SetUpRead::InFirst`, or `SetUpRead::Empty`), where `first_in_hand` (the
+    /// caller holds the earlier record's letters). A record that a `-query_loc` range skips
+    /// (`SetUpRead::Skipped`) is never set up: it joins the scope as such a repeat does. Any other
+    /// such record (`SetUpRead::PastFirst`, or the earlier record's letters not in hand) is
+    /// LOSAT's refusal (`add`).
     #[cold]
     #[inline(never)]
     fn add_matching_repeat<'r>(
@@ -651,23 +704,33 @@ impl QueryScope {
         cur: &ScopeRecord<'r>,
         ids: &[crate::seqid::ParsedSeqId],
         record: (usize, usize),
-        first: usize,
+        (first, first_in_hand): (usize, bool),
+        read: Option<SetUpRead>,
         earlier: &dyn Fn(usize) -> Option<ScopeRecord<'r>>,
         id_scope: Option<&crate::seqid::id_scope::IdScope>,
         store_marks: bool,
         defer_marks: bool,
         program: &str,
         name: &str,
-    ) -> anyhow::Result<bool> {
+    ) -> anyhow::Result<(bool, bool)> {
         match self.repeats_record(cur, record.0, first, earlier, id_scope, defer_marks) {
-            RepeatCheck::Yes => Ok(self.add_repeat(ids, record)),
+            RepeatCheck::Yes => Ok((self.add_repeat(ids, record), false)),
             RepeatCheck::NeedMarks => Err(CrossBatchMarksNeeded.into()),
+            RepeatCheck::No if read == Some(SetUpRead::Skipped) => {
+                Ok((self.add_repeat(ids, record), false))
+            }
+            RepeatCheck::No
+                if first_in_hand
+                    && matches!(read, Some(SetUpRead::InFirst { .. } | SetUpRead::Empty)) =>
+            {
+                Ok((self.add_repeat(ids, record), true))
+            }
             RepeatCheck::No => {
                 let other_form = self.add(ids, record, program, name)?;
                 if store_marks {
                     self.note_mark(record.0, cur.query_mark());
                 }
-                Ok(other_form)
+                Ok((other_form, false))
             }
         }
     }
@@ -1200,6 +1263,9 @@ pub(crate) struct QueryScopes {
     /// RPSTBLASTN `-db -outfmt 5` prescan), skip storing per-record marks and return
     /// [`CrossBatchMarksNeeded`] only if an actual cross-batch duplicate id is encountered.
     defer_marks: bool,
+    /// Whether the program searches and shows a repeat in its earlier record's letters
+    /// (`RepeatInFirst`, `with_repeats_in_first`): else LOSAT refuses it.
+    repeats_in_first: bool,
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2362-2392 (cited at
@@ -1828,7 +1894,17 @@ impl QueryScopes {
             held: HeldIds::default(),
             id_scope: None,
             defer_marks: false,
+            repeats_in_first: false,
         }
+    }
+
+    /// The scopes of a program that searches and shows a repeat whose letters, title or defline
+    /// are not its earlier record's as NCBI does (`RepeatInFirst`, given by `add_batch_records`):
+    /// the readers of the batches that apply them (`QueryBatches::in_first`). The programs whose
+    /// batch loops do not yet apply them refuse such a repeat by name.
+    pub(crate) fn with_repeats_in_first(mut self) -> Self {
+        self.repeats_in_first = true;
+        self
     }
 
     /// The scopes that a read of the queries before the search made with the search's batches
@@ -2003,7 +2079,7 @@ impl QueryScopes {
         records: &[FastaRecord],
         skipped: &[bool],
         first_searched: usize,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<Vec<RepeatInFirst>> {
         self.add_batch_with_prior(records, skipped, None, first_searched)
     }
 
@@ -2016,7 +2092,7 @@ impl QueryScopes {
         skipped: &[bool],
         prior: Option<&[FastaRecord]>,
         first_searched: usize,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<Vec<RepeatInFirst>> {
         self.add_batch_records(
             records
                 .iter()
@@ -2040,7 +2116,7 @@ impl QueryScopes {
             IntoIter: Clone,
         >,
         first_searched: usize,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<Vec<RepeatInFirst>> {
         self.add_batch_records(
             records.into_iter().map(|(believed, length)| ScopeRecord {
                 believed,
@@ -2079,7 +2155,7 @@ impl QueryScopes {
         records: impl IntoIterator<Item = ScopeRecord<'r>, IntoIter: Clone>,
         prior: Option<&'r [FastaRecord]>,
         first_searched: usize,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<Vec<RepeatInFirst>> {
         let batch = self.added;
         self.added += 1;
         if self
@@ -2091,7 +2167,7 @@ impl QueryScopes {
             return Err(refusal);
         }
         if self.read_ahead {
-            return Ok(());
+            return Ok(Vec::new());
         }
         if self.starts.is_empty() || self.span == QueryScopeSpan::Batch {
             // `adding` is empty: the run's first batch, or the last batch's scope finished.
@@ -2115,6 +2191,9 @@ impl QueryScopes {
         // until a refusal of a batch of new records only: a batch that is not refused and holds
         // no repeat (every run without repeated ids) reads none.
         let mut reads = Some(Vec::new());
+        // The batch's searched records that NCBI's set-up reads in an earlier record's letters
+        // (`RepeatInFirst`): none in a run without repeated ids.
+        let mut repeats = Vec::new();
         let reading = self.reading;
         let mut records_read = 0;
         // The searched queries of the batch so far, whether the batch holds the run's first, and
@@ -2164,11 +2243,26 @@ impl QueryScopes {
                 other_form = if message.is_some() {
                     scope.add_after_refusal(&believed.ids, record)
                 } else if let Some(Meets::Repeat { first: Some(first) }) = meets {
+                    let read =
+                        reading.read(read_meets, &scope.letters, cur.length, cur.is_searched());
+                    let first_at = if first >= before {
+                        RecordAt::Batch(first - before)
+                    } else {
+                        RecordAt::Prior(first)
+                    };
+                    let first_in_hand = self.repeats_in_first
+                        && match first_at {
+                            RecordAt::Batch(_) => true,
+                            RecordAt::Prior(first) => {
+                                prior.is_some_and(|prior| first < prior.len())
+                            }
+                        };
                     match scope.add_matching_repeat(
                         &cur,
                         &believed.ids,
                         record,
-                        first,
+                        (first, first_in_hand),
+                        read,
                         &earlier_record,
                         id_scope,
                         store_marks,
@@ -2176,7 +2270,15 @@ impl QueryScopes {
                         self.program,
                         self.name,
                     ) {
-                        Ok(other_form) => other_form,
+                        Ok((other_form, in_first)) => {
+                            if in_first {
+                                repeats.push(RepeatInFirst {
+                                    place,
+                                    first: first_at,
+                                });
+                            }
+                            other_form
+                        }
                         Err(error) if error.is::<CrossBatchMarksNeeded>() => return Err(error),
                         Err(error) => {
                             message = Some(error.to_string());
@@ -2229,7 +2331,7 @@ impl QueryScopes {
             self.held.lead = Some((query, id.cloned()));
         }
         let Some(message) = message else {
-            return Ok(());
+            return Ok(repeats);
         };
         // A refused batch none of whose records met the scope (`duplicate_id` also meets an id
         // twice in one record): each read as a new one.
@@ -2469,6 +2571,66 @@ pub(crate) struct QueryBatches {
     /// reading went on past them, and the program's set-up of each batch decides whether the run
     /// stops there (`resolve_refusals`).
     pub(crate) xml_refusals: Vec<(usize, anyhow::Error)>,
+    /// The searched records of those batches that NCBI's set-up reads in an earlier record's
+    /// letters, and its formatter shows as that record (`RepeatInFirst`): each as (its input
+    /// record, the earlier input record), in order (`in_first`).
+    pub(crate) repeats: Vec<(usize, usize)>,
+}
+
+impl QueryBatches {
+    /// The searched queries `searched` (of the input records `input_records`, as `input` places
+    /// them) as NCBI's set-up searches them and its formatter shows them: each of `repeats` read
+    /// in its earlier record's letters (`FastaRecord::in_first`), and where its length is not that
+    /// record's, `input`'s placements of the searched queries with where its letters lie in that
+    /// record (`seq_range::Placements`: the length that the reports show, NCBI's Bioseq of the
+    /// id). `searched` as it is in a run without such records.
+    pub(crate) fn in_first<'s>(
+        &self,
+        input_records: &[FastaRecord],
+        searched: std::borrow::Cow<'s, [FastaRecord]>,
+        input: &mut crate::blastinput::seq_range::QueryInput,
+    ) -> std::borrow::Cow<'s, [FastaRecord]> {
+        in_first_records(&self.repeats, input_records, searched, input)
+    }
+}
+
+/// `QueryBatches::in_first` of the repeats `repeats` (each as its input record and the earlier
+/// input record), for every reader of the batches (`read_batches`, the streaming loops).
+pub(crate) fn in_first_records<'s>(
+    repeats: &[(usize, usize)],
+    input_records: &[FastaRecord],
+    mut searched: std::borrow::Cow<'s, [FastaRecord]>,
+    input: &mut crate::blastinput::seq_range::QueryInput,
+) -> std::borrow::Cow<'s, [FastaRecord]> {
+    use crate::blastinput::seq_range::RecordPlacement;
+    if repeats.is_empty() {
+        return searched;
+    }
+    let records = searched.to_mut();
+    for &(repeat, first) in repeats {
+        let Ok(query) = input.ordinals.binary_search(&repeat) else {
+            continue;
+        };
+        let record = records[query].in_first(&input_records[first]);
+        let length = input_records[first].seq().len();
+        if length != record.seq().len() || input.placements.ranged() {
+            if !input.placements.ranged() {
+                input.placements.0 = records
+                    .iter()
+                    .map(|record| RecordPlacement {
+                        offset: 0,
+                        length: record.seq().len(),
+                    })
+                    .collect();
+            }
+            input.placements.0[query] = RecordPlacement {
+                offset: record.source.as_ref().map_or(0, |source| source.cut_from),
+                length,
+            };
+        }
+        records[query] = record;
+    }
+    searched
 }
 
 impl QueryBatches {
@@ -2742,6 +2904,8 @@ fn read_batches(
     let mut count = BatchCount::of(query_scopes.as_ref());
     // The refusals that the run's XML failure may take (`QueryBatches::xml_refusals`).
     let mut xml_refusals = Vec::new();
+    // The records that NCBI's set-up reads in an earlier record's letters (`QueryBatches::repeats`).
+    let mut repeats = Vec::new();
     // The reader is at the end of its input after the last record, unless an `eEOF` or an
     // error ends the reading there; that comes in the batch being read when the records
     // run out before the batch reaches its size, and otherwise in a batch of its own.
@@ -2798,6 +2962,7 @@ fn read_batches(
                 query_scopes,
                 scope_refusal: false,
                 xml_refusals,
+                repeats,
             };
         }
         // LOSAT's refusal, which the records alone decide, stops the run at this batch before its
@@ -2811,15 +2976,22 @@ fn read_batches(
         // program's set-up of the batch (`QueryBatches::resolve_refusals`), and the reading goes on
         // as NCBI's does where the set-up passes.
         if let Some(scopes) = query_scopes.as_mut() {
-            if let Err(refusal) = scopes.add_batch_with_prior(
+            match scopes.add_batch_with_prior(
                 &input_records[input_start..input_end],
                 &input.skipped[input_start..input_end],
                 Some(&input_records[..input_start]),
                 start,
             ) {
-                if ScopeRefusal::of(&refusal).is_some_and(ScopeRefusal::xml_takes) {
+                Ok(batch_repeats) => repeats.extend(batch_repeats.into_iter().map(|repeat| {
+                    (
+                        input_start + repeat.place,
+                        repeat.first.input_index(input_start),
+                    )
+                })),
+                Err(refusal) if ScopeRefusal::of(&refusal).is_some_and(ScopeRefusal::xml_takes) => {
                     xml_refusals.push((starts.len(), refusal));
-                } else {
+                }
+                Err(refusal) => {
                     return QueryBatches {
                         warnings,
                         input_done: input_start,
@@ -2830,6 +3002,7 @@ fn read_batches(
                         query_scopes,
                         scope_refusal: true,
                         xml_refusals,
+                        repeats,
                     };
                 }
             }
@@ -2848,6 +3021,7 @@ fn read_batches(
         query_scopes,
         scope_refusal: false,
         xml_refusals,
+        repeats,
     }
 }
 

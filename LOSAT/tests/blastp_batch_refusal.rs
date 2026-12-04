@@ -428,13 +428,14 @@ fn a_later_split_batch_reads_the_missing_file_after_the_reports_before() {
     }
 }
 
-// A refused batch of two queries with one id (`q1c/avgdup_bp.faa` under `-parse_deflines`) searched
+// A batch of two queries with one id (`q1c/avgdup_bp.faa` under `-parse_deflines`: `q1`, `q2` and a
+// `q1` of other letters, which NCBI searches in the first `q1`'s letters, line DBID item U1e) searched
 // whole meets NCBI's setup in NCBI's order (line RG item X-bpgap fix round 6, NCBI 2.17.0 probes
 // `w2`-`w4`, `u4`, `u9`, `u12`): against `aliaskeys/p_nopsq_short` (no sequence file, an average of
 // 0 letters) the average subject length fails before the search's read without the Gumbel block
 // (`-searchsp`, an ungapped search) and the read fails with it; an ungapped search, which NCBI never
-// splits, is searched whole with sizes that would split it; a count of 0, on which NCBI crashes,
-// keeps the batch's refusal.
+// splits, is searched whole with sizes that would split it; a count of 0, on which NCBI crashes
+// (SIGFPE, NCBI 2.17.0, 2026-12-04), is LOSAT's refusal of that count.
 #[test]
 fn a_refused_batch_meets_the_setup_checks_before_the_search_read() {
     #[track_caller]
@@ -469,7 +470,9 @@ fn a_refused_batch_meets_the_setup_checks_before_the_search_read() {
     let count_0 = refused(&["-db", "tests/db_search/aliaskeys/p_nseq0"], true, &[]);
     assert_eq!(count_0.code, Some(1), "{}", count_0.stderr);
     assert!(
-        count_0.stderr.contains("two query records have the Seq-id"),
+        count_0
+            .stderr
+            .contains("the statistics count 0 sequences of the database"),
         "{}",
         count_0.stderr
     );

@@ -337,8 +337,10 @@ pub(super) fn write_tblastn_tabular(
         warn(&mut *writer, warnings.as_deref_mut())?;
         let query_letters = query.seq();
         let searched_length = query_letters.len();
-        // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:787-790
-        let query_length = tab.inputs.range_length.unwrap_or(searched_length);
+        let query_length =
+            tab.ranges
+                .queries
+                .tabular_length(q_idx, searched_length, tab.inputs.range_length);
         let tabular_query = TabularQuery::of_ids(query.believed(), query.shown_id(), query_length);
         let hit_count: usize = hitlist
             .lists()

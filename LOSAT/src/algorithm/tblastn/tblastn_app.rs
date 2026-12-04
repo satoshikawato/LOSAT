@@ -1903,6 +1903,7 @@ fn tblastn_query_scopes(
     .map(|scopes| {
         scopes
             .with_refusal(args.scope_refusal.clone())
+            .with_repeats_in_first()
             .with_query_range(resolved.query_range)
             .with_xml_matrix_failure(super::stage_e_report::xml_matrix_failure(
                 &outputs.formats,
@@ -2200,6 +2201,11 @@ fn search(
             outputs,
         ),
     );
+    // A query whose ids find an earlier query of its scope is searched in that query's letters
+    // and shown as it (`QueryBatches::in_first`).
+    let mut query_input = query_input;
+    let searched_queries = batches.in_first(input_records, searched_queries, &mut query_input);
+    let query_input = query_input;
     // Where the run's XML failure for its matrix name takes a refusal (`ScopeRefusal::xml_takes`),
     // a batch whose set-up passes is searched (`QueryBatches::resolve_refusals`).
     batches.resolve_refusals(args.strategy.is_some(), |start, first| {

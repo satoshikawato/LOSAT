@@ -2206,3 +2206,45 @@ of18_mix_bx_p	-archive in/mix_bx_p.asn -outfmt 18
 of13_mix_bx_p	-archive in/mix_bx_p.asn -outfmt 13 -out @OUT@/o
 of14_mix_bx_p	-archive in/mix_bx_p.asn -outfmt 14 -out @OUT@/o
 of18_mix_p_bx	-archive in/mix_p_bx.asn -outfmt 18
+# Rows of5_bx_empty to of15_sh_tn_d1_pf0 (line RG item F3 PR 5c, review R-5c-1 H1/H2, agents 5C-7/5C-8 of ad-RG-F3-40/41, 2026-12-04): NCBI BLAST+ 2.17.0 blast_formatter, the official release build on the local machine, every run under unshare -rn with BLAST_USAGE_REPORT=false, twice identical. H1: translated HSPs of zero length at 5 and 13-16 (in/bx_empty.asn and in/bx_empty_subj.asn are NCBI blastx -outfmt 11 archives; bx_empty_q0, bx_empty_s0, bx_w0 their variants): NCBI reads each row range of an HSP before its letters and catches the empty-row failure (5: rc 0 with empty Iteration_hits; 13/14: rc 255 and empty files; 15/16: rc 0 without a report). H2: each translated HSP reads the length of both rows for its frames (sh_tx_qd1 at 5 and 13-16 with and without BL2SEQ_LEGACY=1, and with PRE_FETCH_SEQS_LIMIT=0; sh_tx_d1f and sh_tn_d1 with BL2SEQ_LEGACY=1 PRE_FETCH_SEQS_LIMIT=0 at 5 and 15).
+of5_bx_empty	-archive in/bx_empty.asn -outfmt 5
+of13_bx_empty	-archive in/bx_empty.asn -outfmt 13 -out @OUT@/o.json
+of14_bx_empty	-archive in/bx_empty.asn -outfmt 14 -out @OUT@/o.xml
+of15_bx_empty	-archive in/bx_empty.asn -outfmt 15
+of16_bx_empty	-archive in/bx_empty.asn -outfmt 16
+of5_bx_empty_subj	-archive in/bx_empty_subj.asn -outfmt 5
+of13_bx_empty_subj	-archive in/bx_empty_subj.asn -outfmt 13 -out @OUT@/o.json
+of14_bx_empty_subj	-archive in/bx_empty_subj.asn -outfmt 14 -out @OUT@/o.xml
+of15_bx_empty_subj	-archive in/bx_empty_subj.asn -outfmt 15
+of16_bx_empty_subj	-archive in/bx_empty_subj.asn -outfmt 16
+of5_bx_empty_q0	-archive in/bx_empty_q0.asn -outfmt 5
+of13_bx_empty_q0	-archive in/bx_empty_q0.asn -outfmt 13 -out @OUT@/o.json
+of14_bx_empty_q0	-archive in/bx_empty_q0.asn -outfmt 14 -out @OUT@/o.xml
+of15_bx_empty_q0	-archive in/bx_empty_q0.asn -outfmt 15
+of16_bx_empty_q0	-archive in/bx_empty_q0.asn -outfmt 16
+of5_bx_empty_s0	-archive in/bx_empty_s0.asn -outfmt 5
+of13_bx_empty_s0	-archive in/bx_empty_s0.asn -outfmt 13 -out @OUT@/o.json
+of14_bx_empty_s0	-archive in/bx_empty_s0.asn -outfmt 14 -out @OUT@/o.xml
+of15_bx_empty_s0	-archive in/bx_empty_s0.asn -outfmt 15
+of16_bx_empty_s0	-archive in/bx_empty_s0.asn -outfmt 16
+of5_bx_w0	-archive in/bx_w0.asn -outfmt 5
+of13_bx_w0	-archive in/bx_w0.asn -outfmt 13 -out @OUT@/o.json
+of14_bx_w0	-archive in/bx_w0.asn -outfmt 14 -out @OUT@/o.xml
+of15_bx_w0	-archive in/bx_w0.asn -outfmt 15
+of16_bx_w0	-archive in/bx_w0.asn -outfmt 16
+of5_sh_tx_qd1	BL2SEQ_LEGACY=1 -archive in/sh_tx_qd1.asn -outfmt 5
+of13_sh_tx_qd1	BL2SEQ_LEGACY=1 -archive in/sh_tx_qd1.asn -outfmt 13 -out @OUT@/o.json
+of14_sh_tx_qd1	BL2SEQ_LEGACY=1 -archive in/sh_tx_qd1.asn -outfmt 14 -out @OUT@/o.xml
+of15_sh_tx_qd1	BL2SEQ_LEGACY=1 -archive in/sh_tx_qd1.asn -outfmt 15
+of16_sh_tx_qd1	BL2SEQ_LEGACY=1 -archive in/sh_tx_qd1.asn -outfmt 16
+of5_sh_tx_qd1_nl	-archive in/sh_tx_qd1.asn -outfmt 5
+of13_sh_tx_qd1_nl	-archive in/sh_tx_qd1.asn -outfmt 13 -out @OUT@/o.json
+of14_sh_tx_qd1_nl	-archive in/sh_tx_qd1.asn -outfmt 14 -out @OUT@/o.xml
+of15_sh_tx_qd1_nl	-archive in/sh_tx_qd1.asn -outfmt 15
+of16_sh_tx_qd1_nl	-archive in/sh_tx_qd1.asn -outfmt 16
+of5_sh_tx_qd1_pf0	BL2SEQ_LEGACY=1 PRE_FETCH_SEQS_LIMIT=0 -archive in/sh_tx_qd1.asn -outfmt 5
+of15_sh_tx_qd1_pf0	BL2SEQ_LEGACY=1 PRE_FETCH_SEQS_LIMIT=0 -archive in/sh_tx_qd1.asn -outfmt 15
+of5_sh_tx_d1f_pf0	BL2SEQ_LEGACY=1 PRE_FETCH_SEQS_LIMIT=0 -archive in/sh_tx_d1f.asn -outfmt 5
+of15_sh_tx_d1f_pf0	BL2SEQ_LEGACY=1 PRE_FETCH_SEQS_LIMIT=0 -archive in/sh_tx_d1f.asn -outfmt 15
+of5_sh_tn_d1_pf0	BL2SEQ_LEGACY=1 PRE_FETCH_SEQS_LIMIT=0 -archive in/sh_tn_d1.asn -outfmt 5
+of15_sh_tn_d1_pf0	BL2SEQ_LEGACY=1 PRE_FETCH_SEQS_LIMIT=0 -archive in/sh_tn_d1.asn -outfmt 15

@@ -600,6 +600,7 @@ impl PreparedXml {
                 searched: self.searched[q_idx],
                 masks: &masks,
                 joins_held: show.joins_held,
+                found: false,
             };
             // What NCBI posts where it loads the subject of each `Hit` (`HitPosts`): the texts of
             // the subjects that the query's report reads one by one

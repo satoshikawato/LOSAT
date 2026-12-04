@@ -1539,7 +1539,11 @@ pub(crate) fn check(
 /// later batch with the id: `C.dup.it1.15` and `C2.gap.it1.15` of the review of item PS15b-6; a
 /// weak match in a later batch such as `gb|AB000001|` finding `gb|AB000001.1|` or
 /// `ref|AB000001.1|`, or `sp||NAMEC_HUMAN` <-> `sp|P01003.1|NAMEC_HUMAN`: probes of PR #1875 R2).
-/// LOSAT refuses such a query (`Err` with the refusal); a query that neither lookup finds is `Ok`.
+/// LOSAT refuses a query that the scope finds (`Err` with the refusal). The database sequence that
+/// a loader serves is the query's Bioseq in its report (`DroppedFind`): LOSAT gives it
+/// (`Ok(Some)`: the index of its database in `databases` and its OID) where no other sequence of
+/// that database holds the id (`sole_holder`), and refuses it otherwise; a query that no lookup
+/// finds is `Ok(None)`.
 ///
 /// Where the list puts version 5 databases with and without the accession table side by side,
 /// NCBI's lookup of a text id throws (`DB contains no accession info.`) and the report's `catch`
@@ -1559,12 +1563,12 @@ pub(crate) fn check(
 /// one not found (blastxml2_format.cpp:586-594); no row reaches that state. The callers ask for
 /// every searched FASTA query of a run that writes those reports (`blast_xml2::queries_dropped`)
 /// before its search.
-pub(crate) fn refuse_found_dropped_query(
+pub(crate) fn found_dropped_query(
     query_id: &crate::seqid::ParsedSeqId,
     scope: Option<crate::seqid::relation::QueryFinds<'_>>,
     databases: &[ScopeDatabase<'_, '_>],
     program: &str,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Option<(usize, u32)>> {
     let mut id = Vec::new();
     crate::seqid::label::fasta(query_id, &mut id);
     let id = String::from_utf8_lossy(&id);
@@ -1583,12 +1587,23 @@ pub(crate) fn refuse_found_dropped_query(
              this one; this is not supported by LOSAT's {program}"
         );
     }
-    for database in databases {
+    for (index, database) in databases.iter().enumerate() {
         let sequence = database.sequence;
         let fails = || format!("a {sequence} (the lookup of the id fails)");
         let found = match database.lookup.map(|lookup| lookup.seqid_to_oid(query_id)) {
             Some(Ok(None)) => continue,
-            Some(Ok(Some(oid))) => format!("the {sequence} {oid}"),
+            Some(Ok(Some(oid))) => match database
+                .lookup
+                .map(|lookup| sole_holder(lookup, query_id, oid))
+            {
+                Some(Ok(true)) => return Ok(Some((index, oid))),
+                Some(Ok(false)) => format!(
+                    "the {sequence} {oid}, and another sequence of its database holds the id or \
+                     one that differs from it in letter case alone (NCBI BLAST+'s data loader \
+                     may give that sequence)"
+                ),
+                Some(Err(_)) | None => fails(),
+            },
             Some(Err(error))
                 if error.ncbi_message().as_deref()
                     == Some(crate::seqdb::tax_files::NO_ACCESSION_INFO.as_bytes()) =>
@@ -1617,11 +1632,154 @@ pub(crate) fn refuse_found_dropped_query(
              for the query; this is not supported by LOSAT's {program}"
         )
     }
-    Ok(())
+    Ok(None)
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:230-330
+/// Whether the database sequence `oid` that the lookup of `query_id` gives
+/// (`SeqidLookup::seqid_to_oid`) is the one sequence that the data loader can serve for it: the
+/// lookup of every holder gives it alone (`seqid_to_oids` with `multi`), and no other sequence
+/// holds the id under a key in another letter case (`case_folded_oids`, `case_variant_oids`),
+/// whose Bioseq NCBI's scope may take for the id (`CSeq_id_Mapper` handles, review 2 of line DBID
+/// N2b). `found_dropped_query` refuses the query otherwise.
+fn sole_holder(
+    lookup: &crate::seqdb::lookup::SeqidLookup<'_>,
+    query_id: &crate::seqid::ParsedSeqId,
+    oid: u32,
+) -> Result<bool, crate::seqdb::SeqDbError> {
+    if lookup.seqid_to_oids(query_id, true)? != [oid] {
+        return Ok(false);
+    }
+    let folded = lookup.case_folded_oids(query_id)?;
+    let variants = lookup.case_variant_oids(query_id)?;
+    Ok(folded.iter().chain(&variants).all(|&other| other == oid))
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:129-153
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:268-310
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:579-597
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:279-297
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:58
+/// The database sequence that NCBI's scope gives a dropped query in its XML2 and JSON report
+/// (`found_dropped_query`): the Bioseq that the data loader makes for the query's Seq-id (the ids
+/// and title of the first definition line that holds it, `DeflineSet::bioseq_defline`). The
+/// report's `Search` shows its id (`GetSeqIdString`, `seqid::label::seq_id_string`) and generated
+/// title with the query's own length, and each `Hsp` reads its letters at the query's positions,
+/// a gap past its end (`CAlnVec::GetWholeAlnSeqString`), and counts identities, positives and
+/// the midline on those rows (probes `m.*`, `p0.*` and `x.*` of line RG item X7-2c, NCBI BLAST+
+/// 2.17.0).
+#[derive(Debug)]
+pub(crate) struct DroppedFind {
+    /// `Search_query-id`.
+    pub(crate) id: Vec<u8>,
+    /// `Search_query-title` (none where empty).
+    pub(crate) title: Vec<u8>,
+    /// The sequence's letters (iupacaa).
+    letters: Vec<u8>,
+}
+
+impl DroppedFind {
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1306-1360
+    // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:1004-1011
+    /// The Bioseq of the protein database `seqdb`'s sequence `oid` for the Seq-id `query_id`.
+    /// Refused: a sequence without a definition line that holds the id, a title that NCBI makes of
+    /// the taxonomy database's name of its source (`defline::bioseq_title_from_source`), a title
+    /// whose generation fails or reads past its end, and a letter outside NCBIstdaa.
+    pub(crate) fn read(
+        seqdb: &crate::seqdb::SeqDb,
+        oid: u32,
+        query_id: &crate::seqid::ParsedSeqId,
+        program: &str,
+    ) -> anyhow::Result<Self> {
+        let mut label = Vec::new();
+        crate::seqid::label::fasta(query_id, &mut label);
+        let label = String::from_utf8_lossy(&label);
+        let refused = |what: &str| {
+            anyhow::anyhow!(
+                "the query {label} has the Seq-id of the database sequence {oid}, {what}: NCBI BLAST+ \
+                 shows that sequence for the query in the XML2 and JSON reports (outfmt 13 to \
+                 16) of psiblast's and deltablast's FASTA queries against a database; this is not \
+                 supported by LOSAT's {program}"
+            )
+        };
+        let crate::seqdb::SequenceHeader::Parsed(set) = seqdb.read_header(oid)? else {
+            return Err(refused("whose definition lines hold no parsed Seq-id"));
+        };
+        let defline = set
+            .bioseq_defline(query_id)
+            .map(|line| &set.deflines[line])
+            .ok_or_else(|| refused("which no definition line of it holds"))?;
+        let mut id = Vec::new();
+        crate::seqid::label::seq_id_string(&defline.ids, &mut id);
+        let stored = defline.title.as_deref().unwrap_or_default();
+        let mut facts = crate::report::defline::bioseq_facts(&defline.ids);
+        facts.has_source = set.first_source_taxid(Some(query_id)).is_some();
+        if facts.has_source
+            && crate::report::defline::bioseq_title_from_source(stored, || facts.clone())
+        {
+            return Err(refused(
+                "whose title NCBI BLAST+ makes from the taxonomy database's name of its source",
+            ));
+        }
+        let title =
+            match crate::report::defline::generate_bioseq_defline(stored, true, false, &facts) {
+                Ok(defline) if !defline.reads_past_end => defline.text,
+                _ => return Err(refused("whose title NCBI BLAST+ cannot generate")),
+            };
+        let letters = seqdb
+            .read_sequence(oid)?
+            .protein(0)
+            .iter()
+            .map(|&code| {
+                crate::algorithm::pssm_search::in_pssm::NCBISTDAA_TO_AMINOACID
+                    .get(usize::from(code))
+                    .copied()
+            })
+            .collect::<Option<Vec<u8>>>()
+            .ok_or_else(|| refused("with a letter outside NCBIstdaa"))?;
+        Ok(DroppedFind { id, title, letters })
+    }
+
+    /// The row of an `Hsp` of the query whose row is `row` (a FASTA query's: `-` only for its
+    /// gaps) and whose first residue is at the query position `first` (0-based), as NCBI shows it
+    /// with this sequence's letters (`out`): each residue the letter at its position, `-` past the
+    /// sequence's end.
+    pub(crate) fn row(&self, row: &[u8], first: usize, out: &mut Vec<u8>) {
+        out.clear();
+        let mut letters = self.letters.iter().skip(first);
+        out.extend(row.iter().map(|&letter| match letter {
+            b'-' => b'-',
+            _ => letters.next().copied().unwrap_or(b'-'),
+        }));
+    }
+}
+
+/// The finds of a run's dropped queries (`DroppedFind`), by the query's generated local id
+/// (`FastaRecord::local_id`, unique in a run), set once where the run checks its queries before
+/// its search (`blast_engine::refuse_held_xml2_reports`) and read by its XML2 and JSON reports
+/// (`blastp::blast_xml`); a run of the resolved options shares them with its rounds.
+#[derive(Debug, Default)]
+pub(crate) struct DroppedFinds(std::sync::OnceLock<Vec<(String, DroppedFind)>>);
+
+impl DroppedFinds {
+    /// Sets the run's finds; the searches of one call (`api::run`'s, of one query set) set the
+    /// same ones, and the first stays.
+    pub(crate) fn set(&self, finds: Vec<(String, DroppedFind)>) {
+        let _ = self.0.set(finds);
+    }
+
+    /// The find of the query with the local id `local_id`, if any.
+    pub(crate) fn of(&self, local_id: &str) -> Option<&DroppedFind> {
+        self.0
+            .get()?
+            .iter()
+            .find(|(id, _)| id == local_id)
+            .map(|(_, find)| find)
+    }
 }
 
 /// A BLAST database whose data loader NCBI's scope asks for a dropped query's Seq-id
-/// ([`refuse_found_dropped_query`]): the lookup of its ids (`lookup`, `None` where its lookup files
+/// ([`found_dropped_query`]): the lookup of its ids (`lookup`, `None` where its lookup files
 /// do not open), that lookup in its files with the accession table (`indexed`), and the words that
 /// name its sequences in the refusal (`sequence`: [`DATABASE_SEQUENCE`] for `-db`).
 pub(crate) struct ScopeDatabase<'l, 'd> {

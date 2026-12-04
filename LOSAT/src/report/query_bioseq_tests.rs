@@ -656,15 +656,15 @@ fn the_rows_throw_where_a_found_query_of_any_id_ends_inside_a_plus_hsp() {
     );
 }
 
-/// psiblast's XML2 and JSON reports of FASTA queries against a database (`refuse_found_dropped_query`)
+/// psiblast's XML2 and JSON reports of FASTA queries against a database (`found_dropped_query`)
 /// on a list of version 5 databases with and without the accession table (`tests/db_search/multidb`:
 /// `pP` has it, `pU` does not), where NCBI's lookup of a text id throws: the query is refused only
-/// where a database with the table holds its id; alone, `pP` refuses the id that its lookup finds.
-/// deltablast's domain database (`-show_domain_hits`, `tests/db_search/x7r/domqid` with the ids
-/// `lcl|Query_1`, `lcl|myprof`, `lcl|Query_2`) comes before `-db` (`x.q2.nd0.15` of the second
-/// review of line PS item PS15b-6).
+/// where a database with the table holds its id; alone, `pP` gives the sequence that its lookup
+/// finds (its one holder). deltablast's domain database (`-show_domain_hits`,
+/// `tests/db_search/x7r/domqid` with the ids `lcl|Query_1`, `lcl|myprof`, `lcl|Query_2`) comes
+/// before `-db` (`x.q2.nd0.15` of the second review of line PS item PS15b-6).
 #[test]
-fn a_dropped_query_whose_lookup_throws_is_refused_only_where_a_database_holds_its_id() {
+fn a_dropped_query_is_found_in_the_first_database_that_holds_its_id_alone() {
     use crate::seqdb::lookup::SeqidLookup;
     use crate::seqdb::{SeqDb, SeqType};
     let open = |names: &[&str]| {
@@ -691,9 +691,8 @@ fn a_dropped_query_whose_lookup_throws_is_refused_only_where_a_database_holds_it
             lookup: lookup.as_ref(),
             indexed: indexed.as_ref(),
         }];
-        refuse_found_dropped_query(&id(text), None, &databases, "PSIBLAST")
-            .err()
-            .map(|error| error.to_string())
+        found_dropped_query(&id(text), None, &databases, "PSIBLAST")
+            .map_err(|error| error.to_string())
     };
     let mixed = open(&["pP", "pU"]);
     assert!(mixed
@@ -701,9 +700,9 @@ fn a_dropped_query_whose_lookup_throws_is_refused_only_where_a_database_holds_it
         .unwrap()
         .seqid_to_oid(&id("lcl|Query_1"))
         .is_err());
-    assert_eq!(refusal(&mixed, "lcl|Query_1"), None);
-    assert_eq!(refusal(&mixed, "ref|NP_999999.1|"), None);
-    let held = refusal(&mixed, "ref|NP_100001.1|").unwrap();
+    assert_eq!(refusal(&mixed, "lcl|Query_1"), Ok(None));
+    assert_eq!(refusal(&mixed, "ref|NP_999999.1|"), Ok(None));
+    let held = refusal(&mixed, "ref|NP_100001.1|").unwrap_err();
     assert!(
         held.starts_with(
             "the query ref|NP_100001.1| has the Seq-id of the database sequence 1 (NCBI BLAST+'s \
@@ -712,15 +711,8 @@ fn a_dropped_query_whose_lookup_throws_is_refused_only_where_a_database_holds_it
         "{held}"
     );
     let indexed = open(&["pP"]);
-    assert_eq!(refusal(&indexed, "lcl|Query_1"), None);
-    let found = refusal(&indexed, "ref|NP_100001.1|").unwrap();
-    assert!(
-        found.starts_with(
-            "the query ref|NP_100001.1| has the Seq-id of the database sequence 1: NCBI BLAST+ \
-             makes the XML2 and JSON reports (outfmt 13 to 16) of psiblast's and deltablast's"
-        ),
-        "{found}"
-    );
+    assert_eq!(refusal(&indexed, "lcl|Query_1"), Ok(None));
+    assert_eq!(refusal(&indexed, "ref|NP_100001.1|"), Ok(Some((0, 1))));
     // A query of the batch whose result makes the report (the scope then) holds the id or matches
     // it weakly: that query is found before the database (review of line PS item PS15b-6,
     // `C.dup.it1.15`; weak match probes of PR #1875 R2). A versioned accession does not match
@@ -738,16 +730,15 @@ fn a_dropped_query_whose_lookup_throws_is_refused_only_where_a_database_holds_it
             lookup: lookup.as_ref(),
             indexed: None,
         }];
-        refuse_found_dropped_query(
+        found_dropped_query(
             &id(text),
             Some(crate::seqid::relation::QueryFinds::Index(&scope)),
             &databases,
             "DELTABLAST",
         )
-        .err()
-        .map(|error| error.to_string())
+        .map_err(|error| error.to_string())
     };
-    let shown = later("ref|NP_999999.1|").unwrap();
+    let shown = later("ref|NP_999999.1|").unwrap_err();
     assert!(
         shown.starts_with(
             "the query ref|NP_999999.1| has a Seq-id that NCBI BLAST+'s scope matches with a \
@@ -763,7 +754,7 @@ fn a_dropped_query_whose_lookup_throws_is_refused_only_where_a_database_holds_it
         "sp||NAMEC_HUMAN",
         "sp|P01004.1|NAMED_HUMAN",
     ] {
-        let msg = later(weak).unwrap_or_else(|| panic!("expected weak match refusal for {weak}"));
+        let msg = later(weak).expect_err(weak);
         assert!(
             msg.contains(
                 "has a Seq-id that NCBI BLAST+'s scope matches with a query read in a later batch"
@@ -771,12 +762,10 @@ fn a_dropped_query_whose_lookup_throws_is_refused_only_where_a_database_holds_it
             "{weak}: {msg}"
         );
     }
-    assert_eq!(later("ref|NP_999999.2|"), None);
+    assert_eq!(later("ref|NP_999999.2|"), Ok(None));
     // Versioned accession does not weakly match an unversioned accession in scope.
-    assert_eq!(later("gb|AB111111.1|"), None);
-    assert!(later("ref|NP_100001.1|")
-        .unwrap()
-        .contains("the database sequence 1"));
+    assert_eq!(later("gb|AB111111.1|"), Ok(None));
+    assert_eq!(later("ref|NP_100001.1|"), Ok(Some((0, 1))));
     // The domain database, then `-db`: each finds the ids that it holds.
     let domain_db = SeqDb::open(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -801,22 +790,119 @@ fn a_dropped_query_whose_lookup_throws_is_refused_only_where_a_database_holds_it
                 indexed: None,
             },
         ];
-        refuse_found_dropped_query(&id(text), None, &databases, "DELTABLAST")
-            .err()
-            .map(|error| error.to_string())
+        found_dropped_query(&id(text), None, &databases, "DELTABLAST")
+            .map_err(|error| error.to_string())
     };
-    let domain = with_domain("lcl|Query_2").unwrap();
-    assert!(
-        domain.starts_with(
-            "the query lcl|Query_2 has the Seq-id of the domain database (-rpsdb) sequence 2: \
-             NCBI BLAST+ makes"
-        ),
-        "{domain}"
+    assert_eq!(with_domain("lcl|Query_2"), Ok(Some((0, 2))));
+    assert_eq!(with_domain("ref|NP_100001.1|"), Ok(Some((1, 1))));
+    assert_eq!(with_domain("lcl|Query_3"), Ok(None));
+}
+
+/// A dropped query's Seq-id that more than one sequence of the database holds, or holds in another
+/// letter case, is refused (`sole_holder`): NCBI's data loader may give another of them
+/// (`tests/db_search/ids/pshare_v5`: `lcl|555` on OIDs 0 and 1, `lcl|abc` on 4 and `lcl|ABC` on
+/// 5); its one holder is given. `DroppedFind::read` takes the ids and title of the definition line
+/// that holds the id and the sequence's letters.
+#[test]
+fn a_dropped_querys_find_is_its_one_holder_with_that_definition_line() {
+    use crate::seqdb::{SeqDb, SeqType};
+    let db = SeqDb::open(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/db_search/ids/pshare_v5")
+            .to_str()
+            .unwrap(),
+        SeqType::Protein,
+    )
+    .unwrap();
+    let lookup = db.seqid_lookup().unwrap();
+    let found = |text: &str| {
+        let databases = [ScopeDatabase {
+            sequence: DATABASE_SEQUENCE,
+            lookup: Some(&lookup),
+            indexed: None,
+        }];
+        found_dropped_query(&id(text), None, &databases, "PSIBLAST")
+            .map_err(|error| error.to_string())
+    };
+    assert_eq!(found("gb|FFF00032.1|"), Ok(Some((0, 3))));
+    assert_eq!(found("lcl|zzz"), Ok(None));
+    for text in ["lcl|555", "lcl|abc", "lcl|ABC"] {
+        let refusal = found(text).expect_err(text);
+        assert!(
+            refusal.starts_with(&format!(
+                "the query {text} has the Seq-id of the database sequence "
+            )) && refusal.contains(
+                ", and another sequence of its database holds the id or one that differs from it \
+                 in letter case alone"
+            ),
+            "{refusal}"
+        );
+    }
+    let read = |oid: u32, text: &str| DroppedFind::read(&db, oid, &id(text), "PSIBLAST");
+    let find = read(3, "gb|FFF00032.1|").unwrap();
+    assert_eq!(
+        (&find.id[..], &find.title[..], find.letters.len()),
+        (&b"FFF00032.1"[..], &b"control with an accession"[..], 220)
     );
-    assert!(with_domain("ref|NP_100001.1|")
-        .unwrap()
-        .contains("the database sequence 1"));
-    assert_eq!(with_domain("lcl|Query_3"), None);
+    assert!(find.letters.starts_with(b"MYCVKPIWFMPEQGTVALAHGVFREFINFD"));
+    // The second definition line of OID 1 holds `lcl|555`: its id and title, not the first's.
+    let find = read(1, "lcl|555").unwrap();
+    assert_eq!(
+        (&find.id[..], &find.title[..]),
+        (
+            &b"555"[..],
+            &b"the same local id in a second definition line"[..]
+        )
+    );
+    assert!(find.letters.starts_with(b"MGTCPCVDKMANSESAEEEPEHVETCSCID"));
+    let none = read(3, "lcl|555").unwrap_err().to_string();
+    assert!(
+        none.starts_with(
+            "the query lcl|555 has the Seq-id of the database sequence 3, which no definition \
+             line of it holds"
+        ),
+        "{none}"
+    );
+}
+
+/// An `Hsp` row of a dropped query with its find's letters (`DroppedFind::row`): each residue the
+/// letter at its query position from `first`, a gap kept, `-` past the sequence's end.
+#[test]
+fn a_dropped_querys_row_reads_its_finds_letters() {
+    let find = DroppedFind {
+        id: Vec::new(),
+        title: Vec::new(),
+        letters: b"ABCDEFG".to_vec(),
+    };
+    let mut out = b"stale".to_vec();
+    let mut row = |row: &[u8], first| {
+        find.row(row, first, &mut out);
+        String::from_utf8(out.clone()).unwrap()
+    };
+    assert_eq!(row(b"MKLV", 0), "ABCD");
+    assert_eq!(row(b"XY-Z", 2), "CD-E");
+    assert_eq!(row(b"XY--Z", 5), "FG---");
+    assert_eq!(row(b"Q-", 7), "--");
+    assert_eq!(row(b"", 0), "");
+}
+
+/// A run's finds by local id (`DroppedFinds`): none before they are set, and the first set stays.
+#[test]
+fn a_runs_dropped_finds_are_set_once() {
+    let find = |title: &[u8]| DroppedFind {
+        id: Vec::new(),
+        title: title.to_vec(),
+        letters: Vec::new(),
+    };
+    let finds = DroppedFinds::default();
+    assert!(finds.of("Query_1").is_none());
+    finds.set(vec![("Query_1".to_owned(), find(b"first"))]);
+    finds.set(vec![("Query_2".to_owned(), find(b"second"))]);
+    assert_eq!(
+        finds.of("Query_1").map(|find| &find.title[..]),
+        Some(&b"first"[..])
+    );
+    assert!(finds.of("Query_2").is_none());
 }
 
 /// A reported database sequence with the ids `text` and no taxid (`ParsedSubject::of_record`).

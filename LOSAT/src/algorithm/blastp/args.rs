@@ -782,6 +782,11 @@ pub struct ResolvedBlastpArgs {
     /// The taxonomy database of a `-subject` search's organism report (outfmt 18), made with
     /// `subject_taxdb_found` (`common::database::SubjectTaxdb`); `None` otherwise.
     pub subject_taxdb: Option<crate::algorithm::common::database::SubjectTaxdb>,
+    /// The database sequences that NCBI's scope gives the run's FASTA queries in the XML2 and
+    /// JSON reports of psiblast and deltablast against a database, made after it drops each query
+    /// (`report::query_bioseq::DroppedFinds`): set where the run checks those queries before its
+    /// search (`blast_engine::refuse_held_xml2_reports`), shared by its rounds' options.
+    pub(crate) dropped_finds: std::sync::Arc<crate::report::query_bioseq::DroppedFinds>,
 }
 
 impl ResolvedBlastpArgs {
@@ -1622,6 +1627,7 @@ impl BlastpArgs {
             traceback_hitlist: 0,
             subject_taxdb_found: false,
             subject_taxdb: None,
+            dropped_finds: Default::default(),
         };
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_rps_options.cpp:60-66 (no word
         // threshold for RPS-BLAST: the reports print none, blast_format.cpp:2281-2284)

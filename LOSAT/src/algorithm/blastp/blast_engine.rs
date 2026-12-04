@@ -6813,7 +6813,8 @@ fn blastp_xml_failing_query(
 /// psiblast's and deltablast's XML2 and JSON documents (outfmt 13 to 16) against a database, whose
 /// reports NCBI holds (`blast_xml2::reports_held`) and makes at the first result of another
 /// Seq-id, after that query's search and prefetch, or at the epilog: LOSAT's refusals before the
-/// search.
+/// search, and the database sequences that its scope gives the queries it drops
+/// (`ResolvedBlastpArgs::dropped_finds`).
 ///
 /// - A database whose loads write texts or throw (a damaged taxonomy database on the search path,
 ///   `BlastpDatabase::loads_write_texts`): NCBI writes the texts of the held report's loads there,
@@ -6821,9 +6822,10 @@ fn blastp_xml_failing_query(
 ///   LOSAT's loads write them where it makes the report (probe corpus `ht` of line PS item
 ///   PS15b-4: the lists `multidb/ldl multidb/ldp` with `btd_empty`).
 /// - Of FASTA queries, made after NCBI drops the batch's queries from its scope
-///   (`blast_xml2::queries_dropped`): the query of a batch's last report, whose Seq-id the
-///   database holds (`report::query_bioseq::refuse_found_dropped_query`); the reports before it
-///   in the batch are made in the scope and are not refused. That query is the batch's last
+///   (`blast_xml2::queries_dropped`): the query of a batch's last report, whose Seq-id a later
+///   batch's query has, or the database holds in a sequence that the report cannot show
+///   (`report::query_bioseq::found_dropped_query`: else the report shows that sequence for the
+///   query, `DroppedFind`); the reports before it in the batch are made in the scope. That query is the batch's last
 ///   (psiblast's batches are of one query); with rounds (`-num_iterations` other than 1), a
 ///   deltablast batch of several queries ends with its first query's later rounds where that
 ///   query's round 1 has alignments, else with its last query's round 1, which the search
@@ -6889,6 +6891,8 @@ fn refuse_held_xml2_reports(
             .map(crate::seqdb::lookup::SeqidLookup::in_indexed_files);
         (lookup, indexed)
     }
+    // The databases of the scope in its order, whose sequences the finds read.
+    let sources: Vec<&database::BlastpDatabase> = domain.into_iter().chain([database]).collect();
     let domain = domain.map(lookups);
     let main = lookups(database);
     use crate::report::query_bioseq::{ScopeDatabase, DATABASE_SEQUENCE, DOMAIN_DATABASE_SEQUENCE};
@@ -6910,6 +6914,7 @@ fn refuse_held_xml2_reports(
         .as_ref()
         .is_some_and(|plan| plan.num_iterations != 1);
     let searched = &searched_queries[..batches.searched_done.min(searched_queries.len())];
+    let mut finds = Vec::new();
     for &(_, first) in &batches.starts {
         let span = batches.searched_span(first);
         if span.is_empty() {
@@ -6918,17 +6923,27 @@ fn refuse_held_xml2_reports(
         let first_rounds = (rounds && span.len() > 1).then_some(span.start);
         for query in first_rounds.into_iter().chain([span.end - 1]) {
             let id = held_query_id(&searched[query]);
-            crate::report::query_bioseq::refuse_found_dropped_query(
+            let found = crate::report::query_bioseq::found_dropped_query(
                 &id,
                 held_report_scope(batches, searched, &id, span.end),
                 &databases,
                 program,
             )?;
+            if let Some((source, oid)) = found {
+                let find = crate::report::query_bioseq::DroppedFind::read(
+                    sources[source].seqdb(),
+                    oid,
+                    &id,
+                    program,
+                )?;
+                finds.push((searched[query].local_id.clone(), find));
+            }
         }
         if rounds {
             refuse_rounds_join(batches, searched, span, program)?;
         }
     }
+    args.dropped_finds.set(finds);
     Ok(())
 }
 
@@ -12173,7 +12188,38 @@ fn prefetch_call<'a>(
     // (`pairwise_hits`) again where they show such a subject.
     // And the found queries' letters, which the reports read where the scope of a query finds
     // its Bioseq for a subject (line RG item X7-2b, `ListedTitles::found_at`).
-    let finding = listed_titles.as_ref().filter(|titles| titles.seen().any());
+    let mut finding = listed_titles.as_ref().filter(|titles| titles.seen().any());
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:509-532
+    // An XML2 or JSON report made after NCBI dropped the call's query from its scope finds no
+    // query for a subject: its `Hit` and rows show the database's sequence
+    // (`blast_xml::SubjectNameCache::hit` of no query; probes `m.*.p2*.f13`-`f16` of line RG item
+    // X7-2c, NCBI BLAST+ 2.17.0). The rows are the call's, which every format reads: another
+    // format of the call writes the found query's, which LOSAT does not make apart.
+    let xml2 = requested_formats
+        .iter()
+        .filter(|format| matches!(format, BlastpReport::Xml2(_)))
+        .count();
+    if finding.is_some()
+        && xml2 > 0
+        && report_write::xml2_query_dropped(
+            &args,
+            database.is_some(),
+            report_write::xml2_call_queries(&args, reports, ranges),
+        )
+    {
+        if xml2 < requested_formats.len() {
+            anyhow::bail!(
+                "-outfmt 13 to 16 with another format, where NCBI BLAST+'s scope finds a query \
+                 for a reported database sequence: the XML2 and JSON reports of {}'s FASTA \
+                 queries against a database show that sequence's letters, which NCBI BLAST+ \
+                 makes after it drops the query from its scope, where the other reports show the \
+                 query's; this is not supported by LOSAT's {}",
+                args.app.name(),
+                args.app.name()
+            );
+        }
+        finding = None;
+    }
     let found_at = |query: usize, rank: usize| finding?.found_at(query, rank);
     let found = finding.map(|_| &found_at);
     let held = report_prep::HeldLetters::recounted(

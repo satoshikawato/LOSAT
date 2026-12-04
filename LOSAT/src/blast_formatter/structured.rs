@@ -349,6 +349,12 @@ pub(super) struct Document {
     /// Owned queries of object 1 for XML2/JSON (`CScope` priority 1: beats later `AddScope`
     /// child scopes at priority 9; `blast_formatter.cpp:482-487`, `scope_impl.cpp:206-216`).
     obj1_queries: Option<Queries>,
+    /// The Seq-ids of object 1's query locations whose sequence NCBI's scope found (the
+    /// database's or a `-subject` Bioseq, `QueryEntry::found`), XML2/JSON only: the scope keeps
+    /// the handle that it found for each across objects (`CScope_Impl::x_ClearCacheOnNewDS`
+    /// clears only unresolved ones), so a query Bioseq of a later object with one of these
+    /// Seq-ids (a PSI-BLAST round's PSSM) is that sequence and never conflicts.
+    obj1_located: Vec<ParsedSeqId>,
     /// Number of objects 2..N whose `AddScope` added a query Bioseq with each Seq-id at
     /// priority 9 (XML2/JSON only): a count >= 2 for an id absent from object 1 triggers
     /// `CObjMgrException::eFindConflict`.
@@ -669,6 +675,7 @@ impl Document {
             head,
             stale_queries: Vec::new(),
             obj1_queries: None,
+            obj1_located: Vec::new(),
             added_query_counts: Vec::new(),
             held_iters: Vec::new(),
             buf,
@@ -725,7 +732,11 @@ impl Document {
         if self.obj1_queries.is_some() {
             record_added_queries(&mut self.added_query_counts, request_queries);
         }
-        let query_scope = QueryScope::new(self.obj1_queries.as_ref(), &self.added_query_counts);
+        let query_scope = QueryScope::new(
+            self.obj1_queries.as_ref(),
+            &self.obj1_located,
+            &self.added_query_counts,
+        );
         let is_xml2 = self.writer.is_xml2();
         let subject_bioseqs = self
             .head
@@ -760,23 +771,51 @@ impl Document {
                 STRUCTURED_FORMATS,
             )?
         } else {
-            request_queries
-                .bioseqs()
-                .into_iter()
-                .map(|bioseq| {
-                    // Priority-1 Bioseq from object 1 beats later priority-9 `AddScope` Bioseqs
-                    // in XML2/JSON (`blast_formatter.cpp:486`).
-                    let resolved = if is_xml2 && !query_scope.obj1.is_empty() {
-                        bioseq
-                            .best_id()
-                            .and_then(|id| find_bioseq_by_id(&query_scope.obj1, id))
-                            .unwrap_or(bioseq)
-                    } else {
-                        bioseq
+            // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:149-166
+            // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1115-1126
+            // XML2/JSON objects 2..N: the whole sequence of a query Bioseq's first Seq-id, which
+            // the scope finds where it found it before: a Seq-id that one of object 1's query
+            // locations resolved is that sequence (`obj1_located`, the location's lookup again).
+            let mut obj1_entries: Option<Vec<QueryEntry<'_>>> = None;
+            let mut entries = Vec::new();
+            for bioseq in request_queries.bioseqs() {
+                let kept_id = bioseq
+                    .ids()
+                    .next()
+                    .filter(|id| query_scope.located_in_obj1(id));
+                if let (Some(id), Some(obj1)) = (kept_id, self.obj1_queries.as_ref()) {
+                    let located = match &mut obj1_entries {
+                        Some(located) => located,
+                        None => obj1_entries.insert(object_queries(
+                            &inputs,
+                            obj1,
+                            &subject_bioseqs,
+                            STRUCTURED_FORMATS,
+                        )?),
                     };
-                    QueryEntry::new(resolved, self.head.believe)
-                })
-                .collect()
+                    if let Some(entry) = located.iter().find(|entry| {
+                        entry.found()
+                            && entry
+                                .location()
+                                .is_some_and(|loc| compare(loc, id) == Sic::Yes)
+                    }) {
+                        entries.push(entry.kept());
+                        continue;
+                    }
+                }
+                // Priority-1 Bioseq from object 1 beats later priority-9 `AddScope` Bioseqs
+                // in XML2/JSON (`blast_formatter.cpp:486`).
+                let resolved = if is_xml2 && !query_scope.obj1.is_empty() {
+                    bioseq
+                        .best_id()
+                        .and_then(|id| find_bioseq_by_id(&query_scope.obj1, id))
+                        .unwrap_or(bioseq)
+                } else {
+                    bioseq
+                };
+                entries.push(QueryEntry::new(resolved, self.head.believe));
+            }
+            entries
         };
         if sets.len() > queries.len() {
             return Err(refused("a result set without its query Bioseq"));
@@ -1006,7 +1045,7 @@ impl Document {
 
         for (q_idx, groups) in query_groups.iter().enumerate() {
             // The masks of the query that the report shows (`QueryEntry::first_matching`).
-            let shown = QueryEntry::first_matching(&scope.queries, q_idx);
+            let shown = QueryEntry::first_matching(scope.queries, q_idx);
             let q_masks = convert_masks(masks.get(shown).map(Vec::as_slice).unwrap_or(&[]));
             let q_stale = &self.stale_queries[q_idx];
             if holds_back {
@@ -1167,6 +1206,16 @@ impl Document {
             hit_posts.document(doc_posts);
             flush_hit_posts(&self.buf, &hit_posts, q_idx, serial_end, output, diag)?;
         }
+        if is_xml2 && located && self.obj1_queries.is_none() {
+            // Object 1 (`remember_obj1_queries` follows it): the Seq-ids whose handles its
+            // query locations resolved stay in the XML2/JSON scope.
+            self.obj1_located = queries
+                .iter()
+                .filter(|query| query.found())
+                .filter_map(QueryEntry::location)
+                .cloned()
+                .collect();
+        }
         Ok(())
     }
 
@@ -1177,7 +1226,11 @@ impl Document {
         let psi_task = self.head.program == EProgram::PsiBlast;
         let ancillary = Ancillary::of_archive((0.0, 0.0, 0.0), (0.0, 0.0, 0.0), 0, psi_task, false);
         let obj_stats = XmlStats::of_archive(&ancillary, 0);
-        let query_scope = QueryScope::new(self.obj1_queries.as_ref(), &self.added_query_counts);
+        let query_scope = QueryScope::new(
+            self.obj1_queries.as_ref(),
+            &self.obj1_located,
+            &self.added_query_counts,
+        );
         let is_xml2 = self.writer.is_xml2();
         let holds_back = self.writer.holds_back();
 
@@ -1251,7 +1304,11 @@ impl Document {
     /// Closes the document on clean EOF (`PrintEpilog`, `blast_formatter.cpp:491`).
     pub(super) fn finish(&mut self, output: &mut Output<'_>, diag: &mut Diag) -> Result<()> {
         if !self.held_iters.is_empty() {
-            let query_scope = QueryScope::new(self.obj1_queries.as_ref(), &self.added_query_counts);
+            let query_scope = QueryScope::new(
+                self.obj1_queries.as_ref(),
+                &self.obj1_located,
+                &self.added_query_counts,
+            );
             flush_held_iters(
                 &mut self.held_iters,
                 &mut self.writer,
@@ -1322,26 +1379,43 @@ fn record_added_queries(counts: &mut Vec<(ParsedSeqId, usize)>, queries: &Querie
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:482-487
 struct QueryScope<'a> {
     obj1: Vec<Bioseq<'a>>,
+    /// `Document::obj1_located`: Seq-ids whose handles object 1's query locations resolved.
+    obj1_located: &'a [ParsedSeqId],
     added_counts: &'a [(ParsedSeqId, usize)],
 }
 
 impl<'a> QueryScope<'a> {
-    fn new(obj1_queries: Option<&'a Queries>, added_counts: &'a [(ParsedSeqId, usize)]) -> Self {
+    fn new(
+        obj1_queries: Option<&'a Queries>,
+        obj1_located: &'a [ParsedSeqId],
+        added_counts: &'a [(ParsedSeqId, usize)],
+    ) -> Self {
         QueryScope {
             obj1: obj1_queries.map(Queries::bioseqs).unwrap_or_default(),
+            obj1_located,
             added_counts,
         }
     }
 
+    /// Whether NCBI's scope keeps a handle for `id` that object 1's query locations resolved
+    /// (`Document::obj1_located`).
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1115-1126
+    fn located_in_obj1(&self, id: &ParsedSeqId) -> bool {
+        self.obj1_located
+            .iter()
+            .any(|kept| compare(kept, id) == Sic::Yes)
+    }
+
     /// Whether looking up `query_id` throws `CObjMgrException::eFindConflict`: absent from
-    /// object 1 (priority 1) and present in two or more `AddScope` child scopes (priority 9).
+    /// object 1 (a query Bioseq at priority 1, or a handle that its query locations resolved)
+    /// and present in two or more `AddScope` child scopes (priority 9).
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:486
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:206-216
     fn conflicted(&self, query_id: Option<&ParsedSeqId>) -> bool {
         let Some(id) = query_id else {
             return false;
         };
-        if find_bioseq_by_id(&self.obj1, id).is_some() {
+        if find_bioseq_by_id(&self.obj1, id).is_some() || self.located_in_obj1(id) {
             return false;
         }
         self.added_counts

@@ -643,6 +643,16 @@ impl<'r> QueryEntry<'r> {
         self.location.as_ref()
     }
 
+    /// The query of a later object of one XML2/JSON scope whose Seq-id this query location's
+    /// lookup resolved (`Document::obj1_located`): the scope gives the handle that it kept, so
+    /// the query is this sequence, not a location whose block loads it again.
+    pub(super) fn kept(&self) -> Self {
+        QueryEntry {
+            location: None,
+            ..self.clone()
+        }
+    }
+
     /// The query's Bioseq in the request (`None` for a query given as a location).
     pub(super) fn bioseq(&self) -> Option<Bioseq<'r>> {
         match self.sequence {

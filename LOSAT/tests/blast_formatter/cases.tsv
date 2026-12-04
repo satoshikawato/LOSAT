@@ -2606,3 +2606,14 @@ l5_loc_subjl_lcl_c_18	-archive in/loc_subjl_lcl_c.asn -outfmt 18
 l5_loc_subjl_lcl_c_5	-archive in/loc_subjl_lcl_c.asn -outfmt 5
 l5_ps2_18	-archive in/l5_ps2.asn -outfmt 18
 l5_ps2_5	-archive in/l5_ps2.asn -outfmt 5
+l5_ps2_13	-archive in/l5_ps2.asn -outfmt 13 -out @OUT@/o.json
+l5_ps2_14	-archive in/l5_ps2.asn -outfmt 14 -out @OUT@/o.xml
+l5_ps2_15	-archive in/l5_ps2.asn -outfmt 15
+l5_ps2_16	-archive in/l5_ps2.asn -outfmt 16
+# Rows of item 5l (agent 5L-6 of ad-RG-F3-40, 2026-12-04), as above: in/l5_ps3.asn is in/l5_ps2.asn with its object 2 (the PSSM of PSI-BLAST's second round) once more, made by hand (NCBI's psiblast stops after 2 rounds on in/db/bpgb): XML2 and JSON keep one scope across objects, where the sequence that object 1's query location found stays the Seq-id's sequence in objects 2 and 3.
+l5_ps3_5	-archive in/l5_ps3.asn -outfmt 5
+l5_ps3_13	-archive in/l5_ps3.asn -outfmt 13 -out @OUT@/o.json
+l5_ps3_14	-archive in/l5_ps3.asn -outfmt 14 -out @OUT@/o.xml
+l5_ps3_15	-archive in/l5_ps3.asn -outfmt 15
+l5_ps3_16	-archive in/l5_ps3.asn -outfmt 16
+l5_ps3_18	-archive in/l5_ps3.asn -outfmt 18

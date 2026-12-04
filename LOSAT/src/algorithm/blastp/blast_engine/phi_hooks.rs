@@ -932,7 +932,7 @@ pub(super) fn phi_traceback(
             // The subject's letters and the sentinel after them, read in place as the
             // preliminary stage reads them (no copy).
             let read = subjects.read(list.oid)?;
-            let subject = read.residues_and_sentinel();
+            let subject = subjects.residues_and_sentinel(list.oid, &read);
             let residues = read.residues();
             let (all_hsps, _) = subject_prelim(search, subject, residues.len(), &mut scratch)
                 .map_err(|error| match error {

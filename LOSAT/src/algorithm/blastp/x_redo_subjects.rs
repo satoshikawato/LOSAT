@@ -23,7 +23,7 @@
 //! The block that the read returns holds the sentinel bytes of the sequence file on both sides of
 //! the residues, where the copy holds `NCBISTDAA_GAP`; the redo reads the residues only, and SEG
 //! makes its own copy of a range (`build_subject_range_data`); PHI-BLAST's traceback reads the
-//! residues and the sentinel after them (`XRedoSubject::residues_and_sentinel`). After the redo,
+//! residues and the sentinel after them (`XRedoSubjects::residues_and_sentinel`). After the redo,
 //! `ListedSubjects::x_read_shown` reads the subjects of the final hit lists again for the reports
 //! (NCBI reads them again when it formats the Seq-aligns): their lengths are kept for every listed
 //! subject, and their residues where a report reads them: where every report is tabular rows of the
@@ -90,17 +90,9 @@ pub(crate) struct XDbSubjects<'a> {
     pub(crate) hard_mask: Option<i32>,
 }
 
-/// A subject as the redo reads it: its residues, without the sentinels
-/// ([`XRedoSubject::residues`]), and for PHI-BLAST's traceback the residues followed by the
-/// sentinel after them ([`XRedoSubject::residues_and_sentinel`]).
+/// A subject as the redo reads it: its residues, without the sentinels.
 pub(crate) enum XRedoSubject<'a> {
-    /// An encoded subject (`EncodedProtein::aa_seq`): its residues, and the residues followed by
-    /// the sentinel after them, two slices of the one `aa_seq` (`XRedoSubjects::read`; one
-    /// field for each, so that `residues` reads as it did before the second came).
-    Encoded {
-        residues: &'a [u8],
-        residues_and_sentinel: &'a [u8],
-    },
+    Encoded(&'a [u8]),
     /// The sequence read from the database (`XDbSubjects::read`; returns a pooled buffer to
     /// `utils::x_mapped::X_BYTES` on drop).
     Read(XPooledBlock),
@@ -111,32 +103,8 @@ impl XRedoSubject<'_> {
     #[inline]
     pub(crate) fn residues(&self) -> &[u8] {
         match self {
-            Self::Encoded { residues, .. } => residues,
+            Self::Encoded(residues) => residues,
             Self::Read(block) => block.protein(0),
-        }
-    }
-
-    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1791-1803
-    // NCBI's traceback reads a database subject in place: its letters and the file's byte after
-    // them.
-    /// The residues followed by the sentinel byte after them, where the subject holds them: the
-    /// encoded subject's trailing sentinel, or the byte that follows the letters in the database's
-    /// sequence file (NUL in a well-formed volume; the byte that the preliminary stage read after
-    /// them in its block). With `-db_hard_mask` the residues carry the masks
-    /// (`XDbSubjects::mask_hard`). PHI-BLAST's traceback reads the subject from here
-    /// (`phi_hooks::phi_traceback`; `psiblast` has no `-db_hard_mask`, so there the letters are
-    /// the file's, as NCBI's traceback reads them). A database subject has a byte before it in
-    /// the file: the preliminary stage refuses a protein at offset 0 of the file
-    /// (`Volume::x_protein_read_range`), and the traceback reads only the subjects that stage
-    /// kept, so `protein_with_sentinels` has the byte it needs.
-    #[inline]
-    pub(crate) fn residues_and_sentinel(&self) -> &[u8] {
-        match self {
-            Self::Encoded {
-                residues_and_sentinel,
-                ..
-            } => residues_and_sentinel,
-            Self::Read(block) => &block.protein_with_sentinels(0)[1..],
         }
     }
 }
@@ -184,12 +152,38 @@ impl<'a> XRedoSubjects<'a> {
         match self {
             Self::Encoded(subjects) => {
                 let subject = &subjects[s_idx as usize];
-                Ok(XRedoSubject::Encoded {
-                    residues: &subject.aa_seq[1..subject.aa_seq.len() - 1],
-                    residues_and_sentinel: &subject.aa_seq[1..],
-                })
+                Ok(XRedoSubject::Encoded(
+                    &subject.aa_seq[1..subject.aa_seq.len() - 1],
+                ))
             }
             Self::Database(subjects) => subjects.read(s_idx).map(XRedoSubject::Read),
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1791-1803
+    // NCBI's traceback reads a database subject in place: its letters and the file's byte after
+    // them.
+    /// The subject `s_idx` in place, as PHI-BLAST's traceback reads it: its residues followed by
+    /// the sentinel byte after them, from `read` (what [`XRedoSubjects::read`] gave for `s_idx`).
+    /// For an encoded subject, the trailing sentinel of its `aa_seq`; for a database subject, the
+    /// byte that follows the letters in the sequence file (NUL in a well-formed volume; the byte
+    /// that the preliminary stage read after them in its block). `psiblast` has no
+    /// `-db_hard_mask`, so the letters are the file's, as NCBI's traceback reads them. A database
+    /// subject has a byte before it in the file: the preliminary stage refuses a protein at offset
+    /// 0 of the file (`Volume::x_protein_read_range`), and the traceback reads only the subjects
+    /// that stage kept, so `protein_with_sentinels` has the byte it needs. `XRedoSubject` stays the
+    /// residues alone, as blastp's redo reads them.
+    pub(crate) fn residues_and_sentinel<'r>(
+        &self,
+        s_idx: u32,
+        read: &'r XRedoSubject<'a>,
+    ) -> &'r [u8] {
+        match (self, read) {
+            (Self::Encoded(subjects), _) => &subjects[s_idx as usize].aa_seq[1..],
+            (Self::Database(_), XRedoSubject::Read(block)) => &block.protein_with_sentinels(0)[1..],
+            (Self::Database(_), XRedoSubject::Encoded(_)) => {
+                unreachable!("a database subject reads as a block")
+            }
         }
     }
 }

@@ -1601,7 +1601,7 @@ fn listed_subjects_read_the_stored_residues_by_rank() {
     assert_eq!(read.encoded[3].aa_seq.len(), 302);
 }
 
-// PHI-BLAST's traceback reads a subject in place (`XRedoSubject::residues_and_sentinel`): the
+// PHI-BLAST's traceback reads a subject in place (`XRedoSubjects::residues_and_sentinel`): the
 // residues followed by the sentinel after them, an encoded subject's trailing sentinel or the
 // sequence file's byte after the letters, the byte that the preliminary stage's block holds there
 // (NUL in a well-formed volume, another value in a damaged one); with `-db_hard_mask` the
@@ -1619,11 +1619,9 @@ fn redo_subjects_give_the_residues_and_the_sentinel_after_them() {
     let subjects = XRedoSubjects::Encoded(&encoded);
     for (s_idx, subject) in encoded.iter().enumerate() {
         let read = subjects.read(s_idx as u32).unwrap();
-        assert_eq!(read.residues_and_sentinel(), &subject.aa_seq[1..]);
-        assert_eq!(
-            read.residues_and_sentinel().split_last(),
-            Some((&0, read.residues()))
-        );
+        let in_place = subjects.residues_and_sentinel(s_idx as u32, &read);
+        assert_eq!(in_place, &subject.aa_seq[1..]);
+        assert_eq!(in_place.split_last(), Some((&0, read.residues())));
     }
 
     let ordinals = [0u32, 1, 2, 3, 4];
@@ -1652,7 +1650,7 @@ fn redo_subjects_give_the_residues_and_the_sentinel_after_them() {
                 let stored = database.db.read_sequence(ordinals[rank as usize]).unwrap();
                 (
                     read.residues().to_vec(),
-                    read.residues_and_sentinel().to_vec(),
+                    subjects.residues_and_sentinel(rank, &read).to_vec(),
                     stored.protein_with_sentinels(0).to_vec(),
                 )
             })

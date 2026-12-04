@@ -888,8 +888,12 @@ fn build_subject_range_data_direct(
     let end = usize::try_from(subject_range.end)
         .expect("NCBI blast_kappa.c requires non-negative subject_range.end");
     let subject_len = end.saturating_sub(begin);
-    let mut buffer = vec![0u8; subject_len + 2];
-    buffer[1..1 + subject_len].copy_from_slice(&matching_seq.data[begin..end]);
+    // A zero sentinel, the range's letters, a zero sentinel: written once each (no zero fill that
+    // the letters then overwrite).
+    let mut buffer = Vec::with_capacity(subject_len + 2);
+    buffer.push(0u8);
+    buffer.extend_from_slice(&matching_seq.data[begin..end]);
+    buffer.push(0u8);
     record_blastp_kappa_range_counter(&BLASTP_KAPPA_SUBJECT_RANGE_BYTES_COPIED, subject_len);
     BlastCompoSequenceData {
         buffer,

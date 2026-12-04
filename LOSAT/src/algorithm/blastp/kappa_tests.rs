@@ -771,6 +771,9 @@ fn x_seg_store_hit_rebuilds_the_masked_range_of_the_miss() {
         let miss = get(&mut cache, false);
         assert!(miss.subject.data().contains(&ncbistdaa::X));
         assert!(miss.subject.data().iter().any(|&r| r != ncbistdaa::X));
+        // A zero sentinel on each side of the range's 80 letters.
+        assert_eq!(miss.subject.buffer.len(), 82);
+        assert_eq!((miss.subject.buffer[0], miss.subject.buffer[81]), (0, 0));
         for test_identical in [false, true] {
             let hit = get(&mut cache, test_identical);
             assert_eq!(hit.subject, miss.subject);

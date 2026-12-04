@@ -1,18 +1,23 @@
-//! The statistics' read of OID 0 where a search opens its database (line RG item T8n, review
-//! B1 and N4 of its first review, 2026-12-01): an alias file's `LENGTH 0` makes the setup of a
-//! search read the length of OID 0 (`BLAST_GapAlignSetUp`, blast_setup.c:925-938), which LOSAT's
-//! searches read where they open their database (`SeqDb::statistics`).
-//! - A nucleotide alias file whose `OIDLIST` is missing: NCBI's read of that length
-//!   (`GetSeqLength`) builds no OID list, so the setup completes and the search fails at its first
-//!   read of a sequence. NCBI BLAST+ 2.17.0 (probe `T/t8n/fix1/reprobe` of the line): exit status
-//!   3, `BLAST engine error: Database memory map file error`, after the outfmt 0 prolog, whose
-//!   bytes LOSAT writes except the version line.
-//! - A read that LOSAT refuses (a sequence file of no bytes, an index file whose offset arrays
-//!   pass its mapped page; NCBI BLAST+ 2.17.0 ends with a segmentation fault on both): each
-//!   program reports the refusal of its open as its database error, before the first byte
-//!   (BLASTN, TBLASTN, TBLASTX, BLASTP, BLASTX). Not RPSBLAST and RPSTBLASTN: NCBI opens the RPS
-//!   files before its setup reads OID 0, so on `pp0` (no RPS files) it exits with status 3 after
-//!   the prolog, `Cannot open RPS-BLAST auxiliary file` (line RG item T8o).
+//! The setup's read of OID 0 (line RG items T8n and T8o): an alias file's `LENGTH 0` makes the
+//! setup of a search read the length of OID 0 (`BLAST_GapAlignSetUp`, blast_setup.c:925-938), in
+//! the first query batch with a valid context (`CLocalBlast::Run` skips the setup and the search
+//! of a batch without one, local_blast.cpp:177-185). LOSAT's searches read it there too
+//! (`SeqDb::first_oid_read_error`), not where they open their database. NCBI BLAST+ 2.17.0 (probe
+//! `T/t8o` of the line, 2 runs of each row):
+//! - A valid query over a nucleotide alias file whose `OIDLIST` is missing (`ol0`: the read builds
+//!   no OID list, the search fails at its first read of a sequence) or whose volume has no
+//!   sequence file (`nsq0`): exit status 3, `BLAST engine error: Database memory map file error`,
+//!   after the outfmt 0 prolog, whose bytes LOSAT writes except the version line.
+//! - A valid query where LOSAT refuses the read (a sequence file of no bytes, `e0`; an index file
+//!   whose offset arrays pass its mapped page, `pp0`; NCBI BLAST+ 2.17.0 ends with a segmentation
+//!   fault on both): LOSAT's refusal, at the first searched batch.
+//! - No query with a valid context (all `N`, all `X`) over each of them, and over a volume whose
+//!   offset arrays all lie past its page (`c`, the total as built): NCBI reads neither OID 0 nor a
+//!   header and completes (exit status 0, its warning of the invalid query).
+//! - An empty query: `Warning: [<program>] Query is Empty!`, exit status 0 (blastn_app.cpp:210,
+//!   blastp_app.cpp:211-214), not the database's error.
+//! - RPSTBLASTN on `pp0` (no RPS files): NCBI opens the RPS files before its setup reads OID 0, so
+//!   it exits with status 3 after the prolog, `Cannot open RPS-BLAST auxiliary file`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -71,19 +76,24 @@ fn cut_at_the_page_end(index: &Path, inside: impl Fn(usize) -> usize) -> usize {
     count
 }
 
-/// A directory with the queries `q.fna` and `q.faa` and the alias files of `LENGTH 0`: `ol0` (a
-/// missing `OIDLIST` over `v`, the volume `nucl_v4`), `e0` (over `e`, `nucl_v4` with a sequence
-/// file of no bytes) and `pp0` (over `pp`, `prot_v4` with the end of OID 0 past the index file's
-/// page).
-fn databases() -> PathBuf {
+/// A directory with the queries `q.fna` and `q.faa` (valid), `n.fna` (all `N`) and `x.faa` (all
+/// `X`), `e.fna` and `e.faa` (empty), the volume `c` (`prot_v4` with every offset-array entry past
+/// the index file's page, its total as built) and the alias files of `LENGTH 0`: `ol0` (a missing
+/// `OIDLIST` over `v`, the volume `nucl_v4`), `nsq0` (over `w`, `nucl_v4` without a sequence
+/// file), `e0` (over `e`, `nucl_v4` with a sequence file of no bytes) and `pp0` (over `pp`,
+/// `prot_v4` with the end of OID 0 past the index file's page).
+/// The directory is `test`'s own: the tests of this file run in parallel.
+fn databases(test: &str) -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("statistics-first-oid-{}", std::process::id()));
+        .join(format!("statistics-first-oid-{test}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     for (from, to, exts) in [
         ("nucl_v4", "v", &["nin", "nhr", "nsq"][..]),
+        ("nucl_v4", "w", &["nin", "nhr"][..]),
         ("nucl_v4", "e", &["nin", "nhr"][..]),
         ("prot_v4", "pp", &["pin", "phr", "psq"][..]),
+        ("prot_v4", "c", &["pin", "phr", "psq"][..]),
     ] {
         for ext in exts {
             fs::copy(
@@ -97,6 +107,8 @@ fn databases() -> PathBuf {
     // The header array and the start of OID 0 inside the page, the end of OID 0 past it.
     let count = cut_at_the_page_end(&dir.join("pp.pin"), |count| 4 * (count + 1) + 4);
     assert!(count >= 2);
+    // Every offset-array entry past the page: the first header's too.
+    cut_at_the_page_end(&dir.join("c.pin"), |_| 0);
     // The title is the alias file's name without its extension: the "Database:" line prints it.
     let alias = |name: &str, extension: &str, body: &str| {
         fs::write(
@@ -106,41 +118,61 @@ fn databases() -> PathBuf {
         .unwrap()
     };
     alias("ol0", "nal", "DBLIST v\nOIDLIST missing.msk\n");
+    alias("nsq0", "nal", "DBLIST w\n");
     alias("e0", "nal", "DBLIST e\n");
     alias("pp0", "pal", "DBLIST pp\n");
-    fs::write(dir.join("q.fna"), NUCLEOTIDE_QUERY).unwrap();
-    fs::write(dir.join("q.faa"), PROTEIN_QUERY).unwrap();
+    for (name, text) in [
+        ("q.fna", NUCLEOTIDE_QUERY.to_string()),
+        ("q.faa", PROTEIN_QUERY.to_string()),
+        ("n.fna", format!(">n\n{}\n", "N".repeat(45))),
+        ("x.faa", format!(">x\n{}\n", "X".repeat(30))),
+        ("e.fna", String::new()),
+        ("e.faa", String::new()),
+    ] {
+        fs::write(dir.join(name), text).unwrap();
+    }
     dir
 }
 
+/// The exit status, standard output and standard error of `losat <words>` in `dir`.
+fn run(dir: &Path, words: &[&str]) -> (Option<i32>, String, String) {
+    let output = losat(dir, words);
+    (
+        output.status.code(),
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    )
+}
+
 #[test]
-fn the_statistics_read_oid_0_where_the_searches_open_their_database() {
-    let dir = databases();
-    // The search fails at its first read of a sequence, after the prolog.
-    for (program, query) in [
-        ("blastn", "q.fna"),
-        ("tblastn", "q.faa"),
-        ("tblastx", "q.fna"),
-    ] {
-        let output = losat(
-            &dir,
-            &[program, "-query", query, "-db", "ol0", "-outfmt", "0"],
-        );
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let case = format!("{program} ol0: {stdout}{stderr}");
-        assert_eq!(output.status.code(), Some(3), "{case}");
-        assert_eq!(
-            stderr, "LOSAT engine error: Database memory map file error\n",
-            "{case}"
-        );
-        assert!(
-            stdout.starts_with(&format!("{} ", program.to_uppercase()))
-                && stdout.ends_with("\nDatabase: ol0\n           3 sequences; 0 total letters\n\n"),
-            "{case}"
-        );
+fn a_valid_query_reads_oid_0_in_the_setup_of_its_first_batch() {
+    let dir = databases("valid");
+    // The search fails at the read of OID 0 (`nsq0`) or at its first read of a sequence (`ol0`),
+    // after the prolog.
+    for db in ["ol0", "nsq0"] {
+        for (program, query) in [
+            ("blastn", "q.fna"),
+            ("tblastn", "q.faa"),
+            ("tblastx", "q.fna"),
+        ] {
+            let (code, stdout, stderr) =
+                run(&dir, &[program, "-query", query, "-db", db, "-outfmt", "0"]);
+            let case = format!("{program} {db}: {stdout}{stderr}");
+            assert_eq!(code, Some(3), "{case}");
+            assert_eq!(
+                stderr, "LOSAT engine error: Database memory map file error\n",
+                "{case}"
+            );
+            assert!(
+                stdout.starts_with(&format!("{} ", program.to_uppercase()))
+                    && stdout.ends_with(&format!(
+                        "\nDatabase: {db}\n           3 sequences; 0 total letters\n\n"
+                    )),
+                "{case}"
+            );
+        }
     }
-    // The open refuses the read of OID 0's length: each program's database error.
+    // LOSAT refuses the read of OID 0's length (NCBI faults), in the setup of the first batch.
     let empty = "/e.nsq: unsupported database: the sequence file has no bytes";
     let past = "/pp.pin: unsupported database: the index file ends inside its offset arrays (8 \
                 bytes wanted at offset 4092";
@@ -151,17 +183,102 @@ fn the_statistics_read_oid_0_where_the_searches_open_their_database() {
         ("blastp", "q.faa", "pp0", past),
         ("blastx", "q.fna", "pp0", past),
     ] {
-        let output = losat(&dir, &[program, "-query", query, "-db", db, "-outfmt", "0"]);
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let case = format!("{program} {db}: {stderr}");
-        assert_eq!(output.status.code(), Some(1), "{case}");
-        assert!(output.stdout.is_empty(), "{case}");
+        let (code, stdout, stderr) =
+            run(&dir, &[program, "-query", query, "-db", db, "-outfmt", "6"]);
+        let case = format!("{program} {db}: {stdout}{stderr}");
+        assert_eq!(code, Some(1), "{case}");
+        assert!(stdout.is_empty(), "{case}");
         assert!(
             stderr.contains(reason)
                 && stderr.ends_with(&format!(
                     "this database is not supported by LOSAT's {}\n",
                     program.to_uppercase()
                 )),
+            "{case}"
+        );
+    }
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_run_without_a_valid_query_reads_neither_oid_0_nor_a_header() {
+    let dir = databases("invalid");
+    for (program, query, db) in [
+        ("blastn", "n.fna", "ol0"),
+        ("blastn", "n.fna", "nsq0"),
+        ("blastn", "n.fna", "e0"),
+        ("tblastn", "x.faa", "nsq0"),
+        ("tblastn", "x.faa", "e0"),
+        ("tblastx", "n.fna", "nsq0"),
+        ("tblastx", "n.fna", "e0"),
+        ("blastp", "x.faa", "pp0"),
+        ("blastp", "x.faa", "c"),
+        ("blastx", "n.fna", "pp0"),
+        ("blastx", "n.fna", "c"),
+    ] {
+        let (code, stdout, stderr) =
+            run(&dir, &[program, "-query", query, "-db", db, "-outfmt", "6"]);
+        let case = format!("{program} {query} {db}: {stdout}{stderr}");
+        assert_eq!(code, Some(0), "{case}");
+        assert!(stdout.is_empty(), "{case}");
+        assert_eq!(
+            stderr,
+            format!(
+                "Warning: [{program}] Query_1 {}: Could not calculate ungapped Karlin-Altschul \
+                 parameters due to an invalid query sequence or its translation. Please verify \
+                 the query sequence(s) and/or filtering options \n",
+                &query[..1]
+            ),
+            "{case}"
+        );
+    }
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn an_empty_query_is_reported_before_the_read_of_oid_0() {
+    let dir = databases("empty");
+    for (program, query, db) in [
+        ("blastn", "e.fna", "nsq0"),
+        ("blastn", "e.fna", "e0"),
+        ("tblastn", "e.faa", "e0"),
+        ("tblastx", "e.fna", "nsq0"),
+        ("blastp", "e.faa", "pp0"),
+        ("blastx", "e.fna", "pp0"),
+        ("psiblast", "e.faa", "pp0"),
+        ("rpstblastn", "e.fna", "pp0"),
+    ] {
+        let (code, stdout, stderr) =
+            run(&dir, &[program, "-query", query, "-db", db, "-outfmt", "6"]);
+        let case = format!("{program} {db}: {stdout}{stderr}");
+        assert_eq!(code, Some(0), "{case}");
+        assert!(stdout.is_empty(), "{case}");
+        assert_eq!(stderr, format!("Warning: [{program}] Query is Empty!\n"), "{case}");
+    }
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn rpstblastn_opens_its_rps_files_before_the_read_of_oid_0() {
+    let dir = databases("rps");
+    for query in ["q.fna", "n.fna"] {
+        let (code, stdout, stderr) = run(
+            &dir,
+            &["rpstblastn", "-query", query, "-db", "pp0", "-outfmt", "0"],
+        );
+        let case = format!("rpstblastn {query}: {stdout}{stderr}");
+        assert_eq!(code, Some(3), "{case}");
+        assert_eq!(
+            stderr,
+            format!(
+                "LOSAT engine error: Cannot open RPS-BLAST auxiliary file: {}/pp.aux\n",
+                dir.display()
+            ),
+            "{case}"
+        );
+        assert!(
+            stdout.starts_with("RPSTBLASTN ")
+                && stdout.ends_with("\nDatabase: pp0\n           3 sequences; 0 total letters\n\n"),
             "{case}"
         );
     }

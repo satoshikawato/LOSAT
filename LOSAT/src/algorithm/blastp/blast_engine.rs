@@ -2225,14 +2225,17 @@ enum BlastpReport {
 
 impl BlastpReport {
     /// Whether the report's writer writes the warnings that come after the last query's report
-    /// before its epilog (`QueryWarnings::after_last_query`): psiblast's reports, outfmt 0, 6, 7,
-    /// 10 and 20.
+    /// before its epilog (`QueryWarnings::after_last_query`): psiblast's reports, outfmt 0, 5, 6,
+    /// 7, 10, 13 to 16 and 20 (the XML2 and JSON epilog makes the held report,
+    /// `blast_xml::write_blastp_xml`).
     fn writes_after_last_query(self) -> bool {
         matches!(
             self,
             BlastpReport::Pairwise(_)
                 | BlastpReport::Text(OutputFormat::Tabular | OutputFormat::TabularWithComments)
                 | BlastpReport::CustomTabular(_)
+                | BlastpReport::Xml
+                | BlastpReport::Xml2(_)
         )
     }
 

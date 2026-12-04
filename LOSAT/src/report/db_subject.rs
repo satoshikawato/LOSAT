@@ -7210,16 +7210,18 @@ impl RecordHits {
 /// LOSAT's refusal (`refuse_weak_records`) of the `-subject` records `records` in a run's reports
 /// whose lookups are `lookups` (`RecordLookups::of` the format): the archive's, of all the records;
 /// otherwise per query batch of `batches`, the run's batches in order (or those of a call, whose
-/// earlier calls' records are `earlier`), each with whether its reports read the records one by one (its
-/// prefetch off or failing, `common::database::BatchPrefetch::report_batches`, or BLASTX's
-/// `native::BatchPrefetch::loads_one_by_one`) and its records with hits (by subject index, a
-/// record maybe more than once): in such a batch, of its records with hits, each against the
-/// others and against the records with hits of the earlier batches (`earlier` and those of the
-/// batches before it in `batches`). NCBI's prefetch counts the Seq-aligns of one batch, so a batch whose own count stays
-/// within the limit reads each record by its own id (probe `blastdb-ids-20261021/R/ad68/s7wkrv1/
-/// work/blk/`, xye_b1pf); its scope keeps the records loaded in the run's earlier batches, by
-/// their prefetch or by their reports, and a batch that reads one by one finds them weakly (probes
-/// `blastdb-ids-20261021/R/ad63/s7wk/i8/probe/`, p_b1pf0, p_A; line DBID item S7).
+/// earlier calls' records are `earlier`), each with whether its reports read the records one by
+/// one (its prefetch off or failing, `common::database::BatchPrefetch::report_batches`, or
+/// BLASTX's `native::BatchPrefetch::loads_one_by_one`) and its records with hits (by subject
+/// index, a record maybe more than once): in such a batch, of its records with hits, each against
+/// the others and against the records with hits of the earlier batches (`earlier` and those of
+/// the batches before it in `batches`). NCBI's prefetch counts the Seq-aligns of one batch, so a
+/// batch whose own count stays within the limit reads each record by its own id (probe
+/// `blastdb-ids-20261021/R/ad68/s7wkrv1/work/blk/`, xye_b1pf); its scope keeps the records loaded
+/// in the run's earlier batches, by their prefetch or by their reports, and a batch that reads one
+/// by one finds them weakly (probes `blastdb-ids-20261021/R/ad63/s7wk/i8/probe/`, p_b1pf0, p_A,
+/// and `i8c/probe/`, pe_A, n_A, xe_A, ps_A; a later batch whose prefetch is on reads its own:
+/// pe_B, n_B, xe_C; line DBID item S7).
 pub fn refuse_weak_batches<B: IntoIterator<Item = usize>>(
     records: &[Option<&crate::blastinput::fasta_reader::believed::BelievedIds>],
     lookups: RecordLookups,
@@ -7347,7 +7349,7 @@ fn refuse_weak_among(
             let where_ = match lookups {
                 RecordLookups::Archive => "the archive (-outfmt 11) lists",
                 RecordLookups::PrefetchOff => {
-                    "where both have hits in a query batch whose prefetch is off (PRE_FETCH_SEQS_LIMIT) or fails, its reports show"
+                    "where one has hits in a query batch whose prefetch is off (PRE_FETCH_SEQS_LIMIT) or fails and the other in that batch or an earlier one, its reports show"
                 }
             };
             return Err(crate::algorithm::common::database::parsed_records_refusal(format!(

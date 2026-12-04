@@ -2342,8 +2342,8 @@ fn write_tblastx_outputs(
     // whose prefetch is off (`shared::BatchPrefetch`, of the batch's Seq-aligns; a record's
     // prefetch never fails, `ParsedSubject::of_record`), of the records with hits in that batch,
     // against those of the run's earlier batches (`TblastxReportRun::record_hits`, the earlier
-    // calls'). The batches before were written (`BatchReports::queries_written`), as before the stream's
-    // other refusals.
+    // calls'). The batches before were written (`BatchReports::queries_written`), as before the
+    // stream's other refusals.
     if !records_parsed.is_empty() {
         let believed: Vec<_> = run
             .subjects

@@ -7183,6 +7183,8 @@ fn search(
     } else {
         0
     };
+    // The `-subject` records with hits in the run's calls so far (`BlastpReports::record_hits`).
+    let record_hits = std::sync::Mutex::default();
     // The searches and reports of the batches up to the input record `input_done` and
     // the searched query `searched_done`; `stopped`: the PSSM files of a PSSM's stop at the last
     // of them (`BlastpReports::stopped_pssms`).
@@ -7239,6 +7241,7 @@ fn search(
             call_requests: None,
             x_plan_blocks: true,
             domain_results: None,
+            record_hits: Some(&record_hits),
         };
         run_resolved_in_pool(
             args,
@@ -7657,6 +7660,7 @@ fn search(
                                 call_requests: None,
                                 x_plan_blocks: false,
                                 domain_results: None,
+                                record_hits: Some(&record_hits),
                             },
                             x_block,
                         )
@@ -9480,6 +9484,7 @@ fn reports_then_batch_error(
         call_requests: None,
         x_plan_blocks: false,
         domain_results: None,
+        record_hits: reports.record_hits,
     };
     if let Err(error) = run_resolved_in_pool(
         args.clone(),
@@ -9605,6 +9610,13 @@ struct BlastpReports<'a> {
     /// takes in place of a search of its own (`prelim_run::run_preliminary`; NCBI formats the
     /// domain search's results, `CDeltaBlast::GetDomainResults`). `None` for every other call.
     domain_results: Option<DomainResults<'a>>,
+    /// The `-subject` records with hits in the run's calls so far (`db_subject::RecordHits`), to
+    /// which each call adds its own after LOSAT's refusal of the records that NCBI's scope takes
+    /// for one (`prefetch_call`): NCBI's scope keeps them from batch to batch. The run's one,
+    /// which all of its calls share (the search of all queries, the batches before a failing
+    /// one, a block of the block search, psiblast's and deltablast's rounds); `None`: the call's
+    /// own (a call of the preliminary stage only, which reports nothing).
+    record_hits: Option<&'a std::sync::Mutex<crate::report::db_subject::RecordHits>>,
 }
 
 impl<'a> BlastpReports<'a> {
@@ -9629,6 +9641,7 @@ impl<'a> BlastpReports<'a> {
             call_requests: None,
             x_plan_blocks: false,
             domain_results: None,
+            record_hits: None,
         }
     }
 }
@@ -12065,14 +12078,22 @@ fn prefetch_call<'a>(
     // each such format's (`FormatRefusal`): of each query batch whose prefetch is off, by the
     // call's one answer (`batch_prefetch`, which counts the batch's Seq-aligns as `report_values`
     // does: psiblast's before the cut), of the records with hits in that batch, against those of
-    // the call's earlier batches. A refusal comes before any byte of the call, the whole run's:
-    // the block search, whose calls would not see the records of the earlier blocks, does not run
-    // with such records (`x_query_block_plan`, `db_subject::records_find_each_other`).
+    // the run's earlier batches (the earlier calls', `BlastpReports::record_hits`, to which the
+    // call adds its own, and those of the call's earlier batches). A refusal comes before any
+    // byte of the call, in a run of one call the whole run's: the block search, whose later
+    // blocks would refuse after the bytes of the earlier ones, does not run with such records
+    // (`x_query_block_plan`, `db_subject::records_find_each_other`).
     if !records_parsed.is_empty() {
         let believed: Vec<_> = subject_records
             .iter()
             .map(|record| record.believed())
             .collect();
+        let own_hits = std::sync::Mutex::default();
+        let mut earlier = reports
+            .record_hits
+            .unwrap_or(&own_hits)
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         for (format, outfmt) in outputs.formats.iter_mut().zip(format_plans.iter()) {
             if matches!(outfmt, BlastpReport::Pairwise(_)) {
                 format
@@ -12096,7 +12117,7 @@ fn prefetch_call<'a>(
                     .check(crate::report::db_subject::refuse_weak_batches(
                         &believed,
                         lookups,
-                        &crate::report::db_subject::RecordHits::default(),
+                        &earlier,
                         batch_prefetch.report_batches().map(|(batch, one_by_one)| {
                             (
                                 one_by_one,
@@ -12107,6 +12128,7 @@ fn prefetch_call<'a>(
                     ))?;
             }
         }
+        earlier.add(database::ListedTitles::reported_ranks(&hit_lists[..]));
     }
     let subject_ids: std::borrow::Cow<'_, [crate::algorithm::common::tabular::SubjectId]> =
         if format_plans.iter().any(|outfmt| outfmt.is_tabular()) {

@@ -19,6 +19,7 @@ import PlaceWords from './PlaceWords.vue';
 import { pressHeld } from './press-hold';
 import LosatLoader from './LosatLoader.vue';
 import OptionName from './OptionName.vue';
+import OutputText from './OutputText.vue';
 import { vScrollFocus } from './scroll-focus';
 
 const props = defineProps<{ results: ResultsBrowser; state: ResultsState }>();
@@ -378,13 +379,13 @@ const sectionState = (range: RangeEntry): 'pending' | 'ready' | 'failed' => {
           <p v-if="detail.state === 'failed'" class="error" data-testid="detail-error">The HSP could not be read: {{ detail.error }}</p>
           <template v-if="range.inOutfmt0">
             <p v-if="detail.state === 'loading'" class="muted"><LosatLoader />Reading the alignment…</p>
-            <pre
+            <OutputText
               v-if="detail.section !== undefined"
-              v-scroll-focus="`Range ${range.n} in outfmt 0`"
-              class="output range-text"
+              :text="detail.section"
+              :label="`Range ${range.n} in outfmt 0`"
+              class="range-text"
               data-testid="detail-section"
-              >{{ detail.section }}</pre
-            >
+            />
           </template>
           <p v-else-if="outfmt0Error !== undefined" class="notice" data-testid="detail-not-in-outfmt0">
             No outfmt 0 alignment is linked to this HSP: outfmt 0 could not be written, and its error is <PlaceWords :parts="outfmt0Error" />. The outfmt 6 row
@@ -418,14 +419,14 @@ const sectionState = (range: RangeEntry): 'pending' | 'ready' | 'failed' => {
 
         <!-- Another HSP of the subject: its section, read when the block comes into view. -->
         <template v-else-if="range.inOutfmt0">
-          <pre
+          <OutputText
             v-if="sectionState(range) === 'ready'"
-            v-scroll-focus="`Range ${range.n} in outfmt 0`"
-            class="output range-text"
+            :text="sections.get(sectionKey(range.id)) ?? ''"
+            :label="`Range ${range.n} in outfmt 0`"
+            class="range-text"
             data-testid="range-section"
             data-state="ready"
-            >{{ sections.get(sectionKey(range.id)) }}</pre
-          >
+          />
           <p
             v-else-if="sectionState(range) === 'failed'"
             class="error"

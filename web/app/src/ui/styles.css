@@ -2293,6 +2293,13 @@ pre.range-text {
   margin: 6px 0;
 }
 
+/* A Range's section is laid out in blocks only near the view (OutputText). A block out of view has
+   the width of its longest line (a section's lines are one-column letters), so that a section that
+   scrolls sideways does so, and is a Tab stop, before its blocks are laid out. */
+pre.range-text > .output-chunk {
+  contain-intrinsic-inline-size: auto calc(var(--output-chunk-columns) * 1ch);
+}
+
 /* A Range whose section waits to be read keeps some height, so that a screenful holds a few of them. */
 .range-pending {
   min-height: 6em;

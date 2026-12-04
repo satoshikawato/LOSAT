@@ -76,6 +76,7 @@ not-a-site	QueryScopesFrom::run	the run's scopes (a getter); a common name of ot
 typed	read	ScopeWalk::read (the lookup's answer for a read); std's name (about 190 calls in LOSAT/src)	-
 typed	peek	ScopeWalk::peek (the lookup's answer without a load); the readers' name (about 90 calls in LOSAT/src)	-
 typed	display	ScopeWalk::display (the sequence a title is shown instead of); std's Path::display (about 200 calls in LOSAT/src)	-
+typed	made	HitLoads::made (the held XML2 and JSON reports a call makes, line PS item PS15b-5); also the own made() of run_files.rs, tabular.rs and query_batch_tables.rs	feature/ps-ps15b5
 not-a-site	ScopeWalk::order	the walk's order (a getter); a common name of other types	-
 not-a-site	ScopeWalk::enter	the walk's batch (a setter); a common name of other types	-
 not-a-site	QueryIndex::finish	the end of a builder; a common name of other types (about 90 calls)	-

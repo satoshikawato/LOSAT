@@ -930,10 +930,22 @@ pub(crate) struct FastaReader<R: Read, S: ResidueStore = Letters> {
 /// C++ Toolkit are posted in LOSAT's words (`crate::wording::internal_names_bytes`,
 /// `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 12), whichever program writes the post.
 fn post_warning(ignored: &[Problem], problem: Problem, message: &[u8], warn: ReaderWarn<'_>) {
+    post_quoting_warning(ignored, problem, message, b"", warn);
+}
+
+/// [`post_warning`] of NCBI's `message` followed by `quoted`, a piece of the input that the
+/// message quotes and that stays as it is (a gap line's modifier name or value).
+fn post_quoting_warning(
+    ignored: &[Problem],
+    problem: Problem,
+    message: &[u8],
+    quoted: &[u8],
+    warn: ReaderWarn<'_>,
+) {
     if !ignored.contains(&problem) {
-        warn(ReaderWarning::Line(&crate::wording::internal_names_bytes(
-            message,
-        )));
+        let mut line = crate::wording::internal_names_bytes(message).into_owned();
+        line.extend_from_slice(quoted);
+        warn(ReaderWarning::Line(&line));
     }
 }
 
@@ -2170,11 +2182,13 @@ fn gap_mod_warnings(
                     Some(current) if current != value_type => conflicting = true,
                     Some(_) => {}
                 },
-                None => {
-                    let mut message = b"Unknown gap-type: ".to_vec();
-                    message.extend_from_slice(value);
-                    post_warning(ignored, Problem::ParsingModifiers, &message, warn);
-                }
+                None => post_quoting_warning(
+                    ignored,
+                    Problem::ParsingModifiers,
+                    b"Unknown gap-type: ",
+                    value,
+                    warn,
+                ),
             }
             continue;
         }
@@ -2187,18 +2201,24 @@ fn gap_mod_warnings(
                     Some(evidence_value) => {
                         evidence.insert(evidence_value);
                     }
-                    None => {
-                        let mut message = b"Unknown linkage-evidence: ".to_vec();
-                        message.extend_from_slice(value);
-                        post_warning(ignored, Problem::ParsingModifiers, &message, warn);
-                    }
+                    None => post_quoting_warning(
+                        ignored,
+                        Problem::ParsingModifiers,
+                        b"Unknown linkage-evidence: ",
+                        value,
+                        warn,
+                    ),
                 }
             }
             continue;
         }
-        let mut message = b"Unknown gap modifier name(s): ".to_vec();
-        message.extend_from_slice(key);
-        post_warning(ignored, Problem::UnrecognizedQualifierName, &message, warn);
+        post_quoting_warning(
+            ignored,
+            Problem::UnrecognizedQualifierName,
+            b"Unknown gap modifier name(s): ",
+            key,
+            warn,
+        );
     }
     if conflicting {
         post_warning(

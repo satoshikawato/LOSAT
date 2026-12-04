@@ -803,7 +803,9 @@ BLAST+.
    at byte 884: stack is empty: write fault` reads `Output stream: error at byte 884: stack is
    empty: write fault`, and `CMemoryFile: Cannot memory map file '<path>'` reads `Cannot memory
    map file '<path>'`, in LOSAT Web's check of a FASTA input as on the command line), and the
-   comparisons apply it to NCBI's freezes as well. Since version 1.46 the getters of NCBI's
+   comparisons apply it to NCBI's freezes as well. A piece of the input that a message quotes
+   stays as it is (a gap line's modifier name or value in a FASTA reader's warning, the string
+   that follows `Bad char [0x..] in string at byte N`). Since version 1.46 the getters of NCBI's
    serial objects also leave their names out, by one rule of `LOSAT/src/wording.rs`
    (`serial_getter`) for every getter whose class spells the ASN.1 type (and, for a member, whose
    method spells the member):

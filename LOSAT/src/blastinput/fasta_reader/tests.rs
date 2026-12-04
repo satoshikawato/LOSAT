@@ -221,7 +221,26 @@ fn gap_lines_become_runs_of_n_or_x() {
     );
     assert_eq!(
         messages,
-        "Unknown gap modifier name(s): bar\nUnknown gap modifier name(s): foo\nUnknown gap-type: x\nUnknown linkage-evidence: pcr;bogus\nFASTA-Reader: Unknown gap-type can have linkage-evidence of type 'unspecified' only.\nCFastaReader: Problem parsing gap mods at line 6\nCFastaReader: This gap-type should have at least one specified linkage-evidence.\nThere were conflicting gap-types around line 8\n"
+        crate::wording::losat_text(
+            "Unknown gap modifier name(s): bar\nUnknown gap modifier name(s): foo\nUnknown gap-type: x\nUnknown linkage-evidence: pcr;bogus\nFASTA-Reader: Unknown gap-type can have linkage-evidence of type 'unspecified' only.\nCFastaReader: Problem parsing gap mods at line 6\nCFastaReader: This gap-type should have at least one specified linkage-evidence.\nThere were conflicting gap-types around line 8\n"
+        )
+    );
+}
+
+// A gap line's modifier value or name that a warning quotes stays as it is, also where it reads
+// like an NCBI text that LOSAT writes in its own words (`post_quoting_line_warning`). NCBI BLAST+
+// 2.17.0's `blastn -query` wrote these two lines for this input (task folder
+// remaining-gaps-20261112, F3 TAG-C, 2026-12-05).
+#[test]
+fn quoted_gap_modifiers_stay_as_they_are() {
+    let (_, messages, error) = read(
+        b">q\nACGTACGTACGTACGTACGTACGT\n>?5 [gap-type=CFastaReader: x]\n>?5 [gap-type=centromere] [linkage-evidence=map] [CFastaReader: y=1]\nACGTACGTACGTACGTACGT\n",
+        false,
+    );
+    assert!(error.is_none());
+    assert_eq!(
+        messages,
+        "Unknown gap-type: CFastaReader: x\nUnknown gap modifier name(s): CFastaReader: y\n"
     );
 }
 

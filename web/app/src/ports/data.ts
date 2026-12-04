@@ -1,11 +1,12 @@
 // Data port (plan §5.4, §5.6): sources and their record tables, the outputs of runs, and
 // the temporary storage that holds them. The implementation runs in the Data worker
 // (src/infra/data-worker), so every argument and result is structured-cloneable, except the
-// callback of `indexSource`, whose calls the worker's channel sends back (rpc.ts). The
-// outputs of a run arrive over the MessagePort that `openRun` returns
-// (losat/ports: run-output.ts), not through these methods.
+// callback of `indexSource` (whose calls the worker's channel sends back, rpc.ts) and the sink
+// of `openRun`: the outputs of a run go to the sink that `openRun` returns
+// (losat/ports: run-output.ts), not through these methods. In the page, a sink posts each message
+// to the Data worker itself (data-worker/gateway.ts).
 import type { CUSTOM_OUTPUT, FastaReader, OutputFormat, OutputPlace, RecordKey, RunOutput } from 'losat/domain';
-import type { HspRecord, InputCheck } from 'losat/ports';
+import type { HspRecord, InputCheck, RunOutputSink } from 'losat/ports';
 import type { DatasetRevision } from '../domain/dataset';
 import type { HspTable } from '../domain/hsp-table';
 import { withUnit } from '../domain/units';
@@ -120,10 +121,10 @@ export interface StoredResultsCheck {
 export interface RunStore {
   /**
    * Stages a run that writes `outputs` (`runOutputs` of its argv; the formats that every run
-   * writes always) and returns the port that its engine writes to. An output that the run
+   * writes always) and returns the sink that its engine writes to. An output that the run
    * does not write fails it at the commit.
    */
-  openRun(runId: string, outputs?: readonly RunOutput[]): Promise<MessagePort>;
+  openRun(runId: string, outputs?: readonly RunOutput[]): Promise<RunOutputSink>;
   /**
    * Waits for the `end` of the run's output and commits it. Rejects, and discards the run,
    * if the output is incomplete or the storage ran out (the error then says so).
@@ -230,7 +231,7 @@ export interface ToolOutputsSummary {
   readonly files: readonly StoredToolFile[];
 }
 
-/** Messages sent over the dedicated `MessagePort` returned by `DataGateway.openToolRun`. */
+/** The commands of a staged tool run (`DataGateway.toolOutput`), each answered with a `ToolOutputReply`. */
 export type ToolOutputCommand =
   | { readonly id: number; readonly op: 'stdout'; readonly bytes: Uint8Array }
   | { readonly id: number; readonly op: 'stderr'; readonly bytes: Uint8Array }
@@ -246,11 +247,13 @@ export type ToolOutputReply =
   | { readonly id: number; readonly ok: false; readonly error: { readonly name: string; readonly message: string } };
 
 export interface ToolRunStore {
+  /** Stages a tool run in session storage (`tmp/`), whose outputs `toolOutput` writes. */
+  openToolRun(runId: string): Promise<void>;
   /**
-   * Stages a tool run in session storage (`tmp/`) and returns a dedicated `MessagePort` that accepts
-   * `ToolOutputCommand` messages (with transferred buffers for zero-copy streaming).
+   * Runs a command of staged tool run `runId` (ToolStorageSink), after the run's earlier commands, and answers it; a run that
+   * is not staged answers with an error.
    */
-  openToolRun(runId: string): Promise<MessagePort>;
+  toolOutput(runId: string, command: ToolOutputCommand): Promise<ToolOutputReply>;
   /** Reads bytes `[start, end)` of a sealed output (`'stdout'`, `'stderr'`, or `'file:N'`) of a tool run. */
   readToolOutputRange(runId: string, key: string, start: number, end: number): Promise<Uint8Array>;
   /** Returns a disk/OPFS-backed `File` for a sealed tool output (for Download, "Use in BLASTN", or Mask). */

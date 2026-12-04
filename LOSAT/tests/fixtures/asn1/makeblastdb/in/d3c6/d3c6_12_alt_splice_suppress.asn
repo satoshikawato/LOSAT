@@ -1,0 +1,57 @@
+Seq-entry ::= seq {
+  id { local str "a1" },
+  descr { source { org { taxname "Escherichia coli" } }, user { type str "AutodefOptions", data { { label str "AltSpliceFlag", data bool TRUE } } } },
+  inst {
+    repr raw,
+    mol dna,
+    length 120,
+    seq-data iupacna "ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT"
+  },
+  annot { { data ftable { 
+            { data gene { locus "G1" }, location int { from 0, to 119, id local str "a1" } },
+            { data cdregion {}, location int { from 0, to 99, id local str "a1" }, xref { { data prot { name { "isoform A" } } } } },
+            { data cdregion {}, location int { from 0, to 119, id local str "a1" }, xref { { data prot { name { "isoform B" } } } } }
+             } } }
+}
+Seq-entry ::= seq {
+  id { local str "a2" },
+  descr { source { org { taxname "Escherichia coli", orgname { div "VRL" } } }, user { type str "AutodefOptions", data { { label str "AltSpliceFlag", data bool TRUE } } } },
+  inst {
+    repr raw,
+    mol dna,
+    length 120,
+    seq-data iupacna "ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT"
+  },
+  annot { { data ftable { 
+            { data gene { locus "G1" }, location int { from 0, to 119, id local str "a2" } },
+            { data cdregion {}, location int { from 0, to 99, id local str "a2" }, xref { { data prot { name { "isoform A" } } } } },
+            { data cdregion {}, location int { from 0, to 119, id local str "a2" }, xref { { data prot { name { "isoform B" } } } } }
+             } } }
+}
+Seq-entry ::= seq {
+  id { local str "a3" },
+  descr { source { org { taxname "Escherichia coli" } }, user { type str "AutodefOptions", data { { label str "SuppressLocusTags", data bool TRUE }, { label str "SuppressAlleles", data bool TRUE } } } },
+  inst {
+    repr raw,
+    mol dna,
+    length 120,
+    seq-data iupacna "ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT"
+  },
+  annot { { data ftable { 
+            { data gene { locus "gA", allele "a1", locus-tag "LT001" }, location int { from 0, to 59, id local str "a3" } },
+            { data gene { locus-tag "LT002" }, location int { from 60, to 119, id local str "a3" } }
+             } } }
+}
+Seq-entry ::= seq {
+  id { local str "a4" },
+  descr { source { org { taxname "Escherichia coli" } }, user { type str "AutodefOptions", data { { label str "SuppressedFeatures", data str "All" } } } },
+  inst {
+    repr raw,
+    mol dna,
+    length 120,
+    seq-data iupacna "ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT"
+  },
+  annot { { data ftable { 
+            { data gene { locus "lacZ" }, location int { from 0, to 119, id local str "a4" } }
+             } } }
+}

@@ -400,7 +400,7 @@ scope	LOSAT/src/algorithm/blastn/blast_engine/database.rs	lookup	20	14	#1851 sco
 scope	LOSAT/src/algorithm/blastn/blast_engine/database.rs	scope_walk	2	2	
 scope	LOSAT/src/algorithm/blastn/blast_engine/report_write.rs	lookup	4	3	#1887 reads report.database_seen.of for found queries in BLASTN SAM output (NCBI sam_formatter.cpp:122-132,445-452)
 scope	LOSAT/src/algorithm/blastn/blast_engine/report_write.rs	query_refusal	1	1	
-scope	LOSAT/src/algorithm/blastn/blast_engine/run.rs	lookup	26	21	#1851 scope step 0: pass FoundFrom to batch prefetch and row taxdb checks (c++/src/objmgr/scope_impl.cpp:3288-3297); #1853 blastn attaches the query IdScope to QueryScopes on -subject runs (c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395; LOSAT/src/scope/ does not yet own query-batch scopes)
+scope	LOSAT/src/algorithm/blastn/blast_engine/run.rs	lookup	27	21	#1851 scope step 0: pass FoundFrom to batch prefetch and row taxdb checks (c++/src/objmgr/scope_impl.cpp:3288-3297); #1853 blastn attaches the query IdScope to QueryScopes on -subject runs (c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395; LOSAT/src/scope/ does not yet own query-batch scopes); feature/rg-xt-x72c (X7-2c, XT-X7-2c-3): check_batch_found_queries's `found` falls back to EarlierQueries::found, the records of the batches before that BLASTN's outfmt 5 keeps where it reads the records batch by batch against a database and the database may hold their ids (c++/src/algo/blast/format/blast_format.cpp:2310-2313: the formatter keeps the scope of the batches before in outfmt 5; LOSAT/src/scope/ does not yet own query-batch scopes)
 scope	LOSAT/src/algorithm/blastn/blast_engine/run.rs	query_index_new	3	3	
 scope	LOSAT/src/algorithm/blastn/blast_engine/run.rs	query_refusal	1	1	
 scope	LOSAT/src/algorithm/blastn/blast_engine/run.rs	scope_walk	1	1	
@@ -475,7 +475,7 @@ scope	LOSAT/src/report/db_subject.rs	subject_keys	3	3
 scope	LOSAT/src/report/pairwise.rs	lookup	7	7	
 scope	LOSAT/src/report/psiblast_round.rs	lookup	1	1	
 scope	LOSAT/src/report/query_bioseq.rs	lookup	13	8	#1851 scope step 0: note generated finds held at prefetch on FoundShown (c++/src/objmgr/scope_impl.cpp:3288-3297); #1875 (deltablast -outfmt 13-16: refuse_found_dropped_query calls scope.found(&keys) to check if a later batch's scope holds a dropped query's Seq-id; c++/src/algo/blast/format/blastxml2_format.cpp:586-594); #1887 reads GeneratedQueries::found/found_record and FoundShown::of/note_generated to carry generated-id found query Bioseqs (NCBI tabular.cpp:474-507,836-866)
-scope	LOSAT/src/report/query_bioseq.rs	query_index_new	1	1	
+scope	LOSAT/src/report/query_bioseq.rs	query_index_new	2	1	feature/rg-xt-x72c (X7-2c, XT-X7-2c-3): EarlierQueries::scope_with builds a batch's scope of the records kept and the batch's with query_batch::index_of_numbered_records, numbered by the run's input records, where the loop keeps no scope of the batches read (c++/src/algo/blast/format/blast_format.cpp:2310-2313; LOSAT/src/scope/ does not yet own query-batch scopes)
 scope	LOSAT/src/report/query_bioseq.rs	query_refusal	1	1	
 scope	LOSAT/src/report/query_bioseq.rs	subject_keys	2	1	#1875 (deltablast -outfmt 13-16: refuse_found_dropped_query builds ReportedKeys::of(query_id, None) for the dropped query's own and weak scope keys; c++/src/algo/blast/format/blastxml2_format.cpp:586-594, c++/src/objects/seq/seq_id_tree.cpp:1494-1507)
 scope	LOSAT/src/report/tax_report.rs	lookup	1	1	

@@ -872,6 +872,19 @@ pub(crate) fn index_of_shown_records(
     )
 }
 
+/// `index_of_shown_records` of runs of records `numbered` (the first record's number, the
+/// records), each record numbered by its input record of the run: the scope of a batch with the
+/// records of the batches before that the loop keeps (`report::query_bioseq::EarlierQueries`).
+pub(crate) fn index_of_numbered_records<'r>(
+    numbered: impl IntoIterator<Item = (usize, &'r [FastaRecord])>,
+) -> crate::seqid::relation::QueryIndex {
+    crate::seqid::relation::QueryIndex::numbered(
+        numbered
+            .into_iter()
+            .map(|(first, records)| (first, index_of_shown_records(records))),
+    )
+}
+
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.hpp:767 (`PHashNocase`: the
 // scope finds a local string id in any case)
 /// The queries of records read without `-parse_deflines`, by their generated local ids

@@ -1796,6 +1796,146 @@ pub(crate) const DATABASE_SEQUENCE: &str = "database sequence";
 /// [`ScopeDatabase::sequence`] of deltablast's domain database (`-show_domain_hits`).
 pub(crate) const DOMAIN_DATABASE_SEQUENCE: &str = "domain database (-rpsdb) sequence";
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2310-2313
+/// The query records of the batches before, which NCBI's scope keeps in outfmt 5 (the formatter
+/// empties it after each batch, outfmt 5 excepted), that a run whose loop drops each batch's
+/// records keeps for a later batch's reports (line RG item X7-2c, decision XT-X7-2c-3): BLASTN's
+/// streamed outfmt 5 against a database. A later batch's report of a database sequence that the
+/// scope finds as such a query shows that query's Bioseq (its id, title, length and letters,
+/// `query_batch::GeneratedQueries::found_record`), whether the loop keeps the scope of the
+/// batches read (`run.rs`'s `xml_scope`, where the database's prefetch can stop) or not (the
+/// scope of a batch is then these records' and the batch's, [`EarlierQueries::scope_with`]): one
+/// numbering, the run's input record numbers. When a batch's records are dropped (not the run's
+/// last batch: a run of one batch keeps and looks up nothing), each record is kept only where the
+/// database may hold one of its ids (`keep_batch`, [`database_may_hold`]); a sequence with the id
+/// of a query not kept is one that the database does not hold, so no batch reports it. One store
+/// for the ids that `-parse_deflines` read and the generated ones (`Query_N`).
+#[derive(Debug, Default)]
+pub(crate) struct EarlierQueries {
+    /// The run's input record number of each record kept, ascending.
+    numbers: Vec<usize>,
+    /// The records kept, without the reader's messages.
+    records: Vec<crate::record::FastaRecord>,
+    /// The input length of each record kept (its letters are kept where a report reads them).
+    lengths: Vec<usize>,
+}
+
+impl EarlierQueries {
+    /// Keeps the records `records` of a batch whose records the loop drops (the first of them the
+    /// run's input record `first`, their input lengths `lengths`) whose ids (`index_of_shown`'s:
+    /// the ids that `-parse_deflines` read, else the generated local id) the database may hold
+    /// (`may_hold`, one call per id until one may be held).
+    pub(crate) fn keep_batch(
+        &mut self,
+        first: usize,
+        records: &[crate::record::FastaRecord],
+        lengths: &[usize],
+        may_hold: &mut dyn FnMut(&crate::seqid::ParsedSeqId) -> bool,
+    ) {
+        for (at, (record, &length)) in records.iter().zip(lengths).enumerate() {
+            let held = match record.believed() {
+                Some(believed) => believed.ids.iter().any(&mut *may_hold),
+                None => crate::blastinput::fasta_reader::believed::generated_ids(&record.local_id)
+                    .iter()
+                    .any(&mut *may_hold),
+            };
+            if held {
+                self.numbers.push(first + at);
+                self.records.push(crate::record::FastaRecord {
+                    warnings: Vec::new(),
+                    ..record.clone()
+                });
+                self.lengths.push(length);
+            }
+        }
+    }
+
+    /// NCBI's scope of a batch's reports where the loop does not keep the scope of the batches
+    /// read (`run.rs`'s `xml_scope`): the records kept and the batch's input records `batch`, the
+    /// first of them the run's input record `first`, each numbered by its input record of the run
+    /// (the records that it does not keep are those whose ids the database does not hold, so the
+    /// scope finds no other query for a sequence that the database reports).
+    pub(crate) fn scope_with(
+        &self,
+        first: usize,
+        batch: &[crate::record::FastaRecord],
+    ) -> crate::seqid::relation::QueryIndex {
+        let kept = self
+            .numbers
+            .iter()
+            .copied()
+            .zip(self.records.iter().map(std::slice::from_ref));
+        crate::blastinput::query_batch::index_of_numbered_records(
+            kept.chain(std::iter::once((first, batch))),
+        )
+    }
+
+    /// The record kept of the run's input record `number` and its input length.
+    pub(crate) fn record(&self, number: usize) -> Option<(&crate::record::FastaRecord, usize)> {
+        let at = self.numbers.binary_search(&number).ok()?;
+        Some((&self.records[at], self.lengths[at]))
+    }
+
+    /// The record kept that NCBI's scope finds by the Seq-align id of the reported sequence
+    /// `subject` ([`found_index`]) and its input length.
+    pub(crate) fn found(
+        &self,
+        subject: &ParsedSubject,
+    ) -> Option<(&crate::record::FastaRecord, usize)> {
+        let at = found_index(subject, &self.records)?;
+        Some((&self.records[at], self.lengths[at]))
+    }
+
+    /// The number of records kept.
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        self.records.len()
+    }
+}
+
+/// Whether the database of `lookup` (`None`: its lookup files do not open) may hold a sequence
+/// that NCBI's scope finds as a query with the Seq-id `id` ([`EarlierQueries::keep_batch`]), by
+/// lookups that can only over-match: a text id by its accession without version (else its name)
+/// and the name alone, other ids as they are, each with the holders of its keys in another letter
+/// case (`SeqidLookup::case_folded_oids`, `case_variant_oids`; a local id such as a generated
+/// `lcl|Query_N` is found in any case, as NCBI's scope finds it). A lookup that fails (a list of
+/// version 5 databases with and without the accession table, a file that does not open) may
+/// hold it. LOSAT's own lookup: what it notes of the headers it reads is dropped.
+pub(crate) fn database_may_hold(
+    lookup: Option<&crate::seqdb::lookup::SeqidLookup<'_>>,
+    id: &crate::seqid::ParsedSeqId,
+) -> bool {
+    let Some(lookup) = lookup else {
+        return true;
+    };
+    // The forms of the id that the lookup asks: none with a version or a release.
+    let mut forms = vec![id.clone()];
+    if let Some(text) = forms[0].textseq_mut() {
+        text.version = None;
+        text.release = None;
+        if text.accession.is_some() {
+            let name = text.name.take();
+            if name.is_some() {
+                let mut by_name = id.clone();
+                if let Some(text) = by_name.textseq_mut() {
+                    text.accession = None;
+                    text.version = None;
+                    text.release = None;
+                }
+                forms.push(by_name);
+            }
+        }
+    }
+    let holds = |form: &crate::seqid::ParsedSeqId| -> Result<bool, crate::seqdb::SeqDbError> {
+        Ok(lookup.seqid_to_oid(form)?.is_some()
+            || !lookup.case_folded_oids(form)?.is_empty()
+            || !lookup.case_variant_oids(form)?.is_empty())
+    };
+    let held = forms.iter().any(|form| holds(form).unwrap_or(true));
+    let _ = lookup.take_utf8();
+    held
+}
+
 /// Whether the scope of a batch's queries finds a query for the reported database sequence
 /// `subject` by a generated id (`generated`, `query_batch::GeneratedQueries::found`), noted in
 /// `seen` for the run's searched query `query` and the sequence's ordinal id `ordinal` where it

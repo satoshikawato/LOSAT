@@ -1241,8 +1241,26 @@ impl QueryIndex {
 
     /// Adds the queries of `other`, numbered after these.
     pub(crate) fn extend(&mut self, other: &QueryIndex) {
-        self.shown.extend(&other.shown, self.len);
-        self.len += other.len;
+        self.extend_from(other, self.len);
+    }
+
+    /// The queries of each part of `parts` (its first number, its queries), each numbered the
+    /// part's first number after its number there (the parts in order: a part's first number not
+    /// below the number after the queries of the parts before it).
+    pub(crate) fn numbered(parts: impl IntoIterator<Item = (usize, QueryIndex)>) -> Self {
+        let mut index = Self::default();
+        for (first, part) in parts {
+            index.extend_from(&part, first);
+        }
+        index
+    }
+
+    /// Adds the queries of `other`, each numbered `first` after its number there (`first` not
+    /// below the number of the next query, [`QueryIndex::add`]).
+    fn extend_from(&mut self, other: &QueryIndex, first: usize) {
+        debug_assert!(first >= self.len);
+        self.shown.extend(&other.shown, first);
+        self.len = first + other.len;
         self.spellings.extend(other.spellings.iter().copied());
     }
 

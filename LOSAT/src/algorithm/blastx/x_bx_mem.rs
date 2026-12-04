@@ -69,8 +69,12 @@
 //!   four such queries at `-threshold 11` x scer_pep 1.00 s and 472 MiB instead of 0.97 s and
 //!   919 MiB (NCBI 529 MiB); `-task blastx-fast` runs of many small batches under a second 1.23 to
 //!   1.33 times the time (+0.08 s) and half the memory (cDNAs x scer_pep 0.48 s and 31 MiB instead
-//!   of 0.39 s and 59 MiB, NCBI 94 MiB at one thread). `LOSAT_X_BXCLUTCAP` went with that rule:
-//!   `LOSAT_X_BXW4CAP=0` gives either table `LOSAT_X_BXUNITCAP`'s K.
+//!   of 0.39 s and 59 MiB, NCBI 94 MiB at one thread). With the small-batch stalls removed in the
+//!   same change (build c7c5485fe9 against 4e1795d9e4, ws node 1, 5 rounds, reports equal in every
+//!   arm and to NCBI's), those runs take 0.52 to 1.00 times the time before it: cDNAs x scer_pep
+//!   0.50 s and 37 MiB at 8 threads instead of 0.50 s and 59 MiB (NCBI 98 MiB), cDNAs x 8 yeast
+//!   proteins (`-subject`) 0.12 s instead of 0.23 s at 32 threads. `LOSAT_X_BXCLUTCAP` went with
+//!   that rule: `LOSAT_X_BXW4CAP=0` gives either table `LOSAT_X_BXUNITCAP`'s K.
 //! - `LOSAT_X_BXCAPFILL[=f]` (built-in f = 4; acts where `LOSAT_X_BXUNITCAP` caps, and for a
 //!   reader batch searched whole, below): the capped units keep the threads busy with few subjects
 //!   too. A capped unit's subjects run as tasks of

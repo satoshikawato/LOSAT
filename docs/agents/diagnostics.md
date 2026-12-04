@@ -7764,7 +7764,11 @@ Scheduling (each value computed by one thread with the original function; order 
   9.68 s and 6,410 MiB; the same queries at `-threshold 11` x scer_pep 1.00 s and 472 MiB instead of 0.97 s and 919
   MiB (NCBI 529 MiB); `-task blastx-fast` runs of many small batches under a second 1.23 to 1.33 times the time
   (+0.08 s) with half the memory (cDNAs x scer_pep 0.48 s and 31 MiB instead of 0.39 s and 59 MiB, NCBI 94 MiB at one
-  thread).
+  thread). With the small-batch stalls removed in the same change (build c7c5485fe9 against 4e1795d9e4, ws node 1,
+  32 cores, 5 rounds, reports equal in every arm and to NCBI's), those runs take 0.52 to 1.00 times the time before
+  it: cDNAs x scer_pep 0.50 s and 37 MiB at 8 threads instead of 0.50 s and 59 MiB (NCBI 98 MiB), cDNAs x 8 yeast
+  proteins (`-subject`) 0.12 s instead of 0.23 s at 32 threads, 800 cDNAs x the same proteins 0.89 s instead of
+  1.03 s at 8 threads.
 - `LOSAT_X_BXCLUTPOOL=1` (BLASTX `-task blastx-fast` and `-word_size 5`, memory; in the strict set from the pull
   request that added it, 2026-11-01: on unless `=0` or `LOSAT_X_DEFAULT=0`): the flat compressed lookup tables are
   built on vectors kept between builds: a table's starts, hits and pv when the table is dropped

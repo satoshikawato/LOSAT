@@ -469,7 +469,11 @@ mod x_flow_signal {
     };
 
     const WAIT_SPINS: u32 = 1 << 11;
-    const FALLBACK_TIMEOUT: Duration = Duration::from_millis(5);
+    // The longest a waiter sleeps without a wakeup: the 1 ms of the poll this signal replaced.
+    // Pool work spawned by code that does not call `x_flow_wake` (the searches' own tasks inside
+    // a batch) wakes no one, so the flow's writing thread finds it, or a result, no later than
+    // it did with the poll.
+    const FALLBACK_TIMEOUT: Duration = Duration::from_millis(1);
 
     #[inline(always)]
     pub(super) fn seq() -> u64 {

@@ -565,8 +565,9 @@ fn asn1_inputs_ignore_serial_verify_data_read_and_get() {
         .map(String::from)
     };
 
-    let unset_len_err =
-        "CSeq_inst::GetLength(): Attempt to get unassigned member NCBI-Sequence::Seq-inst.length";
+    // NCBI's error in LOSAT's words, from the start of its line: NCBI's own text has the getter
+    // (`CSeq_inst::GetLength(): `) before `Attempt`, so a writer that does not map fails here.
+    let unset_len_err = "Error: Attempt to get unassigned member NCBI-Sequence::Seq-inst.length\n";
 
     for (path, itype, variable, ncbi_substr) in [
         (&txt_no_repr, "asn1_txt", READ, "member repr expected"),

@@ -50,3 +50,8 @@ the second `dupA` is not the next batch's first query), `q_dup_join1.faa` (`qser
 second `dupA` alone) and `q_dup_join2.faa` (`dupB`, `k1`, `dupB`: the second batch is the second `dupB` alone), and `q_dup_weak.faa`
 (`qserp`, `gb|AB000001|`, `qY`, `gb|AB000001.1|`: NCBI's scope weakly matches the unversioned dropped query against the
 versioned query in the next batch).
+
+Line PS (2026-12-05) adds `q_o.faa`: a record with the letters of `q_serpin.faa` but O at letters 31 and 251 and o at letter 121
+(domain hits), then one with the letters of `q_pk.faa` but O at letters 13 and 141 (no domain hits). NCBI's deltablast searches
+the query of each PSSM's Bioseq, the domain search's query block, where every O is X: its results have no O warning,
+while the domain section of `-show_domain_hits` (the domain search's results) has one.

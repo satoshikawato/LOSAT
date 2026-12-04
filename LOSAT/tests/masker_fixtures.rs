@@ -754,7 +754,7 @@ struct RefusedRow {
 }
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 45] = [
+const REFUSED_ROWS: [RefusedRow; 42] = [
     // NCBI's database reader does not open it: NCBI then asks its servers (its remote loader's
     // failure under `unshare -rn`).
     RefusedRow {
@@ -903,24 +903,6 @@ const REFUSED_ROWS: [RefusedRow; 45] = [
         ncbi_status: 0,
         ncbi_err: "",
         losat_err: "BL2SEQ_LEGACY set",
-    },
-    // The organism report (outfmt 18) of a translated search's archive (blastx, rpstblastn; PR 5c
-    // of line RG-F3): NCBI writes it.
-    RefusedRow {
-        program: "blast_formatter",
-        name: "of18_bx",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "a translated search",
-    },
-    RefusedRow {
-        program: "blast_formatter",
-        name: "of18_rtn",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "a translated search",
     },
     // A hand-made Dense-seg whose segments change strands (minus/minus, then plus/plus): NCBI
     // shows each segment where it lies; LOSAT's writers draw the rows from an edit script of
@@ -1106,18 +1088,6 @@ const REFUSED_ROWS: [RefusedRow; 45] = [
         ncbi_status: 0,
         ncbi_err: "",
         losat_err: "under another of these three types",
-    },
-    // A BLASTX archive after a BLASTP one at outfmt 5: NCBI writes the BLASTX HSPs, their query
-    // rows translated with the formatter's query genetic code; LOSAT refuses a translated (Std-seg)
-    // Seq-align whose rows translate (the translated programs' structured reports, PR 5c of line
-    // RG-F3) after the BLASTP object's report (`refused/refused_struct_mix_p_bx.out`).
-    RefusedRow {
-        program: "blast_formatter",
-        name: "refused_struct_mix_p_bx",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "a translated (Std-seg) Seq-align whose rows translate",
     },
     // A database sequence whose display id names a query of the archive (line RG-KB X7-3 PR-A):
     // NCBI's description line takes the query's title `, ,`, which its definition line generator

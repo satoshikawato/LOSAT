@@ -569,7 +569,10 @@ fn write_xml_of<const PHI: bool>(
                 return Vec::new();
             }
             let mut messages = crate::report::query_warnings::query_messages(
-                record.seq(),
+                crate::algorithm::psiblast::rounds::searched_letters(
+                    reports.psi_round,
+                    record.seq(),
+                ),
                 query_valid[q_idx],
                 reports.x_queries_before + q_idx < reports.identity_warned,
                 filtered_empty && !query_batch_skipped[q_idx],

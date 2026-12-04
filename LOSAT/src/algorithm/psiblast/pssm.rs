@@ -1807,9 +1807,11 @@ impl PssmFiles {
     }
 
     /// After the reports: each query's ASN.1 file (`GetStream` on the target, then the staged
-    /// bytes), then its ASCII file (not checked, as NCBI's `ofstream`). `Err`: an ASN.1 file that
-    /// `add` found writable failed, after the reports (see `PssmFiles`).
+    /// bytes), then its ASCII file (`AsciiWrites`). `Err`: an ASN.1 file that `add` found writable
+    /// failed, after the reports (see `PssmFiles`); or, after every query's files, an ASCII file
+    /// that could not be opened or written (`AsciiWrites::end`).
     pub(crate) fn commit(mut self) -> Result<()> {
+        let mut ascii_writes = AsciiWrites::default();
         for index in 0..self.pending.len() {
             if let Some((file, staged)) = self.pending[index].asn.as_mut() {
                 let commit_err = |error: std::io::Error| {
@@ -1846,26 +1848,62 @@ impl PssmFiles {
                 (self.ascii.as_mut(), self.pending[index].ascii.take())
             {
                 let file = stream.next_file();
-                match &self.run_files {
-                    crate::report::run_files::RunFiles::Receiver(_) => {
-                        if let crate::report::run_files::PssmTarget::File(target) = self
-                            .run_files
-                            .pssm_target(RunFileOption::OutAsciiPssm.flag(), file.path.as_os_str())
-                        {
-                            if let Ok(mut out) =
-                                file.open_in(&self.run_files, &target, RunFileOption::OutAsciiPssm)
-                            {
-                                let _ = out.write_all(&ascii);
-                            }
-                        }
-                    }
-                    crate::report::run_files::RunFiles::Disk => {
-                        if let Ok(mut out) = file.open() {
-                            let _ = out.write_all(&ascii);
-                        }
-                    }
+                ascii_writes.write(&self.run_files, &file, &ascii)?;
+            }
+        }
+        ascii_writes.end()
+    }
+}
+
+/// The `-out_ascii_pssm` files of a run (`PssmFiles::commit`, `rounds::RoundFiles::write`). NCBI
+/// writes each through an `ofstream` that it never checks: a file that cannot be opened or
+/// written gets nothing, and the run goes on and ends with exit status 0. LOSAT writes the same
+/// bytes at the same points and goes on too, but a run in which one of these files failed ends,
+/// after its reports and other files, with the failed write's error (`end`): a failed run ends
+/// with a status other than 0 (Owner decision RGCUT-1, 2026-12-04).
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:385-407 (cited at `PssmFiles`)
+#[derive(Debug, Default)]
+pub(crate) struct AsciiWrites {
+    failed: bool,
+}
+
+impl AsciiWrites {
+    /// Writes `bytes` to `file`: the command line's file, or in LOSAT Web's run the run's file of
+    /// its name (`RunFiles::pssm_target`), where the null device takes them and `/dev/full` or a
+    /// name that the command line cannot open fails. `Err`: LOSAT Web's refusal of the name
+    /// (also before the search, `check_pssm_files`); a failed open or write is noted for `end`.
+    pub(crate) fn write(
+        &mut self,
+        run_files: &crate::report::run_files::RunFiles,
+        file: &PssmFile,
+        bytes: &[u8],
+    ) -> Result<()> {
+        use crate::report::run_files::{PssmTarget, RunFiles};
+        let written = match run_files {
+            RunFiles::Receiver(_) => {
+                match run_files
+                    .pssm_target(RunFileOption::OutAsciiPssm.flag(), file.path.as_os_str())
+                {
+                    PssmTarget::File(target) => file
+                        .open_in(run_files, &target, RunFileOption::OutAsciiPssm)
+                        .and_then(|mut out| out.write_all(bytes))
+                        .is_ok(),
+                    PssmTarget::Discard => true,
+                    PssmTarget::Full | PssmTarget::Unopened(_) => false,
+                    PssmTarget::Refused(reason) => anyhow::bail!("{reason}"),
                 }
             }
+            RunFiles::Disk => file.open().and_then(|mut out| out.write_all(bytes)).is_ok(),
+        };
+        self.failed |= !written;
+        Ok(())
+    }
+
+    /// The end of a run whose reports and other files are written: `Err` (`BLAST failed to write
+    /// output`, exit status 6: `cli::NativeError::write_failure`) when a file failed.
+    pub(crate) fn end(&self) -> Result<()> {
+        if self.failed {
+            return Err(crate::cli::NativeError::write_failure().into());
         }
         Ok(())
     }

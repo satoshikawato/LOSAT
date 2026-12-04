@@ -1494,6 +1494,69 @@ fn a_receiver_names_the_system_error_of_an_unopenable_pssm_file() {
     );
 }
 
+/// An `-out_ascii_pssm` name that LOSAT Web cannot write (`/dev/full`, or one that the command
+/// line cannot open) gets nothing and the run goes on, as with NCBI's unchecked `ofstream`; the
+/// run then ends with LOSAT's write failure (`AsciiWrites::end`, exit status 6; Owner decision
+/// RGCUT-1, 2026-12-04), from the file of one round (`PssmFiles::commit`) and from the rounds'
+/// files (`RoundFiles::end`). The null device takes the bytes.
+#[test]
+fn a_receivers_ascii_pssm_file_that_fails_ends_with_the_write_failure() {
+    use crate::algorithm::psiblast::rounds::RoundFiles;
+    use crate::report::run_files::{FileReceiver, RunFiles};
+    use std::sync::Arc;
+
+    struct Nothing;
+
+    impl FileReceiver for Nothing {
+        fn receive(&self, _name: &[u8], _bytes: &[u8]) -> std::io::Result<()> {
+            Ok(())
+        }
+
+        fn registered_files(&self) -> &[Vec<u8>] {
+            &[]
+        }
+    }
+
+    let run_files = RunFiles::receiver(Arc::new(Nothing));
+    let request = |name: &str| PssmRequest {
+        asn_path: None,
+        ascii_path: Some(std::path::PathBuf::from(name)),
+        save_each: false,
+        pseudocount: 0,
+        versions: Default::default(),
+        run_files: run_files.clone(),
+    };
+    let write_failure = |result: Result<()>, name: &str| {
+        let error = result.unwrap_err();
+        let native = error
+            .downcast_ref::<crate::cli::NativeError>()
+            .unwrap_or_else(|| panic!("{name}: {error}"));
+        assert_eq!(native.exit, 6, "{name}");
+        assert_eq!(&*native.text(), b"BLAST failed to write output\n", "{name}");
+    };
+    for (name, fails) in [
+        ("/dev/full", true),
+        ("sub/x.txt", true),
+        ("/dev/null", false),
+        ("x.txt", false),
+    ] {
+        check_pssm_files(&request(name), 2, None, "PSIBLAST").unwrap();
+        let mut files = PssmFiles::new(&request(name));
+        files.add(None, Some(b"ascii-1".to_vec())).unwrap();
+        files.add(None, Some(b"ascii-2".to_vec())).unwrap();
+        let mut rounds = RoundFiles::new(&request(name), None, "psiblast");
+        rounds.write(None, Some(b"r1")).unwrap();
+        rounds.write(None, Some(b"r2")).unwrap();
+        if fails {
+            write_failure(files.commit(), name);
+            write_failure(rounds.end(), name);
+        } else {
+            files.commit().unwrap();
+            rounds.end().unwrap();
+        }
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:598-602
 /// `CFastaReader` stores `NStr::PrintableString` of the raw defline in the `DefLine` user field,
 /// so a non-ASCII byte such as `0xE9` is written as `\351` in the CDD PSSM ASN.1 text.

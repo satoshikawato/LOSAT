@@ -15,7 +15,7 @@ use anyhow::Result;
 
 use super::in_pssm_files::InPssmRounds;
 use super::pssm::{
-    is_regular_file, OutputFileReset, PsiblastPssmOptions, PssmFileCheck, PssmRequest,
+    is_regular_file, AsciiWrites, OutputFileReset, PsiblastPssmOptions, PssmFileCheck, PssmRequest,
 };
 use crate::algorithm::blastp::args::BlastpApp;
 use crate::algorithm::pssm_search::in_pssm::InPssmFile;
@@ -366,6 +366,7 @@ pub(crate) struct RoundOutcome {
 pub(crate) struct RoundFiles {
     asn: Option<OutputFileReset>,
     ascii: Option<OutputFileReset>,
+    ascii_writes: AsciiWrites,
     check: PssmFileCheck,
     run_files: crate::report::run_files::RunFiles,
 }
@@ -381,6 +382,7 @@ impl RoundFiles {
         Self {
             asn,
             ascii,
+            ascii_writes: AsciiWrites::default(),
             check: PssmFileCheck::new(out, app),
             run_files: request.run_files.clone(),
         }
@@ -389,80 +391,62 @@ impl RoundFiles {
     /// `SavePssmToFile` of a PSSM whose ASN.1 text is `asn` and ASCII PSSM `ascii` (each as
     /// requested). An ASN.1 file that cannot be written is LOSAT's refusal there, where NCBI stops
     /// with its serial stream's write error (DECISIONS 10 of line PS: after the report of the round
-    /// before, or with `-in_pssm` before round 1, after the prolog; no partial file is left); an ASCII file that cannot be opened gets nothing, as
-    /// NCBI's unchecked `ofstream`.
+    /// before, or with `-in_pssm` before round 1, after the prolog; no partial file is left); an
+    /// ASCII file that cannot be opened or written gets nothing and the run goes on, as with NCBI's
+    /// unchecked `ofstream`, to end with the write failure (`end`, `AsciiWrites`).
     pub(crate) fn write(&mut self, asn: Option<&[u8]>, ascii: Option<&[u8]>) -> Result<()> {
         use crate::report::run_files::{PssmTarget, RunFileOption, RunFiles};
-        if let RunFiles::Receiver(_) = &self.run_files {
-            let deliver = |option: RunFileOption,
-                           file: &super::pssm::PssmFile,
-                           bytes: &[u8],
-                           checked: bool|
-             -> Result<()> {
-                let path = &file.path;
-                let flag = option.flag();
-                let app = self.check.app();
-                let cannot_write = |error: std::io::Error| unwritable(flag, path, &error, app);
-                match self.run_files.pssm_target(flag, path.as_os_str()) {
+        let receiver = matches!(self.run_files, RunFiles::Receiver(_));
+        if let (Some(stream), Some(bytes)) = (self.asn.as_mut(), asn) {
+            let file = stream.next_file();
+            let path = &file.path;
+            let app = self.check.app();
+            let cannot_write = |error: std::io::Error| unwritable("-out_pssm", path, &error, app);
+            if receiver {
+                let option = RunFileOption::OutPssm;
+                match self.run_files.pssm_target(option.flag(), path.as_os_str()) {
                     PssmTarget::File(target) => {
-                        let written = file
-                            .open_in(&self.run_files, &target, option)
-                            .and_then(|mut out| out.write_all(bytes));
-                        if checked {
-                            written.map_err(cannot_write)?;
-                        }
+                        file.open_in(&self.run_files, &target, option)
+                            .and_then(|mut out| out.write_all(bytes))
+                            .map_err(cannot_write)?;
                     }
                     PssmTarget::Discard => {}
-                    PssmTarget::Full if checked => {
+                    PssmTarget::Full => {
                         return Err(cannot_write(crate::utils::os_error_text::oracle_error(
                             crate::utils::os_error_text::NO_SPACE,
                         )));
                     }
-                    PssmTarget::Unopened(failure) if checked => {
-                        return Err(cannot_write(failure.error()));
-                    }
-                    PssmTarget::Full | PssmTarget::Unopened(_) => {}
+                    PssmTarget::Unopened(failure) => return Err(cannot_write(failure.error())),
                     PssmTarget::Refused(reason) => anyhow::bail!("{reason}"),
                 }
-                Ok(())
-            };
-            if let (Some(stream), Some(bytes)) = (self.asn.as_mut(), asn) {
-                let file = stream.next_file();
-                deliver(RunFileOption::OutPssm, &file, bytes, true)?;
-            }
-            if let (Some(stream), Some(bytes)) = (self.ascii.as_mut(), ascii) {
-                let file = stream.next_file();
-                deliver(RunFileOption::OutAsciiPssm, &file, bytes, false)?;
-            }
-            return Ok(());
-        }
-        if let (Some(stream), Some(bytes)) = (self.asn.as_mut(), asn) {
-            let file = stream.next_file();
-            self.check.check("-out_pssm", &file.path)?;
-            let written = file.open().and_then(|mut out| {
-                out.write_all(bytes)?;
-                out.flush()
-            });
-            if let Err(error) = written {
-                if is_regular_file(&file.path) {
-                    let _ = std::fs::remove_file(&file.path);
+            } else {
+                self.check.check("-out_pssm", path)?;
+                let written = file.open().and_then(|mut out| {
+                    out.write_all(bytes)?;
+                    out.flush()
+                });
+                if let Err(error) = written {
+                    if is_regular_file(path) {
+                        let _ = std::fs::remove_file(path);
+                    }
+                    return Err(cannot_write(error));
                 }
-                return Err(unwritable(
-                    "-out_pssm",
-                    &file.path,
-                    &error,
-                    self.check.app(),
-                ));
             }
         }
         if let (Some(stream), Some(bytes)) = (self.ascii.as_mut(), ascii) {
             let file = stream.next_file();
-            self.check.check("-out_ascii_pssm", &file.path)?;
-            if let Ok(mut out) = file.open() {
-                let _ = out.write_all(bytes);
+            if !receiver {
+                self.check.check("-out_ascii_pssm", &file.path)?;
             }
+            self.ascii_writes.write(&self.run_files, &file, bytes)?;
         }
         Ok(())
+    }
+
+    /// The end of the run's rounds, after its reports and the stop of its last batch: the write
+    /// failure of an ASCII file that failed (`AsciiWrites::end`).
+    pub(crate) fn end(&self) -> Result<()> {
+        self.ascii_writes.end()
     }
 }
 

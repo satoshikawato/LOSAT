@@ -245,7 +245,8 @@ fn in_pssm_dash_reads_the_standard_input() {
 // the PSSM files are written between the rounds, the first at the start of round 2, after round 1's
 // report. An `-out_pssm` file that cannot be written ends the run there (NCBI: its serial-stream
 // write error, status 0; LOSAT: its refusal), without round 2 and the epilog; an `-out_ascii_pssm`
-// file that cannot be opened is ignored, as NCBI's `ofstream`.
+// file that cannot be opened gets nothing, as NCBI's `ofstream`, and the run goes on to its end,
+// which is then LOSAT's write failure (NCBI: status 0; Owner decision RGCUT-1, 2026-12-04).
 #[cfg(target_os = "linux")]
 #[test]
 fn an_unwritable_pssm_file_stops_the_rounds_after_the_round_before() {
@@ -275,9 +276,11 @@ fn an_unwritable_pssm_file_stops_the_rounds_after_the_round_before() {
     assert!(String::from_utf8_lossy(&stopped.stderr)
         .contains("a -out_pssm file that cannot be written (/dev/full: "));
     let missing = dir.join("nodir").join("f.txt");
-    let ignored = rounds(&["-out_ascii_pssm", path(&missing)]);
-    assert_eq!(ignored.status.code(), Some(0));
-    assert!(ignored.stdout.ends_with(b"\nSearch has CONVERGED!\n"));
+    let failed = rounds(&["-out_ascii_pssm", path(&missing)]);
+    assert_eq!(failed.status.code(), Some(6));
+    assert!(failed.stdout.ends_with(b"\nSearch has CONVERGED!\n"));
+    assert_eq!(failed.stdout, rounds(&[]).stdout);
+    assert!(failed.stderr.ends_with(b"BLAST failed to write output\n"));
     assert!(names(&dir).is_empty());
 }
 
@@ -286,7 +289,8 @@ fn an_unwritable_pssm_file_stops_the_rounds_after_the_round_before() {
 // input PSSM before round 1, after the prolog (NCBI 2.17.0, `-in_pssm tk.asn -num_iterations 2
 // -out_pssm nodir/f.asn -outfmt 0`: the prolog, then its serial-stream write error, status 0).
 // LOSAT writes the same prolog and refuses there (DECISIONS 10 of line PS); an `-out_ascii_pssm`
-// file that cannot be opened is ignored.
+// file that cannot be opened gets nothing, and the run ends after its reports with LOSAT's write
+// failure (NCBI: status 0; Owner decision RGCUT-1, 2026-12-04).
 #[cfg(target_os = "linux")]
 #[test]
 fn an_unwritable_pssm_file_of_in_pssm_stops_before_round_1() {
@@ -328,9 +332,57 @@ fn an_unwritable_pssm_file_of_in_pssm_stops_before_round_1() {
     assert_eq!(tabular.status.code(), Some(1));
     assert!(tabular.stdout.is_empty());
     let missing = dir.join("nodir").join("f.txt");
-    let ignored = run("6", &["-out_ascii_pssm", path(&missing)]);
-    assert_eq!(ignored.status.code(), Some(0));
-    assert_eq!(ignored.stdout, run("6", &[]).stdout);
+    let failed = run("6", &["-out_ascii_pssm", path(&missing)]);
+    assert_eq!(failed.status.code(), Some(6));
+    assert_eq!(failed.stdout, run("6", &[]).stdout);
+    assert!(failed.stderr.ends_with(b"BLAST failed to write output\n"));
+    assert!(names(&dir).is_empty());
+}
+
+// Owner decision RGCUT-1 (2026-12-04): a failed run ends with a status other than 0. NCBI writes
+// an `-out_ascii_pssm` file through an `ofstream` that it never checks, so a file that cannot be
+// written (`/dev/full`) or opened (a missing folder) gets nothing and NCBI's run ends with status
+// 0 (NCBI 2.17.0, `-num_iterations 2 -out_ascii_pssm /dev/full`). LOSAT writes the same reports,
+// then ends with its write failure (`BLAST failed to write output`, status 6), with the rounds'
+// files (`rounds::RoundFiles`) and with the file of one round (`-save_pssm_after_last_round`,
+// `pssm::PssmFiles::commit`).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_failed_write_of_the_ascii_pssm_file_ends_with_the_write_failure() {
+    let (_base, dir, home) = scratch("ascii_failure");
+    let rounds = |args: &[&str]| {
+        let mut command = losat_psiblast(&home);
+        command
+            .args(["-db", "tests/db_search/paja"])
+            .args(["-query", "tests/fasta/psiblast/tk.faa"])
+            .args(["-num_threads", "1", "-num_iterations", "2", "-outfmt", "7"])
+            .args(args);
+        command.output().expect("run LOSAT CLI")
+    };
+    let one_round = |args: &[&str]| psiblast("two.faa", &[args, &["-outfmt", "7"]].concat(), &home);
+    let (written_file, missing) = (dir.join("p.txt"), dir.join("nodir").join("f.txt"));
+    for (label, run) in [
+        ("rounds", &rounds as &dyn Fn(&[&str]) -> Output),
+        ("one round", &one_round),
+    ] {
+        let written = run(&["-out_ascii_pssm", path(&written_file)]);
+        assert_eq!(written.status.code(), Some(0), "{label}");
+        assert!(
+            std::fs::metadata(&written_file).unwrap().len() > 0,
+            "{label}"
+        );
+        std::fs::remove_file(&written_file).unwrap();
+        for target in ["/dev/full", path(&missing)] {
+            let failed = run(&["-out_ascii_pssm", target]);
+            assert_eq!(failed.status.code(), Some(6), "{label} {target}");
+            assert_eq!(failed.stdout, written.stdout, "{label} {target}");
+            assert_eq!(
+                failed.stderr,
+                [written.stderr.as_slice(), b"BLAST failed to write output\n"].concat(),
+                "{label} {target}"
+            );
+        }
+    }
     assert!(names(&dir).is_empty());
 }
 

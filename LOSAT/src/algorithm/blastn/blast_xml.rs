@@ -251,7 +251,9 @@ pub(crate) fn write_blastn_xml<W: StructuredXml>(
             len: xml.searched_lengths[label] as i32,
             stats: xml.stats[q_idx],
             message: text.message.as_deref(),
-            searched: xml.searched.get(q_idx).copied().unwrap_or(true),
+            result: crate::report::blast_xml::ResultSet::of_batch(
+                xml.searched.get(q_idx).copied().unwrap_or(true),
+            ),
             masks: xml.masks.get(q_idx).map_or(&[], Vec::as_slice),
             joins_held: show.joins_held,
         };

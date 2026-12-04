@@ -29,14 +29,14 @@
 //!
 //! NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:836-866
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use crate::blastinput::fasta_reader::believed::BelievedIds;
 use crate::report::db_subject::ParsedSubject;
 use crate::report::shown_bioseq::FoundBioseq;
 
-/// A query record as the programs give it to [`FoundShown::note`] and
+/// A query record as the programs give it to [`FoundShown::note_found`] and
 /// [`FoundShown::note_generated`]: its ids (`-parse_deflines`; `None` without the option: its
 /// generated local id `local_id` then, `Query_N` or a PSSM query's local id), title, the length
 /// and the letters of the whole record (empty where the caller has none).
@@ -62,39 +62,76 @@ impl<'r> QueryRecordRef<'r> {
     }
 }
 
+/// The searched queries whose scopes find a database sequence (`FoundShown::by_ordinal`): one
+/// query without allocating, or a sorted set when several queries find the same sequence.
+#[derive(Debug)]
+enum FoundQueries {
+    One(usize),
+    Many(BTreeSet<usize>),
+}
+
+impl FoundQueries {
+    fn insert(&mut self, query: usize) {
+        match self {
+            FoundQueries::One(existing) if *existing == query => {}
+            FoundQueries::One(existing) => {
+                let mut set = BTreeSet::new();
+                set.insert(*existing);
+                set.insert(query);
+                *self = FoundQueries::Many(set);
+            }
+            FoundQueries::Many(set) => {
+                set.insert(query);
+            }
+        }
+    }
+
+    fn any_in(&self, queries: std::ops::Range<usize>) -> bool {
+        match self {
+            FoundQueries::One(query) => queries.contains(query),
+            FoundQueries::Many(set) => set.range(queries).next().is_some(),
+        }
+    }
+}
+
 /// One owner of the query Bioseqs that NCBI's scope finds for a run's reported database
 /// sequences (module docs): by the searched query of the run that reports a sequence and the
 /// sequence's ordinal id, the query of its batch whose Bioseq the scope finds.
+///
+/// The maps keyed by LOSAT's own numbers (searched queries, ordinal ids) hash with `FxHash`, as
+/// the other maps of LOSAT's numbers do: no iteration of them reaches a report, and a found-heavy
+/// run asks them for every reported pair (X7-2b P4-2: SipHash cost ~160 Ir per ask).
 #[derive(Debug, Default)]
 pub struct FoundShown {
-    pairs: HashMap<(usize, u32), Arc<FoundBioseq>>,
+    pairs: rustc_hash::FxHashMap<(usize, u32), Arc<FoundBioseq>>,
     /// By the first searched query of a scope's span (`QueryScopes::span_of`): the searched
     /// queries of the span as NCBI's scope finds them (`seqid::relation::QueryIndex`, numbered by
     /// searched query), made at the span's first sequence that a query holds, so that a batch's
     /// queries are walked once.
-    holders: HashMap<usize, crate::seqid::relation::QueryIndex>,
+    holders: rustc_hash::FxHashMap<usize, crate::seqid::relation::QueryIndex>,
     /// The Bioseqs made, by searched query (`None`: one whose tabular ids LOSAT refuses).
-    made: HashMap<usize, Option<Arc<FoundBioseq>>>,
+    made: rustc_hash::FxHashMap<usize, Option<Arc<FoundBioseq>>>,
     /// The pairs of a searched query and a database sequence that the query's scope finds by a
-    /// generated id (`query_batch::GeneratedQueries::finds`, noted by `check`); those whose
+    /// generated id (`query_batch::GeneratedQueries::found`, noted by `check`); those whose
     /// caller gives the found query's record also have its Bioseq in `pairs`
     /// ([`FoundShown::note_generated`]).
-    generated: HashSet<(usize, u32)>,
+    generated: rustc_hash::FxHashSet<(usize, u32)>,
     /// The Bioseqs made of queries found by a generated id, by that local id (`Query_N`, unique
     /// in the run; or the PSSM query's): one per found query, shared by its pairs.
-    made_generated: HashMap<Box<str>, Arc<FoundBioseq>>,
-    /// Every noted pair of both kinds (`pairs` and `generated`) by the database sequence first:
-    /// (ordinal id, searched query), which answers which queries find a sequence without a walk
-    /// of all pairs ([`FoundShown::finds`], [`FoundShown::finds_in`]).
-    by_ordinal: BTreeSet<(u32, usize)>,
+    made_generated: rustc_hash::FxHashMap<Box<str>, Arc<FoundBioseq>>,
+    /// Every noted pair of both kinds (`pairs` and `generated`) by the database sequence's
+    /// ordinal id, which answers in O(1) expected time which queries find a sequence without a
+    /// walk of all pairs ([`FoundShown::finds`], [`FoundShown::finds_in`]).
+    by_ordinal: rustc_hash::FxHashMap<u32, FoundQueries>,
 }
 
-/// Why [`FoundShown::note`] does not note a sequence that the scope finds as a query: the
+/// Why [`FoundShown::note_found`] does not note a sequence that the scope finds as a query: the
 /// caller keeps LOSAT's refusal of it (`common::database::refuse_id_of_a_query`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NotNoted {
     /// No searched query of the span holds the keys (a record that a `-query_loc` range skips,
-    /// which NCBI's scope holds too).
+    /// which NCBI's scope holds too), or the one that holds them weakly, or by a name-only text
+    /// id, is not one that NCBI's exact rule surely takes (`relation::weak_match_holds`).
     NoHolder,
     /// LOSAT does not write the holder's tabular ids as NCBI (`FoundBioseq::of_query`).
     Refused,
@@ -121,6 +158,7 @@ impl FoundShown {
         FoundFrom {
             seen: (!self.is_empty()).then_some(self),
             first,
+            end: usize::MAX,
         }
     }
 
@@ -136,13 +174,28 @@ impl FoundShown {
     /// database sequence `ordinal` (a noted pair, by either kind of id): for a batch's searched
     /// queries, whether the batch's scope finds one before NCBI's BLAST database data loader is
     /// asked (`common::database::PrefetchQueries::finds`, the run's record of a batch's loads).
+    #[inline(never)]
     pub fn finds_in(&self, queries: std::ops::Range<usize>, ordinal: u32) -> bool {
         !queries.is_empty()
             && self
                 .by_ordinal
-                .range((ordinal, queries.start)..(ordinal, queries.end))
-                .next()
-                .is_some()
+                .get(&ordinal)
+                .is_some_and(|found| found.any_in(queries))
+    }
+
+    /// Notes the pair of the run's searched query `query` and the database sequence `ordinal`
+    /// whose Bioseq the scope finds as `found` ([`FoundShown::note_found`], and the occurrences of
+    /// psiblast `-phi_pattern`, [`FoundFrom::of_occurrences`]).
+    fn add_pair(&mut self, query: usize, ordinal: u32, found: Arc<FoundBioseq>) {
+        self.pairs.insert((query, ordinal), found);
+        self.note_ordinal(ordinal, query);
+    }
+
+    fn note_ordinal(&mut self, ordinal: u32, query: usize) {
+        self.by_ordinal
+            .entry(ordinal)
+            .and_modify(|found| found.insert(query))
+            .or_insert(FoundQueries::One(query));
     }
 
     /// How the scopes of the reporting queries in `queries` (a call's queries that report the
@@ -173,7 +226,7 @@ impl FoundShown {
     }
 
     /// Notes that the scope of the run's searched query `query` finds a query for the database
-    /// sequence `ordinal` by a generated id (`query_batch::GeneratedQueries::finds`, `check`),
+    /// sequence `ordinal` by a generated id (`query_batch::GeneratedQueries::found`, `check`),
     /// with that query's Bioseq (line RG item X7-2b) where the caller gives its record `found`
     /// (`GeneratedQueries::found_record`), a protein query where `protein`.
     pub fn note_generated(
@@ -183,7 +236,7 @@ impl FoundShown {
         protein: bool,
     ) {
         self.generated.insert((query, ordinal));
-        self.by_ordinal.insert((ordinal, query));
+        self.note_ordinal(ordinal, query);
         let Some(found) = found else {
             return;
         };
@@ -201,18 +254,49 @@ impl FoundShown {
 
     /// Notes that the scope of the run's searched query `query` (whose span of searched queries
     /// is `span`, `QueryScopes::span_of`) finds a query for the database sequence `ordinal`,
-    /// whose keys are `keys` (`ParsedSubject::reported_keys`): the one searched query of the span
-    /// that the scope finds by the Seq-align id itself (`QueryIndex::found`). `record(h)` is
+    /// whose keys are `keys` (`ParsedSubject::reported_keys`) and Seq-align id `reported`: the one
+    /// searched query of the span that the scope finds by the Seq-align id itself
+    /// (`QueryIndex::found`), or weakly where NCBI's exact rule of the pair takes one of the
+    /// query's ids (`relation::weak_match_holds`; the weak keys are a superset of it: review 1 of
+    /// line XT item X7-2a-1, B1, decision XT-X7-2b-2), as for a find by a name-only text id
+    /// (decision XT-115-5). `record(h)` is
     /// the run's searched query `h` for each `h` of `known` (the queries the caller has; an end
     /// of `usize::MAX`: to the run's last searched query, past which it is `None`), a protein
     /// query where `protein`. `Err` where it is not noted ([`NotNoted`]): also where `known`
     /// does not hold the whole span (a query that the caller does not have could hold the id).
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub fn note<'r>(
         &mut self,
         query: usize,
         ordinal: u32,
-        keys: &crate::seqid::relation::ReportedKeys,
+        reported: (
+            &crate::seqid::relation::ReportedKeys,
+            &crate::seqid::model::ParsedSeqId,
+        ),
+        span: std::ops::Range<usize>,
+        known: std::ops::Range<usize>,
+        record: impl Fn(usize) -> Option<QueryRecordRef<'r>>,
+        protein: bool,
+    ) -> Result<(), NotNoted> {
+        self.note_found(query, ordinal, reported, None, span, known, record, protein)
+    }
+
+    /// Notes a `-parse_deflines` find with the scope's own weakness (`expected_weak`: from
+    /// `QueryScopes::of_query(query).found(keys)` in `check`): rejects a mismatch where `holders`
+    /// finds an own-id query past `scope` (`true` vs `false`, review 2 of line XT item X7-2a-1,
+    /// N3) or finds a searched query weakly when `scope` found a skipped query by its own id
+    /// (`false` vs `true`).
+    #[allow(clippy::too_many_arguments)]
+    fn note_found<'r>(
+        &mut self,
+        query: usize,
+        ordinal: u32,
+        (keys, reported): (
+            &crate::seqid::relation::ReportedKeys,
+            &crate::seqid::model::ParsedSeqId,
+        ),
+        expected_weak: Option<bool>,
         span: std::ops::Range<usize>,
         known: std::ops::Range<usize>,
         record: impl Fn(usize) -> Option<QueryRecordRef<'r>>,
@@ -227,11 +311,33 @@ impl FoundShown {
             .or_insert_with(|| holders_of(span, &record));
         // Several queries of the span (`Found::Several`): which Bioseq the scope gives is not
         // determined, LOSAT keeps its refusal (decision XT-X7-2g); a query found weakly is
-        // written as one found by its own id.
-        let Some(crate::seqid::relation::Found::Query { item: holder, .. }) = holders.found(keys)
+        // written as one found by its own id where NCBI's exact rule of the pair takes it, else
+        // LOSAT keeps its refusal (decision XT-X7-2b-2).
+        let Some(crate::seqid::relation::Found::Query { item: holder, weak }) = holders.found(keys)
         else {
             return Err(NotNoted::NoHolder);
         };
+        if expected_weak.is_some_and(|scope_weak| scope_weak != weak) {
+            return Err(NotNoted::NoHolder);
+        }
+        // A name-only text id (no accession) found by its own key goes through the same rule: its key
+        // holds no type and no release, which NCBI's exact handle (the same Seq-id choice and
+        // release) needs (review 1 A2 of line XT item X7-2b, B2; the exact rule itself is a later
+        // item, decision XT-115-5): `sp||NAMEY` does not take `gb||NAMEY`, LOSAT refuses it.
+        let name_only = reported
+            .textseq()
+            .is_some_and(|text| text.accession.is_none() && text.name.is_some());
+        if (weak || name_only)
+            && !record(holder).is_some_and(|found| {
+                found
+                    .believed
+                    .iter()
+                    .flat_map(|believed| &believed.ids)
+                    .any(|id| crate::seqid::relation::weak_match_holds(reported, id))
+            })
+        {
+            return Err(NotNoted::NoHolder);
+        }
         let made = self
             .made
             .entry(holder)
@@ -242,8 +348,7 @@ impl FoundShown {
             })
             .clone()
             .ok_or(NotNoted::Refused)?;
-        self.pairs.insert((query, ordinal), made);
-        self.by_ordinal.insert((ordinal, query));
+        self.add_pair(query, ordinal, made);
         Ok(())
     }
 }
@@ -272,6 +377,7 @@ fn holders_of<'r>(
 pub struct FoundFrom<'a> {
     seen: Option<&'a FoundShown>,
     first: usize,
+    end: usize,
 }
 
 impl<'a> FoundFrom<'a> {
@@ -294,22 +400,59 @@ impl<'a> FoundFrom<'a> {
         self.seen.is_some_and(|seen| seen.finds(ordinal))
     }
 
-    /// Whether the scope of some query (in the call's numbering) in `queries` finds a query for
-    /// `ordinal` (`FoundShown::finds_in`): for a batch's queries, its scope's one answer.
+    /// Restricts this view to the query range `queries` (in the call's numbering), computing the
+    /// run-numbered bounds once per batch for per-subject filters.
     #[inline]
-    pub fn finds_in(&self, queries: std::ops::Range<usize>, ordinal: u32) -> bool {
-        self.seen.is_some_and(|seen| {
-            seen.finds_in(
-                self.first.saturating_add(queries.start)..self.first.saturating_add(queries.end),
-                ordinal,
-            )
-        })
+    pub fn narrow(&self, queries: std::ops::Range<usize>) -> Self {
+        let first = self.first.saturating_add(queries.start);
+        let end = self.first.saturating_add(queries.end);
+        Self {
+            seen: self.seen.filter(|_| first < end),
+            first,
+            end,
+        }
+    }
+
+    /// Whether the batch's scope ([`FoundFrom::narrow`]) finds a query for `ordinal`
+    /// (`FoundShown::finds_in`).
+    #[inline]
+    pub fn finds_in_batch(&self, ordinal: u32) -> bool {
+        self.seen
+            .is_some_and(|seen| seen.finds_in(self.first..self.end, ordinal))
+    }
+
+    /// A per-subject predicate for the batch's query range `queries` (in the call's numbering),
+    /// precomputing the run-numbered bounds once per batch (`FoundFrom::narrow`).
+    #[inline]
+    pub fn in_batch(&self, queries: std::ops::Range<usize>) -> impl Fn(u32) -> bool + Copy + 'a {
+        let batch = self.narrow(queries);
+        move |ordinal| batch.finds_in_batch(ordinal)
     }
 
     /// Whether every reporting query (in the call's numbering) in `queries` finds a query for
     /// `ordinal` in its scope (`ScopeFinds::every`).
     pub fn hides_ordinal(&self, queries: impl IntoIterator<Item = usize>, ordinal: u32) -> bool {
         self.scope_finds(queries, ordinal).every
+    }
+
+    /// psiblast `-phi_pattern`: the query Bioseqs of the call's query `query` as the reports of
+    /// its `results` pattern occurrences ask them, each occurrence a result of its own numbered
+    /// from 0 (`FoundShown::numbered_from(0)` of the value): the scope of the query's batch
+    /// finds the same query for a sequence in the report of every occurrence.
+    #[cold]
+    pub fn of_occurrences(&self, query: usize, results: usize) -> FoundShown {
+        let mut occurrences = FoundShown::default();
+        let Some(seen) = self.seen else {
+            return occurrences;
+        };
+        for (&(of, ordinal), bioseq) in &seen.pairs {
+            if of == self.first + query {
+                for occurrence in 0..results {
+                    occurrences.add_pair(occurrence, ordinal, Arc::clone(bioseq));
+                }
+            }
+        }
+        occurrences
     }
 
     /// How the scopes of the reporting queries (in the call's numbering) in `queries` find a
@@ -361,14 +504,39 @@ pub fn ncbi_frame(plus: bool, start1: i32, bioseq_len: usize) -> i32 {
 // NCBI reference (598d8ae6): c++/include/objmgr/seq_vector_ci.hpp:517-525
 // NCBI reference (598d8ae6): c++/src/objmgr/seq_vector_ci.cpp:631-644,720-728
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:893-901
-/// Whether TBLASTX's `qseq` throws `CAlnException::eTranslateFailure` when `GetWholeAlnSeqString`
-/// translates the subject row's alignment slice (`[start0, end)` in 0-based nucleotide coordinates,
-/// strand `plus`) of a found query Bioseq of length `seen_len`: `CSeqVector` clips at `seen_len`
-/// (empty when `start0 >= seen_len` on plus, or when a minus-strand slice passes `seen_len` and
-/// its reversed start wraps below zero), so only a plus-strand HSP straddling `seen_len` with a
-/// clipped length not divisible by 3 throws.
-pub fn tblastx_qseq_throws(plus: bool, start0: usize, end: usize, seen_len: usize) -> bool {
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:970-986
+/// Whether TBLASTX's table that reads the alignment's rows (`qseq`, `sseq`, the counts of the
+/// default fields, `tblastx::report::TblastxOutputFormat::reads_rows`) throws
+/// `CAlnException::eTranslateFailure` when `GetWholeAlnSeqString` translates the subject row's
+/// alignment slice (`[start0, end)` in 0-based nucleotide coordinates, strand `plus`) of a found
+/// query Bioseq of length `seen_len`: `CSeqVector` clips at `seen_len` (empty when
+/// `start0 >= seen_len` on plus, or when a minus-strand slice passes `seen_len` and its reversed
+/// start wraps below zero), so only a plus-strand HSP straddling `seen_len` with a clipped length
+/// not divisible by 3 throws.
+pub fn tblastx_rows_throw(plus: bool, start0: usize, end: usize, seen_len: usize) -> bool {
     plus && start0 < seen_len && seen_len < end && !(seen_len - start0).is_multiple_of(3)
+}
+
+/// The first of the HSPs `spans` (the run's searched query, the subject's ordinal id, whether the
+/// subject row is on the plus strand, and its 0-based nucleotide range `[start0, end)`) whose
+/// subject row TBLASTX's tables translate from a found query Bioseq noted in `seen` (by the
+/// query's own, weak or generated id: [`FoundShown::of`]) where [`tblastx_rows_throw`] holds:
+/// NCBI ends the run there, so LOSAT refuses the sequence (the caller,
+/// `tblastx::blast_engine::run_impl::refuse_rows_past_found_query_len`).
+pub(crate) fn first_rows_throw(
+    seen: &FoundShown,
+    spans: impl IntoIterator<Item = (usize, u32, bool, usize, usize)>,
+) -> Option<(usize, u32)> {
+    if seen.is_empty() {
+        return None;
+    }
+    spans
+        .into_iter()
+        .find(|&(query, ordinal, plus, start0, end)| {
+            seen.of(query, ordinal)
+                .is_some_and(|found| tblastx_rows_throw(plus, start0, end, found.length()))
+        })
+        .map(|(query, ordinal, ..)| (query, ordinal))
 }
 
 /// One report of a run as the table of line RG item X7 sorts it: what it shows of a reported
@@ -440,16 +608,53 @@ fn default_tabular_reads_letters(program: crate::blastinput::app::Program) -> bo
 
 /// Whether `program`'s rows of a reported sequence whose Bioseq the scope finds as a query read
 /// that query's letters (`FoundBioseq::letters`, line RG item X7-2b: BLASTP's, with psiblast's,
-/// deltablast's and rpsblast's, `blastp::blast_engine::report_prep::HeldLetters`), so its reports
-/// write the query's Bioseq ([`FoundWriters::writes_found`]).
+/// deltablast's and rpsblast's, `blastp::blast_engine::report_prep::HeldLetters`; BLASTN's,
+/// `blastn::pairwise::found_rows_into` and its SAM's `blastn::sam::add_blastn_sam`; TBLASTX's,
+/// `tblastx::report::found_rows_into`, the translation of the found letters at the subject's
+/// frame and range), so its reports write the query's Bioseq ([`FoundWriters::writes_found`]).
 fn rows_read_found(program: crate::blastinput::app::Program) -> bool {
-    matches!(program, crate::blastinput::app::Program::Blastp)
+    use crate::blastinput::app::Program;
+    matches!(
+        program,
+        Program::Blastp | Program::Blastn | Program::Tblastx
+    )
+}
+
+/// Which finds of a reported database sequence as a query the call's reports may write as the
+/// found query's Bioseq (`FoundWriters::finds`): the program's rule apart from its writers, the
+/// one owner that both [`FoundWriters::shows_shown`] (own and weak ids under `-parse_deflines`)
+/// and [`FoundWriters::writes_found`] (generated ids) read (line RG item X7-2b, review 1 A-B1,
+/// A-S1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WrittenFinds {
+    /// Finds by the query's own, weak and generated ids.
+    All,
+    /// Finds by a generated id only; a find by an own or weak id keeps LOSAT's refusal:
+    /// RPSBLAST's (its own-id finds of a profile have no NCBI-frozen row; DESIGN §7 of X7-2 plans
+    /// none) and psiblast's other PSSM searches (`-in_pssm`, `-in_msa` and the rounds after the
+    /// first, whose one query is the PSSM's, found by its id through the generated path;
+    /// `Refused` where the PSSM query's Bioseq letters are not its record's).
+    GeneratedOnly,
+    /// Only reports that read no letters of the found query (`tabular_shows`, the organism report
+    /// and Seq-annots) write an own or weak find; letter-reading tables and generated-id finds
+    /// keep LOSAT's refusal (`writes_found` is false): psiblast's `-phi_pattern`, whose
+    /// non-letter-reading occurrence tables and organism report show the query
+    /// (`TabularSubjects::of_occurrences`, item PS8b), while its letter-reading occurrence lists
+    /// are cloned before `HeldLetters::recounted` counts them on the found query's letters
+    /// (decision XT-X7-2b-12: refused until line DBID's item phirc recounts the occurrence lists).
+    WithoutRows,
+    /// No find is written: psiblast's `-in_pssm` of a PSSM query whose Bioseq letters hold a
+    /// lower-case iupacaa letter, which NCBI's found Bioseq shows and counts as it is (decision
+    /// XT-115-6: refused as before X7-2b; the PSSM's letters in the found Bioseq are a later
+    /// item). A find by a generated id then takes the comparison of
+    /// [`FoundWriters::generated_effect`] (LOSAT's refusal where a report differs).
+    Refused,
 }
 
 /// A run's reports as one owner of what they show for a reported database sequence that NCBI's
 /// scope finds as a query (line RG item X7, decision XT-X7-1b): by the query's Seq-align id
 /// (`query_batch::BatchQueries`) under `-parse_deflines` (`shows_shown`: KB-12's substitution,
-/// `FoundShown::note`) or by a generated id (`generated_effect`).
+/// `FoundShown::note`) or by a generated id (`writes_found`, else `generated_effect`).
 #[derive(Clone, Debug)]
 pub(crate) struct FoundWriters<'s> {
     pub program: crate::blastinput::app::Program,
@@ -458,6 +663,8 @@ pub(crate) struct FoundWriters<'s> {
     /// calls that make a PSSM of a round's alignments, whose next round then differs in every
     /// format.
     pub search_reads: SearchReads,
+    /// Which finds the reports may write as the found query (the program's rule).
+    pub finds: WrittenFinds,
 }
 
 impl FoundWriters<'_> {
@@ -477,6 +684,32 @@ impl FoundWriters<'_> {
                 }
                 _ => false,
             })
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:946-986
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:791-792
+    // NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnvec.hpp:297-309
+    /// Whether a writer in `self` reads the aligned strings of an HSP's rows (NCBI's `CAlnVec`),
+    /// which read the subject's bases through NCBI's data loader
+    /// (`common::database::LoadedParts`): the pairwise report, the query-anchored formats, the XML
+    /// and JSON family, SAM with `SQ` and without `SR`, and a table with `qseq`, `sseq`, `btop`,
+    /// `positive` or `ppos`, or, except BLASTN's tables (which NCBI's BLASTN writes without
+    /// fetching the sequences), `nident`, `mismatch` or `pident` (the default fields have the last
+    /// two). The organism report and the Seq-annots read none.
+    pub(crate) fn reads_aligned_rows(&self) -> bool {
+        use crate::report::tabular::TabularField::*;
+        let counts = self.program != crate::blastinput::app::Program::Blastn;
+        self.writers.iter().any(|writer| match *writer {
+            FoundWriter::Pairwise | FoundWriter::Anchored | FoundWriter::Structured => true,
+            FoundWriter::Table(None) => counts,
+            FoundWriter::Table(Some(spec)) => {
+                spec.kind != crate::report::tabular::TabularKind::TaxReport
+                    && (spec.has_any(&[QuerySeq, SubjectSeq, Btop, Positives, PercentPositives])
+                        || (counts && spec.has_any(&[NumIdentical, Mismatches, PercentIdentical])))
+            }
+            FoundWriter::Sam { target_letters } => target_letters,
+            FoundWriter::TaxReport | FoundWriter::Annots => false,
+        })
     }
 }
 
@@ -503,6 +736,12 @@ pub(crate) const TABLE_EFFECT: &str = "takes that query for it in the tables (ou
      sequence with a taxid where a taxonomy database is found (BLASTX's and RPSTBLASTN's tables \
      can stop with an exception)";
 
+/// What NCBI does with it in TBLASTX's tables that read the alignment's rows where an HSP
+/// straddles the found query's end ([`first_rows_throw`]).
+pub(crate) const ROWS_EFFECT: &str = "stops with an exception in the tables (outfmt 6, 7, 10 and \
+     20) whose fields read the alignment's rows, where an HSP passes the end of that query \
+     (TBLASTX)";
+
 /// What NCBI does with it in psiblast's rounds after the first and in a saved PSSM.
 pub(crate) const SEARCH_EFFECT: &str = "makes the next round's PSSM, or the PSSM it saves, from \
      that query's letters in its place (psiblast)";
@@ -525,9 +764,17 @@ impl FoundWriters<'_> {
     /// Whether every report shows NCBI's bytes for a sequence that the scope finds by its own
     /// Seq-align id under `-parse_deflines` (KB-12, `FoundShown::note`): a table that reads no
     /// letter of the found Bioseq and the organism report (`tabular_shows`), the Seq-annots and
-    /// the archive. The callers add their programs' conditions.
+    /// the archive, or every report writes the found query ([`Self::writes_found`]), in a program
+    /// that writes own-id finds ([`WrittenFinds::All`]). A call whose search reads the found
+    /// letters for a PSSM (`search_reads`) refuses an own-id find at once, where a generated-id
+    /// find writes the round and refuses the next PSSM only where the letters differ over an HSP
+    /// (`check`, [`AfterRoundReport`]): psiblast's and deltablast's own-id check compares no
+    /// found letters over the HSPs (`blastp::blast_engine::resolve_seen_queries`, whose
+    /// `SeenRun::found` is [`NOT_COMPARED`]). The callers add the run's conditions
+    /// (`-query_loc`, the taxonomy database's texts of a load).
     pub(crate) fn shows_shown(&self) -> bool {
-        !self.search_reads.reads()
+        matches!(self.finds, WrittenFinds::All | WrittenFinds::WithoutRows)
+            && !self.search_reads.reads()
             && (self.writes_found()
                 || self.writers.iter().all(|writer| match *writer {
                     FoundWriter::Annots | FoundWriter::TaxReport => true,
@@ -543,15 +790,22 @@ impl FoundWriters<'_> {
     /// rows of its letters (`report::row_letters::shown_subject_row`), the Seq-annots and the
     /// archive the Seq-align id, BLAST XML, XML2 and JSON (outfmt 5, 13 to 16, line RG item
     /// X7-2c) the query's names, `Hit_len` and the rows (`blast_xml::SubjectNameCache::hit`), in
-    /// a program whose rows read the found query's letters ([`rows_read_found`]). The pairwise
-    /// and query-anchored reports (X7-3) and SAM keep LOSAT's refusal.
+    /// a program whose rows read the found query's letters ([`rows_read_found`]), and SAM
+    /// (BLASTN's) the query's length and letters and the SAM id that `GetAccVer` gives from the
+    /// Seq-align id and the query's ids (`ParsedSubject::sam_id_found_as`). The pairwise and
+    /// query-anchored reports (X7-3) keep LOSAT's refusal. The rows of TBLASTX's tables, which
+    /// NCBI ends where an HSP straddles the found query's end, are checked apart
+    /// ([`first_rows_throw`]). Never where the program writes no find
+    /// ([`WrittenFinds::Refused`]).
     pub(crate) fn writes_found(&self) -> bool {
-        rows_read_found(self.program)
+        matches!(self.finds, WrittenFinds::All | WrittenFinds::GeneratedOnly)
+            && rows_read_found(self.program)
             && self.writers.iter().all(|writer| {
                 matches!(
                     writer,
                     FoundWriter::Annots
                         | FoundWriter::TaxReport
+                        | FoundWriter::Sam { .. }
                         | FoundWriter::Table(_)
                         | FoundWriter::Structured
                 )
@@ -786,7 +1040,7 @@ fn found_fields(
 ///   from the found Bioseq; in TBLASTN `qseq`, which translates the protein query Bioseq and
 ///   throws) keep LOSAT's refusal. `qseq` alone in BLASTP, BLASTN and (except when a plus-strand
 ///   subject HSP straddles the found query Bioseq's length with a clipped length not divisible by
-///   3, [`tblastx_qseq_throws`]) TBLASTX reads the real query's letters; `sframe` and `frames` in
+///   3, [`tblastx_rows_throw`]) TBLASTX reads the real query's letters; `sframe` and `frames` in
 ///   TBLASTX and TBLASTN compute the frame from `FoundBioseq::length`.
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-1085
@@ -830,7 +1084,7 @@ pub(crate) fn tabular_shows(
 /// `tests/non_utf8_names` R3_7 and R7; a found query shorter than the HSP's end reads gaps there,
 /// TBLASTX `0.000`, probe `x71/fix2/ev2` `tx.tail.f6`), TBLASTX's `qseq` where an HSP straddles
 /// the found query's end (`found().unstraddled`; it translates the found Bioseq and can throw,
-/// `tblastx_qseq_throws`), and the sequence's taxid where it has
+/// `tblastx_rows_throw`), and the sequence's taxid where it has
 /// one (`shows.taxid`; a query has none: `N/A`), with a taxonomy database (`taxdb`) also its
 /// names; in BLASTX and RPSTBLASTN, whose found query is nucleotide, every row that enters the
 /// alignment block ends the run with an exception of the Seq-align's conversion. The organism
@@ -885,7 +1139,7 @@ pub(crate) struct FoundMatch {
     /// read the letters of the alignment's subject row; SAM's SEQ; psiblast's PSSM).
     pub aligned: bool,
     /// No HSP's subject range straddles the record's end (TBLASTX's `qseq`, which throws only
-    /// where one does, `tblastx_qseq_throws`; a range wholly past the end translates nothing).
+    /// where one does, `tblastx_rows_throw`; a range wholly past the end translates nothing).
     pub unstraddled: bool,
 }
 
@@ -959,10 +1213,10 @@ pub(crate) fn compare_found_length(
 pub(crate) fn found_letters(db: &crate::seqdb::SeqDb, ordinal: u32) -> Option<Vec<u8>> {
     match db.seqtype() {
         crate::seqdb::SeqType::Protein => db
-            .read_sequence(ordinal)
+            .x_read_sequence_pooled(ordinal)
             .ok()
             .map(|block| crate::sequence::stdaa_letters::protein_fasta_letters(block.protein(0))),
-        crate::seqdb::SeqType::Nucleotide => db.nucleotide_iupac(ordinal).ok(),
+        crate::seqdb::SeqType::Nucleotide => db.loader_iupac(ordinal).ok(),
     }
 }
 
@@ -996,7 +1250,7 @@ pub(crate) fn compare_found_letters(
 /// The query record of `records` (a batch's input records, read without `-parse_deflines`) that
 /// NCBI's scope finds by the Seq-align id of the reported sequence `subject`: the record whose
 /// local id (`Query_N`) is that local string id, as the scope compares local ids, without case
-/// (`query_batch::GeneratedQueries::finds`).
+/// (`query_batch::GeneratedQueries::found`).
 pub(crate) fn found_record<'r>(
     subject: &ParsedSubject,
     records: &'r [crate::record::FastaRecord],
@@ -1106,14 +1360,17 @@ fn no_record(_: usize) -> Option<QueryRecordRef<'static>> {
 /// The one check of line RG item X7 (decision XT-X7-1b) of the reported database sequence
 /// `subject` (`oid` its OID, `ordinal` its ordinal id) of the run's searched query `query`, against
 /// the queries that NCBI's scope holds for the query's batch (`queries`):
-/// - `-parse_deflines` (`BatchQueries::Shown`): `common::database::refuse_id_of_a_query`, unless
+/// - `-parse_deflines` (`BatchQueries::Shown`): `common::database::refuse_id_of_a_query` (the
+///   scope's one lookup, `QueryIndex::found`), unless
 ///   the scope finds a query of its batch for it by its own Seq-align id and the run's reports
 ///   show NCBI's bytes for such a sequence (`run.shows`, `SeenRun`): that query is then noted in
-///   `seen` ([`FoundShown::note`]) and the reports take its Bioseq for the sequence. LOSAT
+///   `seen` ([`FoundShown::note_found`]) and the reports take its Bioseq for the sequence. LOSAT
 ///   keeps its refusal where the run loads the sequence (`SeenRun::loads_found`) and its load
 ///   posts the warning of a UTF8String header (`ParsedSubject::scope_utf8_read`: NCBI loads
 ///   nothing of a sequence that its scope finds as a query), where the id matches a query
-///   weakly, and where the holder is not one searched query of the scope that the caller has,
+///   weakly or is a name-only text id and NCBI's exact rule of the pair does not surely take
+///   that query (`relation::weak_match_holds`), and where the holder is not one searched query
+///   of the scope that the caller has,
 ///   or LOSAT does not write its tabular ids ([`NotNoted`]).
 /// - A generated id (`BatchQueries::Generated`), for the HSPs `hsps` of the sequence: noted in
 ///   `seen` ([`FoundShown::note_generated`]: no holder is written for it); LOSAT's
@@ -1205,16 +1462,21 @@ pub(crate) fn check(
             };
         }
     };
-    let scope = scopes.of_query(query);
     let keys = subject.reported_keys();
+    // One lookup of the scope per reported sequence: the note and the refusal read the same find
+    // (`common::database::refuse_id_of_a_query`).
+    let Some(found) = scopes.of_query(query).found(keys) else {
+        return Ok(());
+    };
     if run.shows
-        && scope.found(keys).is_some()
+        && !matches!(found, crate::seqid::relation::Found::Several { .. })
         && (!run.loads_found || subject.scope_utf8_read().is_none())
         && seen
-            .note(
+            .note_found(
                 query,
                 ordinal,
-                keys,
+                (keys, subject.alignment_id()),
+                Some(found.weak()),
                 scopes.span_of(query),
                 run.known.clone(),
                 run.record,
@@ -1224,32 +1486,161 @@ pub(crate) fn check(
     {
         return Ok(());
     }
-    crate::algorithm::common::database::refuse_id_of_a_query(subject, oid, scope, program)
+    crate::algorithm::common::database::refuse_id_of_a_query(subject, oid, Some(found), program)
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:513
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:903-916
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2160-2173
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1494-1507
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:230-330
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:586-594
+/// The other side of a database sequence with the id of a query (module docs): the XML2 and JSON
+/// reports (outfmt 13 to 16) of psiblast's and deltablast's FASTA queries against a database are
+/// made after NCBI's loop has dropped each query from its scope
+/// (`blast_xml2::Xml2Run::query_dropped`), with the queries of the batch whose result makes the
+/// report in it (`scope`; `None` where the epilog makes it). A lookup of the query's Seq-id
+/// (`query_id`, the Seq-id of its Seq-loc: the generated `lcl|Query_N` or the best of the ids that
+/// `-parse_deflines` read) finds a query of that scope by it or weakly (`QueryFinds::found` of
+/// `ReportedKeys::of`: own keys and `weak_keys`, as NCBI's `GetMatchingHandles` with
+/// `eAllowWeakMatch`),
+/// else reaches the BLAST database data loaders (`databases`, in the scope's order), each of which
+/// serves the database sequence that its database's lookup gives (`ScopeDatabase::lookup`,
+/// `SeqidLookup::seqid_to_oid`): deltablast's `-show_domain_hits` puts the domain database's
+/// loader ahead of `-db`'s (probes `x.q2.nd0.15` and `x.qpd.16` of the second review of line PS
+/// item PS15b-6). NCBI's report shows the found sequence's id, title and letters for the query,
+/// and the report of the query before shows its hit with that id as this query (NCBI BLAST+
+/// 2.17.0, probes `x.ps.qid`, `x.ps.q2n`, `x.pd.nohitE` of line PS item PS15b-4; a query of a
+/// later batch with the id: `C.dup.it1.15` and `C2.gap.it1.15` of the review of item PS15b-6; a
+/// weak match in a later batch such as `gb|AB000001|` finding `gb|AB000001.1|` or
+/// `ref|AB000001.1|`, or `sp||NAMEC_HUMAN` <-> `sp|P01003.1|NAMEC_HUMAN`: probes of PR #1875 R2).
+/// LOSAT refuses such a query (`Err` with the refusal); a query that neither lookup finds is `Ok`.
+///
+/// Where the list puts version 5 databases with and without the accession table side by side,
+/// NCBI's lookup of a text id throws (`DB contains no accession info.`) and the report's `catch`
+/// writes the query by its Seq-loc id, as for a query that the lookup does not find (probes
+/// `m.a.nohit`, `m.c.nohit` and the `d.mh` cases of line PS item PS15b-4, whose prefetch stops
+/// the run first, line DBID's `common::database::batch_prefetch`), but the data loader gives a
+/// sequence that the run has loaded for any id that it holds (`common::database` at
+/// `stop_lookup_unsure`). So such a query is `Ok` where no sequence of the databases with the
+/// table holds its id (`ScopeDatabase::indexed`, the lookup in those files,
+/// `SeqidLookup::in_indexed_files`), and refused where one does. LOSAT also refuses a query whose
+/// lookup fails otherwise, or whose database's lookup files do not open (`lookup` `None`). Where
+/// the domain database's lookup throws (a domain database of one volume without the accession
+/// table) and its files with the table do not hold the id, LOSAT asks `-db` next and refuses a
+/// query that `-db` holds: an over-refusal, as NCBI's lookup stops at that throw (the object
+/// manager catches only `CBlobStateException` there, scope_impl.cpp:2160-2173, the BLAST database
+/// loader catches nothing, bdbloader.cpp:230-330) and the formatter's catch writes the query as
+/// one not found (blastxml2_format.cpp:586-594); no row reaches that state. The callers ask for
+/// every searched FASTA query of a run that writes those reports (`blast_xml2::queries_dropped`)
+/// before its search.
+pub(crate) fn refuse_found_dropped_query(
+    query_id: &crate::seqid::ParsedSeqId,
+    scope: Option<crate::seqid::relation::QueryFinds<'_>>,
+    databases: &[ScopeDatabase<'_, '_>],
+    program: &str,
+) -> anyhow::Result<()> {
+    let mut id = Vec::new();
+    crate::seqid::label::fasta(query_id, &mut id);
+    let id = String::from_utf8_lossy(&id);
+    // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1494-1507
+    // Own keys and weak keys (`ReportedKeys::of`), as NCBI's scope matches the dropped query's
+    // Seq-id against the batch in scope (`GetMatchingHandles` with `eAllowWeakMatch`, e.g. an
+    // unversioned accession finding a versioned one or a Swiss-Prot name matching an accession
+    // with that name).
+    let keys = crate::seqid::relation::ReportedKeys::of(query_id, None);
+    if scope.is_some_and(|scope| scope.found(&keys).is_some()) {
+        anyhow::bail!(
+            "the query {id} has a Seq-id that NCBI BLAST+'s scope matches with a query read in a \
+             later batch: NCBI BLAST+ makes the XML2 and JSON reports (outfmt 13 to 16) of \
+             psiblast's and deltablast's FASTA queries against a database after it drops the \
+             query from its scope, with that batch's queries in it, and shows the later query for \
+             this one; this is not supported by LOSAT's {program}"
+        );
+    }
+    for database in databases {
+        let sequence = database.sequence;
+        let fails = || format!("a {sequence} (the lookup of the id fails)");
+        let found = match database.lookup.map(|lookup| lookup.seqid_to_oid(query_id)) {
+            Some(Ok(None)) => continue,
+            Some(Ok(Some(oid))) => format!("the {sequence} {oid}"),
+            Some(Err(error))
+                if error.ncbi_message().as_deref()
+                    == Some(crate::seqdb::tax_files::NO_ACCESSION_INFO.as_bytes()) =>
+            {
+                match database
+                    .indexed
+                    .map(|indexed| indexed.seqid_to_oids(query_id, true))
+                {
+                    Some(Ok(oids)) => match oids.first() {
+                        None => continue,
+                        Some(oid) => format!(
+                            "the {sequence} {oid} (NCBI BLAST+'s lookup of the id fails on a database \
+                             without the accession table, but gives that sequence once the run \
+                             has loaded it)"
+                        ),
+                    },
+                    Some(Err(_)) | None => fails(),
+                }
+            }
+            Some(Err(_)) | None => fails(),
+        };
+        anyhow::bail!(
+            "the query {id} has the Seq-id of {found}: NCBI BLAST+ makes the XML2 and JSON \
+             reports (outfmt 13 to 16) of psiblast's and deltablast's FASTA queries against a \
+             database after it drops the query from its scope, and shows that database sequence \
+             for the query; this is not supported by LOSAT's {program}"
+        )
+    }
+    Ok(())
+}
+
+/// A BLAST database whose data loader NCBI's scope asks for a dropped query's Seq-id
+/// ([`refuse_found_dropped_query`]): the lookup of its ids (`lookup`, `None` where its lookup files
+/// do not open), that lookup in its files with the accession table (`indexed`), and the words that
+/// name its sequences in the refusal (`sequence`: [`DATABASE_SEQUENCE`] for `-db`).
+pub(crate) struct ScopeDatabase<'l, 'd> {
+    pub(crate) sequence: &'static str,
+    pub(crate) lookup: Option<&'l crate::seqdb::lookup::SeqidLookup<'d>>,
+    pub(crate) indexed: Option<&'l crate::seqdb::lookup::SeqidLookup<'d>>,
+}
+
+/// [`ScopeDatabase::sequence`] of `-db`.
+pub(crate) const DATABASE_SEQUENCE: &str = "database sequence";
+
+/// [`ScopeDatabase::sequence`] of deltablast's domain database (`-show_domain_hits`).
+pub(crate) const DOMAIN_DATABASE_SEQUENCE: &str = "domain database (-rpsdb) sequence";
+
 /// Whether the scope of a batch's queries finds a query for the reported database sequence
-/// `subject` by a generated id (`generated`, `query_batch::GeneratedQueries::finds`), noted in
+/// `subject` by a generated id (`generated`, `query_batch::GeneratedQueries::found`), noted in
 /// `seen` for the run's searched query `query` and the sequence's ordinal id `ordinal` where it
-/// does ([`FoundShown::note_generated`]: the scope answers the id with that query, never with
-/// another sequence's Bioseq, `common::database::ShownHolders::shown`): the first step of `check`,
-/// which BLASTP also takes before it decides the holders of its reported subjects
-/// (`blast_engine::report_prep::note_generated_ids`).
+/// does and NCBI's scope at the batch's prefetch holds that query
+/// (`GeneratedQueries::held_at_prefetch`: not a later batch's of outfmt 5, which the prefetch
+/// looks up and loads, `common::database::PrefetchQueries::finds`) ([`FoundShown::note_generated`]:
+/// the scope answers the id with that query, never with another sequence's Bioseq,
+/// `common::database::ShownHolders::shown`): the first step of `check`, which BLASTP also takes
+/// before it decides the holders of its reported subjects
+/// (`blast_engine::report_prep::note_generated_ids`). Every find counts for the refusal (outfmt 5
+/// refuses each: `XML_EFFECT`).
 pub(crate) fn note_generated_find(
     seen: &mut FoundShown,
     subject: &ParsedSubject,
     (query, ordinal): (usize, u32),
     generated: &crate::blastinput::query_batch::GeneratedQueries<'_>,
 ) -> bool {
-    let found = generated.finds(subject);
-    if found {
-        let record = generated.found_record(subject);
+    let Some(found) = generated.found(subject) else {
+        return false;
+    };
+    if generated.held_at_prefetch(subject) {
+        let record = generated.found_record(found);
         seen.note_generated(
             (query, ordinal),
             record.map(|(record, _)| record),
             record.is_some_and(|(_, protein)| protein),
         );
     }
-    found
+    true
 }
 
 /// What the refusals of a sequence found by a generated id call that id: the local id that LOSAT
@@ -1262,8 +1653,9 @@ pub(crate) const GENERATED_QUERY_ID: &str = "the id of a query (generated, or th
 /// `check`'s refusal of a sequence found by a generated id whose only difference is psiblast's
 /// next PSSM, or the one it saves ([`SEARCH_EFFECT`]): NCBI makes that PSSM after the report of
 /// the round, so the caller writes the round's report first and gives the refusal where the
-/// PSSM is made (the round's outcome, `rounds::RoundOutcome::next`), or none where the round
-/// makes no PSSM (review 2 of line RG item X7-1, S4).
+/// PSSM is made (the round's outcome, `rounds::RoundOutcome::next`; the PSSM that one round of
+/// `-save_pssm_after_last_round` saves, after its query's report, `psiblast::pssm::PssmStop`,
+/// line RG item X7-1r), or none where the round makes no PSSM (review 2 of line RG item X7-1, S4).
 #[derive(Debug)]
 pub(crate) struct AfterRoundReport(pub(crate) anyhow::Error);
 

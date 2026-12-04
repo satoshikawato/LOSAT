@@ -387,6 +387,26 @@ pub struct RecordNames<'a> {
     pub bioseq_ids: Option<&'a believed::BelievedIds>,
 }
 
+/// A record whose names are a `RecordNames`: the shared reader's (`FastaRecord`) and BLASTX's
+/// (`algorithm::blastx::input::FastaRecord`), for code that reads the names of either. No NCBI
+/// counterpart: LOSAT has two record types (as `report::archive::requests::RequestRecord`).
+pub(crate) trait NamedRecord {
+    /// The record's names (the types' own `names`).
+    fn names(&self) -> RecordNames<'_>;
+}
+
+impl NamedRecord for FastaRecord {
+    fn names(&self) -> RecordNames<'_> {
+        FastaRecord::names(self)
+    }
+}
+
+impl NamedRecord for crate::algorithm::blastx::input::FastaRecord {
+    fn names(&self) -> RecordNames<'_> {
+        crate::algorithm::blastx::input::FastaRecord::names(self)
+    }
+}
+
 impl<'a> RecordNames<'a> {
     /// What `Query=` and `# Query:` show: the title, and with `-parse_deflines` the id before it
     /// (`local_id`, `BelievedIds::bare_id`).
@@ -693,6 +713,19 @@ impl<R: Read> FastaInputSource<R> {
     /// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:370-374
     pub fn end(&mut self) -> bool {
         self.reader.lines.at_eof()
+    }
+
+    /// Whether the input's stream has seen its end (NCBI's `eofbit`), without a read: its next
+    /// read reads nothing.
+    pub(crate) fn input_ended(&self) -> bool {
+        self.reader.lines.stream_ended()
+    }
+
+    /// The input's stream went bad (`cin`, whose tie's flush failed in the sentry of its read):
+    /// it reads nothing more; a line already read and put back is still read
+    /// (`LineReader::end_stream`).
+    pub(crate) fn end_input(&mut self) {
+        self.reader.lines.end_stream();
     }
 
     /// The input this source reads, given back: the bytes its stream buffered are dropped, so the

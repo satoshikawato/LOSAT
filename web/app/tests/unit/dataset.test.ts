@@ -17,8 +17,7 @@ const record = (index: number, id: string): DatasetRecord => ({
   sequence_offset: index * 10 + 3,
   end_offset: index * 10 + 10,
   length: 6,
-  residue_counts: { A: 6 },
-  sha256: `hash-${id}`,
+  kind: 'nucleotide',
 });
 
 describe('dataset revisions', () => {

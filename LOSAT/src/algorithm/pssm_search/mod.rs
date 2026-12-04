@@ -41,6 +41,42 @@ pub(crate) struct PssmStats {
     pub(crate) h: Option<f64>,
 }
 
+/// The letters of a PSSM search's query Bioseq that NCBI's reports read where they are not the
+/// query record's (`PsiSearch::bioseq_letters`), by where they come from. The reports read the
+/// letters alike (`Deref`); the rule of the finds a call writes reads the source
+/// (`blastp::blast_engine`'s `written_finds`: a lower-case PSSM query's finds are refused,
+/// decision XT-X7-2b-17; a deltablast range's are not, XT-X7-2b-20).
+#[derive(Debug, Clone)]
+pub(crate) enum BioseqLetters {
+    /// A PSSM query (`-in_pssm`, `-in_msa`) of iupacaa letters with one in lower case, as they are: the
+    /// search reads each as its capital (the record's letter), and the reports show and compare
+    /// it as it is (`in_pssm::query_residues`, `report::row_letters::QueryLetters`).
+    LowerCasePssm(std::sync::Arc<[u8]>),
+    /// deltablast's query of a `-query_loc` range: the letters of the query's Bioseq in NCBI's
+    /// scope, the record's in upper case (as NCBI's reader keeps them), which the reports read at
+    /// the range's coordinates (`blast_engine::psi_round::pssm_round_args`).
+    QueryLocRecord(std::sync::Arc<[u8]>),
+}
+
+impl BioseqLetters {
+    /// The letters, shared.
+    pub(crate) fn shared(&self) -> std::sync::Arc<[u8]> {
+        match self {
+            Self::LowerCasePssm(letters) | Self::QueryLocRecord(letters) => letters.clone(),
+        }
+    }
+}
+
+impl std::ops::Deref for BioseqLetters {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        match self {
+            Self::LowerCasePssm(letters) | Self::QueryLocRecord(letters) => letters,
+        }
+    }
+}
+
 /// A query given as a PSSM (psiblast `-in_pssm`): its rows, the statistical values of its file,
 /// the query record made from its Bioseq, and NCBI's errors of the PSSM before its search
 /// (`stop_before_search`: the check of the PSSM, the PSSM engine's scores), which NCBI raises after
@@ -55,12 +91,11 @@ pub struct PsiSearch {
     /// The query record as the reports show it without `-parse_deflines` (`query_record`).
     pub(crate) query: FastaRecord,
     /// The letters of the query's Bioseq as NCBI's reports read them where they are not the
-    /// record's (`query`): a PSSM query (`-in_pssm`) of iupacaa letters with one in lower case,
-    /// which the search reads as its capital (the record's letter) and the reports show and
-    /// compare as it is (`in_pssm::query_residues`, `report::row_letters::QueryLetters`). `None`
-    /// otherwise. The query source is fixed for the run: a PSSM query's later rounds keep it
-    /// (`blast_engine::psi_round`); a FASTA query's rounds have none.
-    pub(crate) bioseq_letters: Option<std::sync::Arc<[u8]>>,
+    /// record's (`query`), by their source ([`BioseqLetters`]): a PSSM query (`-in_pssm`) of
+    /// iupacaa letters with one in lower case, or deltablast's query of a `-query_loc` range.
+    /// `None` otherwise. The query source is fixed for the run: a PSSM query's later rounds keep
+    /// it (`blast_engine::psi_round`); a FASTA query's rounds have none but deltablast's range.
+    pub(crate) bioseq_letters: Option<BioseqLetters>,
     /// The Seq-ids of the PSSM's query Bioseq of `-in_pssm` (at least one), the one owner of them:
     /// the first is the id of the query's Seq-loc (psiblast_app.cpp:540, `GetFirstId()`), which
     /// its Seq-aligns, the later rounds' PSSMs and the warnings take; the reports show them as
@@ -413,13 +448,20 @@ impl PsiSearch {
     /// query's offsets, 0 to the range's length, so the range's first letter meets the record's
     /// first row (NCBI 2.17.0 `-query_loc 20-300 -num_iterations 3`: round 2 aligns rows 19-190,
     /// round 1's alignment, as the record's letters 39-210 at 4.494 % identities; series Q, Q4a).
-    /// No row past the range is read: the kernels, the lookup table of the query's offsets and
-    /// the position-based composition-based statistics index the PSSM by the query's offset in
-    /// its range (`pssm_search::rows`), and the Karlin values are the PSSM's own (NCBI's debug
-    /// build asserts that the PSSM has the query's length in the redo, blast_kappa.c:3066; the
-    /// release build, the reference, does not). Without `-query_loc` the query is the record and
-    /// every row is read. `PsiBlastSetupScoreBlock`'s warnings look at every row
-    /// (`setup_messages`, made by the caller from the engine's PSSM).
+    /// The kernels, the lookup table of the query's offsets and the position-based
+    /// composition-based statistics index the PSSM by the query's offset in its range
+    /// (`pssm_search::rows`), and the Karlin values are the PSSM's own (NCBI's debug build
+    /// asserts that the PSSM has the query's length in the redo, blast_kappa.c:3066; the release
+    /// build, the reference, does not). NCBI's matrix still has a row for every letter of the
+    /// record (`PsiBlastSetupScoreBlock`, psiblast_aux_priv.cpp:130-144), and the search keeps
+    /// them all (`QueryPssm::of_range`): the gapped start's window of a one-hit HSP of negative
+    /// length reads the rows after the range's (`gapalign::pssm_gapped_start`), and an alignment
+    /// from a start it puts past the range reads them to its left. The redo scales only the
+    /// range's rows (its matrix has `queryInfo->max_length` rows, blast_kappa.c:2459-2461) in its
+    /// copy of the score block's matrix, which keeps the record's rows after them unscaled
+    /// (blast_kappa.c:2808-2825); the frequency ratios are the range's. Without `-query_loc` the
+    /// query is the record and the rows are the query's. `PsiBlastSetupScoreBlock`'s warnings
+    /// look at every row (`setup_messages`, made by the caller from the engine's PSSM).
     ///
     /// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:303-310
     /// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:157-161 (`s_GetQueryBioseq`)
@@ -436,9 +478,7 @@ impl PsiSearch {
         let stat = |value: f64| (value != 0.0).then_some(value);
         let read = query.seq().len();
         Self {
-            pssm: rows::QueryPssm {
-                rows: pssm.scores[..read].to_vec(),
-            },
+            pssm: rows::QueryPssm::of_range(pssm.scores.clone(), read),
             freq_ratios: pssm
                 .diagnostics
                 .frequency_ratios

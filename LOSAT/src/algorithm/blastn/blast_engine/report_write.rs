@@ -17,8 +17,10 @@ use crate::algorithm::blastn::pairwise::shown_query_masks;
 use crate::algorithm::blastn::sam;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::query_batch::NO_DATA_MESSAGE;
+use crate::report::blast_xml::StructuredXml;
 use crate::report::pairwise::PairwiseHit;
 use crate::report::record::{QueryNames, SubjectNames};
+use crate::report::sam::SamFinds;
 use anyhow::Result;
 use std::sync::Arc;
 
@@ -96,12 +98,12 @@ pub(super) fn refuse_anchored_reports(
                     )
                 });
                 crate::algorithm::common::database::refuse_display_ids_of_queries(
-                    hit_lists.len(),
+                    0..hit_lists.len(),
                     reported_ranks,
                     |q_idx| described(*view, q_idx),
-                    report.database_parsed,
+                    (report.database_parsed, &[]),
                     |rank| oids.oid(ordinals[rank as usize]),
-                    |q_idx| batches.of_query(q_idx),
+                    |q_idx| crate::seqid::relation::QueryFinds::Index(batches.of_query(q_idx)),
                     batches.generated(),
                     report.app.name(),
                 )?;
@@ -279,10 +281,17 @@ pub(super) fn write_sam(
                 report.queries_before,
                 subject_names_of(report),
                 report.ranges.subjects.placements,
-                &sam::SubjectLengths {
-                    searched: &|rank| lengths[rank],
-                    whole: &|rank| lengths[rank],
-                },
+                (
+                    &sam::SubjectLengths {
+                        searched: &|rank| lengths[rank],
+                        whole: &|rank| lengths[rank],
+                    },
+                    // The query Bioseqs that the scopes find for the reported sequences (line
+                    // RG item X7-2b).
+                    SamFinds {
+                        of: &|q_idx, rank| report.database_seen.of(q_idx, ordinals[rank]),
+                    },
+                ),
                 &mut sam::BlastnSamLetters {
                     queries: report.query_records,
                     subjects: sam::SubjectSource::Database(&letters_of),
@@ -304,16 +313,19 @@ pub(super) fn write_sam(
                 report.queries_before,
                 SubjectNames::Records(report.subjects.records()),
                 report.ranges.subjects.placements,
-                &sam::SubjectLengths {
-                    searched: &|s_idx| report.subjects.len(s_idx),
-                    whole: &|s_idx| {
-                        report
-                            .ranges
-                            .subjects
-                            .placements
-                            .length(s_idx, report.subjects.len(s_idx))
+                (
+                    &sam::SubjectLengths {
+                        searched: &|s_idx| report.subjects.len(s_idx),
+                        whole: &|s_idx| {
+                            report
+                                .ranges
+                                .subjects
+                                .placements
+                                .length(s_idx, report.subjects.len(s_idx))
+                        },
                     },
-                },
+                    SamFinds { of: &|_, _| None },
+                ),
                 &mut sam::BlastnSamLetters {
                     queries: report.query_records,
                     subjects: sam::SubjectSource::Records(whole_records),
@@ -398,17 +410,8 @@ pub(super) fn write_structured_xml(
             messages
         })
         .collect();
-    let version = format!("BLASTN {}", crate::wording::REPORT_VERSION);
-    let repeat_filter = report
-        .repeat_filter
-        .map(crate::utils::os_bytes::os_str_bytes);
-    let filter = crate::report::blast_xml::filter::filter_string(
-        report.dust,
-        None,
-        repeat_filter.as_deref(),
-        report.window_masker,
-        report.soft_masking,
-    );
+    static VERSION: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let version = VERSION.get_or_init(|| format!("BLASTN {}", crate::wording::REPORT_VERSION));
     let subject_records = report.subjects.records();
     let database_length = |rank: usize| report.subjects.len(rank);
     let record_length = |s_idx: usize| {
@@ -485,11 +488,32 @@ pub(super) fn write_structured_xml(
             protein: false,
         },
     };
+    // EXPERIMENT (LOSAT_X_RPTSTREAM): a batch's call takes up what the calls before it handed on
+    // (`x_rpt_stream::XmlCarry`: an XML2 or JSON document's state, the sizes of the writer's
+    // buffers, a subject set's names made so far, the run's values made once: `XmlRunValues`)
+    // and hands it on when it returns (an error ends the run). The off path's one call starts
+    // from nothing.
+    let mut carried = report
+        .xml_carry
+        .map(|carry| std::mem::take(&mut *carry.lock().expect("the carry")))
+        .unwrap_or_default();
+    let filter: &[u8] = carried.run.filter.get_or_insert_with(|| {
+        let repeat_filter = report
+            .repeat_filter
+            .map(crate::utils::os_bytes::os_str_bytes);
+        crate::report::blast_xml::filter::filter_string(
+            report.dust,
+            None,
+            repeat_filter.as_deref(),
+            report.window_masker,
+            report.soft_masking,
+        )
+    });
     let xml = crate::algorithm::blastn::blast_xml::BlastnXml {
         run: crate::report::blast_xml::XmlRun {
             program: "blastn",
             app: report.app.ncbi_name(),
-            version: &version,
+            version,
             reference: if report.megablast {
                 crate::report::blast_xml::REFERENCE_MEGABLAST
             } else {
@@ -501,14 +525,17 @@ pub(super) fn write_structured_xml(
             gap_open: report.gap_open,
             gap_extend: report.gap_extend,
             reward_penalty: Some((report.reward, report.penalty)),
-            filter: &filter,
+            filter,
+            pattern: None,
             db_num: report.database.map_or(0, |database| database.num_sequences),
             db_len: report.database.map_or(0, |database| database.total_letters),
             db_len_overflow: report
                 .database
                 .is_some_and(|database| database.total_letters_overflow),
+            db_lines: report
+                .database
+                .map_or(&[], |database| database.reopen_cerr.as_slice()),
             positives: None,
-            mask_char: b'N',
         },
         queries: report.queries,
         query_records: report.query_records,
@@ -522,18 +549,29 @@ pub(super) fn write_structured_xml(
         letters: report.subjects,
         ungapped: report.ungapped,
         epilog: report.epilog,
+        stops: report.stops,
         only_xml2: xml_only_xml2,
         query_scopes: report.query_scopes,
         app: report.app,
     };
+    let mut names = crate::report::blast_xml::SubjectNameCache::resume(
+        &xml.subjects,
+        std::mem::take(&mut carried.names),
+    );
     match xml2_kind {
-        None => crate::algorithm::blastn::blast_xml::write_blastn_xml(
-            &xml,
-            &mut crate::report::blast_xml::BlastXmlWriter::new(report.queries_before),
-            hit_lists,
-            writer,
-            format_warnings,
-        )?,
+        None => {
+            let mut document = crate::report::blast_xml::BlastXmlWriter::new(report.queries_before);
+            document.allocate(carried.sizes);
+            crate::algorithm::blastn::blast_xml::write_blastn_xml(
+                &xml,
+                &mut document,
+                &mut names,
+                hit_lists,
+                writer,
+                format_warnings,
+            )?;
+            carried.sizes = document.buffer_sizes();
+        }
         Some(kind) => {
             // The gap costs are written for a gapped search (NCBI reads them from
             // the options when `GetGappedMode()`); `cbs` and the genetic codes
@@ -547,28 +585,59 @@ pub(super) fn write_structured_xml(
                 subject_names: if is_database {
                     None
                 } else {
-                    crate::report::blast_xml2::subject_names(
-                        subject_records.iter().map(FastaRecord::believed),
-                    )
+                    carried
+                        .run
+                        .subject_names
+                        .get_or_insert_with(|| {
+                            crate::report::blast_xml2::subject_names(
+                                subject_records.iter().map(FastaRecord::believed),
+                            )
+                        })
+                        .clone()
                 },
                 gapped: !report.ungapped,
                 cbs: 0,
                 query_gencode: None,
                 db_gencode: None,
                 program_type: None,
+                query_dropped: false,
             };
             let mut document =
                 crate::report::blast_xml2::Xml2Writer::for_run(kind, params, report.out, side_sink);
+            document.allocate(carried.sizes);
+            document
+                .document_mut()
+                .resume(std::mem::take(&mut carried.document));
             crate::algorithm::blastn::blast_xml::write_blastn_xml(
                 &xml,
                 &mut document,
+                &mut names,
                 hit_lists,
                 writer,
                 format_warnings,
             )?;
+            carried.sizes = document.buffer_sizes();
+            carried.document = document.document_mut().take_carry();
         }
     }
+    if let Some(carry) = report.xml_carry {
+        carried.names = names.into_made();
+        *carry.lock().expect("the carry") = carried;
+    }
     Ok(())
+}
+
+/// The values of a run's structured document (outfmt 5, 13 to 16) that depend on the run's options
+/// and subject set alone, which every report call of the run would make again
+/// (`write_structured_xml`): the filter string and a subject set's XML2 / JSON `subjects` strings
+/// (`blast_xml2::subject_names`). The run's first call that needs each makes it, and the calls
+/// hand them on (`x_rpt_stream::XmlCarry`).
+///
+/// No NCBI counterpart: LOSAT's own values of its report calls; no value or byte changes.
+#[derive(Default)]
+pub(super) struct XmlRunValues {
+    filter: Option<Vec<u8>>,
+    subject_names: Option<Option<std::sync::Arc<[String]>>>,
 }
 
 /// The names of the reported subjects as the Seq-align, archive and SAM writers take them: a

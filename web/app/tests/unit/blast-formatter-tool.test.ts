@@ -57,7 +57,26 @@ describe('blast_formatter domain helpers', () => {
 
   it('offers the formats that blast_formatter writes, 0 (its default) first', () => {
     // Each PR that makes blast_formatter write another format adds it to the choices; the e2e test runs each on the engine.
-    expect(BLAST_FORMATTER_OUTFMT_CHOICES.map((choice) => choice.value)).toEqual(['0', '1', '2', '3', '4', '8', '9', '12']);
+    expect(BLAST_FORMATTER_OUTFMT_CHOICES.map((choice) => choice.value)).toEqual([
+      '0',
+      '1',
+      '2',
+      '3',
+      '4',
+      '5',
+      '6',
+      '7',
+      '8',
+      '9',
+      '10',
+      '11',
+      '12',
+      '15',
+      '16',
+      '17',
+      '18',
+      '20',
+    ]);
     expect(BLAST_FORMATTER_DEFAULT_OUTFMT).toBe('0');
   });
 
@@ -74,7 +93,7 @@ describe('BlastFormatterDraft', () => {
   function setup(options: { readonly busy?: boolean } = {}) {
     const fake = new FakeEngine();
     const validateTool = vi.fn((...args: Parameters<ToolEngine['validateTool']>) => fake.validateTool(args[0]));
-    const engine = { describeTool: (tool: string) => fake.describeTool(tool), validateTool };
+    const engine = { describeTool: (tool: string) => fake.describeTool(tool), validateTool, start: (argv: readonly string[]) => fake.start(argv) };
     const queued: ToolRequest[] = [];
     const enqueueToolAll = vi.fn(async (requests: readonly ToolRequest[]): Promise<EnqueueAllResult> => {
       queued.push(...requests);

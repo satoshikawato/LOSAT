@@ -19,7 +19,6 @@ use crate::report::db_subject::{AllTabularIds, HitLoad, ParsedSubject};
 use crate::report::query_bioseq::QueryRecordRef;
 use crate::report::tabular::{DeflineIds, TabularTaxonomy};
 use crate::seqdb::DbSequence;
-use crate::seqid::ParsedSeqId;
 
 /// The Bioseq that the writers read for one reported subject in place of its own (line RG item
 /// X7-2, decision XT-X7-2b: the one carrier of another Bioseq's record): the record as NCBI's
@@ -66,20 +65,23 @@ pub struct FoundQuery {
     /// The letters of the whole record as NCBI's scope holds its Bioseq (residues in upper case,
     /// a FASTA reader's mask lifted), which the rows of a reported pair read in the sequence's
     /// place (line RG item X7-2b, decision XT-X7-2c; empty where the caller has none: a row then
-    /// shows the gap character, `row_letters::shown_subject_letter`).
-    // The programs' rows read them from the next commits of X7-2b (BLASTP) and X7-2c on.
-    #[allow(dead_code)]
-    letters: Arc<[u8]>,
+    /// shows the gap character, `row_letters::shown_subject_letter`). The callers give them where
+    /// a report reads them (BLASTN: `BlastnOutputFormat::reads_letters`); empty letters allocate
+    /// nothing, so a run whose reports read none keeps no allocation per found query (X7-2b P4-2:
+    /// one per found query cost every later allocation of a found-heavy run).
+    letters: Box<[u8]>,
 }
 
 impl FoundBioseq {
-    /// The Bioseq of the query record `record` (a protein query where `protein`), or `None` where
-    /// LOSAT does not write the record's tabular ids as NCBI (`ParsedSubject::tabular_ids`,
-    /// `all_tabular_ids`), which the caller refuses.
+    /// The Bioseq of the query record `record` read with `-parse_deflines` (a protein query where
+    /// `protein`), or `None` where LOSAT does not write the record's tabular ids as NCBI
+    /// (`ParsedSubject::tabular_ids`, `all_tabular_ids`), which the caller refuses; `None` also
+    /// for a record without its ids (`record.believed`), which no Seq-align id finds by them
+    /// (`FoundShown::note` indexes a span's queries by those ids): the Bioseq of a query found
+    /// by its generated id is [`FoundBioseq::of_generated`]'s, its one maker (X7-2b P4-2: a
+    /// second maker here cost a copy of every Bioseq made).
     pub(crate) fn of_query(record: QueryRecordRef<'_>, protein: bool) -> Option<Self> {
-        let Some(believed) = record.believed else {
-            return Some(Self::of_generated(record, protein));
-        };
+        let believed = record.believed?;
         let subject = ParsedSubject::of_record(believed, record.title);
         let tabular = subject.tabular_ids(protein).ok()??;
         let AllTabularIds { ids, failed } = subject.all_tabular_ids(protein).ok()?;
@@ -178,30 +180,30 @@ impl FoundBioseq {
 
     /// The letters of the whole record as the rows read them in the sequence's place (upper
     /// case; [`crate::report::row_letters::shown_subject_row`] past their end).
-    #[allow(dead_code)]
-    pub fn letters(&self) -> &Arc<[u8]> {
+    pub fn letters(&self) -> &[u8] {
         &self.source.letters
     }
 }
 
 /// The letters of a query record's Bioseq from the record's letters `letters` as the FASTA reader
 /// keeps them (lower case where a mask covers them): NCBI's reader keeps the mask apart and the
-/// Bioseq holds the residues in upper case (`fasta.cpp:945-949`).
-fn bioseq_letters(letters: &[u8]) -> Arc<[u8]> {
+/// Bioseq holds the residues in upper case (`fasta.cpp:945-949`). One allocation of the letters'
+/// length, none for no letters.
+fn bioseq_letters(letters: &[u8]) -> Box<[u8]> {
     letters.iter().map(u8::to_ascii_uppercase).collect()
 }
 
 impl ShownBioseq {
     /// The Bioseq of the holder whose record is `holder_record` (its own record as the reports
-    /// read it, of sequence `holder`), loaded by its line `line`, for the Seq-align id
-    /// `alignment_id`. `Err` as [`ParsedSubject::shown_by`]'s.
+    /// read it, of sequence `holder`), loaded by its line `line`, for the Seq-align id of the
+    /// subject `subject` (its own record). `Err` as [`ParsedSubject::shown_by`]'s.
     pub fn new(
         holder_record: &ParsedSubject,
         holder: DbSequence,
         line: usize,
-        alignment_id: &ParsedSeqId,
+        subject: &ParsedSubject,
     ) -> Result<Self, String> {
-        let record = ParsedSubject::shown_by(holder_record, line, alignment_id)?;
+        let record = ParsedSubject::shown_by(holder_record, line, subject)?;
         Ok(Self {
             record: Arc::new(record),
             source: holder,

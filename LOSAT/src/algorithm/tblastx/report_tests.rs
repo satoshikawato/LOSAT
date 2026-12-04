@@ -59,6 +59,7 @@ fn rows_keep_the_seqalign_identities_of_their_hsps() {
         &code,
         &placements,
         &placements,
+        Default::default,
         None,
     );
     let counts: Vec<(usize, i64)> = rows
@@ -184,6 +185,7 @@ fn engine_counts_read_the_hard_masked_letters() {
     let subjects = SubjectLetters::Database {
         lengths: &lengths,
         stores: &stores,
+        bioseqs: &[],
     };
     let records = [FastaRecord::new("q", b"q", &query)];
     let mut hsp = hsp(0, 0, 10, 1.0, 0);
@@ -291,6 +293,101 @@ fn displayed_counts_equal_the_counts_of_the_rows() {
 
 // The rows are ASCII letters (uppercase and the lowercase of the masks): the String keeps
 // the row; any other byte gives the text of `from_utf8_lossy`.
+// Line RG item X7-2b (`found_rows_into`): the subject row of a sequence whose Bioseq the scope
+// finds as a query is the translation of that query's letters over the HSP's subject range, as
+// the rows of the sequence's own letters where they are the same; past the found query's end a
+// plus-strand codon shows the gap character and a minus-strand slice reads nothing.
+#[test]
+fn found_rows_translate_the_found_query_letters() {
+    let (query_code, db_code) = (GeneticCode::from_id(1), GeneticCode::from_id(4));
+    let subject: Vec<u8> = (0..120u32)
+        .map(|i| b"ACGTACGTRYNACGT"[(i * 7 + i / 5) as usize % 15])
+        .collect();
+    let query: Vec<u8> = (0..120u32)
+        .map(|i| b"ACGTACGTN"[(i * 11 + i / 4) as usize % 9])
+        .collect();
+    let records = [FastaRecord::new("s", b"s", &subject)];
+    let letters = SubjectLetters::Records(&records);
+    // An HSP of 10 residues at `offset` of `frame`, in the record coordinates of the 120 bases.
+    let placed = |frame: i8, offset: usize| {
+        let mut hsp = hsp(0, 0, 10, 1.0, 0);
+        hsp.subject_frame = frame;
+        hsp.hit.sort_subject_offset = offset;
+        hsp.hit.sort_subject_end = offset + 10;
+        let first = 3 * offset + usize::from(frame.unsigned_abs()) - 1;
+        let (low, high) = if frame > 0 {
+            (first, first + 30)
+        } else {
+            (120 - first - 30, 120 - first)
+        };
+        (hsp.hit.s_start, hsp.hit.s_end) = if frame > 0 {
+            (low + 1, high)
+        } else {
+            (high, low + 1)
+        };
+        hsp
+    };
+    let mut window = Vec::new();
+    let (mut rows, mut found) = ((Vec::new(), Vec::new()), (Vec::new(), Vec::new()));
+    for frame in [1i8, 2, 3, -1, -2, -3] {
+        for offset in [0, 13, 29] {
+            let hsp = placed(frame, offset);
+            letters.rows_into(
+                &hsp,
+                &query,
+                &query_code,
+                &db_code,
+                &mut window,
+                &mut rows.0,
+                &mut rows.1,
+            );
+            found_rows_into(
+                &hsp,
+                &query,
+                &subject,
+                &query_code,
+                &db_code,
+                &mut found.0,
+                &mut found.1,
+            );
+            assert_eq!(found, rows, "frame {frame} offset {offset}");
+        }
+    }
+    // A found query of the first 100 bases.
+    let short = &subject[..100];
+    for (frame, offset, kept) in [(1i8, 29, 4), (-1, 0, 0), (-1, 29, 10)] {
+        let hsp = placed(frame, offset);
+        letters.rows_into(
+            &hsp,
+            &query,
+            &query_code,
+            &db_code,
+            &mut window,
+            &mut rows.0,
+            &mut rows.1,
+        );
+        found_rows_into(
+            &hsp,
+            &query,
+            short,
+            &query_code,
+            &db_code,
+            &mut found.0,
+            &mut found.1,
+        );
+        assert_eq!(found.0, rows.0, "frame {frame} offset {offset}");
+        assert_eq!(
+            found.1[..kept],
+            rows.1[..kept],
+            "frame {frame} offset {offset}"
+        );
+        assert!(
+            found.1[kept..].iter().all(|&residue| residue == b'-'),
+            "frame {frame} offset {offset}"
+        );
+    }
+}
+
 #[test]
 fn row_strings_are_the_lossy_text_of_the_rows() {
     for row in [&b"ARNDxyz*-"[..], b"", &[b'A', 0xff, b'C', 0xc3]] {
@@ -324,7 +421,15 @@ fn query_masks_convert_with_ncbis_frame_formulas() {
     // One `HspMasks` for the three rows, as the rows' builders keep one.
     let mut row_masks = crate::report::query_anchored::HspMasks::default();
     let mut plus = b"AAAAAAAAAA".to_vec();
-    assert!(query_row_masks(&mut plus, 1, 0, 29, &masks, &mut row_masks));
+    assert!(query_row_masks(
+        &mut plus,
+        1,
+        0,
+        29,
+        &masks,
+        None,
+        &mut row_masks
+    ));
     assert_eq!(&plus, b"AAaaaAAAAA");
     // Frame -1 residue i covers 0-based nucleotides 27-3i..29-3i: the mask 18-23 covers
     // residues 2 and 3 only.
@@ -335,6 +440,7 @@ fn query_masks_convert_with_ncbis_frame_formulas() {
         0,
         29,
         &masks,
+        None,
         &mut row_masks
     ));
     assert_eq!(&minus, b"AAaaAAAAAA");
@@ -346,6 +452,7 @@ fn query_masks_convert_with_ncbis_frame_formulas() {
         1,
         27,
         &masks,
+        None,
         &mut row_masks
     ));
     assert_eq!(row_masks.row(0), None);
@@ -362,7 +469,7 @@ fn row_masks_keep_the_order_of_the_shown_masks() {
     let mut row = b"AAAAAAAAAA".to_vec();
     let mut row_masks = crate::report::query_anchored::HspMasks::default();
     assert!(
-        query_row_masks(&mut row, -1, 0, 29, &masks, &mut row_masks),
+        query_row_masks(&mut row, -1, 0, 29, &masks, None, &mut row_masks),
         "masks meet the row"
     );
     assert_eq!(row_masks.row(0), Some((&[(2, 3, -1), (6, 7, -1)][..], -1)));
@@ -445,7 +552,7 @@ fn mask_seek_lowercases_the_letters_of_the_full_scan() {
             let mut full = vec![b'A'; ((high - low + 1) / 3) as usize];
             let mut seek = full.clone();
             lowercase_query_row_full_scan(&mut full, frame, low, high, &masks);
-            let met = query_row_masks(&mut seek, frame, low, high, &masks, &mut row_masks);
+            let met = query_row_masks(&mut seek, frame, low, high, &masks, None, &mut row_masks);
             assert_eq!(seek, full, "frame {frame} low {low} high {high}");
             // A lower-case letter has its mask (an empty range meets a row and shows none).
             assert!(met || !full.iter().any(u8::is_ascii_lowercase));
@@ -560,7 +667,8 @@ fn the_structured_formats_read_no_displayed_counts_and_write_no_query_warnings()
         ("16", true),
     ] {
         assert_eq!(
-            output_format(outfmt).prefetches_subjects(),
+            output_format(outfmt)
+                .prefetches_subjects(crate::algorithm::common::database::prefetch_seqs_limit()),
             prefetches,
             "{outfmt}"
         );
@@ -705,5 +813,36 @@ fn only_a_field_list_a_delimiter_and_10_and_20_take_the_shared_writer() {
             }
             other => panic!("{outfmt}: {other:?}"),
         }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-908,970-986
+// The tables that read the alignment's rows, where a found query's Bioseq that ends inside a
+// plus-strand HSP throws (probe `x72b/txprobe11` `own.*`: default 6 and 7, `sseq`, `pident`,
+// `nident`, `qseq` throw; `qstart`, `length gaps`, `sframe` and the organism report do not).
+#[test]
+fn the_tables_that_read_the_rows() {
+    for (outfmt, reads) in [
+        ("6", true),
+        ("7", true),
+        ("10", true),
+        ("20 qseqid sseqid pident", true),
+        ("6 qseqid sseqid sseq", true),
+        ("6 qseqid sseqid qseq", true),
+        ("6 qseqid sseqid nident", true),
+        ("6 qseqid sseqid nident qstart", true),
+        ("6 qseqid sseqid btop", true),
+        ("6 qseqid sseqid positive ppos mismatch", true),
+        ("6 qseqid sseqid qstart qend sstart send", false),
+        ("6 qseqid sseqid length gaps", false),
+        ("6 qseqid sseqid sframe", false),
+        ("6 qseqid sseqid stitle slen evalue", false),
+        ("18", false),
+        ("0", false),
+        ("5", false),
+        ("8", false),
+        ("11", false),
+    ] {
+        assert_eq!(output_format(outfmt).reads_rows(), reads, "{outfmt}");
     }
 }

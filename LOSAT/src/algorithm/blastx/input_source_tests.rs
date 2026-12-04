@@ -95,8 +95,151 @@ fn read_all(
             Ok(())
         },
         &mut |_| Ok(()),
+        &mut no_wait,
     )?;
     Ok(batches)
+}
+
+/// The run's wait before each read of the query input (`read_source_batches`): before the first
+/// read, then after each batch delivered while the input has not ended; none after the batch the
+/// input's end was seen with, where NCBI BLAST+ 2.17.0's loop reads no more (with `-query -` and
+/// the report on standard output, a wait there would make `cin`'s tie write the report's held
+/// bytes, which NCBI writes with its epilog).
+#[test]
+fn the_run_waits_before_each_read_of_the_input() {
+    let data = b">a\nACG\n>b\nACGT\n>c\nAC\n";
+    let mut source =
+        FastaInputSource::from_bytes(data, ReaderConfig::query("BLASTX", false, false));
+    // The events in order: a wait, or a batch's titles.
+    let events = std::cell::RefCell::new(Vec::new());
+    read_source_batches(
+        &mut source,
+        false,
+        CutSettings {
+            range: None,
+            keep_whole: false,
+            around: 0,
+            keep_skipped: false,
+            batch_size: 1,
+            count: None,
+            blank_batch: true,
+        },
+        &mut |records| {
+            let titles = records.iter().map(|record| record.title.clone());
+            events.borrow_mut().extend(titles);
+            Ok(())
+        },
+        &mut |_| Ok(()),
+        &mut || {
+            events.borrow_mut().push(b"wait".to_vec());
+            Ok(true)
+        },
+        ReadError::into_app_error,
+    )
+    .unwrap();
+    let expected: Vec<&[u8]> = vec![b"wait", b"a", b"wait", b"b", b"wait", b"c"];
+    assert_eq!(events.into_inner(), expected);
+}
+
+/// A batch size of 0 (`read_source_batches`): the run waits before its first read, as with any
+/// batch size, then an input that has not ended gives one batch without a query (NCBI BLAST+
+/// 2.17.0's query factory refuses it, `Empty CBlastQueryVector`); an input without a line, or one
+/// the wait finds unreadable, gives no batch.
+#[test]
+fn a_batch_size_of_0_reads_no_record_after_the_wait() {
+    let run = |data: &[u8], readable: bool| {
+        let mut source =
+            FastaInputSource::from_bytes(data, ReaderConfig::query("BLASTX", false, false));
+        // The events in order: a wait, or a batch's number of records.
+        let events = std::cell::RefCell::new(Vec::new());
+        read_source_batches(
+            &mut source,
+            false,
+            CutSettings {
+                range: None,
+                keep_whole: false,
+                around: 0,
+                keep_skipped: false,
+                batch_size: 0,
+                count: None,
+                blank_batch: true,
+            },
+            &mut |records| {
+                events.borrow_mut().push(format!("batch {}", records.len()));
+                Ok(())
+            },
+            &mut |_| Ok(()),
+            &mut || {
+                events.borrow_mut().push("wait".to_string());
+                Ok(readable)
+            },
+            ReadError::into_app_error,
+        )
+        .unwrap();
+        events.into_inner()
+    };
+    assert_eq!(run(b">a\nACG\n>b\nAC\n", true), ["wait", "batch 0"]);
+    assert_eq!(run(b"\n\n", true), ["wait", "batch 0"]);
+    assert_eq!(run(b"", true), ["wait"]);
+    assert_eq!(run(b">a\nACG\n", false), ["wait"]);
+}
+
+/// The run's wait before each read of the query input (`read_source_batches`): before the first
+/// read, then after each batch delivered while the input has not ended. Where it finds the input
+/// unreadable (`cin`'s tie failed), the input ends: before the first read no batch, after a batch
+/// the next record (its defline read with the batch) without letters, as NCBI BLAST+ 2.17.0's
+/// blastx gives with `-query -` and standard output at a file size limit (`Sequence contains no
+/// data` follows).
+#[test]
+fn the_wait_before_each_read_ends_the_input_where_it_fails() {
+    let data = b">a\nACG\n>b\nACGT\n>c\nAC\n";
+    let run = |fail_at: usize| {
+        let mut source =
+            FastaInputSource::from_bytes(data, ReaderConfig::query("BLASTX", false, false));
+        let mut waits = 0usize;
+        let mut batches = Vec::new();
+        read_source_batches(
+            &mut source,
+            false,
+            CutSettings {
+                range: None,
+                keep_whole: false,
+                around: 0,
+                keep_skipped: false,
+                batch_size: 1,
+                count: None,
+                blank_batch: true,
+            },
+            &mut |records| {
+                batches.push(
+                    records
+                        .iter()
+                        .map(|record| (record.title.clone(), record.sequence.len()))
+                        .collect::<Vec<_>>(),
+                );
+                Ok(())
+            },
+            &mut |_| Ok(()),
+            &mut || {
+                waits += 1;
+                Ok(waits != fail_at)
+            },
+            ReadError::into_app_error,
+        )
+        .unwrap();
+        (waits, batches)
+    };
+    let batch = |title: &str, letters: usize| vec![(title.as_bytes().to_vec(), letters)];
+    // No failure: a wait before the first read and after batches a and b; none after c (the
+    // input's end was seen with it).
+    assert_eq!(
+        run(0),
+        (3, vec![batch("a", 3), batch("b", 4), batch("c", 2)])
+    );
+    // Before the first read: no batch.
+    assert_eq!(run(1), (1, vec![]));
+    // After batch a: b's defline was read with a, b has no letters, and nothing follows.
+    assert_eq!(run(2), (2, vec![batch("a", 3), batch("b", 0)]));
 }
 
 /// A delivered batch: the ids, letters and placements of its records.
@@ -143,6 +286,7 @@ fn batches_of(
             Ok(())
         },
         &mut |_| Ok(()),
+        &mut no_wait,
         ReadError::into_app_error,
     )
     .unwrap();
@@ -193,7 +337,7 @@ fn a_range_cuts_the_records_and_skips_the_short_ones() {
     // whole letters between `a` and `c` (`scope_records`; line WQA D10 round 6).
     let order: Vec<(usize, Option<usize>)> = scope_records(&batches[0])
         .into_iter()
-        .map(|(_, length, place)| (length, place))
+        .map(|(record, place)| (record.length, place))
         .collect();
     assert_eq!(order, [(10, Some(0)), (3, None), (8, Some(1))]);
 }
@@ -291,6 +435,7 @@ fn a_read_frees_each_batch_once_delivered() {
             Ok(())
         },
         &mut |_| Ok(()),
+        &mut no_wait,
         ReadError::into_app_error,
     )
     .unwrap();

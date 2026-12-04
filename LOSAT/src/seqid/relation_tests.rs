@@ -1,7 +1,10 @@
 //! Unit tests of `seqid::relation`: what NCBI's scope finds for a reported sequence among the
-//! queries of its scope (`QueryIndex`, `ReportedKeys`; line RG-XT item X7-2a-1).
+//! queries of its scope (`QueryIndex`, `ReportedKeys`; line RG-XT item X7-2a-1), and
+//! `CSeq_id::Match` of the Seq-ids that `x_FillLocList` compares, a mask's and an alignment row's
+//! (line RG-KB item 12d).
 
 use super::*;
+use crate::seqdb::Oid;
 use crate::seqid::accguide::parse_flags;
 use crate::seqid::parse::seq_id_from_text;
 
@@ -98,8 +101,12 @@ fn generated_ids_are_found_in_any_case_and_spelled_as_their_records() {
             weak: false
         })
     );
-    // The later numbers are `3..5`: the next batch's first query is `Query_3`.
+    // The later numbers are `3..5`: the next batch's first query is `Query_3`, which NCBI's scope
+    // does not hold yet at a batch's prefetch: not a sure find (review 2 of line XT item X7-2a-1,
+    // N1).
     assert_eq!(found("lcl|Query_3"), Some(Found::Later));
+    assert!(!index.surely_finds(&reported("lcl|Query_3", None)));
+    assert!(index.surely_finds(&reported("lcl|Query_2", None)));
     assert_eq!(found("lcl|Query_4"), Some(Found::Later));
     assert_eq!(found("lcl|QUERY_4"), Some(Found::Later));
     assert_eq!(found("lcl|Query_04"), None);
@@ -132,9 +139,450 @@ fn finds_keys_tells_a_weak_find() {
     let mut index = ScopeIndex::default();
     index.add(0, &id("gb|AAQ00001.1|"));
     let keys = reported("gb|AAQ00001|", None);
-    assert_eq!(index.finds_keys(&keys.own, &keys.weak), (vec![0], true));
+    assert_eq!(
+        index.finds_keys(&keys.own, &keys.weak),
+        (Some(Finds::One(0)), true)
+    );
     let keys = reported("gb|AAQ00001.1|", None);
-    assert_eq!(index.finds_keys(&keys.own, &keys.weak), (vec![0], false));
-    assert_eq!(index.finds(&id("gb|AAQ00001|")), [0]);
-    assert_eq!(index.finds_keys(&[], &[]), (vec![], true));
+    assert_eq!(
+        index.finds_keys(&keys.own, &keys.weak),
+        (Some(Finds::One(0)), false)
+    );
+    assert_eq!(index.finds(&id("gb|AAQ00001|")), Some(Finds::One(0)));
+    assert_eq!(index.finds_keys(&[], &[]), (None, true));
+}
+
+// Review 1 of line XT item X7-2a-1, S2: a key holds one Bioseq or a mark of several, and a lookup
+// by several keys still tells one Bioseq from several as the Bioseqs of all its keys do.
+#[test]
+fn a_key_holds_one_bioseq_or_a_mark_of_several() {
+    let mut index = ScopeIndex::default();
+    // Two ids of one Bioseq with one key: that Bioseq.
+    index.add(0, &id("lcl|qq"));
+    index.add(0, &id("lcl|QQ"));
+    assert_eq!(index.finds(&id("lcl|Qq")), Some(Finds::One(0)));
+    // One key of two Bioseqs.
+    index.add(1, &id("lcl|qq"));
+    assert_eq!(index.finds(&id("lcl|qq")), Some(Finds::Several));
+    // Two weak keys of one id: one Bioseq that both find is one, a Bioseq for each several.
+    index.add(2, &id("gb|AAQ00001.1|"));
+    index.add(2, &id("gb||NAMEZ"));
+    assert_eq!(index.finds(&id("gb|AAQ00001|NAMEZ")), Some(Finds::One(2)));
+    index.add(3, &id("gb||NAMEY"));
+    index.add(4, &id("gb|AAQ00002.1|"));
+    assert_eq!(index.finds(&id("gb|AAQ00002|NAMEY")), Some(Finds::Several));
+    // Another index's Bioseqs, numbered after these: a mark of several stays one.
+    let mut both = ScopeIndex::default();
+    both.add(0, &id("lcl|first"));
+    both.extend(&index, 1);
+    assert_eq!(both.finds(&id("lcl|first")), Some(Finds::One(0)));
+    assert_eq!(both.finds(&id("lcl|qq")), Some(Finds::Several));
+    assert_eq!(both.finds(&id("gb|AAQ00002.1|")), Some(Finds::One(5)));
+    both.add(5, &id("lcl|first"));
+    assert_eq!(both.finds(&id("lcl|first")), Some(Finds::Several));
+}
+
+// Review 1 of line XT item X7-2a-1, N3: the weak rules of DESIGN section 9 that the first test
+// does not ask (a name with an accession finds the name alone; the display id weakly).
+#[test]
+fn a_name_with_an_accession_and_a_display_id_find_weakly() {
+    let queries = [id("gb||NAMEA"), id("ref|NP_000002.1|")];
+    let index = QueryIndex::of_shown(queries.iter().enumerate());
+    assert_eq!(
+        index.found(&reported("gb|AAA00007.1|NAMEA", None)),
+        Some(Found::Query {
+            item: 0,
+            weak: true
+        })
+    );
+    assert_eq!(
+        index.display_found(&reported("gi|5", Some("ref|NP_000002|"))),
+        Some(Found::Query {
+            item: 1,
+            weak: true
+        })
+    );
+    assert_eq!(
+        index.display_found(&reported("gi|5", Some("ref|NP_000002.2|"))),
+        None
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1356-1394
+// Review 1 of line XT item X7-2a-1, B1, and line RG item X7-1w: the weak keys follow NCBI's rule
+// of releases (`sp|` sets one, `gb||NAMEA_HUMAN` has none, and `x_FindMatchByName` does not match
+// them: NCBI 2.17.0's psiblast on the fixture `xt/x7/x72a/b1row` loads the `sp|` subject, so its
+// scope did not find the query; decision XT-X7-2a1-11), so that pair is not found at all. They
+// stay a superset of NCBI's weak match elsewhere (the lookup NCBI skips for an accession that
+// packs), so only a find by the id itself is sure (`QueryIndex::surely_finds`, which the
+// prefetch's hide and leave-out ask), one query or several alike.
+#[test]
+fn only_a_find_by_the_id_itself_is_sure() {
+    let queries = [
+        id("gb||NAMEA_HUMAN"),
+        id("sp|P0C001|NAMEB_HUMAN"),
+        id("lcl|dup"),
+        id("lcl|DUP"),
+        id("gb|AAQ00001.1|"),
+    ];
+    let index = QueryIndex::of_shown(queries.iter().enumerate());
+    // A name with another release is not found, weakly or otherwise.
+    let released = reported("sp|P0C000|NAMEA_HUMAN", None);
+    assert_eq!(index.found(&released), None);
+    assert!(!index.surely_finds(&released));
+    // A name with an accession finds the name alone weakly (a weak find that NCBI makes).
+    let weak = reported("gb|AAQ00007.1|NAMEA_HUMAN", None);
+    assert_eq!(
+        index.found(&weak),
+        Some(Found::Query {
+            item: 0,
+            weak: true
+        })
+    );
+    assert!(!index.surely_finds(&weak));
+    // A weak find that NCBI makes too is not sure either (an accession without a version).
+    assert!(!index.surely_finds(&reported("gb|AAQ00001|", None)));
+    assert!(index.surely_finds(&reported("sp|P0C001|NAMEB_HUMAN", None)));
+    let several = reported("lcl|Dup", None);
+    assert_eq!(index.found(&several), Some(Found::Several { weak: false }));
+    assert!(index.surely_finds(&several));
+    assert!(!index.surely_finds(&reported("gb|AAQ00009.1|", None)));
+}
+
+/// The first own key (`scope_keys`) of the FASTA id `text`.
+fn own_key(text: &str) -> u64 {
+    let mut keys = Vec::new();
+    scope_keys(&id(text), &mut keys);
+    keys[0]
+}
+
+// Review 2 of line XT item X7-2a-1, S1: a scope's keys settle into a sorted part that holds what
+// each key holds in the fewest bytes, and every answer stays, whichever part holds a key: one
+// Bioseq or several, the first, an index taken after another's.
+#[test]
+fn settled_keys_keep_every_answer() {
+    let ids: Vec<ParsedSeqId> = (0..301).map(|n| id(&format!("lcl|q{n}"))).collect();
+    let probes = [
+        "lcl|q0",
+        "lcl|Q5",
+        "lcl|q127",
+        "lcl|q128",
+        "lcl|q299",
+        "lcl|q300",
+        "lcl|dup",
+        "gb|AAQ00001|",
+        "gb||NAMEA",
+        "gb|AAQ00009.1|NAMEB",
+        "sp|P0C001|NAMEC_HUMAN",
+    ];
+    let answers = |index: &ScopeIndex| probes.map(|text| index.finds(&id(text)));
+    // Every key with what it holds, sorted (review 3 of line XT item X7-2a-1, N2: a settle that
+    // drops the sorted keys after the last open one changes them, whatever the probes ask).
+    let entries = |index: &ScopeIndex| {
+        let mut entries: Vec<_> = index.entries().collect();
+        entries.sort_unstable();
+        entries
+    };
+    let mut index = ScopeIndex::default();
+    for (item, id) in ids.iter().enumerate().take(100) {
+        index.add(item, id);
+    }
+    index.add(5, &id("gb|AAQ00001.1|NAMEA"));
+    index.add(7, &id("lcl|dup"));
+    let (open, before) = (answers(&index), entries(&index));
+    index.settle();
+    // Held numbers below 256 (Bioseqs below 128) take one byte.
+    assert!(index.open.is_empty());
+    assert_eq!(index.width, 1);
+    assert_eq!(answers(&index), open);
+    assert_eq!(entries(&index), before);
+    // A sorted key that a later Bioseq has holds several; its first stays.
+    index.add(100, &id("lcl|DUP"));
+    assert_eq!(index.finds(&id("lcl|dup")), Some(Finds::Several));
+    assert_eq!(index.first_holder(own_key("lcl|dup")), Some(7));
+    // Bioseqs up to 299 open beside the sorted ones, settled with two bytes each.
+    for (item, id) in ids.iter().enumerate().take(300).skip(100) {
+        index.add(item, id);
+    }
+    index.add(200, &id("gb||NAMEB"));
+    index.add(250, &id("sp|P0C001|NAMEC_HUMAN"));
+    let open = answers(&index);
+    assert_eq!(
+        open[2..6],
+        [
+            Some(Finds::One(127)),
+            Some(Finds::One(128)),
+            Some(Finds::One(299)),
+            None
+        ]
+    );
+    let before = entries(&index);
+    index.settle();
+    assert!(index.open.is_empty());
+    assert_eq!(index.width, 2);
+    assert_eq!(answers(&index), open);
+    assert_eq!(entries(&index), before);
+    assert_eq!(index.first_holder(own_key("lcl|dup")), Some(7));
+    assert!(index.holds(own_key("lcl|q299")));
+    // Fewer open keys than an eighth of the sorted ones stay open.
+    index.add(300, &ids[300]);
+    index.add(301, &ids[0]);
+    let before = entries(&index);
+    index.settle();
+    assert!(!index.open.is_empty());
+    assert_eq!(entries(&index), before);
+    assert_eq!(index.finds(&id("lcl|q300")), Some(Finds::One(300)));
+    assert_eq!(index.finds(&id("lcl|q0")), Some(Finds::Several));
+    assert_eq!(index.first_holder(own_key("lcl|q0")), Some(0));
+    // Another index's Bioseqs from both its parts, numbered after these.
+    let mut both = ScopeIndex::default();
+    both.add(0, &id("lcl|first"));
+    both.extend(&index, 1);
+    let found = |index: &ScopeIndex| {
+        ["lcl|first", "lcl|q299", "lcl|q300", "lcl|q0", "lcl|dup"]
+            .map(|text| index.finds(&id(text)))
+    };
+    let expected = [
+        Some(Finds::One(0)),
+        Some(Finds::One(300)),
+        Some(Finds::One(301)),
+        Some(Finds::Several),
+        Some(Finds::Several),
+    ];
+    assert_eq!(found(&both), expected);
+    let before = entries(&both);
+    both.settle();
+    assert_eq!(found(&both), expected);
+    assert_eq!(entries(&both), before);
+}
+
+// Review 4 of line XT item X7-2a-1, N3: a finished scope (`QueryIndex::finish`) keeps every key of
+// both parts of its store (settled and open), sorted, once each, and finds a query where the index
+// found one or several, by the id itself or weakly as there ([`Found::Unnumbered`]).
+#[test]
+fn a_finished_scope_finds_every_query_of_its_index() {
+    // The queries' ids, which find them by the id itself; the even ones' accessions without a
+    // version find them weakly.
+    let own: Vec<String> = (0..300)
+        .map(|n| match n % 2 {
+            0 => format!("gb|AAQ{n:05}.1|"),
+            _ => format!("lcl|q{n}"),
+        })
+        .collect();
+    let ids: Vec<ParsedSeqId> = own.iter().map(|text| id(text)).collect();
+    let weak: Vec<String> = (0..300)
+        .step_by(2)
+        .map(|n| format!("gb|AAQ{n:05}|"))
+        .collect();
+    let unheld = ["gb|AAQ99999.1|", "gb|AAQ99999|", "lcl|q300", "lcl|q0"];
+    let mut index = QueryIndex::default();
+    for (item, id) in ids.iter().enumerate().take(150) {
+        index.add(item, id);
+    }
+    index.settle();
+    for (item, id) in ids.iter().enumerate().skip(150) {
+        index.add(item, id);
+    }
+    assert!(!index.shown.sorted.is_empty() && !index.shown.open.is_empty());
+    let count = index.key_count();
+    let expected = |text: &str| {
+        let found = index.found(&reported(text, None));
+        found.map(|found| Found::Unnumbered { weak: found.weak() })
+    };
+    let probes: Vec<&str> = own
+        .iter()
+        .chain(&weak)
+        .map(String::as_str)
+        .chain(unheld)
+        .collect();
+    let answers: Vec<_> = probes.iter().map(|text| expected(text)).collect();
+    let set = index.finish();
+    assert_eq!(set.keys.len(), count);
+    assert!(set.keys.windows(2).all(|pair| pair[0] < pair[1]));
+    let finds = QueryFinds::Keys(&set);
+    for (text, answer) in probes.iter().zip(&answers) {
+        assert_eq!(finds.found(&reported(text, None)), *answer, "{text}");
+    }
+    let weakly = Some(Found::Unnumbered { weak: true });
+    for text in &own {
+        let found = finds.found(&reported(text, None));
+        assert_eq!(found, Some(Found::Unnumbered { weak: false }), "{text}");
+        assert_eq!(
+            finds.display_found(&reported("gi|5", Some(text.as_str()))),
+            found
+        );
+    }
+    for text in &weak {
+        assert_eq!(finds.found(&reported(text, None)), weakly, "{text}");
+    }
+    for text in unheld {
+        assert_eq!(finds.found(&reported(text, None)), None, "{text}");
+    }
+}
+
+// The query `gb|KCW91010|` of a TBLASTX search with `-parse_deflines` and the database sequence
+// `gb|KCW91010.1|` (line RG-KB item 12c, case `ctl_rev_2`): NCBI 2.17.0 placed the query's masks
+// through the subject's row, so the two ids match although NCBI's scope does not find the query
+// for the subject.
+#[test]
+fn a_text_id_matches_without_a_version_and_across_the_genbank_kinds() {
+    let matches = |a: &str, b: &str| super::matches(&id(a), &id(b));
+    assert!(matches("gb|KCW91010|", "gb|KCW91010.1|"));
+    assert!(matches("gb|KCW91010.1|", "gb|KCW91010|"));
+    assert!(matches("gb|kcw91010.1|", "gb|KCW91010.1|"));
+    assert!(matches("emb|KCW91010|", "gb|KCW91010.1|"));
+    assert!(!matches("gb|KCW91010.1|", "gb|KCW91010.2|"));
+    assert!(!matches("gb|KCW91011|", "gb|KCW91010.1|"));
+    assert!(!matches("ref|NC_000913.3|", "gb|NC_000913.3|"));
+    // NCBI's scope does not find the query `gb|KCW91010|` for the subject's id: the masks are
+    // placed by `matches`, not by the scope's finding.
+    assert!(!scope_finds(&id("gb|KCW91010|"), &id("gb|KCW91010.1|")));
+}
+
+// The generated ids of a run without `-parse_deflines` (`Query_N`, `Subject_N`) are local ids;
+// a database sequence without parsed Seq-ids is `gnl|BL_ORD_ID|n`.
+#[test]
+fn reported_ids_match_as_their_seq_ids() {
+    let local = |text| SeqId::Local(text);
+    let oid = |n| SeqId::BlOrdId(Oid::of_unrestricted(n));
+    let lcl = id("lcl|Query_1");
+    assert!(row_matches(local("Query_1"), local("Query_1")));
+    assert!(!row_matches(local("Query_1"), local("Subject_1")));
+    assert!(row_matches(local("Query_1"), SeqId::Db(&lcl)));
+    assert!(row_matches(oid(5), oid(5)));
+    assert!(!row_matches(oid(5), oid(6)));
+    assert!(!row_matches(local("Query_1"), oid(0)));
+    let general = id("gnl|BL_ORD_ID|5");
+    assert!(row_matches(SeqId::Db(&general), oid(5)));
+    let text = id("gb|KCW91010.1|");
+    assert!(!row_matches(SeqId::Db(&text), oid(5)));
+    assert!(!row_matches(SeqId::Db(&text), local("Query_1")));
+}
+
+#[test]
+fn row_pairs_hold_the_pairs_whose_ids_match() {
+    let queries = [id("gb|KCW91010|"), id("gb|KCW91011|")];
+    let subjects = [id("gb|KCW91010.1|"), id("gb|KCW91012.1|")];
+    let pairs = RowPairs::of(
+        [(0, 0), (0, 0), (0, 1), (1, 0), (1, 1), (0, 0)],
+        |q| SeqId::Db(&queries[q as usize]),
+        |s| SeqId::Db(&subjects[s as usize]),
+    );
+    assert!(pairs.matches(0, 0));
+    assert!(!pairs.matches(0, 1));
+    assert!(!pairs.matches(1, 0));
+    assert!(!pairs.matches(1, 1));
+    assert!(!RowPairs::default().matches(0, 0));
+}
+
+// `row_matches` compares the generated ids without building their Seq-ids
+// (`defline_set::local_str_match`, `general_id_match`, `object_str_match`); `matches` of the
+// built Seq-ids is the oracle: integer strings, signs and leading zeros, letter case, an integer
+// and a string tag, another database (line RG-KB item 12d r11).
+#[test]
+fn reported_ids_match_as_their_built_seq_ids() {
+    use crate::seqid::model::{Dbtag, ObjectId};
+    fn built(id: SeqId<'_>) -> ParsedSeqId {
+        match id {
+            SeqId::Db(id) => id.clone(),
+            SeqId::Local(text) => ParsedSeqId::Local(ObjectId::Str(text.as_bytes().to_vec())),
+            SeqId::BlOrdId(oid) => ParsedSeqId::General(Dbtag {
+                db: b"BL_ORD_ID".to_vec(),
+                tag: ObjectId::Id(oid.get() as i32),
+            }),
+        }
+    }
+    let texts = [
+        "Query_1",
+        "query_1",
+        "Subject_1",
+        "5",
+        "05",
+        "+5",
+        "-5",
+        "0",
+        "-0",
+        "",
+    ];
+    let general = |db: &str, tag: ObjectId| {
+        ParsedSeqId::General(Dbtag {
+            db: db.as_bytes().to_vec(),
+            tag,
+        })
+    };
+    let str_tag = |text: &str| ObjectId::Str(text.as_bytes().to_vec());
+    let mut parsed: Vec<ParsedSeqId> = texts
+        .iter()
+        .map(|text| ParsedSeqId::Local(str_tag(text)))
+        .collect();
+    parsed.extend([
+        ParsedSeqId::Local(ObjectId::Id(5)),
+        ParsedSeqId::Local(ObjectId::Id(0)),
+        general("BL_ORD_ID", ObjectId::Id(5)),
+        general("bl_ord_id", ObjectId::Id(5)),
+        general("BL_ORD_ID", str_tag("5")),
+        general("BL_ORD_ID", str_tag("05")),
+        general("BL_ORD_ID", ObjectId::Id(6)),
+        general("OTHER", ObjectId::Id(5)),
+        id("gb|KCW91010.1|"),
+        id("lcl|Query_1"),
+    ]);
+    let mut ids: Vec<SeqId<'_>> = texts.iter().map(|&text| SeqId::Local(text)).collect();
+    ids.extend([0, 5, 6].map(|n| SeqId::BlOrdId(Oid::of_unrestricted(n))));
+    ids.extend(parsed.iter().map(SeqId::Db));
+    let mut found = 0;
+    for &a in &ids {
+        for &b in &ids {
+            let expected = matches(&built(a), &built(b));
+            assert_eq!(row_matches(a, b), expected, "{a:?} {b:?}");
+            found += usize::from(expected);
+        }
+    }
+    // Some pairs of different forms match (a local string and a local integer, a database
+    // sequence's OID and its `general` id), so the oracle is not trivially false.
+    assert!(found > ids.len());
+}
+
+// Line XT item X7-2b (decision XT-X7-2b-2): the exact rule of a weak pair, which a writer of the
+// found query asks; the weak keys are a superset of it (review 1 of X7-2a-1, B1).
+#[test]
+fn a_weak_pair_holds_only_where_ncbi_takes_it() {
+    let holds = |reported: &str, query: &str| weak_match_holds(&id(reported), &id(query));
+    // By the accession: a version-less accession takes every version, in any letter case.
+    assert!(holds("gb|FFF00040|", "gb|FFF00040.1|"));
+    assert!(holds("gb|fff00040|", "emb|FFF00040.2|"));
+    assert!(!holds("gb|FFF00040.2|", "gb|FFF00040.1|"));
+    // By the name: the release of a `sp|` id is on the query's `sp|` id too (rows
+    // db.id.blastp.weak.q.name / .alone, NCBI 2.17.0).
+    assert!(holds("sp|P00041.1|NAMEW", "sp||NAMEW"));
+    assert!(holds("sp||NAMEX", "sp|P00045.1|NAMEX"));
+    // ... but not on a GenBank id (`X7-1w` keys the release, so the index skips it too).
+    assert!(!holds("sp|P0C000|NAMEA_HUMAN", "gb||NAMEA_HUMAN"));
+    let sp_for_gb = ReportedKeys::of(&id("sp|P0C000|NAMEA_HUMAN"), None);
+    let mut index = QueryIndex::default();
+    index.add(0, &id("gb||NAMEA_HUMAN"));
+    assert_eq!(index.found(&sp_for_gb), None);
+    // A reported id without a release takes the name of any query's id; two accessions never.
+    assert!(holds("gb||NAMEQ", "gb|AAQ00001.1|NAMEQ"));
+    assert!(!holds("gb|AAQ00002.1|NAMEQ", "gb|AAQ00001.1|NAMEQ"));
+    // A `pir` accession alone takes a name alone where it does not pack; one that packs is not
+    // sure (NCBI may skip that lookup: the weak keys find it, `weak_match_holds` refuses it).
+    assert!(holds("pir|PIRW1|", "pir||PIRW1"));
+    assert!(!holds("pir|AB12|", "pir||AB12"));
+    let pir_packed = ReportedKeys::of(&id("pir|AB12|"), None);
+    let mut pir_index = QueryIndex::default();
+    pir_index.add(0, &id("pir||AB12"));
+    assert_eq!(
+        pir_index.found(&pir_packed),
+        Some(Found::Query {
+            item: 0,
+            weak: true
+        })
+    );
+    // A `tr|` id's release (unreviewed) is not a `sp|` id's (reviewed).
+    assert!(!holds("tr|Q00041.1|NAMEW", "sp||NAMEW"));
+    // The own id holds (an exact find); a local or generated id is never a weak pair.
+    assert!(holds("gb|FFF00040.1|", "gb|FFF00040.1|"));
+    assert!(!holds("lcl|NAMEW", "sp||NAMEW"));
+    assert!(!holds("lcl|Query_1", "lcl|Query_1"));
 }

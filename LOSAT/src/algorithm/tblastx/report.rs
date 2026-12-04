@@ -12,6 +12,7 @@ use crate::config::ScoringMatrix;
 use crate::core::blast_hits::trim_by_max_hsps;
 use crate::report::outfmt6::{write_hit_fields_bytes, OutputConfig};
 use crate::report::pairwise::PairwiseHit;
+use crate::report::shown_bioseq::FoundBioseq;
 use crate::sequence::packed_subject::PackedNucleotide;
 use crate::utils::genetic_code::GeneticCode;
 use crate::utils::matrix::protein_display_score;
@@ -152,18 +153,33 @@ impl DisplayCode {
         }
     }
 
-    /// `display_residue` with this code.
+    /// `display_residue` with this code. Inlined, with `codon_at`, into the rows' loops as it was
+    /// before `found_rows_into` shared `codon_at`: a call per residue cost the identity counts of
+    /// a TBLASTX table +24 k instructions net on one 136-row run (line RG item X7-2b, P4-1).
+    #[inline(always)]
     pub(crate) fn residue(&self, sequence: &[u8], frame: i8, offset: usize) -> u8 {
-        let table = self.table;
         let first = 3 * offset + frame.unsigned_abs() as usize - 1;
+        let plus = frame > 0;
+        let at = if plus {
+            first
+        } else {
+            sequence.len() - first - 1
+        };
+        self.codon_at(sequence, plus, at)
+    }
+
+    /// The displayed residue of the codon of `sequence` whose first base read is at `at` on the
+    /// strand `plus` (on the minus strand the codon reads `at`, `at - 1`, `at - 2`, complemented).
+    #[inline(always)]
+    pub(crate) fn codon_at(&self, sequence: &[u8], plus: bool, at: usize) -> u8 {
         let base = |i: usize| -> usize {
-            if frame > 0 {
-                DISPLAY_BASE_PLUS[sequence[first + i] as usize] as usize
+            if plus {
+                DISPLAY_BASE_PLUS[sequence[at + i] as usize] as usize
             } else {
-                DISPLAY_BASE_MINUS[sequence[sequence.len() - first - i - 1] as usize] as usize
+                DISPLAY_BASE_MINUS[sequence[at - i] as usize] as usize
             }
         };
-        table[(base(0) << 8) | (base(1) << 4) | base(2)]
+        self.table[(base(0) << 8) | (base(1) << 4) | base(2)]
     }
 
     /// `CAlnVec::TranslateNAToAA` of the codons of `nucleotides` (IUPAC letters, whole codons), or
@@ -230,6 +246,7 @@ fn displayed_rows(
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:982-986
 /// The residues of the displayed rows of `hsp` (`displayed_rows`), query and subject, in row
 /// order, each translated as it is read.
+#[inline]
 fn displayed_residues<'r>(
     hsp: &'r TblastxHsp,
     query: &'r [u8],
@@ -298,6 +315,53 @@ fn displayed_rows_into(
     subject_row.extend(subject_residues);
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:893-901
+// NCBI reference (598d8ae6): c++/src/objmgr/seq_vector_ci.cpp:631-644,720-728
+/// `displayed_rows_into` of `hsp` whose subject row reads `found`, the nucleotide letters of the
+/// query Bioseq that NCBI's scope finds for the HSP's database sequence (line RG item X7-2b,
+/// `report::query_bioseq::FoundWriters::writes_found`): the translation of `found` over the
+/// HSP's subject range on its strand, as `CAlnVec` translates the Bioseq's slice that
+/// `CSeqVector` clips at its end. A plus-strand codon past that end shows the gap character; a
+/// minus-strand slice past it reads nothing, so its whole row shows gaps.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn found_rows_into(
+    hsp: &TblastxHsp,
+    query: &[u8],
+    found: &[u8],
+    query_code: &GeneticCode,
+    db_code: &GeneticCode,
+    query_row: &mut Vec<u8>,
+    subject_row: &mut Vec<u8>,
+) {
+    let hit = &hsp.hit;
+    // The query row as any (`displayed_residues`; its subject iterator is not read).
+    let (query_residues, _) = displayed_residues(hsp, query, &[], 0, query_code, db_code);
+    query_row.clear();
+    query_row.extend(query_residues);
+    let display = DisplayCode::new(db_code);
+    let plus = hsp.subject_frame > 0;
+    let (start0, end) = (
+        hit.s_start.min(hit.s_end).saturating_sub(1),
+        hit.s_start.max(hit.s_end),
+    );
+    let residues = hit.sort_subject_end - hit.sort_subject_offset;
+    subject_row.clear();
+    subject_row.extend((0..residues).map(|k| {
+        if plus {
+            let at = start0 + 3 * k;
+            if at + 3 <= found.len() {
+                display.codon_at(found, true, at)
+            } else {
+                b'-'
+            }
+        } else if end <= found.len() {
+            display.codon_at(found, false, end - 1 - 3 * k)
+        } else {
+            b'-'
+        }
+    }));
+}
+
 /// The letters of the subjects that the displayed rows read, by subject index.
 #[derive(Clone, Copy)]
 pub(crate) enum SubjectLetters<'a> {
@@ -318,6 +382,9 @@ pub(crate) enum SubjectLetters<'a> {
     Database {
         lengths: &'a [u32],
         stores: &'a [super::database::ReportedStore],
+        /// The rank whose store the query-anchored rows read for each rank
+        /// (`database::ReportedSubjects::bioseqs`; empty: its own).
+        bioseqs: &'a [u32],
     },
 }
 
@@ -332,7 +399,9 @@ impl<'a> SubjectLetters<'a> {
     }
 
     /// Appends the searched letters `[from, to)` of subject `s_idx` in upper case (the
-    /// query-anchored sections, `anchored::AnchoredSequences`).
+    /// query-anchored sections, `anchored::AnchoredSequences`): of its Bioseq, which a `-db`
+    /// row reads from the rank that holds the most of them (`bioseqs`), as the row may hold the
+    /// HSPs of its copies.
     pub(crate) fn letters_of(&self, s_idx: usize, from: usize, to: usize, out: &mut Vec<u8>) {
         let store = match self {
             Self::Records(records) => {
@@ -344,7 +413,12 @@ impl<'a> SubjectLetters<'a> {
                 return;
             }
             Self::Stored { stores, ordinals } => &stores[ordinals[s_idx] as usize],
-            Self::Database { stores, .. } => &*stores[s_idx].shown,
+            Self::Database {
+                stores, bioseqs, ..
+            } => {
+                let rank = bioseqs.get(s_idx).map_or(s_idx, |&rank| rank as usize);
+                &*stores[rank].shown
+            }
         };
         let mut letters = Vec::new();
         store.letters_into(from, to, &mut letters);
@@ -581,16 +655,51 @@ pub(crate) fn set_displayed_identities<S: TbxScore>(
             &mut window,
             sc,
         );
-        let hit = &mut hsp.hit;
-        hit.num_ident = identities;
-        hit.num_positives = positives;
-        hit.mismatch = (hit.length - identities) as i64;
-        hit.identity = if hit.length > 0 {
-            identities as f64 / hit.length as f64 * 100.0
-        } else {
-            0.0
-        };
+        set_counts(&mut hsp.hit, identities, positives);
     }
+}
+
+/// `set_displayed_identities` again for the HSPs of a sequence whose Bioseq the scope finds as a
+/// query (`found`): counted on the rows that read that query's letters (`found_rows_into`, line
+/// RG item X7-2b).
+pub(crate) fn set_found_identities<S: TbxScore>(
+    hits: &mut [TblastxHsp],
+    queries: &[FastaRecord],
+    found: FoundIds<'_>,
+    query_code: &GeneticCode,
+    db_code: &GeneticCode,
+    sc: S,
+) {
+    let (mut query_row, mut subject_row) = (Vec::new(), Vec::new());
+    for hsp in hits {
+        let Some(found) = found.of_hsp(hsp) else {
+            continue;
+        };
+        found_rows_into(
+            hsp,
+            queries[hsp.hit.q_idx as usize].seq(),
+            found.letters(),
+            query_code,
+            db_code,
+            &mut query_row,
+            &mut subject_row,
+        );
+        let (identities, positives) = row_counts(sc, &query_row, &subject_row);
+        set_counts(&mut hsp.hit, identities, positives);
+    }
+}
+
+/// The display counts of an HSP of `length` residues: its identities, positives, mismatches and
+/// percent identity.
+fn set_counts(hit: &mut crate::common::Hit, identities: usize, positives: usize) {
+    hit.num_ident = identities;
+    hit.num_positives = positives;
+    hit.mismatch = (hit.length - identities) as i64;
+    hit.identity = if hit.length > 0 {
+        identities as f64 / hit.length as f64 * 100.0
+    } else {
+        0.0
+    };
 }
 
 /// NCBI's engine identities and positives (identities included) of an HSP, which its
@@ -793,7 +902,10 @@ pub(crate) fn xml_query_masks(
 /// lists, `query_anchored::output_seq`). `false` when no mask meets the row. With
 /// `-query_loc` a mask's label is the frame of the searched letters, which can differ from the
 /// frame the record gives the same letters: NCBI then shows a mask of another frame on the row
-/// (`locFrame` equal to `frame`), and so does LOSAT.
+/// (`locFrame` equal to `frame`), and so does LOSAT. `subject` is the subject's row where its
+/// Seq-id matches the query's (`seqid::relation::RowPairs`): a mask that misses the query's row
+/// and meets the subject's range goes to the subject row's columns (`x_FillLocList` takes the
+/// first row whose id matches, line RG-KB item 12d).
 ///
 /// The scan of a frame's ranges (`MaskSeek::for_each_meeting`; graduated 2026-10-27, the switch
 /// was `LOSAT_X_TBXMASKSEEK`) starts at the first range whose end, or the end of a range before
@@ -808,21 +920,34 @@ fn query_row_masks(
     low: i32,
     high: i32,
     masks: &[FrameMasks],
+    subject: Option<SubjectRow<'_>>,
     row_masks: &mut crate::report::query_anchored::HspMasks,
 ) -> bool {
+    let also = subject.map(|subject| (subject.low, subject.high));
     for frame_masks in masks.iter().filter(|masks| masks.frame == frame) {
-        row_masks.add_meeting(&frame_masks.seek, low, high, |from, to| {
+        row_masks.add_meeting(&frame_masks.seek, low, high, also, |from, to| {
             (from.max(0) as u32, to.max(0) as u32, frame)
         });
     }
+    // A row of TBLASTX's ungapped HSP holds a residue in every column.
+    let residue = |_: usize| true;
     row_masks.set_row_met(
         0,
         frame,
-        row,
-        |_| true,
-        (low.max(0) as u32, high.max(0) as u32),
-        frame > 0,
-        3,
+        crate::report::query_anchored::LocRow {
+            letters: row,
+            residue,
+            seq_range: (low.max(0) as u32, high.max(0) as u32),
+            plus: frame > 0,
+            width: 3,
+        },
+        subject.map(|subject| crate::report::query_anchored::LocRow {
+            letters: subject.letters,
+            residue,
+            seq_range: (subject.low.max(0) as u32, subject.high.max(0) as u32),
+            plus: subject.plus,
+            width: 3,
+        }),
     );
     if row_masks.row(0).is_none() {
         return false;
@@ -858,6 +983,7 @@ pub(crate) fn pairwise_hits(
     db_code: &GeneticCode,
     query_placements: &Placements,
     subject_placements: &Placements,
+    pairs: impl FnOnce() -> crate::seqid::relation::RowPairs,
     mut html_masks: Option<&mut Vec<crate::report::query_anchored::HspMasks>>,
 ) -> Vec<PairwiseHit> {
     let rows = PairwiseRows::new(
@@ -869,6 +995,7 @@ pub(crate) fn pairwise_hits(
         db_code,
         query_placements,
         subject_placements,
+        pairs,
     );
     debug_assert!(seqalign_identities.is_none_or(|identities| identities.len() == hits.len()));
     let mut window = Vec::new();
@@ -944,6 +1071,31 @@ pub(crate) fn set_row_positives(hits: &mut [PairwiseHit], matrix: ScoringMatrix)
     }
 }
 
+/// The pairs of the HSPs `hits` whose rows' Seq-ids match (`seqid::relation::RowPairs`: the query's
+/// record and the subject's Seq-align id, `subjects`), whose query masks `x_FillLocList` may
+/// place through the subject's row (`query_row_masks`).
+pub(crate) fn row_pairs(
+    hits: &[TblastxHsp],
+    queries: &[FastaRecord],
+    subjects: &super::seqalign::SeqalignSubjects<'_>,
+) -> crate::seqid::relation::RowPairs {
+    crate::seqid::relation::RowPairs::of(
+        hits.iter().map(|hsp| (hsp.hit.q_idx, hsp.hit.s_idx)),
+        |q_idx| queries[q_idx as usize].seq_id(),
+        |s_idx| subjects.seq_id(s_idx as usize),
+    )
+}
+
+/// The subject's row of an HSP whose Seq-ids match (`query_row_masks`): its letters, its first and
+/// last nucleotide (0-based, in the record) and its strand.
+#[derive(Clone, Copy)]
+struct SubjectRow<'a> {
+    letters: &'a [u8],
+    low: i32,
+    high: i32,
+    plus: bool,
+}
+
 /// The shown SEG masks of one frame of a query (`shown_query_masks`), arranged for the scans of
 /// the rows (`query_anchored::MaskSeek`, which holds each mask's place in the frame's shown list).
 struct FrameMasks {
@@ -971,6 +1123,9 @@ pub(crate) struct PairwiseRows<'a> {
     db_code: &'a GeneticCode,
     query_placements: &'a Placements,
     subject_placements: &'a Placements,
+    /// The pairs whose rows' Seq-ids match (`query_row_masks`; none asked when no query shows a
+    /// mask).
+    pairs: crate::seqid::relation::RowPairs,
 }
 
 impl<'a> PairwiseRows<'a> {
@@ -984,6 +1139,7 @@ impl<'a> PairwiseRows<'a> {
         db_code: &'a GeneticCode,
         query_placements: &'a Placements,
         subject_placements: &'a Placements,
+        pairs: impl FnOnce() -> crate::seqid::relation::RowPairs,
     ) -> Self {
         let query_masks: Vec<Vec<FrameMasks>> = query_stats
             .iter()
@@ -1000,6 +1156,11 @@ impl<'a> PairwiseRows<'a> {
                 .collect()
             })
             .collect();
+        let pairs = if query_masks.iter().all(Vec::is_empty) {
+            Default::default()
+        } else {
+            pairs()
+        };
         Self {
             queries,
             subjects,
@@ -1009,6 +1170,7 @@ impl<'a> PairwiseRows<'a> {
             db_code,
             query_placements,
             subject_placements,
+            pairs,
         }
     }
 
@@ -1059,12 +1221,22 @@ impl<'a> PairwiseRows<'a> {
             record_frame(hsp.subject_frame > 0, hit.s_start - 1, subject_length) as i8;
         // The row holds its masks in lower case; the lists are left to the next row
         // (`query_anchored::output_seq`).
+        let subject_loc = self
+            .pairs
+            .matches(q_idx as u32, s_idx as u32)
+            .then_some(SubjectRow {
+                letters: &subject_row,
+                low: hit.s_start.min(hit.s_end) as i32 - 1,
+                high: hit.s_start.max(hit.s_end) as i32 - 1,
+                plus: hsp.subject_frame > 0,
+            });
         query_row_masks(
             &mut query_row,
             query_frame,
             low,
             high,
             &self.query_masks[q_idx],
+            subject_loc,
             row_masks,
         );
         hit.num_ident = identities;
@@ -1176,6 +1348,7 @@ pub(crate) fn write_tabular<W: crate::report::ostream::ReportWrite>(
     database: &[u8],
     query_ids: &[Arc<[u8]>],
     subject_ids: &[crate::algorithm::common::tabular::SubjectId],
+    found: FoundIds<'_>,
     loads: &crate::report::db_subject::HitLoads,
     unsearched: &[bool],
     epilog: Option<usize>,
@@ -1250,7 +1423,13 @@ pub(crate) fn write_tabular<W: crate::report::ostream::ReportWrite>(
                 )?;
             } else {
                 rows.found(hsp.hit.s_idx as usize);
-                write_tabular_row(writer, hsp, query_ids, subject_ids, &config)?;
+                let subject_id = found.id(hsp).unwrap_or_else(|| {
+                    crate::algorithm::common::tabular::printed_id(
+                        subject_ids,
+                        hsp.hit.s_idx as usize,
+                    )
+                });
+                write_tabular_row(writer, hsp, query_ids, subject_id, &config)?;
             }
             if let Some(probe) = probe.as_mut() {
                 writer.flush()?;
@@ -1274,22 +1453,57 @@ pub(crate) fn write_tabular<W: crate::report::ostream::ReportWrite>(
     Ok(None)
 }
 
-/// The outfmt 6 / 7 row of one HSP (`write_tabular`).
+/// The query Bioseqs that NCBI's scope finds for a `-db` search's reported sequences (`seen`,
+/// by the reported sequence's ordinal id `ordinals[s_idx]`), where some is found: the rows of
+/// such a pair read that query's letters (`set_found_identities`) and the default tables show
+/// its `saccver` (line RG item X7-2b, `common::tabular::TabularSubjects::values_for`).
+#[derive(Clone, Copy, Default)]
+pub(crate) struct FoundIds<'a>(Option<(&'a [u32], crate::report::query_bioseq::FoundFrom<'a>)>);
+
+impl<'a> FoundIds<'a> {
+    /// The finds `seen` of the reported sequences of ordinal ids `ordinals` (a `-db` search's),
+    /// none where `seen` holds none.
+    pub(crate) fn of(
+        database: Option<(&'a [u32], crate::report::query_bioseq::FoundFrom<'a>)>,
+    ) -> Self {
+        Self(database.filter(|(_, seen)| seen.any()))
+    }
+
+    /// Whether some reported sequence is found.
+    pub(crate) fn any(&self) -> bool {
+        self.0.is_some()
+    }
+
+    /// The query Bioseq found for the pair of `hsp`.
+    pub(crate) fn of_hsp(&self, hsp: &TblastxHsp) -> Option<&'a FoundBioseq> {
+        self.of_pair(hsp.hit.q_idx as usize, hsp.hit.s_idx as usize)
+    }
+
+    /// The query Bioseq found for the call's query `q_idx` and the subject of rank `s_idx`.
+    pub(crate) fn of_pair(&self, q_idx: usize, s_idx: usize) -> Option<&'a FoundBioseq> {
+        let (ordinals, seen) = self.0?;
+        seen.of(q_idx, *ordinals.get(s_idx)?)
+    }
+
+    /// The `saccver` of the query Bioseq found for the pair of `hsp`.
+    fn id(&self, hsp: &TblastxHsp) -> Option<&'a [u8]> {
+        self.of_hsp(hsp).map(|found| &found.tabular_ids()[2][..])
+    }
+}
+
+/// The outfmt 6 / 7 row of one HSP (`write_tabular`) whose subject shows `subject_id`.
 pub(crate) fn write_tabular_row<W: Write>(
     writer: &mut W,
     hsp: &TblastxHsp,
     query_ids: &[Arc<[u8]>],
-    subject_ids: &[crate::algorithm::common::tabular::SubjectId],
+    subject_id: &[u8],
     config: &OutputConfig,
 ) -> io::Result<()> {
     let hit = &hsp.hit;
-    // The query ID of the record (`FastaRecord::shown_id`) and the subject's
-    // `GetSeqIdList` ID (`tabular_subject_id`), as bytes.
+    // The query ID of the record (`FastaRecord::shown_id`), as bytes.
     let query_id = query_ids
         .get(hit.q_idx as usize)
         .map_or(&b""[..], |id| id.as_ref());
-    // A failed lookup's row stops before its subject id (`write_tabular`).
-    let subject_id = crate::algorithm::common::tabular::printed_id(subject_ids, hit.s_idx as usize);
     write_hit_fields_bytes(
         writer,
         query_id,
@@ -1378,6 +1592,18 @@ impl TblastxOutputFormat {
         }
     }
 
+    /// Whether the report is a table that reads the alignment's two rows: the default fields of
+    /// outfmt 6 and 7 (`pident`, `mismatch`) and a field list with a field that reads them
+    /// (`tabular::reads_rows`; the organism report has none). NCBI translates the found query's
+    /// Bioseq for the subject row there (`report::query_bioseq::tblastx_rows_throw`).
+    pub(crate) fn reads_rows(self) -> bool {
+        match self {
+            Self::Tabular | Self::TabularWithComments => true,
+            Self::CustomTabular(spec) => super::tabular::reads_rows(&spec.fields),
+            _ => false,
+        }
+    }
+
     /// What the report shows of a reported sequence that NCBI's scope finds as a query
     /// (`report::query_bioseq::FoundWriter`, line RG item X7).
     pub(crate) fn found_writer(self) -> crate::report::query_bioseq::FoundWriter<'static> {
@@ -1391,9 +1617,15 @@ impl TblastxOutputFormat {
             Self::CustomTabular(spec) => FoundWriter::Table(Some(spec)),
             Self::Seqalign(_) | Self::Archive => FoundWriter::Annots,
             Self::Xml | Self::Xml2(_) => FoundWriter::Structured,
-            // NCBI takes SAM in BLASTN only (`CFormattingArgs::ExtractAlgorithmOptions`).
-            Self::Sam(_) => FoundWriter::Sam {
-                target_letters: false,
+            // NCBI's BLASTN application writes SAM for a TBLASTX search strategy that it runs
+            // (`tblastx::sam`; the TBLASTX application refuses outfmt 17,
+            // `CFormattingArgs::ExtractAlgorithmOptions`). As in BLASTN's
+            // (`BlastnOutputFormat::found_writer`), the scope's Bioseq of the subject gives `@SQ
+            // LN:` (`SR`) or the target's trailing hard clip and, with `SQ`, SEQ's letters
+            // (without `SR`).
+            // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:181-233
+            Self::Sam(spec) => FoundWriter::Sam {
+                target_letters: spec.sequence && !spec.subject_as_reference,
             },
             // Refused before the search (`ReportFormat::writes`).
             Self::Unsupported => FoundWriter::Structured,
@@ -1477,11 +1709,15 @@ impl TblastxOutputFormat {
     /// Whether NCBI prefetches the subjects that each query batch reports before the batch's
     /// reports (outfmt 0 to 7 and 13 to 18, 10 and 20 as 6 and 7; with
     /// `PRE_FETCH_SEQS_LIMIT=2147483647` also 8, 9 and 12, `database::prefetches_subjects`): as the
-    /// call's first report, the posts of that prefetch go with the query warnings.
-    pub(crate) fn prefetches_subjects(self) -> bool {
+    /// call's first report, the posts of that prefetch go with the query warnings. `limit` is the
+    /// run's `PRE_FETCH_SEQS_LIMIT` (`common::database::prefetch_seqs_limit`, read once by the run).
+    pub(crate) fn prefetches_subjects(self, limit: Option<i32>) -> bool {
         // The archive fetches nothing; the XML2 and JSON `Hit`s write only the texts of their own
         // lookups (`database::RowLookups::Taxids`).
-        crate::algorithm::common::database::prefetches_subjects(Some(self.prefetch_format()))
+        crate::algorithm::common::database::prefetches_subjects_at(
+            Some(self.prefetch_format()),
+            limit,
+        )
     }
 
     /// The format as the first format of a TBLASTX run that NCBI's prefetch of each query batch

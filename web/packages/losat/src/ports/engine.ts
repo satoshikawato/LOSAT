@@ -8,6 +8,7 @@ import type { ProgramId } from '../domain/programs.js';
 import type { CountsFile, CountsUse } from '../domain/counts.js';
 import type { DirectoryFile, MessagePlace, PrintedKind, RegistryFile, RunFile } from '../domain/run-files.js';
 import type { ToolDescription } from '../domain/tool-description.js';
+import type { RunOutputSink } from './run-output.js';
 
 export interface ParameterDescription {
   readonly flag: string;
@@ -351,14 +352,14 @@ export interface EngineGateway {
   /**
    * Runs one search and sends its outputs to `output` (ports/run-output.ts): the chunks of
    * every stream, then `end`, all posted before the promise resolves. `output` comes from
-   * `DataGateway.openRun` and may be transferred to a worker. Rejects on failure or cancel
+   * `DataGateway.openRun`; an engine in a worker posts the messages to the page, which gives them to it. Rejects on failure or cancel
    * without sending `end`; the data layer then discards what arrived. The files that a failed run
    * made besides its outputs come with the rejection (`runFilesOf`). A run that the engine failed
    * after it began to write sends `fail` in place of `end` before it rejects, and its rejection says
    * so (`runOutputFailedOf`): the data layer reads the warnings that it wrote before its error from
    * what arrived, then discards it.
    */
-  run(request: EngineRunRequest, output: MessagePort, onPhase: (phase: EnginePhase) => void): Promise<RuntimeInfo>;
+  run(request: EngineRunRequest, output: RunOutputSink, onPhase: (phase: EnginePhase) => void): Promise<RuntimeInfo>;
   /** Stops the run as soon as possible. Unknown or finished runs are ignored. */
   cancel(runId: string): void;
   /**

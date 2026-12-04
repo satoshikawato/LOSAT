@@ -233,7 +233,7 @@ pub(crate) struct WrittenObject {
 
 impl WrittenObject {
     /// NCBI's insertions of the object into its output stream (the writes of NCBI's serial
-    /// buffer, `COStreamBuffer`: `Traced::piece_sizes`), from the object written again.
+    /// buffer, `COStreamBuffer`: the sizes of `Traced::pieces`), from the object written again.
     pub(crate) fn pieces(&self) -> Vec<usize> {
         let document = Document::MaskInfo(&self.writer);
         let mut out = Vec::new();
@@ -255,7 +255,7 @@ impl WrittenObject {
 /// `encode` through `enc` and the pieces of NCBI's serial buffer.
 fn traced_pieces<E: Encoder>(mut enc: Traced<E>, document: &Document<'_>) -> Vec<usize> {
     encode(&mut enc, document);
-    enc.piece_sizes()
+    enc.pieces().iter().map(|piece| piece.size).collect()
 }
 
 impl MaskInfoWriter {

@@ -27,7 +27,7 @@ const HELP: &str = include_str!("help.txt");
 /// convert2blastmask as NCBI's application runs it (`ncbi_app`): LOSAT's version where NCBI's
 /// states BLAST's (`ncbi_version::print`), the
 /// arguments of its XML (`ncbi_xmlhelp/convert2blastmask.xml`) and no prefix on its diagnostics.
-static TOOL: Tool = Tool {
+pub(crate) static TOOL: Tool = Tool {
     program: "convert2blastmask",
     refusal_name: PROGRAM,
     help: HELP,
@@ -36,6 +36,7 @@ static TOOL: Tool = Tool {
     help_full: None,
     short_description: None,
     dry_run: None,
+    closed_pipe_ends_run: true,
 };
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/convert2blastmask.cpp:259-263

@@ -36,23 +36,55 @@ const NUCLEOTIDE: FastaReader = { program: 'blastn', role: 'query', dataLoaders:
 const PROTEIN: FastaReader = { program: 'blastp', role: 'query', dataLoaders: true, parseDeflines: false };
 
 describe('DataService sources and record tables', () => {
-  it('keeps a File reference and builds its record table with per-record SHA-256', async () => {
+  it('keeps a File reference and builds its record table with the kind of each record', async () => {
     const { data } = service({ readChunkBytes: 5 });
     const file = new File([THREE], 'three.fa');
     const source = await data.addSource(file);
     expect(source).toEqual({ sourceId: 'token-1', name: 'three.fa', size: file.size });
     const revision = await data.indexSource(source.sourceId, NUCLEOTIDE);
     expect(Object.isFrozen(revision)).toBe(true);
+    expect(Object.isFrozen(revision.records)).toBe(true);
     expect(revision.excluded).toEqual([]);
-    expect(revision.records.map((r) => [r.id, r.length])).toEqual([
-      ['a', 6],
-      ['b', 2],
-      ['c', 3],
+    expect(revision.records).toEqual([
+      { index: 0, id: 'a', header_offset: 0, sequence_offset: 7, end_offset: 15, length: 6, kind: 'nucleotide' },
+      { index: 1, id: 'b', header_offset: 15, sequence_offset: 18, end_offset: 21, length: 2, kind: 'nucleotide' },
+      { index: 2, id: 'c', header_offset: 21, sequence_offset: 30, end_offset: 33, length: 3, kind: 'nucleotide' },
     ]);
-    for (const record of revision.records) {
-      expect(record.sha256).toBe(sha256(THREE.slice(record.header_offset, record.end_offset)));
-    }
+    for (const record of revision.records) expect(Object.isFrozen(record)).toBe(true);
   });
+
+  // Line WUX (2026-12-01): NCBI pdbaa as a subject (100.9 MB, 156,894 records, deflines up to 168,784 characters, with ^A
+  // between the titles) stayed on "Reading the records…" with no change for 11-19 s: the data layer took a SHA-256 of
+  // every record, which nothing read, and kept and sent every record's residue counts, where the page reads only the kind
+  // that they suggest.
+  it('reads many records with long deflines without a digest per record, keeps the kind of each, and tells how much it has read', async () => {
+    const digested: number[] = [];
+    const chunk = 64 * 1024;
+    const { data } = service({ readChunkBytes: chunk, digest: async (bytes) => (digested.push(bytes.length), sha256Hex(bytes)) });
+    const count = 20_000;
+    const long = Array.from({ length: 6_000 }, (_, i) => `pdb|${1000 + i}|A Chain A, Protein`).join('\x01');
+    const sequence = (i: number) => (i % 1000 === 1 ? 'ACGTACGTAC' : i === 3 ? '**' : 'MKVLAAGIVG');
+    const text = Array.from({ length: count }, (_, i) => `>${i === 7 ? long : `r${i} protein ${i} ${'x'.repeat(i % 400)}`}\n${sequence(i)}\n`).join('');
+    expect(long.length).toBeGreaterThanOrEqual(100_000);
+    const source = await data.addSource(new File([text], 'many.fa'));
+    const reads: Array<readonly [number, number]> = [];
+    const revision = await data.indexSource(source.sourceId, PROTEIN, (read, size) => reads.push([read, size]));
+    expect(digested).toEqual([]);
+    expect(revision.records).toHaveLength(count);
+    expect(revision.records[7]!.id).toBe(long.slice(0, long.indexOf(' ')));
+    for (const record of revision.records) {
+      expect(Object.keys(record).sort()).toEqual(
+        record.index === 3
+          ? ['end_offset', 'header_offset', 'id', 'index', 'length', 'sequence_offset']
+          : ['end_offset', 'header_offset', 'id', 'index', 'kind', 'length', 'sequence_offset'],
+      );
+      if (record.index !== 3) expect(record.kind, record.id).toBe(record.index % 1000 === 1 ? 'nucleotide' : 'protein');
+    }
+    // One for each range read, after the scan has taken it, up to the size of the source.
+    const size = source.size;
+    expect(reads).toEqual(Array.from({ length: Math.ceil(size / chunk) }, (_, i) => [Math.min(size, (i + 1) * chunk), size]));
+    expect(reads.length).toBeGreaterThan(10);
+  }, 60_000);
 
   it('keeps records with the same ID apart and keeps the original headers and case (REQ-05)', async () => {
     const { data } = service();
@@ -63,9 +95,8 @@ describe('DataService sources and record tables', () => {
       [0, 'dup', 8],
       [1, 'dup', 4],
     ]);
-    expect(revision.records[0]!.sha256).not.toBe(revision.records[1]!.sha256);
     // The reader stores residues upper case; the extracted record keeps the original bytes.
-    expect(revision.records[0]!.residue_counts).toEqual({ A: 2, C: 2, G: 2, T: 2 });
+    expect(revision.records[0]!.kind).toBe('nucleotide');
     const second = await data.reviseDataset(revision.revisionId, [0]);
     const input = await data.buildRunInput([second.revisionId]);
     expect(decoder.decode(input.bytes)).toBe('>dup second\nGGCC\n');
@@ -431,8 +462,8 @@ describe('DataService runs and storage status', () => {
     const port = await data.openRun('run-1');
     // Raw messages, as an engine that does not filter empty chunks would send them.
     const chunks = [new Uint8Array(0), encoder.encode('{"index":0}\n\n{"inde'), encoder.encode('x":1}\n  \n{"index":2}')];
-    for (const bytes of chunks) port.postMessage({ type: 'chunk', stream: 1, bytes });
-    port.postMessage({ type: 'end', chunks: chunks.length, bytes: chunks.reduce((sum, c) => sum + c.length, 0) });
+    for (const bytes of chunks) port.postMessage({ type: 'chunk', stream: 1, bytes }, []);
+    port.postMessage({ type: 'end', chunks: chunks.length, bytes: chunks.reduce((sum, c) => sum + c.length, 0) }, []);
     expect((await data.commitRun('run-1')).hitCount).toBe(3);
     expect((await data.readHits('run-1')).map((hit) => hit.index)).toEqual([0, 1, 2]);
   });

@@ -269,6 +269,10 @@ pub(crate) struct PsiRoundIo {
     /// The Seq-id of the next PSSM's query: the PSSM query's of `-in_pssm`, `None` for a FASTA
     /// query (`Query_<n>`).
     pub(crate) query_id: Option<crate::seqid::ParsedSeqId>,
+    /// Whether the query is a FASTA query (`-query`), not the PSSM's of `-in_pssm` or `-in_msa`:
+    /// NCBI's loop drops it from the scope after its rounds, before its XML2 and JSON report is
+    /// made (`blast_xml2::queries_dropped`).
+    pub(crate) fasta_query: bool,
     /// deltablast `-num_iterations 1`: the round writes the report of a search without rounds
     /// (no "Results from round" line, no `# Iteration:` line), whose PSSM files and next PSSM
     /// the round driver still makes.
@@ -278,6 +282,12 @@ pub(crate) struct PsiRoundIo {
     /// one for each subject; the round's inclusion set and next PSSM are made of the first,
     /// `(*results)[0]`): this call reports its query and subject only.
     pub(crate) extra_result: bool,
+    /// deltablast's round 1 of a subject set (`-subject` of two records or more), the result of a
+    /// subject after the first: the messages of the search's query (its warnings, those of
+    /// `PsiBlastSetupScoreBlock` too) are the first subject's result's only
+    /// (`BlastBuildSearchResultSet` sizes the query's messages to the results), so this one
+    /// writes none.
+    pub(crate) later_subject: bool,
     /// deltablast: the letters of the next PSSM's query, the query of the domains' PSSM (the
     /// record's with the lower case of `-lcase_masking` as X, `delta_hooks::CddPssm`); `None` for
     /// psiblast (the record's).
@@ -287,6 +297,18 @@ pub(crate) struct PsiRoundIo {
     /// (deltablast_app.cpp:569-577 reads the function's round-1 result, `results_1st_query`).
     pub(crate) first_round_ancillary: Option<super::pssm::PssmAncillary>,
     pub(crate) outcome: std::sync::Mutex<Option<RoundOutcome>>,
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2362-2389
+    /// The run's result reported before this call's is its query's (its round before, its
+    /// subject before in deltablast's round 1 of `-subject`, or its section of deltablast's
+    /// `-show_domain_hits` before round 1): the result joins the XML2 and JSON report that NCBI's
+    /// formatter holds for its Seq-id (`BlastpXml::follows_query`), as the next `Iteration` of
+    /// that report. Not deltablast's round 2 after round 1 of a batch of several queries, which
+    /// ends with the batch's last query's result.
+    pub(crate) follows_query: bool,
+    /// psiblast `-phi_pattern`'s rounds after round 1 (item PS8b): the batch's context 0 that
+    /// PHI-BLAST's round 1 left in the options handle of the archive (`RoundOutcome::phi_handle`);
+    /// `None` for the other rounds.
+    pub(crate) phi_handle: Option<crate::report::archive::SearchedContext0>,
 }
 
 impl PsiRoundIo {
@@ -316,6 +338,15 @@ pub(crate) struct RoundOutcome {
     /// come after the round's report, before the PSSM's error.
     pub(crate) next_warnings: super::pssm::PssmReadMessages,
     pub(crate) searched: Option<(crate::core::psi::KarlinBlk, crate::core::psi::KarlinBlk)>,
+    /// The result sets of the round (BLAST XML's `Iteration`s): 1, or PHI-BLAST's results (item
+    /// PS8b, `PhiCall::results`: its pattern occurrences, one for a query that is not searched).
+    pub(crate) result_sets: usize,
+    /// PHI-BLAST's round 1 (item PS8b): its batch's context 0 as the options handle keeps it
+    /// (`phi_hooks::request_searched`). NCBI's archive of each later round is written with that
+    /// handle (`opts_hndl`), which the later rounds, searching with the second `SetOptions`' handle,
+    /// leave as it is: its `EffectiveSearchSpace` is round 1's and it has no composition-based
+    /// mode (`report_write::psi_archive`).
+    pub(crate) phi_handle: Option<crate::report::archive::SearchedContext0>,
     /// deltablast: the round's ancillary data (`PsiRoundIo::first_round_ancillary` of the later
     /// rounds, and the data that the ASCII PSSM after the last PSSM prints).
     pub(crate) ancillary: Option<super::pssm::PssmAncillary>,
@@ -370,12 +401,8 @@ impl RoundFiles {
              -> Result<()> {
                 let path = &file.path;
                 let flag = option.flag();
-                let cannot_write = |error: std::io::Error| {
-                    anyhow::anyhow!(
-                            "a {flag} file that cannot be written ({}: {error}), where NCBI BLAST+'s psiblast stops with a serial-stream write error (after the report of the round before; with -in_pssm or -in_msa before round 1), is not supported by LOSAT's PSIBLAST",
-                            path.display()
-                        )
-                };
+                let app = self.check.app();
+                let cannot_write = |error: std::io::Error| unwritable(flag, path, &error, app);
                 match self.run_files.pssm_target(flag, path.as_os_str()) {
                     PssmTarget::File(target) => {
                         let written = file
@@ -387,17 +414,14 @@ impl RoundFiles {
                     }
                     PssmTarget::Discard => {}
                     PssmTarget::Full if checked => {
-                        return Err(cannot_write(std::io::Error::from(
-                            std::io::ErrorKind::StorageFull,
+                        return Err(cannot_write(crate::utils::os_error_text::oracle_error(
+                            crate::utils::os_error_text::NO_SPACE,
                         )));
                     }
-                    PssmTarget::Unopened if checked => {
-                        return Err(cannot_write(std::io::Error::new(
-                            std::io::ErrorKind::NotFound,
-                            "cannot open file",
-                        )));
+                    PssmTarget::Unopened(failure) if checked => {
+                        return Err(cannot_write(failure.error()));
                     }
-                    PssmTarget::Full | PssmTarget::Unopened => {}
+                    PssmTarget::Full | PssmTarget::Unopened(_) => {}
                     PssmTarget::Refused(reason) => anyhow::bail!("{reason}"),
                 }
                 Ok(())
@@ -423,17 +447,12 @@ impl RoundFiles {
                 if is_regular_file(&file.path) {
                     let _ = std::fs::remove_file(&file.path);
                 }
-                if self.check.app() != "psiblast" {
-                    anyhow::bail!(
-                        "a -out_pssm file that cannot be written ({}: {error}) is not supported by LOSAT's {}",
-                        file.path.display(),
-                        self.check.app().to_ascii_uppercase()
-                    );
-                }
-                anyhow::bail!(
-                    "a -out_pssm file that cannot be written ({}: {error}), where NCBI BLAST+'s psiblast stops with a serial-stream write error (after the report of the round before; with -in_pssm or -in_msa before round 1), is not supported by LOSAT's PSIBLAST",
-                    file.path.display()
-                );
+                return Err(unwritable(
+                    "-out_pssm",
+                    &file.path,
+                    &error,
+                    self.check.app(),
+                ));
             }
         }
         if let (Some(stream), Some(bytes)) = (self.ascii.as_mut(), ascii) {
@@ -445,6 +464,28 @@ impl RoundFiles {
         }
         Ok(())
     }
+}
+
+/// LOSAT's refusal of a `flag` file of the rounds (`-out_pssm`) at `path` that cannot be written
+/// (`error`) in a run of `app` (psiblast or deltablast): one text for the native CLI and LOSAT Web
+/// (`RoundFiles::write`).
+fn unwritable(
+    flag: &str,
+    path: &std::path::Path,
+    error: &std::io::Error,
+    app: &str,
+) -> anyhow::Error {
+    if app != "psiblast" {
+        return anyhow::anyhow!(
+            "a {flag} file that cannot be written ({}: {error}) is not supported by LOSAT's {}",
+            path.display(),
+            app.to_ascii_uppercase()
+        );
+    }
+    anyhow::anyhow!(
+        "a {flag} file that cannot be written ({}: {error}), where NCBI BLAST+'s psiblast stops with a serial-stream write error (after the report of the round before; with -in_pssm or -in_msa before round 1), is not supported by LOSAT's PSIBLAST",
+        path.display()
+    )
 }
 
 #[cfg(test)]

@@ -506,8 +506,13 @@ impl crate::report::ostream::ReportWrite for HeldTarget<'_> {
         self.report.map_or(Ok(()), |report| report.ncbi_flush())
     }
 
-    fn resolve_object(&mut self, pieces: &[usize]) -> std::io::Result<()> {
-        self.report.map_or(Ok(()), |report| report.resolve(pieces))
+    fn resolve_object(
+        &mut self,
+        pieces: &[crate::report::serial::encoder::BufferPiece],
+        object: &[u8],
+    ) -> std::io::Result<()> {
+        self.report
+            .map_or(Ok(()), |report| report.resolve(pieces, object))
     }
 }
 
@@ -1181,7 +1186,10 @@ pub(super) fn prescan_queries(
     range: Option<&crate::blastinput::seq_range::SequenceRange>,
     holds_back: bool,
     checks_titles: bool,
-    query_scopes: Option<crate::blastinput::query_batch::QueryScopes>,
+    make_query_scopes: &dyn Fn(
+        Option<std::sync::Arc<crate::seqid::id_scope::IdScope>>,
+        bool,
+    ) -> Option<crate::blastinput::query_batch::QueryScopes>,
 ) -> Result<(QueryScan, crate::blastinput::input_files::InputFile)> {
     use std::io::{Seek, SeekFrom};
     let inaccessible = || crate::cli::inaccessible("query", query);
@@ -1190,8 +1198,13 @@ pub(super) fn prescan_queries(
     let scan = if batch_size == 0 {
         QueryScan::default()
     } else {
-        let mut stream = settings.stream_before_search(file);
-        let scan = scan_query_stream(
+        let prescan_id_scope = settings
+            .id_scope
+            .as_deref()
+            .map(|scope| std::sync::Arc::new(scope.copy()));
+        let mut stream =
+            settings.stream_before_search_with_id_scope(file, prescan_id_scope.clone());
+        let pass1 = scan_query_stream(
             &mut stream,
             options,
             lowercase,
@@ -1199,10 +1212,35 @@ pub(super) fn prescan_queries(
             range,
             holds_back,
             checks_titles,
-            query_scopes,
-        )?;
+            make_query_scopes(prescan_id_scope, true),
+        );
         file = stream.into_input();
-        scan
+        match pass1 {
+            Ok(scan) => scan,
+            Err(error) if error.is::<crate::blastinput::query_batch::CrossBatchMarksNeeded>() => {
+                file.seek(SeekFrom::Start(start))
+                    .map_err(|_| inaccessible())?;
+                let retry_id_scope = settings
+                    .id_scope
+                    .as_deref()
+                    .map(|scope| std::sync::Arc::new(scope.copy()));
+                let mut stream =
+                    settings.stream_before_search_with_id_scope(file, retry_id_scope.clone());
+                let scan = scan_query_stream(
+                    &mut stream,
+                    options,
+                    lowercase,
+                    batch_size,
+                    range,
+                    holds_back,
+                    checks_titles,
+                    make_query_scopes(retry_id_scope, false),
+                )?;
+                file = stream.into_input();
+                scan
+            }
+            Err(error) => return Err(error),
+        }
     };
     file.seek(SeekFrom::Start(start))
         .map_err(|_| inaccessible())?;
@@ -1226,7 +1264,17 @@ fn scan_query_stream<R: std::io::Read>(
         holds_back,
         checks_titles,
         query_scopes,
-        &mut |deliver| stream.read_batches(lowercase, batch_size, range, deliver, &mut |_| Ok(())),
+        None,
+        &mut |deliver| {
+            stream.read_batches(
+                lowercase,
+                batch_size,
+                range,
+                deliver,
+                &mut |_| Ok(()),
+                &mut super::input_source::no_wait,
+            )
+        },
     )
 }
 
@@ -1259,6 +1307,7 @@ pub(super) fn scan_queries(
     holds_back: bool,
     checks_titles: bool,
     mut query_scopes: Option<crate::blastinput::query_batch::QueryScopes>,
+    prior: Option<&[crate::blastinput::fasta_reader::FastaRecord]>,
     read: &mut dyn FnMut(&mut dyn FnMut(&[FastaRecord]) -> Result<()>) -> Result<()>,
 ) -> Result<QueryScan> {
     let mut scan = QueryScan::default();
@@ -1277,13 +1326,13 @@ pub(super) fn scan_queries(
             anyhow::bail!("NCBI stops the run at this batch");
         }
         if let Some(scopes) = query_scopes.as_mut() {
-            let added = scopes.add_batch_records(
-                super::input::scope_records(batch)
-                    .into_iter()
-                    .map(|(believed, length, place)| (believed, length, place.is_some())),
-                written,
-            );
+            let ordered = super::input::scope_records(batch);
+            let added =
+                scopes.add_batch_records(ordered.iter().map(|&(record, _)| record), prior, written);
             if let Err(error) = added {
+                if error.is::<crate::blastinput::query_batch::CrossBatchMarksNeeded>() {
+                    return Err(error);
+                }
                 let xml_takes = crate::blastinput::query_batch::ScopeRefusal::of(&error)
                     .is_some_and(crate::blastinput::query_batch::ScopeRefusal::xml_takes);
                 refusals.push((batches, error));
@@ -1338,7 +1387,12 @@ pub(super) fn scan_queries(
     scan.query_scopes = query_scopes.map(|scopes| scopes.read_ahead(refusals));
     scan.queries = written;
     match scanned {
-        Err(error) if error.is::<XmlRefusal>() => Err(error),
+        Err(error)
+            if error.is::<XmlRefusal>()
+                || error.is::<crate::blastinput::query_batch::CrossBatchMarksNeeded>() =>
+        {
+            Err(error)
+        }
         // The end of the queries: the epilog writes the held report.
         Ok(()) => {
             held.into_iter().try_for_each(|check| check)?;
@@ -1439,6 +1493,7 @@ pub(super) fn xml2_writer(
         query_gencode: Some(i32::from(options.query_gencode)),
         db_gencode: None,
         program_type: options.program_type(),
+        query_dropped: false,
     };
     let delayed = params.holds_back();
     Xml2Writer::with_document(Xml2Document::with_files(kind, delayed, files), params)
@@ -1515,13 +1570,14 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
         }
         return Ok(());
     };
-    let (db_name, db_num, db_len, db_len_overflow) = match shown {
-        ShownSubjects::Fasta { .. } => (Vec::new(), 0, 0, false),
+    let (db_name, db_num, db_len, db_len_overflow, db_lines) = match shown {
+        ShownSubjects::Fasta { .. } => (Vec::new(), 0, 0, false, [].as_slice()),
         ShownSubjects::Database { name, pairwise, .. } => (
             name.to_vec(),
             pairwise.num_sequences,
             pairwise.total_letters,
             pairwise.total_letters_overflow,
+            pairwise.reopen_cerr.as_slice(),
         ),
     };
     let filter = filter::filter_string(
@@ -1547,11 +1603,12 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
         gap_extend: options.gap_extend,
         reward_penalty: None,
         filter: &filter,
+        pattern: None,
         db_num,
         db_len,
         db_len_overflow,
+        db_lines,
         positives: Some(&positives),
-        mask_char: b'X',
     };
     // The definition line and message of every query, and the names of the subjects with hits,
     // made (and refused) before the first byte, for the written reports.
@@ -1697,7 +1754,8 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
             let mut reads = crate::report::query_warnings::ReadCursor::new(std::slice::from_ref(
                 shown.query_reads(batch.query_ordinal + qidx),
             ));
-            // What NCBI posts where it loads the subject of each `Hit` (`HitPosts`): those texts
+            // What NCBI posts where it loads the subject of each `Hit` (`HitPosts`): those texts,
+            // the posts of its read of the `Hit`'s definition line (`ShownSubjects::title_decodes`)
             // and the taxonomy database's messages.
             let mut posts = crate::report::query_warnings::HitPosts::new(reads.is_some());
             let written = document.query(&run, &xml_query, &mut buf, |sink| {
@@ -1721,6 +1779,7 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
                         ShownSubjects::Fasta { .. } => false,
                     },
                 );
+                let title_decodes = shown.title_decodes();
                 for range in hits {
                     let first = lists[range.start].oid;
                     let names = subject_cache
@@ -1731,9 +1790,13 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
                     // NCBI's messages about the taxonomy database: opening and the volume's
                     // lookup at the first `Hit` that needs them, the lookup of the `Hit` every
                     // time.
-                    posts.hit(sink.position(), &hit, first as u32, |texts| {
-                        taxdb_printer.at_names(names, texts)
-                    })?;
+                    posts.hit(
+                        sink.position(),
+                        &hit,
+                        first as u32,
+                        title_decodes,
+                        |texts| taxdb_printer.at_names(names, texts),
+                    )?;
                     sink.hit(&hit, |hsps| {
                         for list in lists[range]
                             .iter()
@@ -1810,6 +1873,7 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
                                     // strand, where the row runs backwards.
                                     query_first: if plus { query_from - 1 } else { query_to - 1 },
                                     query_step: if plus { 3 } else { -3 },
+                                    blastn: false,
                                     alignment_identities: identities,
                                 })?;
                             }

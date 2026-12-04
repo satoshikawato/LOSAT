@@ -4,13 +4,15 @@
 // with NCBI's frozen bytes (TD-5) at 1 to 32 threads; the retained subject (R1); cancel
 // and recovery; renewal of the runtime; and the serial fallback. Every project (Chromium,
 // Firefox, WebKit) runs them, on a harness server (support/harness-server.ts). The
-// storage-full cases need the Chrome DevTools Protocol and run in contracts.spec.ts.
+// storage-full cases need the Chrome DevTools Protocol to set the quota and run in
+// contracts.spec.ts; here they are skipped with that reason.
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, type BrowserContext } from '@playwright/test';
 import type { OutputFormat } from 'losat/domain';
 import { test } from './support/test';
+import { expectedOutcomes, outcomes } from '../contract/contract';
 import { RUN_OUTPUT_CASES } from '../contract/run-output.contract';
 import type { SearchCase } from './harness/engine';
 import { buildHarness, type HarnessFiles } from './support/browser';
@@ -196,13 +198,10 @@ for (const threads of [1, 4]) {
 
 test('run output contract: the writer in the Engine worker, the real Data worker (without storage full)', async ({ context }) => {
   const page = await openHarness(context, isolated);
-  await page.exposeFunction('setStorageQuota', async () => undefined);
   const { results } = await page.evaluate(() => window.losatHarness!.engine.runOutputEngine());
-  const withoutQuota = results.filter((result) => !result.name.startsWith('storage full'));
-  expect(failures(withoutQuota)).toEqual([]);
-  expect(withoutQuota.map((result) => result.name)).toEqual(
-    RUN_OUTPUT_CASES.filter((c) => !c.name.startsWith('storage full')).map((c) => c.name),
-  );
+  // The storage-full case is skipped: this page cannot set the quota. The Data worker refuses the run's commit
+  // there, not the Engine worker, which only passes the bytes on (contracts.spec.ts runs it).
+  expect(outcomes(results)).toEqual(expectedOutcomes(RUN_OUTPUT_CASES, ['quota']));
 });
 
 /** Runs V-BR searches (each case at each of its thread counts), checks them, and returns the record's rows. */
@@ -459,7 +458,13 @@ test('a search of a list that does not end fails the test at once, with the step
   );
   expect(error).toBeInstanceOf(Error);
   expect((error as Error).message).toMatch(/^Search 1 of 2, width\.blastp n=1, did not end in \d+\.\d s\nIts run: not queued yet: the harness was fetching its input files\.\nThe page's workers:\n  losat-data #1: started /);
-  if (process.platform === 'linux') expect((error as Error).message).toMatch(/\nThe browser's \d+ threads over 2 s used \d+\.\d\d CPUs\. Busy: /);
+  // The page's renderer is named by its process, id, share of a CPU and state (Chromium's `--type=renderer`, Firefox's
+  // content process, WebKit's web process): what names a stalled page's thread.
+  if (process.platform === 'linux') {
+    expect((error as Error).message).toMatch(
+      /\nThe browser's \d+ threads over 2 s used \d+\.\d\d CPUs\. Main thread of each process: [^\n]*(?:renderer|Web Content|Isolated Web Co|WPEWebProcess) \(pid \d+\) \d+\.\d\d \([A-Z][^\n]*\. Other busy threads: /,
+    );
+  }
   expect(Date.now() - started).toBeLessThan(30_000);
 });
 

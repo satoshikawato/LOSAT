@@ -2272,19 +2272,18 @@ fn a_pssm_query_is_the_command_lines() {
     let (stdout, _) = case.cli(&pssm, &["-out_ascii_pssm", cli_file.to_str().unwrap()], "6");
     assert!(outcome.reports[0].bytes == stdout);
     assert!(std::fs::read(&api_file).unwrap() == std::fs::read(&cli_file).unwrap());
-    // Each format is checked as the command line checks it alone: psiblast's `-in_pssm` writes
-    // outfmt 0 to 12, 18 and 20 (`in_pssm::check_in_pssm_options`; the XML2 and JSON documents
-    // are the second part of item PS15b-2), whatever the order of the formats.
+    // Each format is written as the command line writes it alone: psiblast's `-in_pssm` writes
+    // the XML2 and JSON documents (item PS15b-4 of line PS) with the other formats, whatever the
+    // order of the formats.
     let search = validate(Program::Psiblast, &[]).unwrap();
     for formats in [&["6", "16"][..], &["16", "6"], &["0", "15"]] {
-        let error =
-            run_collect(&search, Inputs::pssm_database(&pssm, &database), formats).unwrap_err();
-        assert!(
-            error
-                .to_string()
-                .contains("is not supported by LOSAT's PSIBLAST yet"),
-            "{formats:?}: {error}"
-        );
+        let outcome =
+            run_collect(&search, Inputs::pssm_database(&pssm, &database), formats).unwrap();
+        assert_eq!(outcome.reports.len(), formats.len(), "{formats:?}");
+        for (report, format) in outcome.reports.iter().zip(formats) {
+            let (stdout, _) = PSSM_CASES[1].cli(&pssm, &[], format);
+            assert!(report.bytes == stdout, "{formats:?}: outfmt {format}");
+        }
     }
     let outcome = run_collect(
         &search,
@@ -3570,6 +3569,126 @@ fn makeblastdbs_refused_argv_is_a_tools_error() {
             "{words:?}: the example"
         );
     }
+}
+
+/// A tool's run through the library is no process that SIGPIPE ends (line RG item T8c, reviews
+/// N1): a diagnostics writer that returns `BrokenPipe` gives the run's own result, the error that
+/// a `Vec` writer gives, where the command line's process with a closed standard error ends with
+/// exit status 0 at its first post. makeblastdb's posts (`Posts`) go on past it too: a warning of
+/// a sequence leaves the whole database, as with a `Vec` writer.
+#[test]
+fn a_closed_pipe_at_the_diagnostics_keeps_a_library_runs_result() {
+    /// A diagnostics writer whose reader has closed.
+    struct Closed;
+    impl std::io::Write for Closed {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::ErrorKind::BrokenPipe.into())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Err(std::io::ErrorKind::BrokenPipe.into())
+        }
+    }
+    type Tool = fn(
+        &[&str],
+        &mut dyn std::io::Read,
+        &mut dyn std::io::Write,
+        &mut dyn std::io::Write,
+    ) -> Result<(), Error>;
+    let absent = temp_path("closed_pipe_absent");
+    let missing = absent.join("x");
+    let missing = missing.to_str().unwrap();
+    let work = TempPath::new(temp_path("closed_pipe_work"));
+    std::fs::create_dir_all(work.path()).unwrap();
+    let not_fasta = work.join("not_fasta.txt");
+    std::fs::write(&not_fasta, "garbage\n").unwrap();
+    let not_fasta = not_fasta.to_str().unwrap();
+    let db = work.join("db");
+    let db = db.to_str().unwrap();
+    let runs: [(&str, Tool, Vec<&str>); 7] = [
+        ("blastdbcmd", run_blastdbcmd, vec!["-db", missing, "-info"]),
+        (
+            "dustmasker",
+            run_dustmasker,
+            vec!["-in", missing, "-infmt", "blastdb"],
+        ),
+        (
+            "segmasker",
+            run_segmasker,
+            vec!["-in", missing, "-infmt", "blastdb"],
+        ),
+        (
+            "windowmasker",
+            run_windowmasker,
+            vec!["-ustat", missing, "-in", missing],
+        ),
+        ("makembindex", run_makembindex, vec!["-input", missing]),
+        (
+            "makeblastdb",
+            run_makeblastdb,
+            vec!["-in", missing, "-dbtype", "prot", "-out", db],
+        ),
+        (
+            "convert2blastmask",
+            run_convert2blastmask,
+            vec![
+                "-in",
+                not_fasta,
+                "-masking_algorithm",
+                "dust",
+                "-masking_options",
+                "x",
+            ],
+        ),
+    ];
+    for (name, tool, words) in runs {
+        let mut diagnostics = Vec::new();
+        let open = tool(
+            &words,
+            &mut std::io::empty(),
+            &mut std::io::sink(),
+            &mut diagnostics,
+        );
+        let error = open.expect_err(name);
+        assert!(!diagnostics.is_empty(), "{name}");
+        let closed = tool(
+            &words,
+            &mut std::io::empty(),
+            &mut std::io::sink(),
+            &mut Closed,
+        );
+        assert_eq!(closed, Err(error), "{name}: a closed pipe");
+    }
+    let warned = work.join("warned.fa");
+    std::fs::write(&warned, ">q1 one\nMK1V2LAAG\n>q2 two\nMKVL\n").unwrap();
+    let warned = warned.to_str().unwrap();
+    let built = |diagnostics: &mut dyn std::io::Write, name: &str| {
+        let out = work.join(name);
+        let out = out.to_str().unwrap();
+        let words = ["-in", warned, "-dbtype", "prot", "-out", out];
+        let result = run_makeblastdb(
+            &words,
+            &mut std::io::empty(),
+            &mut std::io::sink(),
+            diagnostics,
+        );
+        let mut files: Vec<String> = std::fs::read_dir(work.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter_map(|file| file.strip_prefix(&format!("{name}.")).map(str::to_owned))
+            .collect();
+        files.sort();
+        (result, files)
+    };
+    let mut diagnostics = Vec::new();
+    let open = built(&mut diagnostics, "open");
+    assert!(!diagnostics.is_empty(), "makeblastdb's warning");
+    assert_eq!(open.0, Ok(()), "makeblastdb's warning");
+    assert!(open.1.iter().any(|file| file == "psq"), "{:?}", open.1);
+    assert_eq!(
+        built(&mut Closed, "closed"),
+        open,
+        "makeblastdb's warning: a closed pipe"
+    );
 }
 
 /// A message of NCBI's is its bytes with its newline (`Error`'s first rule): the engine's error

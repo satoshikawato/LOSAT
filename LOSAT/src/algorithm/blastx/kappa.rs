@@ -17,7 +17,7 @@ use crate::{
         redo_alignment::*,
         smith_waterman_match::{
             redo_one_match_smith_waterman, sw_batch_failed_error, sw_endless_error,
-            unadjusted_square_matrix, SwMatchScratch,
+            unadjusted_square_matrix, SwMatchScratch, SwSearchUnit,
         },
     },
     stats::{compute_blosum62_ideal_karlin_params, lookup_protein_params},
@@ -386,7 +386,12 @@ fn sw_redo_context(
 #[cold]
 #[inline(never)]
 pub(crate) fn sw_batch_failed(first_query_holds_match: bool) -> anyhow::Error {
-    ErrorAfterBatchReports::new(sw_batch_failed_error("blastx", first_query_holds_match)).into()
+    ErrorAfterBatchReports::new(sw_batch_failed_error(
+        "blastx",
+        SwSearchUnit::Batch,
+        first_query_holds_match,
+    ))
+    .into()
 }
 
 /// LOSAT's refusal of a batch with a match whose Smith-Waterman redo does not end in NCBI (a
@@ -553,6 +558,124 @@ impl SwState {
     }
 }
 
+/// Snapshot of a validated `BlastRedoAlignParams` without the non-`Sync` callback context `Cell`,
+/// so `XKappaTemplate` can be shared across helper threads and build or rebind pooled workers
+/// without re-running `redo_params`.
+#[cfg(feature = "parallel")]
+struct XParamsSnapshot {
+    matrix_info: crate::core::composition_adjustment::adjust_scores::BlastMatrixInfo,
+    gap_open: i32,
+    gap_extend: i32,
+    x_dropoff: i32,
+    compo_adjust_mode: BlastCompoAdjustMode,
+    alphsize: i32,
+    composition_test_index: i32,
+    log_k: f64,
+    score_divisor: f64,
+    smith_waterman: bool,
+    near_identical_cutoff: f64,
+    position_based: bool,
+    ccat_query_length: i32,
+    query_is_translated: bool,
+    subject_is_translated: bool,
+    cutoff_score: i32,
+    do_link_hsps: bool,
+}
+
+#[cfg(feature = "parallel")]
+impl XParamsSnapshot {
+    fn from_params(params: &BlastRedoAlignParams) -> Self {
+        Self {
+            matrix_info: params.matrix_info.clone(),
+            gap_open: params.gapping_params.gap_open,
+            gap_extend: params.gapping_params.gap_extend,
+            x_dropoff: params.gapping_params.x_dropoff,
+            compo_adjust_mode: params.compo_adjust_mode,
+            alphsize: params.alphsize,
+            composition_test_index: params.composition_test_index,
+            log_k: params.log_k,
+            score_divisor: params.score_divisor,
+            smith_waterman: params.smith_waterman,
+            near_identical_cutoff: params.near_identical_cutoff,
+            position_based: params.position_based,
+            ccat_query_length: params.ccat_query_length,
+            query_is_translated: params.query_is_translated,
+            subject_is_translated: params.subject_is_translated,
+            cutoff_score: params.cutoff_score,
+            do_link_hsps: params.do_link_hsps,
+        }
+    }
+
+    fn to_params(&self) -> BlastRedoAlignParams {
+        BlastRedoAlignParams {
+            matrix_info: self.matrix_info.clone(),
+            gapping_params: BlastCompoGappingParams {
+                gap_open: self.gap_open,
+                gap_extend: self.gap_extend,
+                x_dropoff: self.x_dropoff,
+                context: Cell::new(None),
+            },
+            compo_adjust_mode: self.compo_adjust_mode,
+            alphsize: self.alphsize,
+            composition_test_index: self.composition_test_index,
+            log_k: self.log_k,
+            score_divisor: self.score_divisor,
+            smith_waterman: self.smith_waterman,
+            near_identical_cutoff: self.near_identical_cutoff,
+            position_based: self.position_based,
+            ccat_query_length: self.ccat_query_length,
+            query_is_translated: self.query_is_translated,
+            subject_is_translated: self.subject_is_translated,
+            cutoff_score: self.cutoff_score,
+            do_link_hsps: self.do_link_hsps,
+        }
+    }
+}
+
+/// Read-only snapshot of a validated `KappaState` (`KappaState::x_template`), shared across helper
+/// threads so run-scoped pooled workers can be built on first use or rebound to another query
+/// batch without repeating `redo_params` or `composition_workspace`.
+#[cfg(feature = "parallel")]
+pub(crate) struct XKappaTemplate {
+    infos: std::sync::Arc<Vec<BlastCompoQueryInfo>>,
+    params: XParamsSnapshot,
+    lambda: f64,
+    workspace: BlastCompositionWorkspace,
+    sw: Option<(f64, f64, Option<AdjustedProteinMatrix>)>,
+}
+
+#[cfg(feature = "parallel")]
+impl XKappaTemplate {
+    /// The number of holders of this batch's query information (the template's own included).
+    #[cfg(test)]
+    pub(crate) fn x_infos_holders(&self) -> usize {
+        std::sync::Arc::strong_count(&self.infos)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3326-3338,3346-3350,3499-3502
+    // Each NCBI thread owns an NRrecord (composition workspace), a redo_align_params and a matrix.
+    // This builds the same per-thread objects for one more Rust thread from the owner's already-
+    // validated state; the query information is shared because it is read-only.
+    pub(crate) fn build(&self) -> KappaState {
+        KappaState {
+            params: self.params.to_params(),
+            infos: std::sync::Arc::clone(&self.infos),
+            lambda: self.lambda,
+            scratch: GapAlignScratch::new(),
+            workspace: self.workspace.clone(),
+            matrix: None,
+            sw: self.sw.as_ref().map(|(log_k, cutoff_e, unadjusted)| {
+                Box::new(SwState {
+                    log_k: *log_k,
+                    cutoff_e: *cutoff_e,
+                    unadjusted: unadjusted.clone(),
+                    scratch: SwMatchScratch::new(),
+                })
+            }),
+        }
+    }
+}
+
 impl KappaState {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3244-3248
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3340-3367
@@ -578,36 +701,75 @@ impl KappaState {
             sw: SwState::of(options, ka.k),
         })
     }
+
+    /// Captures the read-only parts of this validated `KappaState` so helper threads can lazily
+    /// build or rebind pooled workers (`XKappaTemplate::build`, `KappaState::x_rebind`).
+    #[cfg(feature = "parallel")]
+    pub(crate) fn x_template(&self) -> XKappaTemplate {
+        XKappaTemplate {
+            infos: std::sync::Arc::clone(&self.infos),
+            params: XParamsSnapshot::from_params(&self.params),
+            lambda: self.lambda,
+            workspace: self.workspace.clone(),
+            sw: self
+                .sw
+                .as_ref()
+                .map(|sw| (sw.log_k, sw.cutoff_e, sw.unadjusted.clone())),
+        }
+    }
+
+    // No NCBI counterpart (scheduling/memory reuse only): rebinds a run-scoped pooled worker's
+    // per-batch fields (`infos`, `ccat_query_length`, `cutoff_score`) so all concurrent query
+    // batches share at most one `GapAlignScratch` / `SwMatchScratch` per worker thread.
+    #[cfg(feature = "parallel")]
+    pub(crate) fn x_rebind(&mut self, template: &XKappaTemplate) {
+        let same_run = self.params.matrix_info.matrix == template.params.matrix_info.matrix
+            && self.params.gapping_params.gap_open == template.params.gap_open
+            && self.params.gapping_params.gap_extend == template.params.gap_extend
+            && self.params.gapping_params.x_dropoff == template.params.x_dropoff
+            && self.params.compo_adjust_mode == template.params.compo_adjust_mode
+            && self.params.score_divisor.to_bits() == template.params.score_divisor.to_bits()
+            && self.params.smith_waterman == template.params.smith_waterman
+            && self.params.do_link_hsps == template.params.do_link_hsps
+            && self.lambda.to_bits() == template.lambda.to_bits()
+            && self.sw.as_ref().map(|sw| {
+                (
+                    sw.log_k.to_bits(),
+                    sw.cutoff_e.to_bits(),
+                    sw.unadjusted.is_some(),
+                )
+            }) == template.sw.as_ref().map(|(log_k, cutoff_e, unadj)| {
+                (log_k.to_bits(), cutoff_e.to_bits(), unadj.is_some())
+            });
+        if same_run {
+            if !std::sync::Arc::ptr_eq(&self.infos, &template.infos) {
+                self.infos = std::sync::Arc::clone(&template.infos);
+            }
+            self.params.ccat_query_length = template.params.ccat_query_length;
+            self.params.cutoff_score = template.params.cutoff_score;
+            self.matrix = None;
+        } else {
+            *self = template.build();
+        }
+    }
+
+    // No NCBI counterpart (memory only): a pooled worker still bound to the batch of `template`
+    // drops that batch's query information when the batch ends (`XRedoBoard::x_release_batch`);
+    // `x_rebind` binds it again before its next match.
+    #[cfg(feature = "parallel")]
+    pub(crate) fn x_release_infos(&mut self, template: &XKappaTemplate) {
+        if std::sync::Arc::ptr_eq(&self.infos, &template.infos) {
+            self.infos = std::sync::Arc::default();
+        }
+    }
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3326-3338,3346-3350,3499-3502
     // Each NCBI thread owns an NRrecord (composition workspace), a redo_align_params and a matrix.
     // This builds the same per-thread objects for one more Rust thread; the query information is
     // shared because it is read-only.
-    /// A second state for another thread, as NCBI c++/src/algo/blast/core/blast_kappa.c:3244-3340
-    /// allocates per thread (`redo_align_params_tld`, `gap_align_tld`, `NRrecord_tld`); the query
-    /// information is read-only and shared.
     #[cfg(feature = "parallel")]
-    pub(crate) fn x_for_thread(
-        &self,
-        batch: &PreparedQueryBatch,
-        parameters: &[ContextParameters],
-        options: &ResolvedOptions,
-    ) -> Result<Self> {
-        Ok(Self {
-            params: redo_params(batch, parameters, options)?,
-            infos: std::sync::Arc::clone(&self.infos),
-            lambda: self.lambda,
-            scratch: GapAlignScratch::new(),
-            workspace: composition_workspace(options.scoring)?,
-            matrix: None,
-            sw: self.sw.as_ref().map(|sw| {
-                Box::new(SwState {
-                    log_k: sw.log_k,
-                    cutoff_e: sw.cutoff_e,
-                    unadjusted: sw.unadjusted.clone(),
-                    scratch: SwMatchScratch::new(),
-                })
-            }),
-        })
+    pub(crate) fn x_for_thread(&self) -> Self {
+        self.x_template().build()
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3502,3625-3641
     // In NCBI the matrix is thread local (matrix_tld[tid]) and is passed on from one

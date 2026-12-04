@@ -289,13 +289,23 @@ impl BlastnOutputFormat {
     }
 
     /// Whether the report reads the letters of a query that NCBI's scope finds for a reported
-    /// sequence by a generated id beyond `reads_query_letters`: SAM's SEQ of the target (`SQ`
-    /// without `SR`), which NCBI reads from that query's Bioseq, so LOSAT compares the query's
-    /// letters with the sequence's there (line RG item X7-1,
-    /// `report::query_bioseq::compare_found`). Only a database with parsed Seq-ids can hold such
-    /// a sequence (`x_query_drop::Rule::found_queries`; review 2 of X7-1, S2).
+    /// sequence (by a generated id, or its own under `-parse_deflines`) beyond
+    /// `reads_query_letters`: SAM's SEQ of the target (`SQ` without `SR`), which NCBI reads from
+    /// that query's Bioseq, as LOSAT's SAM does (line RG item X7-2b, `sam::add_blastn_sam`).
+    /// Only a database with parsed Seq-ids can hold such a sequence
+    /// (`x_query_drop::Rule::found_queries`; review 2 of X7-1, S2).
     pub(crate) fn reads_found_letters(self) -> bool {
         matches!(self, BlastnOutputFormat::Sam(spec) if spec.sequence && !spec.subject_as_reference)
+    }
+
+    /// Whether the report reads a query's letters after the search (`reads_query_letters`), or,
+    /// where the database can hold a sequence that NCBI's scope finds as a query
+    /// (`found_queries`), that query's letters (`reads_found_letters`): the one rule of the
+    /// letters that a run keeps for its reports, the query records' (`x_query_drop::Rule::acts`)
+    /// and the found queries' Bioseqs' (`report::shown_bioseq::FoundBioseq::letters`, which a run
+    /// whose reports read none makes without letters: X7-2b P4-2).
+    pub(crate) fn reads_letters(self, found_queries: bool) -> bool {
+        self.reads_query_letters() || (found_queries && self.reads_found_letters())
     }
 }
 

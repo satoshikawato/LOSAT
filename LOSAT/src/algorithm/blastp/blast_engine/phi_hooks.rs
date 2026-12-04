@@ -929,12 +929,12 @@ pub(super) fn phi_traceback(
                 traced.push((q_idx, None));
                 continue;
             }
+            // The subject's letters and the sentinel after them, read in place as the
+            // preliminary stage reads them (no copy).
             let read = subjects.read(list.oid)?;
+            let subject = subjects.residues_and_sentinel(list.oid, &read);
             let residues = read.residues();
-            let mut subject = Vec::with_capacity(residues.len() + 1);
-            subject.extend_from_slice(residues);
-            subject.push(0);
-            let (all_hsps, _) = subject_prelim(search, &subject, residues.len(), &mut scratch)
+            let (all_hsps, _) = subject_prelim(search, subject, residues.len(), &mut scratch)
                 .map_err(|error| match error {
                     PhiError::Refusal(message) | PhiError::Ncbi(message) => {
                         anyhow::anyhow!("{message}")
@@ -943,7 +943,7 @@ pub(super) fn phi_traceback(
             let hsps = select_kept_prelim(&list.hsps, all_hsps);
             let kept = search
                 .traceback(
-                    &subject,
+                    subject,
                     residues.len(),
                     hsps,
                     num_patterns_db,

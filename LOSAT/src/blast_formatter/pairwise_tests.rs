@@ -222,15 +222,40 @@ fn translated_rows_show_the_masks_of_their_frame() {
     assert_eq!(hits[1].query_seq.as_deref(), Some("ACDEFGHIKL"));
 }
 
-#[test]
-fn s_idx_limit_respects_zero_plain_and_joined_database_copies() {
-    use crate::seqid::defline_set::{BlastDefline, DeflineSet};
-    let empty: Vec<Option<Arc<ParsedSubject>>> = vec![None, None, None];
-    assert_eq!(s_idx_limit(3, false, &empty, 0), 0);
-    assert_eq!(s_idx_limit(3, false, &empty, 1), 1);
-    assert_eq!(s_idx_limit(3, false, &empty, 2), 2);
-    assert_eq!(s_idx_limit(3, false, &empty, 5), 3);
+/// A plan of one query whose Seq-aligns are in the runs `align_s_idx`, the sources of `runs` (the
+/// first `hits` the runs'), and the `joined_aligns`.
+fn plan_of(
+    align_s_idx: Vec<u32>,
+    runs: Vec<u32>,
+    hits: usize,
+    joined_aligns: Vec<(u32, u32)>,
+) -> PlannedQuery<'static> {
+    PlannedQuery {
+        aligns: Vec::new(),
+        align_s_idx,
+        runs,
+        hits,
+        joined_aligns,
+        end: None,
+        unread_from: usize::MAX,
+        sorted_placeholders: Vec::new(),
+        query_id: None,
+        run_ids: Vec::new(),
+        mask_mismatch: false,
+    }
+}
 
+#[test]
+fn subject_of_gives_joined_bioseqs_their_own_subject() {
+    // Two runs; the run 0 shows a second `-subject` Bioseq (source 7) at its Seq-aligns 1 and 2.
+    let pq = plan_of(vec![0, 0, 0, 1], vec![4, 5, 7], 2, vec![(1, 0), (2, 0)]);
+    let subjects: Vec<u32> = (0..4).map(|i| pq.subject_of(i)).collect();
+    assert_eq!(subjects, vec![0, 2, 2, 1]);
+}
+
+#[test]
+fn refuse_writer_groups_refuses_runs_the_writer_joins() {
+    use crate::seqid::defline_set::{BlastDefline, DeflineSet};
     let make = |acc: &[u8]| {
         let id = ParsedSeqId::Genbank(crate::seqid::model::TextseqId {
             name: None,
@@ -250,13 +275,23 @@ fn s_idx_limit_respects_zero_plain_and_joined_database_copies() {
             .unwrap(),
         )
     };
+    let shown_of = |parsed: Arc<ParsedSubject>| SourceShown {
+        title: Arc::from(&b""[..]),
+        parsed: Some(parsed),
+        source: SourceTaxname::default(),
+        length: 0,
+        oid: None,
+    };
     let copy = make(b"AB000011");
     let other = make(b"AB000012");
-    // s_idx 0 and 1 share one parsed GenBank accession and join as copies in a database report.
-    let parsed = vec![Some(Arc::clone(&copy)), Some(copy), Some(other)];
-    assert_eq!(s_idx_limit(3, true, &parsed, 1), 2);
-    assert_eq!(s_idx_limit(3, true, &parsed, 2), 3);
-    assert_eq!(s_idx_limit(3, false, &parsed, 1), 1);
+    // Sources 0 and 1 are copies of one database record, which the writer shows in one hit.
+    let shown = vec![shown_of(Arc::clone(&copy)), shown_of(copy), shown_of(other)];
+    // Runs of the sources 0 and 2: two hits, as NCBI's.
+    let apart = plan_of(vec![0, 0, 1], vec![0, 2], 2, Vec::new());
+    assert!(refuse_writer_groups(&[apart], &shown).is_ok());
+    // Runs of the copies 0 and 1 follow each other: the writer joins them, NCBI does not.
+    let copies = plan_of(vec![0, 1], vec![0, 1], 2, Vec::new());
+    assert!(refuse_writer_groups(&[copies], &shown).is_err());
 }
 
 fn kcd8_gi_subject() -> Arc<ParsedSubject> {

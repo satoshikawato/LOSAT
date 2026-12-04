@@ -282,7 +282,10 @@ impl PlannedQuery<'_> {
     /// (`joined_aligns`).
     fn subject_of(&self, i: usize) -> u32 {
         let at = u32::try_from(i).unwrap_or(u32::MAX);
-        match self.joined_aligns.binary_search_by_key(&at, |&(align, _)| align) {
+        match self
+            .joined_aligns
+            .binary_search_by_key(&at, |&(align, _)| align)
+        {
             Ok(found) => (self.hits + self.joined_aligns[found].1 as usize) as u32,
             Err(_) => self.align_s_idx[i],
         }
@@ -545,24 +548,24 @@ pub(super) fn print_object(
             // the search's `-subject` records shown in one hit (`db_subject::joins_in_hit`;
             // NCBI BLAST+ 2.17.0 on an archive of the Bioseqs `emb||LOCUSY` and `gb||LOCUSY`,
             // review 1 S1 of line DBID s7wk). A database's subjects stay their run's.
-            let subject_id = if same_hit && inputs.database.is_none() && runs[s_idx] != source as u32
-            {
-                let source = source as u32;
-                let at = match joined
-                    .iter()
-                    .rposition(|&(run, at, _)| run == s_idx && at == source)
-                {
-                    Some(at) => at,
-                    None => {
-                        joined.push((s_idx, source, id));
-                        joined.len() - 1
-                    }
+            let subject_id =
+                if same_hit && inputs.database.is_none() && runs[s_idx] != source as u32 {
+                    let source = source as u32;
+                    let at = match joined
+                        .iter()
+                        .rposition(|&(run, at, _)| run == s_idx && at == source)
+                    {
+                        Some(at) => at,
+                        None => {
+                            joined.push((s_idx, source, id));
+                            joined.len() - 1
+                        }
+                    };
+                    joined_aligns.push((align_s_idx.len() as u32, at as u32));
+                    joined[at].2
+                } else {
+                    run_ids[s_idx]
                 };
-                joined_aligns.push((align_s_idx.len() as u32, at as u32));
-                joined[at].2
-            } else {
-                run_ids[s_idx]
-            };
             let first_q = *first_query_id.get_or_insert(query_id);
             mask_check.visit(first_q, (query_id, id), subject_id);
             previous = Some((id, source));
@@ -1661,7 +1664,7 @@ fn refuse_writer_groups(planned: &[PlannedQuery<'_>], shown: &[SourceShown]) -> 
             .map(|&at| shown[at as usize].parsed.clone())
             .collect();
         let hits = crate::report::x_pairwise_par::shown_subjects(
-            (0..pq.aligns.len()).map(|i| pq.subject_of(i)),
+            (0..pq.align_s_idx.len()).map(|i| pq.subject_of(i)),
             |previous, s_idx| rank_joins_in_hit(&parsed, previous as usize, s_idx as usize),
         );
         if hits != pq.align_s_idx {
@@ -1929,7 +1932,9 @@ fn validate_object_hits<'r>(
             if pq.never_converted(i).is_some() {
                 continue;
             }
-            let source_at = pq.runs[s_idx as usize] as usize;
+            // The HSP's letters are its own subject's (`PlannedQuery::subject_of`); `s_idx` is
+            // its hit.
+            let source_at = pq.runs[pq.subject_of(i) as usize] as usize;
             let source = &sources[source_at];
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1817-1830
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1943-1948
@@ -2116,13 +2121,16 @@ fn build_query_hits<'r>(
     out.reserve(keep_count);
     let query_length = usize::try_from(queries[q].length).unwrap_or(0);
     let q_idx = u32::try_from(q).unwrap_or(u32::MAX);
-    for (i, (align, &s_idx)) in pq
+    for (i, (align, &rank)) in pq
         .aligns
         .iter()
         .zip(&pq.align_s_idx)
         .take(keep_count)
         .enumerate()
     {
+        // The HSP is its own subject's (letters, title, length: `PlannedQuery::subject_of`), the
+        // writer shows it in the hit `rank` (`db_subject::rank_joins_in_hit`).
+        let s_idx = pq.subject_of(i);
         let source_at = pq.runs[s_idx as usize] as usize;
         let source = &sources[source_at];
         let context = HitContext {
@@ -2142,7 +2150,7 @@ fn build_query_hits<'r>(
         }
         let ds = match align.dense_seg(translated == Some(Translated::Tblastx)) {
             Ok(ds) => ds,
-            Err(ReadStop::Stop(Stop::Exception(_))) if s_idx as usize >= pq.unread_from => {
+            Err(ReadStop::Stop(Stop::Exception(_))) if rank as usize >= pq.unread_from => {
                 out.push(unconverted_hit(align, q_idx, s_idx, &context, None));
                 continue;
             }
@@ -2161,7 +2169,7 @@ fn build_query_hits<'r>(
             out.push(hit);
             continue;
         }
-        let hit = if (s_idx as usize) < align_s_idx_end {
+        let hit = if (rank as usize) < align_s_idx_end {
             let range = row_extent(&ds, 1);
             let plus = pair_plus(ds.strands, ds.first_minus);
             let row_letters = letters
@@ -3207,7 +3215,7 @@ fn std_range_stops(align: &ReadAlign<'_>) -> Result<Option<[Option<Stop>; 2]>> {
 /// `aligns`, in that order, with their errors) of one query do not convert to a Dense-seg, or the
 /// rows of `range_failures` (by index, in that order, the stop of each row that does not read,
 /// `std_range_stops`) do not read: where NCBI's report first reads one of them. The writer's sort
-/// of the query's hits (`QueryGroup::sorted_reads`, the groups of `joins`, TBLASTX's `tblastx`)
+/// of the query's hits (`QueryGroup::sorted_reads`, each run a hit, TBLASTX's `tblastx`)
 /// converts the HSPs whose alignment length a comparator reads (the sorts by percent identity)
 /// and reads the ranges that a comparator reads (`-sorthits 4`: the query rows; `-sorthsps 2`:
 /// the query rows; `-sorthsps 4`: the subject rows), in its own order of calls; then the
@@ -3219,7 +3227,6 @@ fn sorted_conversions(
     aligns: &[(ReadAlign<'_>, u32)],
     (failures, range_failures): (Vec<(usize, Stop)>, Vec<(usize, [Option<Stop>; 2])>),
     unsupported: &[(usize, &'static str)],
-    joins: impl Fn(u32, u32) -> bool,
     sort: crate::report::hit_sort::ReportSort,
     tblastx: bool,
     (num_descriptions, num_alignments): (usize, usize),
@@ -3298,8 +3305,13 @@ fn sorted_conversions(
     }
     let s_idxs: Vec<u32> = aligns.iter().map(|(_, s_idx)| *s_idx).collect();
     let scores: Vec<_> = values.iter().map(SortValues::scores).collect();
+    // The runs are the writer's hits (`refuse_writer_groups`): no run joins another.
     let (groups, read) = crate::report::x_pairwise_par::QueryGroup::sorted_reads(
-        &s_idxs, &scores, joins, sort, tblastx,
+        &s_idxs,
+        &scores,
+        |_, _| false,
+        sort,
+        tblastx,
     )
     .unwrap_or_default();
     let failure = |i: usize| failures.binary_search_by_key(&i, |(at, _)| *at).ok();

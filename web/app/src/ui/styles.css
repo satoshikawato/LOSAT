@@ -2213,8 +2213,9 @@ label.inline {
 }
 
 /* W4b: the Alignments, after NCBI's block of a subject and its Ranges. The view keeps the Range in
-   view in place itself as sections are read and Ranges added (AlignmentsView keepInPlace), the same
-   in every browser: the browsers' own scroll anchoring (not in WebKit) is left out for the blocks. */
+   view in place itself as sections are read and Ranges added (keep-in-place.ts, keepRangesInPlace),
+   the same in every browser: the browsers' own scroll anchoring (not in WebKit) is left out for the
+   blocks. */
 .alignments {
   overflow-anchor: none;
 }

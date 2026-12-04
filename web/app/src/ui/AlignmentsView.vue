@@ -14,7 +14,7 @@ import { sameHsp, type HspId, type RangeEntry, type ResultsBrowser, type Results
 import { flagGiven, windowAround } from '../domain/result-index';
 import { formatCount } from './format';
 import HspTable from './HspTable.vue';
-import { keepInPlace, topOf } from './keep-in-place';
+import { keepInPlace, NOWHERE, topOf, type Place } from './keep-in-place';
 import { placeParts } from './message-place-text';
 import PlaceWords from './PlaceWords.vue';
 import LosatLoader from './LosatLoader.vue';
@@ -96,27 +96,34 @@ const shown = computed(() => ranges.value.slice(win.value.start, win.value.end))
 
 /**
  * Applies a change of the blocks (Ranges added above, a section read) and keeps in its place what is
- * read (keep-in-place.ts): the first block that starts on the screen; else, where the Alignments end
- * on the screen, their end, so that what follows them (the Dot Plot) stays where it is; else the block
- * that the screen's top cuts. A block that grows above it, or Ranges added above it, would push the
- * Range being read down; a block that grew at the screen's top pushed the Dot Plot under the pointer
- * down by as much (2026-12-04).
+ * read (keep-in-place.ts): the reader's place first (the Dot Plot under the pointer or with the
+ * focus); else the Range being read (rangeAnchor), measured only then. Out of view, the Alignments
+ * keep only the reader's place: a block that grows above the plot moves it as much.
  */
 function keepRangesInPlace(change: () => void): Promise<void> {
-  if (!inView) {
-    change();
-    return Promise.resolve();
-  }
+  if (!inView) return keepInPlace(NOWHERE, change);
+  let anchor: Place | undefined;
+  return keepInPlace(() => (anchor ??= rangeAnchor())(), change);
+}
+
+/**
+ * The Range being read: the first block that starts on the screen; else, where the Alignments end on
+ * the screen, their end, so that what follows them stays where it is; else the block that the
+ * screen's top cuts. A block that grows above it, or Ranges added above it, would push the Range
+ * being read down; a block that grew at the screen's top pushed what follows down by as much
+ * (2026-12-04).
+ */
+function rangeAnchor(): Place {
   const blocks = [...(root.value?.querySelectorAll<HTMLElement>('section.range-block') ?? [])];
   const onScreen = (y: number) => y >= 0 && y < window.innerHeight;
   const first = blocks.find((block) => onScreen(block.getBoundingClientRect().top));
-  if (first !== undefined) return keepInPlace(() => topOf(first), change);
+  if (first !== undefined) return () => topOf(first);
   const end = root.value;
   if (end !== undefined && onScreen(end.getBoundingClientRect().bottom)) {
-    return keepInPlace(() => (end.isConnected ? end.getBoundingClientRect().bottom : undefined), change);
+    return () => (end.isConnected ? end.getBoundingClientRect().bottom : undefined);
   }
   const cut = blocks.find((block) => block.getBoundingClientRect().top < 0 && block.getBoundingClientRect().bottom > 0);
-  return keepInPlace(() => topOf(cut), change);
+  return () => topOf(cut);
 }
 
 function showEarlier(): void {

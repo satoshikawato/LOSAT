@@ -39,10 +39,15 @@ import {
 import { axisTicks, axisUnit, identityClass, IDENTITY_CLASSES, tickLabel, type AxisTicks } from '../domain/plot-scale';
 import { withUnit } from '../domain/units';
 import { formatCount, formatCounted, framesLabel, framesPhrase, framesText } from './format';
-import { keepInPlace, topOf } from './keep-in-place';
+import { keepInPlace, NOWHERE, preferPlace } from './keep-in-place';
 import './plots.css';
 
-const props = defineProps<{ results: ResultsBrowser; state: ResultsState }>();
+const props = defineProps<{
+  results: ResultsBrowser;
+  state: ResultsState;
+  /** The plot's part of the page (its section, with its HSPs' list): the canvas keeps its place while the reader is at it. */
+  region?: () => Element | undefined;
+}>();
 const emit = defineEmits<{ 'show-alignment': [id: HspId] }>();
 
 /** blast2dotplot.py's colours: the same direction, opposite directions; grey for a BLASTN HSP of one letter. */
@@ -598,7 +603,7 @@ function onPointerUp(event: PointerEvent): void {
     return;
   }
   const id = segments.value.list[i]!.id;
-  choose(() => props.results.selectHsp(id));
+  props.results.selectHsp(id);
   popupOpen.value = true;
   revealPopup = true;
 }
@@ -608,37 +613,12 @@ function onPointerLeave(): void {
   schedule(false);
 }
 
-/**
- * The HSP chosen on the plot whose alignment is being read. The Alignments above the plot show it in its Range, which
- * grows as it is read.
- */
-let reading: HspId | undefined;
-/** The canvas's top in the window, while the plot is in view. */
-const canvasTop = (): number | undefined => (inView ? topOf(base.value) : undefined);
-/**
- * Makes a selection on the plot (a line, n and p, a subject) and keeps the canvas where it was as the views above it
- * follow (the Alignments show the HSP's Range), until the HSP's alignment is read: the plot does not move from under the
- * pointer, nor the line chosen with the keys (keep-in-place.ts).
- */
-function choose(select: () => void): void {
-  void keepInPlace(canvasTop, select);
-  // The store's state, not the props: they follow once the page updates.
-  const detail = props.results.state.get().detail;
-  reading = detail?.state === 'loading' ? detail.id : undefined;
-}
-// The store says that the alignment has been read before Vue updates the page: a watcher of the props would run after
-// the Alignments above the plot were updated, and measure the canvas where they had moved it.
-const stopReading = props.results.state.subscribe(({ detail }) => {
-  const id = reading;
-  if (id === undefined) return;
-  if (detail === undefined || !sameHsp(detail.id, id)) {
-    reading = undefined;
-    return;
-  }
-  if (detail.state === 'loading') return;
-  reading = undefined;
-  void keepInPlace(canvasTop, () => undefined);
-});
+// The canvas keeps its place while the reader is at the plot (keep-in-place.ts, the reader's place: the pointer over the
+// plot's part of the page, or the focus in it, and the canvas on the screen), as the views above it follow what is chosen
+// on it (a line, n and p, a subject, a row of its HSPs' list: the Alignments show the HSP's Range, the subject's heading,
+// the alignment as it is read). The store says that its state changed before Vue updates the page: a watcher of the
+// props would run after the Alignments above the plot were updated, and measure the canvas where they had moved it.
+const stopKeeping = props.results.state.subscribe(() => void keepInPlace(NOWHERE, () => undefined));
 
 function step(offset: number): void {
   const list = hsps.value;
@@ -646,7 +626,7 @@ function step(offset: number): void {
   const id = props.state.hsp;
   const at = id === undefined ? -1 : list.findIndex((hsp) => sameHsp(hsp.id, id));
   const next = list[(Math.max(0, at) + offset + list.length) % list.length]!;
-  choose(() => props.results.selectHsp(next.id));
+  props.results.selectHsp(next.id);
 }
 
 function onKey(event: KeyboardEvent): void {
@@ -773,9 +753,11 @@ function placePopup(): void {
 // plot until the page always kept its scroll bar (styles.css, html; S2-2 review M1).
 let observer: ResizeObserver | undefined;
 let viewObserver: IntersectionObserver | undefined;
+let stopPreferring: (() => void) | undefined;
 let mounted = false;
 onMounted(() => {
   mounted = true;
+  stopPreferring = preferPlace({ region: () => props.region?.() ?? figure.value, anchor: () => base.value });
   observer = new ResizeObserver((entries) => {
     const next = Math.floor(entries[0]?.contentRect.width ?? stageWidth.value);
     if (next > 0 && next !== stageWidth.value) stageWidth.value = next;
@@ -814,7 +796,8 @@ onMounted(() => {
 });
 onUnmounted(() => {
   mounted = false;
-  stopReading();
+  stopKeeping();
+  stopPreferring?.();
   observer?.disconnect();
   viewObserver?.disconnect();
   base.value?.removeEventListener('wheel', onWheel);
@@ -862,7 +845,7 @@ const viewText = computed(() => [view.value.x0, view.value.x1, view.value.y0, vi
 
 function pickSubject(event: Event): void {
   const sIdx = Number((event.target as HTMLSelectElement).value);
-  choose(() => props.results.selectSubject(sIdx));
+  props.results.selectSubject(sIdx);
 }
 </script>
 

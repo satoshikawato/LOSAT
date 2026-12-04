@@ -1924,7 +1924,7 @@ label.inline {
 /* The Dot Plot's section before its plot is shown (ResultsPanel): about as tall as its plot with the tools and the legend
    on a phone, so that the page does not end at its heading, and what a taller plot adds comes below it. */
 .dotplot-placeholder {
-  min-height: 36rem;
+  min-height: 45rem;
 }
 
 .hits-view h4,

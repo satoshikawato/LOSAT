@@ -585,7 +585,7 @@ out_full_bn_0	-archive in/bn.asn -out /dev/full
 out_full_db_0	-archive in/db.asn -out /dev/full
 refused_pw_prefetch_max	PRE_FETCH_SEQS_LIMIT=2147483647 -archive in/db.asn
 refused_pw_bl2seq_legacy	BL2SEQ_LEGACY=1 -archive in/bn.asn
-refused_pw_rpstblastn	-archive in/rtn.asn
+pw0_rtn	-archive in/rtn.asn
 qa1_subject	-archive in/bn.asn -outfmt 1
 qa1_db	-archive in/db.asn -outfmt 1
 qa1_batch	-archive in/batch.asn -outfmt 1
@@ -676,7 +676,7 @@ qa2_blastp_db_sorthits1	-archive in/bp_db.asn -outfmt 2 -sorthits 1
 qa1_mask_n_html	-archive in/mask_n.asn -outfmt 1 -html
 qa4_db_out	-archive in/db.asn -outfmt 4 -out @OUT@/o.txt
 out_full_db_1	-archive in/db.asn -outfmt 1 -out /dev/full
-refused_qa1_rpstblastn	-archive in/rtn.asn -outfmt 1
+qa1_rtn	-archive in/rtn.asn -outfmt 1
 refused_qa3_bl2seq_legacy	BL2SEQ_LEGACY=1 -archive in/bn.asn -outfmt 3
 of11_db	-archive in/db.asn -outfmt 11
 of11_subject	-archive in/bn.asn -outfmt 11
@@ -2060,6 +2060,93 @@ of6_m3_gg_h	-archive in/db_m3_gg.asn -outfmt "6 qseqid qgi qaccver qlen sseqid s
 of6_m3_gg_h_p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/db_m3_gg.asn -outfmt "6 qseqid qgi qaccver qlen sseqid sgi saccver slen staxid"
 of7_m3_gx	-archive in/db_m3_gx.asn -outfmt 7
 of7_m3_xg	-archive in/db_m3_xg.asn -outfmt 7
+# Rows from pw0_bx on (line RG item F3 PR 4c, agent 4C5 of ad-RG-F3-18, 2026-11-30): the pairwise report (outfmt 0), -html and the query-anchored reports (outfmt 1 to 4) of the translated programs' archives of the rows from of6_bx and of6_ptn on (blastx, tblastn, tblastx, rpstblastn, PSI-TBLASTN; -db and -subject; -query_gencode 2, -db_gencode 4, -query_gencode 5 -db_gencode 11; tblastx BATCH_SIZE=1). NCBI BLAST+ 2.17.0, the official release build on the local machine (/home/kawato/tools/ncbi-blast-oracle), by remaining-gaps-20261112/F/f3/tmp/4c5/fix4c.py, every NCBI run under unshare -rn. pw0_rtn and qa1_rtn are the rows refused_pw_rpstblastn and refused_qa1_rpstblastn of PR 4 (2026-11-27), which LOSAT refused until this PR.
+pw0_bx	-archive in/bx.asn
+pw0_bx_html	-archive in/bx.asn -html
+pw0_bx_pd	-archive in/bx.asn -parse_deflines
+pw0_bx_subj	-archive in/bx_subj.asn
+pw0_bx_subj_html	-archive in/bx_subj.asn -html
+pw0_bx_gc2	-archive in/bx_gc2.asn
+qa1_bx	-archive in/bx.asn -outfmt 1
+qa3_bx_subj_html	-archive in/bx_subj.asn -outfmt 3 -html
+pw0_tn	-archive in/tn.asn
+pw0_tn_html	-archive in/tn.asn -html
+pw0_tn_na1	-archive in/tn.asn -num_alignments 1
+pw0_tn_subj	-archive in/tn_subj.asn
+pw0_tn_gc4	-archive in/tn_gc4.asn
+qa2_tn	-archive in/tn.asn -outfmt 2
+qa4_tn_subj_html	-archive in/tn_subj.asn -outfmt 4 -html
+pw0_tx	-archive in/tx.asn
+pw0_tx_html	-archive in/tx.asn -html
+pw0_tx_ll40	-archive in/tx.asn -line_length 40
+pw0_tx_subj	-archive in/tx_subj.asn
+pw0_tx_batch	-archive in/tx_batch.asn
+pw0_tx_gc	-archive in/tx_gc.asn
+qa4_tx	-archive in/tx.asn -outfmt 4
+qa1_tx_batch	-archive in/tx_batch.asn -outfmt 1
+qa3_tx_subj_html	-archive in/tx_subj.asn -outfmt 3 -html
+pw0_rtn_html	-archive in/rtn.asn -html
+qa3_rtn	-archive in/rtn.asn -outfmt 3
+pw0_ptn	-archive in/ptn.asn
+pw0_ptn_html	-archive in/ptn.asn -html
+pw0_ptn_subj	-archive in/ptn_subj.asn
+qa1_ptn_subj	-archive in/ptn_subj.asn -outfmt 1
+# Rows from pw0_mix_n_tx on (line RG item F3 PR 4c, agent 4C8 of ad-RG-F3-22, 2026-11-30): in/mix_n_tx.asn (a blastn archive, then a tblastx archive read as blastn's) at outfmt 0, -sorthits 1, outfmt 3 -html: NCBI writes the second object's prolog and its first query's lines and stops at the description table's conversion of a Std-seg Seq-align (CreateDensegFromStdseg); with -num_descriptions 0 the alignment display converts it (row pw0_mix_n_tx_nodesc). NCBI BLAST+ 2.17.0, the official release build on the local machine, by remaining-gaps-20261112/F/f3/tmp/4c8/fix4c8.py (4C5's fix4c.py with these rows), every NCBI run under unshare -rn, twice with identical bytes.
+pw0_mix_n_tx	-archive in/mix_n_tx.asn
+pw0_mix_n_tx_sorthits	-archive in/mix_n_tx.asn -sorthits 1
+qa3_mix_n_tx_html	-archive in/mix_n_tx.asn -outfmt 3 -html
+pw0_mix_n_tx_nodesc	-archive in/mix_n_tx.asn -num_descriptions 0
+# Rows from pw0_x1_nd1 on (line RG item F3 PR 4c, agent 4C11 of ad-RG-F3-23, 2026-11-30): in/x1_n_tx.asn and in/x2_n_tx.asn are in/mix_n_tx.asn with its tblastx object's Seq-aligns of Query_1 and Subject_1 cut to the first Std-seg (x1: it converts) or to that Std-seg followed by the original (x2: one subject, two Seq-aligns, the second does not convert). NCBI converts a Seq-align past the description table where its alignment display reaches it: x1 with -num_descriptions 1 shows the first subject's alignment whole, then stops at the second subject's conversion (plain, with -html before the first alignment, -outfmt 1 after the table); with -num_alignments 1 too the second subject is never converted and the next query's report goes on; x2 with -num_descriptions 0 shows the first HSP, then stops at the second. NCBI BLAST+ 2.17.0, the official release build on the local machine, by remaining-gaps-20261112/F/f3/tmp/4c9/probe.py, under unshare -rn, twice with identical bytes.
+pw0_x1_nd1	-archive in/x1_n_tx.asn -num_descriptions 1
+qa1_x1_nd1	-archive in/x1_n_tx.asn -num_descriptions 1 -outfmt 1
+pw0_x2_nd0	-archive in/x2_n_tx.asn -num_descriptions 0
+pw0_x1_nd1_html	-archive in/x1_n_tx.asn -num_descriptions 1 -html
+pw0_x1_nd1_na1	-archive in/x1_n_tx.asn -num_descriptions 1 -num_alignments 1
+# Rows from pw0_srt_231_sh3 on (line RG item F3 PR 4c, agents 4C12 and 4C13 of ad-RG-F3-23 and ad-RG-F3-24, 2026-11-30): -sorthits and -sorthsps over Std-seg Seq-aligns that do not convert. in/t_full_dim_len_231.asn, t_full_dim_len_321.asn, t_len_full_dim_123.asn and t_ok_ok_full_312.asn are in/mix_n_tx.asn with the tblastx object's three Seq-aligns of Query_1 (Subject_1 to Subject_3) given as full (the original: "Inconsistent strands!"), dim (the first Std-seg with dim 3: "Inconsistent dimentions!"), len (the first Std-seg with the query row one letter shorter: "Std-seg segment lengths not accurate!") or ok (the first Std-seg: it converts), in the archive order the name's digits give; in/h1.asn holds Subject_1's Seq-align (dim) and Subject_2's Seq-align moved to Subject_1 (len) as two HSPs of one hit, then Subject_3's (full); in/h2.asn swaps those two HSPs. NCBI converts the Seq-align that its hit or HSP sort reads first (-sorthits 3 and -sorthsps 3 read alignment lengths inside the sort's comparisons, in its own call order), else the first failing hit of the description table in sorted order, and stops after the query's preamble; a hit past the table stops where the alignment display reaches it, or is never converted when the display does not reach it (pw0_srt_o312_sh1_nd2, _na2, _html). Crafted by remaining-gaps-20261112/F/f3/tmp/4c12/craft2.py and craft3.py; NCBI BLAST+ 2.17.0, the official release build on the local machine, by remaining-gaps-20261112/F/f3/tmp/4c12/probe.py, under unshare -rn, twice with identical bytes.
+pw0_srt_231_sh3	-archive in/t_full_dim_len_231.asn -sorthits 3
+pw0_srt_321_sh1	-archive in/t_full_dim_len_321.asn -sorthits 1
+pw0_srt_ldf_sh4	-archive in/t_len_full_dim_123.asn -sorthits 4
+pw0_srt_321_shsp3	-archive in/t_full_dim_len_321.asn -sorthsps 3
+pw0_srt_h1_shsp3	-archive in/h1.asn -sorthsps 3
+pw0_srt_h2_sh1_shsp3	-archive in/h2.asn -sorthits 1 -sorthsps 3
+pw0_srt_o312_sh1_nd2	-archive in/t_ok_ok_full_312.asn -sorthits 1 -num_descriptions 2
+pw0_srt_o312_sh1_nd2_na2	-archive in/t_ok_ok_full_312.asn -sorthits 1 -num_descriptions 2 -num_alignments 2
+pw0_srt_o312_sh1_nd2_html	-archive in/t_ok_ok_full_312.asn -sorthits 1 -num_descriptions 2 -html
+# Rows from pw0_rng_hlf_x on (line RG item F3 PR 4c, agents 4C14 and 4C15 of ad-RG-F3-24, 2026-11-30): Std-seg Seq-aligns whose ranges do not read. in/r_full2_dim_len_123.asn, r_len_dim_full2_321.asn and r_ok_ok_full2_312.asn are built like in/t_*.asn above (full, dim, len, ok in the archive order the digits give), in/r_h_full2_len.asn and r_h_len_full2.asn like in/h1.asn (two HSPs of one hit, then a third hit), where the Seq-align named full2 is full with the query location of its second Std-seg naming Query_9 (CSeq_align::GetSeqRange of the query row: "Row seqids not consistent"); in/s_full2_dim_len_123.asn names Subject_9 in the subject location instead. The description table reads the ranges of both rows of every HSP of a hit before it converts any of them, hit by hit (pw0_rng_hlf_x: the second HSP's range before the first HSP's conversion; pw0_rng_ldf_x: the first hit's conversion before the third hit's range); -sorthits 4 reads the query ranges of the compared hits' HSPs, -sorthsps 2 the query rows and -sorthsps 4 the subject rows of the compared HSPs, inside the sort (pw0_rng_o312_sh4_nd2: a hit past the table). Crafted by remaining-gaps-20261112/F/f3/tmp/4c14/craft_rid.py and craft_rid2.py from 4C12's archives; NCBI BLAST+ 2.17.0, the official release build on the local machine, by remaining-gaps-20261112/F/f3/tmp/4c12/probe.py, under unshare -rn, twice with identical bytes.
+pw0_rng_hlf_x	-archive in/r_h_len_full2.asn
+pw0_rng_ldf_x	-archive in/r_len_dim_full2_321.asn
+pw0_rng_fdl_sh4	-archive in/r_full2_dim_len_123.asn -sorthits 4
+pw0_rng_ldf_shsp2	-archive in/r_len_dim_full2_321.asn -sorthsps 2
+pw0_rng_hfl_shsp4	-archive in/r_h_full2_len.asn -sorthsps 4
+pw0_rng_s_x	-archive in/s_full2_dim_len_123.asn
+qa1_rng_s	-archive in/s_full2_dim_len_123.asn -outfmt 1
+pw0_rng_o312_sh4_nd2	-archive in/r_ok_ok_full2_312.asn -sorthits 4 -num_descriptions 2
+# Row qa1_bx_multi_mask (line RG item F3 PR 4c, agent 4C9 of ad-RG-F3-22, 2026-11-30): in/bx_multi_mask.asn = blastx -query (two pieces of MelaMJNV, 26001-31000 and 56001-61600: bx_multi.fna of the line's comparison set) -subject (its bx_s.faa's records 6 and 21) -outfmt 11, the official release build of NCBI BLAST+ 2.17.0 on the local machine under unshare -rn: the second query's query-anchored rows show its own SEG masks (a writer without a query range read the first query's). Frozen by remaining-gaps-20261112/F/f3/tmp/4c9/probe.py, twice with identical bytes.
+qa1_bx_multi_mask	-archive in/bx_multi_mask.asn -outfmt 1
+# Rows from pw0_bx_w0_nd0 on (line RG item F3 PR 4c, agent 4C20 of ad-RG-F3-28, 2026-12-01; review R-4C-1's H2 and H3): in/bx_w0.asn = blastx -query ../fasta/outfmt0/x2g_f0616_q.fna -db ../db_search/x2g_f0616 -ungapped -window_size 0 -comp_based_stats 0 -seg no -word_size 5 -threshold 2 -evalue 1e5 -outfmt 11 (HSPs of length 0, whose rows are empty: NCBI shows them without rows or Frame line where the description table does not read their ranges); in/cat_tx_bx.asn = in/tx.asn then in/bx.asn in one file (read under the first object's program, tblastx: -sorthits 1 reads the second object's Std-segs' ranges and stops at "Row is empty" after its first query's Length line). NCBI BLAST+ 2.17.0, the official release build on the local machine, by remaining-gaps-20261112/F/f3/tmp/4c20/fix4c20.py, every NCBI run under unshare -rn, twice with identical bytes (archives too).
+pw0_bx_w0_nd0	-archive in/bx_w0.asn -num_descriptions 0
+qa4_bx_w0_nd0_html	-archive in/bx_w0.asn -outfmt 4 -num_descriptions 0 -html
+pw0_cat_tx_bx_sorthits1	-archive in/cat_tx_bx.asn -sorthits 1
+# Row pw0_cat_tx_bx_sorthsps3 (line RG item F3 PR 4c, agent 4C21 of ad-RG-F3-28, 2026-12-01; review R-4C-1's H3): in/cat_tx_bx.asn under -sorthsps 3 alone: NCBI's HSP sort reads the second object's BLASTX Std-segs' alignment lengths without the TBLASTX translation (kTranslation is set only by -sorthits 3), which converts them, and the description table then stops at "Row is empty". NCBI BLAST+ 2.17.0, the official release build on the local machine, by remaining-gaps-20261112/F/f3/tmp/4c21/fix4c21.py, under unshare -rn, twice with identical bytes.
+pw0_cat_tx_bx_sorthsps3	-archive in/cat_tx_bx.asn -sorthsps 3
+# Rows pw0_cat_tn_bn to qa4_cat_bn_bx_html (line RG item F3 PR 4c, agent 4C26 of ad-RG-F3-29, 2026-12-01; review R-4C-1's H1, files of two archives of different programs): in/cat_tn_bn.asn = in/tn_subj.asn then in/minus_subj.asn (TBLASTN's archive, then BLASTN's with minus-strand HSPs: NCBI shows each Seq-align by its own rows' widths under the first archive's program, so the second archive's rows keep their strands in the query-anchored output); in/cat_bn_bx.asn = in/minus.asn then in/bx.asn (BLASTN's archive, then BLASTX's: BLASTN's display flags, BLASTX's rows, BLASTN's epilog). NCBI BLAST+ 2.17.0, the official release build on the local machine, by remaining-gaps-20261112/F/f3/tmp/4c21/fix4c21.py, every NCBI run under unshare -rn, twice with identical bytes.
+pw0_cat_tn_bn	-archive in/cat_tn_bn.asn
+qa1_cat_tn_bn	-archive in/cat_tn_bn.asn -outfmt 1
+qa4_cat_tn_bn_html	-archive in/cat_tn_bn.asn -outfmt 4 -html
+pw0_cat_bn_bx	-archive in/cat_bn_bx.asn
+qa1_cat_bn_bx	-archive in/cat_bn_bx.asn -outfmt 1
+qa4_cat_bn_bx_html	-archive in/cat_bn_bx.asn -outfmt 4 -html
+# Rows pw0_cat_bn_tn to qa4_cat_bn_tn_html (line RG item F3 PR 4c, agent 4C28 of ad-RG-F3-31, 2026-12-01; review R-4C-1's H1, a BLASTN archive then a TBLASTN archive in one file): in/cat_bn_tn.asn = in/minus.asn then in/tn.asn (BLASTN's program decides the display: its database genetic code 0 does not translate the TBLASTN rows, so NCBI writes their description table, one "no longer exists in database" line per HSP at outfmt 0 and no rows at 1-4; BLASTN's epilog). NCBI BLAST+ 2.17.0, the official release build on the local machine, by remaining-gaps-20261112/F/f3/tmp/4c21/fix4c21.py, every NCBI run under unshare -rn, twice with identical bytes.
+pw0_cat_bn_tn	-archive in/cat_bn_tn.asn
+pw0_cat_bn_tn_html	-archive in/cat_bn_tn.asn -html
+qa1_cat_bn_tn	-archive in/cat_bn_tn.asn -outfmt 1
+qa4_cat_bn_tn_html	-archive in/cat_bn_tn.asn -outfmt 4 -html
+# Rows pw0_cat_bn_tn_subj to pw0_cat_ptn_bp (2026-12-02, official NCBI BLAST+ 2.17.0 under unshare -rn, twice with identical bytes): in/cat_bn_tn_subj.asn = in/minus_subj.asn then in/tn_subj.asn (BLASTN -subject then TBLASTN -subject, default and -parse_deflines: TBLASTN's skipped-alignment ids use each hit's parsed subject id, not display rank); in/cat_bn_tn_gb.asn = in/minus.asn then in/tn_gb.asn (BLASTN -db then TBLASTN against -parse_seqids DB in/db/s3gb: descriptions and skipped-alignment ids use parsed GenBank accessions); in/cat_rtn_rps.asn = in/rtn.asn then in/rps.asn and in/cat_ptn_bp.asn = in/ptn.asn then in/bp_db.asn (rpstblastn/psitblastn first object followed by protein [1, 1] rows: Identities lines include Positives).
+pw0_cat_bn_tn_subj	-archive in/cat_bn_tn_subj.asn
+pw0_cat_bn_tn_subj_pd	-archive in/cat_bn_tn_subj.asn -parse_deflines
+pw0_cat_bn_tn_gb	-archive in/cat_bn_tn_gb.asn
+pw0_cat_rtn_rps	-archive in/cat_rtn_rps.asn
+pw0_cat_ptn_bp	-archive in/cat_ptn_bp.asn
 # Rows from aff_g4_6 on (line RG-F3 item O-4, agent O4-10 of ad-RG-F3-20, 2026-11-30): NCBI BLAST+ 2.17.0, the official release build on the local machine (ws was down), every NCBI run under unshare -rn, twice identical. The archives by NCBI's blastp and blastn -outfmt 11 with the alias files of ../db_search/idlist whose SEQIDLIST holds a token NCBI drops (make_idlist.py): in/aff_g4.asn (q.faa against g4_sqff, the totals scan), in/aff_g4n.asn (g4_sqffn, NSEQ and LENGTH), in/aff_g4x2.asn (-db with g4_sqff twice), in/aff_gnbad.asn (qbad.faa against g_sqffn), in/aff_n4.asn (blastn, nq.fna against n4_sqff), in/aff_g4nohit.asn (g4_sqff at -evalue 1e-300), each -evalue 1e-10 otherwise. blast_formatter writes the line at its open of the database and at each reopen of a name where that builds the OID list (BLAST XML before each query's report).
 aff_g4_6	-archive in/aff_g4.asn -outfmt '6 qseqid sallseqid evalue bitscore'
 aff_g4_0	-archive in/aff_g4.asn -outfmt 0

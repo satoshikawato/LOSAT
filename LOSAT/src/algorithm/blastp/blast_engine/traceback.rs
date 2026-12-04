@@ -11,7 +11,9 @@
 //! threads' capped results can keep more lists for `-culling_limit` and `-qcov_hsp_perc` with
 //! several threads; LOSAT's output is that of NCBI's `-num_threads 1`).
 //!
-//! The steps after any traceback on each query's final hit list (`finish_hit_lists`) are here too.
+//! The choice of a call's final hit lists where the composition-based redo does not make them
+//! (`NonRedoTraceback`) and the steps after any traceback on each query's final hit list
+//! (`finish_hit_lists`) are here too.
 use crate::utils::glibc_fma_libm::GlibcLibm;
 use anyhow::Result;
 
@@ -26,7 +28,7 @@ use super::super::hsp::{
 };
 use super::super::x_prelim_compact::XPrelimHsp;
 use super::super::x_redo_subjects::XRedoSubjects;
-use super::{besthit, culling};
+use super::{besthit, culling, database, phi_hooks, pssm_hooks, redo_run};
 // The preliminary stage's helpers that this module calls are inlined everywhere or have other
 // callers; it does not call `preliminary_hit_from_local_match_hsp`,
 // `purge_preliminary_hits_with_common_endpoints` or `kappa::recompute_num_identities`, whose one
@@ -467,6 +469,148 @@ impl UngappedFinish<'_> {
             hsp_list.hsps.push(final_hsp);
         }
         Ok((!hsp_list.hsps.is_empty()).then_some(hsp_list))
+    }
+}
+
+/// What a call's final hit lists read where a path other than blastp's composition-based redo
+/// (`redo_run::run_redo`) makes them (`search_call`): psiblast `-phi_pattern`'s traceback,
+/// rpsblast's lists, psiblast `-in_pssm` / rounds 2+'s traceback (mode 0's ordinary traceback, or
+/// the position-based redo of modes 1 to 3 and `-use_sw_tback`, the latter in
+/// `ResolvedBlastpArgs::sw_redo_in_oid_order`), `-ungapped`'s finish and `-comp_based_stats 0`'s
+/// ordinary traceback. Each field is `search_call`'s value of the same name (`phi`: `phi_call`,
+/// `x_drop_final`: `x_drop_gapped_final`, `pool`: `blastp_parallel_pool`).
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1478-1723
+/// `BLAST_ComputeTraceback_MT` takes RPS-BLAST's traceback, the redo (composition-based
+/// statistics or `-use_sw_tback`) or the ordinary traceback, which aligns nothing for an
+/// ungapped search (line 1526).
+pub(super) struct NonRedoTraceback<'a> {
+    pub(super) phi: Option<&'a mut phi_hooks::PhiCall>,
+    pub(super) args: &'a ResolvedBlastpArgs,
+    /// Whether `search_call`'s redo is not the call's traceback (`-comp_based_stats 0` without
+    /// `sw_c0_redo`, i.e. not `ResolvedBlastpArgs::sw_redo_in_oid_order`, or psiblast `-in_pssm` /
+    /// rounds 2+, or rpsblast).
+    pub(super) ordinary_traceback: bool,
+    /// Whether `search_call`'s redo is the Smith-Waterman redo without composition adjustment in
+    /// batch OID order (`ResolvedBlastpArgs::sw_redo_in_oid_order` when `psi_search` is `None`:
+    /// `sw_c0`; psiblast `-in_pssm` / rounds 2+ redo in that order in `pssm_hooks::pssm_traceback`),
+    /// as `search_call` decides it.
+    pub(super) sw_c0_redo: bool,
+    pub(super) contexts: &'a [QueryContext],
+    pub(super) total_query_span: i32,
+    pub(super) subjects: XRedoSubjects<'a>,
+    pub(super) gapped_params: &'a KarlinParams,
+    pub(super) gapped_gumbel: Option<&'a BlastGumbelBlk>,
+    pub(super) exact_search_spaces: &'a [Option<i64>],
+    pub(super) search_spaces: &'a [crate::stats::search_space::SearchSpace],
+    /// The preliminary stage's `(cutoff_subject_length, prelim_evalue)`.
+    pub(super) prelim_cutoffs: (i32, f64),
+    pub(super) x_drop_final: i32,
+    pub(super) sorts_results: bool,
+    pub(super) query_batches: &'a [crate::blastinput::seq_range::RangedBatch],
+    pub(super) query_batch_skipped: &'a [bool],
+    pub(super) listed_subjects: Option<&'a database::ListedSubjects>,
+    pub(super) fetch_notes: &'a database::FetchNotes<'a>,
+    pub(super) pool: &'a crate::utils::threading::SearchPool<'a>,
+}
+
+impl NonRedoTraceback<'_> {
+    /// The final hit lists of the call, which take every preliminary list, or `None` where the
+    /// composition-based redo that `search_call` runs next makes them (after the check of the
+    /// Smith-Waterman redo's matrix where `sw_c0_redo`).
+    pub(super) fn final_lists(
+        self,
+        preliminary_hit_lists: &mut [Option<BlastpHitList>],
+        compact_hit_lists: &mut [Option<BlastpHitList<XPrelimHsp>>],
+    ) -> Result<Option<Vec<Option<BlastpHitList>>>> {
+        // `-comp_based_stats 0`: the ordinary traceback (blast_traceback.c:1500-1723) takes every
+        // preliminary list here, so the composition-based redo of `search_call` finds none; its
+        // hit lists replace the redo's after it.
+        Ok(if let Some(phi) = self.phi {
+            // psiblast `-phi_pattern`: the PHI-BLAST traceback (`phi_hooks::phi_traceback`).
+            Some(phi_hooks::phi_traceback(
+                phi,
+                self.args,
+                self.contexts,
+                self.subjects,
+                compact_hit_lists,
+                self.sorts_results,
+            )?)
+        } else if self.args.rps_search.is_some() {
+            // rpsblast: the RPS engine's final hit lists (`rps_hooks::rps_search`).
+            Some(preliminary_hit_lists.iter_mut().map(Option::take).collect())
+        } else if self.ordinary_traceback && self.args.psi_search.is_some() {
+            // psiblast `-in_pssm` / rounds 2+: the PSSM's traceback (`pssm_hooks::pssm_traceback`:
+            // mode 0's ordinary traceback, or the position-based redo of modes 1 to 3 and
+            // `-use_sw_tback`, `FetchNotes::pssm_redo`).
+            let fetch_excluded = self
+                .listed_subjects
+                .map_or(&[][..], |listed| listed.fetch_excluded.as_slice());
+            Some(pssm_hooks::pssm_traceback(
+                self.args,
+                self.contexts,
+                self.total_query_span,
+                self.subjects,
+                self.gapped_params,
+                self.gapped_gumbel,
+                self.exact_search_spaces,
+                self.search_spaces,
+                self.prelim_cutoffs,
+                preliminary_hit_lists,
+                compact_hit_lists,
+                self.pool,
+                fetch_excluded,
+                self.fetch_notes,
+                self.sorts_results,
+            )?)
+        } else if self.args.ungapped {
+            // `-ungapped`: NCBI skips the traceback (`perform_traceback` is the gapped mode,
+            // blast_traceback.c:1526); the lists stay as the preliminary stage made them.
+            redo_run::sw_ungapped_check(
+                self.args.use_sw_tback,
+                self.query_batches,
+                self.query_batch_skipped,
+            )?;
+            let finish = UngappedFinish {
+                contexts: self.contexts,
+                subjects: self.subjects,
+                matrix: self.args.scoring.matrix,
+                hitlist_size: self.args.traceback_hitlist_size(),
+                sorts_results: self.sorts_results,
+            };
+            Some(finish.run(preliminary_hit_lists, compact_hit_lists)?)
+        } else if self.ordinary_traceback {
+            let ordinary = OrdinaryTraceback {
+                contexts: self.contexts,
+                total_query_span: self.total_query_span,
+                subjects: self.subjects,
+                matrix: self.args.scoring.matrix,
+                gap_open: self.args.scoring.gap_open,
+                gap_extend: self.args.scoring.gap_extend,
+                x_drop_final: self.x_drop_final,
+                karlin: self.gapped_params,
+                gumbel: self.gapped_gumbel,
+                search_spaces: self.search_spaces,
+                expect_value: self.args.evalue,
+                hitlist_size: self.args.traceback_hitlist_size(),
+                sorts_results: self.sorts_results,
+                link: self
+                    .args
+                    .sum_stats
+                    .then(crate::core::link_hsps::EvenGapLinkParams::traceback),
+            };
+            Some(ordinary.run(preliminary_hit_lists, compact_hit_lists, self.pool)?)
+        } else {
+            if self.sw_c0_redo {
+                redo_run::sw_matrix_check(
+                    self.args.app.ncbi_name(),
+                    self.args.scoring.matrix,
+                    self.query_batches,
+                    self.query_batch_skipped,
+                )?;
+            }
+            None
+        })
     }
 }
 

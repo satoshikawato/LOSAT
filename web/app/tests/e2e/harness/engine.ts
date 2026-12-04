@@ -5,7 +5,7 @@
 import { ENGINE_ASSETS } from 'virtual:losat-engine';
 import { sha256Hex, WasmEngine, type RenewalLimits, type RuntimeEnd } from 'losat';
 import type { InputRole, OutputFormat, ProgramId } from 'losat/domain';
-import type { EngineGateway, EngineInput, OutputStream, RuntimeInfo } from 'losat/ports';
+import type { EngineGateway, EngineInput, OutputStream, RunOutputMessage, RunOutputSink, RuntimeInfo } from 'losat/ports';
 import { isToolRun, type RunView } from '../../../src/application/coordinator';
 import { createApp, type App } from '../../../src/composition';
 import { buildArgv } from '../../../src/domain/argv';
@@ -21,7 +21,7 @@ import {
 import { resultLine, runCases, type CaseResult } from '../../contract/contract';
 import { ENGINE_INPUT_CASES } from '../../contract/engine-input.contract';
 import { RUN_OUTPUT_CASES, type RemoteWriter } from '../../contract/run-output.contract';
-import { answerLink } from '../../../../packages/losat/src/infra/engine-worker/link';
+import { EngineSignals, SIGNAL_BYTES } from '../../../../packages/losat/src/infra/engine-worker/signals';
 import { pageUnavailable, type HighMemoryEvent, type HighMemoryRequest, type HighMemoryResult, type HighMemorySearch, type StrategySearch, type StrategySearchEvent, type StrategySearchResult } from './protocol';
 import { beginSearch, beginWait, EngineSteps, waitFor, type RunProgress } from './watch';
 
@@ -875,8 +875,15 @@ export async function runOutputEngine(): Promise<{ backend: string; results: Cas
   });
   let nextId = 0;
   const pending = new Map<number, { resolve(value: number | undefined): void; reject(error: Error): void }>();
+  const outputs = new Map<number, RunOutputSink>();
   worker.onmessage = (event: MessageEvent<EngineEvent>) => {
     const reply = event.data;
+    if (reply.type === 'test-output') {
+      const message = reply.message as RunOutputMessage;
+      const transfer = message.type === 'chunk' ? [message.bytes.buffer] : [];
+      outputs.get(reply.writer)?.postMessage(message, transfer);
+      return;
+    }
     if (reply.type !== 'test-reply') return;
     const call = pending.get(reply.id);
     pending.delete(reply.id);
@@ -895,8 +902,9 @@ export async function runOutputEngine(): Promise<{ backend: string; results: Cas
       pending.set(id, { resolve, reject });
       worker.postMessage({ ...command, id }, transfer);
     });
-  const writer = async (port: MessagePort): Promise<RemoteWriter> => {
-    const handle = (await call({ type: 'test-open', port }, [port]))!;
+  const writer = async (output: RunOutputSink): Promise<RemoteWriter> => {
+    const handle = (await call({ type: 'test-open' }))!;
+    outputs.set(handle, output);
     return {
       write: async (stream: OutputStream, bytes: Uint8Array) => void (await call({ type: 'test-write', writer: handle, stream, bytes })),
       end: async () => void (await call({ type: 'test-end', writer: handle })),
@@ -976,8 +984,8 @@ export async function highMemory(
   await waitFor('the input files', fetched());
   const request: HighMemoryRequest = { threads, cases: searches };
   const worker = new Worker(new URL('./high-memory-worker.ts', import.meta.url), { type: 'module' });
-  // A thread that stops leaves the worker inside the engine: the page hears of it on the thread worker's link.
-  const links: MessagePort[] = [];
+  // A thread that stops leaves the worker inside the engine: the page hears of it on the shared signal buffer.
+  const signalsList: EngineSignals[] = [];
   // The worker's step that runs now (watch.ts).
   let end: () => void = () => undefined;
   try {
@@ -985,10 +993,11 @@ export async function highMemory(
       worker.onerror = (event) => reject(new Error(`the high-memory worker failed: ${event.message}`));
       worker.onmessage = (event: MessageEvent<HighMemoryEvent>) => {
         const message = event.data;
-        if (message.type === 'link') {
-          links.push(message.port);
-          answerLink(message.port, (linked) => {
-            if (linked?.type === 'fault') reject(new Error(linked.message));
+        if (message.type === 'signals') {
+          const signals = new EngineSignals(message.buffer);
+          signalsList.push(signals);
+          void signals.nextFault().then((fault) => {
+            if (fault !== undefined) reject(new Error(fault.message));
           });
         } else if (message.type === 'step') {
           end();
@@ -1000,7 +1009,7 @@ export async function highMemory(
     });
   } finally {
     end();
-    for (const port of links) port.close();
+    for (const signals of signalsList) signals.close();
     worker.terminate();
   }
 }
@@ -1018,34 +1027,21 @@ export async function endWaitingWorkers(url: string, rounds: number, maximumPage
   const answers: string[] = [];
   for (let round = 0; round < rounds; round++) {
     const worker = new Worker(new URL('./wait-worker.ts', import.meta.url), { type: 'module' });
-    // The keeper's link (link.ts), which the worker posts before it gives the keeper the other end.
-    let keeper: MessagePort | undefined;
-    let grown: () => void = () => undefined;
+    const buffer = new SharedArrayBuffer(SIGNAL_BYTES);
+    const signals = new EngineSignals(buffer);
     try {
       const answer = await new Promise<string>((resolve) => {
-        worker.onmessage = (event: MessageEvent<string | { readonly type: 'link'; readonly port: MessagePort }>) => {
-          if (typeof event.data === 'string') {
-            resolve(event.data);
-            return;
-          }
-          keeper = event.data.port;
-          answerLink(keeper, (message) => {
-            if (message?.type === 'grown') grown();
-          });
-        };
+        worker.onmessage = (event: MessageEvent<string>) => resolve(event.data);
         worker.onerror = (event) => resolve(`the worker failed: ${event.message}`);
-        worker.postMessage({ module, maximumPages });
+        worker.postMessage({ module, maximumPages, signals: buffer });
       });
       answers.push(answer);
       if (answer !== 'waiting') break;
       // The thread is in its wait a moment after it said so.
       await new Promise((resolve) => setTimeout(resolve, 50));
-      await new Promise<void>((resolve) => {
-        grown = resolve;
-        keeper!.postMessage({ type: 'grow' });
-      });
+      await signals.grow();
     } finally {
-      keeper?.close();
+      signals.close();
       worker.terminate();
     }
   }

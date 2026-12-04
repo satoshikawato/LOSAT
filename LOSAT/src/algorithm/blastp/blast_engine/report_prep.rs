@@ -1268,13 +1268,11 @@ pub(super) fn prefetch_reported_subjects(
                 database,
                 ranges.x_ordinal_base,
                 || loaded(hit_lists.len()).map(|(_, rank)| rank),
-                (
-                    &hit_loads.held_loads(0..hit_lists.len()),
-                    walk.as_ref().map(crate::report::db_subject::WalkIds::order),
-                ),
+                (&hit_loads.held_loads(0..hit_lists.len()), walk),
             );
+        } else {
+            drop(walk);
         }
-        drop(walk);
     }
     // NCBI's posts of the titles that the batches' Seq-aligns read come before their prefetches'
     // (`query_warnings::query_posts` sorts them by the batch's first query, stably), with those

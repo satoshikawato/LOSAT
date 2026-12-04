@@ -77,8 +77,9 @@ const engine = new WasmEngine({ assets: ENGINE_ASSETS, control });
 
 `engine.describe(program)` lists a program's options with their defaults, and
 `engine.validate(argv)` checks an argv the way the command line checks it. `engine.run(request,
-port, onPhase)` runs one search. The outputs arrive on the `MessagePort` as chunks of each
-stream; `RunOutputReceiver` reads them on the other end of a `MessageChannel`. `EngineInput.records`
+output, onPhase)` runs one search. The outputs arrive at `output` (a `RunOutputSink`) as chunks of
+each stream; a `RunOutputReceiver` is one, and reads them. The page gives each message on from the
+engine's worker; no port is moved between threads. `EngineInput.records`
 holds the ID and length of every record of the input. `ReactorScanner` produces them, and the
 engine checks them before it searches. When the reader fails on a query record, the scan ends there:
 its records are those before it, and `reader_error` gives the command line's message, the offset

@@ -508,6 +508,20 @@ impl<I: Input> ObjectStream<I> {
         self.reader.null_element
     }
 
+    /// Enables single-pass detection of `AutodefOptions` `User-object` descriptors inside
+    /// `CSeq_descr::PostRead` for subsequent [`read_object`](Self::read_object) calls.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3974-3991
+    pub(crate) fn track_autodef(&mut self) {
+        self.reader.track_autodef = true;
+    }
+
+    /// Whether the last object read (`read_object`) held an `AutodefOptions` `User-object` inside
+    /// any `Seq-descr` (populated only when [`track_autodef`](Self::track_autodef) was enabled).
+    pub(crate) fn saw_autodef(&self) -> bool {
+        self.reader.saw_autodef
+    }
+
     /// The primitives of the stream after the objects read (`stream`: the text after them goes
     /// back to the caller).
     pub(crate) fn into_input(self) -> I {
@@ -607,6 +621,10 @@ pub(crate) struct TypedReader<I: Input, P: PostSink = Vec<Post>> {
     /// element stated as `NULL`, `next_element`): when not, no part of it holds one
     /// (`view::V::holds_null_element` is false for each, `ObjectStream::null_element_read`).
     null_element: bool,
+    /// Whether `CSeq_descr::PostRead` notes any `AutodefOptions` `User-object` in the object being
+    /// read (`ObjectStream::track_autodef` / `ObjectStream::saw_autodef`).
+    track_autodef: bool,
+    saw_autodef: bool,
     /// Whether the warning of a UTF8String tag was posted (`Utf8TagOnce`; one stream is all a
     /// run of LOSAT reads with it).
     utf8_once: Utf8TagOnce,
@@ -992,6 +1010,8 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
             outer: None,
             open: Vec::new(),
             null_element: false,
+            track_autodef: false,
+            saw_autodef: false,
             utf8_once: Utf8TagOnce::default(),
             names,
             root: NO_TYPE,
@@ -1014,6 +1034,7 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
         self.held_elements.clear();
         self.recent_ids = [None, None];
         self.null_element = false;
+        self.saw_autodef = false;
         self.root = NO_TYPE;
         self.in_archive_alignments = false;
         self.subject_interval = false;
@@ -1620,7 +1641,14 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
                 // A value that is not kept runs no hook: none of them posts or fails by such a
                 // value (`hooks::reads_its_value`).
                 let done = if self.keep {
-                    super::hooks::post_read(target, value, &mut self.posts).map(Step::Done)
+                    super::hooks::post_read(
+                        target,
+                        value,
+                        &mut self.posts,
+                        self.track_autodef,
+                        &mut self.saw_autodef,
+                    )
+                    .map(Step::Done)
                 } else {
                     Ok(Step::Done(value))
                 };

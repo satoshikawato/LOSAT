@@ -50,7 +50,8 @@ async function keepWorkers(page: Page): Promise<void> {
     const Native = window.Worker;
     const kept: Record<string, Worker[]> = {};
     const ended: Record<string, number> = {};
-    Object.assign(window, { keptWorkers: kept, endedWorkers: ended });
+    const endedSet = new Set<Worker>();
+    Object.assign(window, { keptWorkers: kept, endedWorkers: ended, endedWorkerSet: endedSet });
     window.Worker = class extends Native {
       private readonly kind: string;
       constructor(url: string | URL, options?: WorkerOptions) {
@@ -60,6 +61,7 @@ async function keepWorkers(page: Page): Promise<void> {
       }
       override terminate(): void {
         ended[this.kind] = (ended[this.kind] ?? 0) + 1;
+        endedSet.add(this);
         super.terminate();
       }
     };
@@ -67,63 +69,59 @@ async function keepWorkers(page: Page): Promise<void> {
 }
 
 /**
- * Keeps the page's ends of the links to the keepers of the engine's shared memory (link.ts), in their order, with the
- * Engine worker that posted each and whether it is open (`keeperLinks`). With `holdKeeper`, the page does not hear a
- * keeper answer that it grew the memory, as while its grow takes long (up to 2 s on a busy machine, gateway.ts).
+ * Tracks each Engine worker's shared signal buffer (signals.ts) from its `init` message (`keeperSignals`). With
+ * `holdKeeper`, the page does not see the keeper's `grown` signal, as while its grow takes long (gateway.ts).
  */
 async function watchKeepers(page: Page, { holdKeeper = false } = {}): Promise<void> {
   await page.addInitScript((hold) => {
-    const keepers: Array<{ readonly worker: Worker; open: boolean }> = [];
-    Object.assign(window, { keeperLinks: keepers });
-    // Worker.prototype's own onmessage, also under a subclass of Worker (keepWorkers).
-    let prototype: object = Worker.prototype;
-    while (Object.getOwnPropertyDescriptor(prototype, 'onmessage') === undefined) prototype = Object.getPrototypeOf(prototype);
-    const workerHandler = Object.getOwnPropertyDescriptor(prototype, 'onmessage')!;
-    const portHandler = Object.getOwnPropertyDescriptor(MessagePort.prototype, 'onmessage')!;
-    const keep = (worker: Worker, port: MessagePort) => {
-      const entry = { worker, open: true };
-      keepers.push(entry);
-      const close = port.close.bind(port);
-      port.close = () => {
-        entry.open = false;
-        close();
-      };
-      if (!hold) return;
-      Object.defineProperty(port, 'onmessage', {
-        get: () => portHandler.get!.call(port),
-        set: (listener: ((event: MessageEvent) => void) | null) =>
-          portHandler.set!.call(port, listener === null ? null : (event: MessageEvent) => event.data?.type !== 'grown' && listener.call(port, event)),
-      });
+    const entries: Array<{ readonly worker: Worker; readonly buffer: SharedArrayBuffer }> = [];
+    const trackedBuffers = new Set<SharedArrayBuffer>();
+    Object.assign(window, { keeperSignals: entries });
+    const origPost = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (this: Worker, message: unknown, ...rest: unknown[]) {
+      const init = message as { type?: string; use?: unknown } | null;
+      if (init?.type === 'init' && typeof SharedArrayBuffer === 'function' && init.use instanceof SharedArrayBuffer) {
+        entries.push({ worker: this, buffer: init.use });
+        trackedBuffers.add(init.use);
+      }
+      return (origPost as (...args: unknown[]) => void).apply(this, [message, ...rest]);
     };
-    Object.defineProperty(prototype, 'onmessage', {
-      configurable: true,
-      get(this: Worker) {
-        return workerHandler.get!.call(this);
-      },
-      set(this: Worker, listener: ((event: MessageEvent) => void) | null) {
-        workerHandler.set!.call(
-          this,
-          listener === null
-            ? null
-            : (event: MessageEvent) => {
-                if (event.data?.type === 'link' && event.data.role === 'keeper') keep(this, event.data.port);
-                listener.call(this, event);
-              },
-        );
-      },
-    });
+    if (!hold) return;
+    // Word index 3 in EngineSignals is GROWN: hold it at 0 on the main thread so grow() waits.
+    const GROWN_INDEX = 3;
+    const origLoad = Atomics.load as (typedArray: Int32Array, index: number) => number;
+    const origWaitAsync = Atomics.waitAsync as (
+      typedArray: Int32Array,
+      index: number,
+      value: number,
+      timeout?: number,
+    ) => { async: false; value: 'not-equal' | 'timed-out' } | { async: true; value: Promise<'ok' | 'timed-out'> };
+    Atomics.load = function (typedArray: Int32Array, index: number) {
+      if (index === GROWN_INDEX && trackedBuffers.has(typedArray.buffer as SharedArrayBuffer)) return 0;
+      return origLoad.call(Atomics, typedArray, index);
+    } as typeof Atomics.load;
+    Atomics.waitAsync = function (typedArray: Int32Array, index: number, value: number, timeout?: number) {
+      if (index === GROWN_INDEX && trackedBuffers.has(typedArray.buffer as SharedArrayBuffer)) {
+        return { async: true, value: new Promise<'ok'>(() => undefined) };
+      }
+      return origWaitAsync.call(Atomics, typedArray, index, value, timeout);
+    } as typeof Atomics.waitAsync;
   }, holdKeeper);
 }
 
-/** Whether the page's link to the keeper of the `index`th Engine worker it started is open. */
+/** Whether the keeper of the `index`th Engine worker has started and the page has not ended that worker. */
 async function keeperOpen(page: Page, index: number): Promise<boolean> {
   return page.evaluate((at) => {
-    const { keeperLinks, keptWorkers } = window as unknown as {
-      keeperLinks: Array<{ worker: Worker; open: boolean }>;
+    const { keeperSignals, keptWorkers, endedWorkerSet } = window as unknown as {
+      keeperSignals: Array<{ worker: Worker; buffer: SharedArrayBuffer }>;
       keptWorkers: Record<string, Worker[]>;
+      endedWorkerSet: Set<Worker>;
     };
     const worker = keptWorkers['losat-engine']?.[at];
-    return keeperLinks.some((link) => link.worker === worker && link.open);
+    const entry = keeperSignals.find((item) => item.worker === worker);
+    if (entry === undefined || endedWorkerSet.has(entry.worker)) return false;
+    // Word index 1 in EngineSignals is HOST (> 0 once a ThreadHost started its keeper).
+    return Atomics.load(new Int32Array(entry.buffer), 1) > 0;
   }, index);
 }
 
@@ -132,9 +130,15 @@ async function startedWorkers(page: Page, name: 'losat-data' | 'losat-engine'): 
   return page.evaluate((which) => (window as unknown as { keptWorkers: Record<string, Worker[]> }).keptWorkers[which]?.length ?? 0, name);
 }
 
-/** How many of the page's links to the keepers of the engine's shared memory are open. */
+/** How many Engine workers have an active keeper and have not been ended by the page. */
 async function openKeeperLinks(page: Page): Promise<number> {
-  return page.evaluate(() => (window as unknown as { keeperLinks: Array<{ open: boolean }> }).keeperLinks.filter((link) => link.open).length);
+  return page.evaluate(() => {
+    const { keeperSignals, endedWorkerSet } = window as unknown as {
+      keeperSignals: Array<{ worker: Worker; buffer: SharedArrayBuffer }>;
+      endedWorkerSet: Set<Worker>;
+    };
+    return keeperSignals.filter((entry) => !endedWorkerSet.has(entry.worker) && Atomics.load(new Int32Array(entry.buffer), 1) > 0).length;
+  });
 }
 
 /** How many workers of `name` the page ended itself. */

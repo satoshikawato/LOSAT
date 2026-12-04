@@ -29,7 +29,7 @@
   },
   "certification_lineage": {
     "candidate_sha": "",
-    "candidate_sha_note": "must equal the commit every run of certification_set used (C); 40 lowercase hex digits when filled. Every GitHub run is dispatched on cert/<first 9 hex of C>, a branch whose head is C; the merge commit M of the promotion PR has C's tree (git diff --quiet C M), and R is M plus document-only commits on release/0.2",
+    "candidate_sha_note": "must equal the commit every run of certification_set used (C); 40 lowercase hex digits when filled. Every GitHub run is dispatched on cert/<first 9 hex of C>, a branch whose head is C; the merge commit M of the promotion PR has C's tree (git diff --quiet C M), and R is main's head after the release documents merge into main: M plus document-only commits",
     "runtime_input_paths": [
       "LOSAT/src",
       "LOSAT/Cargo.toml",

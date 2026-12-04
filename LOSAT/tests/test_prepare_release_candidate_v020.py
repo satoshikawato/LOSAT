@@ -236,7 +236,7 @@ class ContractTests(unittest.TestCase):
         self.assertTrue(all(v == "" for v in toolchain["output_affecting_environment"].values()))
 
     def test_lineage_shape_is_fixed_in_the_repository(self) -> None:
-        # Unfilled on dev; filled on release/0.2 from the cut on (plan section 7, step 5).
+        # Unfilled on dev; filled in the release documents merged into main (plan section 7, step 5).
         lineage = release.load_contract(REPO_ROOT)["certification_lineage"]
         self.assertEqual(sorted(lineage["runs"]), ["B", "C", "F", "G", "H", "I"])
         self.assertEqual(lineage["runs"]["G"]["required_consecutive_green"], 3)

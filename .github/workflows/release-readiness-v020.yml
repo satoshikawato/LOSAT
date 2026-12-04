@@ -7,9 +7,9 @@ name: Release Readiness v0.2.0
 # (LOSAT/tests/verify_release_archive_v020.py: sha256 against the sidecar, extract, `losat --version`, five
 # smokes), and aggregated into one exact-SHA handoff.
 #
-# Dispatch with the filled contract committed on R, on the branch whose head is R (a workflow_dispatch
+# Dispatch on `main` once its head is R, the commit with the filled contract (a workflow_dispatch
 # workflow must also exist on the default branch `main` to be dispatchable):
-#   gh workflow run release-readiness-v020.yml --repo satoshikawato/LOSAT --ref release/0.2 -f candidate_sha=<R>
+#   gh workflow run release-readiness-v020.yml --repo satoshikawato/LOSAT --ref main -f candidate_sha=<R>
 # Every job checks out the dispatched commit (GITHUB_SHA) and candidate_sha is only checked against it:
 # a run whose head is not R fails in each job before any build or test step (nothing here checks out an
 # input SHA, so a dispatch cannot run another commit's code), and the build provenance names the

@@ -22,19 +22,21 @@ fn temp_dir(tag: &str) -> PathBuf {
     dir
 }
 
-/// One run with no `LOSAT_*` variable that chooses a code path, in LOSAT/.
-fn run(program: impl AsRef<std::ffi::OsStr>, words: &[&str]) -> Output {
+/// One run's command with no `LOSAT_*` variable that chooses a code path, in LOSAT/.
+fn command(program: impl AsRef<std::ffi::OsStr>, words: &[&str]) -> Command {
     let mut command = Command::new(program);
     for (name, _) in std::env::vars_os() {
         if name.to_string_lossy().starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
             command.env_remove(name);
         }
     }
+    command.current_dir(env!("CARGO_MANIFEST_DIR")).args(words);
     command
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .args(words)
-        .output()
-        .unwrap()
+}
+
+/// The run of `command`.
+fn run(program: impl AsRef<std::ffi::OsStr>, words: &[&str]) -> Output {
+    command(program, words).output().unwrap()
 }
 
 fn shim(dir: &Path, name: &str) -> PathBuf {
@@ -587,13 +589,14 @@ fn the_bioconda_recipe_tests_every_program() {
 }
 
 // A line of LOSAT's own on a standard error that cannot take it, a full device or a pipe whose
-// reader has gone, is dropped (`eprintln!` panicked there): the run ends as it would have, with
-// the report of the same run whose standard error takes the line. `--install-shims` with a wrong
-// command line or a directory it refuses ends with exit status 1; the notice of a diagnostic
-// variable that the build ignores leaves the run as it is (both posted as NCBI's posts are,
-// `report::ostream::cerr_post`); so do LOSAT's diagnostic lines, `LOSAT_STARTUP_TRACE`'s in a
-// diagnostic build, `LOSAT_TIMING`'s and `LOSAT_DIAGNOSTICS`'s (`report::ostream::diag_line!`). Line RG-T item W2h; RGCUT-1, Owner
-// 2026-12-04 Q-RGCUT=A.
+// reader has gone, is dropped (`eprintln!` panicked there; `report::ostream::diag_line!`): the
+// run ends as it would have, with the report of the same run whose standard error takes the line.
+// `--install-shims` with a wrong command line or a directory it refuses ends with exit status 1;
+// the notice of a diagnostic variable that the build ignores leaves the run as it is, and so do
+// LOSAT's diagnostic lines, `LOSAT_STARTUP_TRACE`'s in a diagnostic build, `LOSAT_TIMING`'s and
+// `LOSAT_DIAGNOSTICS`'s. Each row's run with a working standard error writes its line first, in
+// either build, so no row passes where the line is not written. Line RG-T item W2h; RGCUT-1,
+// Owner 2026-12-04 Q-RGCUT=A.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_failed_post_of_losats_own_stderr_line_does_not_panic() {
@@ -607,24 +610,13 @@ fn a_failed_post_of_losats_own_stderr_line_does_not_panic() {
         drop(reader);
         [("full", full.into()), ("closed", writer.into())]
     }
+    // `run` with `variable` set and standard error on `stderr`.
     fn run_to(words: &[&str], variable: Option<&str>, stderr: Stdio) -> Output {
-        let mut command = Command::new(losat());
-        for (name, _) in std::env::vars_os() {
-            if name.to_string_lossy().starts_with("LOSAT_") {
-                command.env_remove(name);
-            }
-        }
+        let mut command = command(losat(), words);
         if let Some(name) = variable {
             command.env(name, "1");
         }
-        command
-            .current_dir(env!("CARGO_MANIFEST_DIR"))
-            .args(words)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(stderr)
-            .output()
-            .unwrap()
+        command.stderr(stderr).output().unwrap()
     }
     let taken = temp_dir("w2h-taken");
     fs::write(shim(&taken, "blastp"), "NCBI\n").unwrap();
@@ -651,8 +643,8 @@ fn a_failed_post_of_losats_own_stderr_line_does_not_panic() {
             program, "-query", query, "-subject", subject, "-outfmt", "6",
         ]
     };
-    // A default build posts the notice that it ignores the variable (`cerr_post`), a diagnostic
-    // build (CI's `--all-features`) writes the trace's lines (`diag_line!`).
+    // A default build writes the notice that it ignores the variable, a diagnostic build (CI's
+    // `--all-features`) the trace's lines.
     let startup = if cfg!(feature = "diagnostics") {
         "[startup] enter main"
     } else {

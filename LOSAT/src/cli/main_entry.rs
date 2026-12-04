@@ -57,11 +57,12 @@ fn run_main_entry() -> Result<()> {
         std::env::set_current_dir(&cwd)?;
     }
     // No NCBI counterpart: one stderr line per diagnostic variable that a build without the
-    // diagnostics feature ignores (utils/xdiag.rs), posted as the application's errors are
-    // (`cerr_post`: a line that cannot be written is dropped and the run goes on, as NCBI's run
-    // does after a failed post; line RG-T item W2h).
+    // diagnostics feature ignores (utils/xdiag.rs), a line of LOSAT's own (`diag_line!`: a line
+    // that cannot be written is dropped and the run goes on; NCBI's `cerr` is not marked bad, so
+    // the run's own posts are written, or fail, as they would without the variable; line RG-T
+    // item W2h).
     for line in crate::utils::xdiag::ignored_notices() {
-        let _ = crate::report::ostream::cerr_post(format!("{line}\n").as_bytes());
+        crate::report::ostream::diag_line!("{line}");
     }
     let startup_trace = crate::utils::xdiag::var("LOSAT_STARTUP_TRACE")
         .ok()
@@ -167,12 +168,12 @@ fn run_main_entry() -> Result<()> {
         let option = argv
             .get(2)
             .is_some_and(|word| word.to_string_lossy().starts_with('-'));
-        // Its usage and error lines are LOSAT's own, posted as the application's errors are
-        // (`cerr_post`: a failed write on a full device or into a pipe whose reader has gone is
-        // dropped, where `eprintln!` panicked); the run ends with exit status 1 either way (line
-        // RG's RGCUT-1, Owner 2026-12-04 Q-RGCUT=A; line RG-T item W2h).
+        // Its usage and error lines are LOSAT's own (`diag_line!`: a failed write on a full
+        // device or into a pipe whose reader has gone is dropped, where `eprintln!` panicked);
+        // the run ends with exit status 1 either way (line RG's RGCUT-1, Owner 2026-12-04
+        // Q-RGCUT=A; line RG-T item W2h).
         if argv.len() > 3 || option {
-            let _ = crate::report::ostream::cerr_post(b"usage: losat --install-shims [DIR]\n");
+            crate::report::ostream::diag_line!("usage: losat --install-shims [DIR]");
             std::process::exit(1);
         }
         match crate::cli::install_shims(argv.get(2).map(std::ffi::OsString::as_os_str)) {
@@ -186,8 +187,7 @@ fn run_main_entry() -> Result<()> {
                 return Ok(());
             }
             Err(message) => {
-                let line = format!("losat --install-shims: {message}\n");
-                let _ = crate::report::ostream::cerr_post(line.as_bytes());
+                crate::report::ostream::diag_line!("losat --install-shims: {message}");
                 std::process::exit(1);
             }
         }

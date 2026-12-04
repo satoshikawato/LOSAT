@@ -2465,8 +2465,9 @@ impl ListedTitles<'_> {
         self.replaced_title_bytes[rank]
     }
 
-    /// NCBI's posts of the titles that each batch of `batches` (the queries of each) reads where
-    /// it makes the Seq-aligns of its final hit lists `hit_lists` (`read_titles`' order;
+    /// NCBI's posts of the titles that each batch of `batches` (the queries of each, with the
+    /// batch's number in the run's record of its loads, `shared::BatchPrefetch::report_read`)
+    /// reads where it makes the Seq-aligns of its final hit lists `hit_lists` (`read_titles`' order;
     /// `shared::batch_title_posts`), and where each batch's prefetch loads its subjects
     /// (`prefetch`: `shared::TitleReads::Prefetched`) the posts of those loads, each with the
     /// batch's first query; none where no reader met a title with a byte outside ' ' ..= '~'
@@ -2475,7 +2476,7 @@ impl ListedTitles<'_> {
         &self,
         database: &BlastpDatabase,
         hit_lists: &[Option<BlastpHitList>],
-        batches: impl IntoIterator<Item = &'b std::ops::Range<usize>>,
+        batches: impl IntoIterator<Item = (&'b std::ops::Range<usize>, Option<usize>)>,
         prefetch: bool,
     ) -> Result<Vec<(usize, crate::report::diag_log::Posts)>> {
         let db = database.seqdb();
@@ -2483,7 +2484,7 @@ impl ListedTitles<'_> {
         if !db.replaced_titles() {
             return Ok(posts);
         }
-        for batch in batches {
+        for (batch, number) in batches {
             let aligned = self
                 .listed
                 .seq_align_reads(hit_lists.get(batch.clone()).unwrap_or_default());
@@ -2491,11 +2492,15 @@ impl ListedTitles<'_> {
                 .utf8
                 .as_ref()
                 .is_some_and(|read| batch.contains(&read.query));
+            // Asked after the batches' prefetches: the run's record as the prefetch of the batch
+            // (by its number in that record) began; none where the walk does not number it.
             let batch_posts = shared::batch_title_posts(
                 db,
                 aligned,
                 utf8,
-                prefetch.then_some(&database.taxdb),
+                prefetch.then(|| {
+                    shared::PrefetchLookups::after_prefetch(&database.taxdb).of_batch(number)
+                }),
                 self.program,
             )?;
             if !batch_posts.is_empty() {

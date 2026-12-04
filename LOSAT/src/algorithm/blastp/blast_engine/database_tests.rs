@@ -1926,7 +1926,7 @@ fn a_reported_title_with_a_byte_outside_the_visible_range_is_rejected() {
         .check_reported_titles(&database, &hit_lists, shared::TitleReads::SeqAligns)
         .unwrap();
     let posts = titles
-        .title_posts(&database, &hit_lists, [&(0..1)], false)
+        .title_posts(&database, &hit_lists, [(&(0..1), Some(0))], false)
         .unwrap();
     assert_eq!(posts.len(), 1);
     assert_eq!(posts[0].0, 0);
@@ -1934,7 +1934,7 @@ fn a_reported_title_with_a_byte_outside_the_visible_range_is_rejected() {
           string at byte 24\np10 l\xe9st protein\n";
     assert_eq!(posts[0].1.text(), post);
     assert!(titles
-        .title_posts(&database, &hit_lists, [&(0..1)], false)
+        .title_posts(&database, &hit_lists, [(&(0..1), Some(0))], false)
         .unwrap()
         .is_empty());
     // RG-KB 9b-2: with the prefetch (a table, `TitleReads::Prefetched`), the batch's prefetch
@@ -1946,12 +1946,12 @@ fn a_reported_title_with_a_byte_outside_the_visible_range_is_rejected() {
         .unwrap();
     database.seqdb().restart_header_reads();
     let posts = titles
-        .title_posts(&database, &hit_lists, [&(0..1)], true)
+        .title_posts(&database, &hit_lists, [(&(0..1), Some(0))], true)
         .unwrap();
     assert_eq!(posts.len(), 1);
     assert_eq!(posts[0].1.text(), [post, post].concat());
     assert!(titles
-        .title_posts(&database, &hit_lists, [&(0..1)], true)
+        .title_posts(&database, &hit_lists, [(&(0..1), Some(0))], true)
         .unwrap()
         .is_empty());
     let decodes = titles.title_decodes(&database);

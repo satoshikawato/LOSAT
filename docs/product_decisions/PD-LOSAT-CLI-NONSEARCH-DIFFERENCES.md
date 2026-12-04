@@ -1,7 +1,7 @@
 # Product Decision: CLI behaviour outside the search results
 
 - Decision ID: `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES`
-- Version: 1.45 (pending: the Owner's review of exception 14 and of exception 12's prefixes, line NW2's pull request)
+- Version: 1.46 (pending: the Owner's review of exception 14 and of exception 12's prefixes, line NW2's pull request)
 - Date: 2026-10-02 (1.0); 1.1 the same day (exception 5, Session S07+++b); 1.2 the same day
   (the timing of a closed pipe, exceptions 3 and 5, Session S07+++b); 1.3 2026-10-03
   (exception 6, a standard output closed at the start, Session S08b); 1.4 2026-10-05 (NCBI
@@ -130,6 +130,10 @@
   standing instruction; blast_formatter's cost above dev accepted by the Owner, 2026-12-01 16:36
   JST, verbatim 「推奨通り」 to line RG's question Q-T8e-P4b, option A (task-clock +1.41 % with
   outfmt 8 and +2.19 % with outfmt 11); numbered after line RG-F3 item TAG-A's 1.44, first 1.40)
+  1.46 2026-12-04 (exception 12: the messages that start with an NCBI C++ method's name
+  (`CSeq_align::GetSeqRange(): Row is empty`) and the getters of NCBI's serial objects
+  (`CSeq_id::GetGeneral(): Invalid choice selection: ...`) read in LOSAT's words, in the same
+  table; the Owner's answer Q-O3F-TAG = C of 2026-11-30; line RG-F3 item TAG-B)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++ (E2g), on the items
   that the BLASTN inventory (`docs/evidence/losat_web_e2g/INVENTORY.tsv`, moved to a release
   asset on 2026-10-23: [ARCHIVED.md](../evidence/losat_web_e2g/ARCHIVED.md); actions `S08` and
@@ -784,9 +788,18 @@ BLAST+.
    LOSAT's (`[Error in x_Finalize()] Exception: ` reads
    `[Error while ending a taxonomy database query] Exception: `, `Empty CBlastQueryVector` reads
    `Empty sequence list`, `Failed s_BlastXMLAddIteration Q(0/1` reads
-   `Cannot write a query to the XML report`), and the comparisons apply it to NCBI's freezes as
-   well. The texts of the other families (such as `CSeq_align::GetSeqRange(): Row is empty`) join
-   the table in the pull requests that follow within the same release; until then a test of
+   `Cannot write a query to the XML report`; since version 1.46 a message that starts with the
+   name of an NCBI C++ method names the data or the step instead:
+   `CSeq_align::GetSeqRange(): Row is empty` reads `Seq-align range: Row is empty`), and the
+   comparisons apply it to NCBI's freezes as well. Since version 1.46 the getters of NCBI's
+   serial objects also leave their names out, by one rule of `LOSAT/src/wording.rs`
+   (`serial_getter`) for every getter whose class and method spell the ASN.1 type and its choice
+   or member: `CSeq_id::GetGeneral(): Invalid choice selection: NCBI-Seqloc::Seq-id.local` reads
+   `Invalid choice selection: NCBI-Seqloc::Seq-id.local (expected general)`, and
+   `CSeq_inst::GetLength(): Attempt to get unassigned member NCBI-Sequence::Seq-inst.length`
+   reads `Attempt to get unassigned member NCBI-Sequence::Seq-inst.length`. The texts of the
+   other families (such as the `CFastaReader: ` prefix) join the table in the pull requests that
+   follow within the same release; until then a test of
    `LOSAT/src/wording_tests.rs` (`frozen_messages_name_no_internals_of_ncbis_toolkit`) lists them
    and fails on any other such name in a frozen standard error, log or archive message. The
    names that NCBI's ASN.1 specifications define (`Seq-align`, `Seq-inst.length`,
@@ -800,7 +813,8 @@ BLAST+.
    Release-notes sentence: Error messages refer to the LOSAT user manual and no longer show NCBI's
    C++ exception reports (source paths, class names), and the texts of `INTERNAL_NAMES` give the
    names of NCBI's C++ Toolkit in LOSAT's words (`Empty CBlastQueryVector` reads `Empty sequence
-   list`); the `BLAST ... error:` prefixes and exit statuses are unchanged.
+   list`, `CSeq_align::GetSeqRange(): Row is empty` reads `Seq-align range: Row is empty`); the
+   `BLAST ... error:` prefixes and exit statuses are unchanged.
 
 14. **LOSAT's name and version, and LOSAT's error prefixes** (version 1.25, 2026-11-21). The Owner,
    2026-11-21, on a LOSAT Web screenshot whose failed run kept an outfmt 0 output that starts

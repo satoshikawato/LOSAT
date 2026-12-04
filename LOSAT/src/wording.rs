@@ -20,13 +20,15 @@
 //!   producer for every program.
 //! - NCBI's message texts that name NCBI's C++ Toolkit (a class, a function, a member, an
 //!   enumerator, a text of the C++ library: `[Error in x_Finalize()] Exception: `,
-//!   `Empty CBlastQueryVector`): LOSAT's words for each, one table (`INTERNAL_NAMES`; the
-//!   Owner's 「Q-O3F-TAG：C」, 2026-11-30). A writer of a message whose other words are LOSAT's
-//!   already (an engine's error, a post of NCBI's text after LOSAT's prefix) applies that table
-//!   alone ([`internal_names_text`]), on the command line and in the library alike.
+//!   `CSeq_align::GetSeqRange(): `, `Empty CBlastQueryVector`): LOSAT's words for each, one
+//!   table (`INTERNAL_NAMES`; the Owner's 「Q-O3F-TAG：C」, 2026-11-30), and one rule for the
+//!   getters of NCBI's serial objects (`serial_getter`). A writer of a message whose other
+//!   words are LOSAT's already (an engine's error, a post of NCBI's text after LOSAT's prefix)
+//!   applies that table and that rule alone ([`internal_names_text`]), on the command line and
+//!   in the library alike.
 //!
 //! NCBI's diagnostic codes such as `(106.15)`, the message bodies (but for the texts of
-//! `INTERNAL_NAMES`), the exit statuses and every
+//! `INTERNAL_NAMES` and `serial_getter`), the exit statuses and every
 //! other byte of the search outputs stay NCBI's, and so do the bytes that a message quotes from
 //! the input: the piece of a string that a byte's post quotes (`Bad char [0x<hex>] in string at
 //! <position>`, then the piece that holds the byte, `ReplacedChar::message`) is copied as it is

@@ -2013,6 +2013,35 @@ fn first_search_start(
     })
 }
 
+/// The warning of query `index` (`query`) with its messages `messages` (`search`'s warnings): a
+/// PSSM query's label is its Seq-id and the title of NCBI's query source of the PSSM's Bioseq
+/// (`PsiSearch::warning_title`), as psiblast's (`pssm_hooks::pssm_query_warning`). Inlined, so
+/// that the per-query pass is one body.
+#[inline(always)]
+fn query_warning_text(
+    pssm: Option<&crate::algorithm::pssm_search::PsiSearch>,
+    first_query_ordinal: usize,
+    query_input: &QueryInput,
+    index: usize,
+    query: &FastaRecord,
+    messages: &[String],
+) -> Vec<u8> {
+    match pssm {
+        Some(psi) => crate::report::query_warnings::query_warning_with_seq_id(
+            "tblastn",
+            psi.query.warning_id(),
+            psi.warning_title.as_deref().unwrap_or(&psi.query.title),
+            messages,
+        ),
+        None => crate::report::query_warnings::query_warning(
+            "tblastn",
+            first_query_ordinal + query_input.ordinal(index),
+            query,
+            messages,
+        ),
+    }
+}
+
 fn search(
     args: &TblastnArgs,
     resolved: ResolvedTblastnArgs,
@@ -2856,26 +2885,6 @@ fn search(
         let xml_cuts = crate::algorithm::common::database::XmlCuts::of(xml_first, &xml_cut);
         // The posts of each batch's prefetch, with its first query (`query_warnings::query_posts`).
         let mut prefetch_posts = Vec::new();
-        // The text of the warning of query `index` (`query`) with its messages `messages`.
-        let warning_text = |index: usize, query: &FastaRecord, messages: Vec<String>| {
-            match pssm.as_deref() {
-                // A PSSM query's label is its Seq-id and the title of NCBI's query source of
-                // the PSSM's Bioseq (`PsiSearch::warning_title`), as psiblast's
-                // (`blastp::blast_engine::pssm_hooks::pssm_query_warning`).
-                Some(psi) => crate::report::query_warnings::query_warning_with_seq_id(
-                    "tblastn",
-                    psi.query.warning_id(),
-                    psi.warning_title.as_deref().unwrap_or(&psi.query.title),
-                    &messages,
-                ),
-                None => crate::report::query_warnings::query_warning(
-                    "tblastn",
-                    args.first_query_ordinal + query_input.ordinal(index),
-                    query,
-                    &messages,
-                ),
-            }
-        };
         let mut query_warning_lines: Vec<Vec<u8>> = queries
             .iter()
             .zip(&query_validity)
@@ -2891,7 +2900,14 @@ fn search(
                     index < identity_warned,
                     filtered_empty && !query_batch_skipped[index],
                 );
-                let text = warning_text(index, query, messages);
+                let text = query_warning_text(
+                    pssm.as_deref(),
+                    args.first_query_ordinal,
+                    &query_input,
+                    index,
+                    query,
+                    &messages,
+                );
                 match result_warnings {
                     true => lines.extend(text),
                     false => later_lines.push(text),
@@ -2903,27 +2919,36 @@ fn search(
         // (`query_messages_repeat`): its warning replaces the one made above. Every query has one
         // line of `later_lines`.
         if result_warnings || later {
-            let scopes = batches.query_scopes.as_ref();
-            for (index, repeat) in
-                crate::blastinput::query_batch::run_repeats(scopes, query_warning_lines.len())
-            {
-                let query = &queries[index];
-                let messages = crate::report::query_warnings::query_messages_repeat(
-                    query.seq(),
-                    repeat,
-                    query_validity[index],
-                    index < identity_warned,
-                    filtered_empty && !query_batch_skipped[index],
-                );
-                let text = warning_text(index, query, messages);
-                match result_warnings {
-                    true => {
-                        query_warning_lines[index].truncate(batches.warnings[index].len());
-                        query_warning_lines[index].extend(text);
+            let call_queries = query_warning_lines.len();
+            crate::blastinput::query_batch::fix_run_repeats(
+                batches.query_scopes.as_ref(),
+                call_queries,
+                |index, repeat| {
+                    let query = &queries[index];
+                    let messages = crate::report::query_warnings::query_messages_repeat(
+                        query.seq(),
+                        repeat,
+                        query_validity[index],
+                        index < identity_warned,
+                        filtered_empty && !query_batch_skipped[index],
+                    );
+                    let text = query_warning_text(
+                        pssm.as_deref(),
+                        args.first_query_ordinal,
+                        &query_input,
+                        index,
+                        query,
+                        &messages,
+                    );
+                    match result_warnings {
+                        true => {
+                            query_warning_lines[index].truncate(batches.warnings[index].len());
+                            query_warning_lines[index].extend(text);
+                        }
+                        false => later_lines[index] = text,
                     }
-                    false => later_lines[index] = text,
-                }
-            }
+                },
+            );
         }
         // The query batches that were read and searched, by their searched queries (the batches
         // before a database failure or a reader stop): each is reported.

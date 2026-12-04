@@ -2917,6 +2917,43 @@ pub(crate) fn run_repeats(
     )
 }
 
+/// Calls `fix` for each of `call_repeats(scopes, count)`, out of line: a report makes what every
+/// query shows as for any query, then sets what these show. A call of a run without repeated ids
+/// tests `scopes` once.
+#[inline]
+pub(crate) fn fix_call_repeats(
+    scopes: Option<QueryScopesFrom<'_>>,
+    count: usize,
+    fix: impl FnMut(usize, RepeatQuery),
+) {
+    if scopes.is_some_and(|from| !from.scopes.repeats.is_empty()) {
+        fix_each_repeat(call_repeats(scopes, count), fix);
+    }
+}
+
+/// `fix_call_repeats` of a call that holds the run's queries from its first (`scopes`: the run's).
+#[inline]
+pub(crate) fn fix_run_repeats(
+    scopes: Option<&QueryScopes>,
+    count: usize,
+    fix: impl FnMut(usize, RepeatQuery),
+) {
+    if scopes.is_some_and(|scopes| !scopes.repeats.is_empty()) {
+        fix_each_repeat(run_repeats(scopes, count), fix);
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn fix_each_repeat(
+    repeats: impl Iterator<Item = (usize, RepeatQuery)>,
+    mut fix: impl FnMut(usize, RepeatQuery),
+) {
+    for (query, repeat) in repeats {
+        fix(query, repeat);
+    }
+}
+
 /// The length that NCBI's tabular rows show (`qlen`, outfmt 7's) for each of a call's queries
 /// whose searched lengths are `lengths`: its own, or for a query whose ids repeat an earlier
 /// record's that record's (`RepeatQuery::first_length`; `scopes`: the call's, `None` without

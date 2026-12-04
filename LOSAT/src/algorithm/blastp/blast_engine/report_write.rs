@@ -1549,11 +1549,11 @@ pub(super) fn write_pairwise(
     // A query whose ids repeat an earlier record's shows the length of that record, whose Bioseq
     // the scope finds (`RepeatQuery`).
     let call_queries = pairwise_queries.len();
-    for (q_idx, repeat) in
-        crate::blastinput::query_batch::call_repeats(reports.query_scopes, call_queries)
-    {
-        pairwise_queries[q_idx].query_length = repeat.first_length;
-    }
+    crate::blastinput::query_batch::fix_call_repeats(
+        reports.query_scopes,
+        call_queries,
+        |q_idx, repeat| pairwise_queries[q_idx].query_length = repeat.first_length,
+    );
     let mut pairwise_report = BlastpPairwiseReport {
         version: crate::wording::REPORT_VERSION.to_string(),
         database_name: crate::report::pairwise::scan_mode_definition_bytes(subject_input_label),
@@ -2042,10 +2042,19 @@ pub(super) fn write_custom_tabular(
         args.report_program().to_uppercase(),
         crate::wording::REPORT_VERSION
     );
-    // The lengths that the rows show: `query_lengths` itself in a call without a query whose ids
-    // repeat an earlier record of another length.
-    let shown_lengths =
-        crate::blastinput::query_batch::shown_lengths(reports.query_scopes, query_lengths);
+    // The lengths that the rows show where they are not `query_lengths`: the `-query_loc`
+    // range's, or in a call with a query whose ids repeat an earlier record of another length
+    // (`query_batch::shown_lengths`) that record's; `None` in a call without either.
+    let shown_lengths = match ranges.query_input.range_length {
+        Some(length) => Some(vec![length; query_lengths.len()]),
+        None => {
+            match crate::blastinput::query_batch::shown_lengths(reports.query_scopes, query_lengths)
+            {
+                std::borrow::Cow::Borrowed(_) => None,
+                std::borrow::Cow::Owned(shown) => Some(shown),
+            }
+        }
+    };
     let tab = tabular::BlastpTabular {
         spec,
         app: args.app,
@@ -2059,8 +2068,7 @@ pub(super) fn write_custom_tabular(
         query_records,
         query_titles,
         searched_lengths: query_lengths,
-        range_length: ranges.query_input.range_length,
-        shown_lengths: &shown_lengths,
+        shown_lengths: shown_lengths.as_deref(),
         ungapped: args.ungapped,
         database: context
             .database_name
@@ -2095,11 +2103,11 @@ pub(super) fn write_custom_tabular(
             .collect();
         // A query whose ids repeat an earlier record's shows that record's length (`RepeatQuery`).
         let call_queries = record_lengths.len();
-        for (q_idx, repeat) in
-            crate::blastinput::query_batch::call_repeats(reports.query_scopes, call_queries)
-        {
-            record_lengths[q_idx] = repeat.first_length;
-        }
+        crate::blastinput::query_batch::fix_call_repeats(
+            reports.query_scopes,
+            call_queries,
+            |q_idx, repeat| record_lengths[q_idx] = repeat.first_length,
+        );
         // PHI-BLAST: each batch's caption, then the report of each occurrence.
         if let Some(phi) = phi.as_ref() {
             let batches = phi_tax_batches(phi);
@@ -2209,10 +2217,9 @@ pub(super) fn write_custom_tabular(
                 .iter()
                 .map(|&q_idx| query_lengths[q_idx])
                 .collect();
-            let occurrence_shown_lengths: Vec<_> = result_queries
-                .iter()
-                .map(|&q_idx| shown_lengths[q_idx])
-                .collect();
+            let occurrence_shown_lengths: Option<Vec<_>> = shown_lengths
+                .as_deref()
+                .map(|shown| result_queries.iter().map(|&q_idx| shown[q_idx]).collect());
             let unsearched = vec![unsearched; results];
             let last = batch_index + 1 == phi.call.batches.len();
             // A reported sequence that the scope finds as the query shows the query in the
@@ -2227,7 +2234,7 @@ pub(super) fn write_custom_tabular(
                 query_records: &records,
                 query_titles: &titles,
                 searched_lengths: &lengths,
-                shown_lengths: &occurrence_shown_lengths,
+                shown_lengths: occurrence_shown_lengths.as_deref(),
                 unsearched: &unsearched,
                 hits_found: None,
                 epilog: (reports.epilog && last).then_some(0),

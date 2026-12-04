@@ -111,9 +111,9 @@ fn the_scope_holds_the_records_that_a_prefetch_or_a_pssm_reads_beyond_the_cut() 
             hit_list.prune_by_size(1);
         }
     };
-    let reads_from = |pssm: bool, first_subject: usize| {
+    let reads = |pssm: bool| {
         let mut hit_lists = uncut();
-        let mut reads = RecordReads::prefetched(&hit_lists, one_by_one, first_subject);
+        let mut reads = RecordReads::prefetched(&hit_lists, one_by_one);
         if pssm {
             reads.add_pssm_reads(&hit_lists, one_by_one, 0.002);
         }
@@ -121,7 +121,6 @@ fn the_scope_holds_the_records_that_a_prefetch_or_a_pssm_reads_beyond_the_cut() 
         reads.add_shown(&hit_lists);
         reads
     };
-    let reads = |pssm: bool| reads_from(pssm, 0);
     // The prefetch loads the record beyond the cut (pscut); the PSSM reads the included one
     // beyond it, not the one above the threshold (psi2off, psw2).
     let with_pssm = reads(true);
@@ -137,7 +136,7 @@ fn the_scope_holds_the_records_that_a_prefetch_or_a_pssm_reads_beyond_the_cut() 
     // Line DBID item s7wk-dl (probes `blastdb-ids-20261021/R/ad71/s7dl/probe/` dlnc0, dlp1): a call
     // of deltablast's round 1 whose subject set is the run's subject 5 alone reads by the run's
     // indices.
-    let later = reads_from(true, 5);
+    let later = reads(true).numbered_from(5);
     assert_eq!(later.of(0..1).collect::<Vec<_>>(), [5, 7]);
     assert_eq!(later.of(1..2).collect::<Vec<_>>(), [5, 6]);
     // The refusal of the batches that read one by one takes these (`db_subject::

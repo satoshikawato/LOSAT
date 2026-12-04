@@ -2971,3 +2971,7 @@ pub(super) fn report_labels(
         context,
     }
 }
+
+#[cfg(test)]
+#[path = "report_prep_tests.rs"]
+mod tests;

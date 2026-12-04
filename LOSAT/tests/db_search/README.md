@@ -3543,3 +3543,10 @@ p1, p2 and p3 of `blastdb-ids-20261021/R/ad63/s7wk`). Every row runs with `-subj
   `PRE_FETCH_SEQS_LIMIT=1` both records are held from earlier batches when `qf`'s batch (prefetch off) reads them, and
   NCBI joins them in `qf`'s hit as at the default prefetch (`db.x7.s7.bp.held2.f7`, outfmt 7 with `qcovs`; probe `hb7`
   in `R/ad70/fix1/probe/`).
+- `v_q.fa` (`qry`, 290 letters = part A (150) + part B (140)), `v_q2r.fa` (`qb` = part B, then `qry`), `v_s1.fa`
+  (`gb|AAA00001| part A`, then `gb|AAA00001.1| part B`: one accession without and with a version), `v_sn3.fa`
+  (`gb||LOCN part A`, then `gb|AAA00001.1|LOCN part B`: one name alone and with an accession); `v_nq.fa`, `v_ns1.fa`,
+  `v_nsn3.fa` are their nucleotide forms (`nqry` 870 letters, `gb|AB000001|`, `gb|AB000001.1|`, `gb||LOCN`,
+  `gb|AB000001.1|LOCN`; line DBID item s7v, rows `db.x7.s7.v.*`): NCBI writes each record's own rows in the tables
+  (outfmt 6, 7, 10) and shows them as one hit in the pairwise report (refused by name, `db.x7.s7.v.bp.f0.reject`);
+  psiblast's `-max_target_seqs 1` keeps both records' rows (`db.x7.s7.v.ps.mts1`; `s_u.fa`: `db.x7.s7.v.ps.u.mts1`).

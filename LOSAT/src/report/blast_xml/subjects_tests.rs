@@ -474,11 +474,22 @@ fn the_hit_of_a_query_found_by_its_own_or_a_weak_id_has_the_query_bioseqs_names(
         names.descriptions[0].title.as_deref(),
         Some(&b"query one"[..])
     );
-    // Found weakly (the exact rule of the pair holds): the query's, not the database's.
+    // Found weakly (the exact rule of the pair holds): the query's, not the database's, with the
+    // accession without the version (row `db.x72c.ps.weak_unver.p1d.f5`: `Hit_accession`).
     let (names, length) = cache.hit(Some(1), 1, "BLASTP").unwrap();
     assert_eq!(
-        (&names.id[..], &names.title[..], length),
-        (&b"gb|AAQ00002.1|"[..], &b"query two"[..], 150)
+        (
+            &names.id[..],
+            &names.accession[..],
+            &names.title[..],
+            length
+        ),
+        (
+            &b"gb|AAQ00002.1|"[..],
+            &b"AAQ00002"[..],
+            &b"query two"[..],
+            150
+        )
     );
     // A call's other query, and a sequence that no scope finds a query for, show the sequence's
     // own; so does a report made after the queries were dropped.

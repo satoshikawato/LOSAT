@@ -10985,8 +10985,11 @@ fn resolve_seen_queries(
     // NCBI's scope holds at its prefetch (in outfmt 5, whose scope the formatter keeps, the
     // batches' before too), as tblastn's, tblastx's and blastn's batches give them. A later
     // batch's query is not one: NCBI's prefetch loads the sequence, its kept scope then also
-    // takes that query, and it fails (probe `db.pd.q1c.bp.clash.before.b1.5`, CSeqVector_CI,
-    // exit 3); LOSAT keeps its refusal (decision XT-X7-2c-6).
+    // takes it for that query, and NCBI searches the later query as the sequence (its title and
+    // letters), which stops with an exception from `CSeqVector_CI` (exit 3) where the query is
+    // longer than the sequence, in BLASTP, BLASTN and TBLASTX alike (rows
+    // `db.pd.q1c.bp/bn/tx.clash.before.b1.5`, where only BLASTP's query is the longer; review 30
+    // of line RG item X7-2c, E1); LOSAT keeps its refusal (decision XT-X7-2c-6).
     let mut checked = 0;
     if all_queries.is_none() {
         for batch in query_batches {
@@ -12402,8 +12405,12 @@ fn prefetch_call<'a>(
     // An XML2 or JSON report made after NCBI dropped the call's query from its scope finds no
     // query for a subject: its `Hit` and rows show the database's sequence
     // (`blast_xml::SubjectNameCache::hit` of no query; probes `m.*.p2*.f13`-`f16` of line RG item
-    // X7-2c, NCBI BLAST+ 2.17.0). The rows are the call's, which every format reads: another
-    // format of the call writes the found query's, which LOSAT does not make apart.
+    // X7-2c, NCBI BLAST+ 2.17.0). The rows are the call's, which every format of the call reads,
+    // and BLAST XML (outfmt 5) writes the found query's, which LOSAT does not make apart: BLAST
+    // XML is the one other format that shares such a call, a psiblast library call's
+    // (`api::run::search_groups` gives psiblast's outfmt 5 and 13 to 16 one search apart from the
+    // others, `BlastpApp::list_cut`); the command line writes one format per call, and deltablast
+    // has no library call (review 30 of line RG item X7-2c, E3).
     if finding.is_some() && dropped {
         if xml2 < requested_formats.len() {
             anyhow::bail!(

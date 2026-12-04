@@ -2612,9 +2612,11 @@ fn earlier_queries_keep_no_record_against_a_database_without_the_accession_table
 /// find a sequence of the database (line RG item X7-2c, round P4b): the version 4 database
 /// `of1/bnqid`, which holds `lcl|Query_1`, may; `of1/bnids`, none of whose ids starts with
 /// `query_`, may not; the version 5 database `multidb/ldqn` (keys `Query_1` and `QUERY_1`, found
-/// from `query_` by their case variants) may; `multidb/ldan` (no accession table) may not, nor its
-/// list with `ldqn` in the files with the table only, while the lookup in every file of that list
-/// fails and so may; lookup files that do not open may. Where it may not, a generated id in any
+/// from `query_` by their case variants) may; `multidb/ldan` (no accession table) may not; its
+/// list with `ldqn`, looked up in the files with the table only, may (`ldqn`'s keys; `ldan`'s file
+/// is passed over), and so may the lookup in every file of that list, which fails on `ldan`; a
+/// version 4 list of `of1/bnids` and `of1/bnqid`, in either order, may (a volume that may not
+/// does not end the loop); lookup files that do not open may. Where it may not, a generated id in any
 /// case is not held and a batch of records read without `-parse_deflines` keeps none of them,
 /// whatever their number; a record whose letters are no generated id (`Query_01`, `other`), or one
 /// with `-parse_deflines` ids, is kept as any id but a generated one.
@@ -2626,6 +2628,8 @@ fn earlier_lookup_asks_once_whether_a_generated_id_may_be_found() {
         (&["multidb/ldqn"], true),
         (&["multidb/ldan"], false),
         (&["multidb/ldan", "multidb/ldqn"], true),
+        (&["of1/bnids", "of1/bnqid"], true),
+        (&["of1/bnqid", "of1/bnids"], true),
     ] {
         let db = open_test_dbs(names);
         let lookup = EarlierQueries::database_lookup(&db);
@@ -2638,6 +2642,15 @@ fn earlier_lookup_asks_once_whether_a_generated_id_may_be_found() {
     let mixed = open_test_dbs(&["multidb/ldan", "multidb/ldqn"]);
     let failing = EarlierLookup::new(mixed.seqid_lookup().ok());
     assert!(failing.generated && database_may_hold_generated(&failing, "Query_2"));
+    // Where the answer is "no" the per-id lookups are not made: the lookup in every file of
+    // `ldan ldqn` fails on `ldan` and would say "may" (`unwrap_or(true)`).
+    let forced = EarlierLookup {
+        lookup: mixed.seqid_lookup().ok(),
+        generated: false,
+    };
+    assert!(forced.lookup.is_some());
+    assert!(!database_may_hold(&forced, &id("lcl|Query_1")));
+    assert!(!database_may_hold_generated(&forced, "Query_1"));
     let unopened = EarlierLookup::new(None);
     assert!(unopened.generated && database_may_hold_generated(&unopened, "Query_9"));
 
@@ -2940,8 +2953,10 @@ fn a_dropped_query_is_found_in_the_database_by_a_weak_id() {
 /// A dropped query whose id a database sequence holds in another letter case alone
 /// (`found_dropped_query` with `batches`, line RG item X7-2c, round fixF12): with one searched
 /// batch the query is not found (`Ok(None)`: the report shows it by its Seq-loc id, the catch's
-/// `Hit`, `DroppedReport::hit`); with several NCBI's scope takes the two ids for one, shows that
-/// sequence for the query, and LOSAT refuses it. `tests/db_search/ids/pshare_v5` holds `lcl|abc`
+/// `Hit`, `DroppedReport::hit`); with several NCBI's scope can take the two ids for one once
+/// another batch has loaded that sequence (and then shows it for the query; where only the
+/// query's own batch loads it, as in row `q2_mut_then_c`, NCBI shows the caught form), and LOSAT
+/// refuses it in either case. `tests/db_search/ids/pshare_v5` holds `lcl|abc`
 /// (OID 4) and `lcl|ABC` (OID 5); the same with `multidb/pU` (no accession table) in a list
 /// asks the files with the table (`ScopeDatabase::indexed`).
 #[test]
@@ -3016,7 +3031,8 @@ fn open_protein_db_list(names: &[&str]) -> crate::seqdb::SeqDb {
 /// `ScopeDatabase::may_hold` (line RG item X7-2c, round fixF12: deltablast's `-show_domain_hits`
 /// asks the domain database for the Seq-align id of each reported sequence): an id that a
 /// sequence holds exactly (`lcl|abc` of `ids/pshare_v5`), one that differs in letter case from
-/// the id of a sequence (`lcl|Abc`, `gb|fff00032.1|`), one that no sequence holds; a lookup that
+/// the id of a sequence (`lcl|Abc`; an accession such as `gb|fff00032.1|`, which the database
+/// holds as `gb|FFF00032.1|`, is found by the lookup itself), one that no sequence holds; a lookup that
 /// throws for the lack of the accession table answers from its files with the table
 /// (`indexed`), and may hold where there is none, as where the lookup fails or the lookup files
 /// do not open.
@@ -3029,7 +3045,14 @@ fn a_scope_database_may_hold_an_id_exactly_or_in_another_letter_case() {
         lookup: Some(&lookup),
         indexed: None,
     };
-    for text in ["lcl|abc", "lcl|ABC", "lcl|Abc", "lcl|555", "gb|FFF00032.1|"] {
+    for text in [
+        "lcl|abc",
+        "lcl|ABC",
+        "lcl|Abc",
+        "lcl|555",
+        "gb|FFF00032.1|",
+        "gb|fff00032.1|",
+    ] {
         assert!(database.may_hold(&id(text)), "{text}");
     }
     for text in ["lcl|zzz", "lcl|5555", "gb|FFF00099.1|"] {
@@ -3109,7 +3132,8 @@ fn a_dropped_reports_hit_is_the_database_the_catch_a_later_query_or_the_domain_d
         );
     }
     // A query whose Seq-loc id is its first id (`ref|NP_999999.1|`) is not caught by the sequence
-    // `lcl|myprot` that holds its other id, but by `ref|np_999999.1|`'s own key.
+    // `lcl|myprot` that holds its other id, but by the sequence `ref|NP_999999.1|` (and, as an own
+    // key is the id in lower case, `ref|np_999999.1|`) that has the Seq-loc id's own key.
     let first = query("ref|NP_999999.1|lcl|myprot", None);
     let first_report = report_of(&first);
     assert_eq!(
@@ -3118,6 +3142,10 @@ fn a_dropped_reports_hit_is_the_database_the_catch_a_later_query_or_the_domain_d
     );
     assert_eq!(
         first_report.hit(&subject("ref|NP_999999.1|")),
+        DroppedHit::Caught
+    );
+    assert_eq!(
+        first_report.hit(&subject("ref|np_999999.1|")),
         DroppedHit::Caught
     );
     // A query with a find (a database sequence that the lookup found) is never caught.

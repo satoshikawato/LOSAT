@@ -658,7 +658,19 @@ fn may_find_term_starting_with_mirrors_the_search() {
     for at in (1..shuffled.len()).rev() {
         shuffled.swap(at, rng.below(at + 1));
     }
-    let mut refused = 0;
+    // `string_search` first applies `x_OutOfBounds`, which reads the bounds from the first line of
+    // the first page and the last line of the last page: put the least and the greatest
+    // lower-cased key there, or every term of a shuffled file is out of bounds and no search runs.
+    let lowest = (0..shuffled.len())
+        .min_by_key(|&i| shuffled[i].0.to_ascii_lowercase())
+        .unwrap();
+    shuffled.swap(0, lowest);
+    let highest = (0..shuffled.len())
+        .max_by_key(|&i| shuffled[i].0.to_ascii_lowercase())
+        .unwrap();
+    let last = shuffled.len() - 1;
+    shuffled.swap(last, highest);
+    let (mut refused, mut searched) = (0, 0);
     for page_size in [2usize, 7, 64] {
         let isam = build_isam(&dir, &format!("u{page_size}"), &shuffled, page_size);
         for prefix in &prefixes {
@@ -674,6 +686,7 @@ fn may_find_term_starting_with_mirrors_the_search() {
             terms.push(prefix.clone());
             terms.push([prefix.as_slice(), b"17"].concat());
             for term in terms {
+                searched += usize::from(!isam.out_of_bounds(&term));
                 assert!(
                     isam.string_search(&term).unwrap().is_empty(),
                     "{page_size} {:?} {:?}",
@@ -684,11 +697,14 @@ fn may_find_term_starting_with_mirrors_the_search() {
         }
     }
     assert!(refused > 300, "{refused}");
+    // The searches that run (terms in bounds), not only the refusals, carry the claim that no
+    // order of the keys is assumed.
+    assert!(searched > 10_000, "{searched}");
 }
 
 /// The terms of a version 4 lookup of a generated id `Query_N` in any case after its letters in
-/// lower case (`string_to_oids`, `SeqidLookup::case_folded_oids`' `lcl|query_n`): the FASTA label
-/// of the raw-text parse of `query_n`, and of `lcl|query_n`, is `lcl|query_n`, a local id, for
+/// lower case (`string_to_oids`: it searches `query_n`, then the raw-text label `lcl|query_n`;
+/// `SeqidLookup::case_folded_oids` is empty for version 4): the FASTA label of the raw-text parse of `query_n`, and of `lcl|query_n`, is `lcl|query_n`, a local id, for
 /// every number of 1 to 20 digits, so each term starts with `query_` or `lcl|query_`, the prefixes
 /// that `SeqidLookup::may_find_generated_ids` asks of a volume's ISAM.
 #[test]

@@ -1547,12 +1547,15 @@ pub(crate) fn check(
 /// that database holds the id (`sole_holder`), and refuses it otherwise; a query that no lookup
 /// finds is `Ok(None)`. With several searched batches (`batches`), LOSAT also refuses a query whose
 /// id a sequence of a database holds in another letter case alone (`case_holders`), which the
-/// lookup does not find: NCBI's report then shows that sequence for the query, as its scope takes
-/// the two ids for one once a batch's prefetch has loaded it (probes `qc_then_other.f15` and
-/// `unrel_then_other.f15` of line RG item X7-2c, round fixF12, NCBI BLAST+ 2.17.0: the query
-/// `lcl|myprot` of a run of two psiblast queries shown as the database's `lcl|MyProt`, whether or
-/// not its own report holds that sequence). In a run of one batch the report shows the query by
-/// its Seq-loc id, and the `Hit` of such a sequence is the catch's (`DroppedReport::hit`).
+/// lookup does not find: NCBI's scope can take the two ids for one once another batch's prefetch
+/// has loaded that sequence, and its report then shows that sequence for the query (probes
+/// `qc_then_other.f15` and `unrel_then_other.f15` of line RG item X7-2c, round fixF12, NCBI
+/// BLAST+ 2.17.0: the query `lcl|myprot` of a run of two psiblast queries shown as the database's
+/// `lcl|MyProt`, whether or not its own report holds that sequence); where no other batch has
+/// loaded it, NCBI writes the report as in one batch (row `db.x72c.ps.q2_mut_then_c.f15`, review
+/// 30 E2-1), and the refusal is an over-refusal (item X7-2g). In a run of one batch the report
+/// shows the query by its Seq-loc id, and the `Hit` of such a sequence is the catch's
+/// (`DroppedReport::hit`).
 ///
 /// Where the list puts version 5 databases with and without the accession table side by side,
 /// NCBI's lookup of a text id throws (`DB contains no accession info.`) and the report's `catch`
@@ -1609,8 +1612,8 @@ pub(crate) fn found_dropped_query(
             Some(match lookup.map(|lookup| case_holders(lookup, query_id)) {
                 Some(Ok(oids)) => format!(
                     "the {sequence} {} in another letter case, in a run of {batches} query \
-                     batches (NCBI BLAST+'s scope takes the two ids for one once the run has \
-                     loaded that sequence)",
+                     batches (NCBI BLAST+ can take the two ids for one once another batch's \
+                     search has found that sequence)",
                     oids.first()?
                 ),
                 Some(Err(_)) | None => fails(),
@@ -1660,8 +1663,8 @@ pub(crate) fn found_dropped_query(
         anyhow::bail!(
             "the query {id} has the Seq-id of {found}: NCBI BLAST+ makes the XML2 and JSON \
              reports (outfmt 13 to 16) of psiblast's and deltablast's FASTA queries against a \
-             database after it drops the query from its scope, and shows that database sequence \
-             for the query; this is not supported by LOSAT's {program}"
+             database after it drops the query from its scope, and can show that database \
+             sequence for the query; this is not supported by LOSAT's {program}"
         )
     }
     Ok(None)

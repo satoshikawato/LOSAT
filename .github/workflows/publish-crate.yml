@@ -2,7 +2,8 @@ name: Publish crate
 
 # The maintainer's publication of the crate `losat` on crates.io (RELEASE.md, "Publish"). A version
 # on crates.io can be yanked but never deleted or replaced, so this is the last step of a release,
-# after the GitHub release and PyPI. Started by hand, on the release's tag or on main at it; the run
+# after the GitHub release and PyPI. Started by hand on main at the release's tag (the environment
+# `crates-io` accepts main only; a later commit fails the byte comparison below); the run
 # packages the commit it was started on (the tag is checked, never checked out):
 #  - `publish` off (the default): everything but the upload. The crate is packaged, held to the size
 #    limit of crates.io, compared byte for byte with the `.crate` file of the GitHub release

@@ -388,6 +388,7 @@ impl<R: Read, S: DerefMut<Target = FastaInputSource<R>>, T: BatchRecord> BatchRe
     /// Whether no batch follows the batch read last: the reading ended with it, or, after a batch
     /// that reached its size, the input's end was seen, so that the next read reads nothing
     /// (`read_batch`); `input_ended` first, so that `end` does not wait for a line.
+    #[cfg(feature = "parallel")]
     fn reading_ends(&mut self) -> bool {
         matches!(self.at, ReaderAt::End) || (self.source.input_ended() && self.source.end())
     }

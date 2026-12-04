@@ -107,9 +107,9 @@ pub(super) struct PreparedXml {
     subject_names: Vec<Option<HitNames>>,
     /// By subject index: `Hit_len`, the length of the subject's record.
     subject_lengths: Vec<i32>,
-    /// By rank: the reported database sequences with parsed Seq-ids (empty for `-subject` and
-    /// without them), whose copies of one record are shown in one `Hit`
-    /// (`db_subject::joins_as_copy`).
+    /// By rank: the reported database sequences with parsed Seq-ids, or by index the `-subject`
+    /// records whose ids `-parse_deflines` read (empty without them; `parsed_subjects`), which
+    /// show in one `Hit` the subjects that follow each other as `db_subject::joins_in_hit` says.
     parsed: Vec<Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>>,
     /// By query: whether NCBI searched the query's batch (it has a valid context in it).
     /// Only XML2 shows it.
@@ -380,10 +380,7 @@ pub(super) fn prepare(
         stats,
         subject_names,
         subject_lengths,
-        parsed: match shown {
-            ShownSubjects::Fasta { .. } => Vec::new(),
-            ShownSubjects::Database { reported, .. } => reported.parsed.clone(),
-        },
+        parsed: shown.parsed_subjects().to_vec(),
         searched: query_batch_skipped
             .iter()
             .map(|&skipped| !skipped)
@@ -622,12 +619,12 @@ impl PreparedXml {
                         .all(|list| list.hsps.hsps.is_empty() || list.oid >= 0),
                     "negative TBLASTN subject OID"
                 );
-                // A copy of one record that follows another is shown in its `Hit`.
+                // A subject that follows another whose `Hit` shows it (`joins_in_hit`).
                 let hits = hit_ranges(
                     lists,
                     |list| (!list.hsps.hsps.is_empty()).then_some(list.oid as usize),
                     |previous, rank| {
-                        crate::report::db_subject::rank_joins_as_copy(&self.parsed, previous, rank)
+                        crate::report::db_subject::rank_joins_in_hit(&self.parsed, previous, rank)
                     },
                 );
                 for range in hits {

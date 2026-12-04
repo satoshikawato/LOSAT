@@ -406,6 +406,22 @@ fn each_batch_prefetches_by_its_own_seq_aligns() {
         (sum, |_| unreachable!()),
     );
     assert!(off.loads_one_by_one(3) && !off.report_read(3, 0).prefetch_fails);
+    // Line DBID item S7 (review 1 B1): each batch, with whether its reports load their subjects
+    // one by one (the refusal of a weak family, `report::db_subject::refuse_weak_batches`): the
+    // second (off under limit 3, or failing), both (limit 0), none (no limit); a query of no batch
+    // range (4) is a batch of its own, taken both ways.
+    let batches = |prefetch: &BatchPrefetch| prefetch.report_batches().collect::<Vec<_>>();
+    let limited = BatchPrefetch::at(Some(3), table, 5, 0, &[0..2, 2..5], (sum, never));
+    assert_eq!(batches(&limited), [(0..2, false), (2..5, true)]);
+    assert_eq!(batches(&failing), [(0..2, false), (2..5, true)]);
+    assert_eq!(batches(&off), [(0..2, true), (2..5, true)]);
+    let every = BatchPrefetch::at(None, table, 5, 0, &[0..2, 2..5], (sum, never));
+    assert_eq!(batches(&every), [(0..2, false), (2..5, false)]);
+    let beyond = BatchPrefetch::at(Some(3), table, 5, 0, &[0..2, 2..4], (sum, never));
+    assert_eq!(
+        batches(&beyond),
+        [(0..2, false), (2..4, false), (4..5, true)]
+    );
     let shown = ParsedShown {
         prefetched: true,
         ..ParsedShown::default()

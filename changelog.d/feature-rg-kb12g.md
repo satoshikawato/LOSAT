@@ -10,11 +10,13 @@
   blastn archives on which NCBI BLAST+ aborts stays, and now says why ("whose merge leaves out the
   subject's rows"). Still refused, each by its own name: the query-anchored reports of a blastx or
   tblastn archive whose one Seq-id names both a nucleotide and a protein sequence among the
-  `-subject` sequences (no NCBI BLAST+ search writes one). The query-anchored reports of a tblastn
-  archive with a database sequence whose Seq-id names another query's record are now refused ("a
-  tblastn subject whose Seq-id names another query's protein record"), where LOSAT wrote other
-  rows than NCBI BLAST+ (NCBI shows that query's protein letters on them). NCBI BLAST+ writes
-  these reports (a real search, exit status 0), as it does those of a tblastn archive whose
-  database sequences carry the protein queries' own Seq-ids where a hit on such a sequence ends
-  past the query's length, which LOSAT still refuses at `-outfmt 0` to `4`; LOSAT does not write
-  either yet.
+  `-subject` sequences (no NCBI BLAST+ search writes one). The reports of a `-db` search whose database sequences carry
+  the queries' own Seq-ids (`makeblastdb -parse_seqids`, `-parse_deflines`) and that show a database
+  sequence whose Seq-id names a query's record are now refused ("a database sequence whose Seq-id
+  names a query's record"): the pairwise and query-anchored formats (`-outfmt 0` to `4`) of a
+  tblastn archive and the query-anchored formats (`1` to `4`) of a blastx archive, where LOSAT wrote
+  other rows than NCBI BLAST+ (NCBI shows that query's protein letters at the protein positions for
+  tblastn, and merges blastx's hits by the query's record). A blastx report that NCBI BLAST+ ends
+  with its exception or abort at the query's own record still ends the way NCBI's does. NCBI BLAST+
+  writes these reports (a real search, exit status 0), or aborts on a few of them; LOSAT does not
+  write them yet.

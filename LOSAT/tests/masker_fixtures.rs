@@ -1436,8 +1436,7 @@ fn the_empty_id_rows_are_ncbis_crash_and_near_input() {
             let err = String::from_utf8(err).unwrap();
             assert_eq!(err.lines().count(), 1, "{name}");
             assert!(
-                err.starts_with("Error: CWinMaskConfig::CIdSet_TextMatch::insert(): bad id: ")
-                    && err.ends_with(": ignoring\n"),
+                err.starts_with("Error: Id list: bad id: ") && err.ends_with(": ignoring\n"),
                 "{name}: {err}"
             );
         }

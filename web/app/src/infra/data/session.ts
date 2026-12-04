@@ -5,6 +5,7 @@
 // tmp/ whose lock nobody holds. Running, stopped (frozen or in the background) and
 // older-release tabs keep their locks, so their data stays. Time stamps are never used,
 // and without Web Locks nothing is removed.
+import { failureName, isInstanceOf, UNREADABLE_FAILURE } from 'losat/domain';
 import { MEMORY_RESULTS_CAPACITY_BYTES, type CleanupState } from '../../ports/data';
 import { isStorageFull, MEMORY_FULL_MESSAGE, StorageFullError, type BlockStore } from './block-store';
 import { MemoryBlockStore } from './memory-block-store';
@@ -44,7 +45,7 @@ export function holdSessionLock(locks: SessionLocks, token: string): Promise<voi
         resolve();
         return new Promise<void>(() => {});
       })
-      .catch((error: unknown) => reject(errorName(error) === 'SecurityError' ? new StorageRefusedError(error) : error));
+      .catch((error: unknown) => reject(failureName(error) === 'SecurityError' ? new StorageRefusedError(error) : error));
   });
 }
 
@@ -220,7 +221,7 @@ export async function startDataSession(env: DataSessionEnv): Promise<DataSession
       (removedSessions): CleanupState => ({ state: 'done', removedSessions }),
       (error: unknown): CleanupState => ({
         state: 'unavailable',
-        reason: error instanceof SessionsUnreadableError ? UNREADABLE_CLEANUP : LOCK_FAILED_CLEANUP,
+        reason: isInstanceOf(error, SessionsUnreadableError) ? UNREADABLE_CLEANUP : LOCK_FAILED_CLEANUP,
         error: detail(error),
       }),
     );
@@ -259,9 +260,9 @@ function memorySession(fallback: Fallback, cleanup: CleanupState, lock?: string)
 /** The reason for a failure of OPFS; `otherwise` is what any other failure at that step means. */
 function fallbackOf(error: unknown, otherwise: string): Fallback {
   const reason =
-    error instanceof StorageRefusedError
+    isInstanceOf(error, StorageRefusedError)
       ? REFUSED_REASON
-      : error instanceof StorageUnsupportedError
+      : isInstanceOf(error, StorageUnsupportedError)
         ? UNSUPPORTED_REASON
         : isStorageFull(error)
           ? FULL_REASON
@@ -285,21 +286,25 @@ function readable(space: SessionSpace): SessionSpace {
  * (StorageRefusedError, StorageFullError, SessionsUnreadableError keep it as their cause).
  */
 export function detail(error: unknown): string {
-  let inner = error;
-  while (inner instanceof Error && inner.cause !== undefined && isWrapper(inner)) inner = inner.cause;
-  if (inner instanceof Error || (typeof inner === 'object' && inner !== null)) {
-    const { name, message } = inner as { name?: unknown; message?: unknown };
-    const text = typeof message === 'string' ? message : '';
-    const label = typeof name === 'string' && name !== '' ? name : 'Error';
-    return text === '' ? label : `${label}: ${text}`;
+  try {
+    let inner = error;
+    while (isInstanceOf(inner, Error) && inner.cause !== undefined && isWrapper(inner)) inner = inner.cause;
+    if (isInstanceOf(inner, Error) || (typeof inner === 'object' && inner !== null)) {
+      // The name and the message are read on their own, as failureText does: a name that cannot be read gives "Error".
+      const name = failureName(inner);
+      const { message } = inner as { message?: unknown };
+      const text = typeof message === 'string' ? message : '';
+      const label = typeof name === 'string' && name !== '' ? name : 'Error';
+      return text === '' ? label : `${label}: ${text}`;
+    }
+    return String(inner);
+  } catch {
+    // A reason whose message or string form cannot be read (a revoked Proxy, a getter that throws): failureText's words.
+    return UNREADABLE_FAILURE;
   }
-  return String(inner);
 }
 
 function isWrapper(error: Error): boolean {
   return error instanceof StorageRefusedError || error instanceof StorageFullError || error instanceof SessionsUnreadableError;
 }
 
-function errorName(error: unknown): unknown {
-  return typeof error === 'object' && error !== null ? (error as { name?: unknown }).name : undefined;
-}

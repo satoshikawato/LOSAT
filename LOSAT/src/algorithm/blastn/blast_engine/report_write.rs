@@ -204,7 +204,7 @@ fn query_rows<'h>(
 /// line RG item X7-3, as BLASTP's), by (the call's query, rank), ascending: the record of the
 /// query Bioseq that NCBI's scope finds by a sequence's Seq-align id
 /// (`report::query_bioseq::FoundFrom::of`, `pairwise::found_record`), or the sequence's own with
-/// the title of the query that its display id names (`FoundFrom::described`,
+/// the title of the query that its display id names (`FoundFrom::described_query`,
 /// `pairwise::described_record`; not where its letters are another sequence's,
 /// `SubjectLetters::held`). Empty for a subject set and where the scope finds none.
 pub(super) fn found_records(
@@ -231,12 +231,9 @@ pub(super) fn found_records(
         let record = match seen.of(q_idx, ordinal) {
             Some(bioseq) => crate::report::pairwise::found_record(bioseq, report.show_gis),
             None => {
-                let described = seen.described(q_idx, ordinal).zip(
-                    report
-                        .database_parsed
-                        .get(rank)
-                        .and_then(Option::as_deref),
-                );
+                let described = seen
+                    .described_query(q_idx, ordinal)
+                    .zip(report.database_parsed.get(rank).and_then(Option::as_deref));
                 let Some((bioseq, subject)) = described else {
                     continue;
                 };

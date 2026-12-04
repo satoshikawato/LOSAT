@@ -1241,7 +1241,7 @@ fn the_pairwise_report_writes_blastp_finds() {
 
 // Line RG item X7-3 slice b-3: BLASTN's pairwise report writes own and weak finds and the
 // titles that display ids name, as BLASTP's; a call whose only note is a described title still
-// gives its view (`FoundFrom::described`) while `any` stays false (the tables' gate).
+// gives its view (`FoundFrom::described_query`) while `any` stays false (the tables' gate).
 #[test]
 fn the_pairwise_report_writes_blastn_finds() {
     use crate::blastinput::app::Program;
@@ -1267,7 +1267,7 @@ fn the_pairwise_report_writes_blastn_finds() {
     let queries = [(believed("lcl|kcd8"), &b"q disp pos1"[..], 360)];
     let span = (0..usize::MAX, 0..usize::MAX);
     let mut seen = FoundShown::default();
-    assert!(seen.numbered_from(0).described(0, 4).is_none());
+    assert!(seen.numbered_from(0).described_query(0, 4).is_none());
     let disp = subject("gi|91008|lcl|kcd8");
     seen.note_described(
         (0, 4),
@@ -1280,11 +1280,11 @@ fn the_pairwise_report_writes_blastn_finds() {
     assert!(seen.is_empty());
     let call = seen.numbered_from(0);
     assert!(!call.any());
-    assert_eq!(call.described(0, 4).map(FoundBioseq::length), Some(360));
+    assert_eq!(call.described_query(0, 4).map(FoundBioseq::length), Some(360));
     assert!(call.of(0, 4).is_none());
-    assert!(call.described(1, 4).is_none());
+    assert!(call.described_query(1, 4).is_none());
     // A later call's query 0 is the run's query 1.
-    assert!(seen.numbered_from(1).described(0, 4).is_none());
+    assert!(seen.numbered_from(1).described_query(0, 4).is_none());
 }
 
 #[test]

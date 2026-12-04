@@ -398,12 +398,13 @@ os-text	LOSAT/src/writedb/mask_info/reader.rs	display	3	3
 os-text	LOSAT/src/writedb/mdb/mod.rs	display	1	1	
 scope	LOSAT/src/algorithm/blastn/blast_engine/database.rs	lookup	20	14	#1851 scope step 0: skip loading subjects found as queries in batch prefetch, reports, and loaded_subjects (c++/src/objmgr/scope_impl.cpp:3288-3297)
 scope	LOSAT/src/algorithm/blastn/blast_engine/database.rs	scope_walk	2	2	
-scope	LOSAT/src/algorithm/blastn/blast_engine/report_write.rs	lookup	4	3	#1887 reads report.database_seen.of for found queries in BLASTN SAM output (NCBI sam_formatter.cpp:122-132,445-452)
+scope	LOSAT/src/algorithm/blastn/blast_engine/report_write.rs	lookup	6	3	#1887 reads report.database_seen.of for found queries in BLASTN SAM output (NCBI sam_formatter.cpp:122-132,445-452); wip/rg-kb-x73b3-20261205 (X7-3 b-3): found_records reads FoundFrom::of and described_query for the records that the BLASTN pairwise report writes in a found subject's place, as BLASTP's (c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498; showalign.cpp:2279-2331)
 scope	LOSAT/src/algorithm/blastn/blast_engine/report_write.rs	query_refusal	1	1	
 scope	LOSAT/src/algorithm/blastn/blast_engine/run.rs	lookup	26	21	#1851 scope step 0: pass FoundFrom to batch prefetch and row taxdb checks (c++/src/objmgr/scope_impl.cpp:3288-3297); #1853 blastn attaches the query IdScope to QueryScopes on -subject runs (c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395; LOSAT/src/scope/ does not yet own query-batch scopes)
 scope	LOSAT/src/algorithm/blastn/blast_engine/run.rs	query_index_new	3	3	
 scope	LOSAT/src/algorithm/blastn/blast_engine/run.rs	query_refusal	1	1	
 scope	LOSAT/src/algorithm/blastn/blast_engine/run.rs	scope_walk	1	1	
+scope	LOSAT/src/algorithm/blastn/pairwise.rs	lookup	1	0	wip/rg-kb-x73b3-20261205 (X7-3 b-3): Rows::list reads FoundFrom::of for a found subject's rows, which show the found query's letters (c++/src/objtools/alnmgr/alnvec.cpp:116-121; as tabular.rs found_rows_into)
 scope	LOSAT/src/algorithm/blastn/hsp.rs	lookup	1	1	
 scope	LOSAT/src/algorithm/blastn/x_tab_par.rs	lookup	1	1	
 scope	LOSAT/src/algorithm/blastp/blast_engine.rs	lookup	11	8	#1875 (deltablast -outfmt 13-16: held_report_scope calls scopes.of_query(after + maker) to inspect the batch scope active when NCBI flushes a held XML2/JSON report; c++/src/algo/blast/format/blast_format.cpp:2358-2416); #1887 checks listed_titles.seen().any() before reading found-query letters and tabular saccver (NCBI tabular.cpp:836-866,1006-1020)

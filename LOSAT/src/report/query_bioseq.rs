@@ -472,7 +472,7 @@ impl<'a> FoundFrom<'a> {
     }
 
     /// Whether some reported sequence is found as a query (not only described as one,
-    /// [`FoundFrom::described`]).
+    /// [`FoundFrom::described_query`]).
     #[inline]
     pub fn any(&self) -> bool {
         self.seen.is_some_and(|seen| !seen.is_empty())
@@ -481,7 +481,7 @@ impl<'a> FoundFrom<'a> {
     /// The query Bioseq whose title the description line of the database sequence `ordinal` in
     /// the pairwise report of the call's query `query` writes (`FoundShown::described_query`).
     #[inline]
-    pub fn described(&self, query: usize, ordinal: u32) -> Option<&'a FoundBioseq> {
+    pub fn described_query(&self, query: usize, ordinal: u32) -> Option<&'a FoundBioseq> {
         self.seen?.described_query(self.first + query, ordinal)
     }
 

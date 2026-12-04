@@ -435,9 +435,6 @@ impl Rows<'_> {
         // The query Bioseq that the scope finds for the list's subject (`with_found`).
         let found = hsp_list.hsps.first().and_then(|hsp| {
             let (seen, ordinals) = self.found;
-            if !seen.any() {
-                return None;
-            }
             seen.of(hsp.q_idx as usize, *ordinals.get(hsp.s_idx as usize)?)
         });
         for hsp in &hsp_list.hsps {

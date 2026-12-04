@@ -1893,7 +1893,7 @@ fn write_pairwise(
         num_alignments: report_counts.num_alignments,
         ancillary: None,
     };
-    let queries: Vec<_> = query_records
+    let mut queries: Vec<_> = query_records
         .iter()
         .zip(ungapped_karlin)
         .zip(&parameters.lengths)
@@ -1905,20 +1905,20 @@ fn write_pairwise(
             // TBLASTN's report reads the query's title bytes by query index (`query_titles`).
             query_name: Vec::new(),
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:742-744
-            // The query record's length, also with `-query_loc`; of the earlier record whose
-            // Bioseq the scope finds for a query read past it (`RepeatQuery`).
-            query_length: crate::blastinput::query_batch::QueryScopes::repeat(
-                ranges.query_scopes,
-                q_idx,
-            )
-            .map_or_else(
-                || ranges.queries.length(q_idx, query.seq().len()),
-                |repeat| repeat.first_length,
-            ),
+            // The query record's length, also with `-query_loc`.
+            query_length: ranges.queries.length(q_idx, query.seq().len()),
             ungapped_karlin: karlin,
             effective_search_space: length.eff_searchsp,
         })
         .collect();
+    // A query whose ids repeat an earlier record's shows the length of that record, whose Bioseq
+    // the scope finds (`RepeatQuery`).
+    let call_queries = queries.len();
+    for (q_idx, repeat) in
+        crate::blastinput::query_batch::run_repeats(ranges.query_scopes, call_queries)
+    {
+        queries[q_idx].query_length = repeat.first_length;
+    }
     let query_titles: Vec<Arc<[u8]>> = query_records
         .iter()
         .map(|record| Arc::from(record.query_line().as_ref()))

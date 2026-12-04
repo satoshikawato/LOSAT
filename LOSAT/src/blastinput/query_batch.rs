@@ -2750,35 +2750,6 @@ fn query_messages_in_cold(
     }
 }
 
-/// `query_warnings::query_messages` when `scopes` is `None` or has no repeated query Seq-ids, or
-/// looking up `query` in `scopes` out-of-line when the run has repeated query Seq-ids.
-#[inline]
-pub(crate) fn query_messages_for(
-    scopes: Option<&QueryScopes>,
-    seq: &[u8],
-    query: usize,
-    valid: bool,
-    identity_cbs_reset: bool,
-    empty_database: bool,
-) -> Vec<String> {
-    match scopes {
-        Some(scopes) if !scopes.repeats.is_empty() => query_messages_in_cold(
-            scopes,
-            seq,
-            query,
-            valid,
-            identity_cbs_reset,
-            empty_database,
-        ),
-        _ => crate::report::query_warnings::query_messages(
-            seq,
-            valid,
-            identity_cbs_reset,
-            empty_database,
-        ),
-    }
-}
-
 /// `QueryScopes` of the searched queries from `first` (`QueryScopes::numbered_from`).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct QueryScopesFrom<'a> {
@@ -2933,6 +2904,17 @@ pub(crate) fn call_repeats<'s>(
     repeats[from..to]
         .iter()
         .map(move |&(searched, repeat)| (searched - first, repeat))
+}
+
+/// `call_repeats` of a call that holds the run's queries from its first (`scopes`: the run's).
+pub(crate) fn run_repeats(
+    scopes: Option<&QueryScopes>,
+    count: usize,
+) -> impl Iterator<Item = (usize, RepeatQuery)> + '_ {
+    call_repeats(
+        scopes.map(|scopes| QueryScopesFrom { scopes, first: 0 }),
+        count,
+    )
 }
 
 /// The length that NCBI's tabular rows show (`qlen`, outfmt 7's) for each of a call's queries

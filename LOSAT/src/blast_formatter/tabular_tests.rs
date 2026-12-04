@@ -414,7 +414,8 @@ fn a_local_id_whose_database_lookup_throws_is_refused_in_located_and_row_queries
                 &local,
                 &ok_inputs,
                 (&ok_name, &ok_db),
-                &mut ok_subjects
+                &mut ok_subjects,
+                Lookup::Handle,
             )
             .unwrap(),
         0
@@ -429,6 +430,7 @@ fn a_local_id_whose_database_lookup_throws_is_refused_in_located_and_row_queries
             &err_inputs,
             (&err_name, &err_db),
             &mut err_subjects,
+            Lookup::Handle,
         )
         .unwrap_err();
     assert!(

@@ -3,5 +3,5 @@
   kept as locations, reading each query from the archive's database or its `-subject` sequences,
   byte for byte as NCBI BLAST+ 2.17.0 writes them; before, every such archive was refused. A
   query location of a local id that no place holds is written in XML and JSON as NCBI BLAST+
-  writes it (the hits without the query's letters); SAM and the organism report refuse it by
-  name, where NCBI BLAST+ follows a null pointer.
+  writes it (the hits without the query's letters); the organism report, and SAM where the
+  query has alignments, refuse it by name, where NCBI BLAST+ follows a null pointer.

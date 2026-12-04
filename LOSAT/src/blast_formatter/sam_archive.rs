@@ -18,7 +18,7 @@ use super::PROGRAM;
 use crate::algorithm::common::database::{database_error, prefetch_warning_of, ReportedHeader};
 use crate::report::archive::read::request::{Bioseq, Queries, Request};
 use crate::report::archive::read::Stop;
-use crate::report::db_subject::forced_accession;
+use crate::report::db_subject::{forced_accession, is_acc_ver};
 use crate::report::record::{QueryRecord, SubjectRecord};
 use crate::report::sam::{
     SamAlign, SamDocument, SamId, SamLetters, SamRow, SamScores, SamSequence, SamSpec,
@@ -210,8 +210,18 @@ pub(super) fn print_object(
             });
         }
         let query_id = query_id.expect("a result set with alignments");
-        // The whole sequence's ids and length, also of a location (`GetBioseqLength`).
-        let entry = lookups.entry(&queries, block);
+        // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:132-142, 181-185
+        // NCBI reference (598d8ae6): c++/src/objtools/format/cigar_formatter.cpp:166-168
+        // The reference is named by `CScope::GetAccVer` of the Seq-aligns' query id: an accession
+        // with a version is itself, the block's sequence; another id names the sequence whose
+        // accession the scope gives for it (`ScopeBioseqs::accver_query`), whose whole length
+        // `@SQ` gives (`GetBioseqLength` of that accession's handle), also of a location.
+        let named = if is_acc_ver(query_id) {
+            block
+        } else {
+            scope.accver_query(query_id, &mut lookups, &scope_inputs, &mut subjects)?
+        };
+        let entry = lookups.entry(&queries, named);
         let length = reference_length(entry.length)?;
         let query = SamSequence {
             record: SamId::Query(QueryRecord {

@@ -1016,7 +1016,9 @@ impl<'r> ScopeBioseqs<'_, 'r> {
                 ))
             }
             None => match inputs.database {
-                Some((name, db)) => lookups.database(self, id, inputs, (name, db), subjects)?,
+                Some((name, db)) => {
+                    lookups.database(self, id, inputs, (name, db), subjects, Lookup::Handle)?
+                }
                 None => match self.row_ids.finds(id) {
                     Some(Finds::One(at)) => at,
                     None => {
@@ -1043,6 +1045,30 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         Ok(at)
     }
 
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2735-2786
+    // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1390-1471, 1540-1558
+    // NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:598-599
+    /// The query whose sequence's ids NCBI's `CScope::GetAccVer` reads for an id `id` that is no
+    /// accession with a version (`sequence::GetId` with `eGetId_ForceAcc`, SAM's names): as
+    /// `row_query`, but with a database its scope takes only a handle of `id` itself that a load
+    /// resolved before (a subject's), else the database's loader's sequence of `id` alone: not a
+    /// sequence that it loaded for another id (`QueryLookups::loaded_sequence`, the latest version
+    /// for an id without one), which its data source finds only under the locks of a load.
+    pub(super) fn accver_query<'db>(
+        &self,
+        id: &ParsedSeqId,
+        lookups: &mut QueryLookups<'r>,
+        inputs: &ScopeInputs<'db>,
+        subjects: &mut Subjects<'db>,
+    ) -> Result<usize> {
+        match (self.queries_holding(id), inputs.database) {
+            (None, Some((name, db))) => {
+                lookups.database(self, id, inputs, (name, db), subjects, Lookup::AccVer)
+            }
+            _ => self.row_query(id, lookups, inputs, subjects),
+        }
+    }
+
     /// The `-subject` Bioseq or Bioseqs that NCBI's scope finds for `id`.
     fn subjects_holding(&self, id: &ParsedSeqId) -> Option<Finds> {
         self.subject_ids.finds(id)
@@ -1053,6 +1079,15 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     pub(super) fn holds_none(&self, id: &ParsedSeqId) -> bool {
         self.queries_holding(id).is_none() && self.subjects_holding(id).is_none()
     }
+}
+
+/// How NCBI's scope looks a query's Seq-id up in a database (`QueryLookups::database`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Lookup {
+    /// `GetBioseqHandle` (`ScopeBioseqs::row_query`): also among the sequences loaded before.
+    Handle,
+    /// `GetAccVer` (`ScopeBioseqs::accver_query`): not among the sequences loaded before.
+    AccVer,
 }
 
 /// Where a database sequence came into NCBI's scope.
@@ -1665,7 +1700,8 @@ impl<'r> QueryLookups<'r> {
     /// (`database_sequence`), loaded from then on; a sequence that no query is becomes a row's
     /// query (`rows`, `database_query`). A local id that the database does not hold is a query
     /// location's that no place holds (`QueryEntry::unresolved`); another, NCBI's ask of its
-    /// servers (refused by `database_sequence`).
+    /// servers (refused by `database_sequence`). `GetAccVer`'s lookup (`Lookup::AccVer`) skips
+    /// the loaded sequences.
     fn database<'db>(
         &mut self,
         scope: &ScopeBioseqs<'_, 'r>,
@@ -1673,6 +1709,7 @@ impl<'r> QueryLookups<'r> {
         inputs: &ScopeInputs<'db>,
         (name, db): (&'db [u8], &'db SeqDb),
         subjects: &mut Subjects<'db>,
+        how: Lookup,
     ) -> Result<usize> {
         let queries = scope.queries.len();
         self.load_subjects(scope, subjects);
@@ -1684,6 +1721,7 @@ impl<'r> QueryLookups<'r> {
             .filter(|&&at| matches!(subjects.sources[at], SubjectSource::Database { .. }));
         let loaded = match resolved {
             Some(&at) => Some(LoadedFrom::Subject(at)),
+            None if how == Lookup::AccVer => None,
             None => self
                 .loaded_sequence(scope, &subjects.sources, id)
                 .map_err(|what| refused_in(inputs.format, what))?,

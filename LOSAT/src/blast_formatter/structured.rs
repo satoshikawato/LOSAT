@@ -218,6 +218,8 @@ struct StaleQuery {
     fasta_id: Vec<u8>,
     len: i32,
     seq_id: Option<ParsedSeqId>,
+    /// The results' query id (`ends_held`).
+    result_id: Option<ParsedSeqId>,
 }
 
 /// One subject group buffered for a held XML2/JSON query (`m_AccumulatedResults`).
@@ -238,6 +240,8 @@ struct HeldHit {
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:482-487
 struct HeldIter {
     seq_id: Option<ParsedSeqId>,
+    /// The results' query id (`ends_held`).
+    result_id: Option<ParsedSeqId>,
     id: Vec<u8>,
     title: Vec<u8>,
     fasta_id: Vec<u8>,
@@ -422,16 +426,16 @@ fn xml2_subject_names(subject: &Subject) -> Arc<[String]> {
     let names: Vec<String> = subject
         .bioseqs()
         .into_iter()
-        .map(|bioseq| seq_id_string(bioseq))
+        .map(|bioseq| seq_id_string(bioseq.ids()))
         .collect();
     Arc::from(names)
 }
 
-/// `CAlignFormatUtil::GetSeqIdString` believing local ids: `WorstRank` best id as `GetBareId`.
+/// `CAlignFormatUtil::GetSeqIdString` believing local ids of a Bioseq with the ids `ids`:
+/// `WorstRank` best id as `GetBareId`.
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:623-666
-fn seq_id_string(bioseq: Bioseq<'_>) -> String {
-    let Some(best) = crate::seqid::rank::find_best(bioseq.ids(), crate::seqid::rank::text_score)
-    else {
+fn seq_id_string<'a>(ids: impl IntoIterator<Item = &'a ParsedSeqId>) -> String {
+    let Some(best) = crate::seqid::rank::find_best(ids, crate::seqid::rank::text_score) else {
         return String::new();
     };
     let mut out = Vec::new();
@@ -452,7 +456,7 @@ fn xml_query_identity(bioseq: Bioseq<'_>, protein: bool) -> Result<(Vec<u8>, Vec
                 return Err(crate::report::blast_xml::names::Refusal::ReadsPastEnd
                     .error(PROGRAM, "a query title"));
             }
-            Ok((seq_id_string(bioseq).into_bytes(), defline.text))
+            Ok((seq_id_string(bioseq.ids()).into_bytes(), defline.text))
         }
         Err(_) => {
             let mut fallback = Vec::new();
@@ -504,13 +508,12 @@ fn located_identity(query: &QueryEntry<'_>, protein: bool) -> Result<QueryIdenti
             Err(crate::report::blast_xml::names::Refusal::ReadsPastEnd
                 .error(PROGRAM, "a query title"))
         }
-        Ok(defline) => {
-            let mut id = Vec::new();
-            if let Some(best) = best {
-                crate::seqid::label::bare(best, &mut id);
-            }
-            Ok((id, defline.text, fasta_id, seq_id))
-        }
+        Ok(defline) => Ok((
+            seq_id_string(query.scope_ids()).into_bytes(),
+            defline.text,
+            fasta_id,
+            seq_id,
+        )),
         Err(_) => Ok((fasta_id.clone(), Vec::new(), fasta_id, seq_id)),
     }
 }
@@ -552,8 +555,10 @@ impl Document {
                  PHI-BLAST of a protein query and rpsblast",
             ));
         }
-        // Validate object 1 queries before `PrintProlog` so unsupported query forms (`SeqLocList`,
-        // Bioseq-set title) do not leave a partial prolog on stdout.
+        // Check object 1's queries before `PrintProlog` so that their errors leave no partial
+        // prolog on stdout: `check_queries` (NCBI's errors of a location other than a whole
+        // sequence or an interval and of a PSSM without one query; a Bioseq without an id,
+        // refused) and a title on the queries' Bioseq-set (refused).
         // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:397-432
         check_object_queries(args.queries)?;
         // Check `PRE_FETCH_SEQS_LIMIT=INT_MAX` before writing any prolog byte; non-numeric values
@@ -988,23 +993,31 @@ impl Document {
         let mut stale = Vec::with_capacity(queries.len());
         let locs: Vec<_> = request_queries.seq_locs().collect();
         for (q, query) in queries.iter().enumerate() {
-            // A location's query is its block's (`block_query`; a query without a result set
-            // its own), whose length is that of the first location of its Seq-id
-            // (`QueryEntry::first_matching`).
+            // The report shows the first query given as a location whose Seq-id matches that of
+            // `q` (`QueryEntry::first_matching`; `q` itself for a query Bioseq): its identity,
+            // length and masks, of the sequence of its block (`block_query`; a query without a
+            // result set its own).
+            let shown = QueryEntry::first_matching(&queries, q);
             let block = blocks
-                .get(q)
-                .map_or(query, |&at| lookups.entry(&queries, at));
+                .get(shown)
+                .map_or(&queries[shown], |&at| lookups.entry(&queries, at));
             let (id, title, fasta_id, seq_id) = located_identity(block, query_protein)?;
-            let len = match locs.get(QueryEntry::first_matching(&queries, q)) {
+            let len = match locs.get(shown) {
                 Some(&loc) => location_length(loc, block),
                 None => query.length as i32,
             };
+            // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2376-2377
+            // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:2107-2110
+            // The results' query id, which NCBI's held XML2/JSON report compares: a location's
+            // Seq-id, a query Bioseq's best id.
+            let result_id = query.location().cloned().or_else(|| seq_id.clone());
             stale.push(StaleQuery {
                 id,
                 title,
                 fasta_id,
                 len,
                 seq_id,
+                result_id,
             });
         }
         self.stale_queries = stale;
@@ -1049,9 +1062,7 @@ impl Document {
             let q_masks = convert_masks(masks.get(shown).map(Vec::as_slice).unwrap_or(&[]));
             let q_stale = &self.stale_queries[q_idx];
             if holds_back {
-                if !self.held_iters.is_empty()
-                    && !same_opt_seq_id(self.held_iters[0].seq_id.as_ref(), q_stale.seq_id.as_ref())
-                {
+                if ends_held(&self.held_iters, q_stale.result_id.as_ref()) {
                     flush_held_iters(
                         &mut self.held_iters,
                         &mut self.writer,
@@ -1102,6 +1113,7 @@ impl Document {
                 }
                 self.held_iters.push(HeldIter {
                     seq_id: q_stale.seq_id.clone(),
+                    result_id: q_stale.result_id.clone(),
                     id: q_stale.id.clone(),
                     title: q_stale.title.clone(),
                     fasta_id: q_stale.fasta_id.clone(),
@@ -1236,10 +1248,10 @@ impl Document {
 
         for q_idx in 0..self.stale_queries.len() {
             if holds_back {
-                let seq_id = self.stale_queries[q_idx].seq_id.clone();
-                if !self.held_iters.is_empty()
-                    && !same_opt_seq_id(self.held_iters[0].seq_id.as_ref(), seq_id.as_ref())
-                {
+                if ends_held(
+                    &self.held_iters,
+                    self.stale_queries[q_idx].result_id.as_ref(),
+                ) {
                     flush_held_iters(
                         &mut self.held_iters,
                         &mut self.writer,
@@ -1252,7 +1264,8 @@ impl Document {
                 }
                 let q_stale = &self.stale_queries[q_idx];
                 self.held_iters.push(HeldIter {
-                    seq_id,
+                    seq_id: q_stale.seq_id.clone(),
+                    result_id: q_stale.result_id.clone(),
                     id: q_stale.id.clone(),
                     title: q_stale.title.clone(),
                     fasta_id: q_stale.fasta_id.clone(),
@@ -1338,12 +1351,16 @@ impl Document {
     }
 }
 
-/// Whether two optional query Seq-ids compare equal (`CSeq_id::Match`).
-fn same_opt_seq_id(a: Option<&ParsedSeqId>, b: Option<&ParsedSeqId>) -> bool {
-    match (a, b) {
-        (Some(a), Some(b)) => compare(a, b) == Sic::Yes,
-        _ => false,
-    }
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2366-2385
+/// Whether NCBI's held XML2/JSON report of `held` ends before the results of the query id
+/// `result_id` (`StaleQuery::result_id`): it holds results and their first one's query id does
+/// not match `result_id` (`CSeq_id::Match`; no id matches none).
+fn ends_held(held: &[HeldIter], result_id: Option<&ParsedSeqId>) -> bool {
+    held.first()
+        .is_some_and(|first| match (&first.result_id, result_id) {
+            (Some(a), Some(b)) => compare(a, b) != Sic::Yes,
+            _ => true,
+        })
 }
 
 /// Finds a Bioseq in `bioseqs` having any Seq-id equal to `id` (`CScope` priority-1 lookup).

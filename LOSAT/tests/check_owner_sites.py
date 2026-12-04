@@ -1564,6 +1564,9 @@ class BaseCommit:
                 try:
                     with tarfile.open(fileobj=archive.stdout, mode="r|") as tar:
                         tar.extractall(tmp, **EXTRACT)
+                    # Read to the end: tarfile stops at the first zero block, and git may still
+                    # write the rest of its trailer (a closed pipe would kill it with SIGPIPE).
+                    archive.stdout.read()
                 except (tarfile.TarError, OSError) as error:
                     failed = str(error)
                 finally:

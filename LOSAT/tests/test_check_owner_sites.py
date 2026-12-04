@@ -1939,6 +1939,23 @@ class Base(unittest.TestCase):
         self.assertIn(f"base {base}: its tree could not be read with git archive: exit "
                       "status 3", out)
 
+    def test_git_archive_writing_after_the_end_block_is_read_to_its_end(self) -> None:
+        # tarfile stops at the first zero block; git may write the rest of its trailer later (two
+        # writes when the last member ends 512 bytes before a record boundary). The check reads
+        # the pipe to its end instead of closing it under git (SIGPIPE, a false rc 2).
+        base = self.slack_base("shrink-only")
+        popen = subprocess.Popen
+
+        def late_trailer(args: list[str], *rest: object, **kwargs: object) -> object:
+            if "archive" in args:
+                args = ["sh", "-c", '"$@" && sleep 0.3 && head -c 10240 /dev/zero', "sh", *args]
+            return popen(args, *rest, **kwargs)
+
+        with mock.patch.object(ratchet.subprocess, "Popen", side_effect=late_trailer):
+            code, out = self.check_rows([row(3, 3)], base, SHRINK)
+        self.assertEqual(code, 0, out)  # the base's own tree: STALE only
+        self.assertNotIn("could not be read", out)
+
     def test_no_shrink_only_family_reads_no_base_tree(self) -> None:
         base = self.slack_base("reasons")
         self.src("a.rs", THREE)

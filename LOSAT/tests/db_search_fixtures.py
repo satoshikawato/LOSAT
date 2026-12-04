@@ -127,7 +127,13 @@ databases of the inflated directory, not paths. `freeze` and `check` refuse to s
   until the exit): LOSAT's run ends with exit status 6 and NCBI's stderr followed by "BLAST failed to write
   output\n" (`WRITE_FAILURE`, `cli::NativeError::write_failure`; Owner decision RGCUT-1, 2026-12-04, 「Q-RGCUT=A」:
   a failed write is never a silent difference), and the bytes that reached the device are still NCBI's
-  (`losat_write_failure`; a flagged row whose NCBI exit status is not 0 is a problem). `check --library` skips these rows (`library-skip`): the library writes
+  (`losat_write_failure`; a flagged row whose NCBI exit status is not 0 is a problem). A row without a device has
+  that part where the object manager cut its run at the failed write of an object's text after it failed the main
+  thread's diagnostic stream (`objmgr::annot_index::End::FailedWrite`; the `om` rows f33, k04, k07, k08, k09, k13,
+  k16 and k17), whose NCBI run ends with exit status 0 and nothing more: LOSAT's run ends with exit status 6 and,
+  after NCBI's stderr, the line feed that the failed stream writes of its text (`MUTED_WRITE_FAILURE`); its
+  `-outfmt 11` error archive gains that line feed's empty message (`with_empty_archive_message`). `check
+  --library` skips the device rows (`library-skip`): the library writes
   no standard output or standard error of NCBI's, and the `-out` file of its `run_to_file` (the command line's stream,
   `report::ostream::ReportStream::of_library_file`) is checked against the command line in `tests/library_api.rs`;
   outside Linux they are `device-skip`.
@@ -864,11 +870,32 @@ def ncbi_stderr(row: dict[str, str]) -> bool:
 # (`cli::NativeError::write_failure`, Owner decision RGCUT-1, 2026-12-04).
 WRITE_FAILURE = (6, b"BLAST failed to write output\n")
 
+# LOSAT's end of a run that the object manager cut at the failed write of an object's text after it failed the main
+# thread's diagnostic stream (`objmgr::annot_index::End::FailedWrite`), where NCBI's ends with exit status 0 and
+# nothing more: the failed stream writes the line feed of LOSAT's text (`cli::catch_all_text`; RGCUT-1).
+MUTED_WRITE_FAILURE = (6, b"\n")
+
+
+# The end of the messages of an error archive (`-outfmt 11`) and of the archive, and an empty message before it.
+ARCHIVE_MESSAGES_END = b"    }\n  }\n}\n"
+EMPTY_ARCHIVE_MESSAGE = b"    },\n    {\n      code 2,\n      message \"\"\n"
+
+
+def with_empty_archive_message(stdout: bytes) -> bytes:
+    """`stdout` (NCBI's) of a row without a device that LOSAT ends as a failed write (`MUTED_WRITE_FAILURE`): an error
+    archive at its end, of the messages that NCBI's run saved, gains the empty message of LOSAT's line feed, as the
+    line feed of NCBI's `CATCH_ALL` saves one after the stream failed (`report::archive::error_lines`); other bytes stay
+    as they are."""
+    if b"Blast4-archive ::= {" in stdout and stdout.endswith(ARCHIVE_MESSAGES_END):
+        return stdout[:-len(ARCHIVE_MESSAGES_END)] + EMPTY_ARCHIVE_MESSAGE + ARCHIVE_MESSAGES_END
+    return stdout
+
 
 def losat_write_failure(row: dict[str, str]) -> bool:
-    """Whether LOSAT's run of a device row ends with exit status 6 and "BLAST failed to write output" after NCBI's
-    stderr where NCBI's ends with exit status 0 (a ` | losat-write-failure` part of its covers cell; the module's
-    docstring, RGCUT-1)."""
+    """Whether LOSAT's run of `row` ends with exit status 6 where NCBI's ends with exit status 0 (a
+    ` | losat-write-failure` part of its covers cell; the module's docstring, RGCUT-1): after NCBI's stderr, "BLAST
+    failed to write output" of a device row (`WRITE_FAILURE`), the line feed of a row without a device, whose failed
+    stream is NCBI's diagnostic stream (`MUTED_WRITE_FAILURE`)."""
     return any(part.strip() == "losat-write-failure" for part in row["covers"].split(" | ")[1:])
 
 
@@ -2031,13 +2058,15 @@ def check_row(row: dict[str, str], losat: Path, threads: int, env: dict[str, str
     # NCBI's stderr (`losat_write_failure`, RGCUT-1); the device's bytes stay NCBI's.
     write_failure_problem = None
     if losat_write_failure(row):
-        if device_mode(row) is None:
-            write_failure_problem = "losat-write-failure on a row with no device"
-        elif expected_rc != 0:
+        if expected_rc != 0:
             write_failure_problem = f"losat-write-failure, but NCBI's exit status is {expected_rc}, not 0"
-        else:
+        elif device_mode(row):
             expected_rc, text = WRITE_FAILURE
             expected_err_losat += text
+        else:
+            expected_rc, text = MUTED_WRITE_FAILURE
+            expected_err_losat += text
+            expected_out_losat = with_empty_archive_message(expected_out_losat)
     # The library reads the whole query before it searches: a reader error ends the call there,
     # with the command line's message of it, before the reports of the batches before it.
     if library and run.returncode != 0 and expected_rc != 0 and run.stdout == b"" \

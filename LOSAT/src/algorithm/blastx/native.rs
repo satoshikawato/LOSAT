@@ -2836,8 +2836,8 @@ pub fn run(
                     // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:307-310
                     // NCBI reference (598d8ae6): c++/src/app/blast/rpstblastn_app.cpp:232-235
                     // A run that `CATCH_ALL` ended without a post (`cli::NativeError::silent_end`,
-                    // such as a strategy stream `CIOException::eWrite` fault): write the error
-                    // archive of the messages saved before it.
+                    // such as a database header record's `CEofException`): write the error archive
+                    // of the messages saved before it.
                     let _ = crate::report::archive::write_error_archive(handle, &lines, writer);
                 }
             }

@@ -40,48 +40,125 @@ pub(crate) struct SwScratch {
     record: ScanRecord,
 }
 
-/// The best cell of one segment of rows of the recording scan (`recorded_scan`), the rows from a
-/// multiple of the record's step to the next one or to the window's end: its score, query
-/// position and subject position, the first cell, in row order and then subject order, with the
-/// segment's largest score; score 0 (positions 0) when no cell of the segment is above 0. The
-/// positions are `i32`, as NCBI's are `Int4` (`bestQueryPos`, `bestMatchSeqPos`): 12 bytes a
-/// segment (`ScanRecord::resize` checks that the window's positions fit).
+/// The best cell of one tile of the recording scan (`recorded_scan`, `ScanRecord`): its score,
+/// query position and subject position, the first cell, in row order and then subject order, with
+/// the tile's largest score; score 0 (positions 0) when no cell of the tile is above 0. The
+/// positions are `i32`, as NCBI's are `Int4` (`bestQueryPos`, `bestMatchSeqPos`): 12 bytes a tile
+/// (`ScanRecord::resize_tiles` checks that the window's positions fit).
 ///
-/// A scan computes whole segments: it starts at a checkpoint, the first row of a segment, and
-/// stops at a checkpoint or at the window's end. The rows of a segment, each from the best of the
-/// rows before it in the segment (strict `>`, from 0), and then the segments in row order with
-/// strict `>` from 0, give the first cell with the largest score of the whole scan, as the rows
-/// one by one do.
+/// A tile is a rectangle of the window, so its rows in order, each from the best of the rows
+/// before it in the tile (strict `>`, from 0), give the first of its cells with its largest score
+/// in the window's own order (rows, then subject positions). NCBI's result, the first cell of the
+/// whole scan above 0 and above every cell before it (strict `>`), is the cell with the largest
+/// score and, among those, the smallest query position and then subject position: the tile bests
+/// give it (`TileBest::before`), in whatever order the tiles were computed.
 // No NCBI counterpart: NCBI keeps only the best cell of the whole scan (smith_waterman.c:326-330);
-// the segment bests combined in row order give that cell (`recorded_scan`).
+// the tile bests combined give that cell (`recorded_scan`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-struct SegmentBest {
+struct TileBest {
     score: i32,
     query_pos: i32,
     match_seq_pos: i32,
 }
 
-/// The checkpoints of a window besides those that `CHECKPOINT_VALUES` adds (`checkpoint_rows`).
+impl TileBest {
+    /// Whether NCBI's scan ends at `self` rather than at `other` of an other tile: a larger score,
+    /// or the same score above 0 at an earlier cell (rows, then subject positions).
+    #[inline(always)]
+    fn before(self, other: Self) -> bool {
+        self.score > other.score
+            || (self.score == other.score
+                && self.score > 0
+                && (self.query_pos, self.match_seq_pos) < (other.query_pos, other.match_seq_pos))
+    }
+}
+
+/// The checkpoints of a window besides those that `CHECKPOINT_VALUES` adds
+/// (`row_segments_unbounded`).
 const CHECKPOINTS: usize = 6;
 
-/// The column values that `checkpoint_rows` shares out over a window's columns as further
-/// checkpoints: `ceil(16384 / columns)` more.
+/// The column values that `row_segments_unbounded` shares out over a window's columns as further
+/// checkpoints (`ceil(16384 / columns)` more), and the fewest columns of a strip of a window wider
+/// than it (`strip_columns`).
 const CHECKPOINT_VALUES: usize = 16_384;
 
-/// The rows of the recording scan between two checkpoints (`ScanRecord`) in a window of `rows`
-/// query positions and `columns` subject positions: `ceil(rows / (7 + ceil(16384 / columns)))`, at
-/// least 1. The record then keeps at most `6 + ceil(16384 / columns)` checkpoints
-/// (`(rows - 1) / step`; at least 1 for 2 rows or more), below `28 * columns + 65,536` bytes of
-/// coded columns (`CodedColumn`), and at most `7 + ceil(16384 / columns)` segment bests
-/// (`SegmentBest`, 12 bytes each). 34,350 x 34,350 (titin's length): a step of 4,294 rows,
-/// 7 checkpoints, 961,800 + 96 bytes. One law for every window: a wide window (blastp's whole
-/// proteins) keeps few checkpoints, a narrow one (blastx's) more, so that a scan from the
-/// checkpoint before a changed row computes few rows. Every step gives the values of the scan of
-/// every row (`recorded_scan`).
+/// The coded columns that the checkpoints of a window keep at most (`row_segments`): 131,072, in
+/// 512 KiB.
+const CHECKPOINT_VALUES_MOST: usize = 8 * CHECKPOINT_VALUES;
+
+/// The segments of rows that the checkpoints of a window of `columns` subject positions would make
+/// without a bound on their values: `7 + ceil(16384 / columns)`, so that a narrow window (blastx's)
+/// keeps more checkpoints than a wide one (blastp's whole proteins) and a scan from the checkpoint
+/// before a changed row computes few rows.
+// No NCBI counterpart: the spacing of the record's checkpoints.
+fn row_segments_unbounded(columns: usize) -> usize {
+    CHECKPOINTS + 1 + CHECKPOINT_VALUES.div_ceil(columns.max(1))
+}
+
+/// The segments of rows of a window of `columns` subject positions (`ScanRecord`):
+/// `row_segments_unbounded`, at most `1 + floor(131072 / columns)`, so that its checkpoints
+/// (`segments - 1` of `columns` coded columns each) keep at most 131,072 values whatever the
+/// window's width. Every window of at most 18,724 columns takes `7 + ceil(16384 / columns)` (for
+/// at most 16,384 columns `6 + ceil(16384 / columns) <= floor(131072 / columns)`); a wider one
+/// fewer, down to one segment, no checkpoint, past 131,072 columns, where the strips part the
+/// window instead (`strip_columns`).
+// No NCBI counterpart: the spacing of the record's checkpoints.
+fn row_segments(columns: usize) -> usize {
+    row_segments_unbounded(columns).min(1 + CHECKPOINT_VALUES_MOST / columns.max(1))
+}
+
+/// The rows of a segment of a window of `rows` query positions and `columns` subject positions:
+/// `ceil(rows / row_segments(columns))`, at least 1; `(rows - 1) / step` checkpoints (at least 1
+/// for 2 rows or more in a window of at most 131,072 columns). Every step gives the values of the
+/// scan of every row (`recorded_scan`).
 // No NCBI counterpart: the spacing of the record's checkpoints.
 fn checkpoint_rows(rows: usize, columns: usize) -> usize {
-    rows.div_ceil(CHECKPOINTS + 1 + CHECKPOINT_VALUES.div_ceil(columns.max(1)))
-        .max(1)
+    rows.div_ceil(row_segments(columns)).max(1)
+}
+
+/// The subject positions of a strip of a window of `rows` query positions and `columns` subject
+/// positions (`ScanRecord`): the fewer of `max(16384, 12 * rows)`, so that the cuts between strips
+/// (`CutCarry`, 12 bytes a row) keep at most 1 byte a column, and
+/// `ceil(columns * row_segments / row_segments_unbounded)`, so that a tile holds at most the cells
+/// of a segment of `row_segments_unbounded` segments over every column (a later scan computes
+/// whole tiles, no larger than those segments); at least 1. A window of at most 16,384 columns is
+/// one strip (both are at least `columns` there), and its record is its checkpoints alone.
+/// Every width gives the values of the scan of every row (`recorded_scan`).
+// No NCBI counterpart: the spacing of the record's cuts.
+fn strip_columns(rows: usize, columns: usize) -> usize {
+    let cut_bytes = CHECKPOINT_VALUES.max(rows.saturating_mul(size_of::<CutCarry>()));
+    // At most `columns + 131,072` (`row_segments`): no overflow.
+    let segment_cells =
+        (columns * row_segments(columns)).div_ceil(row_segments_unbounded(columns));
+    cut_bytes.min(segment_cells).max(1)
+}
+
+/// What a row of the recording scan carries from the last column of a strip into the first column
+/// of the next (`RowCarry`: the gap along the row, the score without it, and the score of the row
+/// before at that last column), kept for every row at each boundary between strips (a cut of
+/// `ScanRecord`): with the strip's top edge (the columns that the row before its first row leaves),
+/// all that the rows of a tile read from outside it.
+// No NCBI counterpart: NCBI's rows run over every column at once (smith_waterman.c:291-331).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct CutCarry {
+    gap_row: i32,
+    no_row_gap: i32,
+    prev_no_gap: i32,
+}
+
+/// Where the top edge of a strip's next tile is during a recording scan (`recorded_scan`).
+// No NCBI counterpart: the state of the recording scan.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum TopEdge {
+    /// In the record: the tile above was not computed (or there is none), so the strip's columns
+    /// hold no edge of this scan; a tile computed below reads the checkpoint above it (NCBI's start
+    /// `{0, -gapOpen}` in the first segment, which the scan's columns hold there).
+    #[default]
+    Recorded,
+    /// In the strip's columns, computed by this scan and equal to the recorded ones.
+    Same,
+    /// In the strip's columns, computed by this scan and not equal to the recorded ones.
+    Changed,
 }
 
 /// One column (`SwGapInfo`) of a checkpoint of the record (`ScanRecord`) in 4 bytes, exactly:
@@ -141,39 +218,65 @@ impl CodedColumn {
 }
 
 /// What the recording scan keeps of its last scan of a window for the round loop's next scan of
-/// it (`recorded_scan`): the best cell of each segment of `step` rows (`SegmentBest`) and the
-/// columns (`score_vector`) before each row `c * step` (`c >= 1`,
-/// `step = checkpoint_rows(rows, columns)`; only the rows below `rows`, as only those are read),
-/// each column coded in 4 bytes (`CodedColumn`) or kept whole where it does not fit. Sized at the
-/// window's first scan, on the thread's scratch, and kept for the thread's later windows
-/// (`finish`): the buffers only grow, and each keeps its own largest size, which may come from
-/// different windows. Per thread: coded columns below `28 * C + 65,536` bytes (`checkpoint_rows`),
-/// C the columns of its widest window; segment bests 12 bytes a segment, at most
-/// `7 + ceil(16384 / columns)` a window (196,692 bytes at most, for 1-column windows; under 7 KB
-/// from 30 columns); one list header of 24 bytes a checkpoint (393,360 bytes at most; under 14 KB
-/// from 30 columns); 8 bytes a column kept whole, whose capacity the kept-whole lists keep from
-/// earlier windows where columns did not fit (columns fit in 4 bytes unless scores and gap costs
-/// are far beyond NCBI's accepted ones). So below `28 * C + 65,536` bytes plus about 20 KB from
-/// 30 columns, and under 0.6 MB more in any case (34,350 x 34,350, titin's length: 961,896
-/// bytes), besides the scans' own `columns * 9` bytes (`score_vector`, `letters`), which the
-/// scratch keeps.
+/// it (`recorded_scan`), in tiles: segments of `step` rows (`checkpoint_rows`) by strips of
+/// `strip` subject positions (`strip_columns`). For each tile its best cell (`TileBest`); for each
+/// segment but the last its checkpoint, the columns (`score_vector`) after its last row, each
+/// coded in 4 bytes from the start of its strip (`CodedColumn`) or kept whole where it does not
+/// fit; for each boundary between strips its cut, the carry of every row across it (`CutCarry`).
+/// The cells of a tile read only its top edge (the checkpoint above it in its strip, or NCBI's
+/// start `{0, -gapOpen}` in the first segment) and the cut on its left (a row's start in the first
+/// strip), and give its best cell, its bottom edge and the cut on its right.
+///
+/// Sized at the window's first scan, on the thread's scratch, and kept for the thread's later
+/// windows (`finish`): the buffers only grow, and each keeps its own largest size, which may come
+/// from different windows. Per thread: checkpoints of at most 131,072 coded columns, 512 KiB
+/// (`row_segments`), and below `28 * C + 65,536` bytes, C the columns of the thread's widest
+/// window; cuts of 12 bytes a row, at most `max(C, 96 * R)` bytes for a window of R rows and C
+/// columns (`strip_columns`: a cut each `max(16384, 12 * R)` columns or more, or fewer than 8
+/// cuts); 12 bytes a tile (at most `7 + ceil(16384 / columns)` tiles in a window of one strip,
+/// 196,692 bytes for 1-column windows and under 7 KB from 30 columns; at most 72 tiles in a window
+/// of more strips and checkpoints, and `1 + C / 16384` without checkpoints); a list header of 24
+/// bytes a strip of each checkpoint (at most 393,360 bytes; under 14 KB from 30 columns) and one
+/// byte a strip (`tops`); 8 bytes a column kept whole, whose capacity the kept-whole lists keep
+/// from earlier windows where columns did not fit (columns fit in 4 bytes unless scores and gap
+/// costs are far beyond NCBI's accepted ones). 34,350 x 34,350 (titin's length): 4 segments of
+/// 8,588 rows by 2 strips, 824,496 bytes; 400 x 1,201,040: 1 segment by 74 strips, 351,288 bytes.
+/// Besides the scans' own `columns * 9` bytes (`score_vector`, `letters`), which the scratch keeps.
 // No NCBI counterpart: NCBI scans every row each round (redo_alignment.c:1444); the record lets
-// the scan compute only the rows a new forbidden range can change, with the same values.
+// the scan compute only the tiles a new forbidden range can change, with the same values.
 #[derive(Debug, Default)]
 struct ScanRecord {
     rows: usize,
     columns: usize,
     step: usize,
-    /// The best cell of each segment: `rows.div_ceil(step)` of them belong to the window.
-    segment_bests: Vec<SegmentBest>,
-    /// The checkpoints' coded columns, `columns` a checkpoint: `(rows - 1) / step` checkpoints
-    /// belong to the window.
+    strip: usize,
+    /// `rows.div_ceil(step)` segments and `columns.div_ceil(strip)` strips.
+    segments: usize,
+    strips: usize,
+    /// The best cell of each tile, segment by segment and in each segment strip by strip:
+    /// `segments * strips` of them belong to the window.
+    tile_bests: Vec<TileBest>,
+    /// The checkpoints' coded columns, `columns` a checkpoint: `segments - 1` checkpoints belong
+    /// to the window.
     checkpoints: Vec<CodedColumn>,
-    /// Each checkpoint's columns kept whole (`ESCAPED_COLUMN`), in column order.
+    /// The columns kept whole (`ESCAPED_COLUMN`) of each strip of each checkpoint, checkpoint by
+    /// checkpoint, in column order.
     escapes: Vec<Vec<SwGapInfo>>,
     /// The list that `store` fills and swaps into `escapes`, the list it replaces kept for the
     /// next `store`'s (no allocation a checkpoint).
     spare: Vec<SwGapInfo>,
+    /// The cuts, `rows` carries a cut: the cut before strip `k` (`k >= 1`) at `(k - 1) * rows`;
+    /// `strips - 1` cuts belong to the window.
+    cuts: Vec<CutCarry>,
+    /// The top edge of each strip's next tile during a scan.
+    tops: Vec<TopEdge>,
+}
+
+/// Grows `buffer` to `len` elements of `value` (it keeps its elements and a longer length).
+fn grow<T: Clone>(buffer: &mut Vec<T>, len: usize, value: T) {
+    if buffer.len() < len {
+        buffer.resize(len, value);
+    }
 }
 
 impl ScanRecord {
@@ -183,42 +286,68 @@ impl ScanRecord {
         self.rows == rows && self.columns == columns
     }
 
-    /// Sizes the record for a window of `rows` query positions and `columns` subject positions.
-    /// The buffers only grow and keep the values of earlier windows: a scan of every row then
-    /// writes each segment best and each checkpoint of the window before any read of it.
+    /// Sizes the record for a window of `rows` query positions and `columns` subject positions,
+    /// in tiles of `checkpoint_rows` by `strip_columns`.
     fn resize(&mut self, rows: usize, columns: usize) {
+        self.resize_tiles(
+            rows,
+            columns,
+            checkpoint_rows(rows, columns),
+            strip_columns(rows, columns),
+        );
+    }
+
+    /// Sizes the record for a window of `rows` query positions and `columns` subject positions,
+    /// in tiles of `step` rows by `strip` subject positions (both at least 1). The buffers only
+    /// grow and keep the values of earlier windows: a scan of every tile then writes each tile
+    /// best, each checkpoint and each cut of the window before any read of it.
+    fn resize_tiles(&mut self, rows: usize, columns: usize, step: usize, strip: usize) {
         debug_assert!(
             i32::try_from(rows).is_ok() && i32::try_from(columns).is_ok(),
             "the window's query and subject positions are NCBI's Int4 positions"
         );
-        let step = checkpoint_rows(rows, columns);
+        debug_assert!(step >= 1 && strip >= 1);
+        let (segments, strips) = (rows.div_ceil(step), columns.div_ceil(strip));
         self.rows = rows;
         self.columns = columns;
         self.step = step;
-        let segments = rows.div_ceil(step);
-        if self.segment_bests.len() < segments {
-            self.segment_bests.resize(segments, SegmentBest::default());
+        self.strip = strip;
+        self.segments = segments;
+        self.strips = strips;
+        grow(
+            &mut self.tile_bests,
+            segments * strips,
+            TileBest::default(),
+        );
+        let checkpoints = segments.saturating_sub(1);
+        grow(
+            &mut self.checkpoints,
+            checkpoints * columns,
+            ESCAPED_COLUMN,
+        );
+        let lists = checkpoints * strips;
+        if self.escapes.len() < lists {
+            self.escapes.resize_with(lists, Vec::new);
         }
-        let checkpoints = rows.saturating_sub(1) / step;
-        if self.checkpoints.len() < checkpoints * columns {
-            self.checkpoints
-                .resize(checkpoints * columns, ESCAPED_COLUMN);
-        }
-        if self.escapes.len() < checkpoints {
-            self.escapes.resize_with(checkpoints, Vec::new);
-        }
-        for escapes in &mut self.escapes[..checkpoints] {
+        for escapes in &mut self.escapes[..lists] {
             escapes.clear();
         }
+        grow(
+            &mut self.cuts,
+            strips.saturating_sub(1) * rows,
+            CutCarry::default(),
+        );
+        grow(&mut self.tops, strips, TopEdge::Recorded);
     }
 
-    /// Records `columns` as checkpoint `checkpoint`'s columns, and whether they equal the columns
-    /// recorded there before: the codes and the escaped columns are the same exactly where the
-    /// columns are, the coding being one-to-one. The codes come from a loop without a branch (a
-    /// select a column); only a checkpoint with an escaped column reads its columns again, to list
-    /// those.
-    fn store(&mut self, checkpoint: usize, columns: &[SwGapInfo]) -> bool {
-        let codes = &mut self.checkpoints[checkpoint * self.columns..][..self.columns];
+    /// Records `columns` as strip `strip` of checkpoint `checkpoint`, and whether they equal the
+    /// columns recorded there before: the codes and the escaped columns are the same exactly where
+    /// the columns are, the coding being one-to-one. The strip's first column is coded after a
+    /// score of 0. The codes come from a loop without a branch (a select a column); only a strip
+    /// with an escaped column reads its columns again, to list those.
+    fn store(&mut self, checkpoint: usize, strip: usize, columns: &[SwGapInfo]) -> bool {
+        let start = checkpoint * self.columns + strip * self.strip;
+        let codes = &mut self.checkpoints[start..][..columns.len()];
         let (mut same, mut escaped) = (true, false);
         let mut before = 0;
         for (code, column) in codes.iter_mut().zip(columns) {
@@ -238,16 +367,17 @@ impl ScanRecord {
                     .map(|(&column, _)| column),
             );
         }
-        let escapes = &mut self.escapes[checkpoint];
+        let escapes = &mut self.escapes[checkpoint * self.strips + strip];
         same &= *escapes == self.spare;
         std::mem::swap(escapes, &mut self.spare);
         same
     }
 
-    /// Writes checkpoint `checkpoint`'s columns, as `store` recorded them, into `columns`.
-    fn load(&self, checkpoint: usize, columns: &mut [SwGapInfo]) {
-        let codes = &self.checkpoints[checkpoint * self.columns..][..self.columns];
-        let mut escapes = self.escapes[checkpoint].iter();
+    /// Writes strip `strip` of checkpoint `checkpoint`, as `store` recorded it, into `columns`.
+    fn load(&self, checkpoint: usize, strip: usize, columns: &mut [SwGapInfo]) {
+        let start = checkpoint * self.columns + strip * self.strip;
+        let codes = &self.checkpoints[start..][..columns.len()];
+        let mut escapes = self.escapes[checkpoint * self.strips + strip].iter();
         let mut before = 0;
         for (column, &code) in columns.iter_mut().zip(codes) {
             *column = if code.step == ESCAPED {
@@ -365,16 +495,27 @@ impl SwScratch {
 type SwScan<'a> = (&'a mut [u8], &'a mut [SwGapInfo]);
 
 /// Writes `FORBIDDEN_LETTER` (`forbid` true) at the subject positions that the forbidden ranges
-/// `ranges` of one query position hold, or the subject's own letters back (false), so that the
+/// `ranges` of one query position hold among those of `letters` and `subject`, which start at
+/// subject position `offset`, or the subject's own letters back (false), so that the
 /// row's cells read `i32::MIN` there (`ScanRow`). NCBI's cell instead tests its subject position
 /// against each range of the query position, both ends included; a position in any range is
 /// forbidden. The ranges here are the same, so the same cells are forbidden.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/smith_waterman.c:303-317
-fn forbid_cells(letters: &mut [u8], subject: &[u8], ranges: &[(i32, i32)], forbid: bool) {
-    let last = letters.len() as i64 - 1;
+fn forbid_cells(
+    letters: &mut [u8],
+    subject: &[u8],
+    offset: usize,
+    ranges: &[(i32, i32)],
+    forbid: bool,
+) {
+    // Window positions, below `i32::MAX` (`ScanRecord::resize_tiles`).
+    let (offset, last) = (offset as i64, letters.len() as i64 - 1);
     for &(start, end) in ranges {
-        let (start, end) = (i64::from(start).max(0), i64::from(end).min(last));
+        let (start, end) = (
+            (i64::from(start) - offset).max(0),
+            (i64::from(end) - offset).min(last),
+        );
         if start <= end {
             let (start, end) = (start as usize, end as usize);
             if forbid {
@@ -400,21 +541,21 @@ pub(crate) struct ForbiddenRanges {
     is_empty: bool,
     /// `ranges[f]` with its `numForbidden[f]` pairs; `capacity` is the vector's length.
     ranges: Vec<Vec<(i32, i32)>>,
-    /// The query positions whose ranges may have changed since the round loop's last recording
-    /// scan (`recorded_scan`): every position, except between that scan and the next one.
+    /// The cells whose ranges may have changed since the round loop's last recording scan
+    /// (`recorded_scan`): every cell, except between that scan and the next one.
     // No NCBI counterpart: NCBI's round loop scans every row (redo_alignment.c:1444).
-    changed: RowSpan,
+    changed: ChangedCells,
 }
 
-/// The query positions `first..=last` (none when `first > last`).
-// No NCBI counterpart: the rows the recording scan computes again (`ForbiddenRanges::changed`).
+/// The positions `first..=last` (none when `first > last`).
+// No NCBI counterpart: the cells the recording scan computes again (`ChangedCells`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct RowSpan {
+struct Span {
     first: usize,
     last: usize,
 }
 
-impl RowSpan {
+impl Span {
     const ALL: Self = Self {
         first: 0,
         last: usize::MAX,
@@ -423,9 +564,41 @@ impl RowSpan {
         first: usize::MAX,
         last: 0,
     };
+
+    /// The span from the fewer of the firsts to the larger of the lasts.
+    fn extend(&mut self, first: usize, last: usize) {
+        self.first = self.first.min(first);
+        self.last = self.last.max(last);
+    }
+
+    /// Whether the span holds one of the positions `first..end`.
+    #[inline(always)]
+    fn meets(self, first: usize, end: usize) -> bool {
+        self.first < end && first <= self.last
+    }
 }
 
-impl Default for RowSpan {
+/// The cells of the query positions `rows` and the subject positions `columns`: a rectangle that
+/// holds every cell whose forbidden test may have changed (`ForbiddenRanges::changed`).
+// No NCBI counterpart: the cells the recording scan computes again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ChangedCells {
+    rows: Span,
+    columns: Span,
+}
+
+impl ChangedCells {
+    const ALL: Self = Self {
+        rows: Span::ALL,
+        columns: Span::ALL,
+    };
+    const NONE: Self = Self {
+        rows: Span::NONE,
+        columns: Span::NONE,
+    };
+}
+
+impl Default for ChangedCells {
     fn default() -> Self {
         Self::ALL
     }
@@ -436,7 +609,7 @@ impl ForbiddenRanges {
         Self {
             is_empty: true,
             ranges: Vec::new(),
-            changed: RowSpan::ALL,
+            changed: ChangedCells::ALL,
         }
     }
 
@@ -459,7 +632,7 @@ impl ForbiddenRanges {
         }
         self.is_empty = true;
         // A new window (or no window): nothing of it is recorded (`ScanRecord`).
-        self.changed = RowSpan::ALL;
+        self.changed = ChangedCells::ALL;
     }
 
     /// `Blast_ForbiddenRangesPush`: the subject range `[match_start, match_end]` for each query
@@ -477,18 +650,22 @@ impl ForbiddenRanges {
             self.ranges[f as usize].push((match_start, match_end));
         }
         self.is_empty = false;
-        if query_start < query_end {
-            // `query_start >= 0`: the loop above indexed it.
+        // The cells that the range forbids (`forbid_cells`): none without a query position or a
+        // subject position from 0.
+        if query_start < query_end && match_start <= match_end && match_end >= 0 {
+            // `query_start >= 0`: the loop above indexed it; `match_end >= 0`, tested.
             let (first, last) = (query_start as usize, query_end as usize - 1);
-            self.changed.first = self.changed.first.min(first);
-            self.changed.last = self.changed.last.max(last);
+            self.changed.rows.extend(first, last);
+            self.changed
+                .columns
+                .extend(match_start.max(0) as usize, match_end as usize);
         }
     }
 
-    /// After the round loop's recording scan: no position changed since (LOSAT_X_SWINC).
+    /// After the round loop's recording scan: no cell changed since (LOSAT_X_SWINC).
     // No NCBI counterpart (see `changed`).
     fn scanned(&mut self) {
-        self.changed = RowSpan::NONE;
+        self.changed = ChangedCells::NONE;
     }
 
     /// The ranges of query position `query_pos` (none while `isEmpty`).
@@ -674,6 +851,26 @@ impl<V: CellValue> RowCarry<V> {
             prev_no_gap: V::of(0),
         }
     }
+
+    /// The carry that a cut kept (`CutCarry`).
+    #[inline(always)]
+    fn from_cut(cut: CutCarry) -> Self {
+        Self {
+            gap_row: V::of(cut.gap_row),
+            no_row_gap: V::of(cut.no_row_gap),
+            prev_no_gap: V::of(cut.prev_no_gap),
+        }
+    }
+
+    /// The carry as a cut keeps it (`CutCarry`).
+    #[inline(always)]
+    fn cut(self) -> CutCarry {
+        CutCarry {
+            gap_row: self.gap_row.get(),
+            no_row_gap: self.no_row_gap.get(),
+            prev_no_gap: self.prev_no_gap.get(),
+        }
+    }
 }
 
 /// One cell of the scans: NCBI's cell with its values computed in another order. `substitution`
@@ -770,7 +967,7 @@ fn cmov_max(a: i32, b: i32) -> i32 {
 
 /// One row of the score-only scan (subject positions up) after the cells of the rows before it,
 /// whose best score is `best`: the row's first cell above it and its score, if any (the recording
-/// scan asks from the best of the rows before it in its segment: `SegmentBest`). `letters` and
+/// scan asks from the best of the rows before it in its tile: `TileBest`). `letters` and
 /// `row` are as `ScanRow` says. Two cells for each pass of the loop: the
 /// loop's own count, test and jump, and the moves of the carried values between registers, come
 /// once for two cells (ws, X4-mt kernel benchmark: 6.25 G instructions and 1.42 G cycles against
@@ -781,27 +978,48 @@ fn score_only_row<V: CellValue>(
     row: &[i32; ROW_SLOTS],
     score_vector: &mut [SwGapInfo],
     costs: CellCosts<V>,
+    best: i32,
+) -> Option<(i32, usize)> {
+    score_only_cells(
+        letters,
+        row,
+        score_vector,
+        costs,
+        best,
+        &mut RowCarry::start(costs),
+    )
+}
+
+/// The cells of `score_only_row` at the subject positions of `letters` (positions from the
+/// slice's start), after the cells before them, which leave `carry` (a row's start, or a cut of
+/// `ScanRecord`); `carry` is left as the slice's last cell leaves it.
+#[inline(always)]
+fn score_only_cells<V: CellValue>(
+    letters: &[u8],
+    row: &[i32; ROW_SLOTS],
+    score_vector: &mut [SwGapInfo],
+    costs: CellCosts<V>,
     mut best: i32,
+    carry: &mut RowCarry<V>,
 ) -> Option<(i32, usize)> {
     let mut found = None;
-    let mut carry = RowCarry::start(costs);
     let length = letters.len();
     let (pairs, last_letter) = letters.as_chunks::<2>();
     let (columns, last_column) = score_vector[..length].as_chunks_mut::<2>();
     for (pair, (&[letter0, letter1], [column0, column1])) in pairs.iter().zip(columns).enumerate() {
-        let score = cell(&mut carry, column0, row[usize::from(letter0)], costs);
+        let score = cell(carry, column0, row[usize::from(letter0)], costs);
         if score > best {
             best = score;
             found = Some((best, 2 * pair));
         }
-        let score = cell(&mut carry, column1, row[usize::from(letter1)], costs);
+        let score = cell(carry, column1, row[usize::from(letter1)], costs);
         if score > best {
             best = score;
             found = Some((best, 2 * pair + 1));
         }
     }
     if let (Some(&letter), Some(column)) = (last_letter.first(), last_column.first_mut()) {
-        let score = cell(&mut carry, column, row[usize::from(letter)], costs);
+        let score = cell(carry, column, row[usize::from(letter)], costs);
         if score > best {
             best = score;
             found = Some((best, length - 1));
@@ -961,9 +1179,9 @@ where
     for query_pos in 0..query_length {
         let row = scan_row.load(rows(query_pos));
         let ranges = forbidden.at(query_pos);
-        forbid_cells(letters, subject, ranges, true);
+        forbid_cells(letters, subject, 0, ranges, true);
         let found = score_only_row::<V>(letters, row, score_vector, costs, best_score);
-        forbid_cells(letters, subject, ranges, false);
+        forbid_cells(letters, subject, 0, ranges, false);
         if let Some((score, match_seq_pos)) = found {
             best_score = score;
             best_query_pos = query_pos;
@@ -978,10 +1196,10 @@ where
 }
 
 /// `smith_waterman_score_only` in the round loop of a window that can scan again after its first
-/// round (`window.hspcnt > 1`, LOSAT_X_SWINC): the same end, and the rows it computed. It records
-/// what a later scan of the window reads (`ScanRecord`) and computes only the rows that the ranges
-/// pushed since its last scan of the window can change (`ForbiddenRanges::changed`), every row at
-/// the window's first scan (`recorded_scan`).
+/// round (`window.hspcnt > 1`, LOSAT_X_SWINC): the same end, and the cells it computed. It records
+/// what a later scan of the window reads (`ScanRecord`) and computes only the tiles that the
+/// ranges pushed since its last scan of the window can change (`ForbiddenRanges::changed`), every
+/// tile at the window's first scan (`recorded_scan`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/smith_waterman.c:243-341
 // One call per scan, out of line, as `smith_waterman_score_only`. On a CPU with AVX2 the scan
@@ -1052,30 +1270,34 @@ where
 }
 
 /// The recording scan (`smith_waterman_score_only_recorded`) with its cells in `V`: the cells of
-/// `score_only_scan` (the same `score_only_row`, from the best of the segment's rows before each
-/// row), each segment's best and the columns at the checkpoints kept in `ScanRecord`. It computes
-/// every row where every row changed (the window's first scan) and otherwise only the rows that
-/// the ranges pushed since its last scan of the window can change; the result is the scan of every
-/// row's either way:
+/// `score_only_scan` (the same cells, from the best of the tile's rows before each row), in tiles
+/// of `ScanRecord`, each tile's best, the checkpoints and the cuts kept there. It computes every
+/// tile at the window's first scan and otherwise only the tiles that the ranges pushed since its
+/// last scan of the window can change; the result is the scan of every row's either way:
 ///
 /// - A cell reads only the cell above it, the cell to its left and the cell up and to the left
 ///   (`cell`; NCBI's `scoreVector[j]`, `prevScoreNoGap` and `newScore`/`prevScoreGap`, each row
-///   restarting the values carried along it), so a row's cells depend only on its score row, its
-///   forbidden ranges and the columns (`score_vector`) that the row before it leaves.
-/// - The rows before the first changed row keep their inputs since the last scan, so their bests
-///   and the columns after each of them are the recorded ones (`ScanRecord`); the scan starts at
-///   the checkpoint before that row (before row 0, NCBI's start `{0, -gapOpen}`).
-/// - At a checkpoint after the last changed row, columns equal to the recorded ones (equal codes
-///   and escaped columns, `ScanRecord::store`) give every later row the same inputs as at the
-///   last scan, and so the same cells: the record from there on is that scan's, and the scan
-///   stops.
+///   restarting the values carried along it), so a tile's cells depend only on its rows' scores
+///   and forbidden ranges, its top edge (the columns that the row before its first row leaves in
+///   its strip) and the cut on its left (what each of its rows carries in, `CutCarry`, the
+///   score of the row before at the column before included); its first segment's top edge is
+///   NCBI's start `{0, -gapOpen}` and its first strip's rows start as NCBI's rows do.
+/// - The pushed ranges forbid cells of the rectangle `ForbiddenRanges::changed` only. A tile that
+///   does not meet it and whose top edge and left cut equal those of the last scan has the same
+///   cells, best, bottom edge and right cut as at the last scan: those recorded. The scan visits
+///   the tiles segment by segment from the segment of the rectangle's first row, and in each
+///   segment strip by strip from the strip of its first column (the tiles above or to the left
+///   of those keep their inputs); it computes a tile that meets the rectangle, whose top edge the
+///   tile above, computed in this scan, left unequal to the recorded checkpoint (`TopEdge`), or
+///   whose left cut the tile to its left, computed in this scan, left unequal to the recorded cut,
+///   and records the tile's best, bottom edge and right cut. Every other tile keeps its record.
 /// - NCBI's result is the first cell, in row order and then subject order, whose score is above
-///   0 and above every cell before it (strict `>`): the first cell with the largest score of the
-///   first segment whose largest score is the largest of all and above 0, which the segment
-///   bests, combined in row order with strict `>` from 0, give (`SegmentBest`). A scan writes the
-///   best of each segment it computes when the segment ends, before it can stop at the
-///   checkpoint there, and it computes whole segments only: it starts at a checkpoint and stops at
-///   one or at the window's end.
+///   0 and above every cell before it (strict `>`): the cell with the largest score above 0 and,
+///   among those, the smallest query position and then subject position, which the tile bests
+///   give (`TileBest`).
+/// - A window of one strip (at most 16,384 columns) computes the rows from the checkpoint before
+///   the first changed row to the first checkpoint after the last one whose columns equal the
+///   recorded ones, segment by segment, as a record of checkpoints alone does.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/smith_waterman.c:276-339
 #[inline(always)]
@@ -1094,59 +1316,91 @@ where
     let (letters, score_vector, record) = scratch.scan_recorded(subject, gap_open);
     let costs = CellCosts::<V>::new(gap_open, gap_extend);
     let columns = subject.len();
-    let changed = forbidden.changed;
-    let every_row = changed.first == 0 && changed.last >= query_length.saturating_sub(1);
+    let fits = record.fits(query_length, columns);
     debug_assert!(
-        every_row || record.fits(query_length, columns),
-        "a scan of some rows follows a scan of the same window"
+        fits || forbidden.changed == ChangedCells::ALL,
+        "a scan of some cells follows a scan of the same window"
     );
-    let (first, last) = if every_row || !record.fits(query_length, columns) {
-        record.resize(query_length, columns);
-        (0, usize::MAX)
+    let changed = if fits {
+        forbidden.changed
     } else {
-        (changed.first, changed.last)
+        record.resize(query_length, columns);
+        ChangedCells::ALL
     };
-    let step = record.step;
+    let (step, strip) = (record.step, record.strip);
+    let (segments, strips) = (record.segments, record.strips);
+    record.tops[..strips].fill(TopEdge::Recorded);
+    let mut scan_row = ScanRow::new();
     let mut computed = 0;
-    if first < query_length {
-        let start = first / step * step;
-        if start > 0 {
-            record.load(start / step - 1, score_vector);
-        }
-        let mut scan_row = ScanRow::new();
-        let mut segment = SegmentBest::default();
-        for query_pos in start..query_length {
-            let row = scan_row.load(rows(query_pos));
-            let ranges = forbidden.at(query_pos);
-            forbid_cells(letters, subject, ranges, true);
-            let found = score_only_row::<V>(letters, row, score_vector, costs, segment.score);
-            forbid_cells(letters, subject, ranges, false);
-            if let Some((score, match_seq_pos)) = found {
-                segment = SegmentBest {
-                    score,
-                    // Below the window's lengths, which `resize` checked fit an `i32`.
-                    query_pos: query_pos as i32,
-                    match_seq_pos: match_seq_pos as i32,
+    for segment in (changed.rows.first / step).min(segments)..segments {
+        let (first_row, end_row) = (segment * step, ((segment + 1) * step).min(query_length));
+        let rows_meet = changed.rows.meets(first_row, end_row);
+        // Whether the tile to the left, computed in this scan, changed its right cut.
+        let mut left_changed = false;
+        for strip_index in (changed.columns.first / strip).min(strips)..strips {
+            let (first_column, end_column) = (
+                strip_index * strip,
+                ((strip_index + 1) * strip).min(columns),
+            );
+            let top = record.tops[strip_index];
+            if !(left_changed
+                || top == TopEdge::Changed
+                || (rows_meet && changed.columns.meets(first_column, end_column)))
+            {
+                record.tops[strip_index] = TopEdge::Recorded;
+                continue;
+            }
+            let tile_columns = &mut score_vector[first_column..end_column];
+            if top == TopEdge::Recorded && segment > 0 {
+                record.load(segment - 1, strip_index, tile_columns);
+            }
+            let tile_letters = &mut letters[first_column..end_column];
+            let tile_subject = &subject[first_column..end_column];
+            let mut best = TileBest::default();
+            let mut cut_changed = false;
+            for query_pos in first_row..end_row {
+                let row = scan_row.load(rows(query_pos));
+                let ranges = forbidden.at(query_pos);
+                forbid_cells(tile_letters, tile_subject, first_column, ranges, true);
+                let mut carry = if strip_index == 0 {
+                    RowCarry::start(costs)
+                } else {
+                    RowCarry::from_cut(record.cuts[(strip_index - 1) * query_length + query_pos])
                 };
-            }
-            computed += 1;
-            let next = query_pos + 1;
-            if next.is_multiple_of(step) || next == query_length {
-                record.segment_bests[query_pos / step] = segment;
-                segment = SegmentBest::default();
-            }
-            if next.is_multiple_of(step) && next < query_length {
-                let same = record.store(next / step - 1, score_vector);
-                if query_pos >= last && same {
-                    break;
+                let found =
+                    score_only_cells::<V>(tile_letters, row, tile_columns, costs, best.score, &mut carry);
+                forbid_cells(tile_letters, tile_subject, first_column, ranges, false);
+                if let Some((score, match_seq_pos)) = found {
+                    best = TileBest {
+                        score,
+                        // Below the window's lengths, which `resize_tiles` checked fit an `i32`.
+                        query_pos: query_pos as i32,
+                        match_seq_pos: (first_column + match_seq_pos) as i32,
+                    };
+                }
+                if strip_index + 1 < strips {
+                    let cut = &mut record.cuts[strip_index * query_length + query_pos];
+                    let carried = carry.cut();
+                    cut_changed |= *cut != carried;
+                    *cut = carried;
                 }
             }
+            computed += (end_row - first_row) * (end_column - first_column);
+            record.tile_bests[segment * strips + strip_index] = best;
+            let same =
+                segment + 1 == segments || record.store(segment, strip_index, tile_columns);
+            record.tops[strip_index] = if same {
+                TopEdge::Same
+            } else {
+                TopEdge::Changed
+            };
+            left_changed = cut_changed;
         }
     }
-    let mut best = SegmentBest::default();
-    for segment in &record.segment_bests[..query_length.div_ceil(step)] {
-        if segment.score > best.score {
-            best = *segment;
+    let mut best = TileBest::default();
+    for tile in &record.tile_bests[..segments * strips] {
+        if tile.before(best) {
+            best = *tile;
         }
     }
     let end = SwEnd {
@@ -1158,26 +1412,26 @@ where
     (end, computed)
 }
 
-// No NCBI counterpart (the rows the score-only scan computes; it changes no value):
+// No NCBI counterpart (the cells the score-only scan computes; it changes no value):
 // LOSAT_X_SWINC, in the strict set (on unless `LOSAT_X_SWINC=0`, which runs the scan of every row,
 // `smith_waterman_score_only`, at every round).
 /// Whether the round loop's windows that can scan again record their scans and compute only the
-/// rows that changed since the last scan of the window (`smith_waterman_score_only_recorded`).
+/// tiles that changed since the last scan of the window (`smith_waterman_score_only_recorded`).
 fn x_swinc() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_SWINC"))
 }
 
 // No NCBI counterpart: counters (with the `xstats` feature) of the round loop's score-only scans,
-// the rows they computed and the rows of their windows, for the line at exit; they change no
+// the cells they computed and the cells of their windows, for the line at exit; they change no
 // value.
 static X_SWINC_SCANS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-static X_SWINC_ROWS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-static X_SWINC_FULL_ROWS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static X_SWINC_CELLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static X_SWINC_FULL_CELLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// LOSAT_X_SWINC: with LOSAT_X_STATS, the `[X_STATS] SWINC scans=N rows=R full_rows=F` line at
-/// exit (only when N is not zero): the round loop's score-only scans, the rows they computed and
-/// the rows a scan of every row computes.
+/// LOSAT_X_SWINC: with LOSAT_X_STATS, the `[X_STATS] SWINC scans=N cells=C full_cells=F` line at
+/// exit (only when N is not zero): the round loop's score-only scans, the cells they computed and
+/// the cells a scan of every row computes.
 // No NCBI counterpart: prints counters; it does not change any value NCBI computes.
 pub(crate) fn x_swinc_print_summary() {
     if std::env::var_os("LOSAT_X_STATS").is_none() {
@@ -1188,9 +1442,9 @@ pub(crate) fn x_swinc_print_summary() {
     let scans = load(&X_SWINC_SCANS);
     if scans > 0 {
         eprintln!(
-            "[X_STATS] SWINC scans={scans} rows={} full_rows={}",
-            load(&X_SWINC_ROWS),
-            load(&X_SWINC_FULL_ROWS)
+            "[X_STATS] SWINC scans={scans} cells={} full_cells={}",
+            load(&X_SWINC_CELLS),
+            load(&X_SWINC_FULL_CELLS)
         );
     }
 }
@@ -1290,7 +1544,7 @@ where
     for query_pos in (0..=query_end).rev() {
         let row = scan_row.load(rows(query_pos));
         let ranges = forbidden.at(query_pos);
-        forbid_cells(letters, subject, ranges, true);
+        forbid_cells(letters, subject, 0, ranges, true);
         let (found, reached) = find_start_row::<V>(
             letters,
             row,
@@ -1300,7 +1554,7 @@ where
             best_score,
             score_in,
         );
-        forbid_cells(letters, subject, ranges, false);
+        forbid_cells(letters, subject, 0, ranges, false);
         if let Some((score, match_seq_pos)) = found {
             best_score = score;
             best_query_pos = query_pos;
@@ -1624,11 +1878,14 @@ where
                     &rounds.forbidden,
                     &mut rounds.scan,
                 );
-                (end, window.query_length)
+                (end, window.query_length * letters.len())
             };
             crate::utils::xstats::add(&X_SWINC_SCANS, 1);
-            crate::utils::xstats::add(&X_SWINC_ROWS, computed as u64);
-            crate::utils::xstats::add(&X_SWINC_FULL_ROWS, window.query_length as u64);
+            crate::utils::xstats::add(&X_SWINC_CELLS, computed as u64);
+            crate::utils::xstats::add(
+                &X_SWINC_FULL_CELLS,
+                (window.query_length * letters.len()) as u64,
+            );
             let (evalue, mut alignment_is_significant) = significance.test(end.score);
             if let (Some(evalue), true) = (evalue, query_had_none && alignments.is_empty()) {
                 alignment_is_significant = alignment_is_significant && would_insert(evalue, end);

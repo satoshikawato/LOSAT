@@ -1,0 +1,192 @@
+<HTML>
+<HEAD><TITLE>BLAST Search Results</TITLE></HEAD>
+<BODY BGCOLOR="#FFFFFF" LINK="#0000FF" VLINK="#660099" ALINK="#660099">
+<PRE>
+
+<b>TBLASTN 2.17.0+</b>
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=9254694&dopt=Citation">Reference</a>:</b>
+Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer,
+Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997),
+"Gapped BLAST and PSI-BLAST: a new generation of protein database
+search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: User specified sequence set.
+           3 sequences; 1,000 total letters
+
+
+
+<b>Query=</b> tq1 tblastn query
+
+Length=200
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+s2 subject two                                                        <a href=#Subject_2>202</a>     8e-72
+s1 subject one                                                        <a href=#Subject_1>190</a>     3e-67
+s3 subject three                                                      <a href=#Subject_3>121</a>     5e-41
+
+
+
+Query_1    1    LMSFVIDHGSMRQSRDKTIVVKVRSWVLSEQSAILKWTRSRAHHILLWDIGFASNVKRRH  60
+Subject_2  32   LMSFVIDHGSMRQSRDKTIVVKVSSWVLSEQSAILKSTRSRAHHILL*DIGFASNVKRRH  211
+Subject_1  32   LMSFVIDHGSMRQSRDKTIVVKVRSWVLSEQSAILK*TRSRAHHILL*DIGFASNVKRRH  211
+Subject_3  3                                                             RRH  11
+
+Query_1    61   FWRFRLEVVVDDCGWSWRWHPIGVVHSLNAETDLLTPRTKALTHCLVAVSPRYGTTSTWT  120
+Subject_2  212  F*RIRLEVVVDDCG*S*RWHPIGVVHSLNAETDLLTPRTKIMT                   340
+Subject_2  400                                          ALTHCLVAVSPRYGTTST*T  341
+Subject_1  212  F*RFRLEVVVDDCG*SWRWHPIGVVHSLNAETDLLTPRTKIMT                   340
+Subject_1  400                                          ALTHCLGAVSPRYGTTST*T  341
+Subject_3  200                                          ALTHCLGAVSPRYGTTST*T  141
+Subject_3  12   F*RFRLEVVVDDCG*SWRWHPIGVVHSLNAETDLLTPRTKIMT                   140
+
+Query_1    121  GHDFGTGCEEICFCVWGVNNANWVPALRLTTVVDHHLQPNSLEMAALNIAGKSYVSWQYM  180
+Subject_2  340  GHDFGTGCEEICFCV*GVNNANWVPALRLTTVVDHHLQPNSLEMAALNIAGKSYVS*QYM  161
+Subject_1  340  GHDFGTGCEEICFRV*GVNNANWVPAPRLTTVVDHHLQPKSLEMAALNIAGKSNVS*QYM  161
+Subject_3  140  GHDFGTGCEEICFRV*GVNNANWVPAPRLTTVVDHHLQPKSLEMAA                3
+
+Query_1    181  VGTRPCRLKDSGLLGQYPTA  200
+Subject_2  160  VGTRPCRLKDSGLLGQYPTA  101
+Subject_1  160  VGTRPCLLKDSGLLGQYPTA  101
+
+
+Lambda      K        H
+   0.324    0.135    0.465 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 46728
+
+
+  Database: User specified sequence set.
+    Posted date:  Unknown
+  Number of letters in database: 1,000
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40
+</PRE>
+</BODY>
+</HTML>
+<HTML>
+<HEAD><TITLE>BLAST Search Results</TITLE></HEAD>
+<BODY BGCOLOR="#FFFFFF" LINK="#0000FF" VLINK="#660099" ALINK="#660099">
+<PRE>
+
+<b>TBLASTN 2.17.0+</b>
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=9254694&dopt=Citation">Reference</a>:</b>
+Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer,
+Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997),
+"Gapped BLAST and PSI-BLAST: a new generation of protein database
+search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: User specified sequence set.
+           3 sequences; 1,000 total letters
+
+
+
+<b>Query=</b> qm minus and two HSPs
+
+Length=601
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+s2 subject two                                                        <a href=#Subject_2>359</a>     4e-103
+s1 subject one                                                        <a href=#Subject_1>333</a>     2e-95 
+s3 subject three                                                      <a href=#Subject_3>226</a>     4e-63 
+
+
+
+Query_1    1    AGTGGTGGACGCTTATGAGTTTTGTGATAGACCACGGGTCAATGAGACAAAGTCGAGACA  60
+Subject_2  22    GTGGTGGACGCTTATGAGTTTTGTGATAGACCACGGGTCCATGAGACAAAGTCGAGACA  80
+Subject_1  21   AGTGGTGGACGCTTATGAGTTTTGTGATAGACCACGGGTCAATGAGACAAAGTCGAGACA  80
+
+Query_1    61   AGACCATTGTGGTAAAAGTTCGCAGTTGGGTATTGTCCGAGCAATCCGCTATCCTTAAGT  120
+Subject_2  81   AGACCATTGTGGTAAAAGTTAGCAGTTGGGTATTGTCCGAGCAATCCGCTATCCTTAAGT  140
+Subject_1  81   AGACCATTGTGGTAAAAGTTCGCAGTTGGGTATTGTCCGAGCAATCCGCTATCCTTAAGT  140
+
+Query_1    121  AGACACGGTCTCGTGCCCACCATATACTGTTATGAGACATAGTCATCTAGTAGAAGCACG  180
+Subject_2  141  CGACACGGTCTCGTGCCCACCATATACTGTTATGAGACATAG                    182
+Subject_1  141  AGACACGGTCTCGTGCCCACCATATACTGTTATGAGACAT                      180
+
+Query_1    181  TGCGGGGAGTGCGTTTAGGGAGTGAACAACGCCAATTGGGTGCCAGCGCTACGACTAACC  240
+Subject_2  301           TGCGTTTAGGGAGTGAACAACGCCAATTGGGTGCCAGCGCTACGACTAACC  251
+Subject_1  300            GCGTTTAGGGAGTGAACAACGCCAATTGGGTGCCAGCGCCACGACTAACC  251
+Subject_3  100            GCGTTTAGGGAGTGAACAACGCCAATTGGGTGCCAGCGCCACGACTAACC  51
+
+Query_1    241  ACAGTCGTCGACCACCACCTCCAACCTAATTCTCTAGAAATGGCGGCG--TAACATTGCT  298
+Subject_2  250  ACAGTCGTCGACCACCACCTCCAACCTAATTCTCTAGAAATGGCGGCGCTTAACATTGCT  191
+Subject_1  250  ACAGTCGTCGACCACCACCTCCAACCTAAATCTCTAGAAATGGCGGCGCTTAACATTGCT  191
+Subject_3  50   ACAGTCGTCGACCACCACCTCCAACCTAAATCTCTAGAAATGGCGGCG              3
+
+Query_1    299  GGCAAATCCTATGTCTCATAACAGTATATGGTGGGCACGAGACCGTGTCGACTTAAGGAT  358
+Subject_2  190  GGCAAATCCTATGTCTCATAACAGTATATGGTGGGCACGAGACCGTGTCGACTTAAGGAT  131
+Subject_1  190  GGCAAATCCAATGTCTCATAACAGTATATGGTGGGCACGAGACCGTGTCTACTTAAGGAT  131
+
+Query_1    359  AGCGGATTGCTCGGACAATACCCAACTGCTTTATCCTTCTACGTAAATCGTCTGAACAGA  418
+Subject_2  130  AGCGGATTGCTCGGACAATACCCAACTGCT                                101
+Subject_1  130  AGCGGATTGCTCGGACAATACCCAACTGC                                 102
+
+Query_1    419  TCGTGCCCACCATATACTGTTATGAGACATTGGATTTGCCAGCAATGTTAAGCGCCGCCA  478
+Subject_2  151  TCGTGCCCACCATATACTGTTATGAGACATAGGATTTGCCAGCAATGTTAAGCGCCGCCA  210
+Subject_1  151  TCGTGCCCACCATATACTGTTATGAGACATTGGATTTGCCAGCAATGTTAAGCGCCGCCA  210
+Subject_3  1                                                      AGCGCCGCCA  10
+
+Query_1    479  TTTCTAGAGATTTAGGTTGGAGGTGGTGGTACGCGACGACTGTGGTTAGTCGTGGCGCTG  538
+Subject_2  211  TTTCTAGAGAATTAGGTTGGAGGTGGTGGT---CGACGACTGTGGTTAGTCGTAGCGCTG  267
+Subject_1  211  TTTCTAGAGATTTAGGTTGGAGGTGGTGGT---CGACGACTGTGGTTAGTCGTGGCGCTG  267
+Subject_3  11   TTTCTAGAGATTTAGGTTGGAGGTGGTGGT---CGACGACTGTGGTTAGTCGTGGCGCTG  67
+
+Query_1    539  GCACCCAATTGGCGTTGTTCACTCCCTAAACGCGGAAACAGATCTCCTCACACCCCGTAC  598
+Subject_2  268  GCACCCAATTGGCGTTGTTCACTCCCTAAACGCAGAAACAGATCTCCTCACACCCCGTAC  327
+Subject_1  268  GCACCCAATTGGCGTTGTTCACTCCCTAAACGCGGAAACAGATCTCCTCACACCCCGTAC  327
+Subject_3  68   GCACCCAATTGGCGTTGTTCACTCCCTAAACGCGGAAACAGATCTCCTCACACCCCGTAC  127
+
+Query_1    599  CAA  601
+Subject_2  328  CAA  330
+Subject_1  328  CAA  330
+Subject_3  128  CAA  130
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 567796
+
+
+  Database: User specified sequence set.
+    Posted date:  Unknown
+  Number of letters in database: 1,000
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40
+</PRE>
+</BODY>
+</HTML>

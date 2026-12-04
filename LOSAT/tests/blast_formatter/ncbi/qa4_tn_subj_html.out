@@ -1,0 +1,82 @@
+<HTML>
+<HEAD><TITLE>BLAST Search Results</TITLE></HEAD>
+<BODY BGCOLOR="#FFFFFF" LINK="#0000FF" VLINK="#660099" ALINK="#660099">
+<PRE>
+
+<b>TBLASTN 2.17.0+</b>
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=9254694&dopt=Citation">Reference</a>:</b>
+Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer,
+Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997),
+"Gapped BLAST and PSI-BLAST: a new generation of protein database
+search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: User specified sequence set.
+           3 sequences; 1,000 total letters
+
+
+
+<b>Query=</b> tq1 tblastn query
+
+Length=200
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+s2 subject two                                                        <a href=#Subject_2>202</a>     8e-72
+s1 subject one                                                        <a href=#Subject_1>190</a>     3e-67
+s3 subject three                                                      <a href=#Subject_3>121</a>     5e-41
+
+
+
+Query_1    1    LMSFVIDHGSMRQSRDKTIVVKVRSWVLSEQSAILKWTRSRAHHILLWDIGFASNVKRRH  60
+Subject_2  32   LMSFVIDHGSMRQSRDKTIVVKVSSWVLSEQSAILKSTRSRAHHILL*DIGFASNVKRRH  211
+Subject_1  32   LMSFVIDHGSMRQSRDKTIVVKVRSWVLSEQSAILK*TRSRAHHILL*DIGFASNVKRRH  211
+Subject_3  3                                                             RRH  11
+
+Query_1    61   FWRFRLEVVVDDCGWSWRWHPIGVVHSLNAETDLLTPRTKALTHCLVAVSPRYGTTSTWT  120
+Subject_2  212  F*RIRLEVVVDDCG*S*RWHPIGVVHSLNAETDLLTPRTKIMT                   340
+Subject_2  400                                          ALTHCLVAVSPRYGTTST*T  341
+Subject_1  212  F*RFRLEVVVDDCG*SWRWHPIGVVHSLNAETDLLTPRTKIMT                   340
+Subject_1  400                                          ALTHCLGAVSPRYGTTST*T  341
+Subject_3  200                                          ALTHCLGAVSPRYGTTST*T  141
+Subject_3  12   F*RFRLEVVVDDCG*SWRWHPIGVVHSLNAETDLLTPRTKIMT                   140
+
+Query_1    121  GHDFGTGCEEICFCVWGVNNANWVPALRLTTVVDHHLQPNSLEMAALNIAGKSYVSWQYM  180
+Subject_2  340  GHDFGTGCEEICFCV*GVNNANWVPALRLTTVVDHHLQPNSLEMAALNIAGKSYVS*QYM  161
+Subject_1  340  GHDFGTGCEEICFRV*GVNNANWVPAPRLTTVVDHHLQPKSLEMAALNIAGKSNVS*QYM  161
+Subject_3  140  GHDFGTGCEEICFRV*GVNNANWVPAPRLTTVVDHHLQPKSLEMAA                3
+
+Query_1    181  VGTRPCRLKDSGLLGQYPTA  200
+Subject_2  160  VGTRPCRLKDSGLLGQYPTA  101
+Subject_1  160  VGTRPCLLKDSGLLGQYPTA  101
+
+
+Lambda      K        H
+   0.324    0.135    0.465 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 46728
+
+
+  Database: User specified sequence set.
+    Posted date:  Unknown
+  Number of letters in database: 1,000
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40
+</PRE>
+</BODY>
+</HTML>

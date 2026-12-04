@@ -118,6 +118,18 @@ impl<'a> V<'a> {
         }
     }
 
+    /// The variant of the CHOICE: its index in the schema (`M::at`) and value.
+    #[inline]
+    pub(crate) fn choice_index(self) -> (u16, V<'a>) {
+        match self.value {
+            Value::Choice(index, value) => {
+                let variant = &members(self.ty)[usize::from(*index)];
+                (*index, V::new(variant.ty, value))
+            }
+            other => not_in_table("a CHOICE", other),
+        }
+    }
+
     /// The elements of a SEQUENCE OF or SET OF that the reader keeps as values.
     pub(crate) fn items(self) -> impl Iterator<Item = V<'a>> + 'a {
         let element = match resolved(self.ty).kind {

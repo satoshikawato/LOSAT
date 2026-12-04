@@ -509,6 +509,12 @@ impl DeltaRun {
         main_database: Option<&database::BlastpDatabase>,
     ) -> Result<Vec<CddDomains>> {
         let side = self.side(&mut *diagnostics, archive)?;
+        // NCBI's process has one taxonomy database (`static CTaxDBFileInfo`): the domain
+        // database's lookups use `-db`'s, so its texts of opening come once (review 1 of line DBID
+        // item dlz, S2).
+        if let Some(main) = main_database {
+            side.database.share_taxdb_of(main);
+        }
         // LOSAT's refusal of a domain database of several volumes (NCBI 2.17.0 searches one,
         // probes `delta2`, `delta2_0` of PS13a's fix round 2a), where NCBI's domain search starts
         // reading them: after the open and the options' check (`open_side`), so NCBI's errors of

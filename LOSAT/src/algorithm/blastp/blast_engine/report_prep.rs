@@ -502,26 +502,10 @@ impl DomainRecords {
         call_reads: &mut crate::report::db_subject::CallReads,
     ) -> Self {
         let domain = Self { side, records };
-        for (query, hit_list) in hit_lists.iter().enumerate() {
-            let reported = hit_list.iter().flat_map(|hit_list| {
-                hit_list.hsplist_array[..hit_list.hsplist_count.min(hit_list.hsplist_array.len())]
-                    .iter()
-                    .filter_map(|hsp_list| hsp_list.hsps.first().map(|hsp| hsp.s_idx as usize))
-            });
-            let further = call_reads
-                .prefetched
-                .get(query)
-                .into_iter()
-                .flatten()
-                .copied();
-            let found: Vec<usize> = reported
-                .chain(further)
-                .filter(|&rank| domain.has(rank))
-                .collect();
-            call_reads
-                .found
-                .extend(found.into_iter().map(|rank| (query, rank)));
-        }
+        call_reads.found.extend(
+            database::ListedTitles::walked_subjects(hit_lists, &call_reads.prefetched)
+                .filter(|&(_, rank)| domain.has(rank)),
+        );
         call_reads
             .domain
             .extend(domain.records.iter().map(|&(rank, _)| rank));

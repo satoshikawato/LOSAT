@@ -9139,6 +9139,19 @@ impl TaxdbRun {
         std::sync::Arc::clone(self.lazy_taxdb(search_path))
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbtax.cpp:218-221
+    /// Takes the taxonomy database handle of `other` (opened through `search_path`) for this
+    /// run's: NCBI builds one `CTaxDBFileInfo` per process (`static`, at the first
+    /// `GetTaxNames`), which deltablast's domain database (`-rpsdb`) and `-db` share, so the texts
+    /// of opening come once, at the first lookup of either (probes `txall.bad_magic` and
+    /// `pt.bad_magic` of review 1 of line DBID item dlz, S2). A run that has asked for its own
+    /// handle already keeps it.
+    pub(crate) fn share_taxdb_of(&self, other: &TaxdbRun, search_path: &crate::seqdb::SearchPath) {
+        let _ = self
+            .lazy
+            .set(std::sync::Arc::clone(other.lazy_taxdb(search_path)));
+    }
+
     /// [`TaxdbRun::taxdb`], borrowed.
     fn lazy_taxdb(
         &self,
@@ -12075,10 +12088,15 @@ impl PrefetchSlots {
 }
 
 /// The Seq-align id `gnl|BL_ORD_ID|<OID>` of a database sequence without parsed Seq-ids.
-fn ordinal_seqid(db: &SeqDb, ordinal: u32) -> crate::seqid::ParsedSeqId {
+pub(crate) fn ordinal_seqid(db: &SeqDb, ordinal: u32) -> crate::seqid::ParsedSeqId {
+    bl_ord_id(db.oid(ordinal).get())
+}
+
+/// The Seq-id `gnl|BL_ORD_ID|n`.
+fn bl_ord_id(n: u32) -> crate::seqid::ParsedSeqId {
     crate::seqid::ParsedSeqId::General(crate::seqid::model::Dbtag {
         db: b"BL_ORD_ID".to_vec(),
-        tag: crate::seqid::model::ObjectId::Id(db.oid(ordinal).get() as i32),
+        tag: crate::seqid::model::ObjectId::Id(n as i32),
     })
 }
 
@@ -13783,7 +13801,7 @@ pub(crate) fn scope_bioseq(
 
 /// [`scope_bioseq`] of the sequence `other`, of the definition lines `set`, that the lookup of
 /// the Seq-align id of `subject` gives first: `None` where `x_GetOid` does not keep it.
-fn other_bioseq(
+pub(crate) fn other_bioseq(
     set: &crate::seqid::DeflineSet,
     other: u32,
     subject: &crate::report::db_subject::ParsedSubject,
@@ -13812,14 +13830,38 @@ fn loader_keeps(
     set: &crate::seqid::DeflineSet,
     subject: &crate::report::db_subject::ParsedSubject,
 ) -> bool {
-    let loader_id = subject.loader_id();
-    set.deflines
-        .iter()
-        .flat_map(|defline| &defline.ids)
-        .any(|id| {
-            crate::seqid::defline_set::compare(id, &loader_id)
-                == crate::seqid::defline_set::Sic::Yes
-        })
+    holds_loader_id(set.ids(), &subject.loader_id())
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:397-414
+/// `CBlastDbDataLoader::x_GetOid`'s test of the sequence, of the header `header`, that the lookup
+/// of a Seq-id gives: one of its ids (`GetSeqIDs`: every definition line's, or the
+/// `gnl|BL_ORD_ID|n` of each line of a sequence without parsed Seq-ids) compares equal to
+/// `loader_id`, the Seq-id of the handle that the loader is asked for
+/// (`ParsedSubject::loader_id`). Where none does, the loader serves nothing for the id and the
+/// scope asks its next loader (deltablast's domain loader before `-db`'s,
+/// `ListedTitles::domain_shown`). No local form of a content label counts here, unlike the line
+/// that `GetBioseq` then builds the Bioseq of (`DeflineSet::bioseq_defline`).
+pub(crate) fn loader_keeps_header(
+    header: &crate::seqdb::SequenceHeader,
+    loader_id: &crate::seqid::ParsedSeqId,
+) -> bool {
+    match header {
+        crate::seqdb::SequenceHeader::Parsed(set) => holds_loader_id(set.ids(), loader_id),
+        crate::seqdb::SequenceHeader::Ordinal(lines) => lines
+            .iter()
+            .any(|line| holds_loader_id(std::iter::once(&bl_ord_id(line.bl_ord_id)), loader_id)),
+    }
+}
+
+/// Whether one of `ids` compares equal to `loader_id` (`CSeq_id::Compare` gives `e_YES`).
+fn holds_loader_id<'a>(
+    mut ids: impl Iterator<Item = &'a crate::seqid::ParsedSeqId>,
+    loader_id: &crate::seqid::ParsedSeqId,
+) -> bool {
+    ids.any(|id| {
+        crate::seqid::defline_set::compare(id, loader_id) == crate::seqid::defline_set::Sic::Yes
+    })
 }
 
 /// Whether the batches of a `-db` search prefetch their reported subjects though the first format

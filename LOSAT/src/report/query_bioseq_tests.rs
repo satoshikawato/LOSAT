@@ -1161,8 +1161,8 @@ fn a_generated_id_is_refused_where_a_report_differs() {
         vec![FoundWriter::Table(Some(&ids)), FoundWriter::Annots]
     )
     .shows_shown());
-    // BLASTN's SAM writes the found query (line RG item X7-2b, `writes_found`); its pairwise
-    // report keeps the refusal.
+    // BLASTN's SAM writes the found query (line RG item X7-2b, `writes_found`), and so does its
+    // pairwise report (X7-3 slice b-3, `finds_of`).
     assert!(writers(
         Program::Blastn,
         vec![FoundWriter::Sam {
@@ -1170,7 +1170,7 @@ fn a_generated_id_is_refused_where_a_report_differs() {
         }]
     )
     .shows_shown());
-    assert!(!writers(Program::Blastn, vec![FoundWriter::Pairwise]).shows_shown());
+    assert!(writers(Program::Blastn, vec![FoundWriter::Pairwise]).shows_shown());
 }
 
 // Line RG item X7-3 (RG-XT's Q-XT2): the pairwise report (outfmt 0, with `-html` and `-show_gis`)
@@ -1261,7 +1261,9 @@ fn the_pairwise_report_writes_blastn_finds() {
         assert_eq!(blastn.finds_of(&writer), WrittenFinds::Refused);
         let run = pairwise(vec![FoundWriter::Pairwise, writer]);
         assert!(!run.shows_shown());
-        assert!(!run.describes_found());
+        // The pairwise writer's description lines still read the described titles; the other
+        // writer's description tables refuse them on their own (`refuse_display_id_of_a_query`).
+        assert!(run.describes_found());
     }
 
     let queries = [(believed("lcl|kcd8"), &b"q disp pos1"[..], 360)];

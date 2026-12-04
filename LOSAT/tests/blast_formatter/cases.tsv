@@ -2427,3 +2427,182 @@ e6_tx_subj_0	-archive in/e6_tx_subj.asn -outfmt 0
 e6_tx_subj_0p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/e6_tx_subj.asn -outfmt 0
 e6_tx_subj_1	-archive in/e6_tx_subj.asn -outfmt 1
 e6_tx_subj_3	-archive in/e6_tx_subj.asn -outfmt 3
+# Rows of item 5l (line RG item F3 PR 5l, agents 5L-2 to 5L-4 of ad-RG-F3-38, 2026-12-04): NCBI BLAST+ 2.17.0 on the local machine (the official release build, under unshare -rn), by remaining-gaps-20261112/F/f3/tmp/5l/tools/probe5l.py, each run twice with identical bytes: archives of -parse_deflines searches whose queries are a list of sequence locations (the loc_*, e6_* archives above) at -outfmt 5 and 13 to 18, and new archives of NCBI's own searches: in/l5_bn_m.asn (blastn -query in/l5_qm.fa, letters 101-160 of in/qgb.fa in lower case, -db in/db/s3gb -lcase_masking), in/l5_bp_m.asn (blastp -query in/l5_pm.faa, letters 11-20 of in/qbpgb.faa in lower case, -db in/db/bpgb -lcase_masking), in/l5_bn_q2.asn (blastn -query in/l5_q2.fa, AB000012.1 and AB000011.1 of in/s3gb.fa, -db in/db/s3gb), in/l5_dl.asn (deltablast -query in/qbpgb.faa -db in/db/bpgb -rpsdb ../db_search/delta/deltatest), in/l5_ps2.asn (psiblast -query in/qbpgb.faa -db in/db/bpgb -num_iterations 2); in/l5_lcl_w.asn is in/loc_lcl_c.asn with the location `whole local s1`, which no place holds. Rows *_17 and *_18 of a query location of a local id that no place holds are refused (NCBI BLAST+ follows a null pointer: CCoreException::eNullPtr, exit status 255).
+l5_bn_m_13	-archive in/l5_bn_m.asn -outfmt 13 -out @OUT@/o.json
+l5_bn_m_14	-archive in/l5_bn_m.asn -outfmt 14 -out @OUT@/o.xml
+l5_bn_m_15	-archive in/l5_bn_m.asn -outfmt 15
+l5_bn_m_16	-archive in/l5_bn_m.asn -outfmt 16
+l5_bn_m_17	-archive in/l5_bn_m.asn -outfmt 17
+l5_bn_m_18	-archive in/l5_bn_m.asn -outfmt 18
+l5_bn_m_5	-archive in/l5_bn_m.asn -outfmt 5
+l5_bn_q2_13	-archive in/l5_bn_q2.asn -outfmt 13 -out @OUT@/o.json
+l5_bn_q2_14	-archive in/l5_bn_q2.asn -outfmt 14 -out @OUT@/o.xml
+l5_bn_q2_15	-archive in/l5_bn_q2.asn -outfmt 15
+l5_bn_q2_16	-archive in/l5_bn_q2.asn -outfmt 16
+l5_bn_q2_17	-archive in/l5_bn_q2.asn -outfmt 17
+l5_bn_q2_18	-archive in/l5_bn_q2.asn -outfmt 18
+l5_bn_q2_5	-archive in/l5_bn_q2.asn -outfmt 5
+l5_bp_m_13	-archive in/l5_bp_m.asn -outfmt 13 -out @OUT@/o.json
+l5_bp_m_14	-archive in/l5_bp_m.asn -outfmt 14 -out @OUT@/o.xml
+l5_bp_m_15	-archive in/l5_bp_m.asn -outfmt 15
+l5_bp_m_16	-archive in/l5_bp_m.asn -outfmt 16
+l5_bp_m_18	-archive in/l5_bp_m.asn -outfmt 18
+l5_bp_m_5	-archive in/l5_bp_m.asn -outfmt 5
+l5_dl_13	-archive in/l5_dl.asn -outfmt 13 -out @OUT@/o.json
+l5_dl_14	-archive in/l5_dl.asn -outfmt 14 -out @OUT@/o.xml
+l5_dl_15	-archive in/l5_dl.asn -outfmt 15
+l5_dl_16	-archive in/l5_dl.asn -outfmt 16
+l5_dl_18	-archive in/l5_dl.asn -outfmt 18
+l5_dl_5	-archive in/l5_dl.asn -outfmt 5
+l5_e6_bp_ql_13	-archive in/e6_bp_ql.asn -outfmt 13 -out @OUT@/o.json
+l5_e6_bp_ql_14	-archive in/e6_bp_ql.asn -outfmt 14 -out @OUT@/o.xml
+l5_e6_bp_ql_15	-archive in/e6_bp_ql.asn -outfmt 15
+l5_e6_bp_ql_16	-archive in/e6_bp_ql.asn -outfmt 16
+l5_e6_bp_ql_18	-archive in/e6_bp_ql.asn -outfmt 18
+l5_e6_bp_ql_5	-archive in/e6_bp_ql.asn -outfmt 5
+l5_e6_minus_13	-archive in/e6_minus.asn -outfmt 13 -out @OUT@/o.json
+l5_e6_minus_14	-archive in/e6_minus.asn -outfmt 14 -out @OUT@/o.xml
+l5_e6_minus_15	-archive in/e6_minus.asn -outfmt 15
+l5_e6_minus_16	-archive in/e6_minus.asn -outfmt 16
+l5_e6_minus_17	-archive in/e6_minus.asn -outfmt 17
+l5_e6_minus_18	-archive in/e6_minus.asn -outfmt 18
+l5_e6_minus_5	-archive in/e6_minus.asn -outfmt 5
+l5_e6_minus_ql_13	-archive in/e6_minus_ql.asn -outfmt 13 -out @OUT@/o.json
+l5_e6_minus_ql_14	-archive in/e6_minus_ql.asn -outfmt 14 -out @OUT@/o.xml
+l5_e6_minus_ql_15	-archive in/e6_minus_ql.asn -outfmt 15
+l5_e6_minus_ql_16	-archive in/e6_minus_ql.asn -outfmt 16
+l5_e6_minus_ql_17	-archive in/e6_minus_ql.asn -outfmt 17
+l5_e6_minus_ql_18	-archive in/e6_minus_ql.asn -outfmt 18
+l5_e6_minus_ql_5	-archive in/e6_minus_ql.asn -outfmt 5
+l5_e6_oth_a_13	-archive in/e6_oth_a.asn -outfmt 13 -out @OUT@/o.json
+l5_e6_oth_a_14	-archive in/e6_oth_a.asn -outfmt 14 -out @OUT@/o.xml
+l5_e6_oth_a_15	-archive in/e6_oth_a.asn -outfmt 15
+l5_e6_oth_a_16	-archive in/e6_oth_a.asn -outfmt 16
+l5_e6_oth_a_17	-archive in/e6_oth_a.asn -outfmt 17
+l5_e6_oth_a_18	-archive in/e6_oth_a.asn -outfmt 18
+l5_e6_oth_a_5	-archive in/e6_oth_a.asn -outfmt 5
+l5_e6_oth_s_13	-archive in/e6_oth_s.asn -outfmt 13 -out @OUT@/o.json
+l5_e6_oth_s_14	-archive in/e6_oth_s.asn -outfmt 14 -out @OUT@/o.xml
+l5_e6_oth_s_15	-archive in/e6_oth_s.asn -outfmt 15
+l5_e6_oth_s_16	-archive in/e6_oth_s.asn -outfmt 16
+l5_e6_oth_s_17	-archive in/e6_oth_s.asn -outfmt 17
+l5_e6_oth_s_18	-archive in/e6_oth_s.asn -outfmt 18
+l5_e6_oth_s_5	-archive in/e6_oth_s.asn -outfmt 5
+l5_e6_rl9_a_13	-archive in/e6_rl9_a.asn -outfmt 13 -out @OUT@/o.json
+l5_e6_rl9_a_14	-archive in/e6_rl9_a.asn -outfmt 14 -out @OUT@/o.xml
+l5_e6_rl9_a_15	-archive in/e6_rl9_a.asn -outfmt 15
+l5_e6_rl9_a_16	-archive in/e6_rl9_a.asn -outfmt 16
+l5_e6_rl9_a_17	-archive in/e6_rl9_a.asn -outfmt 17
+l5_e6_rl9_a_18	-archive in/e6_rl9_a.asn -outfmt 18
+l5_e6_rl9_a_5	-archive in/e6_rl9_a.asn -outfmt 5
+l5_lcl_w_13	-archive in/l5_lcl_w.asn -outfmt 13 -out @OUT@/o.json
+l5_lcl_w_14	-archive in/l5_lcl_w.asn -outfmt 14 -out @OUT@/o.xml
+l5_lcl_w_15	-archive in/l5_lcl_w.asn -outfmt 15
+l5_lcl_w_16	-archive in/l5_lcl_w.asn -outfmt 16
+l5_lcl_w_17	-archive in/l5_lcl_w.asn -outfmt 17
+l5_lcl_w_18	-archive in/l5_lcl_w.asn -outfmt 18
+l5_lcl_w_5	-archive in/l5_lcl_w.asn -outfmt 5
+l5_loc_bn_13	-archive in/loc_bn.asn -outfmt 13 -out @OUT@/o.json
+l5_loc_bn_14	-archive in/loc_bn.asn -outfmt 14 -out @OUT@/o.xml
+l5_loc_bn_15	-archive in/loc_bn.asn -outfmt 15
+l5_loc_bn_16	-archive in/loc_bn.asn -outfmt 16
+l5_loc_bn_17	-archive in/loc_bn.asn -outfmt 17
+l5_loc_bn_18	-archive in/loc_bn.asn -outfmt 18
+l5_loc_bn_5	-archive in/loc_bn.asn -outfmt 5
+l5_loc_bp_13	-archive in/loc_bp.asn -outfmt 13 -out @OUT@/o.json
+l5_loc_bp_14	-archive in/loc_bp.asn -outfmt 14 -out @OUT@/o.xml
+l5_loc_bp_15	-archive in/loc_bp.asn -outfmt 15
+l5_loc_bp_16	-archive in/loc_bp.asn -outfmt 16
+l5_loc_bp_18	-archive in/loc_bp.asn -outfmt 18
+l5_loc_bp_5	-archive in/loc_bp.asn -outfmt 5
+l5_loc_db_dup_gb_13	-archive in/loc_db_dup_gb.asn -outfmt 13 -out @OUT@/o.json
+l5_loc_db_dup_gb_14	-archive in/loc_db_dup_gb.asn -outfmt 14 -out @OUT@/o.xml
+l5_loc_db_dup_gb_15	-archive in/loc_db_dup_gb.asn -outfmt 15
+l5_loc_db_dup_gb_16	-archive in/loc_db_dup_gb.asn -outfmt 16
+l5_loc_db_dup_gb_17	-archive in/loc_db_dup_gb.asn -outfmt 17
+l5_loc_db_dup_gb_18	-archive in/loc_db_dup_gb.asn -outfmt 18
+l5_loc_db_dup_gb_5	-archive in/loc_db_dup_gb.asn -outfmt 5
+l5_loc_db_lcl_13	-archive in/loc_db_lcl.asn -outfmt 13 -out @OUT@/o.json
+l5_loc_db_lcl_14	-archive in/loc_db_lcl.asn -outfmt 14 -out @OUT@/o.xml
+l5_loc_db_lcl_15	-archive in/loc_db_lcl.asn -outfmt 15
+l5_loc_db_lcl_16	-archive in/loc_db_lcl.asn -outfmt 16
+l5_loc_db_lcl_17	-archive in/loc_db_lcl.asn -outfmt 17
+l5_loc_db_lcl_18	-archive in/loc_db_lcl.asn -outfmt 18
+l5_loc_db_lcl_5	-archive in/loc_db_lcl.asn -outfmt 5
+l5_loc_db_two_13	-archive in/loc_db_two.asn -outfmt 13 -out @OUT@/o.json
+l5_loc_db_two_14	-archive in/loc_db_two.asn -outfmt 14 -out @OUT@/o.xml
+l5_loc_db_two_15	-archive in/loc_db_two.asn -outfmt 15
+l5_loc_db_two_16	-archive in/loc_db_two.asn -outfmt 16
+l5_loc_db_two_17	-archive in/loc_db_two.asn -outfmt 17
+l5_loc_db_two_18	-archive in/loc_db_two.asn -outfmt 18
+l5_loc_db_two_5	-archive in/loc_db_two.asn -outfmt 5
+l5_loc_db_tx_13	-archive in/loc_db_tx.asn -outfmt 13 -out @OUT@/o.json
+l5_loc_db_tx_14	-archive in/loc_db_tx.asn -outfmt 14 -out @OUT@/o.xml
+l5_loc_db_tx_15	-archive in/loc_db_tx.asn -outfmt 15
+l5_loc_db_tx_16	-archive in/loc_db_tx.asn -outfmt 16
+l5_loc_db_tx_17	-archive in/loc_db_tx.asn -outfmt 17
+l5_loc_db_tx_18	-archive in/loc_db_tx.asn -outfmt 18
+l5_loc_db_tx_5	-archive in/loc_db_tx.asn -outfmt 5
+l5_loc_lcl_c_13	-archive in/loc_lcl_c.asn -outfmt 13 -out @OUT@/o.json
+l5_loc_lcl_c_14	-archive in/loc_lcl_c.asn -outfmt 14 -out @OUT@/o.xml
+l5_loc_lcl_c_15	-archive in/loc_lcl_c.asn -outfmt 15
+l5_loc_lcl_c_16	-archive in/loc_lcl_c.asn -outfmt 16
+l5_loc_lcl_c_17	-archive in/loc_lcl_c.asn -outfmt 17
+l5_loc_lcl_c_18	-archive in/loc_lcl_c.asn -outfmt 18
+l5_loc_lcl_c_5	-archive in/loc_lcl_c.asn -outfmt 5
+l5_loc_md_13	-archive in/loc_md.asn -outfmt 13 -out @OUT@/o.json
+l5_loc_md_14	-archive in/loc_md.asn -outfmt 14 -out @OUT@/o.xml
+l5_loc_md_15	-archive in/loc_md.asn -outfmt 15
+l5_loc_md_16	-archive in/loc_md.asn -outfmt 16
+l5_loc_md_17	-archive in/loc_md.asn -outfmt 17
+l5_loc_md_18	-archive in/loc_md.asn -outfmt 18
+l5_loc_md_5	-archive in/loc_md.asn -outfmt 5
+l5_loc_ps1_13	-archive in/loc_ps1.asn -outfmt 13 -out @OUT@/o.json
+l5_loc_ps1_14	-archive in/loc_ps1.asn -outfmt 14 -out @OUT@/o.xml
+l5_loc_ps1_15	-archive in/loc_ps1.asn -outfmt 15
+l5_loc_ps1_16	-archive in/loc_ps1.asn -outfmt 16
+l5_loc_ps1_18	-archive in/loc_ps1.asn -outfmt 18
+l5_loc_ps1_5	-archive in/loc_ps1.asn -outfmt 5
+l5_loc_ps1_lcl_c_13	-archive in/loc_ps1_lcl_c.asn -outfmt 13 -out @OUT@/o.json
+l5_loc_ps1_lcl_c_14	-archive in/loc_ps1_lcl_c.asn -outfmt 14 -out @OUT@/o.xml
+l5_loc_ps1_lcl_c_15	-archive in/loc_ps1_lcl_c.asn -outfmt 15
+l5_loc_ps1_lcl_c_16	-archive in/loc_ps1_lcl_c.asn -outfmt 16
+l5_loc_ps1_lcl_c_18	-archive in/loc_ps1_lcl_c.asn -outfmt 18
+l5_loc_ps1_lcl_c_5	-archive in/loc_ps1_lcl_c.asn -outfmt 5
+l5_loc_qloc_13	-archive in/loc_qloc.asn -outfmt 13 -out @OUT@/o.json
+l5_loc_qloc_14	-archive in/loc_qloc.asn -outfmt 14 -out @OUT@/o.xml
+l5_loc_qloc_15	-archive in/loc_qloc.asn -outfmt 15
+l5_loc_qloc_16	-archive in/loc_qloc.asn -outfmt 16
+l5_loc_qloc_17	-archive in/loc_qloc.asn -outfmt 17
+l5_loc_qloc_18	-archive in/loc_qloc.asn -outfmt 18
+l5_loc_qloc_5	-archive in/loc_qloc.asn -outfmt 5
+l5_loc_qloc_subj_13	-archive in/loc_qloc_subj.asn -outfmt 13 -out @OUT@/o.json
+l5_loc_qloc_subj_14	-archive in/loc_qloc_subj.asn -outfmt 14 -out @OUT@/o.xml
+l5_loc_qloc_subj_15	-archive in/loc_qloc_subj.asn -outfmt 15
+l5_loc_qloc_subj_16	-archive in/loc_qloc_subj.asn -outfmt 16
+l5_loc_qloc_subj_17	-archive in/loc_qloc_subj.asn -outfmt 17
+l5_loc_qloc_subj_18	-archive in/loc_qloc_subj.asn -outfmt 18
+l5_loc_qloc_subj_5	-archive in/loc_qloc_subj.asn -outfmt 5
+l5_loc_subj_13	-archive in/loc_subj.asn -outfmt 13 -out @OUT@/o.json
+l5_loc_subj_14	-archive in/loc_subj.asn -outfmt 14 -out @OUT@/o.xml
+l5_loc_subj_15	-archive in/loc_subj.asn -outfmt 15
+l5_loc_subj_16	-archive in/loc_subj.asn -outfmt 16
+l5_loc_subj_17	-archive in/loc_subj.asn -outfmt 17
+l5_loc_subj_18	-archive in/loc_subj.asn -outfmt 18
+l5_loc_subj_5	-archive in/loc_subj.asn -outfmt 5
+l5_loc_subjl_dup_s1_13	-archive in/loc_subjl_dup_s1.asn -outfmt 13 -out @OUT@/o.json
+l5_loc_subjl_dup_s1_14	-archive in/loc_subjl_dup_s1.asn -outfmt 14 -out @OUT@/o.xml
+l5_loc_subjl_dup_s1_15	-archive in/loc_subjl_dup_s1.asn -outfmt 15
+l5_loc_subjl_dup_s1_16	-archive in/loc_subjl_dup_s1.asn -outfmt 16
+l5_loc_subjl_dup_s1_17	-archive in/loc_subjl_dup_s1.asn -outfmt 17
+l5_loc_subjl_dup_s1_18	-archive in/loc_subjl_dup_s1.asn -outfmt 18
+l5_loc_subjl_dup_s1_5	-archive in/loc_subjl_dup_s1.asn -outfmt 5
+l5_loc_subjl_lcl_c_13	-archive in/loc_subjl_lcl_c.asn -outfmt 13 -out @OUT@/o.json
+l5_loc_subjl_lcl_c_14	-archive in/loc_subjl_lcl_c.asn -outfmt 14 -out @OUT@/o.xml
+l5_loc_subjl_lcl_c_15	-archive in/loc_subjl_lcl_c.asn -outfmt 15
+l5_loc_subjl_lcl_c_16	-archive in/loc_subjl_lcl_c.asn -outfmt 16
+l5_loc_subjl_lcl_c_17	-archive in/loc_subjl_lcl_c.asn -outfmt 17
+l5_loc_subjl_lcl_c_18	-archive in/loc_subjl_lcl_c.asn -outfmt 18
+l5_loc_subjl_lcl_c_5	-archive in/loc_subjl_lcl_c.asn -outfmt 5
+l5_ps2_18	-archive in/l5_ps2.asn -outfmt 18
+l5_ps2_5	-archive in/l5_ps2.asn -outfmt 5

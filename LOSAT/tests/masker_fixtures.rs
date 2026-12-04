@@ -726,7 +726,7 @@ struct RefusedRow {
 }
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 69] = [
+const REFUSED_ROWS: [RefusedRow; 78] = [
     // A Seq-id of the archive's alignments that the database lacks (a subject's, or a row's
     // query): NCBI asks its servers, which fails here (`unshare -rn`) with posts; its exit status
     // is the row's.
@@ -997,6 +997,80 @@ const REFUSED_ROWS: [RefusedRow; 69] = [
         ncbi_status: 255,
         ncbi_err: "InsertSubjectScores",
         losat_err: "qcovs and qcovus of a query location of a local id",
+    },
+    // The same local id in SAM (17) and the organism report (18): NCBI follows the null Bioseq
+    // handle of the query (rows of item 5l).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "l5_e6_rl9_a_17",
+        kind: "Undecided",
+        ncbi_status: 255,
+        ncbi_err: "eNullPtr",
+        losat_err: "a query location of a local id that neither the database nor the subjects hold",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "l5_e6_rl9_a_18",
+        kind: "Undecided",
+        ncbi_status: 255,
+        ncbi_err: "eNullPtr",
+        losat_err: "a query location of a local id that neither the database nor the subjects hold",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "l5_lcl_w_17",
+        kind: "Undecided",
+        ncbi_status: 255,
+        ncbi_err: "eNullPtr",
+        losat_err: "a query location of a local id that neither the database nor the subjects hold",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "l5_lcl_w_18",
+        kind: "Undecided",
+        ncbi_status: 255,
+        ncbi_err: "eNullPtr",
+        losat_err: "a query location of a local id that neither the database nor the subjects hold",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "l5_loc_lcl_c_17",
+        kind: "Undecided",
+        ncbi_status: 255,
+        ncbi_err: "eNullPtr",
+        losat_err: "a query location of a local id that neither the database nor the subjects hold",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "l5_loc_lcl_c_18",
+        kind: "Undecided",
+        ncbi_status: 255,
+        ncbi_err: "eNullPtr",
+        losat_err: "a query location of a local id that neither the database nor the subjects hold",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "l5_loc_ps1_lcl_c_18",
+        kind: "Undecided",
+        ncbi_status: 255,
+        ncbi_err: "eNullPtr",
+        losat_err: "a query location of a local id that neither the database nor the subjects hold",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "l5_loc_subjl_lcl_c_17",
+        kind: "Undecided",
+        ncbi_status: 255,
+        ncbi_err: "eNullPtr",
+        losat_err: "a query location of a local id that neither the database nor the subjects hold",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "l5_loc_subjl_lcl_c_18",
+        kind: "Undecided",
+        ncbi_status: 255,
+        ncbi_err: "eNullPtr",
+        losat_err: "a query location of a local id that neither the database nor the subjects hold",
     },
     RefusedRow {
         program: "blast_formatter",

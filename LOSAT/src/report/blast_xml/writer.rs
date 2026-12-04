@@ -1122,10 +1122,11 @@ impl HspWrite for Xml5Hsps<'_, '_> {
     }
 
     fn hsp(&mut self, hsp: &XmlHsp<'_>) -> Result<()> {
-        if self.thrown {
-            return self.caught_hsp(hsp);
-        }
         self.hsps += 1;
+        if self.thrown {
+            write_caught_hsp(&mut *self.hit, self.hsps, hsp, false);
+            return Ok(());
+        }
         let run = self.run;
         let scratch = &mut *self.scratch;
         let counts = count_hsp(

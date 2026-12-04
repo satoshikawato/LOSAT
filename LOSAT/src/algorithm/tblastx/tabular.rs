@@ -55,6 +55,16 @@ const ROW_FIELDS: [TabularField; 8] = [
     TabularField::PercentIdentical,
 ];
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-908,970-986
+/// Whether the custom tabular report of `fields` reads the alignment's two rows
+/// (`GetWholeAlnSeqString`): a field of `ROW_FIELDS`. Each of them but `nident` opens the block
+/// that reads them; `nident` alone opens it where the Seq-align's identities are above 0
+/// (`write_tblastx_tabular`), which this predicate counts as read: the rows of a found query's
+/// Bioseq can throw (`report::query_bioseq::tblastx_rows_throw`).
+pub(crate) fn reads_rows(fields: &[TabularField]) -> bool {
+    fields.iter().any(|field| ROW_FIELDS.contains(field))
+}
+
 /// Whether the custom tabular report of `fields` reads the letters of the subjects: a field of
 /// `ROW_FIELDS` or of `COUNTS_BLOCK` (`write_tblastx_tabular`). Its other fields read the HSP,
 /// the titles and the lengths only.
@@ -255,7 +265,7 @@ pub(super) fn write_tblastx_tabular(
     for (hsp_index, hsp) in hits.iter().enumerate() {
         by_query[hsp.hit.q_idx as usize].push(hsp_index);
     }
-    let reads_rows = spec.fields.iter().any(|field| ROW_FIELDS.contains(field));
+    let reads_rows = reads_rows(&spec.fields);
     let counts_block = spec.fields.iter().any(|field| COUNTS_BLOCK.contains(field));
     // Which rows read their subject (`TabularSpec::subject_fetch`).
     let fetch = spec.subject_fetch(crate::blastinput::app::Program::Tblastx);
@@ -453,16 +463,30 @@ pub(super) fn write_tblastx_tabular(
                         warnings.sink.flush()?;
                     }
                 }
+                // The rows of a sequence whose Bioseq the scope finds as a query read that query's
+                // letters (line RG item X7-2b, `TabularSubjects::seen_at`).
+                let found = subjects.seen_at(q_idx, hit.s_idx as usize);
                 if rows_read {
-                    run.subject_letters.rows_into(
-                        hsp,
-                        query_letters,
-                        &query_code,
-                        &db_code,
-                        &mut window,
-                        &mut qrow,
-                        &mut srow,
-                    );
+                    match found {
+                        Some(found) => super::report::found_rows_into(
+                            hsp,
+                            query_letters,
+                            found.letters(),
+                            &query_code,
+                            &db_code,
+                            &mut qrow,
+                            &mut srow,
+                        ),
+                        None => run.subject_letters.rows_into(
+                            hsp,
+                            query_letters,
+                            &query_code,
+                            &db_code,
+                            &mut window,
+                            &mut qrow,
+                            &mut srow,
+                        ),
+                    }
                 }
                 let (q_low, q_high) = (hit.q_start.min(hit.q_end), hit.q_start.max(hit.q_end));
                 let (s_low, s_high) = (hit.s_start.min(hit.s_end), hit.s_start.max(hit.s_end));
@@ -477,7 +501,7 @@ pub(super) fn write_tblastx_tabular(
                     i32::try_from(q_high)?,
                     i32::try_from(query_record_length)?,
                 );
-                let s_frame = match subjects.seen_at(q_idx, hit.s_idx as usize) {
+                let s_frame = match found {
                     Some(bioseq) => crate::report::query_bioseq::ncbi_frame(
                         hsp.subject_frame > 0,
                         i32::try_from(hit.s_start)?,

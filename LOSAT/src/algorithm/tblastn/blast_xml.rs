@@ -388,7 +388,11 @@ pub(super) fn prepare(
         all_masks: xml2,
         xml2: xml2_run,
         taxa_notes: taxa.notes,
-        query_bioseq: pssm.and_then(|psi| psi.bioseq_letters.clone()),
+        query_bioseq: pssm.and_then(|psi| {
+            psi.bioseq_letters
+                .as_ref()
+                .map(crate::algorithm::pssm_search::BioseqLetters::shared)
+        }),
         query_other_coding: pssm.and_then(|psi| psi.query_other_coding),
     })
 }

@@ -19,7 +19,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 
 use super::hsp::{blastn_hsp_count, BlastnHitList, BlastnHsp};
-use super::pairwise::xml_rows_into;
+use super::pairwise::{found_rows_into, xml_rows_into};
 use super::x_subject_store::SubjectLetters;
 use crate::algorithm::common::tabular::TabularSubjects;
 use crate::api::local_blast::{FormatProbe, HspIndex};
@@ -380,15 +380,26 @@ pub(crate) fn write_blastn_tabular(
                         ));
                     }
                 }
-                // A row whose subject's load throws prints none of its letters.
+                // A row whose subject's load throws prints none of its letters. The row of a
+                // sequence whose Bioseq the scope finds as a query shows that query's letters
+                // (line RG item X7-2b, `TabularSubjects::seen_at`).
                 if needs.rows && !subject.throws() {
-                    xml_rows_into(
-                        hsp,
-                        tab.query_records,
-                        tab.letters,
-                        &mut query_row,
-                        &mut subject_row,
-                    )
+                    match tab.subjects.seen_at(q_idx, s_idx) {
+                        Some(found) => found_rows_into(
+                            hsp,
+                            tab.query_records,
+                            found.letters(),
+                            &mut query_row,
+                            &mut subject_row,
+                        ),
+                        None => xml_rows_into(
+                            hsp,
+                            tab.query_records,
+                            tab.letters,
+                            &mut query_row,
+                            &mut subject_row,
+                        ),
+                    }
                     .context("BLASTN tabular rows of a final HSP")?;
                 }
                 let span = hsp.internal_q_end_0 - hsp.internal_q_offset_0;

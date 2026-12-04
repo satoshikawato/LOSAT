@@ -643,16 +643,20 @@ pub(super) fn found_writers(
             _ => FoundWriter::Structured,
         }],
         search_reads: crate::report::query_bioseq::SearchReads::None,
+        // RPSTBLASTN keeps LOSAT's refusal of a find by an own or weak id.
+        finds: if options.rpstblastn.is_some() {
+            crate::report::query_bioseq::WrittenFinds::GeneratedOnly
+        } else {
+            crate::report::query_bioseq::WrittenFinds::All
+        },
     }
 }
 
 /// Whether the reports of `options` show NCBI's bytes for a reported sequence that the scope finds
 /// as a query of its batch by its `-parse_deflines` id (`report::query_bioseq`,
-/// `FoundWriters::shows_shown`), without `-query_loc`. RPSTBLASTN keeps LOSAT's refusal.
+/// `FoundWriters::shows_shown`, which keeps RPSTBLASTN's refusal), without `-query_loc`.
 pub(super) fn shows_query_bioseqs(options: &ResolvedOptions) -> bool {
-    options.rpstblastn.is_none()
-        && options.query_range.is_none()
-        && found_writers(options).shows_shown()
+    options.query_range.is_none() && found_writers(options).shows_shown()
 }
 
 /// The number of HSPs that the reports of `batches` show (`has_seqalign`).

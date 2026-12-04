@@ -1755,9 +1755,9 @@ impl FoundCheck<'_, '_> {
         }
         // The batch's searched queries (`range`), the scope's span.
         let record = |query: usize| {
-            crate::report::query_bioseq::QueryRecordRef::of(
+            Some(crate::report::query_bioseq::QueryRecordRef::of(
                 queries.get(query).filter(|_| query < range.end)?,
-            )
+            ))
         };
         let formats = super::stage_e_report::found_formats(
             self.formats.all.iter().map(|format| format.outfmt),

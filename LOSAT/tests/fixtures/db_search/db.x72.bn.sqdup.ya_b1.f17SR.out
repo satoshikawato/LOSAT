@@ -1,0 +1,6 @@
+@HD	VN:1.2	GO:query
+@SQ	SN:KCW91005.1	LN:300
+@PG	ID:0	VN:2.17.0+	CL:/home/kawato/tools/ncbi-blast-oracle/ncbi-blast-2.17.0+/bin/blastn -db tests/db_search/x72sq/ydb -query tests/db_search/x72sq/ya.fna -parse_deflines -outfmt 17 SR -num_threads 1 	PN:blastn
+q1	0	KCW91005.1	1	255	300M	*	0	0	*	*	AS:i:300	EV:f:1.82578e-162	NM:i:0	PI:f:100.00	BS:f:555.115
+KCW91005.1	0	KCW91005.1	1	255	280M	*	0	0	*	*	AS:i:280	EV:f:2.22967e-151	NM:i:0	PI:f:100.00	BS:f:518.182
+KCW91005.1	0	KCW91005.1	1	255	260M	*	0	0	*	*	AS:i:260	EV:f:2.70787e-140	NM:i:0	PI:f:100.00	BS:f:481.249

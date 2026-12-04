@@ -1686,6 +1686,69 @@ fn a_refused_run_checks_the_hits_handed_on_where_it_makes_their_report() {
     assert_eq!(loads.held_out(), &[HeldKey::Carried(0), HeldKey::Key(2)]);
 }
 
+// PS15b-5 (fix 2): the call that hands a held report on writes the record that the `Hit`'s own
+// lookup gives then (`HitLoads::hand_held_on`, `HeldHit::written`): psiblast's second round of
+// `-db "hpP pP"`, whose `Hit` of `ref|NP_100001.1|` in pP gives hpP's `gi|5009|ref|NP_100001.1|`
+// loaded before it. Where a later call makes the report, a load that gives that holder by the
+// same line writes the same bytes (only its taxonomy texts are checked); another holder or line,
+// or the subject itself, does not.
+#[test]
+fn a_hit_handed_on_is_checked_against_the_record_that_its_call_wrote() {
+    let h = DbSequence::of_unrestricted(0);
+    let x = sequence(vec![gb("XX000001", 1)], 2);
+    let hit = |written: Option<(DbSequence, usize)>| HeldHit {
+        subject: Some(std::sync::Arc::new(x.clone())),
+        ordinal: 2,
+        written,
+    };
+    let at_h = shown_at(0, ShownBy::Holder, 1);
+    // The holder whose record the call wrote, by the same line.
+    assert_eq!(
+        hit(Some((h, 1))).check_load(at_h, false),
+        HeldHitCheck::Texts
+    );
+    // Another line or holder, one that LOSAT does not know, or none written: refused as before.
+    for written in [
+        Some((h, 0)),
+        Some((DbSequence::of_unrestricted(1), 1)),
+        None,
+    ] {
+        assert_eq!(hit(written).check_load(at_h, false), HeldHitCheck::Fetched);
+    }
+    assert_eq!(
+        hit(Some((h, 1))).check_load(shown(Some(0), ShownBy::Order), false),
+        HeldHitCheck::Fetched
+    );
+    let refused = HitLoad::Refused(ThrowRefusal::Mixed);
+    assert_eq!(hit(None).check_load(refused, false), HeldHitCheck::Fetched);
+    // The subject itself, where the call wrote the holder's record; or as the call wrote it.
+    assert_eq!(
+        hit(Some((h, 1))).check_load(HitLoad::Loaded, false),
+        HeldHitCheck::Written(h)
+    );
+    assert_eq!(
+        hit(None).check_load(HitLoad::Loaded, false),
+        HeldHitCheck::Nothing
+    );
+    // A later `Hit` of the report throws: no record is written; another sequence's blob is
+    // checked for its texts.
+    assert_eq!(
+        hit(Some((h, 1))).check_load(HitLoad::Loaded, true),
+        HeldHitCheck::Nothing
+    );
+    assert_eq!(hit(None).check_load(at_h, true), HeldHitCheck::Texts);
+    assert_eq!(
+        hit(Some((h, 1))).check_load(refused, true),
+        HeldHitCheck::Texts
+    );
+    // A `Hit` without parsed Seq-ids: every load finds it as itself.
+    let unparsed = HeldHit {
+        subject: None,
+        ..hit(Some((h, 1)))
+    };
+    assert_eq!(unparsed.check_load(at_h, false), HeldHitCheck::Nothing);
+}
+
 // Review 3 of line DBID pfoff-3, N2: a call of the library writes several formats with one
 // result, though `api::run` makes one search for each hit list size (`search_groups`): its
 // refusal of a subject whose lookup throws is the call's, over every format of the call

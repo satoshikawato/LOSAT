@@ -8602,6 +8602,50 @@ pub struct HeldHit {
     pub written: Option<(DbSequence, usize)>,
 }
 
+/// What LOSAT checks of a [`HeldHit`] whose load gave `load` where a later call made its report
+/// ([`HeldHit::check_load`]; `BlastpDatabase::check_held_in` checks it).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeldHitCheck {
+    /// Nothing: the load gives the record that the call of the report wrote (the subject's own,
+    /// checked in that call), or a later `Hit` of the report throws and the load finds the
+    /// subject.
+    Nothing,
+    /// The texts of the load, another sequence's blob, whose taxonomy texts can differ from the
+    /// subject's (`shared::check_prefetched_parsed`): the record that the call of the report wrote
+    /// is that sequence's (`HeldHit::written`), or a later `Hit` of the report throws (no record
+    /// of the report is written).
+    Texts,
+    /// The load as a call's own `Hit`s' (`ParsedSubject::fetched`): it gives another sequence than
+    /// the one whose record the call of the report wrote, or is refused.
+    Fetched,
+    /// LOSAT's refusal ([`ParsedSubject::held_written_reason`]): the load finds the subject, where
+    /// the call of the report wrote the record of this holder.
+    Written(DbSequence),
+}
+
+impl HeldHit {
+    /// What LOSAT checks of the `Hit`'s load `load` where a later call made its report, after
+    /// which a later `Hit` of the report threw or not (`report_fails`).
+    pub fn check_load(&self, load: HitLoad, report_fails: bool) -> HeldHitCheck {
+        if self.subject.is_none() {
+            return HeldHitCheck::Nothing;
+        }
+        match load {
+            HitLoad::Shown(_) | HitLoad::Refused(_) if report_fails => HeldHitCheck::Texts,
+            _ if report_fails => HeldHitCheck::Nothing,
+            HitLoad::Shown(shown)
+                if shown.written().is_some() && shown.written() == self.written =>
+            {
+                HeldHitCheck::Texts
+            }
+            HitLoad::Shown(_) | HitLoad::Refused(_) => HeldHitCheck::Fetched,
+            _ => self.written.map_or(HeldHitCheck::Nothing, |(holder, _)| {
+                HeldHitCheck::Written(holder)
+            }),
+        }
+    }
+}
+
 /// What a call of a run whose reports are written by several calls (psiblast's rounds and
 /// queries) hands to the next call's walk, or to the rounds' epilog: the `Hit`s of the report
 /// held at its end ([`HitLoads::held_out`], as [`HeldHit`]s) and the run's answer for a subject

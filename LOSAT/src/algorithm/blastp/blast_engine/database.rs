@@ -267,24 +267,24 @@ impl BlastpDatabase {
     /// LOSAT's refusal of a `Hit` of the held report that the calls before handed on (`held_in`,
     /// `CallReads::held_in`) whose load where this call made the report (`loads`,
     /// `HitLoads::made`) does not give the record that the call of its report wrote for it
-    /// (`HeldHit::written`), or is refused (`HitLoad::Refused`). Where the report is written, the
-    /// load gives the record of its `Hit`: another sequence's (`HitLoad::Shown`) is the holder
-    /// whose record that call wrote (`ShownInstead::written`; that call checked the holder's
-    /// record, `ListedTitles::check_parsed_reports`), else it is refused as a call's own `Hit`s
-    /// are (`ParsedSubject::fetched`; the XML2 and JSON `Hit`s show the taxonomy); one that
-    /// finds the subject (checked in the call of its report) where that call wrote a holder's
-    /// record is refused (`ParsedSubject::held_written_reason`). Where a later `Hit` of the
-    /// report throws, the report fails and no record of it is written. In both, the load of
-    /// another sequence is its blob, whose taxonomy texts can differ from the subject's
-    /// (`shared::check_prefetched_parsed`, as a batch's prefetch's load of such a subject;
-    /// `HeldArrival` writes the subject's texts). The `Hit`s after the one that throws load
-    /// nothing.
+    /// (`HeldHit::written`), or is refused (`HitLoad::Refused`), as `HeldHit::check_load` tells.
+    /// Where the report is written, the load gives the record of its `Hit`: another sequence's
+    /// (`HitLoad::Shown`) is the holder whose record that call wrote (`ShownInstead::written`;
+    /// that call checked the holder's record, `ListedTitles::check_parsed_reports`), else it is
+    /// refused as a call's own `Hit`s are (`ParsedSubject::fetched`; the XML2 and JSON `Hit`s
+    /// show the taxonomy); one that finds the subject (checked in the call of its report) where
+    /// that call wrote a holder's record is refused (`ParsedSubject::held_written_reason`). Where
+    /// a later `Hit` of the report throws, the report fails and no record of it is written. In
+    /// both, the load of another sequence is its blob, whose taxonomy texts can differ from the
+    /// subject's (`shared::check_prefetched_parsed`, as a batch's prefetch's load of such a
+    /// subject; `HeldArrival` writes the subject's texts). The `Hit`s after the one that throws
+    /// load nothing.
     pub(super) fn check_held_in(
         &self,
         held_in: &[crate::report::db_subject::HeldHit],
         loads: &HitLoads,
     ) -> Result<()> {
-        use crate::report::db_subject::HitLoad;
+        use crate::report::db_subject::HeldHitCheck;
         for made in loads.made() {
             let loaded = &made.hits[..made.thrown.unwrap_or(made.hits.len())];
             for &key in loaded {
@@ -299,37 +299,22 @@ impl BlastpDatabase {
                 let refused = |reason: &str| {
                     shared::parsed_refusal(self.oid_map().oid(hit.ordinal), reason, self.program)
                 };
-                // Whether the load is checked as another sequence's blob.
-                let other = match load {
-                    HitLoad::Shown(_) | HitLoad::Refused(_) if made.thrown.is_some() => true,
-                    _ if made.thrown.is_some() => false,
-                    HitLoad::Shown(shown)
-                        if shown
-                            .written()
-                            .is_some_and(|holder| hit.written == Some(holder)) =>
-                    {
-                        true
-                    }
-                    HitLoad::Shown(_) | HitLoad::Refused(_) => {
-                        subject.fetched(true, load).map_err(|reason| refused(&reason))?;
-                        false
-                    }
-                    _ => match hit.written {
-                        Some((holder, _)) => {
-                            return Err(refused(&subject.held_written_reason(holder)));
-                        }
-                        None => false,
-                    },
-                };
-                if other {
-                    shared::check_prefetched_parsed(
+                match hit.check_load(load, made.thrown.is_some()) {
+                    HeldHitCheck::Nothing => {}
+                    HeldHitCheck::Texts => shared::check_prefetched_parsed(
                         &self.db,
                         subject,
                         load,
                         (hit.ordinal, shared::PrefetchLookups::unknown(&self.taxdb)),
                         false,
                         self.program,
-                    )?;
+                    )?,
+                    HeldHitCheck::Fetched => subject
+                        .fetched(true, load)
+                        .map_err(|reason| refused(&reason))?,
+                    HeldHitCheck::Written(holder) => {
+                        return Err(refused(&subject.held_written_reason(holder)));
+                    }
                 }
             }
         }

@@ -744,9 +744,9 @@ pub(super) fn prefetch_reported_subjects(
     // The subject of a held report's `Hit`: one of the call's (its rank), or one that the calls
     // before handed on (its place in `held_in`).
     let held_hit = |key: &crate::report::db_subject::HeldKey| match *key {
-        crate::report::db_subject::HeldKey::Key(rank) => {
-            listed_titles.as_ref().map(|titles| titles.held_hit(rank, &hit_loads))
-        }
+        crate::report::db_subject::HeldKey::Key(rank) => listed_titles
+            .as_ref()
+            .map(|titles| titles.held_hit(rank, &hit_loads)),
         crate::report::db_subject::HeldKey::Carried(place) => {
             call_reads.held_in.get(place).cloned()
         }

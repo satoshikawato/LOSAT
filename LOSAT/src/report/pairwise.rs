@@ -4113,7 +4113,7 @@ fn blastx_mapped_empty_rows(remaps: bool, hits: &[&PairwiseHit]) -> bool {
 /// an HSP of length 0 at a codon of an alignment in the query's reading frame +1, or
 /// `FillUnalignedRegions` after a segment of length 0). `None` for a report without such an
 /// HSP among its aligned subjects. What NCBI writes before the crash is what its stream had flushed
-/// (no prefix of it is NCBI's, as for `query_anchored::ncbi_aborts`): the program refuses the
+/// (no prefix of it is NCBI's, as for `query_anchored::merge_stop`): the program refuses the
 /// report before the call's first byte (`unported_anchored_free`), unless a query
 /// before it ends the run with an exception.
 fn blastx_anchored_stop(
@@ -4319,7 +4319,7 @@ fn section_joins(
 }
 
 /// Whether NCBI BLAST+ aborts on the query-anchored section (`view`) of query `q_idx` of a
-/// `-subject` search (`query_anchored::ncbi_aborts`), `rows` the rows of its hits in the final
+/// `-subject` search (`query_anchored::merge_stop`), `rows` the rows of its hits in the final
 /// order: the section of the report (`QuerySections::alignments`), whose group is sorted by
 /// `sort` (`PairwiseView::report_sort`), whose aligned subjects are the first `num_alignments`
 /// and whose HSPs `hsps_of` makes from it (the program's `section_hsps`). Asked before any format of the
@@ -7140,7 +7140,7 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
                 group,
                 (self.parsed_subjects, Some(self.loads)),
                 // No aligned subject names the query's record: the search programs refuse one,
-                // and `blast_formatter` refuses a database's (`refuse_db_query_subjects`)
+                // and `blast_formatter` refuses a database's (`check_query_record_rows`)
                 // and a `-subject` one (`refuse_anchored_aborts`).
                 |_| false,
                 tblastn_row_segments,

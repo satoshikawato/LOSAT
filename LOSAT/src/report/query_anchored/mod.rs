@@ -849,7 +849,7 @@ pub(crate) fn subject_is_query_record(
 }
 
 /// The refusal of a run whose query `record` (one record as a query and as a subject under
-/// `-parse_deflines`) has a query-anchored section that NCBI BLAST+ aborts on (`ncbi_aborts`,
+/// `-parse_deflines`) has a query-anchored section that NCBI BLAST+ aborts on (`merge_stop`,
 /// asked by `pairwise::section_aborts`), named by its Seq-align id (`label::fasta`).
 pub(crate) fn aborted_section(
     record: &crate::blastinput::fasta_reader::FastaRecord,
@@ -916,9 +916,9 @@ fn merge_groups(hsps: &Hsps) -> Result<(Vec<(usize, Denseg)>, usize), aln_mix::M
 fn unasked_merge_stop(error: aln_mix::MixError) -> io::Error {
     match error {
         aln_mix::MixError::Internal(what) => internal(what),
-        // `ncbi_aborts`, which the program's report asks before the query's first byte.
+        // `merge_stop`, which the program's report asks before the query's first byte.
         aln_mix::MixError::NcbiAborts => internal("a section that NCBI BLAST+ aborts on"),
-        // `section_frees`, asked as `ncbi_aborts` is.
+        // `section_frees`, asked as `merge_stop` is.
         aln_mix::MixError::NcbiFreesSegment => {
             internal("a section whose merge NCBI BLAST+ frees a segment in")
         }
@@ -1161,35 +1161,30 @@ impl std::error::Error for UnreadableMergeRefusal {}
 /// The query's frame of each frame group (`k_FrameConversion` as numbers).
 const K_GROUP_FRAMES: [i8; K_NUM_FRAME] = [1, 2, 3, -1, -2, -3];
 
-/// Whether NCBI BLAST+ aborts on the section of `hsps` (`aln_mix::MixError::NcbiAborts`): its
-/// merge leaves out the rows of the query's own Bioseq while segments hold them. A program asks
-/// it before any format of the search's call is written and refuses the run there
+/// How NCBI BLAST+'s merge of a query-anchored section stops before the section's first byte,
+/// where the report ends (`merge_stop`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MergeStop {
+    /// `aln_mix::MixError::NcbiAborts`: the merge leaves out the rows of the query's own Bioseq
+    /// while segments hold them.
+    Aborts,
+    /// `aln_mix::MixError::NcbiThrows`: the report ends with NCBI's exception (`write_section`).
+    Throws,
+}
+
+/// Where NCBI BLAST+'s merge of the section of `hsps` stops, its groups merged in order (`None`:
+/// a section that it writes). On an abort (`MergeStop::Aborts`) a program asks it before any
+/// format of the search's call is written and refuses the run there
 /// (`pairwise::blastp_section_aborts`; in a block search, after the reports of the blocks
 /// before): NCBI's output before the abort is what its stream had flushed, which depends on its
 /// buffer (to a file or a pipe, the version line and the two `NcbiEndl` of `PrintProlog`,
 /// blast_format.cpp:387-395, plus each full buffer; more on a terminal), so no prefix of it is
 /// NCBI's and LOSAT writes none of the call's. Only a section with the query's own Bioseq can get
 /// there (an ordinary subject's row takes its first match, `x_SecondRowFits`), so the others are
-/// not merged here. A merge that throws first (`aln_mix::MixError::NcbiThrows`: TBLASTX's, and
-/// BLASTX's with a database sequence whose Seq-id names the query's record) is not an abort: the
-/// application catches NCBI's exception and exits, its stream flushed, and `write_section` writes
-/// what NCBI writes before it and fails with it.
-pub(crate) fn ncbi_aborts(hsps: &Hsps) -> io::Result<bool> {
-    Ok(merge_stop(hsps)? == Some(MergeStop::Aborts))
-}
-
-/// How NCBI BLAST+'s merge of a query-anchored section stops before the section's first byte,
-/// where the report ends (`merge_stop`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum MergeStop {
-    /// `aln_mix::MixError::NcbiAborts` (`ncbi_aborts`).
-    Aborts,
-    /// `aln_mix::MixError::NcbiThrows`: the report ends with NCBI's exception (`write_section`).
-    Throws,
-}
-
-/// Where NCBI BLAST+'s merge of the section of `hsps` stops (`ncbi_aborts`), its groups merged in
-/// order; `None` for a section that it writes (only a section with the query's own Bioseq stops).
+/// not merged here. A merge that throws first (`MergeStop::Throws`: TBLASTX's, and BLASTX's with
+/// a database sequence whose Seq-id names the query's record) is not an abort: the application
+/// catches NCBI's exception and exits, its stream flushed, and `write_section` writes what NCBI
+/// writes before it and fails with it.
 pub(crate) fn merge_stop(hsps: &Hsps) -> io::Result<Option<MergeStop>> {
     if hsps.query_bioseq.is_none() || hsps.is_empty() {
         return Ok(None);
@@ -1225,7 +1220,7 @@ pub(crate) fn merge_stop(hsps: &Hsps) -> io::Result<Option<MergeStop>> {
 /// (`aln_mix::Mix::fill_unaligned_regions`). The groups are merged in order, all before the
 /// section's first byte (`write_section`), so the first group's merge comes first; only a group
 /// with such an HSP is merged here (only such HSPs make segments of length 0). The program asks
-/// it before any byte of the call's reports, as `ncbi_aborts`, and refuses the report there
+/// it before any byte of the call's reports, as `merge_stop`, and refuses the report there
 /// (PD-LOSAT-NCBI-DEFECTS rule 3): what NCBI writes before its crash is what its stream had
 /// flushed.
 pub(crate) fn section_frees(hsps: &Hsps) -> io::Result<bool> {

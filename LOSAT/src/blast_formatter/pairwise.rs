@@ -1961,11 +1961,10 @@ fn validate_object_hits<'r>(
     let mut checked_nucl: Vec<Option<(u32, u32)>> = vec![None; sources.len()];
     let mut zero_len_queries: Vec<bool> = vec![false; planned.len()];
     // A database sequence whose Seq-id names a query's record is the subject of one rule
-    // (`refuse_db_query_subjects`), asked after the other HSPs are validated; TBLASTN's HSPs of
+    // (`check_query_record_rows`), asked after the other HSPs are validated; TBLASTN's HSPs of
     // one are left to it here (their rows translate a nucleotide record read against the query's
     // protein record).
     let tblastn_db = translated == Some(Translated::Tblastn) && db.is_some();
-    let names_query = |at: u32| matches!(sources[at as usize], SubjectSource::Query(_));
 
     for (q, pq) in planned.iter().enumerate() {
         for (i, (align, &s_idx)) in pq.aligns.iter().zip(&pq.align_s_idx).enumerate() {
@@ -1977,7 +1976,7 @@ fn validate_object_hits<'r>(
             // The HSP's letters are its own subject's (`PlannedQuery::subject_of`); `s_idx` is
             // its hit.
             let source_at = pq.runs[pq.subject_of(i) as usize] as usize;
-            if tblastn_db && names_query(source_at as u32) {
+            if tblastn_db && matches!(sources[source_at], SubjectSource::Query(_)) {
                 continue;
             }
             let source = &sources[source_at];
@@ -2086,7 +2085,7 @@ fn validate_object_hits<'r>(
             _ => false,
         };
     if query_record_rows {
-        refuse_db_query_subjects(
+        check_query_record_rows(
             planned,
             queries,
             sources,
@@ -2209,7 +2208,7 @@ fn read_subjects(
 /// stops at a hit of such a sequence (a TBLASTN one past the query's length, its nucleotides read
 /// against the query's protein record), which is refused with the same text, shown or not.
 #[allow(clippy::too_many_arguments)]
-fn refuse_db_query_subjects<'r>(
+fn check_query_record_rows<'r>(
     planned: &[PlannedQuery<'_>],
     queries: &[QueryEntry<'r>],
     sources: &[SubjectSource],

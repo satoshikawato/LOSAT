@@ -114,6 +114,14 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
         run: |
           if [[ "${GITHUB_ACTIONS:-}" == true && -n "$BASE_SHA" && "$BASE_REF" == dev ]]; then
+            # Compare with the dev that GitHub merged this pull request with: the first parent of
+            # the merge commit checked out. The event's base sha can be older (run 47262321417),
+            # and an older base leaves the room that fixes merged since have freed. The shallow
+            # checkout hides the parents, so they are read from the commit itself.
+            mapfile -t parents < <(git cat-file -p HEAD | sed -n 's/^parent //p')
+            if [[ ${#parents[@]} -eq 2 ]]; then
+              BASE_SHA="${parents[0]}"
+            fi
             git fetch --no-tags --depth=1 origin "$BASE_SHA"
             python3 LOSAT/tests/check_owner_sites.py --root . --base "$BASE_SHA"
           else

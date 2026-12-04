@@ -53,38 +53,42 @@ fn the_rounds_run_out_and_number_from_one() {
     assert!(state.has_converged(), "converged on the last allowed round");
 }
 
+// The round io of a plan of `total` rounds (0: until convergence) with `done` rounds done; the one
+// literal of `PsiRoundIo` that the tests of this file build.
+fn round_io(total: u32, done: u32, save_last: bool) -> PsiRoundIo {
+    let options = PsiblastPssmOptions {
+        rounds: Some(total),
+        save_pssm_after_last_round: save_last,
+        ..PsiblastPssmOptions::default()
+    };
+    let plan = PsiRoundPlan::of(&options, None).expect("rounds");
+    let mut state = IterationState::new(total);
+    for round in 0..done {
+        state.advance(set(&[round]));
+    }
+    PsiRoundIo {
+        state,
+        save_last: plan.save_last,
+        request: plan.request,
+        query_id: None,
+        fasta_query: true,
+        silent: false,
+        extra_result: false,
+        later_subject: false,
+        pssm_letters: None,
+        first_round_ancillary: None,
+        outcome: std::sync::Mutex::new(None),
+        follows_query: false,
+        phi_handle: None,
+    }
+}
+
 // psiblast_app.cpp:296-310 (cited at `blastp::BlastpReport::resolve_subjects`): a round makes a
 // PSSM, which reads its subjects' letters from NCBI's scope, only where another round can follow
 // it or the last PSSM is saved (review 3 of line RG-KB item 12, F1).
 #[test]
 fn a_round_may_make_a_pssm_only_where_a_round_follows_or_the_last_is_saved() {
-    let io = |total: u32, done: u32, save_last: bool| {
-        let options = PsiblastPssmOptions {
-            rounds: Some(total),
-            save_pssm_after_last_round: save_last,
-            ..PsiblastPssmOptions::default()
-        };
-        let plan = PsiRoundPlan::of(&options, None).expect("rounds");
-        let mut state = IterationState::new(total);
-        for round in 0..done {
-            state.advance(set(&[round]));
-        }
-        PsiRoundIo {
-            state,
-            save_last: plan.save_last,
-            request: plan.request,
-            query_id: None,
-            fasta_query: true,
-            silent: false,
-            extra_result: false,
-            later_subject: false,
-            pssm_letters: None,
-            first_round_ancillary: None,
-            outcome: std::sync::Mutex::new(None),
-            follows_query: false,
-            phi_handle: None,
-        }
-    };
+    let io = round_io;
     assert!(!io(1, 0, false).may_make_next(), "one round");
     assert!(
         io(1, 0, true).may_make_next(),
@@ -228,30 +232,16 @@ fn a_key_is_unsure_against_a_previous_set_only_where_the_handles_can_be_one() {
     assert_eq!(index.unsure(&id("gb|Y1.1|")), None);
 }
 
-// deltablast.cpp:150-166 and psiblast_impl.cpp:114-119,182-190 (cited at `searched_letters`): a
+// deltablast.cpp:150-166 and psiblast_impl.cpp:114-119,172-181 (cited at `searched_letters`): a
 // deltablast round searched the query of its PSSM's Bioseq, in which the domain search's set-up
 // made each O an X, so its result has no O message; a psiblast round and every search outside
 // the rounds searched the record, whose O letters give it.
 #[test]
 fn a_deltablast_round_has_no_o_message_of_its_record() {
     let record = b"MKOLAo";
-    let io = |pssm_letters: Option<&[u8]>| {
-        let plan = PsiRoundPlan::of(&PsiblastPssmOptions::default(), None).expect("rounds");
-        PsiRoundIo {
-            state: IterationState::new(1),
-            save_last: plan.save_last,
-            request: plan.request,
-            query_id: None,
-            fasta_query: true,
-            silent: false,
-            extra_result: false,
-            later_subject: false,
-            pssm_letters: pssm_letters.map(<[u8]>::to_vec),
-            first_round_ancillary: None,
-            outcome: std::sync::Mutex::new(None),
-            follows_query: false,
-            phi_handle: None,
-        }
+    let io = |pssm_letters: Option<&[u8]>| PsiRoundIo {
+        pssm_letters: pssm_letters.map(<[u8]>::to_vec),
+        ..round_io(1, 0, false)
     };
     let messages =
         |letters: &[u8]| crate::report::query_warnings::query_messages(letters, true, false, false);

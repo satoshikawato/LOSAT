@@ -325,7 +325,7 @@ impl PsiRoundIo {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:150-166
-// NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast_impl.cpp:114-119,182-190
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast_impl.cpp:114-119,172-181
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:608-623,893-896
 /// The letters of the query that the search of query record `record` (`record.seq()`) searched,
 /// whose O letters its result's messages name (`query_messages`): the set-up of the search's query

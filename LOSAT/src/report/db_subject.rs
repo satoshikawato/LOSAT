@@ -7155,21 +7155,100 @@ pub enum RecordLookups {
     PrefetchOff,
 }
 
+impl RecordLookups {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1066-1133 (cited at
+    // `algorithm::common::database::PrefetchFormat::report_rows`)
+    /// The lookups of the `-subject` records that `program`'s report of `format` makes (`spec`:
+    /// its field list, `None` for the default fields and the formats that are no table): the
+    /// archive's (outfmt 11, whatever the prefetch); where a query batch's prefetch may be off
+    /// (`prefetch_off`, `RecordHits::prefetch_off`), those of a report whose rows read the
+    /// subjects (not the Seq-annots 8, 9 and 12, as `PrefetchFormat::report_rows`; a table of
+    /// fields that read them, `report::tabular::reads_subject`), but outfmt 18, whose report of
+    /// the subjects' taxids shows NCBI's bytes there (line DBID item S7,
+    /// `blastdb-ids-20261021/R/ad63/s7wk/p1/`, o18pf); `None` for the others.
+    pub fn of(
+        format: Option<crate::blastinput::app::ReportFormat>,
+        spec: Option<&crate::report::tabular::TabularSpec>,
+        program: crate::blastinput::app::Program,
+        prefetch_off: bool,
+    ) -> Option<Self> {
+        use crate::blastinput::app::ReportFormat;
+        match format {
+            Some(ReportFormat::ArchiveFormat) => Some(RecordLookups::Archive),
+            Some(
+                ReportFormat::TaxFormat
+                | ReportFormat::AsnText
+                | ReportFormat::AsnBinary
+                | ReportFormat::JsonSeqalign,
+            ) => None,
+            _ if prefetch_off && crate::report::tabular::reads_subject(spec, program) => {
+                Some(RecordLookups::PrefetchOff)
+            }
+            _ => None,
+        }
+    }
+}
+
+/// The hits of a run's `-subject` records that `refuse_weak_records` asks of the reports of a
+/// batch whose prefetch may be off: the Seq-aligns of the query batches so far
+/// (`algorithm::common::database::subject_seq_aligns`, as the prefetch counts them) and the
+/// records with hits in them, by subject index. A program that writes its reports batch by batch
+/// adds each batch before the batch's reports, so its refusal comes with the first batch whose
+/// count reaches the run's answer (that of all its batches, the one call of the others).
+#[derive(Debug, Default)]
+pub struct RecordHits {
+    seq_aligns: usize,
+    with_hits: Vec<bool>,
+}
+
+impl RecordHits {
+    /// Adds a batch of `seq_aligns` Seq-aligns whose hits are of the records `subjects` (by subject
+    /// index; a record may come more than once).
+    pub fn add(&mut self, seq_aligns: usize, subjects: impl IntoIterator<Item = usize>) {
+        self.seq_aligns += seq_aligns;
+        for subject in subjects {
+            if self.with_hits.len() <= subject {
+                self.with_hits.resize(subject + 1, false);
+            }
+            self.with_hits[subject] = true;
+        }
+    }
+
+    /// Whether a query batch's prefetch may be off for the run's first format `first` at the
+    /// limit `limit` (`PrefetchFormat::runs_at` of the Seq-aligns so far: a run above the limit
+    /// whose batches each stay below it counts as off too, so LOSAT may refuse more than NCBI
+    /// shows there; line DBID item S7, Owner-delegated).
+    pub(crate) fn prefetch_off(
+        &self,
+        first: crate::algorithm::common::database::PrefetchFormat,
+        limit: Option<i32>,
+    ) -> bool {
+        !first.runs_at(limit, self.seq_aligns)
+    }
+
+    /// Whether record `index` has hits so far.
+    pub fn has(&self, index: usize) -> bool {
+        self.with_hits.get(index).copied().unwrap_or(false)
+    }
+}
+
 // No NCBI counterpart: LOSAT refuses where NCBI's scope finds a record weakly
 // (`seqid::relation::weak_keys`).
 /// LOSAT's refusal of the `-subject` records whose ids `-parse_deflines` read (`records`, by
 /// subject index; `None`: a record without them) that NCBI's scope takes for one where it looks
-/// them up one by one (`lookups`): of the records that `considered` takes, one with an id by which
+/// them up one by one (`lookups`, `RecordLookups::of` the format): a record with an id by which
 /// the scope finds another such record weakly (`seqid::relation::weak_keys` of the id among the
-/// other's `kind_keys`): before it in the file for the archive, either way for the reports of a
-/// batch whose prefetch is off. NCBI then shows the record found in the other's place (probes of
-/// line DBID item S7, `blastdb-ids-20261021/R/ad63/s7wk/HANDOVER1.md` and `p2/`), which LOSAT does
-/// not act on (a weak find is only refused, decision XT-X7-2a1-11). At the default prefetch the
-/// batch reads each record by its own id, and its reports show each record's letters
-/// (`records_join`). `program` names the running application.
+/// other's `kind_keys`): of all the records, one before it in the file for the archive; of the
+/// records with hits in the run (`with_hits`, `RecordHits::has`), one either way for the reports of a batch whose
+/// prefetch is off (one record of such a family with hits shows itself). NCBI then shows the
+/// record found in the other's place (probes of line DBID item S7,
+/// `blastdb-ids-20261021/R/ad63/s7wk/HANDOVER1.md` and `p2/`), which LOSAT does not act on (a
+/// weak find is only refused, decision XT-X7-2a1-11). At the default prefetch the batch reads
+/// each record by its own id, and its reports show each record's letters (`records_join`).
+/// `program` names the running application.
 pub fn refuse_weak_records(
     records: &[Option<&crate::blastinput::fasta_reader::believed::BelievedIds>],
-    considered: impl Fn(usize) -> bool,
+    with_hits: impl Fn(usize) -> bool,
     lookups: RecordLookups,
     program: &str,
 ) -> anyhow::Result<()> {
@@ -7180,7 +7259,7 @@ pub fn refuse_weak_records(
     )> = records
         .iter()
         .enumerate()
-        .filter(|&(index, _)| considered(index))
+        .filter(|&(index, _)| lookups == RecordLookups::Archive || with_hits(index))
         .filter_map(|(index, ids)| ids.map(|ids| (index, ids)))
         .collect();
     // The kind keys of the records held so far (all of them where the lookups go either way),

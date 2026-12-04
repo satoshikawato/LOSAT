@@ -1467,7 +1467,7 @@ fn parsed_shown(
 /// (`shared::PrefetchFormat`, the one owner of whether a batch prefetches): outfmt 10, 18 and 20
 /// as the tabular 6, which NCBI prefetches for alike (`s_IsPrefetchFormat`); a run writes at
 /// least one format, outfmt 0 stands for none.
-fn prefetch_format(
+pub(super) fn prefetch_format(
     formats: &[crate::api::local_blast::FormatOutput<'_>],
 ) -> shared::PrefetchFormat {
     let number =

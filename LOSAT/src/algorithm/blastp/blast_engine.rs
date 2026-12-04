@@ -12031,8 +12031,24 @@ fn prefetch_call<'a>(
     } else {
         Vec::new()
     };
-    // LOSAT's refusals of these records in outfmt 0 to 4, each such format's (`FormatRefusal`).
+    // LOSAT's refusals of these records in outfmt 0 to 4, and those of the records that NCBI's
+    // scope takes for one where it looks them up one by one (`db_subject::refuse_weak_records`),
+    // each such format's (`FormatRefusal`). The prefetch counts the Seq-aligns as `report_values`
+    // does: psiblast's before the cut (`psiblast_hits_found`).
     if !records_parsed.is_empty() {
+        let believed: Vec<_> = subject_records
+            .iter()
+            .map(|record| record.believed())
+            .collect();
+        let mut hits = crate::report::db_subject::RecordHits::default();
+        hits.add(
+            psiblast_hits_found.as_ref().map_or_else(
+                || blastp_seq_aligns(&hit_lists, !args.ungapped),
+                |found| found.iter().sum(),
+            ),
+            database::ListedTitles::reported_ranks(&hit_lists),
+        );
+        let prefetch_off = hits.prefetch_off(prefetch_format, prefetch_limit);
         for (format, outfmt) in outputs.formats.iter_mut().zip(format_plans.iter()) {
             if matches!(outfmt, BlastpReport::Pairwise(_)) {
                 format
@@ -12040,6 +12056,24 @@ fn prefetch_call<'a>(
                     .check(crate::report::db_subject::check_pairwise_records(
                         &records_parsed,
                         true,
+                        args.app.name(),
+                    ))?;
+            }
+            if let Some(lookups) = crate::report::db_subject::RecordLookups::of(
+                format.report_format(),
+                match outfmt {
+                    BlastpReport::CustomTabular(spec) => Some(*spec),
+                    _ => None,
+                },
+                crate::blastinput::app::Program::Blastp,
+                prefetch_off,
+            ) {
+                format
+                    .refusal
+                    .check(crate::report::db_subject::refuse_weak_records(
+                        &believed,
+                        |index| hits.has(index),
+                        lookups,
                         args.app.name(),
                     ))?;
             }

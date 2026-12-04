@@ -8,7 +8,10 @@ use crate::ncbi_app::files::OutputDevice;
 use crate::seqdb::date::iso8601_date_time;
 use crate::seqdb::{SearchPath, SeqDb, SeqType};
 use crate::writedb::cout::cout;
-use crate::writedb::metadata::{db_files_metadata, metadata_user_path, write_metadata, DbMetadata};
+use crate::report::ostream::StreamEnd;
+use crate::writedb::metadata::{
+    db_files_metadata, ended_file, metadata_user_path, write_metadata, DbMetadata,
+};
 use crate::writedb::ofstream::OfStream;
 
 use super::{database_error, refusal, Diag};
@@ -93,8 +96,9 @@ pub(super) fn metadata(
     // finds it: through its own buffer of 4096 bytes, on the `-out` file's `ofstream` or on
     // `cout` (`writedb::metadata::write_metadata`, `writedb::ofstream`, `writedb::cout`).
     // blastdbcmd 2.17.0 writing to a full device or under a file size limit gives these bytes
-    // and exit statuses (line RG KC-11b-1). A closed pipe ends the program silently, where
-    // SIGPIPE ends NCBI's (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10). `cout`'s buffer
+    // and exit statuses (line RG KC-11b-1). A closed pipe, where SIGPIPE ends NCBI's program,
+    // ends LOSAT's with its text of a failed write and exit status 6 (PD-LOSAT-CLI-NONSEARCH-
+    // DIFFERENCES exception 10, Owner 2026-12-04 Q-RGT-PIPE=A). `cout`'s buffer
     // follows this process's standard output (its block size, a terminal or not), also in the
     // library API, whose writer takes the same bytes at other times.
     let mut posts = Vec::new();
@@ -102,6 +106,7 @@ pub(super) fn metadata(
         OutputDevice::File(file) => {
             let mut stream = OfStream::of_file(file);
             write_metadata(&mut stream, &metadata, super::TOOL.program, &mut posts)
+                .map(|end| ended_file(end, stream))
         }
         OutputDevice::Stdout(stdout) => {
             let mut stream = cout(stdout, NcbiStdio::cout());
@@ -113,11 +118,22 @@ pub(super) fn metadata(
     };
     diag.write_text(&posts);
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:242-247
+    // A write that failed otherwise, or met a closed pipe, ends the run as the tools' failed
+    // writes end (`ncbi_app::Diag::write_failure`, after the run's notes:
+    // `report::run_files::EndNotes`).
     match escaped {
-        Some(message) => {
+        Err(message) => {
             diag.post(&format!("BLAST failed to write output: {message}"));
             6
         }
-        None => 0,
+        Ok(StreamEnd::Failed) => {
+            args.files().note_failed_write();
+            0
+        }
+        Ok(StreamEnd::Closed) => {
+            args.files().end_notes().note_closed_pipe();
+            0
+        }
+        Ok(StreamEnd::Written) => 0,
     }
 }

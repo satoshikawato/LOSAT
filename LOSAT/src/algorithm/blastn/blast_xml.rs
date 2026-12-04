@@ -341,6 +341,7 @@ pub(crate) fn write_blastn_xml<W: StructuredXml>(
                             hit_to: hsp.s_end as i32,
                             query_frame: 1,
                             hit_frame: if minus { -1 } else { 1 },
+                            framed: [false, false],
                             qrow: &query_row,
                             srow: &subject_row,
                             // NCBI reference (598d8ae6):

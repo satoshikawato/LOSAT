@@ -22,7 +22,7 @@ use super::archive::{
     Output,
 };
 use super::formatter_options::FormatterOptions;
-use super::pairwise::denseg_program;
+use super::pairwise::{covered_program, UNCOVERED_PROGRAM};
 use super::refusals::{Refusal, STRUCTURED_FORMATS};
 use super::search_program::{formatter_program, program_type};
 use super::tabular::{
@@ -471,13 +471,9 @@ impl Document {
         diag: &mut Diag,
     ) -> Result<Self> {
         let program = args.options.program;
-        // The programs of one Dense-seg or Dense-diag per HSP, as the pairwise formats (the
-        // translated programs' Std-segs follow in PR 5c of line RG-F3).
-        if !denseg_program(program) {
-            return Err(refused(
-                "a translated search or a program other than blastn, blastp, psiblast, deltablast, \
-                 PHI-BLAST of a protein query and rpsblast",
-            ));
+        // The programs of the pairwise formats.
+        if !covered_program(program) {
+            return Err(refused(UNCOVERED_PROGRAM));
         }
         // Validate object 1 queries before `PrintProlog` so unsupported query forms (`SeqLocList`,
         // Bioseq-set title) do not leave a partial prolog on stdout.
@@ -537,15 +533,21 @@ impl Document {
                 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_options_cxx.cpp:862-872
                 let xml2_program_type = match program {
                     EProgram::PsiBlast | EProgram::DeltaBlast => Some(ProgramType::PsiBlast),
+                    EProgram::PsiTblastn => Some(ProgramType::PsiTblastn),
                     _ => None,
                 };
+                // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:549-553
+                // The report data's genetic codes that are not 0 (`report_genetic_codes`).
+                let [query_gencode, db_gencode] = report_genetic_codes(args.options, true)
+                    .numbers
+                    .map(|code| (code != 0).then_some(code));
                 let params = Xml2Run {
                     target,
                     subject_names,
                     gapped: args.formatter.gapped,
                     cbs: args.formatter.cbs,
-                    query_gencode: None,
-                    db_gencode: None,
+                    query_gencode,
+                    db_gencode,
                     program_type: xml2_program_type,
                     // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:398-415
                     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1425-1427
@@ -1538,10 +1540,12 @@ impl<'r> HspMaker<'_, '_, 'r> {
                         hit_to: 0,
                         query_frame: 0,
                         hit_frame: 0,
+                        framed: [false, false],
                         qrow: Vec::new(),
                         srow: Vec::new(),
                         has_ops: false,
                         query_first: 0,
+                        query_step: 1,
                         blastn: false,
                         alignment_identities: scores.int_num_ident().map_err(read_stop)?,
                     },
@@ -1685,10 +1689,12 @@ struct OwnedHsp {
     hit_to: i32,
     query_frame: i32,
     hit_frame: i32,
+    framed: [bool; 2],
     qrow: Vec<u8>,
     srow: Vec<u8>,
     has_ops: bool,
     query_first: i32,
+    query_step: i32,
     blastn: bool,
     alignment_identities: i32,
 }
@@ -1705,11 +1711,12 @@ impl OwnedHsp {
             hit_to: self.hit_to,
             query_frame: self.query_frame,
             hit_frame: self.hit_frame,
+            framed: self.framed,
             qrow: &self.qrow,
             srow: &self.srow,
             ops: self.has_ops.then_some(ops),
             query_first: self.query_first,
-            query_step: 1,
+            query_step: self.query_step,
             blastn: self.blastn,
             alignment_identities: self.alignment_identities,
         }
@@ -1805,10 +1812,12 @@ fn build_xml_hsp(
         hit_to,
         query_frame,
         hit_frame,
+        framed: [false, false],
         qrow,
         srow,
         has_ops,
         query_first: aln.seq_start(0) as i32,
+        query_step: 1,
         blastn,
         alignment_identities,
     })

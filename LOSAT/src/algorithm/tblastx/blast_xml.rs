@@ -465,6 +465,7 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
                                 hit_to,
                                 subject_record_length,
                             ),
+                            framed: [true, true],
                             qrow: &query_row,
                             srow: &subject_row,
                             ops: None,

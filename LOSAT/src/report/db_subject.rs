@@ -8620,7 +8620,42 @@ pub struct HeldMade {
     pub thrown: Option<usize>,
 }
 
+/// Where a call's held report is made after its last report ([`CallReads::held_end`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HeldEnd {
+    /// At the run's epilog.
+    Epilog,
+    /// By a later call, to which the call hands it on ([`HitLoads::held_out`]).
+    Later,
+    /// Never: the run stops at the call's stopping batch, or after the call.
+    Never,
+}
+
 impl CallReads {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2380-2399 (cited at
+    // `HitLoads::make_held`)
+    /// Whether the arrival of report `report`'s results makes the held report before it: unless
+    /// they join it (`joins`, the query's next round). The one rule of both walks of the held
+    /// reports (`HitLoads::after`, `HitLoads::held_unordered`).
+    fn arrival_makes_held(&self, report: usize) -> bool {
+        !self.joins.get(report).copied().unwrap_or(false)
+    }
+
+    /// Where the report held after the call's last report is made: never where a batch's prefetch
+    /// stops the run first (`stop`), at the epilog, by a later call, or never (the run stops
+    /// after the call). The one rule of both walks, as [`CallReads::arrival_makes_held`].
+    fn held_end(&self) -> HeldEnd {
+        if self.stop.is_some() {
+            HeldEnd::Never
+        } else if self.epilog {
+            HeldEnd::Epilog
+        } else if self.later {
+            HeldEnd::Later
+        } else {
+            HeldEnd::Never
+        }
+    }
+
     /// The further prefetched subjects of report `report`.
     fn prefetched(&self, report: usize) -> &[usize] {
         self.prefetched.get(report).map_or(&[], Vec::as_slice)
@@ -9078,7 +9113,7 @@ impl HitLoads {
             if call.held {
                 // The arrival of this report's results: NCBI makes the held report before it,
                 // unless they join it; this report's `Hit`s are held in turn.
-                if !ended.get() && !call.joins.get(report).copied().unwrap_or(false) {
+                if !ended.get() && call.arrival_makes_held(report) {
                     loads.make_held(
                         report,
                         &mut pending,
@@ -9240,22 +9275,29 @@ impl HitLoads {
             for (key, answer) in answers {
                 loads.note_prefetched(*batch, key, answer);
             }
-        } else if call.held && call.epilog {
-            // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2205-2216
-            // The epilog makes the held report, after the reads after the last report (its PSSM)
-            // and the formatter's `ResetScopeHistory` after the last query: a scope of its own.
-            walk.enter(Some(EPILOG_SCOPE));
-            loads.make_held(
-                given,
-                &mut pending,
-                (run, call),
-                (ended, &mut *walk),
-                &parsed,
-                (&mut loaded, &mut passed),
-            );
-        } else if call.held && call.later {
-            // A later call (psiblast's next round or query) makes it.
-            loads.hand_held_on(&mut pending, run, walk, &parsed, (&loaded, &mut passed));
+        } else if call.held {
+            match call.held_end() {
+                // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2205-2216
+                // The epilog makes the held report, after the reads after the last report (its
+                // PSSM) and the formatter's `ResetScopeHistory` after the last query: a scope of
+                // its own.
+                HeldEnd::Epilog => {
+                    walk.enter(Some(EPILOG_SCOPE));
+                    loads.make_held(
+                        given,
+                        &mut pending,
+                        (run, call),
+                        (ended, &mut *walk),
+                        &parsed,
+                        (&mut loaded, &mut passed),
+                    );
+                }
+                // A later call (psiblast's next round or query) makes it.
+                HeldEnd::Later => {
+                    loads.hand_held_on(&mut pending, run, walk, &parsed, (&loaded, &mut passed));
+                }
+                HeldEnd::Never => {}
+            }
         }
         // A held report that the run never makes (its end, or a stop, comes first) loads nothing.
         for (_, keys) in pending {
@@ -9622,7 +9664,7 @@ impl HitLoads {
         self.carried = vec![HitLoad::Refused(why); call.held_in.len()];
         let mut pending: Vec<HeldKey> = (0..call.held_in.len()).map(HeldKey::Carried).collect();
         for (report, (_, keys)) in reports.iter().enumerate() {
-            if !call.joins.get(report).copied().unwrap_or(false) && !pending.is_empty() {
+            if call.arrival_makes_held(report) && !pending.is_empty() {
                 self.made.push(HeldMade {
                     at: report,
                     hits: std::mem::take(&mut pending),
@@ -9633,19 +9675,14 @@ impl HitLoads {
                 pending.extend(held_hits(subjects, parsed).into_iter().map(|(hit, _)| hit));
             }
         }
-        if call.stop.is_some() {
-            return;
-        }
-        if call.epilog {
-            if !pending.is_empty() {
-                self.made.push(HeldMade {
-                    at: reports.len(),
-                    hits: pending,
-                    thrown: None,
-                });
-            }
-        } else if call.later {
-            self.held_out = pending;
+        match call.held_end() {
+            HeldEnd::Epilog if !pending.is_empty() => self.made.push(HeldMade {
+                at: reports.len(),
+                hits: pending,
+                thrown: None,
+            }),
+            HeldEnd::Later => self.held_out = pending,
+            HeldEnd::Epilog | HeldEnd::Never => {}
         }
     }
 

@@ -196,9 +196,10 @@ found. The check holds no date: it compares counts and reads the policy lines.
 
 `--base <commit>` compares the list with its copy at a pull request's base, read by the names of
 its header's columns (CI passes the base of a pull request into dev and fetches it first; the
-check reads it with `git show` and never fetches). Without it (a local run, a push) only `count`,
-`frozen` and `case` are checked. A list that is not at the base, or a family with no policy line
-there, is not compared, and a NOTE line says so. For each family that is compared:
+check reads it with `git show` and `git archive` and never fetches). Without it (a local run, a
+push) only `count`, `frozen` and `case` are checked. A list that is not at the base, or a family
+with no policy line there, is not compared, and a NOTE line says so. For each family that is
+compared:
 - its policy is `shrink-only` when the base's is (a pull request cannot open a family for itself),
   and a policy line set back from `shrink-only` to `reasons` is refused (it would open the family
   for the next pull request);
@@ -216,14 +217,22 @@ there, is not compared, and a NOTE line says so. For each family that is compare
   `frozen` lowered on a cased row to free counts elsewhere);
 - an `#exempt` line added or raised is refused under `shrink-only`; under `reasons` a raised one
   needs a reason other than the base's;
-- and the family's own data is compared with its copy at the base (`scope`: scope_owners.tsv).
+- the family's own data is compared with its copy at the base (`scope`: scope_owners.tsv);
+- and, when the family is `shrink-only` here or at the base, the sites found per family and key,
+  summed over the files, and the matches each exemption takes, may not rise above those found in
+  the tree at the base (the paths that the walk reads, taken out of the commit with `git archive`
+  into a temporary directory and counted with the base list's exemptions and the family's data
+  there; not read when no family is `shrink-only`), so that a row or an exemption left above
+  what is found (STALE) gives no room for a new site, a site that moves to another file keeps
+  the sum, and the flip adds no site.
 
 The ratchet prints one tab-separated line per finding, with every site of the row (a new site may
 be any of them: the site after the listed count in file order is not necessarily the new one):
 - UNEXPECTED (exit 1): a count above `count` (or a family, file and key not listed), or above
   `frozen` with a `case` that does not start with a pull request or branch or under
   `shrink-only`: a new site; or, with `--base`, a rule above broken. The line names the owner to
-  go through and what to do instead.
+  go through and what to do instead; the one of the comparison with the base's tree has `-` for
+  its file and every site of the family and key (or, for an exemption, its file and `-`).
 - NOTE (with `--base`): what was not compared with the base, and why.
 - STALE: a count below `count`, or an exemption that takes fewer sites than its count (lower it,
   or remove the line when none is left). It is printed, with a GitHub `::warning file=...::`
@@ -244,8 +253,8 @@ Usage: python3 LOSAT/tests/check_owner_sites.py --root .
        another list. A list that exists and is malformed exits 2.)
 Exit status: 0 clean (STALE and NOTE are printed), 1 UNEXPECTED, or STALE with `--strict`, 2 a
 source file or a list (here, or a header at the base) could not be read or is malformed, the base
-commit is not in the clone (fetch it), a `mod x;` cannot be followed, or
-`ErrorAfterBatchReports` is renamed outside test code (`as`, or `type X = ..`).
+commit is not in the clone (fetch it) or its tree cannot be read, a `mod x;` cannot be followed,
+or `ErrorAfterBatchReports` is renamed outside test code (`as`, or `type X = ..`).
 """
 
 from __future__ import annotations
@@ -256,6 +265,8 @@ import os
 import re
 import subprocess
 import sys
+import tarfile
+import tempfile
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -300,6 +311,10 @@ SPACES_RE = re.compile(r"\s+")
 # branch (`feature/rg-x7`; check_scope_sites.BRANCH_PREFIXES has the prefixes) that raised it; the
 # owners' table of family `scope` names its cases the same way.
 CASE_RE = re.compile(rf"(?:{scope_sites.PULL_RE})(?![A-Za-z0-9_])")
+
+# tarfile's extraction filter where this Python has one (3.12, and the backports): no member or
+# link outside the target (the tree at a pull request's base, read with `git archive`).
+EXTRACT: dict[str, str] = {"filter": "data"} if hasattr(tarfile, "data_filter") else {}
 
 # What a family's finder yields per site: (offset, key, detail). The detail is what an `#exempt`
 # line names (a batch-driver loop's iterated expression), or "" when the site has none.
@@ -1065,7 +1080,8 @@ def under(rel: str, paths: Sequence[str]) -> str | None:
 @dataclass(frozen=True)
 class Family:
     name: str
-    language: str  # "rs": every .rs under LOSAT/src; "ts": every .ts under web/app/tests
+    # A key of WALKS: "rs", every .rs under LOSAT/src; "ts", every .ts under web/app/tests.
+    language: str
     scope: tuple[str, ...]  # from the repository root; a directory ends in `/`; empty: all
     # owner file, or directory ending in `/` (every file under it) -> the keys it owns (empty:
     # every key)
@@ -1083,6 +1099,9 @@ class Family:
     # A family's own data (a table its finder reads) compared with its copy at a pull request's
     # base (`--base`): (root, the base (`BaseCommit`), the family's policy) -> (findings, notes).
     compare: Callable[[Path, BaseCommit, str], tuple[list[str], list[str]]] | None = None
+    # The files of the family's own data that its finder (`derive`) reads, from the repository
+    # root: with the walk's directory, the paths taken out of the tree at a pull request's base.
+    data: tuple[str, ...] = ()
 
     def covers(self, rel: str) -> bool:
         return not self.scope or under(rel, self.scope) is not None
@@ -1220,6 +1239,7 @@ FAMILIES = (
                f"{scope_sites.OWNERS_PATH} with its case",
         derive=scope_sites.bind,
         compare=scope_sites.compare,
+        data=(scope_sites.OWNERS_PATH,),
     ),
 )
 FAMILY_BY_NAME = {family.name: family for family in FAMILIES}
@@ -1294,6 +1314,20 @@ def web_tests(root: Path) -> Iterator[tuple[str, str, Callable[[], Text]]]:
         yield path, text, load
 
 
+# Each language's walk: the directory it reads (from the repository root) and the walk itself.
+WALKS: dict[str, tuple[str, Callable[[Path], Iterator[Code]]]] = {
+    "rs": (RUST_SRC, rust_code),
+    "ts": (WEB_TESTS, web_tests),
+}
+
+
+def walked(families: Sequence[Family]) -> list[str]:
+    """The paths (from the repository root) that `count` reads for `families`: the directory of
+    each one's walk and its own data (`Family.data`), sorted."""
+    return sorted({WALKS[family.language][0] for family in families}
+                  | {path for family in families for path in family.data})
+
+
 # ---- The count and the list -----------------------------------------------------------------------
 
 Key = tuple[str, str, str]  # (family, file, key)
@@ -1318,7 +1352,7 @@ def count(
     exempt = exempt or {}
     counts: dict[Key, Count] = {}
     used: dict[ExemptKey, int] = {}
-    for language, files in (("rs", rust_code), ("ts", web_tests)):
+    for language, (_, files) in WALKS.items():
         mine = [family for family in families if family.language == language]
         if not mine:
             continue
@@ -1467,8 +1501,8 @@ def columns(text: str, where: str, names: Sequence[str]) -> list[dict[str, str]]
 
 
 class BaseCommit:
-    """A pull request's base commit, read with `git show` only: the check never fetches (CI
-    fetches the commit before it runs the check)."""
+    """A pull request's base commit, read with `git show` and `git archive` only: the check
+    never fetches (CI fetches the commit before it runs the check)."""
 
     def __init__(self, root: Path, sha: str) -> None:
         self.root = root
@@ -1501,6 +1535,50 @@ class BaseCommit:
         """`columns` of the table `path` at the base (None: not in it)."""
         text = self.show(path)
         return None if text is None else columns(text, f"{self.sha}:{path}", names)
+
+    def tree_counts(self, families: Sequence[Family], exempt: Mapping[ExemptKey, int]
+                    ) -> tuple[dict[Key, Count], dict[ExemptKey, int]]:
+        """`count` of `families` on the tree at the base, with the base list's exemptions (the
+        sites, and the matches each exemption took there): the
+        paths that the walk reads for them (`walked`; those the base has) are taken out of the
+        commit with `git archive` into a temporary directory, removed afterwards. A tree that
+        cannot be read, or whose files the walk cannot read, raises ValueError naming the
+        commit."""
+        tree = self.git("rev-parse", "--verify", "--quiet", "--end-of-options",
+                        f"{self.sha}^{{tree}}")
+        if tree.returncode != 0:
+            raise ValueError(f"base {self.sha}: its tree could not be found")
+        tree_id = tree.stdout.decode("ascii", "replace").strip()
+        shown = self.git("ls-tree", "--name-only", "-z", tree_id, "--", *walked(families))
+        if shown.returncode != 0:
+            raise ValueError(f"base {self.sha}: its tree could not be read: "
+                             f"{shown.stderr.decode('utf-8', 'replace').strip()}")
+        paths = [path for path in shown.stdout.decode("utf-8", "replace").split("\0") if path]
+        with tempfile.TemporaryDirectory(prefix="owner-sites-base-") as tmp:
+            if paths:
+                archive = subprocess.Popen(
+                    ["git", "-C", str(self.root), "archive", "--format=tar", tree_id, "--",
+                     *paths], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                assert archive.stdout is not None and archive.stderr is not None
+                failed = ""
+                try:
+                    with tarfile.open(fileobj=archive.stdout, mode="r|") as tar:
+                        tar.extractall(tmp, **EXTRACT)
+                except (tarfile.TarError, OSError) as error:
+                    failed = str(error)
+                finally:
+                    archive.stdout.close()  # git stops if the extraction did
+                    stderr = archive.stderr.read().decode("utf-8", "replace").strip()
+                    archive.stderr.close()
+                    status = archive.wait()
+                if status != 0 or failed:
+                    raise ValueError(f"base {self.sha}: its tree could not be read with git "
+                                     f"archive: {stderr or failed or f'exit status {status}'}")
+            try:
+                return count(Path(tmp), families, exempt)
+            except (OSError, ValueError) as error:
+                raise ValueError(f"base {self.sha}: "
+                                 + str(error).replace(f"{tmp}/", f"{self.sha}:")) from error
 
 
 @dataclass
@@ -1629,6 +1707,12 @@ def annotate(path: Path, root: Path, message: str) -> None:
     print(f"::warning file={shown}::STALE {text}")
 
 
+def go_instead(family: Family) -> str:
+    """What to do instead of a new site of `family`, for the UNEXPECTED lines."""
+    return (f"go through the owner ({family.owner_text}): {family.advice}" if family.owners
+            else f"no owner: {family.advice}")
+
+
 def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--root", type=Path, default=Path("."), help="repository root")
@@ -1683,6 +1767,19 @@ def main(argv: Sequence[str] | None = None) -> int:
             notes += [f"{name} has no {POLICY_MARK} line at the base {args.base} (this pull "
                       "request adds the family): its rows are not compared with the base"
                       for name in listed.policies if name not in compared]
+        # The compared families that are shrink-only here or at the base: their sites per family
+        # and key, and the matches each of their exemptions takes, may not rise above those in
+        # the tree at the base, so that a row or an exemption left above what is found (STALE)
+        # gives no room for a new site. No other family reads it.
+        by_tree = [family for family in FAMILIES
+                   if family.name in compared and policies[family.name] == "shrink-only"]
+        base_sums: dict[tuple[str, str], int] = {}  # (family, key) -> the sites at the base
+        used_then: dict[ExemptKey, int] = {}  # an exemption -> the matches it took at the base
+        if base is not None and base_list is not None and by_tree:
+            spare_then = {spare: n for spare, (n, _) in base_list.exempt.items()}
+            counts_then, used_then = base.tree_counts(by_tree, spare_then)
+            for (family_name, _, key), found in counts_then.items():
+                base_sums[(family_name, key)] = base_sums.get((family_name, key), 0) + found.n
         if base is not None:
             for family in FAMILIES:
                 if family.compare is not None:
@@ -1702,8 +1799,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         family = FAMILY_BY_NAME[key[0]]
         row = listed.rows.get(key, Row(0, 0, ""))
         old = base_list.rows.get(key) if base_list and key[0] in compared else None
-        instead = (f"go through the owner ({family.owner_text}): {family.advice}" if family.owners
-                   else f"no owner: {family.advice}")
+        instead = go_instead(family)
         name_it = (f"name the pull request (`#<number>`) or branch at the start of the row's "
                    f"column case in {name} (then the NCBI reference, or why the site cannot go "
                    "through the owner)")
@@ -1735,6 +1831,35 @@ def main(argv: Sequence[str] | None = None) -> int:
         unexpected += 1
         print("UNEXPECTED\t" + "\t".join(key) + f"\tfound={found.n} listed={row.count}\t"
               f"{'; '.join(found.sites)}\t{why}; the new site is one of those listed")
+    # The sites of a shrink-only family per key, summed over the files, against the base's tree.
+    tree_sites: dict[tuple[str, str], list[str]] = {}
+    for (family_name, _, key), found in counts.items():
+        if any(family.name == family_name for family in by_tree):
+            tree_sites.setdefault((family_name, key), []).extend(found.sites)
+    for (family_name, key), sites in tree_sites.items():
+        was = base_sums.get((family_name, key), 0)
+        if len(sites) <= was:
+            continue
+        unexpected += 1
+        closed_at = "" if listed.policies[family_name] == "shrink-only" else at_base
+        print(f"UNEXPECTED\t{family_name}\t-\t{key}\tfound={len(sites)} base={was}\t"
+              f"{'; '.join(sites)}\t{family_name} is shrink-only{closed_at} (its counts may only "
+              f"fall), and its {key} sites, summed over the files, rose from {was} in the tree"
+              f"{at_base} to {len(sites)} here (a row's count or frozen above the sites found "
+              f"leaves no room for a new site): {go_instead(FAMILY_BY_NAME[family_name])}; the "
+              "new site is one of those listed")
+    # The matches an exemption of a shrink-only family takes, against the base's tree.
+    for spare, n in used.items():
+        was = used_then.get(spare, 0)
+        if n <= was or not any(family.name == spare[0] for family in by_tree):
+            continue
+        unexpected += 1
+        closed_at = "" if listed.policies[spare[0]] == "shrink-only" else at_base
+        print(f"UNEXPECTED\t{spare[0]}\t{spare[1]}\t{EXEMPT_MARK} `{spare[2]}`\tfound={n} "
+              f"base={was}\t-\t{spare[0]} is shrink-only{closed_at} (its counts may only fall), "
+              f"and this exemption took {n} matches here, {was} in the tree{at_base} (an "
+              "exemption above the matches found leaves no room for a new one): the new match "
+              f"is a new site: {go_instead(FAMILY_BY_NAME[spare[0]])}")
     if base_list is not None:
         for family_name in sorted(compared):
             if (base_list.policies[family_name] == "shrink-only"

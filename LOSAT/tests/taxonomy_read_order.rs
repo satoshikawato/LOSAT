@@ -720,14 +720,14 @@ fn a_found_sequence_with_a_taxid_writes_no_text_of_the_taxonomy_database() {
 // lcl|Query_2 NCBI's scope finds as that query), whose prefetch loads lcl|other3 (taxid 9606).
 // NCBI writes batch 1's texts, then that load's text of the damaged `bad_magic`, before it formats
 // the batch. Under X7-2b BLASTP's table (`-outfmt "6 qseqid sseqid stitle"`) writes NCBI's bytes
-// (`second.blastp.txt`, exit 0) with that prefetch text on stderr, while BLASTP `-outfmt 5`
-// (`ErrorAfterBatchReports::after_prefetch`) and TBLASTN (`tblastn::database::HeldBatch`) write
-// that text and then their refusal (exit 1).
+// (`second.blastp.txt`, exit 0) with that prefetch text on stderr, and under X7-2c BLASTP
+// `-outfmt 5` too (its bytes are row `db.x7.bp.tax.n2.f5`'s), while TBLASTN
+// (`tblastn::database::HeldBatch`) writes that text and then its refusal (exit 1).
 #[test]
 fn a_second_batchs_refusal_follows_the_texts_of_its_prefetch() {
     for (program, db, outfmt, writes_ncbi) in [
         ("blastp", "r4ptax", "6 qseqid sseqid stitle", true),
-        ("blastp", "r4ptax", "5", false),
+        ("blastp", "r4ptax", "5", true),
         ("tblastn", "r4ntax", "6 qseqid sseqid stitle", false),
     ] {
         let home = std::env::temp_dir().join(format!(
@@ -775,9 +775,17 @@ fn a_second_batchs_refusal_follows_the_texts_of_its_prefetch() {
             "{program} ({outfmt}): {stderr}"
         );
         if writes_ncbi {
+            assert_eq!(output.status.code(), Some(0), "{program} ({outfmt}): {stderr}");
+            assert_eq!(lines, vec![text.as_str()], "{program} ({outfmt}): {stderr}");
+            if outfmt == "5" {
+                assert!(
+                    output.stdout.ends_with(b"</BlastOutput>\n\n"),
+                    "{program} ({outfmt}):\n{}",
+                    String::from_utf8_lossy(&output.stdout)
+                );
+                continue;
+            }
             let expected = expected_taxonomy_fixture(&format!("second.{program}.txt"));
-            assert_eq!(output.status.code(), Some(0), "{program}: {stderr}");
-            assert_eq!(lines, vec![text.as_str()], "{program}: {stderr}");
             assert!(
                 output.stdout == expected,
                 "{program}:\n{}",
@@ -790,9 +798,7 @@ fn a_second_batchs_refusal_follows_the_texts_of_its_prefetch() {
             Some(1),
             "{program} ({outfmt}): {stderr}"
         );
-        if outfmt != "5" {
-            assert!(output.stdout.is_empty(), "{program} ({outfmt})");
-        }
+        assert!(output.stdout.is_empty(), "{program} ({outfmt})");
         // The prefetch's text once, last before the refusal.
         assert!(
             lines.len() >= 2 && lines[lines.len() - 2] == text,

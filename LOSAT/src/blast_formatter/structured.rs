@@ -515,15 +515,17 @@ fn located_identity(query: &QueryEntry<'_>, protein: bool) -> Result<QueryIdenti
 /// interval's to less its from plus one, a whole sequence's length (`kInvalidSeqPos` for a local
 /// id that no place holds, `QueryEntry::unresolved`).
 fn location_length(loc: V<'_>, block: &QueryEntry<'_>) -> i32 {
-    match loc.choice() {
+    let length = match loc.choice() {
         ("int", int) => {
-            let at = |m| int.field(m).int() as u32;
+            let at = |m| int.field(m).int();
             at(member::seq_interval::TO)
                 .wrapping_sub(at(member::seq_interval::FROM))
-                .wrapping_add(1) as i32
+                .wrapping_add(1)
         }
-        _ => block.length as u32 as i32,
-    }
+        _ => block.length,
+    };
+    // NCBI's `TSeqPos` (32 bits, wrapping) as the report's `int`.
+    length as i32
 }
 
 impl Document {

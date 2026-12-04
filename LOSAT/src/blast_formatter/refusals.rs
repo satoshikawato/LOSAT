@@ -137,8 +137,8 @@ pub(crate) enum Refusal {
     /// 11) refuses by name
     /// (decisions F3-13 and F3-19 of line RG, O9; the archive formats of `-outfmt 11`, PR 6b):
     /// translated programs in pairwise/query-anchored formats, queries given as locations (in
-    /// pairwise, query-anchored and tabular formats when neither the database nor the subjects
-    /// hold one whose id is not a local id, and in
+    /// the pairwise, query-anchored, tabular, structured XML and JSON, SAM and organism formats
+    /// when neither the database nor the subjects hold one whose id is not a local id, and in
     /// tabular and archive formats when their definition line is repaired or taxonomy lookups
     /// throw, or in the archive formats when a local or general id names a database sequence),
     /// Std-seg rows without query letters when no query field is asked, and sequences or rows whose

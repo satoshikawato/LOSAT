@@ -280,7 +280,8 @@ BLAST+.
    LOSAT writes the whole report and ends as NCBI's run ends with a full standard error: exit
    code 0, or 6 where a failed write ends the run (a one-object archive whose report fails only
    at the stream's close posts 802.4, which is dropped, and NCBI exits 0, also on a full standard
-   output; LOSAT exits 6 there since version 1.46, exception 17); in the tabular formats (6, 7, 10, 20) a failed write aborts, exit status 134, as
+   output; LOSAT exits 6 there since version 1.46, exception 17); in the tabular formats (6, 7,
+   10, 20) a failed write aborts, exit status 134, as
    NCBI's does with a full standard error (line RG item T8b merge 3). NCBI 2.17.0 observed, line RG item T8b, review 2 N1 and N2, fix 3.
 6. **Standard output closed at the start** (version 1.3, accepted by the maintainer on
    2026-10-03 in Session S08b, plan DW-17). When a program starts with its standard output
@@ -919,10 +920,12 @@ BLAST+.
    stream once at the end of the run (`report::ostream::Core::end`): where a write of the device
    failed, the run ends with `BLAST failed to write output`, exit code 6 (NCBI's text and code
    of a failed write, `cli::NativeError::write_failure`). A run that ends with an error of its
-   own keeps that error. A run whose writes all succeed is identical to NCBI's.
+   own keeps that error. A run whose writes all succeed is identical to NCBI's. Not in this
+   version: a failed write of a side file of outfmt 13 or 14 and of `-export_search_strategy`'s
+   file still ends with exit code 0 after its post (line RG-T item W2c, a later version).
    Release-notes sentence: A failed write of the report (a full disk, a file size limit, a closed
-   pipe) now always ends with an error. Before, SAM output, and other formats when only the end
-   of the report failed, ended with exit status 0.
+   pipe) now ends with an error in SAM output, and in the other formats when only the end of the
+   report failed. Before, these ended with exit status 0.
 
 ## Decided handling that is not an exception
 

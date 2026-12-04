@@ -205,7 +205,13 @@ fn differences(case: &Case, outcome: &Outcome) -> Vec<String> {
         .iter()
         .map(|line| String::from_utf8_lossy(line).into_owned())
         .collect();
-    if warnings != case.warnings {
+    // NCBI's text in LOSAT's words (`crate::wording::losat_text`).
+    let expected: Vec<String> = case
+        .warnings
+        .iter()
+        .map(|line| crate::wording::losat_text(line).into_owned())
+        .collect();
+    if warnings != expected {
         found.push(format!(
             "warnings {warnings:?}, makeblastdb {:?}",
             case.warnings

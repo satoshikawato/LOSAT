@@ -541,8 +541,11 @@ fn a_failed_batch_keeps_the_db_files_and_loses_the_held_subject_file() {
                 let output = run_in(&dir, &args, &[("BATCH_SIZE", "100")]);
                 let stderr = String::from_utf8_lossy(&output.stderr);
                 assert_eq!(output.status.code(), Some(1), "{mode} {format}: {stderr}");
+                // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
                 assert!(
-                    stderr.starts_with("LOSAT query error: CFastaReader: Near line 10"),
+                    stderr.starts_with(&*losat::wording::losat_text(
+                        "LOSAT query error: CFastaReader: Near line 10"
+                    )),
                     "{mode} {format}: {stderr}"
                 );
                 assert!(output.stdout.is_empty(), "{mode} {format}");
@@ -635,7 +638,11 @@ fn equals_frozen_files(
         if stderr_start.is_empty() {
             assert_eq!(stderr, "", "{label}");
         } else {
-            assert!(stderr.starts_with(stderr_start), "{label}: {stderr}");
+            // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
+            assert!(
+                stderr.starts_with(&*losat::wording::losat_text(stderr_start)),
+                "{label}: {stderr}"
+            );
         }
         assert_eq!(names(&work), expected, "{label}: the files");
         for name in &expected {
@@ -778,7 +785,11 @@ fn a_first_batch_that_fails_to_read_leaves_an_empty_master_and_no_side_file() {
                 let stderr = String::from_utf8_lossy(&output.stderr);
                 let label = format!("{program} {format} {target:?}");
                 assert_eq!(output.status.code(), Some(1), "{label}: {stderr}");
-                assert!(stderr.starts_with(BAD_BATCH), "{label}: {stderr}");
+                // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
+                assert!(
+                    stderr.starts_with(&*losat::wording::losat_text(BAD_BATCH)),
+                    "{label}: {stderr}"
+                );
                 assert!(output.stdout.is_empty(), "{label}");
                 assert_eq!(names(&work), ["o.out"], "{label}");
                 assert_eq!(fs::read(&out).unwrap(), b"", "{label}");
@@ -1621,7 +1632,11 @@ fn a_side_file_write_error_gives_one_answer_in_every_program() {
             let program = args[0];
             assert_eq!(output.status.code(), Some(0), "{what}: {stderr}");
             assert!(output.stdout.is_empty(), "{what}");
-            let fault = format!("Error: (802.5) [{program}] CObjectOStream: error at byte ");
+            // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
+            let fault = losat::wording::losat_text(&format!(
+                "Error: (802.5) [{program}] CObjectOStream: error at byte "
+            ))
+            .into_owned();
             let at = stderr
                 .find(&fault)
                 .unwrap_or_else(|| panic!("{what}: {stderr}"));

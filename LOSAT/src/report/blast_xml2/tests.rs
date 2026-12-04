@@ -2224,10 +2224,12 @@ fn a_json_report_of_a_nan_or_infinite_expect_is_cut_at_its_key_with_ncbis_two_po
             .map(|post| String::from_utf8_lossy(&post.text).into_owned())
             .collect();
         assert_eq!(texts.len(), 4, "{texts:?}");
-        let stream = format!(
+        // NCBI's text in LOSAT's words (`crate::wording::losat_text`).
+        let stream = crate::wording::losat_text(&format!(
             "Error: (802.5) [blastp] CObjectOStream: error at line 11: \
              BlastOutput2.report.params.expect: invalid double: {words}\n"
-        );
+        ))
+        .into_owned();
         assert_eq!(texts[0], stream);
         assert_eq!(texts[2], stream);
         let caught = &texts[1];
@@ -2267,10 +2269,13 @@ fn the_json_streams_throw_names_its_frames_as_ncbis_object_stack() {
     let thrown = enc.take_thrown().expect("the stream threw");
     assert_eq!(thrown.trace, "Doc.a-list.E.pick");
     assert_eq!(thrown.line, 8);
+    // NCBI's text in LOSAT's words (`crate::wording::losat_text`).
     assert_eq!(
         String::from_utf8(thrown.post(Some("blastp"))).unwrap(),
-        "Error: (802.5) [blastp] CObjectOStream: error at line 8: Doc.a-list.E.pick: invalid \
-         double: infinite\n"
+        crate::wording::losat_text(
+            "Error: (802.5) [blastp] CObjectOStream: error at line 8: Doc.a-list.E.pick: invalid \
+             double: infinite\n"
+        )
     );
     let exception = thrown.exception();
     assert_eq!(exception.get_msg(), b"line 8: invalid double: infinite");

@@ -926,10 +926,14 @@ pub(crate) struct FastaReader<R: Read, S: ResidueStore = Letters> {
 /// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:2196-2214
 /// Neither `CFastaBioseqSource::GetNext` nor `CMaskFastaReader::GetNextSequence` gives the
 /// reader a listener, so a warning is the message on a line of its own (`LOG_POST` writes
-/// no severity) where the application's post level lets it through.
+/// no severity) where the application's post level lets it through. NCBI's texts that name NCBI's
+/// C++ Toolkit are posted in LOSAT's words (`crate::wording::internal_names_bytes`,
+/// `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 12), whichever program writes the post.
 fn post_warning(ignored: &[Problem], problem: Problem, message: &[u8], warn: ReaderWarn<'_>) {
     if !ignored.contains(&problem) {
-        warn(ReaderWarning::Line(message));
+        warn(ReaderWarning::Line(&crate::wording::internal_names_bytes(
+            message,
+        )));
     }
 }
 

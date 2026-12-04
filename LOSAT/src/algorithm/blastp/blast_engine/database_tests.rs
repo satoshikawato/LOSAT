@@ -363,9 +363,12 @@ fn the_first_header_of_each_volume_is_read_at_open() {
         let posts = read
             .post(&database.db, Some("blastp"))
             .expect("the first post");
+        // NCBI's text in LOSAT's words (`crate::wording::losat_bytes`).
         assert_eq!(
             posts.text(),
-            b"Warning: (803.10) [blastp] CObjectIStreamAsnBinary: UTF8String data for VisibleString member Blast-def-line-set.E.title, ASN.1 specification may need an update\n"
+            &*crate::wording::losat_bytes(
+                b"Warning: (803.10) [blastp] CObjectIStreamAsnBinary: UTF8String data for VisibleString member Blast-def-line-set.E.title, ASN.1 specification may need an update\n"
+            )
         );
         assert!(read.post(&database.db, Some("blastp")).is_none());
         // Once posted, a reader names no member again.

@@ -5,6 +5,3 @@
   messages and exit statuses: each HSP's frames, nucleotide positions and translated rows with
   the search's genetic codes, as the search programs write them. Archives whose queries are given
   as locations stay refused by name (NCBI BLAST+ reads them from its servers).
-- `-outfmt 14`, `15` and `16` of an archive that holds the results of two programs (such as a
-  `blastp` search followed by a `blastx` one) write the frames of each HSP as NCBI BLAST+ does:
-  only for a nucleotide sequence of a translated alignment.

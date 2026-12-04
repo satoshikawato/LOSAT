@@ -2,7 +2,7 @@
 
 `losat blast_formatter` writes the reports of a search again from its BLAST archive, without running the search again. Use it when you saved a search with `-outfmt 11` and want its pairwise, query-anchored, XML, XML2, JSON2, or tabular report later, or its Seq-aligns or a re-emitted BLAST archive in ASN.1, JSON or XML.
 
-It writes the same bytes as NCBI's `blast_formatter` 2.17.0: the Seq-aligns, the tabular formats, the pairwise report and the query-anchored reports (also with `-html`) for archives of every search program (`blastn`, `blastp`, `blastx`, `tblastn`, `tblastx`, `psiblast`, `deltablast`, PHI-BLAST of a protein query (`psiblast -phi_pattern`), `rpsblast`, `rpstblastn`, and PSI-TBLASTN as NCBI BLAST+'s `blast_formatter -rid` saves it), the structured XML and JSON reports (`5`, `13` to `16`) and the organism report for archives of `blastn`, `blastp`, `psiblast`, `deltablast`, PHI-BLAST of a protein query and `rpsblast`, and SAM for archives of `blastn`, with `-subject` or `-db`.
+It writes the same bytes as NCBI's `blast_formatter` 2.17.0: the Seq-aligns, the tabular formats, the pairwise report and the query-anchored reports (also with `-html`) for archives of every search program (`blastn`, `blastp`, `blastx`, `tblastn`, `tblastx`, `psiblast`, `deltablast`, PHI-BLAST of a protein query (`psiblast -phi_pattern`), `rpsblast`, `rpstblastn`, and PSI-TBLASTN as NCBI BLAST+'s `blast_formatter -rid` saves it), the structured XML and JSON reports (`5`, `13` to `16`) and the organism report for archives of every search program too, and SAM for archives of `blastn`, with `-subject` or `-db`.
 
 ## Synopsis
 

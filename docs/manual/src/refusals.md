@@ -473,7 +473,7 @@ For rare and pathological inputs (where NCBI BLAST+ crashes, loops, overflows, o
 
 ## blast_formatter
 
-`blast_formatter` runs every option of its `-help` (`-xmlhelp` on the command line only). It writes `-outfmt` `0` (the default) to `18` and `20` from archives in ASN.1 text, ASN.1 binary or XML: the Seq-aligns (`8`, `9`, `12`), the archive (`11`), the tabular formats (`6`, `7`, `10` and `20`, with any field list), and the pairwise report and query-anchored reports (`0` to `4`, also with `-html`) for archives of every search program, the structured XML and JSON reports (`5`, `13` to `16`) and the organism report (`18`) for archives of `blastn`, `blastp`, `psiblast`, `deltablast`, PHI-BLAST of a protein query (`psiblast -phi_pattern`) and `rpsblast`, and the SAM output format (`17`, with any tag list) for archives of `blastn`, the one program that NCBI BLAST+ writes it for.
+`blast_formatter` runs every option of its `-help` (`-xmlhelp` on the command line only). It writes `-outfmt` `0` (the default) to `18` and `20` from archives in ASN.1 text, ASN.1 binary or XML: the Seq-aligns (`8`, `9`, `12`), the archive (`11`), the tabular formats (`6`, `7`, `10` and `20`, with any field list), and the pairwise report and query-anchored reports (`0` to `4`, also with `-html`), the structured XML and JSON reports (`5`, `13` to `16`) and the organism report (`18`) for archives of every search program, and the SAM output format (`17`, with any tag list) for archives of `blastn`, the one program that NCBI BLAST+ writes it for.
 
 | Input | What happens |
 | :--- | :--- |

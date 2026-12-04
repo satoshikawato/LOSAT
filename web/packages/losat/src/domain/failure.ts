@@ -3,7 +3,8 @@
 // read of a reason in web/ (the engine's faults and file read errors, the threaded engine's reasons, the Data worker's
 // answers, the failures of runs, the application's and the pages' messages), so that a failure path that reports a
 // reason cannot itself throw. The lint rule `no-restricted-syntax` of web/app and web/packages/losat flags a new
-// `x instanceof Error ? x.message : ...` and a new `x instanceof Error ? x : ...` (the identity form: toError).
+// `x instanceof Error ? x.message : ...`, a new `x instanceof Error ? x : ...` (the identity form: toError) and a new
+// read of a name behind `x instanceof Error` (`x instanceof Error && x.name ...`, `x instanceof Error ? x.name : ...`).
 
 /** The message of a failure whose reason cannot be read. */
 export const UNREADABLE_FAILURE = 'an error without a message';

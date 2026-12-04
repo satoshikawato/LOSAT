@@ -1,0 +1,10 @@
+@HD	VN:1.2	SO:coordinate	GO:reference
+@SQ	SN:Query_1	LN:300
+@SQ	SN:Query_2	LN:300
+@SQ	SN:Query_3	LN:300
+@SQ	SN:Query_4	LN:300
+@PG	ID:0	VN:2.17.0+	CL:/home/kawato/tools/ncbi-blast-oracle/ncbi-blast-2.17.0+/bin/blastn -db tests/db_search/x72tx/fx -query tests/db_search/x72tx/q.fna -import_search_strategy tests/db_search/x72tx/tblastx_fx.ss -outfmt 17 -num_threads 1 	PN:tblastx
+Query_1	0	Query_1	1	255	300M	*	0	0	*	*	NM:i:0
+Query_2	0	Query_2	1	255	270M30H	*	0	0	*	*	NM:i:0
+Query_3	0	Query_3	1	255	300M	*	0	0	*	*	NM:i:0
+Query_4	16	Query_4	1	255	300M60H	*	0	0	*	*	NM:i:0

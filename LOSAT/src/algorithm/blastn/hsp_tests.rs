@@ -372,3 +372,22 @@ fn test_blastn_outfmt7_header_matches_ncbi_shape() {
     // Without NCBI's epilog (an error in a later query batch), no last line.
     assert!(!text.contains("BLAST processed"));
 }
+
+// X7-2b P4-2: the one rule of the letters a run keeps for its reports, read by the query records'
+// drop (`x_query_drop::Rule::acts`) and by the found queries' Bioseqs (`FoundBioseq::letters`).
+#[test]
+fn reads_letters_keeps_found_letters_only_for_sam_sequence_of_the_target() {
+    use crate::report::sam::SamSpec;
+    let sam = |spec: &str| BlastnOutputFormat::Sam(SamSpec::parse(spec));
+    for found_queries in [false, true] {
+        assert!(!BlastnOutputFormat::Tabular.reads_letters(found_queries));
+        assert!(!BlastnOutputFormat::TabularWithComments.reads_letters(found_queries));
+        assert!(!sam("").reads_letters(found_queries));
+        assert!(!sam("SR").reads_letters(found_queries));
+        assert!(sam("SQ SR").reads_letters(found_queries));
+        assert!(BlastnOutputFormat::Xml.reads_letters(found_queries));
+    }
+    // SAM's SEQ of the target is a found query's letters only where the database can hold one.
+    assert!(!sam("SQ").reads_letters(false));
+    assert!(sam("SQ").reads_letters(true));
+}

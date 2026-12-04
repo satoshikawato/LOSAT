@@ -1055,10 +1055,15 @@ fn a_later_format_holds_what_its_own_reports_read_in_the_runs_earlier_calls() {
     };
     let six = "6 qseqid sseqid slen pident";
     let (result, _) = run(&["8", six]);
-    let error = result.expect_err("outfmt 6 after outfmt 8 refuses").to_string();
+    let error = result
+        .expect_err("outfmt 6 after outfmt 8 refuses")
+        .to_string();
     assert!(error.contains("finds one for the other"), "{error}");
     let (result, sinks) = run(&[six, "8"]);
     result.expect("outfmt 6 first prefetches");
     let rows = String::from_utf8(sinks[0].clone()).unwrap();
-    assert!(rows.contains("pir||ABCD") && rows.contains("pir|ABCD|"), "{rows}");
+    assert!(
+        rows.contains("pir||ABCD") && rows.contains("pir|ABCD|"),
+        "{rows}"
+    );
 }

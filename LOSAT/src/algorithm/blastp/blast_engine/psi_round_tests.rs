@@ -130,7 +130,14 @@ fn the_scope_holds_the_records_that_a_prefetch_or_a_pssm_reads_beyond_the_cut() 
     };
     let loads = |reads: &RecordReads, queries| reads.format_loads(queries, None).collect();
     let pssm = |reads: &RecordReads, queries| reads.pssm_reads(queries).collect();
-    let held = |reads: &RecordReads, queries| reads.held(queries).collect();
+    // What the first format's run holds after the queries (`FormatRecordHits`): its loads and
+    // the PSSM's reads.
+    let held = |reads: &RecordReads, queries: std::ops::Range<usize>| {
+        reads
+            .format_loads(queries.clone(), None)
+            .chain(reads.pssm_reads(queries))
+            .collect()
+    };
     // The prefetch loads the record beyond the cut (pscut); the reports of the batch that reads
     // one by one read the one that they show, and then the PSSM reads the included ones in their
     // order, also beyond the cut, not the one above the threshold (psi2off, psw2, p1).

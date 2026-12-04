@@ -1,0 +1,248 @@
+PSITBLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: in/s3.fa
+           3 sequences; 1,000 total letters
+
+
+
+Query= tq1 tblastn query
+
+Length=200
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+s2 subject two                                                        202     8e-72
+s1 subject one                                                        190     3e-67
+s3 subject three                                                      121     5e-41
+
+
+>s2 subject two
+Length=400
+
+ Score = 202 bits (513),  Expect = 8e-72, Method: Compositional matrix adjust.
+ Identities = 97/100 (97%), Positives = 97/100 (97%), Gaps = 0/100 (0%)
+ Frame = -1
+
+Query  101  ALTHCLVAVSPRYGTTSTWTGHDFGTGCEEICFCVWGVNNANWVPALRLTTVVDHHLQPN  160
+            ALTHCLVAVSPRYGTTST TGHDFGTGCEEICFCV GVNNANWVPALRLTTVVDHHLQPN
+Sbjct  400  ALTHCLVAVSPRYGTTST*TGHDFGTGCEEICFCV*GVNNANWVPALRLTTVVDHHLQPN  221
+
+Query  161  SLEMAALNIAGKSYVSWQYMVGTRPCRLKDSGLLGQYPTA  200
+            SLEMAALNIAGKSYVS QYMVGTRPCRLKDSGLLGQYPTA
+Sbjct  220  SLEMAALNIAGKSYVS*QYMVGTRPCRLKDSGLLGQYPTA  101
+
+
+ Score = 182 bits (463),  Expect = 4e-64, Method: Compositional matrix adjust.
+ Identities = 94/103 (91%), Positives = 95/103 (92%), Gaps = 0/103 (0%)
+ Frame = +2
+
+Query  1    LMSFVIDHGSMRQSRDKTIVVKVRSWVLSEQSAILKWTRSRAHHILLWDIGFASNVKRRH  60
+            LMSFVIDHGSMRQSRDKTIVVKV SWVLSEQSAILK TRSRAHHILL DIGFASNVKRRH
+Sbjct  32   LMSFVIDHGSMRQSRDKTIVVKVSSWVLSEQSAILKSTRSRAHHILL*DIGFASNVKRRH  211
+
+Query  61   FWRFRLEVVVDDCGWSWRWHPIGVVHSLNAETDLLTPRTKALT  103
+            F R RLEVVVDDCG S RWHPIGVVHSLNAETDLLTPRTK +T
+Sbjct  212  F*RIRLEVVVDDCG*S*RWHPIGVVHSLNAETDLLTPRTKIMT  340
+
+
+>s1 subject one
+Length=400
+
+ Score = 190 bits (483),  Expect = 3e-67, Method: Compositional matrix adjust.
+ Identities = 97/103 (94%), Positives = 98/103 (95%), Gaps = 0/103 (0%)
+ Frame = +2
+
+Query  1    LMSFVIDHGSMRQSRDKTIVVKVRSWVLSEQSAILKWTRSRAHHILLWDIGFASNVKRRH  60
+            LMSFVIDHGSMRQSRDKTIVVKVRSWVLSEQSAILK TRSRAHHILL DIGFASNVKRRH
+Sbjct  32   LMSFVIDHGSMRQSRDKTIVVKVRSWVLSEQSAILK*TRSRAHHILL*DIGFASNVKRRH  211
+
+Query  61   FWRFRLEVVVDDCGWSWRWHPIGVVHSLNAETDLLTPRTKALT  103
+            F RFRLEVVVDDCG SWRWHPIGVVHSLNAETDLLTPRTK +T
+Sbjct  212  F*RFRLEVVVDDCG*SWRWHPIGVVHSLNAETDLLTPRTKIMT  340
+
+
+ Score = 183 bits (464),  Expect = 2e-64, Method: Compositional matrix adjust.
+ Identities = 91/100 (91%), Positives = 91/100 (91%), Gaps = 0/100 (0%)
+ Frame = -1
+
+Query  101  ALTHCLVAVSPRYGTTSTWTGHDFGTGCEEICFCVWGVNNANWVPALRLTTVVDHHLQPN  160
+            ALTHCL AVSPRYGTTST TGHDFGTGCEEICF V GVNNANWVPA RLTTVVDHHLQP 
+Sbjct  400  ALTHCLGAVSPRYGTTST*TGHDFGTGCEEICFRV*GVNNANWVPAPRLTTVVDHHLQPK  221
+
+Query  161  SLEMAALNIAGKSYVSWQYMVGTRPCRLKDSGLLGQYPTA  200
+            SLEMAALNIAGKS VS QYMVGTRPC LKDSGLLGQYPTA
+Sbjct  220  SLEMAALNIAGKSNVS*QYMVGTRPCLLKDSGLLGQYPTA  101
+
+
+>s3 subject three
+Length=200
+
+ Score = 121 bits (304),  Expect = 5e-41, Method: Compositional matrix adjust.
+ Identities = 60/66 (91%), Positives = 60/66 (91%), Gaps = 0/66 (0%)
+ Frame = -1
+
+Query  101  ALTHCLVAVSPRYGTTSTWTGHDFGTGCEEICFCVWGVNNANWVPALRLTTVVDHHLQPN  160
+            ALTHCL AVSPRYGTTST TGHDFGTGCEEICF V GVNNANWVPA RLTTVVDHHLQP 
+Sbjct  200  ALTHCLGAVSPRYGTTST*TGHDFGTGCEEICFRV*GVNNANWVPAPRLTTVVDHHLQPK  21
+
+Query  161  SLEMAA  166
+            SLEMAA
+Sbjct  20   SLEMAA  3
+
+
+ Score = 89.4 bits (220),  Expect = 3e-28, Method: Compositional matrix adjust.
+ Identities = 42/46 (91%), Positives = 43/46 (93%), Gaps = 0/46 (0%)
+ Frame = +3
+
+Query  58   RRHFWRFRLEVVVDDCGWSWRWHPIGVVHSLNAETDLLTPRTKALT  103
+            RRHF RFRLEVVVDDCG SWRWHPIGVVHSLNAETDLLTPRTK +T
+Sbjct  3    RRHF*RFRLEVVVDDCG*SWRWHPIGVVHSLNAETDLLTPRTKIMT  140
+
+
+
+Lambda      K        H
+   0.324    0.135    0.465 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 46728
+
+
+  Database: in/s3.fa
+    Posted date:  Nov 23, 2026  7:19 AM
+  Number of letters in database: 1,000
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40
+PSITBLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: PajaWSV proteins
+           86 sequences; 66,738 total letters
+
+
+
+Query= ps251_290 residues 251-290 of YP_009220601.1 TK-TMK
+
+Length=40
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+BDT63572.1 wsv270-like protein [Pasiphaea japonica whispovirus]       19.2    0.92 
+BDT63516.1 wsv143-like protein [Pasiphaea japonica whispovirus]       18.9    1.3  
+BDT63529.1 wsv332-like protein [Pasiphaea japonica whispovirus]       18.5    1.7  
+BDT63556.1 wsv447-like protein [Pasiphaea japonica whispovirus]       17.7    2.8  
+BDT63580.1 wsv360-like protein [Pasiphaea japonica whispovirus]       17.3    5.0  
+BDT63579.1 wsv343-like protein [Pasiphaea japonica whispovirus]       16.9    5.6  
+
+
+>BDT63572.1 wsv270-like protein [Pasiphaea japonica whispovirus]
+Length=141
+
+ Score = 19.2 bits (38),  Expect = 0.92, Method: Composition-based stats.
+ Identities = 9/32 (28%), Positives = 18/32 (56%), Gaps = 2/32 (6%)
+
+Query  11   DHAAHLLFSANRWEVCSKIKQL--LDDGIHVV  40
+            +   ++L S N  E+ S + +   +DD +HV+
+Sbjct  82   NFGGYILLSGNSGEIISGLGEPRDIDDELHVL  113
+
+
+>BDT63516.1 wsv143-like protein [Pasiphaea japonica whispovirus]
+Length=2526
+
+ Score = 18.9 bits (37),  Expect = 1.3, Method: Composition-based stats.
+ Identities = 10/26 (38%), Positives = 12/26 (46%), Gaps = 2/26 (8%)
+
+Query  3     LTKKIELDDHAAHLLFSA--NRWEVC  26
+             LTK +EL +    LL       WE C
+Sbjct  1897  LTKILELQEKQITLLLDVGYKAWESC  1922
+
+
+>BDT63529.1 wsv332-like protein [Pasiphaea japonica whispovirus]
+Length=771
+
+ Score = 18.5 bits (36),  Expect = 1.7, Method: Composition-based stats.
+ Identities = 8/20 (40%), Positives = 13/20 (65%), Gaps = 0/20 (0%)
+
+Query  14   AHLLFSANRWEVCSKIKQLL  33
+            A+++FS +R +    IKQ L
+Sbjct  291  AYMMFSRHRVQSGDCIKQFL  310
+
+
+>BDT63556.1 wsv447-like protein [Pasiphaea japonica whispovirus]
+Length=1890
+
+ Score = 17.7 bits (34),  Expect = 2.8, Method: Composition-based stats.
+ Identities = 6/30 (20%), Positives = 17/30 (57%), Gaps = 0/30 (0%)
+
+Query  5    KKIELDDHAAHLLFSANRWEVCSKIKQLLD  34
+            K++++  HA  L++  +  ++   +  L+D
+Sbjct  883  KRVDVIKHAYSLMYGVSLLDMTVSLPDLID  912
+
+
+>BDT63580.1 wsv360-like protein [Pasiphaea japonica whispovirus]
+Length=6062
+
+ Score = 17.3 bits (33),  Expect = 5.0, Method: Composition-based stats.
+ Identities = 9/28 (32%), Positives = 15/28 (54%), Gaps = 3/28 (11%)
+
+Query  7     IELDDHAAHLLFSANRWEVCSKIKQLLD  34
+             I+L +HA  L       E C + K+L++
+Sbjct  3480  IKLRNHAMTLALDG---ENCREYKELME  3504
+
+
+>BDT63579.1 wsv343-like protein [Pasiphaea japonica whispovirus]
+Length=4023
+
+ Score = 16.9 bits (32),  Expect = 5.6, Method: Composition-based stats.
+ Identities = 5/11 (45%), Positives = 7/11 (64%), Gaps = 0/11 (0%)
+
+Query  18    FSANRWEVCSK  28
+             F A  W +CS+
+Sbjct  1147  FVAGLWSMCSQ  1157
+
+
+
+Lambda      K        H
+   0.323    0.138    0.428 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 1636200
+
+
+  Database: PajaWSV proteins
+    Posted date:  Oct 13, 2026  1:44 PM
+  Number of letters in database: 66,738
+  Number of sequences in database:  86
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40

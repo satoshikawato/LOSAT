@@ -2050,6 +2050,8 @@ test('the dot plot stays where it is as n, p or a row of its list chooses an HSP
   await canvas.evaluate((element) => window.scrollBy(0, element.getBoundingClientRect().top - 300));
   await canvas.focus();
   const detail = page.getByTestId('hsp-detail');
+  // The HSPs chosen so far, whose sections have been read (the first: when the run opened).
+  const chosenSoFar = [(await canvas.getAttribute('data-selected'))!];
   // p: the last HSP, not read yet; p: the one before it, maybe read with the last's neighbours; n: the last again, read.
   for (const [key, unread] of [['p', true], ['p', false], ['n', false]] as const) {
     await reads.hold();
@@ -2058,6 +2060,7 @@ test('the dot plot stays where it is as n, p or a row of its list chooses an HSP
     await page.keyboard.press(key);
     await expect(canvas).not.toHaveAttribute('data-selected', selected);
     const chosen = (await canvas.getAttribute('data-selected'))!;
+    chosenSoFar.push(chosen);
     await expect(detail).toHaveAttribute('data-hsp', chosen);
     if (unread) await expect(detail).toHaveAttribute('data-state', 'loading');
     await reads.release();
@@ -2065,15 +2068,22 @@ test('the dot plot stays where it is as n, p or a row of its list chooses an HSP
     await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     expect(Math.abs((await topIn(canvas)) - before), `${key}: the plot moved`).toBeLessThanOrEqual(1);
   }
-  // A row of the plot's own list of HSPs, while the plot is still on the screen above it: an HSP whose Range is not read.
+  // A row of the plot's own list of HSPs, while the plot is still on the screen above it: an HSP whose Range is not read,
+  // and not chosen before (its section was read then, and its alignment would be shown at once). The row is in the
+  // list's box and the window, so that the click scrolls neither (the list scrolled to the last HSP chosen by p).
   await canvas.evaluate((element) => window.scrollBy(0, element.getBoundingClientRect().bottom - 150));
-  const key = await page.evaluate(() => {
-    const rows = [...document.querySelectorAll('[data-testid="results-dotplot"] [data-testid^="hsp-row-"]')];
+  const key = await page.evaluate((chosen) => {
+    const list = document.querySelector('[data-testid="results-dotplot"] [data-testid="hsp-list"]')!.getBoundingClientRect();
+    const rows = [...document.querySelectorAll('[data-testid="results-dotplot"] [data-testid^="hsp-row-"]')].filter((row) => {
+      const box = row.getBoundingClientRect();
+      return box.top >= list.top && box.bottom <= list.bottom && box.bottom <= window.innerHeight;
+    });
     const keys = rows.map((row) => row.getAttribute('data-testid')!.slice('hsp-row-'.length));
     const unread = (k: string) =>
+      !chosen.includes(k.replace('-', ':')) &&
       document.querySelector(`[data-testid="range-${k}"] [data-testid="range-section"]`)?.getAttribute('data-state') === 'pending';
     return keys.find((k) => unread(k) && document.querySelector(`[data-testid="range-${k}"] [data-testid="hsp-detail"]`) === null);
-  });
+  }, chosenSoFar);
   expect(key).toBeDefined();
   const row = page.getByTestId('results-dotplot').getByTestId(`hsp-row-${key}`);
   await reads.hold();

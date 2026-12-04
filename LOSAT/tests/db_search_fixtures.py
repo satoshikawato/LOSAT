@@ -121,7 +121,13 @@ databases of the inflated directory, not paths. `freeze` and `check` refuse to s
   T8a): `-out /dev/stdout`, standard output a pipe and standard error into it (`2>&1`), whose merged bytes are the
   frozen .out (no .err), so the row pins where each message lands in the report; `stdout-closed`, `stderr-closed`: a
   pipe whose reader closed before the start, LOSAT's only (NCBI is ended by SIGPIPE), whose expectation is the
-  `ncbi-near` row of the full device (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 5). `check --library` skips these rows (`library-skip`): the library writes
+  `ncbi-near` row of the full device (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 5). A device row whose
+  `covers` cell has a part ` | losat-write-failure` is one where NCBI's run ends with exit status 0 although the
+  write of its report failed (SAM, whose writer drops its write errors; the end of a report held in NCBI's buffer
+  until the exit): LOSAT's run ends with exit status 6 and NCBI's stderr followed by "BLAST failed to write
+  output\n" (`WRITE_FAILURE`, `cli::NativeError::write_failure`; Owner decision RGCUT-1, 2026-12-04, 「Q-RGCUT=A」:
+  a failed write is never a silent difference), and the bytes that reached the device are still NCBI's
+  (`losat_write_failure`; a flagged row whose NCBI exit status is not 0 is a problem). `check --library` skips these rows (`library-skip`): the library writes
   no standard output or standard error of NCBI's, and the `-out` file of its `run_to_file` (the command line's stream,
   `report::ostream::ReportStream::of_library_file`) is checked against the command line in `tests/library_api.rs`;
   outside Linux they are `device-skip`.
@@ -846,6 +852,18 @@ def ncbi_stderr(row: dict[str, str]) -> bool:
     """Whether a `losat-rejection` row's stderr before its refusal is NCBI's up to its exception report (a
     ` | ncbi-stderr` part of its covers cell), frozen as <row_id>.err."""
     return any(part.strip() == "ncbi-stderr" for part in row["covers"].split(" | ")[1:])
+
+
+# LOSAT's end of a run whose report it failed to write, where NCBI's ends with exit status 0
+# (`cli::NativeError::write_failure`, Owner decision RGCUT-1, 2026-12-04).
+WRITE_FAILURE = (6, b"BLAST failed to write output\n")
+
+
+def losat_write_failure(row: dict[str, str]) -> bool:
+    """Whether LOSAT's run of a device row ends with exit status 6 and "BLAST failed to write output" after NCBI's
+    stderr where NCBI's ends with exit status 0 (a ` | losat-write-failure` part of its covers cell; the module's
+    docstring, RGCUT-1)."""
+    return any(part.strip() == "losat-write-failure" for part in row["covers"].split(" | ")[1:])
 
 
 def under_valgrind(row: dict[str, str]) -> bool:
@@ -2001,6 +2019,17 @@ def check_row(row: dict[str, str], losat: Path, threads: int, env: dict[str, str
                                                if effective in counts else (int(row["rc"]), out, err))
     expected_out_losat = in_losat_words(threaded_out)
     expected_err_losat = in_losat_words(threaded_err)
+    # A failed write where NCBI's run ends with exit status 0 ends LOSAT's with exit status 6 and its text after
+    # NCBI's stderr (`losat_write_failure`, RGCUT-1); the device's bytes stay NCBI's.
+    write_failure_problem = None
+    if losat_write_failure(row):
+        if device_mode(row) is None:
+            write_failure_problem = "losat-write-failure on a row with no device"
+        elif expected_rc != 0:
+            write_failure_problem = f"losat-write-failure, but NCBI's exit status is {expected_rc}, not 0"
+        else:
+            expected_rc, text = WRITE_FAILURE
+            expected_err_losat += text
     # The library reads the whole query before it searches: a reader error ends the call there,
     # with the command line's message of it, before the reports of the batches before it.
     if library and run.returncode != 0 and expected_rc != 0 and run.stdout == b"" \
@@ -2008,6 +2037,8 @@ def check_row(row: dict[str, str], losat: Path, threads: int, env: dict[str, str
         return "library-input-error", ""
     # A copy row's expectation is the cut of its frozen whole NCBI output (`copy_row_problems`).
     problems = copy_row_problems(row) if copies_cell(row) is not None else []
+    if write_failure_problem:
+        problems.append(write_failure_problem)
     if files:
         problems += xinclude.problems(written, row, FROZEN, first_difference)
     elif sha256(out) != row["stdout_sha256"] or len(out) != int(row["stdout_bytes"]):

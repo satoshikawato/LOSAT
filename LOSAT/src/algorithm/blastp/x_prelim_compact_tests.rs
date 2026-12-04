@@ -251,7 +251,8 @@ fn hit_list_helpers_keep_the_same_lists_on_both_types() {
     assert_same_hit_lists(0, Some(&full_hits), Some(compact_hits));
 }
 
-// `XPrelimHsp` stays 64 bytes (64-bit) while carrying `PhiPrelimOrdinal` in `query_frame`.
+// `XPrelimHsp` stays 64 bytes (64-bit) while carrying `PhiPrelimTag` in `query_frame`,
+// `subject_frame` and `query_context`.
 #[cfg(target_pointer_width = "64")]
 #[test]
 fn x_prelim_hsp_size_stays_64_bytes() {
@@ -259,20 +260,46 @@ fn x_prelim_hsp_size_stays_64_bytes() {
 }
 
 #[test]
-fn phi_ordinal_round_trips_and_leaves_default_unset() {
+fn phi_tag_round_trips_and_leaves_default_unset() {
     let base = prelim(57, (4, 90), (10, 97), 0.0);
-    assert_eq!(base.phi_ordinal(), None);
-    assert_eq!(PhiPrelimOrdinal::of(&base.hsp), None);
-    for index in [0usize, 1, 70_000] {
-        let tagged = base.with_phi_ordinal(PhiPrelimOrdinal::new(index));
-        assert_eq!(tagged.phi_ordinal(), Some(PhiPrelimOrdinal::new(index)));
-        assert_eq!(
-            PhiPrelimOrdinal::of(&tagged.hsp),
-            Some(PhiPrelimOrdinal::new(index))
-        );
+    assert_eq!(base.phi_tag(), None);
+    assert_eq!(PhiPrelimTag::of(&base.hsp), None);
+    let tags = [
+        (0, 1, 1),
+        (1, 4, 3),
+        (70_000, 12, 2),
+        (i32::MAX as usize - 1, i32::MAX, i32::MAX),
+    ];
+    for (occurrence, s_pattern_length, num) in tags {
+        let tag = PhiPrelimTag {
+            occurrence,
+            s_pattern_length,
+            num,
+        };
+        let tagged = base.with_phi_tag(tag);
+        assert_eq!(tagged.phi_tag(), Some(tag));
+        assert_eq!(PhiPrelimTag::of(&tagged.hsp), Some(tag));
         assert_eq!(tagged.offsets(), base.offsets());
         assert_eq!(tagged.raw_score(), base.raw_score());
         assert_eq!(tagged.e_value().to_bits(), base.e_value().to_bits());
         assert_eq!(tagged.query_length(), base.query_length());
+        assert_eq!(
+            (
+                tagged.hsp.gapped_query_start,
+                tagged.hsp.gapped_subject_start
+            ),
+            (base.hsp.gapped_query_start, base.hsp.gapped_subject_start)
+        );
     }
+}
+
+// An occurrence whose `+ 1` leaves NCBI's `Int4` range is refused, not wrapped.
+#[test]
+#[should_panic(expected = "a PHI query occurrence in Int4 range")]
+fn phi_tag_refuses_an_occurrence_past_int4() {
+    let _ = prelim(57, (4, 90), (10, 97), 0.0).with_phi_tag(PhiPrelimTag {
+        occurrence: i32::MAX as usize,
+        s_pattern_length: 1,
+        num: 1,
+    });
 }

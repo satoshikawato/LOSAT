@@ -3503,3 +3503,11 @@ p1, p2 and p3 of `blastdb-ids-20261021/R/ad63/s7wk`). Every row runs with `-subj
 - `s_u.fa` (`emb||LOCUSZ part Y` = query letters 201-340, then `gb||LOCUSZ part X` = letters 1-200), `s_r.fa` (the
   same records in the other order) and `ns_u.fa` (`emb||LOCUSW` = nt 601-1020, then `gb||LOCUSW` = nt 1-600): the
   `qcovs` union of the joined hit (100 on the first record's rows, `N/A` on the other's) and `qcovus`.
+- `s_ur.fa` (`s_u.fa`'s records, then `lcl|rnd unrelated`, 150 letters) and `ns_ur.fa` (`ns_u.fa`'s, then `lcl|rnd
+  unrelated`, 450 nt); `q_a.fa` (`qx` = `gb||LOCUSZ`'s letters, then `qy3` = `emb||LOCUSZ`'s followed by `lcl|rnd`'s)
+  and `q_b.fa` (`qx3` = `gb||LOCUSZ`'s followed by `lcl|rnd`'s, then `qy` = `emb||LOCUSZ`'s); `nq_a.fa` (`nx` =
+  `gb||LOCUSW`'s nt, then `ny3` = `emb||LOCUSW`'s followed by `lcl|rnd`'s first 30 nt) and `nq_b.fa` (`nx3`, then
+  `ny`): with `BATCH_SIZE=1` and `PRE_FETCH_SEQS_LIMIT=1`, a query batch whose prefetch is off (more than one
+  Seq-align) after one that holds the other record (`q_a.fa`, `nq_a.fa`; `-evalue 1` for the protein subjects) shows
+  that record in the found one's place (the `*.reject` rows), and one whose prefetch is on reads its own (`q_b.fa`,
+  `nq_b.fa`; probes in `blastdb-ids-20261021/R/ad63/s7wk/i8c/probe/`, `tags.log`).

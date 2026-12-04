@@ -7154,7 +7154,8 @@ impl RecordLookups {
     /// read the subjects (not the Seq-annots 8, 9 and 12, as `PrefetchFormat::report_rows`; a
     /// table of fields that read them, `report::tabular::reads_subject`), but outfmt 18, whose
     /// report of the subjects' taxids shows NCBI's bytes there (line DBID item S7,
-    /// `blastdb-ids-20261021/R/ad63/s7wk/p1/`, o18pf); `None` for the others.
+    /// `blastdb-ids-20261021/R/ad63/s7wk/p1/`, o18pf); `None` for the others and for a `format`
+    /// of `None` (an outfmt that NCBI's reading refuses, which writes no report).
     pub fn of(
         format: Option<crate::blastinput::app::ReportFormat>,
         spec: Option<&crate::report::tabular::TabularSpec>,
@@ -7169,7 +7170,7 @@ impl RecordLookups {
                 | ReportFormat::AsnBinary
                 | ReportFormat::JsonSeqalign,
             ) => None,
-            _ if crate::report::tabular::reads_subject(spec, program) => {
+            Some(_) if crate::report::tabular::reads_subject(spec, program) => {
                 Some(RecordLookups::PrefetchOff)
             }
             _ => None,

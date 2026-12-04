@@ -132,7 +132,9 @@ pub enum WriteDbError {
     /// writes the report through `cli::catch_all_text`): on the ASN.1 input, a null pointer that
     /// NCBI dereferences after the main thread's diagnostic stream failed (the report is its line
     /// feed alone; `asn_source::null_pointer`) and the failed write of an object's text, which
-    /// ends the run with no report and exit status 0 (`objmgr::annot_index::End`). The volumes
+    /// NCBI ends with no report and exit status 0 and LOSAT as a failed write, its line feed and
+    /// exit status 6 (`objmgr::annot_index::End`; Owner decision RGCUT-1, 2026-12-04,
+    /// Q-RGCUT=A). The volumes
     /// written so far stay, as at an `Exception`.
     Native(crate::cli::NativeError),
     /// NCBI's `CSeqDBException` (the LMDB environment that could not be opened, `CBlastEnv`):

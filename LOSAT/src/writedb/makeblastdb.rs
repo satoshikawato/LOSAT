@@ -2047,8 +2047,9 @@ fn finish(result: Result<(), MakedbError>, end_messages: &[Vec<u8>], err: &mut d
 /// What the run writes for `error` at its end: its message and a line feed. NCBI's end is its
 /// general handler's `LOG_POST`, of which a failed diagnostic stream of the main thread writes the
 /// line feed alone (`cli::catch_all_text`; the object manager fails it on the ASN.1 input,
-/// `objmgr::annot_index`); the end of the failed write of an object's text writes nothing
-/// (`WriteDbError::Native`). LOSAT's refusals keep their words.
+/// `objmgr::annot_index`), as for the failed write of an object's text, which LOSAT ends as a
+/// failed write, exit status 6 (`WriteDbError::Native`; NCBI writes nothing and exits 0; Owner
+/// decision RGCUT-1, 2026-12-04, Q-RGCUT=A). LOSAT's refusals keep their words.
 fn catch_all_report(error: &MakedbError) -> Vec<u8> {
     if let MakedbError::Build(WriteDbError::Native(native)) = error {
         return crate::cli::catch_all_text(&native.message).to_vec();

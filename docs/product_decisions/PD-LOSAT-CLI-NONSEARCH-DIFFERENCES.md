@@ -142,7 +142,13 @@
   1.48 2026-12-05 (exception 17: a failed write of psiblast's and deltablast's ASCII PSSM file,
   `-out_ascii_pssm`, which NCBI writes through an `ofstream` it never checks, ends LOSAT's run
   with `BLAST failed to write output`, exit code 6; the same decision RGCUT-1; line RG-T item
-  W2d; numbered after 1.47)
+  W2d; numbered after 1.47);
+  1.49 2026-12-05 (exception 12: the messages that start with an NCBI C++ class's name
+  (`CFastaReader: `, `CObjectOStream: `) read in LOSAT's words, in the same table, LOSAT Web's
+  scan of a FASTA input included, and the test of the table also reads the `*.exception`
+  freezes, the messages of the standard outputs and merged streams, and the streams that the
+  manifests without columns of streams and the other text freezes hold; the Owner's answer
+  Q-O3F-TAG = C of 2026-11-30; line RG-F3 item TAG-C);
   1.50 2026-12-04 (exceptions 9 and 10: a failed write that is no closed pipe, of a tool's output, of
   a file that it writes by its name or of its `-logfile`, ends a run that NCBI's tool ends with exit
   status 0 with `BLAST failed to write output`, exit status 6; the Owner's decision RGCUT-1 of
@@ -852,8 +858,17 @@ BLAST+.
    `Empty sequence list`, `Failed s_BlastXMLAddIteration Q(0/1` reads
    `Cannot write a query to the XML report`; since version 1.46 a message that starts with the
    name of an NCBI C++ method names the data or the step instead:
-   `CSeq_align::GetSeqRange(): Row is empty` reads `Seq-align range: Row is empty`), and the
-   comparisons apply it to NCBI's freezes as well. Since version 1.46 the getters of NCBI's
+   `CSeq_align::GetSeqRange(): Row is empty` reads `Seq-align range: Row is empty`; since
+   version 1.49 one that starts with the name of an NCBI C++ class does too:
+   `CFastaReader: Near line 4, ...` reads `FASTA input: Near line 4, ...`, `CObjectOStream: error
+   at byte 884: stack is empty: write fault` reads `Output stream: error at byte 884: stack is
+   empty: write fault`, and `CMemoryFile: Cannot memory map file '<path>'` reads `Cannot memory
+   map file '<path>'`, in LOSAT Web's check of a FASTA input as on the command line), and the
+   comparisons apply it to NCBI's freezes as well. Two pieces of the input that a message quotes
+   stay as they are: the gap modifier's value or name that a FASTA reader's warning quotes from a
+   gap line (after `Unknown gap-type: `, `Unknown linkage-evidence: ` or `Unknown gap modifier
+   name(s): `, up to the end of the line), and the string on the line after `Bad char [0x..] in
+   string at line N` (or `byte N`) when it holds that byte. Since version 1.46 the getters of NCBI's
    serial objects also leave their names out, by one rule of `LOSAT/src/wording.rs`
    (`serial_getter`) for every getter whose class spells the ASN.1 type (and, for a member, whose
    method spells the member):
@@ -861,17 +876,33 @@ BLAST+.
    `Invalid choice selection: NCBI-Seqloc::Seq-id.local (expected general)`, and
    `CSeq_inst::GetLength(): Attempt to get unassigned member NCBI-Sequence::Seq-inst.length`
    reads `Attempt to get unassigned member NCBI-Sequence::Seq-inst.length`. The texts of the
-   other families (such as the `CFastaReader: ` prefix) join the table in the pull requests that
-   follow within the same release; until then a test of
+   other families (the object frames such as ` Frame type= eFrameClass, ` and the texts of the
+   C++ library such as `basic_ios::clear: iostream error`) join the table in the pull requests
+   that follow within the same release; until then a test of
    `LOSAT/src/wording_tests.rs` (`frozen_messages_name_no_internals_of_ncbis_toolkit`) lists them
-   and fails on any other such name in the frozen files it reads: a standard error or a log
-   (`*.err`, `*.stderr`, a name with `stderr`, `*.log`), the message strings of an archive or a
-   report (`*.out`, `*.asn`, `*.xml`), and a standard stream of NCBI's run that a test manifest
-   with a header row holds as hex (columns `*_hex`) or as text (columns `stdout` and `stderr`, and
-   `error` and `<program>_error` for NCBI's error message). It does not yet read the merged
-   streams (`*.merged`), the `*.exception` and `*.stdout` freezes, other text freezes and the
-   manifests without a header row; the pull request that maps the `CFastaReader: ` and
-   `CObjectOStream` texts extends it to them. The
+   and fails on any other such name in the frozen files it reads: every line of a standard
+   error, an exception's report or a log (`*.err`, `*.stderr`, a name with `stderr`,
+   `*.exception`, `*.log`); the lines of a standard output or a merged stream (`*.stdout`,
+   `*.merged`), in LOSAT's words as the comparisons map them, that name an error or a warning
+   (`Error: `, `error: `, `Warning: `, `warning: `), that start as a post without a severity
+   does, with a name and `: ` or `::` (a FASTA reader's warning `FASTA-Reader: ...`,
+   `Critical: ...`), or that start with LOSAT's text for an NCBI text of the table (a FASTA
+   reader's warning `FASTA input: ...`, NCBI's `CFastaReader: ...`), since
+   their other lines are the report's (an archive's strings, which hold the type `CFastaReader`
+   of NCBI's user object after spaces, and sequence letters in lower and upper case, which the
+   test cannot tell from a name), so that there it does not read the lines that continue a
+   message of several lines (the object frames) nor a post without a severity that follows other
+   text on its line (makembindex's `creating <file>...`); the message strings of
+   an archive or a report (`*.out`, `*.asn`, `*.xml`); and the standard streams of NCBI's runs
+   that a test manifest (`*.tsv`) or another text freeze (`*.txt`) holds: as hex (columns
+   `*_hex`) or as text (columns `stdout` and `stderr`, and `error` and `<program>_error` for
+   NCBI's error message) where its first row names such columns, and otherwise each field that
+   holds an escaped line end (`\n`), as a stream of NCBI's messages ends. It does not read a
+   line that holds a zero byte (binary data, such as a binary archive's), the other fields of
+   those files (names, command lines, counts, definition lines), the other text of a `*.txt`
+   file (inputs, reports written with `-out`), and the table's own samples
+   (`LOSAT/tests/fixtures/wording/samples.tsv` and `output_samples.tsv`), which are no run of
+   NCBI's. The
    names that NCBI's ASN.1 specifications define (`Seq-align`, `Seq-inst.length`,
    `Blast4-request`) are words of the data formats and stay. Since version 1.25 the error
    category prefixes, the version

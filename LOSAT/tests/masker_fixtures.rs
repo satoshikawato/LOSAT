@@ -1425,6 +1425,57 @@ fn windowmasker_empty_genome_reports_code_instead_of_blank_error() {
     }
 }
 
+/// A FASTA input whose gap lines quote NCBI's class names in their modifiers (a value of
+/// `gap-type` and of `linkage-evidence`, and a modifier's name).
+pub(crate) const GAP_MODIFIER_FASTA: &str = concat!(
+    ">q\nACGTACGTACGTACGTACGTACGT\n>?5 [gap-type=CFastaReader: x]\n",
+    ">?5 [gap-type=centromere] [linkage-evidence=CObjectOStream: z] [CFastaReader: y=1]\n",
+    "ACGTACGTACGTACGTACGT\n",
+);
+
+/// NCBI BLAST+ 2.17.0's reader warnings for [`GAP_MODIFIER_FASTA`] (windowmasker and makembindex,
+/// local oracle, 2026-12-05): three quote the input's value or name; the last is the reader's own.
+pub(crate) const NCBI_GAP_MODIFIER_WARNINGS: &str = concat!(
+    "Unknown gap-type: CFastaReader: x\n",
+    "Unknown gap modifier name(s): CFastaReader: y\n",
+    "Unknown linkage-evidence: CObjectOStream: z\n",
+    "CFastaReader: Gap mods are ignored because gaps are becoming N's or X's in this case.\n",
+);
+
+/// The gap modifier's value or name that a reader's warning quotes stays as the input has it;
+/// the reader's own text is LOSAT's (NCBI 2.17.0's `windowmasker -ustat
+/// ../winmask/counts/dm2L_u9.binary -in g.fa -outfmt fasta` on [`GAP_MODIFIER_FASTA`]).
+#[test]
+fn windowmasker_keeps_the_gap_modifier_a_warning_quotes() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("windowmasker-gap-modifiers-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("g.fa"), GAP_MODIFIER_FASTA).unwrap();
+    let counts = fixtures("windowmasker").join("../winmask/counts/dm2L_u9.binary");
+    let output = Command::new(env!("CARGO_BIN_EXE_losat"))
+        .args(["windowmasker", "-ustat"])
+        .arg(&counts)
+        .args(["-in", "g.fa", "-outfmt", "fasta"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    let _ = fs::remove_dir_all(&dir);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        ">q\nACGTACGTACGTACGTACGTACGTNNNNNNNNNNACGTACGTACGTACGTACGT\n"
+    );
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    // NCBI's text in LOSAT's words.
+    assert_eq!(
+        stderr,
+        losat::wording::losat_text(NCBI_GAP_MODIFIER_WARNINGS)
+    );
+    let quoted = NCBI_GAP_MODIFIER_WARNINGS.split_inclusive('\n').take(3);
+    assert!(stderr.starts_with(&quoted.collect::<String>()), "{stderr}");
+}
+
 /// The rows of `EMPTY_ID_ROWS` are what the table says: each row is NCBI's crash (exit status 139,
 /// no output) after the error of its first such line, the one `bad id` error of a row of one line;
 /// and each row is its near row with only its list changed, the list of the near row with the lines

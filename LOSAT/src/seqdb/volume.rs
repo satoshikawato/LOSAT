@@ -3843,6 +3843,34 @@ impl XPooledBlock {
     pub(super) fn new(block: SequenceBlock) -> Self {
         Self(block)
     }
+
+    /// No NCBI counterpart (only where the bytes are kept): the residues of a block of one
+    /// protein between two sentinel bytes (0, NCBIstdaa's gap; the layout of
+    /// `blastp::encoding::EncodedProtein`), in the block's buffer: the byte before the residues
+    /// that the block reads with them (`Volume::lead`) and the byte that ends them become the
+    /// sentinels, so that a holder keeps the read instead of a copy. The buffer is not given back
+    /// to `utils::x_mapped::X_BYTES` here; its holder gives it back when it is done (the reports'
+    /// residues, `ListedSubjects` of `blastp`).
+    pub(crate) fn x_into_protein_between_sentinels(mut self) -> Vec<u8> {
+        let block = &mut self.0;
+        block.expect(SeqType::Protein);
+        assert_eq!(block.len(), 1, "the residues of a block of one protein");
+        let start = (u64::from(block.seq_offsets[0]) - block.data_start) as usize;
+        let end = (u64::from(block.seq_offsets[1]) - 1 - block.data_start) as usize;
+        let mut data = std::mem::take(&mut block.data);
+        data.truncate(end + 1);
+        if start == 0 {
+            // The residues start the file: the block read no byte before them.
+            crate::utils::x_mapped::X_BYTES.reserve(&mut data, 1);
+            data.insert(0, 0);
+        } else {
+            data.drain(..start - 1);
+        }
+        let last = data.len() - 1;
+        data[0] = 0;
+        data[last] = 0;
+        data
+    }
 }
 
 impl std::ops::Deref for XPooledBlock {

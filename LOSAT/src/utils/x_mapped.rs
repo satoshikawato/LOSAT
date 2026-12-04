@@ -26,7 +26,9 @@
 //! reads and BLASTNA letters (`X_BYTES`, idle bound `x_pool_idle_bytes`), BLASTP's database blocks
 //! of `X_MAPPED_FROM` bytes or more (`X_BYTES` too), the reads of one sequence of that size after
 //! the preliminary stage (`SeqDb::x_read_sequence_pooled`: the composition-based redo, the
-//! traceback and the reports' reads again; `X_BYTES` too), TBLASTN's `-db` reads
+//! traceback and the reports' reads again, which the reports keep until they are done; `X_BYTES`
+//! too) and the range of such a sequence in the redo of a PSSM search (`pssm_search/redo1.rs`,
+//! `X_BYTES` too), TBLASTN's `-db` reads
 //! and, while a `-db` stream is open, its large frames (`X_BYTES` too, `tblastn/x_db_stream.rs`),
 //! and the scratch of the ungapped hits' sort (`blastn` `X_SORT`, its own bound); a buffer that
 //! its thread keeps from one subject to the next (the ungapped hits) is mapped but not pooled,
@@ -344,8 +346,8 @@ impl<T: Copy> XPool<T> {
 /// (LOSAT_X_BNMAPPED; the preliminary stage's blocks from `X_MAPPED_FROM` bytes on), BLASTP's
 /// database blocks from `X_MAPPED_FROM` bytes on (LOSAT_X_BPDBKEEP, a protein of a million
 /// residues or more; the pool keeps its idle buffers to the end of the process, as BLASTN's), the
-/// reads of one such sequence after the preliminary stage (`SeqDb::x_read_sequence_pooled`),
-/// TBLASTN's `-db` reads and large frames.
+/// reads of one such sequence after the preliminary stage (`SeqDb::x_read_sequence_pooled`) and its
+/// range in the redo of a PSSM search, TBLASTN's `-db` reads and large frames.
 pub(crate) static X_BYTES: XPool<u8> = XPool::new(x_pool_idle_bytes);
 
 /// No NCBI counterpart: the elements sorted at a time with `sort_by` before they are merged in

@@ -842,8 +842,9 @@ pub(super) struct ListedSubjects {
     pub(super) ordinals: Vec<u32>,
     /// The sequences as stored (O stays O), between two sentinel bytes, by rank: empty
     /// until the redo has run (it reads each match's subject from the database, `x_list`), and
-    /// then what the reports read (`x_read_shown`): a subject whose residues no report reads holds
-    /// its length only (`aa_seq` empty).
+    /// then what the reports read (`x_read_shown`, in the buffers of the database reads, which go
+    /// back to their pool when the reports are done, `x_give_back_shown`): a subject whose
+    /// residues no report reads holds its length only (`aa_seq` empty).
     pub(super) encoded: Vec<EncodedProtein>,
     /// The number of residues of each subject, by rank (`x_list`).
     x_lengths: Vec<u32>,
@@ -860,6 +861,12 @@ pub(super) struct ListedSubjects {
     /// The places of the lists that the redo reaches and its fetch excludes, which left the
     /// preliminary hit lists (`exclude_fetched`), by query and place.
     pub(super) fetch_excluded: Vec<FetchExcludedMatch>,
+}
+
+impl Drop for ListedSubjects {
+    fn drop(&mut self) {
+        self.x_give_back_shown();
+    }
 }
 
 /// A preliminary hit list that NCBI's composition-based redo reaches in its stream and whose
@@ -1932,20 +1939,6 @@ fn listed_ordinals(
     ordinals.sort_unstable();
     ordinals.dedup();
     ordinals
-}
-
-/// Stored residues between two sentinel bytes.
-fn encoded_stored(residues: &[u8]) -> EncodedProtein {
-    // (A sequence with a gap residue or a foreign byte never reaches a hit
-    // list: `prepare_search_block` rejects its block.)
-    let mut aa_seq = Vec::with_capacity(residues.len() + 2);
-    aa_seq.push(NCBISTDAA_GAP);
-    aa_seq.extend_from_slice(residues);
-    aa_seq.push(NCBISTDAA_GAP);
-    EncodedProtein {
-        aa_seq,
-        aa_len: residues.len(),
-    }
 }
 
 /// Renames the subjects of `hit_lists` and `x_compact_hit_lists` to their ranks among `ordinals`.
@@ -4428,18 +4421,18 @@ impl PssmReads {
     /// subject of rank `s_idx`: another sequence's that holds the id after the query's report
     /// (`held`), else what the lookup gives (`read`): another sequence's, `None` for no sequence,
     /// or `own()` (its own letters).
-    pub(super) fn letters(
-        &self,
+    pub(super) fn letters<'s>(
+        &'s self,
         query: usize,
         s_idx: u32,
-        own: impl FnOnce() -> Result<Vec<u8>>,
-    ) -> Result<Option<Vec<u8>>> {
+        own: impl FnOnce() -> Result<std::borrow::Cow<'s, [u8]>>,
+    ) -> Result<Option<std::borrow::Cow<'s, [u8]>>> {
         let held = self
             .held
             .get()
             .and_then(|held| held.get(&(query, s_idx as usize)));
         match held.or_else(|| self.read.get(&(s_idx as usize))) {
-            Some(read) => Ok(read.clone()),
+            Some(read) => Ok(read.as_deref().map(std::borrow::Cow::Borrowed)),
             None => own().map(Some),
         }
     }

@@ -1135,3 +1135,38 @@ fn a_match_without_alignments_gives_the_empty_list_where_dbl_max_passes() {
     assert_eq!(redone(f64::NAN, false), None);
     assert_eq!(redone(f64::INFINITY, true), None);
 }
+
+// PS8a-5: the range of a protein subject (`subject_range`) holds its letters between two 0 bytes,
+// masked by SEG where the subject may be biased, as NCBI's range of each pass; a later pass
+// rebuilds it in the same buffer (`redo_one_match` gives it back to the pool at the end).
+#[test]
+fn the_protein_range_is_rebuilt_in_its_buffer() {
+    use super::super::{Align, XDropRedo};
+    let consensus = encode(PROFILE);
+    let info = info_of(&consensus);
+    let biased = low_complexity_between();
+    let intervals = crate::utils::seg::SegMasker::new(10, 1.8, 2.1).mask_sequence(&biased);
+    assert!(!intervals.is_empty());
+    let mut masked = biased.clone();
+    for interval in &intervals {
+        masked[interval.start..interval.end].fill(aa_char_to_ncbistdaa(b'X'));
+    }
+    let between = |letters: &[u8]| [&[0u8][..], letters, &[0u8][..]].concat();
+    let matching = redo_match(&info, consensus.len(), 20_000, 10.0);
+    let run = run_of(&consensus);
+    let window = Align::incoming::<XDropRedo>(&hsp((0, 30), (10, 40), 90));
+    let mut data = Vec::new();
+    let mut maybe_biased = true;
+    matching.subject_range(&run, &biased, &window, false, &mut maybe_biased, &mut data);
+    assert_eq!(data, between(&masked));
+    assert!(maybe_biased);
+    let buffer = data.as_ptr();
+    matching.subject_range(&run, &biased, &window, false, &mut maybe_biased, &mut data);
+    assert_eq!(data, between(&masked));
+    assert_eq!(data.as_ptr(), buffer);
+    // A subject that SEG did not mask before is not masked again.
+    maybe_biased = false;
+    matching.subject_range(&run, &biased, &window, false, &mut maybe_biased, &mut data);
+    assert_eq!(data, between(&biased));
+    assert_eq!(data.as_ptr(), buffer);
+}

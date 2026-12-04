@@ -761,7 +761,7 @@ impl<'a> ReadAlign<'a> {
 /// A `TSeqPos` of a Seq-loc (an interval's `from` and `to`, a point's `point`): an INTEGER of
 /// the `Uint4` range, which NCBI's reader takes, or in a subject row of a Seq-align of a BLAST
 /// archive's results an interval's position to 2^63 - 1 (`Storage::UnsignedPosition`,
-/// `read::PositionRows`: a subject's position of 2^32 or more, its true value; Owner 2026-11-30
+/// `read::wide_interval`: a subject's position of 2^32 or more, its true value; Owner 2026-11-30
 /// Q-LS-OUT=A). The reader takes no `-`.
 fn seq_pos(value: V<'_>) -> Result<u64, ReadStop> {
     u64::try_from(value.int())

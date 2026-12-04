@@ -1555,6 +1555,111 @@ fn a_dense_seg_start_past_int4_is_read_from_an_archive() {
     assert!(overflow.contains("overflow"), "{overflow}");
 }
 
+/// The starts of the Dense-seg of the first Seq-align of an archive's results, as the reader holds
+/// them.
+fn first_dense_seg_starts(archive: &Value) -> &Value {
+    let align = V::new(named::BLAST4_ARCHIVE, archive)
+        .get(member::blast4_archive::RESULTS)
+        .and_then(|results| results.get(member::blast4_get_search_results_reply::ALIGNMENTS))
+        .and_then(|set| set.item(0))
+        .expect("a Seq-align");
+    let (variant, segs) = align.field(member::seq_align::SEGS).choice();
+    assert_eq!(variant, "denseg");
+    segs.field(member::dense_seg::STARTS).value
+}
+
+/// A Dense-seg's starts in an archive are held as NCBI's storage holds them (`Value::Int4s`)
+/// until a subject row's start past 2^31 - 1; from the list's first such start on, the list is
+/// held as numbers (`Value::Ints`, `TypedReader::positions`). Every start keeps its value, the
+/// starts before the first wide one (a gap's -1 among them) included, wherever that one is (index
+/// 1 or 3 of a Dense-seg of two segments), read from text and from binary; a query row's start past
+/// 2^31 - 1 after a wide one is still NCBI's overflow, on its line.
+#[test]
+fn a_dense_seg_starts_list_is_held_as_int4s_until_a_wide_subject_start() {
+    let text = String::from_utf8(fixture("blastn_multi.asn")).expect("a text fixture");
+    let list = |values: &[&str]| {
+        let lines: Vec<String> = values.iter().map(|v| format!("            {v}")).collect();
+        format!("{{\n{}\n          }}", lines.join(",\n"))
+    };
+    let starts_at = text
+        .find(&format!("starts {}", list(&["0", "50"])))
+        .expect("the first Dense-seg's starts");
+    let two_segments = |starts: [i64; 4]| {
+        let starts = starts.map(|start| start.to_string());
+        let starts: Vec<&str> = starts.iter().map(String::as_str).collect();
+        let mut edited = text.clone();
+        for (old, new) in [
+            ("numseg 1,".to_owned(), "numseg 2,".to_owned()),
+            (
+                format!("starts {}", list(&["0", "50"])),
+                format!("starts {}", list(&starts)),
+            ),
+            (
+                format!("lens {}", list(&["600"])),
+                format!("lens {}", list(&["300", "300"])),
+            ),
+            (
+                format!("strands {}", list(&["plus", "plus"])),
+                format!("strands {}", list(&["plus"; 4])),
+            ),
+        ] {
+            let at = edited.find(&old).expect("a member of the first Dense-seg");
+            assert!(
+                at.abs_diff(starts_at) < 400,
+                "{old}: of the first Dense-seg"
+            );
+            edited.replace_range(at..at + old.len(), &new);
+        }
+        edited
+    };
+    let held = |starts: [i64; 4]| {
+        let edited = two_segments(starts);
+        let mut stream = text_stream(edited.as_bytes(), b"", Names::BLAST_ARCHIVE);
+        let (value, posts) = stream.read_object(named::BLAST4_ARCHIVE);
+        assert!(posts.is_empty(), "{posts:?}");
+        let value = value.unwrap_or_else(|error| panic!("{starts:?}: {error:?}"));
+        let mut binary = Vec::new();
+        let mut enc = crate::report::serial::asn_ber::AsnBinaryEncoder::new(&mut binary);
+        write_document(&mut enc, named::BLAST4_ARCHIVE, &value);
+        let again = crate::report::serial::asn_types::read_ber_document(
+            &binary,
+            named::BLAST4_ARCHIVE,
+            Names::BLAST_ARCHIVE,
+        );
+        let again = again
+            .0
+            .unwrap_or_else(|error| panic!("{starts:?}: binary read back: {error:?}"));
+        [value, again].map(|archive| first_dense_seg_starts(&archive).clone())
+    };
+    const P31: i64 = 1 << 31;
+    const P33_5: i64 = (1 << 33) + 5;
+    let int4s = |starts: [i32; 4]| Value::Int4s(starts.to_vec());
+    let ints = |starts: [i64; 4]| Value::Ints(starts.to_vec());
+    for (starts, expected) in [
+        ([0, 50, 300, 350], int4s([0, 50, 300, 350])),
+        (
+            [i64::from(i32::MAX), -1, 300, i64::from(i32::MAX)],
+            int4s([i32::MAX, -1, 300, i32::MAX]),
+        ),
+        ([0, P31, 300, 350], ints([0, P31, 300, 350])),
+        ([0, P33_5, 300, -1], ints([0, P33_5, 300, -1])),
+        ([0, 50, 300, P31], ints([0, 50, 300, P31])),
+        ([7, -1, 300, P33_5], ints([7, -1, 300, P33_5])),
+    ] {
+        assert_eq!(held(starts), [expected.clone(), expected], "{starts:?}");
+    }
+    let query_line = 1 + text[..starts_at].matches('\n').count();
+    for (starts, line) in [
+        ([0, P31, P31, 350], query_line + 3),
+        ([0, 50, P31, P31], query_line + 3),
+        ([0, P31, 300, -P31 - 1], query_line + 4),
+    ] {
+        let (read, error) = archives(two_segments(starts).as_bytes());
+        assert!(read.is_empty(), "{starts:?}");
+        assert_eq!(overflow_line(error), line, "{starts:?}");
+    }
+}
+
 /// The archive text `edited` read (the archives of the text, without an error), written back as
 /// read in text, and its first archive written in binary, read back (the binary reader's
 /// `read_unsigned_position` and `Storage::Position`) and written in text as the first was. (The
@@ -1762,7 +1867,8 @@ fn a_dense_diag_start_past_uint4_is_read_from_an_archive() {
 /// A position past NCBI's storage outside the subject rows of the Seq-aligns (a query row's
 /// Dense-seg start of 2^31 or more, a query row's Std-seg interval or a query mask's interval
 /// of 2^32 or more, a subject row's Dense-seg start below -2^31) ends the read in NCBI's
-/// overflow exception, as NCBI's reader throws it there (`TypedReader::read_integer`). NCBI's
+/// overflow exception, as NCBI's reader throws it there (`TypedReader::read_integer`,
+/// `TypedReader::positions`): "number overflow in line N", the line of the number's digits. NCBI's
 /// largest positions there read, and so does a subject row's past them beside them.
 #[test]
 fn a_position_past_ncbi_outside_a_subject_row_ends_the_read() {
@@ -1771,12 +1877,13 @@ fn a_position_past_ncbi_outside_a_subject_row_ends_the_read() {
         assert_eq!(error, None, "{label}");
         read.into_iter().next().expect("an archive")
     };
-    let refused = |edited: &str, label: &str| {
+    // NCBI's overflow, on the line of the number's digits (`line`).
+    let refused = |edited: &str, label: &str, line: usize| {
         let (read, error) = archives(edited.as_bytes());
         assert!(read.is_empty(), "{label}");
-        let error = format!("{:?}", error.expect(label));
-        assert!(error.contains("overflow"), "{label}: {error}");
+        assert_eq!(overflow_line(error), line, "{label}");
     };
+    let line_of = |text: &str, at: usize| 1 + text[..at].matches('\n').count();
     let taken = |edited: &str, label: &str| {
         let archive = read(edited, label);
         assert!(
@@ -1793,16 +1900,25 @@ fn a_position_past_ncbi_outside_a_subject_row_ends_the_read() {
     assert!(text.contains(&starts(0, 50)));
     let denseg =
         |query: i64, subject: i64| text.replacen(&starts(0, 50), &starts(query, subject), 1);
+    let query_line = 1 + line_of(&text, text.find(&starts(0, 50)).expect("the starts"));
     taken(&denseg(i64::from(i32::MAX), 50), "query 2^31 - 1");
     taken(&denseg(0, 1 << 31), "subject 2^31");
     taken(
         &denseg(i64::from(i32::MAX), (1 << 33) + 5),
         "query 2^31 - 1, subject 2^33 + 5",
     );
-    refused(&denseg(1 << 31, 50), "query 2^31");
-    refused(&denseg((1 << 33) + 5, 50), "query 2^33 + 5");
-    refused(&denseg(1 << 31, 1 << 31), "query and subject 2^31");
-    refused(&denseg(0, -(1 << 31) - 1), "subject below -2^31");
+    refused(&denseg(1 << 31, 50), "query 2^31", query_line);
+    refused(&denseg((1 << 33) + 5, 50), "query 2^33 + 5", query_line);
+    refused(
+        &denseg(1 << 31, 1 << 31),
+        "query and subject 2^31",
+        query_line,
+    );
+    refused(
+        &denseg(0, -(1 << 31) - 1),
+        "subject below -2^31",
+        query_line + 1,
+    );
     // A Std-seg's query interval (`Storage::UnsignedPosition`, row 0 of its locations).
     let text = String::from_utf8(fixture("rpstblastn_mixnh.asn")).expect("a text fixture");
     let interval = |from: i64| {
@@ -1813,16 +1929,38 @@ fn a_position_past_ncbi_outside_a_subject_row_ends_the_read() {
     };
     assert!(text.contains(&interval(79)));
     let std = |from: i64| text.replacen(&interval(79), &interval(from), 1);
+    let from_line = line_of(&text, text.find(&interval(79)).expect("the interval"));
     taken(&std((1 << 32) - 48), "query interval to 2^32 - 1");
-    refused(&std((1 << 32) - 47), "query interval to 2^32");
-    refused(&std(1 << 32), "query interval from 2^32");
+    refused(
+        &std((1 << 32) - 47),
+        "query interval to 2^32",
+        from_line + 1,
+    );
+    refused(&std(1 << 32), "query interval from 2^32", from_line);
     // A query mask's interval (a `packed-int` of the results' masks).
     let text = String::from_utf8(fixture("blastn_lcase.asn")).expect("a text fixture");
     let mask = |to: i64| format!("from 588,\n              to {to},");
     assert!(text.contains(&mask(596)));
     let masked = |to: i64| text.replacen(&mask(596), &mask(to), 1);
+    let to_line = 1 + line_of(&text, text.find(&mask(596)).expect("the mask"));
     taken(&masked((1 << 32) - 1), "mask to 2^32 - 1");
-    refused(&masked(1 << 32), "mask to 2^32");
+    refused(&masked(1 << 32), "mask to 2^32", to_line);
+}
+
+/// The line that the "number overflow in line N" of NCBI's overflow exception that ended a read
+/// (`error`) names (`ReadInt4` or `ReadUint4` of a text or an XML: the line of the number's digits).
+fn overflow_line(error: Option<ReadError>) -> usize {
+    const OVERFLOW: &str = "number overflow in line ";
+    let what = match error {
+        Some(ReadError::Exception(e) | ReadError::Serial(e)) => e.what(),
+        other => panic!("not an exception: {other:?}"),
+    };
+    let what = String::from_utf8_lossy(&what);
+    let at = what.find(OVERFLOW).unwrap_or_else(|| panic!("{what}")) + OVERFLOW.len();
+    let digits = what[at..].split(|c: char| !c.is_ascii_digit()).next();
+    digits
+        .and_then(|digits| digits.parse().ok())
+        .unwrap_or_else(|| panic!("{what}"))
 }
 
 /// A value that no fixture holds, put where a test writes its own INTEGER into an archive's
@@ -2271,4 +2409,73 @@ fn an_xml_dense_seg_start_is_read_as_its_text_is() {
         let overflow = format!("number overflow in line {line}");
         assert!(what.contains(&overflow), "{query}, {subject}: {what}");
     }
+}
+
+/// A Std-seg's interval in an archive's XML (the first archive of `rpstblastn_mixnh.asn` written
+/// as NCBI's object stream writes XML): the subject row's past 2^32 - 1 is read (a long subject's,
+/// Owner 2026-11-30 Q-LS-OUT=A); the query row's past 2^32 - 1 ends the read in NCBI's "number
+/// overflow" on the line of its digits.
+#[test]
+fn an_xml_std_seg_interval_is_read_as_its_text_is() {
+    use crate::report::serial::xml::XmlEncoder;
+    const P32: i64 = 1 << 32;
+    let text = String::from_utf8(fixture("rpstblastn_mixnh.asn")).expect("a text fixture");
+    let mut stream = text_stream(text.as_bytes(), b"", Names::BLAST_ARCHIVE);
+    let (value, posts) = stream.read_object(named::BLAST4_ARCHIVE);
+    assert!(posts.is_empty(), "{posts:?}");
+    let mut out = Vec::new();
+    let mut enc = XmlEncoder::ncbi_object(&mut out, "NCBI-Blast4");
+    write_document(&mut enc, named::BLAST4_ARCHIVE, &value.expect("an archive"));
+    assert_eq!(enc.error(), None);
+    drop(enc);
+    let xml = String::from_utf8(out).expect("ASCII");
+    let std_at = xml.find("<Std-seg>").expect("a Std-seg");
+    // The interval's `name` (from, to) of `old` of the first Std-seg, made `new`; and its line.
+    let edit = |xml: &str, name: &str, old: i64, new: i64| {
+        let element = |n: i64| format!("<Seq-interval_{name}>{n}</Seq-interval_{name}>");
+        let at = std_at + xml[std_at..].find(&element(old)).expect("the interval");
+        let edited = format!(
+            "{}{}{}",
+            &xml[..at],
+            element(new),
+            &xml[at + element(old).len()..]
+        );
+        (edited, 1 + xml[..at].matches('\n').count())
+    };
+    let read = |edited: &str| {
+        let guessed = guess_encoding(edited.as_bytes());
+        assert_eq!(guessed.encoding.as_ref().ok(), Some(&Encoding::Xml));
+        let mut reader = ArchiveReader::xml(guessed.into_xml(XmlStyle::Asn, Names::BLAST_ARCHIVE));
+        let (archive, posts) = reader.next_archive().expect("an object");
+        assert!(posts.is_empty(), "{posts:?}");
+        archive
+    };
+    let subject_range = |edited: &str| {
+        let archive = read(edited).expect("an archive");
+        let aligns = search_of(&archive).results.alignments();
+        read_set(&aligns[..1], false)[0]
+            .std_range(1)
+            .unwrap_or_else(|stop| panic!("{stop:?}"))
+    };
+    assert_eq!(subject_range(&xml), (135, 150));
+    for from in [P32 - 16, P32, (1 << 33) + 5] {
+        let (edited, _) = edit(&xml, "from", 135, from);
+        let (edited, _) = edit(&edited, "to", 150, from + 15);
+        assert_eq!(
+            subject_range(&edited),
+            (from as u64, from as u64 + 15),
+            "{from}"
+        );
+    }
+    for (name, old, new) in [
+        ("to", 126, P32),
+        ("from", 79, P32),
+        ("from", 79, (1 << 33) + 5),
+    ] {
+        let (edited, line) = edit(&xml, name, old, new);
+        let error = read(&edited).err();
+        assert_eq!(overflow_line(error), line, "query {name} {new}");
+    }
+    let (edited, _) = edit(&xml, "to", 126, P32 - 1);
+    assert!(read(&edited).is_ok(), "query to 2^32 - 1");
 }

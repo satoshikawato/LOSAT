@@ -1566,18 +1566,25 @@ impl<S: AsnSource> Reader<S> {
         self.get_number(i64::MAX as u64, true)
     }
 
-    /// `ReadUint4`'s form to 2^63 - 1 ([`get_number`](Self::get_number)): a BLAST archive's
-    /// subject position (`Input::read_unsigned_position`).
-    pub(crate) fn unsigned_position(&mut self) -> Result<i64> {
-        self.get_number(i64::MAX as u64, false)
+    /// `ReadUint4`'s form to 2^63 - 1 ([`get_number`](Self::get_number)) for a position
+    /// (`Input::read_unsigned_position`): a number past 2^32 - 1 that `wide` does not take is
+    /// `ReadUint4`'s overflow, which names only the number's line (the line of its digits).
+    #[inline(always)]
+    pub(crate) fn unsigned_position(&mut self, wide: impl FnOnce() -> bool) -> Result<i64> {
+        let n = self.get_number(i64::MAX as u64, false)?;
+        if n > i64::from(u32::MAX) && !wide() {
+            return Err(self.number_overflow());
+        }
+        Ok(n)
     }
 
-    /// `ReadInt4`'s form to 2^63 - 1 for a non-negative number ([`get_number`](Self::get_number)):
-    /// a BLAST archive's subject-row start (`Input::read_signed_position`). A negative number
-    /// below `Int4`'s is `ReadInt4`'s overflow, on the number's line.
-    pub(crate) fn signed_position(&mut self) -> Result<i64> {
+    /// `ReadInt4`'s form to 2^63 - 1 for a non-negative number ([`get_number`](Self::get_number))
+    /// for a Dense-seg start (`Input::read_signed_position`): a number below `Int4`'s, or past
+    /// 2^31 - 1 where `wide` does not take it, is `ReadInt4`'s overflow on the number's line.
+    #[inline(always)]
+    pub(crate) fn signed_position(&mut self, wide: impl FnOnce() -> bool) -> Result<i64> {
         let n = self.get_number(i64::MAX as u64, true)?;
-        if n < i64::from(i32::MIN) {
+        if n < i64::from(i32::MIN) || (n > i64::from(i32::MAX) && !wide()) {
             return Err(self.number_overflow());
         }
         Ok(n)

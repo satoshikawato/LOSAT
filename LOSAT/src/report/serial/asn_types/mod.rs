@@ -292,7 +292,7 @@ pub(crate) enum Storage {
     /// `TGi`, `TEntrezId`, `TIntId`, `Int8` (`ReadInt8`).
     Int8,
     /// A Dense-seg's starts, `TSignedSeqPos` (`ReadInt4`) where NCBI reads them, except in a
-    /// subject row of a Seq-align of a BLAST archive's results (`read::PositionRows`), where a
+    /// subject row of a Seq-align of a BLAST archive's results (`read::wide_start`), where a
     /// non-negative number reads to 2^63 - 1 (`Input::read_signed_position`): LOSAT writes a
     /// subject position of 2^31 or more as its true INTEGER and its blast_formatter reads it back
     /// (Owner 2026-11-30 Q-LS-OUT=A; NCBI's reader throws its overflow exception, PD exception
@@ -301,7 +301,8 @@ pub(crate) enum Storage {
     /// The `TSeqPos` counterpart of `Position` (a Seq-interval's `from` and `to`, a Dense-diag's
     /// starts: a subject position never wraps): `ReadUint4` where NCBI reads them, an unsigned
     /// number to 2^63 - 1 (no `-`, `Input::read_unsigned_position`) in a subject row of a
-    /// Seq-align of a BLAST archive's results (`read::PositionRows`). The generator's `WIDENED`.
+    /// Seq-align of a BLAST archive's results (`read::wide_interval`, `read::wide_start`). The
+    /// generator's `WIDENED`.
     UnsignedPosition,
 }
 

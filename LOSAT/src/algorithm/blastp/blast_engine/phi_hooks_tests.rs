@@ -55,57 +55,89 @@ fn a_phi_batch_is_searched_as_its_query_with_letters() {
     assert_eq!((phi[1].first(), phi[1].shows_gaps()), (1, true));
 }
 
-fn phi_hsp(
-    occ: usize,
-    s_pat_len: i32,
-    q_pat: i32,
-    s_pat: i32,
-    qs: i32,
-    qe: i32,
-    ss: i32,
-    se: i32,
-    score: i32,
-) -> PhiHsp {
-    PhiHsp {
-        occurrence: occ,
-        s_pattern_length: s_pat_len,
-        q_pattern_offset: q_pat,
-        s_pattern_offset: s_pat,
-        query_start: qs,
-        query_end: qe,
-        subject_start: ss,
-        subject_end: se,
-        score,
-        evalue: 0.0,
-        bit_score: 0.0,
-        num: 1,
-        edit_script: Vec::new(),
-    }
+fn encode(text: &str) -> Vec<u8> {
+    text.bytes()
+        .map(|byte| crate::algorithm::phi_search::pattern::AMINOACID_TO_NCBISTDAA[byte as usize])
+        .collect()
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:780-794
-// `select_kept_prelim` keeps only the preliminary HSPs surviving culling / best-hit filtering
-// in `list.hsps` order, distinguishing variable-length pattern hits that share pattern starts,
-// preliminary bounds, and raw score via their `PhiPrelimOrdinal`.
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:780-815
+// The traceback reads the kept preliminary HSPs as the hit lists hold them (`phi_hsp_of` with
+// their `PhiPrelimTag`): the same `PhiHsp`s, in the kept order, that the traceback took before
+// from a second preliminary search of the subject (its HSPs selected by their place in the list),
+// for variable-length subject hits at one start, two query occurrences and the linked sets of
+// `-sum_stats true`; so the same traced HSPs.
 #[test]
-fn select_kept_prelim_distinguishes_same_start_variable_length_hits_in_kept_order() {
-    let a = phi_hsp(0, 3, 10, 20, 5, 40, 15, 50, 90);
-    let b_short = phi_hsp(1, 3, 30, 40, 25, 60, 35, 70, 70);
-    let b_long = phi_hsp(2, 4, 30, 40, 25, 60, 35, 70, 70);
-    let culled = phi_hsp(3, 4, 80, 10, 75, 100, 5, 30, 50);
-    let all = vec![a.clone(), b_short.clone(), b_long.clone(), culled];
-    let prelims: Vec<XPrelimHsp> = all
+fn the_traceback_reads_the_kept_hsps_as_a_second_preliminary_search_gives_them() {
+    let pattern = std::sync::Arc::new(
+        crate::algorithm::phi_search::pattern::PhiPattern::compile(b"G-x(1,3)-K").unwrap(),
+    );
+    let matrix = crate::utils::matrix::protein_score_rows(ScoringMatrix::Blosum62);
+    let score = |q: u8, s: u8| matrix.score(q, s);
+    let query = encode("MWLWCGAKWYHWCPMWHGAAKWCYWM");
+    let segments = [(0, query.len() - 1)];
+    let mut search = engine::setup(&PhiSetup {
+        pattern,
+        query: &query,
+        segments: &segments,
+        score: &score,
+        karlin: stats::phi_karlin("BLOSUM62", 11, 1).unwrap(),
+        db_length: 1000,
+        db_num_seqs: 1,
+        evalue: 10.0,
+        gap_open: 11,
+        gap_extend: 1,
+        x_drop_bits: 15.0,
+        x_drop_final_bits: 25.0,
+    })
+    .unwrap();
+    assert_eq!(search.occurrences.len(), 2);
+    search.link = Some(PhiLink {
+        params: crate::core::link_hsps::EvenGapLinkParams::preliminary(stats::word_cutoff(
+            22.0,
+            &search.karlin,
+            search.cutoff,
+        )),
+        context: stats::link_context(&search.karlin, query.len(), 3, 1_000_000),
+        prelim_evalue: f64::MAX,
+    });
+    let mut subject = encode("MWLWCGAKKWYHWCPWWPMWHGAAKWCYWMRSTPPMWLWCGAKWYHWCPMWHGAKKWCYWM");
+    let length = subject.len();
+    subject.push(0);
+    let mut scratch = PssmGapScratch::new();
+    let (all, _) = subject_prelim(&search, &subject, length, &mut scratch).unwrap();
+    // The fixture holds what the old selection by place told apart: two subject hits at one
+    // start (lengths 3 and 4), both occurrences, and linked sets of more than one HSP.
+    assert!(all.iter().any(
+        |a| all.iter().any(|b| a.s_pattern_offset == b.s_pattern_offset
+            && a.occurrence == b.occurrence
+            && a.s_pattern_length != b.s_pattern_length)
+    ));
+    assert!(all.iter().any(|hsp| hsp.occurrence == 1));
+    assert!(all.iter().any(|hsp| hsp.num > 1));
+    let list: Vec<XPrelimHsp> = all
         .iter()
-        .enumerate()
-        .map(|(index, hsp)| {
-            preliminary_of(hsp, 0, 0, 200).with_phi_ordinal(PhiPrelimOrdinal::new(index))
+        .map(|hsp| preliminary_of(hsp, 0, 0, query.len()).with_phi_tag(phi_tag_of(hsp)))
+        .collect();
+    // A hit list that dropped one HSP and keeps the rest in another order (`-culling_limit`).
+    let kept: Vec<usize> = (1..all.len()).rev().collect();
+    let before: Vec<PhiHsp> = kept.iter().map(|&index| all[index].clone()).collect();
+    let after: Vec<PhiHsp> = kept
+        .iter()
+        .map(|&index| {
+            let prelim = &list[index];
+            phi_hsp_of(&prelim.hsp, prelim.e_value, prelim.phi_tag().unwrap())
         })
         .collect();
-    // Simulate a culling/best-hit writer that keeps `b_long` before `b_short`, then `a`,
-    // and drops `culled`.
-    let kept = vec![prelims[2], prelims[1], prelims[0]];
-    let selected = select_kept_prelim(&kept, all);
-    assert_eq!(selected, vec![b_long, b_short, a]);
+    assert_eq!(after, before);
+    let traced = |hsps: Vec<PhiHsp>, scratch: &mut PssmGapScratch| {
+        search
+            .traceback(&subject, length, hsps, 7, 10.0, scratch)
+            .unwrap()
+    };
+    let traced_before = traced(before, &mut scratch);
+    assert!(!traced_before.is_empty());
+    assert_eq!(traced(after, &mut scratch), traced_before);
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:3572-3632

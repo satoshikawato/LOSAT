@@ -153,7 +153,7 @@
   help and version and the names that `--install-shims` made, written to a full disk or to a pipe
   whose reader has closed it, end with `BLAST failed to write output`, exit status 6, where they
   ended with exit status 0; the Owner's decision RGCUT-1 of 2026-12-04 (Q-RGCUT=A) and answer
-  「Q-RGT-PIPE=A」 of 2026-12-04 16:38 JST, as in 1.47; line RG-T item W2f; numbered after line RG-T
+  「Q-RGT-PIPE=A」 of 2026-12-04 16:38 JST, as in 1.48; line RG-T item W2f; numbered after line RG-T
   item W2a's 1.48)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++ (E2g), on the items
   that the BLASTN inventory (`docs/evidence/losat_web_e2g/INVENTORY.tsv`, moved to a release

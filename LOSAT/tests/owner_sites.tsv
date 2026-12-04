@@ -87,11 +87,12 @@ family	file	key	count	frozen	case
 batch-driver	LOSAT/src/algorithm/blastn/blast_engine/context_statistics.rs	prolog	2	2	
 batch-driver	LOSAT/src/algorithm/blastn/blast_engine/context_statistics.rs	wrap	2	2	
 batch-driver	LOSAT/src/algorithm/blastn/blast_engine/database.rs	wrap	2	2	
+batch-driver	LOSAT/src/algorithm/blastn/blast_engine/run.rs	loop	1	0	feature/dbid-s7sort (line DBID item s7sort: the -subject refusal's reads of each query batch after it ran, in its pairwise report's sorted order where -sorthits is 1 to 4, db_subject::sorted_pairwise_reads per batch of BatchPrefetch::report_batches for refuse_weak_batches (#1918), not a loop that reads or searches batches; c++/src/algo/blast/format/blast_format.cpp:1522-1530)
 batch-driver	LOSAT/src/algorithm/blastn/blast_engine/run.rs	prolog	7	7	
 batch-driver	LOSAT/src/algorithm/blastn/blast_engine/run.rs	reader	1	1	
 batch-driver	LOSAT/src/algorithm/blastn/blast_engine/run.rs	wrap	7	7	
 batch-driver	LOSAT/src/algorithm/blastn/blast_engine/x_rpt_stream.rs	loop	1	1	
-batch-driver	LOSAT/src/algorithm/blastp/blast_engine.rs	loop	4	3	#1875 (deltablast -outfmt 13-16: refuse_held_xml2_reports walks batches.starts across batch boundaries before writing to detect held XML2/JSON dropped-query scope/database collisions, which the per-query batch driver does not model; c++/src/app/blast/deltablast_app.cpp:252-291)
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine.rs	loop	5	3	#1875 (deltablast -outfmt 13-16: refuse_held_xml2_reports walks batches.starts across batch boundaries before writing to detect held XML2/JSON dropped-query scope/database collisions, which the per-query batch driver does not model; c++/src/app/blast/deltablast_app.cpp:252-291); feature/dbid-s7sort (line DBID item s7sort: the -subject refusal's reads of each query batch after it ran, in its pairwise report's sorted order where -sorthits is 1 to 4, db_subject::sorted_pairwise_reads per batch of BatchPrefetch::report_batches for refuse_weak_batches (#1918), not a loop that reads or searches batches; c++/src/algo/blast/format/blast_format.cpp:1522-1530)
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine.rs	prolog	7	7	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine.rs	reader	7	7	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine.rs	wrap	6	6	
@@ -153,12 +154,12 @@ batch-driver	LOSAT/src/algorithm/tblastn/search_gapped.rs	wrap	4	4
 batch-driver	LOSAT/src/algorithm/tblastn/stage_d_pipeline.rs	wrap	6	6	
 batch-driver	LOSAT/src/algorithm/tblastn/stage_e_report.rs	prolog	1	1	
 batch-driver	LOSAT/src/algorithm/tblastn/tabular.rs	prolog	1	1	
-batch-driver	LOSAT/src/algorithm/tblastn/tblastn_app.rs	loop	2	2	
+batch-driver	LOSAT/src/algorithm/tblastn/tblastn_app.rs	loop	3	2	feature/dbid-s7sort (line DBID item s7sort: the -subject refusal's reads of each query batch after it ran, in its pairwise report's sorted order where -sorthits is 1 to 4, db_subject::sorted_pairwise_reads per batch of BatchPrefetch::report_batches for refuse_weak_batches (#1918), not a loop that reads or searches batches; c++/src/algo/blast/format/blast_format.cpp:1522-1530)
 batch-driver	LOSAT/src/algorithm/tblastn/tblastn_app.rs	prolog	5	5	
 batch-driver	LOSAT/src/algorithm/tblastn/tblastn_app.rs	reader	6	6	
 batch-driver	LOSAT/src/algorithm/tblastn/tblastn_app.rs	wrap	3	3	
 batch-driver	LOSAT/src/algorithm/tblastx/blast_engine/context_cutoffs.rs	wrap	2	2	
-batch-driver	LOSAT/src/algorithm/tblastx/blast_engine/run_impl.rs	loop	1	1	
+batch-driver	LOSAT/src/algorithm/tblastx/blast_engine/run_impl.rs	loop	2	1	feature/dbid-s7sort (line DBID item s7sort: the -subject refusal's reads of each query batch after it ran, in its pairwise report's sorted order where -sorthits is 1 to 4, db_subject::sorted_pairwise_reads per batch of BatchPrefetch::report_batches for refuse_weak_batches (#1918), not a loop that reads or searches batches; c++/src/algo/blast/format/blast_format.cpp:1522-1530)
 batch-driver	LOSAT/src/algorithm/tblastx/blast_engine/run_impl.rs	prolog	2	2	
 batch-driver	LOSAT/src/algorithm/tblastx/blast_engine/run_impl.rs	reader	2	2	
 batch-driver	LOSAT/src/algorithm/tblastx/blast_engine/run_impl.rs	wrap	4	4	

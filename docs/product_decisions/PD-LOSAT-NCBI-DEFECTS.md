@@ -6371,6 +6371,14 @@ position wrapped to a negative number or cut at 2^32).
       (6, 7, 10) already wrote the true end before version 1.156 (a difference that no exception
       recorded before 1.156). A query row that ends at 2^31 or past now ends at NCBI's negative
       int in `-outfmt` 6, 7 and 10, as in the other formats.
+    - Version 1.156: the frame of a translated subject row on the minus strand (TBLASTN and
+      TBLASTX archives: `sframe` in `-outfmt` 6, 7 and 10, the `Frame` line in `-outfmt` 0) is
+      counted from the subject's true length, as LOSAT's searches count it; the query's frame
+      keeps NCBI's `int` length. NCBI's formatter casts the subject's length to an `int` (NCBI
+      reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1233-1245 and
+      c++/src/objtools/align_format/showalign.cpp:411-422), which for a subject of 2^31 letters
+      or more gives another frame or 0 (read from the code): for a row whose high end is letter
+      100 of a subject of 2^31 + 15 letters, -1 in NCBI and -2 in LOSAT.
     - Every other position is read as NCBI reads it, with NCBI's error past its type: the query
       row's positions, the masks, the request, every ASN.1 document other than a BLAST archive's
       results (a PSSM, a search strategy, `makeblastdb -input_type asn1_*`), a subject position

@@ -552,6 +552,29 @@ impl<F: SideFiles> Xml2Document<F> {
         result
     }
 
+    /// What the framing writes before a report of outfmt 16 or 15 that is not held and is written
+    /// in parts while it is made (`blast_xml2::writer`'s `ReportParts`), as `report` writes it
+    /// before the report it makes: the document's start if it is not written yet, outfmt 15's
+    /// separator. The report then starts (`begin_report`) at its first part, or fails
+    /// (`report_failed`).
+    pub(crate) fn start_report_in_parts(&mut self, out: &mut Vec<u8>) -> Result<()> {
+        debug_assert!(!self.delayed && !self.kind.is_files(), "a report written at once");
+        self.release_held()?;
+        self.prolog(out);
+        self.separator(out);
+        Ok(())
+    }
+
+    /// The report that `start_report_in_parts` started raised `exception` while it was made
+    /// (`CaughtException`), before any of it was written: as `report` handles a failed report.
+    pub(crate) fn report_failed(
+        &mut self,
+        exception: crate::ncbi_exception::NcbiException,
+    ) -> Result<()> {
+        self.posts.cut = true;
+        self.failed(exception)
+    }
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2334-2354
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:768-778
     /// A report whose making raised `exception` where NCBI writes it: counted as written (the
@@ -730,13 +753,7 @@ impl<F: SideFiles> Xml2Document<F> {
             // The report written whole: its one part, the last.
             let site = self.begin_report(out);
             let pieces = crate::report::ostream::report_pieces(site, report);
-            self.report_part(
-                report,
-                pieces.iter().map(|piece| piece.size),
-                posts,
-                true,
-                out,
-            );
+            self.report_part(report, &pieces, posts, true, out);
             self.end_report(out);
             return Ok(());
         }
@@ -787,7 +804,7 @@ impl<F: SideFiles> Xml2Document<F> {
     pub(crate) fn report_part(
         &mut self,
         bytes: &[u8],
-        pieces: impl IntoIterator<Item = usize>,
+        pieces: &[crate::report::serial::out_buffer::BufferPiece],
         posts: Vec<DocumentPost>,
         last: bool,
         out: &mut Vec<u8>,
@@ -802,8 +819,8 @@ impl<F: SideFiles> Xml2Document<F> {
             }));
         let end_of_part = base + bytes.len();
         let mut end = base;
-        for size in pieces {
-            end += size;
+        for piece in pieces {
+            end += piece.size;
             if !last || end < end_of_part {
                 self.posts.cuts.push(end, Cut::Insertion);
             }

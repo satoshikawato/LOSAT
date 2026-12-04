@@ -130,10 +130,11 @@ fn write_search<E, F>(
     masks: &[crate::report::blast_xml::QueryMask],
     scratch: &mut Scratch,
     start: usize,
+    parts: Option<&mut ReportParts<'_>>,
     hits: F,
 ) -> Result<()>
 where
-    E: Encoder,
+    E: Xml2Encoder,
     F: FnOnce(&mut HitSink<'_>) -> Result<()>,
 {
     enc.begin_sequence("Search");
@@ -170,6 +171,7 @@ where
                 scratch: &mut *scratch,
                 hits: 0,
                 start,
+                parts,
             };
             hits(&mut HitSink::new(&mut writer))?;
         }
@@ -203,6 +205,7 @@ fn write_report<E, F>(
     scratch: &mut Scratch,
     start: usize,
     search: &mut std::ops::Range<usize>,
+    parts: Option<&mut ReportParts<'_>>,
     hits: F,
 ) -> Result<()>
 where
@@ -258,7 +261,7 @@ where
             enc.begin_sequence("Iteration");
             int_member(enc, "iter-num", 0, iter_num);
             enc.member("search", 1);
-            write_search(enc, run, params, query, masks, scratch, start, hits)?;
+            write_search(enc, run, params, query, masks, scratch, start, parts, hits)?;
             enc.end_member();
             enc.end_sequence();
             search.end = enc.written();
@@ -268,7 +271,7 @@ where
         Xml2Target::Database => {
             enc.variant("Results", "search", 1);
             search.start = enc.written();
-            write_search(enc, run, params, query, masks, scratch, start, hits)?;
+            write_search(enc, run, params, query, masks, scratch, start, parts, hits)?;
             search.end = enc.written();
             enc.end_variant();
         }
@@ -277,7 +280,7 @@ where
             enc.begin_list(false);
             search.start = enc.written();
             enc.element();
-            write_search(enc, run, params, query, masks, scratch, start, hits)?;
+            write_search(enc, run, params, query, masks, scratch, start, parts, hits)?;
             search.end = enc.written();
             enc.end_list();
             enc.end_variant();
@@ -738,6 +741,7 @@ where
                 scratch,
                 start,
                 &mut search,
+                None,
                 hits,
             );
             (
@@ -762,6 +766,7 @@ where
                 scratch,
                 start,
                 &mut search,
+                None,
                 hits,
             );
             (result, Vec::new(), enc.take_thrown().map(StreamThrow::Json))
@@ -954,6 +959,7 @@ impl<F: SideFiles> StructuredXml for Xml2Writer<F> {
                         scratch,
                         start,
                         &mut search,
+                        None,
                         hits,
                     );
                     let posts = enc.take_posts();
@@ -977,6 +983,7 @@ impl<F: SideFiles> StructuredXml for Xml2Writer<F> {
                         scratch,
                         start,
                         &mut search,
+                        None,
                         hits,
                     );
                     let thrown = enc.take_thrown();

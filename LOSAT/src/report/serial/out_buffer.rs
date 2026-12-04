@@ -21,7 +21,7 @@
 //! Each `Encoder` call of `Traced` gives the bytes that it wrote and what it wrote (`Piece`);
 //! `OutBuffer::put` splits them into the buffer calls that NCBI's stream makes for them.
 
-use crate::utils::byte_search::{find, find_byte, find_first, find_two_bytes};
+use crate::utils::byte_search::{count_byte, find, find_byte, find_first, find_two_bytes};
 
 /// NCBI's object streams whose buffer `Traced` follows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -847,7 +847,7 @@ pub(crate) struct ObjectPieces {
     root: bool,
     /// XML: the name of the last opening tag fed, whose text the next part may hold.
     tag: Vec<u8>,
-    /// JSON: the ends of line fed.
+    /// The ends of line fed.
     lines: u64,
 }
 
@@ -894,6 +894,7 @@ impl ObjectPieces {
                 .and_then(|at| find_byte(&bytes[at..], b'>').map(|end| at + end + 1))
                 .unwrap_or(0);
             self.buffer.skip(skipped);
+            self.lines += count_byte(&bytes[..skipped], b'\n') as u64;
             bytes = &bytes[skipped..];
         }
         let first = posts.partition_point(|&at| at < skipped);
@@ -902,6 +903,7 @@ impl ObjectPieces {
         xml_calls(
             &mut self.buffer,
             &mut self.tag,
+            &mut self.lines,
             bytes,
             &posts,
             written,
@@ -949,13 +951,6 @@ impl ObjectPieces {
     }
 
     /// The writes of the buffer to its output so far, in order.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "M-F3b S3 writes 15/16 reports in parts with it (next slice)"
-        )
-    )]
     pub(crate) fn pieces(&self) -> &[BufferPiece] {
         self.buffer.pieces()
     }
@@ -965,16 +960,15 @@ impl ObjectPieces {
         self.buffer.written()
     }
 
-    /// JSON: the ends of line fed.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "M-F3b S3 writes 15/16 reports in parts with it (next slice)"
-        )
-    )]
+    /// The ends of line fed.
     pub(crate) fn lines(&self) -> u64 {
         self.lines
+    }
+
+    /// Forgets the first `count` writes of the buffer (`pieces`), handed on: a document written in
+    /// parts keeps only the writes of the part being made.
+    pub(crate) fn drop_pieces(&mut self, count: usize) {
+        self.buffer.drop_pieces(count);
     }
 
     fn into_pieces(self) -> Vec<BufferPiece> {
@@ -999,6 +993,7 @@ pub(crate) fn xml_written_at(
     xml_calls(
         &mut pieces.buffer,
         &mut pieces.tag,
+        &mut pieces.lines,
         document,
         posts,
         &mut written,
@@ -1031,10 +1026,12 @@ pub(crate) fn json_pieces(document: &[u8]) -> Vec<BufferPiece> {
 
 /// The calls of NCBI's XML stream for `document` (see `xml_written_at`), with what it had written
 /// at each of `posts` in `written`, until `limit` of them are known. `tag`: the name of the last
-/// opening tag before `document`, then the last in it.
+/// opening tag before `document`, then the last in it; `lines` counts its ends of line (every raw
+/// one is markup: the stream writes a string's as `&#xa;`).
 fn xml_calls(
     buffer: &mut OutBuffer,
     tag: &mut Vec<u8>,
+    lines: &mut u64,
     document: &[u8],
     posts: &[usize],
     written: &mut Vec<u64>,
@@ -1051,6 +1048,7 @@ fn xml_calls(
         loop {
             match document.get(i) {
                 Some(b'\n') => {
+                    *lines += 1;
                     i += 1;
                     i += document[i..].iter().take_while(|&&b| b == b' ').count();
                 }

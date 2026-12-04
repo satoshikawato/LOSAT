@@ -319,11 +319,12 @@ impl FoundShown {
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498
     /// Notes the query of `span` whose Bioseq NCBI's scope finds by the display id of the reported
-    /// sequence `subject` (`ordinal`, reported by the searched query `query`; `span`, `known`,
-    /// `record` and `protein` as [`FoundShown::note_found`]'s): the description line (outfmt 0 to
+    /// sequence `subject` (`ordinal`, reported by the searched query `query`; its scope keys
+    /// `keys`, `ParsedSubject::reported_keys`; `span`, `known`, `record` and `protein` as
+    /// [`FoundShown::note_found`]'s): the description line (outfmt 0 to
     /// 4) looks its title up again by that id and writes that query's title, the line's id and
     /// the sequence's heading, `Length=` and rows staying the sequence's own (line RG item X7-3,
-    /// [`FoundShown::described`]). Not where the display id is the Seq-align id's
+    /// [`FoundShown::described_query`]). Not where the display id is the Seq-align id's
     /// (`ParsedSubject::display_other_id`), where the scope finds the Seq-align id itself (the
     /// found query is then written whole, [`FoundShown::of`]), nor where it does not note a
     /// Seq-align id's find ([`NotNoted`]: several queries, a weak find that NCBI's exact rule
@@ -331,7 +332,7 @@ impl FoundShown {
     pub(crate) fn note_described<'r>(
         &mut self,
         (query, ordinal): (usize, u32),
-        subject: &ParsedSubject,
+        (subject, keys): (&ParsedSubject, &crate::seqid::relation::ReportedKeys),
         (span, known): (std::ops::Range<usize>, std::ops::Range<usize>),
         record: impl Fn(usize) -> Option<QueryRecordRef<'r>>,
         protein: bool,
@@ -342,7 +343,6 @@ impl FoundShown {
         if self.pairs.contains_key(&(query, ordinal)) {
             return Err(NotNoted::NoHolder);
         }
-        let keys = subject.reported_keys();
         let holder = self.span_holder(span, known, &record, |holders| {
             holders.display_found(keys)
         })?;
@@ -353,14 +353,14 @@ impl FoundShown {
 
     /// The query whose description title the reported sequence `ordinal` of the searched query
     /// `query` writes ([`FoundShown::note_described`]), if any.
-    pub fn described(&self, query: usize, ordinal: u32) -> Option<&FoundBioseq> {
+    pub fn described_query(&self, query: usize, ordinal: u32) -> Option<&FoundBioseq> {
         if self.described.is_empty() {
             return None;
         }
         self.described.get(&(query, ordinal)).map(Arc::as_ref)
     }
 
-    /// Whether a description line writes a found query's title ([`FoundShown::described`]).
+    /// Whether a description line writes a found query's title ([`FoundShown::described_query`]).
     pub fn describes_any(&self) -> bool {
         !self.described.is_empty()
     }
@@ -1402,7 +1402,9 @@ pub(crate) fn found_index(
 /// text that the taxonomy database writes at a load,
 /// `common::database::TaxdbRun::loads_write_texts`), the queries the caller has (`known`, ends
 /// `usize::MAX` where they reach the run's last searched query) and `record(h)` of each, whether
-/// the queries are proteins (`protein`), the run's reports (`writers`), whether its taxonomy
+/// the queries are proteins (`protein`), the run's reports (`writers`: also, for a sequence whose
+/// display id alone the scope finds, whether a description line writes that query's title,
+/// `FoundWriters::describes_found`, line RG item X7-3), whether its taxonomy
 /// database is found (`taxdb`), whether the run loads a reported sequence that its scope finds as
 /// a query (`loads_found`), whether a load of a sequence with a taxid writes the taxonomy
 /// database's texts (`load_texts`, `loads_write_texts`) and `found(subject,
@@ -1589,6 +1591,18 @@ pub(crate) fn check(
     // One lookup of the scope per reported sequence: the note and the refusal read the same find
     // (`common::database::refuse_id_of_a_query`).
     let Some(found) = scopes.of_query(query).found(keys) else {
+        // Line RG item X7-3: the pairwise report's description line looks the title up again by
+        // the display id (`FoundShown::note_described`); what it does not note, the description
+        // tables refuse (`common::database::refuse_display_id_of_a_query`).
+        if run.writers.is_some_and(FoundWriters::describes_found) {
+            let _ = seen.note_described(
+                (query, ordinal),
+                (subject, keys),
+                (scopes.span_of(query), run.known.clone()),
+                run.record,
+                run.protein,
+            );
+        }
         return Ok(());
     };
     if run.shows

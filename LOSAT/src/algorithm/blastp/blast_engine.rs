@@ -10791,13 +10791,16 @@ fn resolve_seen_queries(
             scopes.first() + query_records.len()
         }
     };
+    // The writers, which the check reads for a subject found by its display id alone: the
+    // pairwise report's description line writes that query's title (line RG item X7-3,
+    // `FoundWriters::describes_found`).
+    let writers = BlastpReport::found_writers(args, requested_formats, reports.psi_round);
     let run = crate::report::query_bioseq::SeenRun {
-        shows: BlastpReport::shows_query_bioseqs(requested_formats, args, reports.psi_round)
-            && can_show,
+        shows: writers.shows_shown() && can_show,
         known,
         record: &record,
         protein: true,
-        writers: None,
+        writers: can_show.then_some(&writers),
         taxdb: false,
         // A next or saved PSSM reads a found sequence after the round's report (X7-2d); `shows`
         // is then false.
@@ -10806,11 +10809,7 @@ fn resolve_seen_queries(
         // `-parse_deflines` ids only: the generated ids are `report_prep`'s.
         found: crate::report::query_bioseq::NOT_COMPARED,
     };
-    // A found query's title in the pairwise report's description lines (line RG item X7-3).
-    let describes = can_show
-        && BlastpReport::found_writers(args, requested_formats, reports.psi_round)
-            .describes_found();
-    titles.refuse_ids_of_queries(hit_lists, scopes, &run, describes)
+    titles.refuse_ids_of_queries(hit_lists, scopes, &run)
 }
 
 /// A call of `query_records` against `subject_source`: its search and NCBI's reads of its

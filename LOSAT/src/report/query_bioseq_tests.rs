@@ -109,23 +109,41 @@ fn a_query_found_by_the_display_id_alone_is_noted_for_the_description() {
     assert!(!seen.describes_any());
     let disp = subject("gi|779|lcl|qd1");
     assert!(disp.display_other_id().is_some());
-    seen.note_described((0, 4), &disp, span.clone(), records(&queries), true)
-        .unwrap();
+    seen.note_described(
+        (0, 4),
+        (&disp, &disp.reported_keys()),
+        span.clone(),
+        records(&queries),
+        true,
+    )
+    .unwrap();
     assert!(seen.describes_any());
-    assert_eq!(seen.described(0, 4).map(FoundBioseq::length), Some(120));
-    assert!(seen.described(1, 4).is_none());
+    assert_eq!(seen.described_query(0, 4).map(FoundBioseq::length), Some(120));
+    assert!(seen.described_query(1, 4).is_none());
     assert!(seen.of(0, 4).is_none());
     // Several queries hold the display id: not noted (the description table refuses it).
     let several = subject("gi|780|lcl|qd2");
     assert!(seen
-        .note_described((0, 5), &several, span.clone(), records(&queries), true)
+        .note_described(
+            (0, 5),
+            (&several, &several.reported_keys()),
+            span.clone(),
+            records(&queries),
+            true,
+        )
         .is_err());
-    assert!(seen.described(0, 5).is_none());
+    assert!(seen.described_query(0, 5).is_none());
     // The display id is the Seq-align id: no second lookup.
     let own = subject("lcl|qd1");
     assert!(own.display_other_id().is_none());
     assert!(seen
-        .note_described((0, 6), &own, span.clone(), records(&queries), true)
+        .note_described(
+            (0, 6),
+            (&own, &own.reported_keys()),
+            span.clone(),
+            records(&queries),
+            true,
+        )
         .is_err());
     // Found by its Seq-align id first: the pair is the found query's, not a description's.
     seen.note(
@@ -139,9 +157,15 @@ fn a_query_found_by_the_display_id_alone_is_noted_for_the_description() {
     )
     .unwrap();
     assert!(seen
-        .note_described((0, 7), &disp, span, records(&queries), true)
+        .note_described(
+            (0, 7),
+            (&disp, &disp.reported_keys()),
+            span,
+            records(&queries),
+            true,
+        )
         .is_err());
-    assert!(seen.described(0, 7).is_none());
+    assert!(seen.described_query(0, 7).is_none());
     assert_eq!(seen.of(0, 7).map(FoundBioseq::length), Some(179));
 }
 

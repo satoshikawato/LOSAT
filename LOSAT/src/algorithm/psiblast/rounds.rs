@@ -288,9 +288,9 @@ pub(crate) struct PsiRoundIo {
     /// (`BlastBuildSearchResultSet` sizes the query's messages to the results), so this one
     /// writes none.
     pub(crate) later_subject: bool,
-    /// deltablast: the letters of the next PSSM's query, the query of the domains' PSSM (the
-    /// record's with the lower case of `-lcase_masking` as X, `delta_hooks::CddPssm`); `None` for
-    /// psiblast (the record's).
+    /// deltablast: the letters of the round's query and of the next PSSM's, the query of the
+    /// domains' PSSM's Bioseq (the record's with each O and the lower case of `-lcase_masking` as
+    /// X, `delta_hooks::CddPssm`); `None` for psiblast (the record's).
     pub(crate) pssm_letters: Option<Vec<u8>>,
     /// deltablast from round 2 on: round 1's ancillary data (of the first query of the batch),
     /// with which NCBI makes the last PSSM of `-save_pssm_after_last_round`
@@ -326,6 +326,22 @@ impl PsiRoundIo {
         !self.extra_result
             && (self.save_last || self.state.total == 0 || self.state.done + 1 < self.state.total)
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:150-166
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast_impl.cpp:114-119,172-181
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:608-623,893-896
+/// The letters of the query that the search of query record `record` (`record.seq()`) searched,
+/// whose O letters its result's messages name (`query_messages`): the set-up of the search's query
+/// factory replaces each O with X and adds that message to the query's. deltablast's rounds
+/// (`round`) search the query of the PSSM's Bioseq (`CPsiBlast` and `CPsiBl2Seq` make their query
+/// factory of it), whose letters are the domain search's query block, where every O is already X
+/// (`PsiRoundIo::pssm_letters`), so their results carry no O message; psiblast's later rounds keep
+/// round 1's query factory (`SetPssm`), and every other search searches the record.
+pub(crate) fn searched_letters<'a>(round: Option<&'a PsiRoundIo>, record: &'a [u8]) -> &'a [u8] {
+    round
+        .and_then(|io| io.pssm_letters.as_deref())
+        .unwrap_or(record)
 }
 
 /// The outcome of a round: whether it has alignments (`HasAlignments`), its inclusion set

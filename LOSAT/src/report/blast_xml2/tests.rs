@@ -1062,6 +1062,19 @@ fn one_hsp_named(
     kind: Xml2Kind,
     taxonomy: &crate::report::blast_xml::HitTaxonomy,
 ) -> String {
+    one_hsp_framed(hits_title, target, taxid, kind, taxonomy, [false, false])
+}
+
+/// `one_hsp_named` of an HSP that sets the frames `framed` (`XmlHsp::framed`): query frame 2,
+/// hit frame -1 where set.
+fn one_hsp_framed(
+    hits_title: &'static [u8],
+    target: Xml2Target,
+    taxid: i32,
+    kind: Xml2Kind,
+    taxonomy: &crate::report::blast_xml::HitTaxonomy,
+    framed: [bool; 2],
+) -> String {
     let matrix = FormattingMatrix::new("BLOSUM62").unwrap();
     let run = run(
         Some(&matrix),
@@ -1119,8 +1132,9 @@ fn one_hsp_named(
                         query_to: 8,
                         hit_from: 5,
                         hit_to: 10,
-                        query_frame: 0,
-                        hit_frame: 0,
+                        query_frame: if framed[0] { 2 } else { 0 },
+                        hit_frame: if framed[1] { -1 } else { 0 },
+                        framed,
                         qrow: b"WCNYFW",
                         srow: b"WENYCW",
                         ops: None,
@@ -1135,6 +1149,45 @@ fn one_hsp_named(
         .unwrap();
     writer.finish(&mut out).unwrap();
     String::from_utf8(out).unwrap()
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:247-259
+/// XML2 and JSON write the query's and the hit's frame only where the HSP sets it
+/// (`XmlHsp::framed`): the query's of BLASTX, the hit's of TBLASTN, both of TBLASTX, neither of a
+/// Dense-seg program's HSP.
+#[test]
+fn frames_are_written_only_where_the_hsp_sets_them() {
+    for kind in [Xml2Kind::Single16, Xml2Kind::Single15] {
+        let (query_frame, hit_frame) = match kind {
+            Xml2Kind::Single16 => ("<query-frame>2</query-frame>", "<hit-frame>-1</hit-frame>"),
+            _ => ("\"query_frame\": 2", "\"hit_frame\": -1"),
+        };
+        for framed in [[false, false], [true, false], [false, true], [true, true]] {
+            let text = one_hsp_framed(
+                b"",
+                Xml2Target::Database,
+                0,
+                kind,
+                crate::report::blast_xml::records::UNNAMED,
+                framed,
+            );
+            assert_eq!(
+                text.contains(query_frame),
+                framed[0],
+                "{kind:?} {framed:?}: {text}"
+            );
+            assert_eq!(
+                text.contains(hit_frame),
+                framed[1],
+                "{kind:?} {framed:?}: {text}"
+            );
+            assert_eq!(
+                text.contains("frame"),
+                framed[0] || framed[1],
+                "{kind:?} {framed:?}: {text}"
+            );
+        }
+    }
 }
 
 // PD-LOSAT-NCBI-DEFECTS approved exception 17, Int8 -2^63 written as digits (review C of line RG
@@ -1281,6 +1334,7 @@ fn blastn_document(kind: Xml2Kind, minus: bool) -> String {
                         hit_to,
                         query_frame: 1,
                         hit_frame: if minus { -1 } else { 1 },
+                        framed: [false, false],
                         qrow: b"ACGTAC",
                         srow: b"ACGTAC",
                         ops: None,
@@ -1884,6 +1938,7 @@ fn many_hits_16(
                             hit_to: 10,
                             query_frame: 0,
                             hit_frame: 0,
+                            framed: [false, false],
                             qrow: b"WCNYFW",
                             srow: b"WENYCW",
                             ops: None,

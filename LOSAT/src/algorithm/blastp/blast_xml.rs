@@ -497,6 +497,7 @@ fn write_documents<W: StructuredXml>(
                             hit_to: s_end as i32,
                             query_frame: 0,
                             hit_frame: 0,
+                            framed: [false, false],
                             qrow: qrow.as_bytes(),
                             srow: srow.as_bytes(),
                             ops: hsp.gap_info.as_deref(),

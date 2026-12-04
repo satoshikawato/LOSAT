@@ -3339,10 +3339,7 @@ impl ListedTitles<'_> {
                 };
                 // The query's scope gives a query for the id (`pssm_found_by_scope`): no place's
                 // sequence is read.
-                if self
-                    .seen()
-                    .hides_ordinal([*query], self.listed.ordinals[rank])
-                {
+                if self.queries_finding(std::iter::once(*query), rank) == Some(true) {
                     continue;
                 }
                 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256

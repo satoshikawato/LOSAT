@@ -3489,3 +3489,21 @@ earlier LOSAT refused: with each batch's own prefetch answer, batch 1's check of
 bytes (the offset error once on stderr) in both orders and at `-num_threads 1` and 4.
 
 The nucleotide counterparts `na`, `nb`, `nc`, `ncn`, `nb2` (the twelve nucleotide extensions `.ndb .nhr .nin .njs .nnd .nni .nog .nos .not .nsq .ntf .nto` plus `.fna` sources `na.fna`, `nb.fna`, `nc.fna`, `nb2.fna`, and nucleotide queries `q1A.fna`, `q1B.fna`, `h2.fna`, `h2ctl.fna`) are written by the same `gen.py` via `nuc(...)` and built with NCBI BLAST+ 2.17.0 `makeblastdb -dbtype nucl -parse_seqids` (`-taxid 9606` for `na`, `nb`, `nb2`; `-taxid_map pc.taxmap` for `nc` and `ncn`, built from `nc_noD.fna`). Rows `db.pfb.tx.*` (`tblastx.pfb.tsv`), `db.pfb.tn.*` (`tblastn.pfb.tsv`) and `db.pfb.bn.*` (`blastn.pfb.tsv`) freeze NCBI 2.17.0's bytes and LOSAT's `h2` refusals for TBLASTX (36/36 `ncn` cells REFUSED -> SAME, 12/12 `h2` cells silent DIFF -> REFUSED), TBLASTN (12/12 `h2` cells silent DIFF -> REFUSED; 36/36 `ncn` cells stay REFUSED because `reported_subjects` runs before the batch prefetch loop) and BLASTN (default streaming path unchanged; non-streaming `LOSAT_X_RPTSTREAM=0` 36/36 `ncn` REFUSED -> SAME and 12/12 `h2` silent DIFF -> REFUSED, also checked in `tests/blastn_batch_refusal.rs`).
+
+## `dlz/`: deltablast `-show_domain_hits` subjects that the domain database holds (line DBID item dlz)
+
+Rows `db.dlz.*` (`tests/db_search_manifest/deltablast.dlz.tsv`). With `-show_domain_hits` and a `-rpsdb` that is not `-db`,
+NCBI's scope asks the domain database's BLAST database data loader before `-db`'s for each reported subject's Seq-align id,
+so a subject whose id the domain database holds is written as the domain sequence (ids, title, taxid, length, letters).
+Committed under `tests/db_search/dlz/`: `pz.faa` (`lcl|myprof`, `lcl|Query_1`, `sp|P00002.1|MAIN2`, no taxid) and
+`wk.faa` (`sp||NAMEC_HUMAN`, `gb|AB000001|`, `sp|P00002.1|MAIN2`), each made with `makeblastdb -dbtype prot -parse_seqids`
+of NCBI BLAST+ 2.17.0 (version 5: `.pdb .phr .pin .pjs .pog .pos .pot .psq .ptf .pto`); the query `zq.faa` (`lcl|zzq`);
+and the domain database `wdom2`, whose sequence files are `makeblastdb -dbtype prot -parse_seqids -blastdb_version 4` of
+`wdom2.faa` (`sp|P01003.1|NAMEC_HUMAN`, `gb|AB000001.1|`, `lcl|Query_2`; `.phr .pin .pjs .pog .psd .psi .psq`) and whose
+RPS files (`.aux .freq .loo .obsr .rps .wcounts`) are copies of `tests/db_search/x7r/domqid`'s. The `pz` rows take
+`-rpsdb tests/db_search/x7r/domqid` (`lcl|Query_1` 22 letters taxid 9606, `lcl|myprof` 18 letters taxid 2): `myprof`
+and `Query_1` are written as the domain's, `MAIN2` as `-db`'s; `myprof` is shorter than its Seq-align's range, so the
+pairwise and tabular `sseq` end in gaps and the PSSM of `-num_iterations 2` (`db.dlz.pz.it2`) warns `Failed to retrieve
+sequence lcl|myprof`. `db.dlz.wk.f6c`: the domain hit `sp|P01003.1|NAMEC_HUMAN` is written as `wdom2`'s (not as `wk`'s `sp||NAMEC_HUMAN`), and
+`wk`'s reported `gb|AB000001|` as `wdom2`'s `gb|AB000001.1|`, which the lookup of the unversioned id gives.
+`db.dlz.pztx.f6t` runs with `BLASTDB=tests/seqdb/taxdb/good` (the domain sequences' taxids' names).

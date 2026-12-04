@@ -746,10 +746,10 @@ fn message_freezes(dir: &Path, out: &mut Vec<(PathBuf, Freeze)>) {
 
 /// The standard streams of NCBI's runs that the columns of `manifest` hold, decoded, one per row
 /// and column: the columns whose names end in `_hex` (`stderr_hex`, `ncbi_stdout_hex`: a stream
-/// as hex) first, then the columns `stdout` and `stderr` (a stream as text, which escapes `\\`,
-/// `\n` and `\t`, with `\e` for an empty one; a value `sha256:<hash>` is the hash of a stream and
-/// is left out). Both are empty when its header (its first line that is no comment) names no
-/// such column.
+/// as hex) first, then the columns `stdout` and `stderr` and those of NCBI's error message
+/// (`error`, `blastp_error`) as text, which escapes `\\`, `\n` and `\t`, with `\e` for an empty
+/// one (a value `sha256:<hash>` is the hash of a stream and is left out). Both are empty when its
+/// header (its first line that is no comment) names no such column.
 fn manifest_streams(manifest: &[u8]) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
     let mut rows = manifest
         .split(|&b| b == b'\n')
@@ -762,7 +762,9 @@ fn manifest_streams(manifest: &[u8]) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
         (0..names.len()).filter(|&k| stream(names[k])).collect()
     };
     let hex_columns = columns(|name| name.ends_with(b"_hex"));
-    let text_columns = columns(|name| name == b"stdout" || name == b"stderr");
+    let text_columns = columns(|name| {
+        matches!(name, b"stdout" | b"stderr" | b"error") || name.ends_with(b"_error")
+    });
     let (mut hex_streams, mut text_streams) = (Vec::new(), Vec::new());
     if hex_columns.is_empty() && text_columns.is_empty() {
         return (hex_streams, text_streams);
@@ -821,6 +823,11 @@ fn manifest_streams_are_the_stream_columns_decoded() {
             Vec::new(),
             vec![Vec::new(), b"E: x\n\ty\\n\\q".to_vec(), b"ok".to_vec()]
         )
+    );
+    let manifest = b"id\terror\tstatus\tblastp_error\terrors\na\tNo db\t2\t\\e\tx\n";
+    assert_eq!(
+        manifest_streams(manifest),
+        (Vec::new(), vec![b"No db".to_vec(), Vec::new()])
     );
     assert_eq!(
         manifest_streams(b"case\tstderr_sha256\nt1\t4572726f720a\n"),
@@ -897,9 +904,12 @@ fn frozen_messages_name_no_internals_of_ncbis_toolkit() {
             Freeze::Manifest => {
                 let (hex, text) = manifest_streams(&frozen);
                 hex_manifests += usize::from(!hex.is_empty());
-                // A manifest whose columns `stdout` and `stderr` hold streams (lines), not the
+                // A manifest whose text columns hold NCBI's words (lines, sentences), not the
                 // names of the ways a run's stream is taken (`pipe`, `merged`).
-                text_manifests += usize::from(text.iter().any(|stream| stream.contains(&b'\n')));
+                text_manifests += usize::from(
+                    text.iter()
+                        .any(|stream| stream.contains(&b'\n') || stream.contains(&b' ')),
+                );
                 hex.iter()
                     .chain(&text)
                     .filter(|stream| names_internals(stream))
@@ -931,8 +941,8 @@ fn frozen_messages_name_no_internals_of_ncbis_toolkit() {
         "{hex_manifests} manifests with columns `*_hex`"
     );
     assert!(
-        text_manifests >= 2,
-        "{text_manifests} manifests with streams in columns `stdout` and `stderr`"
+        text_manifests >= 5,
+        "{text_manifests} manifests with NCBI's words in columns `stdout`, `stderr` and `*error`"
     );
     assert!(
         offenders.is_empty(),

@@ -805,7 +805,7 @@ BLAST+.
    `LOSAT/src/wording_tests.rs` (`frozen_messages_name_no_internals_of_ncbis_toolkit`) lists them
    and fails on any other such name in a frozen standard error, log or archive message, or in a
    standard stream of NCBI's run that a test manifest holds as hex (columns `*_hex`) or as text
-   (columns `stdout` and `stderr`). The
+   (columns `stdout` and `stderr`, and `error` and `<program>_error` for NCBI's error message). The
    names that NCBI's ASN.1 specifications define (`Seq-align`, `Seq-inst.length`,
    `Blast4-request`) are words of the data formats and stay. Since version 1.25 the error
    category prefixes, the version

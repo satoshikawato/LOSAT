@@ -1,0 +1,1 @@
+- PHI-BLAST (`psiblast -phi_pattern`) runs faster, with the same reports: its traceback no longer searches each subject with kept hits a second time. TODO(numbers against NCBI BLAST+ 2.17.0 from the timing A/B, 1 and 8 threads)

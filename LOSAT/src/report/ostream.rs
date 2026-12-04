@@ -2517,40 +2517,81 @@ pub enum Cut {
 /// increasing order: the buffer is written as NCBI inserts it (`CutCursor::write`), each insertion
 /// one write of the stream (`insert`), so that the stream's buffer (`ReportStream`) writes and
 /// fails where NCBI's does. A buffer without cuts is one insertion.
+/// The bytes of an object of NCBI's object streams that the buffer holds (a report of outfmt 16
+/// or 15, `Site::Xml2Report`) come with NCBI's writes of the object stream's buffer of them
+/// (`object_pieces`), which decide NCBI's end where their write fails (`CutCursor::region_failed`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Cuts(Vec<(usize, Cut)>);
+pub struct Cuts {
+    cuts: Vec<(usize, Cut)>,
+    objects: Vec<ObjectBytes>,
+}
+
+/// The bytes `at..end` of a buffer with `Cuts`, of an object of NCBI's object streams from the
+/// start of its region in the buffer (where the buffer declares it, or the buffer's start where it
+/// goes on from the part before, `CursorCarry`), and NCBI's writes of its object stream's buffer
+/// of them (`pieces`, as many bytes).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct ObjectBytes {
+    at: usize,
+    end: usize,
+    pieces: Vec<BufferPiece>,
+}
 
 impl Cuts {
     /// `cut` at `at`, after the cuts so far.
     pub fn push(&mut self, at: usize, cut: Cut) {
-        debug_assert!(self.0.last().is_none_or(|&(last, _)| last <= at));
-        self.0.push((at, cut));
+        debug_assert!(self.cuts.last().is_none_or(|&(last, _)| last <= at));
+        self.cuts.push((at, cut));
     }
 
     /// Room for `additional` more cuts (one allocation for a document's cuts).
     pub fn reserve(&mut self, additional: usize) {
-        self.0.reserve(additional);
+        self.cuts.reserve(additional);
     }
 
     /// The cuts of `other`, after these.
     pub fn extend(&mut self, other: Cuts) {
-        if self.0.is_empty() {
-            self.0 = other.0;
+        if self.objects.is_empty() {
+            self.objects = other.objects;
+        } else {
+            self.objects.extend(other.objects);
+        }
+        if self.cuts.is_empty() {
+            self.cuts = other.cuts;
             return;
         }
         debug_assert!(other
-            .0
+            .cuts
             .first()
-            .is_none_or(|&(first, _)| { self.0.last().is_none_or(|&(last, _)| last <= first) }));
-        self.0.extend(other.0);
+            .is_none_or(|&(first, _)| { self.cuts.last().is_none_or(|&(last, _)| last <= first) }));
+        self.cuts.extend(other.cuts);
+    }
+
+    /// NCBI's writes of its object stream's buffer (`pieces`) of the bytes from `at` of an object
+    /// of NCBI's object streams (`Site::Xml2Report`) whose region the buffer declared at `at`, goes
+    /// on with at its start (`Cuts::cursor_after`), or goes on with after the bytes before `at`
+    /// (`object_pieces` of them).
+    pub(crate) fn object_pieces(&mut self, at: usize, pieces: Vec<BufferPiece>) {
+        let end = at + pieces.iter().map(|piece| piece.size).sum::<usize>();
+        match self.objects.last_mut() {
+            Some(object) if object.end == at => {
+                object.end = end;
+                object.pieces.extend(pieces);
+            }
+            _ => {
+                debug_assert!(self.objects.last().is_none_or(|object| object.end <= at));
+                self.objects.push(ObjectBytes { at, end, pieces });
+            }
+        }
     }
 
     /// These cuts with a `Cut::Insertion` at each of `ends` (offsets in increasing order, `count`
     /// of them), each before the cuts at its offset: the ends of the writes of a buffer of
     /// `CutBuffer::of_writes`, where every other cut at a write's end was made after that write.
     fn with_insertions(self, ends: impl Iterator<Item = usize>, count: usize) -> Cuts {
-        let mut merged = Vec::with_capacity(self.0.len() + count);
-        let mut others = self.0.into_iter().peekable();
+        let Cuts { cuts, objects } = self;
+        let mut merged = Vec::with_capacity(cuts.len() + count);
+        let mut others = cuts.into_iter().peekable();
         for end in ends {
             while let Some(cut) = others.next_if(|&(at, _)| at < end) {
                 merged.push(cut);
@@ -2558,13 +2599,16 @@ impl Cuts {
             merged.push((end, Cut::Insertion));
         }
         merged.extend(others);
-        Cuts(merged)
+        Cuts {
+            cuts: merged,
+            objects,
+        }
     }
 
     /// The ends of the insertions and `put`s, in order (tests of the writers' units).
     #[cfg(test)]
     pub(crate) fn ends(&self) -> Vec<usize> {
-        self.0
+        self.cuts
             .iter()
             .filter(|(_, cut)| matches!(cut, Cut::Insertion | Cut::Put))
             .map(|&(at, _)| at)
@@ -2578,14 +2622,16 @@ impl Cuts {
 
     /// A cursor that writes the buffer from its start, a part of a report after the parts before
     /// it whose cursor ended in `carry` (`CutCursor::carry`): the region they left open goes on
-    /// here.
+    /// here (an object of NCBI's object streams from the buffer's start, `object_pieces`).
     pub fn cursor_after(&self, carry: CursorCarry) -> CutCursor<'_> {
         CutCursor {
-            cuts: &self.0,
+            cuts: &self.cuts,
+            objects: &self.objects,
             next: 0,
             region: (0, carry.site),
             skipping: carry.skipping,
             caught: carry.caught,
+            goes_on: carry.site.object() && !carry.skipping,
         }
     }
 }
@@ -2595,9 +2641,14 @@ impl Cuts {
 /// whether the rest of it is skipped, and a failure that NCBI's formatter caught there, which the
 /// next part's first write returns (the one write of the whole report returns it after what
 /// follows the region, `CutCursor::write`). A part ends where every byte before it is final in
-/// NCBI's order (BLAST XML: after a `Hit`, in `Site::XmlIteration`), never inside an object of
-/// NCBI's object streams (`Site::Serial`, `Site::Xml2Report`), whose failure needs the object's
-/// bytes from its start (`CutCursor::region_failed`).
+/// NCBI's order (BLAST XML: after a `Hit`, in `Site::XmlIteration`; outfmt 16 and 15: after a
+/// write of the report's object stream's buffer that left nothing in it, in
+/// `Site::Xml2Report`), never inside an object of `Site::Serial`, whose failure needs the
+/// object's bytes from its start. A part inside a report of outfmt 16 or 15 holds NCBI's writes
+/// of its bytes (`Cuts::object_pieces`), and its first write declares the region again
+/// (`ReportWrite::site`): every write of the object before it reached the device, so NCBI's
+/// writes from the part's start decide where the object's write fails as those from the
+/// object's start do (`CutCursor::region_failed`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CursorCarry {
     site: Site,
@@ -2819,7 +2870,7 @@ impl CutBuffer {
 
     /// Writes the buffer to `writer` as NCBI inserts it (`CutCursor::write`) and empties it.
     pub fn write_to(&mut self, writer: &mut dyn ReportWrite) -> std::io::Result<()> {
-        if self.cuts.0.is_empty() {
+        if self.cuts.cuts.is_empty() && self.cuts.objects.is_empty() {
             if let Some(ends) = &mut self.write_ends {
                 let result = writer.insert_write_ends(&self.bytes, &ends.deltas);
                 self.bytes.clear();
@@ -2837,7 +2888,8 @@ impl CutBuffer {
             .cursor()
             .write(writer, &self.bytes, 0, self.bytes.len());
         self.bytes.clear();
-        self.cuts.0.clear();
+        self.cuts.cuts.clear();
+        self.cuts.objects.clear();
         result
     }
 }
@@ -2857,6 +2909,8 @@ pub(crate) fn report_pieces(site: Site, report: &[u8]) -> Vec<BufferPiece> {
 /// The writing of a buffer with its `Cuts`, part by part (`write`).
 pub struct CutCursor<'c> {
     cuts: &'c [(usize, Cut)],
+    /// NCBI's writes of the bytes of the objects of NCBI's object streams (`Cuts::object_pieces`).
+    objects: &'c [ObjectBytes],
     next: usize,
     /// Where the region being written starts, and its site.
     region: (usize, Site),
@@ -2866,6 +2920,9 @@ pub struct CutCursor<'c> {
     /// A failure that NCBI's formatter catches ended a region in the part being written: the
     /// part's write returns it, after what follows the region (`write`).
     caught: bool,
+    /// The part goes on with an object of NCBI's object streams that the parts before it wrote
+    /// without failure (`Cuts::cursor_after`): its first write declares the region again.
+    goes_on: bool,
 }
 
 impl CutCursor<'_> {
@@ -2913,8 +2970,9 @@ impl CutCursor<'_> {
     pub fn carry(&self) -> CursorCarry {
         debug_assert_eq!(self.next, self.cuts.len(), "a part ends after its cuts");
         debug_assert!(
-            !matches!(self.region.1, Site::Serial | Site::Xml2Report { .. }),
-            "a part never ends inside an object of NCBI's object streams"
+            !matches!(self.region.1, Site::Serial | Site::SerialThrow),
+            "a part never ends inside an object of NCBI's object streams but a report of outfmt \
+             16 or 15"
         );
         CursorCarry {
             site: self.region.1,
@@ -2935,6 +2993,9 @@ impl CutCursor<'_> {
         carries_caught: bool,
     ) -> std::io::Result<()> {
         let cuts = &self.cuts[..cuts_end.min(self.cuts.len())];
+        if std::mem::take(&mut self.goes_on) {
+            writer.site(self.region.1)?;
+        }
         let mut at = from;
         loop {
             // The run of insertions up to the next region or flush (or `to`), in one call.
@@ -3016,11 +3077,11 @@ impl CutCursor<'_> {
         Ok(())
     }
 
-    /// A failed write of the region being written. A report of outfmt 16 or 15 is inserted
-    /// whole (`Site::Xml2Report`): where its write fails at the device, NCBI's pieces of the
-    /// report (`out_buffer::xml_pieces`, `json_pieces`, from its bytes) decide NCBI's end
-    /// (`ReportWrite::resolve_object`); where only its `Close` fails, the rest of the region
-    /// (`Close`'s flush) is done.
+    /// A failed write of the region being written. A report of outfmt 16 or 15
+    /// (`Site::Xml2Report`) is inserted in NCBI's writes of its object stream's buffer: where its
+    /// write fails at the device, those of the region's bytes in the buffer
+    /// (`Cuts::object_pieces`) decide NCBI's end (`ReportWrite::resolve_object`); where only its
+    /// `Close` fails, the rest of the region (`Close`'s flush) is done.
     /// A failure that NCBI's formatter catches (`is_caught_report_write_failure`) ends the region:
     /// the rest of it is skipped, and what follows it is written (`caught`); returns whether it
     /// was caught.
@@ -3038,7 +3099,23 @@ impl CutCursor<'_> {
                 .find(|(_, cut)| matches!(cut, Cut::Site(_)))
                 .map_or(report.len(), |&(at, _)| at);
             let object = &report[start.min(end)..end];
-            writer.resolve_object(&report_pieces(site, object), object)
+            // The writes that the region's bytes came with; else the region holds the object
+            // from its start (an object written whole, as a held output replays it): NCBI's
+            // writes of it, taken back from its bytes.
+            let taken_back;
+            let pieces = match self.objects.iter().find(|object| object.at == start) {
+                Some(object) => &object.pieces[..],
+                None => {
+                    taken_back = report_pieces(site, object);
+                    &taken_back[..]
+                }
+            };
+            debug_assert!(
+                !matches!(site, Site::Xml2Report { .. })
+                    || pieces.iter().map(|piece| piece.size).sum::<usize>() == object.len(),
+                "NCBI's writes of the report's bytes in the buffer (`Cuts::object_pieces`)"
+            );
+            writer.resolve_object(pieces, object)
         } else {
             Err(error)
         };

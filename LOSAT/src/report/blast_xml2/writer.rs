@@ -94,7 +94,7 @@ trait PartFrame {
     fn report_part(
         &mut self,
         bytes: &[u8],
-        pieces: &[BufferPiece],
+        pieces: Vec<BufferPiece>,
         posts: Vec<DocumentPost>,
         last: bool,
         out: &mut Vec<u8>,
@@ -112,7 +112,7 @@ impl<F: SideFiles> PartFrame for Xml2Document<F> {
     fn report_part(
         &mut self,
         bytes: &[u8],
-        pieces: &[BufferPiece],
+        pieces: Vec<BufferPiece>,
         posts: Vec<DocumentPost>,
         last: bool,
         out: &mut Vec<u8>,
@@ -260,16 +260,11 @@ impl<'p> ReportParts<'p> {
         if !std::mem::replace(&mut self.begun, true) {
             self.frame.begin_report(self.out);
         }
-        self.frame.report_part(
-            &held[..count],
-            &self.model.pieces()[..=last],
-            posts,
-            false,
-            self.out,
-        );
+        let pieces = self.model.take_pieces(last + 1);
+        self.frame
+            .report_part(&held[..count], pieces, posts, false, self.out);
         part(self.out, self.frame.take_posts())?;
         self.out.clear();
-        self.model.drop_pieces(last + 1);
         self.handed += count;
         self.handed_lines += lines;
         Ok(Some((count, lines)))
@@ -320,8 +315,9 @@ impl<'p> ReportParts<'p> {
         if !self.begun {
             self.frame.begin_report(self.out);
         }
+        let pieces = self.model.into_pieces();
         self.frame
-            .report_part(&held[..at], self.model.pieces(), made.posts, true, self.out);
+            .report_part(&held[..at], pieces, made.posts, true, self.out);
         self.frame.end_report(self.out);
         Ok(())
     }

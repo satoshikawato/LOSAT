@@ -756,7 +756,7 @@ impl<F: SideFiles> Xml2Document<F> {
             // The report written whole: its one part, the last.
             let site = self.begin_report(out);
             let pieces = crate::report::ostream::report_pieces(site, report);
-            self.report_part(report, &pieces, posts, true, out);
+            self.report_part(report, pieces, posts, true, out);
             self.end_report(out);
             return Ok(());
         }
@@ -804,10 +804,12 @@ impl<F: SideFiles> Xml2Document<F> {
     /// with what it holds), and what NCBI posts there (`posts`, at offsets of `bytes`). The
     /// report's `last` part ends with the report's last piece, whose end is the report's
     /// (`end_report`'s flush) and no insertion's. A report written whole is one last part.
+    /// The pieces go with the part's cuts (`ostream::Cuts::object_pieces`): where a write of the
+    /// part fails, they decide NCBI's end.
     pub(crate) fn report_part(
         &mut self,
         bytes: &[u8],
-        pieces: &[crate::report::serial::out_buffer::BufferPiece],
+        pieces: Vec<crate::report::serial::out_buffer::BufferPiece>,
         posts: Vec<DocumentPost>,
         last: bool,
         out: &mut Vec<u8>,
@@ -822,13 +824,14 @@ impl<F: SideFiles> Xml2Document<F> {
             }));
         let end_of_part = base + bytes.len();
         let mut end = base;
-        for piece in pieces {
+        for piece in &pieces {
             end += piece.size;
             if !last || end < end_of_part {
                 self.posts.cuts.push(end, Cut::Insertion);
             }
         }
         debug_assert_eq!(end, end_of_part, "the pieces are the part's bytes");
+        self.posts.cuts.object_pieces(base, pieces);
         out.extend_from_slice(bytes);
     }
 

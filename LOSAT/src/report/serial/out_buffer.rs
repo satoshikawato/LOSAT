@@ -207,6 +207,16 @@ impl OutBuffer {
         }
     }
 
+    /// `drop_pieces`, handing the pieces dropped on (a document written in parts,
+    /// `ObjectPieces::take_pieces`).
+    pub(super) fn take_pieces(&mut self, count: usize) -> Vec<BufferPiece> {
+        let rest = self.pieces.split_off(count);
+        if self.byte_block_from != usize::MAX {
+            self.byte_block_from = self.byte_block_from.saturating_sub(count);
+        }
+        std::mem::replace(&mut self.pieces, rest)
+    }
+
     /// The bytes of the document that NCBI has written to its output.
     pub(super) fn written(&self) -> u64 {
         self.written
@@ -965,13 +975,14 @@ impl ObjectPieces {
         self.lines
     }
 
-    /// Forgets the first `count` writes of the buffer (`pieces`), handed on: a document written in
+    /// Takes the first `count` writes of the buffer (`pieces`), handed on: a document written in
     /// parts keeps only the writes of the part being made.
-    pub(crate) fn drop_pieces(&mut self, count: usize) {
-        self.buffer.drop_pieces(count);
+    pub(crate) fn take_pieces(&mut self, count: usize) -> Vec<BufferPiece> {
+        self.buffer.take_pieces(count)
     }
 
-    fn into_pieces(self) -> Vec<BufferPiece> {
+    /// The writes of the buffer, all of them (`pieces`).
+    pub(crate) fn into_pieces(self) -> Vec<BufferPiece> {
         self.buffer.pieces
     }
 }

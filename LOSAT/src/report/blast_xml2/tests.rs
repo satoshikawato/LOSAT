@@ -2623,7 +2623,7 @@ fn a_report_framed_in_parts_gives_the_bytes_cuts_and_posts_of_the_report_framed_
                 next_post += 1;
             }
             let last = n + 1 == groups.len();
-            doc.report_part(&report[from..to], group, here, last, &mut out);
+            doc.report_part(&report[from..to], group.to_vec(), here, last, &mut out);
             from = to;
         }
         doc.end_report(&out);

@@ -400,7 +400,11 @@ export interface EnginePrepareHint {
  * does both: `write({ type: 'write', position: offset, data: chunk })` and `truncate(length)`.
  */
 export interface ToolFileSink {
-  /** Writes `chunk` at `offset` of the file (bytes from 0); a write past the end leaves zero bytes between. */
+  /**
+   * Writes `chunk` at `offset` of the file (bytes from 0); a write past the end leaves zero bytes between. The chunk is
+   * the sink's own from the call on, as in `ToolSinks.onStdout`: the sink may move its buffer, so a caller reads the
+   * chunk's length before the call.
+   */
   write(chunk: Uint8Array, offset: number): void | Promise<void>;
   /**
    * The file's length becomes `length`: the file is cut, or, when it is shorter, zero bytes are added. The run asks it

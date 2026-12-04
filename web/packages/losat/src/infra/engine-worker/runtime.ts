@@ -128,7 +128,10 @@ export function threadedSupport(): string | undefined {
   if (typeof Atomics?.wait !== 'function') return 'this browser cannot wait on shared memory in a worker';
   // The page waits for its threads' signals without blocking (signals.ts): a browser without Atomics.waitAsync (Firefox
   // before 145, Safari before 16.4) gets no InstanceUse from the Gateway (gateway.ts, pageSharesMemory). Its own reason
-  // here, not "this page cannot share memory" (prepare), which would send the user to the page's isolation.
+  // here, before the Worker check: Firefox 79-144 was told "this page cannot share memory" (prepare), which sent the
+  // user to the page's isolation, and Safari 15.2-16.3, which starts no worker from a worker (MDN browser-compat-data
+  // api/Worker.json worker_support: Safari 16.4), "this browser cannot start workers from a worker", which did not say
+  // that a newer version can.
   if (typeof Atomics.waitAsync !== 'function') return 'this browser version cannot run a search on several threads; a newer version can';
   if (typeof Worker !== 'function') return 'this browser cannot start workers from a worker';
   return undefined;

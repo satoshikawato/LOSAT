@@ -69,8 +69,9 @@ describe('EngineSignals', () => {
   });
 
   // A fault whose writing throws must still end the Gateway's wait (line WQA, D49b): a claim left "being written" kept
-  // nextFault() waiting for good and every later thread's fault out.
-  it('keeps the fault free when its message cannot be encoded, so a later thread writes its own', async () => {
+  // nextFault() waiting for good and every later thread's fault out, and a fault that threw before its claim left it
+  // waiting unless another thread stopped.
+  it('writes the first fault with fixed words when its message cannot be encoded', async () => {
     const worker1 = new EngineSignals(buffer);
     const worker2 = new EngineSignals(buffer);
     let fault: ThreadFault | undefined;
@@ -81,10 +82,10 @@ describe('EngineSignals', () => {
     });
     try {
       // TextEncoder.encode throws on a Symbol (no string conversion).
-      expect(() => worker1.fault({ type: 'fault', tid: 7, message: Symbol('unencodable') as never })).toThrow(TypeError);
+      expect(() => worker1.fault({ type: 'fault', tid: 7, message: Symbol('unencodable') as never })).not.toThrow();
       worker2.fault({ type: 'fault', tid: 8, message: 'the later thread stopped' });
       await until(() => ended);
-      expect(fault).toEqual({ type: 'fault', tid: 8, message: 'the later thread stopped' });
+      expect(fault).toEqual({ type: 'fault', tid: 7, message: 'The engine stopped: thread 7' });
     } finally {
       gateway.close();
     }
@@ -97,8 +98,8 @@ describe('EngineSignals', () => {
       ended = true;
     });
     try {
-      // Atomics.store throws on a Symbol (no number conversion), after the fault was claimed.
-      expect(() => worker.fault({ type: 'fault', tid: Symbol('tid') as never, message: 'stopped' })).toThrow(TypeError);
+      // Atomics.store throws on a Symbol (no number conversion), after the fault was claimed; fault() does not.
+      expect(() => worker.fault({ type: 'fault', tid: Symbol('tid') as never, message: 'stopped' })).not.toThrow();
       await until(() => ended);
     } finally {
       gateway.close();

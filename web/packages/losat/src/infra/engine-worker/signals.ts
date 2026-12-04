@@ -70,12 +70,14 @@ export class EngineSignals {
 
   /**
    * A thread worker whose thread stopped, or the ThreadHost for a thread that did not start: writes the fault unless
-   * another was written first. The message is encoded and cut before the fault is claimed, and a claimed fault is always
-   * marked written, also when a store throws (then with what was stored), so that nextFault ends (line WQA, D49b): a
-   * claim left "being written" made the Gateway wait for good and kept a later thread's fault out.
+   * another was written first. Never throws (line WQA, D49b). The message is encoded and cut before the fault is
+   * claimed (one that cannot be encoded gives fixed words, `faultText`), and a claimed fault is always marked written,
+   * also when a store throws (then with what was stored), so that nextFault ends and reports the first thread that
+   * stopped: a claim left "being written" made the Gateway wait for good and kept a later thread's fault out, and a
+   * fault that threw before its claim left the Gateway waiting unless another thread stopped.
    */
   fault(fault: ThreadFault): void {
-    const bytes = new TextEncoder().encode(fault.message);
+    const bytes = faultText(fault);
     let length = Math.min(bytes.length, FAULT_TEXT_BYTES);
     // Not in the middle of a character: a byte 10xxxxxx continues one.
     if (length < bytes.length) while (length > 0 && (bytes[length]! & 0xc0) === 0x80) length--;
@@ -84,6 +86,8 @@ export class EngineSignals {
       new Uint8Array(this.buffer, FAULT_TEXT, length).set(bytes.subarray(0, length));
       Atomics.store(this.words, FAULT_TID, fault.tid);
       Atomics.store(this.words, FAULT_LENGTH, length);
+    } catch {
+      // Written with what was stored.
     } finally {
       Atomics.store(this.words, FAULT, FAULT_WRITTEN);
       Atomics.notify(this.words, FAULT);
@@ -120,5 +124,23 @@ export class EngineSignals {
     this.closed = true;
     Atomics.notify(this.words, FAULT);
     Atomics.notify(this.words, GROWN);
+  }
+}
+
+/**
+ * The UTF-8 bytes of the fault's message (EngineSignals.fault). Never throws. A string always encodes (a lone surrogate
+ * becomes U+FFFD); a failed allocation or a message that is not a string gives fixed words, in the words of the
+ * ThreadHost's fault, so the fault is claimed all the same.
+ */
+function faultText(fault: ThreadFault): Uint8Array {
+  try {
+    return new TextEncoder().encode(fault.message);
+  } catch {
+    // The fixed words below.
+  }
+  try {
+    return new TextEncoder().encode(`The engine stopped: thread ${String(fault.tid)}`);
+  } catch {
+    return new Uint8Array(0);
   }
 }

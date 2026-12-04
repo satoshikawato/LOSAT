@@ -138,7 +138,7 @@ interface StagedToolRun {
   stderrSize: number;
   readonly files: Map<string, StagedToolFile>;
   readonly fileOrder: string[];
-  failure: Error | undefined;
+  failure: ToolFailure | undefined;
 }
 
 interface CommittedToolFile extends StoredToolFile {
@@ -610,11 +610,11 @@ export class DataService implements DataGateway {
       if (file === undefined || file.closed) throw new Error(`tool output ${key} is not open`);
       return file;
     };
+    // Never throws (`toolFailure`, `removeToolBlocks`).
     const fail = (error: unknown) => {
-      const normalized = isStorageFull(error) ? asStorageFull(error) : toError(error);
-      run.failure ??= normalized;
+      const failure = (run.failure ??= toolFailure(error));
       void removeToolBlocks();
-      reply({ id: cmd.id, ok: false, error: { name: normalized.name, message: normalized.message } });
+      reply({ id: cmd.id, ok: false, error: failure });
     };
     // Every command runs inside the try: whatever throws or rejects is the run's failure, answered and kept (line WQA,
     // D49b), so the run's command chain (toolOutput) never rejects and its later commands are still answered.
@@ -636,7 +636,7 @@ export class DataService implements DataGateway {
           this.toolRuns.delete(runId);
           await removeToolBlocks();
         }
-        reply({ id: cmd.id, ok: false, error: { name: run.failure.name, message: run.failure.message } });
+        reply({ id: cmd.id, ok: false, error: run.failure });
         return;
       }
       if (cmd.op === 'stdout') {
@@ -751,7 +751,7 @@ export class DataService implements DataGateway {
       if (writer === undefined) throw new Error(`The engine wrote output stream ${stream}, which this run does not write`);
       writer.append(bytes);
     } catch (error) {
-      run.failure = isStorageFull(error) ? asStorageFull(error) : toError(error);
+      run.failure = toRunFailure(error);
       // Give the space back at once; the commit reports the failure.
       void this.deps.store.removeAll(runPrefix(run.token)).catch(() => undefined);
       return;
@@ -924,12 +924,46 @@ async function readRanges(file: Blob, ranges: ReadonlyArray<readonly [number, nu
   return concatBytes(parts);
 }
 
-/** `error` as an Error; never throws, also for a reason that has no string form (an object without a prototype). */
+/** The message of a failure whose reason cannot be read (`toError`, `toRunFailure`, `toolFailure`). */
+const UNREADABLE_FAILURE = 'an error without a message';
+
+/**
+ * `error` as an Error. Never throws, also for a reason whose `instanceof` throws (a revoked Proxy) or that has no
+ * string form (an object without a prototype).
+ */
 function toError(error: unknown): Error {
-  if (error instanceof Error) return error;
   try {
-    return new Error(String(error));
+    return error instanceof Error ? error : new Error(String(error));
   } catch {
-    return new Error('an error without a message');
+    return new Error(UNREADABLE_FAILURE);
+  }
+}
+
+/**
+ * `error` as the failure a run keeps: its StorageFullError for a full store (a StorageFullError, the browser's
+ * QuotaExceededError), else `toError`'s Error. Never throws, also for a reason whose `instanceof` or `name` getter
+ * throws (a revoked Proxy, a getter that throws), which is kept as an Error with UNREADABLE_FAILURE.
+ */
+function toRunFailure(error: unknown): Error {
+  try {
+    return isStorageFull(error) ? asStorageFull(error) : toError(error);
+  } catch {
+    return new Error(UNREADABLE_FAILURE);
+  }
+}
+
+/** What a tool run answers for its failure: plain strings, read once, so answering with it again cannot throw. */
+type ToolFailure = Extract<ToolOutputReply, { ok: false }>['error'];
+
+/**
+ * The name and message of `toRunFailure(error)`, read once. Never throws: a `name` or `message` getter that throws (an
+ * Error's too) gives an Error with UNREADABLE_FAILURE.
+ */
+function toolFailure(error: unknown): ToolFailure {
+  try {
+    const failure = toRunFailure(error);
+    return { name: String(failure.name), message: String(failure.message) };
+  } catch {
+    return { name: 'Error', message: UNREADABLE_FAILURE };
   }
 }

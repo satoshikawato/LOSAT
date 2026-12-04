@@ -121,7 +121,7 @@ Families (key: what is counted):
   `loop`: the module that defines the reader, which the driver calls). The matching is simple on
   purpose and over- or under-counts at the margins (a macro that builds a name is not seen); the
   number only has to move when someone adds a loop or a wrap, and fall when one goes. Policy
-  `reasons` until the v0.2.0 cut (2026-12-04 18:00 JST), as for the others: until then other
+  `reasons` until the v0.2.0 cut (C5), as for the others: until then other
   changes still fix v0.2.0 defects in their own program and may raise a row naming their pull
   request in `case`; after it, move the code onto the one batch driver instead.
 - `scope`: the places that decide which holder a Seq-id resolves to, or whether a query of the
@@ -185,7 +185,7 @@ are not sites. A site beyond an exemption's count is counted. Policy `reasons`: 
 a site by raising the `count` of its row (or adding a row with `frozen` 0) and naming its pull
 request at the start of `case` (then the NCBI reference, or why the site cannot go through the
 owner); a reviewer reads `case`. Policy `shrink-only`: no count may rise above `frozen`, case or
-not. Until 2026-12-04 18:00 JST (v0.2.0's cut C5) every family is `reasons`; after it a pull
+not. Until v0.2.0's cut (C5, which has no fixed date) every family is `reasons`; after it a pull
 request flips the families that have an owner to `shrink-only`. That pull request runs `--list` on
 its base, which gives each row the count found there, and then sets `frozen` to `count` by hand in
 each row of the families it flips: the one time `frozen` rises, and `--base` accepts it only in

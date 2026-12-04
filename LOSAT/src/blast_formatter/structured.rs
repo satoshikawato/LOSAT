@@ -44,6 +44,7 @@ use crate::report::archive::read::options::{BuiltOptions, EProgram};
 use crate::report::archive::read::queries::RenderError;
 use crate::report::archive::read::request::{Bioseq, Queries, Subject};
 use crate::report::archive::read::results::{MaskRange, Results};
+use crate::report::blast_xml::hsp::translation_frame;
 use crate::report::blast_xml::matrix::{unsupported_score_matrix, FormattingMatrix};
 use crate::report::blast_xml::records::{
     HitTaxonomy, QueryMask, XmlHit, XmlHsp, XmlQuery, XmlRun, XmlStats,
@@ -65,6 +66,7 @@ use crate::report::query_anchored::{Denseg, SeqKey};
 use crate::report::query_warnings::HitPosts;
 use crate::report::record::ProgramType;
 use crate::report::serial::asn_types::view::V;
+use crate::report::serial::seqalign::Strand;
 use crate::report::serial::seqalign_read::{read_set, PairDenseg, ReadAlign, ReadStop};
 use crate::report::tabular_seqalign::row_extent;
 use crate::report::tabular_seqalign::{GeneticCodes, RowLetters};
@@ -881,13 +883,16 @@ impl Document {
         let mut tax_printer = taxdb_notes.printer();
         let holds_back = self.writer.holds_back();
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:143-150, 197-203
-        // `kIsBlastn` of the HSPs of a `Hit` (`XmlHsp::blastn`): its query and its subject are
-        // nucleotide sequences (`IsNa` of their Bioseq handles, the database's type), whatever
-        // the program (probe `c_n_eaa` of agent 5A4: a BLASTN archive's protein `-subject` Bioseq).
-        let hit_blastn = |q_idx: usize, src_idx: usize| {
-            scope.queries[q_idx].nucleotide
-                && src_idx < subjects.sources.len()
-                && subjects.nucleotide(src_idx)
+        // `IsNa` of the query's and the subject's Bioseq handles of the HSPs of a `Hit` (the
+        // database's type), whatever the program: both make `kIsBlastn` (`XmlHsp::blastn`) of a
+        // Seq-align that is no Std-seg (probe `c_n_eaa` of agent 5A4: a BLASTN archive's protein
+        // `-subject` Bioseq) and TBLASTX's translated Dense-seg of a Std-seg; each sets the frame
+        // of its row of a Std-seg (`XmlHsp::framed`).
+        let hit_na = |q_idx: usize, src_idx: usize| {
+            [
+                scope.queries[q_idx].nucleotide,
+                src_idx < subjects.sources.len() && subjects.nucleotide(src_idx),
+            ]
         };
 
         for (q_idx, groups) in query_groups.iter().enumerate() {
@@ -926,7 +931,8 @@ impl Document {
                             .sources
                             .get(*src_idx)
                             .filter(|_| !names.unloaded && names.lookup_throws.is_none()),
-                        hit_blastn(q_idx, *src_idx),
+                        hit_na(q_idx, *src_idx),
+                        slen,
                     )?;
                     let threw = thrown.is_some();
                     held_hits.push(HeldHit {
@@ -1023,7 +1029,8 @@ impl Document {
                             aligns,
                             q_idx,
                             subjects.sources.get(*src_idx),
-                            hit_blastn(q_idx, *src_idx),
+                            hit_na(q_idx, *src_idx),
+                            slen,
                         )
                     })?;
                 }
@@ -1334,14 +1341,15 @@ fn flush_held_iters(
     flush_hit_posts(buf, &hit_posts, 0, serial_end, output, diag)
 }
 
-/// Converts archive `MaskRange` values into `QueryMask` records (`frame = 0` for Dense-seg programs).
+/// Converts archive `MaskRange` values into `QueryMask` records (each of its frame: 0 for a
+/// program that does not translate the query).
 fn convert_masks(masks: &[MaskRange<'_>]) -> Vec<QueryMask> {
     masks
         .iter()
         .map(|mask| QueryMask {
             from: mask.from as i32,
             to: mask.to as i32,
-            frame: 0,
+            frame: mask.frame,
         })
         .collect()
 }
@@ -1512,14 +1520,15 @@ impl<'r> HspMaker<'_, '_, 'r> {
 
     /// Collects owned HSPs of one subject group for a held XML2/JSON query, up to the one whose
     /// letters raise NCBI's exception that the report catches (`CaughtException`), returned with
-    /// them; of the subject `source`, or with `None` (a Bioseq that NCBI's scope does not get,
-    /// `SubjectNames::unloaded`) the `catch`'s HSPs.
+    /// them; of the subject `source` (`na`, `slen`: `group_hsp`), or with `None` (a Bioseq that
+    /// NCBI's scope does not get, `SubjectNames::unloaded`) the `catch`'s HSPs.
     fn collect_group_hsps(
         &mut self,
         aligns: &[ReadAlign<'r>],
         q_idx: usize,
         source: Option<&SubjectSource>,
-        blastn: bool,
+        na: [bool; 2],
+        slen: i32,
     ) -> Result<(
         Vec<(OwnedHsp, Vec<GapEditOp>)>,
         Option<crate::ncbi_exception::NcbiException>,
@@ -1556,7 +1565,7 @@ impl<'r> HspMaker<'_, '_, 'r> {
         };
         for align in aligns {
             let mut ops = Vec::new();
-            let hsp = self.group_hsp(align, q_idx, source, blastn, &mut ops);
+            let hsp = self.group_hsp(align, q_idx, source, na, slen, &mut ops);
             match hsp {
                 Ok(hsp) => out.push((hsp, ops)),
                 Err(error) => match error.downcast::<CaughtException>() {
@@ -1568,9 +1577,9 @@ impl<'r> HspMaker<'_, '_, 'r> {
         Ok((out, None))
     }
 
-    /// Writes all HSPs of one subject group to `hsp_sink`: of the subject `source`, or where the sink
-    /// reads no alignment or the subject is a Seq-align id that no Bioseq holds (`None`) the
-    /// `catch`'s.
+    /// Writes all HSPs of one subject group to `hsp_sink`: of the subject `source` (`na`, `slen`:
+    /// `group_hsp`), or where the sink reads no alignment or the subject is a Seq-align id that no
+    /// Bioseq holds (`None`) the `catch`'s.
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:107-339
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:95-339
     fn write_group_hsps(
@@ -1579,7 +1588,8 @@ impl<'r> HspMaker<'_, '_, 'r> {
         aligns: &[ReadAlign<'r>],
         q_idx: usize,
         source: Option<&SubjectSource>,
-        blastn: bool,
+        na: [bool; 2],
+        slen: i32,
     ) -> Result<()> {
         let Some(source) = source.filter(|_| hsp_sink.reads_alignment()) else {
             for align in aligns {
@@ -1597,7 +1607,7 @@ impl<'r> HspMaker<'_, '_, 'r> {
         };
         let mut ops = Vec::new();
         for align in aligns {
-            let hsp = self.group_hsp(align, q_idx, source, blastn, &mut ops)?;
+            let hsp = self.group_hsp(align, q_idx, source, na, slen, &mut ops)?;
             hsp_sink.hsp(&hsp.as_xml_hsp(&ops))?;
         }
         Ok(())
@@ -1607,15 +1617,18 @@ impl<'r> HspMaker<'_, '_, 'r> {
     /// The HSP of the Seq-align `align` of the query `q_idx` and the subject `source`
     /// (`build_xml_hsp`), after the reads of its rows' letters that its `CAlnVec` makes
     /// (`LetterCache::read_rows`, then `LetterCache::letters`): NCBI's exception at one ends the
-    /// report (`letter_failure`).
+    /// report (`letter_failure`). `na`: whether the query and the subject are nucleotide
+    /// sequences (`IsNa`); `slen`: the subject's length (`GetBioseqLength`, a translated frame's).
     fn group_hsp(
         &mut self,
         align: &ReadAlign<'r>,
         q_idx: usize,
         source: &SubjectSource,
-        both_na: bool,
+        na: [bool; 2],
+        slen: i32,
         ops: &mut Vec<GapEditOp>,
     ) -> Result<OwnedHsp> {
+        let both_na = na[0] && na[1];
         let scores = align.scores().map_err(read_stop)?;
         let raw_score = scores.int_score().map_err(read_stop)?;
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:170-180, 205-206
@@ -1658,7 +1671,7 @@ impl<'r> HspMaker<'_, '_, 'r> {
             alignment_identities: scores.int_num_ident().map_err(read_stop)?,
         };
         ops.clear();
-        let hsp = build_xml_hsp(
+        let mut hsp = build_xml_hsp(
             &ds,
             &aln,
             scores,
@@ -1668,11 +1681,31 @@ impl<'r> HspMaker<'_, '_, 'r> {
             (align.variant() != "dendiag").then_some(ops),
         )?;
         if translated {
-            // A translated HSP whose rows translate (a code for each translated row): its frames,
-            // positions and counts are those of the translated programs' reports (PR 5c).
-            return Err(refused(
-                "a translated (Std-seg) Seq-align whose rows translate",
-            ));
+            // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:85-97, 254-262
+            // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:247-259
+            // A translated HSP: its positions are the Std-seg's (`GetSeqStart` / `GetSeqStop`,
+            // the record's nucleotides of a translated row, lower first), the frame of each
+            // nucleotide sequence's row by the strand of the Dense-seg's row and the record's
+            // length, as the search programs' reports write them.
+            let lengths = [self.scope.queries[q_idx].length as i32, slen];
+            let ends = [(hsp.query_from, hsp.query_to), (hsp.hit_from, hsp.hit_to)];
+            let frames: [i32; 2] = std::array::from_fn(|row| {
+                let (from, to) = ends[row];
+                if na[row] {
+                    translation_frame(ds.strands[row] != Strand::Minus, from, to, lengths[row])
+                } else {
+                    0
+                }
+            });
+            [hsp.query_frame, hsp.hit_frame] = frames;
+            hsp.framed = na;
+            // The query row's residues: a translated query's codons, from the highest nucleotide
+            // on the minus strand (`XmlHsp::query_first`).
+            if ds.widths[0] == 3 {
+                let plus = ds.strands[0] != Strand::Minus;
+                hsp.query_first = if plus { hsp.query_from } else { hsp.query_to } - 1;
+                hsp.query_step = if plus { 3 } else { -3 };
+            }
         }
         Ok(hsp)
     }

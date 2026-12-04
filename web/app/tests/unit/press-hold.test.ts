@@ -158,6 +158,11 @@ function laidOut(options: {
   control?: boolean;
   /** The button's style gives the size of its content, without its padding (6 px and 12 px) and border, as the page's buttons. */
   contentBox?: boolean;
+  /**
+   * How the page takes a scroll to a fraction of a px: down to a whole px (WebKit's), or to the nearest (Chromium's); where
+   * it is not given, as asked (Firefox's, to its unit of 1/60 px).
+   */
+  landing?: 'floor' | 'round';
 }) {
   const style = () => {
     const values = new Map<string, string>();
@@ -249,6 +254,16 @@ function laidOut(options: {
   const frames = new Map<number, () => void>();
   let frameId = 0;
   const scrolls: number[] = [];
+  /** Where the page was asked to scroll to, at each scroll of the window (from where it was, for `scrollBy`). */
+  const asked: number[] = [];
+  /** The window scrolls the page to `top`, as far as the page reaches, as the browser takes a fraction of a px. */
+  const scrollPage = (top: number) => {
+    asked.push(top);
+    const before = page.scrollTop;
+    const landed = options.landing === 'floor' ? Math.floor(top) : options.landing === 'round' ? Math.round(top) : top;
+    page.scrollTop = Math.max(0, Math.min(page.scrollHeight - page.clientHeight, landed));
+    if (page.scrollTop !== before) scrolls.push(page.scrollTop - before);
+  };
   const view = Object.assign(new EventTarget(), {
     MutationObserver: class {
       entry: { callback: () => void; observing: boolean };
@@ -271,11 +286,8 @@ function laidOut(options: {
       return frameId;
     },
     cancelAnimationFrame: (id: number) => frames.delete(id),
-    scrollBy: ({ top }: { top: number }) => {
-      const before = page.scrollTop;
-      page.scrollTop = Math.max(0, Math.min(page.scrollHeight - page.clientHeight, page.scrollTop + top));
-      if (page.scrollTop !== before) scrolls.push(page.scrollTop - before);
-    },
+    scrollBy: ({ top }: { top: number }) => scrollPage(page.scrollTop + top),
+    scrollTo: ({ top }: { top: number }) => scrollPage(top),
   });
   const document = Object.assign(new EventTarget(), { defaultView: view, documentElement: page, scrollingElement: page, body });
   const stop = holdWhilePressed(() => main as unknown as HTMLElement, () => undefined, document as unknown as Document);
@@ -289,6 +301,7 @@ function laidOut(options: {
     main,
     button,
     scrolls,
+    asked,
     stop,
     document,
     /** Where the button's top is in the window. */
@@ -414,6 +427,58 @@ describe('the pressed control stays under the pointer until its click (line WQA,
     });
   }
 
+  // Review of #1891, finding 1 (2026-12-04): a line of a warning is 35.75 px high. When one came above the pressed control,
+  // the page asked for a scroll to 1035.75: WebKit took it down to 1035, and the control stayed 0.75 px lower than at the
+  // press (a px on the screen in three phases of four); Chromium took it to the nearest px; and both were asked again at
+  // each frame for what was left. The page now asks for whole px only, once for each move.
+  for (const [landing, browser] of [
+    ['floor', 'WebKit'],
+    ['round', 'Chromium'],
+    [undefined, 'Firefox'],
+  ] as const) {
+    it(`keeps the pressed control within half a px of its place when a line with a fraction of a px in its height comes or goes above it, with one scroll to a whole px (a page that scrolls as ${browser}'s)`, () => {
+      const p = laidOut({ top: 1300, scroll: 1000, window: 700, height: 3000, landing });
+      const before = p.shown();
+      p.press();
+      p.move(1335.75);
+      p.moveInFrame(1335.75);
+      p.moveInFrame(1335.75);
+      expect(Math.abs(p.shown() - before)).toBeLessThanOrEqual(0.5);
+      expect(p.asked).toEqual([1036]);
+      p.move(1300);
+      p.moveInFrame(1300);
+      p.moveInFrame(1300);
+      expect(p.shown()).toBe(before);
+      expect(p.asked).toEqual([1036, 1000]);
+    });
+  }
+
+  it('keeps the pressed control within half a px of its place as such lines come one after another above it: what is left below a px adds up', () => {
+    const p = laidOut({ top: 1300, scroll: 1000, window: 700, height: 3000, landing: 'floor' });
+    const before = p.shown();
+    p.press();
+    const off: number[] = [];
+    for (let lines = 1; lines <= 5; lines += 1) {
+      p.move(1300 + 35.75 * lines);
+      off.push(Math.abs(p.shown() - before));
+    }
+    expect(Math.max(...off)).toBeLessThanOrEqual(0.5);
+    expect(p.asked).toEqual([1036, 1072, 1107, 1143, 1179]);
+  });
+
+  // Review of #1891, finding 3: Firefox gives the shown box of a scaled control to its unit (1/60 px), and two readings of
+  // its middle differ by up to 1/60 px (a press during the release transition of the one before): the page scrolled by
+  // 1/60 px with no move of the layout.
+  it('scrolls for no difference of less than half a px between two readings of the pressed control', () => {
+    const p = laidOut({ top: 1300, scroll: 1000, window: 700, height: 3000 });
+    p.press();
+    p.moveInFrame(1300 + 1 / 60);
+    p.moveInFrame(1300 - 1 / 60);
+    p.moveInFrame(1300.4);
+    expect(p.asked).toEqual([]);
+    expect(p.main.values.has('padding-top')).toBe(false);
+  });
+
   it('follows a scroll during the press: the element moves with it, and the page does not undo it', () => {
     const p = laidOut({ top: 1500, scroll: 1000, window: 700, height: 3000 });
     p.press();
@@ -437,6 +502,21 @@ describe('the pressed control stays under the pointer until its click (line WQA,
     p.release();
     p.click();
     expect(p.main.values.has('min-height')).toBe(false);
+  });
+
+  it('makes the held element long enough for the whole px that the page scrolls to', () => {
+    const p = laidOut({ top: 500, scroll: 0, window: 700, height: 710, landing: 'floor' });
+    const before = p.shown();
+    p.press();
+    // The button went 34.75 px down: the page scrolls 35 px, 25 of them past its end.
+    p.move(534.75);
+    expect(p.main.values.get('min-height')).toBe('735px');
+    p.page.scrollHeight = 735;
+    p.moveInFrame(534.75);
+    p.moveInFrame(534.75);
+    expect(p.asked).toEqual([35, 35]);
+    expect(p.scrolls).toEqual([10, 25]);
+    expect(Math.abs(p.shown() - before)).toBeLessThanOrEqual(0.5);
   });
 
   it('makes the held element as long as needed at once where the whole page fits the window', () => {

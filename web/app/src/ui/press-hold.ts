@@ -27,7 +27,8 @@
 // (2 runs)" lost its count while the inputs were read, and the button became narrower. WebKit has no scroll anchoring,
 // and Chromium's and Firefox's do not act at the page's top, nor for a change between what they keep in place and the
 // control. So from a press until its click, while the pointer is over the pressed element, the page keeps that element
-// where it was in the window and at least as large: when the page's layout moves its top, the page scrolls by as much.
+// where it was in the window and at least as large: when the page's layout moves its top, the page scrolls by as much
+// (to the nearest whole px, so the element stays within half a px of its place).
 // Its top, as what it shows below its top stays under the pointer when the element itself grows or shrinks at its end (a
 // warning, a section that comes in it); the top of its box in the layout, as a pressed button is scaled about its middle.
 // Where the page cannot scroll that far (its end, its top), the held element makes the room until the click: it is
@@ -96,11 +97,14 @@ interface Point {
  * transform, which a pressed button has about its middle (scale(0.97)). That scale does not move the middle, so the box
  * in the layout is the one around the shown box's middle with the size that the layout gives the element: the width and
  * height of its style, with its padding and border where its box does not include them (the shown size where its style
- * gives none in px). The scale itself is not read: while the pressed look comes (its transition, 0.1 s), WebKit gave the
- * shown box and the style's transform from two instants of it (one read in ten of both in one task), and the size that
- * the transform's scale took back out of the shown box made the box in the layout up to 0.02 px higher than it was: the
- * page scrolled by as much, which WebKit takes as a whole px up, and the page moved under the press (tabs.spec.ts in
- * app (webkit) on CI, 2026-12-02 and 2026-12-03). The size of the layout does not change with the transition.
+ * gives none in px). That needs a transform about the element's middle (the default origin; the app sets no other), no
+ * transformed box around it, and a style whose width and height are those of its box (not a table cell with room in it,
+ * nor an element under `zoom`): what a press can keep in the app. The scale itself is not read: while the pressed look
+ * comes (its transition, 0.1 s), WebKit gave the shown box and the style's transform from two instants of it (one read in
+ * ten of both in one task), and the size that the transform's scale took back out of the shown box made the box in the
+ * layout up to 0.02 px higher than it was: the page scrolled by as much, which WebKit took as a whole px up, and the page
+ * moved under the press (tabs.spec.ts in app (webkit) on CI, 2026-12-02 and 2026-12-03). The size of the layout does not
+ * change with the transition.
  */
 function boxesOf(element: HTMLElement): { shown: DOMRect; laid: { top: number; bottom: number; left: number; right: number } } {
   const shown = element.getBoundingClientRect();
@@ -214,9 +218,13 @@ export function holdWhilePressed(
     const now = placeOf(kept.element);
     if (now === undefined) return true;
     let moved = now - kept.place;
-    // Less than the layout's unit (1/64 px) is no move of the layout, only the arithmetic of a scale: Firefox gives the
-    // shown box of a scaled element to its own unit (1/60 px), and the middle of that box is up to 1/120 px off.
-    if (Math.abs(moved) < 1 / 64) return true;
+    // The page scrolls by whole px (below), so the element is in its place when it is no more than half a px from it, and
+    // nothing moves for less. What is left below half a px stays counted, and a later move adds to it: lines with a
+    // fraction of a px in their height (35.75 px) that come one after another above the element do not take it further
+    // and further from its place. Nor does a scaled element's arithmetic move the page: Firefox gives its shown box to its
+    // own unit (1/60 px), so two readings of its middle differ by up to 1/60 px, a press during the release of the one
+    // before included.
+    if (Math.abs(moved) <= 0.5) return true;
     const page = target.scrollingElement ?? target.documentElement;
     // The held element when space above what it shows takes the pressed element down: the pressed element is in it.
     const around = held !== undefined && held !== kept.element && held.contains(kept.element) ? held : undefined;
@@ -226,24 +234,30 @@ export function holdWhilePressed(
       set(around.style, 'padding-top', `${padding + room}px`);
       moved -= taken;
     }
+    const scrolled = page.scrollTop;
     let added = 0;
     if (held !== undefined && moved > 0) {
-      // How far the page reaches: its scroll height, or where it fits the window (which that height then is), its own.
+      // How far the page reaches: its scroll height, or where it fits the window (which that height then is), its own; and
+      // what it lacks to reach the whole px that it scrolls to (below).
       const length = page.scrollHeight > page.clientHeight ? page.scrollHeight : target.documentElement.getBoundingClientRect().height;
-      const missing = moved - (length - page.clientHeight - page.scrollTop);
+      const missing = Math.round(scrolled + moved) - (length - page.clientHeight);
       if (missing > 0) held.style.minHeight = `${contentHeight(held) + missing}px`;
     } else if (around !== undefined && moved < 0) {
-      added = Math.max(0, -moved - page.scrollTop);
+      added = Math.max(0, -moved - scrolled);
       if (added > 0) {
         if (room === 0) padding = parseFloat(getComputedStyle(around).paddingTop) || 0;
         room += added;
         set(around.style, 'padding-top', `${padding + room}px`);
       }
     }
-    if (moved + added !== 0) {
-      const scrolled = page.scrollTop;
-      view.scrollBy({ top: moved + added, behavior: 'instant' });
-      // What the scroll did not take back (the page could not scroll so far) is taken at the next look.
+    // The page scrolls to the whole px nearest the place that takes the element back, never to a fraction of a px: WebKit
+    // took a scroll to 1035.75 down to 1035, and the element stayed 0.75 px from its place; Chromium took it to the
+    // nearest px; and both were asked again at each frame for what was left, as nothing could take it.
+    const to = Math.round(scrolled + moved + added);
+    if (to !== scrolled) {
+      view.scrollTo({ top: to, behavior: 'instant' });
+      // What the page scrolled is taken back; the rest is counted for the next look: below half a px it stays (above), and
+      // where the page could not scroll so far (its end, its top), the room that the hold makes takes it.
       kept.place += page.scrollTop - scrolled;
     }
     // The styles set here changed the document: that is no change to look at again.

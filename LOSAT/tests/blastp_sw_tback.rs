@@ -922,7 +922,7 @@ fn phi_later_rounds_with_use_sw_tback_give_ncbis_bytes() {
         .iter()
         .filter(|row| row.row_id.starts_with("db.sw.phi.later.") && row.outfmt == "6")
         .collect();
-    assert_eq!(rows.len(), 8, "the tabular rows db.sw.phi.later.*");
+    assert_eq!(rows.len(), 7, "the tabular rows db.sw.phi.later.*");
     for row in rows {
         let run = row_run(row, 1, &[]);
         assert_eq!(

@@ -691,6 +691,21 @@ impl<'r> QueryEntry<'r> {
         &self.located_ids
     }
 
+    /// The ids of the Bioseq that NCBI's scope gives for the query: its Bioseq's in the request,
+    /// the definition line's of its database sequence (`database_sequence`), or the Seq-id of a
+    /// location that no place holds (`located_ids`).
+    pub(super) fn scope_ids(&self) -> impl Iterator<Item = &ParsedSeqId> {
+        let others = match (self.bioseq(), self.database_sequence()) {
+            (Some(_), _) => &[][..],
+            (None, Some((_, subject))) => &subject.bioseq_defline().ids[..],
+            (None, None) => &self.located_ids[..],
+        };
+        self.bioseq()
+            .into_iter()
+            .flat_map(Bioseq::ids)
+            .chain(others)
+    }
+
     /// Whether NCBI's scope gives the query's Bioseq (not `QuerySequence::Unresolved`).
     pub(super) fn found(&self) -> bool {
         !matches!(self.sequence, QuerySequence::Unresolved)
@@ -2807,11 +2822,11 @@ pub(super) fn print_object(
     // give nothing: outfmt 7's header follows the null Bioseq handle (refused), the other formats
     // write the query's rows without its sequence (the rows of tests/blast_formatter from
     // of10_loc_lcl_c on, and of6_loc_lcl_c).
-    let queries = object_queries(inputs, request, inputs.formats())?;
+    let subject_bioseqs = request.subject.bioseqs();
+    let queries = object_queries(inputs, &request.queries, &subject_bioseqs, inputs.formats())?;
     if commented && !queries.iter().all(QueryEntry::found) {
         return Err(Refusal::Undecided(LOCAL_ELSEWHERE).into());
     }
-    let subject_bioseqs = request.subject.bioseqs();
     if sets.len() > queries.len() {
         return Err(refused("a result set without its query Bioseq"));
     }
@@ -3323,29 +3338,29 @@ fn unresolved_row(id: &ParsedSeqId) -> crate::ncbi_exception::NcbiException {
     crate::ncbi_exception::NcbiException::new(UNRESOLVED_ROW_SITE, message)
 }
 
-/// The queries of the object of the request `request` as every output format but `-outfmt 11`
-/// takes them (`ObjectInputs`): its query Bioseqs, or the sequences that NCBI's scope gives for
-/// the locations of a `seq-loc-list` (`located_queries`, refused in the formats `format` where
-/// NCBI asks its servers for one).
+/// The queries `queries` of an object whose `-subject` Bioseqs are `subjects` as every output
+/// format but `-outfmt 11` takes them (`ObjectInputs`): its query Bioseqs, or the sequences that
+/// NCBI's scope gives for the locations of a `seq-loc-list` (`located_queries`, refused in the
+/// formats `format` where NCBI asks its servers for one).
 pub(super) fn object_queries<'r>(
     inputs: &ObjectInputs<'_>,
-    request: &'r Request,
+    queries: &'r Queries,
+    subjects: &[Bioseq<'r>],
     format: FormatsName,
 ) -> Result<Vec<QueryEntry<'r>>> {
-    match &request.queries {
+    match queries {
         Queries::SeqLocList(_) => match located_queries(
             &ScopeInputs {
                 format,
                 ..inputs.scope()
             },
-            &request.subject.bioseqs(),
-            &request.queries,
+            subjects,
+            queries,
         )? {
             Located::Found(queries) => Ok(queries),
             Located::Elsewhere => Err(refused_in(format, LOCATED_ELSEWHERE)),
         },
-        _ => Ok(request
-            .queries
+        _ => Ok(queries
             .bioseqs()
             .into_iter()
             .map(|bioseq| QueryEntry::new(bioseq, inputs.believe))

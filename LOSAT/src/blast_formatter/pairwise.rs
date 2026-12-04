@@ -428,8 +428,13 @@ pub(super) fn print_object(
         return Err(Refusal::Prefetch(inputs.choice.number).into());
     }
 
-    let queries = super::tabular::object_queries(inputs, request, PAIRWISE_FORMATS)?;
     let subject_bioseqs = request.subject.bioseqs();
+    let queries = super::tabular::object_queries(
+        inputs,
+        &request.queries,
+        &subject_bioseqs,
+        PAIRWISE_FORMATS,
+    )?;
     if sets.len() > queries.len() {
         return Err(refused("a result set without its query Bioseq"));
     }

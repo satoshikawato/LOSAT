@@ -334,8 +334,9 @@ fn format_tab_coords(archive: &str) -> (i32, String, String) {
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:243-246
 // A Std-seg whose intervals run backwards (`from 100, to 98` on both rows, as in TXw): in tabular
 // output (`-outfmt "6 qstart qend sstart send"`) it prints NCBI's wrapped 32-bit stops (`101 99
-// 101 99`), and in `-outfmt 5` its empty range throws NCBI's `Row is empty`, which iteration 2
-// catches (empty `<Iteration_hits>`, exit status 0, iteration 3 continues).
+// 101 99`), and in `-outfmt 5` its empty range throws NCBI's `Row is empty` (posted in LOSAT's
+// words, `Seq-align range: Row is empty`), which iteration 2 catches (empty `<Iteration_hits>`,
+// exit status 0, iteration 3 continues).
 #[test]
 fn a_std_seg_interval_that_runs_backwards_matches_ncbi_in_tabular_and_xml() {
     let (text, start, end) = mixnh_first_denseg();
@@ -367,7 +368,7 @@ fn a_std_seg_interval_that_runs_backwards_matches_ncbi_in_tabular_and_xml() {
     );
     assert!(
         err.contains("Error: Cannot write a query to the XML report:")
-            && err.contains("CSeq_align::GetSeqRange(): Row is empty"),
+            && err.contains("Seq-align range: Row is empty"),
         "{err}"
     );
 }

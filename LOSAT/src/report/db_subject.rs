@@ -8191,8 +8191,9 @@ pub struct HitLoads {
     /// The loads that NCBI's places answered before the lookup with another sequence than its, by
     /// report ([`HitLoads::held_loads`]).
     held: Vec<(usize, HeldLoad)>,
-    /// The sequence and its loaded line that the loads (each report's, or its batch's prefetch)
-    /// give for a subject where that is another sequence ([`ShownInstead::written`]), by key:
+    /// The sequence and its loaded line that the loads (each report's, or its batch's prefetch;
+    /// a held report's where it is made, [`CallReads::held`]) give for a subject where that is
+    /// another sequence ([`ShownInstead::written`]), by key:
     /// `None` where two loads give other ones, or one names no line ([`HitLoads::written_holder`]).
     /// `None` also where another load gives the subject itself (one subject can be itself in one
     /// batch's scope and another sequence in the next): a load after the first holder's sets it
@@ -8260,7 +8261,11 @@ pub const NO_HOLDER_LINES: HolderLines<'static> = &|_| None;
 /// call hands the held report on, [`HitLoads::held_out`]; neither: the run stops after the call,
 /// and NCBI never makes it), so a `Hit` that throws ends the run there; `held_in`: the `Hit`s of
 /// the held report that the calls before handed on (psiblast's rounds and queries, each a call of
-/// its own), loaded at this call's first arrival or its epilog.
+/// its own), loaded at this call's first arrival or its epilog. A held report's `Hit`s give the
+/// written holders as their loads where it is made give them (or the looks of `hand_held_on`),
+/// not as the cache of their batch's prefetch does, which no writer reads; `mixed`: other formats
+/// of the call (a library call that mixes those documents with others, `report_prep`'s
+/// `mixes_held`) read the subjects at the report, so both reads count ([`HitLoads::written`]).
 #[derive(Clone, Debug, Default)]
 pub struct CallReads {
     pub prefetched: Vec<Vec<usize>>,
@@ -8268,6 +8273,7 @@ pub struct CallReads {
     pub stop: Option<(Option<usize>, Vec<usize>)>,
     pub found: std::collections::HashSet<(usize, usize)>,
     pub held: bool,
+    pub mixed: bool,
     pub held_in: Vec<HeldHit>,
     pub joins: Vec<bool>,
     pub epilog: bool,
@@ -8747,10 +8753,19 @@ impl HitLoads {
                     // load of it is its first (rows `db.hr2.bp.gmi3.b1.*`). The batch's prefetch
                     // read each other subject with parsed Seq-ids.
                     let batch = prefetched.map(|first| reports[first].0.batch);
-                    reserve_keys(&mut loaded, keys.len_hint());
+                    // No writer reads a held report's `Hit`s in its batch's cache, unless other
+                    // formats of the call read them here (`CallReads::mixed`): they read them
+                    // where it is made (`make_held`, `hand_held_on`).
+                    let cached = !call.held || call.mixed;
+                    reserve_keys(
+                        if cached { &mut loaded } else { &mut counted },
+                        keys.len_hint(),
+                    );
                     for key in keys.keys() {
                         if call.found(report, key) {
                             found_keys.insert(key);
+                        } else if !cached {
+                            counted.insert(key);
                         } else {
                             if let (Some(batch), Some(_)) = (batch, parsed(key)) {
                                 loads.note_batch_answer((batch, key), &loaded);
@@ -8943,7 +8958,7 @@ impl HitLoads {
             );
         } else if call.held && call.later {
             // A later call (psiblast's next round or query) makes it.
-            loads.hand_held_on(&mut pending, run, walk, &parsed, &mut passed);
+            loads.hand_held_on(&mut pending, run, walk, &parsed, (&loaded, &mut passed));
         }
         // A held report that the run never makes (its end, or a stop, comes first) loads nothing.
         for (_, keys) in pending {
@@ -9157,11 +9172,15 @@ impl HitLoads {
                 loaded.extend(keys);
                 continue;
             };
+            // The `Hit`'s load here gives the holder that the writers write
+            // (`HitLoads::written`; a carried `Hit`'s is checked where it is made,
+            // `BlastpDatabase::check_held_in`).
             let exception = match walk.load(subject) {
                 HitLoad::Shown(shown) => {
                     match hit {
                         HeldKey::Key(key) => {
                             self.shown.insert(key, shown);
+                            self.note_shown(key, shown, loaded);
                         }
                         HeldKey::Carried(carried) => self.carried[carried] = HitLoad::Shown(shown),
                     }
@@ -9172,6 +9191,9 @@ impl HitLoads {
                 _ => None,
             };
             let Some(exception) = exception else {
+                if let HeldKey::Key(key) = hit {
+                    self.note_own(key);
+                }
                 loaded.extend(keys);
                 continue;
             };
@@ -9199,16 +9221,21 @@ impl HitLoads {
     /// Hands the held report's `Hit`s `pending` on to a later call (`held_out`), which makes the
     /// report at its arrival or epilog. Until then the call makes the report's bytes as the `Hit`s'
     /// own lookups give them now, without loading anything ([`ScopeWalk::peek`]): another
-    /// sequence (`HitLoad::Shown`, refused), or the exception of a lookup that throws, after
-    /// which the report's later `Hit`s load nothing; the arrival's walk refuses a `Hit` for which
-    /// it gives another sequence and fails the report at the first that throws there.
+    /// sequence (`HitLoad::Shown`, refused; its holder is the written one, after the loads
+    /// `loaded`, as `HitLoads::make_held` notes a load's), or the exception of a lookup that
+    /// throws, after which the report's later `Hit`s load nothing; the arrival's walk refuses a
+    /// `Hit` for which it gives another sequence and fails the report at the first that throws
+    /// there.
     fn hand_held_on<'p>(
         &mut self,
         pending: &mut Vec<(HeldKey, Vec<usize>)>,
         run: Option<RunThrow>,
         walk: &ScopeWalk,
         parsed: &impl Fn(usize) -> Option<&'p ParsedSubject>,
-        passed: &mut std::collections::HashSet<usize>,
+        (loaded, passed): (
+            &std::collections::HashSet<usize>,
+            &mut std::collections::HashSet<usize>,
+        ),
     ) {
         let mut thrown = false;
         for (hit, keys) in pending.iter() {
@@ -9225,12 +9252,15 @@ impl HitLoads {
             match walk.peek(subject) {
                 HitLoad::Shown(shown) => {
                     self.shown.insert(key, shown);
+                    self.note_shown(key, shown, loaded);
                 }
                 _ => {
                     if let Some(exception) = subject.lookup_throws() {
                         self.throws.insert(key, exception);
                         passed.extend(keys.iter().copied().filter(|&other| other != key));
                         thrown = true;
+                    } else {
+                        self.note_own(key);
                     }
                 }
             }

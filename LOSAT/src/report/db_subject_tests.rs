@@ -1499,6 +1499,74 @@ fn a_held_report_that_throws_ends_the_run_at_the_next_arrival() {
     assert_eq!(loads.made()[1].at, 2);
 }
 
+// Line PS, PS15b-5 (NCBI BLAST+ 2.17.0, rows `db.hrep.ps.s4.xh.i1.14` and `.15`): psiblast's
+// `-num_iterations 1` searches every query in one call, so query 0's held report is made in the
+// call's walk at query 1's arrival, after query 1's prefetch loaded H, whose second line holds
+// X's id: its `Hit` loads H there, and the writers write H's record, not the holder Y that query
+// 0's own prefetch gave (`CallReads::held`: no writer reads that cache). A call of the library
+// whose other formats read the subjects at the report (`CallReads::mixed`) reads both: no holder
+// is written.
+#[test]
+fn a_held_report_writes_the_holder_its_load_gives_where_it_is_made() {
+    let y = DbSequence::of_unrestricted(0);
+    let h = DbSequence::of_unrestricted(1);
+    let y_record = lines(vec![vec![gb("YA000001", 1)], vec![gb("XX000001", 1)]]).in_database(y);
+    let h_record = lines(vec![vec![gb("HB000001", 1)], vec![gb("XX000001", 1)]]).in_database(h);
+    let x = sequence(vec![gb("XX000001", 1)], 2);
+    let x_keys = x.shown_keys(&y_record.set, y);
+    let parsed: Vec<ParsedSubject> = vec![
+        y_record,
+        h_record,
+        x.resolved(ScopeResolution {
+            found: Some(FoundInstead::Sequence(y)),
+            gives: Some(y),
+            gives_keys: Some(x_keys),
+            gives_build: GivenBuild::Bioseq,
+            ..ScopeResolution::default()
+        }),
+    ];
+    let report = |batch: usize, key: usize| {
+        (
+            ReportRead {
+                one_by_one: false,
+                batch: Some(batch),
+                prefetch_fails: false,
+            },
+            ReportKeys::Entries(vec![Some(key)]),
+        )
+    };
+    let walk = |call: &CallReads| {
+        HitLoads::of_call(
+            LoadsBefore::none(),
+            Some(RunThrow::every_row(AfterThrow::EndsReport)),
+            vec![report(0, 2), report(1, 1)],
+            |key: usize| parsed.get(key),
+            |_, _| 0,
+            (call, NO_HOLDER_LINES),
+        )
+    };
+    let held = CallReads {
+        held: true,
+        epilog: true,
+        ..CallReads::default()
+    };
+    let loads = walk(&held);
+    assert_eq!(loads.made()[0].at, 1);
+    assert_eq!(
+        loads.prefetched((Some(0), 2)),
+        Some(shown_at(0, ShownBy::Holder, 1))
+    );
+    assert_eq!(loads.load(2), shown_at(1, ShownBy::Holder, 1));
+    assert_eq!(loads.written_holder(2), Some((h, 1)));
+    let mixed = CallReads {
+        mixed: true,
+        ..held.clone()
+    };
+    let loads = walk(&mixed);
+    assert_eq!(loads.load(2), shown_at(1, ShownBy::Holder, 1));
+    assert_eq!(loads.written_holder(2), None);
+}
+
 // PS15b-5 (open point 2): a call of the library whose formats refuse a throw
 // (`FormatThrow::Refused`, `HitLoads::unordered`) makes the held report of the calls before at its
 // first report's arrival, in its scope, after its prefetch: the `Hit`s handed on hold ids for the

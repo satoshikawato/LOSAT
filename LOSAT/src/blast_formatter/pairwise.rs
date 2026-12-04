@@ -259,6 +259,11 @@ struct PlannedQuery<'a> {
     /// The Seq-aligns (index in `aligns`) of a `-subject` Bioseq other than their run's first
     /// Seq-align's, with that Bioseq's subject (`runs[hits + at]`), in their order.
     joined_aligns: Vec<(usize, usize)>,
+    /// Whether the subjects' ids do not give the hits, which are then the runs alone
+    /// (`subjects_parsed`): a hit shows the Seq-aligns of other `-subject` Bioseqs
+    /// (`joined_aligns`), or one Bioseq is the subject of several hits (ids of it that do not
+    /// match, `refuse_bioseq_in_hits`).
+    hits_by_runs: bool,
     /// The first Std-seg Seq-align, past the description table and among the alignments shown,
     /// that NCBI cannot convert to a Dense-seg (`CreateDensegFromStdseg`), by its index in
     /// `aligns`, and its exception: the alignment display throws it there, and the Seq-aligns
@@ -296,16 +301,17 @@ impl PlannedQuery<'_> {
 
     /// The parsed Seq-ids of each subject of the query (`runs`, from `shown`), by which the
     /// writers join following subjects in one hit (`db_subject::rank_joins_in_hit`). Where a hit
-    /// shows the Seq-aligns of other `-subject` Bioseqs (`joined_aligns`), each subject is that of
-    /// its hit ([`ParsedSubject::in_hit`]): the hits are the runs of matching Seq-align ids, which
-    /// a Bioseq found by several ids does not give.
+    /// shows the Seq-aligns of other `-subject` Bioseqs or one Bioseq is the subject of several
+    /// hits (`hits_by_runs`), each subject is that of its hit ([`ParsedSubject::in_hit`]): the
+    /// hits are the runs of matching Seq-align ids, which a Bioseq found by several ids does not
+    /// give.
     fn subjects_parsed<'s>(
         &'s self,
         shown: &'s [SourceShown],
     ) -> impl Iterator<Item = Option<Arc<ParsedSubject>>> + 's {
         self.runs.iter().enumerate().map(move |(at, &source)| {
             let parsed = shown[source as usize].parsed.as_ref()?;
-            if self.joined_aligns.is_empty() {
+            if !self.hits_by_runs {
                 return Some(Arc::clone(parsed));
             }
             let hit = match at.checked_sub(self.hits) {
@@ -605,13 +611,12 @@ pub(super) fn print_object(
             let source = subjects.index_of(inputs, &scope, id)?;
             // `runs` holds source indices (`Subjects::sources`) as u32, as `align_s_idx` its subjects.
             let source_at = u32::try_from(source).unwrap_or(u32::MAX);
+            // A Seq-align whose id does not match the one before opens a hit, whether or not
+            // its Bioseq is that of an earlier hit (NCBI BLAST+ 2.17.0 lists `LOCN record 0`
+            // twice for the ids `gb||LOCN` and `gb|AB000001.1|LOCN` of one Bioseq, review 3 S1
+            // of line DBID s7wk-a11): the hits are the runs (`PlannedQuery::hits_by_runs`).
             let s_idx = if same_hit {
                 runs.len() - 1
-            } else if matches!(previous, Some((_, previous_source)) if previous_source == source) {
-                return Err(refused(
-                    "consecutive Seq-aligns of one subject under different ids, which NCBI \
-                     BLAST+ shows as two subjects",
-                ));
             } else {
                 runs.push(source_at);
                 run_ids.push(id);
@@ -752,13 +757,19 @@ pub(super) fn print_object(
         };
         let ended = end.is_some();
         let hits = runs.len();
+        let bioseq_in_hits = bioseq_in_hits(&runs);
+        if bioseq_in_hits {
+            refuse_bioseq_in_hits(view, sort)?;
+        }
         let joined_aligns = joined.append_to(&mut runs, &mut run_ids);
+        let hits_by_runs = bioseq_in_hits || !joined_aligns.is_empty();
         planned.push(PlannedQuery {
             aligns,
             align_s_idx,
             runs,
             hits,
             joined_aligns,
+            hits_by_runs,
             end,
             unread_from,
             sorted_placeholders,
@@ -1705,6 +1716,45 @@ fn write_query_range(
         loads,
     )?;
     write_program_epilog(out, other_epilog, blastx, blastp_report, database, html)
+}
+
+/// Whether one Bioseq is the subject of several of a query's hits (`hit_sources`, the hits' sources
+/// `PlannedQuery::runs`).
+fn bioseq_in_hits(hit_sources: &[u32]) -> bool {
+    let mut sources = hit_sources.to_vec();
+    sources.sort_unstable();
+    sources.windows(2).any(|pair| pair[0] == pair[1])
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:230-262
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1079-1131
+/// Refuses the reports in which a query's hits of one Bioseq (ids of it that do not match,
+/// `PlannedQuery::hits_by_runs`) do not stay the hits that LOSAT shows: the query-anchored
+/// formats (`view`), whose rows NCBI's `CAlnMix` makes per Bioseq (`x_IdentifyAlnMixSeq`: the
+/// rows of both hits together, before the hits between them; LOSAT's rows are per hit), and the
+/// sorts (`-sorthits`, `-sorthsps` 1 to 4, `ReportSort::sorts`), after which NCBI's description table and alignments join
+/// the Seq-aligns that follow each other where their ids match, which can make those hits one
+/// (NCBI BLAST+ 2.17.0 on an archive of the ids `gb||LOCN`, `sp|P99999.1|OTHER` and
+/// `gb|XY000002.2|LOCN` with `-sorthits 4`; review 3 S1 of line DBID s7wk-a11). The pairwise
+/// format unsorted shows each hit as NCBI does.
+fn refuse_bioseq_in_hits(
+    view: PairwiseView,
+    sort: crate::report::hit_sort::ReportSort,
+) -> Result<()> {
+    if view != PairwiseView::Pairwise {
+        return Err(refused(
+            "a query with two hits of one subject Bioseq (ids of it that do not match) in the \
+             query-anchored output formats, whose rows NCBI BLAST+ makes per Bioseq",
+        ));
+    }
+    if sort.sorts() {
+        return Err(refused(
+            "a query with two hits of one subject Bioseq (ids of it that do not match) under a \
+             sort of -sorthits or -sorthsps (1 to 4), after which NCBI BLAST+ joins the Seq-aligns of matching ids \
+             that follow each other",
+        ));
+    }
+    Ok(())
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1750-1757

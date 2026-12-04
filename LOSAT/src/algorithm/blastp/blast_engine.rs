@@ -4994,8 +4994,10 @@ pub fn run(
             &args,
             &settings,
             &mut *diagnostics,
-            archive.is_some() || args.strategy.is_some(),
-            archive.is_some(),
+            crate::api::input::RecordFiles {
+                archive: archive.is_some(),
+                strategy: args.strategy.is_some(),
+            },
         ) {
             Ok(subjects) => subjects,
             Err(error) => {
@@ -5158,14 +5160,12 @@ fn open_out_file(args: &BlastpArgs) -> Result<Option<std::fs::File>> {
 
 /// The subjects of the command line's `-subject`, read where NCBI's handler of the
 /// database arguments reads them (`run`). `diagnostics` takes the reader's messages;
-/// `keep_deflines` is whether the BLAST archive or the search strategy is written (they need the
-/// deflines), `writes_archive` whether the archive is (`ReaderConfig::with_archive`).
+/// `files` is what the search writes of the records (`ReaderConfig::with_record_files`).
 fn read_cli_subjects(
     args: &BlastpArgs,
     settings: &crate::blastinput::ncbi_environment::ApplicationSettings,
     diagnostics: &mut (dyn Write + Send),
-    keep_deflines: bool,
-    writes_archive: bool,
+    files: crate::api::input::RecordFiles,
 ) -> Result<SubjectSet<'static>> {
     use crate::blastinput::app;
     use crate::blastinput::fasta_reader::{read_subjects, FastaInputSource, ReaderConfig};
@@ -5200,8 +5200,7 @@ fn read_cli_subjects(
     let mut subject_source = FastaInputSource::from_file(
         subject_file,
         ReaderConfig::subject(args.app.name(), true, settings.data_loaders)
-            .with_defline(keep_deflines)
-            .with_archive(writes_archive)
+            .with_record_files(files)
             .with_parse_deflines(args.parse_deflines),
     );
     subject_source.set_id_scope(args.id_scope.clone());

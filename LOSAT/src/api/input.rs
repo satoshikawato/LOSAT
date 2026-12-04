@@ -116,9 +116,7 @@ fn reader_config(
         None => config.with_defline(true).with_archive_unknown(),
         // The command line's reader, which keeps the deflines for the archive and the strategy and
         // refuses as it reads what the archive cannot write (`refuse_range_in_archive`).
-        Some(files) => config
-            .with_defline(files.keeps_deflines())
-            .with_archive(files.archive),
+        Some(files) => config.with_record_files(files),
     }
 }
 

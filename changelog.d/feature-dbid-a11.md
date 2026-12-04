@@ -14,4 +14,9 @@
   BLAST+'s pairwise report and XML (`-outfmt 0` and `5`) list only the first of them.
 - `blast_formatter` on NCBI's archives of such searches (one record listed in another's place, or an accession
   without a version listed as the record of its highest version) now gives NCBI's output: a subject id finds the
-  record NCBI's scope chooses. LOSAT refused these archives (exit status 1).
+  record NCBI's scope chooses. LOSAT refused these archives (exit status 1). Where one record is then the subject
+  of two hits of a query (ids of it that do not match), the pairwise report (`-outfmt 0`, also with `-html`)
+  shows the two hits as NCBI does, also where they follow each other (LOSAT refused that). The query-anchored
+  formats (`1` to `4`) and the sorts of `-sorthits` and `-sorthsps` (`1` to `4`) of such an archive are refused by
+  name: LOSAT wrote the second hit's rows after the hits between them, where NCBI BLAST+ writes the rows of one
+  sequence together, and kept the hits apart where a sort puts them next to each other and NCBI BLAST+ joins them.

@@ -82,6 +82,14 @@ impl ReaderConfig {
         self
     }
 
+    /// The reader of a run that writes `files` of its records: the deflines kept for the archive
+    /// and the strategy (`RecordFiles::keeps_deflines`), and the archive's checks
+    /// (`with_archive`).
+    pub fn with_record_files(self, files: crate::api::input::RecordFiles) -> Self {
+        self.with_defline(files.keeps_deflines())
+            .with_archive(files.archive)
+    }
+
     /// The reader with `-parse_deflines` or without it (`believed`).
     pub fn with_parse_deflines(mut self, parse_deflines: bool) -> Self {
         self.parse_deflines = parse_deflines;

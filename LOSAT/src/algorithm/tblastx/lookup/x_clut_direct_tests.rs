@@ -781,6 +781,123 @@ fn the_record_frees_each_block_once_read() {
     assert!(first.is_empty() && first.capacity() <= 8);
 }
 
+// The pages of `[ptr, ptr + bytes)` that are resident (the present bit of `/proc/self/pagemap`).
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn x_resident_pages(ptr: *const u32, bytes: usize) -> usize {
+    use std::io::{Read, Seek, SeekFrom};
+    let page = rustix::param::page_size();
+    let first = ptr as usize / page;
+    let last = (ptr as usize + bytes).div_ceil(page);
+    let mut file = std::fs::File::open("/proc/self/pagemap").expect("pagemap");
+    file.seek(SeekFrom::Start(first as u64 * 8)).expect("seek");
+    let mut raw = vec![0u8; (last - first) * 8];
+    file.read_exact(&mut raw).expect("read");
+    raw.chunks_exact(8)
+        .filter(|entry| entry[7] & 0x80 != 0)
+        .count()
+}
+
+// No NCBI counterpart: memory only (line RG item X-bxmem-r). The partition's backward read of a
+// record that is one mapped block (`XRecord::pop_back_with::<false>`) returns the pages it has read
+// (`x_release_pages`), so that the record left and the hits written hold one append each; the entries
+// not read yet stay as they were, and a block cut from a record (`x_split_block_tail`) keeps no pages
+// of the tail it gave away.
+#[test]
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn the_partition_returns_the_pages_of_a_record_it_has_read() {
+    const BLOCK: usize = 1 << 21;
+    let entries = BLOCK - 1000;
+    let page_entries = rustix::param::page_size() / 4;
+    let resident = |record: &XRecord<BLOCK>, from: usize, to: usize| {
+        let base = record.last.as_ptr();
+        // SAFETY: inside the block's capacity (the pointer is only compared, not read).
+        x_resident_pages(unsafe { base.add(from) }, (to - from) * 4)
+    };
+    let mut record = XRecord::<BLOCK>::new(BLOCK);
+    for index in 0..entries as u32 {
+        record.one(index);
+    }
+    assert_eq!(record.full.len(), 0, "one block");
+    assert!(resident(&record, 0, entries) >= entries / page_entries - 1);
+    // A cut at 3/4 of the block: the tail is copied out, its pages here are returned.
+    let cut = entries * 3 / 4;
+    let mut tail = record.split_at_len(cut);
+    assert_eq!(tail.len(), entries - cut);
+    assert!(resident(&record, cut + 2 * page_entries, entries) <= 1);
+    assert!(resident(&record, 0, cut) >= cut / page_entries - 1);
+    // The read from the back: after a read of `n` entries, the pages of the read ones are gone once
+    // `X_MAPPED_FROM` bytes of them are, and every entry not read yet is as written.
+    let mut read = Vec::new();
+    let mut left = cut;
+    while left > 0 {
+        let n = 50_000.min(left);
+        record.pop_back_with::<false>(n, |entry| read.push(entry));
+        left -= n;
+        let granule = crate::utils::x_mapped::X_MAPPED_FROM / 4;
+        // Every page that lies whole above the last release point plus a granule is returned.
+        let kept = left + granule + 2 * page_entries;
+        assert!(
+            resident(&record, kept.min(cut), cut) <= 1,
+            "{left} entries left: pages of read entries still resident"
+        );
+        assert!(record.last.iter().copied().eq(0..left as u32));
+    }
+    read.reverse();
+    assert!(read.iter().copied().eq(0..cut as u32));
+    // The tail's own entries are intact.
+    let mut tail_read = Vec::new();
+    let tail_len = tail.len();
+    tail.pop_back_with::<false>(tail_len, |entry| tail_read.push(entry));
+    tail_read.reverse();
+    assert!(tail_read.iter().copied().eq(cut as u32..entries as u32));
+}
+
+// No NCBI counterpart: memory only (line RG item X-bxmem-r). A record block that glibc maps is kept
+// off transparent huge pages (`x_no_huge_pages`), where the kernel has them: its mapping carries the
+// `nh` flag, so a block filled in part holds no page past the entries written.
+#[test]
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn a_mapped_record_block_takes_no_huge_pages() {
+    if !std::path::Path::new("/sys/kernel/mm/transparent_hugepage").exists() {
+        return;
+    }
+    let flags_at = |address: usize| -> Vec<String> {
+        let smaps = std::fs::read_to_string("/proc/self/smaps").expect("smaps");
+        let mut inside = false;
+        for line in smaps.lines() {
+            let range = line
+                .split_once(' ')
+                .and_then(|(range, _)| range.split_once('-'));
+            if let Some((lo, hi)) = range {
+                if let (Ok(lo), Ok(hi)) =
+                    (usize::from_str_radix(lo, 16), usize::from_str_radix(hi, 16))
+                {
+                    inside = lo <= address && address < hi;
+                    continue;
+                }
+            }
+            if let Some(flags) = line.strip_prefix("VmFlags:").filter(|_| inside) {
+                return flags.split_whitespace().map(str::to_owned).collect();
+            }
+        }
+        panic!("no mapping holds {address:#x}");
+    };
+    let mut record = XRecord::<X_RECORD_BLOCK>::new(x_mapped_record_entries());
+    record.one(7);
+    let first = record.last.as_ptr() as usize + (1 << 20);
+    assert!(
+        flags_at(first).iter().any(|flag| flag == "nh"),
+        "first block"
+    );
+    // A block cut from a record (`x_split_block_tail`) is one too.
+    for index in 0..(1 << 17) {
+        record.one(index);
+    }
+    let tail = record.split_at_len(1);
+    let cut = tail.last.as_ptr() as usize + (1 << 20);
+    assert!(flags_at(cut).iter().any(|flag| flag == "nh"), "cut block");
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:759-768 (module header,
 // "The bucket fill")
 // Line RG item X-bxmem, review 1 point 4: the record fill in blocks of 1 and 64 entries (a query

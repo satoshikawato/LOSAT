@@ -1878,6 +1878,94 @@ fn x_bucket_starts<'a>(records: impl Iterator<Item = &'a [u32]>, buckets: usize)
 /// threshold (`x_mapped_record_entries`).
 const X_RECORD_BLOCK: usize = X_MAPPED_BYTES / std::mem::size_of::<u32>();
 
+// No NCBI counterpart: memory only (line RG item X-bxmem-r); it changes no value NCBI computes.
+/// Returns to the system the pages of `buffer` between entries `from` and `to` that lie whole inside, where
+/// `buffer` is a block glibc maps (`x_is_mapped`); their entries are never read again. glibc frees
+/// a mapped block only whole, and a record's first block (up to `X_MAPPED_BYTES`) is the whole record
+/// of a worker at the sizes of most builds, so without this the partition holds its record and the
+/// hits it writes from it at once (two appends of 4 bytes each, not one), and a block cut from a record
+/// (`x_split_block_tail`) keeps the pages of the tail that was copied out. Elsewhere (another allocator,
+/// a block in an arena) nothing is returned. Returns the entries from which the pages are returned.
+fn x_release_pages<T>(buffer: &Vec<T>, from: usize, to: usize) -> usize {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        let size = std::mem::size_of::<T>();
+        let to = to.min(buffer.capacity());
+        if !crate::utils::x_mapped::x_is_mapped(buffer.capacity() * size) || from >= to {
+            return from;
+        }
+        let page = rustix::param::page_size();
+        let base = buffer.as_ptr() as usize;
+        let start = (base + from * size).next_multiple_of(page);
+        let end = (base + to * size) / page * page;
+        if end > start {
+            // SAFETY: the range lies inside `buffer`, an allocation of this process that nothing
+            // else reads or writes (the caller owns it and reads no entry at or after `from`
+            // again); MADV_DONTNEED on private anonymous memory only drops its pages, which read
+            // as zeros if they are touched again.
+            let _ = unsafe {
+                rustix::mm::madvise(
+                    start as *mut std::ffi::c_void,
+                    end - start,
+                    rustix::mm::Advice::LinuxDontNeed,
+                )
+            };
+        }
+        (start - base).div_ceil(size)
+    }
+    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+    {
+        let _ = (buffer, to);
+        from
+    }
+}
+
+// No NCBI counterpart: memory only (line RG item X-bxmem-r); it changes no value NCBI computes.
+/// A record block (`XRecord`) with room for `cap` entries, its pages faulted one by one, not as
+/// transparent huge pages (`x_no_huge_pages`).
+fn x_record_block(cap: usize) -> Vec<u32> {
+    let block = Vec::with_capacity(cap);
+    x_no_huge_pages(&block);
+    block
+}
+
+// No NCBI counterpart: memory only (line RG item X-bxmem-r); it changes no value NCBI computes.
+/// Asks the system to fault the pages that lie whole inside `buffer`, a record block glibc maps
+/// (`x_is_mapped`), one by one and not as transparent huge pages of 2 MiB; elsewhere (another
+/// allocator, a smaller block) nothing is asked. A worker fills its last record block only in part
+/// and the partition returns a block's pages as it reads them (`x_release_pages`): with huge pages,
+/// each block would hold up to 2 MiB that no entry uses (at 16 threads some 50 worker records, up
+/// to ~90 MiB beside the table the records are written into) and each return would split one. The
+/// advice changes how the pages are faulted, never what they hold.
+fn x_no_huge_pages<T>(buffer: &Vec<T>) {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        let bytes = buffer.capacity() * std::mem::size_of::<T>();
+        if !crate::utils::x_mapped::x_is_mapped(bytes) {
+            return;
+        }
+        let page = rustix::param::page_size();
+        let base = buffer.as_ptr() as usize;
+        let start = base.next_multiple_of(page);
+        let end = (base + bytes) / page * page;
+        if end > start {
+            // SAFETY: the range lies inside `buffer`, an allocation of this process; the advice
+            // only stops the system from backing its pages with huge pages, and changes no value.
+            let _ = unsafe {
+                rustix::mm::madvise(
+                    start as *mut std::ffi::c_void,
+                    end - start,
+                    rustix::mm::Advice::LinuxNoHugepage,
+                )
+            };
+        }
+    }
+    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+    {
+        let _ = buffer;
+    }
+}
+
 // No NCBI counterpart: splits `block[at..]` into a new `Vec<u32>` without poisoning glibc's
 // dynamic `mmap` threshold: tails below 64 KiB stay in the small heap (< 128 KiB initial threshold)
 // and tails >= 64 KiB allocate a full `BLOCK` (`X_MAPPED_BYTES` in production) so freeing them
@@ -1894,9 +1982,11 @@ fn x_split_block_tail<const BLOCK: usize>(block: &mut Vec<u32>, at: usize) -> Ve
     } else {
         tail_len
     };
-    let mut tail = Vec::with_capacity(cap);
+    let mut tail = x_record_block(cap);
     tail.extend_from_slice(&block[at..]);
     block.truncate(at);
+    // The tail now lives in `tail`: the pages that only it used are not kept twice.
+    x_release_pages(block, at, usize::MAX);
     tail
 }
 
@@ -1922,6 +2012,9 @@ struct XRecord<const BLOCK: usize = X_RECORD_BLOCK> {
     kept_blocks: Vec<Vec<u32>>,
     /// The entries of `full`.
     before: usize,
+    /// While the partition reads `last` from its end: the entry from which the pages of `last` are
+    /// returned to the system (`x_release_pages`); `usize::MAX` before the first release.
+    released_from: usize,
 }
 
 // No NCBI counterpart: a test's count of the blocks `XRecord::pop_back` has freed, on its thread
@@ -1953,20 +2046,24 @@ impl<const BLOCK: usize> XRecord<BLOCK> {
     fn new(first: usize) -> Self {
         Self {
             full: Vec::new(),
-            last: Vec::with_capacity(first.min(BLOCK)),
+            last: x_record_block(first.min(BLOCK)),
             kept_blocks: Vec::new(),
             before: 0,
+            released_from: usize::MAX,
         }
     }
 
     /// An empty record reusing an existing first-block allocation (`XSegmentPool`).
     fn from_first(mut first: Vec<u32>) -> Self {
         first.clear();
+        // A kept buffer may come from another use than a record (`XSegmentPool::keep`).
+        x_no_huge_pages(&first);
         Self {
             full: Vec::new(),
             last: first,
             kept_blocks: Vec::new(),
             before: 0,
+            released_from: usize::MAX,
         }
     }
 
@@ -2006,6 +2103,7 @@ impl<const BLOCK: usize> XRecord<BLOCK> {
                 last: tail,
                 kept_blocks: Vec::new(),
                 before: 0,
+                released_from: usize::MAX,
             };
         }
         let mut acc = 0usize;
@@ -2029,6 +2127,7 @@ impl<const BLOCK: usize> XRecord<BLOCK> {
                 last: old_last,
                 kept_blocks: Vec::new(),
                 before: carried_before,
+                released_from: usize::MAX,
             };
         }
         let mut tail_full = self.full.split_off(split_idx + 1);
@@ -2045,6 +2144,7 @@ impl<const BLOCK: usize> XRecord<BLOCK> {
             last: old_last,
             kept_blocks: Vec::new(),
             before: carried_before,
+            released_from: usize::MAX,
         }
     }
 
@@ -2088,6 +2188,7 @@ impl<const BLOCK: usize> XRecord<BLOCK> {
         if self.full.is_empty() && len + n <= BLOCK {
             let grown = (2 * self.last.capacity()).max(len + n).max(8).min(BLOCK);
             self.last.reserve_exact(grown - len);
+            x_no_huge_pages(&self.last);
             return;
         }
         let need = BLOCK.max(n);
@@ -2096,11 +2197,31 @@ impl<const BLOCK: usize> XRecord<BLOCK> {
                 reused.clear();
                 reused
             }
-            _ => Vec::with_capacity(need),
+            _ => x_record_block(need),
         };
         let block = std::mem::replace(&mut self.last, next);
         self.before += block.len();
         self.full.push(block);
+    }
+
+    /// After the partition has read `last` down to entry `start` (`pop_back_with::<false>`): returns
+    /// the pages of `last` that no entry it still holds uses (`x_release_pages`), once at least
+    /// `X_MAPPED_FROM` bytes of them are read since the last time, so that the record left and the
+    /// hits written hold one append each (4 bytes) also where the record is one block, not many.
+    #[inline(always)]
+    fn release_read(&mut self, start: usize) {
+        if self.released_from.saturating_sub(start)
+            >= crate::utils::x_mapped::X_MAPPED_FROM / std::mem::size_of::<u32>()
+            || start == 0
+        {
+            self.release_read_cold(start);
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn release_read_cold(&mut self, start: usize) {
+        self.released_from = x_release_pages(&self.last, start, self.released_from);
     }
 
     /// Hands the last `n` entries to `each`, from the last to the first; when `KEEP` is false,
@@ -2123,6 +2244,9 @@ impl<const BLOCK: usize> XRecord<BLOCK> {
                     each(*slice_ptr.add(i));
                 }
             }
+            if !KEEP {
+                self.release_read(start);
+            }
             return;
         }
         loop {
@@ -2134,14 +2258,21 @@ impl<const BLOCK: usize> XRecord<BLOCK> {
             n -= read;
             if read < len {
                 self.last.truncate(len - read);
+                if !KEEP {
+                    self.release_read(len - read);
+                }
                 return;
             }
             self.last.clear();
             let Some(block) = self.full.pop() else {
                 debug_assert_eq!(n, 0, "more entries read than recorded");
+                if !KEEP {
+                    self.release_read(0);
+                }
                 return;
             };
             self.before -= block.len();
+            self.released_from = usize::MAX;
             let old = std::mem::replace(&mut self.last, block);
             if KEEP {
                 self.kept_blocks.push(old);
@@ -2464,6 +2595,19 @@ pub(crate) fn x_ensure_hits_room(table: &mut XFlatCompressedLookup, next_hits: u
         fresh.resize(next_hits, 0);
         table.hits = fresh;
     }
+}
+
+// No NCBI counterpart: memory only (line RG item X-bxmem-r); it changes no value NCBI computes.
+/// Returns to the system the pages of the hits of `table`, a table that no search reads any more (its
+/// vectors kept as the spare for the next build, `XFlatSpare`): the next build writes every entry before
+/// it reads one, so what the pages hold is not needed, and a build whose records are still being made
+/// (`x_lookup_ahead.rs`) does not hold them beside the records. The vector and its capacity stay.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+pub(crate) fn x_release_hits(table: &XFlatCompressedLookup) {
+    x_release_pages(&table.hits, 0, usize::MAX);
 }
 
 // No NCBI counterpart: memory placement only (line NP, SC9d); NCBI frees the vectors.

@@ -145,15 +145,17 @@ use crate::algorithm::blastp::args::{BlastpLookupTableType, ResolvedBlastpArgs};
 use crate::algorithm::blastp::x_query_blocks::{
     x_bp_aa_block_spare, x_bp_aa_spares, x_bp_lkreuse, x_bp_lookup_spare, XLookupFlat, XLookupFor,
 };
-#[cfg(all(
-    feature = "parallel",
-    any(not(target_arch = "wasm32"), feature = "wasm-threads")
-))]
-use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::x_ensure_hits_room;
 use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::{
     x_bp_build_compressed_block, x_bp_compressed_block_finish, x_bp_compressed_block_pass1,
     x_bpclut_on, XBlockCarry, XCompressedBlockPass1, XCompressedLookup, XFlatCompressedLookup,
     XPairTable,
+};
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::{
+    x_ensure_hits_room, x_release_hits,
 };
 use crate::algorithm::tblastx::lookup::{
     BackboneCell, BackboneCell16, QueryContext, XAaSpares, XCell,
@@ -484,10 +486,16 @@ fn x_run_with_two_phase_ahead<P: Send, V: Send, R>(
                     && cap.saturating_mul(std::mem::size_of::<i32>()) < X_MAPPED_BYTES
             })
     };
-    let give_table = |mut table: XFlatCompressedLookup, next_hits: usize| {
+    // `records_done`: the next block's records are complete (Pass 1 is done), so its build starts on
+    // the spare's hits at once; if not, the hits' pages are returned until the build writes them, or
+    // they would be held beside the records that Pass 1 is still making.
+    let give_table = |mut table: XFlatCompressedLookup, next_hits: usize, records_done: bool| {
         let seen = next_hits.max(table.hits.len());
         largest_hits.set(largest_hits.get().max(seen));
         x_ensure_hits_room(&mut table, next_hits);
+        if !records_done {
+            x_release_hits(&table);
+        }
         spare_hits_cap.store(table.hits.capacity(), Ordering::Release);
         if let Some(spare) = x_bp_lookup_spare(pool) {
             spare.give(table);
@@ -526,7 +534,7 @@ fn x_run_with_two_phase_ahead<P: Send, V: Send, R>(
         };
         let start_phase2 = |table: XFlatCompressedLookup| {
             if let Some(f1) = phase1_cell.take() {
-                give_table(table, 0);
+                give_table(table, 0, false);
                 *hand_ref.lock().unwrap_or_else(PoisonError::into_inner) = XPhase2Hand::Done;
                 scope.spawn(move |_| {
                     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f1));
@@ -556,13 +564,13 @@ fn x_run_with_two_phase_ahead<P: Send, V: Send, R>(
                     .ok()
                     .and_then(|o| o.as_ref())
                     .map_or(0, next_hits_of);
-                give_table(table, next_hits);
+                give_table(table, next_hits, true);
                 scope.spawn(move |_| {
                     run_finish_ref(outcome);
                 });
                 return;
             }
-            give_table(table, 0);
+            give_table(table, 0, false);
             let raced = {
                 let mut guard = hand_ref.lock().unwrap_or_else(PoisonError::into_inner);
                 match std::mem::replace(&mut *guard, XPhase2Hand::Done) {
@@ -1752,10 +1760,12 @@ impl<'a, 'p> XLookupAhead<'a, 'p> {
             None => Err(XCompressedBlockState::default()),
         });
         let mut index = 0usize;
-        while let Some(step) = next_step.take() {
-            let current = match step {
-                Ok(built) => built,
-                Err(state) => match x_build_next_compressed_block(
+        // The first query of the blocks not searched yet.
+        let mut searched_to = 0usize;
+        while searched_to < searched_queries.len() {
+            let built = match next_step.take() {
+                Some(Ok(built)) => Some(built),
+                Some(Err(state)) => x_build_next_compressed_block(
                     self.args,
                     searched_queries,
                     Some(all_batches),
@@ -1763,12 +1773,19 @@ impl<'a, 'p> XLookupAhead<'a, 'p> {
                     self.batch_size,
                     self.pool,
                     state,
-                ) {
-                    Some(built) => built,
-                    None => break,
-                },
+                ),
+                None => None,
             };
-            let is_last = current.block_range.end == searched_queries.len();
+            let Some(current) = built else {
+                // A build that gave no values (its error is dropped): the queries left are one
+                // block whose own search builds its table, so that every query is searched and an
+                // error is raised by the same call at the same point as without the build.
+                let rest = searched_to..searched_queries.len();
+                return run_one_block(index, rest, true, XAheadBlock::none());
+            };
+            debug_assert_eq!(current.block_range.start, searched_to);
+            searched_to = current.block_range.end;
+            let is_last = searched_to == searched_queries.len();
             let (res, after) = self.run_compressed_block(
                 current,
                 searched_queries,

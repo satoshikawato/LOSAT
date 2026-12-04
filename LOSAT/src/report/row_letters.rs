@@ -131,6 +131,17 @@ impl RowSide {
                 | (Self::Subject, GapEditOp::Del(_))
         )
     }
+
+    /// The residues of this side's sequence that an alignment of the operations `ops` reads, one
+    /// for each column that holds one (`reads`): a row that starts at `start` reads the positions
+    /// `start..start + residues` and no other.
+    #[inline]
+    pub(crate) fn residues(self, ops: &[GapEditOp]) -> usize {
+        ops.iter()
+            .filter(|op| self.reads(op))
+            .map(|op| op.num() as usize)
+            .sum()
+    }
 }
 
 /// The columns (0-based) of the rows of an alignment, whose operations are `ops`, where the
@@ -145,12 +156,7 @@ pub(crate) fn stored_gap_columns(
     ops: &[GapEditOp],
     side: RowSide,
 ) -> Vec<u32> {
-    let residues: usize = ops
-        .iter()
-        .filter(|op| side.reads(op))
-        .map(|op| op.num() as usize)
-        .sum();
-    let end = (start + residues).min(sequence.len());
+    let end = start.saturating_add(side.residues(ops)).min(sequence.len());
     if !sequence
         .get(start..end)
         .is_some_and(|range| range.contains(&gap))

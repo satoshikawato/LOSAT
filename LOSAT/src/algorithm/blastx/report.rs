@@ -1236,39 +1236,9 @@ pub(super) fn pairwise_hits(
                         gap_info: Some(hsp.edit_script.clone()),
                         num_positives: counts.positive,
                     };
-                    // The row holds its masks in lower case; the lists are left to the next
-                    // row (`query_anchored::output_seq`), or copied under `-html`.
-                    if html_masks.is_some() {
-                        row_masks.clear();
-                    }
-                    let (sseq, stored) = (a.sseq.as_bytes(), &a.subject_stored_gaps);
-                    let subject_row = (pair && !sseq.is_empty()).then(|| {
-                        crate::report::query_anchored::LocRow {
-                            letters: sseq,
-                            // A stored `-` is a residue of the subject (in order).
-                            residue: move |column: usize| {
-                                sseq[column] != b'-'
-                                    || stored.binary_search(&(column as u32)).is_ok()
-                            },
-                            seq_range: (hit.s_start as u32 - 1, hit.s_end as u32 - 1),
-                            plus: true,
-                            width: 1,
-                        }
-                    });
-                    let query_seq = query_row_masks(
-                        a.qseq,
-                        (a.qstart, a.qend),
-                        a.frame,
-                        &query_masks,
-                        subject_row,
-                        &mut row_masks,
-                    );
-                    if let Some(table) = html_masks.as_deref_mut() {
-                        table.push(row_masks.copy_rows());
-                    }
                     hits.push(PairwiseHit {
                         hit,
-                        query_seq: Some(query_seq),
+                        query_seq: Some(a.qseq),
                         subject_seq: Some(a.sseq),
                         query_frame: Some(a.frame),
                         subject_frame: None,
@@ -1306,6 +1276,13 @@ pub(super) fn pairwise_hits(
                         seqalign_num_ident: hsp.identity as i64,
                         edge: crate::report::pairwise::PairwiseEdge::Normal,
                     });
+                    lower_row_masks(
+                        hits.last_mut().expect("pushed hit"),
+                        &query_masks,
+                        pair,
+                        &mut row_masks,
+                        html_masks.as_deref_mut(),
+                    );
                     // The model of the reads sorts by `hsp_scores` of the batch's query length
                     // without the rows (`ReportedSubjects::fetch_by_query`): the row's values
                     // where the records' offsets move nothing.
@@ -1409,19 +1386,78 @@ fn query_row_masks<R: Fn(usize) -> bool>(
     String::from_utf8(row).expect("ASCII alignment row")
 }
 
+/// One row's step of the pairwise rows' masks, as BLASTX's search (`pairwise_hits`) and
+/// blast_formatter take it: the hit's query row of its record positions (`q_start`, `q_end`) and
+/// frame with its masks in lower case (`query_row_masks`, through the subject's row where `pair`
+/// says the rows' Seq-ids match); the rows' one `HspMasks` (`row_masks`) is cleared at each row
+/// under `-html`, where the row's masks then go to `html_masks` (the rows' order). The lists are
+/// otherwise left to the next row (`query_anchored::output_seq`).
+#[inline]
+pub(crate) fn lower_row_masks(
+    hit: &mut crate::report::pairwise::PairwiseHit,
+    query_masks: &[(i8, MaskSeek<u32>)],
+    pair: bool,
+    row_masks: &mut crate::report::query_anchored::HspMasks,
+    html_masks: Option<&mut Vec<crate::report::query_anchored::HspMasks>>,
+) {
+    if html_masks.is_some() {
+        row_masks.clear();
+    }
+    let stored = &hit.subject_stored_gaps;
+    let subject_row = hit
+        .subject_seq
+        .as_deref()
+        .map(str::as_bytes)
+        .filter(|sseq| pair && !sseq.is_empty())
+        .map(|sseq| crate::report::query_anchored::LocRow {
+            letters: sseq,
+            // A stored `-` is a residue of the subject (in order).
+            residue: move |column: usize| {
+                sseq[column] != b'-' || stored.binary_search(&(column as u32)).is_ok()
+            },
+            seq_range: (hit.hit.s_start as u32 - 1, hit.hit.s_end as u32 - 1),
+            plus: true,
+            width: 1,
+        });
+    if let Some(frame) = hit.query_frame {
+        if let Some(row) = hit.query_seq.take() {
+            let ends = (hit.hit.q_start as i32, hit.hit.q_end as i32);
+            hit.query_seq = Some(query_row_masks(
+                row,
+                ends,
+                frame,
+                query_masks,
+                subject_row,
+                row_masks,
+            ));
+        }
+    }
+    if let Some(table) = html_masks {
+        table.push(row_masks.copy_rows());
+    }
+}
+
 /// The masks `masks` of a query (every frame's, `anchored::query_record_masks`) by frame, each
 /// frame's in their order, arranged for the scans of the rows (`MaskSeek`): a row reads only its
 /// frame's masks (`query_row_masks`).
-fn masks_by_frame(masks: &[crate::report::query_anchored::Mask]) -> Vec<(i8, MaskSeek<u32>)> {
-    let mut frames: Vec<i8> = Vec::new();
+#[inline]
+pub(crate) fn masks_by_frame(
+    masks: &[crate::report::query_anchored::Mask],
+) -> Vec<(i8, MaskSeek<u32>)> {
+    if masks.is_empty() {
+        return Vec::new();
+    }
+    let mut frames = [0i8; 8];
+    let mut n = 0usize;
     for &(_, _, frame) in masks {
-        if !frames.contains(&frame) {
-            frames.push(frame);
+        if !frames[..n].contains(&frame) && n < frames.len() {
+            frames[n] = frame;
+            n += 1;
         }
     }
-    frames
-        .into_iter()
-        .map(|frame| {
+    frames[..n]
+        .iter()
+        .map(|&frame| {
             let of_frame = masks
                 .iter()
                 .filter(|mask| mask.2 == frame)

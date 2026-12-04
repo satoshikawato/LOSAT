@@ -1,13 +1,10 @@
 use super::*;
 
-fn scratch(name: &str) -> PathBuf {
-    let dir = crate::utils::test_dir::temp_dir().join(format!(
+fn scratch(name: &str) -> crate::utils::test_dir::TempDir {
+    crate::utils::test_dir::TempDir::new(&format!(
         "losat-cd-data-{name}-{}",
         crate::utils::test_dir::process_id()
-    ));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+    ))
 }
 
 /// The columns `from..to` of the profile `oid`, as a hit of one segment reads them.

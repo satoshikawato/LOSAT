@@ -1,0 +1,20 @@
+# BLASTP 2.17.0+
+# Query: qy
+# Database: User specified sequence set (Input: tests/db_search/x7s7/s_ur.fa)
+# Fields: query id, subject id, subject length, % query coverage per subject, % query coverage per uniq subject
+# 1 hits found
+qy	emb||LOCUSZ	140	100	N/A
+# BLASTP 2.17.0+
+# Query: qx
+# Database: User specified sequence set (Input: tests/db_search/x7s7/s_ur.fa)
+# Fields: query id, subject id, subject length, % query coverage per subject, % query coverage per uniq subject
+# 1 hits found
+qx	gb||LOCUSZ	200	100	N/A
+# BLASTP 2.17.0+
+# Query: qf
+# Database: User specified sequence set (Input: tests/db_search/x7s7/s_ur.fa)
+# Fields: query id, subject id, subject length, % query coverage per subject, % query coverage per uniq subject
+# 2 hits found
+qf	gb||LOCUSZ	200	100	N/A
+qf	emb||LOCUSZ	140	N/A	N/A
+# BLAST processed 3 queries

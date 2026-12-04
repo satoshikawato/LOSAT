@@ -509,7 +509,7 @@ fn damaged_metadata_and_masks_are_ncbi_s_errors() {
     assert!(stdout.is_empty());
     assert_eq!(
         String::from_utf8_lossy(&stderr),
-        "Error: [blastdbcmd] CBlastDbBlob::x_ReadRaw: hit end of data\n"
+        "Error: [blastdbcmd] Database column data: hit end of data\n"
     );
     assert_eq!(code, 1);
 }

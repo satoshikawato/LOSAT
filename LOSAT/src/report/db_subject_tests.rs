@@ -7749,7 +7749,9 @@ fn reports_without_a_prefetch_refuse_records_with_hits_that_find_each_other_weak
 // one query batch, and a batch whose prefetch runs reads each record by its own id; its scope keeps
 // the records that the run's earlier batches loaded, so a batch whose reports read the records one
 // by one is refused where one of its records with hits finds another of them, or one with hits in
-// an earlier batch, weakly. The archive lists the found record whatever the batches.
+// an earlier batch, weakly. A record with hits in an earlier batch is found by its own id, which
+// the scope holds, and shown as itself (review 2 B1; probes `R/ad70/s7wkrv2/work/p/` a1, a2, a3b,
+// a5, a6). The archive lists the found record whatever the batches.
 #[test]
 fn reports_without_a_prefetch_refuse_a_weak_family_against_the_runs_earlier_batches() {
     let emb_y = believed(vec![name_alone(ParsedSeqId::Embl, "LOCUSY")]);
@@ -7787,6 +7789,32 @@ fn reports_without_a_prefetch_refuse_a_weak_family_against_the_runs_earlier_batc
     assert!(refuse(&earlier, vec![(true, vec![0])]).is_err());
     assert!(refuse(&earlier, vec![(false, vec![0])]).is_ok());
     assert!(refuse(&earlier, vec![(true, vec![2, 1])]).is_ok());
+    assert!(refuse(&earlier, vec![(true, vec![0, 2])]).is_err());
+    // Both records had hits in earlier batches: each finds itself, in either order in the file (a1:
+    // the later record looks; a2 and a3b: the one with hits in the later batch comes first, or
+    // last, in the file).
+    let mut both = RecordHits::default();
+    both.add([0, 2]);
+    assert!(refuse(&both, vec![(true, vec![2])]).is_ok());
+    assert!(refuse(&both, vec![(true, vec![0])]).is_ok());
+    assert!(refuse(&both, vec![(true, vec![0, 1, 2])]).is_ok());
+    assert!(refuse(
+        &none,
+        vec![(false, vec![0]), (false, vec![2]), (true, vec![2, 1])]
+    )
+    .is_ok());
+    assert!(refuse(
+        &none,
+        vec![(false, vec![2]), (false, vec![0]), (true, vec![1, 0])]
+    )
+    .is_ok());
+    // A record new to the batch still finds the earlier record weakly (a5, a6).
+    assert!(refuse(&none, vec![(false, vec![0]), (true, vec![2, 1])]).is_err());
+    assert!(refuse(
+        &none,
+        vec![(false, vec![2]), (false, vec![1]), (true, vec![1, 0])]
+    )
+    .is_err());
     let archive = |batches: Vec<(bool, Vec<usize>)>| {
         refuse_weak_batches(&records, RecordLookups::Archive, &none, batches, "blastp")
     };

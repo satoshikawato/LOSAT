@@ -196,10 +196,12 @@ fn a_failed_write_of_the_metadata_is_ncbi_s_report() {
         let at = written.len() - 1;
         (
             0,
-            format!(
+            // NCBI's text in LOSAT's words (`crate::wording::losat_text`).
+            crate::wording::losat_text(&format!(
                 "Error: (802.5) [blastdbcmd] CObjectOStream: error at byte {at}: stack is empty: \
                  write fault\n"
-            ),
+            ))
+            .into_owned(),
         )
     } else {
         (

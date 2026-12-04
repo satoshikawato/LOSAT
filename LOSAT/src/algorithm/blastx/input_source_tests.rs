@@ -628,9 +628,10 @@ fn a_gap_line_before_any_defline_stops_a_parse_deflines_read() {
         let mut stream = settings(true, false).stream(file(&dir, "gap", data), Default::default());
         let error = read_all(&mut stream, 100).unwrap_err().to_string();
         assert!(
-            error.contains(&format!(
+            // NCBI's text in LOSAT's words (`crate::wording::losat_text`).
+            error.contains(&*crate::wording::losat_text(&format!(
                 "LOSAT query error: CFastaReader: Input doesn't start with a defline or comment around line {line}"
-            )),
+            ))),
             "{}: {error}",
             String::from_utf8_lossy(data)
         );

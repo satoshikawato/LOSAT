@@ -51,7 +51,7 @@ use crate::report::pairwise::psiblast_round::{
 };
 use crate::report::pairwise::{
     blastn_section_hsps, blastp_section_aborts, blastp_section_frees, blastx_section_aborts,
-    scan_mode_definition_bytes, section_aborts, section_aligns, tblastx_section_aborts,
+    scan_mode_definition_bytes, section_aborts, tblastx_section_aborts,
     write_blastn_pairwise_prolog, write_blastn_pairwise_report, write_blastp_epilog,
     write_blastp_pairwise_prolog, write_blastp_pairwise_window, write_blastx_epilog,
     write_blastx_pairwise_report, write_blastx_prolog, write_tblastn_pairwise_prolog,
@@ -858,6 +858,7 @@ pub(super) fn print_object(
         view,
         formatting.formatting.report_sort(),
         formatting.counts.num_alignments,
+        formatting.counts.shown(),
         nucleotide,
         rows_nucleotide,
         rows,
@@ -1885,21 +1886,7 @@ fn object_query_reads<'r>(
             (usize::MAX, 0),
             &mut hits,
         )?;
-        let parsed: Vec<Option<Arc<ParsedSubject>>> = pq
-            .runs
-            .iter()
-            .map(|&at| shown[at as usize].parsed.clone())
-            .collect();
-        let reads = crate::report::x_pairwise_par::QueryGroup::read_order(
-            hits.iter().map(|hit| (hit.hit.s_idx, hit)),
-            |hit| crate::report::hit_sort::HspScores::of(hit),
-            |previous, s_idx| rank_joins_in_hit(&parsed, previous as usize, s_idx as usize),
-            reading,
-            false,
-            None,
-        )
-        .subjects();
-        let loads: Vec<_> = reads
+        let loads: Vec<_> = read_subjects(pq, shown, &hits, reading)
             .into_iter()
             .filter_map(|key| {
                 let at = pq.runs[key] as usize;
@@ -1941,6 +1928,7 @@ fn validate_object_hits<'r>(
     view: PairwiseView,
     report_sort: crate::report::hit_sort::ReportSort,
     num_alignments: usize,
+    shown_counts: crate::report::db_subject::Shown,
     nucleotide: bool,
     rows_nucleotide: bool,
     translated: Option<Translated>,
@@ -1970,6 +1958,10 @@ fn validate_object_hits<'r>(
     let mut checked_prot: Vec<bool> = vec![false; sources.len()];
     let mut checked_nucl: Vec<Option<(u32, u32)>> = vec![None; sources.len()];
     let mut zero_len_queries: Vec<bool> = vec![false; planned.len()];
+    // A TBLASTN database sequence whose Seq-id names a query's record is the subject of one rule
+    // (`refuse_tblastn_query_subjects`), asked after the other HSPs are validated.
+    let tblastn_db = translated == Some(Translated::Tblastn) && db.is_some();
+    let names_query = |at: u32| matches!(sources[at as usize], SubjectSource::Query(_));
 
     for (q, pq) in planned.iter().enumerate() {
         for (i, (align, &s_idx)) in pq.aligns.iter().zip(&pq.align_s_idx).enumerate() {
@@ -1981,6 +1973,9 @@ fn validate_object_hits<'r>(
             // The HSP's letters are its own subject's (`PlannedQuery::subject_of`); `s_idx` is
             // its hit.
             let source_at = pq.runs[pq.subject_of(i) as usize] as usize;
+            if tblastn_db && names_query(source_at as u32) {
+                continue;
+            }
             let source = &sources[source_at];
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1817-1830
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1943-1948
@@ -2075,6 +2070,23 @@ fn validate_object_hits<'r>(
         }
     }
 
+    if tblastn_db {
+        refuse_tblastn_query_subjects(
+            planned,
+            queries,
+            sources,
+            shown,
+            scope,
+            inputs,
+            letters,
+            scratch,
+            codes,
+            (nucleotide, rows_nucleotide),
+            matrix,
+            view.reading(report_sort, shown_counts),
+        )?;
+    }
+
     if view != PairwiseView::Pairwise {
         // Query-anchored reports read every query Bioseq's letters (including queries without
         // hits).
@@ -2085,16 +2097,13 @@ fn validate_object_hits<'r>(
         let mut q_subject_titles: Vec<Arc<[u8]>> = Vec::new();
         let mut q_run_parsed: Vec<Option<Arc<ParsedSubject>>> = Vec::new();
         for (q, pq) in planned.iter().enumerate() {
-            let has_self_hit = pq
-                .runs
-                .iter()
-                .any(|&at| matches!(sources[at as usize], SubjectSource::Query(idx) if idx == q));
-            let check_frees = ungapped && !nucleotide && zero_len_queries[q];
-            let names_other_query = translated == Some(Translated::Tblastn)
+            // A TBLASTN database's section aligns no subject that names a query (refused above).
+            let has_self_hit = !tblastn_db
                 && pq.runs.iter().any(
-                    |&at| matches!(sources[at as usize], SubjectSource::Query(idx) if idx != q),
+                    |&at| matches!(sources[at as usize], SubjectSource::Query(idx) if idx == q),
                 );
-            if !has_self_hit && !check_frees && !names_other_query {
+            let check_frees = ungapped && !nucleotide && zero_len_queries[q];
+            if !has_self_hit && !check_frees {
                 continue;
             }
             q_subject_titles.clear();
@@ -2138,6 +2147,95 @@ fn validate_object_hits<'r>(
                 has_self_hit,
             )?;
             q_hits.clear();
+        }
+    }
+    Ok(())
+}
+
+/// The subjects (by index in `pq.runs`) of the hits that the pairwise report of one query reads,
+/// `hits` its rows (`build_query_hits`): those of its description lines and of its alignments,
+/// `QueryGroup::read_order` of the writer's groups and sort (`reading`).
+fn read_subjects(
+    pq: &PlannedQuery<'_>,
+    shown: &[SourceShown],
+    hits: &[PairwiseHit],
+    reading: crate::report::pairwise::PairwiseReading,
+) -> Vec<usize> {
+    let parsed: Vec<Option<Arc<ParsedSubject>>> = pq
+        .runs
+        .iter()
+        .map(|&at| shown[at as usize].parsed.clone())
+        .collect();
+    crate::report::x_pairwise_par::QueryGroup::read_order(
+        hits.iter().map(|hit| (hit.hit.s_idx, hit)),
+        |hit| crate::report::hit_sort::HspScores::of(hit),
+        |previous, s_idx| rank_joins_in_hit(&parsed, previous as usize, s_idx as usize),
+        reading,
+        false,
+        None,
+    )
+    .subjects()
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:291, 486
+/// The refusal of a TBLASTN archive of a database search (`-db`) whose pairwise or query-anchored
+/// report shows a database sequence whose Seq-id names one of the queries' protein records, its
+/// own query's or another's (`SubjectSource::Query`; `makeblastdb -parse_seqids`,
+/// `-parse_deflines`): NCBI's scope finds that query's Bioseq for the subject and shows its protein
+/// letters on the subject's rows at protein positions, where LOSAT's rows translate a nucleotide
+/// record (review 2 of line RG-KB item 12g); LOSAT does not write these yet (line RG-KB item 12h).
+/// Shown: the subject's hit has a description line or an alignment (`read_subjects`, `reading`).
+/// Asked after `validate_object_hits` has validated the other HSPs (it leaves these to this rule),
+/// so that their refusals keep their place; the model converts every hit of the query
+/// (`build_query_hits`), so where it does not convert, it stops at a hit of such a sequence (one
+/// past the query's length, its nucleotides read against the query's protein record), which is
+/// refused with the same text, shown or not.
+#[allow(clippy::too_many_arguments)]
+fn refuse_tblastn_query_subjects<'r>(
+    planned: &[PlannedQuery<'_>],
+    queries: &[QueryEntry<'r>],
+    sources: &[SubjectSource],
+    shown: &[SourceShown],
+    scope: &ScopeBioseqs<'_, 'r>,
+    inputs: &ObjectInputs<'_>,
+    letters: &mut LetterCache<'r>,
+    scratch: &mut HspScratch,
+    codes: &GeneticCodes,
+    (nucleotide, rows_nucleotide): (bool, bool),
+    matrix: ScoringMatrix,
+    reading: crate::report::pairwise::PairwiseReading,
+) -> Result<()> {
+    let names_query = |at: u32| matches!(sources[at as usize], SubjectSource::Query(_));
+    let refusal =
+        || refused("a tblastn database sequence whose Seq-id names a query's protein record");
+    let mut hits = Vec::new();
+    for (q, pq) in planned.iter().enumerate() {
+        if !pq.runs.iter().any(|&at| names_query(at)) {
+            continue;
+        }
+        build_query_hits(
+            q,
+            pq,
+            queries,
+            sources,
+            shown,
+            scope,
+            inputs,
+            codes,
+            letters,
+            scratch,
+            (nucleotide, rows_nucleotide),
+            Some(Translated::Tblastn),
+            matrix,
+            (usize::MAX, 0),
+            &mut hits,
+        )
+        .map_err(|_| refusal())?;
+        if read_subjects(pq, shown, &hits, reading)
+            .into_iter()
+            .any(|key| names_query(pq.runs[key]))
+        {
+            return Err(refusal());
         }
     }
     Ok(())
@@ -2535,8 +2633,7 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
 /// reads. The self-hit's section is the one that the object's writer builds (`object_rows`:
 /// `rows`, `rows_nucleotide`; `db_subjects` for subjects of a database), of the query whose record
 /// has `query_length` letters. `parsed` holds the runs' subjects with parsed Seq-ids, whose hits
-/// join as the report's. Also refused: a TBLASTN section that aligns a subject whose Seq-id names
-/// another query's record, whose rows NCBI shows otherwise than LOSAT (line RG-KB item 12h).
+/// join as the report's.
 #[allow(clippy::too_many_arguments)]
 fn refuse_anchored_aborts(
     view: PairwiseView,
@@ -2559,31 +2656,6 @@ fn refuse_anchored_aborts(
             |&at| matches!(sources[at as usize], SubjectSource::Query(idx) if idx == q),
         )
     };
-    // A TBLASTN subject whose Seq-id names another query's record: NCBI's scope finds that
-    // query's protein Bioseq, whose letters NCBI shows on the subject's rows in protein
-    // positions, where LOSAT's section translates them (review probe 2 of line RG-KB item 12g;
-    // line RG-KB item 12h).
-    if rows == Some(Translated::Tblastn)
-        && section_aligns(
-            view,
-            sort,
-            num_alignments,
-            q,
-            hits,
-            subject_titles,
-            parsed,
-            |s_idx| {
-                q_runs.get(s_idx as usize).is_some_and(
-                    |&at| matches!(sources[at as usize], SubjectSource::Query(idx) if idx != q),
-                )
-            },
-        )
-    {
-        return Err(refused(
-            "a tblastn subject whose Seq-id names another query's protein record in the \
-             query-anchored output formats",
-        ));
-    }
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2061-2072
     // NCBI merges TBLASTX's HSPs with `fForceTranslation`, every other program's with
     // `fPreserveRows`: the section of the object's own writer tells whether NCBI aborts.
@@ -2615,11 +2687,6 @@ fn refuse_anchored_aborts(
             is_query,
         )
         .map_err(io_error)?,
-        // The report's TBLASTN section (`TblastnSections::alignments`) never merges a subject
-        // into the query's row, so a database sequence whose Seq-id names the query's record
-        // stays a row of its own and nothing aborts (NCBI's bytes at `-outfmt` 1 to 4 in review
-        // probe 2 of line RG-KB item 12g).
-        Some(Translated::Tblastn) if db_subjects => false,
         // One Seq-id on a nucleotide and a protein record among the `-subject` sequences, which
         // no search of NCBI BLAST+ writes (its search ends with an exception).
         Some(Translated::Blastx | Translated::Tblastn) => {

@@ -754,7 +754,7 @@ struct RefusedRow {
 }
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 44] = [
+const REFUSED_ROWS: [RefusedRow; 47] = [
     // NCBI's database reader does not open it: NCBI then asks its servers (its remote loader's
     // failure under `unshare -rn`).
     RefusedRow {
@@ -1111,17 +1111,44 @@ const REFUSED_ROWS: [RefusedRow; 44] = [
         ncbi_err: "double free or corruption",
         losat_err: "whose merge leaves out the subject's rows and on which NCBI BLAST+ aborts",
     },
-    // A TBLASTN database sequence whose Seq-id names another query of the archive (line RG-KB
-    // item 12g): in that query's section, NCBI's scope finds the other query's protein Bioseq for
-    // the subject and shows its letters on the subject's rows, where LOSAT's section translates
-    // the subject. NCBI writes the report (exit status 0) in outfmt 1 to 4 (line RG-KB item 12h).
+    // A TBLASTN database sequence whose Seq-id names a query's protein record, its own query's or
+    // another's (line RG-KB item 12g, DECISIONS KB-12g-3): NCBI's scope finds that query's protein
+    // Bioseq for the subject and shows its letters on the subject's rows at protein positions,
+    // where LOSAT's rows translate a nucleotide record. NCBI writes the report (exit status 0) in
+    // outfmt 0 to 4; LOSAT does not write it yet (line RG-KB item 12h). The query's own sequence
+    // on the plus strand from its first letter (kb12g_tn_s1_db_1), another query's
+    // (kb12g_tn_x_db_2), the query's own on the minus strand (kb12g_tn_x3_db_0 and _1).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12g_tn_s1_db_1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a tblastn database sequence whose Seq-id names a query's protein record",
+    },
     RefusedRow {
         program: "blast_formatter",
         name: "kb12g_tn_x_db_2",
         kind: "NotCovered",
         ncbi_status: 0,
         ncbi_err: "",
-        losat_err: "a tblastn subject whose Seq-id names another query's protein record",
+        losat_err: "a tblastn database sequence whose Seq-id names a query's protein record",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12g_tn_x3_db_0",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a tblastn database sequence whose Seq-id names a query's protein record",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12g_tn_x3_db_1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a tblastn database sequence whose Seq-id names a query's protein record",
     },
     // An archive whose masks name more queries than the top-level entries of its query
     // Bioseq-set (`NESTED_MASKED_ROWS`): NCBI's `GetMasks` stores a mask after the end of its

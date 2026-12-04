@@ -33,7 +33,9 @@
 //! the input: the piece of a string that a byte's post quotes (`Bad char [0x<hex>] in string at
 //! <position>`, then the piece that holds the byte, `ReplacedChar::message`) is copied as it is
 //! (an archive's `ident "2.17.0+"` quoted from an input made by NCBI stays NCBI's version;
-//! `quoted_piece`).
+//! `quoted_piece`), and so is the gap modifier's value or name that a FASTA reader's warning
+//! quotes from a gap line (`Unknown gap-type: `, `Unknown linkage-evidence: ` or `Unknown gap
+//! modifier name(s): `, then the rest of the line; `quoted_modifier`).
 //!
 //! [`losat_text`] is also the one mapping from NCBI's frozen bytes to LOSAT's (AGENTS.md rule 8):
 //! LOSAT's text is `losat_text` of NCBI's, so every comparison of LOSAT's output or messages with
@@ -571,12 +573,12 @@ fn serial_getter(text: &[u8]) -> Option<(usize, Vec<u8>)> {
 }
 
 /// The length of the piece at the start of `rest` that a message quotes from the input and that
-/// stays as it is (`quoted_piece`), with `out` the bytes written before it.
+/// stays as it is (`quoted_piece`, `quoted_modifier`), with `out` the bytes written before it.
 fn kept_piece(out: &[u8], rest: &[u8]) -> Option<usize> {
-    if rest.first() == Some(&b'B') && matches!(out.last(), None | Some(b'\n' | b' ')) {
-        quoted_piece(rest)
-    } else {
-        None
+    match rest.first() {
+        Some(b'B') if matches!(out.last(), None | Some(b'\n' | b' ')) => quoted_piece(rest),
+        Some(b'U') => quoted_modifier(rest),
+        _ => None,
     }
 }
 
@@ -1274,6 +1276,31 @@ fn quoted_piece(text: &[u8]) -> Option<usize> {
         .position(|&b| b == b'\n')
         .unwrap_or(piece.len())];
     piece.contains(&byte).then_some(start + piece.len())
+}
+
+/// The texts before the gap modifier's value or name that a FASTA reader's warning quotes from a
+/// gap line (`[gap-type=<value>]`, `[linkage-evidence=<value>]`, `[<name>=...]`), each followed
+/// by the input's bytes up to the end of the line.
+///
+/// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:1230-1235
+/// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:1257-1262
+/// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:1270-1275
+const GAP_MODIFIER_POSTS: [&[u8]; 3] = [
+    b"Unknown gap-type: ",
+    b"Unknown linkage-evidence: ",
+    b"Unknown gap modifier name(s): ",
+];
+
+/// The length of a FASTA reader's warning that quotes a gap modifier at the start of `text`
+/// (`GAP_MODIFIER_POSTS`) up to the end of its line: the quoted value or name is the input's
+/// bytes, which stay as they are (wherever the line is written: after another program's progress
+/// text on the same line, as makembindex's `creating <file>...`, too).
+fn quoted_modifier(text: &[u8]) -> Option<usize> {
+    let post = GAP_MODIFIER_POSTS
+        .iter()
+        .find(|post| text.starts_with(post))?;
+    let rest = &text[post.len()..];
+    Some(post.len() + rest.iter().position(|&b| b == b'\n').unwrap_or(rest.len()))
 }
 
 /// The length of NCBI's rpsbproc banner `<title> v0.5.1` at the start of `text`.

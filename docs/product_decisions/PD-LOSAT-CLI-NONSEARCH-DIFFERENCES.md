@@ -803,9 +803,11 @@ BLAST+.
    at byte 884: stack is empty: write fault` reads `Output stream: error at byte 884: stack is
    empty: write fault`, and `CMemoryFile: Cannot memory map file '<path>'` reads `Cannot memory
    map file '<path>'`, in LOSAT Web's check of a FASTA input as on the command line), and the
-   comparisons apply it to NCBI's freezes as well. A piece of the input that a message quotes
-   stays as it is (a gap line's modifier name or value in a FASTA reader's warning, the string
-   that follows `Bad char [0x..] in string at byte N`). Since version 1.46 the getters of NCBI's
+   comparisons apply it to NCBI's freezes as well. Two pieces of the input that a message quotes
+   stay as they are: the gap modifier's value or name that a FASTA reader's warning quotes from a
+   gap line (after `Unknown gap-type: `, `Unknown linkage-evidence: ` or `Unknown gap modifier
+   name(s): `, up to the end of the line), and the string on the line after `Bad char [0x..] in
+   string at line N` (or `byte N`) when it holds that byte. Since version 1.46 the getters of NCBI's
    serial objects also leave their names out, by one rule of `LOSAT/src/wording.rs`
    (`serial_getter`) for every getter whose class spells the ASN.1 type (and, for a member, whose
    method spells the member):
@@ -821,10 +823,13 @@ BLAST+.
    error, an exception's report or a log (`*.err`, `*.stderr`, a name with `stderr`,
    `*.exception`, `*.log`); the lines of a standard output or a merged stream (`*.stdout`,
    `*.merged`) that name an error or a warning (`Error: `, `error: `, `Warning: `,
-   `warning: `), as NCBI's messages do, since their other lines are the report's (an archive's
-   strings, which hold the type `CFastaReader` of NCBI's user object, and sequence letters in
-   lower and upper case, which the test cannot tell from a name), so that there it does not read
-   the lines that continue a message of several lines (the object frames); the message strings of
+   `warning: `) or that start as a post without a severity does, with a name and `: ` or `::`
+   (a FASTA reader's warning `FASTA-Reader: ...` or `CFastaReader: ...`, `Critical: ...`), since
+   their other lines are the report's (an archive's strings, which hold the type `CFastaReader`
+   of NCBI's user object after spaces, and sequence letters in lower and upper case, which the
+   test cannot tell from a name), so that there it does not read the lines that continue a
+   message of several lines (the object frames) nor a post without a severity that follows other
+   text on its line (makembindex's `creating <file>...`); the message strings of
    an archive or a report (`*.out`, `*.asn`, `*.xml`); and the standard streams of NCBI's runs
    that a test manifest (`*.tsv`) or another text freeze (`*.txt`) holds: as hex (columns
    `*_hex`) or as text (columns `stdout` and `stderr`, and `error` and `<program>_error` for

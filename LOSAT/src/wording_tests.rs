@@ -375,6 +375,38 @@ fn the_mapping_of_a_collapsed_message_is_the_collapsed_mapping() {
     }
 }
 
+// A FASTA reader's warning that quotes a gap line's modifier value or name (NCBI BLAST+ 2.17.0's
+// windowmasker, makembindex, makeblastdb and search programs on `>?5 [gap-type=CFastaReader: x]`,
+// `[linkage-evidence=CObjectOStream: z]`, `[CFastaReader: y=1]`) keeps the input's bytes, both
+// where a post is put in LOSAT's words (`internal_names_bytes`) and in the one mapping
+// (`losat_bytes`), also after makembindex's progress text on the same line; the reader's own
+// text on another line is still LOSAT's.
+#[test]
+fn a_gap_modifier_that_a_warning_quotes_stays_as_it_is() {
+    for line in [
+        &b"Unknown gap-type: CFastaReader: x\n"[..],
+        b"Unknown linkage-evidence: CObjectOStream: z",
+        b"Unknown gap modifier name(s): CFastaReader: y\n",
+        b"creating o.00.idx...Unknown gap-type: CFastaReader: x\n",
+    ] {
+        let text = String::from_utf8_lossy(line);
+        assert_eq!(internal_names_bytes(line).as_ref(), line, "{text:?}");
+        assert_eq!(losat_bytes(line).as_ref(), line, "{text:?}");
+    }
+    let own =
+        "CFastaReader: Gap mods are ignored because gaps are becoming N's or X's in this case.\n";
+    assert_ne!(losat_text(own), own);
+    for (before, after) in [
+        ("Unknown gap-type: CFastaReader: x\n", ""),
+        ("", "Unknown gap modifier name(s): CFastaReader: y\n"),
+    ] {
+        let posts = format!("{before}{own}{after}");
+        let losat = format!("{before}{}{after}", losat_text(own));
+        assert_eq!(internal_names_text(&posts), losat);
+        assert_eq!(losat_text(&posts), losat);
+    }
+}
+
 #[test]
 fn empty_message_exception_keeps_code_text() {
     // Full windowmasker stderr (`k_falist_missing.err` / `k_emptyfile.err` / `k_ids_none.err`).
@@ -930,19 +962,29 @@ fn archive_messages_are_the_strings_of_message() {
     );
 }
 
-/// Whether `line` of a standard output or a merged stream is one of NCBI's messages: a post that
-/// names an error or a warning (`Error: `, `Warning: `, `BLAST query/options error: `), which the
-/// report's lines (an archive's strings, such as the type `CFastaReader` of NCBI's user object,
+/// Whether `line` of a standard output or a merged stream is one of NCBI's posts: a line that
+/// names an error or a warning (`Error: `, `Warning: `, `BLAST query/options error: `), or that
+/// starts as a post without a severity does, with a name and `: ` or `::` (a reader's warning
+/// `FASTA-Reader: ` or `CFastaReader: `, `Critical: `, `CObjectOStream: `). The report's lines (an
+/// archive's strings, such as the type `CFastaReader` of NCBI's user object, after spaces;
 /// sequence letters in lower and upper case) do not.
 fn message_line(line: &[u8]) -> bool {
-    [
+    let name = line
+        .iter()
+        .take_while(|&&b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        .count();
+    let post = line
+        .first()
+        .is_some_and(|&b| b.is_ascii_alphabetic() || b == b'_')
+        && (line[name..].starts_with(b": ") || line[name..].starts_with(b"::"));
+    post || [
         b"Error: ".as_slice(),
         b"error: ",
         b"Warning: ",
         b"warning: ",
     ]
     .iter()
-    .any(|post| contains(line, post))
+    .any(|severity| contains(line, severity))
 }
 
 #[test]
@@ -954,6 +996,19 @@ fn message_lines_are_the_posts() {
         b"BLAST query/options error: CFastaReader: Near line 4"
     ));
     assert!(message_line(b"Warning: [blastp] Title ends"));
+    // NCBI's posts without a severity: the reader's warnings and a `Critical: ` post.
+    assert!(message_line(
+        b"FASTA-Reader: Title is very long: 1001 characters (max is 1000)"
+    ));
+    assert!(message_line(
+        b"CFastaReader: Gap mods are ignored because gaps are becoming N's or X's in this case."
+    ));
+    assert!(message_line(
+        b"Critical: (CBlastException::eCoreBlastError) x"
+    ));
+    assert!(message_line(b"CSeqDBColumn::x"));
+    assert!(!message_line(b"Query  1  ACGTACGT  8"));
+    assert!(!message_line(b"-FASTA-Reader: x"));
     assert!(!message_line(b"              type str \"CFastaReader\","));
     assert!(!message_line(b"CGcagtaGGGGAatgttCTCTCtacccTCGG"));
     assert!(!message_line(

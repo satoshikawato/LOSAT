@@ -1236,12 +1236,9 @@ fn gap_mod_warnings(
                     Some(_) => {}
                 },
                 None => {
-                    post_quoting_line_warning(
-                        Problem::ParsingModifiers,
-                        b"Unknown gap-type: ",
-                        value,
-                        warn,
-                    )?;
+                    let mut message = b"Unknown gap-type: ".to_vec();
+                    message.extend_from_slice(value);
+                    post_line_warning(Problem::ParsingModifiers, &message, warn)?;
                 }
             }
             continue;
@@ -1256,23 +1253,17 @@ fn gap_mod_warnings(
                         evidence.insert(evidence_value);
                     }
                     None => {
-                        post_quoting_line_warning(
-                            Problem::ParsingModifiers,
-                            b"Unknown linkage-evidence: ",
-                            value,
-                            warn,
-                        )?;
+                        let mut message = b"Unknown linkage-evidence: ".to_vec();
+                        message.extend_from_slice(value);
+                        post_line_warning(Problem::ParsingModifiers, &message, warn)?;
                     }
                 }
             }
             continue;
         }
-        post_quoting_line_warning(
-            Problem::UnrecognizedQualifierName,
-            b"Unknown gap modifier name(s): ",
-            key,
-            warn,
-        )?;
+        let mut message = b"Unknown gap modifier name(s): ".to_vec();
+        message.extend_from_slice(key);
+        post_line_warning(Problem::UnrecognizedQualifierName, &message, warn)?;
     }
     if conflicting {
         post_line_warning(
@@ -1326,26 +1317,15 @@ fn gap_mod_warnings(
 /// unless the reader ignores the problem. NCBI's texts that name NCBI's C++ Toolkit are posted in
 /// LOSAT's words (`crate::wording::internal_names_bytes`, `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES`
 /// exception 12), so every place that writes the post (standard error, the archive's messages,
-/// the library's and LOSAT Web's diagnostics) writes LOSAT's words.
+/// the library's and LOSAT Web's diagnostics) writes LOSAT's words; the gap modifier's value or
+/// name that a warning quotes from the input stays as it is (the table's kept pieces).
 fn post_line_warning(problem: Problem, message: &[u8], warn: Warn<'_>) -> Result<(), ReadError> {
-    post_quoting_line_warning(problem, message, b"", warn)
-}
-
-/// [`post_line_warning`] of NCBI's `message` followed by `quoted`, a piece of the input that the
-/// message quotes and that stays as it is (a gap line's modifier name or value).
-fn post_quoting_line_warning(
-    problem: Problem,
-    message: &[u8],
-    quoted: &[u8],
-    warn: Warn<'_>,
-) -> Result<(), ReadError> {
     if IGNORED_PROBLEMS.contains(&problem) {
         return Ok(());
     }
     let message = crate::wording::internal_names_bytes(message);
-    let mut line = Vec::with_capacity(message.len() + quoted.len() + 1);
+    let mut line = Vec::with_capacity(message.len() + 1);
     line.extend_from_slice(&message);
-    line.extend_from_slice(quoted);
     line.push(b'\n');
     warn(&line).map_err(ReadError::Write)
 }

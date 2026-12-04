@@ -591,8 +591,8 @@ fn the_bioconda_recipe_tests_every_program() {
 // the report of the same run whose standard error takes the line. `--install-shims` with a wrong
 // command line or a directory it refuses ends with exit status 1; the notice of a diagnostic
 // variable that the build ignores leaves the run as it is (both posted as NCBI's posts are,
-// `report::ostream::cerr_post`); so do LOSAT's diagnostic lines, `LOSAT_TIMING`'s and
-// `LOSAT_DIAGNOSTICS`'s (`report::ostream::diag_line!`). Line RG-T item W2h; RGCUT-1, Owner
+// `report::ostream::cerr_post`); so do LOSAT's diagnostic lines, `LOSAT_STARTUP_TRACE`'s in a
+// diagnostic build, `LOSAT_TIMING`'s and `LOSAT_DIAGNOSTICS`'s (`report::ostream::diag_line!`). Line RG-T item W2h; RGCUT-1, Owner
 // 2026-12-04 Q-RGCUT=A.
 #[cfg(target_os = "linux")]
 #[test]
@@ -651,6 +651,13 @@ fn a_failed_post_of_losats_own_stderr_line_does_not_panic() {
             program, "-query", query, "-subject", subject, "-outfmt", "6",
         ]
     };
+    // A default build posts the notice that it ignores the variable (`cerr_post`), a diagnostic
+    // build (CI's `--all-features`) writes the trace's lines (`diag_line!`).
+    let startup = if cfg!(feature = "diagnostics") {
+        "[startup] enter main"
+    } else {
+        "LOSAT_STARTUP_TRACE is ignored"
+    };
     for (words, variable, status, line) in [
         (
             &["--install-shims", "a", "b"][..],
@@ -666,9 +673,9 @@ fn a_failed_post_of_losats_own_stderr_line_does_not_panic() {
         ),
         (
             &["blastn", "-version"],
-            Some("LOSAT_TRACE_HSP"),
+            Some("LOSAT_STARTUP_TRACE"),
             0,
-            "LOSAT_TRACE_HSP is ignored",
+            startup,
         ),
         (&search("blastn"), Some("LOSAT_TIMING"), 0, "[TIMING] "),
         (

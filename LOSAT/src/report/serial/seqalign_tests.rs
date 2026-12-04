@@ -1746,7 +1746,7 @@ fn gapped_row_range_and_aln_vec_row_gaps_only() {
     assert_eq!(left.site().kind, "CAlnException::eInvalidDenseg");
     assert!(left
         .to_string()
-        .contains("CAlnVec::x_GetSeqLeftSeg(): Invalid Dense-seg: Row 1 contains gaps only."));
+        .contains("Alignment row start: Invalid Dense-seg: Row 1 contains gaps only."));
 
     let right = aln_vec_row_gaps_only(1, false);
     assert_eq!(right.site().file, "src/objtools/alnmgr/alnmap.cpp");
@@ -1754,18 +1754,18 @@ fn gapped_row_range_and_aln_vec_row_gaps_only() {
     assert_eq!(right.site().kind, "CAlnException::eInvalidDenseg");
     assert!(right
         .to_string()
-        .contains("CAlnVec::x_GetSeqRightSeg(): Invalid Dense-seg: Row 1 contains gaps only."));
+        .contains("Alignment row stop: Invalid Dense-seg: Row 1 contains gaps only."));
 
     let row0_left = aln_vec_row_gaps_only(0, true);
     assert_eq!(row0_left.site().line, 732);
     assert!(row0_left
         .to_string()
-        .contains("CAlnVec::x_GetSeqLeftSeg(): Invalid Dense-seg: Row 0 contains gaps only."));
+        .contains("Alignment row start: Invalid Dense-seg: Row 0 contains gaps only."));
     let row0_right = aln_vec_row_gaps_only(0, false);
     assert_eq!(row0_right.site().line, 753);
     assert!(row0_right
         .to_string()
-        .contains("CAlnVec::x_GetSeqRightSeg(): Invalid Dense-seg: Row 0 contains gaps only."));
+        .contains("Alignment row stop: Invalid Dense-seg: Row 0 contains gaps only."));
 }
 
 /// `COStreamBuffer::PutInt8` (the `big_int` of the ASN.1 text and JSON writers).

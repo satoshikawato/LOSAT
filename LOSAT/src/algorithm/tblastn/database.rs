@@ -669,6 +669,10 @@ pub(super) struct CallReads<'a> {
     /// Whether each batch's prefetch loads its subjects where LOSAT writes the call's reads of
     /// their titles (`shared::TitleReads::Prefetched`; `titles`).
     title_prefetch: bool,
+    /// The check of each batch's prefetch loads among the posts of its titles, by the batch's
+    /// first query (`shared::TitleLoads`, `titles`), asked as the batch's prefetch begins
+    /// (`ask_title_loads`).
+    title_loads: std::sync::Mutex<Vec<(usize, shared::TitleLoads)>>,
 }
 
 impl<'a> CallReads<'a> {
@@ -696,6 +700,7 @@ impl<'a> CallReads<'a> {
             titled: Default::default(),
             failed_titled: Default::default(),
             title_prefetch: prefetch.shown.titles == shared::TitleReads::Prefetched,
+            title_loads: Default::default(),
         }
     }
 
@@ -788,11 +793,14 @@ impl<'a> CallReads<'a> {
             .filter_map(|list| u32::try_from(list.oid).ok());
         match read {
             Ok(_) => {
-                let posts = shared::batch_title_posts(
+                // The search reads the titles of every batch before any prefetch (TBLASTN's
+                // reports follow the call's searches), so the check of the batch's prefetch loads
+                // waits for the batch's prefetch (`ask_title_loads`).
+                let (posts, loads) = shared::batch_title_posts_before_loads(
                     &database.db,
                     aligned,
                     utf8,
-                    self.title_prefetch.then_some(&database.taxdb),
+                    self.title_prefetch,
                     PROGRAM,
                 )?;
                 if !posts.is_empty() {
@@ -800,6 +808,12 @@ impl<'a> CallReads<'a> {
                         .lock()
                         .expect("the title posts are not poisoned")
                         .push((range.start, posts));
+                }
+                if let Some(loads) = loads {
+                    self.title_loads
+                        .lock()
+                        .expect("the title loads are not poisoned")
+                        .push((range.start, loads));
                 }
                 Ok(None)
             }
@@ -822,6 +836,33 @@ impl<'a> CallReads<'a> {
                 }
             }
         }
+    }
+
+    /// LOSAT's refusal where a load of the prefetch of the batch of the queries `span` writes a
+    /// text of the run's taxonomy database among the posts of the titles that its Seq-aligns read
+    /// (`shared::TitleLoads::ask`, `titles`), asked as that prefetch begins: the run's record of
+    /// its lookups then holds those of the batches before, whose prefetches and reports LOSAT
+    /// models first, as NCBI makes them before it searches the batch
+    /// (`shared::PrefetchLookups::now`; line RG-KB item 9b-3).
+    pub(super) fn ask_title_loads(&self, span: &std::ops::Range<usize>) -> Result<()> {
+        let Some(database) = self.database else {
+            return Ok(());
+        };
+        let loads = {
+            let mut checks = self
+                .title_loads
+                .lock()
+                .expect("the title loads are not poisoned");
+            match checks.iter().position(|(first, _)| *first == span.start) {
+                Some(index) => checks.swap_remove(index).1,
+                None => return Ok(()),
+            }
+        };
+        loads.ask(
+            &database.db,
+            shared::PrefetchLookups::now(&database.taxdb),
+            PROGRAM,
+        )
     }
 
     /// `shared::CallUtf8::reach` before the model of the loads of the batch of the queries `span`.

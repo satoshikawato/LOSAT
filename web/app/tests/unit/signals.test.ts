@@ -1,11 +1,13 @@
 // Shared-buffer signalling between the main thread, thread workers, and the memory keeper
 // (web/packages/losat/src/infra/engine-worker/signals.ts).
 import { beforeEach, describe, expect, it } from 'vitest';
+import type { ThreadFault } from '../../../packages/losat/src/infra/engine-worker/protocol';
 import {
   EngineSignals,
   FAULT_TEXT_BYTES,
   SIGNAL_BYTES,
 } from '../../../packages/losat/src/infra/engine-worker/signals';
+import { until } from './support/wait';
 
 describe('EngineSignals', () => {
   let buffer: SharedArrayBuffer;
@@ -64,6 +66,44 @@ describe('EngineSignals', () => {
     expect(new TextEncoder().encode(fault!.message).length).toBeLessThanOrEqual(FAULT_TEXT_BYTES);
     expect(fault!.message).not.toContain('\uFFFD');
     gateway.close();
+  });
+
+  // A fault whose writing throws must still end the Gateway's wait (line WQA, D49b): a claim left "being written" kept
+  // nextFault() waiting for good and every later thread's fault out, and a fault that threw before its claim left it
+  // waiting unless another thread stopped.
+  it('writes the first fault with fixed words when its message cannot be encoded', async () => {
+    const worker1 = new EngineSignals(buffer);
+    const worker2 = new EngineSignals(buffer);
+    let fault: ThreadFault | undefined;
+    let ended = false;
+    void gateway.nextFault().then((value) => {
+      fault = value;
+      ended = true;
+    });
+    try {
+      // TextEncoder.encode throws on a Symbol (no string conversion).
+      expect(() => worker1.fault({ type: 'fault', tid: 7, message: Symbol('unencodable') as never })).not.toThrow();
+      worker2.fault({ type: 'fault', tid: 8, message: 'the later thread stopped' });
+      await until(() => ended);
+      expect(fault).toEqual({ type: 'fault', tid: 7, message: 'The engine stopped: thread 7' });
+    } finally {
+      gateway.close();
+    }
+  });
+
+  it('marks a claimed fault written when a store throws, so nextFault() ends', async () => {
+    const worker = new EngineSignals(buffer);
+    let ended = false;
+    void gateway.nextFault().then(() => {
+      ended = true;
+    });
+    try {
+      // Atomics.store throws on a Symbol (no number conversion), after the fault was claimed; fault() does not.
+      expect(() => worker.fault({ type: 'fault', tid: Symbol('tid') as never, message: 'stopped' })).not.toThrow();
+      await until(() => ended);
+    } finally {
+      gateway.close();
+    }
   });
 
   it('ends pending nextFault() with undefined and grow() with false on close()', async () => {

@@ -21,6 +21,7 @@
 // filters) are the files of the instance's working directory for that run (run-directory.ts), which the
 // engine opens by name and reads in place; a run of -db takes no subject (line WQA D12a, 2026-11-20).
 import { recordMismatch, type RecordKey } from '../../domain/dataset.js';
+import { failureText, isInstanceOf } from '../../domain/failure.js';
 import { namedRunFiles, readStoredZip, type MessagePlace, type OutputPlace, type RunFile } from '../../domain/run-files.js';
 import { InputMismatchError, withRunFiles, withRunOutputFailed, type EnginePhase, type StartInfo, type ToolValidation } from '../../ports/engine.js';
 import { DIAGNOSTICS_STREAM, isRunOutput, OUTPUT_STREAMS, type OutputStream, type RunOutputSink } from '../../ports/run-output.js';
@@ -126,6 +127,14 @@ export function threadedSupport(): string | undefined {
   }
   if (typeof SharedArrayBuffer !== 'function') return 'this browser has no SharedArrayBuffer';
   if (typeof Atomics?.wait !== 'function') return 'this browser cannot wait on shared memory in a worker';
+  // The page waits for its threads' signals without blocking (signals.ts): a browser without Atomics.waitAsync (Firefox
+  // before 145, Safari before 16.4) gets no InstanceUse from the Gateway (gateway.ts, pageSharesMemory). Its own reason
+  // here, before the Worker check: Firefox 79-144 was told "this page cannot share memory" (prepare), which sent the
+  // user to the page's isolation; Safari 15.2-15.4, which starts no worker from a worker (MDN browser-compat-data
+  // api/Worker.json: worker_support Safari 16.4, nested workers from 15.5 by a note under ecmascript_modules), "this
+  // browser cannot start workers from a worker", which did not say that a newer version can; Safari 15.5-16.3 most
+  // likely the Firefox words (not checked on a device).
+  if (typeof Atomics.waitAsync !== 'function') return 'this browser version cannot run a search on several threads; a newer version can';
   if (typeof Worker !== 'function') return 'this browser cannot start workers from a worker';
   return undefined;
 }
@@ -148,14 +157,14 @@ export class EngineRuntime {
         loaded = await this.load('threaded');
       } catch (error) {
         // Not possible in this browser or page: later searches of this runtime run serially too.
-        this.threadedUnavailable = `the threaded engine could not start: ${messageOf(error)}`;
+        this.threadedUnavailable = `the threaded engine could not start: ${failureText(error).message}`;
         fallbackReason = this.threadedUnavailable;
       }
       try {
         await loaded?.threads!.prepare(request.threads - 1);
       } catch (error) {
         // A thread worker that did not become ready: the next search tries with new ones.
-        fallbackReason = `the threaded engine could not start: ${messageOf(error)}`;
+        fallbackReason = `the threaded engine could not start: ${failureText(error).message}`;
         this.dispose();
         loaded = undefined;
       }
@@ -483,7 +492,7 @@ export class EngineRuntime {
       loaded = await this.load('threaded');
     } catch (error) {
       // As in run: later searches of this runtime run serially, with this reason.
-      this.threadedUnavailable = `the threaded engine could not start: ${messageOf(error)}`;
+      this.threadedUnavailable = `the threaded engine could not start: ${failureText(error).message}`;
       throw error;
     }
     try {
@@ -650,10 +659,6 @@ function inUse<T>(use: InstanceUse | undefined, body: () => T): T {
   }
 }
 
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 /**
  * The output that the engine's signal of stream 9 names (ABI v2 §5), an output stream of the run
  * that failed, and where its error is: stream 3 (the diagnostics), stream 8 (the run's files: the
@@ -718,13 +723,13 @@ function readRunFiles(chunks: readonly Uint8Array[], start: StartInfo): RunFile[
  * be read is told after the run's error, which stays the run's.
  */
 function failedWithFiles(error: unknown, chunks: readonly Uint8Array[], start: StartInfo): unknown {
-  if (!(error instanceof Error)) return error;
+  if (!isInstanceOf(error, Error)) return error;
   const failed = withRunOutputFailed(error);
   let runFiles: RunFile[];
   try {
     runFiles = readRunFiles(chunks, start);
   } catch (unreadable) {
-    failed.message = `${failed.message} (${messageOf(unreadable)})`;
+    failed.message = `${failed.message} (${failureText(unreadable).message})`;
     return failed;
   }
   return runFiles.length === 0 ? failed : withRunFiles(failed, runFiles);

@@ -708,8 +708,8 @@ pub(super) fn run_local(
     let _run = start.enter();
     let result = run_local_entry(command, inputs, outputs, start);
     // The `-out` file of `run_to_file` ends as the command line's run ends its `-out` stream
-    // (`ReportOutputs::finish_out`), before the run's error is written as `CATCH_ALL` writes it.
-    let Err(error) = outputs.finish_out(result) else {
+    // (`ReportOutputs::end_out`), before the run's error is written as `CATCH_ALL` writes it.
+    let Err(error) = outputs.end_out(result) else {
         return Ok(RunEnd::Searched);
     };
     let Some(native) = error.downcast_ref::<crate::cli::NativeError>() else {

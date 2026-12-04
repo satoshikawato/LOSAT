@@ -626,7 +626,7 @@ impl PreparedXml {
                 stats: self.stats[q_idx],
                 message: text.message.as_deref(),
                 // Read by XML2 alone.
-                searched: self.searched[q_idx],
+                result: crate::report::blast_xml::ResultSet::of_batch(self.searched[q_idx]),
                 masks: &masks,
                 joins_held: show.joins_held,
             };
@@ -823,6 +823,7 @@ impl PreparedXml {
                                         hit_to,
                                         record_length,
                                     ),
+                                    framed: [false, true],
                                     qrow: qrow.as_bytes(),
                                     srow: srow.as_bytes(),
                                     ops: Some(&payload.edit_script),

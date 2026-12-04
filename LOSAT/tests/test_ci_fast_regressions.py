@@ -278,6 +278,12 @@ class DbSearchFixtureTests(unittest.TestCase):
         self.assertFalse(db_fixtures.under_valgrind({"covers": "ncbi-valgrind"}))
         self.assertTrue(db_fixtures.ncbi_stderr({"covers": "a | expect: b | ncbi-stderr"}))
         self.assertFalse(db_fixtures.ncbi_stderr({"covers": "ncbi-stderr"}))
+        # LOSAT ends a failed write with exit status 6 where NCBI ends with 0 (RGCUT-1): a part after a ` | `.
+        self.assertTrue(db_fixtures.losat_write_failure({"covers": "T6a | device: fsize=10 | losat-write-failure"}))
+        self.assertFalse(db_fixtures.losat_write_failure({"covers": "losat-write-failure"}))
+        self.assertFalse(db_fixtures.losat_write_failure({"covers": "a | device: out-full"}))
+        self.assertEqual(db_fixtures.device_mode({"covers": "a | device: fsize=10 | losat-write-failure"}),
+                         "fsize=10")
         # NCBI's stderr before its report of the exception at which it stops: a C++ exception's, or the
         # application's report of an engine exception (line RG item X7-1r), whichever comes first.
         self.assertEqual(db_fixtures.exception_report_at(b"t\nError: NCBI C++ Exception:\n"), 2)

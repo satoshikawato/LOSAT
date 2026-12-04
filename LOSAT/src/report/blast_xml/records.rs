@@ -124,6 +124,60 @@ impl XmlStats {
     }
 }
 
+/// What NCBI's result of a query (`CSearchResults`) holds where its XML2 `Search` is made. The
+/// `Search` of a result without an alignment set has no `hits` member and adds ` \nNo hits found`
+/// to its message (blastxml2_format.cpp:614-622); the masks it lists are those of the result.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResultSet {
+    /// An alignment set (empty when nothing was found) and the query's masks.
+    Searched,
+    /// The result of a query of a batch that NCBI did not search (no valid context of the query
+    /// in it), made without the search: no alignment set and no masks. The merge of several RPS
+    /// volumes makes a set for every query (rpsblast_local.cpp:139-185): `Searched`.
+    Unsearched,
+    /// blast_formatter's result of a query with alignments at a hitlist size of 0
+    /// (`-num_alignments 0` at a format above 4, or the archive's own hitlist size of 0):
+    /// `TrimSeqAlign` resets its alignment set before the report is made; its masks stay. NCBI's search programs stop at a hitlist size of 0
+    /// before they search (`No hits are being saved`), so only blast_formatter makes it.
+    Trimmed,
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2358-2362
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:347-358
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_options.c:1511-1516
+impl ResultSet {
+    /// The result of a query of a batch: `Searched` when the batch was searched (or the RPS
+    /// merge made its set), `Unsearched` otherwise.
+    pub fn of_batch(searched: bool) -> Self {
+        if searched {
+            ResultSet::Searched
+        } else {
+            ResultSet::Unsearched
+        }
+    }
+
+    /// The result of a searched query (`aligned`: it has alignments) after `TrimSeqAlign` to
+    /// `hitlist_size`: a result without alignments keeps its empty set, a size of 0 resets the set
+    /// of one with alignments, any other size keeps one.
+    pub fn trimmed_to(hitlist_size: u32, aligned: bool) -> Self {
+        if hitlist_size == 0 && aligned {
+            ResultSet::Trimmed
+        } else {
+            ResultSet::Searched
+        }
+    }
+
+    /// Whether the result has an alignment set (the set that the XML2 report data reads of it).
+    pub fn has_alignment_set(self) -> bool {
+        self == ResultSet::Searched
+    }
+
+    /// Whether the result holds the query's masks.
+    pub fn has_masks(self) -> bool {
+        self != ResultSet::Unsearched
+    }
+}
+
 /// A query of the search (an `Iteration`).
 pub struct XmlQuery<'a> {
     /// `Iteration_query-ID`: `Query_N` (`CBlastFormatUtil::GetSeqIdString`).
@@ -137,12 +191,9 @@ pub struct XmlQuery<'a> {
     pub stats: XmlStats,
     /// `Iteration_message` (`names::xml_message`); none when empty.
     pub message: Option<&'a [u8]>,
-    /// Whether NCBI's result of the query has an alignment set: its batch was searched (it has a
-    /// valid context in it), or the merge of several RPS volumes made one for every query
-    /// (rpsblast_local.cpp:139-185). The XML2 `Search` of a query without one has no `hits`
-    /// member and adds ` \nNo hits found` to its message (blastxml2_format.cpp:614-622);
-    /// outfmt 5 does not read it.
-    pub searched: bool,
+    /// What NCBI's result of the query holds where the report is made: XML2 reads it, outfmt 5
+    /// does not.
+    pub result: ResultSet,
     /// The query's masked regions in NCBI's order and frames (`TMaskedQueryRegions`):
     /// outfmt 5 masks an HSP's row with the regions of the HSP's own frame, XML2 lists every
     /// region of a plus frame in `Search_query-masking` and masks with the regions of frame 0
@@ -256,6 +307,13 @@ pub struct XmlHsp<'a> {
     pub hit_to: i32,
     pub query_frame: i32,
     pub hit_frame: i32,
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:247-259
+    /// Whether the HSP sets the query's and the subject's frame (`SetQuery_frame`,
+    /// `SetHit_frame`): a nucleotide sequence (`IsNa` of its Bioseq) in a Std-seg (translated)
+    /// Seq-align, such as the query of BLASTX, TBLASTX and RPSTBLASTN and the subject of TBLASTN,
+    /// PSI-TBLASTN and TBLASTX. The XML2 and JSON reports write only a frame that is set; BLAST
+    /// XML writes both, 0 where none is set.
+    pub framed: [bool; 2],
     /// The rows as the alignment shows them: the unmasked, upper-case query letters and the
     /// subject letters, `-` for a gap, equally long.
     pub qrow: &'a [u8],
@@ -305,6 +363,7 @@ impl XmlHsp<'_> {
             hit_to: 0,
             query_frame: 0,
             hit_frame: 0,
+            framed: [false, false],
             qrow: &[],
             srow: &[],
             ops: None,

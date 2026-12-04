@@ -72,6 +72,8 @@ pub(super) fn search_rounds(
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
     let epilog = batches.stop.is_none();
+    // The end of the rounds' PSSM files (`RoundFiles::end`).
+    let mut files_end = Ok(());
     // The search strategy's requests (`-export_search_strategy`): one per query, written before
     // its first round (`run_queries`), and the one of the batch that stops the run
     // (`QueryBatches::stop_batch`). NCBI's posts of the bytes replaced in a query's request follow
@@ -171,6 +173,11 @@ pub(super) fn search_rounds(
             write_reports_without_queries(args, subject_source, subject_label, outputs)?;
         }
     } else {
+        let mut files = RoundFiles::new(
+            &plan.request,
+            args.out.as_deref().filter(|path| path.as_os_str() != "-"),
+            args.app.ncbi_name(),
+        );
         crate::utils::threading::with_search_pool(args.num_threads, "blastp", |pool| {
             run_queries(
                 args,
@@ -186,11 +193,13 @@ pub(super) fn search_rounds(
                 pool,
                 epilog,
                 requests.as_ref(),
+                &mut files,
             )
         })?;
         // The request of the batch that stops the run follows the queries' rounds (NCBI wrote it
         // before the search that fails).
         write_stop_request()?;
+        files_end = files.end();
     }
     // The stopping batch's reader messages, NCBI's posts of the bytes replaced in its request
     // (written above, after the rounds of the queries before), its error.
@@ -199,7 +208,8 @@ pub(super) fn search_rounds(
         super::write_request_posts(args, &mut *outputs.diagnostics)?;
         return Err(error);
     }
-    Ok(())
+    // A run whose rounds and reports are written, but not every ASCII PSSM file of them.
+    files_end
 }
 
 /// The start of the XML2 and JSON documents of the run's formats (`PrintProlog`, cited at
@@ -667,9 +677,9 @@ fn subject_results(
 
 /// What the round driver hands a round's call (`PsiRoundIo`), whose state before the round is
 /// `state`: `group_first` whether its query is its batch's first, `extra_result` whether the call
-/// is not the round's first result of the batch (`PsiRoundIo::extra_result`), `pssm_query` the
-/// record of the next PSSM's query where it is not the round's record (`PsiRoundIo::pssm_letters`),
-/// `first_round_ancillary` round 1's ancillary data from round 2 on.
+/// is not the round's first result of the batch (`PsiRoundIo::extra_result`), `cdd_query`
+/// deltablast's query of its PSSM's Bioseq, `first_round_ancillary` round 1's ancillary data from
+/// round 2 on.
 #[allow(clippy::too_many_arguments)]
 fn round_io(
     args: &ResolvedBlastpArgs,
@@ -677,7 +687,7 @@ fn round_io(
     state: &IterationState,
     group_first: bool,
     extra_result: bool,
-    pssm_query: Option<&FastaRecord>,
+    cdd_query: Option<&FastaRecord>,
     first_round_ancillary: Option<PssmAncillary>,
     phi_handle: Option<crate::report::archive::SearchedContext0>,
 ) -> PsiRoundIo {
@@ -693,7 +703,8 @@ fn round_io(
         silent: args.delta.is_some() && plan.num_iterations == 1,
         extra_result,
         later_subject: false,
-        pssm_letters: pssm_query.map(|query| query.seq().to_vec()),
+        pssm_letters: cdd_query.map(|query| query.seq().to_vec()),
+        scope_letters: None,
         first_round_ancillary,
         phi_handle,
         outcome: std::sync::Mutex::new(None),
@@ -1741,7 +1752,8 @@ fn search_delta_batch(
     })
 }
 
-/// The rounds of every searched batch's query on `pool`, then the epilog (`epilog`).
+/// The rounds of every searched batch's query on `pool`, with their PSSM files (`files`), then the
+/// epilog (`epilog`).
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:508-532
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast_aux_priv.cpp:196-205 (cited at
 // `in_pssm::setup_messages`: a PSSM search of mode 2 or 3 sets the options to 1, so a later
@@ -1761,12 +1773,8 @@ fn run_queries(
     pool: &crate::utils::threading::SearchPool<'_>,
     epilog: bool,
     requests: Option<&crate::report::archive::requests::RunRequests<'_>>,
+    files: &mut RoundFiles,
 ) -> Result<()> {
-    let mut files = RoundFiles::new(
-        &plan.request,
-        args.out.as_deref().filter(|path| path.as_os_str() != "-"),
-        args.app.ncbi_name(),
-    );
     // psiblast `-phi_pattern` (item PS8b): round 1 is PHI-BLAST's search (`args`), the later
     // rounds search with the options of NCBI's second `SetOptions` (`phi_later_round`; its error
     // stops the run before round 1, `phi_second_set_options`).
@@ -1900,7 +1908,7 @@ fn run_queries(
                     delta,
                     batch_queries.clone(),
                     scope_records,
-                    &mut files,
+                    files,
                     &mut carried_ascii,
                     &mut calls,
                     outputs,
@@ -2011,9 +2019,7 @@ fn run_queries(
                     Some(outcome) => outcome,
                     None => {
                         match (&pssm, input_files.as_mut()) {
-                            (Some(current), _) => {
-                                write_round_pssm(args, &mut files, current, outputs)?
-                            }
+                            (Some(current), _) => write_round_pssm(args, files, current, outputs)?,
                             (None, Some(input)) if round == 1 => {
                                 // NCBI's posts of the bytes replaced in the search strategy request
                                 // (written above, before round 1; the posts release it into the
@@ -2058,10 +2064,13 @@ fn run_queries(
                             &state,
                             group_first,
                             false,
-                            cdd_query.as_ref().or(scope_first),
+                            cdd_query.as_ref(),
                             first_round_ancillary.filter(|_| round >= 2),
                             phi_handle.filter(|_| round > 1),
                         );
+                        io.scope_letters = scope_first
+                            .filter(|_| cdd_query.is_none())
+                            .map(|first| first.seq().to_vec());
                         // The result before is the query's round before, but round 1 of the
                         // batch's last query before deltablast's round 2 in a batch of several.
                         io.follows_query = round > 1
@@ -2181,19 +2190,15 @@ fn run_queries(
                     match (last_candidate, &pssm) {
                         (Some((last, warnings)), _) => {
                             outputs.diagnostics.write_all(&warnings.bytes())?;
-                            write_round_pssm(args, &mut files, &last?, outputs)?;
+                            write_round_pssm(args, files, &last?, outputs)?;
                         }
-                        (None, Some(current)) => {
-                            write_round_pssm(args, &mut files, current, outputs)?
-                        }
+                        (None, Some(current)) => write_round_pssm(args, files, current, outputs)?,
                         (None, None) => {}
                     }
                 }
             } else if plan.save_last && group_first {
                 match (&pssm, &plan.input, &input_files, searched_input) {
-                    (Some(current), _, _, _) => {
-                        write_round_pssm(args, &mut files, current, outputs)?
-                    }
+                    (Some(current), _, _, _) => write_round_pssm(args, files, current, outputs)?,
                     (None, Some(input), Some(round_1), Some((ungapped, gapped))) => {
                         let (asn, posts) = input.written_back(&plan.request, ungapped, gapped)?;
                         write_file_posts(args, &posts, outputs)?;
@@ -2225,7 +2230,7 @@ fn run_queries(
                     &ancillary,
                 ));
             }
-            write_round_pssm(args, &mut files, &last, outputs)?;
+            write_round_pssm(args, files, &last, outputs)?;
         }
         // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:297,326,536
         // Update the shared options handle carried into the next batch's search strategy request:
@@ -3016,7 +3021,11 @@ fn next_pssm(
         table_gapped,
         args.inclusion_ethresh,
         PssmQueryRecord {
-            letters: io.pssm_letters.as_deref().unwrap_or(&query_letters),
+            letters: io
+                .pssm_letters
+                .as_deref()
+                .or(io.scope_letters.as_deref())
+                .unwrap_or(&query_letters),
             id: &id,
             title: record.title(),
         },

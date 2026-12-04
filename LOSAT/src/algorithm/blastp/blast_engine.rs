@@ -11971,6 +11971,19 @@ fn prefetch_call<'a>(
         &call_titles,
         record_titles.as_deref(),
     );
+    // The records of a subject set whose ids `-parse_deflines` read, by subject index, whose hits
+    // the reports join (`db_subject::rank_joins_in_hit`) and the refusals before them too; the
+    // formatter's cut of psiblast's lists counts them as one subject (`report_prep::report_values`).
+    let records_parsed = if args.parse_deflines && listed_titles.is_none() {
+        crate::report::db_subject::parsed_records(
+            subject_records
+                .iter()
+                .map(|record| (record.believed(), record.title.as_slice())),
+            args.show_gis,
+        )
+    } else {
+        Vec::new()
+    };
     let report_prep::ReportValues {
         prefetch_format,
         batches_prefetch,
@@ -11993,6 +12006,7 @@ fn prefetch_call<'a>(
         shown_subjects,
         &mut hit_lists,
         prefetch_limit,
+        &records_parsed,
     )?;
 
     let report_prep::ReportLabels {
@@ -12104,18 +12118,6 @@ fn prefetch_call<'a>(
     // format is written (`report_prep`), of the formats as their writers read the subjects
     // (`BlastpReport::read_plans`).
     let read_plans = BlastpReport::read_plans(format_plans, &args);
-    // The records of a subject set whose ids `-parse_deflines` read, by subject index, whose hits
-    // the reports join (`db_subject::rank_joins_in_hit`) and the refusals before them too.
-    let records_parsed = if args.parse_deflines && listed_titles.is_none() {
-        crate::report::db_subject::parsed_records(
-            subject_records
-                .iter()
-                .map(|record| (record.believed(), record.title.as_slice())),
-            args.show_gis,
-        )
-    } else {
-        Vec::new()
-    };
     let prep = report_prep::ReportPrep {
         args: &args,
         outputs,

@@ -2529,6 +2529,47 @@ pub(super) fn prefetch_format(
 /// (`recount_shown_identities`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1549-1551
+// NCBI reference (598d8ae6): cited at `common::database::joined_cut` (`PruneSeqalign`)
+/// The number of HSP lists of each query's hit list that the formatter's cut to
+/// `max_target_seqs` subjects keeps where the subjects are `-subject` records read with
+/// `-parse_deflines` (`records`, by subject index): following records whose Seq-align ids match
+/// count as one subject, as every report shows them in one hit (`db_subject::rank_joins_in_hit`;
+/// line DBID item s7v: `gb|X|` and `gb|X.1|`, `emb||X` and `gb||X`, NCBI keeps one more). A
+/// database's lists: `ListedTitles::joined_cut`.
+fn records_joined_cut(
+    hit_lists: &[Option<BlastpHitList>],
+    records: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+    max_target_seqs: usize,
+) -> Vec<usize> {
+    hit_lists
+        .iter()
+        .map(|hit_list| {
+            let Some(hit_list) = hit_list else {
+                return max_target_seqs;
+            };
+            let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
+            if count <= max_target_seqs {
+                return max_target_seqs;
+            }
+            let kept = crate::algorithm::common::database::pruned_kept(
+                max_target_seqs,
+                hit_list.hsplist_array[..count]
+                    .iter()
+                    .map(|hsp_list| Ok::<_, std::convert::Infallible>(hsp_list.oid as usize)),
+                |&earlier, &later| {
+                    Ok(crate::report::db_subject::rank_joins_in_hit(
+                        records, earlier, later,
+                    ))
+                },
+            );
+            match kept {
+                Ok(kept) => kept,
+                Err(never) => match never {},
+            }
+        })
+        .collect()
+}
+
 pub(super) fn report_values<'a>(
     setup: &ReportSetup<'_>,
     listed_subjects: &'a Option<database::ListedSubjects>,
@@ -2536,6 +2577,7 @@ pub(super) fn report_values<'a>(
     shown_subjects: ShownSubjects<'a>,
     hit_lists: &mut [Option<BlastpHitList>],
     prefetch_limit: Option<i32>,
+    records_parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
 ) -> Result<ReportValues<'a>> {
     let ReportSetup {
         args,
@@ -2576,6 +2618,11 @@ pub(super) fn report_values<'a>(
         (_, Some(titles)) if prunes_lists => {
             Some(titles.joined_cut(hit_lists, args.max_target_seqs)?)
         }
+        (_, None) if prunes_lists && !records_parsed.is_empty() => Some(records_joined_cut(
+            hit_lists,
+            records_parsed,
+            args.max_target_seqs,
+        )),
         _ => None,
     };
     let archive_after_prefetch = args.archive_after_prefetch();

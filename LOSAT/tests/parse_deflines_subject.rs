@@ -171,13 +171,16 @@ fn two_subjects_with_one_id_are_refused() {
     );
 }
 
+// The pairwise report, where NCBI BLAST+ shows the two records as one sequence. The tables
+// (outfmt 6, 7, 10) and the archive (11) write each record as NCBI does (line DBID item s7v,
+// `ReportFormat::answers_weak_subjects`; rows `db.x7.s7.v.*`).
 #[test]
 fn two_subjects_with_one_accession_with_and_without_a_version_are_refused() {
     refused(
         "dupver",
         &["q1 a"],
         &["NP_000001 x", "NP_000001.1 y"],
-        "6",
+        "0",
         "with and without a version",
     );
 }

@@ -348,8 +348,8 @@ fn x5_a_failure_in_the_redo_comes_before_a_later_batchs_refusal() {
     }
 }
 
-/// A row of a `db_search_manifest` TSV: its id, program, kind, `db` cell, query, extra arguments (the
-/// `NAME=VALUE` words are the run's environment), outfmt and exit status.
+/// A row of a `db_search_manifest` TSV: its id, program, kind, `db` cell, query, extra arguments
+/// (the `NAME=VALUE` words are the run's environment), outfmt and exit status.
 struct ManifestRow {
     row_id: String,
     program: String,
@@ -386,10 +386,10 @@ fn manifest_rows(name: &str, prefix: &str) -> Vec<ManifestRow> {
         .collect()
 }
 
-/// The exit status, stdout and stderr of `losat` on `row` (its program, `blastp` or `psiblast`) at `threads` threads, with `env`
-/// as the only variables that choose a code path besides the row's own `NAME=VALUE` words. The
-/// paths of the row are relative to LOSAT/, where the fixture tool runs both programs; no
-/// `.ncbirc` is in that directory.
+/// The exit status, stdout and stderr of `losat` on `row` (its program, `blastp` or `psiblast`) at
+/// `threads` threads, with `env` as the only variables that choose a code path besides the row's
+/// own `NAME=VALUE` words. The paths of the row are relative to LOSAT/, where the fixture tool runs
+/// both programs; no `.ncbirc` is in that directory.
 fn row_run(
     row: &ManifestRow,
     threads: usize,
@@ -911,10 +911,12 @@ fn c0_manifest_rows_match_ncbi_at_every_thread_count_and_path() {
     }
 }
 
-// The rows `db.sw.phi.later.*` (`tests/db_search_manifest/psiblast.sw.tsv`): `psiblast -phi_pattern`
-// with `-use_sw_tback`, whose rounds after the first run the Smith-Waterman redo. The tabular rows
-// (outfmt 6) must exit with the row's status and write NCBI's frozen stdout in this test's binary,
-// which has debug assertions (the other rows are compared by `db_search_fixtures.py check`).
+// The rows `db.sw.phi.later.*` (`tests/db_search_manifest/psiblast.sw.tsv`): `psiblast
+// -phi_pattern` with `-use_sw_tback`, whose rounds after the first run the Smith-Waterman redo.
+// The tabular rows (outfmt 6) must exit with the row's status and write NCBI's frozen stdout in
+// this test's binary, which has debug assertions (the other rows are compared by
+// `db_search_fixtures.py check`); at 2, 4 and 8 threads every run writes the stdout, stderr and
+// exit status of the one-thread run.
 #[test]
 fn phi_later_rounds_with_use_sw_tback_give_ncbis_bytes() {
     let rows = manifest_rows("psiblast.sw.tsv", "db.sw.");
@@ -924,19 +926,27 @@ fn phi_later_rounds_with_use_sw_tback_give_ncbis_bytes() {
         .collect();
     assert_eq!(rows.len(), 7, "the tabular rows db.sw.phi.later.*");
     for row in rows {
-        let run = row_run(row, 1, &[]);
+        let row_id = &row.row_id;
+        let first = row_run(row, 1, &[]);
         assert_eq!(
-            run.0,
+            first.0,
             Some(row.rc),
-            "{}: {}",
-            row.row_id,
-            String::from_utf8_lossy(&run.2)
+            "{row_id} n1: {}",
+            String::from_utf8_lossy(&first.2)
         );
         assert_eq!(
-            run.1,
+            first.1,
             frozen_stdout(row),
-            "{}: the frozen NCBI stdout",
-            row.row_id
+            "{row_id} n1: the frozen NCBI stdout"
         );
+        for threads in [2, 4, 8] {
+            let again = row_run(row, threads, &[]);
+            assert_eq!(
+                again,
+                first,
+                "{row_id} n{threads}: {}",
+                String::from_utf8_lossy(&again.2)
+            );
+        }
     }
 }

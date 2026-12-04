@@ -627,10 +627,10 @@ fn name_span(line: &[u8], at: usize) -> (usize, usize) {
 }
 
 /// The entry of [`NOT_YET_MAPPED`] that holds the name at `at` of `line`: one that overlaps the
-/// name or touches it (`CSeqVector_CI: ` holds `CSeqVector_CI`, and not the name of
-/// `CSeqVector_CI::GetSeqData: `, which the table maps). Each name needs its own entry. An entry
-/// without `::` (a class, `CMemoryFile:`) holds no qualified name (`CMemoryFile::Map()`): a
-/// method's text of a class whose own prefix waits is a text of the table's.
+/// name or touches it (`Self-reference in CSeqMap` holds `CSeqMap`, and `eFrame` holds
+/// `eFrameClass`). Each name needs its own entry. An entry without `::` (a class or an
+/// enumerator in NCBI's sentence) holds no qualified name (`CSeqMap::x_ResolveSegment()`): a
+/// method's text of a class whose own sentence waits is a text of the table's.
 fn not_yet_mapped_at(line: &[u8], at: usize) -> Option<usize> {
     let (start, end) = name_span(line, at);
     let qualified = |text: &[u8]| text.windows(2).any(|pair| pair == b"::");
@@ -645,22 +645,23 @@ fn not_yet_mapped_at(line: &[u8], at: usize) -> Option<usize> {
 
 #[test]
 fn not_yet_mapped_holds_classes_not_their_methods() {
+    // Every name of `line` is held, and it holds one at least.
     let held = |line: &str| {
         let line = line.as_bytes();
-        (0..line.len())
+        let mut names = (0..line.len())
             .filter(|&at| names_internals_at(line, at))
-            .all(|at| not_yet_mapped_at(line, at).is_some())
+            .peekable();
+        names.peek().is_some() && names.all(|at| not_yet_mapped_at(line, at).is_some())
     };
     for line in [
-        "Error: CMemoryFile: Cannot memory map file 'x'",
-        "Error: CFastaReader: Title is too long",
-        "CObjectIStreamAsnBinary: read error",
-        "Error: CSeqVector_CI: bad",
         "Self-reference in CSeqMap",
+        " Frame type= eFrameClass, Object type= Search",
+        "basic_ios::clear: iostream error",
     ] {
         assert!(held(line), "{line:?}");
     }
     for line in [
+        "Self-reference in CSeqMap::x_ResolveSegment(): x",
         "Error: CMemoryFile::Map(): x",
         "CFastaReader::ParseDefLine(): x",
         "CObjectIStreamAsnBinary::ReadByte(): x",

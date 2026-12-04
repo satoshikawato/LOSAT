@@ -659,21 +659,7 @@ pub(super) fn prefetch_reported_subjects(
         }),
         found: Default::default(),
         held,
-        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2362-2389
-        // A result joins the held report (no report is made at its arrival) where the run's
-        // result before it is its query's (`PsiRoundIo::follows_query`: its round before), or it
-        // is of a query of the held report's Seq-id (as the writer's `XmlQuery::joins_held`).
-        joins: if held {
-            (0..reported_lists.len())
-                .map(|query| {
-                    reports.psi_round.is_some_and(|io| io.follows_query)
-                        || crate::blastinput::query_batch::xml_show_of(reports.query_scopes, query)
-                            .joins_held
-                })
-                .collect()
-        } else {
-            Vec::new()
-        },
+        joins: held_joins(held, reports, reported_lists.len()),
         // The epilog makes the held report of the call's last query; psiblast's round hands it on
         // to the next round or query, or to the rounds' epilog (`psi_round::write_round_epilogs`).
         epilog: reports.epilog && reports.psi_round.is_none(),
@@ -1475,6 +1461,24 @@ pub(super) fn prefetch_reported_subjects(
         held_arrivals,
         held_reads,
     })
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2362-2389
+/// Whether each reported list's result joins the held report (no report is made at its arrival):
+/// the run's result before it is its query's (`PsiRoundIo::follows_query`: its round before), or
+/// it is of a query of the held report's Seq-id (as the writer's `XmlQuery::joins_held`). None
+/// where the call holds no report.
+fn held_joins(held: bool, reports: &BlastpReports<'_>, lists: usize) -> Vec<bool> {
+    if !held {
+        return Vec::new();
+    }
+    (0..lists)
+        .map(|query| {
+            reports.psi_round.is_some_and(|io| io.follows_query)
+                || crate::blastinput::query_batch::xml_show_of(reports.query_scopes, query)
+                    .joins_held
+        })
+        .collect()
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:259-299 (cited at

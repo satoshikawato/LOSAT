@@ -9,7 +9,9 @@
 import { RunOutputReceiver } from 'losat';
 import {
   CUSTOM_OUTPUT,
+  failureText,
   OUTPUT_FORMATS,
+  UNREADABLE_FAILURE,
   type FastaReader,
   type IndexedRecord,
   type OutputPlace,
@@ -924,19 +926,17 @@ async function readRanges(file: Blob, ranges: ReadonlyArray<readonly [number, nu
   return concatBytes(parts);
 }
 
-/** The message of a failure whose reason cannot be read (`toError`, `toRunFailure`, `toolFailure`). */
-const UNREADABLE_FAILURE = 'an error without a message';
-
 /**
- * `error` as an Error. Never throws, also for a reason whose `instanceof` throws (a revoked Proxy) or that has no
- * string form (an object without a prototype).
+ * `error` as an Error: itself, else an Error with `failureText`'s message. Never throws, also for a reason whose
+ * `instanceof` throws (a revoked Proxy) or that has no string form (an object without a prototype).
  */
 function toError(error: unknown): Error {
   try {
-    return error instanceof Error ? error : new Error(String(error));
+    if (error instanceof Error) return error;
   } catch {
-    return new Error(UNREADABLE_FAILURE);
+    // A revoked Proxy: not an Error, and failureText gives its fixed words.
   }
+  return new Error(failureText(error).message);
 }
 
 /**
@@ -956,14 +956,9 @@ function toRunFailure(error: unknown): Error {
 type ToolFailure = Extract<ToolOutputReply, { ok: false }>['error'];
 
 /**
- * The name and message of `toRunFailure(error)`, read once. Never throws: a `name` or `message` getter that throws (an
- * Error's too) gives an Error with UNREADABLE_FAILURE.
+ * The name and message of `toRunFailure(error)`, read once (`failureText`). Never throws: a `name` or `message` getter
+ * that throws (an Error's too) gives "Error" and UNREADABLE_FAILURE.
  */
 function toolFailure(error: unknown): ToolFailure {
-  try {
-    const failure = toRunFailure(error);
-    return { name: String(failure.name), message: String(failure.message) };
-  } catch {
-    return { name: 'Error', message: UNREADABLE_FAILURE };
-  }
+  return failureText(toRunFailure(error));
 }

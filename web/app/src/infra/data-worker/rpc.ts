@@ -1,6 +1,7 @@
 // A minimal request/response channel between the main thread and a worker. The worker
 // serves the methods of one object; the main thread gets an object with the same methods,
-// each of which returns a promise. Errors keep their name and message.
+// each of which returns a promise. Errors keep their name and message (`failureText`: fixed words for a reason that
+// cannot be read).
 //
 // Transfer rule, one for both ways: a typed array (a Uint8Array, or a column of an HSP table) that owns its whole buffer,
 // given as an argument of a call or of an update, or as its result, or as a property of one of them, is transferred
@@ -13,6 +14,7 @@
 // served method gets in its place a function that sends its arguments back as an update of the
 // call, and the caller's function is called with them until the call settles; updates after that
 // are dropped.
+import { failureText } from 'losat/domain';
 
 export interface RpcEndpoint {
   postMessage(message: unknown, transfer: Transferable[]): void;
@@ -72,14 +74,8 @@ export function serveRpc<T extends object>(
         const response: RpcResponse = { id: request.id, ok: true, value };
         endpoint.postMessage(response, transferables([value]));
       } catch (error) {
-        const response: RpcResponse = {
-          id: request.id,
-          ok: false,
-          error: {
-            name: error instanceof Error ? error.name : 'Error',
-            message: error instanceof Error ? error.message : String(error),
-          },
-        };
+        // Answered whatever the reason: failureText never throws (a revoked Proxy, a getter that throws).
+        const response: RpcResponse = { id: request.id, ok: false, error: failureText(error) };
         endpoint.postMessage(response, []);
       }
     })();

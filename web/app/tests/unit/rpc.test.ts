@@ -72,6 +72,27 @@ describe('rpc', () => {
     expect(error.message).toBe('Not enough temporary storage');
   });
 
+  // Review r2 of line WQA's D49b, L-c (2026-12-04): a reason whose name or message cannot be read (a revoked Proxy, a
+  // message getter that throws) is answered with fixed words, where the call waited until the worker ended.
+  it('answers a call whose method rejects with a reason that cannot be read', async () => {
+    const revoked = Proxy.revocable({}, {});
+    revoked.revoke();
+    const unreadable = new Error('kept');
+    Object.defineProperty(unreadable, 'message', {
+      get() {
+        throw new Error('no message');
+      },
+    });
+    for (const reason of [revoked.proxy, unreadable]) {
+      const service = new Impl();
+      service.fail = () => Promise.reject(reason);
+      const error = await connect(service)
+        .fail()
+        .catch((e: unknown) => e as Error);
+      expect([error.name, error.message]).toEqual(['Error', 'an error without a message']);
+    }
+  });
+
   // Line WUX (2026-12-01): DataGateway.indexSource tells the page how much of a source it has read while the call runs.
   it("calls a call's function with each update before the result, and no more once the call has settled", async () => {
     const impl = new Impl();

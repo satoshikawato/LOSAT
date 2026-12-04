@@ -61,7 +61,7 @@ After an error the RPS (and for `-dbtype delta`, `.wcounts` and `.obsr`) files a
 
 ## Differences from NCBI BLAST+
 
-None in the files or the messages of a normal run, or of a run that NCBI's `makeprofiledb` ends with an error message. A profile with scores near the limits of 32-bit integers, or a word score threshold (times the scale factor) beyond them, gets the table of words of the exact values, where NCBI's sums overflow. The inputs below, on which NCBI's `makeprofiledb` crashes, aborts, never ends or has no defined result, are refused with a message.
+None in the files or the messages of a normal run, or of a run that NCBI's `makeprofiledb` ends with an error message. When its log or standard output cannot be written (a full disk, a pipe whose reader has closed it), or a volume file cannot be renamed from its numbered name, LOSAT ends with `BLAST failed to write output` (exit status 6), where NCBI ends with exit status 0 or the signal (141). A profile with scores near the limits of 32-bit integers, or a word score threshold (times the scale factor) beyond them, gets the table of words of the exact values, where NCBI's sums overflow. The inputs below, on which NCBI's `makeprofiledb` crashes, aborts, never ends or has no defined result, are refused with a message.
 
 ## What LOSAT refuses
 

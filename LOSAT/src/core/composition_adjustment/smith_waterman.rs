@@ -214,10 +214,11 @@ impl CodedColumn {
         (self.0 >> 16) as u16
     }
 
-    /// Whether the column is kept whole (`ESCAPED_COLUMN`, the only code whose step is `ESCAPED`).
+    /// Whether the column is kept whole: whether the code is `ESCAPED_COLUMN`, the only code whose
+    /// step is `ESCAPED` (`of`), compared whole (one compare of the `u32` in `load`'s loop).
     #[inline(always)]
     fn is_escaped(self) -> bool {
-        self.step() == ESCAPED
+        self == ESCAPED_COLUMN
     }
 
     /// The column that the code (not `ESCAPED_COLUMN`) gives after a column whose score is
@@ -384,8 +385,8 @@ impl ScanRecord {
     }
 
     /// Writes strip `strip` of checkpoint `checkpoint`, as `store` recorded it, into `columns`.
-    /// Out of line: inlined into the scan, its loop took 14 instructions a column instead of 12
-    /// (two counters; ws, psiblast and blastp `-use_sw_tback`, callgrind).
+    /// Out of line: inlined into the scan, its loop kept two counters, 14 instructions a column
+    /// instead of 13 (psiblast and blastp `-use_sw_tback`, callgrind).
     #[inline(never)]
     fn load(&self, checkpoint: usize, strip: usize, columns: &mut [SwGapInfo]) {
         let start = checkpoint * self.columns + strip * self.strip;

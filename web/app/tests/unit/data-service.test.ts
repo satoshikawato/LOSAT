@@ -466,11 +466,13 @@ describe('DataService runs and storage status', () => {
 
   // Line WQA, D49b: a command whose failure could not be turned into an Error rejected, and so did the run's command chain:
   // every later command of the run rejected unrun, and its commit neither answered with the failure nor removed the blocks.
+  const UNREADABLE = 'an error without a message';
   it.each([
     // String() of it throws.
-    ['an object without a prototype', () => Object.create(null) as unknown],
+    ['an object without a prototype', () => Object.create(null) as unknown, UNREADABLE],
     // `instanceof` of it throws.
-    ['a revoked Proxy', () => revokedProxy()],
+    ['a revoked Proxy', () => revokedProxy(), UNREADABLE],
+    // Its name is not read (a store-full reason is told by its name), but its string form is: the run keeps those words.
     [
       'an object whose name getter throws',
       () => ({
@@ -478,6 +480,7 @@ describe('DataService runs and storage status', () => {
           throw new Error('no name');
         },
       }),
+      '[object Object]',
     ],
     [
       'an Error whose message getter throws',
@@ -487,8 +490,9 @@ describe('DataService runs and storage status', () => {
             throw new Error('no message');
           },
         }),
+      UNREADABLE,
     ],
-  ])("answers every command of a tool run after one whose store failed with %s, with the run's failure", async (_, why) => {
+  ])("answers every command of a tool run after one whose store failed with %s, with the run's failure", async (_, why, words) => {
     const store = new MemoryBlockStore();
     const create = store.create.bind(store);
     store.create = async (path) => {
@@ -503,7 +507,7 @@ describe('DataService runs and storage status', () => {
     };
     const { data } = service({ store });
     await data.openToolRun('tool-1');
-    const failure = { name: 'Error', message: 'an error without a message' };
+    const failure = { name: 'Error', message: words };
     expect(await data.toolOutput('tool-1', { id: 1, op: 'open', key: 'file:0', name: 'db.pin' })).toEqual({
       id: 1,
       ok: false,

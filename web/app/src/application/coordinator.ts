@@ -461,7 +461,7 @@ export class Coordinator {
           extra: request.extra ?? [],
         });
       } catch (error) {
-        return { ok: false, reason: 'argv', message: errorMessage(error) };
+        return { ok: false, reason: 'argv', message: failureText(error).message };
       }
       // NCBI's application start first: the name of the registry file that the argv reads, and
       // whether the run is a dry run (line RG E1w-3b).
@@ -963,7 +963,7 @@ export class Coordinator {
     } catch (error) {
       // A part of LOSAT that could not be loaded or stopped is no fault of the input (line WQA's sweep, D1).
       if (isUnavailable(error)) throw error;
-      throw new Error(`${role} FASTA: ${errorMessage(error)}`, { cause: error });
+      throw new Error(`${role} FASTA: ${failureText(error).message}`, { cause: error });
     }
   }
 
@@ -1368,13 +1368,9 @@ function stageOutputs<T>(open: Promise<T>, stopped: Promise<never>, drop: () => 
   });
 }
 
-function errorMessage(error: unknown): string {
-  return failureText(error).message;
-}
-
 /** Why the engine could not check the options of a request: a part of LOSAT that is unavailable is said as the page says it. */
 function uncheckedOptions(error: unknown): string {
-  return isUnavailable(error) ? failureSentence(error) : `The options could not be checked: ${errorMessage(error)}`;
+  return isUnavailable(error) ? failureSentence(error) : `The options could not be checked: ${failureText(error).message}`;
 }
 
 /**

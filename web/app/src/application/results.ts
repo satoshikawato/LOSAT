@@ -852,7 +852,7 @@ export class ResultsBrowser {
       });
     } catch (error) {
       if (!sameHsp(this.state.get().hsp, id)) return;
-      this.set({ detail: { id, state: 'failed', error: errorMessage(error) } });
+      this.set({ detail: { id, state: 'failed', error: failureText(error).message } });
     }
   }
 
@@ -925,7 +925,7 @@ export function optionGrammar(description: ProgramDescription): OptionGrammar {
  * one of its outputs in the Outputs, say it alike (WA2-BR-01).
  */
 export function unreadableResults(run: AnyRunView, error: unknown): string {
-  return `The results of run ${run.snapshot.number} could not be read: ${errorMessage(error)}`;
+  return `The results of run ${run.snapshot.number} could not be read: ${failureText(error).message}`;
 }
 
 /**
@@ -991,6 +991,3 @@ function endSentence(message: string): string {
   return /[.!?]["')\]]*$/.test(text) ? text : `${text}.`;
 }
 
-function errorMessage(error: unknown): string {
-  return failureText(error).message;
-}

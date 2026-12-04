@@ -210,7 +210,7 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
       try {
         builder.add(name, file);
       } catch (error) {
-        duplicateError ??= errorMessage(error);
+        duplicateError ??= failureText(error).message;
         continue;
       }
       added.push({ key: `rf-${this.nextKey++}`, name, size: file.size, file });
@@ -310,7 +310,7 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
         await this.askPrints(state);
       } catch (error) {
         if (stale()) return;
-        const message = errorMessage(error);
+        const message = failureText(error).message;
         this.patch({ validation: isUnavailable(error) ? { state: 'unavailable', message } : { state: 'invalid', message } });
         return;
       }
@@ -319,7 +319,7 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
       try {
         check = this.check(state);
       } catch (error) {
-        this.patch({ validation: { state: 'invalid', message: errorMessage(error) } });
+        this.patch({ validation: { state: 'invalid', message: failureText(error).message } });
         return;
       }
       if (check === undefined) {
@@ -333,7 +333,7 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
         verdict = await this.core.engine.validateTool(check.argv, { directory: check.directory });
       } catch (error) {
         if (stale()) return;
-        const message = errorMessage(error);
+        const message = failureText(error).message;
         this.patch({
           validation: isUnavailable(error) ? { state: 'unavailable', message } : { state: 'invalid', message },
         });
@@ -373,7 +373,7 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
         try {
           extra = this.parseExtra(state);
         } catch (error) {
-          const message = errorMessage(error);
+          const message = failureText(error).message;
           this.reportError(message);
           return { ok: false, message };
         }
@@ -597,7 +597,7 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
       },
       (error: unknown) => {
         if (this.descriptionRequests.get(tool) === request) this.descriptionRequests.delete(tool);
-        const message = errorMessage(error);
+        const message = failureText(error).message;
         const unavailable = isUnavailable(error);
         this.descriptionErrors.set(tool, { message, unavailable });
         if (shown()) {
@@ -688,6 +688,3 @@ function checkKey(check: Check): string {
   return JSON.stringify([check.argv, check.directory.map((entry) => entry.name)]);
 }
 
-export function errorMessage(error: unknown): string {
-  return failureText(error).message;
-}

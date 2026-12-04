@@ -436,6 +436,18 @@ describe('why a session keeps its data in memory', () => {
     expect(detail('a string')).toBe('a string');
   });
 
+  it('never throws, for a reason that cannot be read (a revoked Proxy, a getter that throws)', () => {
+    const { proxy, revoke } = Proxy.revocable({}, {});
+    revoke();
+    const nameThrows = Object.defineProperty(new Error('x'), 'name', {
+      get: () => {
+        throw new Error('getter');
+      },
+    });
+    expect(detail(proxy)).toBe('an error without a message');
+    expect(detail(nameThrows)).toBe('an error without a message');
+  });
+
   it('no reason quotes the browser or names its mechanisms', () => {
     const reasons = [REFUSED_REASON, FULL_REASON, UNSUPPORTED_REASON, UNRESERVED_REASON, UNOPENED_REASON, BROKEN_REASON];
     const cleanups = [NO_LOCKS_CLEANUP, LOCK_FAILED_CLEANUP, UNREADABLE_CLEANUP];

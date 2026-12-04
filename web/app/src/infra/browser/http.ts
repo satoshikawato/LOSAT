@@ -47,7 +47,7 @@ export async function ask(
     return { ok: true, response };
   } catch (error) {
     if (signal.aborted) throw error;
-    return { ok: false, detail: timedOut ? 'no answer in time' : messageOf(error) };
+    return { ok: false, detail: timedOut ? 'no answer in time' : failureText(error).message };
   } finally {
     clearTimeout(timer);
     signal.removeEventListener('abort', onAbort);
@@ -60,6 +60,3 @@ export function contentLength(response: Response): number | undefined {
   return Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 }
 
-export function messageOf(error: unknown): string {
-  return failureText(error).message;
-}

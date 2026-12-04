@@ -161,7 +161,7 @@ export class ExampleLoader {
     try {
       await this.deps.store.deleteExample(id);
     } catch (error) {
-      this.update({ note: { id, text: `The saved copy could not be removed: ${messageOf(error)}` } });
+      this.update({ note: { id, text: `The saved copy could not be removed: ${failureText(error).message}` } });
       return;
     }
     this.deps.deletions?.announce(id);
@@ -194,7 +194,7 @@ export class ExampleLoader {
           saver.download(set.fileName, await this.copyOf(set));
         }
       } catch (error) {
-        this.update({ note: { id, text: `Not saved: ${messageOf(error)}` } });
+        this.update({ note: { id, text: `Not saved: ${failureText(error).message}` } });
       } finally {
         this.update({ copying: undefined });
       }
@@ -272,7 +272,7 @@ export class ExampleLoader {
         signal,
       );
     } catch (error) {
-      if (!signal.aborted) fail(`The example could not be downloaded from ${exampleHost(set)}: ${messageOf(error)}`);
+      if (!signal.aborted) fail(`The example could not be downloaded from ${exampleHost(set)}: ${failureText(error).message}`);
       return;
     }
     if (signal.aborted) return;
@@ -299,7 +299,7 @@ export class ExampleLoader {
         data,
       );
     } catch (error) {
-      note = `Not kept for the next time: ${messageOf(error)}`;
+      note = `Not kept for the next time: ${failureText(error).message}`;
     }
     // The copy is kept although the load was cancelled meanwhile: the line says so.
     if (saved !== undefined) this.setSaved(set.id, saved.copy);
@@ -359,6 +359,3 @@ function downloadProblem(result: Exclude<DownloadResult, { ok: true } | { reason
   }
 }
 
-function messageOf(error: unknown): string {
-  return failureText(error).message;
-}

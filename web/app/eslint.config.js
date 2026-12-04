@@ -64,7 +64,7 @@ export default tseslint.config(
         {
           // `x instanceof Error ? x : new Error(String(x))` throws for a revoked Proxy reason: toError never throws.
           selector:
-            "ConditionalExpression[test.type='BinaryExpression'][test.operator='instanceof'][test.right.name='Error'][test.left.type='Identifier'][consequent.type='Identifier']",
+            "ConditionalExpression[test.type='BinaryExpression'][test.operator='instanceof'][test.right.name='Error'][test.left.type='Identifier'][consequent.type='Identifier']:not([consequent.name='undefined'])",
           message: 'Use toError from losat/domain: it returns the Error or one with the reason\'s words and never throws.',
         },
       ],

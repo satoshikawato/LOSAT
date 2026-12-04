@@ -4,7 +4,7 @@
 // unreadable input, and the page says it once with the remedy (application/availability.ts).
 import { describe, expect, it } from 'vitest';
 import { sha256Hex, UnavailableError } from 'losat';
-import type { ProgramDescription, StartResult } from 'losat/ports';
+import { isFileReadError, isUnavailable, type ProgramDescription, type StartResult } from 'losat/ports';
 import { Availability, failureSentence, unavailableOf, withRemedy } from '../../src/application/availability';
 import type { EnqueueAllResult } from '../../src/application/coordinator';
 import { SearchDraft, type DraftSource } from '../../src/application/draft';
@@ -530,5 +530,21 @@ describe('the remedy', () => {
     crossed.name = 'UnavailableError';
     expect(failureSentence(crossed)).toBe(`${SERIAL}. Reload the page.`);
     expect(failureSentence(new Error('LOSAT engine error: x'))).toBe('LOSAT engine error: x');
+  });
+
+  it('never throws, for a reason whose name or message cannot be read (the words of a failed run)', () => {
+    const { proxy, revoke } = Proxy.revocable({}, {});
+    revoke();
+    const nameThrows = Object.defineProperty(new Error('kept words'), 'name', {
+      get: () => {
+        throw new Error('getter');
+      },
+    });
+    expect(failureSentence(proxy)).toBe('an error without a message');
+    expect(failureSentence(nameThrows)).toBe('kept words');
+    for (const reason of [proxy, nameThrows]) {
+      expect(isUnavailable(reason)).toBe(false);
+      expect(isFileReadError(reason)).toBe(false);
+    }
   });
 });

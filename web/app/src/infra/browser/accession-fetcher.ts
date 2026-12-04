@@ -68,7 +68,7 @@ export class BrowserAccessionFetcher implements AccessionFetcher {
       return { ok: true, fasta: text.endsWith('\n') ? text : `${text}\n` };
     } catch (error) {
       if (signal.aborted) throw error;
-      return { ok: false, reason: 'unreachable', detail: timedOut ? 'no answer in time' : messageOf(error) };
+      return { ok: false, reason: 'unreachable', detail: timedOut ? 'no answer in time' : failureText(error).message };
     } finally {
       clearTimeout(timer);
       signal.removeEventListener('abort', onAbort);
@@ -120,6 +120,3 @@ function delay(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
-function messageOf(error: unknown): string {
-  return failureText(error).message;
-}

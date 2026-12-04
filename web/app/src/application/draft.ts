@@ -784,7 +784,7 @@ export class SearchDraft {
       if (!outcome.ok) {
         this.set({
           database: this.subjectDatabaseWith({}),
-          message: { kind: 'error', text: messageOf(outcome.error) },
+          message: { kind: 'error', text: failureText(outcome.error).message },
         });
         this.scheduleValidation();
         return;
@@ -906,7 +906,7 @@ export class SearchDraft {
       if (!outcome.ok) {
         this.set({
           filteringDb: Object.freeze({}),
-          ...(onBlastn ? { message: { kind: 'error', text: messageOf(outcome.error) } } : {}),
+          ...(onBlastn ? { message: { kind: 'error', text: failureText(outcome.error).message } } : {}),
         });
         this.setFilteringDbField(undefined);
         return;
@@ -1241,7 +1241,7 @@ export class SearchDraft {
         try {
           source = await this.race.fastest(kind, eligible, signal);
         } catch (error) {
-          fail(`The race of the sites failed: ${messageOf(error)}`);
+          fail(`The race of the sites failed: ${failureText(error).message}`);
           return;
         }
       }
@@ -1256,7 +1256,7 @@ export class SearchDraft {
       try {
         result = await this.deps.fetcher.fetch({ source, kind, accession, maxBytes: FETCH_BYTE_LIMIT - bytes }, signal);
       } catch (error) {
-        fail(`${accession} could not be fetched from ${sourceLabel(source)}: ${messageOf(error)}`);
+        fail(`${accession} could not be fetched from ${sourceLabel(source)}: ${failureText(error).message}`);
         return;
       }
       if (signal.aborted) return;
@@ -1315,7 +1315,7 @@ export class SearchDraft {
       try {
         result = await this.deps.fetcher.fetch({ source, kind, accession, maxBytes: FETCH_BYTE_LIMIT - bytes }, signal);
       } catch (error) {
-        fail(`${accession} could not be fetched from ${sourceLabel(source)}: ${messageOf(error)}`);
+        fail(`${accession} could not be fetched from ${sourceLabel(source)}: ${failureText(error).message}`);
         return;
       }
       if (signal.aborted) return;
@@ -1594,7 +1594,7 @@ export class SearchDraft {
       try {
         result = await this.prepareAndEnqueue();
       } catch (error) {
-        result = { ok: false, message: isUnavailable(error) ? failureSentence(error) : `The search could not be started: ${messageOf(error)}` };
+        result = { ok: false, message: isUnavailable(error) ? failureSentence(error) : `The search could not be started: ${failureText(error).message}` };
       }
       // A started search shows itself: the page moves to the run (stop-describing-ui rule 6).
       if (!result.ok) {
@@ -1682,7 +1682,7 @@ export class SearchDraft {
     try {
       extra = this.extraWords();
     } catch (error) {
-      return { ok: false, message: messageOf(error) };
+      return { ok: false, message: failureText(error).message };
     }
     // The file of the argv's -conffile, which the engine's start named at the validation (idle).
     const state = this.state.get();
@@ -1698,7 +1698,7 @@ export class SearchDraft {
     try {
       assembled = this.assembleRunDirectory(state, activeFilterFiles, usesFilteringDb);
     } catch (error) {
-      return { ok: false, message: messageOf(error) };
+      return { ok: false, message: failureText(error).message };
     }
     const runFiles: readonly DirectoryFile[] = assembled.files;
     let dbSnapshot: DatabaseSnapshot | undefined;
@@ -1818,7 +1818,7 @@ export class SearchDraft {
     try {
       extra = this.extraWords();
     } catch (error) {
-      return Promise.resolve({ ok: false, message: messageOf(error) });
+      return Promise.resolve({ ok: false, message: failureText(error).message });
     }
     const state = this.state.get();
     const conffile = registryName(state.start) === undefined ? undefined : state.conffiles[program];
@@ -1903,7 +1903,7 @@ export class SearchDraft {
     try {
       this.assembleRunDirectory(state, this.activeDatabaseFilterFiles(state), usesFilteringDb);
     } catch (error) {
-      return messageOf(error);
+      return failureText(error).message;
     }
     return undefined;
   }
@@ -2099,7 +2099,7 @@ export class SearchDraft {
       },
       (error: unknown) => {
         if (this.state.get().program === program) {
-          this.set({ descriptionError: messageOf(error), descriptionUnavailable: isUnavailable(error) ? true : undefined });
+          this.set({ descriptionError: failureText(error).message, descriptionUnavailable: isUnavailable(error) ? true : undefined });
         }
       },
     );
@@ -2319,7 +2319,7 @@ export class SearchDraft {
       this.updateSource(role, key, (source) => ({
         ...source,
         status: 'failed',
-        error: messageOf(error),
+        error: failureText(error).message,
         ...(isUnavailable(error) ? { unavailable: true } : {}),
         ...(lead === undefined ? {} : { lead }),
       }));
@@ -2416,7 +2416,7 @@ export class SearchDraft {
         if (joined?.ok === true && joined.readerError !== undefined) check = { ...check, readerError: joined.readerError };
       }
     } catch (error) {
-      check = { state: 'error', message: messageOf(error), ...(isUnavailable(error) ? { unavailable: true as const } : {}) };
+      check = { state: 'error', message: failureText(error).message, ...(isUnavailable(error) ? { unavailable: true as const } : {}) };
     }
     if (
       this.generations.get(task) !== generation ||
@@ -2564,7 +2564,7 @@ export class SearchDraft {
     } catch (error) {
       // No argv, so no start of one: the -conffile row goes with the words that named the file, and the words print nothing.
       if (extraKey !== undefined) this.noteStart(extraKey, null);
-      this.set({ validation: { state: 'invalid', message: messageOf(error) }, start: undefined });
+      this.set({ validation: { state: 'invalid', message: failureText(error).message }, start: undefined });
       return;
     }
     this.set({ validation: { state: 'checking' } });
@@ -2603,7 +2603,7 @@ export class SearchDraft {
     } catch (error) {
       // The chosen file changed or went after it was chosen: the browser no longer reads it.
       const message =
-        registry !== undefined && isFileReadError(error) ? unreadableConffile(registry.name, registry.file.name, error) : messageOf(error);
+        registry !== undefined && isFileReadError(error) ? unreadableConffile(registry.name, registry.file.name, error) : failureText(error).message;
       // A part of LOSAT that could not be loaded is not a refusal of the options (line WQA's sweep, D1).
       validation = isUnavailable(error) ? { state: 'unavailable', message } : { state: 'invalid', message };
     }
@@ -3021,10 +3021,6 @@ function headText(bytes: Uint8Array): string {
   const lines = text.split(/\r?\n/).slice(0, HEAD_LINES);
   // The last line may be cut by the read, unless the source is shorter than the read.
   return lines.map((line) => (line.length > HEAD_LINE_CHARS ? `${line.slice(0, HEAD_LINE_CHARS)}…` : line)).join('\n');
-}
-
-function messageOf(error: unknown): string {
-  return failureText(error).message;
 }
 
 /** Why a repeats database cannot be BLASTN's `-filtering_db`: a name that the option's list cannot carry (`listNameRefusal`). */

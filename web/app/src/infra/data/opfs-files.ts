@@ -2,6 +2,7 @@
 // WindowMasker counts): files written with synchronous access handles (which exist only in
 // dedicated workers), a tolerant removal, and the reading of a small JSON file. A saved file is a
 // data file and then a `meta.json`; the stores decide what the meta file says.
+import { failureName } from 'losat/domain';
 import { StorageFullError } from './block-store';
 
 /** Bytes copied from a Blob at once. */
@@ -65,7 +66,7 @@ export async function removeEntry(directory: FileSystemDirectoryHandle, name: st
       await directory.removeEntry(name, { recursive: true });
       return;
     } catch (error) {
-      const busy = (error as { name?: unknown }).name === 'NoModificationAllowedError';
+      const busy = failureName(error) === 'NoModificationAllowedError';
       if (!busy || attempt >= 40) {
         ignoreNotFound(error);
         return;
@@ -76,5 +77,5 @@ export async function removeEntry(directory: FileSystemDirectoryHandle, name: st
 }
 
 export function ignoreNotFound(error: unknown): void {
-  if ((error as { name?: unknown }).name !== 'NotFoundError') throw error;
+  if (failureName(error) !== 'NotFoundError') throw error;
 }

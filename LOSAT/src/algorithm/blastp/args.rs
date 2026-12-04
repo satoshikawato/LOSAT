@@ -1705,7 +1705,7 @@ pub(crate) struct PhiRounds {
 pub(crate) struct PhiLaterOptions {
     comp_based_stats: BlastpCompBasedStats,
     identity_cbs_reset: bool,
-    pub(crate) use_sw_tback: bool,
+    use_sw_tback: bool,
     traceback_hitlist: usize,
 }
 

@@ -53,7 +53,10 @@
 # that flips that family, and only to the count found (never above the base's count; --list keeps
 # a lower frozen, so that no pull request can regenerate the list past the ratchet). A row raised
 # for a pull request that has not merged by then falls back to the count found, and that pull
-# request goes through the owner.
+# request goes through the owner. Under --base, a family that is shrink-only here or at the base
+# may not have more sites per key, summed over the files, nor an exemption more matches, than the
+# tree at the base has, so a row or an exemption left above what is found (STALE) gives no room
+# for a new site.
 # A count above its row fails CI (UNEXPECTED). A count below its row (STALE) is printed with a
 # warning and does not fail: lower the row in the same change when you can. Never edit a count by
 # hand, except to carry a moved site's frozen (lower the source row's frozen and raise the target's
@@ -396,7 +399,7 @@ os-text	LOSAT/src/writedb/mask_info/reader.rs	display	3	3
 os-text	LOSAT/src/writedb/mdb/mod.rs	display	1	1	
 scope	LOSAT/src/algorithm/blastn/blast_engine/database.rs	lookup	20	14	#1851 scope step 0: skip loading subjects found as queries in batch prefetch, reports, and loaded_subjects (c++/src/objmgr/scope_impl.cpp:3288-3297)
 scope	LOSAT/src/algorithm/blastn/blast_engine/database.rs	scope_walk	2	2	
-scope	LOSAT/src/algorithm/blastn/blast_engine/report_write.rs	lookup	4	3	feature/rg-kb7d: repeated query id lookup in QueryScopes/QueryScopesFrom (NCBI c++/src/algo/blast/api/blast_setup_cxx.cpp:629-652)
+scope	LOSAT/src/algorithm/blastn/blast_engine/report_write.rs	lookup	5	3	#1887 reads report.database_seen.of for found queries in BLASTN SAM output (NCBI sam_formatter.cpp:122-132,445-452); feature/rg-kb7d: repeated query id lookup in QueryScopes/QueryScopesFrom (NCBI c++/src/algo/blast/api/blast_setup_cxx.cpp:629-652)
 scope	LOSAT/src/algorithm/blastn/blast_engine/report_write.rs	query_refusal	1	1	
 scope	LOSAT/src/algorithm/blastn/blast_engine/run.rs	lookup	28	21	#1851 scope step 0: pass FoundFrom to batch prefetch and row taxdb checks (c++/src/objmgr/scope_impl.cpp:3288-3297); #1870 repeated query id lookup and pre-applied run_batches views check in QueryScopes/QueryScopesFrom (NCBI c++/src/algo/blast/api/blast_setup_cxx.cpp:629-652)
 scope	LOSAT/src/algorithm/blastn/blast_engine/run.rs	query_index_new	3	3	
@@ -405,13 +408,13 @@ scope	LOSAT/src/algorithm/blastn/blast_engine/run.rs	scope_walk	1	1
 scope	LOSAT/src/algorithm/blastn/hsp.rs	lookup	1	1	
 scope	LOSAT/src/algorithm/blastn/sam.rs	lookup	1	0	feature/rg-kb7d: repeated query id lookup in QueryScopes/QueryScopesFrom (NCBI c++/src/algo/blast/api/blast_setup_cxx.cpp:629-652)
 scope	LOSAT/src/algorithm/blastn/x_tab_par.rs	lookup	1	1	
-scope	LOSAT/src/algorithm/blastp/blast_engine.rs	lookup	10	8	#1875 (deltablast -outfmt 13-16: held_report_scope calls scopes.of_query(after + maker) to inspect the batch scope active when NCBI flushes a held XML2/JSON report; c++/src/algo/blast/format/blast_format.cpp:2358-2416); feature/rg-kb7d: repeated query id lookup in QueryScopes/QueryScopesFrom (NCBI c++/src/algo/blast/api/blast_setup_cxx.cpp:629-652)
+scope	LOSAT/src/algorithm/blastp/blast_engine.rs	lookup	12	8	#1875 (deltablast -outfmt 13-16: held_report_scope calls scopes.of_query(after + maker) to inspect the batch scope active when NCBI flushes a held XML2/JSON report; c++/src/algo/blast/format/blast_format.cpp:2358-2416); #1887 checks listed_titles.seen().any() before reading found-query letters and tabular saccver (NCBI tabular.cpp:836-866,1006-1020); feature/rg-kb7d: repeated query id lookup in QueryScopes/QueryScopesFrom (NCBI c++/src/algo/blast/api/blast_setup_cxx.cpp:629-652)
 scope	LOSAT/src/algorithm/blastp/blast_engine.rs	query_refusal	2	2	
-scope	LOSAT/src/algorithm/blastp/blast_engine/database.rs	lookup	21	17	#1851 scope step 0: skip found subjects in batch prefetch, reports, and taxdb loads (c++/src/objmgr/scope_impl.cpp:3288-3297)
+scope	LOSAT/src/algorithm/blastp/blast_engine/database.rs	lookup	22	17	#1851 scope step 0: skip found subjects in batch prefetch, reports, and taxdb loads (c++/src/objmgr/scope_impl.cpp:3288-3297); #1887 reads FoundFrom::of for found query Bioseqs (NCBI tabular.cpp:836-866, scope_impl.cpp:3288-3297)
 scope	LOSAT/src/algorithm/blastp/blast_engine/database.rs	query_refusal	5	5	
 scope	LOSAT/src/algorithm/blastp/blast_engine/database.rs	scope_walk	1	1	
 scope	LOSAT/src/algorithm/blastp/blast_engine/psi_round.rs	lookup	2	2	
-scope	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	lookup	22	15	#1851 scope step 0: note found subjects for HitLoads::of_noted and skip row taxdb loads (c++/src/objmgr/scope_impl.cpp:3288-3297); #1855 `hit_loads.reaches` in that loop (NCBI rpsblast_local.cpp:250-262); feature/rg-kb7d: repeated query id lookup in QueryScopes/QueryScopesFrom (NCBI c++/src/algo/blast/api/blast_setup_cxx.cpp:629-652)
+scope	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	lookup	24	15	#1851 scope step 0: note found subjects for HitLoads::of_noted and skip row taxdb loads (c++/src/objmgr/scope_impl.cpp:3288-3297); #1855 `hit_loads.reaches` in that loop (NCBI rpsblast_local.cpp:250-262); #1887 reads BatchScopes::found_record for generated-id found query Bioseqs (NCBI tabular.cpp:474-507, scope_impl.cpp:3288-3297); feature/rg-kb7d: repeated query id lookup in QueryScopes/QueryScopesFrom (NCBI c++/src/algo/blast/api/blast_setup_cxx.cpp:629-652)
 scope	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	query_index_new	2	2	
 scope	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	query_refusal	2	2	
 scope	LOSAT/src/algorithm/blastp/blast_engine/report_write.rs	lookup	3	1	#1841 (PS8b: the PHI library rows read the occurrences of a query through `seen.of_occurrences`, the answer of the scope owner, and decide nothing of their own; c++/src/algo/blast/format/blast_format.cpp:2044-2246); feature/rg-kb7d: repeated query id lookup in QueryScopes/QueryScopesFrom (NCBI c++/src/algo/blast/api/blast_setup_cxx.cpp:629-652)
@@ -455,7 +458,7 @@ scope	LOSAT/src/algorithm/tblastx/blast_engine/run_impl.rs	subject_keys	1	1
 scope	LOSAT/src/algorithm/tblastx/blast_xml.rs	lookup	1	0	feature/rg-kb7d: repeated query id lookup in QueryScopes/QueryScopesFrom (NCBI c++/src/algo/blast/api/blast_setup_cxx.cpp:629-652)
 scope	LOSAT/src/algorithm/tblastx/database.rs	lookup	15	10	#1851 scope step 0: skip found subjects in hit_loads, report_loads, and note_loaded (c++/src/objmgr/scope_impl.cpp:3288-3297)
 scope	LOSAT/src/algorithm/tblastx/database.rs	scope_walk	2	2	
-scope	LOSAT/src/algorithm/tblastx/report.rs	lookup	1	1	feature/rg-kb7d: repeated query id lookup in QueryScopes/QueryScopesFrom (NCBI c++/src/algo/blast/api/blast_setup_cxx.cpp:629-652)
+scope	LOSAT/src/algorithm/tblastx/report.rs	lookup	3	1	#1887 reads FoundFrom::any and FoundFrom::of to translate found query letters for TBLASTX tabular rows (NCBI tabular.cpp:836-866,1006-1020); feature/rg-kb7d: repeated query id lookup in QueryScopes/QueryScopesFrom (NCBI c++/src/algo/blast/api/blast_setup_cxx.cpp:629-652)
 scope	LOSAT/src/api/batches.rs	lookup	5	4	feature/rg-kb7d: repeated query id lookup in QueryScopes/QueryScopesFrom (NCBI c++/src/algo/blast/api/blast_setup_cxx.cpp:629-652)
 scope	LOSAT/src/blast_formatter/organism.rs	lookup	1	1	
 scope	LOSAT/src/blast_formatter/pairwise.rs	lookup	2	1	#1876 scope.display_holding(subject) in described_by_query (NCBI showdefline.cpp:432-433, 497-498); LOSAT/src/scope/ is not on dev yet, moves to Scope::find_display
@@ -475,7 +478,7 @@ scope	LOSAT/src/report/db_subject.rs	scope_walk	5	5
 scope	LOSAT/src/report/db_subject.rs	subject_keys	3	3	
 scope	LOSAT/src/report/pairwise.rs	lookup	7	7	
 scope	LOSAT/src/report/psiblast_round.rs	lookup	1	1	
-scope	LOSAT/src/report/query_bioseq.rs	lookup	10	8	#1851 scope step 0: note generated finds held at prefetch on FoundShown (c++/src/objmgr/scope_impl.cpp:3288-3297); #1875 (deltablast -outfmt 13-16: refuse_found_dropped_query calls scope.found(&keys) to check if a later batch's scope holds a dropped query's Seq-id; c++/src/algo/blast/format/blastxml2_format.cpp:586-594)
+scope	LOSAT/src/report/query_bioseq.rs	lookup	13	8	#1851 scope step 0: note generated finds held at prefetch on FoundShown (c++/src/objmgr/scope_impl.cpp:3288-3297); #1875 (deltablast -outfmt 13-16: refuse_found_dropped_query calls scope.found(&keys) to check if a later batch's scope holds a dropped query's Seq-id; c++/src/algo/blast/format/blastxml2_format.cpp:586-594); #1887 reads GeneratedQueries::found/found_record and FoundShown::of/note_generated to carry generated-id found query Bioseqs (NCBI tabular.cpp:474-507,836-866)
 scope	LOSAT/src/report/query_bioseq.rs	query_index_new	1	1	
 scope	LOSAT/src/report/query_bioseq.rs	query_refusal	2	2	
 scope	LOSAT/src/report/query_bioseq.rs	subject_keys	2	1	#1875 (deltablast -outfmt 13-16: refuse_found_dropped_query builds ReportedKeys::of(query_id, None) for the dropped query's own and weak scope keys; c++/src/algo/blast/format/blastxml2_format.cpp:586-594, c++/src/objects/seq/seq_id_tree.cpp:1494-1507)

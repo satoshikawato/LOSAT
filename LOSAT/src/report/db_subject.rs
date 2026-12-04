@@ -5878,9 +5878,9 @@ impl ParsedSubject {
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqinfosrc_seqdb.cpp:115-117
-    // `CSeqDbSeqInfoSrc::GetMasks` keeps a subject's masks under `GetId(index).front()`, the
-    // first of `GetSeqIDs` of the subject's own OID (seqinfosrc_seqdb.cpp:69), whatever Bioseq
-    // the reports then read for its Seq-align id.
+    // `CSeqDbSeqInfoSrc::GetMasks` keeps a subject's masks under the first Seq-id that `GetId`
+    // gives for the subject's index, the first of `GetSeqIDs` of the subject's own OID
+    // (seqinfosrc_seqdb.cpp:69), whatever Bioseq the reports then read for its Seq-align id.
     /// The Seq-id under which NCBI keeps this subject's database masks: the first Seq-id of the
     /// subject's own sequence (of a holder's record, [`ParsedSubject::shown_by`], the subject's,
     /// not the holder's); `None` for a sequence without one.
@@ -5907,6 +5907,15 @@ impl ParsedSubject {
     /// its last Textseq-id, else the Seq-align id.
     pub fn sam_id(&self) -> &ParsedSeqId {
         forced_accession(&self.alignment_id, &self.target().ids)
+    }
+
+    /// The Seq-id that NCBI's SAM formatter names the subject by where the scope finds the
+    /// Bioseq `found` (a query's: `report::query_bioseq::FoundShown`) for its Seq-align id:
+    /// `GetAccVer` answers the Seq-align id itself where it is an accession with a version, else
+    /// reads the found Bioseq's ids (as [`ParsedSubject::sam_id`] reads the subject's own), else
+    /// keeps the Seq-align id (line RG item X7-2b, decision XT-X7-2b-10).
+    pub fn sam_id_found_as<'a>(&'a self, found: &'a ParsedSubject) -> &'a ParsedSeqId {
+        forced_accession(&self.alignment_id, &found.target().ids)
     }
 
     /// The label of the subject's rows in a query-anchored report (outfmt 1 to 4): the Bioseq's

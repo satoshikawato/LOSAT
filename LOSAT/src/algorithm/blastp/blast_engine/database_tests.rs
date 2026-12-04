@@ -1601,6 +1601,101 @@ fn listed_subjects_read_the_stored_residues_by_rank() {
     assert_eq!(read.encoded[3].aa_seq.len(), 302);
 }
 
+// PHI-BLAST's traceback reads a subject in place (`XRedoSubjects::residues_and_sentinel`): the
+// residues followed by the sentinel after them, an encoded subject's trailing sentinel or the
+// sequence file's byte after the letters, the byte that the preliminary stage's block holds there
+// (NUL in a well-formed volume, another value in a damaged one); with `-db_hard_mask` the
+// residues carry the masks (mask_prot_v4: algorithm 21 masks ordinals 0, 2 and 4).
+#[test]
+fn redo_subjects_give_the_residues_and_the_sentinel_after_them() {
+    use crate::algorithm::blastp::encoding::encode_protein_sequence;
+    use crate::algorithm::blastp::x_redo_subjects::{XDbSubjects, XRedoSubjects};
+    use std::sync::atomic::AtomicBool;
+
+    let encoded = [
+        encode_protein_sequence(b"MKVLAAGIV"),
+        encode_protein_sequence(b"W"),
+    ];
+    let subjects = XRedoSubjects::Encoded(&encoded);
+    for (s_idx, subject) in encoded.iter().enumerate() {
+        let read = subjects.read(s_idx as u32).unwrap();
+        let in_place = subjects.residues_and_sentinel(s_idx as u32, &read);
+        assert_eq!(in_place, &subject.aa_seq[1..]);
+        assert_eq!(in_place.split_last(), Some((&0, read.residues())));
+    }
+
+    let ordinals = [0u32, 1, 2, 3, 4];
+    let recounted: Vec<AtomicBool> = ordinals.iter().map(|_| AtomicBool::new(false)).collect();
+    // Each rank's residues and residues with the sentinel, and the stored bytes from the
+    // sentinel before the residues to the one after them.
+    let read_all = |name: &str, hard_mask: Option<i32>| -> Vec<(Vec<u8>, Vec<u8>, Vec<u8>)> {
+        let database =
+            BlastpDatabase::open(name, &ApplicationSettings::default(), "BLASTP").unwrap();
+        let lengths: Vec<u32> = ordinals
+            .iter()
+            .map(|&ordinal| database.db.protein_length(ordinal).unwrap())
+            .collect();
+        let subjects = XRedoSubjects::Database(XDbSubjects {
+            db: &database.db,
+            ordinals: &ordinals,
+            lengths: &lengths,
+            program: "BLASTP",
+            recounted: &recounted,
+            hard_mask,
+        });
+        ordinals
+            .iter()
+            .map(|&rank| {
+                let read = subjects.read(rank).unwrap();
+                let stored = database.db.read_sequence(ordinals[rank as usize]).unwrap();
+                (
+                    read.residues().to_vec(),
+                    subjects.residues_and_sentinel(rank, &read).to_vec(),
+                    stored.protein_with_sentinels(0).to_vec(),
+                )
+            })
+            .collect()
+    };
+    let intact = read_all(&fixture("mask_prot_v4"), None);
+    for (residues, in_place, stored) in &intact {
+        assert_eq!(in_place[..], stored[1..]);
+        assert_eq!(in_place.split_last(), Some((&0, &residues[..])));
+    }
+    let masked = read_all(&fixture("mask_prot_v4"), Some(21));
+    for (rank, (residues, in_place, stored)) in masked.iter().enumerate() {
+        assert_eq!(
+            in_place.split_last(),
+            Some((&stored[stored.len() - 1], &residues[..]))
+        );
+        assert_eq!(*residues != intact[rank].0, rank % 2 == 0, "rank {rank}");
+    }
+
+    // A copy whose byte after the letters of ordinal 1 is 7: the stored letters with that byte.
+    let dir = crate::utils::test_dir::TempDir::unique("blastp-in-place");
+    for ext in ["pin", "psq", "phr"] {
+        let file = format!("mask_prot_v4.{ext}");
+        std::fs::copy(
+            std::path::Path::new(&fixture("mask_prot_v4")).with_file_name(&file),
+            dir.join(&file),
+        )
+        .unwrap();
+    }
+    // The file: a NUL, then each sequence's letters followed by a NUL.
+    let after_1 = 1 + intact[0].0.len() + 1 + intact[1].0.len();
+    let psq = dir.join("mask_prot_v4.psq");
+    let mut bytes = std::fs::read(&psq).unwrap();
+    assert_eq!(bytes[after_1], 0);
+    bytes[after_1] = 7;
+    std::fs::write(&psq, bytes).unwrap();
+    let damaged = read_all(dir.join("mask_prot_v4").to_str().unwrap(), None);
+    for (rank, (residues, in_place, stored)) in damaged.iter().enumerate() {
+        assert_eq!(residues, &intact[rank].0, "rank {rank}");
+        assert_eq!(in_place[..], stored[1..], "rank {rank}");
+        let sentinel = if rank == 1 { 7 } else { 0 };
+        assert_eq!(in_place.split_last(), Some((&sentinel, &residues[..])));
+    }
+}
+
 // The listed subjects stand for the subject set after the preliminary stage: ranks
 // in ordinal order, with the stored letters (O is O; p03 and p08 of the fixture).
 #[test]
@@ -1926,7 +2021,7 @@ fn a_reported_title_with_a_byte_outside_the_visible_range_is_rejected() {
         .check_reported_titles(&database, &hit_lists, shared::TitleReads::SeqAligns)
         .unwrap();
     let posts = titles
-        .title_posts(&database, &hit_lists, [&(0..1)], false)
+        .title_posts(&database, &hit_lists, [(&(0..1), Some(0))], false)
         .unwrap();
     assert_eq!(posts.len(), 1);
     assert_eq!(posts[0].0, 0);
@@ -1934,7 +2029,7 @@ fn a_reported_title_with_a_byte_outside_the_visible_range_is_rejected() {
           string at byte 24\np10 l\xe9st protein\n";
     assert_eq!(posts[0].1.text(), post);
     assert!(titles
-        .title_posts(&database, &hit_lists, [&(0..1)], false)
+        .title_posts(&database, &hit_lists, [(&(0..1), Some(0))], false)
         .unwrap()
         .is_empty());
     // RG-KB 9b-2: with the prefetch (a table, `TitleReads::Prefetched`), the batch's prefetch
@@ -1946,12 +2041,12 @@ fn a_reported_title_with_a_byte_outside_the_visible_range_is_rejected() {
         .unwrap();
     database.seqdb().restart_header_reads();
     let posts = titles
-        .title_posts(&database, &hit_lists, [&(0..1)], true)
+        .title_posts(&database, &hit_lists, [(&(0..1), Some(0))], true)
         .unwrap();
     assert_eq!(posts.len(), 1);
     assert_eq!(posts[0].1.text(), [post, post].concat());
     assert!(titles
-        .title_posts(&database, &hit_lists, [&(0..1)], true)
+        .title_posts(&database, &hit_lists, [(&(0..1), Some(0))], true)
         .unwrap()
         .is_empty());
     let decodes = titles.title_decodes(&database);

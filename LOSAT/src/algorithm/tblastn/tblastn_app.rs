@@ -1759,9 +1759,9 @@ impl FoundCheck<'_, '_> {
         }
         // The batch's searched queries (`range`), the scope's span.
         let record = |query: usize| {
-            crate::report::query_bioseq::QueryRecordRef::of(
+            Some(crate::report::query_bioseq::QueryRecordRef::of(
                 queries.get(query).filter(|_| query < range.end)?,
-            )
+            ))
         };
         let formats = super::stage_e_report::found_formats(
             self.formats.all.iter().map(|format| format.outfmt),
@@ -3086,6 +3086,11 @@ fn search(
                             break;
                         }
                         reads.reach(span);
+                        // The check of the batch's prefetch loads among the posts of its titles,
+                        // with the run's record after the loads of the batches before (their
+                        // prefetches and reports, in the iterations before), whatever the batch's
+                        // prefetch below does (`CallReads::ask_title_loads`).
+                        reads.ask_title_loads(span)?;
                         let hitlists = &hits[span.clone()];
                         // The batch's Seq-aligns, one for each HSP of a gapped search, one for each
                         // subject of an ungapped one (`database::seq_aligns_of`).
@@ -3249,6 +3254,8 @@ fn search(
         // LOSAT's refusal before any byte.
         if let (Some((span, subjects)), Some(database)) = (prefetch_stop, database) {
             reads.reach(&span);
+            // After the loads of the reported batches (`CallReads::ask_title_loads`).
+            reads.ask_title_loads(&span)?;
             // The batches before are those of `results`, which the stop truncated (above).
             let prefetched = |query: usize| {
                 prefetch_posts

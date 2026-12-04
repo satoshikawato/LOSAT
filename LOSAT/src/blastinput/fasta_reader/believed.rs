@@ -5,9 +5,11 @@
 //! The ids are parsed by the reader of `makeblastdb -parse_seqids` (`process_ids`, with the same
 //! `fQuickIDCheck` and `fAssumeNuc` or `fAssumeProt`).
 //!
-//! What NCBI's object manager does with these ids is not reproduced where it shows another
-//! sequence than the record's (`dropin-survey-20261029/DI7/DECISIONS.md` 8): LOSAT refuses
-//! such input. NCBI keeps the queries of a batch in one scope (every batch's with `-subject` and in
+//! What NCBI's object manager does with these ids where it shows another sequence than the
+//! record's (`dropin-survey-20261029/DI7/DECISIONS.md` 8) is reproduced where the reports write
+//! the query that NCBI's scope finds (the tables, the organism report and BLASTN's SAM; line RG
+//! items X7-1 and X7-2b, `report::query_bioseq::FoundWriters`); the other formats refuse such
+//! input. NCBI keeps the queries of a batch in one scope (every batch's with `-subject` and in
 //! outfmt 5) and finds a sequence again by its id, so of two queries with one id there it searches
 //! the first's letters twice, and it shows a database sequence with the id of such a query as that
 //! query (probe of 2026-10-30; per batch: series Q of line RG, Q1c, `query_batch::QueryScopes`).

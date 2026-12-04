@@ -1765,9 +1765,11 @@ pub(super) fn reported_batch(
         let record = |query: usize| {
             let record = queries.get(query.checked_sub(first)?)?;
             Some(crate::report::query_bioseq::QueryRecordRef {
-                believed: record.believed()?,
+                believed: Some(record.believed()?),
+                local_id: &record.internal_id,
                 title: &record.title,
                 length: record.sequence.len(),
+                letters: &record.sequence,
             })
         };
         let writers = super::report::found_writers(options);

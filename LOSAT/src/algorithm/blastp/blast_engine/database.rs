@@ -3414,7 +3414,10 @@ impl ListedTitles<'_> {
     /// LOSAT refuses where it does not read as NCBI (`ParsedSubject::pssm_read`, and another
     /// holder of the id that the scope can get instead) where a PSSM is made
     /// (`PssmReads::check`). A subject without parsed Seq-ids is read by its ordinal id
-    /// (`gnl|BL_ORD_ID|n`): its own letters. Where every load of a sequence with a positive taxid
+    /// (`gnl|BL_ORD_ID|n`): its own letters, or where deltablast's scope asks a domain database's
+    /// loader first (`domain`: `-show_domain_hits` with a domain database of its own), the letters
+    /// of the domain sequence that this loader serves for that id (`ListedTitles::domain_shown`,
+    /// `pssm_holds`; probe `nn.it2` of line DBID item dlz fix 2). Where every load of a sequence with a positive taxid
     /// throws (`shared::TaxdbRun::load_throws`), a read whose load looks such a taxid up
     /// (`shared::blob_taxids`) gets none, with parsed Seq-ids or without. `prefetch`: whether
     /// each query's batch prefetches (the round's), which reads them all by their own ids before
@@ -3425,14 +3428,16 @@ impl ListedTitles<'_> {
     /// `pssm_load_texts` make the PSSM's loads of a query, from its hit list after the
     /// formatter's cut (`cut`: the length of each query's list after it, `prune_by_size`;
     /// `usize::MAX` for none), with what that cut drops and the blobs of the reads that do not
-    /// load the subject's own, kept here (`QueryLoads`, `PssmReads::other_blobs`).
+    /// load the subject's own, kept here (`QueryLoads`, `PssmReads::other_blobs`). `domain`: the
+    /// reads of the subjects without parsed Seq-ids are kept in `PssmReads::order` too (for
+    /// `domain_reads`).
     pub(super) fn pssm_reads(
         &self,
         database: &BlastpDatabase,
         hit_lists: &[Option<BlastpHitList>],
         prefetch: &shared::BatchPrefetch,
         inclusion_ethresh: f64,
-        taxids: bool,
+        (taxids, domain): (bool, bool),
         cut: &dyn Fn(usize) -> usize,
     ) -> Result<PssmReads> {
         let mut reads = PssmReads::default();
@@ -3443,7 +3448,7 @@ impl ListedTitles<'_> {
         // Every load of a sequence with a positive taxid throws (`shared::TaxdbRun::load_throws`):
         // the read of such a subject gets no letters, with parsed Seq-ids or without.
         let throws = database.taxdb.load_throws(&database.db);
-        if self.parsed.is_empty() && !any_loads && !throws {
+        if self.parsed.is_empty() && !any_loads && !throws && !domain {
             return Ok(reads);
         }
         // The included subjects with parsed Seq-ids, and of each query whose loads are made the
@@ -3472,7 +3477,8 @@ impl ListedTitles<'_> {
                 .enumerate()
                 .filter(|(_, hsp_list)| pssm_includes(hsp_list, inclusion_ethresh))
             {
-                if self.parsed_subject(hsp_list.oid as usize).is_some() {
+                let parsed = self.parsed_subject(hsp_list.oid as usize).is_some();
+                if parsed || domain {
                     let reach = hsp_list
                         .hsps
                         .iter()
@@ -3484,8 +3490,11 @@ impl ListedTitles<'_> {
                         .min()
                         .unwrap_or(usize::MAX);
                     order.push((hsp_list.oid as usize, reach));
+                    if !parsed {
+                        reads.unparsed.insert(hsp_list.oid as usize);
+                    }
                 }
-                if self.parsed_subject(hsp_list.oid as usize).is_none() {
+                if !parsed {
                     if throws {
                         by_ordinal.insert(hsp_list.oid as usize);
                     }
@@ -3719,9 +3728,6 @@ impl ListedTitles<'_> {
         let mut refusal = None;
         for (query, order) in &reads.order {
             for &(rank, reach) in order {
-                let Some(subject) = self.parsed_subject(rank) else {
-                    continue;
-                };
                 // The query's scope gives a query for the id (`pssm_found_by_scope`): no place's
                 // sequence is read.
                 if self.queries_finding(|| std::iter::once(*query), rank) == Some(true) {
@@ -3732,7 +3738,8 @@ impl ListedTitles<'_> {
                 // (`domain_shown`), so the read takes the domain sequence's letters (probe
                 // `pzx.it2` of line DBID item dlz: those of a domain sequence shorter than the
                 // Seq-align's range are not read, `Failed to retrieve sequence`, as for any
-                // other sequence, `psiblast::pssm::input_msa`).
+                // other sequence, `psiblast::pssm::input_msa`), also for a subject without parsed
+                // Seq-ids, read by its ordinal id (probe `nn.it2` of item dlz fix 2).
                 if let Some((domain_db, records)) = domain {
                     if let Ok(index) = records.binary_search_by_key(&rank, |&(shown, _)| shown) {
                         // A domain sequence that no report or prefetch of the call loaded is
@@ -3763,6 +3770,11 @@ impl ListedTitles<'_> {
                         continue;
                     }
                 }
+                // A subject without parsed Seq-ids that the domain loader does not answer: its
+                // read by its ordinal id loads its own blob (`pssm_reads`).
+                let Some(subject) = self.parsed_subject(rank) else {
+                    continue;
+                };
                 let Some(shown) = hit_loads.read_after(*query, rank) else {
                     continue;
                 };
@@ -4987,8 +4999,15 @@ pub(super) struct PssmReads {
     /// ranks of those reads in their order and the fewest letters from which a read of one of the
     /// subject's included Seq-aligns takes letters (`PssmAlignment::subject_end`): the call's walk
     /// reads them after the query's report (`after_reads`, `HitLoads::read_after`), and
-    /// `ListedTitles::pssm_holds` answers those that another sequence holds (`held`).
+    /// `ListedTitles::pssm_holds` answers those that another sequence holds (`held`). Where
+    /// deltablast's scope asks a domain database's loader first, also the reads of subjects
+    /// without parsed Seq-ids (`unparsed`), by their ordinal ids, which that loader can answer
+    /// (`domain_reads`).
     order: Vec<(usize, Vec<(usize, usize)>)>,
+    /// The ranks of `order` without parsed Seq-ids: their reads by ordinal ids load each its own
+    /// blob from `-db`'s loader where the domain loader serves nothing for them, which no other
+    /// sequence holds, so the call's walk does not take them (`after_reads`).
+    unparsed: std::collections::BTreeSet<usize>,
     /// By query (of the call) and rank, the letters of the reads that another sequence holds
     /// after the query's report (`ListedTitles::pssm_holds`: that sequence's, or `None` for no
     /// sequence), before `read`; set where a PSSM is made, after the call's walk, for the round
@@ -5035,10 +5054,26 @@ impl PssmReads {
     /// Seq-align ids, in the order of the reads (`order`), for the call's walk
     /// (`db_subject::CallReads::after`): empty where no PSSM is made.
     pub(super) fn after_reads(&self, queries: usize) -> Vec<Vec<usize>> {
+        self.reads_after(queries, |rank| !self.unparsed.contains(&rank))
+    }
+
+    /// The ranks that the PSSM of each of the call's first `queries` queries reads, in the order
+    /// of the reads, with parsed Seq-ids and without (`unparsed`): those that deltablast's scope
+    /// asks its domain database's loader for first (`ListedTitles::domain_shown`).
+    pub(super) fn domain_reads(&self, queries: usize) -> Vec<Vec<usize>> {
+        self.reads_after(queries, |_| true)
+    }
+
+    fn reads_after(&self, queries: usize, keep: impl Fn(usize) -> bool) -> Vec<Vec<usize>> {
         let mut after = vec![Vec::new(); queries];
         for (query, order) in &self.order {
             if let Some(reads) = after.get_mut(*query) {
-                reads.extend(order.iter().map(|&(rank, _)| rank));
+                reads.extend(
+                    order
+                        .iter()
+                        .map(|&(rank, _)| rank)
+                        .filter(|&rank| keep(rank)),
+                );
             }
         }
         after

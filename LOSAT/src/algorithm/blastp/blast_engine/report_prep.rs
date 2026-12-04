@@ -799,9 +799,16 @@ pub(super) fn prefetch_reported_subjects(
         &listed_titles,
     ) {
         (Some(side), Some(titles)) => {
+            // The PSSMs' reads, also of the subjects without parsed Seq-ids that the walk does
+            // not take (`PssmReads::domain_reads`).
+            let after = if pssm_made {
+                pssm_reads.domain_reads(reported_lists.len())
+            } else {
+                Vec::new()
+            };
             let shown = titles.domain_shown(
                 reported_lists,
-                (&call_reads.prefetched, &call_reads.after),
+                (&call_reads.prefetched, &after),
                 (
                     side.database(),
                     database.expect("listed titles are a database's"),
@@ -2970,8 +2977,15 @@ pub(super) fn report_values<'a>(
             &batch_prefetch,
             args.inclusion_ethresh,
             // The PSSM's own loads look the taxids up whatever the first format
-            // (`prefetch_reported_subjects`'s `pssm_loads`).
-            database.taxdb_found(),
+            // (`prefetch_reported_subjects`'s `pssm_loads`); deltablast's scope with a domain
+            // database's loader asked first (`ListedTitles::domain_shown`).
+            (
+                database.taxdb_found(),
+                args.delta
+                    .as_deref()
+                    .and_then(super::DeltaRun::scope_domain)
+                    .is_some(),
+            ),
             &|query| match psiblast_kept.as_ref() {
                 _ if !prunes_lists => usize::MAX,
                 Some(kept) => kept[query],

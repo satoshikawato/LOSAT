@@ -104,3 +104,4 @@ not-a-site	self.named	a non-owner type's own `named` (the Seq-align reader)	-
 not-a-site	self.unordered	a non-owner type's own `unordered` (db_subject.rs's NoteUses)	-
 not-a-site	lines.bulk	the FASTA reader's lines' own `bulk`	-
 not-a-site	record.loaded_before	the load record's own `loaded_before` (db_subject.rs's LoadsBefore reads it)	-
+not-a-site	record_reads.numbered_from	a non-owner type's own `numbered_from` (report_prep.rs's RecordReads: a call's reads in the run's subject indices)	feature/dbid-s7dl

@@ -190,9 +190,10 @@ fn a_utf8_string_of_a_header_is_warned_in_the_volume_s_line() {
 }
 
 /// `-show_filters` whose output is a closed pipe stops at once and ends with "BLAST failed to
-/// write output", exit status 6 (NCBI 2.17.0 is ended by SIGPIPE; PD-LOSAT-CLI-NONSEARCH-DIFFERENCES
-/// exception 10, Owner 2026-12-04 Q-RGT-PIPE=A). An earlier warning (such as `-stride` on a
-/// legacy index) still goes to stderr before `-show_filters` writes to stdout.
+/// write output", exit status 6 (NCBI 2.17.0 is ended by SIGPIPE;
+/// PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10, Owner 2026-12-04 Q-RGT-PIPE=A). An earlier
+/// warning (such as `-stride` on a legacy index) still goes to stderr before `-show_filters`
+/// writes to stdout.
 #[test]
 fn show_filters_on_a_closed_pipe_ends_with_a_failed_write() {
     fn broken_pipe() -> std::io::Error {

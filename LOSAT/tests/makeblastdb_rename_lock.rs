@@ -10,9 +10,9 @@
 //! the reader opens. LOSAT's build that NCBI's ends normally ends with LOSAT's text of a failed
 //! write and exit status 6: the volume file under its numbered name is a failed write of the run's
 //! own output (line RG's RGCUT-1, Owner 2026-12-04 Q-RGCUT=A). A file that is already there under
-//! the numbered name of a file the writer never created is renamed as well. LMDB's `mdb_env_open` creates `NAME.pdb-lock` and
-//! `NAME.ptf-lock`; the destructors of the writers remove them; one whose environment did not open
-//! stays.
+//! the numbered name of a file the writer never created is renamed as well. LMDB's `mdb_env_open`
+//! creates `NAME.pdb-lock` and `NAME.ptf-lock`; the destructors of the writers remove them; one
+//! whose environment did not open stays.
 //!
 //! Each case runs the `losat` binary in a directory of its own, with the setup of the case made
 //! before it. A case lists the top-level entries of the output directory with their sizes

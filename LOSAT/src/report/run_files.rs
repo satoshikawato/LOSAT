@@ -1271,9 +1271,10 @@ impl OpenFiles {
     }
 
     /// Makes the run the active run of the current thread for the duration of the returned guard
-    /// (`ACTIVE_RUN`): its file streams note a failed write in its notes (`note_failed_file_write`),
-    /// which its end reads (`finish_streams`). A tool's run enters it once, where it starts
-    /// (`ncbi_app::run_app_target`; makeblastdb's with the path check, `enter_disk_guard`).
+    /// (`ACTIVE_RUN`): its file streams note a failed write in its notes
+    /// (`note_failed_file_write`), which its end reads (`finish_streams`). A tool's run enters it
+    /// once, where it starts (`ncbi_app::run_app_target`; makeblastdb's with the path check,
+    /// `enter_disk_guard`).
     pub(crate) fn enter_run(&self) -> RunGuard {
         self.enter_active(None)
     }

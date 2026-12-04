@@ -982,8 +982,9 @@ fn rpsbproc_refuses_reader_variables() {
 // before it and ends there with its text of a failed write on a standard error that is open and
 // exit status 6 (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10; the Owner's answer
 // 「Q-RGT-PIPE=A」 of 2026-12-04, exit status 0 and no text before), also where the write is a post
-// to a `-logfile` on that pipe (`-logfile /dev/stdout`, `-logfile /dev/stderr`). The `-o` file `out.txt` and the `-logfile` file `log.txt` are compared as
-// in `compare_rows` (a run that ends before `Init` opens them leaves none).
+// to a `-logfile` on that pipe (`-logfile /dev/stdout`, `-logfile /dev/stderr`). The `-o` file
+// `out.txt` and the `-logfile` file `log.txt` are compared as in `compare_rows` (a run that ends
+// before `Init` opens them leaves none).
 #[cfg(target_os = "linux")]
 #[test]
 fn rpsbproc_gives_ncbis_bytes_on_failed_and_closed_streams() {

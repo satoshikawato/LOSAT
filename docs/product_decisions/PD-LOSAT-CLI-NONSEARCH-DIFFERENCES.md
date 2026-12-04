@@ -1,7 +1,7 @@
 # Product Decision: CLI behaviour outside the search results
 
 - Decision ID: `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES`
-- Version: 1.50 (pending: the Owner's review of exception 14 and of exception 12's prefixes, line NW2's pull request)
+- Version: 1.52 (pending: the Owner's review of exception 14 and of exception 12's prefixes, line NW2's pull request)
 - Date: 2026-10-02 (1.0); 1.1 the same day (exception 5, Session S07+++b); 1.2 the same day
   (the timing of a closed pipe, exceptions 3 and 5, Session S07+++b); 1.3 2026-10-03
   (exception 6, a standard output closed at the start, Session S08b); 1.4 2026-10-05 (NCBI
@@ -148,7 +148,7 @@
   (exception 10 lists the paths not yet so; the Owner's answer of 2026-12-04 16:38 JST, verbatim
   「Q-RGT-PIPE=A」, which replaces the exit status 0 of the Owner's choice Q-KD-1=A of 2026-11-24);
   numbered after line RG-T item SAM's 1.47);
-  1.50 2026-12-05 (exceptions 9 and 10: the paths that version 1.48 left at exit status 0 end so
+  1.52 2026-12-05 (exceptions 9 and 10: the paths that version 1.48 left at exit status 0 end so
   too: a closed pipe of blastdbcmd's `-metadata`, of makeblastdb's log and posts, of makembindex's
   outputs, of makeprofiledb's own log and standard output and of rpsbproc's report and standard
   error; a failed write of makeblastdb's log and of the files of its build, of makembindex's
@@ -156,7 +156,7 @@
   NCBI ends with exit status 0; a volume file of makeblastdb or makeprofiledb left under its
   numbered name by a failed rename; the Owner's decision RGCUT-1 (Q-RGCUT=A) and answer
   Q-RGT-PIPE=A of 2026-12-04, as in 1.48; line RG-T items W2b and W2e; numbered after line RG-T
-  item W2f's 1.49)
+  item W2f's 1.51)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++ (E2g), on the items
   that the BLASTN inventory (`docs/evidence/losat_web_e2g/INVENTORY.tsv`, moved to a release
   asset on 2026-10-23: [ARCHIVED.md](../evidence/losat_web_e2g/ARCHIVED.md); actions `S08` and
@@ -416,7 +416,7 @@ BLAST+.
    on ws, 2026-11-27, the same bytes and exit status in each). A closed pipe is exception 10.
    Version 1.48: such a run that NCBI's rpsbproc ends with exit status 0 ends with `BLAST failed to
    write output` on standard error and exit status 6 (exception 10, version 1.48); since version
-   1.50 so does a closed pipe of its report or standard error (exception 10).
+   1.52 so does a closed pipe of its report or standard error (exception 10).
 10. **Closed pipe in blastdbcmd's, dustmasker's, segmasker's, windowmasker's and convert2blastmask's output,
    in makeblastdb's log, in makembindex's `-show_filters`, `-stat` and index outputs that are named pipes, in makeprofiledb's log and
    standard output, in rpsbproc's report and standard error, in the messages of those tools and of blastdb_aliastool
@@ -443,7 +443,7 @@ BLAST+.
    RG-T's question Q-RGT-PIPE with 「Q-RGT-PIPE=A」, choosing the option 「道具も 0 以外で終える（検索と同じ
    exit 6「BLAST failed to write output」）。例外 10 の終了コードの文を書き換える。」 (the tools also end with an
    exit status other than 0, exit status 6 and `BLAST failed to write output` as the searches;
-   rewrite the exit-status sentence of exception 10). Since version 1.50 (line RG-T items W2b and
+   rewrite the exit-status sentence of exception 10). Since version 1.52 (line RG-T items W2b and
    W2e) so do blastdbcmd's `-metadata`, makeblastdb's log, makembindex's `-show_filters`, `-stat`
    and index outputs, makeprofiledb's own log and standard output, rpsbproc's report and standard
    error, and the posts of every tool, makeblastdb's and rpsbproc's included (makeblastdb's posts
@@ -493,7 +493,7 @@ BLAST+.
    blastdb_aliastool writes by its name (`-seqid_file_out`, `-gi_file_out`, its alias files and
    those of makeprofiledb) or of the run's posts to the file of `-logfile`. A run that ends with
    another exit status keeps it, and a closed pipe ends as above (exit status 6). Since version
-   1.50 (line RG-T items W2b and W2e) so do makeblastdb's log (`-logfile`, standard output) and the
+   1.52 (line RG-T items W2b and W2e) so do makeblastdb's log (`-logfile`, standard output) and the
    files of its build that do not open or whose write fails (a volume file, a GI-mask file, the
    metadata file), makembindex's index files and `-stat` file, makeprofiledb's own log and
    standard output, blastdbcmd's `-metadata` where NCBI's run ends with exit status 0 (below), and
@@ -504,7 +504,7 @@ BLAST+.
    and the stream under it (the `-out` file's `ofstream`, or `cout`) are NCBI's, so a failed write gives
    NCBI's lines, file bytes and exit status (6 when the flush of the part of the document that the buffers
    still hold fails, else 0; 300 runs of NCBI 2.17.0 on a full device and under file size limits,
-   `tests/blastdbcmd_metadata_failures.rs`). Since version 1.50 a run that NCBI ends with exit
+   `tests/blastdbcmd_metadata_failures.rs`). Since version 1.52 a run that NCBI ends with exit
    status 0 there ends, after the same lines and file bytes, with `BLAST failed to write output`
    and exit status 6 (RGCUT-1, above), and a closed pipe that NCBI's writes reach ends as above. A
    run whose writes all succeed is identical to NCBI's; so is a closed pipe that NCBI's writes never

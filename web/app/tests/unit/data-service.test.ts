@@ -475,7 +475,7 @@ describe('DataService runs and storage status', () => {
     };
     const { data } = service({ store });
     await data.openToolRun('tool-1');
-    const failure = { name: 'Error', message: '[object Object]' };
+    const failure = { name: 'Error', message: 'an error without a message' };
     expect(await data.toolOutput('tool-1', { id: 1, op: 'open', key: 'file:0', name: 'db.pin' })).toEqual({
       id: 1,
       ok: false,

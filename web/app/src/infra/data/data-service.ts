@@ -930,6 +930,6 @@ function toError(error: unknown): Error {
   try {
     return new Error(String(error));
   } catch {
-    return new Error(Object.prototype.toString.call(error));
+    return new Error('an error without a message');
   }
 }

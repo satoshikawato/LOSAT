@@ -777,9 +777,9 @@ pub(super) fn print_object(
                 if row == pq.block || query.is_sequence_of(block_query) {
                     SeqKey::Query
                 } else if let Some(run) = run_of(query) {
-                    SeqKey::Subject(run as u32)
+                    SeqKey::Subject(u32::try_from(run).expect("a run index of u32 runs"))
                 } else {
-                    SeqKey::Row(row as u32)
+                    SeqKey::Row(u32::try_from(row).expect("a row query index below the Seq-aligns"))
                 }
             })
             .collect();

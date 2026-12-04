@@ -4207,7 +4207,16 @@ pub(crate) fn blastp_section_aborts(
         rows,
         subject_titles,
         &is_query,
-        |group| blastp_section_hsps(num_alignments, group, (&[], None), &is_query, &query_of, false),
+        |group| {
+            blastp_section_hsps(
+                num_alignments,
+                group,
+                (&[], None),
+                &is_query,
+                &query_of,
+                false,
+            )
+        },
     )
 }
 

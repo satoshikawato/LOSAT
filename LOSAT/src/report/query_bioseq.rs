@@ -2036,33 +2036,32 @@ impl EarlierQueries {
     /// The lookup of the database `db` that decides which records a run keeps
     /// ([`database_may_hold`]): its LMDB files with the accession table only
     /// (`SeqidLookup::in_indexed_files`: a version 5 file without it, makeblastdb's default without
-    /// `-parse_seqids`, whose Seq-align ids are `gnl|BL_ORD_ID|n`, holds no local id), `None` where
-    /// its lookup files do not open.
-    pub(crate) fn database_lookup(
-        db: &crate::seqdb::SeqDb,
-    ) -> Option<crate::seqdb::lookup::SeqidLookup<'_>> {
-        db.seqid_lookup()
-            .ok()
-            .map(crate::seqdb::lookup::SeqidLookup::in_indexed_files)
+    /// `-parse_seqids`, whose Seq-align ids are `gnl|BL_ORD_ID|n`, holds no local id), none where
+    /// its lookup files do not open ([`EarlierLookup::new`]).
+    pub(crate) fn database_lookup(db: &crate::seqdb::SeqDb) -> EarlierLookup<'_> {
+        EarlierLookup::new(
+            db.seqid_lookup()
+                .ok()
+                .map(crate::seqdb::lookup::SeqidLookup::in_indexed_files),
+        )
     }
 
     /// Keeps the records `records` of a batch whose records the loop drops (the first of them the
     /// run's input record `first`, their input lengths `lengths`) whose ids (`index_of_shown`'s:
-    /// the ids that `-parse_deflines` read, else the generated local id) the database may hold
-    /// (`may_hold`, one call per id until one may be held).
+    /// the ids that `-parse_deflines` read, else the generated local id) the database of `lookup`
+    /// may hold ([`database_may_hold`], one id after another until one may be held; a generated
+    /// id by its letters, [`database_may_hold_generated`]).
     pub(crate) fn keep_batch(
         &mut self,
         first: usize,
         records: &[crate::record::FastaRecord],
         lengths: &[usize],
-        may_hold: &mut dyn FnMut(&crate::seqid::ParsedSeqId) -> bool,
+        lookup: &EarlierLookup<'_>,
     ) {
         for (at, (record, &length)) in records.iter().zip(lengths).enumerate() {
             let held = match record.believed() {
-                Some(believed) => believed.ids.iter().any(&mut *may_hold),
-                None => crate::blastinput::fasta_reader::believed::generated_ids(&record.local_id)
-                    .iter()
-                    .any(&mut *may_hold),
+                Some(believed) => believed.ids.iter().any(|id| database_may_hold(lookup, id)),
+                None => database_may_hold_generated(lookup, &record.local_id),
             };
             if held {
                 self.numbers.push(first + at);
@@ -2118,31 +2117,77 @@ impl EarlierQueries {
     }
 }
 
-/// Whether the database of `lookup` ([`EarlierQueries::database_lookup`]; `None`: its lookup files
-/// do not open) may hold a sequence that NCBI's scope finds as a query with the Seq-id `id`
-/// ([`EarlierQueries::keep_batch`]). Only a generated id `lcl|Query_N` is looked up
-/// (`relation::generated_number`, any letter case): by itself and by the holders of its key in
-/// upper case (`SeqidLookup::case_folded_oids`), as NCBI's scope finds it in any case; a database
-/// whose files have no accession table holds none. Any other id may be held: BLASTN streams no
-/// records whose ids `-parse_deflines` read (`run.rs`'s `x_reports_streamed`), and a lookup of a
-/// text id by its key can miss a sequence for which NCBI's scope finds the query (a query
-/// `gb||NAME` for a sequence `gb|ACC.1|NAME`, whose version 5 key is its accession; review A2 of
-/// decision XT-X7-2c-3). An
-/// id whose lookup fails (a file that does not open or read) may be held. LOSAT's own lookup:
-/// what it notes of the headers it reads is dropped.
+/// The lookup of a database that decides which records of the batches before a run keeps
+/// ([`EarlierQueries::database_lookup`]), with its answer, asked once for the run, to whether a
+/// lookup of a generated id can find a sequence at all (line RG item X7-2c, round P4b: the
+/// lookups of each dropped query's id cost a run whose database holds none ~9,000 instructions a
+/// query, NCBI nothing).
+pub(crate) struct EarlierLookup<'d> {
+    /// The lookup of the database's ids; `None` where its lookup files do not open.
+    lookup: Option<crate::seqdb::lookup::SeqidLookup<'d>>,
+    /// Whether a lookup of a generated id `lcl|Query_N` may find a sequence of the database
+    /// (`SeqidLookup::may_find_generated_ids`; a failing question: it may, as a failing lookup).
+    generated: bool,
+}
+
+impl<'d> EarlierLookup<'d> {
+    /// The lookup `lookup` (`None`: lookup files that do not open), asked whether a lookup of a
+    /// generated id may find a sequence.
+    pub(crate) fn new(lookup: Option<crate::seqdb::lookup::SeqidLookup<'d>>) -> Self {
+        let generated = lookup
+            .as_ref()
+            .is_none_or(|lookup| lookup.may_find_generated_ids().unwrap_or(true));
+        Self { lookup, generated }
+    }
+}
+
+/// Whether the database of `lookup` ([`EarlierQueries::database_lookup`]) may hold a sequence that
+/// NCBI's scope finds as a query with the Seq-id `id` ([`EarlierQueries::keep_batch`]). Only a
+/// generated id `lcl|Query_N` is looked up (`relation::generated_number`, any letter case): by
+/// itself and by the holders of its key in upper case (`SeqidLookup::case_folded_oids`), as NCBI's
+/// scope finds it in any case, and only where a lookup of a generated id may find a sequence at
+/// all (`EarlierLookup::generated`, a necessary condition of a find: the same records kept); a
+/// database whose files have no accession table holds none. Any other id may be held: BLASTN
+/// streams no records whose ids `-parse_deflines` read (`run.rs`'s `x_reports_streamed`), and a
+/// lookup of a text id by its key can miss a sequence for which NCBI's scope finds the query (a
+/// query `gb||NAME` for a sequence `gb|ACC.1|NAME`, whose version 5 key is its accession; review
+/// A2 of decision XT-X7-2c-3). An id whose lookup fails (a file that does not open or read) may be
+/// held. LOSAT's own lookup: what it notes of the headers it reads is dropped.
 pub(crate) fn database_may_hold(
-    lookup: Option<&crate::seqdb::lookup::SeqidLookup<'_>>,
+    lookup: &EarlierLookup<'_>,
     id: &crate::seqid::ParsedSeqId,
 ) -> bool {
-    let (Some(lookup), Some(_)) = (lookup, crate::seqid::relation::generated_number(id)) else {
+    let (Some(seqids), Some(_)) = (
+        lookup.lookup.as_ref(),
+        crate::seqid::relation::generated_number(id),
+    ) else {
         return true;
     };
-    let held = lookup
+    if !lookup.generated {
+        return false;
+    }
+    let held = seqids
         .seqid_to_oid(id)
-        .and_then(|oid| Ok(oid.is_some() || !lookup.case_folded_oids(id)?.is_empty()))
+        .and_then(|oid| Ok(oid.is_some() || !seqids.case_folded_oids(id)?.is_empty()))
         .unwrap_or(true);
-    let _ = lookup.take_utf8();
+    let _ = seqids.take_utf8();
     held
+}
+
+/// [`database_may_hold`] of the generated local id of a record read without `-parse_deflines`
+/// (`believed::generated_ids` of its letters `local_id`), which makes the id only where the
+/// database may hold a generated id: a run whose database holds none reads no file and makes no
+/// id for each record it drops.
+pub(crate) fn database_may_hold_generated(lookup: &EarlierLookup<'_>, local_id: &str) -> bool {
+    if lookup.lookup.is_none()
+        || crate::seqid::relation::generated_text_number(local_id.as_bytes()).is_none()
+    {
+        return true;
+    }
+    lookup.generated
+        && crate::blastinput::fasta_reader::believed::generated_ids(local_id)
+            .iter()
+            .any(|id| database_may_hold(lookup, id))
 }
 
 /// Whether the scope of a batch's queries finds a query for the reported database sequence

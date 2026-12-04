@@ -579,6 +579,146 @@ fn synthetic_index_with_other_page_sizes() {
     }
 }
 
+/// The prefixes asked of `may_find_term_starting_with`: every prefix of every seventh key of
+/// `keys`, the key in upper case and with its last byte changed, short strings of the keys'
+/// letters and of others, and a few fixed ones.
+fn prefixes_of(keys: &[Vec<u8>], rng: &mut Rng) -> Vec<Vec<u8>> {
+    let mut prefixes: Vec<Vec<u8>> = Vec::new();
+    for key in keys.iter().step_by(7) {
+        prefixes.extend((1..=key.len()).map(|len| key[..len].to_vec()));
+        prefixes.push(key.to_ascii_uppercase());
+        let mut changed = key.clone();
+        let last = changed.len() - 1;
+        changed[last] = changed[last].wrapping_add(1);
+        prefixes.push(changed);
+    }
+    for _ in 0..300 {
+        let len = 1 + rng.below(4);
+        prefixes.push(
+            (0..len)
+                .map(|_| b"abcdef012_|gxzAB"[rng.below(16)])
+                .collect(),
+        );
+    }
+    for fixed in [
+        &b"query_"[..],
+        b"lcl|query_",
+        b"dup_",
+        b"DUP_K",
+        b"dup_acc.",
+        b"long_common_prefix_long",
+        b"zz",
+        b"0",
+        b"_",
+    ] {
+        prefixes.push(fixed.to_vec());
+    }
+    prefixes
+}
+
+/// Whether a key of `keys` starts with `prefix`, ignoring ASCII case.
+fn starts_in_any_case(keys: &[Vec<u8>], prefix: &[u8]) -> bool {
+    keys.iter()
+        .any(|key| key.len() >= prefix.len() && key[..prefix.len()].eq_ignore_ascii_case(prefix))
+}
+
+/// `may_find_term_starting_with` (line RG item X7-2c, round P4b): on sorted keys of every page
+/// size, whether a key starts with the prefix in any ASCII case; on keys in any order (shuffled
+/// here), where it says no, `x_StringSearch` of every term that starts with the prefix (every
+/// such key, the prefix and the prefix with a number after it) finds no line.
+#[test]
+fn may_find_term_starting_with_mirrors_the_search() {
+    let dir = TempDir::unique("isam-prefix");
+    let mut rng = Rng(0x0005_eed0_f4b0_0001);
+    let records = synthetic_records(&mut rng, 600);
+    let keys = distinct_keys(&records);
+    let prefixes = prefixes_of(&keys, &mut rng);
+    let (mut found, mut none) = (0, 0);
+    for page_size in [2usize, 3, 7, 64, 1000] {
+        let isam = build_isam(&dir, &format!("s{page_size}"), &records, page_size);
+        for prefix in &prefixes {
+            let want = starts_in_any_case(&keys, prefix);
+            let got = isam.may_find_term_starting_with(prefix).unwrap();
+            assert_eq!(
+                got,
+                want,
+                "{page_size} {:?}",
+                String::from_utf8_lossy(prefix)
+            );
+            if want {
+                found += 1;
+            } else {
+                none += 1;
+            }
+        }
+    }
+    assert!(found > 1000 && none > 500, "{found} {none}");
+
+    let mut shuffled = records.clone();
+    for at in (1..shuffled.len()).rev() {
+        shuffled.swap(at, rng.below(at + 1));
+    }
+    let mut refused = 0;
+    for page_size in [2usize, 7, 64] {
+        let isam = build_isam(&dir, &format!("u{page_size}"), &shuffled, page_size);
+        for prefix in &prefixes {
+            if isam.may_find_term_starting_with(prefix).unwrap() {
+                continue;
+            }
+            refused += 1;
+            let mut terms: Vec<Vec<u8>> = keys
+                .iter()
+                .filter(|key| starts_in_any_case(std::slice::from_ref(key), prefix))
+                .cloned()
+                .collect();
+            terms.push(prefix.clone());
+            terms.push([prefix.as_slice(), b"17"].concat());
+            for term in terms {
+                assert!(
+                    isam.string_search(&term).unwrap().is_empty(),
+                    "{page_size} {:?} {:?}",
+                    String::from_utf8_lossy(prefix),
+                    String::from_utf8_lossy(&term)
+                );
+            }
+        }
+    }
+    assert!(refused > 300, "{refused}");
+}
+
+/// The terms of a version 4 lookup of a generated id `Query_N` in any case after its letters in
+/// lower case (`string_to_oids`, `SeqidLookup::case_folded_oids`' `lcl|query_n`): the FASTA label
+/// of the raw-text parse of `query_n`, and of `lcl|query_n`, is `lcl|query_n`, a local id, for
+/// every number of 1 to 20 digits, so each term starts with `query_` or `lcl|query_`, the prefixes
+/// that `SeqidLookup::may_find_generated_ids` asks of a volume's ISAM.
+#[test]
+fn raw_text_parse_of_a_generated_id_is_its_local_id() {
+    for digits in 1..=20usize {
+        for (first, rest) in [(b'1', b'0'), (b'9', b'9'), (b'4', b'7')] {
+            let mut lower = b"query_".to_vec();
+            lower.push(first);
+            lower.extend(std::iter::repeat_n(rest, digits - 1));
+            for raw in [lower.clone(), [b"lcl|".as_slice(), &lower].concat()] {
+                let id = seq_id_from_text(
+                    &raw,
+                    parse_flags::RAW_TEXT | parse_flags::ANY_LOCAL,
+                    &mut |_: SeqIdWarning| {},
+                )
+                .unwrap();
+                assert_eq!(
+                    id,
+                    ParsedSeqId::Local(ObjectId::Str(lower.clone())),
+                    "{}",
+                    String::from_utf8_lossy(&raw)
+                );
+                let mut fasta = Vec::new();
+                label::fasta(&id, &mut fasta);
+                assert_eq!(fasta, [b"lcl|".as_slice(), &lower].concat());
+            }
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // StringToOids: the user's id to the OIDs, against NCBI's blastdbcmd.
 

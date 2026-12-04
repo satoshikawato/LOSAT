@@ -8971,7 +8971,7 @@ fn run_in_pool(
     // `xml_scope` (`query_bioseq::EarlierQueries`, line RG item X7-2c, decision XT-X7-2c-3), and
     // the lookup of the database that decides it (its files with the accession table,
     // `EarlierQueries::database_lookup`), opened at the end of the run's first batch that another
-    // follows.
+    // follows and asked there once whether it may hold a generated id (`EarlierLookup`).
     let mut earlier = crate::report::query_bioseq::EarlierQueries::default();
     let earlier_lookup = std::cell::OnceCell::new();
     // A batch is read from the input records (`input_start..input_end`); its searched
@@ -10090,7 +10090,8 @@ fn run_in_pool(
         // Where outfmt 5 reads the records batch by batch against a database (`keeps_xml_scope`),
         // the records of a batch that another follows whose ids the database may hold, for the
         // later batches' reports of a sequence that the scope finds as one of them
-        // (`query_bioseq::EarlierQueries`; one lookup per id, none in a run of one batch).
+        // (`query_bioseq::EarlierQueries`; a lookup per id only where the database may hold a
+        // generated id, asked once for the run; none in a run of one batch).
         if let (true, SubjectSource::Database(database), false) = (keeps_xml_scope, source, last) {
             let lookup = earlier_lookup.get_or_init(|| {
                 crate::report::query_bioseq::EarlierQueries::database_lookup(&database.db)
@@ -10099,7 +10100,7 @@ fn run_in_pool(
                 input_start,
                 batch_records.input(),
                 &batch_input_lengths,
-                &mut |id| crate::report::query_bioseq::database_may_hold(lookup.as_ref(), id),
+                lookup,
             );
         }
         // EXPERIMENT (LOSAT_X_QSTREAM, LOSAT_X_BNQPACK): the batch's records are kept for a later

@@ -398,7 +398,7 @@ scope	LOSAT/src/algorithm/blastn/blast_engine/database.rs	lookup	20	14	#1851 sco
 scope	LOSAT/src/algorithm/blastn/blast_engine/database.rs	scope_walk	2	2	
 scope	LOSAT/src/algorithm/blastn/blast_engine/report_write.rs	lookup	4	3	feature/rg-kb7d: repeated query id lookup in QueryScopes/QueryScopesFrom (NCBI c++/src/algo/blast/api/blast_setup_cxx.cpp:629-652)
 scope	LOSAT/src/algorithm/blastn/blast_engine/report_write.rs	query_refusal	1	1	
-scope	LOSAT/src/algorithm/blastn/blast_engine/run.rs	lookup	29	21	#1851 scope step 0: pass FoundFrom to batch prefetch and row taxdb checks (c++/src/objmgr/scope_impl.cpp:3288-3297); #1870 repeated query id lookup and pre-applied run_batches views check in QueryScopes/QueryScopesFrom (NCBI c++/src/algo/blast/api/blast_setup_cxx.cpp:629-652)
+scope	LOSAT/src/algorithm/blastn/blast_engine/run.rs	lookup	28	21	#1851 scope step 0: pass FoundFrom to batch prefetch and row taxdb checks (c++/src/objmgr/scope_impl.cpp:3288-3297); #1870 repeated query id lookup and pre-applied run_batches views check in QueryScopes/QueryScopesFrom (NCBI c++/src/algo/blast/api/blast_setup_cxx.cpp:629-652)
 scope	LOSAT/src/algorithm/blastn/blast_engine/run.rs	query_index_new	3	3	
 scope	LOSAT/src/algorithm/blastn/blast_engine/run.rs	query_refusal	1	1	
 scope	LOSAT/src/algorithm/blastn/blast_engine/run.rs	scope_walk	1	1	

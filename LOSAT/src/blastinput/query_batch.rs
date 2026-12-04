@@ -1033,6 +1033,21 @@ impl<'a> BatchQueries<'a> {
         }
     }
 
+    /// These queries with the records of the scope's numbers (`GeneratedQueries::with_records`;
+    /// `Shown` unchanged: its holders' records come from the caller's `SeenRun::record`).
+    pub(crate) fn with_records(
+        self,
+        records: &'a dyn Fn(usize) -> Option<crate::report::query_bioseq::QueryRecordRef<'a>>,
+        protein: bool,
+    ) -> Self {
+        match self {
+            BatchQueries::Generated(generated) => {
+                BatchQueries::Generated(generated.with_records(records, protein))
+            }
+            shown => shown,
+        }
+    }
+
     /// The result `checked` of the check of the batch's reported sequences against these queries
     /// (`report::query_bioseq::check`), as its caller gives it. A refusal of a sequence found by a
     /// generated id is held (`Ok(Some)`): the caller gives it after the batch's prefetch, whose
@@ -1073,8 +1088,17 @@ pub(crate) struct GeneratedQueries<'a> {
     /// that `BatchQueries`, which holds this or a reference, stays small.
     scope: std::cell::OnceCell<Box<crate::seqid::relation::QueryIndex>>,
     later: Option<std::ops::Range<usize>>,
+    /// The records of `make`'s scope by its numbers, and whether they are proteins, where the
+    /// caller writes a found query's Bioseq (`with_records`, line RG item X7-2b).
+    records: Option<FoundRecords<'a>>,
     prefetch_end: usize,
 }
+
+/// `GeneratedQueries::with_records`: the record of each number of the batch's scope.
+type FoundRecords<'a> = (
+    &'a dyn Fn(usize) -> Option<crate::report::query_bioseq::QueryRecordRef<'a>>,
+    bool,
+);
 
 impl<'a> GeneratedQueries<'a> {
     pub(crate) fn new(
@@ -1086,7 +1110,35 @@ impl<'a> GeneratedQueries<'a> {
             make,
             scope: std::cell::OnceCell::new(),
             later,
+            records: None,
             prefetch_end,
+        }
+    }
+
+    /// These queries with `records(item)`, the record of each number `item` of `make`'s scope (a
+    /// protein where `protein`): the found query's Bioseq is then noted with each sequence that
+    /// the scope finds (`report::query_bioseq::note_generated_find`), whose reports write it.
+    pub(crate) fn with_records(
+        self,
+        records: &'a dyn Fn(usize) -> Option<crate::report::query_bioseq::QueryRecordRef<'a>>,
+        protein: bool,
+    ) -> Self {
+        Self {
+            records: Some((records, protein)),
+            ..self
+        }
+    }
+
+    /// The record of the query that the scope finds as `found` (`found`) and whether it is a
+    /// protein, where the caller gave the records (`with_records`).
+    pub(crate) fn found_record(
+        &self,
+        found: crate::seqid::relation::Found,
+    ) -> Option<(crate::report::query_bioseq::QueryRecordRef<'a>, bool)> {
+        let (records, protein) = self.records?;
+        match found {
+            crate::seqid::relation::Found::Query { item, .. } => Some((records(item)?, protein)),
+            _ => None,
         }
     }
 
@@ -1097,18 +1149,24 @@ impl<'a> GeneratedQueries<'a> {
             .get_or_init(|| Box::new((self.make)().with_later(self.later.clone())))
     }
 
-    /// Whether the scope finds a query for the reported database sequence `subject` by its
-    /// Seq-align id (`QueryIndex::found`; a generated id is local, and a local id has no weak
-    /// keys).
-    pub(crate) fn finds(&self, subject: &crate::report::db_subject::ParsedSubject) -> bool {
-        subject.alignment_id_is_local() && self.scope().found(subject.reported_keys()).is_some()
+    /// The query or queries that the scope finds for the reported database sequence `subject` by
+    /// its Seq-align id (`QueryIndex::found`; a generated id is local, and a local id has no weak
+    /// keys): the one lookup of the scope for it (`found_record` reads the answer).
+    pub(crate) fn found(
+        &self,
+        subject: &crate::report::db_subject::ParsedSubject,
+    ) -> Option<crate::seqid::relation::Found> {
+        if !subject.alignment_id_is_local() {
+            return None;
+        }
+        self.scope().found(subject.reported_keys())
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395, 458-460
     // (the reader adds a batch's records to the scope as it reads them, before the batch's
     // search and prefetch)
     /// Whether NCBI's scope at the batch's prefetch holds the query that the scope finds for
-    /// `subject` (`finds`): a query of the batch or, in outfmt 5, of a batch before it, not a later
+    /// `subject` (`found`): a query of the batch or, in outfmt 5, of a batch before it, not a later
     /// batch's, which NCBI's reader has not read yet, so that its prefetch looks the sequence up
     /// and loads it (probe `x72a2/p1` of line RG item X7-2a-2, 2026-12-01: NCBI stops at its
     /// lookup, `db.ldo.bn.later.5`; review 2 of X7-2a-1, N1). Only such a find is noted for the
@@ -1123,7 +1181,7 @@ impl<'a> GeneratedQueries<'a> {
             .is_none_or(|number| number <= self.prefetch_end)
     }
 
-    /// Whether the query that the scope finds for `subject` (`finds`) has the Seq-align id's local
+    /// Whether the query that the scope finds for `subject` (`found`) has the Seq-align id's local
     /// string byte for byte (`QueryIndex::spells`; a later batch's query of outfmt 5 is
     /// `Query_N`): the reports that show the found query's id show the sequence's own there.
     pub(crate) fn spells(&self, subject: &crate::report::db_subject::ParsedSubject) -> bool {

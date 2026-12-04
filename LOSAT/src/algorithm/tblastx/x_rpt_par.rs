@@ -149,7 +149,16 @@ pub(crate) fn write_tabular<W: crate::report::ostream::ReportWrite>(
                         warnings.subject_read(q_idx, hsp.hit.s_idx, &mut *writer)?;
                     }
                 }
-                report::write_tabular_row(writer, hsp, query_ids, subject_ids, &config)?;
+                report::write_tabular_row(
+                    writer,
+                    hsp,
+                    query_ids,
+                    crate::algorithm::common::tabular::printed_id(
+                        subject_ids,
+                        hsp.hit.s_idx as usize,
+                    ),
+                    &config,
+                )?;
             }
             // `~CBlastTabularInfo` of the query's report flushes the stream.
             writer.ncbi_flush()?;
@@ -197,7 +206,13 @@ fn format_chunk(
 ) -> io::Result<CutBuffer> {
     let mut buffer = CutBuffer::of_writes(rows.len() * 96);
     for hsp in rows {
-        report::write_tabular_row(&mut buffer, hsp, query_ids, subject_ids, config)?;
+        report::write_tabular_row(
+            &mut buffer,
+            hsp,
+            query_ids,
+            crate::algorithm::common::tabular::printed_id(subject_ids, hsp.hit.s_idx as usize),
+            config,
+        )?;
     }
     Ok(buffer)
 }

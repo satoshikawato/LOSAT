@@ -592,6 +592,115 @@ fn db_extent_holds_a_total_of_2_to_the_32_letters_or_more() {
     }
 }
 
+/// A PSSM search of the three-letter query `MKV` whose Bioseq letters are `letters`
+/// (`PsiSearch::bioseq_letters`): a later round's search as `PsiSearch::from_engine` makes it,
+/// which stands for an `-in_pssm` query's too (`written_finds` reads the letters' source only).
+fn psi_search_with(
+    letters: Option<crate::algorithm::pssm_search::BioseqLetters>,
+) -> std::sync::Arc<crate::algorithm::pssm_search::PsiSearch> {
+    let blk = crate::core::psi::KarlinBlk {
+        lambda: 0.3,
+        k: 0.1,
+        h: 0.4,
+    };
+    let pssm = crate::core::psi::PsiPssm {
+        scores: vec![[0; crate::core::blast_util::BLASTAA_SIZE]; 3],
+        gapped: blk,
+        ungapped: blk,
+        diagnostics: crate::core::psi::PsiDiagnostics::default(),
+    };
+    let mut search = crate::algorithm::pssm_search::PsiSearch::from_engine(
+        &pssm,
+        FastaRecord::new("Query_1", b"q", b"MKV"),
+        Vec::new(),
+    );
+    search.bioseq_letters = letters;
+    std::sync::Arc::new(search)
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:293-381
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:296-310
+// The finds of a reported sequence as a query that each program's reports may write
+// (`BlastpReport::written_finds`, line RG item X7-2b review 2 B1, decision XT-X7-2b-20): only
+// psiblast's `-phi_pattern` writes non-letter-reading tables only (`WithoutRows`, item PS8b) and
+// an `-in_pssm` query of lower-case iupacaa letters refuses them all; deltablast's `-query_loc`
+// record letters (its NCBI rows db.x7.dl.ql.*) write them as deltablast's other queries do.
+#[test]
+fn written_finds_follow_each_programs_rule() {
+    use crate::algorithm::pssm_search::BioseqLetters;
+    use crate::report::query_bioseq::WrittenFinds;
+    let letters: std::sync::Arc<[u8]> = std::sync::Arc::from(&b"mKV"[..]);
+    let base = make_blastp_args().resolve().expect("resolved blastp args");
+    let case = |app: BlastpApp, psi: Option<Option<BioseqLetters>>, phi: bool| -> WrittenFinds {
+        let mut args = base.clone();
+        args.app = app;
+        args.psi_search = psi.map(psi_search_with);
+        args.phi = phi.then(|| {
+            std::sync::Arc::new(Err(crate::algorithm::phi_search::pattern::PhiError::Ncbi(
+                String::new(),
+            )))
+        });
+        BlastpReport::written_finds(&args)
+    };
+    let lower = || Some(BioseqLetters::LowerCasePssm(letters.clone()));
+    let ranged = || Some(BioseqLetters::QueryLocRecord(letters.clone()));
+    for (name, app, psi, phi, expected) in [
+        ("blastp", BlastpApp::Blastp, None, false, WrittenFinds::All),
+        // psiblast's FASTA query in round 1 (or its one round).
+        (
+            "psiblast",
+            BlastpApp::Psiblast,
+            None,
+            false,
+            WrittenFinds::All,
+        ),
+        (
+            "psiblast -in_pssm of capitals, or a later round's PSSM",
+            BlastpApp::Psiblast,
+            Some(None),
+            false,
+            WrittenFinds::GeneratedOnly,
+        ),
+        (
+            "psiblast -in_pssm lower case",
+            BlastpApp::Psiblast,
+            Some(lower()),
+            false,
+            WrittenFinds::Refused,
+        ),
+        (
+            "psiblast -phi_pattern",
+            BlastpApp::Psiblast,
+            None,
+            true,
+            WrittenFinds::WithoutRows,
+        ),
+        (
+            "deltablast",
+            BlastpApp::Deltablast,
+            Some(None),
+            false,
+            WrittenFinds::All,
+        ),
+        (
+            "deltablast -query_loc",
+            BlastpApp::Deltablast,
+            Some(ranged()),
+            false,
+            WrittenFinds::All,
+        ),
+        (
+            "rpsblast",
+            BlastpApp::Rpsblast,
+            None,
+            false,
+            WrittenFinds::GeneratedOnly,
+        ),
+    ] {
+        assert_eq!(case(app, psi, phi), expected, "{name}");
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_lookup.c:87-129
 fn make_poly_a_query_frame() -> QueryFrame {
     QueryFrame {
@@ -3490,7 +3599,7 @@ fn the_recount_counts_an_uncounted_hsp_and_keeps_its_engine_counts_of_0() {
     });
     let mut hit_lists = vec![Some(hit_list)];
     let mut engine_counts = super::super::seqalign::EngineCounts::of_call(false);
-    recount_shown_identities::<false>(
+    recount_shown_identities::<false, false>(
         &mut hit_lists,
         ShownQueries {
             records: &queries,
@@ -3567,7 +3676,7 @@ fn the_holders_recount_reads_the_query_letters_of_its_interval() {
     });
     let mut hit_lists = vec![Some(hit_list)];
     let mut engine_counts = super::super::seqalign::EngineCounts::of_call(false);
-    recount_shown_identities::<false>(
+    recount_shown_identities::<false, true>(
         &mut hit_lists,
         ShownQueries {
             records: &queries,

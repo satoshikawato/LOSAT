@@ -949,8 +949,10 @@ BLAST+.
    of a failed write, `cli::NativeError::write_failure`). A run that ends with an error of its
    own keeps that error. Since version 1.48 the same holds for the ASCII PSSM file of psiblast
    and deltablast (`-out_ascii_pssm`, of one round and of every round): NCBI writes it through
-   an `ofstream` that it never checks (frozen row `dashm.psiblast.asciifull.f20`, NCBI exit code
-   0 with the file on `/dev/full`), LOSAT writes the same bytes at the same points, goes on
+   an `ofstream` that it never checks (NCBI 2.17.0 ends with exit code 0 with the file on
+   `/dev/full`: frozen row `dashm.psiblast.asciifull.f20` of `f1c2_cases.tsv` up to version 1.47,
+   whose form is now an arm of the test `an_unwritable_pssm_file_of_in_pssm_stops_before_round_1`),
+   LOSAT writes the same bytes at the same points, goes on
    with the rounds and the other files, and ends the run, after its reports, with `BLAST failed
    to write output`, exit code 6, for a file that cannot be opened or written; a stop error of
    the run comes first (line RG-T item W2d). A run whose writes all succeed is identical to

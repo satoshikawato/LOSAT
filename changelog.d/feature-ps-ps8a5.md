@@ -1,6 +1,8 @@
-- blastp, psiblast and deltablast hold less memory where the compositional adjustment masks
-  low-complexity regions of a long subject: the previous subject range of an alignment window is
-  released before the next one is read, as NCBI BLAST+ does, so two copies of the window are no
-  longer held together while the next one is masked; and the masking results kept for later
-  queries now hold the masked intervals instead of a copy of the subject's letters (one byte per
-  letter of every masked range less, and no copy when a result is stored). Outputs do not change.
+- `blastp`, `psiblast` and `deltablast` use less memory where the compositional adjustment masks
+  low-complexity regions of long subjects, with the same output. Against a database with three
+  long proteins (12, 7.5 and 5 million residues), with one thread, `blastp` and `psiblast` peak at
+  132 MiB instead of 153 (NCBI BLAST+ 2.17.0: 150-151), or at 128 MiB instead of 139 with another
+  query (NCBI: 150-151); with 8 threads at 139-144 MiB instead of 150-164 (NCBI: 256-258). The
+  previous subject range of an alignment window is released before the next one is read, as
+  NCBI BLAST+ does, and the masking results kept for later queries hold the masked intervals
+  instead of a copy of the subject's letters.

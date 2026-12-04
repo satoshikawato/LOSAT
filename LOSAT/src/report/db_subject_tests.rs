@@ -7759,3 +7759,61 @@ fn reports_without_a_prefetch_refuse_a_weak_family_against_the_runs_earlier_batc
     assert!(records_find_each_other(&records));
     assert!(!records_find_each_other(&[Some(&emb_y), None]));
 }
+
+// Line DBID item s7wk-dl (probes `blastdb-ids-20261021/R/ad71/s7dl/probe/`): deltablast's round 1
+// of a `-subject` set has one result for each query and subject, each a call of LOSAT's with its
+// one subject in the run's indices, whose batch prefetches or reads one by one as the whole query
+// batch does. Where it reads one by one, the reports read the results in order: a record new to
+// the run finds one read by an earlier result weakly (dlnc0: qxrr's `gb||LOCUSZ` after qry's
+// `emb||LOCUSZ`; dlp1: `pir|ABCD|` after `pir||ABCD`), never one read by a later result (dlp2:
+// `pir||ABCD` does not find `pir|ABCD|`, read before it, and NCBI shows each record).
+#[test]
+fn deltablast_results_read_one_by_one_find_the_records_of_earlier_results_weakly() {
+    // Each result's call in order: whether it reads one by one and its one subject with hits.
+    let results =
+        |records: &[Option<&crate::blastinput::fasta_reader::believed::BelievedIds>],
+         calls: &[(bool, Option<usize>)]| {
+            let mut earlier = RecordHits::default();
+            for &(one_by_one, subject) in calls {
+                refuse_weak_batches(
+                    records,
+                    RecordLookups::PrefetchOff,
+                    &earlier,
+                    [(one_by_one, subject)],
+                    "deltablast",
+                )?;
+                earlier.add(subject);
+            }
+            anyhow::Ok(())
+        };
+    // s_u3r.fa: emb||LOCUSZ, gb||LOCUSZ, lcl|rnd; qry hits emb and rnd, qxrr gb and rnd.
+    let emb_z = believed(vec![name_alone(ParsedSeqId::Embl, "LOCUSZ")]);
+    let gb_z = believed(vec![name_alone(ParsedSeqId::Genbank, "LOCUSZ")]);
+    let records = [Some(&emb_z), Some(&gb_z), None];
+    let batch = |one_by_one: bool| {
+        [
+            (one_by_one, Some(0)),
+            (one_by_one, None),
+            (one_by_one, Some(2)),
+            (one_by_one, None),
+            (one_by_one, Some(1)),
+            (one_by_one, Some(2)),
+        ]
+    };
+    // dlnc0, dlcut, dlL4 (5 Seq-aligns over a limit of 4): refused; dlL5, dlcutd: NCBI's bytes.
+    let error = results(&records, &batch(true)).unwrap_err().to_string();
+    assert!(
+        error.contains("emb||LOCUSZ") && error.contains("gb||LOCUSZ"),
+        "{error}"
+    );
+    assert!(results(&records, &batch(false)).is_ok());
+    // One query (q_one.fa = qry) against two records that find each other one way only.
+    let pir_name = believed(vec![name_alone(ParsedSeqId::Pir, "ABCD")]);
+    let pir_accession = believed(vec![ParsedSeqId::Pir(crate::seqid::model::TextseqId {
+        accession: Some(b"ABCD".to_vec()),
+        ..Default::default()
+    })]);
+    let both = [(true, Some(0)), (true, Some(1))];
+    assert!(results(&[Some(&pir_name), Some(&pir_accession)], &both).is_err());
+    assert!(results(&[Some(&pir_accession), Some(&pir_name)], &both).is_ok());
+}

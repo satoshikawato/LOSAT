@@ -860,12 +860,13 @@ pub(super) fn prefetch_reported_subjects(
     // counts (`shared::prefetch_off`; as `batch_prefetch` counts them): one for each HSP of its
     // results, one for each subject of an `-ungapped` search (`blastp_seq_aligns`); psiblast's
     // and rpsblast's before the cut (`psiblast_hits_found`, their searches gapped).
+    // A call of deltablast's round 1 counts its whole batch's (`BlastpReports::batch_seq_aligns`).
     let gapped = !args.ungapped;
     let batch_seq_aligns = |span: std::ops::Range<usize>| -> usize {
-        match psiblast_hits_found.as_ref() {
+        reports.batch_seq_aligns(|| match psiblast_hits_found.as_ref() {
             Some(found) => found[span].iter().sum(),
             None => blastp_seq_aligns(&hit_lists[span], gapped),
-        }
+        })
     };
     // Outfmt 5 first: whether NCBI's XML stream cuts a query's report before its hits
     // (`shared::XmlCuts`), the one answer for the run's record of the batches' loads (`loaded`:
@@ -2520,20 +2521,29 @@ pub(super) struct ReportValues<'a> {
 /// (`db_subject::refuse_weak_batches`). Probes of line DBID item s7wk-pscut
 /// (`blastdb-ids-20261021/R/ad70/pscut/i1/probe/`): pscut, pscutx (the prefetch loads a record
 /// beyond the cut, which a later batch that reads one by one finds), psi2off (the PSSM of such a
-/// batch reads one), psw2 (the PSSM takes a weakly found record's letters). Empty where the
-/// subjects are no `-subject` records with parsed ids.
+/// batch reads one), psw2 (the PSSM takes a weakly found record's letters). The subject indices
+/// are the run's: a call of deltablast's round 1 of a later subject, whose subject set is that one
+/// record, numbers it from its run index (`first_subject`, `DeltaResult::first_subject`). Empty
+/// where the subjects are no `-subject` records with parsed ids.
 #[derive(Debug, Default)]
-pub(super) struct RecordReads(Vec<Vec<usize>>);
+pub(super) struct RecordReads {
+    /// Each query's records, by the call's subject indices.
+    reads: Vec<Vec<usize>>,
+    /// The run's index of the call's subject 0.
+    first_subject: usize,
+}
 
 impl RecordReads {
     /// The records that the prefetch of each query's batch loads, of `hit_lists` before the
-    /// formatter's cut; none yet for a query whose batch reads one by one (`one_by_one`).
+    /// formatter's cut; none yet for a query whose batch reads one by one (`one_by_one`). The
+    /// call's subject 0 is the run's `first_subject`.
     pub(super) fn prefetched(
         hit_lists: &[Option<BlastpHitList>],
         one_by_one: impl Fn(usize) -> bool,
+        first_subject: usize,
     ) -> Self {
-        RecordReads(
-            (0..hit_lists.len())
+        RecordReads {
+            reads: (0..hit_lists.len())
                 .map(|query| {
                     if one_by_one(query) {
                         Vec::new()
@@ -2545,7 +2555,8 @@ impl RecordReads {
                     }
                 })
                 .collect(),
-        )
+            first_subject,
+        }
     }
 
     /// Adds the reads of a PSSM made from `hit_lists` (as the PSSM takes them) for each query whose
@@ -2556,7 +2567,7 @@ impl RecordReads {
         one_by_one: impl Fn(usize) -> bool,
         inclusion_ethresh: f64,
     ) {
-        for (query, reads) in self.0.iter_mut().enumerate() {
+        for (query, reads) in self.reads.iter_mut().enumerate() {
             let Some(hit_list) = hit_lists[query].as_ref().filter(|_| one_by_one(query)) else {
                 continue;
             };
@@ -2573,7 +2584,7 @@ impl RecordReads {
 
     /// Adds the records that the reports show, of `hit_lists` after the formatter's cut, last.
     pub(super) fn add_shown(&mut self, hit_lists: &[Option<BlastpHitList>]) {
-        for (query, reads) in self.0.iter_mut().enumerate() {
+        for (query, reads) in self.reads.iter_mut().enumerate() {
             reads.extend(database::ListedTitles::reported_ranks(
                 std::slice::from_ref(&hit_lists[query]),
             ));
@@ -2582,9 +2593,15 @@ impl RecordReads {
         }
     }
 
-    /// The records of the queries `queries` (a query batch, or all of the call's).
+    /// The records of the queries `queries` (a query batch, or all of the call's), by the run's
+    /// subject indices.
     pub(super) fn of(&self, queries: Range<usize>) -> impl Iterator<Item = usize> + '_ {
-        self.0.get(queries).into_iter().flatten().flatten().copied()
+        self.reads
+            .get(queries)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|&subject| self.first_subject + subject)
     }
 }
 
@@ -2753,12 +2770,16 @@ pub(super) fn report_values<'a>(
         0,
         &batch_ranges,
         (
+            // A call of deltablast's round 1 counts its whole batch's
+            // (`BlastpReports::batch_seq_aligns`).
             |span: Range<usize>| {
-                blastp_seq_aligns(&hit_lists[span.clone()], !args.ungapped)
-                    + setup
-                        .unlisted
-                        .get(span)
-                        .map_or(0, |counts| counts.iter().sum())
+                setup.reports.batch_seq_aligns(|| {
+                    blastp_seq_aligns(&hit_lists[span.clone()], !args.ungapped)
+                        + setup
+                            .unlisted
+                            .get(span)
+                            .map_or(0, |counts| counts.iter().sum())
+                })
             },
             // The prefetch reads the subjects of the batch's results before the cut, as the
             // count.
@@ -2776,7 +2797,14 @@ pub(super) fn report_values<'a>(
     // their ids (`prefetch_call`'s `records_parsed`; none otherwise): first those that a batch's
     // prefetch loads, before the formatter's cut (`RecordReads`).
     let mut record_reads = if args.parse_deflines && listed_titles.is_none() {
-        RecordReads::prefetched(hit_lists, |query| batch_prefetch.loads_one_by_one(query))
+        RecordReads::prefetched(
+            hit_lists,
+            |query| batch_prefetch.loads_one_by_one(query),
+            setup
+                .reports
+                .delta_result
+                .map_or(0, |result| result.first_subject),
+        )
     } else {
         RecordReads::default()
     };

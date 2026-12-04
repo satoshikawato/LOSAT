@@ -7422,6 +7422,7 @@ fn search(
             x_plan_blocks: true,
             domain_results: None,
             record_hits: Some(&record_hits),
+            delta_result: None,
         };
         run_resolved_in_pool(
             args,
@@ -7841,6 +7842,7 @@ fn search(
                                 x_plan_blocks: false,
                                 domain_results: None,
                                 record_hits: Some(&record_hits),
+                                delta_result: None,
                             },
                             x_block,
                         )
@@ -9665,6 +9667,7 @@ fn reports_then_batch_error(
         x_plan_blocks: false,
         domain_results: None,
         record_hits: reports.record_hits,
+        delta_result: None,
     };
     if let Err(error) = run_resolved_in_pool(
         args.clone(),
@@ -9717,6 +9720,28 @@ pub(super) struct ScopeRecords<'a> {
 struct DomainResults<'a> {
     lists: &'a [Option<BlastpHitList>],
     gapped_k: Option<&'a [f64]>,
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:150-166
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-365
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
+/// A call of deltablast's round 1 (`psi_round::search_delta_batch`) as one result of its query
+/// batch (`BlastpReports::delta_result`): `CDeltaBlast::Run` gathers the results of every query of
+/// the batch (one for each subject of a `-subject` set), and the application prefetches them as
+/// one batch, whose count of Seq-aligns is that of all of them (`s_PreFetchSeqs`), so every call
+/// of the batch prefetches, or reads its subjects one by one, together; those reads follow the
+/// results' order, each a lookup of NCBI's scope (`db_subject::refuse_weak_batches`).
+#[derive(Clone, Copy)]
+struct DeltaResult<'a> {
+    /// The Seq-aligns of all results of the batch (`blastp_seq_aligns`, before the cut), the
+    /// count of each of its calls' prefetch (`report_prep::report_values`).
+    batch_seq_aligns: usize,
+    /// The run's `-subject` records, by the run's subject indices, in which NCBI's scope holds
+    /// them from result to result (`BlastpReports::record_hits`); empty for a database.
+    run_subjects: &'a [FastaRecord],
+    /// The run's index of the call's subject 0: the subject of a later result's call, whose
+    /// subject set is that one record (`psi_round::subject_results`); 0 for the first.
+    first_subject: usize,
 }
 
 /// What the reports of the searched batches need besides the search: the reader's
@@ -9797,6 +9822,9 @@ struct BlastpReports<'a> {
     /// one, a block of the block search, psiblast's and deltablast's rounds); `None`: the call's
     /// own (a call of the preliminary stage only, which reports nothing).
     record_hits: Option<&'a std::sync::Mutex<crate::report::db_subject::RecordHits>>,
+    /// The prefetch of a call of deltablast's round 1 (`DeltaResult`): its batch's count and its
+    /// subjects among the run's; `None` for every other call, whose batches are its own.
+    delta_result: Option<DeltaResult<'a>>,
 }
 
 impl<'a> BlastpReports<'a> {
@@ -9822,7 +9850,16 @@ impl<'a> BlastpReports<'a> {
             x_plan_blocks: false,
             domain_results: None,
             record_hits: None,
+            delta_result: None,
         }
+    }
+
+    /// The Seq-aligns that NCBI's prefetch counts for a batch of the call whose own count is
+    /// `own` (`report_prep::report_values`): those of deltablast's whole batch for a call of its
+    /// round 1 (`DeltaResult::batch_seq_aligns`), else the batch's own.
+    fn batch_seq_aligns(&self, own: impl FnOnce() -> usize) -> usize {
+        self.delta_result
+            .map_or_else(own, |result| result.batch_seq_aligns)
     }
 }
 
@@ -12272,9 +12309,14 @@ fn prefetch_call<'a>(
     // its PSSM. A refusal comes before any
     // byte of the call, in a run of one call the whole run's: the block search, whose later
     // blocks would refuse after the bytes of the earlier ones, does not run with such records
-    // (`x_query_block_plan`, `db_subject::records_find_each_other`).
+    // (`x_query_block_plan`, `db_subject::records_find_each_other`). A call of deltablast's round
+    // 1 is one result of its batch (`DeltaResult`), whose records are the run's, by the run's
+    // indices (`RecordReads::of`); the run's earlier results are read before it.
     if !records_parsed.is_empty() {
-        let believed: Vec<_> = subject_records
+        let run_subjects = reports
+            .delta_result
+            .map_or(subject_records, |result| result.run_subjects);
+        let believed: Vec<_> = run_subjects
             .iter()
             .map(|record| record.believed())
             .collect();

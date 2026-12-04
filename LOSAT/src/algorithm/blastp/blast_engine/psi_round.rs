@@ -744,6 +744,7 @@ fn round_reports<'r>(
         x_plan_blocks: false,
         domain_results: None,
         record_hits: Some(record_hits),
+        delta_result: None,
     }
 }
 
@@ -1072,6 +1073,9 @@ struct DeltaCall<'s> {
     ordinal: usize,
     /// The results that the run formatted before this one's (`search_delta_batch`).
     formatted: usize,
+    /// The subject of the result among the run's subjects (`DeltaResult::first_subject`): its
+    /// subject set's index 0, the result's index among the query's results (`subject_results`).
+    first_subject: usize,
     io: PsiRoundIo,
     call_source: BlastpSubjectSource<'s>,
     call_placements: seq_range::Placements,
@@ -1168,6 +1172,7 @@ impl DomainCall<'_> {
                 gapped_k: self.gapped_k,
             }),
             record_hits: Some(self.record_hits),
+            delta_result: None,
         }
     }
 }
@@ -1379,6 +1384,7 @@ fn search_delta_batch(
             query,
             ordinal,
             formatted: round_formatted(index, result_index),
+            first_subject: result_index,
             io: PsiRoundIo {
                 later_subject: result_index > 0,
                 ..round_io(
@@ -1528,6 +1534,16 @@ fn search_delta_batch(
     // formatted before the rounds' prefetch.
     let mut domain_prefetched = Vec::with_capacity(domain_held.len());
     let mut prefetched = Vec::with_capacity(held.len());
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-365
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
+    // The round's prefetch is one of the batch's results, all of its queries' and subjects', whose
+    // Seq-aligns it counts together (`DeltaResult`; probes dlL4 and dlL5 of line DBID item
+    // s7wk-dl, `blastdb-ids-20261021/R/ad71/s7dl/probe/`: 5 Seq-aligns of two queries read one by
+    // one at a limit of 4, prefetch at 5).
+    let batch_seq_aligns: usize = held
+        .iter()
+        .map(|(_, searched)| super::blastp_seq_aligns(&searched.hit_lists, !searched.args.ungapped))
+        .sum();
     let phases = if one_round {
         [false, true]
     } else {
@@ -1566,17 +1582,24 @@ fn search_delta_batch(
                 outputs,
                 pool,
                 &call.ranges(query_records),
-                &round_reports(
-                    &[],
-                    call.formatted,
-                    &call.io,
-                    batches,
-                    call.query,
-                    searched_queries,
-                    scope_records,
-                    Some(xml2_carries),
-                    record_hits,
-                ),
+                &super::BlastpReports {
+                    delta_result: Some(super::DeltaResult {
+                        batch_seq_aligns,
+                        run_subjects: subject_source.fasta_records(),
+                        first_subject: call.first_subject,
+                    }),
+                    ..round_reports(
+                        &[],
+                        call.formatted,
+                        &call.io,
+                        batches,
+                        call.query,
+                        searched_queries,
+                        scope_records,
+                        Some(xml2_carries),
+                        record_hits,
+                    )
+                },
             );
             match done {
                 Ok((searched, done)) => prefetched.push((call, searched, done)),

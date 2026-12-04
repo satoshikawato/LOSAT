@@ -3532,3 +3532,14 @@ p1, p2 and p3 of `blastdb-ids-20261021/R/ad63/s7wk`). Every row runs with `-subj
   with `PRE_FETCH_SEQS_LIMIT=1 -num_iterations 2`); review 3 of item S7 B1, probes in
   `blastdb-ids-20261021/R/ad70/pscut/i1/probe/` (pscut, pscutx, psi2off, psw2; the controls psi1off, pscut0, bpcut and
   the run lines in `R/ad71/pscut/probe/run_all.sh`).
+- `q_cut.fa` against `s_ur.fa` with DELTABLAST (`-rpsdb ../delta/deltatest`), and `q_one.fa` (`q_cut.fa`'s `qry`)
+  against `s_p1.fa` (`pir||ABCD part A` = `lcl|rnd`'s letters, then `pir|ABCD| part B` = `emb||LOCUSZ`'s) and `s_p2.fa`
+  (the same records in the other order): DELTABLAST searches each subject on its own, and its prefetch counts the
+  Seq-aligns of all of a batch's results, every query and every subject (5 for `q_cut.fa`: off at
+  `PRE_FETCH_SEQS_LIMIT` 0 to 4, on at 5); with the prefetch off the reports read the results one by one in that
+  order, and a record finds by a weak id one read by an earlier result, never one read later (`pir|ABCD|` finds
+  `pir||ABCD`, not the other way). `db.x7.s7.dl.nc0.reject` (its outfmt 0 `nc0p`), `dl.cut.reject` and `dl.l4.reject`
+  refuse qxrr's `gb||LOCUSZ`, where NCBI shows `emb||LOCUSZ`, and `dl.p1.reject` `pir|ABCD|`, where NCBI shows
+  `pir||ABCD`; `dl.l5` (prefetch on) and `dl.p2` (the later record finds nothing) are NCBI's bytes. Line DBID item
+  s7wk-dl, probes in `blastdb-ids-20261021/R/ad71/s7dl/probe/` (dlnc0, dlnc0p, dlcut, dlL1, dlL3 to dlL6, dlp1, dlp2;
+  `run_all.sh`, `run_count.sh`).

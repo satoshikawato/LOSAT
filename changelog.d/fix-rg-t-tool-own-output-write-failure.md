@@ -4,4 +4,4 @@
   or messages go to a pipe whose reader has gone (`makeblastdb`'s messages about a `.ncbirc` or
   `-conffile` included), and when their log, an output file or a file of the database they build
   cannot be written (a full disk, a file size limit, a file that cannot be created, a volume
-  file that cannot be renamed from its numbered name). The files they leave are NCBI's.
+  file that cannot be renamed from its numbered name).

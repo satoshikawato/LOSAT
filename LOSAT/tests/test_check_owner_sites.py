@@ -14,6 +14,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 
 CHECKER_PATH = Path(__file__).with_name("check_owner_sites.py")
@@ -1516,6 +1517,8 @@ def git(root: Path, *args: str) -> str:
 
 
 EXEMPT = f"{ratchet.EXEMPT_MARK}\tbatch-driver\tLOSAT/src/a.rs\tbatches"
+SHRINK = {"ncbi-env": "shrink-only"}
+THREE = SITE + "fn g() {\n    std::env::var(\"A\");\n}\n"  # a.rs with one site more
 
 
 class Base(unittest.TestCase):
@@ -1824,6 +1827,223 @@ class Base(unittest.TestCase):
                 code, out = self.against(listed, base)
                 self.assertEqual(code, 2, out)
                 self.assertIn(f"{base}:{rel}: not UTF-8", out)
+
+    # ---- A shrink-only family against the tree at the base (ESR DECISIONS 18) ----------------
+
+    def slack_base(self, policy: str) -> str:
+        """A base whose a.rs has 2 sites under a row with count 3 and frozen 3: a fix removed a
+        site and left the row (STALE, a warning), so the row has room for one site."""
+        return self.commit(tsv([row(3, 3)], {"ncbi-env": policy}))
+
+    def test_a_site_in_the_slack_of_a_shrink_only_family_fails(self) -> None:
+        base = self.slack_base("shrink-only")
+        code, out = self.check_rows([row(3, 3)], base, SHRINK)
+        self.assertEqual(code, 0, out)  # the base's own tree: STALE only
+        self.assertIn("STALE\tncbi-env\tLOSAT/src/a.rs\tA\tfound=2 listed=3\t", out)
+        self.src("a.rs", THREE)
+        for policies, closed in ((SHRINK, ""), (None, f" at the base {base}")):
+            with self.subTest(listed=policies):
+                code, out = self.check_rows([row(3, 3)], base, policies)
+                self.assertEqual(code, 1, out)
+                self.assertIn("UNEXPECTED\tncbi-env\t-\tA\tfound=3 base=2\tLOSAT/src/a.rs:2; "
+                              "LOSAT/src/a.rs:3; LOSAT/src/a.rs:6\tncbi-env is shrink-only"
+                              f"{closed} (its counts may only fall), and its A sites, summed over "
+                              f"the files, rose from 2 in the tree at the base {base} to 3 here",
+                              out)
+                self.assertIn("go through the owner (LOSAT/src/blastinput/ncbi_environment.rs",
+                              out)
+        code, out = self.check_rows([row(3, 3)], base, SHRINK)
+        self.assertEqual(out.count("UNEXPECTED"), 1, out)  # the row itself has room
+        code, out = run(self.root, tsv([row(3, 3)], SHRINK))
+        self.assertEqual(code, 0, out)  # without --base only the list is read
+        # A frozen count carried to a new row with no site that moved: the sum rises too.
+        self.with_b("fn g() {\n    std::env::var(\"A\");\n}\n")
+        self.src("a.rs", SITE)
+        code, out = self.check_rows([row(2, 2), "ncbi-env\tLOSAT/src/b.rs\tA\t1\t1\t"], base,
+                                    SHRINK)
+        self.assertEqual(code, 1, out)
+        self.assertIn("UNEXPECTED\tncbi-env\t-\tA\tfound=3 base=2\t", out)
+
+    def test_a_site_that_moves_to_another_file_keeps_the_sum(self) -> None:
+        one = "fn g() {\n    std::env::var(\"A\");\n}\n"
+        moved = "ncbi-env\tLOSAT/src/b.rs\tA\t1\t1\t"
+        for listed, rows in ((row(2, 2), [row(1, 1), moved]), (row(3, 3), [row(2, 2), moved])):
+            with self.subTest(base_row=listed):
+                self.src("lib.rs", LIB)
+                self.src("a.rs", SITE)
+                base = self.commit(tsv([listed], SHRINK))
+                self.src("a.rs", one)
+                self.with_b(one)
+                code, out = self.check_rows(rows, base, SHRINK)
+                self.assertEqual(code, 0, out)
+                self.assertNotIn("UNEXPECTED", out)
+
+    def test_fewer_sites_pass_and_stale_stays_a_warning(self) -> None:
+        base = self.commit(tsv([row(2, 2)], SHRINK))
+        self.src("a.rs", "fn f() {\n    std::env::var(\"A\");\n}\n")
+        code, out = self.check_rows([row(2, 2)], base, SHRINK)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("UNEXPECTED", out)
+        self.assertIn("STALE\tncbi-env\tLOSAT/src/a.rs\tA\tfound=1 listed=2\t", out)
+        self.assertIn("unexpected=0\tstale=1\t", out)
+
+    def test_the_slack_under_reasons_is_not_compared_with_the_tree(self) -> None:
+        base = self.slack_base("reasons")
+        self.src("a.rs", THREE)
+        code, out = self.check_rows([row(3, 3)], base)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("UNEXPECTED", out)
+
+    def test_the_flip_may_not_add_a_site_within_frozen(self) -> None:
+        base = self.slack_base("reasons")
+        code, out = self.check_rows([row(3, 3)], base, SHRINK)
+        self.assertEqual(code, 0, out)  # the flip itself, the sites kept
+        self.src("a.rs", THREE)
+        code, out = self.check_rows([row(3, 3)], base, SHRINK)
+        self.assertEqual(code, 1, out)
+        self.assertIn("UNEXPECTED\tncbi-env\t-\tA\tfound=3 base=2\t", out)
+        self.assertIn("\tncbi-env is shrink-only (its counts may only fall), and its A sites", out)
+
+    def test_a_base_tree_that_cannot_be_read_exits_2(self) -> None:
+        spare = Path(self.tmp.name, "spare")  # the checker's temporary directories go here
+        spare.mkdir()
+        base = self.slack_base("shrink-only")
+        bad = self.root / "LOSAT/src/a.rs"
+        bad.write_bytes(b"// \xff\n")
+        not_utf8 = self.commit()
+        bad.write_text(SITE, encoding="utf-8")
+        blob = git(self.root, "rev-parse", f"{base}:LOSAT/src/a.rs")
+        (self.root / ".git/objects" / blob[:2] / blob[2:]).unlink()  # the blob of a.rs
+        for commit, message in (
+                (base, f"base {base}: its tree could not be read with git archive"),
+                (not_utf8, f"base {not_utf8}: {not_utf8}:LOSAT/src/a.rs: not UTF-8")):
+            with self.subTest(message), mock.patch.object(ratchet.tempfile, "tempdir", str(spare)):
+                code, out = self.check_rows([row(3, 3)], commit, SHRINK)
+                self.assertEqual(code, 2, out)
+                self.assertIn(message, out)
+                self.assertEqual(list(spare.iterdir()), [])  # removed on the error too
+
+    def test_a_git_archive_that_fails_after_a_whole_tar_exits_2(self) -> None:
+        # Its exit status decides: a tar cut at a member's header reads as a whole one.
+        base = self.slack_base("shrink-only")
+        popen = subprocess.Popen
+
+        def archive_fails(args: list[str], *rest: object, **kwargs: object) -> object:
+            if "archive" in args:
+                args = ["sh", "-c", '"$@"; exit 3', "sh", *args]
+            return popen(args, *rest, **kwargs)
+
+        with mock.patch.object(ratchet.subprocess, "Popen", side_effect=archive_fails):
+            code, out = self.check_rows([row(3, 3)], base, SHRINK)
+        self.assertEqual(code, 2, out)
+        self.assertIn(f"base {base}: its tree could not be read with git archive: exit "
+                      "status 3", out)
+
+    def test_git_archive_writing_after_the_end_block_is_read_to_its_end(self) -> None:
+        # tarfile stops at the first zero block; git may write the rest of its trailer later (two
+        # writes when the last member ends 512 bytes before a record boundary). The check reads
+        # the pipe to its end instead of closing it under git (SIGPIPE, a false rc 2).
+        base = self.slack_base("shrink-only")
+        popen = subprocess.Popen
+
+        def late_trailer(args: list[str], *rest: object, **kwargs: object) -> object:
+            if "archive" in args:
+                args = ["sh", "-c", '"$@" && sleep 0.3 && head -c 10240 /dev/zero', "sh", *args]
+            return popen(args, *rest, **kwargs)
+
+        with mock.patch.object(ratchet.subprocess, "Popen", side_effect=late_trailer):
+            code, out = self.check_rows([row(3, 3)], base, SHRINK)
+        self.assertEqual(code, 0, out)  # the base's own tree: STALE only
+        self.assertNotIn("could not be read", out)
+
+    def test_no_shrink_only_family_reads_no_base_tree(self) -> None:
+        base = self.slack_base("reasons")
+        self.src("a.rs", THREE)
+        with mock.patch.object(ratchet.BaseCommit, "tree_counts", autospec=True,
+                               side_effect=AssertionError("the base's tree was read")) as tree, \
+                mock.patch.object(ratchet, "count", wraps=ratchet.count) as walk:
+            code, out = self.check_rows([row(3, 3)], base)
+        self.assertEqual(code, 0, out)
+        tree.assert_not_called()
+        self.assertEqual(walk.call_count, 1)  # this tree only
+        with mock.patch.object(ratchet, "count", wraps=ratchet.count) as walk:
+            code, out = self.check_rows([row(3, 3)], base, SHRINK)
+        self.assertEqual(code, 1, out)
+        self.assertEqual(walk.call_count, 2)  # and the base's, for the shrink-only family only
+        self.assertEqual([family.name for family in walk.call_args_list[1].args[1]], ["ncbi-env"])
+
+    def test_every_path_the_walk_reads_is_taken_from_the_base(self) -> None:
+        # The Rust walk, the TypeScript walk and family scope's own data (scope_owners.tsv): an
+        # unchanged tree passes, one site more per family fails per family.
+        web = "web/app/tests/e2e/a.spec.ts"
+        wait = "await page.waitForTimeout(100);\n"
+        policies = {name: "shrink-only" for name in ("ncbi-env", "web-wait", "scope")}
+        rows = [row(3, 3), "scope\tLOSAT/src/a.rs\tlookup\t2\t2\t",
+                f"web-wait\t{web}\twaitForTimeout\t2\t2\t"]
+        self.src("a.rs", SITE + HAS_KEY)
+        write(self.root, web, wait)
+        base = self.commit(tsv(rows, policies))
+        self.assertEqual(ratchet.walked([ratchet.FAMILY_BY_NAME[name] for name in policies]),
+                         ["LOSAT/src", "LOSAT/tests/scope_owners.tsv", "web/app/tests"])
+        code, out = self.check_rows(rows, base, policies)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("UNEXPECTED", out)
+        self.src("a.rs", SITE + HAS_KEY + "fn g(scope: &Scope, keys: &[u64]) -> bool {\n"
+                 "    std::env::var(\"A\");\n    scope.has_key(keys)\n}\n")
+        write(self.root, web, wait * 2)
+        code, out = self.check_rows(rows, base, policies)
+        self.assertEqual(code, 1, out)
+        for line in ("ncbi-env\t-\tA\tfound=3 base=2", "scope\t-\tlookup\tfound=2 base=1",
+                     "web-wait\t-\twaitForTimeout\tfound=2 base=1"):
+            self.assertIn(f"UNEXPECTED\t{line}\t", out)
+        self.assertEqual(out.count("UNEXPECTED"), 3, out)
+
+    def test_the_base_tree_is_counted_with_the_base_lists_exemptions(self) -> None:
+        # 2 loops at the base, 1 of them exempted: 1 site under a row of 2; a third loop fails.
+        loop = "fn h() {\n    for b in batches {}\n}\n"
+        policies = {"batch-driver": "shrink-only"}
+        spare = [f"{EXEMPT}\t1\tnot query batches (#1)"]
+        rows = ["batch-driver\tLOSAT/src/a.rs\tloop\t2\t2\t"]
+        self.src("a.rs", loop * 2)
+        base = self.commit(tsv(rows, policies, spare))
+        self.src("a.rs", loop * 3)
+        code, out = self.against(tsv(rows, policies, spare), base)
+        self.assertEqual(code, 1, out)
+        self.assertIn("UNEXPECTED\tbatch-driver\t-\tloop\tfound=2 base=1\t", out)
+
+    def test_an_exemption_left_above_its_matches_gives_no_room(self) -> None:
+        # An exemption of 2 that takes 1 loop at the base: a second loop that it takes is a new
+        # site under shrink-only; under reasons the tree is not compared.
+        loop = "fn h() {\n    for b in batches {}\n}\n"
+        spare = [f"{EXEMPT}\t2\tnot query batches (#1)"]
+        for policy, code_then in (("shrink-only", 1), ("reasons", 0)):
+            with self.subTest(policy):
+                self.src("a.rs", loop)
+                listed = tsv([], {"batch-driver": policy}, spare)
+                base = self.commit(listed)
+                self.src("a.rs", loop * 2)
+                code, out = self.against(listed, base)
+                self.assertEqual(code, code_then, out)
+                line = (f"UNEXPECTED\tbatch-driver\tLOSAT/src/a.rs\t{ratchet.EXEMPT_MARK} "
+                        "`batches`\tfound=2 base=1\t-\tbatch-driver is shrink-only (its counts "
+                        "may only fall), and this exemption took 2 matches here, 1 in the tree "
+                        f"at the base {base} (an exemption above")
+                self.assertEqual(line in out, policy == "shrink-only", out)
+
+    def test_a_shallow_clone_with_the_base_fetched_alone(self) -> None:
+        # As in CI: a clone of depth 1, and the base commit fetched with depth 1.
+        base = self.slack_base("shrink-only")
+        self.src("a.rs", THREE)
+        self.commit()
+        with tempfile.TemporaryDirectory() as tmp:
+            clone = Path(tmp, "clone")
+            subprocess.run(["git", "clone", "-q", "--depth=1", self.root.as_uri(), str(clone)],
+                           capture_output=True, check=True)
+            git(clone, "fetch", "-q", "--no-tags", "--depth=1", "origin", base)
+            self.assertEqual(git(clone, "rev-parse", "--is-shallow-repository"), "true")
+            code, out = run(clone, None, "--base", base)
+        self.assertEqual(code, 1, out)
+        self.assertIn("UNEXPECTED\tncbi-env\t-\tA\tfound=3 base=2\t", out)
 
 
 if __name__ == "__main__":

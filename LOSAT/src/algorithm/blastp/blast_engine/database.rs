@@ -2429,7 +2429,9 @@ impl ListedTitles<'_> {
                 let mut refused = Vec::with_capacity(ranks.len());
                 for rank in ranks {
                     let shown = (!anchored.contains(&rank)
-                        && !held.iter().any(|&(held_rank, _)| held_rank == rank as usize))
+                        && !held
+                            .iter()
+                            .any(|&(held_rank, _)| held_rank == rank as usize))
                     .then(|| self.described_subject(query, rank as usize))
                     .flatten();
                     let Some(record) = shown else {

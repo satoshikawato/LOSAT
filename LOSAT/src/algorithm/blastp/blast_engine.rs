@@ -2446,19 +2446,6 @@ impl BlastpReport {
         }
     }
 
-    /// Whether the call's reports `formats` (of the psiblast or deltablast round `round`) show
-    /// NCBI's bytes for a subject that the scope finds as a query of its batch by its
-    /// `-parse_deflines` id (`report::query_bioseq`, `FoundWriters::shows_shown`, which holds the
-    /// programs' rules: `WrittenFinds` and the PSSM reads of `round`).
-    fn shows_query_bioseqs(
-        formats: &[BlastpReport],
-        args: &ResolvedBlastpArgs,
-        round: Option<&crate::algorithm::psiblast::rounds::PsiRoundIo>,
-    ) -> bool {
-        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2039-2057
-        Self::found_writers(args, formats, round).shows_shown()
-    }
-
     /// Whether the report is tabular (outfmt 6, 7, 10 and 20), which reads the tabular subject
     /// IDs (`report::tabular::writes_rows`: not the organism report).
     fn is_tabular(self) -> bool {
@@ -10791,11 +10778,15 @@ fn resolve_seen_queries(
             scopes.first() + query_records.len()
         }
     };
-    // The writers, which the check reads for a subject found by its display id alone: the
-    // pairwise report's description line writes that query's title (line RG item X7-3,
-    // `FoundWriters::describes_found`).
+    // The call's writers (of the psiblast or deltablast round `reports.psi_round`): whether they
+    // show NCBI's bytes for a subject that the scope finds as a query of its batch by its
+    // `-parse_deflines` id (`FoundWriters::shows_shown`, which holds the programs' rules:
+    // `WrittenFinds` and the PSSM reads of the round), and, for a subject found by its display id
+    // alone, whether the pairwise report's description line writes that query's title (line RG
+    // item X7-3, `FoundWriters::describes_found`, which the check reads).
     let writers = BlastpReport::found_writers(args, requested_formats, reports.psi_round);
     let run = crate::report::query_bioseq::SeenRun {
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2039-2057
         shows: writers.shows_shown() && can_show,
         known,
         record: &record,

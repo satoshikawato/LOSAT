@@ -308,7 +308,8 @@ impl FoundShown {
         record: impl Fn(usize) -> Option<QueryRecordRef<'r>>,
         protein: bool,
     ) -> Result<(), NotNoted> {
-        let (holder, weak) = self.span_holder(span, known, &record, |holders| holders.found(keys))?;
+        let (holder, weak) =
+            self.span_holder(span, known, &record, |holders| holders.found(keys))?;
         if expected_weak.is_some_and(|scope_weak| scope_weak != weak) {
             return Err(NotNoted::NoHolder);
         }
@@ -343,9 +344,8 @@ impl FoundShown {
         if self.pairs.contains_key(&(query, ordinal)) {
             return Err(NotNoted::NoHolder);
         }
-        let holder = self.span_holder(span, known, &record, |holders| {
-            holders.display_found(keys)
-        })?;
+        let holder =
+            self.span_holder(span, known, &record, |holders| holders.display_found(keys))?;
         let made = self.holder_bioseq(holder, display, &record, protein)?;
         self.described.insert((query, ordinal), made);
         Ok(())

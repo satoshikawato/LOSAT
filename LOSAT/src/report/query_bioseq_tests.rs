@@ -118,7 +118,10 @@ fn a_query_found_by_the_display_id_alone_is_noted_for_the_description() {
     )
     .unwrap();
     assert!(seen.describes_any());
-    assert_eq!(seen.described_query(0, 4).map(FoundBioseq::length), Some(120));
+    assert_eq!(
+        seen.described_query(0, 4).map(FoundBioseq::length),
+        Some(120)
+    );
     assert!(seen.described_query(1, 4).is_none());
     assert!(seen.of(0, 4).is_none());
     // Several queries hold the display id: not noted (the description table refuses it).

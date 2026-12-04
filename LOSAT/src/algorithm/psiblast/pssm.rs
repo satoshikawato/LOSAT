@@ -1499,6 +1499,9 @@ pub(crate) struct PssmFiles {
     /// query in the order of the queries: NCBI writes them when it writes the file, after the
     /// query's read messages.
     file_posts: Vec<(usize, Posts)>,
+    /// The files of the queries before a PSSM's stop (`stopped`): the run ends with the stop's
+    /// error after them, which a failed ASCII file does not replace (`commit`).
+    stopped: bool,
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:440-450 (cited at
@@ -1592,7 +1595,17 @@ impl PssmFiles {
             staging_count: 0,
             read_warnings: Vec::new(),
             file_posts: Vec::new(),
+            stopped: false,
         }
+    }
+
+    /// The files of the queries before the PSSM that stops the run (`PssmStop`), written after
+    /// the reports of the queries up to it; the run then ends with the stop's error, also where
+    /// one of their ASCII files failed (`commit`), as a stop error comes before them in the
+    /// rounds (`psi_round::search_rounds`).
+    pub(crate) fn stopped(mut self) -> Self {
+        self.stopped = true;
+        self
     }
 
     /// The warnings of the reads of the searched query `query`'s PSSM (`read_warnings`), made in
@@ -1809,7 +1822,8 @@ impl PssmFiles {
     /// After the reports: each query's ASN.1 file (`GetStream` on the target, then the staged
     /// bytes), then its ASCII file (`AsciiWrites`). `Err`: an ASN.1 file that `add` found writable
     /// failed, after the reports (see `PssmFiles`); or, after every query's files, an ASCII file
-    /// that could not be opened or written (`AsciiWrites::end`).
+    /// that could not be opened or written (`AsciiWrites::end`), unless a PSSM's stop follows
+    /// these files (`stopped`), whose error ends the run.
     pub(crate) fn commit(mut self) -> Result<()> {
         let mut ascii_writes = AsciiWrites::default();
         for index in 0..self.pending.len() {
@@ -1851,6 +1865,9 @@ impl PssmFiles {
                 ascii_writes.write(&self.run_files, &file, &ascii)?;
             }
         }
+        if self.stopped {
+            return Ok(());
+        }
         ascii_writes.end()
     }
 }
@@ -1859,8 +1876,9 @@ impl PssmFiles {
 /// writes each through an `ofstream` that it never checks: a file that cannot be opened or
 /// written gets nothing, and the run goes on and ends with exit status 0. LOSAT writes the same
 /// bytes at the same points and goes on too, but a run in which one of these files failed ends,
-/// after its reports and other files, with the failed write's error (`end`): a failed run ends
-/// with a status other than 0 (Owner decision RGCUT-1, 2026-12-04).
+/// after its reports and other files, with the failed write's error (`end`), unless an error of
+/// its own ends it (a PSSM's stop, `PssmFiles::stopped`; in the rounds, the stopping batch's):
+/// a failed run ends with a status other than 0 (Owner decision RGCUT-1, 2026-12-04).
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:385-407 (cited at `PssmFiles`)
 #[derive(Debug, Default)]
 pub(crate) struct AsciiWrites {

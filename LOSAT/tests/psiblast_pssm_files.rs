@@ -336,7 +336,53 @@ fn an_unwritable_pssm_file_of_in_pssm_stops_before_round_1() {
     assert_eq!(failed.status.code(), Some(6));
     assert_eq!(failed.stdout, run("6", &[]).stdout);
     assert!(failed.stderr.ends_with(b"BLAST failed to write output\n"));
+    // The same with `/dev/full`, the report in XML2 and the search strategy on standard output
+    // with it (the form of a row that the strategy fixtures held with NCBI's status 0).
+    let strategy = [
+        "-out_ascii_pssm",
+        "/dev/full",
+        "-export_search_strategy",
+        "-",
+    ];
+    let failed = run("20", &strategy);
+    assert_eq!(failed.status.code(), Some(6));
+    assert_eq!(failed.stdout, run("20", &strategy[2..]).stdout);
+    assert!(failed.stderr.ends_with(b"BLAST failed to write output\n"));
     assert!(names(&dir).is_empty());
+}
+
+// A PSSM that stops the run (`algorithm::psiblast::pssm::PssmStop`; here an `-out_pssm` file of the
+// second query that cannot be opened, a folder) ends it with its own error and status, after the
+// files of the queries before it, also where one of their `-out_ascii_pssm` files cannot be
+// written: the run's own error is kept, as a stop error comes first in the rounds.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_pssm_stop_keeps_its_error_after_a_failed_ascii_pssm_file() {
+    let (_base, dir, home) = scratch("stop_ascii");
+    std::fs::create_dir(dir.join("p.2")).unwrap();
+    let out_pssm = dir.join("p");
+    let run = |args: &[&str]| {
+        let common = [
+            "-save_each_pssm",
+            "-outfmt",
+            "6",
+            "-out_pssm",
+            path(&out_pssm),
+        ];
+        psiblast("two.faa", &[&common[..], args].concat(), &home)
+    };
+    let stopped = run(&[]);
+    assert_eq!(stopped.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&stopped.stderr).contains(&format!(
+        "a -out_pssm file that cannot be written ({}: ",
+        path(&dir.join("p.2"))
+    )));
+    let missing = dir.join("nodir").join("a");
+    let failed = run(&["-out_ascii_pssm", path(&missing)]);
+    assert_eq!(failed.status.code(), Some(1));
+    assert_eq!(failed.stdout, stopped.stdout);
+    assert_eq!(failed.stderr, stopped.stderr);
+    assert_eq!(names(&dir), ["p.1", "p.2"]);
 }
 
 // Owner decision RGCUT-1 (2026-12-04): a failed run ends with a status other than 0. NCBI writes

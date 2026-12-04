@@ -1,7 +1,7 @@
 # Product Decision: CLI behaviour outside the search results
 
 - Decision ID: `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES`
-- Version: 1.46 (pending: the Owner's review of exception 14 and of exception 12's prefixes, line NW2's pull request)
+- Version: 1.47 (pending: the Owner's review of exception 14 and of exception 12's prefixes, line NW2's pull request)
 - Date: 2026-10-02 (1.0); 1.1 the same day (exception 5, Session S07+++b); 1.2 the same day
   (the timing of a closed pipe, exceptions 3 and 5, Session S07+++b); 1.3 2026-10-03
   (exception 6, a standard output closed at the start, Session S08b); 1.4 2026-10-05 (NCBI
@@ -135,6 +135,11 @@
   (`CSeq_id::GetGeneral(): Invalid choice selection: ...`) read in LOSAT's words, in the same
   table, and the test of the table also reads the standard streams that test manifests hold as
   hex or as text; the Owner's answer Q-O3F-TAG = C of 2026-11-30; line RG-F3 item TAG-B)
+  1.47 2026-12-05 (exception 12: the messages that start with an NCBI C++ class's name
+  (`CFastaReader: `, `CObjectOStream: `) read in LOSAT's words, in the same table, LOSAT Web's
+  scan of a FASTA input included, and the test of the table also reads the merged streams, the
+  `*.exception`, `*.stdout` and `*.txt` freezes and the manifests without a header row; the
+  Owner's answer Q-O3F-TAG = C of 2026-11-30; line RG-F3 item TAG-C)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++ (E2g), on the items
   that the BLASTN inventory (`docs/evidence/losat_web_e2g/INVENTORY.tsv`, moved to a release
   asset on 2026-10-23: [ARCHIVED.md](../evidence/losat_web_e2g/ARCHIVED.md); actions `S08` and
@@ -791,7 +796,12 @@ BLAST+.
    `Empty sequence list`, `Failed s_BlastXMLAddIteration Q(0/1` reads
    `Cannot write a query to the XML report`; since version 1.46 a message that starts with the
    name of an NCBI C++ method names the data or the step instead:
-   `CSeq_align::GetSeqRange(): Row is empty` reads `Seq-align range: Row is empty`), and the
+   `CSeq_align::GetSeqRange(): Row is empty` reads `Seq-align range: Row is empty`; since
+   version 1.47 one that starts with the name of an NCBI C++ class does too:
+   `CFastaReader: Near line 4, ...` reads `FASTA input: Near line 4, ...`, `CObjectOStream: error
+   at byte 884: stack is empty: write fault` reads `Output stream: error at byte 884: stack is
+   empty: write fault`, and `CMemoryFile: Cannot memory map file '<path>'` reads `Cannot memory
+   map file '<path>'`, in LOSAT Web's check of a FASTA input as on the command line), and the
    comparisons apply it to NCBI's freezes as well. Since version 1.46 the getters of NCBI's
    serial objects also leave their names out, by one rule of `LOSAT/src/wording.rs`
    (`serial_getter`) for every getter whose class spells the ASN.1 type (and, for a member, whose
@@ -800,17 +810,18 @@ BLAST+.
    `Invalid choice selection: NCBI-Seqloc::Seq-id.local (expected general)`, and
    `CSeq_inst::GetLength(): Attempt to get unassigned member NCBI-Sequence::Seq-inst.length`
    reads `Attempt to get unassigned member NCBI-Sequence::Seq-inst.length`. The texts of the
-   other families (such as the `CFastaReader: ` prefix) join the table in the pull requests that
-   follow within the same release; until then a test of
+   other families (the object frames such as ` Frame type= eFrameClass, ` and the texts of the
+   C++ library such as `basic_ios::clear: iostream error`) join the table in the pull requests
+   that follow within the same release; until then a test of
    `LOSAT/src/wording_tests.rs` (`frozen_messages_name_no_internals_of_ncbis_toolkit`) lists them
-   and fails on any other such name in the frozen files it reads: a standard error or a log
-   (`*.err`, `*.stderr`, a name with `stderr`, `*.log`), the message strings of an archive or a
-   report (`*.out`, `*.asn`, `*.xml`), and a standard stream of NCBI's run that a test manifest
-   with a header row holds as hex (columns `*_hex`) or as text (columns `stdout` and `stderr`, and
-   `error` and `<program>_error` for NCBI's error message). It does not yet read the merged
-   streams (`*.merged`), the `*.exception` and `*.stdout` freezes, other text freezes and the
-   manifests without a header row; the pull request that maps the `CFastaReader: ` and
-   `CObjectOStream` texts extends it to them. The
+   and fails on any other such name in the frozen files it reads: a standard error, a standard
+   output, a merged stream, an exception or a log (`*.err`, `*.stderr`, a name with `stderr`,
+   `*.stdout`, `*.merged`, `*.exception`, `*.log`) and the other text freezes (`*.txt`), each
+   line but those of binary data (a line that holds a zero byte, such as a binary archive's), the
+   message strings of an archive or a report (`*.out`, `*.asn`, `*.xml`), and the standard
+   streams of NCBI's runs that a test manifest (`*.tsv`) holds: with a header row, as hex
+   (columns `*_hex`) or as text (columns `stdout` and `stderr`, and `error` and
+   `<program>_error` for NCBI's error message); without one, every field as text. The
    names that NCBI's ASN.1 specifications define (`Seq-align`, `Seq-inst.length`,
    `Blast4-request`) are words of the data formats and stay. Since version 1.25 the error
    category prefixes, the version

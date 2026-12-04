@@ -500,14 +500,6 @@ fn empty_message_exception_keeps_code_text() {
 // of the table; the list only shrinks (an entry that no frozen message holds any more fails, and
 // its length is `NOT_YET_MAPPED_LEN`).
 const NOT_YET_MAPPED: &[&str] = &[
-    // Class prefixes (`<Class>: `).
-    "CSeq_loc_CI:",
-    "CFastaReader:",
-    "CObjectOStream",
-    "CObjectIStream",
-    "CNcbiRegistry",
-    "CSeqVector_CI: ",
-    "CMemoryFile:",
     // Sentences that name a class (in the manifests' `*_hex` columns, which the guard reads since
     // TAG-B).
     "Self-reference in CSeqMap",
@@ -525,8 +517,9 @@ const NOT_YET_MAPPED: &[&str] = &[
 /// (TAG-B..D) lowers it; a new text of NCBI's that names its Toolkit goes into `INTERNAL_NAMES`,
 /// not into the list. (TAG-B added the two texts that only the manifests' columns hold, when the
 /// guard began to read them: `Self-reference in CSeqMap` of the columns `*_hex` and
-/// `CMemoryFile:` of the columns `stdout` and `stderr`.)
-const NOT_YET_MAPPED_LEN: usize = 15;
+/// `CMemoryFile:` of the columns `stdout` and `stderr`; TAG-C mapped the class prefixes, seven
+/// entries.)
+const NOT_YET_MAPPED_LEN: usize = 8;
 
 /// What NCBI's programs write where LOSAT's refuse, or reach only through the network: NCBI's
 /// stack trace of an abort, its fatal post, its network reader's posts. A line that holds one is
@@ -746,8 +739,9 @@ fn internal_names_are_one_to_one_and_losats_words() {
 
 /// A kind of frozen file whose messages the guard reads.
 enum Freeze {
-    /// A standard error (`*.err`, `*.stderr`, a name with `stderr`) or a log (`*.log`, a file of
-    /// `-logfile`): every line.
+    /// A standard error (`*.err`, `*.stderr`, a name with `stderr`), a standard output
+    /// (`*.stdout`), a merged stream (`*.merged`), an exception (`*.exception`), a log (`*.log`,
+    /// a file of `-logfile`) or another text freeze (`*.txt`): every line.
     Stream,
     /// An archive or a report (`*.out`, `*.asn`, `*.xml`): its message strings
     /// ([`archive_messages`]).
@@ -764,10 +758,10 @@ fn message_freezes(dir: &Path, out: &mut Vec<(PathBuf, Freeze)>) {
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
         if path.is_dir() {
             message_freezes(&path, out);
-        } else if name.ends_with(".err")
-            || name.ends_with(".stderr")
+        } else if [".err", ".stderr", ".stdout", ".merged", ".exception", ".log", ".txt"]
+            .iter()
+            .any(|suffix| name.ends_with(suffix))
             || name.contains("stderr")
-            || name.ends_with(".log")
         {
             out.push((path, Freeze::Stream));
         } else if name.ends_with(".out") || name.ends_with(".asn") || name.ends_with(".xml") {
@@ -782,12 +776,16 @@ fn message_freezes(dir: &Path, out: &mut Vec<(PathBuf, Freeze)>) {
 /// and column: the columns whose names end in `_hex` (`stderr_hex`, `ncbi_stdout_hex`: a stream
 /// as hex) first, then the columns `stdout` and `stderr` and those of NCBI's error message
 /// (`error`, `blastp_error`) as text, which escapes `\\`, `\n` and `\t`, with `\e` for an empty
-/// one (a value `sha256:<hash>` is the hash of a stream and is left out). Both are empty when its
-/// header (its first line that is no comment) names no such column.
+/// one (a value `sha256:<hash>` is the hash of a stream and is left out). A manifest whose header
+/// (its first line that is no comment) names no such column has no header row of streams: each
+/// field of each of its lines is a stream as text.
 fn manifest_streams(manifest: &[u8]) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
-    let mut rows = manifest
-        .split(|&b| b == b'\n')
-        .filter(|row| !row.is_empty() && !row.starts_with(b"#"));
+    let lines = || {
+        manifest
+            .split(|&b| b == b'\n')
+            .filter(|row| !row.is_empty() && !row.starts_with(b"#"))
+    };
+    let mut rows = lines();
     let Some(header) = rows.next() else {
         return (Vec::new(), Vec::new());
     };
@@ -801,6 +799,12 @@ fn manifest_streams(manifest: &[u8]) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
     });
     let (mut hex_streams, mut text_streams) = (Vec::new(), Vec::new());
     if hex_columns.is_empty() && text_columns.is_empty() {
+        let fields = lines().flat_map(|row| row.split(|&b| b == b'\t'));
+        text_streams.extend(
+            fields
+                .filter(|field| !field.starts_with(b"sha256:"))
+                .map(stream_text),
+        );
         return (hex_streams, text_streams);
     }
     for row in rows {
@@ -820,25 +824,29 @@ fn manifest_streams(manifest: &[u8]) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
             );
         }
         for text in text_columns.iter().map(|&k| field(k)) {
-            if text.starts_with(b"sha256:") {
-                continue;
+            if !text.starts_with(b"sha256:") {
+                text_streams.push(stream_text(text));
             }
-            let mut stream = Vec::with_capacity(text.len());
-            let mut k = 0;
-            while k < text.len() && text != b"\\e" {
-                let escaped = match (text[k], text.get(k + 1)) {
-                    (b'\\', Some(b'n')) => Some(b'\n'),
-                    (b'\\', Some(b't')) => Some(b'\t'),
-                    (b'\\', Some(b'\\')) => Some(b'\\'),
-                    _ => None,
-                };
-                stream.push(escaped.unwrap_or(text[k]));
-                k += if escaped.is_some() { 2 } else { 1 };
-            }
-            text_streams.push(stream);
         }
     }
     (hex_streams, text_streams)
+}
+
+/// The stream of a manifest's field as text: `\\`, `\n` and `\t` escaped, `\e` an empty one.
+fn stream_text(text: &[u8]) -> Vec<u8> {
+    let mut stream = Vec::with_capacity(text.len());
+    let mut k = 0;
+    while k < text.len() && text != b"\\e" {
+        let escaped = match (text[k], text.get(k + 1)) {
+            (b'\\', Some(b'n')) => Some(b'\n'),
+            (b'\\', Some(b't')) => Some(b'\t'),
+            (b'\\', Some(b'\\')) => Some(b'\\'),
+            _ => None,
+        };
+        stream.push(escaped.unwrap_or(text[k]));
+        k += if escaped.is_some() { 2 } else { 1 };
+    }
+    stream
 }
 
 #[test]
@@ -864,8 +872,16 @@ fn manifest_streams_are_the_stream_columns_decoded() {
         (Vec::new(), vec![b"No db".to_vec(), Vec::new()])
     );
     assert_eq!(
-        manifest_streams(b"case\tstderr_sha256\nt1\t4572726f720a\n"),
-        (Vec::new(), Vec::new())
+        manifest_streams(b"# note\ncase\tstderr_sha256\nt1\tsha256:00\tE: x\\ny\n"),
+        (
+            Vec::new(),
+            vec![
+                b"case".to_vec(),
+                b"stderr_sha256".to_vec(),
+                b"t1".to_vec(),
+                b"E: x\ny".to_vec()
+            ]
+        )
     );
 }
 
@@ -906,8 +922,9 @@ fn archive_messages_are_the_strings_of_message() {
     );
 }
 
-// Every frozen message of NCBI's (a standard error, a log, an archive's message strings, a
-// manifest's standard streams as hex or as text), in
+// Every frozen message of NCBI's (a standard error or output, a merged stream, an exception, a
+// log, another text freeze, an archive's message strings, a manifest's standard streams as hex or
+// as text), in
 // LOSAT's words (`losat_output_bytes`, as every comparison maps it), names nothing of NCBI's C++
 // Toolkit but the texts of `NOT_YET_MAPPED` (each name its own entry) and the lines that NCBI's
 // programs alone write (`NCBI_ONLY`): a new message of NCBI's that names its Toolkit fails here
@@ -953,9 +970,12 @@ fn frozen_messages_name_no_internals_of_ncbis_toolkit() {
             _ => continue,
         };
         for line in messages.iter().flat_map(|text| text.split(|&b| b == b'\n')) {
-            if NCBI_ONLY
-                .iter()
-                .any(|entry| contains(line, entry.as_bytes()))
+            // A line of binary data (a binary archive's, whose strings hold the type of NCBI's
+            // user object `CFastaReader`) is no message.
+            if line.contains(&0)
+                || NCBI_ONLY
+                    .iter()
+                    .any(|entry| contains(line, entry.as_bytes()))
             {
                 continue;
             }

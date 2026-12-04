@@ -365,8 +365,26 @@ const METHOD_PREFIXES: &[(&str, &str)] = &[
     ),
 ];
 
-/// The `<Class>: ` prefixes of NCBI's messages.
-const CLASS_PREFIXES: &[(&str, &str)] = &[];
+/// The `<Class>: ` prefixes of NCBI's messages: the class becomes the data or the step in words
+/// (`FASTA input: `), NCBI's sentence after it stays; where NCBI's sentence says it all, the
+/// class alone is left out (`Cannot memory map file '`).
+const CLASS_PREFIXES: &[(&str, &str)] = &[
+    ("CFastaReader: ", "FASTA input: "),
+    (
+        "CMemoryFile: Cannot memory map file '",
+        "Cannot memory map file '",
+    ),
+    (
+        "CNcbiRegistry: Syntax error in system-wide configuration file: ",
+        "Syntax error in system-wide configuration file: ",
+    ),
+    ("CObjectIStream: ", "Input stream: "),
+    ("CObjectIStreamAsnBinary: ", "ASN.1 input: "),
+    ("CObjectOStream: ", "Output stream: "),
+    ("CSeqDBColumn: ", "Database column file: "),
+    ("CSeqVector_CI: ", "Sequence letters: "),
+    ("CSeq_loc_CI: ", "Seq-loc: "),
+];
 
 /// NCBI's sentences that name a class or an enumerator.
 const CLASS_NOUNS: &[(&str, &str)] = &[

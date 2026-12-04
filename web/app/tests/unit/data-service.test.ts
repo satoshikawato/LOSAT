@@ -126,7 +126,7 @@ describe('DataService sources and record tables', () => {
     expect(revision.readerError).toEqual({
       offset: 14,
       defline: true,
-      message: "CFastaReader: Near line 6, there's a line that doesn't look like plausible data, but it's not marked as defline or comment.",
+      message: "FASTA input: Near line 6, there's a line that doesn't look like plausible data, but it's not marked as defline or comment.",
     });
     const whole = await data.buildRunInput([revision.revisionId]);
     expect(decoder.decode(whole.bytes)).toBe(text);
@@ -147,7 +147,7 @@ describe('DataService sources and record tables', () => {
     expect(await data.checkInput(NUCLEOTIDE, [excluded.revisionId])).toEqual({
       ok: true,
       records: [{ id: 'b', length: 2 }],
-      readerError: "LOSAT query error: CFastaReader: Near line 4, there's a line that doesn't look like plausible data, but it's not marked as defline or comment.",
+      readerError: "LOSAT query error: FASTA input: Near line 4, there's a line that doesn't look like plausible data, but it's not marked as defline or comment.",
     });
     expect(await data.checkInput({ program: 'blastn', role: 'subject', dataLoaders: true, parseDeflines: false }, [revision.revisionId])).toMatchObject({ ok: false });
   });

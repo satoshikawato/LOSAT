@@ -469,7 +469,7 @@ scope	LOSAT/src/blast_formatter/structured.rs	query_index_new	5	5
 scope	LOSAT/src/blast_formatter/tabular.rs	lookup	27	12	#1854 blast_formatter tabular row/query scope and unresolved local-id checks before LOSAT/src/scope/ lands (c++/src/objmgr/scope_impl.cpp:1769-1785, c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:393-449)
 scope	LOSAT/src/blast_formatter/tabular.rs	scope_index	11	7	#1854 blast_formatter tabular ScopeBioseqs/QueryLookups ScopeIndex fields before LOSAT/src/scope/ lands (c++/src/objmgr/scope_impl.cpp:1769-1785); #1853 ScopeBioseqs::add_query_bioseq skips equal repeated query Bioseqs in blast_formatter (c++/src/app/blast/blast_formatter.cpp:150-166, 211-219; LOSAT/src/scope/ does not yet own archive scopes)
 scope	LOSAT/src/blast_formatter/tabular.rs	scope_walk	1	1	
-scope	LOSAT/src/blastinput/query_batch.rs	lookup	17	11	feature/rg-kb7d: repeated query id lookup in QueryScopes/QueryScopesFrom (NCBI c++/src/algo/blast/api/blast_setup_cxx.cpp:629-652)
+scope	LOSAT/src/blastinput/query_batch.rs	lookup	18	11	feature/rg-kb7d: repeated query id lookup in QueryScopes/QueryScopesFrom, call_repeats through repeats_in (NCBI c++/src/algo/blast/api/blast_setup_cxx.cpp:629-652)
 scope	LOSAT/src/blastinput/query_batch.rs	subject_keys	3	2	#1851 scope step 0: GeneratedQueries::held_at_prefetch checks generated finds held at batch prefetch (c++/src/objmgr/scope_impl.cpp:3288-3297)
 scope	LOSAT/src/report/blast_xml/subjects.rs	lookup	2	2	
 scope	LOSAT/src/report/db_subject.rs	lookup	7	4	#1851 scope step 0: batch_prefetch_set and found_only_unordered check CallReads::found (c++/src/objmgr/scope_impl.cpp:3288-3297)

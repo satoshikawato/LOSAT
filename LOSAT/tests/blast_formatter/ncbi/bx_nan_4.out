@@ -1,0 +1,130 @@
+BLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: PajaWSV proteins
+           86 sequences; 66,738 total letters
+
+
+
+Query= qx1 blastx query one
+
+Length=293
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+BDT63572.1 wsv270-like protein [Pasiphaea japonica whispovirus]       22.7    -nan 
+BDT63517.1 wsv188-like protein [Pasiphaea japonica whispovirus]       22.7    0.36 
+BDT63556.1 wsv447-like protein [Pasiphaea japonica whispovirus]       20.8    1.9  
+
+
+
+For reading frame +2 of query sequence:
+
+Query_1  62   DHAAHLLFSANRWEVCSKIKQL--LDDGIHVVVSRRSKA*IPSSRAC  196
+74       82   NFGGYILLSGNSGEIISGLGEPRDIDDELHVLSNRPNTTALFKIKNC  128
+
+For reading frame +3 of query sequence:
+
+Query_1  117  LNNCWMMVFMLLSRDDQKHEYHH  185
+58       730  LNNISNDEFTVISREDTPKEIAH  752
+
+For reading frame -2 of query sequence:
+
+Query_1  130  QQLFNFRTNFPTISRKQ  80
+19       182  QKLFEASKNFPVIKRKE  198
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 2801970
+
+
+Query= qx2 no hits
+
+Length=150
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+BDT63522.1 wsv151-like protein [Pasiphaea japonica whispovirus]       22.7    0.073
+BDT63533.1 wsv289-like protein [Pasiphaea japonica whispovirus]       20.4    0.64 
+BDT63508.1 wsv001-like protein [Pasiphaea japonica whispovirus]       20.0    0.83 
+BDT63529.1 wsv332-like protein [Pasiphaea japonica whispovirus]       19.6    0.97 
+BDT63556.1 wsv447-like protein [Pasiphaea japonica whispovirus]       18.5    3.0  
+BDT63551.1 wsv423-like protein [Pasiphaea japonica whispovirus]       18.1    4.1  
+BDT63552.1 wsv427-like protein [Pasiphaea japonica whispovirus]       17.3    7.4  
+BDT63516.1 wsv143-like protein [Pasiphaea japonica whispovirus]       17.3    7.7  
+BDT63528.1 wsv192-like protein [Pasiphaea japonica whispovirus]       17.3    8.7  
+BDT63530.1 wsv327-like protein [Pasiphaea japonica whispovirus]       16.9    9.3  
+BDT63523.1 wsv011-like protein [Pasiphaea japonica whispovirus]       16.9    9.5  
+BDT63553.1 wsv433-like protein [Pasiphaea japonica whispovirus]       16.9    9.8  
+
+
+
+For reading frame +1 of query sequence:
+
+Query_2  13    DRLEYTRFLSSPNIGRGTPTQFGHNMFRLYLENFQKLFPVTDH  141
+18       1660                      QFPYFILRLCLENSDLVNTETTH  1682
+18       2130                GRGTPVE                        2136
+25       381   DRLEYSSMETFP                                 392
+
+For reading frame +2 of query sequence:
+
+Query_2  8     TVIGLSIRAFCHRLTSDVVHPPNSGTIC---FDYTWKISKNYFL*PTTL  145
+24       1371               LASNTGFPDNYGTVF---FNYELK-SPSKIITPTT   1401
+35       988                    LIFPKNSETLASYGFEFVWKCTQEKYGYDTTM  1019
+53       123   TVTGVTTSS--HRTTTDTVATP                             142
+
+For reading frame +3 of query sequence:
+
+Query_2  24   VYALFVIA*HRTWYTHPIRAQYVSIIPGKFPKTISCNR  137
+10       971  VYSLFVV------YNYTNYALFVTIIGGE           993
+30       687                       FVSIVSKVLKKSLPCER  703
+
+For reading frame -1 of query sequence:
+
+Query_2  117   LEIFQV*SKHIVPELGGCTTSDVR  46
+31       474      FNCNSFHILPNIKGCES      490
+58       1822               EFASCLTSDMR  1832
+54       67    LWILNYWQKHIIPSLPKNGRSD    88
+
+For reading frame -2 of query sequence:
+
+Query_2  116  WKFSRYNRNILCPNWVGVPRPMLGDDKKRVYSSLS--LCS  3
+24       759          NILPPSFIKMPRINMGDVYENLADNLGGRLCS  790
+32       103  WKLSNFAAKLMC                              114
+55       810         KYVLCKNW                           817
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 2801970
+
+
+  Database: PajaWSV proteins
+    Posted date:  Oct 13, 2026  1:44 PM
+  Number of letters in database: 66,738
+  Number of sequences in database:  86
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 12
+Window for multiple hits: 40

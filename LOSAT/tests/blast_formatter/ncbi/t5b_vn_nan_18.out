@@ -1,0 +1,22 @@
+
+                                          Tax BLAST report                                          
+
+Query= gb|EEN00005.1| duplicated nucleotide record
+
+Length=660
+
+                                           Organism Report                                           
+Accession                                 Description                                Score E-value 
+
+                                   Homo sapiens (human) [primates]                                   
+ AB410011  titled human b                                                              1191  -nan    
+ AB410003  Homo sapiens                                                                1191  0.0     
+ AB410002  titled human                                                                1191  0.0     
+
+                              Last entry sp. (last common) [lastblast]                              
+ AB410010  Last entry sp.                                                              1191  0.0     
+ AB410007  first                                                                       1191  0.0     
+ AB410007  first                                                                       21.1  2.0     
+ AB410007  first                                                                       21.1  2.0     
+ AB410006  t99990 again                                                                1191  0.0     
+ AB410004  Last entry sp.                                                              1191  0.0     

@@ -1,0 +1,825 @@
+BLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: nmv
+           11 sequences; 7,260 total letters
+
+
+
+Query= gb|EEN00005.1| duplicated nucleotide record
+
+Length=660
+                                                                      Score   Total  Query    E     Max
+Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
+
+AB410011.1 titled human b                                             1191     1233   100%   -nan   100%      
+AB410010.1 Last entry sp.                                             1191     1233   100%   0.0    100%      
+AB410009.1                                                            1191     1233   100%   0.0    100%      
+AB410007.1 first                                                      1191     1233   100%   0.0    100%      
+AB410006.1 t99990 again                                               1191     1233   100%   0.0    100%      
+AB410005.1 t150                                                       1191     1233   100%   0.0    100%      
+AB410004.1 Last entry sp.                                             1191     1233   100%   0.0    100%      
+AB410003.1 Homo sapiens                                               1191     1233   100%   0.0    100%      
+AB410002.1 titled human                                               1191     1233   100%   0.0    100%      
+AB410001.1 no taxid title 1                                           1191     1233   100%   0.0    100%      
+AB410000.1 no taxid title 0                                           1191     1233   100%   0.0    100%      
+
+
+>AB410011.1 titled human b
+Length=660
+
+ Score = 1191 bits (1320),  Expect = -nan
+ Identities = 660/660 (100%), Gaps = 0/660 (0%)
+ Strand=Plus/Plus
+
+Query  1    ATGAATCAGGATAAAGAATTTGGTCAGGATGCTTATGTTCCGACCGAATTTTTTGATAAT  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    ATGAATCAGGATAAAGAATTTGGTCAGGATGCTTATGTTCCGACCGAATTTTTTGATAAT  60
+
+Query  61   GGTGATTGTCGTTCTTGGTCTTTTCATGGTTGGCATACCTATGATACCCTGAAAGGTTGG  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   GGTGATTGTCGTTCTTGGTCTTTTCATGGTTGGCATACCTATGATACCCTGAAAGGTTGG  120
+
+Query  121  ATTTATGAATGTATGCCGCATGAAAAACGTAAAGAATGGGCTTTTCTGAATGCTTGGCAT  180
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  121  ATTTATGAATGTATGCCGCATGAAAAACGTAAAGAATGGGCTTTTCTGAATGCTTGGCAT  180
+
+Query  181  ACCCTGACCTATAAAACCGGTCATCGTTCTCATTGTGATCGTTATTGTAttttttttGGT  240
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  181  ACCCTGACCTATAAAACCGGTCATCGTTCTCATTGTGATCGTTATTGTATTTTTTTTGGT  240
+
+Query  241  CATGCTTTTCCGATTCCGGGTATGTCTCATATGCCGTTTTGTCCGCCGGGTGGTGGTGAA  300
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  241  CATGCTTTTCCGATTCCGGGTATGTCTCATATGCCGTTTTGTCCGCCGGGTGGTGGTGAA  300
+
+Query  301  CCGTCTGCTCGTCAGACCATTGCTAATTTTAATGTTTATAAATCTATTGTTTTTTATTGT  360
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  301  CCGTCTGCTCGTCAGACCATTGCTAATTTTAATGTTTATAAATCTATTGTTTTTTATTGT  360
+
+Query  361  CATTGGATGTCTTGGTGTCCGTGTACCACCGATTATGCTTCTGCTTCTCCGGCTGGTACC  420
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  361  CATTGGATGTCTTGGTGTCCGTGTACCACCGATTATGCTTCTGCTTCTCCGGCTGGTACC  420
+
+Query  421  TGTCAGCATTGGGATTGTGTTAAATTTGAAAAATGTATTCGTGAAGTTTATTTTCTGCCG  480
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  421  TGTCAGCATTGGGATTGTGTTAAATTTGAAAAATGTATTCGTGAAGTTTATTTTCTGCCG  480
+
+Query  481  CATACCTCTTATGCTCCGTGGGATGTTCAGCGttttttttttAAATGGGATTCTTCTATG  540
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  481  CATACCTCTTATGCTCCGTGGGATGTTCAGCGTTTTTTTTTTAAATGGGATTCTTCTATG  540
+
+Query  541  TGTCATATGTATGCTATGGAATGGATGCCGGATATGGTTGATGATCTGCGTAAAAATAAA  600
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  541  TGTCATATGTATGCTATGGAATGGATGCCGGATATGGTTGATGATCTGCGTAAAAATAAA  600
+
+Query  601  CAGCAGAATGGTCATGATTGTCGTTTTGTTTTTCGTGCTCTGACCACCGAAGTTCCGATG  660
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  601  CAGCAGAATGGTCATGATTGTCGTTTTGTTTTTCGTGCTCTGACCACCGAAGTTCCGATG  660
+
+
+ Score = 21.1 bits (22),  Expect = 2.0
+ Identities = 11/11 (100%), Gaps = 0/11 (0%)
+ Strand=Plus/Plus
+
+Query  615  TGATTGTCGTT  625
+            |||||||||||
+Sbjct  63   TGATTGTCGTT  73
+
+
+ Score = 21.1 bits (22),  Expect = 2.0
+ Identities = 11/11 (100%), Gaps = 0/11 (0%)
+ Strand=Plus/Plus
+
+Query  63   TGATTGTCGTT  73
+            |||||||||||
+Sbjct  615  TGATTGTCGTT  625
+
+
+>AB410010.1 Last entry sp.
+Length=660
+
+ Score = 1191 bits (1320),  Expect = 0.0
+ Identities = 660/660 (100%), Gaps = 0/660 (0%)
+ Strand=Plus/Plus
+
+Query  1    ATGAATCAGGATAAAGAATTTGGTCAGGATGCTTATGTTCCGACCGAATTTTTTGATAAT  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    ATGAATCAGGATAAAGAATTTGGTCAGGATGCTTATGTTCCGACCGAATTTTTTGATAAT  60
+
+Query  61   GGTGATTGTCGTTCTTGGTCTTTTCATGGTTGGCATACCTATGATACCCTGAAAGGTTGG  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   GGTGATTGTCGTTCTTGGTCTTTTCATGGTTGGCATACCTATGATACCCTGAAAGGTTGG  120
+
+Query  121  ATTTATGAATGTATGCCGCATGAAAAACGTAAAGAATGGGCTTTTCTGAATGCTTGGCAT  180
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  121  ATTTATGAATGTATGCCGCATGAAAAACGTAAAGAATGGGCTTTTCTGAATGCTTGGCAT  180
+
+Query  181  ACCCTGACCTATAAAACCGGTCATCGTTCTCATTGTGATCGTTATTGTAttttttttGGT  240
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  181  ACCCTGACCTATAAAACCGGTCATCGTTCTCATTGTGATCGTTATTGTATTTTTTTTGGT  240
+
+Query  241  CATGCTTTTCCGATTCCGGGTATGTCTCATATGCCGTTTTGTCCGCCGGGTGGTGGTGAA  300
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  241  CATGCTTTTCCGATTCCGGGTATGTCTCATATGCCGTTTTGTCCGCCGGGTGGTGGTGAA  300
+
+Query  301  CCGTCTGCTCGTCAGACCATTGCTAATTTTAATGTTTATAAATCTATTGTTTTTTATTGT  360
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  301  CCGTCTGCTCGTCAGACCATTGCTAATTTTAATGTTTATAAATCTATTGTTTTTTATTGT  360
+
+Query  361  CATTGGATGTCTTGGTGTCCGTGTACCACCGATTATGCTTCTGCTTCTCCGGCTGGTACC  420
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  361  CATTGGATGTCTTGGTGTCCGTGTACCACCGATTATGCTTCTGCTTCTCCGGCTGGTACC  420
+
+Query  421  TGTCAGCATTGGGATTGTGTTAAATTTGAAAAATGTATTCGTGAAGTTTATTTTCTGCCG  480
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  421  TGTCAGCATTGGGATTGTGTTAAATTTGAAAAATGTATTCGTGAAGTTTATTTTCTGCCG  480
+
+Query  481  CATACCTCTTATGCTCCGTGGGATGTTCAGCGttttttttttAAATGGGATTCTTCTATG  540
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  481  CATACCTCTTATGCTCCGTGGGATGTTCAGCGTTTTTTTTTTAAATGGGATTCTTCTATG  540
+
+Query  541  TGTCATATGTATGCTATGGAATGGATGCCGGATATGGTTGATGATCTGCGTAAAAATAAA  600
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  541  TGTCATATGTATGCTATGGAATGGATGCCGGATATGGTTGATGATCTGCGTAAAAATAAA  600
+
+Query  601  CAGCAGAATGGTCATGATTGTCGTTTTGTTTTTCGTGCTCTGACCACCGAAGTTCCGATG  660
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  601  CAGCAGAATGGTCATGATTGTCGTTTTGTTTTTCGTGCTCTGACCACCGAAGTTCCGATG  660
+
+
+ Score = 21.1 bits (22),  Expect = 2.0
+ Identities = 11/11 (100%), Gaps = 0/11 (0%)
+ Strand=Plus/Plus
+
+Query  615  TGATTGTCGTT  625
+            |||||||||||
+Sbjct  63   TGATTGTCGTT  73
+
+
+ Score = 21.1 bits (22),  Expect = 2.0
+ Identities = 11/11 (100%), Gaps = 0/11 (0%)
+ Strand=Plus/Plus
+
+Query  63   TGATTGTCGTT  73
+            |||||||||||
+Sbjct  615  TGATTGTCGTT  625
+
+
+>AB410009.1 
+Length=660
+
+ Score = 1191 bits (1320),  Expect = 0.0
+ Identities = 660/660 (100%), Gaps = 0/660 (0%)
+ Strand=Plus/Plus
+
+Query  1    ATGAATCAGGATAAAGAATTTGGTCAGGATGCTTATGTTCCGACCGAATTTTTTGATAAT  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    ATGAATCAGGATAAAGAATTTGGTCAGGATGCTTATGTTCCGACCGAATTTTTTGATAAT  60
+
+Query  61   GGTGATTGTCGTTCTTGGTCTTTTCATGGTTGGCATACCTATGATACCCTGAAAGGTTGG  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   GGTGATTGTCGTTCTTGGTCTTTTCATGGTTGGCATACCTATGATACCCTGAAAGGTTGG  120
+
+Query  121  ATTTATGAATGTATGCCGCATGAAAAACGTAAAGAATGGGCTTTTCTGAATGCTTGGCAT  180
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  121  ATTTATGAATGTATGCCGCATGAAAAACGTAAAGAATGGGCTTTTCTGAATGCTTGGCAT  180
+
+Query  181  ACCCTGACCTATAAAACCGGTCATCGTTCTCATTGTGATCGTTATTGTAttttttttGGT  240
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  181  ACCCTGACCTATAAAACCGGTCATCGTTCTCATTGTGATCGTTATTGTATTTTTTTTGGT  240
+
+Query  241  CATGCTTTTCCGATTCCGGGTATGTCTCATATGCCGTTTTGTCCGCCGGGTGGTGGTGAA  300
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  241  CATGCTTTTCCGATTCCGGGTATGTCTCATATGCCGTTTTGTCCGCCGGGTGGTGGTGAA  300
+
+Query  301  CCGTCTGCTCGTCAGACCATTGCTAATTTTAATGTTTATAAATCTATTGTTTTTTATTGT  360
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  301  CCGTCTGCTCGTCAGACCATTGCTAATTTTAATGTTTATAAATCTATTGTTTTTTATTGT  360
+
+Query  361  CATTGGATGTCTTGGTGTCCGTGTACCACCGATTATGCTTCTGCTTCTCCGGCTGGTACC  420
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  361  CATTGGATGTCTTGGTGTCCGTGTACCACCGATTATGCTTCTGCTTCTCCGGCTGGTACC  420
+
+Query  421  TGTCAGCATTGGGATTGTGTTAAATTTGAAAAATGTATTCGTGAAGTTTATTTTCTGCCG  480
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  421  TGTCAGCATTGGGATTGTGTTAAATTTGAAAAATGTATTCGTGAAGTTTATTTTCTGCCG  480
+
+Query  481  CATACCTCTTATGCTCCGTGGGATGTTCAGCGttttttttttAAATGGGATTCTTCTATG  540
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  481  CATACCTCTTATGCTCCGTGGGATGTTCAGCGTTTTTTTTTTAAATGGGATTCTTCTATG  540
+
+Query  541  TGTCATATGTATGCTATGGAATGGATGCCGGATATGGTTGATGATCTGCGTAAAAATAAA  600
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  541  TGTCATATGTATGCTATGGAATGGATGCCGGATATGGTTGATGATCTGCGTAAAAATAAA  600
+
+Query  601  CAGCAGAATGGTCATGATTGTCGTTTTGTTTTTCGTGCTCTGACCACCGAAGTTCCGATG  660
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  601  CAGCAGAATGGTCATGATTGTCGTTTTGTTTTTCGTGCTCTGACCACCGAAGTTCCGATG  660
+
+
+ Score = 21.1 bits (22),  Expect = 2.0
+ Identities = 11/11 (100%), Gaps = 0/11 (0%)
+ Strand=Plus/Plus
+
+Query  615  TGATTGTCGTT  625
+            |||||||||||
+Sbjct  63   TGATTGTCGTT  73
+
+
+ Score = 21.1 bits (22),  Expect = 2.0
+ Identities = 11/11 (100%), Gaps = 0/11 (0%)
+ Strand=Plus/Plus
+
+Query  63   TGATTGTCGTT  73
+            |||||||||||
+Sbjct  615  TGATTGTCGTT  625
+
+
+>AB410007.1 first
+ AB410008.1 second
+Length=660
+
+ Score = 1191 bits (1320),  Expect = 0.0
+ Identities = 660/660 (100%), Gaps = 0/660 (0%)
+ Strand=Plus/Plus
+
+Query  1    ATGAATCAGGATAAAGAATTTGGTCAGGATGCTTATGTTCCGACCGAATTTTTTGATAAT  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    ATGAATCAGGATAAAGAATTTGGTCAGGATGCTTATGTTCCGACCGAATTTTTTGATAAT  60
+
+Query  61   GGTGATTGTCGTTCTTGGTCTTTTCATGGTTGGCATACCTATGATACCCTGAAAGGTTGG  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   GGTGATTGTCGTTCTTGGTCTTTTCATGGTTGGCATACCTATGATACCCTGAAAGGTTGG  120
+
+Query  121  ATTTATGAATGTATGCCGCATGAAAAACGTAAAGAATGGGCTTTTCTGAATGCTTGGCAT  180
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  121  ATTTATGAATGTATGCCGCATGAAAAACGTAAAGAATGGGCTTTTCTGAATGCTTGGCAT  180
+
+Query  181  ACCCTGACCTATAAAACCGGTCATCGTTCTCATTGTGATCGTTATTGTAttttttttGGT  240
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  181  ACCCTGACCTATAAAACCGGTCATCGTTCTCATTGTGATCGTTATTGTATTTTTTTTGGT  240
+
+Query  241  CATGCTTTTCCGATTCCGGGTATGTCTCATATGCCGTTTTGTCCGCCGGGTGGTGGTGAA  300
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  241  CATGCTTTTCCGATTCCGGGTATGTCTCATATGCCGTTTTGTCCGCCGGGTGGTGGTGAA  300
+
+Query  301  CCGTCTGCTCGTCAGACCATTGCTAATTTTAATGTTTATAAATCTATTGTTTTTTATTGT  360
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  301  CCGTCTGCTCGTCAGACCATTGCTAATTTTAATGTTTATAAATCTATTGTTTTTTATTGT  360
+
+Query  361  CATTGGATGTCTTGGTGTCCGTGTACCACCGATTATGCTTCTGCTTCTCCGGCTGGTACC  420
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  361  CATTGGATGTCTTGGTGTCCGTGTACCACCGATTATGCTTCTGCTTCTCCGGCTGGTACC  420
+
+Query  421  TGTCAGCATTGGGATTGTGTTAAATTTGAAAAATGTATTCGTGAAGTTTATTTTCTGCCG  480
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  421  TGTCAGCATTGGGATTGTGTTAAATTTGAAAAATGTATTCGTGAAGTTTATTTTCTGCCG  480
+
+Query  481  CATACCTCTTATGCTCCGTGGGATGTTCAGCGttttttttttAAATGGGATTCTTCTATG  540
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  481  CATACCTCTTATGCTCCGTGGGATGTTCAGCGTTTTTTTTTTAAATGGGATTCTTCTATG  540
+
+Query  541  TGTCATATGTATGCTATGGAATGGATGCCGGATATGGTTGATGATCTGCGTAAAAATAAA  600
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  541  TGTCATATGTATGCTATGGAATGGATGCCGGATATGGTTGATGATCTGCGTAAAAATAAA  600
+
+Query  601  CAGCAGAATGGTCATGATTGTCGTTTTGTTTTTCGTGCTCTGACCACCGAAGTTCCGATG  660
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  601  CAGCAGAATGGTCATGATTGTCGTTTTGTTTTTCGTGCTCTGACCACCGAAGTTCCGATG  660
+
+
+ Score = 21.1 bits (22),  Expect = 2.0
+ Identities = 11/11 (100%), Gaps = 0/11 (0%)
+ Strand=Plus/Plus
+
+Query  615  TGATTGTCGTT  625
+            |||||||||||
+Sbjct  63   TGATTGTCGTT  73
+
+
+ Score = 21.1 bits (22),  Expect = 2.0
+ Identities = 11/11 (100%), Gaps = 0/11 (0%)
+ Strand=Plus/Plus
+
+Query  63   TGATTGTCGTT  73
+            |||||||||||
+Sbjct  615  TGATTGTCGTT  625
+
+
+>AB410006.1 t99990 again
+Length=660
+
+ Score = 1191 bits (1320),  Expect = 0.0
+ Identities = 660/660 (100%), Gaps = 0/660 (0%)
+ Strand=Plus/Plus
+
+Query  1    ATGAATCAGGATAAAGAATTTGGTCAGGATGCTTATGTTCCGACCGAATTTTTTGATAAT  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    ATGAATCAGGATAAAGAATTTGGTCAGGATGCTTATGTTCCGACCGAATTTTTTGATAAT  60
+
+Query  61   GGTGATTGTCGTTCTTGGTCTTTTCATGGTTGGCATACCTATGATACCCTGAAAGGTTGG  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   GGTGATTGTCGTTCTTGGTCTTTTCATGGTTGGCATACCTATGATACCCTGAAAGGTTGG  120
+
+Query  121  ATTTATGAATGTATGCCGCATGAAAAACGTAAAGAATGGGCTTTTCTGAATGCTTGGCAT  180
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  121  ATTTATGAATGTATGCCGCATGAAAAACGTAAAGAATGGGCTTTTCTGAATGCTTGGCAT  180
+
+Query  181  ACCCTGACCTATAAAACCGGTCATCGTTCTCATTGTGATCGTTATTGTAttttttttGGT  240
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  181  ACCCTGACCTATAAAACCGGTCATCGTTCTCATTGTGATCGTTATTGTATTTTTTTTGGT  240
+
+Query  241  CATGCTTTTCCGATTCCGGGTATGTCTCATATGCCGTTTTGTCCGCCGGGTGGTGGTGAA  300
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  241  CATGCTTTTCCGATTCCGGGTATGTCTCATATGCCGTTTTGTCCGCCGGGTGGTGGTGAA  300
+
+Query  301  CCGTCTGCTCGTCAGACCATTGCTAATTTTAATGTTTATAAATCTATTGTTTTTTATTGT  360
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  301  CCGTCTGCTCGTCAGACCATTGCTAATTTTAATGTTTATAAATCTATTGTTTTTTATTGT  360
+
+Query  361  CATTGGATGTCTTGGTGTCCGTGTACCACCGATTATGCTTCTGCTTCTCCGGCTGGTACC  420
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  361  CATTGGATGTCTTGGTGTCCGTGTACCACCGATTATGCTTCTGCTTCTCCGGCTGGTACC  420
+
+Query  421  TGTCAGCATTGGGATTGTGTTAAATTTGAAAAATGTATTCGTGAAGTTTATTTTCTGCCG  480
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  421  TGTCAGCATTGGGATTGTGTTAAATTTGAAAAATGTATTCGTGAAGTTTATTTTCTGCCG  480
+
+Query  481  CATACCTCTTATGCTCCGTGGGATGTTCAGCGttttttttttAAATGGGATTCTTCTATG  540
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  481  CATACCTCTTATGCTCCGTGGGATGTTCAGCGTTTTTTTTTTAAATGGGATTCTTCTATG  540
+
+Query  541  TGTCATATGTATGCTATGGAATGGATGCCGGATATGGTTGATGATCTGCGTAAAAATAAA  600
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  541  TGTCATATGTATGCTATGGAATGGATGCCGGATATGGTTGATGATCTGCGTAAAAATAAA  600
+
+Query  601  CAGCAGAATGGTCATGATTGTCGTTTTGTTTTTCGTGCTCTGACCACCGAAGTTCCGATG  660
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  601  CAGCAGAATGGTCATGATTGTCGTTTTGTTTTTCGTGCTCTGACCACCGAAGTTCCGATG  660
+
+
+ Score = 21.1 bits (22),  Expect = 2.0
+ Identities = 11/11 (100%), Gaps = 0/11 (0%)
+ Strand=Plus/Plus
+
+Query  615  TGATTGTCGTT  625
+            |||||||||||
+Sbjct  63   TGATTGTCGTT  73
+
+
+ Score = 21.1 bits (22),  Expect = 2.0
+ Identities = 11/11 (100%), Gaps = 0/11 (0%)
+ Strand=Plus/Plus
+
+Query  63   TGATTGTCGTT  73
+            |||||||||||
+Sbjct  615  TGATTGTCGTT  625
+
+
+>AB410005.1 t150
+Length=660
+
+ Score = 1191 bits (1320),  Expect = 0.0
+ Identities = 660/660 (100%), Gaps = 0/660 (0%)
+ Strand=Plus/Plus
+
+Query  1    ATGAATCAGGATAAAGAATTTGGTCAGGATGCTTATGTTCCGACCGAATTTTTTGATAAT  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    ATGAATCAGGATAAAGAATTTGGTCAGGATGCTTATGTTCCGACCGAATTTTTTGATAAT  60
+
+Query  61   GGTGATTGTCGTTCTTGGTCTTTTCATGGTTGGCATACCTATGATACCCTGAAAGGTTGG  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   GGTGATTGTCGTTCTTGGTCTTTTCATGGTTGGCATACCTATGATACCCTGAAAGGTTGG  120
+
+Query  121  ATTTATGAATGTATGCCGCATGAAAAACGTAAAGAATGGGCTTTTCTGAATGCTTGGCAT  180
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  121  ATTTATGAATGTATGCCGCATGAAAAACGTAAAGAATGGGCTTTTCTGAATGCTTGGCAT  180
+
+Query  181  ACCCTGACCTATAAAACCGGTCATCGTTCTCATTGTGATCGTTATTGTAttttttttGGT  240
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  181  ACCCTGACCTATAAAACCGGTCATCGTTCTCATTGTGATCGTTATTGTATTTTTTTTGGT  240
+
+Query  241  CATGCTTTTCCGATTCCGGGTATGTCTCATATGCCGTTTTGTCCGCCGGGTGGTGGTGAA  300
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  241  CATGCTTTTCCGATTCCGGGTATGTCTCATATGCCGTTTTGTCCGCCGGGTGGTGGTGAA  300
+
+Query  301  CCGTCTGCTCGTCAGACCATTGCTAATTTTAATGTTTATAAATCTATTGTTTTTTATTGT  360
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  301  CCGTCTGCTCGTCAGACCATTGCTAATTTTAATGTTTATAAATCTATTGTTTTTTATTGT  360
+
+Query  361  CATTGGATGTCTTGGTGTCCGTGTACCACCGATTATGCTTCTGCTTCTCCGGCTGGTACC  420
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  361  CATTGGATGTCTTGGTGTCCGTGTACCACCGATTATGCTTCTGCTTCTCCGGCTGGTACC  420
+
+Query  421  TGTCAGCATTGGGATTGTGTTAAATTTGAAAAATGTATTCGTGAAGTTTATTTTCTGCCG  480
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  421  TGTCAGCATTGGGATTGTGTTAAATTTGAAAAATGTATTCGTGAAGTTTATTTTCTGCCG  480
+
+Query  481  CATACCTCTTATGCTCCGTGGGATGTTCAGCGttttttttttAAATGGGATTCTTCTATG  540
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  481  CATACCTCTTATGCTCCGTGGGATGTTCAGCGTTTTTTTTTTAAATGGGATTCTTCTATG  540
+
+Query  541  TGTCATATGTATGCTATGGAATGGATGCCGGATATGGTTGATGATCTGCGTAAAAATAAA  600
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  541  TGTCATATGTATGCTATGGAATGGATGCCGGATATGGTTGATGATCTGCGTAAAAATAAA  600
+
+Query  601  CAGCAGAATGGTCATGATTGTCGTTTTGTTTTTCGTGCTCTGACCACCGAAGTTCCGATG  660
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  601  CAGCAGAATGGTCATGATTGTCGTTTTGTTTTTCGTGCTCTGACCACCGAAGTTCCGATG  660
+
+
+ Score = 21.1 bits (22),  Expect = 2.0
+ Identities = 11/11 (100%), Gaps = 0/11 (0%)
+ Strand=Plus/Plus
+
+Query  615  TGATTGTCGTT  625
+            |||||||||||
+Sbjct  63   TGATTGTCGTT  73
+
+
+ Score = 21.1 bits (22),  Expect = 2.0
+ Identities = 11/11 (100%), Gaps = 0/11 (0%)
+ Strand=Plus/Plus
+
+Query  63   TGATTGTCGTT  73
+            |||||||||||
+Sbjct  615  TGATTGTCGTT  625
+
+
+>AB410004.1 Last entry sp.
+Length=660
+
+ Score = 1191 bits (1320),  Expect = 0.0
+ Identities = 660/660 (100%), Gaps = 0/660 (0%)
+ Strand=Plus/Plus
+
+Query  1    ATGAATCAGGATAAAGAATTTGGTCAGGATGCTTATGTTCCGACCGAATTTTTTGATAAT  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    ATGAATCAGGATAAAGAATTTGGTCAGGATGCTTATGTTCCGACCGAATTTTTTGATAAT  60
+
+Query  61   GGTGATTGTCGTTCTTGGTCTTTTCATGGTTGGCATACCTATGATACCCTGAAAGGTTGG  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   GGTGATTGTCGTTCTTGGTCTTTTCATGGTTGGCATACCTATGATACCCTGAAAGGTTGG  120
+
+Query  121  ATTTATGAATGTATGCCGCATGAAAAACGTAAAGAATGGGCTTTTCTGAATGCTTGGCAT  180
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  121  ATTTATGAATGTATGCCGCATGAAAAACGTAAAGAATGGGCTTTTCTGAATGCTTGGCAT  180
+
+Query  181  ACCCTGACCTATAAAACCGGTCATCGTTCTCATTGTGATCGTTATTGTAttttttttGGT  240
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  181  ACCCTGACCTATAAAACCGGTCATCGTTCTCATTGTGATCGTTATTGTATTTTTTTTGGT  240
+
+Query  241  CATGCTTTTCCGATTCCGGGTATGTCTCATATGCCGTTTTGTCCGCCGGGTGGTGGTGAA  300
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  241  CATGCTTTTCCGATTCCGGGTATGTCTCATATGCCGTTTTGTCCGCCGGGTGGTGGTGAA  300
+
+Query  301  CCGTCTGCTCGTCAGACCATTGCTAATTTTAATGTTTATAAATCTATTGTTTTTTATTGT  360
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  301  CCGTCTGCTCGTCAGACCATTGCTAATTTTAATGTTTATAAATCTATTGTTTTTTATTGT  360
+
+Query  361  CATTGGATGTCTTGGTGTCCGTGTACCACCGATTATGCTTCTGCTTCTCCGGCTGGTACC  420
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  361  CATTGGATGTCTTGGTGTCCGTGTACCACCGATTATGCTTCTGCTTCTCCGGCTGGTACC  420
+
+Query  421  TGTCAGCATTGGGATTGTGTTAAATTTGAAAAATGTATTCGTGAAGTTTATTTTCTGCCG  480
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  421  TGTCAGCATTGGGATTGTGTTAAATTTGAAAAATGTATTCGTGAAGTTTATTTTCTGCCG  480
+
+Query  481  CATACCTCTTATGCTCCGTGGGATGTTCAGCGttttttttttAAATGGGATTCTTCTATG  540
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  481  CATACCTCTTATGCTCCGTGGGATGTTCAGCGTTTTTTTTTTAAATGGGATTCTTCTATG  540
+
+Query  541  TGTCATATGTATGCTATGGAATGGATGCCGGATATGGTTGATGATCTGCGTAAAAATAAA  600
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  541  TGTCATATGTATGCTATGGAATGGATGCCGGATATGGTTGATGATCTGCGTAAAAATAAA  600
+
+Query  601  CAGCAGAATGGTCATGATTGTCGTTTTGTTTTTCGTGCTCTGACCACCGAAGTTCCGATG  660
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  601  CAGCAGAATGGTCATGATTGTCGTTTTGTTTTTCGTGCTCTGACCACCGAAGTTCCGATG  660
+
+
+ Score = 21.1 bits (22),  Expect = 2.0
+ Identities = 11/11 (100%), Gaps = 0/11 (0%)
+ Strand=Plus/Plus
+
+Query  615  TGATTGTCGTT  625
+            |||||||||||
+Sbjct  63   TGATTGTCGTT  73
+
+
+ Score = 21.1 bits (22),  Expect = 2.0
+ Identities = 11/11 (100%), Gaps = 0/11 (0%)
+ Strand=Plus/Plus
+
+Query  63   TGATTGTCGTT  73
+            |||||||||||
+Sbjct  615  TGATTGTCGTT  625
+
+
+>AB410003.1 Homo sapiens
+Length=660
+
+ Score = 1191 bits (1320),  Expect = 0.0
+ Identities = 660/660 (100%), Gaps = 0/660 (0%)
+ Strand=Plus/Plus
+
+Query  1    ATGAATCAGGATAAAGAATTTGGTCAGGATGCTTATGTTCCGACCGAATTTTTTGATAAT  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    ATGAATCAGGATAAAGAATTTGGTCAGGATGCTTATGTTCCGACCGAATTTTTTGATAAT  60
+
+Query  61   GGTGATTGTCGTTCTTGGTCTTTTCATGGTTGGCATACCTATGATACCCTGAAAGGTTGG  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   GGTGATTGTCGTTCTTGGTCTTTTCATGGTTGGCATACCTATGATACCCTGAAAGGTTGG  120
+
+Query  121  ATTTATGAATGTATGCCGCATGAAAAACGTAAAGAATGGGCTTTTCTGAATGCTTGGCAT  180
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  121  ATTTATGAATGTATGCCGCATGAAAAACGTAAAGAATGGGCTTTTCTGAATGCTTGGCAT  180
+
+Query  181  ACCCTGACCTATAAAACCGGTCATCGTTCTCATTGTGATCGTTATTGTAttttttttGGT  240
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  181  ACCCTGACCTATAAAACCGGTCATCGTTCTCATTGTGATCGTTATTGTATTTTTTTTGGT  240
+
+Query  241  CATGCTTTTCCGATTCCGGGTATGTCTCATATGCCGTTTTGTCCGCCGGGTGGTGGTGAA  300
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  241  CATGCTTTTCCGATTCCGGGTATGTCTCATATGCCGTTTTGTCCGCCGGGTGGTGGTGAA  300
+
+Query  301  CCGTCTGCTCGTCAGACCATTGCTAATTTTAATGTTTATAAATCTATTGTTTTTTATTGT  360
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  301  CCGTCTGCTCGTCAGACCATTGCTAATTTTAATGTTTATAAATCTATTGTTTTTTATTGT  360
+
+Query  361  CATTGGATGTCTTGGTGTCCGTGTACCACCGATTATGCTTCTGCTTCTCCGGCTGGTACC  420
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  361  CATTGGATGTCTTGGTGTCCGTGTACCACCGATTATGCTTCTGCTTCTCCGGCTGGTACC  420
+
+Query  421  TGTCAGCATTGGGATTGTGTTAAATTTGAAAAATGTATTCGTGAAGTTTATTTTCTGCCG  480
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  421  TGTCAGCATTGGGATTGTGTTAAATTTGAAAAATGTATTCGTGAAGTTTATTTTCTGCCG  480
+
+Query  481  CATACCTCTTATGCTCCGTGGGATGTTCAGCGttttttttttAAATGGGATTCTTCTATG  540
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  481  CATACCTCTTATGCTCCGTGGGATGTTCAGCGTTTTTTTTTTAAATGGGATTCTTCTATG  540
+
+Query  541  TGTCATATGTATGCTATGGAATGGATGCCGGATATGGTTGATGATCTGCGTAAAAATAAA  600
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  541  TGTCATATGTATGCTATGGAATGGATGCCGGATATGGTTGATGATCTGCGTAAAAATAAA  600
+
+Query  601  CAGCAGAATGGTCATGATTGTCGTTTTGTTTTTCGTGCTCTGACCACCGAAGTTCCGATG  660
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  601  CAGCAGAATGGTCATGATTGTCGTTTTGTTTTTCGTGCTCTGACCACCGAAGTTCCGATG  660
+
+
+ Score = 21.1 bits (22),  Expect = 2.0
+ Identities = 11/11 (100%), Gaps = 0/11 (0%)
+ Strand=Plus/Plus
+
+Query  615  TGATTGTCGTT  625
+            |||||||||||
+Sbjct  63   TGATTGTCGTT  73
+
+
+ Score = 21.1 bits (22),  Expect = 2.0
+ Identities = 11/11 (100%), Gaps = 0/11 (0%)
+ Strand=Plus/Plus
+
+Query  63   TGATTGTCGTT  73
+            |||||||||||
+Sbjct  615  TGATTGTCGTT  625
+
+
+>AB410002.1 titled human
+Length=660
+
+ Score = 1191 bits (1320),  Expect = 0.0
+ Identities = 660/660 (100%), Gaps = 0/660 (0%)
+ Strand=Plus/Plus
+
+Query  1    ATGAATCAGGATAAAGAATTTGGTCAGGATGCTTATGTTCCGACCGAATTTTTTGATAAT  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    ATGAATCAGGATAAAGAATTTGGTCAGGATGCTTATGTTCCGACCGAATTTTTTGATAAT  60
+
+Query  61   GGTGATTGTCGTTCTTGGTCTTTTCATGGTTGGCATACCTATGATACCCTGAAAGGTTGG  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   GGTGATTGTCGTTCTTGGTCTTTTCATGGTTGGCATACCTATGATACCCTGAAAGGTTGG  120
+
+Query  121  ATTTATGAATGTATGCCGCATGAAAAACGTAAAGAATGGGCTTTTCTGAATGCTTGGCAT  180
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  121  ATTTATGAATGTATGCCGCATGAAAAACGTAAAGAATGGGCTTTTCTGAATGCTTGGCAT  180
+
+Query  181  ACCCTGACCTATAAAACCGGTCATCGTTCTCATTGTGATCGTTATTGTAttttttttGGT  240
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  181  ACCCTGACCTATAAAACCGGTCATCGTTCTCATTGTGATCGTTATTGTATTTTTTTTGGT  240
+
+Query  241  CATGCTTTTCCGATTCCGGGTATGTCTCATATGCCGTTTTGTCCGCCGGGTGGTGGTGAA  300
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  241  CATGCTTTTCCGATTCCGGGTATGTCTCATATGCCGTTTTGTCCGCCGGGTGGTGGTGAA  300
+
+Query  301  CCGTCTGCTCGTCAGACCATTGCTAATTTTAATGTTTATAAATCTATTGTTTTTTATTGT  360
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  301  CCGTCTGCTCGTCAGACCATTGCTAATTTTAATGTTTATAAATCTATTGTTTTTTATTGT  360
+
+Query  361  CATTGGATGTCTTGGTGTCCGTGTACCACCGATTATGCTTCTGCTTCTCCGGCTGGTACC  420
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  361  CATTGGATGTCTTGGTGTCCGTGTACCACCGATTATGCTTCTGCTTCTCCGGCTGGTACC  420
+
+Query  421  TGTCAGCATTGGGATTGTGTTAAATTTGAAAAATGTATTCGTGAAGTTTATTTTCTGCCG  480
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  421  TGTCAGCATTGGGATTGTGTTAAATTTGAAAAATGTATTCGTGAAGTTTATTTTCTGCCG  480
+
+Query  481  CATACCTCTTATGCTCCGTGGGATGTTCAGCGttttttttttAAATGGGATTCTTCTATG  540
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  481  CATACCTCTTATGCTCCGTGGGATGTTCAGCGTTTTTTTTTTAAATGGGATTCTTCTATG  540
+
+Query  541  TGTCATATGTATGCTATGGAATGGATGCCGGATATGGTTGATGATCTGCGTAAAAATAAA  600
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  541  TGTCATATGTATGCTATGGAATGGATGCCGGATATGGTTGATGATCTGCGTAAAAATAAA  600
+
+Query  601  CAGCAGAATGGTCATGATTGTCGTTTTGTTTTTCGTGCTCTGACCACCGAAGTTCCGATG  660
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  601  CAGCAGAATGGTCATGATTGTCGTTTTGTTTTTCGTGCTCTGACCACCGAAGTTCCGATG  660
+
+
+ Score = 21.1 bits (22),  Expect = 2.0
+ Identities = 11/11 (100%), Gaps = 0/11 (0%)
+ Strand=Plus/Plus
+
+Query  615  TGATTGTCGTT  625
+            |||||||||||
+Sbjct  63   TGATTGTCGTT  73
+
+
+ Score = 21.1 bits (22),  Expect = 2.0
+ Identities = 11/11 (100%), Gaps = 0/11 (0%)
+ Strand=Plus/Plus
+
+Query  63   TGATTGTCGTT  73
+            |||||||||||
+Sbjct  615  TGATTGTCGTT  625
+
+
+>AB410001.1 no taxid title 1
+Length=660
+
+ Score = 1191 bits (1320),  Expect = 0.0
+ Identities = 660/660 (100%), Gaps = 0/660 (0%)
+ Strand=Plus/Plus
+
+Query  1    ATGAATCAGGATAAAGAATTTGGTCAGGATGCTTATGTTCCGACCGAATTTTTTGATAAT  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    ATGAATCAGGATAAAGAATTTGGTCAGGATGCTTATGTTCCGACCGAATTTTTTGATAAT  60
+
+Query  61   GGTGATTGTCGTTCTTGGTCTTTTCATGGTTGGCATACCTATGATACCCTGAAAGGTTGG  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   GGTGATTGTCGTTCTTGGTCTTTTCATGGTTGGCATACCTATGATACCCTGAAAGGTTGG  120
+
+Query  121  ATTTATGAATGTATGCCGCATGAAAAACGTAAAGAATGGGCTTTTCTGAATGCTTGGCAT  180
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  121  ATTTATGAATGTATGCCGCATGAAAAACGTAAAGAATGGGCTTTTCTGAATGCTTGGCAT  180
+
+Query  181  ACCCTGACCTATAAAACCGGTCATCGTTCTCATTGTGATCGTTATTGTAttttttttGGT  240
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  181  ACCCTGACCTATAAAACCGGTCATCGTTCTCATTGTGATCGTTATTGTATTTTTTTTGGT  240
+
+Query  241  CATGCTTTTCCGATTCCGGGTATGTCTCATATGCCGTTTTGTCCGCCGGGTGGTGGTGAA  300
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  241  CATGCTTTTCCGATTCCGGGTATGTCTCATATGCCGTTTTGTCCGCCGGGTGGTGGTGAA  300
+
+Query  301  CCGTCTGCTCGTCAGACCATTGCTAATTTTAATGTTTATAAATCTATTGTTTTTTATTGT  360
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  301  CCGTCTGCTCGTCAGACCATTGCTAATTTTAATGTTTATAAATCTATTGTTTTTTATTGT  360
+
+Query  361  CATTGGATGTCTTGGTGTCCGTGTACCACCGATTATGCTTCTGCTTCTCCGGCTGGTACC  420
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  361  CATTGGATGTCTTGGTGTCCGTGTACCACCGATTATGCTTCTGCTTCTCCGGCTGGTACC  420
+
+Query  421  TGTCAGCATTGGGATTGTGTTAAATTTGAAAAATGTATTCGTGAAGTTTATTTTCTGCCG  480
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  421  TGTCAGCATTGGGATTGTGTTAAATTTGAAAAATGTATTCGTGAAGTTTATTTTCTGCCG  480
+
+Query  481  CATACCTCTTATGCTCCGTGGGATGTTCAGCGttttttttttAAATGGGATTCTTCTATG  540
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  481  CATACCTCTTATGCTCCGTGGGATGTTCAGCGTTTTTTTTTTAAATGGGATTCTTCTATG  540
+
+Query  541  TGTCATATGTATGCTATGGAATGGATGCCGGATATGGTTGATGATCTGCGTAAAAATAAA  600
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  541  TGTCATATGTATGCTATGGAATGGATGCCGGATATGGTTGATGATCTGCGTAAAAATAAA  600
+
+Query  601  CAGCAGAATGGTCATGATTGTCGTTTTGTTTTTCGTGCTCTGACCACCGAAGTTCCGATG  660
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  601  CAGCAGAATGGTCATGATTGTCGTTTTGTTTTTCGTGCTCTGACCACCGAAGTTCCGATG  660
+
+
+ Score = 21.1 bits (22),  Expect = 2.0
+ Identities = 11/11 (100%), Gaps = 0/11 (0%)
+ Strand=Plus/Plus
+
+Query  615  TGATTGTCGTT  625
+            |||||||||||
+Sbjct  63   TGATTGTCGTT  73
+
+
+ Score = 21.1 bits (22),  Expect = 2.0
+ Identities = 11/11 (100%), Gaps = 0/11 (0%)
+ Strand=Plus/Plus
+
+Query  63   TGATTGTCGTT  73
+            |||||||||||
+Sbjct  615  TGATTGTCGTT  625
+
+
+>AB410000.1 no taxid title 0
+Length=660
+
+ Score = 1191 bits (1320),  Expect = 0.0
+ Identities = 660/660 (100%), Gaps = 0/660 (0%)
+ Strand=Plus/Plus
+
+Query  1    ATGAATCAGGATAAAGAATTTGGTCAGGATGCTTATGTTCCGACCGAATTTTTTGATAAT  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    ATGAATCAGGATAAAGAATTTGGTCAGGATGCTTATGTTCCGACCGAATTTTTTGATAAT  60
+
+Query  61   GGTGATTGTCGTTCTTGGTCTTTTCATGGTTGGCATACCTATGATACCCTGAAAGGTTGG  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   GGTGATTGTCGTTCTTGGTCTTTTCATGGTTGGCATACCTATGATACCCTGAAAGGTTGG  120
+
+Query  121  ATTTATGAATGTATGCCGCATGAAAAACGTAAAGAATGGGCTTTTCTGAATGCTTGGCAT  180
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  121  ATTTATGAATGTATGCCGCATGAAAAACGTAAAGAATGGGCTTTTCTGAATGCTTGGCAT  180
+
+Query  181  ACCCTGACCTATAAAACCGGTCATCGTTCTCATTGTGATCGTTATTGTAttttttttGGT  240
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  181  ACCCTGACCTATAAAACCGGTCATCGTTCTCATTGTGATCGTTATTGTATTTTTTTTGGT  240
+
+Query  241  CATGCTTTTCCGATTCCGGGTATGTCTCATATGCCGTTTTGTCCGCCGGGTGGTGGTGAA  300
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  241  CATGCTTTTCCGATTCCGGGTATGTCTCATATGCCGTTTTGTCCGCCGGGTGGTGGTGAA  300
+
+Query  301  CCGTCTGCTCGTCAGACCATTGCTAATTTTAATGTTTATAAATCTATTGTTTTTTATTGT  360
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  301  CCGTCTGCTCGTCAGACCATTGCTAATTTTAATGTTTATAAATCTATTGTTTTTTATTGT  360
+
+Query  361  CATTGGATGTCTTGGTGTCCGTGTACCACCGATTATGCTTCTGCTTCTCCGGCTGGTACC  420
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  361  CATTGGATGTCTTGGTGTCCGTGTACCACCGATTATGCTTCTGCTTCTCCGGCTGGTACC  420
+
+Query  421  TGTCAGCATTGGGATTGTGTTAAATTTGAAAAATGTATTCGTGAAGTTTATTTTCTGCCG  480
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  421  TGTCAGCATTGGGATTGTGTTAAATTTGAAAAATGTATTCGTGAAGTTTATTTTCTGCCG  480
+
+Query  481  CATACCTCTTATGCTCCGTGGGATGTTCAGCGttttttttttAAATGGGATTCTTCTATG  540
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  481  CATACCTCTTATGCTCCGTGGGATGTTCAGCGTTTTTTTTTTAAATGGGATTCTTCTATG  540
+
+Query  541  TGTCATATGTATGCTATGGAATGGATGCCGGATATGGTTGATGATCTGCGTAAAAATAAA  600
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  541  TGTCATATGTATGCTATGGAATGGATGCCGGATATGGTTGATGATCTGCGTAAAAATAAA  600
+
+Query  601  CAGCAGAATGGTCATGATTGTCGTTTTGTTTTTCGTGCTCTGACCACCGAAGTTCCGATG  660
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  601  CAGCAGAATGGTCATGATTGTCGTTTTGTTTTTCGTGCTCTGACCACCGAAGTTCCGATG  660
+
+
+ Score = 21.1 bits (22),  Expect = 2.0
+ Identities = 11/11 (100%), Gaps = 0/11 (0%)
+ Strand=Plus/Plus
+
+Query  615  TGATTGTCGTT  625
+            |||||||||||
+Sbjct  63   TGATTGTCGTT  73
+
+
+ Score = 21.1 bits (22),  Expect = 2.0
+ Identities = 11/11 (100%), Gaps = 0/11 (0%)
+ Strand=Plus/Plus
+
+Query  63   TGATTGTCGTT  73
+            |||||||||||
+Sbjct  615  TGATTGTCGTT  625
+
+
+
+Lambda      K        H
+   0.634    0.408    0.912 
+
+Gapped
+Lambda      K        H
+   0.625    0.410    0.780 
+
+Effective search space used: 4562096
+
+
+  Database: nmv
+    Posted date:  Nov 14, 2026  3:15 PM
+  Number of letters in database: 7,260
+  Number of sequences in database:  11
+
+
+
+Matrix: blastn matrix 2 -3
+Gap Penalties: Existence: 5, Extension: 2

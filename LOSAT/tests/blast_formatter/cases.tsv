@@ -2059,3 +2059,56 @@ refused_nest_mask_n2_0	-archive in/nest_mask_n2.asn
 refused_nest_mask_n2_5	-archive in/nest_mask_n2.asn -outfmt 5
 refused_nest_mask_n2_6	-archive in/nest_mask_n2.asn -outfmt 6
 refused_nest_mask_n2_11	-archive in/nest_mask_n2.asn -outfmt 11
+# Rows from real_nan_0 on (line RG-F3 item F-NAN, 2026-12-04): blast_formatter reads an archive's E-value as NCBI's reader of the Seq-align takes it (GetAlnScores), once: a NaN prints -nan in the description table and the Expect line, and the -sorthsps 2/3/4 tie-break by E-value compares absent (-1), negative and below-1e-180 values as they are. NCBI BLAST+ 2.17.0 blast_formatter, the official release build on the local machine (md5 64db907ecd46a0b7e2743d4682e84c27), every NCBI run under unshare -rn, twice with identical bytes. New inputs, each a copy of an archive of this directory with its E-value scores edited in NCBI's ASN.1 text form: in/two_ev.asn, in/tiny_ev.asn, in/nan_b.asn, in/same_ev.asn and in/neg_ev.asn (the Seq-align of in/real_nan.asn twice, two HSPs of the same coordinates, scores and identities whose E-values are 1e-200 and absent, 1e-190 and 1e-200, 1e-5 and NOT-A-NUMBER, 1e-200 twice (the control), 1e-190 and -1e-5); in/bx_nan.asn, in/tn_nan.asn, in/tx_nan.asn, in/ps_nan.asn and in/t5b_vn_nan.asn (in/bx.asn, in/tn.asn, in/tx.asn, in/ps.asn and in/t5b_vn.asn with the first E-value NOT-A-NUMBER). The rows bit_nan_* and fs_ps_* (a NaN bit score or PSSM score, not an E-value) and same_ev_* stay as before the change.
+real_nan_0	-archive in/real_nan.asn
+real_nan_0_html	-archive in/real_nan.asn -html
+real_nan_1	-archive in/real_nan.asn -outfmt 1
+real_nan_2	-archive in/real_nan.asn -outfmt 2
+real_nan_3	-archive in/real_nan.asn -outfmt 3
+real_nan_4	-archive in/real_nan.asn -outfmt 4
+real_nan_4_html	-archive in/real_nan.asn -outfmt 4 -html
+bit_nan_0	-archive in/bit_nan.asn
+bit_nan_4	-archive in/bit_nan.asn -outfmt 4
+two_ev_0	-archive in/two_ev.asn
+two_ev_sorthsps1	-archive in/two_ev.asn -sorthsps 1
+two_ev_sorthsps2	-archive in/two_ev.asn -sorthsps 2
+two_ev_sorthsps3	-archive in/two_ev.asn -sorthsps 3
+two_ev_sorthsps4	-archive in/two_ev.asn -sorthsps 4
+tiny_ev_0	-archive in/tiny_ev.asn
+tiny_ev_sorthsps1	-archive in/tiny_ev.asn -sorthsps 1
+tiny_ev_sorthsps2	-archive in/tiny_ev.asn -sorthsps 2
+tiny_ev_sorthsps3	-archive in/tiny_ev.asn -sorthsps 3
+tiny_ev_sorthsps4	-archive in/tiny_ev.asn -sorthsps 4
+nan_b_0	-archive in/nan_b.asn
+nan_b_sorthsps1	-archive in/nan_b.asn -sorthsps 1
+nan_b_sorthsps2	-archive in/nan_b.asn -sorthsps 2
+nan_b_sorthsps3	-archive in/nan_b.asn -sorthsps 3
+nan_b_sorthsps4	-archive in/nan_b.asn -sorthsps 4
+neg_ev_0	-archive in/neg_ev.asn
+neg_ev_sorthsps1	-archive in/neg_ev.asn -sorthsps 1
+neg_ev_sorthsps2	-archive in/neg_ev.asn -sorthsps 2
+neg_ev_sorthsps3	-archive in/neg_ev.asn -sorthsps 3
+neg_ev_sorthsps4	-archive in/neg_ev.asn -sorthsps 4
+same_ev_0	-archive in/same_ev.asn
+same_ev_sorthsps1	-archive in/same_ev.asn -sorthsps 1
+same_ev_sorthsps2	-archive in/same_ev.asn -sorthsps 2
+same_ev_sorthsps3	-archive in/same_ev.asn -sorthsps 3
+same_ev_sorthsps4	-archive in/same_ev.asn -sorthsps 4
+bx_nan_0	-archive in/bx_nan.asn
+bx_nan_4	-archive in/bx_nan.asn -outfmt 4
+bx_nan_sorthsps2	-archive in/bx_nan.asn -sorthsps 2
+tn_nan_0	-archive in/tn_nan.asn
+tn_nan_4	-archive in/tn_nan.asn -outfmt 4
+tn_nan_sorthsps2	-archive in/tn_nan.asn -sorthsps 2
+tx_nan_0	-archive in/tx_nan.asn
+tx_nan_4	-archive in/tx_nan.asn -outfmt 4
+tx_nan_sorthsps2	-archive in/tx_nan.asn -sorthsps 2
+ps_nan_0	-archive in/ps_nan.asn
+fs_ps_Snan_0	-archive in/fs_ps_Snan.asn
+fs_ps_Snegnan_0	-archive in/fs_ps_Snegnan.asn
+fs_ps_Snanp_0	-archive in/fs_ps_Snanp.asn
+t5b_vn_nan_0	BLASTDB=../seqdb/taxdb/good:../db_search/t5b -archive in/t5b_vn_nan.asn
+t5b_vn_nan_18	BLASTDB=../seqdb/taxdb/good:../db_search/t5b -archive in/t5b_vn_nan.asn -outfmt 18
+t5b_vn_nan_sorthits0	BLASTDB=../seqdb/taxdb/good:../db_search/t5b -archive in/t5b_vn_nan.asn -sorthits 0
+t5b_vn_nan_sorthits1	BLASTDB=../seqdb/taxdb/good:../db_search/t5b -archive in/t5b_vn_nan.asn -sorthits 1
+t5b_vn_nan_18_html	BLASTDB=../seqdb/taxdb/good:../db_search/t5b -archive in/t5b_vn_nan.asn -outfmt 18 -html

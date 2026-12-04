@@ -491,7 +491,8 @@ impl DomainRecords {
     /// The records `records` (by rank, ascending) of the domain database of `side`; every report
     /// of `hit_lists` (and its further prefetched subjects, `call_reads`) that has one of those
     /// subjects finds it in the domain database before `-db`'s loader is asked, so the call's walk
-    /// loads nothing of it (`CallReads::found`). A PSSM's read of one (psiblast's rounds and
+    /// loads nothing of it (`CallReads::found`), while its rows read the domain sequence's
+    /// loaded Bioseq (`CallReads::domain`). A PSSM's read of one (psiblast's rounds and
     /// `-out_pssm`, `CallReads::after`), which NCBI makes of the domain sequence's letters, is
     /// LOSAT's refusal.
     fn of(
@@ -534,6 +535,9 @@ impl DomainRecords {
                 .found
                 .extend(found.into_iter().map(|rank| (query, rank)));
         }
+        call_reads
+            .domain
+            .extend(domain.records.iter().map(|&(rank, _)| rank));
         Ok(domain)
     }
 
@@ -749,6 +753,7 @@ pub(super) fn prefetch_reported_subjects(
             )
         }),
         found: Default::default(),
+        domain: Default::default(),
         held,
     };
     if let Some(titles) = &listed_titles {
@@ -772,6 +777,9 @@ pub(super) fn prefetch_reported_subjects(
         _ => None,
     }
     .transpose()?;
+    let domain_records = domain
+        .as_ref()
+        .map_or(&[][..], |domain| domain.records.as_slice());
     let (hit_loads, walk) = listed_titles
         .as_ref()
         .map_or_else(Default::default, |titles| {
@@ -861,12 +869,7 @@ pub(super) fn prefetch_reported_subjects(
                 BlastpReport::CustomTabular(spec) => spec.needs().taxonomy,
                 _ => false,
             }),
-            (
-                &hit_loads,
-                domain
-                    .as_ref()
-                    .map_or(&[][..], |domain| domain.records.as_slice()),
-            ),
+            (&hit_loads, domain_records),
             (
                 format_plans.iter().fold(
                     crate::report::tabular::PrintedIds::default(),
@@ -1134,6 +1137,7 @@ pub(super) fn prefetch_reported_subjects(
                     row_lookups,
                     database::ListedTitles::reported_ranks(&hit_lists[span.clone()])
                         .filter(|&rank| hit_loads.loaded_in(span.clone(), rank)),
+                    domain_records,
                 )
             };
             // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:257
@@ -1338,6 +1342,7 @@ pub(super) fn prefetch_reported_subjects(
                                         query_ranks.into_iter().filter(|&rank| {
                                             hit_loads.loaded_in(query..query + 1, rank)
                                         }),
+                                        domain_records,
                                     )?;
                                 }
                             }

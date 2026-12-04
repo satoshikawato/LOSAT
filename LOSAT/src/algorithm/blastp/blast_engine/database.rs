@@ -2261,9 +2261,10 @@ impl ListedTitles<'_> {
     /// subjects without parsed Seq-ids (`gnl|BL_ORD_ID|N`, which no domain Bioseq holds), stay
     /// `-db`'s (probes `pz`, `pzc`, `pzn` of line DBID item dlz). LOSAT refuses by name where the
     /// domain database's lookup does not answer as NCBI's (its files do not open, the lookup
-    /// fails), where the sequence it gives holds no line with the id, and where the scope of a
-    /// query that reports the subject finds a query for the id too (the queries' entries and the
-    /// domain loader are at one priority).
+    /// fails), where the sequence it gives holds no line with the id or a header with a
+    /// UTF8String (whose warning NCBI's load of it posts), and where the scope of a query that
+    /// reports the subject finds a query for the id too (the queries' entries and the domain
+    /// loader are at one priority).
     pub(super) fn domain_shown(
         &self,
         hit_lists: &[Option<BlastpHitList>],
@@ -2319,10 +2320,29 @@ impl ListedTitles<'_> {
                     .any(|hsp_list| hsp_list.oid as usize == rank)
                     .then_some(query)
             });
-            if seen.hides_ordinal(queries, self.listed.ordinals[rank]) {
+            // Any query whose scope finds the id: the domain loader and the queries' entries
+            // answer it at one priority.
+            let ordinal_listed = self.listed.ordinals[rank];
+            if queries
+                .into_iter()
+                .any(|query| seen.hides_ordinal([query], ordinal_listed))
+            {
                 return Err(refuse(
                     rank,
                     "has a Seq-align id that both a query and a domain database sequence hold",
+                ));
+            }
+            // NCBI's domain loader reads the header where it loads the sequence and posts its
+            // warning of a UTF8String there, which LOSAT does not model for the domain database.
+            if db
+                .location_of(ordinal)
+                .and_then(|at| db.utf8_string_path_at(at))
+                .is_some()
+            {
+                return Err(refuse(
+                    rank,
+                    "has a Seq-align id that the domain database gives for a sequence whose \
+                     header holds a UTF8String",
                 ));
             }
             let header = db
@@ -2734,18 +2754,25 @@ impl ListedTitles<'_> {
 
     /// The open of the taxonomy database by the rows `rows` of the subjects of ranks `ranks`, the
     /// reports of a query batch whose prefetch is on, after it (`shared::RowLookups::open_after_prefetch`).
+    /// A subject of `domain` (by rank, ascending: deltablast's domain sequences that NCBI's
+    /// scope gives for subjects, `domain_shown`) asks by that sequence's record.
     pub(super) fn open_for_rows(
         &self,
         database: &BlastpDatabase,
         rows: shared::RowLookups,
         ranks: impl IntoIterator<Item = usize>,
+        domain: &[(usize, crate::report::shown_bioseq::ShownBioseq)],
     ) -> Result<()> {
         rows.open_after_prefetch(
             &database.db,
             &database.taxdb,
-            ranks
-                .into_iter()
-                .map(|rank| (self.listed.ordinals[rank], self.parsed_subject(rank))),
+            ranks.into_iter().map(|rank| {
+                let record = match domain.binary_search_by_key(&rank, |&(shown, _)| shown) {
+                    Ok(index) => Some(&*domain[index].1.record),
+                    Err(_) => self.parsed_subject(rank),
+                };
+                (self.listed.ordinals[rank], record)
+            }),
             self.program,
         )
     }

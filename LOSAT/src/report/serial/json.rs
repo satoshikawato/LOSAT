@@ -259,13 +259,6 @@ impl<'b> JsonEncoder<'b> {
     /// elements the document is drained (a report's `Hit`s), so that the head and the bytes held
     /// from the last drain's place give the stack that the whole document gives (an element's end
     /// of line, `,\n` or the first's `\n`, opens the same element frame, `ObjectStack::element`).
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "M-F3b S3 writes 15/16 reports in parts with it (step W, next slice)"
-        )
-    )]
     pub fn keep_stack_head(&mut self) {
         let held = &self.out[self.start..];
         self.stack_head.clear();
@@ -280,13 +273,6 @@ impl<'b> JsonEncoder<'b> {
     /// report's `Hit`), the place from which the bytes held continue the head's stack. The caller
     /// counts the ends of line (`out_buffer::ObjectPieces`, which reads every byte it is fed), so
     /// that no byte is read again here.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "M-F3b S3 writes 15/16 reports in parts with it (step W, next slice)"
-        )
-    )]
     pub fn drain_front(&mut self, count: usize, lines: u64) {
         let end = self.start + count;
         debug_assert_eq!(

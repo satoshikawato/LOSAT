@@ -13,11 +13,12 @@ use crate::report::blast_xml::hsp::{round6, MaskLetter};
 use crate::report::blast_xml::records::{HitTaxonomy, XmlHit, XmlHsp, XmlQuery, XmlRun, XmlStats};
 use crate::report::blast_xml::writer::{
     count_hsp, int_member, real_member, replaced_posts, string_member, BufferSizes, DocumentPost,
-    HitSink, HitWrite, HspSink, HspWrite, Scratch, StructuredXml,
+    DocumentPosts, HitSink, HitWrite, HspSink, HspWrite, Scratch, StructuredXml,
 };
 use crate::report::serial::encoder::{Encoder, SerialError};
 use crate::report::serial::json::JsonEncoder;
-use crate::report::serial::xml::XmlEncoder;
+use crate::report::serial::out_buffer::BufferPiece;
+use crate::report::serial::xml::{XmlEncoder, XmlPost};
 
 use super::framing::{
     HeldReport, MadeReport, NoSideFiles, RunSideFiles, SideFiles, Xml2Document, Xml2Kind,
@@ -25,20 +26,292 @@ use super::framing::{
 use super::records::{Xml2Run, Xml2Target};
 
 /// The encoders of the XML2 and JSON documents, whose output's length marks where a report's
-/// `Search` starts and ends (`write_report`, `join_search`).
+/// `Search` starts and ends (`write_report`, `join_search`), and which hand a report written in
+/// parts on between its `Hit`s (`ReportParts`).
 trait Xml2Encoder: Encoder {
     fn written(&self) -> usize;
+
+    /// Keeps the document so far as the head of the stream's object stack, before the first
+    /// `Hit` of a report written in parts (`JsonEncoder::keep_stack_head`); the XML stream's
+    /// throw reads no stack.
+    fn keep_stack_head(&mut self) {}
+
+    /// Drops the first `count` bytes held, with their `lines` ends of line, handed on
+    /// (`XmlEncoder::drain_front`, `JsonEncoder::drain_front`).
+    fn drain_front(&mut self, count: usize, lines: u64);
+
+    /// The control characters that the stream replaced since the last call (`XmlPost`,
+    /// `XmlEncoder::take_posts`); the JSON stream replaces none.
+    fn take_replaced_posts(&mut self) -> Vec<XmlPost> {
+        Vec::new()
+    }
 }
 
 impl Xml2Encoder for XmlEncoder<'_> {
     fn written(&self) -> usize {
         XmlEncoder::written(self)
     }
+
+    fn drain_front(&mut self, count: usize, lines: u64) {
+        XmlEncoder::drain_front(self, count, lines);
+    }
+
+    fn take_replaced_posts(&mut self) -> Vec<XmlPost> {
+        self.take_posts()
+    }
 }
 
 impl Xml2Encoder for JsonEncoder<'_> {
     fn written(&self) -> usize {
         JsonEncoder::written(self)
+    }
+
+    fn keep_stack_head(&mut self) {
+        JsonEncoder::keep_stack_head(self);
+    }
+
+    fn drain_front(&mut self, count: usize, lines: u64) {
+        JsonEncoder::drain_front(self, count, lines);
+    }
+}
+
+/// The calls of the framing (`Xml2Document`) that a report written in parts makes
+/// (`ReportParts`), without the framing's side files.
+trait PartFrame {
+    fn begin_report(&mut self, out: &[u8]);
+    fn report_part(
+        &mut self,
+        bytes: &[u8],
+        pieces: &[BufferPiece],
+        posts: Vec<DocumentPost>,
+        last: bool,
+        out: &mut Vec<u8>,
+    );
+    fn end_report(&mut self, out: &[u8]);
+    fn take_posts(&mut self) -> DocumentPosts;
+    fn report_failed(&mut self, exception: crate::ncbi_exception::NcbiException) -> Result<()>;
+}
+
+impl<F: SideFiles> PartFrame for Xml2Document<F> {
+    fn begin_report(&mut self, out: &[u8]) {
+        Xml2Document::begin_report(self, out);
+    }
+
+    fn report_part(
+        &mut self,
+        bytes: &[u8],
+        pieces: &[BufferPiece],
+        posts: Vec<DocumentPost>,
+        last: bool,
+        out: &mut Vec<u8>,
+    ) {
+        Xml2Document::report_part(self, bytes, pieces, posts, last, out);
+    }
+
+    fn end_report(&mut self, out: &[u8]) {
+        Xml2Document::end_report(self, out);
+    }
+
+    fn take_posts(&mut self) -> DocumentPosts {
+        Xml2Document::take_posts(self)
+    }
+
+    fn report_failed(&mut self, exception: crate::ncbi_exception::NcbiException) -> Result<()> {
+        Xml2Document::report_failed(self, exception)
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:716-724
+// NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:880-898
+/// A report of outfmt 16 or 15 that is not held, written to the query's output `out` in parts
+/// while its `Hit`s are serialized (`Xml2Hits::drain`, `end`): NCBI serializes the report into
+/// its object stream, whose buffer writes its pieces to the output stream as it fills
+/// (`out_buffer::ObjectPieces`, the model of that buffer, fed the report's bytes as they are
+/// made). A part is the bytes of the buffer's writes up to its last write that left nothing behind
+/// (`BufferPiece::leave` 0), handed to the framing (`PartFrame::report_part`) with the posts of the
+/// control characters replaced in them (at what the buffer had written there,
+/// `out_buffer::xml_written_at`), and then on (`HitWrite::drain`'s `part`); the encoder drops it
+/// (`Xml2Encoder::drain_front`). The rest is the last part (`end`): the bytes, writes and posts of
+/// the report handed whole (`Xml2Document::write`), in the same places.
+pub(crate) struct ReportParts<'p> {
+    frame: &'p mut dyn PartFrame,
+    out: &'p mut Vec<u8>,
+    program: &'p str,
+    kind: Xml2Kind,
+    /// NCBI's buffer of the report (`ObjectPieces::xml_document` for 16, `json` for 15), less the
+    /// writes handed on.
+    model: crate::report::serial::out_buffer::ObjectPieces,
+    /// The bytes of the report fed to `model`.
+    fed: usize,
+    /// The bytes of the report handed on, and their ends of line.
+    handed: usize,
+    handed_lines: u64,
+    /// The control characters replaced in the bytes fed, not handed on yet, each with what the
+    /// buffer had written at it (ascending).
+    replaced: Vec<(u64, XmlPost)>,
+    /// The control characters replaced at the end of the bytes fed, which the next bytes place.
+    waiting: Vec<XmlPost>,
+    /// The report's start is written (`PartFrame::begin_report`).
+    begun: bool,
+}
+
+impl<'p> ReportParts<'p> {
+    fn new(
+        frame: &'p mut dyn PartFrame,
+        out: &'p mut Vec<u8>,
+        program: &'p str,
+        kind: Xml2Kind,
+    ) -> Self {
+        use crate::report::serial::out_buffer::ObjectPieces;
+        debug_assert!(matches!(kind, Xml2Kind::Single16 | Xml2Kind::Single15));
+        Self {
+            frame,
+            out,
+            program,
+            kind,
+            model: if kind == Xml2Kind::Single16 {
+                ObjectPieces::xml_document()
+            } else {
+                ObjectPieces::json()
+            },
+            fed: 0,
+            handed: 0,
+            handed_lines: 0,
+            replaced: Vec::new(),
+            waiting: Vec::new(),
+            begun: false,
+        }
+    }
+
+    /// Feeds `model` the report's bytes from `fed` to `to`, of `held` (the bytes from `handed`
+    /// on), with the control characters `replaced` in them (`XmlPost::at`: offsets of the
+    /// report).
+    fn feed(&mut self, held: &[u8], to: usize, replaced: Vec<XmlPost>) {
+        let bytes = &held[self.fed - self.handed..to - self.handed];
+        if self.kind == Xml2Kind::Single16 {
+            let mut posts = std::mem::take(&mut self.waiting);
+            posts.extend(replaced);
+            let at: Vec<usize> = posts
+                .iter()
+                .map(|post| {
+                    debug_assert!(post.at >= self.fed, "a post in the bytes fed");
+                    post.at - self.fed
+                })
+                .collect();
+            let mut written = Vec::with_capacity(at.len());
+            self.model
+                .feed_xml(bytes, &at, &mut written, is_string_element);
+            let mut posts = posts.into_iter();
+            self.replaced
+                .extend(written.into_iter().zip(posts.by_ref()));
+            // A post at the end of the bytes: the next bytes' first call places it.
+            self.waiting.extend(posts);
+        } else {
+            debug_assert!(replaced.is_empty(), "the JSON stream replaces no byte");
+            self.model.feed_json(bytes);
+        }
+        self.fed = to;
+    }
+
+    /// The posts of the control characters replaced up to the buffer's `written` bytes, at
+    /// offsets of the part that starts at `handed`.
+    fn posts_to(&mut self, written: u64) -> Vec<DocumentPost> {
+        let ready = self.replaced.partition_point(|(at, _)| *at <= written);
+        let handed = self.handed as u64;
+        let (written, posts): (Vec<u64>, Vec<XmlPost>) = self.replaced.drain(..ready).unzip();
+        let mut written = written.into_iter();
+        replaced_posts(posts, self.program, |_| {
+            written.next().map_or(0, |at| (at - handed) as usize)
+        })
+    }
+
+    /// Hands the next part of the report on, of `held` (all fed): the bytes of the buffer's writes
+    /// up to its last that left nothing behind, if any, to the framing and then to `part`;
+    /// returns their length and ends of line, which the encoder drops.
+    fn hand(
+        &mut self,
+        held: &[u8],
+        part: &mut dyn FnMut(&[u8], DocumentPosts) -> Result<()>,
+    ) -> Result<Option<(usize, u64)>> {
+        debug_assert_eq!(self.fed, self.handed + held.len(), "the bytes held are fed");
+        let pieces = self.model.pieces();
+        let Some(last) = pieces.iter().rposition(|piece| piece.leave == 0) else {
+            return Ok(None);
+        };
+        let count: usize = pieces[..=last].iter().map(|piece| piece.size).sum();
+        // The ends of line fed less those of the bytes handed before and of the bytes kept: no
+        // byte handed is read again.
+        let lines = self.model.lines()
+            - self.handed_lines
+            - held[count..].iter().filter(|&&byte| byte == b'\n').count() as u64;
+        let posts = self.posts_to((self.handed + count) as u64);
+        if !std::mem::replace(&mut self.begun, true) {
+            self.frame.begin_report(self.out);
+        }
+        self.frame.report_part(
+            &held[..count],
+            &self.model.pieces()[..=last],
+            posts,
+            false,
+            self.out,
+        );
+        part(self.out, self.frame.take_posts())?;
+        self.out.clear();
+        self.model.drop_pieces(last + 1);
+        self.handed += count;
+        self.handed_lines += lines;
+        Ok(Some((count, lines)))
+    }
+
+    /// The end of the report, whose writer returned `result` with `held` (the bytes from
+    /// `handed` on), the control characters `replaced` since the last part and the stream's throw
+    /// `thrown`: the last part (`PartFrame::report_part`, `end_report`), as
+    /// `xml_report_made`/`json_report_made` and `Xml2Document::report` hand a report made whole;
+    /// a `CaughtException` fails the report (`PartFrame::report_failed`), any other error but the
+    /// throw's is handed on (`hands_on_error`).
+    fn end(
+        mut self,
+        held: &[u8],
+        result: Result<()>,
+        replaced: Vec<XmlPost>,
+        thrown: Option<StreamThrow>,
+    ) -> Result<()> {
+        if hands_on_error(&result, thrown.as_ref()) {
+            let error = result.expect_err("an error that the report hands on");
+            return match error.downcast::<crate::report::blast_xml::CaughtException>() {
+                Ok(caught) => {
+                    debug_assert!(!self.begun, "a report fails before any of it is written");
+                    self.frame.report_failed(caught.0)
+                }
+                Err(error) => Err(error),
+            };
+        }
+        let end = thrown
+            .as_ref()
+            .map_or(self.handed + held.len(), StreamThrow::at);
+        self.feed(held, end, replaced);
+        // The posts that no call of the bytes placed: at what the buffer wrote before its end
+        // (`xml_written_at`).
+        let written = self.model.written();
+        let waiting = std::mem::take(&mut self.waiting);
+        self.replaced
+            .extend(waiting.into_iter().map(|post| (written, post)));
+        let mut made = MadeReport {
+            posts: self.posts_to(u64::MAX),
+            ends_run: None,
+        };
+        self.model.end();
+        let at = end - self.handed;
+        if let Some(thrown) = thrown {
+            stream_threw(&mut made, self.kind, self.program, thrown, at);
+        }
+        if !self.begun {
+            self.frame.begin_report(self.out);
+        }
+        self.frame
+            .report_part(&held[..at], self.model.pieces(), made.posts, true, self.out);
+        self.frame.end_report(self.out);
+        Ok(())
     }
 }
 
@@ -298,7 +571,7 @@ where
 }
 
 /// The hit level of an XML2 `Search` (`s_SeqAlignToXMLHit`, blastxml2_format.cpp:347-432).
-struct Xml2Hits<'a, E> {
+struct Xml2Hits<'a, 'p, E> {
     enc: &'a mut E,
     run: &'a XmlRun<'a>,
     params: &'a Xml2Run,
@@ -309,9 +582,12 @@ struct Xml2Hits<'a, E> {
     /// the query's own or, for a `-subject` run, the one held before it (no database, so no
     /// posts at its `Hit`s).
     start: usize,
+    /// The report is written in parts between its `Hit`s (`drain`): not held, of outfmt 16 or 15
+    /// (`Xml2Writer::query`).
+    parts: Option<&'a mut ReportParts<'p>>,
 }
 
-impl<E: Encoder> HitWrite for Xml2Hits<'_, E> {
+impl<E: Xml2Encoder> HitWrite for Xml2Hits<'_, '_, E> {
     /// The start of the report written now: NCBI makes the whole report's data, loading the
     /// subject of each `Hit`, before it writes any of it (`Xml2Document::report`).
     fn position(&self) -> usize {
@@ -330,6 +606,11 @@ impl<E: Encoder> HitWrite for Xml2Hits<'_, E> {
         // before anything of the `Hit` is made.
         if let Some(exception) = hit.lookup_throws {
             return Err(crate::report::blast_xml::CaughtException(exception.clone()).into());
+        }
+        // The JSON stream's throw in a later part reads its object stack from the report's head
+        // (`Xml2Encoder::keep_stack_head`).
+        if self.hits == 0 && self.parts.is_some() {
+            self.enc.keep_stack_head();
         }
         self.hits += 1;
         let database = self.params.target == Xml2Target::Database;
@@ -403,6 +684,26 @@ impl<E: Encoder> HitWrite for Xml2Hits<'_, E> {
         enc.end_list();
         enc.end_member();
         enc.end_sequence();
+        Ok(())
+    }
+
+    /// A report written in parts (`ReportParts`) hands on what NCBI's buffer has written of it
+    /// after a `Hit`: the report's bytes are made in the order the stream writes them, and the
+    /// buffer writes them as it fills. Nothing for a report written whole, or once the stream
+    /// threw (the rest is the last part, `ReportParts::end`).
+    fn drain(&mut self, part: &mut dyn FnMut(&[u8], DocumentPosts) -> Result<()>) -> Result<()> {
+        let Some(parts) = self.parts.as_deref_mut() else {
+            return Ok(());
+        };
+        if self.enc.error().is_some() {
+            return Ok(());
+        }
+        let replaced = self.enc.take_replaced_posts();
+        let held = self.enc.held();
+        parts.feed(held, parts.handed + held.len(), replaced);
+        if let Some((count, lines)) = parts.hand(held, part)? {
+            self.enc.drain_front(count, lines);
+        }
         Ok(())
     }
 }
@@ -937,6 +1238,53 @@ impl<F: SideFiles> StructuredXml for Xml2Writer<F> {
         // are not there.
         let masks = if query.searched { query.masks } else { &[] };
         let mut search = 0..0;
+        // A report of 16 or 15 that is not held is written in parts while it is made, as NCBI's
+        // buffer writes it (`ReportParts`), after what the framing writes before it.
+        if !self.document.holds_back() && !kind.is_files() {
+            self.document.start_report_in_parts(out)?;
+            let start = out.len();
+            let report = &mut self.report;
+            report.clear();
+            let mut parts = ReportParts::new(&mut self.document, out, run.app, kind);
+            let result = if kind == Xml2Kind::Single16 {
+                let mut enc = XmlEncoder::xml2_report(report);
+                let result = write_report(
+                    &mut enc,
+                    run,
+                    params,
+                    query,
+                    masks,
+                    1,
+                    scratch,
+                    start,
+                    &mut search,
+                    Some(&mut parts),
+                    hits,
+                );
+                let replaced = enc.take_posts();
+                let thrown = enc.take_thrown().map(StreamThrow::Xml);
+                parts.end(enc.held(), result, replaced, thrown)
+            } else {
+                let mut enc = JsonEncoder::array_element(report);
+                let result = write_report(
+                    &mut enc,
+                    run,
+                    params,
+                    query,
+                    masks,
+                    1,
+                    scratch,
+                    start,
+                    &mut search,
+                    Some(&mut parts),
+                    hits,
+                );
+                let thrown = enc.take_thrown().map(StreamThrow::Json);
+                parts.end(enc.held(), result, Vec::new(), thrown)
+            };
+            self.report.clear();
+            return result;
+        }
         let mut threw = false;
         // The report is made after the framing's separator, where the `Hit`s load their subjects
         // (`HitSink::position`: the start of the report written now).

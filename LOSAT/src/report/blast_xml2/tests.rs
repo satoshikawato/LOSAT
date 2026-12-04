@@ -2601,19 +2601,16 @@ fn a_report_framed_in_parts_gives_the_bytes_cuts_and_posts_of_the_report_framed_
         let site = Site::Xml2Report {
             json: kind == Xml2Kind::Single15,
         };
-        let pieces: Vec<usize> = report_pieces(site, &report)
-            .iter()
-            .map(|piece| piece.size)
-            .collect();
+        let pieces = report_pieces(site, &report);
         assert!(pieces.len() > 9, "{kind:?}: {} pieces", pieces.len());
         let mut doc = Xml2Document::new(kind, false);
         let mut out = Vec::new();
         doc.start(&mut out);
         assert_eq!(doc.begin_report(&out), site);
         let (mut from, mut next_post) = (0, 0);
-        let groups: Vec<&[usize]> = pieces.chunks(3).collect();
+        let groups: Vec<_> = pieces.chunks(3).collect();
         for (n, group) in groups.iter().enumerate() {
-            let to = from + group.iter().sum::<usize>();
+            let to = from + group.iter().map(|piece| piece.size).sum::<usize>();
             let mut here = Vec::new();
             while let Some(post) = posts.get(next_post).filter(|post| post.at <= to) {
                 here.push(DocumentPost {
@@ -2623,13 +2620,7 @@ fn a_report_framed_in_parts_gives_the_bytes_cuts_and_posts_of_the_report_framed_
                 next_post += 1;
             }
             let last = n + 1 == groups.len();
-            doc.report_part(
-                &report[from..to],
-                group.iter().copied(),
-                here,
-                last,
-                &mut out,
-            );
+            doc.report_part(&report[from..to], group, here, last, &mut out);
             from = to;
         }
         doc.end_report(&out);

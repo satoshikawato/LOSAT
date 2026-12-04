@@ -558,7 +558,10 @@ impl<F: SideFiles> Xml2Document<F> {
     /// separator. The report then starts (`begin_report`) at its first part, or fails
     /// (`report_failed`).
     pub(crate) fn start_report_in_parts(&mut self, out: &mut Vec<u8>) -> Result<()> {
-        debug_assert!(!self.delayed && !self.kind.is_files(), "a report written at once");
+        debug_assert!(
+            !self.delayed && !self.kind.is_files(),
+            "a report written at once"
+        );
         self.release_held()?;
         self.prolog(out);
         self.separator(out);

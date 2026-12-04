@@ -298,13 +298,6 @@ impl<'b> XmlEncoder<'b, false> {
     /// (`drained`); the caller counts their ends of line (`out_buffer::ObjectPieces`, which
     /// reads every byte it is fed: the stream writes a string's end of line as `&#xa;`, so each
     /// one is markup), so that no byte is read again here.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "M-F3b S3 writes 15/16 reports in parts with it (step W, next slice)"
-        )
-    )]
     pub fn drain_front(&mut self, count: usize, lines: u64) {
         let end = self.start + count;
         debug_assert_eq!(

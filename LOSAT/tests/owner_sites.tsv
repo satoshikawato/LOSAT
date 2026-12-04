@@ -437,7 +437,7 @@ scope	LOSAT/src/algorithm/common/database.rs	scope_walk	1	1
 scope	LOSAT/src/algorithm/common/database.rs	subject_keys	4	4	
 scope	LOSAT/src/algorithm/common/tabular.rs	lookup	5	5	
 scope	LOSAT/src/algorithm/pssm_search/mod.rs	query_index_new	1	1	
-scope	LOSAT/src/algorithm/tblastn/blast_xml.rs	lookup	3	2	feature/rg-kb7d: repeated query id lookup in QueryScopes/QueryScopesFrom (NCBI c++/src/algo/blast/api/blast_setup_cxx.cpp:629-652)
+scope	LOSAT/src/algorithm/tblastn/blast_xml.rs	lookup	2	2	feature/rg-kb7d: repeated query id lookup in QueryScopes/QueryScopesFrom (NCBI c++/src/algo/blast/api/blast_setup_cxx.cpp:629-652)
 scope	LOSAT/src/algorithm/tblastn/database.rs	lookup	15	15	
 scope	LOSAT/src/algorithm/tblastn/database.rs	scope_walk	1	1	
 scope	LOSAT/src/algorithm/tblastn/stage_e_report.rs	lookup	7	7	

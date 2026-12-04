@@ -85,10 +85,10 @@ pub(crate) struct BlastpXml<'a> {
     /// batch's query: the lists, statistics, messages, masks and records of the document are the
     /// results' then, each shown as its batch's first query; `None`: one result per query.
     pub results: Option<&'a [XmlResult]>,
-    /// The database sequences that NCBI's scope gives the run's queries that it dropped
-    /// (`ResolvedBlastpArgs::dropped_finds`), read where the document drops the queries
+    /// What NCBI's scope gives the run's queries that it dropped
+    /// (`ResolvedBlastpArgs::dropped_queries`), read where the document drops the queries
     /// (`StructuredXml::drops_queries`).
-    pub dropped_finds: &'a crate::report::query_bioseq::DroppedFinds,
+    pub dropped_queries: &'a crate::report::query_bioseq::DroppedQueries,
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:303-360
@@ -209,7 +209,7 @@ fn write_documents<W: StructuredXml>(
     // scope gives for that id (`DroppedFind`), whose letters its HSPs' query rows show.
     let found_of = |record: &crate::blastinput::fasta_reader::FastaRecord| {
         drops
-            .then(|| xml.dropped_finds.of(&record.local_id))
+            .then(|| xml.dropped_queries.find(&record.local_id))
             .flatten()
     };
     let dropped_text = |record, warnings: &[String], has_hits| {
@@ -396,6 +396,11 @@ fn write_documents<W: StructuredXml>(
             }
         };
         let found = found_of(&xml.queries.records[q_idx]);
+        // The query's record as the run checked it where NCBI's formatter dropped it
+        // (`DroppedQuery::hit` of each `Hit`).
+        let dropped = drops
+            .then(|| xml.dropped_queries.of(&xml.queries.records[q_idx].local_id))
+            .flatten();
         let query = XmlQuery {
             id: text.query_id(record.local_id.as_bytes()),
             title: &text.title,
@@ -440,7 +445,11 @@ fn write_documents<W: StructuredXml>(
             );
             for range in ranges {
                 let s_idx = lists[range.start].hsps[0].s_idx as usize;
-                let (subject, length) = subjects.hit((!drops).then_some(q_idx), s_idx, program)?;
+                let (subject, length) = if drops {
+                    subjects.dropped_hit(dropped, s_idx, program)?
+                } else {
+                    subjects.hit(Some(q_idx), s_idx, program)?
+                };
                 let hit = XmlHit::of(subject, length);
                 // NCBI's messages about the taxonomy database: opening and the volume's lookup
                 // at the first `Hit` that needs them, the lookup of the `Hit` every time.

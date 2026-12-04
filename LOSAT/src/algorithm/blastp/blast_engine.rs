@@ -6824,8 +6824,8 @@ fn blastp_xml_failing_query(
 /// psiblast's and deltablast's XML2 and JSON documents (outfmt 13 to 16) against a database, whose
 /// reports NCBI holds (`blast_xml2::reports_held`) and makes at the first result of another
 /// Seq-id, after that query's search and prefetch, or at the epilog: LOSAT's refusals before the
-/// search, and the database sequences that its scope gives the queries it drops
-/// (`ResolvedBlastpArgs::dropped_finds`).
+/// search, and the queries it drops whose reports differ from the default
+/// (`ResolvedBlastpArgs::dropped_queries`).
 ///
 /// - A database whose loads write texts or throw (a damaged taxonomy database on the search path,
 ///   `BlastpDatabase::loads_write_texts`): NCBI writes the texts of the held report's loads there,
@@ -6834,9 +6834,12 @@ fn blastp_xml_failing_query(
 ///   PS15b-4: the lists `multidb/ldl multidb/ldp` with `btd_empty`).
 /// - Of FASTA queries, made after NCBI drops the batch's queries from its scope
 ///   (`blast_xml2::queries_dropped`): the query of a batch's last report, whose Seq-id a later
-///   batch's query has, or the database holds in a sequence that the report cannot show
-///   (`report::query_bioseq::found_dropped_query`: else the report shows that sequence for the
-///   query, `DroppedFind`); the reports before it in the batch are made in the scope. That query is the batch's last
+///   batch's query has, or the database holds in a sequence that the report cannot show, or in a
+///   run of several searched batches holds in another letter case alone
+///   (`report::query_bioseq::found_dropped_query`: else the report shows the sequence that holds
+///   the id for the query, `DroppedFind`, and in a run of one batch the catch's `Hit` for a
+///   sequence that holds it in another case, `DroppedQuery::hit`); the reports before it in the
+///   batch are made in the scope. That query is the batch's last
 ///   (psiblast's batches are of one query); with rounds (`-num_iterations` other than 1), a
 ///   deltablast batch of several queries ends with its first query's later rounds where that
 ///   query's round 1 has alignments, else with its last query's round 1, which the search
@@ -6925,7 +6928,14 @@ fn refuse_held_xml2_reports(
         .as_ref()
         .is_some_and(|plan| plan.num_iterations != 1);
     let searched = &searched_queries[..batches.searched_done.min(searched_queries.len())];
-    let mut finds = Vec::new();
+    // The searched batches, whose number decides what the scope gives a dropped query
+    // (`found_dropped_query`).
+    let searched_batches = batches
+        .starts
+        .iter()
+        .filter(|&&(_, first)| !batches.searched_span(first).is_empty())
+        .count();
+    let mut dropped = Vec::new();
     for &(_, first) in &batches.starts {
         let span = batches.searched_span(first);
         if span.is_empty() {
@@ -6938,23 +6948,32 @@ fn refuse_held_xml2_reports(
                 &id,
                 held_report_scope(batches, searched, &id, span.end),
                 &databases,
+                searched_batches,
                 program,
             )?;
-            if let Some((source, oid)) = found {
-                let find = crate::report::query_bioseq::DroppedFind::read(
+            let find = match found {
+                Some((source, oid)) => Some(crate::report::query_bioseq::DroppedFind::read(
                     sources[source].seqdb(),
                     oid,
                     &id,
                     program,
-                )?;
-                finds.push((searched[query].local_id.clone(), find));
+                )?),
+                None => None,
+            };
+            // A query that no lookup finds keeps the default report, but where a run of one
+            // batch reports a sequence that its id ties to it (`DroppedQuery::hit`).
+            if find.is_some() || searched_batches == 1 {
+                dropped.push((
+                    searched[query].local_id.clone(),
+                    crate::report::query_bioseq::DroppedQuery::new(&id, find),
+                ));
             }
         }
         if rounds {
             refuse_rounds_join(batches, searched, span, program)?;
         }
     }
-    args.dropped_finds.set(finds);
+    args.dropped_queries.set(dropped);
     Ok(())
 }
 

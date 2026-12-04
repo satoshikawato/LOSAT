@@ -603,6 +603,9 @@ pub struct SubjectNameCache<'s, 'a> {
     /// The names of the found queries' `Hit`s by (call's query, subject), made at their first
     /// use (`hit`).
     found: std::collections::HashMap<(usize, usize), SubjectNames>,
+    /// The catch's names of the subjects that a dropped query's report ties to it, by subject,
+    /// made at their first use (`dropped_hit`).
+    caught: std::collections::HashMap<usize, SubjectNames>,
 }
 
 /// The names that a `SubjectNameCache` made (`SubjectNameCache::into_made`), for the cache of a
@@ -633,6 +636,7 @@ impl<'s, 'a> SubjectNameCache<'s, 'a> {
             subjects,
             names,
             found: std::collections::HashMap::new(),
+            caught: std::collections::HashMap::new(),
         }
     }
 
@@ -669,6 +673,40 @@ impl<'s, 'a> SubjectNameCache<'s, 'a> {
         }
         let length = self.subjects.length(s_idx);
         Ok((self.get(s_idx, program)?.names()?, length))
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:411-416
+    /// [`hit`](Self::hit) of subject `s_idx` in a report that NCBI's formatter makes after it
+    /// dropped the queries from its scope, of the query `dropped` where the run checked it
+    /// (`report::query_bioseq::DroppedQuery::hit` of the subject's definition lines): the
+    /// database's names (`hit` of no query), or the catch's names of its Seq-align id
+    /// (`of_unknown`) with `XmlSubjects::length` where the scope's handle of the query's id ties
+    /// the sequence to the query (line RG item X7-2c).
+    pub(crate) fn dropped_hit(
+        &mut self,
+        dropped: Option<&crate::report::query_bioseq::DroppedQuery>,
+        s_idx: usize,
+        program: &str,
+    ) -> Result<(&SubjectNames, i32)> {
+        use crate::report::query_bioseq::DroppedHit;
+        let subjects = self.subjects;
+        let subject = match subjects {
+            XmlSubjects::Database { parsed, .. } => parsed.get(s_idx).and_then(Option::as_deref),
+            XmlSubjects::Records { .. } => None,
+        };
+        if let (Some(dropped), Some(subject)) = (dropped, subject) {
+            match dropped.hit(subject) {
+                DroppedHit::Database => {}
+                DroppedHit::Caught => {
+                    let names = self
+                        .caught
+                        .entry(s_idx)
+                        .or_insert_with(|| SubjectNames::of_unknown(subject.alignment_fasta()));
+                    return Ok((names, subjects.length(s_idx)));
+                }
+            }
+        }
+        self.hit(None, s_idx, program)
     }
 
     /// The names made so far, for the cache of the run's next report call (`resume`).

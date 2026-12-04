@@ -1545,7 +1545,14 @@ pub(crate) fn check(
 /// a loader serves is the query's Bioseq in its report (`DroppedFind`): LOSAT gives it
 /// (`Ok(Some)`: the index of its database in `databases` and its OID) where no other sequence of
 /// that database holds the id (`sole_holder`), and refuses it otherwise; a query that no lookup
-/// finds is `Ok(None)`.
+/// finds is `Ok(None)`. With several searched batches (`batches`), LOSAT also refuses a query whose
+/// id a sequence of a database holds in another letter case alone (`case_holders`), which the
+/// lookup does not find: NCBI's report then shows that sequence for the query, as its scope takes
+/// the two ids for one once a batch's prefetch has loaded it (probes `qc_then_other.f15` and
+/// `unrel_then_other.f15` of line RG item X7-2c, round fixF12, NCBI BLAST+ 2.17.0: the query
+/// `lcl|myprot` of a run of two psiblast queries shown as the database's `lcl|MyProt`, whether or
+/// not its own report holds that sequence). In a run of one batch the report shows the query by
+/// its Seq-loc id, and the `Hit` of such a sequence is the catch's (`DroppedQuery::hit`).
 ///
 /// Where the list puts version 5 databases with and without the accession table side by side,
 /// NCBI's lookup of a text id throws (`DB contains no accession info.`) and the report's `catch`
@@ -1569,6 +1576,7 @@ pub(crate) fn found_dropped_query(
     query_id: &crate::seqid::ParsedSeqId,
     scope: Option<crate::seqid::relation::QueryFinds<'_>>,
     databases: &[ScopeDatabase<'_, '_>],
+    batches: usize,
     program: &str,
 ) -> anyhow::Result<Option<(usize, u32)>> {
     let mut id = Vec::new();
@@ -1592,8 +1600,27 @@ pub(crate) fn found_dropped_query(
     for (index, database) in databases.iter().enumerate() {
         let sequence = database.sequence;
         let fails = || format!("a {sequence} (the lookup of the id fails)");
+        // A sequence that the lookup does not find but that holds the id in another letter case,
+        // which NCBI's scope gives the query in a run of several batches.
+        let case_variant = |lookup: Option<&crate::seqdb::lookup::SeqidLookup<'_>>| {
+            if batches < 2 {
+                return None;
+            }
+            Some(match lookup.map(|lookup| case_holders(lookup, query_id)) {
+                Some(Ok(oids)) => format!(
+                    "the {sequence} {} in another letter case, in a run of {batches} query \
+                     batches (NCBI BLAST+'s scope takes the two ids for one once the run has \
+                     loaded that sequence)",
+                    oids.first()?
+                ),
+                Some(Err(_)) | None => fails(),
+            })
+        };
         let found = match database.lookup.map(|lookup| lookup.seqid_to_oid(query_id)) {
-            Some(Ok(None)) => continue,
+            Some(Ok(None)) => match case_variant(database.lookup) {
+                None => continue,
+                Some(found) => found,
+            },
             Some(Ok(Some(oid))) => match database
                 .lookup
                 .map(|lookup| sole_holder(lookup, query_id, oid))
@@ -1615,7 +1642,10 @@ pub(crate) fn found_dropped_query(
                     .map(|indexed| indexed.seqid_to_oids(query_id, true))
                 {
                     Some(Ok(oids)) => match oids.first() {
-                        None => continue,
+                        None => match case_variant(database.indexed) {
+                            None => continue,
+                            Some(found) => found,
+                        },
                         Some(oid) => format!(
                             "the {sequence} {oid} (NCBI BLAST+'s lookup of the id fails on a database \
                              without the accession table, but gives that sequence once the run \
@@ -1652,9 +1682,23 @@ fn sole_holder(
     if lookup.seqid_to_oids(query_id, true)? != [oid] {
         return Ok(false);
     }
-    let folded = lookup.case_folded_oids(query_id)?;
-    let variants = lookup.case_variant_oids(query_id)?;
-    Ok(folded.iter().chain(&variants).all(|&other| other == oid))
+    Ok(case_holders(lookup, query_id)?
+        .iter()
+        .all(|&other| other == oid))
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.hpp:767
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1064-1112
+/// The database sequences that hold `query_id` or an id that differs from it in letter case alone
+/// (`case_folded_oids`, `case_variant_oids`), which NCBI's scope takes for one Seq-id where its
+/// lookup finds the exact id alone (`sole_holder`, `found_dropped_query`).
+fn case_holders(
+    lookup: &crate::seqdb::lookup::SeqidLookup<'_>,
+    query_id: &crate::seqid::ParsedSeqId,
+) -> Result<Vec<u32>, crate::seqdb::SeqDbError> {
+    let mut oids = lookup.case_folded_oids(query_id)?;
+    oids.extend(lookup.case_variant_oids(query_id)?);
+    Ok(oids)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:129-153
@@ -1756,27 +1800,91 @@ impl DroppedFind {
     }
 }
 
-/// The finds of a run's dropped queries (`DroppedFind`), by the query's generated local id
-/// (`FastaRecord::local_id`, unique in a run), set once where the run checks its queries before
-/// its search (`blast_engine::refuse_held_xml2_reports`) and read by its XML2 and JSON reports
-/// (`blastp::blast_xml`); a run of the resolved options shares them with its rounds.
-#[derive(Debug, Default)]
-pub(crate) struct DroppedFinds(std::sync::OnceLock<Vec<(String, DroppedFind)>>);
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:411-416
+/// A query whose XML2 and JSON report NCBI makes after it dropped the query from its scope
+/// (`found_dropped_query`), as the run checked it before its search: the database sequence that
+/// the scope gives for its Seq-id (`find`), and the own key of that Seq-id (the Seq-loc's,
+/// `defline_set::scope_keys`), by which the scope's handle of the id ties a reported sequence to
+/// the dropped query (`hit`).
+#[derive(Debug)]
+pub(crate) struct DroppedQuery {
+    /// The database sequence that the report shows for the query, if any.
+    pub(crate) find: Option<DroppedFind>,
+    /// The own key of the query's Seq-loc id (at most one, `defline_set::scope_keys_with`).
+    own: Option<u64>,
+}
 
-impl DroppedFinds {
-    /// Sets the run's finds; the searches of one call (`api::run`'s, of one query set) set the
-    /// same ones, and the first stays.
-    pub(crate) fn set(&self, finds: Vec<(String, DroppedFind)>) {
-        let _ = self.0.set(finds);
+/// What the report of a dropped query shows for a reported sequence (`DroppedQuery::hit`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DroppedHit {
+    /// The database's names and length of the sequence (`SubjectNameCache::hit` of no query).
+    Database,
+    /// The names that the `catch` of a `GenerateDefline` that threw writes (`Hit` of its
+    /// Seq-align id alone; `SubjectNames::of_unknown`), with the sequence's length.
+    Caught,
+}
+
+impl DroppedQuery {
+    /// The record of the query whose Seq-loc id is `query_id` and whose find is `find`.
+    pub(crate) fn new(query_id: &crate::seqid::ParsedSeqId, find: Option<DroppedFind>) -> Self {
+        let mut own = None;
+        crate::seqid::defline_set::scope_keys_with(query_id, |key| own = Some(key));
+        DroppedQuery { find, own }
     }
 
-    /// The find of the query with the local id `local_id`, if any.
-    pub(crate) fn of(&self, local_id: &str) -> Option<&DroppedFind> {
+    // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.hpp:767
+    // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1954-1962
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:411-416
+    /// What the report shows for the reported sequence `subject`: the catch's names
+    /// ([`DroppedHit::Caught`]) where no lookup found the query (`find` none) and the sequence's
+    /// Seq-align id has an own key of the query's Seq-loc id (an id that differs from it in letter
+    /// case alone, `lcl|MyProt` for the query `lcl|myprot`: the scope's handle of the id is the
+    /// query's, which it no longer holds, so `GenerateDefline` throws; probes `qc_case.f13`-`f16`,
+    /// `qc_case_mut.f15` and `qc_case_long.f15` of line RG item X7-2c, round fixF12, NCBI BLAST+
+    /// 2.17.0: the `Hit`'s one `HitDescr` is that id, its `len` the sequence's), else the
+    /// database's ([`DroppedHit::Database`]). In a run of several batches NCBI's scope finds such
+    /// a sequence for the query instead, which `found_dropped_query` refuses.
+    pub(crate) fn hit(&self, subject: &ParsedSubject) -> DroppedHit {
+        if self.find.is_none()
+            && self
+                .own
+                .is_some_and(|own| subject.reported_keys().own.contains(&own))
+        {
+            return DroppedHit::Caught;
+        }
+        DroppedHit::Database
+    }
+}
+
+/// The run's dropped queries (`DroppedQuery`) whose reports can differ from a query's that no
+/// lookup finds, by the query's generated local id (`FastaRecord::local_id`, unique in a run): the
+/// queries with a find, and in a run of one searched batch the queries that it checked (at most
+/// two; in a run of several, `found_dropped_query` refuses a query that a reported sequence would
+/// tie to it, `DroppedQuery::hit`). Set once where the run checks its queries before its search
+/// (`blast_engine::refuse_held_xml2_reports`) and read by its XML2 and JSON reports
+/// (`blastp::blast_xml`); a run of the resolved options shares them with its rounds.
+#[derive(Debug, Default)]
+pub(crate) struct DroppedQueries(std::sync::OnceLock<Vec<(String, DroppedQuery)>>);
+
+impl DroppedQueries {
+    /// Sets the run's dropped queries; the searches of one call (`api::run`'s, of one query set)
+    /// set the same ones, and the first stays.
+    pub(crate) fn set(&self, queries: Vec<(String, DroppedQuery)>) {
+        let _ = self.0.set(queries);
+    }
+
+    /// The dropped query with the local id `local_id`, if the run checked it.
+    pub(crate) fn of(&self, local_id: &str) -> Option<&DroppedQuery> {
         self.0
             .get()?
             .iter()
             .find(|(id, _)| id == local_id)
-            .map(|(_, find)| find)
+            .map(|(_, query)| query)
+    }
+
+    /// The find of the query with the local id `local_id`, if any.
+    pub(crate) fn find(&self, local_id: &str) -> Option<&DroppedFind> {
+        self.of(local_id)?.find.as_ref()
     }
 }
 

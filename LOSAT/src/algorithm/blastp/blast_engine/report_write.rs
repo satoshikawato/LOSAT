@@ -774,7 +774,7 @@ fn write_xml_of<const PHI: bool>(
         run_queries: reports.all_searched_queries,
         follows_query: reports.psi_round.is_some_and(|io| io.follows_query),
         results: phi_results.as_ref().map(|results| &results.results[..]),
-        dropped_finds: &args.dropped_finds,
+        dropped_queries: &args.dropped_queries,
     };
     if PHI && xml2_kind.is_none() {
         if let Some(phi) = phi {

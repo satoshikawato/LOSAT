@@ -692,7 +692,7 @@ fn a_dropped_query_is_found_in_the_first_database_that_holds_its_id_alone() {
             lookup: lookup.as_ref(),
             indexed: indexed.as_ref(),
         }];
-        found_dropped_query(&id(text), None, &databases, "PSIBLAST")
+        found_dropped_query(&id(text), None, &databases, 1, "PSIBLAST")
             .map_err(|error| error.to_string())
     };
     let mixed = open(&["pP", "pU"]);
@@ -735,6 +735,7 @@ fn a_dropped_query_is_found_in_the_first_database_that_holds_its_id_alone() {
             &id(text),
             Some(crate::seqid::relation::QueryFinds::Index(&scope)),
             &databases,
+            1,
             "DELTABLAST",
         )
         .map_err(|error| error.to_string())
@@ -791,7 +792,7 @@ fn a_dropped_query_is_found_in_the_first_database_that_holds_its_id_alone() {
                 indexed: None,
             },
         ];
-        found_dropped_query(&id(text), None, &databases, "DELTABLAST")
+        found_dropped_query(&id(text), None, &databases, 1, "DELTABLAST")
             .map_err(|error| error.to_string())
     };
     assert_eq!(with_domain("lcl|Query_2"), Ok(Some((0, 2))));
@@ -822,7 +823,7 @@ fn a_dropped_querys_find_is_its_one_holder_with_that_definition_line() {
             lookup: Some(&lookup),
             indexed: None,
         }];
-        found_dropped_query(&id(text), None, &databases, "PSIBLAST")
+        found_dropped_query(&id(text), None, &databases, 1, "PSIBLAST")
             .map_err(|error| error.to_string())
     };
     assert_eq!(found("gb|FFF00032.1|"), Ok(Some((0, 3))));
@@ -887,23 +888,29 @@ fn a_dropped_querys_row_reads_its_finds_letters() {
     assert_eq!(row(b"", 0), "");
 }
 
-/// A run's finds by local id (`DroppedFinds`): none before they are set, and the first set stays.
+/// A run's dropped queries by local id (`DroppedQueries`): none before they are set, and the
+/// first set stays.
 #[test]
 fn a_runs_dropped_finds_are_set_once() {
-    let find = |title: &[u8]| DroppedFind {
-        id: Vec::new(),
-        title: title.to_vec(),
-        letters: Vec::new(),
+    let query = |title: &[u8]| {
+        DroppedQuery::new(
+            &id("lcl|q"),
+            Some(DroppedFind {
+                id: Vec::new(),
+                title: title.to_vec(),
+                letters: Vec::new(),
+            }),
+        )
     };
-    let finds = DroppedFinds::default();
-    assert!(finds.of("Query_1").is_none());
-    finds.set(vec![("Query_1".to_owned(), find(b"first"))]);
-    finds.set(vec![("Query_2".to_owned(), find(b"second"))]);
+    let finds = DroppedQueries::default();
+    assert!(finds.find("Query_1").is_none());
+    finds.set(vec![("Query_1".to_owned(), query(b"first"))]);
+    finds.set(vec![("Query_2".to_owned(), query(b"second"))]);
     assert_eq!(
-        finds.of("Query_1").map(|find| &find.title[..]),
+        finds.find("Query_1").map(|find| &find.title[..]),
         Some(&b"first"[..])
     );
-    assert!(finds.of("Query_2").is_none());
+    assert!(finds.find("Query_2").is_none());
 }
 
 /// A reported database sequence with the ids `text` and no taxid (`ParsedSubject::of_record`).

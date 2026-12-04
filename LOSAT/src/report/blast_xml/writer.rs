@@ -515,6 +515,15 @@ pub trait HitWrite {
     /// is made (outfmt 5), the start of the query's report for one that makes the whole report
     /// before it writes it (XML2 and JSON).
     fn position(&self) -> usize;
+
+    /// Hands `part` the query's output written since the last drain, with its posts and cuts
+    /// (`DocumentPosts`, at offsets of those bytes), where every byte of it is final in NCBI's
+    /// order, and starts the output again (`HitSink::drain`). A document that makes the whole
+    /// report before it writes it (XML2 and JSON) has no such place among its `Hit`s: nothing.
+    fn drain(&mut self, part: &mut dyn FnMut(&[u8], DocumentPosts) -> Result<()>) -> Result<()> {
+        let _ = part;
+        Ok(())
+    }
 }
 
 /// The HSP-level call of a structured writer behind `HspSink`.
@@ -562,7 +571,8 @@ impl StructuredXml for BlastXmlWriter {
     }
 
     /// Appends the `Iteration` of one query to `out` (before it the document's header, for the
-    /// first query).
+    /// first query). After each `Hit` the caller may take what `out` holds, with its posts
+    /// (`HitSink::drain`): the rest of the `Iteration` goes into `out` emptied.
     fn query<F>(
         &mut self,
         run: &XmlRun<'_>,
@@ -766,6 +776,21 @@ impl<'a> HitSink<'a> {
         self.inner.position()
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:493-511
+    /// After a `Hit` is written (`hit`): where the query's output so far is final in NCBI's order,
+    /// `part` gets it, with the posts and cuts that the writer made in it (`DocumentPosts`, at
+    /// offsets of those bytes; the program adds its own posts there), and the output starts
+    /// again, so that a report is not held whole (BLAST XML: NCBI inserts each `Hit` into the
+    /// stream as it is made, and a later `Hit` that throws leaves the ones before it written).
+    /// Positions after it (`position`) are in the new output. Nothing where the document writes
+    /// its report only once it is made whole (XML2 and JSON).
+    pub fn drain(
+        &mut self,
+        mut part: impl FnMut(&[u8], DocumentPosts) -> Result<()>,
+    ) -> Result<()> {
+        self.inner.drain(&mut part)
+    }
+
     /// Writes one `Hit` (a subject with its HSPs, in NCBI's Seq-align order): `hsps` hands the
     /// HSPs one by one to the `HspSink`.
     pub fn hit<F>(&mut self, hit: &XmlHit<'_>, hsps: F) -> Result<()>
@@ -829,6 +854,7 @@ impl<'a> HspSink<'a> {
 struct Xml5Hits<'a> {
     run: &'a XmlRun<'a>,
     masks: &'a [QueryMask],
+    /// The query's output since the caller last took it (`HitWrite::drain`).
     out: &'a mut Vec<u8>,
     scratch: &'a mut Scratch,
     posts: &'a mut Vec<DocumentPost>,
@@ -912,6 +938,19 @@ impl HitWrite for Xml5Hits<'_> {
         }
         scratch.hit = hit_buf;
         result
+    }
+
+    /// After each `Hit` the `Iteration` so far is final: NCBI has inserted the `Hit` into the
+    /// stream, and a later `Hit`'s exception leaves it there (the `Iteration` open after it).
+    fn drain(&mut self, part: &mut dyn FnMut(&[u8], DocumentPosts) -> Result<()>) -> Result<()> {
+        let posts = DocumentPosts {
+            posts: std::mem::take(self.posts),
+            cuts: std::mem::take(self.cuts),
+            ..DocumentPosts::default()
+        };
+        part(self.out, posts)?;
+        self.out.clear();
+        Ok(())
     }
 }
 

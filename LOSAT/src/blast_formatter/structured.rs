@@ -63,7 +63,7 @@ use crate::report::defline::{bioseq_facts, generate_bioseq_defline};
 use crate::report::pairwise::Ancillary;
 use crate::report::query_anchored::aln_vec::{AlnMap, MapBuffers};
 use crate::report::query_anchored::{Denseg, SeqKey};
-use crate::report::query_warnings::HitPosts;
+use crate::report::query_warnings::{HitPosts, PartCarry};
 use crate::report::record::ProgramType;
 use crate::report::serial::asn_types::view::V;
 use crate::report::serial::seqalign::Strand;
@@ -978,6 +978,8 @@ impl Document {
 
             self.head.report_data()?;
             let mut hit_posts = HitPosts::default();
+            // The parts of the report written so far (`HitSink::drain`).
+            let mut carry = PartCarry::default();
             self.buf.clear();
             let run = self.head.xml_run();
             let written = self.writer.query(&run, &xml_query, &mut self.buf, |sink| {
@@ -1033,6 +1035,20 @@ impl Document {
                             slen,
                         )
                     })?;
+                    // The report so far is final (BLAST XML: NCBI has inserted the `Hit`): it is
+                    // written with its posts now, so that no report is held whole.
+                    sink.drain(|part, posts| {
+                        hit_posts.document(posts);
+                        let part_posts = std::mem::take(&mut hit_posts);
+                        output.write_structured_part(
+                            part,
+                            &part_posts,
+                            q_idx,
+                            &mut carry,
+                            false,
+                            diag,
+                        )
+                    })?;
                 }
                 Ok(())
             });
@@ -1046,7 +1062,15 @@ impl Document {
                 hit_posts.caught(post);
             }
             hit_posts.document(doc_posts);
-            flush_hit_posts(&self.buf, &hit_posts, q_idx, serial_end, output, diag)?;
+            flush_report_end(
+                &self.buf,
+                &hit_posts,
+                q_idx,
+                serial_end,
+                &mut carry,
+                output,
+                diag,
+            )?;
         }
         Ok(())
     }
@@ -1923,7 +1947,29 @@ fn flush_hit_posts(
     output: &mut Output<'_>,
     diag: &mut Diag,
 ) -> Result<()> {
-    let written = output.write_structured(report, hit_posts, query, diag);
+    flush_report_end(
+        report,
+        hit_posts,
+        query,
+        serial_end,
+        &mut PartCarry::default(),
+        output,
+        diag,
+    )
+}
+
+/// `flush_hit_posts` of the last part of a report whose parts before were written as they were
+/// made (`HitSink::drain`, `Output::write_structured_part`), ending in `carry`.
+fn flush_report_end(
+    report: &[u8],
+    hit_posts: &HitPosts,
+    query: usize,
+    serial_end: bool,
+    carry: &mut PartCarry,
+    output: &mut Output<'_>,
+    diag: &mut Diag,
+) -> Result<()> {
+    let written = output.write_structured_part(report, hit_posts, query, carry, true, diag);
     match written {
         Err(error) if serial_end && error.downcast_ref::<io::Error>().is_none() => {
             Err(invalid_archive())

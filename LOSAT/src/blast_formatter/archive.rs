@@ -51,7 +51,7 @@ use crate::report::archive::read::{
 };
 use crate::report::archive::writer::FLUSH_BYTES;
 use crate::report::ostream::{ReportStream, ReportWrite, Site};
-use crate::report::query_warnings::{write_posts_to, HitPosts};
+use crate::report::query_warnings::{write_posts_part, HitPosts, PartCarry};
 use crate::report::run_files::OpenFiles;
 use crate::report::serial::asn_ber::AsnBinaryEncoder;
 use crate::report::serial::asn_input::Names;
@@ -446,6 +446,22 @@ impl<'o> Output<'o> {
         query: usize,
         diag: &mut Diag,
     ) -> anyhow::Result<()> {
+        self.write_structured_part(report, hits, query, &mut PartCarry::default(), true, diag)
+    }
+
+    /// `write_structured` of a part of a query's report written as soon as it is final in NCBI's
+    /// order (`blast_xml::writer::HitSink::drain`), after the parts before it, which ended in
+    /// `carry` (`query_warnings::write_posts_part`); what follows the report's end is the `last`
+    /// part's.
+    pub(super) fn write_structured_part(
+        &mut self,
+        report: &[u8],
+        hits: &HitPosts,
+        query: usize,
+        carry: &mut PartCarry,
+        last: bool,
+        diag: &mut Diag,
+    ) -> anyhow::Result<()> {
         let stream = self.report(diag);
         let mut sink = PostSink {
             posts: self.posts.clone(),
@@ -460,7 +476,7 @@ impl<'o> Output<'o> {
             OutStream::Report(stream) => stream,
             OutStream::Caller(caller) => caller,
         };
-        let written = write_posts_to(report, hits, query, writer, &mut sink, None);
+        let written = write_posts_part(report, hits, query, writer, &mut sink, None, carry, last);
         self.drain_posts(diag);
         written
     }

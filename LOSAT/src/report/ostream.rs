@@ -2573,10 +2573,43 @@ impl Cuts {
 
     /// A cursor that writes the buffer from its start.
     pub fn cursor(&self) -> CutCursor<'_> {
+        self.cursor_after(CursorCarry::default())
+    }
+
+    /// A cursor that writes the buffer from its start, a part of a report after the parts before
+    /// it whose cursor ended in `carry` (`CutCursor::carry`): the region they left open goes on
+    /// here.
+    pub fn cursor_after(&self, carry: CursorCarry) -> CutCursor<'_> {
         CutCursor {
             cuts: &self.0,
             next: 0,
-            region: (0, Site::Report),
+            region: (0, carry.site),
+            skipping: carry.skipping,
+            caught: carry.caught,
+        }
+    }
+}
+
+/// Where a `CutCursor` ended a part of a report that is written in parts (`CutCursor::carry`),
+/// for the cursor of the next part (`Cuts::cursor_after`): the site of the region being written,
+/// whether the rest of it is skipped, and a failure that NCBI's formatter caught there, which the
+/// next part's first write returns (the one write of the whole report returns it after what
+/// follows the region, `CutCursor::write`). A part ends where every byte before it is final in
+/// NCBI's order (BLAST XML: after a `Hit`, in `Site::XmlIteration`), never inside an object of
+/// NCBI's object streams (`Site::Serial`, `Site::Xml2Report`), whose failure needs the object's
+/// bytes from its start (`CutCursor::region_failed`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CursorCarry {
+    site: Site,
+    skipping: bool,
+    caught: bool,
+}
+
+impl Default for CursorCarry {
+    /// The start of a report: in `Site::Report`, nothing skipped, nothing caught.
+    fn default() -> Self {
+        Self {
+            site: Site::Report,
             skipping: false,
             caught: false,
         }
@@ -2860,6 +2893,47 @@ impl CutCursor<'_> {
         to: usize,
         cuts_end: usize,
     ) -> std::io::Result<()> {
+        self.write_cuts(writer, report, from, to, cuts_end, false)
+    }
+
+    /// `write` of the rest of a part of a report that is not its last (`report[from..]`): a
+    /// failure that NCBI's formatter caught in the part is not returned here but carried to the
+    /// next part (`carry`), whose first write returns it, as the one write of the whole report
+    /// returns it after what follows the region.
+    pub fn write_part_end(
+        &mut self,
+        writer: &mut dyn ReportWrite,
+        report: &[u8],
+        from: usize,
+    ) -> std::io::Result<()> {
+        self.write_cuts(writer, report, from, report.len(), usize::MAX, true)
+    }
+
+    /// Where this cursor ends its part (`CursorCarry`), once every cut of the part is written.
+    pub fn carry(&self) -> CursorCarry {
+        debug_assert_eq!(self.next, self.cuts.len(), "a part ends after its cuts");
+        debug_assert!(
+            !matches!(self.region.1, Site::Serial | Site::Xml2Report { .. }),
+            "a part never ends inside an object of NCBI's object streams"
+        );
+        CursorCarry {
+            site: self.region.1,
+            skipping: self.skipping,
+            caught: self.caught,
+        }
+    }
+
+    /// `write_until`; `carries_caught`: a caught failure is kept for the next part
+    /// (`write_part_end`).
+    fn write_cuts(
+        &mut self,
+        writer: &mut dyn ReportWrite,
+        report: &[u8],
+        from: usize,
+        to: usize,
+        cuts_end: usize,
+        carries_caught: bool,
+    ) -> std::io::Result<()> {
         let cuts = &self.cuts[..cuts_end.min(self.cuts.len())];
         let mut at = from;
         loop {
@@ -2883,7 +2957,7 @@ impl CutCursor<'_> {
             let Some((cut_at, cut)) = other else {
                 // The catch returns to the formatter after the part (BLAST XML's next query, or
                 // what follows a held XML2 report: its next insertion into the bad stream throws).
-                if std::mem::take(&mut self.caught) {
+                if !carries_caught && std::mem::take(&mut self.caught) {
                     return Err(caught_failure());
                 }
                 return Ok(());

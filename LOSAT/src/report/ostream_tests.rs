@@ -1894,3 +1894,173 @@ fn insert_write_ends_and_room_skip_match_serial_writes_across_stdio_modes() {
         );
     }
 }
+
+/// A device that keeps what it takes: `room` bytes, then every write fails (a file at its size
+/// limit, as `FailAt`).
+struct KeptUntil {
+    kept: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
+    room: usize,
+}
+
+impl std::io::Write for KeptUntil {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if self.room == 0 {
+            return Err(std::io::Error::other("File too large"));
+        }
+        let n = buf.len().min(self.room);
+        self.room -= n;
+        lock(&self.kept).extend_from_slice(&buf[..n]);
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// A query's BLAST XML report written in parts, one after each `Hit`
+/// (`blast_xml::writer::HitSink::drain`, `query_warnings::write_posts_part`), makes the device
+/// writes, the posts and the end of its one write (`write_posts_to`): with no failure, and where
+/// the device fails inside a `Hit` (a failure that NCBI's formatter catches in
+/// `Site::XmlIteration`: the rest of the `Iteration` is skipped across the parts after it, and
+/// no later post of the report is made), on a file and on standard output (whose post's tie
+/// fails).
+#[test]
+fn a_report_written_in_parts_is_written_as_its_one_write() {
+    use crate::report::blast_xml::writer::DocumentPost;
+    use crate::report::blast_xml::DocumentPosts;
+    use crate::report::query_warnings::{write_posts_part, write_posts_to, HitPosts, PartCarry};
+    // The document's header (`Site::Report`), the `Iteration`'s head and `<Iteration_hits>`,
+    // 12 `Hit`s, `</Iteration_hits>` and the `Iteration`'s tail.
+    let (header, head, hit, hits, tail) = (300, 140, 1_500, 12, 80);
+    let mut report = Vec::new();
+    let mut cuts = vec![(0, Cut::Site(Site::Report))];
+    report.extend(std::iter::repeat_n(b'h', header));
+    cuts.push((report.len(), Cut::Site(Site::XmlIteration)));
+    report.extend(std::iter::repeat_n(b'i', head));
+    cuts.push((report.len(), Cut::Insertion));
+    let mut ends = Vec::new();
+    for n in 0..hits {
+        report.extend(std::iter::repeat_n(b'a' + n as u8, hit));
+        cuts.push((report.len(), Cut::Insertion));
+        ends.push(report.len());
+    }
+    report.extend(std::iter::repeat_n(b't', tail));
+    cuts.push((report.len() - tail + 17, Cut::Insertion));
+    cuts.push((report.len(), Cut::Site(Site::Report)));
+    // A load's text at the start of `Hit`s 2, 6 and 11 (`HitPosts::document`).
+    let posts: Vec<DocumentPost> = [1, 5, 10]
+        .iter()
+        .map(|&n| DocumentPost {
+            at: ends[n - 1],
+            text: format!("load {n}\n").into_bytes(),
+            cerr: false,
+        })
+        .collect();
+    // The posts and cuts of `report[from..to]`, at its offsets: the cuts after `from` (those at 0
+    // too in the first part), the posts from `from` on (those at `to` too in the last).
+    let part_posts = |from: usize, to: usize, last: bool| {
+        let mut part = Cuts::default();
+        for &(at, cut) in &cuts {
+            if (at > from || from == 0) && at <= to {
+                part.push(at - from, cut);
+            }
+        }
+        let mut hits = HitPosts::default();
+        hits.document(DocumentPosts {
+            posts: posts
+                .iter()
+                .filter(|post| post.at >= from && (post.at < to || last))
+                .map(|post| DocumentPost {
+                    at: post.at - from,
+                    text: post.text.clone(),
+                    cerr: post.cerr,
+                })
+                .collect(),
+            cuts: part,
+            ..DocumentPosts::default()
+        });
+        hits
+    };
+    let file = |room: usize, stdout: bool| {
+        let kept = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let device = Box::new(KeptUntil {
+            kept: kept.clone(),
+            room,
+        });
+        let stream = if stdout {
+            ReportStream::new(
+                device,
+                Some(NcbiBuffer::new(NcbiStdio::Cout {
+                    block: 4096,
+                    lines: false,
+                })),
+                true,
+                "blastn",
+                Site::Report,
+            )
+        } else {
+            ReportStream::file(device, "blastn", Site::Report)
+        };
+        let posts = posts_of(&stream);
+        (stream, kept, posts)
+    };
+    let mut caught = 0;
+    for stdout in [false, true] {
+        for room in [usize::MAX, 0, 100, 4096, 8191, 12_000] {
+            let ended = |stream: &mut ReportStream,
+                         kept: &std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
+                         posts: &std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
+                         diagnostics: Vec<u8>,
+                         written: anyhow::Result<()>| {
+                let written = written.map_err(|error| error.to_string());
+                let end = stream
+                    .finish(written.clone().map_err(anyhow::Error::msg))
+                    .map_err(|error| error.to_string());
+                (
+                    lock(kept).clone(),
+                    lock(posts).clone(),
+                    diagnostics,
+                    written,
+                    end,
+                )
+            };
+            let (mut stream, kept, stream_posts) = file(room, stdout);
+            let mut diagnostics = Vec::new();
+            let whole = part_posts(0, report.len(), true);
+            let written = write_posts_to(&report, &whole, 0, &mut stream, &mut diagnostics, None);
+            let one = ended(&mut stream, &kept, &stream_posts, diagnostics, written);
+
+            let (mut stream, kept, stream_posts) = file(room, stdout);
+            let mut diagnostics = Vec::new();
+            let mut carry = PartCarry::default();
+            let mut from = 0;
+            let mut written = Ok(());
+            for to in ends.iter().copied().chain([report.len()]) {
+                let last = to == report.len();
+                let part = part_posts(from, to, last);
+                written = write_posts_part(
+                    &report[from..to],
+                    &part,
+                    0,
+                    &mut stream,
+                    &mut diagnostics,
+                    None,
+                    &mut carry,
+                    last,
+                );
+                if written.is_err() {
+                    break;
+                }
+                from = to;
+            }
+            let parts = ended(&mut stream, &kept, &stream_posts, diagnostics, written);
+            assert_eq!(parts, one, "room {room}, standard output {stdout}");
+            if room != usize::MAX && !one.1.is_empty() {
+                caught += 1;
+            }
+        }
+    }
+    // The failures inside the `Hit`s were caught (posted) on the file.
+    assert!(caught >= 4, "{caught}");
+}

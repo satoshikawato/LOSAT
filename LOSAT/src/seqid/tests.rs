@@ -708,7 +708,8 @@ fn seq_id_string_is_the_bare_label_of_the_best_id() {
     let string = |text: &str| with(|o| super::label::seq_id_string(&ids(text), o));
     assert_eq!(string("gi|7|ref|NP_100001.1|"), "NP_100001.1");
     assert_eq!(string("lcl|Query_1"), "Query_1");
-    assert_eq!(string("gi|7"), "7");
+    // `GetBareId` writes a gi (as a prf or pir id) in its FASTA form.
+    assert_eq!(string("gi|7"), "gi|7");
     assert_eq!(with(|o| super::label::seq_id_string(&[], o)), "");
 }
 

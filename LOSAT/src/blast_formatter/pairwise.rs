@@ -50,15 +50,15 @@ use crate::report::pairwise::psiblast_round::{
     write_psiblast_epilog, write_psiblast_round_report, ReportRound,
 };
 use crate::report::pairwise::{
-    blastn_section_hsps, blastp_section_aborts, blastp_section_frees, scan_mode_definition_bytes,
-    section_aborts, tblastx_section_aborts, write_blastn_pairwise_prolog,
-    write_blastn_pairwise_report, write_blastp_epilog, write_blastp_pairwise_prolog,
-    write_blastp_pairwise_window, write_blastx_epilog, write_blastx_pairwise_report,
-    write_blastx_prolog, write_tblastn_pairwise_prolog, write_tblastn_pairwise_report,
-    write_tblastx_pairwise_prolog, write_tblastx_pairwise_report, Ancillary, BlastnIntro,
-    BlastnPairwiseQuery, BlastnPairwiseReport, BlastpPairwiseQuery, BlastpPairwiseReport,
-    BlastxPairwiseOptions, PairwiseConfig, PairwiseDatabase, PairwiseEdge, PairwiseHit,
-    PairwiseView, TblastxPairwiseQuery, TblastxPairwiseReport,
+    blastn_section_hsps, blastp_section_aborts, blastp_section_frees, blastx_section_aborts,
+    scan_mode_definition_bytes, section_aborts, tblastx_section_aborts,
+    write_blastn_pairwise_prolog, write_blastn_pairwise_report, write_blastp_epilog,
+    write_blastp_pairwise_prolog, write_blastp_pairwise_window, write_blastx_epilog,
+    write_blastx_pairwise_report, write_blastx_prolog, write_tblastn_pairwise_prolog,
+    write_tblastn_pairwise_report, write_tblastx_pairwise_prolog, write_tblastx_pairwise_report,
+    Ancillary, BlastnIntro, BlastnPairwiseQuery, BlastnPairwiseReport, BlastpPairwiseQuery,
+    BlastpPairwiseReport, BlastxPairwiseOptions, PairwiseConfig, PairwiseDatabase, PairwiseEdge,
+    PairwiseHit, PairwiseView, TblastxPairwiseQuery, TblastxPairwiseReport,
 };
 use crate::report::query_anchored::aln_vec::{AlnMap, MapBuffers};
 use crate::report::query_anchored::{fill_seqid, pair_plus, Denseg, Mask, ReportSequences, SeqKey};
@@ -2049,7 +2049,7 @@ fn validate_object_hits<'r>(
                 sources,
                 &q_hits,
                 &q_subject_titles,
-                (translated, rows_nucleotide),
+                (translated, rows_nucleotide, db.is_some()),
                 usize::try_from(queries[q].length).unwrap_or(0),
                 check_frees,
                 has_self_hit,
@@ -2447,7 +2447,8 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
 /// `pairwise::blastp_section_frees`): a section with a self-hit, whose merge leaves out the
 /// subject's rows, and an ungapped protein section whose HSP of length 0 the merge frees and
 /// reads. The self-hit's section is the one that the object's writer builds (`object_rows`:
-/// `rows`, `rows_nucleotide`), of the query whose record has `query_length` letters.
+/// `rows`, `rows_nucleotide`; `db_subjects` for subjects of a database), of the query whose record
+/// has `query_length` letters.
 #[allow(clippy::too_many_arguments)]
 fn refuse_anchored_aborts(
     view: PairwiseView,
@@ -2458,7 +2459,7 @@ fn refuse_anchored_aborts(
     sources: &[SubjectSource],
     hits: &[PairwiseHit],
     subject_titles: &[Arc<[u8]>],
-    (rows, rows_nucleotide): (Option<Translated>, bool),
+    (rows, rows_nucleotide, db_subjects): (Option<Translated>, bool, bool),
     query_length: usize,
     check_frees: bool,
     has_self_hit: bool,
@@ -2485,8 +2486,27 @@ fn refuse_anchored_aborts(
             query_length,
         )
         .map_err(io_error)?,
-        // One Seq-id on a nucleotide and a protein record, which no search of NCBI BLAST+
-        // writes (its search ends with an exception).
+        // A database sequence whose Seq-id names the query's own record (`-parse_seqids`,
+        // `-parse_deflines`): the merge throws (`write_section` writes NCBI's exception) or
+        // aborts as the report's section tells.
+        Some(Translated::Blastx) if db_subjects => blastx_section_aborts(
+            view,
+            sort,
+            num_alignments,
+            q,
+            hits,
+            subject_titles,
+            is_query,
+        )
+        .map_err(io_error)?,
+        Some(Translated::Tblastn) if db_subjects => {
+            return Err(refused(
+                "a tblastn query Bioseq among its own database subjects in the query-anchored \
+                 output formats",
+            ))
+        }
+        // One Seq-id on a nucleotide and a protein record among the `-subject` sequences, which
+        // no search of NCBI BLAST+ writes (its search ends with an exception).
         Some(Translated::Blastx | Translated::Tblastn) => {
             return Err(refused(
                 "a blastx or tblastn query Bioseq among its own subjects in the \

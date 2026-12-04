@@ -2228,3 +2228,5 @@ nh_tn_16	-archive in/tn.asn -outfmt 16 -num_alignments 0
 nh_tx_subj_15	-archive in/tx_subj.asn -outfmt 15 -num_alignments 0
 nh_bx_subj_13	-archive in/bx_subj.asn -outfmt 13 -out @OUT@/o.json -num_alignments 0
 nh_delta_16	-archive in/delta.asn -outfmt 16 -num_alignments 0
+nh_hl0_15	-archive in/opt_hitlist0.asn -outfmt 15
+nh_hl0_16	-archive in/opt_hitlist0.asn -outfmt 16

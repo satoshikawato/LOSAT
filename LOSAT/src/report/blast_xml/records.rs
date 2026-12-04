@@ -136,13 +136,13 @@ pub enum ResultSet {
     /// volumes makes a set for every query (rpsblast_local.cpp:139-185): `Searched`.
     Unsearched,
     /// blast_formatter's result of a query with alignments at a hitlist size of 0
-    /// (`-num_alignments 0` at a format above 4): `TrimSeqAlign` resets its alignment set before
-    /// the report is made; its masks stay. NCBI's search programs stop at a hitlist size of 0
+    /// (`-num_alignments 0` at a format above 4, or the archive's own hitlist size of 0):
+    /// `TrimSeqAlign` resets its alignment set before the report is made; its masks stay. NCBI's search programs stop at a hitlist size of 0
     /// before they search (`No hits are being saved`), so only blast_formatter makes it.
     Trimmed,
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2358-2361
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2358-2362
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:347-358
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_options.c:1511-1516
 impl ResultSet {

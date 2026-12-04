@@ -6307,7 +6307,6 @@ pub fn run(
             &settings,
             &mut *diagnostics,
             archive.is_some() || args.strategy.is_some(),
-            archive.is_some(),
         ) {
             Ok(read) => Some(read),
             Err(error) => {
@@ -6478,7 +6477,6 @@ fn read_cli_subjects(
     settings: &crate::blastinput::ncbi_environment::ApplicationSettings,
     diagnostics: &mut (dyn std::io::Write + Send),
     keep_deflines: bool,
-    writes_archive: bool,
 ) -> Result<CliSubjects> {
     // An imported strategy's subject Bioseqs (`import::apply`) stand for `-subject`.
     let imported = args.import.as_ref().and_then(|run| run.subjects.as_ref());
@@ -6516,7 +6514,6 @@ fn read_cli_subjects(
         subject_file,
         ReaderConfig::subject(args.app().name(), false, settings.data_loaders)
             .with_defline(keep_deflines)
-            .with_archive(writes_archive)
             .with_parse_deflines(args.parse_deflines),
     );
     subject_source.set_id_scope(args.id_scope.clone());

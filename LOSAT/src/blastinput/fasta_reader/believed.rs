@@ -24,9 +24,7 @@ use std::collections::HashSet;
 use crate::report::archive::bioseq::{QuerySeqLoc, SeqLocStrand};
 use crate::seqid::accguide::{identify_seq_id, is_local_id, parse_flags};
 use crate::seqid::defline_set::{scope_keys, tabular_id, TabularId};
-use crate::seqid::id_scope::{
-    kind_keys, name_kind_bit, name_other_kind_keys, version_keys, SharedRecord,
-};
+use crate::seqid::id_scope::{kind_keys, name_other_kind_keys, version_keys, SharedRecord};
 use crate::seqid::label;
 use crate::seqid::model::{Dbtag, ObjectId, ParsedSeqId};
 use crate::seqid::rank::{best_rank_score, find_best, text_score};
@@ -269,35 +267,9 @@ pub(crate) trait SeenIds {
     fn add_id(&mut self, id: &ParsedSeqId, scope_keys: &[u64]);
 }
 
-/// The subject reader's `SeenIds` set: an `FxHashSet<u64>` with a 2-bit name-kind presence mask
-/// (`name_kind_bit`) so opposite-kind name lookups skip hashing when no record of that kind exists.
-#[derive(Debug, Default)]
-pub(crate) struct SeenIdSet {
-    keys: rustc_hash::FxHashSet<u64>,
-    name_kinds: u8,
-}
-
-impl SeenIds for SeenIdSet {
-    fn holds(&self, key: u64) -> bool {
-        self.keys.contains(&key)
-    }
-
-    fn has_other_name_kind(&self, id: &ParsedSeqId) -> bool {
-        let bit = name_kind_bit(id);
-        if bit == 0 || self.name_kinds & (bit ^ 0b11) == 0 {
-            return false;
-        }
-        name_other_kind_keys(id).is_some_and(|keys| keys.iter().any(|key| self.keys.contains(key)))
-    }
-
-    fn add_id(&mut self, id: &ParsedSeqId, scope_keys: &[u64]) {
-        self.keys.extend(scope_keys.iter().copied());
-        self.name_kinds |= name_kind_bit(id);
-        kind_keys(id, &mut self.keys);
-    }
-}
-
-impl SeenIds for HashSet<u64> {
+/// The subject reader's `SeenIds` set (`rustc_hash::FxHashSet<u64>`), which `duplicate_id` asks for
+/// a subject's exact ids only (`scope_keys`).
+impl<S: std::hash::BuildHasher> SeenIds for HashSet<u64, S> {
     fn holds(&self, key: u64) -> bool {
         self.contains(&key)
     }
@@ -317,26 +289,27 @@ impl SeenIds for HashSet<u64> {
 /// ask for a query that repeats its earlier record as written, `QueryScope::repeats_record`: the
 /// refusal names a repeat with other letters or another defline). The readers
 /// refuse what `refused_id` refuses first. A name with and without an accession count as one id
-/// for two records, and so do an accession with a version and the same accession without one for
-/// two subjects and in BLASTN two queries (`dropin-survey-20261029/DI7/DECISIONS.md` 11, 12):
-/// these two weak families are refused, but in a run that writes the archive (`archive`). Adds the
-/// ids to `seen`, each after its checks (its own keys answer none of them). A record of the other
-/// role is `crate::seqid::id_scope::IdScope::add_record`'s.
+/// for two queries, and so do in BLASTN an accession with a version and the same accession without
+/// one (`dropin-survey-20261029/DI7/DECISIONS.md` 11, 12): these two weak families of queries are
+/// refused. Two subjects of such a family are not refused here: NCBI's search and its reports
+/// whose prefetch loads them read each by its own id, and only a lookup one by one or the archive's
+/// finds the record read before in a record's place (`seqid::relation::weak_keys`: an accession
+/// without a version finds it with one, never the other way; a name finds it with or without an
+/// accession), which the reports refuse or write where they look the records up
+/// (`report::db_subject::refuse_weak_batches`, `archive_listed`; probes of line DBID item s7v,
+/// `blastdb-ids-20261021/R/ad72/s7v/NOTES.md`: every program at the default prefetch shows each
+/// record as itself, and with `PRE_FETCH_SEQS_LIMIT=0` the record found before it in the reports'
+/// order). Adds the ids to `seen`, each after its checks (its own keys answer none of them). A
+/// record of the other role is `crate::seqid::id_scope::IdScope::add_record`'s.
 /// `program`: the program whose rules of the queries' scope apply (BLASTN's, PSIBLAST's); `name`:
 /// the name in the refusal (`program`'s, or the running application's where it runs another
-/// program's strategy). `archive`: the subjects of a run that writes the archive (`-outfmt 11`),
-/// whose list answers both weak families (the record that the scope finds weakly among those read
-/// before, `report::db_subject::archive_listed`; probes of line DBID item s7wk-a11,
-/// `blastdb-ids-20261021/R/ad70/a11/i2/probe/` s_v2 to s_v4, n_v4 of BLASTN, which writes no
-/// warning there, and `R/ad72/a11/fix1/probe/` nd to n2, a name with and without an accession in
-/// either order): they are not refused here.
+/// program's strategy).
 pub(crate) fn duplicate_id(
     ids: &[ParsedSeqId],
     seen: &mut impl SeenIds,
     role: &str,
     program: &str,
     name: &str,
-    archive: bool,
 ) -> Option<anyhow::Error> {
     let fasta = |id: &ParsedSeqId| {
         let mut out = Vec::new();
@@ -381,8 +354,8 @@ pub(crate) fn duplicate_id(
             ));
         }
         // The two weak families below (a name with and without an accession, an accession with
-        // and without a version): the archive's list answers them for subjects (`archive`).
-        if role == "subject" && archive {
+        // and without a version) are the reports' for subjects (`refuse_weak_batches`).
+        if role == "subject" {
             seen.add_id(id, &keys);
             continue;
         }
@@ -394,18 +367,13 @@ pub(crate) fn duplicate_id(
                 fasta(id)
             ));
         }
-        if program == "BLASTN" || role == "subject" {
+        if program == "BLASTN" {
             if let Some((_, other)) = version_keys(id) {
                 if seen.holds(other) {
-                    let why = if role == "query" {
-                        "NCBI BLAST+'s BLASTN writes a warning of its scope"
-                    } else {
-                        "NCBI BLAST+ shows them as one sequence"
-                    };
                     return Some(anyhow::anyhow!(
                         "two {role} records have the accession of {} with and without a version \
-                         under -parse_deflines{scope} ({why}); this is not supported by LOSAT's \
-                         {name}",
+                         under -parse_deflines{scope} (NCBI BLAST+'s BLASTN writes a warning of its \
+                         scope); this is not supported by LOSAT's {name}",
                         fasta(id)
                     ));
                 }

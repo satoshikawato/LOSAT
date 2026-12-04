@@ -188,7 +188,6 @@ pub(super) fn read_subjects(
                     settings.data_loaders,
                 )
                 .with_defline(archive.is_some() || strategy.is_some())
-                .with_archive(archive.is_some())
                 .with_parse_deflines(args.parse_deflines),
             );
             source.set_id_scope(id_scope.clone());

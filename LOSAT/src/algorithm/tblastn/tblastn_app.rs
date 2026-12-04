@@ -435,7 +435,6 @@ impl TblastnArgs {
             // (`before_prolog`).
             let config = ReaderConfig::subject("TBLASTN", false, settings.data_loaders)
                 .with_defline(archive.is_some() || args.strategy.is_some())
-                .with_archive(archive.is_some())
                 .with_parse_deflines(args.parse_deflines);
             // EXPERIMENT (LOSAT_X_TBNSTORE): each record's letters packed as it is read
             // (`x_read_subject_stores`), with a subject range after the record is cut to its

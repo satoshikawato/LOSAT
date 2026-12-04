@@ -120,13 +120,15 @@ fn one_scope(fasta: &[u8], program: &'static str) -> Result<(), String> {
 // `-subject` and outfmt 5 (`QueryScopeSpan::Run`).
 #[test]
 fn two_records_with_one_id_are_refused_in_one_scope() {
-    for fasta in [
-        &b">dup1 a\nACGT\n>dup1 b\nACGT\n"[..],
-        b">abc a\nACGT\n>ABC b\nACGT\n",
-        b">gb|AB000001.1| a\nACGT\n>emb|AB000001.1| b\nACGT\n",
-        b">gi|5|ref|NM_000001.1| a\nACGT\n>gi|5 b\nACGT\n",
-        b">gb|AAA00007.1|NAMEA a\nACGT\n>gb||NAMEA b\nACGT\n",
-        b">gb||NAMEA a\nACGT\n>gb|AAA00007.1|NAMEA b\nACGT\n",
+    // The last two, a name with and without an accession, are two subjects that the reports look
+    // up (line DBID item s7v, `subjects_of_a_weak_family_are_read_and_queries_refused`).
+    for (fasta, subjects_refused) in [
+        (&b">dup1 a\nACGT\n>dup1 b\nACGT\n"[..], true),
+        (b">abc a\nACGT\n>ABC b\nACGT\n", true),
+        (b">gb|AB000001.1| a\nACGT\n>emb|AB000001.1| b\nACGT\n", true),
+        (b">gi|5|ref|NM_000001.1| a\nACGT\n>gi|5 b\nACGT\n", true),
+        (b">gb|AAA00007.1|NAMEA a\nACGT\n>gb||NAMEA b\nACGT\n", false),
+        (b">gb||NAMEA a\nACGT\n>gb|AAA00007.1|NAMEA b\nACGT\n", false),
     ] {
         let records = read(fasta, false).unwrap();
         let error = one_scope(fasta, "BLASTP").unwrap_err();
@@ -144,9 +146,12 @@ fn two_records_with_one_id_are_refused_in_one_scope() {
         assert!(error.contains("two query records"), "{error}");
         let config = ReaderConfig::subject("BLASTN", false, false).with_parse_deflines(true);
         let mut source = FastaInputSource::from_bytes(fasta, config);
-        let error = read_all(&mut source, &mut |_| Ok(()))
-            .unwrap_err()
-            .to_string();
+        let subjects = read_all(&mut source, &mut |_| Ok(()));
+        if !subjects_refused {
+            assert_eq!(subjects.unwrap().len(), 2);
+            continue;
+        }
+        let error = subjects.unwrap_err().to_string();
         assert!(error.contains("two subject records"), "{error}");
     }
 }
@@ -173,41 +178,70 @@ fn an_accession_with_and_without_a_version_is_refused_by_blastn_only() {
     one_scope(fasta, "TBLASTX").unwrap();
 }
 
-// Line DBID item s7wk-a11 (probes `blastdb-ids-20261021/R/ad70/a11/i2/probe/`, s_v2 to s_v4 and
-// n_v4; of its fix round 1, `R/ad72/a11/fix1/probe/` nd to n2): two subjects of one accession with
-// and without a version, or of one name with and without an accession (either order), are
-// refused, but in a run that writes the archive, whose list answers them
-// (`report::db_subject::archive_listed`), BLASTN's too.
+// Line DBID item s7v (probes `blastdb-ids-20261021/R/ad72/s7v/NOTES.md`): two subjects of one
+// accession with and without a version, or of one name with and without an accession, in either
+// order, are read in every program, whatever the formats (the reports look them up,
+// `report::db_subject::refuse_weak_batches`, and the archive lists them, `archive_listed`); two
+// queries of such a family in one scope stay refused (a name in every program, a version in
+// BLASTN), and so do two subjects of one id.
 #[test]
-fn subjects_of_a_weak_family_are_left_to_the_archive() {
-    for (fasta, refusal) in [
+fn subjects_of_a_weak_family_are_read_and_queries_refused() {
+    let read = |fasta: &[u8], program: &'static str, query: bool| {
+        let protein = program == "BLASTP";
+        let config = if query {
+            ReaderConfig::query(program, protein, false)
+        } else {
+            ReaderConfig::subject(program, protein, false)
+        }
+        .with_parse_deflines(true);
+        let mut source = FastaInputSource::from_bytes(fasta, config);
+        let records = read_all(&mut source, &mut |_| Ok(())).map_err(|e| e.to_string())?;
+        if query {
+            crate::blastinput::query_batch::QueryScopes::new(
+                crate::blastinput::query_batch::QueryScopeSpan::Batch,
+                program,
+            )
+            .add_batch(&records, &vec![false; records.len()], 0)
+            .map_err(|error| error.to_string())?;
+        }
+        Ok::<usize, String>(records.len())
+    };
+    for (fasta, refusal, refusing) in [
         (
             &b">gb|LOCUSV.1| a\nACGT\n>gb|LOCUSV| b\nACGT\n"[..],
             "with and without a version",
+            &["BLASTN"][..],
+        ),
+        (
+            b">gb|LOCUSV| a\nACGT\n>gb|LOCUSV.1| b\nACGT\n",
+            "with and without a version",
+            &["BLASTN"],
         ),
         (
             b">gb|AB000001.1|LOCN a\nACGT\n>gb||LOCN b\nACGT\n",
             "with and without an accession",
+            &["BLASTP", "BLASTN"],
         ),
         (
             b">gb||LOCN a\nACGT\n>gb|AB000001.1|LOCN b\nACGT\n",
             "with and without an accession",
+            &["BLASTP", "BLASTN"],
         ),
     ] {
         for program in ["BLASTP", "BLASTN"] {
-            let read = |archive: bool| {
-                let config = ReaderConfig::subject(program, program == "BLASTP", false)
-                    .with_parse_deflines(true)
-                    .with_defline(archive)
-                    .with_archive(archive);
-                let mut source = FastaInputSource::from_bytes(fasta, config);
-                read_all(&mut source, &mut |_| Ok(())).map_err(|error| error.to_string())
-            };
-            let error = read(false).unwrap_err();
-            assert!(error.contains(refusal), "{error}");
-            assert_eq!(read(true).unwrap().len(), 2);
+            assert_eq!(read(fasta, program, false), Ok(2), "{program}");
+            let queries = read(fasta, program, true);
+            if refusing.contains(&program) {
+                let error = queries.unwrap_err();
+                assert!(error.contains(refusal), "{program}: {error}");
+            } else {
+                assert_eq!(queries, Ok(2), "{program}");
+            }
         }
     }
+    let error = read(b">gb|LOCUSV.1| a\nACGT\n>gb|locusv.1| b\nACGT\n", "BLASTP", false)
+        .unwrap_err();
+    assert!(error.contains("two subject records have the Seq-id"), "{error}");
 }
 
 // fasta.cpp:1005, 2117-2125: the message names the molecule that the accession named.

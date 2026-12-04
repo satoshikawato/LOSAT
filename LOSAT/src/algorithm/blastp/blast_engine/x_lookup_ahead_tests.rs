@@ -120,10 +120,8 @@ fn nested_work(block: usize) -> u64 {
         .sum()
 }
 
-/// How `fake_loop` builds a block's "table": inline, ahead in one task
-/// (`x_run_with_build_ahead`), or ahead in two parts (`x_run_with_split_build_ahead`, item SC2d)
-/// with the vectors given after the block's nested work (part 1 may end before or after), before
-/// part 1 starts (the vectors come first), or once part 1 has ended (part 1 comes first, mostly).
+/// How `fake_loop` builds a block's "table": inline or ahead in one task
+/// (`x_run_with_build_ahead`).
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -132,34 +130,13 @@ fn nested_work(block: usize) -> u64 {
 enum XFakeAhead {
     Inline,
     Whole,
-    Split,
-    SplitVectorsFirst,
-    SplitPartFirst,
-}
-
-/// Sets the flag when dropped (also on a panic).
-#[cfg(all(
-    feature = "parallel",
-    any(not(target_arch = "wasm32"), feature = "wasm-threads")
-))]
-struct XSetOnDrop<'a>(&'a std::sync::atomic::AtomicBool);
-
-#[cfg(all(
-    feature = "parallel",
-    any(not(target_arch = "wasm32"), feature = "wasm-threads")
-))]
-impl Drop for XSetOnDrop<'_> {
-    fn drop(&mut self) {
-        self.0.store(true, Ordering::Release);
-    }
 }
 
 /// A block loop with fake blocks, as `search` drives the blocks: block b's "table" is `build(b)`
 /// (an `Err` for a failing or refused build; it may panic), made by its search inline, or ahead,
-/// during block b - 1, as `ahead` says (in two parts: `build(b)` in part 1, nested work in part
-/// 2); the search then starts the next block's build, runs nested parallel work (its "scan"),
-/// gives the vectors to part 2 of a split build, fails where `fails` says, and writes its row to
-/// `rows`. Returns the loop's outcome (the first error ends it); a panic leaves the loop.
+/// during block b - 1, as `ahead` says; the search then starts the next block's build, runs nested
+/// parallel work (its "scan"), fails where `fails` says, and writes its row to `rows`. Returns
+/// the loop's outcome (the first error ends it); a panic leaves the loop.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -172,38 +149,20 @@ fn fake_loop(
     fails: Option<usize>,
     rows: &Mutex<Vec<String>>,
 ) -> Result<(), String> {
-    use std::sync::atomic::AtomicBool;
     crate::utils::threading::with_search_pool(threads, "blastp", |_pool| {
         let mut next: Option<XBuilt<u64>> = None;
         for block in 0..blocks {
             let prebuilt = x_take_built(next.take());
             let took = prebuilt.is_some();
-            let part_ended = AtomicBool::new(false);
-            // `spawn`: the build's start, and for a split build the vectors' hand-over.
-            let search = |spawn: Option<(&dyn Fn(), Option<&dyn Fn()>)>| -> Result<(), String> {
+            let search = |spawn: Option<&dyn Fn()>| -> Result<(), String> {
                 let table = match prebuilt {
                     Some(table) => table,
                     None => build(block)?,
                 };
-                let (start, vectors) = spawn.unzip();
-                let vectors = vectors.flatten();
-                if let (XFakeAhead::SplitVectorsFirst, Some(vectors)) = (ahead, vectors) {
-                    vectors();
-                }
-                if let Some(start) = start {
+                if let Some(start) = spawn {
                     start();
                 }
-                if ahead == XFakeAhead::SplitPartFirst && vectors.is_some() {
-                    while !part_ended.load(Ordering::Acquire) {
-                        if !matches!(rayon::yield_now(), Some(rayon::Yield::Executed)) {
-                            std::thread::yield_now();
-                        }
-                    }
-                }
                 let work = nested_work(block);
-                if let (true, Some(vectors)) = (ahead != XFakeAhead::SplitVectorsFirst, vectors) {
-                    vectors();
-                }
                 if fails == Some(block) {
                     return Err(format!("block {block} failed"));
                 }
@@ -221,24 +180,7 @@ fn fake_loop(
                             nested_work(block + 1);
                             build(block + 1).ok()
                         },
-                        |spawn| search(Some((spawn, None))),
-                    );
-                    next = built;
-                    outcome
-                }
-                XFakeAhead::Split | XFakeAhead::SplitVectorsFirst | XFakeAhead::SplitPartFirst => {
-                    let part_ended = &part_ended;
-                    let (outcome, built) = x_run_with_split_build_ahead(
-                        move || {
-                            let _ended = XSetOnDrop(part_ended);
-                            nested_work(block + 1);
-                            build(block + 1).ok()
-                        },
-                        |table| {
-                            nested_work(block + 2);
-                            Some(table)
-                        },
-                        |start, vectors| search(Some((start, Some(vectors)))),
+                        |spawn| search(Some(spawn)),
                     );
                     next = built;
                     outcome
@@ -254,8 +196,8 @@ fn fake_loop(
     .expect("pool")
 }
 
-/// The loop of `fake_loop` without and with the builds ahead (whole and split, item SC2d): the
-/// rows written, the outcome, and a panic's message (`None` without one); all runs must agree.
+/// The loop of `fake_loop` without and with the build ahead: the rows written, the outcome, and a
+/// panic's message (`None` without one); all runs must agree.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -285,18 +227,11 @@ fn same_loops(
         }
     };
     let off = run(XFakeAhead::Inline);
-    for ahead in [
-        XFakeAhead::Whole,
-        XFakeAhead::Split,
-        XFakeAhead::SplitVectorsFirst,
-        XFakeAhead::SplitPartFirst,
-    ] {
-        let on = run(ahead);
-        assert_eq!(
-            on, off,
-            "threads {threads}, {blocks} blocks, fails {fails:?}, {ahead:?}"
-        );
-    }
+    let on = run(XFakeAhead::Whole);
+    assert_eq!(
+        on, off,
+        "threads {threads}, {blocks} blocks, fails {fails:?}"
+    );
     off
 }
 
@@ -429,124 +364,6 @@ fn the_build_ahead_is_spawned_once_when_asked() {
         assert!(built.is_none());
         let (_, built) = x_run_with_build_ahead(|| None::<u8>, |spawn| spawn());
         assert!(matches!(built, Some(XBuilt::Dropped)));
-        Ok(())
-    })
-    .expect("pool");
-}
-
-// Item SC2d: the hand-off of a split build ahead starts part 2 exactly once, on the side that
-// comes second, in either order: part 1's values first (the vectors take them), or the vectors
-// first (part 1's task goes on); a second call of the vectors, and the vectors after part 1 gave
-// no values, start nothing.
-#[cfg(all(
-    feature = "parallel",
-    any(not(target_arch = "wasm32"), feature = "wasm-threads")
-))]
-#[test]
-fn the_hand_off_starts_part_two_once_on_the_side_that_comes_second() {
-    let slot = Mutex::new(XHandoff::Empty);
-    assert_eq!(XHandoff::part(&slot, 7u8), None, "part 1 first: kept");
-    assert_eq!(
-        XHandoff::vectors(&slot),
-        Some(7),
-        "then the vectors start part 2"
-    );
-    assert_eq!(
-        XHandoff::vectors(&slot),
-        None,
-        "a second call starts nothing"
-    );
-    let slot = Mutex::new(XHandoff::Empty);
-    assert_eq!(XHandoff::vectors(&slot), None, "the vectors first: kept");
-    assert_eq!(XHandoff::vectors(&slot), None);
-    assert_eq!(
-        XHandoff::part(&slot, 9u8),
-        Some(9),
-        "then part 1's task starts part 2"
-    );
-    assert_eq!(XHandoff::vectors(&slot), None);
-    let slot = Mutex::new(XHandoff::<u8>::Empty);
-    XHandoff::close(&slot);
-    assert_eq!(XHandoff::vectors(&slot), None, "part 1 gave no values");
-    assert!(matches!(slot.into_inner().unwrap(), XHandoff::Closed));
-}
-
-// Item SC2d: `x_run_with_split_build_ahead` runs each part once, with part 1's values, in either
-// order of the hand-over; gives no values where part 1 or part 2 gives none or the vectors never
-// come (part 1's values dropped), keeps a panic of either part, and gives no outcome when part 1
-// is not started.
-#[cfg(all(
-    feature = "parallel",
-    any(not(target_arch = "wasm32"), feature = "wasm-threads")
-))]
-#[test]
-fn the_split_build_ahead_runs_each_part_once_and_keeps_its_outcome() {
-    use std::sync::atomic::AtomicUsize;
-    crate::utils::threading::with_search_pool(3, "blastp", |_pool| {
-        for vectors_first in [false, true] {
-            let (firsts, seconds) = (AtomicUsize::new(0), AtomicUsize::new(0));
-            let (result, built) = x_run_with_split_build_ahead(
-                || Some(10 + firsts.fetch_add(1, Ordering::Relaxed)),
-                |part| Some(part * 100 + seconds.fetch_add(1, Ordering::Relaxed)),
-                |start, vectors| {
-                    if vectors_first {
-                        vectors();
-                    }
-                    start();
-                    start();
-                    nested_work(3);
-                    vectors();
-                    vectors();
-                    5
-                },
-            );
-            assert_eq!(result, 5);
-            assert!(
-                matches!(built, Some(XBuilt::Values(1000))),
-                "{vectors_first}"
-            );
-            assert_eq!(firsts.load(Ordering::Relaxed), 1);
-            assert_eq!(seconds.load(Ordering::Relaxed), 1);
-        }
-        let both = |start: &dyn Fn(), vectors: &dyn Fn()| {
-            start();
-            vectors();
-        };
-        let (_, built) = x_run_with_split_build_ahead(|| None::<u8>, Some, both);
-        assert!(matches!(built, Some(XBuilt::Dropped)), "part 1 gives none");
-        let (_, built) = x_run_with_split_build_ahead(|| Some(1u8), |_| None::<u8>, both);
-        assert!(matches!(built, Some(XBuilt::Dropped)), "part 2 gives none");
-        let (_, built) = x_run_with_split_build_ahead(|| Some(1u8), Some, |start, _| start());
-        assert!(matches!(built, Some(XBuilt::Dropped)), "no vectors");
-        let (_, built) = x_run_with_split_build_ahead(|| Some(1u8), Some, |_, vectors| vectors());
-        assert!(built.is_none(), "part 1 not started");
-        let panics = |built: Option<XBuilt<u8>>, what: &str| match built {
-            Some(XBuilt::Panicked(payload)) => {
-                assert_eq!(payload.downcast_ref::<&str>(), Some(&what));
-            }
-            _ => panic!("{what}: no panic kept"),
-        };
-        let (_, built) = x_run_with_split_build_ahead(
-            || -> Option<u8> { panic!("part 1 panicked") },
-            Some,
-            both,
-        );
-        panics(built, "part 1 panicked");
-        for vectors_first in [false, true] {
-            let (_, built) = x_run_with_split_build_ahead(
-                || Some(1u8),
-                |_| -> Option<u8> { panic!("part 2 panicked") },
-                |start, vectors| {
-                    if vectors_first {
-                        vectors();
-                    }
-                    start();
-                    nested_work(2);
-                    vectors();
-                },
-            );
-            panics(built, "part 2 panicked");
-        }
         Ok(())
     })
     .expect("pool");
@@ -778,13 +595,10 @@ fn own_build(
 // as the block loop makes them) are the values the block's own search builds: the query frames,
 // the table and the contexts, with the Karlin blocks bit for bit, on a pool of three threads, SEG
 // masks included. Exact blastp: `x_build_ahead`, once the block before it has its table.
-// blastp-fast (item SC2d): part 1 (`x_flat_ahead_appends`) and part 2 (`x_flat_ahead_table`) on
-// the vectors of the first block's table, given to the second spare as after its preliminary
-// stage (`x_make_room_flat`; the table holds its `starts` buffer): part 1 before the vectors,
-// the vectors before part 1, and both through `x_run_with_split_build_ahead`; for BLOSUM62 and
-// (item SC2d-2) for other search matrices, whose contexts have their Karlin blocks before the
-// build. The next block holds a batch that NCBI splits, whose words neither table holds
-// (`CallTableWords`).
+// blastp-fast (item SC2d): built ahead via the 4 B record fill (`x_flat_build_ahead`) on the
+// block search's spare and segment pool, for BLOSUM62 and (item SC2d-2) for other search matrices,
+// whose contexts have their Karlin blocks before the build. The next block holds a batch that NCBI
+// splits, whose words neither table holds (`CallTableWords`).
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -792,14 +606,11 @@ fn own_build(
 #[test]
 fn values_built_ahead_are_the_values_the_block_builds_itself() {
     let batch_size = 3000;
-    for (task, matrix, order) in [
-        ("blastp-fast", None, 0),
-        ("blastp-fast", None, 1),
-        ("blastp-fast", None, 2),
-        ("blastp-fast", Some("BLOSUM45"), 0),
-        ("blastp-fast", Some("BLOSUM45"), 1),
-        ("blastp-fast", Some("PAM250"), 2),
-        ("blastp", None, 0),
+    for (task, matrix) in [
+        ("blastp-fast", None),
+        ("blastp-fast", Some("BLOSUM45")),
+        ("blastp-fast", Some("PAM250")),
+        ("blastp", None),
     ] {
         let args = test_args_of(task, matrix);
         let task = format!("{task} {matrix:?}");
@@ -825,45 +636,13 @@ fn values_built_ahead_are_the_values_the_block_builds_itself() {
             let built = match first_lookup {
                 BlastpRuntimeLookup::CompressedFlat(first_table) => {
                     first_starts = Some(first_table.starts.as_ptr() as usize);
-                    let largest = Cell::new(0);
-                    let values = |built: Option<XAheadLookup>| {
-                        Some(built.map_or(XBuilt::Dropped, XBuilt::Values))
-                    };
-                    match order {
-                        // Part 1, then the first table's vectors, then part 2.
-                        0 => {
-                            let part = x_flat_ahead_appends(&args, &next, batch_size, &pool);
-                            assert!(
-                                x_make_room_flat(&pool, first_table, &largest, 0),
-                                "{no_spares}"
-                            );
-                            values(part.and_then(|part| x_flat_ahead_table(part, &pool)))
-                        }
-                        // The vectors, then part 1 and part 2.
-                        1 => {
-                            assert!(
-                                x_make_room_flat(&pool, first_table, &largest, 0),
-                                "{no_spares}"
-                            );
-                            let part = x_flat_ahead_appends(&args, &next, batch_size, &pool);
-                            values(part.and_then(|part| x_flat_ahead_table(part, &pool)))
-                        }
-                        _ => {
-                            x_run_with_split_build_ahead(
-                                || x_flat_ahead_appends(&args, &next, batch_size, &pool),
-                                |part| x_flat_ahead_table(part, &pool),
-                                |start, vectors| {
-                                    start();
-                                    assert!(
-                                        x_make_room_flat(&pool, first_table, &largest, 0),
-                                        "{no_spares}"
-                                    );
-                                    vectors();
-                                },
-                            )
-                            .1
-                        }
-                    }
+                    let spare = x_bp_lookup_spare(&pool).expect(no_spares);
+                    spare.give(first_table);
+                    x_run_with_build_ahead(
+                        || x_flat_build_ahead(&args, &next, batch_size, &pool),
+                        |spawn| spawn(),
+                    )
+                    .1
                 }
                 // Exact blastp: the vectors for the next block's table are made ready, and its
                 // build is spawned.
@@ -908,7 +687,7 @@ fn values_built_ahead_are_the_values_the_block_builds_itself() {
                     assert_eq!(
                         Some(got.starts.as_ptr() as usize),
                         first_starts,
-                        "{task}, order {order}: the table is not on the first table's vectors"
+                        "{task}: the table is not on the first table's vectors"
                     );
                     if !x_same_flat_tables(got, want) {
                         x_assert_same_flat_tables_as("ahead:", got, want);
@@ -1036,6 +815,7 @@ fn values_built_ahead_are_taken_only_by_their_block() {
     };
     let mut block = XAheadBlock {
         prebuilt: Some(values(x_key(&records))),
+        counted_prebuilt: true,
         start_next: None,
         after_prelim_flat: None,
         table_taken_later: true,
@@ -1043,6 +823,7 @@ fn values_built_ahead_are_taken_only_by_their_block() {
     assert!(block.take_prebuilt(&records[..1]).is_none());
     let mut block = XAheadBlock {
         prebuilt: Some(values(x_key(&records))),
+        counted_prebuilt: true,
         start_next: None,
         after_prelim_flat: None,
         table_taken_later: true,

@@ -201,7 +201,6 @@ fn parallel(
                 passes,
                 spare: spare.map(|(spare, _)| spare),
                 lent: None,
-                x_ahead: false,
                 stripe_fill,
             },
         )
@@ -214,11 +213,13 @@ fn parallel(
 /// values as they are, module header).
 fn poison(spare: &XFlatSpare) {
     let mut kept = spare.0.lock().unwrap();
-    let (starts, hits) = &mut *kept;
+    let (starts, hits, pv) = &mut *kept;
     starts.resize(starts.capacity(), u32::MAX);
     starts.fill(u32::MAX);
     hits.resize(hits.capacity(), i32::MIN);
     hits.fill(i32::MIN);
+    pv.resize(pv.capacity(), u32::MAX);
+    pv.fill(u32::MAX);
 }
 
 // The pass implementations (LOSAT_X_BPLKPFLAT): `par_iter`, and one-latch passes with the stripes
@@ -265,6 +266,7 @@ fn garbage_spare(rng: &mut XorShift) -> XFlatSpare {
     *spare.0.lock().unwrap() = (
         vec![u32::MAX - 1; 759_377 + rng.below(9)],
         vec![i32::MIN + 1; rng.below(4000)],
+        vec![u32::MAX - 2; 25_000],
     );
     spare
 }
@@ -274,7 +276,7 @@ fn garbage_spare(rng: &mut XorShift) -> XFlatSpare {
 /// where a spare is poisoned.
 fn give_room(spare: &XFlatSpare) {
     let mut kept = spare.0.lock().unwrap();
-    let (starts, hits) = &mut *kept;
+    let (starts, hits, _) = &mut *kept;
     starts.reserve(759_377);
     hits.reserve(1 << 16);
 }
@@ -367,7 +369,6 @@ fn parallel_tables_of_each_matrix_equal_its_serial_tables() {
         passes: XPasses::Rayon,
         spare: None,
         lent: None,
-        x_ahead: false,
         stripe_fill: false,
     };
     for matrix in ScoringMatrix::ALL {
@@ -450,10 +451,8 @@ fn parallel_tables_of_each_matrix_equal_its_serial_tables() {
 // The entry of blastp-fast with another matrix (`x_bp_build_compressed_lookup_of`, items SC2b,
 // SC2d-2): the serial builders at one thread and the pool's build at 3 threads give the matrix's
 // serial table, with rayon's passes and with the one-latch passes (LOSAT_X_BPLKPFLAT) on a spare
-// of garbage, with the stripe fill's switch as it is set; a build ahead of its block
-// (LOSAT_X_BPLKPAHEAD) gives it at once and in its two parts (`x_bp_flat_ahead_appends`,
-// `x_bp_flat_ahead_table`) on the vectors `x_make_room` made ready, holding them, and gives
-// nothing without a spare. The two passes apart build the serial table of the matrix's words.
+// of garbage, with the stripe fill's switch as it is set. The two passes apart build the serial
+// table of the matrix's words.
 #[test]
 fn the_entry_of_another_matrix_builds_its_serial_table_at_any_thread_count() {
     let mut rng = XorShift(0x6a09_e667_f3bc_c908);
@@ -483,9 +482,6 @@ fn the_entry_of_another_matrix_builds_its_serial_table_at_any_thread_count() {
             };
             x_assert_same_flat_tables(&built, &serial);
         }
-        let backbone_size = serial.starts.len() - 1;
-        let total = serial.hits.len();
-        let pv_words = (backbone_size >> PV_ARRAY_BTS) + 1;
         let build = |args: XFlatArgs<'_>| {
             crate::utils::threading::with_search_pool(3, "blastp", |pool| {
                 Ok(super::super::x_bp_build_compressed_lookup_of(
@@ -501,90 +497,11 @@ fn the_entry_of_another_matrix_builds_its_serial_table_at_any_thread_count() {
             spare: Some(&spare),
             extra: None,
             segments: None,
-            x_ahead: false,
             appends: 0,
         }) else {
             panic!("{matrix:?}: no flat table on the spare")
         };
         x_assert_same_flat_tables(&built, &serial);
-        // A build ahead of its block, at once and in its two parts: every vector from the spare
-        // made ready.
-        let ready = |rng: &mut XorShift| {
-            let spare = XFlatSpare::default();
-            let mut hits = Vec::with_capacity(total + 5);
-            hits.extend((0..total / 2).map(|_| rng.below(1 << 20) as i32));
-            *spare.0.lock().unwrap() = (vec![u32::MAX - 3; backbone_size + 1], hits);
-            *spare.1.lock().unwrap() = vec![u32::MAX; pv_words];
-            let block = XFlatSpare::default();
-            assert_eq!(spare.x_make_room(&block, backbone_size, total, total), 0);
-            spare
-        };
-        let held = |built: &XFlatCompressedLookup| {
-            [
-                built.starts.as_ptr() as usize,
-                built.hits.as_ptr() as usize,
-                built.pv.as_ptr() as usize,
-            ]
-        };
-        let spare = ready(&mut rng);
-        let given = spare_addresses(&spare);
-        let Some(XCompressedLookup::Flat(built)) = build(XFlatArgs {
-            mode: XLkpFlat::On,
-            spare: Some(&spare),
-            extra: None,
-            segments: None,
-            x_ahead: true,
-            appends: 0,
-        }) else {
-            panic!("{matrix:?}: no flat table built ahead")
-        };
-        x_assert_same_flat_tables(&built, &serial);
-        assert_eq!(held(&built), given, "{matrix:?}: the spare's vectors");
-        let spare = ready(&mut rng);
-        let given = spare_addresses(&spare);
-        let built = crate::utils::threading::with_search_pool(3, "blastp", |pool| {
-            let appends = super::super::x_bp_flat_ahead_appends(
-                matrix,
-                5,
-                1100,
-                &query,
-                &locations,
-                pool,
-                XFlatArgs {
-                    mode: XLkpFlat::On,
-                    spare: None,
-                    extra: None,
-                    segments: None,
-                    x_ahead: true,
-                    appends: 0,
-                },
-            )
-            .expect("the appends pass");
-            Ok(super::super::x_bp_flat_ahead_table(
-                matrix, appends, &query, pool, &spare, None,
-            ))
-        })
-        .expect("pool")
-        .expect("a table built ahead in two parts");
-        x_assert_same_flat_tables(&built, &serial);
-        assert_eq!(
-            held(&built),
-            given,
-            "{matrix:?}: the spare's vectors, two parts"
-        );
-        // Without a spare a build ahead makes no table.
-        assert!(
-            build(XFlatArgs {
-                mode: XLkpFlat::On,
-                spare: None,
-                extra: None,
-                segments: None,
-                x_ahead: true,
-                appends: 0,
-            })
-            .is_none(),
-            "{matrix:?}: a table built ahead without a spare"
-        );
         // The two passes apart: the matrix's words make its serial table.
         let cuts = |threads| XParallelCuts::<i32> {
             max_appends: None,
@@ -598,7 +515,6 @@ fn the_entry_of_another_matrix_builds_its_serial_table_at_any_thread_count() {
             passes: XPasses::OneLatch(None),
             spare: None,
             lent: None,
-            x_ahead: false,
             stripe_fill: true,
         };
         let stage = in_pool(3, || {
@@ -608,7 +524,7 @@ fn the_entry_of_another_matrix_builds_its_serial_table_at_any_thread_count() {
             panic!("{matrix:?}: the appends pass ended the build")
         };
         let apart = in_pool(2, || {
-            x_flat_stripes_on(matrix, appends, &query, None, None, false, None)
+            x_flat_stripes_on(matrix, appends, &query, None, None, None)
         });
         let Some(XFlatBuild::Table(apart)) = apart else {
             panic!("{matrix:?}: the two passes apart build no table")
@@ -802,7 +718,7 @@ fn builds_on_recycled_vectors_equal_fresh_builds() {
                         // No room: fresh vectors.
                         _ => (Vec::new(), vec![i32::MIN; total.saturating_sub(1)]),
                     };
-                    *spare.0.lock().unwrap() = garbage;
+                    *spare.0.lock().unwrap() = (garbage.0, garbage.1, Vec::new());
                     // The garbage, then the vectors the first build gives back.
                     for build in 0..2 {
                         let (given, room) = {
@@ -918,7 +834,6 @@ fn extra_tasks_run_once_in_the_parallel_build_only() {
                     spare: None,
                     extra: Some(&extra),
                     segments: None,
-                    x_ahead: false,
                     appends: 0,
                 },
             ))
@@ -929,60 +844,9 @@ fn extra_tasks_run_once_in_the_parallel_build_only() {
     }
 }
 
-/// LOSAT_X_BPLKPAHEAD: the one-latch build ahead of its block (`x_ahead`) on `spare`.
-#[allow(clippy::too_many_arguments)]
-fn ahead(
-    threads: usize,
-    threshold: i32,
-    query: &[u8],
-    locations: &[(i32, i32)],
-    spare: Option<&XFlatSpare>,
-    poisoned: bool,
-    stripe_fill: bool,
-) -> Option<XFlatBuild> {
-    if let (Some(spare), true) = (spare, poisoned) {
-        poison(spare);
-    }
-    in_pool(threads, || {
-        x_try_build_flat_parallel_with(
-            5,
-            threshold,
-            query,
-            locations,
-            XParallelCuts {
-                max_appends: None,
-                threads,
-                chunk_sizes: &[],
-                stripe_shift: None,
-                wave_cells: None,
-                appends_segment: X_APPENDS_SEGMENT,
-                piece_appends: X_PIECE_APPENDS,
-                segments: None,
-                passes: XPasses::OneLatch(None),
-                stripe_fill,
-                spare,
-                lent: None,
-                x_ahead: true,
-            },
-        )
-    })
-}
-
-/// The addresses of the spare's three vectors (`starts`, `hits`, `pv`).
-fn spare_addresses(spare: &XFlatSpare) -> [usize; 3] {
-    let kept = spare.0.lock().unwrap();
-    let pv = spare.1.lock().unwrap();
-    [
-        kept.0.as_ptr() as usize,
-        kept.1.as_ptr() as usize,
-        pv.as_ptr() as usize,
-    ]
-}
-
-/// Item SC2d: the parallel build's two passes run apart: the appends pass on a pool of
-/// `threads.0` threads (`spare_a`: the spare it drops on `TooLarge`), its values moved to a pool of
-/// `threads.1` threads for the stripes pass on `spare_b` (`x_ahead`: all of its vectors from
-/// there).
+/// The parallel build's two passes run apart: the appends pass on a pool of `threads.0` threads
+/// (`spare_a`: the spare it drops on `TooLarge`), its values moved to a pool of `threads.1`
+/// threads for the stripes pass on `spare_b`.
 #[allow(clippy::too_many_arguments)]
 fn apart(
     threads: (usize, usize),
@@ -994,7 +858,6 @@ fn apart(
     stripe_fill: bool,
     spare_a: Option<&XFlatSpare>,
     spare_b: Option<&XFlatSpare>,
-    x_ahead: bool,
 ) -> Option<XFlatBuild> {
     let stage = in_pool(threads.0, || {
         x_flat_appends_on(
@@ -1015,7 +878,6 @@ fn apart(
                 passes,
                 spare: spare_a,
                 lent: None,
-                x_ahead,
                 stripe_fill,
             },
             || x_try_build_flat_in_chunks(5, threshold, query, locations, X_COUNT_CHUNK, 0),
@@ -1024,24 +886,14 @@ fn apart(
     match stage {
         XFlatStage::Built(built) => built,
         XFlatStage::Appends(appends) => in_pool(threads.1, || {
-            x_flat_stripes_on(
-                Blosum62Compressed,
-                appends,
-                query,
-                spare_b,
-                None,
-                x_ahead,
-                None,
-            )
+            x_flat_stripes_on(Blosum62Compressed, appends, query, spare_b, None, None)
         }),
     }
 }
 
-// Item SC2d: the appends pass and the stripes pass run apart (on pools of other sizes, the
-// appends' values moved between them) give what the build gives at once: the table slot for slot
-// and `TooLarge`, with each pass form, the extra tasks run once in the appends pass, on fresh vectors, on a spare of garbage and (a build
-// ahead of its block) on all of a spare's vectors. A spare of a build ahead without the room gives
-// no table and keeps its vectors; a `TooLarge` build drops the appends pass's spare.
+// The appends pass and the stripes pass run apart give what the build gives at once: the table
+// slot for slot and `TooLarge`, with each pass form, the extra tasks run once in the appends pass,
+// on fresh vectors and on a spare of garbage; a `TooLarge` build drops the appends pass's spare.
 #[test]
 fn the_two_passes_apart_build_what_the_build_at_once_builds() {
     let mut rng = XorShift(0x9b05_688c_2b3e_6c1f);
@@ -1059,7 +911,6 @@ fn the_two_passes_apart_build_what_the_build_at_once_builds() {
             5, threshold, &query, &locations,
         ));
         let total = serial.hits.len();
-        let backbone_size = serial.starts.len() - 1;
         // The bound: none, and one below the appends.
         for max_appends in [None, Some(total.saturating_sub(1))] {
             for (threads, (one_latch, stripe_fill)) in [
@@ -1103,7 +954,6 @@ fn the_two_passes_apart_build_what_the_build_at_once_builds() {
                     stripe_fill,
                     Some(&spare),
                     Some(&spare),
-                    false,
                 )
                 .expect("word size 5");
                 let what = format!("round {round}, bound {max_appends:?}, threads {threads:?}");
@@ -1119,205 +969,10 @@ fn the_two_passes_apart_build_what_the_build_at_once_builds() {
                     _ => panic!("{what}: the outcomes differ"),
                 }
                 extra.assert_each_ran(usize::from(one_latch), &what);
-                // A build ahead: all of the stripes pass's vectors from its spare (with garbage),
-                // none dropped by the appends pass.
-                if one_latch && max_appends.is_none() {
-                    let pv_words = (backbone_size >> PV_ARRAY_BTS) + 1;
-                    let ahead_spare = XFlatSpare::default();
-                    *ahead_spare.0.lock().unwrap() =
-                        (vec![u32::MAX - 3; backbone_size + 1], vec![i32::MIN; total]);
-                    *ahead_spare.1.lock().unwrap() = vec![u32::MAX; pv_words];
-                    let given = spare_addresses(&ahead_spare);
-                    let built = flat(apart(
-                        threads,
-                        threshold,
-                        &query,
-                        &locations,
-                        None,
-                        XPasses::OneLatch(None),
-                        stripe_fill,
-                        None,
-                        Some(&ahead_spare),
-                        true,
-                    ));
-                    x_assert_same_flat_tables_as(&what, &built, &serial);
-                    let held = [
-                        built.starts.as_ptr() as usize,
-                        built.hits.as_ptr() as usize,
-                        built.pv.as_ptr() as usize,
-                    ];
-                    assert_eq!(held, given, "{what}: the spare's vectors");
-                    // One hit short of the room: no table, the spare keeps its vectors.
-                    if total > 0 {
-                        let short = XFlatSpare::default();
-                        *short.0.lock().unwrap() = (
-                            Vec::with_capacity(backbone_size + 1),
-                            Vec::with_capacity(total - 1),
-                        );
-                        *short.1.lock().unwrap() = Vec::with_capacity(pv_words);
-                        let kept = spare_addresses(&short);
-                        let none = apart(
-                            threads,
-                            threshold,
-                            &query,
-                            &locations,
-                            None,
-                            XPasses::OneLatch(None),
-                            stripe_fill,
-                            None,
-                            Some(&short),
-                            true,
-                        );
-                        assert!(none.is_none(), "{what}: no table without the room");
-                        assert_eq!(spare_addresses(&short), kept, "{what}: kept");
-                    }
-                }
             }
         }
     }
     assert!(built_seen > 0 && too_large_seen > 0);
-}
-
-// LOSAT_X_BPLKPAHEAD: a build ahead of its block takes `starts`, `hits` and the PV array from the
-// spare that `x_make_room` made ready (garbage in them, the hits shorter than the table's) and
-// allocates none of them: the table holds the spare's three buffers and equals the fresh serial
-// build slot for slot, at 1, 2, 3 and 7 threads, poisoned or not. A spare one entry short of the
-// room for any of the three (or no spare) gives no table and keeps its vectors untouched.
-#[test]
-fn builds_ahead_take_every_vector_from_the_spare() {
-    let mut rng = XorShift(0x3c6e_f372_fe94_f82b);
-    let mut built_seen = 0usize;
-    for round in 0..4 {
-        let (letters, threshold): (&[u8], i32) = match round % 2 {
-            0 => (&FEW_LETTERS[..], 1100),
-            _ => (&LETTERS[..], 1100),
-        };
-        let lengths: Vec<usize> = (0..2 + rng.below(4)).map(|_| 1 + rng.below(400)).collect();
-        let (query, locations, _) = queries(&mut rng, &lengths, letters, round % 3);
-        let serial = flat(x_try_build_flat_compressed_lookup(
-            5, threshold, &query, &locations,
-        ));
-        let backbone_size = serial.starts.len() - 1;
-        let total = serial.hits.len();
-        let pv_words = (backbone_size >> PV_ARRAY_BTS) + 1;
-        for threads in THREADS {
-            for (poison, stripe_fill) in
-                [(false, false), (false, true), (true, false), (true, true)]
-            {
-                // The room, with garbage in it.
-                let spare = XFlatSpare::default();
-                let mut hits = Vec::with_capacity(total + 5);
-                hits.extend((0..total / 2).map(|_| rng.below(1 << 20) as i32));
-                *spare.0.lock().unwrap() = (vec![u32::MAX - 3; backbone_size + 1], hits);
-                *spare.1.lock().unwrap() = vec![u32::MAX; pv_words];
-                let block = XFlatSpare::default();
-                assert_eq!(spare.x_make_room(&block, backbone_size, total, total), 0);
-                let given = spare_addresses(&spare);
-                let built = flat(ahead(
-                    threads,
-                    threshold,
-                    &query,
-                    &locations,
-                    Some(&spare),
-                    poison,
-                    stripe_fill,
-                ));
-                x_assert_same_flat_tables(&built, &serial);
-                let held = [
-                    built.starts.as_ptr() as usize,
-                    built.hits.as_ptr() as usize,
-                    built.pv.as_ptr() as usize,
-                ];
-                assert_eq!(held, given, "round {round}, threads {threads}");
-                assert_eq!(spare_capacities(&spare), (0, 0));
-                assert_eq!(spare.1.lock().unwrap().capacity(), 0);
-                built_seen += 1;
-                // One entry short of the room for each vector in turn, and no spare.
-                for short in 0..3 {
-                    if short == 1 && total == 0 {
-                        continue;
-                    }
-                    let spare = XFlatSpare::default();
-                    *spare.0.lock().unwrap() = (
-                        Vec::with_capacity(backbone_size + usize::from(short != 0)),
-                        Vec::with_capacity(total + usize::from(short != 1) - 1),
-                    );
-                    *spare.1.lock().unwrap() =
-                        Vec::with_capacity(pv_words - usize::from(short == 2));
-                    let kept = spare_addresses(&spare);
-                    let none = ahead(
-                        threads,
-                        threshold,
-                        &query,
-                        &locations,
-                        Some(&spare),
-                        poison,
-                        stripe_fill,
-                    );
-                    assert!(none.is_none(), "round {round}, short {short}: no table");
-                    assert_eq!(spare_addresses(&spare), kept, "the spare keeps them");
-                }
-                let none = ahead(
-                    threads,
-                    threshold,
-                    &query,
-                    &locations,
-                    None,
-                    poison,
-                    stripe_fill,
-                );
-                assert!(none.is_none());
-            }
-        }
-    }
-    assert!(built_seen > 0);
-}
-
-// LOSAT_X_BPLKPAHEAD: `x_make_room` keeps the spare's own vectors when they have the room, else
-// moves the block spare's (the same buffers), replaces `starts` or the PV array short of its room
-// by an empty one of the asked capacity and grows `hits` short of its room in place (item SC2d);
-// it writes nothing into them.
-#[test]
-fn make_room_keeps_or_moves_the_vectors_and_allocates_only_what_is_short() {
-    let backbone_size = 759_375;
-    let pv_words = (backbone_size >> PV_ARRAY_BTS) + 1;
-    // Nothing kept anywhere: three new vectors.
-    let ahead_spare = XFlatSpare::default();
-    let block = XFlatSpare::default();
-    assert_eq!(
-        ahead_spare.x_make_room(&block, backbone_size, 1000, 1500),
-        3
-    );
-    {
-        let kept = ahead_spare.0.lock().unwrap();
-        assert!(kept.0.is_empty() && kept.0.capacity() > backbone_size);
-        assert!(kept.1.is_empty() && kept.1.capacity() >= 1500);
-        assert!(ahead_spare.1.lock().unwrap().capacity() >= pv_words);
-    }
-    // Enough room: nothing allocated, the same buffers.
-    let before = spare_addresses(&ahead_spare);
-    assert_eq!(
-        ahead_spare.x_make_room(&block, backbone_size, 1400, 3000),
-        0
-    );
-    assert_eq!(spare_addresses(&ahead_spare), before);
-    // `hits` short: only it is replaced (empty, with the grown capacity).
-    assert_eq!(
-        ahead_spare.x_make_room(&block, backbone_size, 1600, 3200),
-        1
-    );
-    let after = spare_addresses(&ahead_spare);
-    assert_eq!([after[0], after[2]], [before[0], before[2]]);
-    assert!(ahead_spare.0.lock().unwrap().1.capacity() >= 3200);
-    // An empty spare takes the block spare's vectors (the same buffers, contents kept).
-    let empty = XFlatSpare::default();
-    *block.0.lock().unwrap() = (vec![7; backbone_size + 1], vec![-7; 5000]);
-    let moved = spare_addresses(&block);
-    assert_eq!(empty.x_make_room(&block, backbone_size, 5000, 7500), 1);
-    let taken = spare_addresses(&empty);
-    assert_eq!([taken[0], taken[1]], [moved[0], moved[1]]);
-    assert_eq!(spare_capacities(&block), (0, 0));
-    assert_eq!(empty.0.lock().unwrap().1.len(), 5000);
 }
 
 // Item SC2d-2: the chunks' packed appends in the tasks' segments (`XSegmentOut`) of any size and
@@ -1371,7 +1026,6 @@ fn the_appends_in_segments_and_pieces_of_any_size_build_the_serial_table() {
                     passes,
                     spare: None,
                     lent: None,
-                    x_ahead: false,
                     stripe_fill,
                 };
                 let stage = in_pool(threads, || {
@@ -1423,7 +1077,7 @@ fn the_appends_in_segments_and_pieces_of_any_size_build_the_serial_table() {
                     many_seen += 1;
                 }
                 let built = in_pool(threads, || {
-                    x_flat_stripes_on(matrix, appends, &query, None, None, false, None)
+                    x_flat_stripes_on(matrix, appends, &query, None, None, None)
                 });
                 x_assert_same_flat_tables_as(&what, &flat(built), &serial);
             }
@@ -1542,7 +1196,6 @@ fn kept_segments_of_any_values_leave_the_table_the_serial_one() {
                     passes: XPasses::OneLatch(None),
                     spare: None,
                     lent: None,
-                    x_ahead: false,
                     stripe_fill: true,
                 },
                 || None,
@@ -1555,15 +1208,7 @@ fn kept_segments_of_any_values_leave_the_table_the_serial_one() {
         // shorter than a piece is not taken): `a_task_writes_into_kept_segments_first` checks
         // the order on one task. Here the kept ones hold u32::MAX and the table is the serial one.
         let built = in_pool(threads, || {
-            x_flat_stripes_on(
-                Blosum62Compressed,
-                appends,
-                &query,
-                None,
-                None,
-                false,
-                Some(&pool),
-            )
+            x_flat_stripes_on(Blosum62Compressed, appends, &query, None, None, Some(&pool))
         });
         x_assert_same_flat_tables_as(&format!("round {round}"), &flat(built), &serial);
         let kept = pool.0.lock().unwrap();

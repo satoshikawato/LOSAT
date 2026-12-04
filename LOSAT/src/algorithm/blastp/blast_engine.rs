@@ -26,8 +26,8 @@ use crate::algorithm::tblastx::blast_aascan::{
 };
 use crate::algorithm::tblastx::blast_extend::DiagStruct;
 use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::{
-    x_bp_build_compressed_lookup, x_bp_build_compressed_lookup_of, x_bpclut_on, XCompressedLookup,
-    XFlatCompressedLookup, X_BLASTP, X_BLASTP_MATRIX,
+    x_bp_build_compressed_lookup, x_bp_build_compressed_lookup_of, x_bpclut_on, x_bpffill_on,
+    XCompressedLookup, XFlatCompressedLookup, X_BLASTP, X_BLASTP_MATRIX,
 };
 use crate::algorithm::tblastx::lookup::compressed::BlastCompressedAaLookupTable;
 use crate::algorithm::tblastx::lookup::{
@@ -7039,6 +7039,11 @@ fn search(
     } else {
         0
     };
+    // When a single letter-window of a compressed table absorbs all queries during in-build
+    // block closing (case 3a), Block 0's already-built lookup moves here so the single-call
+    // search below uses it without rebuilding.
+    let x_initial_lookup: std::sync::Mutex<Option<x_lookup_ahead::XAheadLookup>> =
+        std::sync::Mutex::new(None);
     // The searches and reports of the batches up to the input record `input_done` and
     // the searched query `searched_done`; `stopped`: the PSSM files of a PSSM's stop at the last
     // of them (`BlastpReports::stopped_pssms`).
@@ -7107,7 +7112,14 @@ fn search(
             None,
             &ranges,
             &reports,
-            x_lookup_ahead::XAheadBlock::none(),
+            match x_initial_lookup
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take()
+            {
+                Some(initial) => x_lookup_ahead::XAheadBlock::with_initial(initial),
+                None => x_lookup_ahead::XAheadBlock::none(),
+            },
         )
     };
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:513-523
@@ -7238,7 +7250,7 @@ fn search(
     if x_plan.is_none() {
         super::x_query_blocks::x_reach_block_search(false);
     }
-    if let Some((x_kinds, blocks)) = x_plan {
+    if let Some((x_kinds, blocks, all_batches)) = x_plan {
         use super::x_query_blocks::{XBlockReport, XBlockSink, XOffsetObserver};
         let reader_warnings = &batches.warnings;
         let ReportOutputs {
@@ -7266,32 +7278,6 @@ fn search(
         let x_xml2_carries = crate::report::blast_xml2::Xml2Carries::default();
         let searched_in_blocks =
             crate::utils::threading::with_search_pool(args.num_threads, "blastp", |pool| {
-                // The last checks of the block search, on the pool; when one fails, nothing has
-                // been written and the search of all queries below runs: the lookup tables' words
-                // (`x_word_blocks`, which also closes the blocks of a compressed table on their
-                // words), then with `-db` the definition lines
-                // (`database::x_titles_allow_blocks`; for outfmt 8, 9, 12 and 5
-                // `database::x_titles_read_allow_blocks`; for outfmt 0, 5, 6 and 7 with `taxdb.bti`
-                // found also the taxids and lookups of the batches' prefetch), with outfmt 0 and
-                // `-subject` the
-                // subjects' titles (`x_block_shown_titles_allowed`), and with outfmt 5 the
-                // subjects' names (`x_block_xml_subjects_allowed`, `-subject`) and the queries'
-                // titles (`x_block_xml_run_allowed`); with several outputs, the
-                // checks of every kind of report among them.
-                // A plan of one block of letters whose standard table's words pass the most
-                // (`x_aa_one_block_splits`) is split here; one block stays the search of all queries.
-                let Some((blocks, x_block_words)) = x_word_blocks(
-                    &args,
-                    &searched_queries,
-                    &query_input,
-                    batch_size,
-                    &blocks,
-                    pool,
-                )
-                .filter(|(blocks, _)| blocks.len() > 1) else {
-                    super::x_query_blocks::x_reach_block_search(false);
-                    return Ok(false);
-                };
                 // Outfmt 0, 5, 6 and 7 (psiblast's too) prefetch the subjects of each
                 // batch, which with `taxdb.bti` on the search path reads their taxids and looks
                 // them up in the taxonomy database (`ListedTitles::prefetch_messages`); a refusal
@@ -7391,6 +7377,23 @@ fn search(
                     super::x_query_blocks::x_reach_block_search(false);
                     return Ok(false);
                 }
+
+                let block_letters = super::x_query_blocks::x_bp_qblock().unwrap_or(usize::MAX);
+                let Some(block_mode) = x_resolve_block_mode(
+                    &args,
+                    &searched_queries,
+                    &query_input,
+                    batch_size,
+                    &blocks,
+                    &all_batches,
+                    block_letters,
+                    pool,
+                    &x_initial_lookup,
+                ) else {
+                    super::x_query_blocks::x_reach_block_search(false);
+                    return Ok(false);
+                };
+
                 super::x_query_blocks::x_reach_block_search(true);
                 // EXPERIMENT (LOSAT_X_BPQBLOCK): the subjects encoded once for all blocks
                 // (`x_query_blocks::XBlockSubjects`), on the search's pool.
@@ -7400,13 +7403,14 @@ fn search(
                 let mut x_subjects =
                     x_bp_encode_block_subjects(&subjects.records, args.num_threads, pool)?;
                 crate::utils::xtiming::add(crate::utils::xtiming::Phase::Encode, t_encode);
-                // Each block's words, for its table's build (`x_query_blocks::x_block_appends`).
-                x_subjects.x_set_block_words(
-                    blocks
-                        .iter()
-                        .zip(&x_block_words)
-                        .map(|(block, &words)| (&searched_queries[block.clone()], words)),
-                );
+                if let XBlockRunMode::Static(ref blocks, ref x_block_words) = block_mode {
+                    x_subjects.x_set_block_words(
+                        blocks
+                            .iter()
+                            .zip(x_block_words)
+                            .map(|(block, &words)| (&searched_queries[block.clone()], words)),
+                    );
+                }
                 let pool = &pool.x_with_ext(&x_subjects);
                 // The caller's receivers of the side files of outfmt 13 and 14, which every
                 // block's output keeps.
@@ -7424,21 +7428,19 @@ fn search(
                 // EXPERIMENT (LOSAT_X_BPLKPAHEAD): each block's search builds the next block's lookup
                 // table beside it, on the pool (`blast_engine/x_lookup_ahead.rs`).
                 let mut x_ahead = x_lookup_ahead::XLookupAhead::new(&args, pool, batch_size);
-                for (index, block) in blocks.iter().enumerate() {
+                let run_one_block = |index: usize,
+                                     block: std::ops::Range<usize>,
+                                     is_last: bool,
+                                     x_block: x_lookup_ahead::XAheadBlock<'_>|
+                 -> Result<()> {
                     let block_queries = &searched_queries[block.clone()];
-                    let x_next_queries = blocks
-                        .get(index + 1)
-                        .map(|next| &searched_queries[next.clone()]);
                     let block_input = seq_range::QueryInput::whole(block_queries);
                     let records_before = x_records.as_ref().map_or(0, Vec::len);
                     let x_first_query =
                         u32::try_from(block.start).expect("a query index of the call fits q_idx");
-                    // The block's rows, shared with its reports until the block has ended.
                     let mut x_found = Vec::new();
                     let mut x_collect =
                         |found: std::sync::Arc<Vec<PairwiseHit>>| x_found.push(found);
-                    // EXPERIMENT (LOSAT_X_BPQBLOCK): the caller's observer with the block's HSP
-                    // and query indices moved past the blocks before.
                     let mut x_offset = observer.as_deref_mut().map(|inner| XOffsetObserver {
                         inner,
                         base: x_hsps_before,
@@ -7453,8 +7455,6 @@ fn search(
                             .map(|((output, &outfmt), side)| {
                                 crate::api::local_blast::FormatOutput {
                                     outfmt,
-                                    // The block search runs only where no format's check can
-                                    // refuse (`x_query_block_plan`): a refusal fails the call.
                                     refusal: crate::api::local_blast::FormatRefusal::FailsCall,
                                     sink: output.block_sink(side.as_ref()),
                                 }
@@ -7472,65 +7472,62 @@ fn search(
                             .as_mut()
                             .map(|offset| offset as &mut (dyn FormatObserver + Send)),
                     };
-                    let x_later_blocks = blocks.len() - index - 1;
-                    x_ahead.run_block(x_next_queries, x_later_blocks, |x_block| {
-                        run_resolved_in_pool(
-                            args.clone(),
-                            block_queries,
-                            subject_source,
-                            "",
-                            subject_label,
-                            &mut block_outputs,
-                            pool,
-                            None,
-                            &BlastpRanges {
-                                input_records: &query_records[block.clone()],
-                                query_input: &block_input,
-                                subject_placements: &subjects.placements,
-                                x_ordinal_base: block.start,
-                                searched_base: block.start,
-                                split_search_spaces: None,
-                            },
-                            &BlastpReports {
-                                reader_warnings: &reader_warnings[block.clone()],
-                                identity_warned,
-                                epilog: epilog && index + 1 == blocks.len(),
-                                x_prolog: index == 0,
-                                x_queries_before: block.start,
-                                xml2_carries: x_kinds
-                                    .contains(&XBlockReport::Xml2)
-                                    .then_some(&x_xml2_carries),
-                                last_call: index + 1 == blocks.len(),
-                                psi_round: None,
-                                stopped_pssms: None,
-                                query_scopes: batches
-                                    .query_scopes
-                                    .as_ref()
-                                    .map(|scopes| scopes.numbered_from(block.start)),
-                                all_searched_queries: None,
-                                scope_records: None,
-                                strategy_next: None,
-                                call_requests: None,
-                                x_plan_blocks: false,
-                                domain_results: None,
-                            },
-                            x_block,
-                        )
-                    })?;
+                    run_resolved_in_pool(
+                        args.clone(),
+                        block_queries,
+                        subject_source,
+                        "",
+                        subject_label,
+                        &mut block_outputs,
+                        pool,
+                        None,
+                        &BlastpRanges {
+                            input_records: &query_records[block.clone()],
+                            query_input: &block_input,
+                            subject_placements: &subjects.placements,
+                            x_ordinal_base: block.start,
+                            searched_base: block.start,
+                            split_search_spaces: None,
+                        },
+                        &BlastpReports {
+                            reader_warnings: &reader_warnings[block.clone()],
+                            identity_warned,
+                            epilog: epilog && is_last,
+                            x_prolog: index == 0,
+                            x_queries_before: block.start,
+                            xml2_carries: x_kinds
+                                .contains(&XBlockReport::Xml2)
+                                .then_some(&x_xml2_carries),
+                            last_call: is_last,
+                            psi_round: None,
+                            stopped_pssms: None,
+                            query_scopes: batches
+                                .query_scopes
+                                .as_ref()
+                                .map(|scopes| scopes.numbered_from(block.start)),
+                            all_searched_queries: None,
+                            scope_records: None,
+                            strategy_next: None,
+                            call_requests: None,
+                            x_plan_blocks: false,
+                            domain_results: None,
+                        },
+                        x_block,
+                    )?;
                     drop(block_outputs);
-                    if let Some(records) = x_records.as_mut() {
-                        for found in x_found {
-                            // The block has ended, its reports hold no row: the rows move here.
-                            let found = std::sync::Arc::try_unwrap(found)
-                                .unwrap_or_else(|shared| shared.as_ref().clone());
-                            records.extend(found.into_iter().map(|mut record| {
-                                record.hit.q_idx += x_first_query;
-                                record
-                            }));
-                        }
-                    }
+                    x_append_block_hits(&mut x_records, x_found, x_first_query);
                     x_hsps_before += x_records.as_ref().map_or(0, Vec::len) - records_before;
-                }
+                    Ok(())
+                };
+
+                x_run_block_mode(
+                    &mut x_ahead,
+                    block_mode,
+                    &searched_queries,
+                    &all_batches,
+                    block_letters,
+                    run_one_block,
+                )?;
                 for sink in &mut sinks {
                     sink.flush()?;
                 }
@@ -7791,6 +7788,7 @@ fn x_query_block_plan(
 ) -> Option<(
     Vec<super::x_query_blocks::XBlockReport>,
     Vec<std::ops::Range<usize>>,
+    Vec<seq_range::RangedBatch>,
 )> {
     use super::x_query_blocks::XBlockReport;
     super::x_query_blocks::x_bp_qblock()?;
@@ -7966,8 +7964,115 @@ fn x_query_block_plan(
     }
     let query_batches = query_input.batches(batch_size);
     let blocks = x_batch_blocks(args, queries, &query_batches)?;
-    x_block_search_refuses_nothing(args, queries, &query_batches, &lengths)
-        .then_some((kinds, blocks))
+    x_block_search_refuses_nothing(args, queries, &query_batches, &lengths).then_some((
+        kinds,
+        blocks,
+        query_batches,
+    ))
+}
+
+// No NCBI counterpart: appends one block's hit records with query-index offset `first_query`.
+fn x_append_block_hits(
+    all: &mut Option<Vec<PairwiseHit>>,
+    found_groups: Vec<std::sync::Arc<Vec<PairwiseHit>>>,
+    first_query: u32,
+) {
+    if let Some(records) = all.as_mut() {
+        for found in found_groups {
+            let found =
+                std::sync::Arc::try_unwrap(found).unwrap_or_else(|shared| shared.as_ref().clone());
+            records.extend(found.into_iter().map(|mut record| {
+                record.hit.q_idx += first_query;
+                record
+            }));
+        }
+    }
+}
+
+// No NCBI counterpart: dispatches either pre-planned static blocks or dynamically closed
+// compressed-table blocks through `x_ahead`.
+fn x_run_block_mode(
+    x_ahead: &mut x_lookup_ahead::XLookupAhead<'_, '_>,
+    mode: XBlockRunMode,
+    searched_queries: &[FastaRecord],
+    all_batches: &[seq_range::RangedBatch],
+    block_letters: usize,
+    run_one_block: impl FnMut(
+        usize,
+        std::ops::Range<usize>,
+        bool,
+        x_lookup_ahead::XAheadBlock<'_>,
+    ) -> Result<()>,
+) -> Result<()> {
+    match mode {
+        XBlockRunMode::Static(blocks, _) => {
+            x_ahead.run_static_blocks(&blocks, searched_queries, run_one_block)
+        }
+        XBlockRunMode::DynamicCompressed(initial) => x_ahead.run_compressed_blocks(
+            initial.map(|b| *b),
+            searched_queries,
+            all_batches,
+            block_letters,
+            run_one_block,
+        ),
+    }
+}
+
+// No NCBI counterpart: chooses between pre-planned static blocks and in-build dynamic compressed
+// block closing for `LOSAT_X_BPQBLOCK`.
+enum XBlockRunMode {
+    Static(Vec<std::ops::Range<usize>>, Vec<u64>),
+    DynamicCompressed(Option<Box<x_lookup_ahead::XCompressedBlockBuilt>>),
+}
+
+// No NCBI counterpart: resolves whether `blocks` run via in-build dynamic compressed closing
+// (probing a single letter-window once and stashing its lookup in `x_initial_lookup` if all
+// queries fit one block) or via static `x_word_blocks`.
+#[allow(clippy::too_many_arguments)]
+fn x_resolve_block_mode(
+    args: &ResolvedBlastpArgs,
+    searched_queries: &[FastaRecord],
+    query_input: &seq_range::QueryInput,
+    batch_size: u32,
+    blocks: &[std::ops::Range<usize>],
+    all_batches: &[seq_range::RangedBatch],
+    block_letters: usize,
+    pool: &crate::utils::threading::SearchPool<'_>,
+    x_initial_lookup: &std::sync::Mutex<Option<x_lookup_ahead::XAheadLookup>>,
+) -> Option<XBlockRunMode> {
+    let dynamic_compressed = args.lookup_table_type
+        == BlastpLookupTableType::CompressedAaLookupTable
+        && x_bpclut_on()
+        && x_bpffill_on();
+    if dynamic_compressed {
+        if blocks.len() == 1 {
+            let first = x_lookup_ahead::x_build_next_compressed_block(
+                args,
+                searched_queries,
+                Some(all_batches),
+                block_letters,
+                batch_size,
+                pool,
+                x_lookup_ahead::XCompressedBlockState::default(),
+            )?;
+            if first.block_range.end == searched_queries.len() {
+                *x_initial_lookup.lock().unwrap_or_else(|e| e.into_inner()) = Some(first.lookup);
+                return None;
+            }
+            return Some(XBlockRunMode::DynamicCompressed(Some(Box::new(first))));
+        }
+        return Some(XBlockRunMode::DynamicCompressed(None));
+    }
+    let (planned, words) = x_word_blocks(
+        args,
+        searched_queries,
+        query_input,
+        batch_size,
+        blocks,
+        pool,
+    )
+    .filter(|(blocks, _)| blocks.len() > 1)?;
+    Some(XBlockRunMode::Static(planned, words))
 }
 
 // No NCBI counterpart: chooses LOSAT's blocks; it does not change any value NCBI computes.
@@ -7988,7 +8093,15 @@ fn x_batch_blocks(
     let lengths: Vec<usize> = queries.iter().map(|record| record.seq().len()).collect();
     let blocks =
         super::x_query_blocks::x_query_blocks(query_batches, &lengths, block_letters, None)?;
-    (blocks.len() > 1 || x_aa_one_block_splits(args, queries, query_batches)).then_some(blocks)
+    let may_split = if args.lookup_table_type == BlastpLookupTableType::CompressedAaLookupTable
+        && x_bpclut_on()
+        && x_bpffill_on()
+    {
+        query_batches.len() > 1
+    } else {
+        x_aa_one_block_splits(args, queries, query_batches)
+    };
+    (blocks.len() > 1 || may_split).then_some(blocks)
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:215-219
@@ -8146,50 +8259,26 @@ fn x_word_blocks(
     blocks: &[std::ops::Range<usize>],
     pool: &crate::utils::threading::SearchPool<'_>,
 ) -> Option<(Vec<std::ops::Range<usize>>, Vec<u64>)> {
-    use crate::algorithm::tblastx::lookup::compressed::{
-        CompressedWordCount, COMPRESSED_HITS_PER_BACKBONE_CELL,
-    };
     if args.lookup_table_type != BlastpLookupTableType::CompressedAaLookupTable {
         return Some(
             x_aa_word_blocks(args, queries, query_input, batch_size, pool)
                 .unwrap_or_else(|| (blocks.to_vec(), Vec::new())),
         );
     }
-    // The threshold as the table is built (`run_call`), with the words of the search's
-    // matrix (`blastp_matrix_compressed_lookup` builds another matrix's table).
-    let counter = CompressedWordCount::new_of(
-        args.scoring.matrix,
-        args.word_size,
-        crate::core::blast_util::ncbi_int4_from_double(100.0 * args.threshold),
-    )?;
+    let counter = x_compressed_word_counter(args)?;
     let query_batches = query_input.batches(batch_size);
     let lengths: Vec<usize> = queries.iter().map(|record| record.seq().len()).collect();
     // A batch that NCBI splits has no table, and no block's table holds its words
     // (`CallTableWords`): it counts no word.
     let tabled = CallTableWords::of(args, &query_batches, &lengths, false).ok()?;
-    // The words of all letters of the queries: the lookup query
-    // (`encode_protein_query_frame_with_seg`) has the same letters, and its lookup segments
-    // (`build_lookup_segments_for_context`) leave out those that SEG or `-lcase_masking` mask, so
-    // a block's table (or a chunk's) holds at most these words (all of them without masks).
-    // Counting the masked letters too only closes such a block earlier and reserves room that its
-    // table does not fill (`x_block_appends`) and never touches.
-    fn letters(query: &EncodedProtein) -> &[u8] {
-        &query.aa_seq[1..query.aa_seq.len() - 1]
-    }
     let words = |searched: &std::ops::Range<usize>| {
         if !tabled.holds_batch(searched) {
             return 0;
         }
-        let encoded: Vec<EncodedProtein> = queries[searched.clone()]
-            .iter()
-            .map(|record| encode_protein_sequence(record.seq()))
-            .collect();
-        counter.batch_words(&mut encoded.iter().map(letters))
+        x_compressed_batch_words(&counter, &queries[searched.clone()])
     };
     let batch_words: Vec<u64> = x_each_batch_on(&query_batches, pool, &words);
-    let most = (COMPRESSED_HITS_PER_BACKBONE_CELL as u64)
-        .saturating_mul(counter.backbone_cells())
-        .saturating_add(batch_words.iter().copied().max().unwrap_or(0));
+    let most = x_compressed_most_words(&counter, &batch_words);
     let blocks = super::x_query_blocks::x_query_blocks(
         &query_batches,
         &lengths,
@@ -8198,6 +8287,58 @@ fn x_word_blocks(
     )?;
     let block_words = x_block_words_of(&query_batches, &batch_words, &blocks);
     Some((blocks, block_words))
+}
+
+// No NCBI counterpart: the counts of `x_word_blocks` and `x_aa_one_block_splits` for compressed
+// tables (used when the 4 B record fill is off or in unit tests).
+fn x_compressed_batch_words(
+    counter: &crate::algorithm::tblastx::lookup::compressed::CompressedWordCount,
+    queries: &[FastaRecord],
+) -> u64 {
+    let encoded: Vec<EncodedProtein> = queries
+        .iter()
+        .map(|record| encode_protein_sequence(record.seq()))
+        .collect();
+    let mut letters = encoded
+        .iter()
+        .map(|query| &query.aa_seq[1..query.aa_seq.len() - 1]);
+    counter.batch_words(&mut letters)
+}
+
+// No NCBI counterpart: the most words of a block of the compressed table (`x_word_blocks`,
+// `x_aa_one_block_splits`).
+fn x_compressed_most_words(
+    counter: &crate::algorithm::tblastx::lookup::compressed::CompressedWordCount,
+    batch_words: &[u64],
+) -> u64 {
+    (crate::algorithm::tblastx::lookup::compressed::COMPRESSED_HITS_PER_BACKBONE_CELL as u64)
+        .saturating_mul(counter.backbone_cells())
+        .saturating_add(batch_words.iter().copied().max().unwrap_or(0))
+}
+
+// No NCBI counterpart: keeps the compressed word counter for the process when `x_word_blocks` runs.
+fn x_compressed_word_counter(
+    args: &ResolvedBlastpArgs,
+) -> Option<Arc<crate::algorithm::tblastx::lookup::compressed::CompressedWordCount>> {
+    use crate::algorithm::tblastx::lookup::compressed::CompressedWordCount;
+    type Kept = Option<((ScoringMatrix, usize, i32), Arc<CompressedWordCount>)>;
+    static KEPT: std::sync::Mutex<Kept> = std::sync::Mutex::new(None);
+    let key = (
+        args.scoring.matrix,
+        args.word_size,
+        crate::core::blast_util::ncbi_int4_from_double(100.0 * args.threshold),
+    );
+    let mut kept = KEPT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((kept_key, counter)) = kept.as_ref() {
+        if *kept_key == key {
+            return Some(Arc::clone(counter));
+        }
+    }
+    let counter = Arc::new(CompressedWordCount::new_of(key.0, key.1, key.2)?);
+    *kept = Some((key, Arc::clone(&counter)));
+    Some(counter)
 }
 
 // No NCBI counterpart: the sums of `x_word_blocks` and `x_aa_word_blocks`; they change no value NCBI
@@ -8376,33 +8517,50 @@ fn x_aa_one_block_splits(
     queries: &[FastaRecord],
     query_batches: &[seq_range::RangedBatch],
 ) -> bool {
-    if args.lookup_table_type != BlastpLookupTableType::AaLookupTable {
+    if query_batches.len() < 2 {
         return false;
     }
-    let letters: u64 = queries.iter().map(|record| record.seq().len() as u64).sum();
-    let cells = (crate::algorithm::tblastx::lookup::LOOKUP_ALPHABET_SIZE as u64)
-        .saturating_pow(args.word_size as u32);
-    if letters.saturating_mul(cells) <= X_AA_BLOCK_WORDS_FLOOR {
-        return false;
+    let standard = args.lookup_table_type == BlastpLookupTableType::AaLookupTable;
+    if standard {
+        let letters: u64 = queries.iter().map(|record| record.seq().len() as u64).sum();
+        let cells = (crate::algorithm::tblastx::lookup::LOOKUP_ALPHABET_SIZE as u64)
+            .saturating_pow(args.word_size as u32);
+        if letters.saturating_mul(cells) <= X_AA_BLOCK_WORDS_FLOOR {
+            return false;
+        }
     }
-    let Some(counter) = x_aa_word_counter(args) else {
-        return false;
-    };
     // A batch that NCBI splits adds no word to the table (`CallTableWords`).
     let lengths: Vec<usize> = queries.iter().map(|record| record.seq().len()).collect();
     let Ok(tabled) = CallTableWords::of(args, query_batches, &lengths, false) else {
         return false;
     };
-    let batch_words: Vec<u64> = query_batches
-        .iter()
-        .map(|batch| match queries.get(batch.searched.clone()) {
-            Some(queries) if tabled.holds_batch(&batch.searched) => {
-                x_aa_batch_words(&counter, queries)
-            }
-            _ => 0,
-        })
-        .collect();
-    batch_words.iter().sum::<u64>() > x_aa_most_words(&counter, &batch_words)
+    let count_batches = |words: &dyn Fn(&[FastaRecord]) -> u64| -> Vec<u64> {
+        query_batches
+            .iter()
+            .map(|batch| match queries.get(batch.searched.clone()) {
+                Some(queries) if tabled.holds_batch(&batch.searched) => words(queries),
+                _ => 0,
+            })
+            .collect()
+    };
+    let (batch_words, most) = if standard {
+        let Some(counter) = x_aa_word_counter(args) else {
+            return false;
+        };
+        let batch_words =
+            count_batches(&|queries: &[FastaRecord]| x_aa_batch_words(&counter, queries));
+        let most = x_aa_most_words(&counter, &batch_words);
+        (batch_words, most)
+    } else {
+        let Some(counter) = x_compressed_word_counter(args) else {
+            return false;
+        };
+        let batch_words =
+            count_batches(&|queries: &[FastaRecord]| x_compressed_batch_words(&counter, queries));
+        let most = x_compressed_most_words(&counter, &batch_words);
+        (batch_words, most)
+    };
+    batch_words.iter().sum::<u64>() > most
 }
 
 // EXPERIMENT (LOSAT_X_BPQBLOCK): the outfmt 0 report of the search of all queries refuses a
@@ -9950,10 +10108,9 @@ fn blastp_aa_lookup_on_block_spare(
 /// `query_frames`, as `call_lookup` (`blast_engine/call_setup.rs`) builds them: `query_batches` and
 /// `query_lengths` are the search's (its batches of the whole input, its records' lengths), and
 /// `x_for` says which build of a block search this is (the spare vectors it takes,
-/// `x_query_blocks::XLookupFor`; a query chunk's NCBI tables are its one table). The build of the
-/// next block's table ahead of that block (LOSAT_X_BPLKPAHEAD, `x_lookup_ahead.rs`) calls it too,
-/// with `XLookupFor::Ahead`. `x_appends` is the most appends of the build where the block search
-/// counted them (`x_query_blocks::x_block_appends`), else 0.
+/// `x_query_blocks::XLookupFor`; a query chunk's NCBI tables are its one table). `x_appends` is
+/// the most appends of the build where the block search counted them
+/// (`x_query_blocks::x_block_appends`), else 0.
 #[allow(clippy::too_many_arguments)]
 fn blastp_compressed_lookup(
     args: &ResolvedBlastpArgs,

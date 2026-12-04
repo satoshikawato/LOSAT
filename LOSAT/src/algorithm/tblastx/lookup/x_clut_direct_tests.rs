@@ -2527,37 +2527,71 @@ fn waved_record_fill_empties_record_pool_before_last_partition() {
     }
 }
 
-// No NCBI counterpart: pins that `x_bp_buckets_in_pool` declines when the caller shares an
-// `XSegmentPool` across blocks (so multi-block searches stay on `x_clut_par` and reuse segments).
+// No NCBI counterpart: pins that `x_bp_buckets_in_pool` builds multi-block tables via the 4 B
+// record fill and reuses kept `XRecord` buffers via `XSegmentPool` across blocks.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
 #[test]
-fn bp_buckets_in_pool_declines_when_segment_pool_is_shared() {
+fn bp_buckets_in_pool_reuses_segment_pool_across_blocks() {
     let mut rng = XorShift(0x71a2_9c3d_4e5f_6071);
     let query = random_subject(&mut rng, 80, 0);
     let segments = [(0, query.len() as i32 - 1)];
+    let Some(XFlatBuild::Table(want)) =
+        x_try_build_flat_compressed_lookup(5, 1100, &query, &segments)
+    else {
+        panic!("serial flat table expected");
+    };
     let seg_pool = XSegmentPool::default();
+    let spare = XFlatSpare::default();
     let args = XFlatArgs {
         mode: XLkpFlat::On,
+        spare: Some(&spare),
         segments: Some(&seg_pool),
         ..XFlatArgs::default()
     };
     crate::utils::threading::with_search_pool(2, "blastp", |pool| {
+        let Some(Some(XFlatBuild::Table(first))) = x_bp_buckets_in_pool(
+            ScoringMatrix::Blosum62,
+            5,
+            1100,
+            &query,
+            &segments,
+            pool,
+            args,
+        ) else {
+            panic!("first block should build via 4 B record fill");
+        };
+        x_assert_same_flat_tables(&first, &want);
+        let kept_after_first: Vec<usize> = seg_pool
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|seg| seg.as_ptr() as usize)
+            .collect();
         assert!(
-            x_bp_buckets_in_pool(
-                ScoringMatrix::Blosum62,
-                5,
-                1100,
-                &query,
-                &segments,
-                pool,
-                args,
-            )
-            .is_none(),
-            "shared XSegmentPool build should stay on x_clut_par"
+            !kept_after_first.is_empty() && kept_after_first.len() <= 2,
+            "small block should retain <= parts record buffers: {kept_after_first:?}"
         );
+        let first_starts = first.starts.as_ptr() as usize;
+        let first_hits = first.hits.as_ptr() as usize;
+        spare.give(first);
+        let Some(Some(XFlatBuild::Table(second))) = x_bp_buckets_in_pool(
+            ScoringMatrix::Blosum62,
+            5,
+            1100,
+            &query,
+            &segments,
+            pool,
+            args,
+        ) else {
+            panic!("second block should build via 4 B record fill");
+        };
+        x_assert_same_flat_tables(&second, &want);
+        assert_eq!(second.starts.as_ptr() as usize, first_starts);
+        assert_eq!(second.hits.as_ptr() as usize, first_hits);
         Ok(())
     })
     .expect("test pool");

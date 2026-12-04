@@ -113,9 +113,10 @@
 //! order and by the same statements.
 //!
 //! With more than one thread BLASTP's searches build the same table on their pool: the bucket fill
-//! in parts, or where it declines (a query of 2^22 letters or more) or does not run (BLASTP's
-//! multi-block searches sharing kept segments, `XFlatArgs::segments` / `XFlatArgs::x_ahead`, and
-//! LOSAT_X_BPFFILL off) the count-and-fill builder in parts (`x_clut_par.rs`, about 8 bytes per
+//! in parts (including every block of a block search and its build ahead, reusing kept `XRecord`
+//! buffers via `XSegmentPool` when the block's appends fit within `X_MAPPED_BYTES`), or where it
+//! declines (a query of 2^22 letters or more) or does not run (LOSAT_X_BPFFILL off) the
+//! count-and-fill builder in parts (`x_clut_par.rs`, about 8 bytes per
 //! append; exactness argument in its header). BLASTX's search builds its table so on its pool only
 //! where `blastx/x_bx_mem.rs` gives it more than one part, with LOSAT_X_BXBUILDPAR on (`build_parts`: a unit the cap holds,
 //! or a reader batch searched whole; `cross_build_parts`: the first chunk's table in the flow
@@ -128,12 +129,11 @@
 //!
 //! `LOSAT_X_BPLKPFLAT` (also a strict-set switch, and it acts only where the flat table is built) changes only how the pool's build is
 //! scheduled and where its vectors come from (`x_clut_par.rs`, exactness argument in its header): one
-//! latch per pass, the table's `starts` and `hits` taken from the previous table of a block search
+//! latch per pass, the table's `starts`, `pv`, and arena-sized `hits` taken from the previous table of a block search
 //! (`XFlatSpare`), and tasks of another computation (the contexts' Karlin blocks of
 //! `blastp/x_query_blocks.rs`) run by the appends pass after its chunks (`XExtraTasks`).
 //! `LOSAT_X_BPLKPAHEAD` (a strict-set switch since 2026-10-17) runs
-//! the same build for the next query block ahead of that block, on vectors that the block search's
-//! thread allocated (`XFlatArgs::x_ahead`, `XFlatSpare::x_make_room`).
+//! the same build for the next query block after the current block's preliminary stage.
 
 use super::*;
 use crate::algorithm::tblastx::scan::OffsetPair;
@@ -144,17 +144,18 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 // EXPERIMENT (LOSAT_X_BPCLUT at more than one thread): the same table built by the search's pool
 // (exactness argument in the file's header).
+#[path = "x_clut_block.rs"]
+mod x_clut_block;
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
 #[path = "x_clut_par.rs"]
 mod x_clut_par;
-#[cfg(all(
-    feature = "parallel",
-    any(not(target_arch = "wasm32"), feature = "wasm-threads")
-))]
-pub(crate) use x_clut_par::XFlatAppends;
+pub(crate) use x_clut_block::{
+    x_bp_build_compressed_block, x_bp_compressed_block_finish, x_bp_compressed_block_pass1,
+    XBlockCarry, XCompressedBlockPass1,
+};
 
 // No NCBI counterpart: reads the switch once; it does not change any value NCBI computes.
 /// EXPERIMENT (LOSAT_X_BPCLUT): a strict-set switch, on unless it is `0`: the flat table
@@ -217,88 +218,19 @@ pub fn x_bplkpflat_print_summary() {
 // NCBI allocates a zeroed table for each search and frees it with the search; a block search makes
 // a table per block. Buffer reuse only: the parallel build writes every entry of the vectors it keeps
 // before any entry is read (`x_clut_par.rs`), so the values left in them do not matter.
-/// EXPERIMENT (LOSAT_X_BPLKPFLAT): the `starts` and `hits` of a flat table that its search no longer
-/// reads, kept by the block search (`blastp/x_query_blocks.rs` `XBlockSubjects`) for the next
-/// parallel build: the table's vectors are allocated by the caller of the builds, once, and then
-/// recycled instead of being zeroed again for each block. The second field (LOSAT_X_BPLKPAHEAD) holds
-/// a PV array's vector for a build ahead of its block (`x_make_room`); it is empty otherwise.
+/// EXPERIMENT (LOSAT_X_BPLKPFLAT): the `starts`, `hits`, and `pv` of a flat table that its search
+/// no longer reads, kept by the block search (`blastp/x_query_blocks.rs` `XBlockSubjects`) for the
+/// next parallel build so the vectors are recycled instead of reallocated and refaulted per block.
 #[derive(Default)]
-pub(crate) struct XFlatSpare<H = i32>(Mutex<(Vec<u32>, Vec<H>)>, Mutex<Vec<u32>>);
+pub(crate) struct XFlatSpare<H = i32>(Mutex<(Vec<u32>, Vec<H>, Vec<u32>)>);
 
 impl XFlatSpare {
     // No NCBI counterpart: buffer reuse only (above).
-    /// Keeps `table`'s `starts` and `hits` (in place of any vectors kept before); the rest of the
-    /// table is dropped.
+    /// Keeps `table`'s `starts`, `hits`, and `pv` (in place of any vectors kept before); the rest
+    /// of the table is dropped.
     pub(crate) fn give(&self, table: XFlatCompressedLookup) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = (table.starts, table.hits);
-    }
-
-    // No NCBI counterpart: buffer reuse only (above).
-    /// Item SC2d (LOSAT_X_BPLKPAHEAD): moves the `starts` and `hits` kept here, if any, to `other`
-    /// (in place of any it keeps); this spare then keeps none. The second spare gives the vectors of
-    /// a block's table to the block spare where the build ahead of the next block made no table, so
-    /// that the next block's own build takes them (`blastp/blast_engine/x_lookup_ahead.rs`).
-    #[cfg(all(
-        feature = "parallel",
-        any(not(target_arch = "wasm32"), feature = "wasm-threads")
-    ))]
-    pub(crate) fn x_give_to(&self, other: &XFlatSpare) {
-        // Each lock is held only around a move.
-        let kept = std::mem::take(&mut *self.0.lock().unwrap_or_else(PoisonError::into_inner));
-        if kept.0.capacity() != 0 || kept.1.capacity() != 0 {
-            *other.0.lock().unwrap_or_else(PoisonError::into_inner) = kept;
-        }
-    }
-
-    // No NCBI counterpart: buffer reuse, and the thread that allocates the table's vectors
-    // (LOSAT_X_BPLKPAHEAD); it changes no value NCBI computes (the build writes every entry it keeps
-    // before any is read, `x_clut_par.rs`).
-    /// EXPERIMENT (LOSAT_X_BPLKPAHEAD): on the block search's thread, before the build of the next
-    /// block's table ahead of that block (`blastp/blast_engine/x_lookup_ahead.rs`) takes this spare,
-    /// which then allocates none of the table's vectors (`XFlatArgs::x_ahead`): keeps here vectors
-    /// with the room for a table of `backbone_size` cells and `hits` hits and for its PV array at any
-    /// PV shift. The vectors are this spare's own, else those `block` keeps (the block spare, which
-    /// the block before gave back); `starts` and the PV array short of their room are replaced here
-    /// by empty ones of `backbone_size + 1` and `(backbone_size >> PV_ARRAY_BTS) + 1` entries of
-    /// capacity, and `hits` short of its room is grown in place to `hits_grown` (at least `hits`)
-    /// entries of capacity (item SC2d; its entries are kept). Nothing is written into them. Returns
-    /// the number of vectors allocated or grown.
-    pub(crate) fn x_make_room(
-        &self,
-        block: &XFlatSpare,
-        backbone_size: usize,
-        hits: usize,
-        hits_grown: usize,
-    ) -> usize {
-        // Each lock is held only around a move.
-        let take = |spare: &XFlatSpare| {
-            std::mem::take(&mut *spare.0.lock().unwrap_or_else(PoisonError::into_inner))
-        };
-        let mut kept = take(self);
-        if kept.0.capacity() == 0 && kept.1.capacity() == 0 {
-            kept = take(block);
-        }
-        let mut pv = std::mem::take(&mut *self.1.lock().unwrap_or_else(PoisonError::into_inner));
-        let pv_words = (backbone_size >> PV_ARRAY_BTS) + 1;
-        let mut allocated = 0;
-        if kept.0.capacity() < backbone_size + 1 {
-            kept.0 = Vec::with_capacity(backbone_size + 1);
-            allocated += 1;
-        }
-        if kept.1.capacity() < hits {
-            // Item SC2d: grown in place of a new vector, so that the pages the vector's last table
-            // touched stay with it (the room past them is not resident).
-            let grown = hits_grown.max(hits);
-            kept.1.reserve_exact(grown - kept.1.len().min(grown));
-            allocated += 1;
-        }
-        if pv.capacity() < pv_words {
-            pv = Vec::with_capacity(pv_words);
-            allocated += 1;
-        }
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = kept;
-        *self.1.lock().unwrap_or_else(PoisonError::into_inner) = pv;
-        allocated
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) =
+            (table.starts, table.hits, table.pv);
     }
 }
 
@@ -396,6 +328,28 @@ impl XSegmentPool {
         );
         drop(old);
     }
+
+    // No NCBI counterpart: buffer reuse for `x_buckets_with`'s per-worker `XRecord` first blocks.
+    /// Takes every kept buffer out of the pool (leaving it empty).
+    fn take_all(&self) -> Vec<Vec<u32>> {
+        std::mem::take(&mut *self.0.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    // No NCBI counterpart: buffer reuse for `x_buckets_with`'s per-worker `XRecord` first blocks.
+    /// Keeps at most `at_most` non-zero-capacity empty record buffers (untouched capacity stays
+    /// unmapped; already-faulted pages are reused on the next block without `mmap`/`munmap`).
+    fn keep_records(&self, segments: Vec<Vec<u32>>, at_most: usize) {
+        let new: Vec<Vec<u32>> = segments
+            .into_iter()
+            .filter(|segment| segment.capacity() != 0)
+            .take(at_most)
+            .map(|mut segment| {
+                segment.clear();
+                segment
+            })
+            .collect();
+        self.replace(new);
+    }
 }
 
 /// EXPERIMENT (LOSAT_X_BPLKPFLAT): tasks of another computation that the parallel build's appends
@@ -428,18 +382,11 @@ pub(crate) trait XExtraTasks: Sync {
 )]
 pub(crate) struct XFlatArgs<'a> {
     pub(crate) mode: XLkpFlat,
-    /// The vectors of an earlier table (not read by the first part of a split build ahead,
-    /// `x_bp_flat_ahead_appends`, whose second part takes the second spare's).
+    /// The vectors of an earlier table (`XFlatSpare`).
     pub(crate) spare: Option<&'a XFlatSpare>,
     pub(crate) extra: Option<&'a dyn XExtraTasks>,
-    /// Item SC2d-2: the block search's kept segments of packed appends (`XSegmentPool`).
+    /// Item SC2d-2: the block search's kept buffers (`XSegmentPool`).
     pub(crate) segments: Option<&'a XSegmentPool>,
-    /// LOSAT_X_BPLKPAHEAD: the build of a block's table ahead of that block, on a pool task
-    /// (`blastp/blast_engine/x_lookup_ahead.rs`): it allocates none of the table's vectors, takes
-    /// them all from `spare` (made ready by `XFlatSpare::x_make_room`), and makes no table where they
-    /// lack the room, the appends pass the bound (`TooLarge`) or the switch's mode is `Off`; the
-    /// block then builds its table itself.
-    pub(crate) x_ahead: bool,
     /// The most appends the build makes, as its caller counted them (0 where it did not): the
     /// serial builders reserve their record of the appends once (`x_try_build_flat_reserving`).
     pub(crate) appends: usize,
@@ -578,7 +525,7 @@ pub(crate) fn x_emission_position(k: u32, n: u32) -> u32 {
 /// the cell is made (the unit test `scan_order_in_place_is_the_emission_positions` compares it with
 /// `x_emission_position` for 0 to 300 offsets).
 #[inline(always)]
-pub(crate) fn x_to_scan_order<T>(cell: &mut [T]) {
+pub(crate) fn x_to_scan_order<T: Copy>(cell: &mut [T]) {
     // `x_emission_position`'s `cells`: with one group (n <= 7, the cells of 5 or fewer offsets
     // among them) the order is the order of the appends.
     let groups = cell.len() >> 2;
@@ -586,12 +533,35 @@ pub(crate) fn x_to_scan_order<T>(cell: &mut [T]) {
         return;
     }
     let tail = &mut cell[3..];
-    tail.reverse();
-    let last_len = tail.len() - 4 * (groups - 1);
-    let (last, full) = tail.split_at_mut(last_len);
-    last.reverse();
-    for group in full.chunks_exact_mut(4) {
-        group.reverse();
+    let m = groups - 1;
+    let last_len = tail.len() - 4 * m;
+    // One-pass 4-element chunk permutation: `[G_0, ..., G_{m-1}, L]` -> `[L, G_{m-1}, ..., G_0]`.
+    // SAFETY: `tail.len() == 4 * m + last_len`, with `m >= 1` and `1 <= last_len <= 4`. Every
+    // destination write overlaps only chunks already saved into `last`, `lo`, `hi`, or `next_lo`.
+    unsafe {
+        let ptr = tail.as_mut_ptr();
+        let mut last = [std::mem::MaybeUninit::<T>::uninit(); 4];
+        std::ptr::copy_nonoverlapping(ptr.add(4 * m), last.as_mut_ptr().cast::<T>(), last_len);
+        let mut lo = ptr.cast::<[T; 4]>().read_unaligned();
+        let half = m / 2;
+        for i in 0..half {
+            let j = m - 1 - i;
+            let hi = ptr.add(4 * j).cast::<[T; 4]>().read_unaligned();
+            let next_lo = ptr.add(4 * (i + 1)).cast::<[T; 4]>().read_unaligned();
+            ptr.add(last_len + 4 * j)
+                .cast::<[T; 4]>()
+                .write_unaligned(lo);
+            ptr.add(last_len + 4 * i)
+                .cast::<[T; 4]>()
+                .write_unaligned(hi);
+            lo = next_lo;
+        }
+        if m & 1 != 0 {
+            ptr.add(last_len + 4 * half)
+                .cast::<[T; 4]>()
+                .write_unaligned(lo);
+        }
+        std::ptr::copy_nonoverlapping(last.as_ptr().cast::<T>(), ptr, last_len);
     }
 }
 
@@ -805,7 +775,7 @@ impl XPairRow {
 /// MiB), and a table kept for the process the rows after its builds (UniRef50 at one thread:
 /// +292 KiB). At most the 23 x 23 rows of the letters inside the 15-letter alphabet (0.52 MiB),
 /// and 12.25 KiB for the table's `OnceLock`s.
-struct XPairTable {
+pub(crate) struct XPairTable {
     alphabet: usize,
     matrix_sorted: [[i32; BLASTAA_SIZE]; BLASTAA_SIZE],
     matrix_sorted_char: [[u8; BLASTAA_SIZE]; BLASTAA_SIZE],
@@ -1842,9 +1812,9 @@ fn x_flat_of<S: CompressedScores>(
 
 // No NCBI counterpart: reads the LOSAT_X_BPFFILL switch once; it does not change any value NCBI
 // computes.
-/// EXPERIMENT (LOSAT_X_BPFFILL): a strict-set switch, on unless it is `0`: the serial builder of the
-/// flat table fills it by buckets of cells (`x_try_build_flat_by_buckets`).
-fn x_bpffill_on() -> bool {
+/// EXPERIMENT (LOSAT_X_BPFFILL): a strict-set switch, on unless it is `0`: the builder of the
+/// flat table fills it by buckets of cells (`x_try_build_flat_by_buckets`, `x_bp_buckets_in_pool`).
+pub(crate) fn x_bpffill_on() -> bool {
     use std::sync::OnceLock;
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BPFFILL"))
@@ -1872,9 +1842,29 @@ type XCellSlots = [u32; X_BUCKET_CELLS];
 fn x_bucket_starts<'a>(records: impl Iterator<Item = &'a [u32]>, buckets: usize) -> Vec<u32> {
     let mut starts = vec![0u32; buckets + 1];
     let counts = &mut starts[1..];
+    let counts_ptr = counts.as_mut_ptr();
     for block in records {
-        for &index in block {
-            counts[(index >> X_BUCKET_SHIFT) as usize] += 1;
+        let mut chunks = block.chunks_exact(4);
+        for chunk in &mut chunks {
+            let b0 = (chunk[0] >> X_BUCKET_SHIFT) as usize;
+            let b1 = (chunk[1] >> X_BUCKET_SHIFT) as usize;
+            let b2 = (chunk[2] >> X_BUCKET_SHIFT) as usize;
+            let b3 = (chunk[3] >> X_BUCKET_SHIFT) as usize;
+            debug_assert!(b0 < buckets && b1 < buckets && b2 < buckets && b3 < buckets);
+            // SAFETY: every recorded cell index in `XRecord` is strictly below `wave_cells <=
+            // (buckets << X_BUCKET_SHIFT)`, so `index >> X_BUCKET_SHIFT < buckets == counts.len()`.
+            unsafe {
+                *counts_ptr.add(b0) += 1;
+                *counts_ptr.add(b1) += 1;
+                *counts_ptr.add(b2) += 1;
+                *counts_ptr.add(b3) += 1;
+            }
+        }
+        for &index in chunks.remainder() {
+            let b = (index >> X_BUCKET_SHIFT) as usize;
+            debug_assert!(b < buckets);
+            // SAFETY: same bound as above.
+            unsafe { *counts_ptr.add(b) += 1 };
         }
     }
     for b in 0..buckets {
@@ -1887,6 +1877,28 @@ fn x_bucket_starts<'a>(records: impl Iterator<Item = &'a [u32]>, buckets: usize)
 /// The entries of a block of `XRecord`, on every platform: more than glibc's largest dynamic mmap
 /// threshold (`x_mapped_record_entries`).
 const X_RECORD_BLOCK: usize = X_MAPPED_BYTES / std::mem::size_of::<u32>();
+
+// No NCBI counterpart: splits `block[at..]` into a new `Vec<u32>` without poisoning glibc's
+// dynamic `mmap` threshold: tails below 64 KiB stay in the small heap (< 128 KiB initial threshold)
+// and tails >= 64 KiB allocate a full `BLOCK` (`X_MAPPED_BYTES` in production) so freeing them
+// unmaps cleanly and never traps memory in Rayon worker arenas.
+fn x_split_block_tail<const BLOCK: usize>(block: &mut Vec<u32>, at: usize) -> Vec<u32> {
+    let tail_len = block.len() - at;
+    if tail_len == 0 {
+        return Vec::new();
+    }
+    let cap = if tail_len.saturating_mul(std::mem::size_of::<u32>()) >= 64 * 1024
+        && BLOCK >= x_mapped_record_entries()
+    {
+        BLOCK.max(tail_len)
+    } else {
+        tail_len
+    };
+    let mut tail = Vec::with_capacity(cap);
+    tail.extend_from_slice(&block[at..]);
+    block.truncate(at);
+    tail
+}
 
 // No NCBI counterpart: memory only (line RG item X-bxmem); it changes no value NCBI computes.
 /// The record of the bucket fill's appends (`x_buckets_with`), in blocks of `BLOCK` entries, each
@@ -1947,6 +1959,17 @@ impl<const BLOCK: usize> XRecord<BLOCK> {
         }
     }
 
+    /// An empty record reusing an existing first-block allocation (`XSegmentPool`).
+    fn from_first(mut first: Vec<u32>) -> Self {
+        first.clear();
+        Self {
+            full: Vec::new(),
+            last: first,
+            kept_blocks: Vec::new(),
+            before: 0,
+        }
+    }
+
     fn len(&self) -> usize {
         self.before + self.last.len()
     }
@@ -1957,12 +1980,72 @@ impl<const BLOCK: usize> XRecord<BLOCK> {
     }
 
     /// The blocks, in order.
-    #[cfg(test)]
     fn blocks(&self) -> impl Iterator<Item = &[u32]> {
         self.full
             .iter()
             .map(Vec::as_slice)
             .chain(std::iter::once(self.last.as_slice()))
+    }
+
+    // No NCBI counterpart: splits a worker's recorded appends at `keep_len` when closing a block
+    // inside Pass 1 (`x_clut_block.rs`), moving whole suffix blocks without copying and keeping
+    // any copied tail >= 64 KiB in a full `BLOCK`-sized allocation so freeing it never raises
+    // glibc's dynamic `mmap` threshold into Rayon worker arenas.
+    fn split_at_len(&mut self, keep_len: usize) -> Self {
+        let total = self.len();
+        if keep_len >= total {
+            return Self::new(0);
+        }
+        if keep_len == 0 {
+            return std::mem::replace(self, Self::new(0));
+        }
+        if keep_len >= self.before {
+            let tail = x_split_block_tail::<BLOCK>(&mut self.last, keep_len - self.before);
+            return Self {
+                full: Vec::new(),
+                last: tail,
+                kept_blocks: Vec::new(),
+                before: 0,
+            };
+        }
+        let mut acc = 0usize;
+        let mut split_idx = 0usize;
+        for (idx, block) in self.full.iter().enumerate() {
+            if acc + block.len() > keep_len {
+                split_idx = idx;
+                break;
+            }
+            acc += block.len();
+        }
+        let rem = keep_len - acc;
+        if rem == 0 {
+            let tail_full = self.full.split_off(split_idx);
+            let new_last = self.full.pop().unwrap_or_default();
+            let old_last = std::mem::replace(&mut self.last, new_last);
+            self.before = acc - self.last.len();
+            let carried_before: usize = tail_full.iter().map(Vec::len).sum();
+            return Self {
+                full: tail_full,
+                last: old_last,
+                kept_blocks: Vec::new(),
+                before: carried_before,
+            };
+        }
+        let mut tail_full = self.full.split_off(split_idx + 1);
+        let split_tail = x_split_block_tail::<BLOCK>(&mut self.full[split_idx], rem);
+        let new_last = self.full.pop().expect("split_idx within full");
+        let old_last = std::mem::replace(&mut self.last, new_last);
+        self.before = acc;
+        if !split_tail.is_empty() {
+            tail_full.insert(0, split_tail);
+        }
+        let carried_before: usize = tail_full.iter().map(Vec::len).sum();
+        Self {
+            full: tail_full,
+            last: old_last,
+            kept_blocks: Vec::new(),
+            before: carried_before,
+        }
     }
 
     /// The slices of entries appended since `mark` (`(full_idx, last_len)`), in order.
@@ -2025,6 +2108,23 @@ impl<const BLOCK: usize> XRecord<BLOCK> {
     /// emptied blocks to `kept_blocks` so later waves reuse them without page faults or unmaps.
     #[inline(always)]
     fn pop_back_with<const KEEP: bool>(&mut self, mut n: usize, mut each: impl FnMut(u32)) {
+        let len = self.last.len();
+        if n < len {
+            let start = len - n;
+            let slice_ptr = self.last.as_ptr();
+            // SAFETY: `start < len`, we read `start..len` before returning and shrink `len`
+            // immediately so `each` writing through an external raw pointer cannot alias
+            // `self.last`'s length field.
+            unsafe {
+                self.last.set_len(start);
+                let mut i = len;
+                while i > start {
+                    i -= 1;
+                    each(*slice_ptr.add(i));
+                }
+            }
+            return;
+        }
         loop {
             let len = self.last.len();
             let read = n.min(len);
@@ -2258,6 +2358,18 @@ const fn x_mapped_record_entries() -> usize {
     x_mapped_entries::<u32>()
 }
 
+// No NCBI counterpart: maximum touched entries per worker for keeping a 32 MiB `XRecord` first
+// block in `XSegmentPool` across blocks so total pooled physical RSS across all `parts` workers
+// stays within a quarter of `X_MAPPED_BYTES` (8 MiB) while never shrinking below `X_MAPPED_BYTES`
+// (which would move glibc's dynamic mmap threshold).
+fn x_pool_keep_max_entries(parts: usize) -> usize {
+    if parts <= 1 {
+        usize::MAX
+    } else {
+        (X_MAPPED_BYTES / 4) / (std::mem::size_of::<u32>() * parts)
+    }
+}
+
 /// The fewest entries of type `T` that glibc maps whatever its dynamic mmap threshold (above), 0
 /// with another allocator.
 const fn x_mapped_entries<T>() -> usize {
@@ -2293,8 +2405,15 @@ fn x_zeroed_on<T: Copy + Default>(mut vector: Vec<T>, n: usize) -> Vec<T> {
 )]
 fn x_sized_on<S, T: Copy + Default>(mut vector: Vec<T>, n: usize, slack: bool) -> Vec<T> {
     if vector.capacity() < n {
-        let mut fresh = vec![T::default(); if slack { n + n / 4 } else { n }];
-        fresh.truncate(n);
+        drop(vector);
+        let cap = if slack { n + n / 4 } else { n };
+        if cap.saturating_mul(std::mem::size_of::<T>()) >= X_MAPPED_BYTES {
+            let mut fresh = vec![T::default(); cap];
+            fresh.truncate(n);
+            return fresh;
+        }
+        let mut fresh = Vec::with_capacity(cap);
+        fresh.resize(n, T::default());
         return fresh;
     }
     vector.resize(n, T::default());
@@ -2321,6 +2440,30 @@ fn x_give_back_to_pool<H: XQueryOffset + XPooledOffset>(table: &mut XFlatCompres
     let vectors = XFlatTableVectors::arena_sized(&mut table.starts, &mut table.hits, &mut table.pv);
     let kept = pool.take_back(vectors);
     debug_assert!(kept.is_ok());
+}
+
+// No NCBI counterpart: main-thread buffer sizing for two-phase build-ahead (`x_lookup_ahead.rs`)
+// so `hits` growth below `X_MAPPED_BYTES` stays on the main thread's heap rather than trapping
+// freed buffers in Rayon worker glibc arenas.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+pub(crate) fn x_ensure_hits_room(table: &mut XFlatCompressedLookup, next_hits: usize) {
+    if next_hits == 0 || table.hits.capacity() >= next_hits {
+        return;
+    }
+    table.hits = Vec::new();
+    let cap = next_hits.saturating_add(next_hits / 4);
+    if cap.saturating_mul(std::mem::size_of::<i32>()) >= X_MAPPED_BYTES {
+        let mut fresh = vec![0i32; cap];
+        fresh.truncate(next_hits);
+        table.hits = fresh;
+    } else {
+        let mut fresh = Vec::with_capacity(cap);
+        fresh.resize(next_hits, 0);
+        table.hits = fresh;
+    }
 }
 
 // No NCBI counterpart: memory placement only (line NP, SC9d); NCBI frees the vectors.
@@ -2354,9 +2497,11 @@ struct XRecordFill<'a> {
     /// LOSAT_X_BPLKPFLAT: tasks of another computation, run by the appends pass after the runs at
     /// more than one part (`XExtraTasks`; the caller runs those it did not run).
     extra: Option<&'a dyn XExtraTasks>,
-    /// LOSAT_X_BPLKPFLAT: the vectors of an earlier table: its `starts` taken for the table's, its
-    /// `hits` freed before the appends (the record beside them would hold 8 bytes per append).
+    /// LOSAT_X_BPLKPFLAT: the vectors of an earlier table: `starts`, `pv`, and arena-sized `hits`
+    /// kept for reuse.
     spare: Option<&'a XFlatSpare>,
+    /// Item SC2d-2: per-worker `XRecord` first blocks recycled between small blocks (`<= X_MAPPED_BYTES`).
+    segments: Option<&'a XSegmentPool>,
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1168-1175 (see
@@ -2720,7 +2865,7 @@ fn x_buckets_partition_wave<const BLOCK: usize, const KEEP: bool>(
     run_count: usize,
     wave_buckets: usize,
     out: XSlotsOut,
-    parts: usize,
+    keep_first_max: usize,
     passes: XBucketPasses<'_>,
     record_pool: &XRecordPool<BLOCK>,
 ) -> (Vec<u32>, usize, Mutex<Vec<Vec<u32>>>) {
@@ -2777,11 +2922,13 @@ fn x_buckets_partition_wave<const BLOCK: usize, const KEEP: bool>(
             if !KEEP {
                 targets.drop_kept_blocks();
             }
-            // Local copy of the task (the loop's closure would otherwise reload it from the
-            // task's captures at each append: the raw write to `hits` may alias those).
+            let worker_used = targets.len();
+            // Local copies of raw pointers (the loop's closure would otherwise reload `out` and
+            // `run.cursors.ptr` from memory at each append due to raw-pointer aliasing).
             let out_ptr = out;
             for mut run in runs.into_iter().rev() {
                 assert!(run.cursors.len() > wave_buckets);
+                let cursors_ptr = run.cursors.as_mut_ptr();
                 for &(query_offset, appends) in
                     per_offset[run.offsets_start..run.offsets_end].iter().rev()
                 {
@@ -2792,15 +2939,16 @@ fn x_buckets_partition_wave<const BLOCK: usize, const KEEP: bool>(
                         // `(index >> X_BUCKET_SHIFT)` for every entry in `targets`, and
                         // `run.cursors.len() > wave_buckets`.
                         let cursor = unsafe {
-                            run.cursors
-                                .get_unchecked_mut((index >> X_BUCKET_SHIFT) as usize)
+                            let c = cursors_ptr.add((index >> X_BUCKET_SHIFT) as usize);
+                            let next = *c - 1;
+                            *c = next;
+                            next
                         };
-                        *cursor -= 1;
                         // SAFETY: the offsets' appends are the run's record in order, and the
                         // run's cursor in bucket b starts at the end of its slots there and moves
                         // back once per append of the run to the bucket, staying within the run's
                         // disjoint slots of `hits`.
-                        unsafe { out_ptr.write(*cursor as usize, (high | (index & MASK)) as i32) };
+                        unsafe { out_ptr.write(cursor as usize, (high | (index & MASK)) as i32) };
                     });
                 }
             }
@@ -2808,13 +2956,13 @@ fn x_buckets_partition_wave<const BLOCK: usize, const KEEP: bool>(
                 per_offset.clear();
                 x_lock(record_pool).push((targets, per_offset));
                 None
-            } else if parts > 1 {
+            } else if keep_first_max != 0 && worker_used <= keep_first_max {
+                drop(per_offset);
+                Some(targets.into_first())
+            } else {
                 drop(per_offset);
                 drop(targets);
                 None
-            } else {
-                drop(per_offset);
-                Some(targets.into_first())
             }
         },
     );
@@ -2940,21 +3088,15 @@ fn x_buckets_with<S: CompressedScores, const BLOCK: usize, const CHUNK: usize>(
     let kept = if pooled {
         x_flat_pool::<i32>().lend()
     } else if let Some(spare) = fill.spare {
-        let (starts, hits) =
+        let (starts, hits, pv) =
             std::mem::take(&mut *spare.0.lock().unwrap_or_else(PoisonError::into_inner));
-        drop(hits);
-        // `[X_STATS] BPLKPFLAT`'s `recycled` (`x_bplkpflat_print_summary`), counted as the
-        // count-and-fill builder in parts counts it: the earlier table's `starts` are used where they
-        // have the room for `backbone_size + 1` entries (`x_sized_on`, below). Its `hits` are freed,
-        // so `recycled_hits` is not counted.
+        // `[X_STATS] BPLKPFLAT`'s `recycled` (`x_bplkpflat_print_summary`): the earlier table's
+        // `starts` are reused when they have room for `backbone_size + 1` entries (`x_sized_on`).
         X_LKPFLAT_RECYCLED.fetch_add(
             u64::from(starts.capacity() > backbone_size),
             Ordering::Relaxed,
         );
-        XFlatTableVectors {
-            starts,
-            ..XFlatTableVectors::default()
-        }
+        XFlatTableVectors { starts, hits, pv }
     } else {
         XFlatTableVectors::default()
     };
@@ -3136,6 +3278,19 @@ fn x_buckets_give_back(pooled: bool, mut starts: Vec<u32>, mut hits: Vec<i32>, m
     }
 }
 
+// No NCBI counterpart: seeds a build's `record_pool` with any buffers kept in `segments`.
+fn x_seed_record_pool<const BLOCK: usize>(segments: Option<&XSegmentPool>) -> XRecordPool<BLOCK> {
+    let seeded = segments
+        .map(|pool| {
+            pool.take_all()
+                .into_iter()
+                .map(|seg| (XRecord::from_first(seg), Vec::new()))
+                .collect()
+        })
+        .unwrap_or_default();
+    Mutex::new(seeded)
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1168-1175, :1182-1242
 // Single-wave record fill (word size 5: `backbone_size <= X_WAVE_CELLS`).
 #[allow(clippy::too_many_arguments)]
@@ -3166,20 +3321,18 @@ fn x_buckets_one_wave<S: CompressedScores, const BLOCK: usize, const CHUNK: usiz
         x_mapped_record_entries().max(fill.appends.min(max_appends + 1))
     };
     let per_offset_cap = if fill.appends > 0 { query.len() } else { 0 };
-    let workers: Vec<XWorkerRecord<BLOCK>> = XBucketPasses::latched(tasks, fill.extra).run(
+    let record_pool: XRecordPool<BLOCK> = x_seed_record_pool(fill.segments);
+    let workers_out: XWorkerOut<BLOCK> = Mutex::new(Vec::new());
+    let _ = XBucketPasses::latched(tasks, fill.extra).run(
         run_count,
         false,
-        || (),
-        |(), part| {
-            let mut worker = XWorkerRecord {
-                targets: XRecord::new(first_cap),
-                per_offset: Vec::with_capacity(per_offset_cap),
-                runs: Vec::new(),
-                stop: false,
-            };
+        || XWorkerCollector::new(&record_pool, &workers_out, first_cap, per_offset_cap),
+        |collector, part| {
+            let worker = collector.record_mut();
+            let prior = if parts > 1 { 0 } else { worker.targets.len() };
             let mut state = XRunAppendState::<BLOCK, CHUNK>::new(
-                &mut worker,
-                0,
+                worker,
+                prior,
                 max_appends,
                 parts,
                 &appended,
@@ -3194,32 +3347,63 @@ fn x_buckets_one_wave<S: CompressedScores, const BLOCK: usize, const CHUNK: usiz
                 }
             }
             state.finish(part, buckets);
-            worker
         },
     );
     drop(cuts);
+    let workers = x_into_inner(workers_out);
     let total: usize = workers.iter().map(|w| w.targets.len()).sum();
+    let keep_segments = parts > 1
+        && fill.segments.is_some()
+        && total.saturating_mul(std::mem::size_of::<u32>()) <= X_MAPPED_BYTES;
+    let mut unused_segments: Vec<Vec<u32>> = if keep_segments {
+        std::mem::take(&mut *x_lock(&record_pool))
+            .into_iter()
+            .map(|(targets, _)| targets.into_first())
+            .collect()
+    } else {
+        drop(std::mem::take(&mut *x_lock(&record_pool)));
+        Vec::new()
+    };
     if workers.iter().any(|w| w.stop) || total > max_appends {
         #[cfg(test)]
         X_APPENDS_AT_TOO_LARGE.with(|made| made.set(total));
         drop(workers);
+        drop(unused_segments);
         x_buckets_give_back(pooled, starts, kept_hits, kept_pv);
         return XBucketBuild::Built(Some(XFlatBuild::TooLarge));
     }
 
     let mut pv = x_zeroed_on(kept_pv, (backbone_size >> PV_ARRAY_BTS) + 1);
+    if fill.spare.is_some() && kept_hits.capacity() != 0 && kept_hits.capacity() >= total {
+        X_LKPFLAT_RECYCLED_HITS.fetch_add(1, Ordering::Relaxed);
+    }
     let mut hits = x_sized_on::<S, _>(kept_hits, total, pooled);
     let passes = XBucketPasses::latched(parts, None);
-    let empty_record_pool: XRecordPool<BLOCK> = Mutex::new(Vec::new());
+    let keep_first_max = if parts == 1 {
+        usize::MAX
+    } else if keep_segments {
+        x_pool_keep_max_entries(parts)
+    } else {
+        0
+    };
     let (bucket_starts, largest, firsts) = x_buckets_partition_wave::<BLOCK, false>(
         workers,
         run_count,
         buckets,
         XSlotsOut(hits.as_mut_ptr()),
-        parts,
+        keep_first_max,
         passes,
-        &empty_record_pool,
+        &record_pool,
     );
+    let fill_firsts = if keep_segments {
+        unused_segments.extend(x_into_inner(firsts));
+        if let Some(pool) = fill.segments {
+            pool.keep_records(unused_segments, parts);
+        }
+        Mutex::new(Vec::new())
+    } else {
+        firsts
+    };
     let fill_pool: XFillScratchPool = Mutex::new(Vec::new());
     let (nonempty_count, longest_chain) = x_buckets_fill_wave::<true>(
         backbone_size,
@@ -3232,11 +3416,11 @@ fn x_buckets_one_wave<S: CompressedScores, const BLOCK: usize, const CHUNK: usiz
         parts,
         passes,
         true,
-        &firsts,
+        &fill_firsts,
         &fill_pool,
         false,
     );
-    drop(firsts);
+    drop(fill_firsts);
     starts[backbone_size] = total as u32;
     let mut pv_array_bts = PV_ARRAY_BTS;
     if (nonempty_count as f64) <= 0.01 * (backbone_size as f64) {
@@ -3286,7 +3470,7 @@ fn x_buckets_waves<const BLOCK: usize, const CHUNK: usize>(
     let appended = std::sync::atomic::AtomicUsize::new(0);
     let stopped = std::sync::atomic::AtomicBool::new(false);
     let first_cap = x_mapped_record_entries();
-    let record_pool: XRecordPool<BLOCK> = Mutex::new(Vec::new());
+    let record_pool: XRecordPool<BLOCK> = x_seed_record_pool(fill.segments);
     let fill_pool: XFillScratchPool = Mutex::new(Vec::new());
     let empty_firsts: Mutex<Vec<Vec<u32>>> = Mutex::new(Vec::new());
 
@@ -3339,9 +3523,12 @@ fn x_buckets_waves<const BLOCK: usize, const CHUNK: usize>(
         return XBucketBuild::Built(Some(XFlatBuild::TooLarge));
     }
 
-    // Hits vector: reuse pooled buffer if it fits wave 0, else allocate a mapped block so later
+    // Hits vector: reuse pooled/spare buffer if it fits wave 0, else allocate a mapped block so later
     // waves' `reserve_exact` moves pages in place (`mremap`) without copying or zeroing.
     let mut hits = if kept_hits.capacity() != 0 && kept_hits.capacity() >= wave0_total {
+        if fill.spare.is_some() {
+            X_LKPFLAT_RECYCLED_HITS.fetch_add(1, Ordering::Relaxed);
+        }
         let mut reused = kept_hits;
         reused.clear();
         reused
@@ -3414,13 +3601,22 @@ fn x_buckets_waves<const BLOCK: usize, const CHUNK: usize>(
             }
             debug_assert_eq!(hits.len(), hits_base);
             let out = XSlotsOut(hits.spare_capacity_mut().as_mut_ptr().cast::<i32>());
+            let keep_last_segments = is_last
+                && parts > 1
+                && fill.segments.is_some()
+                && (hits_base + wave_total).saturating_mul(std::mem::size_of::<u32>())
+                    <= X_MAPPED_BYTES;
             let (bucket_starts, largest, firsts) = if is_last {
                 x_buckets_partition_wave::<BLOCK, false>(
                     workers,
                     run_count,
                     wave.buckets,
                     out,
-                    parts,
+                    if keep_last_segments {
+                        x_pool_keep_max_entries(parts)
+                    } else {
+                        0
+                    },
                     passes,
                     &record_pool,
                 )
@@ -3430,12 +3626,18 @@ fn x_buckets_waves<const BLOCK: usize, const CHUNK: usize>(
                     run_count,
                     wave.buckets,
                     out,
-                    parts,
+                    0,
                     passes,
                     &record_pool,
                 )
             };
-            drop(firsts);
+            if keep_last_segments {
+                if let Some(pool) = fill.segments {
+                    pool.keep_records(x_into_inner(firsts), parts);
+                }
+            } else {
+                drop(firsts);
+            }
             // SAFETY: Pass 2 wrote every slot in `hits_base..hits_base + wave_total`.
             unsafe { hits.set_len(hits_base + wave_total) };
             let (wave_nonempty, wave_longest) = x_buckets_fill_wave::<false>(
@@ -3475,12 +3677,7 @@ fn x_buckets_waves<const BLOCK: usize, const CHUNK: usize>(
         pv_array_bts += ilog2(backbone_size / (8 * X_TARGET_PV_BYTES));
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1213-1222 (`finalize`)
-    let mut pv = x_zeroed_on(kept_pv, (backbone_size >> pv_array_bts) + 1);
-    for (index, bounds) in starts.windows(2).enumerate() {
-        if bounds[1] > bounds[0] {
-            compressed_pv_set(&mut pv, index, pv_array_bts);
-        }
-    }
+    let pv = x_set_pv_from_starts(kept_pv, &starts, backbone_size, pv_array_bts);
 
     XBucketBuild::Built(Some(XFlatBuild::Table(XFlatCompressedLookup {
         word_length: header.word_length as i32,
@@ -3537,21 +3734,66 @@ fn x_record_bucket<const SET_PV: bool>(
     let mut longest_chain = 0i32;
     let bucket_start = slot;
     let mut slot = slot;
-    for (cell, (start, count)) in starts.iter_mut().zip(slots.iter_mut()).enumerate() {
-        let n = *count;
-        *start = slot;
-        if n > 0 {
-            nonempty_count += 1;
-            longest_chain = longest_chain.max(n as i32);
-            if SET_PV {
-                compressed_pv_set(pv, first + cell, PV_ARRAY_BTS);
+    if SET_PV {
+        debug_assert_eq!(first & PV_ARRAY_MASK, 0);
+        let pv_base = first >> PV_ARRAY_BTS;
+        let full_words = starts.len() >> PV_ARRAY_BTS;
+        for w in 0..full_words {
+            let base = w << PV_ARRAY_BTS;
+            let mut pv_bits = 0u32;
+            for bit in 0..32 {
+                let cell = base + bit;
+                let n = slots[cell];
+                starts[cell] = slot;
+                if n > 0 {
+                    nonempty_count += 1;
+                    longest_chain = longest_chain.max(n as i32);
+                    pv_bits |= 1u32 << bit;
+                    if n >= 8 {
+                        overflowed.push(cell as u32);
+                    }
+                    slots[cell] = slot - bucket_start;
+                    slot += n;
+                }
             }
-            if n > COMPRESSED_HITS_PER_BACKBONE_CELL as u32 + 1 {
-                overflowed.push(cell as u32);
+            if pv_bits != 0 {
+                pv[pv_base + w] |= pv_bits;
             }
         }
-        *count = slot - bucket_start;
-        slot += n;
+        let rem_base = full_words << PV_ARRAY_BTS;
+        let mut tail_bits = 0u32;
+        for bit in 0..(starts.len() - rem_base) {
+            let cell = rem_base + bit;
+            let n = slots[cell];
+            starts[cell] = slot;
+            if n > 0 {
+                nonempty_count += 1;
+                longest_chain = longest_chain.max(n as i32);
+                tail_bits |= 1u32 << bit;
+                if n >= 8 {
+                    overflowed.push(cell as u32);
+                }
+                slots[cell] = slot - bucket_start;
+                slot += n;
+            }
+        }
+        if tail_bits != 0 {
+            pv[pv_base + full_words] |= tail_bits;
+        }
+    } else {
+        for (cell, (start, count)) in starts.iter_mut().zip(slots.iter_mut()).enumerate() {
+            let n = *count;
+            *start = slot;
+            if n > 0 {
+                nonempty_count += 1;
+                longest_chain = longest_chain.max(n as i32);
+                if n >= 8 {
+                    overflowed.push(cell as u32);
+                }
+                *count = slot - bucket_start;
+                slot += n;
+            }
+        }
     }
     let out = hits.as_mut_ptr();
     for &packed in part {
@@ -3594,6 +3836,36 @@ fn x_pv_at_shift(pv: &mut Vec<u32>, backbone_size: usize, pv_array_bts: usize) {
         pv[w] = pv[w << d..to].iter().fold(0, |bits, &word| bits | word);
     }
     pv.truncate(words);
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1213-1222 (`finalize`)
+// Builds the presence vector one 32-bit word per 32 backbone cells from `starts`, then folds it
+// to `pv_array_bts` when the table is sparse.
+fn x_set_pv_from_starts(
+    kept_pv: Vec<u32>,
+    starts: &[u32],
+    backbone_size: usize,
+    pv_array_bts: usize,
+) -> Vec<u32> {
+    let mut pv = x_zeroed_on(kept_pv, (backbone_size >> PV_ARRAY_BTS) + 1);
+    let full_words = backbone_size >> PV_ARRAY_BTS;
+    for w in 0..full_words {
+        let base = w << PV_ARRAY_BTS;
+        let slice = &starts[base..base + 33];
+        let mut bits = 0u32;
+        for bit in 0..32 {
+            bits |= u32::from(slice[bit + 1] > slice[bit]) << bit;
+        }
+        pv[w] = bits;
+    }
+    let rem_base = full_words << PV_ARRAY_BTS;
+    let mut tail_bits = 0u32;
+    for bit in 0..(backbone_size - rem_base) {
+        tail_bits |= u32::from(starts[rem_base + bit + 1] > starts[rem_base + bit]) << bit;
+    }
+    pv[full_words] = tail_bits;
+    x_pv_at_shift(&mut pv, backbone_size, pv_array_bts);
+    pv
 }
 
 // No NCBI counterpart: the entries of a chunk of `XBucketChunks` (256 bytes).
@@ -4734,9 +5006,8 @@ pub(crate) enum XBxCompressedLookup {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1352-1354
 /// EXPERIMENT (LOSAT_X_BPCLUT): `try_build_blosum62_compressed_lookup` for BLASTP. With the switch
 /// off it calls it; on, it builds the flat table (the reference builder where it declines), on
-/// `pool`'s threads when it has more than one (`x_clut_par.rs`). `x_flat_args` goes to the pool's
-/// build (LOSAT_X_BPLKPFLAT). A build ahead of its block (`XFlatArgs::x_ahead`, LOSAT_X_BPLKPAHEAD)
-/// is only the pool's build with the switch on; elsewhere it returns `None` at once.
+/// `pool`'s threads when it has more than one (`x_bp_buckets_in_pool` or `x_clut_par.rs`).
+/// `x_flat_args` goes to the pool's build (LOSAT_X_BPLKPFLAT).
 pub(crate) fn x_bp_build_compressed_lookup(
     word_size: usize,
     scaled_threshold: i32,
@@ -4745,9 +5016,6 @@ pub(crate) fn x_bp_build_compressed_lookup(
     pool: &SearchPool<'_>,
     x_flat_args: XFlatArgs<'_>,
 ) -> Option<XCompressedLookup> {
-    if x_flat_args.x_ahead && (!x_bpclut_on() || !x_pool_builds(pool)) {
-        return None;
-    }
     let reference =
         || try_build_blosum62_compressed_lookup(word_size, scaled_threshold, query, locations);
     if !x_bpclut_on() {
@@ -4762,69 +5030,7 @@ pub(crate) fn x_bp_build_compressed_lookup(
         x_flat_args,
     )? {
         XFlatBuild::Table(table) => Some(XCompressedLookup::Flat(table)),
-        // LOSAT_X_BPLKPAHEAD: a build ahead of its block runs no reference builder; the block
-        // builds its table itself (`XFlatArgs::x_ahead`).
-        XFlatBuild::TooLarge if x_flat_args.x_ahead => None,
         XFlatBuild::TooLarge => reference().map(XCompressedLookup::Reference),
-    }
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1352-1354
-/// Item SC2d (LOSAT_X_BPLKPAHEAD): the first part of `x_bp_build_compressed_lookup` (of
-/// `x_bp_build_compressed_lookup_of` for another search matrix `matrix`, item SC2d-2) for a build
-/// ahead of its block (`XFlatArgs::x_ahead`): the appends pass of the pool's flat table, with the
-/// extra tasks (`x_clut_par.rs`: the count-and-fill builder in parts, about 8 bytes per append; a
-/// build ahead does not run the bucket fill in parts, `x_bp_buckets_in_pool`, line RG item
-/// X-bxmem-r). `None` where the build would give no table ahead (the switch off, a pool of one
-/// thread, `TooLarge`) or the build ends at the appends pass; the second part is
-/// `x_bp_flat_ahead_table`.
-#[cfg(all(
-    feature = "parallel",
-    any(not(target_arch = "wasm32"), feature = "wasm-threads")
-))]
-pub(crate) fn x_bp_flat_ahead_appends(
-    matrix: ScoringMatrix,
-    word_size: usize,
-    scaled_threshold: i32,
-    query: &[u8],
-    locations: &[(i32, i32)],
-    pool: &SearchPool<'_>,
-    x_flat_args: XFlatArgs<'_>,
-) -> Option<XFlatAppends> {
-    if !x_bpclut_on() || !x_pool_builds(pool) {
-        return None;
-    }
-    x_clut_par::x_flat_ahead_appends_in_pool(
-        matrix,
-        word_size,
-        scaled_threshold,
-        query,
-        locations,
-        pool,
-        x_flat_args,
-    )
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1352-1354 (see
-// `x_bp_flat_ahead_appends`)
-/// Item SC2d (LOSAT_X_BPLKPAHEAD): the second part of a build ahead of its block: the flat table of
-/// `appends` (`x_bp_flat_ahead_appends` of `matrix` and `query`) on the vectors that `spare` holds
-/// (`XFlatSpare::x_make_room`). `None` where they lack the room (the spare keeps them).
-#[cfg(all(
-    feature = "parallel",
-    any(not(target_arch = "wasm32"), feature = "wasm-threads")
-))]
-pub(crate) fn x_bp_flat_ahead_table(
-    matrix: ScoringMatrix,
-    appends: XFlatAppends,
-    query: &[u8],
-    pool: &SearchPool<'_>,
-    spare: &XFlatSpare,
-    segments: Option<&XSegmentPool>,
-) -> Option<XFlatCompressedLookup> {
-    match x_clut_par::x_flat_ahead_stripes_in_pool(matrix, appends, query, pool, spare, segments)? {
-        XFlatBuild::Table(table) => Some(table),
-        XFlatBuild::TooLarge => None,
     }
 }
 
@@ -5004,10 +5210,9 @@ pub(crate) fn x_bx_build_compressed_lookup_of(
 /// BLOSUM62 (items SC2b, SC2d-2): `x_bp_build_compressed_lookup` with the matrix's words. The flat
 /// table by `pool`'s threads where `x_pool_builds` (the bucket fill in parts,
 /// `x_bp_buckets_in_pool`, or `x_try_build_flat_in_pool_of`, with `x_flat_args`: the spare vectors
-/// and the build ahead, as BLOSUM62's; the reference builder where it declines), else
-/// `x_tbn_build_compressed_lookup_of` on this thread; the reference table with the switch off. A
-/// build ahead of its block (`XFlatArgs::x_ahead`) is only the pool's build with the switch on;
-/// elsewhere it returns `None` at once. Out of line, so that BLOSUM62's build keeps its code.
+/// and kept segments, as BLOSUM62's; the reference builder where it declines), else
+/// `x_tbn_build_compressed_lookup_of` on this thread; the reference table with the switch off.
+/// Out of line, so that BLOSUM62's build keeps its code.
 #[inline(never)]
 pub(crate) fn x_bp_build_compressed_lookup_of(
     matrix: ScoringMatrix,
@@ -5018,9 +5223,6 @@ pub(crate) fn x_bp_build_compressed_lookup_of(
     pool: &SearchPool<'_>,
     x_flat_args: XFlatArgs<'_>,
 ) -> Option<XCompressedLookup> {
-    if x_flat_args.x_ahead && (!x_bpclut_on() || !x_pool_builds(pool)) {
-        return None;
-    }
     #[cfg(all(
         feature = "parallel",
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -5048,9 +5250,6 @@ pub(crate) fn x_bp_build_compressed_lookup_of(
         });
         return match built? {
             XFlatBuild::Table(table) => Some(XCompressedLookup::Flat(table)),
-            // LOSAT_X_BPLKPAHEAD: a build ahead of its block runs no reference builder; the block
-            // builds its table itself (`XFlatArgs::x_ahead`).
-            XFlatBuild::TooLarge if x_flat_args.x_ahead => None,
             XFlatBuild::TooLarge => {
                 try_build_compressed_lookup(matrix, word_size, scaled_threshold, query, locations)
                     .map(XCompressedLookup::Reference)
@@ -5279,11 +5478,9 @@ pub(crate) fn x_pool_builds(pool: &SearchPool<'_>) -> bool {
 /// Line RG item X-bxmem-r: blastp-fast's flat table of `matrix`'s words (BLOSUM62's: its constant
 /// matrix) by the bucket fill in parts on `pool`'s threads (`x_buckets_with`: about 4 bytes per
 /// append, against the 8 of the count-and-fill builder in parts, `x_clut_par.rs`), with
-/// LOSAT_X_BPLKPFLAT's extra tasks and the spare's `starts` (`x_flat_args`; mode `Off`: neither).
-/// `None` where it does not run (LOSAT_X_BPFFILL off, a multi-block search sharing kept segments
-/// `XFlatArgs::segments`, or a build ahead of its block `XFlatArgs::x_ahead`:
-/// `x_bp_flat_ahead_appends`) or declines (a query of 2^22 letters or more):
-/// the count-and-fill builder in parts (about 8 bytes per append) then builds the table.
+/// LOSAT_X_BPLKPFLAT's extra tasks, spare vectors, and kept record buffers (`x_flat_args`; mode
+/// `Off`: none). `None` where it does not run (LOSAT_X_BPFFILL off) or declines (a query of 2^22
+/// letters or more): the count-and-fill builder in parts then builds the table.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -5297,7 +5494,7 @@ fn x_bp_buckets_in_pool(
     pool: &SearchPool<'_>,
     x_flat_args: XFlatArgs<'_>,
 ) -> Option<Option<XFlatBuild>> {
-    if x_flat_args.x_ahead || x_flat_args.segments.is_some() || !x_bpffill_on() {
+    if !x_bpffill_on() {
         return None;
     }
     let on = x_flat_args.mode != XLkpFlat::Off;
@@ -5305,6 +5502,7 @@ fn x_bp_buckets_in_pool(
         parts: pool.threads(),
         extra: x_flat_args.extra.filter(|_| on),
         spare: x_flat_args.spare.filter(|_| on),
+        segments: x_flat_args.segments.filter(|_| on),
         ..XRecordFill::default()
     };
     let bucket = pool.install(|| {

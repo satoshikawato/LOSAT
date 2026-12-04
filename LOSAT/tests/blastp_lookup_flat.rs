@@ -195,21 +195,49 @@ fn block_search_reports_with_the_switch_are_the_reports_without_it() {
     assert_hits_recycled(&counts, &what);
 }
 
-// The search of all queries: one build, by the pool; no earlier table. `LOSAT_X_BPQBLOCK=0`, and a
-// block larger than the 101 queries (77,448 letters, above the built-in 50,000), which is one block
-// with the block switch on (`x_query_block_plan` takes the search of all queries for it).
-// The pairwise report is written in blocks, so only the block size makes the search of all queries.
+// The search of all queries (`LOSAT_X_BPQBLOCK=0`): one build, by the pool; no earlier table. The
+// pairwise report is written in blocks, so only the block size makes the search of all queries.
 #[test]
 fn search_of_all_queries_reports_with_the_switch_are_the_reports_without_it() {
     let subject = subject_file();
     let subject = [OsStr::new("-subject"), subject.as_os_str()];
-    for letters in ["100000000", "0"] {
-        let base = [("LOSAT_X_BPCLUT", "1"), ("LOSAT_X_BPQBLOCK", letters)];
-        let counts = same_reports(&subject, 4, &base, "0").printed("BPLKPFLAT");
-        let what = format!("blocks {letters}: {counts:?}");
-        assert_eq!(counts["tables"], 1, "{what}");
-        assert_eq!(counts["recycled"], 0, "{what}");
-        assert_eq!(counts["recycled_hits"], 0, "{what}");
+    let base = [("LOSAT_X_BPCLUT", "1"), ("LOSAT_X_BPQBLOCK", "0")];
+    let counts = same_reports(&subject, 4, &base, "0").printed("BPLKPFLAT");
+    let what = format!("{counts:?}");
+    assert_eq!(counts["tables"], 1, "{what}");
+    assert_eq!(counts["recycled"], 0, "{what}");
+    assert_eq!(counts["recycled_hits"], 0, "{what}");
+}
+
+// A block of letters larger than the 101 queries (77,448 letters, above the built-in 50,000) is one
+// block of all the batches of 3,000 letters, whose compressed table's words pass the most of a
+// block (4 words per cell of the 15^5 cells of word size 5 and the words of the largest batch).
+// In-build block closing closes that block on its words into two blocks: a block search whose
+// second table takes the vectors of the first.
+#[test]
+fn one_block_of_letters_closed_on_its_words_reports_with_the_switch_are_the_reports_without_it() {
+    let subject = subject_file();
+    let subject = [OsStr::new("-subject"), subject.as_os_str()];
+    let base = [("LOSAT_X_BPCLUT", "1"), ("LOSAT_X_BPQBLOCK", "100000000")];
+    let counts = same_reports(&subject, 4, &base, "0").printed("BPLKPFLAT");
+    let what = format!("{counts:?}");
+    assert_eq!(counts["tables"], 2, "{what}");
+    assert_eq!(counts["recycled"], 1, "{what}");
+    assert_hits_recycled(&counts, &what);
+    // The in-build block search report must also equal the one-block (`LOSAT_X_BPQBLOCK=0`) report
+    // at both 1 and 4 threads.
+    let one_block = blastp_fast(
+        &subject,
+        4,
+        &[("LOSAT_X_BPCLUT", "1"), ("LOSAT_X_BPQBLOCK", "0")],
+        "0",
+    );
+    for threads in [1u32, 4] {
+        let split = blastp_fast(&subject, threads, &base, "0");
+        assert!(
+            split.stdout == one_block.stdout,
+            "threads {threads}: in-build word-split report differs from one-block search"
+        );
     }
 }
 

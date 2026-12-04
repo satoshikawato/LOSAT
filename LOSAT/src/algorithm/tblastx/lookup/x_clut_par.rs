@@ -89,23 +89,6 @@
 //!   `blastp/x_query_blocks.rs`): the one-latch appends pass runs them after its chunks (the indices
 //!   past the chunks), each once, also when the build then ends `TooLarge`. They read
 //!   nothing the build writes and the build reads nothing they write.
-//! - the two passes apart (item SC2d): the appends pass (`x_flat_appends_on`) hands the stripes pass
-//!   (`x_flat_stripes_on`) owned values (`XFlatAppends`: the header, the chunks, the shift, the
-//!   chunks' appends, each stripe's hits), which the stripes pass reads as it reads them when it
-//!   follows at once (`x_flat_parallel_on`); a build ahead of its block runs them apart, possibly on
-//!   other threads and later (`x_flat_ahead_appends_in_pool`, `x_flat_ahead_stripes_in_pool`), with
-//!   the same values. The words of the appends pass (`XWords`, a function of the header, the
-//!   threshold and the matrix) are made again for the later waves.
-//! - builds ahead (LOSAT_X_BPLKPAHEAD, `XFlatArgs::x_ahead`: the next query block's table, built by
-//!   pool tasks during the block before it, its two passes apart (item SC2d),
-//!   `blastp/blast_engine/x_lookup_ahead.rs`): the same build,
-//!   whose `starts`, `hits` and `pv` all come from the spare that the block search's thread made ready
-//!   (`XFlatSpare::x_make_room`), so that no vector of the table is allocated by a pool thread (a
-//!   pool thread's allocations stay in its own glibc arena). `starts` and `hits` are sized and written
-//!   as above (the room is there, so `x_reuse` takes the buffers); `pv` is cleared and filled with
-//!   zeros, the values of a fresh zeroed vector. Where one of the three lacks the room the build stops
-//!   after the appends pass and makes no table (`None`, the spare keeps the vectors); the block then
-//!   builds its table itself.
 //!
 //! With `LOSAT_X_BPSTRIPEFILL` (a strict-set switch: on unless `=0`) the one-latch stripes pass
 //! makes each stripe's part another way (`x_stripe_fill`, `XParallelCuts::stripe_fill`); the table
@@ -116,8 +99,7 @@
 //!
 //! Waves (item SC9i of line NP): the backbone's cells are cut by their last letter (the index's
 //! most significant digit, weight `A^(word_length - 1)`) into waves of `x_wave_letters` letters
-//! each (`x_wave`: about `X_WAVE_CELLS` cells; one wave for a build ahead of its block, whose
-//! passes run apart), and the build makes the appends to one wave's cells, sorts them by stripe
+//! each (`x_wave`: about `X_WAVE_CELLS` cells), and the build makes the appends to one wave's cells, sorts them by stripe
 //! (the wave's stripes, 2^shift cells each from its first cell) and runs the wave's stripes before
 //! it makes the next wave's appends, so that the packed appends held at once are one wave's instead
 //! of the table's (4 bytes per hit; for `-word_size 7` they were twice the table's hits, 182 MB of a
@@ -382,7 +364,7 @@ pub(super) fn x_try_build_flat_in_pool(
     x_flat_args: XFlatArgs<'_>,
 ) -> Option<XFlatBuild> {
     let threads = pool.threads();
-    let build = |passes, spare, segments, x_ahead, stripe_fill| {
+    let build = |passes, spare, segments, stripe_fill| {
         pool.install(|| {
             x_try_build_flat_parallel_with(
                 word_size,
@@ -401,24 +383,18 @@ pub(super) fn x_try_build_flat_in_pool(
                     passes,
                     spare,
                     lent: None,
-                    x_ahead,
                     stripe_fill,
                 },
             )
         })
     };
     if x_flat_args.mode == XLkpFlat::Off {
-        // LOSAT_X_BPLKPAHEAD: a build ahead of its block takes only the switch's passes.
-        if x_flat_args.x_ahead {
-            return None;
-        }
-        return build(XPasses::Rayon, None, None, false, false);
+        return build(XPasses::Rayon, None, None, false);
     }
     let built = build(
         XPasses::OneLatch(x_flat_args.extra),
         x_flat_args.spare,
         x_flat_args.segments,
-        x_flat_args.x_ahead,
         x_bpstripefill_on(),
     );
     if matches!(built, Some(XFlatBuild::Table(_))) {
@@ -430,7 +406,7 @@ pub(super) fn x_try_build_flat_in_pool(
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1352-1354 (see
 // `x_try_build_flat_in_pool`)
 /// `x_try_build_flat_in_pool` with the words of the search matrix `matrix`, any but BLOSUM62 (items
-/// SC2b, SC2d-2): the same passes, spare vectors and build ahead (`x_flat_args`; another matrix's
+/// SC2b, SC2d-2): the same passes, spare vectors and kept segments (`x_flat_args`; another matrix's
 /// build has no extra tasks, its contexts' Karlin blocks are computed before it); `pool` has more
 /// than one thread.
 pub(super) fn x_try_build_flat_in_pool_of(
@@ -443,7 +419,7 @@ pub(super) fn x_try_build_flat_in_pool_of(
     x_flat_args: XFlatArgs<'_>,
 ) -> Option<XFlatBuild> {
     let threads = pool.threads();
-    let build = |passes, spare, segments, x_ahead, stripe_fill| {
+    let build = |passes, spare, segments, stripe_fill| {
         pool.install(|| {
             x_try_build_flat_parallel_of(
                 matrix,
@@ -463,24 +439,18 @@ pub(super) fn x_try_build_flat_in_pool_of(
                     passes,
                     spare,
                     lent: None,
-                    x_ahead,
                     stripe_fill,
                 },
             )
         })
     };
     if x_flat_args.mode == XLkpFlat::Off {
-        // LOSAT_X_BPLKPAHEAD: a build ahead of its block takes only the switch's passes.
-        if x_flat_args.x_ahead {
-            return None;
-        }
-        return build(XPasses::Rayon, None, None, false, false);
+        return build(XPasses::Rayon, None, None, false);
     }
     let built = build(
         XPasses::OneLatch(x_flat_args.extra),
         x_flat_args.spare,
         x_flat_args.segments,
-        x_flat_args.x_ahead,
         x_bpstripefill_on(),
     );
     if matches!(built, Some(XFlatBuild::Table(_))) {
@@ -522,7 +492,6 @@ pub(super) fn x_try_build_flat_in_parts<H: XQueryOffset>(
         passes: XPasses::OneLatch(None),
         spare: None,
         lent,
-        x_ahead: false,
         stripe_fill: x_bpstripefill_on(),
     };
     if matrix == ScoringMatrix::Blosum62 {
@@ -530,108 +499,6 @@ pub(super) fn x_try_build_flat_in_parts<H: XQueryOffset>(
     } else {
         x_try_build_flat_parallel_of(matrix, word_size, scaled_threshold, query, locations, cuts)
     }
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1352-1354 (see
-// `x_try_build_flat_in_pool`)
-/// Item SC2d (LOSAT_X_BPLKPAHEAD): the first part of `x_try_build_flat_in_pool` (of
-/// `x_try_build_flat_in_pool_of` for another search matrix `matrix`, item SC2d-2) for a build ahead
-/// of its block (`x_flat_args.x_ahead`, the switch's mode on): the one-latch appends pass with the
-/// extra tasks, on `pool`'s threads; the second part (`x_flat_ahead_stripes_in_pool`) runs once the
-/// block search's thread has made the table's vectors ready (module header). `None` where the build
-/// ends at the appends pass (`TooLarge`, or a backbone past the stripes, whose serial builder a build
-/// ahead does not run: it would allocate the table on a pool thread) or the mode is `Off`: the block
-/// then builds its table itself. `pool` has more than one thread.
-pub(super) fn x_flat_ahead_appends_in_pool(
-    matrix: ScoringMatrix,
-    word_size: usize,
-    scaled_threshold: i32,
-    query: &[u8],
-    locations: &[(i32, i32)],
-    pool: &SearchPool<'_>,
-    x_flat_args: XFlatArgs<'_>,
-) -> Option<XFlatAppends> {
-    if x_flat_args.mode == XLkpFlat::Off || !x_flat_args.x_ahead {
-        return None;
-    }
-    let cuts = XParallelCuts::<i32> {
-        max_appends: None,
-        threads: pool.threads(),
-        chunk_sizes: &[],
-        stripe_shift: None,
-        wave_cells: None,
-        appends_segment: X_APPENDS_SEGMENT,
-        piece_appends: X_PIECE_APPENDS,
-        segments: x_flat_args.segments,
-        passes: XPasses::OneLatch(x_flat_args.extra),
-        // The spare's vectors are the second part's.
-        spare: None,
-        lent: None,
-        x_ahead: true,
-        stripe_fill: x_bpstripefill_on(),
-    };
-    let stage = pool.install(|| {
-        if matrix == ScoringMatrix::Blosum62 {
-            x_flat_appends_on(
-                Blosum62Compressed,
-                word_size,
-                scaled_threshold,
-                query,
-                locations,
-                cuts,
-                || None,
-            )
-        } else {
-            x_flat_appends_on(
-                matrix,
-                word_size,
-                scaled_threshold,
-                query,
-                locations,
-                cuts,
-                || None,
-            )
-        }
-    });
-    match stage {
-        XFlatStage::Appends(appends) => Some(appends),
-        XFlatStage::Built(_) => None,
-    }
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1352-1354 (see
-// `x_try_build_flat_in_pool`)
-/// Item SC2d (LOSAT_X_BPLKPAHEAD): the second part of a build ahead of its block, after
-/// `x_flat_ahead_appends_in_pool` gave `appends` (of `matrix` and `query`): the stripes
-/// pass on `pool`'s threads, on the vectors that `spare` holds, all of them (without their room no
-/// table is made and the spare keeps them, `XFlatArgs::x_ahead`).
-pub(super) fn x_flat_ahead_stripes_in_pool(
-    matrix: ScoringMatrix,
-    appends: XFlatAppends,
-    query: &[u8],
-    pool: &SearchPool<'_>,
-    spare: &XFlatSpare,
-    segments: Option<&XSegmentPool>,
-) -> Option<XFlatBuild> {
-    let built = pool.install(|| {
-        if matrix == ScoringMatrix::Blosum62 {
-            x_flat_stripes_on(
-                Blosum62Compressed,
-                appends,
-                query,
-                Some(spare),
-                None,
-                true,
-                segments,
-            )
-        } else {
-            x_flat_stripes_on(matrix, appends, query, Some(spare), None, true, segments)
-        }
-    });
-    if matches!(built, Some(XFlatBuild::Table(_))) {
-        X_LKPFLAT_TABLES.fetch_add(1, Ordering::Relaxed);
-    }
-    built
 }
 
 // No NCBI counterpart: reads the LOSAT_X_BPSTRIPEFILL switch once; it does not change any value NCBI
@@ -682,31 +549,9 @@ impl XPasses<'_> {
 impl<H> XFlatSpare<H> {
     // No NCBI counterpart: buffer reuse only (`XFlatSpare`).
     /// The vectors kept (empty ones when none are); the spare then keeps none.
-    fn take(&self) -> (Vec<u32>, Vec<H>) {
+    fn take(&self) -> (Vec<u32>, Vec<H>, Vec<u32>) {
         std::mem::take(&mut *self.0.lock().unwrap_or_else(PoisonError::into_inner))
     }
-
-    // No NCBI counterpart: which thread allocates the table's vectors (LOSAT_X_BPLKPAHEAD); it
-    // changes no value NCBI computes.
-    /// LOSAT_X_BPLKPAHEAD: whether the vectors kept have the room for `starts`, `hits` and `pv`
-    /// entries (`XFlatSpare::x_make_room`); if so, the PV array's vector is taken from the spare (the
-    /// others are taken with `take`).
-    fn x_room_for(&self, starts: usize, hits: usize, pv: usize) -> Option<Vec<u32>> {
-        let kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut kept_pv = self.1.lock().unwrap_or_else(PoisonError::into_inner);
-        (kept.0.capacity() >= starts && kept.1.capacity() >= hits && kept_pv.capacity() >= pv)
-            .then(|| std::mem::take(&mut *kept_pv))
-    }
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1217-1219 (`finalize`)
-// Buffer reuse (LOSAT_X_BPLKPAHEAD): the PV array is zeroed as `calloc` zeroes NCBI's.
-/// `len` zeroed entries in `pv`'s buffer, which has the room (`XFlatSpare::x_room_for`).
-fn x_zeroed_in(mut pv: Vec<u32>, len: usize) -> Vec<u32> {
-    debug_assert!(pv.capacity() >= len);
-    pv.clear();
-    pv.resize(len, 0);
-    pv
 }
 
 // No NCBI counterpart: buffer reuse (LOSAT_X_BPLKPFLAT; module header: no entry is read before the
@@ -1154,10 +999,6 @@ struct XParallelCuts<'a, H = i32> {
     /// LOSAT_X_BXCLUTPOOL: the vectors BLASTX's pool lent for `starts`, `hits` and `pv` (else fresh
     /// ones; not with `spare`).
     lent: Option<XFlatTableVectors<H>>,
-    /// LOSAT_X_BPLKPAHEAD: `starts`, `hits` and `pv` all come from `spare`, and without their room
-    /// the build makes no table (`None`); nothing of the table is allocated here
-    /// (`XFlatArgs::x_ahead`).
-    x_ahead: bool,
     /// LOSAT_X_BPSTRIPEFILL: with one-latch passes, the stripes made by `x_stripe_fill` (else by
     /// `x_stripe_build`).
     stripe_fill: bool,
@@ -1720,7 +1561,7 @@ fn x_flat_parallel_on<S: CompressedScores, H: XQueryOffset>(
     mut cuts: XParallelCuts<'_, H>,
     serial: impl FnOnce() -> Option<XFlatBuild<H>>,
 ) -> Option<XFlatBuild<H>> {
-    let (spare, x_ahead, segments) = (cuts.spare, cuts.x_ahead, cuts.segments);
+    let (spare, segments) = (cuts.spare, cuts.segments);
     let lent = cuts.lent.take();
     match x_flat_appends_on(
         scores,
@@ -1733,7 +1574,7 @@ fn x_flat_parallel_on<S: CompressedScores, H: XQueryOffset>(
     ) {
         XFlatStage::Built(built) => built,
         XFlatStage::Appends(appends) => {
-            x_flat_stripes_on(scores, appends, query, spare, lent, x_ahead, segments)
+            x_flat_stripes_on(scores, appends, query, spare, lent, segments)
         }
     }
 }
@@ -1748,16 +1589,12 @@ enum XFlatStage<H: XQueryOffset = i32> {
     /// stripes), `TooLarge`, or none (no score matrix for the alphabet).
     Built(Option<XFlatBuild<H>>),
     /// The appends, for the stripes pass.
-    Appends(XFlatAppends),
+    Appends(XAppendsStage),
 }
 
-// No NCBI counterpart: the values the build's first pass hands to its second (module header, item
-// SC2d); it changes no value NCBI computes.
-/// The parallel build after its appends pass (`x_flat_appends_on`), all owned, so that the stripes
-/// pass (`x_flat_stripes_on`) can run later, on another thread: the table's header and cuts, the
-/// first wave's appends and each of its stripes' hits. The words (`XWords`) are not kept: the stripes
-/// pass needs them only for the later waves' appends, and makes them again there.
-pub(crate) struct XFlatAppends {
+// No NCBI counterpart: the values the build's first pass hands to its second; it changes no value
+// NCBI computes.
+struct XAppendsStage {
     header: XHeader,
     largest_pv_shift: usize,
     chunks: Vec<XChunk>,
@@ -1802,10 +1639,7 @@ fn x_flat_appends_on<S: CompressedScores, H: XQueryOffset>(
     let backbone_size = header.backbone_size;
     let largest_pv_shift = x_largest_pv_shift(backbone_size);
     if largest_pv_shift > X_MAX_STRIPE_SHIFT {
-        // A backbone past 2^21 * 2^11 cells: the serial builder. It ignores `cuts.x_ahead` (the
-        // spare's vectors): a build ahead would allocate its table here, on the pool thread. This
-        // is unreachable for blastp-fast's compressed backbones (759,375 cells for word size 5,
-        // far below 2^32), and the table would have the same values.
+        // A backbone past 2^21 * 2^11 cells: the serial builder.
         return XFlatStage::Built(serial());
     }
     let Some(matrix) = scores.score_matrix(header.alphabet) else {
@@ -1834,13 +1668,8 @@ fn x_flat_appends_on<S: CompressedScores, H: XQueryOffset>(
     let chunks = x_chunks(word_size, locations, sizes);
     // LOSAT_X_BPSTRIPEFILL (module header).
     let fill = cuts.stripe_fill && matches!(cuts.passes, XPasses::OneLatch(_));
-    // Item SC9i of line NP: the waves (module header); one for a build ahead of its block, whose two
-    // passes run apart.
-    let wave_letters = if cuts.x_ahead {
-        header.alphabet
-    } else {
-        x_wave_letters(&header, cuts.wave_cells.unwrap_or(X_WAVE_CELLS))
-    };
+    // Item SC9i of line NP: the waves (module header).
+    let wave_letters = x_wave_letters(&header, cuts.wave_cells.unwrap_or(X_WAVE_CELLS));
     let waves = header.alphabet.div_ceil(wave_letters);
     // The stripes of a wave of `wave_letters` letters (the backbone with one wave): as many per wave
     // as the one-wave build has (wider ones, a share per wave, left the threads waiting at each
@@ -1885,7 +1714,7 @@ fn x_flat_appends_on<S: CompressedScores, H: XQueryOffset>(
         }
         return XFlatStage::Built(Some(XFlatBuild::TooLarge));
     };
-    XFlatStage::Appends(XFlatAppends {
+    XFlatStage::Appends(XAppendsStage {
         header,
         largest_pv_shift,
         chunks,
@@ -2039,14 +1868,13 @@ fn x_wave_appends(
 #[inline(always)]
 fn x_flat_stripes_on<S: CompressedScores, H: XQueryOffset>(
     scores: S,
-    appends: XFlatAppends,
+    appends: XAppendsStage,
     query: &[u8],
     spare: Option<&XFlatSpare<H>>,
     lent: Option<XFlatTableVectors<H>>,
-    x_ahead: bool,
     segments: Option<&XSegmentPool>,
 ) -> Option<XFlatBuild<H>> {
-    let XFlatAppends {
+    let XAppendsStage {
         header,
         largest_pv_shift,
         chunks,
@@ -2071,38 +1899,19 @@ fn x_flat_stripes_on<S: CompressedScores, H: XQueryOffset>(
     // below): with one wave (whose stripes are whole PV words from cell 0) the stripes set their PV
     // words; else the PV array is made from the starts below.
     let pv_in_stripes = largest_pv_shift == PV_ARRAY_BTS && waves == 1;
-    // LOSAT_X_BPLKPAHEAD: a build ahead of its block takes every vector of its table from the spare
-    // (its PV array's here) and allocates none; without their room it makes no table and leaves them
-    // in the spare (module header). The PV array has at most `(backbone_size >> PV_ARRAY_BTS) + 1`
-    // words at any PV shift. Such a build has one wave (`x_flat_appends_on`).
-    let mut x_ahead_pv = None;
-    if x_ahead {
-        assert_eq!(waves, 1, "a build ahead of its block has one wave");
-        let pv_words = (backbone_size >> PV_ARRAY_BTS) + 1;
-        x_ahead_pv =
-            spare.and_then(|spare| spare.x_room_for(backbone_size + 1, first_total, pv_words));
-        x_ahead_pv.as_ref()?;
-    }
-    // LOSAT_X_BXCLUTPOOL: the vectors BLASTX's pool lent (buffer reuse only, as the spare's).
-    let (lent_kept, mut lent_pv) = match lent {
-        Some(lent) => (Some((lent.starts, lent.hits)), lent.pv),
-        None => (None, Vec::new()),
-    };
+    // LOSAT_X_BXCLUTPOOL / LOSAT_X_BPLKPFLAT: the vectors BLASTX's pool lent or an earlier table's.
+    let (spare_starts, spare_hits, mut spare_pv) = lent
+        .map(|lent| (lent.starts, lent.hits, lent.pv))
+        .or_else(|| spare.map(XFlatSpare::take))
+        .unwrap_or_default();
     let mut pv = if pv_in_stripes {
-        match x_ahead_pv.take() {
-            Some(buffer) => x_zeroed_in(buffer, (backbone_size >> PV_ARRAY_BTS) + 1),
-            None => x_zeroed_on(
-                std::mem::take(&mut lent_pv),
-                (backbone_size >> PV_ARRAY_BTS) + 1,
-            ),
-        }
+        x_zeroed_on(
+            std::mem::take(&mut spare_pv),
+            (backbone_size >> PV_ARRAY_BTS) + 1,
+        )
     } else {
         Vec::new()
     };
-    // LOSAT_X_BPLKPFLAT: an earlier table's vectors when the spare holds them (module header).
-    let (spare_starts, spare_hits) = lent_kept
-        .or_else(|| spare.map(XFlatSpare::take))
-        .unwrap_or_default();
     let (mut starts, starts_reused) = x_reuse(spare_starts, backbone_size + 1);
     // The hits, written by the stripes in the vector's room past its length (each wave's slots once,
     // the length set after them): no slot is zeroed or read before its stripe writes it, and the
@@ -2317,11 +2126,7 @@ fn x_flat_stripes_on<S: CompressedScores, H: XQueryOffset>(
         pv_array_bts += ilog2(backbone_size / (8 * X_TARGET_PV_BYTES));
     }
     if !pv_in_stripes {
-        // LOSAT_X_BPLKPAHEAD: in the spare's buffer for a build ahead of its block (above).
-        pv = match x_ahead_pv.take() {
-            Some(buffer) => x_zeroed_in(buffer, (backbone_size >> pv_array_bts) + 1),
-            None => x_zeroed_on(lent_pv, (backbone_size >> pv_array_bts) + 1),
-        };
+        pv = x_zeroed_on(spare_pv, (backbone_size >> pv_array_bts) + 1);
         for (index, bounds) in starts.windows(2).enumerate() {
             if bounds[1] > bounds[0] {
                 compressed_pv_set(&mut pv, index, pv_array_bts);

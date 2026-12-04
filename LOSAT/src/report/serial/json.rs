@@ -26,6 +26,16 @@ pub struct JsonEncoder<'b> {
     /// The length of `out` before the document (`JsonThrow::at` and `JsonThrow::line` count from
     /// there).
     start: usize,
+    /// The bytes of the document that `drain_front` dropped from the front of `out` after
+    /// `start`, and their ends of line (`JsonThrow::at` and `JsonThrow::line` count them).
+    drained: usize,
+    drained_lines: u64,
+    /// The bytes that stand for the dropped ones where a throw rebuilds NCBI's object stack
+    /// (`written_stack`): the document's head kept by `keep_stack_head`, and the offset of the
+    /// document from which the bytes held follow it (the head's end, then each `drain_front`'s
+    /// place); `None` before `keep_stack_head`, the stack then rebuilt from the bytes held.
+    stack_head: Vec<u8>,
+    stack_from: Option<usize>,
     /// The document's type (`begin_document`), the root of NCBI's object stack, which its throw
     /// names (`JsonThrow`, `written_stack`).
     root: String,
@@ -192,6 +202,10 @@ impl<'b> JsonEncoder<'b> {
             array_element: false,
             error: None,
             start: out.len(),
+            drained: 0,
+            drained_lines: 0,
+            stack_head: Vec::new(),
+            stack_from: None,
             root: String::new(),
             thrown: None,
             out,
@@ -221,14 +235,78 @@ impl<'b> JsonEncoder<'b> {
     #[inline(never)]
     fn throw(&mut self, error: super::real::JsonDoubleError) {
         let held = &self.out[self.start..];
-        let stack = written_stack(&self.root, held, !self.array_element);
+        let stack = match self.stack_from {
+            Some(from) => {
+                let mut bytes = self.stack_head.clone();
+                bytes.extend_from_slice(&held[from - self.drained..]);
+                written_stack(&self.root, &bytes, !self.array_element)
+            }
+            None => written_stack(&self.root, held, !self.array_element),
+        };
         self.thrown = Some(Box::new(JsonThrow {
             error,
-            at: held.len(),
-            line: 1 + held.iter().filter(|&&byte| byte == b'\n').count() as u64,
+            at: self.drained + held.len(),
+            line: 1
+                + self.drained_lines
+                + held.iter().filter(|&&byte| byte == b'\n').count() as u64,
             trace: stack.stack_trace(),
             frames: stack.frame_names(false),
         }));
+    }
+
+    /// Keeps the bytes of the document so far as the head of NCBI's object stack for the bytes
+    /// that `drain_front` drops later: called before the first element of the list between whose
+    /// elements the document is drained (a report's `Hit`s), so that the head and the bytes held
+    /// from the last drain's place give the stack that the whole document gives (an element's end
+    /// of line, `,\n` or the first's `\n`, opens the same element frame, `ObjectStack::element`).
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "M-F3b S3 writes 15/16 reports in parts with it (step W, next slice)"
+        )
+    )]
+    pub fn keep_stack_head(&mut self) {
+        let held = &self.out[self.start..];
+        self.stack_head.clear();
+        self.stack_head.extend_from_slice(held);
+        self.stack_from = Some(self.drained + held.len());
+    }
+
+    /// Drops the first `count` bytes that the encoder holds of its document (`Encoder::held`),
+    /// which hold `lines` ends of line: a report of outfmt 15 written in parts while it is made
+    /// (`blast_xml2::framing::Xml2Document::report_part`) hands each part on and keeps the rest.
+    /// Called between two elements of the list that `keep_stack_head` stood before (after a
+    /// report's `Hit`), the place from which the bytes held continue the head's stack. The caller
+    /// counts the ends of line (`out_buffer::ObjectPieces`, which reads every byte it is fed), so
+    /// that no byte is read again here.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "M-F3b S3 writes 15/16 reports in parts with it (step W, next slice)"
+        )
+    )]
+    pub fn drain_front(&mut self, count: usize, lines: u64) {
+        let end = self.start + count;
+        debug_assert_eq!(
+            self.out[self.start..end]
+                .iter()
+                .filter(|&&byte| byte == b'\n')
+                .count() as u64,
+            lines,
+            "the ends of line of the bytes drained"
+        );
+        debug_assert!(
+            count == 0 || self.stack_from.is_some(),
+            "a drained document keeps its stack's head (keep_stack_head)"
+        );
+        if self.stack_from.is_some() {
+            self.stack_from = Some(self.drained + self.out.len() - self.start);
+        }
+        self.out.drain(self.start..end);
+        self.drained += count;
+        self.drained_lines += lines;
     }
 
     /// The length of the output written so far (`XmlEncoder::written`).

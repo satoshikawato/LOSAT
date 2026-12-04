@@ -2378,3 +2378,264 @@ fn the_json_streams_rebuilt_stack_holds_the_frames_open_at_the_value() {
         b"line 13: invalid double: infinite ( at Doc.lists.[].[].[].[].value)"
     );
 }
+
+/// A value that `hits_document` writes in the last HSP of a `Hit` in place of the usual ones.
+#[derive(Clone)]
+enum HitValue {
+    Qseq(Vec<u8>),
+    BitScore(f64),
+}
+
+/// The calls of a report-like document of `hits` `Hit`s (two HSPs each, titles up to 1,500
+/// bytes), with `special(hit)` in the last HSP of a `Hit`; `before_hits` before the first `Hit`'s
+/// element, `between` after each `Hit` (where a report written in parts drains its encoder).
+fn hits_document<E: Encoder>(
+    enc: &mut E,
+    hits: usize,
+    special: impl Fn(usize) -> Option<HitValue>,
+    before_hits: impl FnOnce(&mut E),
+    mut between: impl FnMut(&mut E),
+) {
+    enc.begin_document("BlastOutput2");
+    enc.begin_sequence("BlastOutput2");
+    enc.member("report", 0);
+    enc.begin_sequence("Report");
+    enc.member("program", 0);
+    enc.visible_str(b"blastp");
+    enc.end_member();
+    enc.member("hits", 1);
+    enc.begin_list(false);
+    before_hits(enc);
+    for hit in 0..hits {
+        enc.element();
+        enc.begin_sequence("Hit");
+        enc.member("num", 0);
+        enc.int(hit as i32 + 1);
+        enc.end_member();
+        enc.member("title", 1);
+        enc.visible_str(&vec![b'a' + (hit % 26) as u8; (hit * 397) % 1_500]);
+        enc.end_member();
+        enc.member("hsps", 2);
+        enc.begin_list(false);
+        for hsp in 0..2 {
+            let special = special(hit).filter(|_| hsp == 1);
+            enc.element();
+            enc.begin_sequence("Hsp");
+            enc.member("bit-score", 0);
+            match special {
+                Some(HitValue::BitScore(value)) => enc.real(value),
+                _ => enc.real(10.5 + hit as f64),
+            }
+            enc.end_member();
+            enc.member("qseq", 1);
+            match &special {
+                Some(HitValue::Qseq(value)) => enc.visible_str(value),
+                _ => enc.visible_str(b"MKV-LL"),
+            }
+            enc.end_member();
+            enc.end_sequence();
+        }
+        enc.end_list();
+        enc.end_member();
+        enc.end_sequence();
+        between(enc);
+    }
+    enc.end_list();
+    enc.end_member();
+    enc.end_sequence();
+    enc.end_member();
+    enc.end_sequence();
+    enc.end_document();
+}
+
+/// How many of the bytes an encoder holds a test drains after a `Hit` (all, half, none).
+type DrainPart<'p> = Option<&'p dyn Fn(usize) -> usize>;
+
+/// The bytes that a test drains of `held` into `handed` (`DrainPart`), with their ends of line as
+/// `out_buffer::ObjectPieces` counts them; none once the stream failed (a report written in parts
+/// ends at its throw).
+fn drain_part(
+    held: &[u8],
+    failed: bool,
+    part: DrainPart<'_>,
+    handed: &mut Vec<u8>,
+) -> Option<(usize, u64)> {
+    let part = part.filter(|_| !failed)?;
+    let count = part(held.len());
+    handed.extend_from_slice(&held[..count]);
+    let lines = held[..count].iter().filter(|&&byte| byte == b'\n').count() as u64;
+    Some((count, lines))
+}
+
+/// The ways `drain_part` drains: all the bytes held, half of them, none.
+fn drain_parts() -> [&'static dyn Fn(usize) -> usize; 3] {
+    [&|held| held, &|held| held / 2, &|_| 0]
+}
+
+#[test]
+fn an_xml_report_drained_between_its_hits_gives_the_offsets_lines_and_throw_of_one_held_whole() {
+    use crate::report::serial::xml::{XmlPost, XmlThrow};
+    // A control character in Hit 5 (a post with its line), bytes US-ASCII cannot write in Hit 9
+    // (the throw): drained after each Hit, whole or in part, the encoder gives what it gives
+    // holding the report whole, its offsets and lines from the report's start.
+    let special = |hit: usize| match hit {
+        5 => Some(HitValue::Qseq(b"MK\x01V".to_vec())),
+        9 => Some(HitValue::Qseq(b"MK\xffV".to_vec())),
+        _ => None,
+    };
+    let write = |part: DrainPart<'_>| -> (Vec<u8>, Vec<XmlPost>, Option<Box<XmlThrow>>) {
+        let mut out = b"before".to_vec();
+        let mut handed = Vec::new();
+        let mut enc = XmlEncoder::xml2_report(&mut out);
+        hits_document(
+            &mut enc,
+            14,
+            special,
+            |_| {},
+            |enc| {
+                if let Some((count, lines)) =
+                    drain_part(enc.held(), enc.error().is_some(), part, &mut handed)
+                {
+                    enc.drain_front(count, lines);
+                }
+            },
+        );
+        let (posts, thrown) = (enc.take_posts(), enc.take_thrown());
+        handed.extend_from_slice(&out[6..]);
+        (handed, posts, thrown)
+    };
+    let whole = write(None);
+    assert_eq!(whole.1.len(), 1, "one replaced control character");
+    assert!(whole.1[0].at > 4_096, "the post comes after a drained part");
+    assert!(whole
+        .2
+        .as_ref()
+        .is_some_and(|thrown| thrown.at > whole.1[0].at));
+    for part in drain_parts() {
+        assert_eq!(write(Some(part)), whole);
+    }
+}
+
+#[test]
+fn a_json_report_drained_between_its_hits_gives_the_throw_of_one_held_whole() {
+    // A NaN in Hit 8's second HSP: drained after each Hit, whole or in part, the throw's offset,
+    // line, stack trace and frames (rebuilt from the head kept before the first Hit and the bytes
+    // from the last drain on) are those of the report held whole, for a report of 15
+    // (`array_element`) and of a 13 side file (the wrapper object around the root).
+    use crate::report::serial::json::JsonThrow;
+    let special = |hit: usize| (hit == 8).then_some(HitValue::BitScore(f64::NAN));
+    for array_element in [true, false] {
+        let write = |part: DrainPart<'_>| -> (Vec<u8>, Option<Box<JsonThrow>>) {
+            let mut out = b"before".to_vec();
+            let mut handed = Vec::new();
+            let mut enc = if array_element {
+                JsonEncoder::array_element(&mut out)
+            } else {
+                JsonEncoder::new(&mut out)
+            };
+            let keep_head = |enc: &mut JsonEncoder<'_>| {
+                if part.is_some() {
+                    enc.keep_stack_head();
+                }
+            };
+            hits_document(&mut enc, 12, special, keep_head, |enc| {
+                if let Some((count, lines)) =
+                    drain_part(enc.held(), enc.error().is_some(), part, &mut handed)
+                {
+                    enc.drain_front(count, lines);
+                }
+            });
+            let thrown = enc.take_thrown();
+            handed.extend_from_slice(&out[6..]);
+            (handed, thrown)
+        };
+        let whole = write(None);
+        let thrown = whole.1.as_ref().expect("the stream threw");
+        assert!(thrown.at > 4_096 && thrown.line > 100, "{}", thrown.line);
+        assert_eq!(thrown.trace, "BlastOutput2.report.hits.E.hsps.E.bit-score");
+        for part in drain_parts() {
+            assert_eq!(write(Some(part)), whole, "array_element {array_element}");
+        }
+    }
+}
+
+#[test]
+fn a_report_framed_in_parts_gives_the_bytes_cuts_and_posts_of_the_report_framed_whole() {
+    // A report of 16 and one of 15 handed whole (`Xml2Document::report`) and handed in parts of
+    // three of its buffer's writes each (`begin_report`, `report_part`, `end_report`): the same
+    // output, the same insertions, region and flush, the same posts (one at the report's start,
+    // two in a part, one at its end).
+    use crate::report::blast_xml::writer::DocumentPost;
+    use crate::report::ostream::{report_pieces, Site};
+    for kind in [Xml2Kind::Single16, Xml2Kind::Single15] {
+        let mut report = Vec::new();
+        if kind == Xml2Kind::Single16 {
+            let mut enc = XmlEncoder::xml2_report(&mut report);
+            hits_document(&mut enc, 30, |_| None, |_| {}, |_| {});
+        } else {
+            let mut enc = JsonEncoder::array_element(&mut report);
+            hits_document(&mut enc, 30, |_| None, |_| {}, |_| {});
+        }
+        let third = report.len() / 3;
+        let posts: Vec<DocumentPost> = [0, third, third, report.len()]
+            .into_iter()
+            .enumerate()
+            .map(|(n, at)| DocumentPost {
+                at,
+                text: format!("post {n}\n").into_bytes(),
+                cerr: false,
+            })
+            .collect();
+        let mut doc = Xml2Document::new(kind, false);
+        let mut whole = Vec::new();
+        doc.start(&mut whole);
+        doc.report(&mut Vec::new(), &mut whole, |_, made| {
+            made.extend_from_slice(&report);
+            Ok(framing::MadeReport {
+                posts: posts.clone(),
+                ends_run: None,
+            })
+        })
+        .unwrap();
+        let whole_posts = doc.take_posts();
+        let site = Site::Xml2Report {
+            json: kind == Xml2Kind::Single15,
+        };
+        let pieces: Vec<usize> = report_pieces(site, &report)
+            .iter()
+            .map(|piece| piece.size)
+            .collect();
+        assert!(pieces.len() > 9, "{kind:?}: {} pieces", pieces.len());
+        let mut doc = Xml2Document::new(kind, false);
+        let mut out = Vec::new();
+        doc.start(&mut out);
+        assert_eq!(doc.begin_report(&out), site);
+        let (mut from, mut next_post) = (0, 0);
+        let groups: Vec<&[usize]> = pieces.chunks(3).collect();
+        for (n, group) in groups.iter().enumerate() {
+            let to = from + group.iter().sum::<usize>();
+            let mut here = Vec::new();
+            while let Some(post) = posts.get(next_post).filter(|post| post.at <= to) {
+                here.push(DocumentPost {
+                    at: post.at - from,
+                    ..post.clone()
+                });
+                next_post += 1;
+            }
+            let last = n + 1 == groups.len();
+            doc.report_part(
+                &report[from..to],
+                group.iter().copied(),
+                here,
+                last,
+                &mut out,
+            );
+            from = to;
+        }
+        doc.end_report(&out);
+        let parts_posts = doc.take_posts();
+        assert_eq!(out, whole, "{kind:?}");
+        assert_eq!(parts_posts.posts, whole_posts.posts, "{kind:?}");
+        assert_eq!(parts_posts.cuts, whole_posts.cuts, "{kind:?}");
+    }
+}

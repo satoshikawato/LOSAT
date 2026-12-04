@@ -107,6 +107,11 @@ pub struct XmlEncoder<'b, const OBJECT: bool = false> {
     root_attributes: bool,
     /// Where this document starts in `out` (what `flush_to` hands over starts here).
     start: usize,
+    /// Outside the object mode: the bytes of the document that `drain_front` dropped from the
+    /// front of `out`, and their ends of line. Every offset that the encoder gives
+    /// (`XmlPost::at`, `XmlThrow::at`) and the line of a post count from the document's start.
+    drained: usize,
+    drained_lines: u64,
     /// The object mode: for each open `begin_sequence` / `variant`, how many tags it opened
     /// (an anonymous type opens none or only the variant's).
     opened: Vec<u8>,
@@ -125,7 +130,8 @@ pub struct XmlEncoder<'b, const OBJECT: bool = false> {
     /// The control characters that `visible_str_replacing` replaced (`replace`), in the object
     /// mode (`encoder::Traced` adds their stack trace).
     replaced: Vec<Replaced>,
-    /// `replace`'s count of the ends of line: those before `lines_to` in `out`.
+    /// `replace`'s count of the ends of line: those of the document before `lines_to` in `out`
+    /// (the drained ones too, `drain_front`).
     lines_to: usize,
     lines: u64,
     /// The standard-XML mode: a bit for each depth of `marks` whose tag is a CHOICE's type tag
@@ -284,6 +290,38 @@ impl<'b> XmlEncoder<'b, false> {
     pub fn written(&self) -> usize {
         self.out.len()
     }
+
+    /// Drops the first `count` bytes that the encoder holds of its document (`Encoder::held`),
+    /// which hold `lines` ends of line: a report of outfmt 16 written in parts while it is made
+    /// (`blast_xml2::framing::Xml2Document::report_part`) hands each part on and keeps the rest.
+    /// The offsets and the lines that the encoder gives later count the dropped bytes
+    /// (`drained`); the caller counts their ends of line (`out_buffer::ObjectPieces`, which
+    /// reads every byte it is fed: the stream writes a string's end of line as `&#xa;`, so each
+    /// one is markup), so that no byte is read again here.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "M-F3b S3 writes 15/16 reports in parts with it (step W, next slice)"
+        )
+    )]
+    pub fn drain_front(&mut self, count: usize, lines: u64) {
+        let end = self.start + count;
+        debug_assert_eq!(
+            count_byte(&self.out[self.start..end], b'\n') as u64,
+            lines,
+            "the ends of line of the bytes drained"
+        );
+        self.out.drain(self.start..end);
+        self.drained += count;
+        self.drained_lines += lines;
+        if self.lines_to >= end {
+            // `lines` counted the document up to `lines_to`, which moves with the bytes held.
+            self.lines_to -= count;
+        } else {
+            (self.lines_to, self.lines) = (self.start, self.drained_lines);
+        }
+    }
 }
 
 impl<'b> XmlEncoder<'b, true> {
@@ -307,6 +345,8 @@ impl<'b, const OBJECT: bool> XmlEncoder<'b, OBJECT> {
         let start = out.len();
         Self {
             start,
+            drained: 0,
+            drained_lines: 0,
             out,
             piece,
             module,
@@ -427,7 +467,7 @@ impl<'b, const OBJECT: bool> XmlEncoder<'b, OBJECT> {
         if self.thrown.is_none() {
             self.thrown = Some(Box::new(XmlThrow {
                 error,
-                at: self.out.len() - self.start,
+                at: self.drained + self.out.len() - self.start,
                 frames: self.frames(),
             }));
         }
@@ -492,7 +532,7 @@ impl<'b, const OBJECT: bool> XmlEncoder<'b, OBJECT> {
             return;
         }
         self.count_lines();
-        let at = self.out.len() - self.start;
+        let at = self.drained + self.out.len() - self.start;
         if !OBJECT {
             let erased = u64::from(self.piece == Piece::Fragment);
             self.posts.push(XmlPost {
@@ -756,7 +796,7 @@ impl<'b, const OBJECT: bool> XmlEncoder<'b, OBJECT> {
     fn count_lines(&mut self) {
         if self.lines_to < self.start {
             self.lines_to = self.start;
-            self.lines = 0;
+            self.lines = self.drained_lines;
         }
         self.lines_to = self.lines_to.min(self.out.len());
         self.lines += count_byte(&self.out[self.lines_to..], b'\n') as u64;

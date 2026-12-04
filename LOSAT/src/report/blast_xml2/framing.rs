@@ -724,54 +724,100 @@ impl<F: SideFiles> Xml2Document<F> {
     /// exception ends the run after the report's posts (`DocumentPosts::ends_run`, handed back by
     /// the writer of the posts; the master file stays empty: `epilog` writes no end).
     fn write(&mut self, report: &[u8], made: MadeReport, out: &mut Vec<u8>) -> Result<()> {
-        self.written += 1;
-        let at = if self.kind.is_files() { 0 } else { 1 };
-        let base = out.len();
         let MadeReport { posts, ends_run } = made;
+        if !self.kind.is_files() {
+            debug_assert!(ends_run.is_none(), "16 and 15 catch their exceptions");
+            // The report written whole: its one part, the last.
+            let site = self.begin_report(out);
+            let pieces = crate::report::ostream::report_pieces(site, report);
+            self.report_part(
+                report,
+                pieces.iter().map(|piece| piece.size),
+                posts,
+                true,
+                out,
+            );
+            self.end_report(out);
+            return Ok(());
+        }
+        self.written += 1;
+        // A side file's posts only keep their order: at the output's place before them.
+        let base = out.len();
+        self.posts.posts.extend(
+            posts
+                .into_iter()
+                .map(|post| DocumentPost { at: base, ..post }),
+        );
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:775-777
+        // The subjects' loads (`s_FillBlastOutput`) and the posts come before the exception.
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:770-774
+        // A side file's write that fails is a `CArgException`, caught by the application
+        // (blast_app_util.hpp:177-180): "Command line argument error: " and the message, exit
+        // status 1. The side files written before stay, and the master file stays empty (no
+        // epilog).
+        self.files.write_file(self.written, report)?;
+        if let Some(exception) = ends_run {
+            self.posts.ends_run = Some(exception);
+        }
+        Ok(())
+    }
+
+    /// The start of a report of outfmt 16 or 15 on the output stream (`write`, or a report
+    /// written in parts while it is made): the report is counted as written, and it is one
+    /// object of NCBI's stream inside the report function's `try` (`ostream::Site::Xml2Report`,
+    /// the site returned), then `Close`'s flush (`end_report`); what follows is outside.
+    pub(crate) fn begin_report(&mut self, out: &[u8]) -> crate::report::ostream::Site {
+        use crate::report::ostream::{Cut, Site};
+        debug_assert!(!self.kind.is_files(), "a side file is written whole");
+        self.written += 1;
+        let site = Site::Xml2Report {
+            json: self.kind == Xml2Kind::Single15,
+        };
+        self.posts.cuts.push(out.len(), Cut::Site(site));
+        site
+    }
+
+    /// A part of the report that `begin_report` started: its `bytes`, made of NCBI's writes of
+    /// its object stream's buffer whose sizes are `pieces` (`out_buffer::ObjectPieces`, in
+    /// order, as many bytes as `bytes`), each one insertion into the report's stream, whose
+    /// buffer writes as NCBI's does (the `-out` file's writes each piece of 1,024 bytes or more
+    /// with what it holds), and what NCBI posts there (`posts`, at offsets of `bytes`). The
+    /// report's `last` part ends with the report's last piece, whose end is the report's
+    /// (`end_report`'s flush) and no insertion's. A report written whole is one last part.
+    pub(crate) fn report_part(
+        &mut self,
+        bytes: &[u8],
+        pieces: impl IntoIterator<Item = usize>,
+        posts: Vec<DocumentPost>,
+        last: bool,
+        out: &mut Vec<u8>,
+    ) {
+        use crate::report::ostream::Cut;
+        let base = out.len();
         self.posts
             .posts
             .extend(posts.into_iter().map(|post| DocumentPost {
-                at: base + at * post.at,
+                at: base + post.at,
                 ..post
             }));
-        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:775-777
-        // The subjects' loads (`s_FillBlastOutput`) and the posts come before the exception.
-        if let Some(exception) = ends_run {
-            self.files.write_file(self.written, report)?;
-            self.posts.ends_run = Some(exception);
-            return Ok(());
-        }
-        match self.kind {
-            Xml2Kind::Single16 | Xml2Kind::Single15 => {
-                // The report is one object of NCBI's stream inside the report function's `try`
-                // (`ostream::Site::Xml2Report`), then `Close`'s flush; what follows is outside.
-                // Each write of its object stream's buffer (`ostream::report_pieces`) is one
-                // insertion into the report's stream, whose buffer writes as NCBI's does (the
-                // `-out` file's writes each piece of 1,024 bytes or more with what it holds).
-                use crate::report::ostream::{report_pieces, Cut, Site};
-                let json = self.kind == Xml2Kind::Single15;
-                let site = Site::Xml2Report { json };
-                self.posts.cuts.push(base, Cut::Site(site));
-                let mut end = base;
-                for piece in report_pieces(site, report) {
-                    end += piece.size;
-                    if end < base + report.len() {
-                        self.posts.cuts.push(end, Cut::Insertion);
-                    }
-                }
-                out.extend_from_slice(report);
-                self.posts.cuts.push(out.len(), Cut::Flush);
-                self.posts.cuts.push(out.len(), Cut::Site(Site::Report));
-            }
-            Xml2Kind::Files14 | Xml2Kind::Files13 => {
-                // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:770-774
-                // The `CArgException` is caught by the application (blast_app_util.hpp:177-180):
-                // "Command line argument error: " and the message, exit status 1. The side files
-                // written before stay, and the master file stays empty (no epilog).
-                self.files.write_file(self.written, report)?;
+        let end_of_part = base + bytes.len();
+        let mut end = base;
+        for size in pieces {
+            end += size;
+            if !last || end < end_of_part {
+                self.posts.cuts.push(end, Cut::Insertion);
             }
         }
-        Ok(())
+        debug_assert_eq!(end, end_of_part, "the pieces are the part's bytes");
+        out.extend_from_slice(bytes);
+    }
+
+    /// The end of the report that `begin_report` started, after its last part (`report_part`):
+    /// `Close`'s flush, then the bytes outside the report function's `try`.
+    pub(crate) fn end_report(&mut self, out: &[u8]) {
+        use crate::report::ostream::{Cut, Site};
+        self.posts.cuts.push(out.len(), Cut::Flush);
+        self.posts.cuts.push(out.len(), Cut::Site(Site::Report));
     }
 
     /// `PrintEpilog` (blast_format.cpp:2203-2230): the held report of a `-subject` run, then

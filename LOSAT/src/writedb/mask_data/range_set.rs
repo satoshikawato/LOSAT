@@ -86,40 +86,40 @@ pub(crate) fn ranges_are_empty(ranges: &[MaskedRanges]) -> bool {
 /// NCBI's `CRange<TSeqPos>`: `from` and the open end `to_open`, in `TSeqPos` (unsigned 32-bit,
 /// wrapping) arithmetic. `GetTo()` is `to_open - 1`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Range {
-    from: u32,
-    to_open: u32,
+pub(crate) struct Range {
+    pub(crate) from: u32,
+    pub(crate) to_open: u32,
 }
 
 impl Range {
     /// `TRange::GetEmpty()`.
-    const EMPTY: Range = Range {
+    pub(crate) const EMPTY: Range = Range {
         from: u32::MAX,
         to_open: u32::MAX,
     };
     /// `TRange::GetWhole()`.
-    const WHOLE: Range = Range {
+    pub(crate) const WHOLE: Range = Range {
         from: 0,
         to_open: u32::MAX,
     };
 
     /// `Set(from, to)`, as `CSeq_loc_CI` makes the range of an interval or a point.
-    fn new(from: u32, to: u32) -> Self {
+    pub(crate) fn new(from: u32, to: u32) -> Self {
         Range {
             from,
             to_open: to.wrapping_add(1),
         }
     }
 
-    fn to(self) -> u32 {
+    pub(crate) fn to(self) -> u32 {
         self.to_open.wrapping_sub(1)
     }
 
-    fn is_empty(self) -> bool {
+    pub(crate) fn is_empty(self) -> bool {
         self.to_open <= self.from
     }
 
-    fn is_whole(self) -> bool {
+    pub(crate) fn is_whole(self) -> bool {
         self == Self::WHOLE
     }
 
@@ -136,6 +136,33 @@ impl Range {
                 self.to_open = self.to_open.max(other.to_open);
             }
         }
+    }
+}
+
+/// How `x_MergeRanges` merged `rg2` into `rg1` (`Seq_loc.cpp:4334-4389`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RangeMergeKind {
+    /// `rg2` is contained in `rg1`.
+    ContainedInFirst,
+    /// `rg1` is contained in `rg2` (`rg1` becomes `rg2`).
+    ContainedInSecond,
+    /// `rg1` and `rg2` overlap (`rg1 += rg2`).
+    Overlapping,
+    /// `rg2` abuts `rg1` on its upper end (`!reverse`, `CopyTo`).
+    AbuttingTo,
+    /// `rg2` abuts `rg1` on its lower end (`reverse`, `CopyFrom`).
+    AbuttingFrom,
+}
+
+/// `x_MergeAndSort` default-strand accumulation for one orientation group.
+///
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:4662-4683
+pub(crate) fn combine_default_strand(default: &mut i32, strand: i32) {
+    let rev = matches!(strand, 2 | 4);
+    if *default == 0 {
+        *default = strand;
+    } else if *default != strand {
+        *default = if rev { 2 } else { 1 };
     }
 }
 
@@ -165,34 +192,117 @@ fn range_less(rg1: &Range, rg2: &Range, reverse: bool) -> bool {
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:4333-4389
-// `fMerge_All` sets all three merge bits; the strand of both ranges of a comparison is the default
-// strand of their group, whose reverse-ness is `reverse`. Fuzz is not kept (only the positions
-// reach the database).
-fn merge_ranges(rg1: &mut Range, rg2: Range, reverse: bool) -> bool {
+#[inline(always)]
+fn merge_ranges<const MERGE_ABUTTING: bool, const TRACK_KIND: bool>(
+    rg1: &mut Range,
+    rg2: Range,
+    reverse: bool,
+) -> Option<RangeMergeKind> {
+    let hit = |kind: RangeMergeKind| {
+        if TRACK_KIND {
+            Some(kind)
+        } else {
+            Some(RangeMergeKind::ContainedInFirst)
+        }
+    };
     // Contained.
     if rg1.from <= rg2.from && rg1.to() >= rg2.to() {
-        return true;
+        return hit(RangeMergeKind::ContainedInFirst);
     }
     if rg1.from >= rg2.from && rg1.to() <= rg2.to() {
         *rg1 = rg2;
-        return true;
+        return hit(RangeMergeKind::ContainedInSecond);
     }
     // Overlapping: `rg1 += rg2` (`CombineWith`).
     if rg1.intersecting(rg2) {
         rg1.combine(rg2);
-        return true;
+        return hit(RangeMergeKind::Overlapping);
     }
     // Abutting: `CopyTo` sets `to_open` to one more than `rg2.GetTo()`, `CopyFrom` sets `from`.
-    if !reverse {
-        if rg1.to_open == rg2.from {
-            rg1.to_open = rg2.to_open;
-            return true;
+    if MERGE_ABUTTING {
+        if !reverse {
+            if rg1.to_open == rg2.from {
+                rg1.to_open = rg2.to_open;
+                return hit(RangeMergeKind::AbuttingTo);
+            }
+        } else if rg1.from == rg2.to_open {
+            rg1.from = rg2.from;
+            return hit(RangeMergeKind::AbuttingFrom);
         }
-    } else if rg1.from == rg2.to_open {
-        rg1.from = rg2.from;
-        return true;
     }
-    false
+    None
+}
+
+/// `x_RangesToSeq_loc` merge pass over already-sorted `(Range, T)` items for one
+/// `(id, orientation)` group: initializes `last_rg = Range::EMPTY` and passes every item
+/// (including the first) through `merge_ranges`.
+///
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:4573-4593
+#[inline(always)]
+fn merge_sorted_ranges<T: Clone + Default, const MERGE_ABUTTING: bool, const TRACK_KIND: bool>(
+    items: impl IntoIterator<Item = (Range, T)>,
+    reverse: bool,
+    mut on_merge: impl FnMut(&mut T, Range, &T, Range, RangeMergeKind),
+    mut push: impl FnMut(Range, T),
+) {
+    let mut last_rg = Range::EMPTY;
+    let mut last_data = T::default();
+    let mut have_range = false;
+    for (rg, data) in items {
+        if TRACK_KIND {
+            let old_rg = last_rg;
+            if let Some(kind) = merge_ranges::<MERGE_ABUTTING, true>(&mut last_rg, rg, reverse) {
+                on_merge(&mut last_data, old_rg, &data, rg, kind);
+                have_range = true;
+                continue;
+            }
+        } else if merge_ranges::<MERGE_ABUTTING, false>(&mut last_rg, rg, reverse).is_some() {
+            have_range = true;
+            continue;
+        }
+        if have_range {
+            push(last_rg, last_data);
+        }
+        last_rg = rg;
+        last_data = data;
+        have_range = true;
+    }
+    if have_range {
+        push(last_rg, last_data);
+    }
+}
+
+/// `x_RangesToSeq_loc` sort-and-merge pass for one `(id, orientation)` group.
+///
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:4283-4389,4564-4593
+pub(crate) fn merge_and_sort_ranges<T: Clone + Default>(
+    items: &[(Range, T)],
+    reverse: bool,
+    merge_abutting: bool,
+    on_merge: impl FnMut(&mut T, Range, &T, Range, RangeMergeKind),
+) -> Vec<(Range, T)> {
+    let mut order: Vec<usize> = (0..items.len()).collect();
+    if reverse {
+        sort_as_observed(&mut order, &mut |&a, &b| {
+            range_less(&items[a].0, &items[b].0, true)
+        });
+    } else {
+        sort_as_observed(&mut order, &mut |&a, &b| {
+            range_less(&items[a].0, &items[b].0, false)
+        });
+    }
+    let mut out = Vec::with_capacity(order.len());
+    let sorted = order.into_iter().map(|i| items[i].clone());
+    if merge_abutting {
+        merge_sorted_ranges::<T, true, true>(sorted, reverse, on_merge, |rg, data| {
+            out.push((rg, data));
+        });
+    } else {
+        merge_sorted_ranges::<T, false, true>(sorted, reverse, on_merge, |rg, data| {
+            out.push((rg, data));
+        });
+    }
+    out
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:4565-4572
@@ -617,7 +727,11 @@ fn add_locs(tree: &mut GiimTree, l1: &Loc, l2: &Loc) -> Loc {
             if ranges.is_empty() {
                 continue;
             }
-            let mut pushed = Vec::new();
+            let mut pushed = Vec::with_capacity(if group.handle == GroupHandle::Null {
+                1
+            } else {
+                ranges.len()
+            });
             if group.handle == GroupHandle::Null {
                 // "All NULLs merged".
                 pushed.push(Part {
@@ -628,43 +742,32 @@ fn add_locs(tree: &mut GiimTree, l1: &Loc, l2: &Loc) -> Loc {
             } else {
                 sort_ranges(ranges, reverse);
                 let id = id_index[index];
-                let mut push = |rg: Range| {
-                    pushed.push(if rg.is_whole() {
-                        Part {
-                            id,
-                            range: Some(Range::WHOLE),
-                            reverse: false,
-                        }
-                    } else if rg.is_empty() {
-                        Part {
-                            id,
-                            range: None,
-                            reverse: false,
-                        }
-                    } else {
-                        Part {
-                            id,
-                            range: Some(rg),
-                            reverse,
-                        }
-                    });
-                };
-                let mut last = Range::EMPTY;
-                let mut have_range = false;
-                for &rg in ranges.iter() {
-                    if merge_ranges(&mut last, rg, reverse) {
-                        have_range = true;
-                        continue;
-                    }
-                    if have_range {
-                        push(last);
-                    }
-                    last = rg;
-                    have_range = true;
-                }
-                if have_range {
-                    push(last);
-                }
+                merge_sorted_ranges::<(), true, false>(
+                    ranges.iter().map(|&rg| (rg, ())),
+                    reverse,
+                    |_, _, _, _, _| {},
+                    |rg, ()| {
+                        pushed.push(if rg.is_whole() {
+                            Part {
+                                id,
+                                range: Some(Range::WHOLE),
+                                reverse: false,
+                            }
+                        } else if rg.is_empty() {
+                            Part {
+                                id,
+                                range: None,
+                                reverse: false,
+                            }
+                        } else {
+                            Part {
+                                id,
+                                range: Some(rg),
+                                reverse,
+                            }
+                        });
+                    },
+                );
             }
             written.push((index, pushed));
         }

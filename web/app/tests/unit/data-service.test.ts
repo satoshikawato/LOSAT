@@ -462,8 +462,8 @@ describe('DataService runs and storage status', () => {
     const port = await data.openRun('run-1');
     // Raw messages, as an engine that does not filter empty chunks would send them.
     const chunks = [new Uint8Array(0), encoder.encode('{"index":0}\n\n{"inde'), encoder.encode('x":1}\n  \n{"index":2}')];
-    for (const bytes of chunks) port.postMessage({ type: 'chunk', stream: 1, bytes });
-    port.postMessage({ type: 'end', chunks: chunks.length, bytes: chunks.reduce((sum, c) => sum + c.length, 0) });
+    for (const bytes of chunks) port.postMessage({ type: 'chunk', stream: 1, bytes }, []);
+    port.postMessage({ type: 'end', chunks: chunks.length, bytes: chunks.reduce((sum, c) => sum + c.length, 0) }, []);
     expect((await data.commitRun('run-1')).hitCount).toBe(3);
     expect((await data.readHits('run-1')).map((hit) => hit.index)).toEqual([0, 1, 2]);
   });

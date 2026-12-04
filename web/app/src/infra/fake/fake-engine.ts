@@ -24,6 +24,7 @@ import {
   type EngineRunRequest,
   type HspRecord,
   type ProgramDescription,
+  type RunOutputSink,
   type RuntimeInfo,
   type StartResult,
   type ToolEngine,
@@ -443,7 +444,7 @@ export class FakeEngine implements EngineGateway, ToolEngine {
     return { ok: true, dataLoaders: true, parseDeflines: false };
   }
 
-  async run(request: EngineRunRequest, output: MessagePort, onPhase: (phase: EnginePhase) => void): Promise<RuntimeInfo> {
+  async run(request: EngineRunRequest, output: RunOutputSink, onPhase: (phase: EnginePhase) => void): Promise<RuntimeInfo> {
     const { runId } = request;
     let readRecords: RuntimeInfo['readRecords'];
     for (const phase of ['preparing', 'running', 'finalizing'] as const) {

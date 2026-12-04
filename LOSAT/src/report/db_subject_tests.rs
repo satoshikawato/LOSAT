@@ -7653,31 +7653,53 @@ fn reports_without_a_prefetch_refuse_records_with_hits_that_find_each_other_weak
     assert!(off(&[Some(&unversioned), None, Some(&versioned)], &[0, 1]).is_ok());
 }
 
-// Line DBID item S7 (review 1 B1, probe `blastdb-ids-20261021/R/ad68/s7wkrv1/work/blk/`,
-// xye_b1pf): NCBI 2.17.0's prefetch counts the Seq-aligns of one query batch and its scope forgets
-// the records a batch read before the next, so where the reports read the records one by one, a
-// family is refused only where one batch has hits of two of its records; the archive refuses the
-// family whatever the batches.
+// Line DBID item S7 (review 1 B1; probes `blastdb-ids-20261021/R/ad68/s7wkrv1/work/blk/` xye_b1pf
+// and `R/ad63/s7wk/i8/probe/` p_b1pf0, p_A, p_B): NCBI 2.17.0's prefetch counts the Seq-aligns of
+// one query batch, and a batch whose prefetch runs reads each record by its own id; its scope keeps
+// the records that the run's earlier batches loaded, so a batch whose reports read the records one
+// by one is refused where one of its records with hits finds another of them, or one with hits in
+// an earlier batch, weakly. The archive refuses the family whatever the batches.
 #[test]
-fn reports_without_a_prefetch_refuse_a_weak_family_per_query_batch() {
+fn reports_without_a_prefetch_refuse_a_weak_family_against_the_runs_earlier_batches() {
     let emb_y = believed(vec![name_alone(ParsedSeqId::Embl, "LOCUSY")]);
     let gb_y = believed(vec![name_alone(ParsedSeqId::Genbank, "LOCUSY")]);
     let records = [Some(&emb_y), None, Some(&gb_y)];
-    let off = |batches: Vec<Vec<usize>>| {
-        refuse_weak_batches(&records, RecordLookups::PrefetchOff, batches, "blastp")
+    let refuse = |earlier: &RecordHits, batches: Vec<(bool, Vec<usize>)>| {
+        refuse_weak_batches(
+            &records,
+            RecordLookups::PrefetchOff,
+            earlier,
+            batches,
+            "blastp",
+        )
     };
-    assert!(off(vec![vec![0, 0], vec![2]]).is_ok());
-    assert!(off(vec![vec![2], vec![1], vec![0]]).is_ok());
-    assert!(off(vec![]).is_ok());
-    let error = off(vec![vec![0], vec![2, 0, 2]]).unwrap_err().to_string();
+    let none = RecordHits::default();
+    // Each batch prefetches (xye_b1pf), or the one that reads one by one comes first (p_B).
+    assert!(refuse(&none, vec![(false, vec![0, 0]), (false, vec![2])]).is_ok());
+    assert!(refuse(&none, vec![(true, vec![0]), (false, vec![2])]).is_ok());
+    assert!(refuse(&none, vec![(true, vec![2]), (true, vec![1])]).is_ok());
+    assert!(refuse(&none, vec![]).is_ok());
+    // A later batch reads one by one (p_b1pf0, p_A), or one batch has both.
+    let error = refuse(&none, vec![(false, vec![0]), (true, vec![2])])
+        .unwrap_err()
+        .to_string();
     assert!(
         error.contains("emb||LOCUSY") && error.contains("gb||LOCUSY"),
         "{error}"
     );
-    assert!(off(vec![vec![1], vec![2, 1, 0]]).is_err());
-    let archive = |batches: Vec<Vec<usize>>| {
-        refuse_weak_batches(&records, RecordLookups::Archive, batches, "blastp")
+    assert!(refuse(&none, vec![(true, vec![2]), (true, vec![0])]).is_err());
+    assert!(refuse(&none, vec![(true, vec![1, 2, 0])]).is_err());
+    assert!(refuse(&none, vec![(false, vec![1, 2, 0])]).is_ok());
+    // The records of an earlier call of the run.
+    let mut earlier = RecordHits::default();
+    earlier.add([2, 2]);
+    assert!(refuse(&earlier, vec![(true, vec![0])]).is_err());
+    assert!(refuse(&earlier, vec![(false, vec![0])]).is_ok());
+    assert!(refuse(&earlier, vec![(true, vec![2, 1])]).is_ok());
+    let archive = |batches: Vec<(bool, Vec<usize>)>| {
+        refuse_weak_batches(&records, RecordLookups::Archive, &none, batches, "blastp")
     };
     assert!(archive(vec![]).is_err());
-    assert!(archive(vec![vec![0], vec![2]]).is_err());
+    assert!(records_find_each_other(&records));
+    assert!(!records_find_each_other(&[Some(&emb_y), None]));
 }

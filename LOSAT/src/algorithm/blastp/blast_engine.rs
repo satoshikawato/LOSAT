@@ -8069,6 +8069,14 @@ fn x_query_block_plan(
             if pairwise && check_shown_subject_titles(0..subjects.len(), subjects).is_err() {
                 return None;
             }
+            // Two `-subject` records that NCBI's scope takes for one (line DBID item S7): the
+            // refusal of the reports that read the records one by one holds the records of the
+            // run's earlier batches (`db_subject::refuse_weak_batches`), which a block's call
+            // would not see.
+            let believed: Vec<_> = subjects.iter().map(FastaRecord::believed).collect();
+            if crate::report::db_subject::records_find_each_other(&believed) {
+                return None;
+            }
         }
         // A database without sequences fails in the first batch (`run_call`). A setup count that
         // LOSAT refuses (`call_setup::setup_count_refused`, with the setup count of a search
@@ -12056,9 +12064,10 @@ fn prefetch_call<'a>(
     // scope takes for one where it looks them up one by one (`db_subject::refuse_weak_batches`),
     // each such format's (`FormatRefusal`): of each query batch whose prefetch is off, by the
     // call's one answer (`batch_prefetch`, which counts the batch's Seq-aligns as `report_values`
-    // does: psiblast's before the cut), of the records with hits in that batch. A refusal comes
-    // before any byte of the call: with the block search (`x_query_block_plan`), whose blocks
-    // are whole batches, before the first byte of the block's first batch.
+    // does: psiblast's before the cut), of the records with hits in that batch, against those of
+    // the call's earlier batches. A refusal comes before any byte of the call, the whole run's:
+    // the block search, whose calls would not see the records of the earlier blocks, does not run
+    // with such records (`x_query_block_plan`, `db_subject::records_find_each_other`).
     if !records_parsed.is_empty() {
         let believed: Vec<_> = subject_records
             .iter()
@@ -12087,9 +12096,13 @@ fn prefetch_call<'a>(
                     .check(crate::report::db_subject::refuse_weak_batches(
                         &believed,
                         lookups,
-                        batch_prefetch
-                            .one_by_one_batches()
-                            .map(|batch| database::ListedTitles::reported_ranks(&hit_lists[batch])),
+                        &crate::report::db_subject::RecordHits::default(),
+                        batch_prefetch.report_batches().map(|(batch, one_by_one)| {
+                            (
+                                one_by_one,
+                                database::ListedTitles::reported_ranks(&hit_lists[batch]),
+                            )
+                        }),
                         args.app.name(),
                     ))?;
             }

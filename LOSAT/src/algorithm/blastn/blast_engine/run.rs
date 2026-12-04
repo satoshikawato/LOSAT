@@ -10497,8 +10497,9 @@ fn write_reports_untimed(
     // scope takes for one where it looks them up one by one (`db_subject::refuse_weak_batches`),
     // each such format's (`FormatRefusal`): of each query batch of this call whose prefetch is
     // off (`database::batches_prefetch`, the batches `results.batches`), of the records with hits
-    // in that batch. A stream's batch is refused before its reports, after those of the batches
-    // before (`x_rpt_stream`), as the stream's other refusals.
+    // in that batch, against those of the run's earlier batches (a stream's earlier calls',
+    // `Written::record_hits`). A stream's batch is refused before its reports, after those of the
+    // batches before (`x_rpt_stream`), as the stream's other refusals.
     if !records_parsed.is_empty() {
         let believed: Vec<_> = subject_letters
             .records()
@@ -10520,6 +10521,8 @@ fn write_reports_untimed(
                     .flat_map(|hsp_list| hsp_list.hsps.iter().map(|hsp| hsp.s_idx as usize))
             })
         };
+        let mut own_hits = crate::report::db_subject::RecordHits::default();
+        let earlier = written.record_hits.take().unwrap_or(&mut own_hits);
         for (format, output_format) in outputs.formats.iter_mut().zip(output_formats) {
             if output_format.is_pairwise() {
                 format
@@ -10540,11 +10543,15 @@ fn write_reports_untimed(
                     .check(crate::report::db_subject::refuse_weak_batches(
                         &believed,
                         lookups,
-                        prefetch.one_by_one_batches().map(batch_records),
+                        earlier,
+                        prefetch
+                            .report_batches()
+                            .map(|(batch, one_by_one)| (one_by_one, batch_records(batch))),
                         args.app().name(),
                     ))?;
             }
         }
+        earlier.add(batch_records(0..hit_lists.len()));
     }
     // The texts of the reads, made before the hit lists named the subjects by rank
     // (`database::reported_subjects`), by rank as the writers name them.

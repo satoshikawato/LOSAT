@@ -3466,19 +3466,20 @@ impl BatchPrefetch {
         !self.prefetches(query) || self.prefetch_fails(query)
     }
 
-    /// The queries of each query batch of the call whose reports load the subjects one by one
-    /// ([`BatchPrefetch::loads_one_by_one`]), numbered from 0 as the call's hit lists, in order;
-    /// the queries of no batch range next to each other as one batch (taken both ways). The
-    /// batches of LOSAT's refusal of the `-subject` records that NCBI's scope finds one for the
-    /// other, each of its own hits (`report::db_subject::refuse_weak_batches`).
-    pub(crate) fn one_by_one_batches(&self) -> impl Iterator<Item = std::ops::Range<usize>> + '_ {
+    /// The queries of each query batch of the call, numbered from 0 as the call's hit lists, in
+    /// order (the queries of no batch range next to each other as one batch), each with whether
+    /// its reports load the subjects one by one ([`BatchPrefetch::loads_one_by_one`]; a query of
+    /// no batch range taken both ways). The batches of LOSAT's refusal of the `-subject` records
+    /// that NCBI's scope finds one for the other (`report::db_subject::refuse_weak_batches`).
+    pub(crate) fn report_batches(
+        &self,
+    ) -> impl Iterator<Item = (std::ops::Range<usize>, bool)> + '_ {
         let mut end = 0;
-        self.1 .0.chunk_by(|a, b| a == b).filter_map(move |batch| {
+        self.1 .0.chunk_by(|a, b| a == b).map(move |batch| {
             let span = end..end + batch.len();
             end = span.end;
-            span.clone()
-                .any(|query| self.loads_one_by_one(query))
-                .then_some(span)
+            let one_by_one = span.clone().any(|query| self.loads_one_by_one(query));
+            (span, one_by_one)
         })
     }
 

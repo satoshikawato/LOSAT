@@ -3241,7 +3241,7 @@ fn search(
         // (`db_subject::refuse_weak_batches`), each such format's (`FormatRefusal`): of each
         // query batch (`batch_spans`) whose prefetch is off (`shared::BatchPrefetch`, of the
         // batch's Seq-aligns; a record's prefetch never fails, `ParsedSubject::of_record`), of
-        // the records with hits in that batch.
+        // the records with hits in that batch, against those of the run's earlier batches.
         if !records_parsed.is_empty() {
             let believed: Vec<_> = subjects.iter().map(|record| record.believed()).collect();
             let prefetch = crate::algorithm::common::database::BatchPrefetch::of(
@@ -3273,10 +3273,14 @@ fn search(
                         .check(crate::report::db_subject::refuse_weak_batches(
                             &believed,
                             lookups,
-                            prefetch.one_by_one_batches().map(|batch| {
+                            &crate::report::db_subject::RecordHits::default(),
+                            prefetch.report_batches().map(|(batch, one_by_one)| {
+                                (
+                                one_by_one,
                                 results[batch].iter().flat_map(
                                     super::stage_d_results::KappaResultHitList::aligned_subjects,
-                                )
+                                ),
+                            )
                             }),
                             "TBLASTN",
                         ))?;

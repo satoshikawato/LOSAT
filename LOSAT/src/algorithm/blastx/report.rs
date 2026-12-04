@@ -410,6 +410,11 @@ pub(crate) fn refuse_archived_records(
 pub(crate) struct RecordsParsed {
     pub(crate) subjects: Vec<Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>>,
     pub(crate) tabular: Vec<Option<RecordTabularIds>>,
+    /// The records with hits in the batches written so far, by format (`LocalReport::report`;
+    /// each format's reports are those of its command line's run, `render_queries_with`), for
+    /// LOSAT's refusal of the records that NCBI's scope takes for one
+    /// (`db_subject::refuse_weak_batches`).
+    hits: std::cell::RefCell<Vec<crate::report::db_subject::RecordHits>>,
 }
 
 /// `sseqid`, `sacc` and `saccver` (`None` where the lookup throws, `ParsedSubject::tabular_ids`),
@@ -422,17 +427,20 @@ pub(crate) struct RecordTabularIds {
 
 impl RecordsParsed {
     /// LOSAT's refusal of the records `subjects` that NCBI's scope takes for one where it looks
-    /// them up one by one, in the reports of the format `options` of the query batch `batches`
-    /// (one call of `render_queries_with`), whose prefetch is `prefetch`
-    /// (`native::batch_prefetch`): where its reports read the records one by one
-    /// (`native::BatchPrefetch::loads_one_by_one`), of the records with hits in this batch alone
-    /// (`db_subject::refuse_weak_batches`; the format's prefetch as its command line's,
-    /// `ResolvedOptions::prefetch_format`).
+    /// them up one by one, in the reports of the format `options` (the run's report `report`,
+    /// `LocalReport::report`) of the query batch `batches` (one call of `render_queries_with`),
+    /// whose prefetch is `prefetch` (`native::batch_prefetch`): where its reports read the records
+    /// one by one (`native::BatchPrefetch::loads_one_by_one`), of the records with hits in this
+    /// batch, against those of the format's earlier batches (`RecordsParsed::hits`, to which this
+    /// batch's are added; `db_subject::refuse_weak_batches`; the format's prefetch as its command
+    /// line's, `ResolvedOptions::prefetch_format`).
     pub(super) fn refuse_weak_records(
+        &self,
         subjects: &[FastaRecord],
         options: &ResolvedOptions,
         batches: &[BatchResults],
         prefetch: &super::native::BatchPrefetch,
+        report: usize,
     ) -> Result<()> {
         let Some(lookups) = crate::report::db_subject::RecordLookups::of(
             crate::blastinput::app::ReportFormat::from_number(i32::from(options.outfmt)),
@@ -442,18 +450,26 @@ impl RecordsParsed {
             return Ok(());
         };
         let believed: Vec<_> = subjects.iter().map(FastaRecord::believed).collect();
+        let with_hits = || {
+            batches
+                .iter()
+                .flat_map(|batch| batch.queries.iter().flatten())
+                .filter(|list| !list.hsps.is_empty())
+                .map(|list| list.oid)
+        };
+        let mut hits = self.hits.borrow_mut();
+        if hits.len() <= report {
+            hits.resize_with(report + 1, Default::default);
+        }
         crate::report::db_subject::refuse_weak_batches(
             &believed,
             lookups,
-            prefetch.loads_one_by_one().then(|| {
-                batches
-                    .iter()
-                    .flat_map(|batch| batch.queries.iter().flatten())
-                    .filter(|list| !list.hsps.is_empty())
-                    .map(|list| list.oid)
-            }),
+            &hits[report],
+            [(prefetch.loads_one_by_one(), with_hits())],
             options.app.name(),
-        )
+        )?;
+        hits[report].add(with_hits());
+        Ok(())
     }
 
     /// The subject of record `index` as outfmt 0 shows it, `None` for one shown as a record read
@@ -511,7 +527,11 @@ impl RecordsParsed {
                 }))
             })
             .collect::<Result<_>>()?;
-        Ok(Self { subjects, tabular })
+        Ok(Self {
+            subjects,
+            tabular,
+            hits: std::cell::RefCell::default(),
+        })
     }
 }
 
@@ -729,11 +749,15 @@ pub(super) fn render_queries_with(
     // LOSAT's refusal of the `-subject` records that NCBI's scope takes for one where it looks
     // them up one by one (`db_subject::refuse_weak_batches`; the archive's in
     // `RecordsParsed::of`'s check, `native::run_inner` and `local::run_local`), of the hits of
-    // this batch where its reports read them one by one.
+    // this batch where its reports read them one by one, against those of the earlier batches.
     if let (ShownSubjects::Fasta { parsed, .. }, Some(prefetch)) = (shown, &prefetch) {
         if !parsed.subjects.is_empty()
-            && !writes(RecordsParsed::refuse_weak_records(
-                subjects, options, batches, prefetch,
+            && !writes(parsed.refuse_weak_records(
+                subjects,
+                options,
+                batches,
+                prefetch,
+                html_posts.0,
             ))?
         {
             return Ok(());

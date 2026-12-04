@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Tests for db_search_fixtures.py's limits on the runs it starts (no LOSAT binary is run).
+"""Tests for db_search_fixtures.py's limits on the runs it starts and its judgment of a library run (no LOSAT
+binary is run).
 
 No NCBI counterpart: the harness's process settings, not ported behavior."""
 from __future__ import annotations
@@ -61,6 +62,35 @@ class NoCoreDumpTests(unittest.TestCase):
         run = subprocess.run([sys.executable, "-I", "-c", script, str(TESTS)], capture_output=True, text=True,
                              timeout=60, preexec_fn=soft_core_zero)
         self.assertEqual(run.stdout, "True 6 False\n", run.stderr)
+
+
+class LibraryRefusalTests(unittest.TestCase):
+    """An `ncbi` row with a `library-expect: ` text (an `-out_pssm` file that cannot be written)."""
+
+    ROW = {"row_id": "db.ps.asn.nodir.7", "kind": "ncbi",
+           "covers": "PS3; a file that cannot be opened | library-expect: a -out_pssm file that cannot be written"}
+
+    @staticmethod
+    def run_of(rc: int, stdout: bytes, stderr: bytes) -> subprocess.CompletedProcess:
+        return subprocess.CompletedProcess([], rc, stdout, stderr)
+
+    def test_the_text_is_an_ncbi_row_s_alone(self):
+        self.assertEqual(db_search_fixtures.library_expect(self.ROW), "a -out_pssm file that cannot be written")
+        self.assertIsNone(db_search_fixtures.library_expect({**self.ROW, "covers": "PS3"}))
+        self.assertIsNone(db_search_fixtures.library_expect({**self.ROW, "kind": "losat-rejection"}))
+
+    def test_the_library_s_refusal_after_ncbi_s_standard_output_is_the_row_s(self):
+        refusal = b"LOSAT error: a -out_pssm file that cannot be written (p.asn: No such file or directory)\n"
+        check = db_search_fixtures.library_refusal
+        self.assertEqual(check(self.ROW, self.run_of(1, b"report", refusal), b"report", []), ("rejection", ""))
+        # NCBI's end (status 0 with its post), other bytes before it, another message or a file left are not.
+        status, detail = check(self.ROW, self.run_of(0, b"report", b"Error: (802.5)\n"), b"report", [])
+        self.assertEqual(status, "differs")
+        self.assertIn("exit 0, expected a failure", detail)
+        self.assertIn("stderr lacks", detail)
+        self.assertIn("stdout", check(self.ROW, self.run_of(1, b"repor", refusal), b"report", [])[1])
+        self.assertIn("wrote ['p.asn']", check(self.ROW, self.run_of(1, b"report", refusal), b"report",
+                                               ["p.asn"])[1])
 
 
 if __name__ == "__main__":

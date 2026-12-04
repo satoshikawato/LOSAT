@@ -610,14 +610,15 @@ pub fn has_file_query(words: &[&str]) -> bool {
     query_file(words).is_some()
 }
 
-/// The normalized PSSM output host names (`-out_pssm`, `-out_ascii_pssm`) and `-save_each_pssm`
-/// of a `psiblast` argv, for `start_json`.
+/// The normalized PSSM output host names (`-out_pssm`, `-out_ascii_pssm`; `/dev/stdout` and
+/// `/dev/stderr` for the standard streams, `RunFiles::pssm_host_name`) and `-save_each_pssm` of a
+/// `psiblast` argv, for `start_json`.
 fn pssm_output_files(words: &[&str]) -> (Option<String>, Option<String>, bool) {
     let Ok((_, Commands::Psiblast(args))) = parse_words(words) else {
         return (None, None, false);
     };
     let host_name = |raw: Option<&std::path::Path>| {
-        raw.and_then(|name| RunFiles::output_host_name(name.as_os_str()))
+        raw.and_then(|name| RunFiles::pssm_host_name(name.as_os_str()))
             .and_then(|bytes| String::from_utf8(bytes).ok())
     };
     (

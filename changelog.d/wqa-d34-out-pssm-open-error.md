@@ -11,8 +11,3 @@
   with one does). makeblastdb `-out /sys/fs/fuse/connections/db`
   now says `You do not have write permissions on 'connections'`, as the command line, where it said
   `Failed to create directory 'connections'`.
-
-- `losat psiblast -save_pssm_after_last_round` with an `-out_pssm` name that ends in `/`, `.` or `..` (`nosuch/`,
-  `nodir/..`) now stops after the query's report, where NCBI BLAST+ stops, and names the system's reason for that
-  name. Before, it wrote every report and then refused, and said `not a file name` or `Not a directory` where the
-  system says `No such file or directory` or `Is a directory`.

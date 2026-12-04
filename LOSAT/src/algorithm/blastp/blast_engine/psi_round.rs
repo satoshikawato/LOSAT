@@ -37,6 +37,7 @@ use crate::algorithm::psiblast::pssm::{
     ncbistdaa_letters, query_pssm, seqalign_pssm_evalue, PssmAlignment, PssmAncillary,
     PssmQueryRecord, PssmScoring, PssmSeqAligns, QueryPssm,
 };
+use crate::algorithm::psiblast::pssm_save::AsnText;
 use crate::algorithm::psiblast::rounds::{
     HandleIndex, InclusionSet, IterationState, PsiRoundIo, PsiRoundPlan, RoundFiles, RoundOutcome,
     SetKey,
@@ -108,7 +109,7 @@ pub(super) fn search_rounds(
         if let Some((warnings, error)) = batches.stop.as_ref() {
             // The prologs of the first report (the start of the XML2 and JSON documents,
             // `PrintProlog`: psiblast_app.cpp:506, deltablast_app.cpp:288, as in `run_queries`).
-            write_pairwise_prologs(args, subject_source, subject_label, outputs, false)?;
+            write_unstarted_prologs(args, subject_source, subject_label, outputs)?;
             // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:288-329
             // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:83-90
             // When NCBI already built a query factory for deltablast's first batch (`stop_batch`
@@ -156,12 +157,13 @@ pub(super) fn search_rounds(
             if let Some(input) = plan.input.as_ref().filter(|_| search_error) {
                 let files = input.files(&plan.request)?;
                 write_file_posts(args, &files.posts, outputs)?;
-                RoundFiles::new(
-                    &plan.request,
-                    args.out.as_deref().filter(|path| path.as_os_str() != "-"),
-                    args.app.ncbi_name(),
-                )
-                .write(files.asn.as_deref(), files.ascii.as_deref())?;
+                RoundFiles::new(&plan.request, args.app.ncbi_name()).write(
+                    files
+                        .asn
+                        .as_deref()
+                        .map(|bytes| AsnText::of(bytes, input.object())),
+                    files.ascii.as_ref(),
+                )?;
                 // NCBI's throw in the ASN.1 file ends the run there, before the search.
                 if let Some(thrown) = files.thrown {
                     return Err(thrown.into());
@@ -202,10 +204,23 @@ pub(super) fn search_rounds(
     Ok(())
 }
 
+/// The pairwise/tabular prologs when the round driver stops before its first round's report
+/// (`PrintProlog`: psiblast_app.cpp:506, deltablast_app.cpp:288).
+fn write_unstarted_prologs(
+    args: &ResolvedBlastpArgs,
+    subject_source: BlastpSubjectSource<'_>,
+    subject_label: &str,
+    outputs: &mut ReportOutputs<'_>,
+) -> Result<()> {
+    write_pairwise_prologs(args, subject_source, subject_label, outputs, false)
+}
+
 /// The start of the XML2 and JSON documents of the run's formats (`PrintProlog`, cited at
 /// `run_queries`), which the driver writes before its query loop: once, through the documents
-/// that the rounds' calls continue (`Xml2Carries::start`), so that no call writes it again; then
-/// flushed, as the first report's start is.
+/// that the rounds' calls continue (`Xml2Carries::start`), so that no call writes it again; on the
+/// command line through `NcbiOstream` without flushing so NCBI's 4 KiB buffer holds the short
+/// prolog until the first report writes (matching NCBI 2.17.0's write order when `-out_pssm` or
+/// `-out_ascii_pssm` shares `/dev/stdout`).
 fn start_round_documents(
     outputs: &mut ReportOutputs<'_>,
     xml2_carries: &crate::report::blast_xml2::Xml2Carries,
@@ -214,9 +229,11 @@ fn start_round_documents(
         if let Some(kind) = super::blastp_xml2_kind(format.outfmt) {
             let mut start = Vec::new();
             xml2_carries.start(format_index, kind, &mut start);
-            let mut writer = format.sink.open()?;
+            let mut writer = crate::cli::NcbiOstream::sink(&mut format.sink)?;
             writer.write_all(&start)?;
-            writer.flush()?;
+            if writer.report_handle().is_none() {
+                writer.flush()?;
+            }
         }
     }
     Ok(())
@@ -232,7 +249,13 @@ fn write_round_pssm(
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
     write_file_posts(args, &current.asn_posts, outputs)?;
-    files.write(current.asn.as_deref(), current.ascii.as_deref())
+    files.write(
+        current
+            .asn
+            .as_deref()
+            .map(|bytes| AsnText::of(bytes, current.object.as_deref())),
+        current.ascii.as_ref(),
+    )
 }
 
 /// NCBI's posts of the bytes that its ASN.1 text stream replaces in a PSSM file
@@ -1749,11 +1772,7 @@ fn run_queries(
     epilog: bool,
     requests: Option<&crate::report::archive::requests::RunRequests<'_>>,
 ) -> Result<()> {
-    let mut files = RoundFiles::new(
-        &plan.request,
-        args.out.as_deref().filter(|path| path.as_os_str() != "-"),
-        args.app.ncbi_name(),
-    );
+    let mut files = RoundFiles::new(&plan.request, args.app.ncbi_name());
     // psiblast `-phi_pattern` (item PS8b): round 1 is PHI-BLAST's search (`args`), the later
     // rounds search with the options of NCBI's second `SetOptions` (`phi_later_round`; its error
     // stops the run before round 1, `phi_second_set_options`).
@@ -1998,9 +2017,32 @@ fn run_queries(
                                 // in it, stops the run here.
                                 super::write_request_posts(args, &mut *outputs.diagnostics)?;
                                 write_file_posts(args, &input.posts, outputs)?;
-                                files.write(input.asn.as_deref(), input.ascii.as_deref())?;
-                                if let Some(thrown) = input.thrown.take() {
-                                    return Err(thrown.into());
+                                // NCBI's prolog comes before the rounds (`PrintProlog`), so before
+                                // a file that cannot be written, or NCBI's throw in it, stops the
+                                // run here.
+                                let object = plan.input.as_ref().and_then(|input| input.object());
+                                let written = files
+                                    .write(
+                                        input
+                                            .asn
+                                            .as_deref()
+                                            .map(|bytes| AsnText::of(bytes, object)),
+                                        input.ascii.as_ref(),
+                                    )
+                                    .and_then(|()| match input.thrown.take() {
+                                        Some(thrown) => Err(thrown.into()),
+                                        None => Ok(()),
+                                    });
+                                if let Err(error) = written {
+                                    if calls == 0 {
+                                        write_unstarted_prologs(
+                                            args,
+                                            subject_source,
+                                            subject_label,
+                                            outputs,
+                                        )?;
+                                    }
+                                    return Err(error);
                                 }
                                 // Only the ASCII PSSM is written again (after a round 1 without
                                 // alignments; the ASN.1 text is then made with the write-back).
@@ -2168,9 +2210,16 @@ fn run_queries(
                         write_round_pssm(args, &mut files, current, outputs)?
                     }
                     (None, Some(input), Some(round_1), Some((ungapped, gapped))) => {
-                        let (asn, posts) = input.written_back(&plan.request, ungapped, gapped)?;
+                        let (asn, posts, object) =
+                            input.written_back(&plan.request, ungapped, gapped)?;
                         write_file_posts(args, &posts, outputs)?;
-                        files.write(asn.as_deref(), round_1.ascii.as_deref())?;
+                        let asn = asn.as_deref().map(|bytes| AsnText {
+                            bytes,
+                            object: object
+                                .as_ref()
+                                .map(|(object, karlin)| (object, Some(*karlin))),
+                        });
+                        files.write(asn, round_1.ascii.as_ref())?;
                     }
                     _ => {}
                 }

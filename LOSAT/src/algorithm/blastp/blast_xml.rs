@@ -507,6 +507,14 @@ fn write_documents<W: StructuredXml>(
     if let (Some(_), Some(warnings)) = (xml.results, warnings.as_deref_mut()) {
         warnings.leave_phi_batch();
     }
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:319-321 and 562
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2204-2246
+    // The warnings after the last query's report (`QueryWarnings::after_last_query`: psiblast's
+    // save of the last query's PSSM), before the epilog (including the held last report of
+    // iterative XML2/JSON, which `PrintEpilog` writes after `SavePssmToFile`).
+    if let Some(warnings) = warnings.as_deref_mut() {
+        warnings.after_last_query(hit_lists.len(), &mut *writer)?;
+    }
     if xml.epilog {
         // A held report that fails at the epilog (`CaughtException`) is posted before the
         // document's end (`write_document_end`).

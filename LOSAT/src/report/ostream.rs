@@ -3422,6 +3422,51 @@ fn write_file_pieces(
     write_device(file, landed, &document[held..])
 }
 
+// NCBI reference (598d8ae6): c++/src/serial/serialobject.cpp:816-828
+// NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:893-896 (`COStreamBuffer::FlushBuffer`)
+// NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:339-354, :373-402
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:242-247 (eWrite: exit status 0)
+/// An object's ASN.1 text (`MSerial_AsnText`) into a file that NCBI's `GetStream` opened for it
+/// (psiblast's and deltablast's `-out_pssm`, `algorithm::psiblast::pssm_save`): `file` is that
+/// open, `document` the object's bytes, `pieces` its object stream's writes of its buffer
+/// (`back_limit` that buffer's `m_BackLimit`). The caller made NCBI's writes of the report so far
+/// before the open (`sync_report`; what NCBI's buffer holds stays there): a report write that
+/// fails stops NCBI before the save, and the open's truncation follows the report's writes. The
+/// document is written whole. A file whose write fails ends as a side file's
+/// (`side_file_failure`). A file that did not open is a failed
+/// `ofstream`, which takes no byte: the object stream's first write of its buffer fails, posted
+/// at the buffer's position then, and the run ends with exit status 0 (NCBI BLAST+ 2.17.0:
+/// `-save_each_pssm -out_pssm /dev/stdout`, `error at byte 4094`). Without the command
+/// line's run, a failed open or write is `or_else`'s error.
+pub fn write_object_file(
+    file: std::io::Result<std::fs::File>,
+    document: &[u8],
+    pieces: impl FnOnce() -> Vec<BufferPiece>,
+    or_else: impl FnOnce(std::io::Error) -> anyhow::Error,
+) -> anyhow::Result<()> {
+    use std::io::Write;
+    let mut landed = 0u64;
+    let opened = file.is_ok();
+    let Err(error) = file.and_then(|mut file| {
+        write_device(&mut file, &mut landed, document).and_then(|()| file.flush())
+    }) else {
+        return Ok(());
+    };
+    let Some(program) = *lock(&RUN_PROGRAM) else {
+        return Err(or_else(error));
+    };
+    if opened {
+        return side_file_failure(program, landed, &pieces());
+    }
+    let pieces = pieces();
+    let position = pieces.first().map_or(0, |piece| piece.size + piece.leave);
+    Err(crate::cli::NativeError {
+        exit: 0,
+        message: write_fault_post(program, position),
+    }
+    .into())
+}
+
 /// NCBI's end where a side file's device took `landed` bytes of its document, whose object
 /// stream's buffer inserts `pieces` into the file's buffer (`NcbiStdio::File`, `write_side_file`).
 #[cold]

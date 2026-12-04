@@ -338,13 +338,11 @@ impl RunFiles {
             OutputName::Discard => PssmTarget::Discard,
             OutputName::Full => PssmTarget::Full,
             OutputName::Unopened(failure) => PssmTarget::Unopened(failure),
-            OutputName::Stdout => PssmTarget::Refused(format!(
-                "an {option} file that is also the standard output ({}) is not supported by LOSAT's PSIBLAST",
-                name.display()
-            )),
-            OutputName::StandardError | OutputName::Special => PssmTarget::Refused(format!(
-                "an {option} file '{}' that is the standard error, a device or a file of \
-                 procfs (LOSAT Web writes no such file)",
+            OutputName::Stdout => PssmTarget::Stream(RunFile::standard(STANDARD_OUTPUT_LOG)),
+            OutputName::StandardError => PssmTarget::Stream(RunFile::standard(STANDARD_ERROR)),
+            OutputName::Special => PssmTarget::Refused(format!(
+                "an {option} file '{}' that is a device or a file of procfs (LOSAT Web writes no \
+                 such file)",
                 name.display()
             )),
             OutputName::Existing => PssmTarget::Refused(format!(
@@ -365,13 +363,7 @@ impl RunFiles {
     /// run makes beside a registered `/data/q.fa`). `None` for a name that makes no file in any
     /// run's files (`/dev/null`, `/dev/stdout`, `/etc/s.asn`, `.`, `..`, `s.asn/`).
     pub fn output_host_name(name: &OsStr) -> Option<Vec<u8>> {
-        let name = name.as_encoded_bytes();
-        if name.is_empty() || !fits(name) {
-            return None;
-        }
-        let cwd = working_directory(name);
-        let made = made_file(Some(Walk::resolve(name, &cwd)?));
-        match output_name(name, &made) {
+        match output_host(name)? {
             OutputName::File { name, .. } => Some(name),
             OutputName::Unopened(_)
             | OutputName::Stdout
@@ -382,6 +374,35 @@ impl RunFiles {
             | OutputName::Existing => None,
         }
     }
+
+    /// The host file name of a psiblast PSSM file name `name` (`-out_pssm`, `-out_ascii_pssm`):
+    /// `output_host_name`'s, and for the standard output or the standard error the run's file
+    /// that the PSSM goes to there (`PssmTarget::Stream`: `/dev/stdout`, `/dev/stderr`).
+    pub fn pssm_host_name(name: &OsStr) -> Option<Vec<u8>> {
+        match output_host(name)? {
+            OutputName::Stdout => Some(STANDARD_OUTPUT_LOG.to_vec()),
+            OutputName::StandardError => Some(STANDARD_ERROR.to_vec()),
+            OutputName::File { name, .. } => Some(name),
+            OutputName::Unopened(_)
+            | OutputName::Discard
+            | OutputName::Full
+            | OutputName::Special
+            | OutputName::Existing => None,
+        }
+    }
+}
+
+/// What an output file name `name` that a search writes besides its outputs is without the run's
+/// files (`RunFiles::output_host_name`, `RunFiles::pssm_host_name`): `None` for a name that is
+/// empty or too long.
+fn output_host(name: &OsStr) -> Option<OutputName> {
+    let name = name.as_encoded_bytes();
+    if name.is_empty() || !fits(name) {
+        return None;
+    }
+    let cwd = working_directory(name);
+    let made = made_file(Some(Walk::resolve(name, &cwd)?));
+    Some(output_name(name, &made))
 }
 
 /// What a psiblast PSSM output file name (`-out_pssm` or `-out_ascii_pssm`) gives for a
@@ -398,8 +419,13 @@ pub(crate) enum PssmTarget {
     /// directory, or a path a user cannot open), for the reason that the command line's open
     /// gives (`OpenFailure::error`).
     Unopened(OpenFailure),
-    /// The standard output, standard error, a special device/procfs file, or an existing file in
-    /// the run's directory (refused by LOSAT Web).
+    /// The standard output or the standard error, which LOSAT Web gives as pipes (each stream the
+    /// bytes of its own): the run's file named `/dev/stdout` or `/dev/stderr` (as `-logfile
+    /// /dev/stdout`), to which every save appends what the command line's pipe gets from the
+    /// PSSM file.
+    Stream(RunFile),
+    /// A special device/procfs file, or an existing file in the run's directory (refused by
+    /// LOSAT Web).
     Refused(String),
 }
 
@@ -413,6 +439,15 @@ pub struct RunFile {
 }
 
 impl RunFile {
+    /// The run's file of the standard output or the standard error `name`
+    /// (`STANDARD_OUTPUT_LOG`, `STANDARD_ERROR`), whose path is its name.
+    fn standard(name: &[u8]) -> Self {
+        Self {
+            name: name.to_vec(),
+            key: name.to_vec(),
+        }
+    }
+
     /// The command line's name of the file (`s.asn` for `./s.asn`), under which the receiver gets
     /// it (`FileReceiver::receive_run_file`).
     pub fn name(&self) -> &[u8] {
@@ -425,6 +460,10 @@ impl RunFile {
 /// format). No name of a file of the system has this path (`output_name` and `log_name` give the
 /// standard output for every name of it).
 const STANDARD_OUTPUT_LOG: &[u8] = b"/dev/stdout";
+
+/// The name and the path in a run's table of a PSSM file that is the standard error
+/// (`PssmTarget::Stream`; `output_name` gives the standard error for every name of it).
+const STANDARD_ERROR: &[u8] = b"/dev/stderr";
 
 /// LOSAT's refusal reason for a `-logfile` naming an existing file of the run's directory or a
 /// file the run opens for reading.

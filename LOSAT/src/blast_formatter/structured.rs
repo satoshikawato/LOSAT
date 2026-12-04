@@ -725,12 +725,15 @@ impl Document {
         // `catch`'s (`SubjectNames::of_unloaded`), named after the object's subjects.
         let ungapped = !self.head.formatter.gapped;
         let mut unscoped: Vec<Vec<u8>> = Vec::new();
-        let mut query_groups: Vec<Vec<(HitSubject, Vec<ReadAlign<'_>>)>> =
+        let unheld = |id: &ParsedSeqId| inputs.database.is_none() && scope.holds_none(id);
+        // Each hit: its subject, its Seq-aligns, and those of them (by index among them) of
+        // another `-subject` Bioseq than its first Seq-align's, with that Bioseq's subject.
+        let mut query_groups: Vec<Vec<(HitSubject, Vec<ReadAlign<'_>>, Vec<(usize, usize)>)>> =
             Vec::with_capacity(sets.len());
         for set in sets {
             let all = read_set(&alignments[set.clone()], ungapped && !set.is_empty());
             let pruned = prune_seqalign(&all, self.head.hitlist).map_err(stop_error)?;
-            let mut groups: Vec<(HitSubject, Vec<ReadAlign<'_>>)> = Vec::new();
+            let mut groups: Vec<(HitSubject, Vec<ReadAlign<'_>>, Vec<(usize, usize)>)> = Vec::new();
             let mut prev_id: Option<&ParsedSeqId> = None;
             for align in pruned {
                 if align.variant() == "disc" {
@@ -739,11 +742,23 @@ impl Document {
                 let sid = align.seq_id(1).map_err(stop_error)?;
                 let same = prev_id.is_some_and(|prev| compare(sid, prev) == Sic::Yes);
                 if same {
-                    if let Some((_, list)) = groups.last_mut() {
+                    if let Some((subject, list, own)) = groups.last_mut() {
+                        // A Seq-align of another `-subject` Bioseq than the hit's first Seq-align's
+                        // (their ids match): the hit is that one's, the HSP its own Bioseq's (its
+                        // letters), as in the pairwise report (`PlannedQuery::subject_of`; NCBI
+                        // BLAST+ 2.17.0, line DBID s7wk S1). A database's subjects stay the hit's.
+                        if let HitSubject::Source(first) = *subject {
+                            if inputs.database.is_none() && !unheld(sid) {
+                                let source = subjects.index_of(&inputs, &scope, sid)?;
+                                if source != first {
+                                    own.push((list.len(), source));
+                                }
+                            }
+                        }
                         list.push(align);
                     }
                 } else {
-                    let subject = if inputs.database.is_none() && scope.holds_none(sid) {
+                    let subject = if unheld(sid) {
                         let mut fasta_id = Vec::new();
                         crate::seqid::label::fasta(sid, &mut fasta_id);
                         let at = unscoped.iter().position(|seen| *seen == fasta_id);
@@ -754,19 +769,19 @@ impl Document {
                     } else {
                         HitSubject::Source(subjects.index_of(&inputs, &scope, sid)?)
                     };
-                    groups.push((subject, vec![align]));
+                    groups.push((subject, vec![align], Vec::new()));
                     prev_id = Some(sid);
                 }
             }
             query_groups.push(groups);
         }
         let sources = subjects.sources.len();
-        let query_groups: Vec<Vec<(usize, Vec<ReadAlign<'_>>)>> = query_groups
+        let query_groups: Vec<Vec<(usize, Vec<ReadAlign<'_>>, Vec<(usize, usize)>)>> = query_groups
             .into_iter()
             .map(|groups| {
                 groups
                     .into_iter()
-                    .map(|(subject, aligns)| (subject.index(sources), aligns))
+                    .map(|(subject, aligns, own)| (subject.index(sources), aligns, own))
                     .collect()
             })
             .collect();
@@ -906,13 +921,14 @@ impl Document {
                     )?;
                 }
                 let mut held_hits = Vec::with_capacity(groups.len());
-                for (src_idx, aligns) in groups {
+                for (src_idx, aligns, own) in groups {
                     let (thrown_names, slen) = maker.hit_subject(
                         subject_lengths[*src_idx],
                         subjects.sources.get(*src_idx),
                         aligns,
                     )?;
                     let names = thrown_names.as_ref().unwrap_or(&subject_names[*src_idx]);
+                    let own = own_sources(own, &subjects.sources);
                     let mut tax_note = Vec::new();
                     if is_xml2 {
                         tax_printer.at_names(names, &mut tax_note)?;
@@ -924,6 +940,7 @@ impl Document {
                             .sources
                             .get(*src_idx)
                             .filter(|_| !names.unloaded && names.lookup_throws.is_none()),
+                        &own,
                         hit_blastn(q_idx, *src_idx),
                     )?;
                     let threw = thrown.is_some();
@@ -973,13 +990,14 @@ impl Document {
             self.buf.clear();
             let run = self.head.xml_run();
             let written = self.writer.query(&run, &xml_query, &mut self.buf, |sink| {
-                for (src_idx, aligns) in groups {
+                for (src_idx, aligns, own) in groups {
                     let (thrown_names, slen) = maker.hit_subject(
                         subject_lengths[*src_idx],
                         subjects.sources.get(*src_idx),
                         aligns,
                     )?;
                     let names = thrown_names.as_ref().unwrap_or(&subject_names[*src_idx]);
+                    let own = own_sources(own, &subjects.sources);
                     let pos = sink.position();
                     // The lines of the OID list's build at the object's first load of a subject
                     // (`first_load`), before the texts of that load.
@@ -1021,6 +1039,7 @@ impl Document {
                             aligns,
                             q_idx,
                             subjects.sources.get(*src_idx),
+                            &own,
                             hit_blastn(q_idx, *src_idx),
                         )
                     })?;
@@ -1151,6 +1170,24 @@ impl Document {
         hit_posts.document(doc_posts);
         flush_hit_posts(&self.buf, &hit_posts, 0, serial_end, output, diag)
     }
+}
+
+/// The subjects `sources` of a hit's Seq-aligns of their own `-subject` Bioseq (`own`: index
+/// among the hit's Seq-aligns, subject index).
+fn own_sources<'s>(
+    own: &[(usize, usize)],
+    sources: &'s [SubjectSource],
+) -> Vec<(usize, &'s SubjectSource)> {
+    own.iter()
+        .map(|&(at, source)| (at, &sources[source]))
+        .collect()
+}
+
+/// The own subject of a hit's Seq-align `at` (`own_sources`), where it is not the hit's.
+fn own_source<'s>(own: &[(usize, &'s SubjectSource)], at: usize) -> Option<&'s SubjectSource> {
+    own.binary_search_by_key(&at, |&(align, _)| align)
+        .ok()
+        .map(|found| own[found].1)
 }
 
 /// Whether two optional query Seq-ids compare equal (`CSeq_id::Match`).
@@ -1510,13 +1547,14 @@ impl<'r> HspMaker<'_, '_, 'r> {
 
     /// Collects owned HSPs of one subject group for a held XML2/JSON query, up to the one whose
     /// letters raise NCBI's exception that the report catches (`CaughtException`), returned with
-    /// them; of the subject `source`, or with `None` (a Bioseq that NCBI's scope does not get,
-    /// `SubjectNames::unloaded`) the `catch`'s HSPs.
+    /// them; of the subject `source` (a Seq-align of `own` of its own subject), or with `None` (a
+    /// Bioseq that NCBI's scope does not get, `SubjectNames::unloaded`) the `catch`'s HSPs.
     fn collect_group_hsps(
         &mut self,
         aligns: &[ReadAlign<'r>],
         q_idx: usize,
         source: Option<&SubjectSource>,
+        own: &[(usize, &SubjectSource)],
         blastn: bool,
     ) -> Result<(
         Vec<(OwnedHsp, Vec<GapEditOp>)>,
@@ -1550,8 +1588,9 @@ impl<'r> HspMaker<'_, '_, 'r> {
             }
             return Ok((out, None));
         };
-        for align in aligns {
+        for (at, align) in aligns.iter().enumerate() {
             let mut ops = Vec::new();
+            let source = own_source(own, at).unwrap_or(source);
             let hsp = self.group_hsp(align, q_idx, source, blastn, &mut ops);
             match hsp {
                 Ok(hsp) => out.push((hsp, ops)),
@@ -1564,9 +1603,9 @@ impl<'r> HspMaker<'_, '_, 'r> {
         Ok((out, None))
     }
 
-    /// Writes all HSPs of one subject group to `hsp_sink`: of the subject `source`, or where the sink
-    /// reads no alignment or the subject is a Seq-align id that no Bioseq holds (`None`) the
-    /// `catch`'s.
+    /// Writes all HSPs of one subject group to `hsp_sink`: of the subject `source` (a Seq-align of
+    /// `own` of its own subject), or where the sink reads no alignment or the subject is a
+    /// Seq-align id that no Bioseq holds (`None`) the `catch`'s.
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:107-339
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:95-339
     fn write_group_hsps(
@@ -1575,6 +1614,7 @@ impl<'r> HspMaker<'_, '_, 'r> {
         aligns: &[ReadAlign<'r>],
         q_idx: usize,
         source: Option<&SubjectSource>,
+        own: &[(usize, &SubjectSource)],
         blastn: bool,
     ) -> Result<()> {
         let Some(source) = source.filter(|_| hsp_sink.reads_alignment()) else {
@@ -1592,7 +1632,8 @@ impl<'r> HspMaker<'_, '_, 'r> {
             return Ok(());
         };
         let mut ops = Vec::new();
-        for align in aligns {
+        for (at, align) in aligns.iter().enumerate() {
+            let source = own_source(own, at).unwrap_or(source);
             let hsp = self.group_hsp(align, q_idx, source, blastn, &mut ops)?;
             hsp_sink.hsp(&hsp.as_xml_hsp(&ops))?;
         }

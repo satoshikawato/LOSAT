@@ -8,3 +8,6 @@
   has hits in a query batch whose prefetch is off (`PRE_FETCH_SEQS_LIMIT`) or fails and the other has hits in that
   batch or an earlier one (NCBI keeps the records of the earlier batches). Where the later batch's prefetch is on,
   the records are shown each as itself, as NCBI shows them.
+- `blast_formatter` on an archive of a `-subject` search with two such records shown in one hit: each HSP is shown
+  with its own record's letters, coordinates and identities, as NCBI BLAST+ 2.17.0 shows it (`-outfmt` `0` to `5` and
+  `13` to `16`). LOSAT showed every HSP of the hit with the first record's letters.

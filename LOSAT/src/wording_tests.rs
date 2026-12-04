@@ -507,6 +507,9 @@ const NOT_YET_MAPPED: &[&str] = &[
     "CObjectIStream",
     "CNcbiRegistry",
     "CSeqVector_CI: ",
+    // Sentences that name a class (in the manifests' `*_hex` columns, which the guard reads since
+    // TAG-B).
+    "Self-reference in CSeqMap",
     // Object frames and texts of the C++ library.
     "eFrame",
     "basic_string::",
@@ -519,8 +522,9 @@ const NOT_YET_MAPPED: &[&str] = &[
 
 /// The length of [`NOT_YET_MAPPED`], which only falls: each PR of the series that maps texts
 /// (TAG-B..D) lowers it; a new text of NCBI's that names its Toolkit goes into `INTERNAL_NAMES`,
-/// not into the list.
-const NOT_YET_MAPPED_LEN: usize = 13;
+/// not into the list. (TAG-B added the one text that only the manifests' `*_hex` columns hold,
+/// when the guard began to read them.)
+const NOT_YET_MAPPED_LEN: usize = 14;
 
 /// What NCBI's programs write where LOSAT's refuse, or reach only through the network: NCBI's
 /// stack trace of an abort, its fatal post, its network reader's posts. A line that holds one is
@@ -712,6 +716,9 @@ enum Freeze {
     /// An archive or a report (`*.out`, `*.asn`, `*.xml`): its message strings
     /// ([`archive_messages`]).
     Archive,
+    /// A manifest (`*.tsv`): the standard outputs and errors of NCBI's runs that its columns
+    /// `*_hex` hold ([`manifest_streams`]).
+    Manifest,
 }
 
 /// The files of `dir` below it that hold NCBI's messages, with their kinds.
@@ -729,8 +736,57 @@ fn message_freezes(dir: &Path, out: &mut Vec<(PathBuf, Freeze)>) {
             out.push((path, Freeze::Stream));
         } else if name.ends_with(".out") || name.ends_with(".asn") || name.ends_with(".xml") {
             out.push((path, Freeze::Archive));
+        } else if name.ends_with(".tsv") {
+            out.push((path, Freeze::Manifest));
         }
     }
+}
+
+/// The fields of the columns of `manifest` whose names end in `_hex` (`stderr_hex`,
+/// `ncbi_stdout_hex`: a standard stream of NCBI's run as hex), decoded, one per row and column:
+/// none when its header (its first line that is no comment) names no such column.
+fn manifest_streams(manifest: &[u8]) -> Vec<Vec<u8>> {
+    let mut rows = manifest
+        .split(|&b| b == b'\n')
+        .filter(|row| !row.is_empty() && !row.starts_with(b"#"));
+    let Some(header) = rows.next() else {
+        return Vec::new();
+    };
+    let columns: Vec<usize> = header
+        .split(|&b| b == b'\t')
+        .enumerate()
+        .filter(|(_, name)| name.ends_with(b"_hex"))
+        .map(|(k, _)| k)
+        .collect();
+    let mut streams = Vec::new();
+    for row in rows.filter(|_| !columns.is_empty()) {
+        let fields: Vec<&[u8]> = row.split(|&b| b == b'\t').collect();
+        for &k in &columns {
+            let hex = fields.get(k).copied().unwrap_or_default();
+            assert!(
+                hex.len() % 2 == 0 && hex.iter().all(u8::is_ascii_hexdigit),
+                "a field of a column `*_hex` holds hex: {}",
+                String::from_utf8_lossy(hex)
+            );
+            let digit = |b: u8| (b as char).to_digit(16).unwrap() as u8;
+            streams.push(
+                hex.chunks(2)
+                    .map(|pair| digit(pair[0]) * 16 + digit(pair[1]))
+                    .collect(),
+            );
+        }
+    }
+    streams
+}
+
+#[test]
+fn manifest_streams_are_the_hex_columns_decoded() {
+    let manifest = b"# note\ncase\trc\tstderr_hex\nt1\t1\t4572726f720a\nt2\t0\t\n";
+    assert_eq!(
+        manifest_streams(manifest),
+        [b"Error\n".to_vec(), Vec::new()]
+    );
+    assert!(manifest_streams(b"case\tstderr\nt1\t4572726f720a\n").is_empty());
 }
 
 /// The message strings of an archive: those of a text archive's `message "` (a doubled `"` is
@@ -770,7 +826,8 @@ fn archive_messages_are_the_strings_of_message() {
     );
 }
 
-// Every frozen message of NCBI's (a standard error, a log, an archive's message strings), in
+// Every frozen message of NCBI's (a standard error, a log, an archive's message strings, a
+// manifest's standard streams as hex), in
 // LOSAT's words (`losat_output_bytes`, as every comparison maps it), names nothing of NCBI's C++
 // Toolkit but the texts of `NOT_YET_MAPPED` (each name its own entry) and the lines that NCBI's
 // programs alone write (`NCBI_ONLY`): a new message of NCBI's that names its Toolkit fails here
@@ -788,6 +845,7 @@ fn frozen_messages_name_no_internals_of_ncbis_toolkit() {
     assert!(streams > 1000, "{streams} frozen standard errors and logs");
     let mut held = vec![false; NOT_YET_MAPPED.len()];
     let mut offenders = Vec::new();
+    let mut manifests = 0;
     for (path, kind) in freezes {
         let frozen = std::fs::read(&path).unwrap();
         let messages = match kind {
@@ -796,6 +854,15 @@ fn frozen_messages_name_no_internals_of_ncbis_toolkit() {
             }
             Freeze::Archive if contains(&frozen, b"message") => {
                 archive_messages(&losat_output_bytes(&frozen))
+            }
+            Freeze::Manifest => {
+                let streams = manifest_streams(&frozen);
+                manifests += usize::from(!streams.is_empty());
+                streams
+                    .iter()
+                    .filter(|stream| names_internals(stream))
+                    .map(|stream| losat_output_bytes(stream).into_owned())
+                    .collect()
             }
             _ => continue,
         };
@@ -817,6 +884,7 @@ fn frozen_messages_name_no_internals_of_ncbis_toolkit() {
             }
         }
     }
+    assert!(manifests >= 2, "{manifests} manifests with columns `*_hex`");
     assert!(
         offenders.is_empty(),
         "NCBI's message names NCBI's C++ Toolkit: give LOSAT's words in wording::INTERNAL_NAMES \

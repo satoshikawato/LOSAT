@@ -210,10 +210,10 @@ const EXCEPTION_TAGS: &[(&str, &str)] = &[
     ),
 ];
 
-/// The `<Class>::<Method>(): ` (or `<Class>::<Method>: `) prefixes of NCBI's messages and their
-/// sentences that name an internal (`fQuerySeqMergeOnly`, `Read()`): the prefix becomes the data's
-/// ASN.1 type or the step in words, NCBI's other words stay. NCBI's serial getters
-/// (`C<Type>::Get<Variant>(): `) are [`serial_getter`]'s.
+/// The `<Class>::<Method>(): ` (or `<Class>::<Method>: `, `<Class>::<Method> -- `) prefixes of
+/// NCBI's messages and their sentences that name an internal (`fQuerySeqMergeOnly`, `Read()`):
+/// the prefix becomes the data's ASN.1 type or the step in words, NCBI's other words stay. NCBI's
+/// serial getters (`C<Type>::Get<Variant>(): `) are [`serial_getter`]'s.
 const METHOD_PREFIXES: &[(&str, &str)] = &[
     (
         "CAlnMixMerger::x_Merge(): Internal error: Start iterator already exists for seq2.",
@@ -330,6 +330,18 @@ const METHOD_PREFIXES: &[(&str, &str)] = &[
     (
         "CSeq_align::GetSeq_id(): can not get seq-id for the row requested.",
         "Seq-align: can not get seq-id for the row requested.",
+    ),
+    (
+        "CSeq_loc::GetReverseComplement -- ",
+        "Seq-loc reverse complement: ",
+    ),
+    (
+        "CSeq_loc::GetStop(): ",
+        "Seq-loc stop: ",
+    ),
+    (
+        "CSeq_loc::GetStrand(): ",
+        "Seq-loc strand: ",
     ),
     (
         "CSparse_seg::GetSeq_id(): can not get seq-id for the row requested.",
@@ -783,7 +795,7 @@ const MAPPED_FIRST: [u8; 256] = {
 
 /// Whether `text` holds a text of [`MAPPED`] or an NCBI text of [`INTERNAL_NAMES`]: one pass over
 /// its bytes, where a byte starts texts only those are compared (a post of many quoted bytes is
-/// read once, not once per text).
+/// read once, not once per text). A serial getter's message ([`serial_getter`]) holds `::`.
 fn maps(text: &[u8]) -> bool {
     text.iter().enumerate().any(|(i, &b)| {
         let mut starts = MAPPED_FIRST[b as usize];
@@ -794,7 +806,7 @@ fn maps(text: &[u8]) -> bool {
             }
             starts &= starts - 1;
         }
-        internal_name(&text[i..]).is_some() || serial_getter(&text[i..]).is_some()
+        internal_name(&text[i..]).is_some()
     })
 }
 

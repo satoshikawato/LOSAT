@@ -133,7 +133,8 @@
   1.46 2026-12-04 (exception 12: the messages that start with an NCBI C++ method's name
   (`CSeq_align::GetSeqRange(): Row is empty`) and the getters of NCBI's serial objects
   (`CSeq_id::GetGeneral(): Invalid choice selection: ...`) read in LOSAT's words, in the same
-  table; the Owner's answer Q-O3F-TAG = C of 2026-11-30; line RG-F3 item TAG-B)
+  table, and the test of the table also reads the standard streams that test manifests hold as
+  hex; the Owner's answer Q-O3F-TAG = C of 2026-11-30; line RG-F3 item TAG-B)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++ (E2g), on the items
   that the BLASTN inventory (`docs/evidence/losat_web_e2g/INVENTORY.tsv`, moved to a release
   asset on 2026-10-23: [ARCHIVED.md](../evidence/losat_web_e2g/ARCHIVED.md); actions `S08` and
@@ -801,7 +802,8 @@ BLAST+.
    other families (such as the `CFastaReader: ` prefix) join the table in the pull requests that
    follow within the same release; until then a test of
    `LOSAT/src/wording_tests.rs` (`frozen_messages_name_no_internals_of_ncbis_toolkit`) lists them
-   and fails on any other such name in a frozen standard error, log or archive message. The
+   and fails on any other such name in a frozen standard error, log or archive message, or in a
+   standard stream of NCBI's run that a test manifest holds as hex (columns `*_hex`). The
    names that NCBI's ASN.1 specifications define (`Seq-align`, `Seq-inst.length`,
    `Blast4-request`) are words of the data formats and stay. Since version 1.25 the error
    category prefixes, the version

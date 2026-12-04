@@ -82,6 +82,9 @@ Error: CSeq_align::GetSeqRange(): Row seqids not consistent. Cannot determine ra
 Error: CSeq_align::GetSeqRange(): loc.size is inconsistent with dim\n	Error: Seq-align range: the number of Std-seg locations is inconsistent with dim\n
 Error: CSeq_align::GetSeq_id() currently does not handle this type of alignment.\n	Error: Seq-align: the seq-id of a row cannot be read for this type of alignment.\n
 Error: CSeq_align::GetSeq_id(): can not get seq-id for the row requested.\n	Error: Seq-align: can not get seq-id for the row requested.\n
+Error: CSeq_loc::GetReverseComplement -- unsupported location type\n\n	Error: Seq-loc reverse complement: unsupported location type\n\n
+Error: CSeq_loc::GetStop(): unsupported location type: equiv\n	Error: Seq-loc stop: unsupported location type: equiv\n
+Error: CSeq_loc::GetStrand(): unsupported location typeequiv\n\n	Error: Seq-loc strand: unsupported location typeequiv\n\n
 Error: CSparse_seg::GetSeq_id(): can not get seq-id for the row requested.\n	Error: Sparse-seg: can not get seq-id for the row requested.\n
 Error: CWinMaskConfig::CIdSet_TextMatch::insert(): bad id: gi|x\n	Error: Id list: bad id: gi|x\n
 Error: CWinMaskConfig::FillIdList(): can't understand id: x y\n	Error: Id list: can't understand id: x y\n

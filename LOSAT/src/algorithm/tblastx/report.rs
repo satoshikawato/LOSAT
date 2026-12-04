@@ -153,44 +153,47 @@ impl DisplayCode {
         }
     }
 
-    /// `display_residue` with this code. Inlined, with `codon_at`, into the rows' loops as it was
-    /// before `found_rows_into` shared `codon_at`: a call per residue cost the identity counts of
-    /// a TBLASTX table +24 k instructions net on one 136-row run (line RG item X7-2b, P4-1).
-    #[inline(always)]
+    /// `display_residue` with this code.
     pub(crate) fn residue(&self, sequence: &[u8], frame: i8, offset: usize) -> u8 {
+        let table = self.table;
         let first = 3 * offset + frame.unsigned_abs() as usize - 1;
-        let plus = frame > 0;
-        let at = if plus {
-            first
-        } else {
-            sequence.len() - first - 1
-        };
-        self.codon_at(sequence, plus, at)
-    }
-
-    /// The displayed residue of the codon of `sequence` whose first base read is at `at` on the
-    /// strand `plus` (on the minus strand the codon reads `at`, `at - 1`, `at - 2`, complemented).
-    #[inline(always)]
-    pub(crate) fn codon_at(&self, sequence: &[u8], plus: bool, at: usize) -> u8 {
         let base = |i: usize| -> usize {
-            if plus {
-                DISPLAY_BASE_PLUS[sequence[at + i] as usize] as usize
+            if frame > 0 {
+                DISPLAY_BASE_PLUS[sequence[first + i] as usize] as usize
             } else {
-                DISPLAY_BASE_MINUS[sequence[at - i] as usize] as usize
+                DISPLAY_BASE_MINUS[sequence[sequence.len() - first - i - 1] as usize] as usize
             }
         };
-        self.table[(base(0) << 8) | (base(1) << 4) | base(2)]
+        table[(base(0) << 8) | (base(1) << 4) | base(2)]
     }
 
     /// `CAlnVec::TranslateNAToAA` of the codons of `nucleotides` (IUPAC letters, whole codons), or
     /// of their reverse complement's when `minus` (the letters of a minus-strand row,
-    /// `CAlnVec::GetSeqString`): `residue` of each codon (the query-anchored reports,
-    /// `report::query_anchored`).
+    /// `CAlnVec::GetSeqString`): `residue` of each codon of frame +1 or -1, the codons read in
+    /// order, from the start or from the end, without `residue`'s offset arithmetic (the
+    /// query-anchored reports, `report::query_anchored`, and the rows of a found Bioseq,
+    /// `found_rows_into`). A slice that is not whole codons leaves its last letters on the plus
+    /// strand and its first on the minus strand, as `residue` does.
     pub(crate) fn translate(&self, nucleotides: &[u8], minus: bool, out: &mut Vec<u8>) {
-        let frame = if minus { -1 } else { 1 };
-        out.extend(
-            (0..nucleotides.len() / 3).map(|offset| self.residue(nucleotides, frame, offset)),
-        );
+        let table = self.table;
+        // `residue`'s codon of `first`, `second`, `third`, read on the strand of `bases`.
+        let codon = |bases: &[u8; 256], first: u8, second: u8, third: u8| -> u8 {
+            let base = |letter: u8| bases[letter as usize] as usize;
+            table[(base(first) << 8) | (base(second) << 4) | base(third)]
+        };
+        if minus {
+            out.extend(
+                nucleotides
+                    .rchunks_exact(3)
+                    .map(|c| codon(&DISPLAY_BASE_MINUS, c[2], c[1], c[0])),
+            );
+        } else {
+            out.extend(
+                nucleotides
+                    .chunks_exact(3)
+                    .map(|c| codon(&DISPLAY_BASE_PLUS, c[0], c[1], c[2])),
+            );
+        }
     }
 }
 
@@ -246,7 +249,6 @@ fn displayed_rows(
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:982-986
 /// The residues of the displayed rows of `hsp` (`displayed_rows`), query and subject, in row
 /// order, each translated as it is read.
-#[inline]
 fn displayed_residues<'r>(
     hsp: &'r TblastxHsp,
     query: &'r [u8],
@@ -346,20 +348,18 @@ pub(crate) fn found_rows_into(
     );
     let residues = hit.sort_subject_end - hit.sort_subject_offset;
     subject_row.clear();
-    subject_row.extend((0..residues).map(|k| {
-        if plus {
-            let at = start0 + 3 * k;
-            if at + 3 <= found.len() {
-                display.codon_at(found, true, at)
-            } else {
-                b'-'
-            }
-        } else if end <= found.len() {
-            display.codon_at(found, false, end - 1 - 3 * k)
-        } else {
-            b'-'
-        }
-    }));
+    // The codons of `found` that the row reads, translated in order (`DisplayCode::translate`):
+    // on the plus strand the HSP's codons from `start0` on that end within `found`; on the minus
+    // strand the HSP's codons of `found[..end]`, read back from `end`, all or, where `end` is
+    // past `found`'s end, none. The others show the gap character.
+    if plus {
+        let letters = found.get(start0..).unwrap_or_default();
+        let read = (letters.len() / 3).min(residues);
+        display.translate(&letters[..3 * read], false, subject_row);
+    } else if end <= found.len() {
+        display.translate(&found[end - 3 * residues..end], true, subject_row);
+    }
+    subject_row.resize(residues, b'-');
 }
 
 /// The letters of the subjects that the displayed rows read, by subject index.

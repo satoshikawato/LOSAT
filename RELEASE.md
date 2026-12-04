@@ -134,10 +134,13 @@ git push origin v0.1.0
 
 From v0.2.0 the release is also published on PyPI (`pylosat`, the Python package, under LOSAT's
 version number) and on crates.io (`losat`). Both uploads are the maintainer's act, started by hand
-after the GitHub release exists, on `main` while its head is the release (or on the release's tag),
-in this order. A run publishes the commit it was started on, and an upload requires that commit to
-be the source of the tag `v<version>`: the same tree, `.github/` aside, so that a fix of these
-workflows after the tag needs no new tag (`.github/scripts/release_tag_source.sh`).
+after the GitHub release exists, on `main` while its head is the release, in this order (the
+environments `pypi` and `crates-io` accept runs on `main` only). A run publishes the commit it was
+started on, and an upload requires that commit to be the source of the tag `v<version>`: the same
+tree, `.github/` aside (`.github/scripts/release_tag_source.sh`). The crate run also compares its
+package byte for byte with the `.crate` file of the GitHub release, whose `.cargo_vcs_info.json` names
+the tagged commit, so it passes only on that commit: nothing merges into `main` from the tag until the
+crates.io upload has finished.
 
 1. PyPI: workflow `Python wheels` (`.github/workflows/python-wheels.yml`) with `publish` = `pypi`
    (`testpypi` rehearses the same upload on TestPyPI from any commit). It builds the five wheels and

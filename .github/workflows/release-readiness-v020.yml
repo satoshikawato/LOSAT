@@ -11,7 +11,8 @@ name: Release Readiness v0.2.0
 # workflow must also exist on the default branch `main` to be dispatchable):
 #   gh workflow run release-readiness-v020.yml --repo satoshikawato/LOSAT --ref main -f candidate_sha=<R>
 # Every job checks out the dispatched commit (GITHUB_SHA) and candidate_sha is only checked against it:
-# a run whose head is not R fails in each job before any build or test step (nothing here checks out an
+# a run whose head is not R fails in each job but codeql-candidate (it scans the dispatched commit)
+# before any build or test step (nothing here checks out an
 # input SHA, so a dispatch cannot run another commit's code), and the build provenance names the
 # dispatched ref and its head as the source. The assembler refuses an unfilled contract and a candidate that changes a
 # runtime input after the certified candidate C. Nothing here tags, releases, publishes to a registry,

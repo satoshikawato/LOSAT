@@ -7,6 +7,7 @@ interface Service {
   bytes(): Promise<{ readonly data: Uint8Array }>;
   hidden(): Promise<string>;
   count(bytes: Uint8Array, onStep: (step: number, of: number) => void): Promise<string>;
+  take(command: { readonly op: string; readonly bytes: Uint8Array }, whole: Uint8Array, part: Uint8Array): Promise<number[]>;
 }
 
 class Impl implements Service {
@@ -31,6 +32,9 @@ class Impl implements Service {
     for (let step = 1; step <= bytes.length; step++) onStep(step, bytes.length);
     return `counted ${bytes.length}`;
   }
+  async take(command: { readonly op: string; readonly bytes: Uint8Array }, whole: Uint8Array, part: Uint8Array) {
+    return [command.bytes.length, whole.length, part.length];
+  }
 }
 
 /** Two in-memory endpoints wired asynchronously with structuredClone and transfer. */
@@ -49,8 +53,8 @@ function pair(): [RpcEndpoint, RpcEndpoint] {
 
 function connect(service: Service | Promise<Service> = new Impl()) {
   const [clientEnd, serverEnd] = pair();
-  serveRpc(serverEnd, service, ['add', 'fail', 'bytes', 'count']);
-  return rpcClient<Service>(clientEnd, ['add', 'fail', 'bytes', 'hidden', 'count']);
+  serveRpc(serverEnd, service, ['add', 'fail', 'bytes', 'count', 'take']);
+  return rpcClient<Service>(clientEnd, ['add', 'fail', 'bytes', 'hidden', 'count', 'take']);
 }
 
 describe('rpc', () => {
@@ -68,6 +72,27 @@ describe('rpc', () => {
     expect(error.message).toBe('Not enough temporary storage');
   });
 
+  // Review r2 of line WQA's D49b, L-c (2026-12-04): a reason whose name or message cannot be read (a revoked Proxy, a
+  // message getter that throws) is answered with fixed words, where the call waited until the worker ended.
+  it('answers a call whose method rejects with a reason that cannot be read', async () => {
+    const revoked = Proxy.revocable({}, {});
+    revoked.revoke();
+    const unreadable = new Error('kept');
+    Object.defineProperty(unreadable, 'message', {
+      get() {
+        throw new Error('no message');
+      },
+    });
+    for (const reason of [revoked.proxy, unreadable]) {
+      const service = new Impl();
+      service.fail = () => Promise.reject(reason);
+      const error = await connect(service)
+        .fail()
+        .catch((e: unknown) => e as Error);
+      expect([error.name, error.message]).toEqual(['Error', 'an error without a message']);
+    }
+  });
+
   // Line WUX (2026-12-01): DataGateway.indexSource tells the page how much of a source it has read while the call runs.
   it("calls a call's function with each update before the result, and no more once the call has settled", async () => {
     const impl = new Impl();
@@ -80,12 +105,26 @@ describe('rpc', () => {
       [2, 3],
       [3, 3],
     ]);
-    // The arguments were copied: the caller keeps its bytes.
-    expect(bytes).toEqual(new Uint8Array([1, 2, 3]));
+    // The bytes own their buffer, which moved to the served side (the transfer rule of rpc.ts).
+    expect(bytes.byteLength).toBe(0);
     // An update after the result: a later answer on the same channel comes after it, and the function was not called.
     impl.told!(4, 3);
     expect(await client.add(1, 1)).toBe(2);
     expect(steps).toHaveLength(3);
+  });
+
+  // Line WQA, D49b (2026-12-04): a chunk of a tool run's output reaches the Data worker moved (DataGateway.toolOutput); since
+  // #1899 the call copied it, where the MessagePort before had moved it.
+  it('moves the buffer that an argument, or a property of one, owns whole, and copies a view of part of a buffer', async () => {
+    const command = { op: 'write', bytes: new Uint8Array([1, 2, 3, 4]) };
+    const whole = new Uint8Array([5, 6]);
+    const backing = new Uint8Array([7, 8, 9]);
+    expect(await connect().take(command, whole, backing.subarray(1))).toEqual([4, 2, 2]);
+    // Moved: the caller's arrays are empty, their buffers are the served side's.
+    expect(command.bytes.byteLength).toBe(0);
+    expect(whole.byteLength).toBe(0);
+    // Copied: the rest of that buffer may still be the caller's.
+    expect(backing).toEqual(new Uint8Array([7, 8, 9]));
   });
 
   it('serves only the listed methods', async () => {

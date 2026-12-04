@@ -11,7 +11,7 @@ import { isUnavailable } from 'losat/ports';
 import { normalizeRunPath } from '../domain/blast-db';
 import type { ToolId } from '../domain/tools';
 import type { DataGateway } from '../ports/data';
-import { failureText } from './availability';
+import { failureSentence } from './availability';
 import type { ToolDirectoryFile } from './coordinator';
 import type { InputMode } from './draft';
 import { SessionFiles } from './session-files';
@@ -388,7 +388,7 @@ export abstract class FastaToolDraft<S extends FastaInputState> extends ToolDraf
     } catch (error) {
       this.updateFastaEntry(key, {
         status: 'failed',
-        error: failureText(error),
+        error: failureSentence(error),
         ...(isUnavailable(error) ? { unavailable: true as const } : {}),
       });
     }

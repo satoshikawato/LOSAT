@@ -585,3 +585,70 @@ fn the_bioconda_recipe_tests_every_program() {
         );
     }
 }
+
+// A line of LOSAT's own on a standard error that cannot take it, a full device or a pipe whose
+// reader has gone, is dropped as NCBI's posts are (`report::ostream::cerr_post`): the run ends as
+// it would have, never with a panic (`eprintln!` panicked there). `--install-shims` with a wrong
+// command line or a directory it refuses ends with exit status 1; the notice of a diagnostic
+// variable that the build ignores leaves the run as it is (line RG-T item W2h; RGCUT-1, Owner
+// 2026-12-04 Q-RGCUT=A).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_failed_post_of_losats_own_stderr_line_does_not_panic() {
+    use std::process::Stdio;
+    fn sinks() -> [(&'static str, Stdio); 2] {
+        let full = fs::OpenOptions::new()
+            .write(true)
+            .open("/dev/full")
+            .unwrap();
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        [("full", full.into()), ("closed", writer.into())]
+    }
+    fn run_to(words: &[&str], variable: Option<&str>, stderr: Stdio) -> Output {
+        let mut command = Command::new(losat());
+        for (name, _) in std::env::vars_os() {
+            if name.to_string_lossy().starts_with("LOSAT_") {
+                command.env_remove(name);
+            }
+        }
+        if let Some(name) = variable {
+            command.env(name, "1");
+        }
+        command
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .args(words)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(stderr)
+            .output()
+            .unwrap()
+    }
+    let taken = temp_dir("w2h-taken");
+    fs::write(shim(&taken, "blastp"), "NCBI\n").unwrap();
+    let taken = taken.to_str().unwrap();
+    let version = run(losat(), &["blastn", "-version"]);
+    assert_eq!(version.status.code(), Some(0), "{version:?}");
+    for (words, variable, status) in [
+        (&["--install-shims", "a", "b"][..], None, 1),
+        (&["--install-shims", taken], None, 1),
+        (&["blastn", "-version"], Some("LOSAT_TRACE_HSP"), 0),
+    ] {
+        for (sink, stderr) in sinks() {
+            let ran = run_to(words, variable, stderr);
+            assert_eq!(
+                ran.status.code(),
+                Some(status),
+                "{words:?} {variable:?}, standard error {sink}: {ran:?}"
+            );
+            if status == 0 {
+                assert_eq!(ran.stdout, version.stdout, "{words:?} {variable:?} {sink}");
+            }
+        }
+    }
+    assert_eq!(
+        fs::read(shim(Path::new(taken), "blastp")).unwrap(),
+        b"NCBI\n"
+    );
+    fs::remove_dir_all(taken).unwrap();
+}

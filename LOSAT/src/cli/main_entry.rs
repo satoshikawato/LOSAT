@@ -57,16 +57,19 @@ fn run_main_entry() -> Result<()> {
         std::env::set_current_dir(&cwd)?;
     }
     // No NCBI counterpart: one stderr line per diagnostic variable that a build without the
-    // diagnostics feature ignores (utils/xdiag.rs).
+    // diagnostics feature ignores (utils/xdiag.rs), posted as the application's errors are
+    // (`cerr_post`: a line that cannot be written is dropped and the run goes on, as NCBI's run
+    // does after a failed post; line RG-T item W2h).
     for line in crate::utils::xdiag::ignored_notices() {
-        eprintln!("{line}");
+        let _ = crate::report::ostream::cerr_post(format!("{line}\n").as_bytes());
     }
     let startup_trace = crate::utils::xdiag::var("LOSAT_STARTUP_TRACE")
         .ok()
         .as_deref()
         == Some("1");
+    // Diagnostic (LOSAT_STARTUP_TRACE): its lines go out as the notices above do.
     if startup_trace {
-        eprintln!("[startup] enter main");
+        let _ = crate::report::ostream::cerr_post(b"[startup] enter main\n");
     }
     // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:1295-1298
     // `losat blastdbcmd` reads its command line with NCBI's argument reader
@@ -163,8 +166,12 @@ fn run_main_entry() -> Result<()> {
         let option = argv
             .get(2)
             .is_some_and(|word| word.to_string_lossy().starts_with('-'));
+        // Its usage and error lines are LOSAT's own, posted as the application's errors are
+        // (`cerr_post`: a failed write on a full device or into a pipe whose reader has gone is
+        // dropped, where `eprintln!` panicked); the run ends with exit status 1 either way (line
+        // RG's RGCUT-1, Owner 2026-12-04 Q-RGCUT=A; line RG-T item W2h).
         if argv.len() > 3 || option {
-            eprintln!("usage: losat --install-shims [DIR]");
+            let _ = crate::report::ostream::cerr_post(b"usage: losat --install-shims [DIR]\n");
             std::process::exit(1);
         }
         match crate::cli::install_shims(argv.get(2).map(std::ffi::OsString::as_os_str)) {
@@ -178,7 +185,8 @@ fn run_main_entry() -> Result<()> {
                 return Ok(());
             }
             Err(message) => {
-                eprintln!("losat --install-shims: {message}");
+                let line = format!("losat --install-shims: {message}\n");
+                let _ = crate::report::ostream::cerr_post(line.as_bytes());
                 std::process::exit(1);
             }
         }
@@ -351,7 +359,7 @@ fn run_main_entry() -> Result<()> {
         _ => drop(target),
     }
     if startup_trace {
-        eprintln!("[startup] after the options are read");
+        let _ = crate::report::ostream::cerr_post(b"[startup] after the options are read\n");
     }
     // The search programs write an error's text before its error archive, where NCBI's
     // `CATCH_ALL` posts it (`cli::post_native_error`).

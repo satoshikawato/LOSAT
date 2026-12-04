@@ -362,8 +362,10 @@ class DirectIo(Sites):
             "    sio::stdout();\n    stdout();\n"
             "    print!(\"a\");\n    println!(\"a\");\n    std::println!(\"a\");\n"
             "    std::io::stderr();\n    io::stderr().lock();\n"
+            "    eprint!(\"a\");\n    eprintln!(\"a\");\n    std::eprintln!(\"a\");\n"
+            "    ::std::eprint!(\"a\");\n    eprintln!{\"a\"};\n"
             "}\n",
-            {"stdout": 8, "stderr": 2}, "direct-io")
+            {"stdout": 8, "stderr": 7}, "direct-io")
 
     def test_print_field_is_not_stdout(self) -> None:
         self.code(
@@ -377,11 +379,19 @@ class DirectIo(Sites):
         self.code(
             "fn stdout() {}\n"
             "fn f(x: X) {\n"
-            "    eprintln!(\"a\");\n    eprint!(\"a\");\n    std::eprintln!(\"a\");\n"
             "    x.stdout();\n    my::io::stdout();\n    stdout();\n    sprint!(\"a\");\n"
             "    // println!(\"a\")\n    let s = \"io::stdout()\";\n"
+            "    my_eprintln!(\"a\");\n    xeprint!(\"a\");\n    my::eprintln!(\"a\");\n"
+            "    // eprintln!(\"a\")\n    let t = \"eprintln!(a)\";\n    if x.eprint != 0 {}\n"
             "}\n",
             {}, "direct-io")
+
+    def test_eprint_in_test_code_is_not_counted(self) -> None:
+        # LOSAT's own stderr lines in a unit test module are not sites (line RG-T item W2h).
+        self.code(
+            "fn f() {\n    eprintln!(\"a\");\n}\n"
+            "#[cfg(test)]\nmod tests {\n    fn g() { eprintln!(\"a\"); eprint!(\"b\"); }\n}\n",
+            {"stderr": 1}, "direct-io")
 
     def test_file_create(self) -> None:
         self.code(

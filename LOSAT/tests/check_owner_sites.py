@@ -40,12 +40,14 @@ Families (key: what is counted):
   listed ahead of it). #1508, #1563, #1604, #1620, #1667, #1734, #1786, #1809 and #1812 moved the
   tools onto the owners one group at a time. Keys: `stdout` (`io::stdout` with or without
   `std::`, through an alias of `std::io` or a bare import; `print!` and `println!`, also with
-  `std::`), `stderr` (`io::stderr` in the same forms), `file-create` (`File::create`,
+  `std::`), `stderr` (`io::stderr` in the same forms; `eprint!` and `eprintln!`, also with
+  `std::`: they panic when the write fails, on a full device or into a pipe whose reader has
+  gone, where `report::ostream::cerr_post` drops the line as NCBI's `cerr` does; line RG-T item
+  W2h counted them, most of them LOSAT's debug lines behind `LOSAT_*` variables, and moved the
+  ones a default run writes onto `cerr_post`), `file-create` (`File::create`,
   `File::create_new`, `File::options`, `OpenOptions::new`, `fs::write`), `closed-pipe`
   (`ErrorKind::BrokenPipe`, a mention of `ends_like_sigpipe` other than its definition and
-  imports). `eprintln!` and `eprint!` are not counted: most of the some 360 outside test code are
-  LOSAT's debug lines behind `LOSAT_*` variables or `verbose`, and the user-visible ones cannot be
-  told from those here.
+  imports).
 - `db-u32`: `as u32` and `as i32` (the keys) in the database readers and writers, as a preventive
   count (#1593, #1616, #1660 and #1781 widened 32-bit lengths reader by reader): the files under
   `LOSAT/src/seqdb/`, `writedb/`, `dbindex/`, `seqmasks_io/`, `blastdbcmd/`, `blastdbcheck/` and
@@ -782,7 +784,7 @@ def os_text_sites(source: Text) -> Iterator[Hit]:
             yield m.start(1), m.group(1), ""
 
 
-PRINT_RE = re.compile(r"print(?:ln)?\s*!(?!=)")
+PRINT_RE = re.compile(r"(e?)print(?:ln)?\s*!(?!=)")
 FILE_CREATE_RE = re.compile(r"File\s*::\s*(?:create|create_new|options)\b|OpenOptions\s*::\s*new\b")
 FS_WRITE_RE = re.compile(r"fs\s*::\s*write\b")
 CLOSED_PIPE_RE = re.compile(r"ErrorKind\s*::\s*BrokenPipe\b|ends_like_sigpipe\b")
@@ -795,7 +797,7 @@ def direct_io_sites(source: Text) -> Iterator[Hit]:
     for m in PRINT_RE.finditer(masked):
         at = path_start(masked, m.start())
         if at is not None and masked[at - 1 : at] != ".":
-            yield at, "stdout", ""
+            yield at, "stderr" if m.group(1) else "stdout", ""
     for m in FILE_CREATE_RE.finditer(masked):
         if name_starts(masked, m.start()) and not source.in_use(m.start()):
             yield m.start(), "file-create", ""
@@ -1167,7 +1169,8 @@ FAMILIES = (
         owner_text="LOSAT/src/report/ostream.rs, LOSAT/src/ncbi_app/files.rs, "
                    "LOSAT/src/report/run_files.rs, LOSAT/src/algorithm/psiblast/pssm_save.rs",
         advice="write through ReportStream (report/ostream.rs) or ncbi_app::files "
-               "(open_output_file), and judge a closed pipe with report::ostream",
+               "(open_output_file), post a standard error line with report::ostream::cerr_post, "
+               "and judge a closed pipe with report::ostream",
     ),
     Family(
         name="db-u32",

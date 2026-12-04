@@ -2617,3 +2617,11 @@ l5_ps3_14	-archive in/l5_ps3.asn -outfmt 14 -out @OUT@/o.xml
 l5_ps3_15	-archive in/l5_ps3.asn -outfmt 15
 l5_ps3_16	-archive in/l5_ps3.asn -outfmt 16
 l5_ps3_18	-archive in/l5_ps3.asn -outfmt 18
+# Rows of item 5l (agent 5L-7 of ad-RG-F3-40, 2026-12-04), as above: in/loc_tx9606.asn, the queries kept as locations of a database whose sequences carry taxid 9606 (no taxonomy database here).
+l5_loc_tx9606_5	-archive in/loc_tx9606.asn -outfmt 5
+l5_loc_tx9606_13	-archive in/loc_tx9606.asn -outfmt 13 -out @OUT@/o.json
+l5_loc_tx9606_14	-archive in/loc_tx9606.asn -outfmt 14 -out @OUT@/o.xml
+l5_loc_tx9606_15	-archive in/loc_tx9606.asn -outfmt 15
+l5_loc_tx9606_16	-archive in/loc_tx9606.asn -outfmt 16
+l5_loc_tx9606_17	-archive in/loc_tx9606.asn -outfmt 17
+l5_loc_tx9606_18	-archive in/loc_tx9606.asn -outfmt 18

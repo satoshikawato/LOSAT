@@ -60,6 +60,7 @@
 // The list itself is the same on every thread: the Engine worker gives it to each thread that the run starts
 // (thread-host.ts, `start`), and a File crosses to a worker without its bytes; each thread builds the same files and
 // folders from it, in the same order.
+import { isInstanceOf } from '../../domain/failure.js';
 import type { DirectoryFile } from '../../domain/run-files.js';
 import { KeptStore, makeStore, type PiecePut, type PieceRead } from './kept-store.js';
 
@@ -791,7 +792,7 @@ export class RunDirectory {
         try {
           return body(descriptor, file, ...args);
         } catch (error) {
-          return error instanceof RangeError ? ERRNO_NOSPC : ERRNO_IO;
+          return isInstanceOf(error, RangeError) ? ERRNO_NOSPC : ERRNO_IO;
         }
       };
     };

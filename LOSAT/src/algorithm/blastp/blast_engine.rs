@@ -5556,22 +5556,22 @@ fn search_cli(
             .subject
             .as_deref()
             .is_some_and(|path| path.as_os_str() == "-");
-    let mut query_source = FastaInputSource::from_file(
-        query_file,
-        ReaderConfig::query(args.app.name(), true, settings.data_loaders)
-            .with_defline(
-                args.archive.is_some()
-                    || args.strategy.is_some()
-                    // deltablast's `-out_pssm` holds the query's definition line as read
-                    // (`cdd_query_pssm`).
-                    || (args.delta.is_some()
-                        && args
-                            .psiblast_pssm
-                            .as_ref()
-                            .is_some_and(|pssm| pssm.out_pssm.is_some())),
-            )
-            .with_parse_deflines(args.parse_deflines),
-    );
+    let mut query_config = ReaderConfig::query(args.app.name(), true, settings.data_loaders)
+        .with_record_files(crate::api::input::RecordFiles {
+            archive: args.archive.is_some(),
+            strategy: args.strategy.is_some(),
+        })
+        .with_parse_deflines(args.parse_deflines);
+    // deltablast's `-out_pssm` holds the query's definition line as read (`cdd_query_pssm`).
+    if args.delta.is_some()
+        && args
+            .psiblast_pssm
+            .as_ref()
+            .is_some_and(|pssm| pssm.out_pssm.is_some())
+    {
+        query_config = query_config.with_defline(true);
+    }
+    let mut query_source = FastaInputSource::from_file(query_file, query_config);
     query_source.set_id_scope(args.id_scope.clone());
     if !shared_standard_input && query_source.stream_is_empty() {
         // psiblast_app.cpp:461-464 is the same test, with psiblast's prefix.

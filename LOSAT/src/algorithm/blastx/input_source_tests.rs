@@ -576,8 +576,10 @@ fn the_adapter_makes_upper_case_letters_and_masks() {
 fn a_first_line_ncbi_tries_as_a_seq_id_is_refused_with_the_data_loaders_on() {
     let dir = dir("seqid");
     for parse_deflines in [false, true] {
-        let mut stream = settings(parse_deflines, true)
-            .stream(file(&dir, "lcl", b"lcl|abc\n>q1 x\nACGTACGT\n"), false);
+        let mut stream = settings(parse_deflines, true).stream(
+            file(&dir, "lcl", b"lcl|abc\n>q1 x\nACGTACGT\n"),
+            Default::default(),
+        );
         let error = read_all(&mut stream, 100).unwrap_err().to_string();
         assert!(
             error.contains("is not a defline and may be a sequence identifier")
@@ -588,7 +590,7 @@ fn a_first_line_ncbi_tries_as_a_seq_id_is_refused_with_the_data_loaders_on() {
     let mut rps = settings(false, true);
     rps.program = ProgramName::RPSTBLASTN;
     let error = read_all(
-        &mut rps.stream(file(&dir, "rps", b"12345\n>q1 x\nAC\n"), false),
+        &mut rps.stream(file(&dir, "rps", b"12345\n>q1 x\nAC\n"), Default::default()),
         100,
     )
     .unwrap_err()
@@ -599,7 +601,10 @@ fn a_first_line_ncbi_tries_as_a_seq_id_is_refused_with_the_data_loaders_on() {
     );
     // With the loaders off the first line is data.
     let batches = read_all(
-        &mut settings(false, false).stream(file(&dir, "off", b"ACGTACGTAC\n>q1 x\nACGT\n"), false),
+        &mut settings(false, false).stream(
+            file(&dir, "off", b"ACGTACGTAC\n>q1 x\nACGT\n"),
+            Default::default(),
+        ),
         100,
     )
     .unwrap();
@@ -620,7 +625,7 @@ fn a_gap_line_before_any_defline_stops_a_parse_deflines_read() {
         (b"  >?5\r\nACGT\r\n", 1),
         (b";c\n\n#x\n>?5\nACGT\n", 4),
     ] {
-        let mut stream = settings(true, false).stream(file(&dir, "gap", data), false);
+        let mut stream = settings(true, false).stream(file(&dir, "gap", data), Default::default());
         let error = read_all(&mut stream, 100).unwrap_err().to_string();
         assert!(
             error.contains(&format!(
@@ -631,7 +636,10 @@ fn a_gap_line_before_any_defline_stops_a_parse_deflines_read() {
         );
     }
     let batches = read_all(
-        &mut settings(false, false).stream(file(&dir, "plain", b">?5\nACGT\n>r1\nACGT\n"), false),
+        &mut settings(false, false).stream(
+            file(&dir, "plain", b">?5\nACGT\n>r1\nACGT\n"),
+            Default::default(),
+        ),
         100,
     )
     .unwrap();
@@ -704,7 +712,7 @@ fn standard_input_keeps_the_tail_that_a_named_file_loses() {
     };
     std::fs::write(&path, text).unwrap();
     let lengths = |input: InputFile| {
-        let mut stream = settings(false, false).stream(input, false);
+        let mut stream = settings(false, false).stream(input, Default::default());
         read_all(&mut stream, usize::MAX)
             .unwrap()
             .concat()

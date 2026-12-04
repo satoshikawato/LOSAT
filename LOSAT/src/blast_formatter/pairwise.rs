@@ -1743,8 +1743,8 @@ fn refuse_bioseq_in_hits(
 ) -> Result<()> {
     if view != PairwiseView::Pairwise {
         return Err(refused(
-            "a query with two hits of one subject Bioseq (ids of it that do not match) in the \
-             query-anchored output formats, whose rows NCBI BLAST+ makes per Bioseq",
+            "a query with two hits of one subject Bioseq (ids of it that do not match), whose \
+             query-anchored rows NCBI BLAST+ makes per Bioseq",
         ));
     }
     if sort.sorts() {

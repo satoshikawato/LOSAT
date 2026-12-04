@@ -3,7 +3,9 @@
 
 use super::*;
 use crate::blastinput::app::FormatChoice;
+use crate::report::archive::read::ArchiveReader;
 use crate::report::serial::asn_input::Names;
+use crate::report::serial::asn_types::stream::guess_encoding;
 use crate::report::serial::asn_types::table::named;
 use crate::report::serial::asn_types::view::V;
 use crate::report::serial::asn_types::{read_document, Value};
@@ -523,6 +525,36 @@ fn a_query_row_that_ends_past_int4_prints_ncbis_int() {
     }
 }
 
+/// The text of the archive fixture `rpstblastn_mixnh.asn`, which the tests edit in memory: its
+/// first Seq-align is a Std-seg of `Query_1` 79..=126 on the minus strand and CDD 101 135..=150.
+fn rpstblastn_archive() -> String {
+    std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/archive_read/rpstblastn_mixnh.asn"
+    ))
+    .expect("the fixture")
+}
+
+/// `row` of the first Seq-align of the archive `text`, as the archive reader reads it (a subject
+/// row's Std-seg interval may hold a position past 2^32 - 1 only there).
+fn first_archive_align<R>(text: &str, row: impl FnOnce(&ReadAlign<'_>) -> R) -> R {
+    let guessed = guess_encoding(text.as_bytes());
+    let mut reader = ArchiveReader::new(guessed.into_text(Names::BLAST_ARCHIVE));
+    let (archive, posts) = reader.next_archive().expect("an archive");
+    assert!(posts.is_empty(), "{posts:?}");
+    let archive = archive.expect("archive read");
+    let aligns = archive
+        .search
+        .as_ref()
+        .expect("search")
+        .as_ref()
+        .expect("some search")
+        .results
+        .alignments();
+    let read = read_set(&aligns[..1], false);
+    row(&read[0])
+}
+
 // NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:780-790
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1031-1062
 // A Std-seg row with an interval whose `to` is below `from` (`TXw`, ls/probe_fixC/TXw.ncbi.out:
@@ -531,9 +563,6 @@ fn a_query_row_that_ends_past_int4_prints_ncbis_int() {
 // query row runs backwards, a non-reversed subject row past 2^32 keeps its true positions.
 #[test]
 fn a_std_seg_interval_that_runs_backwards_ends_where_ncbis_does() {
-    use crate::report::archive::read::ArchiveReader;
-    use crate::report::serial::asn_input::Names;
-    use crate::report::serial::asn_types::stream::guess_encoding;
     const P32: i64 = 1 << 32;
     let spec = spec("qstart qend sstart send");
     let ctx = blastn_context(&spec);
@@ -560,12 +589,7 @@ fn a_std_seg_interval_that_runs_backwards_ends_where_ncbis_does() {
     // Per-row wrap in an archive: segment 1 aligns 15 bases at subject `P32 + 100..=P32 + 114`;
     // segment 2 runs backwards on the query (`100..98`) opposite a subject gap, so only row 0
     // wraps (`1..99`) while the non-reversed subject row keeps its true positions past 2^32.
-    let raw = std::fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/fixtures/archive_read/rpstblastn_mixnh.asn"
-    ))
-    .expect("the fixture");
-    let first_seg = raw
+    let first_seg = rpstblastn_archive()
         .replacen(
             "from 79,\n                to 126,\n                strand minus",
             "from 0,\n                to 14,\n                strand plus",
@@ -591,19 +615,51 @@ fn a_std_seg_interval_that_runs_backwards_ends_where_ncbis_does() {
         &first_seg[..end],
         &first_seg[end..]
     );
-    let guessed = guess_encoding(archive_text.as_bytes());
-    let mut reader = ArchiveReader::new(guessed.into_text(Names::BLAST_ARCHIVE));
-    let (archive, posts) = reader.next_archive().expect("an archive");
-    assert!(posts.is_empty(), "{posts:?}");
-    let archive = archive.expect("archive read");
-    let aligns = archive
-        .search
-        .as_ref()
-        .expect("search")
-        .as_ref()
-        .expect("some search")
-        .results
-        .alignments();
-    let read = read_set(&aligns[..1], false);
-    assert_eq!(coords(&read[0]), (1, 99, P32 + 101, P32 + 115));
+    assert_eq!(
+        first_archive_align(&archive_text, coords),
+        (1, 99, P32 + 101, P32 + 115)
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1070-1093
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1233-1245
+// (quoted at `row_hsp` and `frame`): a translated subject row's frame is `GetFrame` of its start,
+// on the minus strand counted from the subject's length: its value past 2^31 (Owner Q-LS-OUT=A,
+// 2026-11-30; PD-LOSAT-NCBI-DEFECTS exception 40), as the searches' frames are
+// (`seq_range::record_frame`), where NCBI's `int` of it (the query row's rule) gives 0.
+#[test]
+fn a_translated_minus_row_of_an_archive_takes_its_frame_from_the_true_subject_length() {
+    let spec = spec("qstart qend sstart send sframe");
+    let codes = GeneticCodes::new(1, 1);
+    let empty = RowLetters {
+        query: RowSequence::NONE,
+        subject: RowSequence::NONE,
+        codes: [None; 2],
+    };
+    // A TBLASTN Std-seg: 5 letters of the protein query opposite 15 nucleotides of the subject's
+    // minus strand, whose first one (the high end) is the subject's last letter, in a subject of
+    // 115 letters, 2^31 + 15, 2^32 - 1 and 2^32 + 15.
+    let protein_query = rpstblastn_archive().replacen(
+        "from 79,\n                to 126,\n                strand minus",
+        "from 0,\n                to 4,\n                strand unknown",
+        1,
+    );
+    for s0 in [100, 1i64 << 31, (1 << 32) - 16, 1 << 32] {
+        let length = s0 + 15;
+        let text = protein_query.replacen(
+            "from 135,\n                to 150,\n                strand unknown",
+            &format!(
+                "from {s0},\n                to {},\n                strand minus",
+                s0 + 14
+            ),
+            1,
+        );
+        let ctx = translated_context(&spec, length, [false, true], &codes);
+        let mut buffers = RowBuffers::default();
+        let row = first_archive_align(&text, |align| {
+            let row = hsp(align, &ctx, &empty, &mut buffers).unwrap();
+            (row.q_start, row.q_end, row.s_start, row.s_end, row.s_frame)
+        });
+        assert_eq!(row, (1, 5, length, s0 + 1, -1), "subject of {length}");
+    }
 }

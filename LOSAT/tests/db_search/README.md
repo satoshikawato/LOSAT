@@ -3321,6 +3321,12 @@ databases. The rows run with `-parse_deflines -max_target_seqs 1` (the deltablas
   database with the official NCBI 2.17.0 `makeblastdb -dbtype prot -parse_seqids -blastdb_version 4` (one run per oracle
   lock; `-taxid_map` for the `_t` databases from `fx/tax_*.txt`); logs `x2/x71w/impl1/x7w_build/*.mklog`.
 
+- `q_r3rel2.fa` (line DBID item s7wk-dl fix 1, 2026-12-05): `q_r3rel.fa`'s query, then a copy named `q2` (`q2
+  second query serpin`). Row `db.x7.s7.dl.dbtax` (`deltablast.x7.tsv`, NCBI's bytes): DELTABLAST against `r3rel_lo_t`
+  with `BLASTDB=tests/seqdb/taxdb/bad_magic PRE_FETCH_SEQS_LIMIT=2`: the prefetch counts the batch's 4 Seq-aligns, above
+  the limit, so it is off and NCBI writes no taxonomy database error (probe `dbw2` in
+  `blastdb-ids-20261021/R/ad72/s7dlrv1/work/p/`).
+
 ### `x7w/f_*`: rows `db.x7.wf.*` (fix round 1 of X7-1w, review 1's F2 and F1)
 
 Rows `db.x7.wf.{bp,bn,bx,tn,tx}.*` (the `x7` files of blastp 25, blastn 5, blastx 12, tblastn 12, tblastx 2: 53 `ncbi`
@@ -3555,3 +3561,21 @@ p1, p2 and p3 of `blastdb-ids-20261021/R/ad63/s7wk`). Every row runs with `-subj
   `pir||ABCD`; `dl.l5` (prefetch on) and `dl.p2` (the later record finds nothing) are NCBI's bytes. Line DBID item
   s7wk-dl, probes in `blastdb-ids-20261021/R/ad71/s7dl/probe/` (dlnc0, dlnc0p, dlcut, dlL1, dlL3 to dlL6, dlp1, dlp2;
   `run_all.sh`, `run_count.sh`).
+- `s_sh1.fa` (`s_p1.fa`'s records, `pir|ABCD| x` then `pir||ABCD y`, the same bytes) against `q_v.fa` with
+  `PRE_FETCH_SEQS_LIMIT=1 -evalue 1e-5`: `-sorthits 3` (by percent identity) puts `pir||ABCD y` (100 %) before
+  `pir|ABCD| x` (92 %), and NCBI's pairwise report reads the records in that order, so `pir|ABCD|` finds `pir||ABCD` and
+  x's hit shows as `>pir||ABCD y`; LOSAT refuses a pair whose lookups find one for the other wherever `-sorthits` 1 to 4
+  sorts a report of outfmt 0 to 4, either way (`db.x7.s7.bp.sh3.reject`). Without `-sorthits` the reports read the
+  records in the Seq-aligns' order: `pir|ABCD|` first, and `pir||ABCD` then finds nothing (`db.x7.s7.bp.p1m2` and
+  `ps.p1m2i1`, `s_p1.fa` with `-max_target_seqs 2`, NCBI's bytes), while `s_p2.fa` (the other order) shows
+  `pir||ABCD` in `pir|ABCD|`'s place (`ps.p2m2i1.reject`). Line DBID item s7wk-dl fix 1, probes in
+  `blastdb-ids-20261021/R/ad72/s7dl/fix1b/p/` (b1s0 to b1s4, b2s0 to b2s4; `probe.sh`) and
+  `R/ad72/pscutrv2/work/p/` (bp1m2, p1m2i1, p2m2i1).
+- `nx_a.fa` (`q_a.fa` back-translated: `qx`, then `qy3`) against `s_ur.fa` with BLASTX, and `q_a.fa` with BLASTP and
+  PSIBLAST, `BATCH_SIZE=1 PRE_FETCH_SEQS_LIMIT=1 -outfmt '6 qseqid slen'`: a table of `qseqid` and `slen` alone reads no
+  record (the length of a Seq-align's id is its own record's, `emb||LOCUSZ`'s 140), so NCBI's bytes in every program
+  (`db.x7.s7.bp.sl`, `ps.sl`, `bx.sl`); so are `nq_a.fa` against `ns_ur.fa` with BLASTN and TBLASTX, and `q_a.fa`
+  against `ns_ur.fa` with TBLASTN (`bn.sl`, `tx.sl`, `tn.sl`: `emb||LOCUSW`'s own 420, where `6 qseqid sseqid slen`
+  shows `gb||LOCUSW` and its 600). Review 2 of item s7wk-pscut (S2), probes `sl1`, `sl2` and `bxsl` in
+  `blastdb-ids-20261021/R/ad72/pscutrv2/work/p/`, and `bnsl`, `tnsl`, `txsl` (controls `*sl3`) in
+  `R/ad73/s7dl/fix1c/p/`.

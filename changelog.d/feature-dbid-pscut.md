@@ -11,3 +11,7 @@
   not find `pir|ABCD|`) are no longer refused where the reports read the one that finds nothing first, as NCBI reads
   them in the alignments' order and shows each record (LOSAT refused them with exit status 1). A pairwise report
   (`-outfmt` 0 to 4) with `-sorthits` 1 to 4, which reads them in its sorted order, still refuses them either way.
+- `blastx`, `blastn`, `tblastn` and `tblastx` with `-subject -parse_deflines`, a query batch whose prefetch is off: a
+  table that shows no field of the subject's record but its length (such as `-outfmt '6 qseqid slen'`) reads no
+  record, and NCBI shows each Seq-align's own length; LOSAT refused two records that NCBI BLAST+ 2.17.0 takes for one
+  sequence there with exit status 1, and now writes NCBI's bytes (`blastp` and `psiblast` already did).

@@ -438,7 +438,7 @@ BLAST+.
    the search programs end at a closed pipe, with `BLAST failed to write output` on standard error
    (none where the standard error is the closed pipe) and exit status 6, whatever the program
    would have ended with after that write (an error in the arguments keeps exit status 1); before,
-   it ended with exit status 0 and no message. The Owner, 2026-12-04 16:38 JST, answered line
+   it ended with exit status 0 and no message. So does blastdb_aliastool at a write of its standard output that meets the closed pipe (the text of `-seqid_file_info`, a list written to `-seqid_file_out /dev/stdout`). The Owner, 2026-12-04 16:38 JST, answered line
    RG-T's question Q-RGT-PIPE with 「Q-RGT-PIPE=A」, choosing the option 「道具も 0 以外で終える（検索と同じ
    exit 6「BLAST failed to write output」）。例外 10 の終了コードの文を書き換える。」 (the tools also end with an
    exit status other than 0, exit status 6 and `BLAST failed to write output` as the searches;

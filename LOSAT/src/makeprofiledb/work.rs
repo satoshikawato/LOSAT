@@ -370,7 +370,9 @@ fn init<'a>(
                 warnings.push(warning)
             });
         for warning in warnings {
-            // A post that met a closed pipe ends the run there (exit status 0, `ncbi_app::run`).
+            // A post that met a closed pipe (`diag.closed()`) ends the run there with exit status 6
+            // (`run_app_target`); only the flush of makeprofiledb's own `cout` before the post
+            // still ends 0.
             if post_seq_id_warning(&mut stdout, diag, &warning).is_err() {
                 return Err(0);
             }

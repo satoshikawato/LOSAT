@@ -758,12 +758,15 @@ impl OpenFiles {
         EndNotes(self.streams.clone())
     }
 
-    /// `note_failed_write` where `result`, the outcome of making or writing such an output (a file
-    /// that NCBI's `ofstream` makes, whose failure it drops), is an error other than a closed pipe
-    /// (`report::ostream::ends_like_sigpipe`, exception 10); `result` is given back.
+    /// Notes where `result`, the outcome of making or writing such an output (a file that NCBI's
+    /// `ofstream` makes, or the run's standard output, whose failure it drops), is an error: a
+    /// closed pipe (`report::ostream::ends_like_sigpipe`, exception 10) as `note_closed_pipe`, any
+    /// other error as `note_failed_write`; `result` is given back.
     pub(crate) fn note_write<T>(&self, result: std::io::Result<T>) -> std::io::Result<T> {
         if let Err(error) = &result {
-            if !crate::report::ostream::ends_like_sigpipe(error) {
+            if crate::report::ostream::ends_like_sigpipe(error) {
+                self.end_notes().note_closed_pipe();
+            } else {
                 self.note_failed_write();
             }
         }

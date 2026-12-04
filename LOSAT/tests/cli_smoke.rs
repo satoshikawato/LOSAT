@@ -1168,6 +1168,47 @@ fn a_failed_write_of_a_tool_s_file_or_log_ends_with_status_6() {
             .expect("run blastdb_aliastool");
         assert_failed_write_ends_with_6(&output, case);
     }
+    // The standard output as the list's or the info's place (`-seqid_file_info`, and
+    // `-seqid_file_out /dev/stdout`): a write that fails on `/dev/full` and a pipe the reader closed
+    // first end the run the same way (Q-RGT-PIPE=A, 2026-12-04 16:38); to a writable standard
+    // output each ends 0.
+    let on_stdout: [(&str, Vec<String>, Vec<FailingDevice>); 2] = [
+        (
+            "-seqid_file_info",
+            vec!["-seqid_file_info".into(), path("ids.bsl")],
+            vec![FailingDevice::StdoutFull, FailingDevice::StdoutClosed],
+        ),
+        (
+            "-seqid_file_out /dev/stdout",
+            vec![
+                "-seqid_file_in".into(),
+                path("ids.txt"),
+                "-seqid_file_out".into(),
+                "/dev/stdout".into(),
+            ],
+            vec![FailingDevice::StdoutClosed],
+        ),
+    ];
+    for (case, words, devices) in &on_stdout {
+        let control = clean_losat_command()
+            .arg("blastdb_aliastool")
+            .args(words)
+            .output()
+            .expect("run blastdb_aliastool");
+        assert_eq!(
+            control.status.code(),
+            Some(0),
+            "{case} control: {}",
+            String::from_utf8_lossy(&control.stderr)
+        );
+        for device in devices {
+            let mut command = clean_losat_command();
+            command.arg("blastdb_aliastool").args(words);
+            on_failing_device(&mut command, *device);
+            let output = command.output().expect("run blastdb_aliastool");
+            assert_failed_write_ends_with_6(&output, &format!("{case}, {device:?}"));
+        }
+    }
 }
 
 // blastdbcheck's report, on the standard output or in the file of `-logfile`: a failed write of it

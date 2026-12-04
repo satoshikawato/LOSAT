@@ -2575,6 +2575,12 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
     fn subject_seq_id(&self, s_idx: u32) -> crate::report::seqid::SeqId<'_> {
         crate::report::seqid::SeqId::Db(self.run_ids[s_idx as usize])
     }
+
+    /// The source of subject `s_idx` (`q_runs`): the hits of one Bioseq under ids that do not
+    /// match (`PlannedQuery::hits_by_runs`) share its row.
+    fn subject_bioseq(&self, s_idx: u32) -> u32 {
+        self.q_runs[s_idx as usize]
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2003-2040
@@ -2616,7 +2622,12 @@ fn refuse_anchored_aborts(
             subject_titles,
             parsed,
             is_query,
-            |group| blastn_section_hsps(num_alignments, group, (parsed, None), is_query),
+            |group| {
+                let mut hsps = blastn_section_hsps(num_alignments, group, (parsed, None), is_query);
+                // As the writer keys them (`QueryArchiveSequences::subject_bioseq`).
+                hsps.key_by_bioseq(|s_idx| q_runs[s_idx as usize]);
+                hsps
+            },
         )
         .map_err(io_error)?
     } else {
@@ -2628,7 +2639,7 @@ fn refuse_anchored_aborts(
             hits,
             subject_titles,
             parsed,
-            is_query,
+            (is_query, |s_idx: u32| q_runs[s_idx as usize]),
         )
         .map_err(io_error)?
     };

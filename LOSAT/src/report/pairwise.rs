@@ -4146,7 +4146,8 @@ fn blastx_anchored_stop(
 }
 
 /// Whether NCBI BLAST+ aborts on the query-anchored section (`view`) of query `q_idx` of a
-/// BLASTP `-subject` search (`section_aborts` of `blastp_section_hsps`).
+/// BLASTP `-subject` search (`section_aborts` of `blastp_section_hsps`), its subjects keyed by
+/// their Bioseqs `bioseq` (`query_anchored::ReportSequences::subject_bioseq`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn blastp_section_aborts(
     view: PairwiseView,
@@ -4156,7 +4157,7 @@ pub(crate) fn blastp_section_aborts(
     rows: &[PairwiseHit],
     subject_titles: &[Arc<[u8]>],
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
-    is_query: impl Fn(u32) -> bool,
+    (is_query, bioseq): (impl Fn(u32) -> bool, impl Fn(u32) -> u32),
 ) -> io::Result<bool> {
     section_aborts(
         view,
@@ -4167,7 +4168,12 @@ pub(crate) fn blastp_section_aborts(
         subject_titles,
         parsed,
         &is_query,
-        |group| blastp_section_hsps(num_alignments, group, (parsed, None), &is_query, false),
+        |group| {
+            let mut hsps =
+                blastp_section_hsps(num_alignments, group, (parsed, None), &is_query, false);
+            hsps.key_by_bioseq(&bioseq);
+            hsps
+        },
     )
 }
 
@@ -5886,8 +5892,10 @@ fn write_anchored_section<W: Write>(
     // throws and is caught; where the merge throws `CAlnException`, LOSAT reproduces it, and where
     // it hits undefined behavior, crashes, or wraps a segment length, LOSAT refuses
     // (`query_anchored::write_unreadable_section`).
+    // The rows of the subjects of one Bioseq are one (`CAlnMix`, `Hsps::key_by_bioseq`).
+    let mut hsps = hsps_of(sequences);
+    hsps.key_by_bioseq(|s_idx| sequences.subject_bioseq(s_idx));
     if config.unreadable_query.is_some() {
-        let mut hsps = hsps_of(sequences);
         hsps.set_query_not_protein();
         return super::query_anchored::write_unreadable_section(
             writer,
@@ -5903,7 +5911,7 @@ fn write_anchored_section<W: Write>(
             html: config.html.is_some(),
         },
         config.line_length,
-        &hsps_of(sequences),
+        &hsps,
         &super::query_anchored::OfQuery { sequences, q_idx },
     )
 }

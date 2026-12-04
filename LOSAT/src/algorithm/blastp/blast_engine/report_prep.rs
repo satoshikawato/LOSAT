@@ -1519,11 +1519,14 @@ pub(super) fn refuse_unreportable(
                 &rows,
                 subject_titles,
                 parsed,
-                |s_idx| {
-                    subject_records.get(s_idx as usize).is_some_and(|subject| {
-                        crate::report::query_anchored::subject_is_query_record(record, subject)
-                    })
-                },
+                (
+                    |s_idx| {
+                        subject_records.get(s_idx as usize).is_some_and(|subject| {
+                            crate::report::query_anchored::subject_is_query_record(record, subject)
+                        })
+                    },
+                    |s_idx| s_idx,
+                ),
             )?;
             if aborts {
                 return Err(crate::report::query_anchored::aborted_section(

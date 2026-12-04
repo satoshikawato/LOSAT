@@ -122,6 +122,10 @@ pub(crate) struct Hsps {
     /// molecule `other`, `pairwise::UnreadableQuery`; `set_query_not_protein`): the merge gives
     /// its rows the widths of `mix_widths`.
     query_not_protein: bool,
+    /// The Bioseq of each subject of the HSPs where the report's sequences give some subjects one
+    /// Bioseq (`key_by_bioseq`; empty where each subject is its own): `CAlnMix` tells its
+    /// sequences apart by Bioseq handle (`aln_mix::Mix::identify`).
+    bioseqs: std::collections::HashMap<u32, u32>,
 }
 
 impl Default for Hsps {
@@ -135,6 +139,7 @@ impl Default for Hsps {
             subject_width: 1,
             translate_nuc_to_nuc: false,
             query_not_protein: false,
+            bioseqs: std::collections::HashMap::new(),
         }
     }
 }
@@ -203,6 +208,21 @@ impl Hsps {
     /// Marks subject `subject` as the query's own Bioseq (`query_bioseq`).
     pub(crate) fn set_query_bioseq(&mut self, subject: u32) {
         self.query_bioseq = Some(subject);
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:230-262
+    /// Gives each subject of the HSPs its Bioseq (`bioseq`, `ReportSequences::subject_bioseq`):
+    /// the subjects of one Bioseq share its row in the merge (`aln_mix::Mix::identify`), as
+    /// NCBI's `CAlnMix` keys its sequences by Bioseq handle (blast_formatter's hits of one Bioseq
+    /// under ids that do not match, line DBID item bfmix). Nothing is kept where each subject is
+    /// its own Bioseq.
+    pub(crate) fn key_by_bioseq(&mut self, bioseq: impl Fn(u32) -> u32) {
+        let subjects = self.hsps.iter().map(|&(subject, _, _)| subject);
+        let subjects: Vec<u32> = subjects.chain(self.query_bioseq).collect();
+        if subjects.iter().all(|&subject| bioseq(subject) == subject) {
+            return;
+        }
+        self.bioseqs = subjects.into_iter().map(|s| (s, bioseq(s))).collect();
     }
 
     /// Marks the query's Bioseq as not a protein (`query_not_protein`): a PSSM query of the
@@ -672,6 +692,14 @@ pub(crate) trait ReportSequences: Sync {
     /// (`FastaRecord::seq_id`), a database sequence's Seq-align id (`ParsedSubject::alignment_id`),
     /// or `gnl|BL_ORD_ID|n` without parsed Seq-ids (`subject_seq_id`).
     fn subject_seq_id(&self, s_idx: u32) -> crate::report::seqid::SeqId<'_>;
+
+    /// The Bioseq of subject `s_idx` for the merge of the query-anchored rows
+    /// (`Hsps::key_by_bioseq`): subjects that NCBI's scope resolves to one Bioseq give one value.
+    /// Each subject is its own by default (the search programs' subjects, whose rows of one
+    /// Bioseq `pairwise::section_hsps` joins); blast_formatter's hits give their Bioseq.
+    fn subject_bioseq(&self, s_idx: u32) -> u32 {
+        s_idx
+    }
 
     /// The genetic code of the query's translated row 0 (`Sequences::genetic_code`).
     fn query_genetic_code(&self) -> Option<crate::algorithm::tblastx::report::DisplayCode> {

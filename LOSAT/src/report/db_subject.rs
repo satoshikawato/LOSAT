@@ -7347,45 +7347,12 @@ fn refuse_pssm_reads(
     pssm: &[usize],
     program: &str,
 ) -> anyhow::Result<()> {
-    use crate::seqid::relation::{kind_keys, weak_keys};
-    type Ids = crate::blastinput::fasta_reader::believed::BelievedIds;
-    /// The records that the scope holds, with the kind keys of their ids (each with the first
-    /// record that holds it).
-    #[derive(Default)]
-    struct Scope {
-        keys: std::collections::HashMap<u64, usize>,
-        holds: std::collections::HashSet<usize>,
-    }
-    impl Scope {
-        fn hold(&mut self, index: usize, ids: &Ids, scratch: &mut Vec<u64>) {
-            self.holds.insert(index);
-            scratch.clear();
-            for id in &ids.ids {
-                kind_keys(id, scratch);
-            }
-            for &key in scratch.iter() {
-                self.keys.entry(key).or_insert(index);
-            }
-        }
-
-        /// The held record that a lookup of `index` by its ids finds weakly, if any.
-        fn finds(&self, index: usize, ids: &Ids, scratch: &mut Vec<u64>) -> Option<usize> {
-            scratch.clear();
-            for id in &ids.ids {
-                weak_keys(id, scratch);
-            }
-            scratch
-                .iter()
-                .filter_map(|key| self.keys.get(key))
-                .copied()
-                .find(|&found| found != index)
-        }
-    }
-    let mut scope = Scope::default();
-    let mut scratch = Vec::new();
+    let mut scope = HeldKinds::default();
+    let mut holds = std::collections::HashSet::new();
     for &index in held {
         if let Some(ids) = records.get(index).copied().flatten() {
-            scope.hold(index, ids, &mut scratch);
+            scope.hold(index, ids);
+            holds.insert(index);
         }
     }
     let reads = reports
@@ -7396,10 +7363,10 @@ fn refuse_pssm_reads(
         let Some(ids) = records.get(index).copied().flatten() else {
             continue;
         };
-        if scope.holds.contains(&index) {
+        if holds.contains(&index) {
             continue;
         }
-        match scope.finds(index, ids, &mut scratch) {
+        match scope.finds(index, ids) {
             Some(found) if by_pssm => {
                 return Err(weak_refusal(
                     records,
@@ -7410,7 +7377,10 @@ fn refuse_pssm_reads(
                 ));
             }
             Some(_) => {}
-            None => scope.hold(index, ids, &mut scratch),
+            None => {
+                scope.hold(index, ids);
+                holds.insert(index);
+            }
         }
     }
     Ok(())
@@ -7465,7 +7435,6 @@ fn refuse_weak_among(
     lookups: RecordLookups,
     program: &str,
 ) -> anyhow::Result<()> {
-    use crate::seqid::relation::{kind_keys, weak_keys};
     let considered: Vec<(
         usize,
         &crate::blastinput::fasta_reader::believed::BelievedIds,
@@ -7473,42 +7442,21 @@ fn refuse_weak_among(
         .iter()
         .filter_map(|&index| Some((index, records.get(index).copied().flatten()?)))
         .collect();
-    // The kind keys of the records held so far (all of them where the lookups go either way),
-    // with the first record that holds each.
-    let mut held: std::collections::HashMap<u64, usize> = std::collections::HashMap::new();
-    let hold = |held: &mut std::collections::HashMap<u64, usize>,
-                index: usize,
-                ids: &crate::blastinput::fasta_reader::believed::BelievedIds| {
-        let mut keys = Vec::new();
-        for id in &ids.ids {
-            kind_keys(id, &mut keys);
-        }
-        for key in keys {
-            held.entry(key).or_insert(index);
-        }
-    };
+    // The records held so far (all of them where the lookups go either way).
+    let mut held = HeldKinds::default();
     if lookups == RecordLookups::PrefetchOff {
         let earlier = earlier
             .iter()
             .filter_map(|&index| Some((index, records.get(index).copied().flatten()?)));
         for (index, ids) in earlier.chain(considered.iter().copied()) {
-            hold(&mut held, index, ids);
+            held.hold(index, ids);
         }
     }
-    let mut weak = Vec::new();
     for &(index, ids) in &considered {
         if earlier.binary_search(&index).is_ok() {
             continue;
         }
-        weak.clear();
-        for id in &ids.ids {
-            weak_keys(id, &mut weak);
-        }
-        if let Some(&found) = weak
-            .iter()
-            .filter_map(|key| held.get(key))
-            .find(|&&found| found != index)
-        {
+        if let Some(found) = held.finds(index, ids) {
             let where_ = match lookups {
                 RecordLookups::Archive => "the archive (-outfmt 11) lists",
                 RecordLookups::PrefetchOff => {
@@ -7518,10 +7466,53 @@ fn refuse_weak_among(
             return Err(weak_refusal(records, index, found, where_, program));
         }
         if lookups == RecordLookups::Archive {
-            hold(&mut held, index, ids);
+            held.hold(index, ids);
         }
     }
     Ok(())
+}
+
+// No NCBI counterpart: LOSAT refuses where NCBI's scope finds a record weakly
+// (`seqid::relation::weak_keys`).
+/// The kind keys (`seqid::relation::kind_keys`) of the ids of the `-subject` records that NCBI's
+/// scope holds, each with the first record that holds it: the one store of the lookups of
+/// `refuse_weak_among` and `refuse_pssm_reads`, in which a record's ids (`weak_keys`) find a held
+/// record weakly.
+#[derive(Default)]
+struct HeldKinds {
+    keys: std::collections::HashMap<u64, usize>,
+    scratch: Vec<u64>,
+}
+
+impl HeldKinds {
+    /// Holds the record `index` of the ids `ids`.
+    fn hold(&mut self, index: usize, ids: &crate::blastinput::fasta_reader::believed::BelievedIds) {
+        self.scratch.clear();
+        for id in &ids.ids {
+            crate::seqid::relation::kind_keys(id, &mut self.scratch);
+        }
+        for &key in &self.scratch {
+            self.keys.entry(key).or_insert(index);
+        }
+    }
+
+    /// The held record other than `index` that a lookup by the ids `ids` (the record `index`'s)
+    /// finds weakly, if any.
+    fn finds(
+        &mut self,
+        index: usize,
+        ids: &crate::blastinput::fasta_reader::believed::BelievedIds,
+    ) -> Option<usize> {
+        self.scratch.clear();
+        for id in &ids.ids {
+            crate::seqid::relation::weak_keys(id, &mut self.scratch);
+        }
+        self.scratch
+            .iter()
+            .filter_map(|key| self.keys.get(key))
+            .copied()
+            .find(|&found| found != index)
+    }
 }
 
 /// LOSAT's refusal of the `-subject` records `index` and `found` of `records` (each with parsed

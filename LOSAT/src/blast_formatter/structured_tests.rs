@@ -189,3 +189,54 @@ fn xml2_cumulative_scope_conflicts_only_for_repeated_added_queries() {
     assert!(!scope.conflicted(Some(&q3)));
     assert!(!scope.conflicted(None));
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:85-97, 254-268
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:247-259
+/// A translated HSP's frames come from each nucleotide row's strand, positions and the length
+/// the HSP read (a minus-strand frame from the length, in NCBI's `int`); only a nucleotide row's
+/// frame is set; a query row of codons walks its residues from its lower position on the plus
+/// strand and from its higher one on the minus strand.
+#[test]
+fn translated_hsp_frames_follow_strand_length_and_query_width() {
+    use crate::report::serial::seqalign::Strand;
+    let hsp = |query: (i32, i32), hit: (i32, i32)| {
+        let mut hsp = OwnedHsp::unaligned(HspScores {
+            score: 50,
+            bit_score: 23.5,
+            evalue: 1e-3,
+            alignment_identities: 7,
+        });
+        (hsp.query_from, hsp.query_to) = query;
+        (hsp.hit_from, hsp.hit_to) = hit;
+        hsp
+    };
+    let frames = |hsp: &OwnedHsp| (hsp.query_frame, hsp.hit_frame, hsp.framed);
+    let walk = |hsp: &OwnedHsp| (hsp.query_first, hsp.query_step);
+    // BLASTX, plus strand: frame of the start, codons from the lower position.
+    let mut bx = hsp((5, 31), (2, 10));
+    bx.set_translated([true, false], [Strand::Plus; 2], 3, [100, 40]);
+    assert_eq!(frames(&bx), (2, 0, [true, false]));
+    assert_eq!(walk(&bx), (4, 3));
+    // BLASTX, minus strand: frame of the length less the end, codons from the higher position.
+    let mut bx = hsp((5, 31), (2, 10));
+    bx.set_translated([true, false], [Strand::Minus, Strand::Plus], 3, [100, 40]);
+    assert_eq!(frames(&bx), (-1, 0, [true, false]));
+    assert_eq!(walk(&bx), (30, -3));
+    // The length the HSP read decides a minus-strand frame: 101 letters, or 4294967295 letters
+    // declared (NCBI's `int` -1) where no map gives the length.
+    let mut bx = hsp((5, 31), (2, 10));
+    bx.set_translated([true, false], [Strand::Minus, Strand::Plus], 3, [101, 40]);
+    assert_eq!(frames(&bx).0, -2);
+    let mut bx = hsp((5, 31), (2, 10));
+    bx.set_translated([true, false], [Strand::Minus, Strand::Plus], 3, [-1, 40]);
+    assert_eq!(frames(&bx).0, 1);
+    // TBLASTN: the subject's frame only; a protein query row walks one residue at a time.
+    let mut tn = hsp((3, 12), (20, 49));
+    tn.set_translated([false, true], [Strand::Plus, Strand::Minus], 1, [12, 60]);
+    assert_eq!(frames(&tn), (0, -3, [false, true]));
+    assert_eq!(walk(&tn), (0, 1));
+    // TBLASTX: both frames.
+    let mut tx = hsp((7, 33), (20, 46));
+    tx.set_translated([true, true], [Strand::Plus, Strand::Minus], 3, [90, 60]);
+    assert_eq!(frames(&tx), (1, -3, [true, true]));
+}

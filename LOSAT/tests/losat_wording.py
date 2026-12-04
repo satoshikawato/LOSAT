@@ -278,7 +278,7 @@ def _quoted_piece(text: bytes, i: int) -> int | None:
 
 
 # NCBI's serial getters (`wording::serial_getter`, rule S): `C<Type>::Get<Variant>(): ` before the choice's or
-# the member's sentence, the class and the method spelling the ASN.1 type and variant.
+# the member's sentence, the class spelling the ASN.1 type (and, for a member, the method spelling the member).
 _SERIAL_GETTER = re.compile(rb"C([A-Za-z0-9_]*)::Get([A-Z][A-Za-z0-9_]*)\(\): (?:Invalid choice selection: ([A-Za-z0-9-]+)::"
                             rb"([A-Za-z0-9-]*)\.(not set|[a-z0-9-]*)|Attempt to get unassigned member ([A-Za-z0-9-]+)::"
                             rb"([A-Za-z0-9-]*)\.([a-z0-9-]+))")

@@ -482,9 +482,11 @@ fn name_len(text: &[u8], c_plus_plus: bool) -> usize {
 /// for `Blast4-value.e-value`) leaves its name out: `C<Type>::Get<Variant>(): Invalid choice
 /// selection: <Module>::<Type>.<current>` becomes `Invalid choice selection: <Module>::<Type>.
 /// <current> (expected <variant>)`, and `C<Type>::Get<Member>(): Attempt to get unassigned member
-/// <Module>::<Type>.<member>` becomes the text after `(): `. A getter whose names do not spell the
-/// type and the variant so is not NCBI's and stays, so LOSAT's text names NCBI's again one way
-/// only (`LOSAT/tests/losat_wording.py` `ncbi_hash_form`).
+/// <Module>::<Type>.<member>` becomes the text after `(): `. A getter whose class does not spell
+/// the type (or, for a member, whose method does not spell the member) is not NCBI's and stays,
+/// so LOSAT's text names NCBI's again one way only (`LOSAT/tests/losat_wording.py`
+/// `ncbi_hash_form`). NCBI's text of a choice names the current variant, not the one the getter
+/// expects, so the method of a choice's getter is not checked: it only gives `<variant>`.
 fn serial_getter(text: &[u8]) -> Option<(usize, Vec<u8>)> {
     const CHOICE: &[u8] = b"Invalid choice selection: ";
     const UNASSIGNED: &[u8] = b"Attempt to get unassigned member ";

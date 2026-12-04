@@ -134,7 +134,7 @@
   (`CSeq_align::GetSeqRange(): Row is empty`) and the getters of NCBI's serial objects
   (`CSeq_id::GetGeneral(): Invalid choice selection: ...`) read in LOSAT's words, in the same
   table, and the test of the table also reads the standard streams that test manifests hold as
-  hex; the Owner's answer Q-O3F-TAG = C of 2026-11-30; line RG-F3 item TAG-B)
+  hex or as text; the Owner's answer Q-O3F-TAG = C of 2026-11-30; line RG-F3 item TAG-B)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++ (E2g), on the items
   that the BLASTN inventory (`docs/evidence/losat_web_e2g/INVENTORY.tsv`, moved to a release
   asset on 2026-10-23: [ARCHIVED.md](../evidence/losat_web_e2g/ARCHIVED.md); actions `S08` and
@@ -794,8 +794,9 @@ BLAST+.
    `CSeq_align::GetSeqRange(): Row is empty` reads `Seq-align range: Row is empty`), and the
    comparisons apply it to NCBI's freezes as well. Since version 1.46 the getters of NCBI's
    serial objects also leave their names out, by one rule of `LOSAT/src/wording.rs`
-   (`serial_getter`) for every getter whose class and method spell the ASN.1 type and its choice
-   or member: `CSeq_id::GetGeneral(): Invalid choice selection: NCBI-Seqloc::Seq-id.local` reads
+   (`serial_getter`) for every getter whose class spells the ASN.1 type (and, for a member, whose
+   method spells the member):
+   `CSeq_id::GetGeneral(): Invalid choice selection: NCBI-Seqloc::Seq-id.local` reads
    `Invalid choice selection: NCBI-Seqloc::Seq-id.local (expected general)`, and
    `CSeq_inst::GetLength(): Attempt to get unassigned member NCBI-Sequence::Seq-inst.length`
    reads `Attempt to get unassigned member NCBI-Sequence::Seq-inst.length`. The texts of the
@@ -803,7 +804,8 @@ BLAST+.
    follow within the same release; until then a test of
    `LOSAT/src/wording_tests.rs` (`frozen_messages_name_no_internals_of_ncbis_toolkit`) lists them
    and fails on any other such name in a frozen standard error, log or archive message, or in a
-   standard stream of NCBI's run that a test manifest holds as hex (columns `*_hex`). The
+   standard stream of NCBI's run that a test manifest holds as hex (columns `*_hex`) or as text
+   (columns `stdout` and `stderr`). The
    names that NCBI's ASN.1 specifications define (`Seq-align`, `Seq-inst.length`,
    `Blast4-request`) are words of the data formats and stay. Since version 1.25 the error
    category prefixes, the version

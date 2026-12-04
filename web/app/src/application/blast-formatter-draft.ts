@@ -2,7 +2,7 @@
 // runs, on the tool drafts' shared core (`ToolDraftCore`: `-xmlhelp`, files of the run, check, submit).
 // What is its own: the archive of `-archive` (a file, pasted ASN.1 text, or the `-outfmt 11` output
 // of a search of this session) and `-outfmt` / `-out`.
-import type { DirectoryFile, ProgramId } from 'losat/domain';
+import type { DirectoryFile } from 'losat/domain';
 import { splitOptions } from '../domain/argv';
 import { normalizeRunPath } from '../domain/blast-db';
 import type { FieldValue, FormValues } from '../domain/parameters';
@@ -40,13 +40,6 @@ export interface BlastFormatterDraftDeps extends ToolDraftCoreDeps {
 }
 
 const PASTED_ARCHIVE_NAME = 'archive.asn';
-
-// Translated searches are refused in pairwise/query-anchored formats (`0`–`4`) until Std-seg
-// pairwise support lands; default their session archives to `'8'` instead of `'0'` so
-// "Format archive…" -> Run LOSAT keeps working without manual format switching.
-const TRANSLATED_PROGRAMS: ReadonlySet<ProgramId> = new Set(['blastx', 'tblastn', 'tblastx']);
-const PAIRWISE_OUTFMTS: ReadonlySet<string> = new Set(['0', '1', '2', '3', '4']);
-const TRANSLATED_FALLBACK_OUTFMT = '8';
 
 /** The archive that `-archive` names, as the run directory holds it; the bytes of a session's archive are read at the run only. */
 type ArchiveInput = { readonly name: string; readonly origin: ToolDirectoryFile['origin'] } & (
@@ -98,24 +91,15 @@ export class BlastFormatterDraft extends ToolDraftCore<BlastFormatterDraftState>
   }
 
   selectSessionArchive(entry: SessionArchiveEntry | undefined): void {
-    const outfmt = this.outfmtForSessionArchive(entry);
-    this.set({ sessionArchive: entry, outfmt, message: undefined });
+    this.set({ sessionArchive: entry, message: undefined });
     this.scheduleValidation();
   }
 
   /** "Format archive…" on the `-outfmt 11` output of a completed search: that output becomes the archive. */
   useSessionArchive(entry: SessionArchiveEntry): void {
-    const outfmt = this.outfmtForSessionArchive(entry);
-    this.set({ archiveSource: 'session', sessionArchive: entry, outfmt, message: undefined });
+    this.set({ archiveSource: 'session', sessionArchive: entry, message: undefined });
     this.ensureLoaded();
     this.scheduleValidation();
-  }
-
-  private outfmtForSessionArchive(entry: SessionArchiveEntry | undefined): string {
-    const current = this.state.get().outfmt;
-    return entry !== undefined && TRANSLATED_PROGRAMS.has(entry.program) && PAIRWISE_OUTFMTS.has(current.trim())
-      ? TRANSLATED_FALLBACK_OUTFMT
-      : current;
   }
 
   setOutfmt(value: string): void {

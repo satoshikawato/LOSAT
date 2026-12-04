@@ -239,11 +239,29 @@ describe('the reader’s place', () => {
     const elsewhere = element(() => ({ top: 0, bottom: 100 }));
     act('pointermove', { clientX: 300, clientY: 250, target: elsewhere });
     expect(readerPlace()).toBeUndefined();
-    act('pointermove', { clientX: 300, clientY: 250, target: region });
+    act('pointermove', { clientX: 310, clientY: 250, target: region });
     expect(readerPlace()).toBeDefined();
     // What the pointer was over left the page: the plot's box decides.
     Object.assign(elsewhere, { isConnected: false });
-    act('pointermove', { clientX: 300, clientY: 250, target: elsewhere });
+    act('pointermove', { clientX: 320, clientY: 250, target: elsewhere });
+    expect(readerPlace()).toBeDefined();
+  });
+
+  it('is not the plot that a scroll brought under a still pointer, until the pointer moves', () => {
+    const top = { at: 200 };
+    const { region, focusable } = plot(top);
+    page.activeElement = focusable;
+    act('pointerup', { clientX: 300, clientY: 400, target: region });
+    // A key on the plot's popup jumps to a Range: the focus goes to its label, the pointer stays.
+    page.activeElement = { name: 'button' };
+    act('keydown');
+    page.activeElement = { name: 'label' };
+    expect(readerPlace()).toBeUndefined();
+    // The scroll brought the plot under the still pointer, and the browser sent a move where the pointer was.
+    act('pointermove', { clientX: 300, clientY: 400, target: region });
+    expect(readerPlace()).toBeUndefined();
+    // The reader moves the pointer over the plot.
+    act('pointermove', { clientX: 300, clientY: 401, target: region });
     expect(readerPlace()).toBeDefined();
   });
 

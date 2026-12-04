@@ -33,22 +33,38 @@ const preferred = new Set<{ place: PreferredPlace }>();
  * the Range's label) and leaves the pointer where it was.
  */
 let act: { x?: number; y?: number; over?: Element | null; focus: Element | null } | undefined;
+/** Where the pointer was at its last event, acts or not. */
+let pointer: { x: number; y: number } | undefined;
 function onPointer(event: Event): void {
   const { clientX, clientY, target } = event as MouseEvent;
+  pointer = { x: clientX, y: clientY };
   act = { x: clientX, y: clientY, over: target as Element | null, focus: document.activeElement };
+}
+/**
+ * A move where the pointer already was is not an act: the page moved under a still pointer (WebKit sends one after a
+ * scroll, over what the scroll brought there), and the reader did nothing. Else the move is an act like the others.
+ */
+function onPointerMove(event: Event): void {
+  const { clientX, clientY } = event as MouseEvent;
+  if (pointer?.x === clientX && pointer.y === clientY) return;
+  onPointer(event);
 }
 function onKey(): void {
   act = { focus: document.activeElement };
 }
-const POINTER_ACTS = ['pointermove', 'pointerdown', 'pointerup', 'wheel'] as const;
+const ACTS = [
+  ['pointermove', onPointerMove],
+  ['pointerdown', onPointer],
+  ['pointerup', onPointer],
+  ['wheel', onPointer],
+  ['keydown', onKey],
+] as const;
 const LISTENING = { capture: true, passive: true } as const;
 function listen(on: boolean): void {
-  for (const type of POINTER_ACTS) {
-    if (on) document.addEventListener(type, onPointer, LISTENING);
-    else document.removeEventListener(type, onPointer, LISTENING);
+  for (const [type, listener] of ACTS) {
+    if (on) document.addEventListener(type, listener, LISTENING);
+    else document.removeEventListener(type, listener, LISTENING);
   }
-  if (on) document.addEventListener('keydown', onKey, LISTENING);
-  else document.removeEventListener('keydown', onKey, LISTENING);
 }
 
 /**
@@ -63,6 +79,7 @@ export function preferPlace(place: PreferredPlace): () => void {
     if (!preferred.delete(entry) || preferred.size > 0) return;
     listen(false);
     act = undefined;
+    pointer = undefined;
   };
 }
 

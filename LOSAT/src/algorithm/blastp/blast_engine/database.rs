@@ -1743,7 +1743,7 @@ impl ListedSubjects {
         for (rank, ((&ordinal, encoded), title)) in self
             .ordinals
             .iter()
-            .zip(&self.encoded)
+            .zip(self.encoded.iter())
             .zip(titles)
             .enumerate()
         {

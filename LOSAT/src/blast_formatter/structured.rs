@@ -26,7 +26,7 @@ use super::pairwise::{covered_program, UNCOVERED_PROGRAM};
 use super::refusals::{Refusal, STRUCTURED_FORMATS};
 use super::search_program::{formatter_program, program_type};
 use super::tabular::{
-    prefetch_object, prefetches, set_titles, BioseqKey, LetterCache, LetterEnd, MadeMaps,
+    prefetch_object, prefetches, row_keys, set_titles, BioseqKey, LetterCache, LetterEnd, MadeMaps,
     ObjectInputs, QueryEntry, ScopeBioseqs, SubjectSource, Subjects,
 };
 use super::PROGRAM;
@@ -1516,21 +1516,38 @@ impl<'r> HspMaker<'_, '_, 'r> {
         source: Option<&SubjectSource>,
         aligns: &[ReadAlign<'_>],
     ) -> Result<(Option<SubjectNames>, i32)> {
-        let Some(key) = source.and_then(BioseqKey::of_subject) else {
-            return Ok((None, length));
-        };
-        match self.made.map_length(key, key.bioseq(self.scope)) {
-            None => Ok((None, length)),
-            // `SetLen` of the `TSeqPos` as NCBI's `int`.
-            Some(Ok(map_length)) => Ok((None, map_length as i32)),
-            Some(Err(RenderError::Exception(exception))) => {
+        let key = source.and_then(BioseqKey::of_subject);
+        match self.bioseq_length(key, length, "a subject Bioseq")? {
+            Ok(length) => Ok((None, length)),
+            Err(exception) => {
                 let mut fasta_id = Vec::new();
                 let align = aligns.first().expect("a Hit has a Seq-align");
                 crate::seqid::label::fasta(align.seq_id(1).map_err(stop_error)?, &mut fasta_id);
                 Ok((Some(SubjectNames::of_lookup_throw(fasta_id, exception)), 0))
             }
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/bioseq_info.cpp:676-685
+    /// `GetBioseqLength` of the Bioseq `key` (`None`: a database sequence) that declares `length`
+    /// letters: where NCBI's scope has made the sequence map of a Bioseq that declares 4294967295
+    /// letters (`MadeMaps::map_length`), the map's length (the `TSeqPos` as NCBI's `int`) or the
+    /// map's exception (`Err`), else `length`. `what` names the Bioseq in a refusal.
+    fn bioseq_length(
+        &self,
+        key: Option<BioseqKey>,
+        length: i32,
+        what: &str,
+    ) -> Result<std::result::Result<i32, crate::ncbi_exception::NcbiException>> {
+        let Some(key) = key else {
+            return Ok(Ok(length));
+        };
+        match self.made.map_length(key, key.bioseq(self.scope)) {
+            None => Ok(Ok(length)),
+            Some(Ok(map_length)) => Ok(Ok(map_length as i32)),
+            Some(Err(RenderError::Exception(exception))) => Ok(Err(exception)),
             Some(Err(RenderError::Unsupported(part))) => Err(refused(&format!(
-                "a subject Bioseq declaring 4294967295 letters with {part}"
+                "{what} declaring 4294967295 letters with {part}"
             ))),
             Some(Err(RenderError::Write(error))) => Err(error.into()),
         }
@@ -1557,25 +1574,12 @@ impl<'r> HspMaker<'_, '_, 'r> {
                 let scores = align.scores().map_err(read_stop)?;
                 let raw_score = scores.int_score().map_err(read_stop)?;
                 out.push((
-                    OwnedHsp {
+                    OwnedHsp::unaligned(HspScores {
                         score: raw_score,
                         bit_score: scores.bit_score,
                         evalue: scores.evalue,
-                        query_from: 0,
-                        query_to: 0,
-                        hit_from: 0,
-                        hit_to: 0,
-                        query_frame: 0,
-                        hit_frame: 0,
-                        framed: [false, false],
-                        qrow: Vec::new(),
-                        srow: Vec::new(),
-                        has_ops: false,
-                        query_first: 0,
-                        query_step: 1,
-                        blastn: false,
                         alignment_identities: scores.int_num_ident().map_err(read_stop)?,
-                    },
+                    }),
                     Vec::new(),
                 ));
             }
@@ -1636,7 +1640,8 @@ impl<'r> HspMaker<'_, '_, 'r> {
     /// (`build_xml_hsp`), after the reads of its rows' letters that its `CAlnVec` makes
     /// (`LetterCache::read_rows`, then `LetterCache::letters`): NCBI's exception at one ends the
     /// report (`letter_failure`). `na`: whether the query and the subject are nucleotide
-    /// sequences (`IsNa`); `slen`: the subject's length (`GetBioseqLength`, a translated frame's).
+    /// sequences (`IsNa`); `slen`: the subject's length that its `Hit` read (`hit_subject`), the
+    /// declared one where no map was made then.
     fn group_hsp(
         &mut self,
         align: &ReadAlign<'r>,
@@ -1649,12 +1654,53 @@ impl<'r> HspMaker<'_, '_, 'r> {
         let both_na = na[0] && na[1];
         let scores = align.scores().map_err(read_stop)?;
         let raw_score = scores.int_score().map_err(read_stop)?;
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:143-166
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:131-154
+        // `GetBioseqLength` of each row, read for every HSP before its letters, so that a map
+        // which an earlier HSP's read made gives its length (`bioseq_length`); where one throws,
+        // NCBI's `catch` adds the HSP as is. NCBI keeps the lengths in a 32-bit signed integer
+        // (Int4 truncation of the query's declared length).
+        let [query_key, subject_key] = row_keys((q_idx, &self.scope.queries[q_idx]), source);
+        let declared = [
+            (
+                query_key,
+                self.scope.queries[q_idx].length as i32,
+                "a query Bioseq",
+            ),
+            (subject_key, slen, "a subject Bioseq"),
+        ];
+        let mut lengths = [0; 2];
+        for (length, (key, declared, what)) in lengths.iter_mut().zip(declared) {
+            match self.bioseq_length(key, declared, what)? {
+                Ok(read) => *length = read,
+                Err(_) => {
+                    let identities = scores.int_num_ident().map_err(read_stop)?;
+                    return Ok(OwnedHsp::unaligned(HspScores {
+                        score: raw_score,
+                        bit_score: scores.bit_score,
+                        evalue: scores.evalue,
+                        alignment_identities: identities,
+                    }));
+                }
+            }
+        }
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:170-180, 205-206
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:158-168, 193-194
         // A Std-seg (`kTranslated`) of a nucleotide query and subject (`both_na`) is TBLASTX's:
         // `CreateTranslatedDensegFromNADenseg`; `kIsBlastn` is `both_na` of a Seq-align that is not.
         let translated = align.variant() == "std";
         let ds = align.dense_seg(both_na).map_err(caught_read_stop)?;
+        if translated {
+            // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:241-246
+            // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:229-234
+            // NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:171-230
+            // `GetSeqStart` / `GetSeqStop` of the Std-seg's query row, then of its subject row
+            // (`GetSeqRange`), before the rows' letters: a row with no letters throws ("Row is
+            // empty"), which ends the report as a letter read's exception does.
+            for row in 0..2 {
+                align.row_range(row).map_err(caught_read_stop)?;
+            }
+        }
         let denseg = Denseg::pair(
             [SeqKey::Query, SeqKey::Subject(0)],
             &ds.starts,
@@ -1699,32 +1745,7 @@ impl<'r> HspMaker<'_, '_, 'r> {
             (align.variant() != "dendiag").then_some(ops),
         )?;
         if translated {
-            // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:85-97, 254-262
-            // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:247-259
-            // A translated HSP: its positions are the Std-seg's (`GetSeqStart` / `GetSeqStop`,
-            // the record's nucleotides of a translated row, lower first), the frame of each
-            // nucleotide sequence's row by the strand of the Dense-seg's row and the record's
-            // length, as the search programs' reports write them.
-            // NCBI keeps the query's `GetBioseqLength` in a 32-bit signed integer (Int4 truncation).
-            let lengths = [self.scope.queries[q_idx].length as i32, slen];
-            let ends = [(hsp.query_from, hsp.query_to), (hsp.hit_from, hsp.hit_to)];
-            let frames: [i32; 2] = std::array::from_fn(|row| {
-                let (from, to) = ends[row];
-                if na[row] {
-                    translation_frame(ds.strands[row] != Strand::Minus, from, to, lengths[row])
-                } else {
-                    0
-                }
-            });
-            [hsp.query_frame, hsp.hit_frame] = frames;
-            hsp.framed = na;
-            // The query row's residues: a translated query's codons, from the highest nucleotide
-            // on the minus strand (`XmlHsp::query_first`).
-            if ds.widths[0] == 3 {
-                let plus = ds.strands[0] != Strand::Minus;
-                hsp.query_first = if plus { hsp.query_from } else { hsp.query_to } - 1;
-                hsp.query_step = if plus { 3 } else { -3 };
-            }
+            hsp.set_translated(na, ds.strands, ds.widths[0], lengths);
         }
         Ok(hsp)
     }
@@ -1752,6 +1773,68 @@ struct OwnedHsp {
 }
 
 impl OwnedHsp {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:152-165
+    /// An HSP added as is, of its scores only (`XmlHsp::unaligned`): where NCBI's report gets no
+    /// Bioseq or length of its rows (the `catch` of `GetBioseqLength`).
+    fn unaligned(scores: HspScores) -> Self {
+        OwnedHsp {
+            score: scores.score,
+            bit_score: scores.bit_score,
+            evalue: scores.evalue,
+            query_from: 0,
+            query_to: 0,
+            hit_from: 0,
+            hit_to: 0,
+            query_frame: 0,
+            hit_frame: 0,
+            framed: [false, false],
+            qrow: Vec::new(),
+            srow: Vec::new(),
+            has_ops: false,
+            query_first: 0,
+            query_step: 1,
+            blastn: false,
+            alignment_identities: scores.alignment_identities,
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:85-97, 254-268
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:247-259
+    /// Sets the frames of a translated HSP (a Std-seg's), whose positions are the Std-seg's
+    /// (`GetSeqStart` / `GetSeqStop`, the record's nucleotides of a translated row, lower first):
+    /// the frame of each nucleotide row (`na`) by the strand of the Dense-seg's row (`strands`)
+    /// and the row's length that the HSP read (`lengths`, `GetBioseqLength`), as the search
+    /// programs' reports write them, and the frames as set (`framed`); and of a query row of
+    /// codons (`query_width` 3), the walk of its residues, from the highest nucleotide on the
+    /// minus strand (`XmlHsp::query_first`).
+    fn set_translated(
+        &mut self,
+        na: [bool; 2],
+        strands: [Strand; 2],
+        query_width: u32,
+        lengths: [i32; 2],
+    ) {
+        let ends = [
+            (self.query_from, self.query_to),
+            (self.hit_from, self.hit_to),
+        ];
+        let frames: [i32; 2] = std::array::from_fn(|row| {
+            let (from, to) = ends[row];
+            if na[row] {
+                translation_frame(strands[row] != Strand::Minus, from, to, lengths[row])
+            } else {
+                0
+            }
+        });
+        [self.query_frame, self.hit_frame] = frames;
+        self.framed = na;
+        if query_width == 3 {
+            let plus = strands[0] != Strand::Minus;
+            self.query_first = if plus { self.query_from } else { self.query_to } - 1;
+            self.query_step = if plus { 3 } else { -3 };
+        }
+    }
+
     fn as_xml_hsp<'a>(&'a self, ops: &'a [GapEditOp]) -> XmlHsp<'a> {
         XmlHsp {
             score: self.score,

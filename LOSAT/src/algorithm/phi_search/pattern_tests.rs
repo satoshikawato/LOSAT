@@ -214,13 +214,3 @@ fn refusals() {
         "shifts by a negative count",
     );
 }
-
-#[test]
-fn phi_later_sw_refusal_names_the_case_and_program() {
-    assert_eq!(
-        phi_later_sw_refusal("PSIBLAST"),
-        "-use_sw_tback in the rounds after a PHI-BLAST round 1 (-phi_pattern with \
-         -num_iterations other than 1; NCBI BLAST+ 2.17.0's results there are not yet checked) \
-         is not supported by LOSAT's PSIBLAST"
-    );
-}

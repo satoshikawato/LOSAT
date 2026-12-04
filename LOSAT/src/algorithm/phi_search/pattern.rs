@@ -97,20 +97,6 @@ pub(crate) fn refusal_because(what: &str, why: &str) -> PhiError {
     ))
 }
 
-// No NCBI counterpart: LOSAT's refusal of Smith-Waterman traceback in the rounds after a
-// PHI-BLAST round 1 (item PS8b).
-/// LOSAT's refusal of `-use_sw_tback` in the rounds after a PHI-BLAST round 1
-/// (`-phi_pattern` with `-num_iterations` other than 1) for `program` (`PSIBLAST`).
-#[cold]
-#[inline(never)]
-pub(crate) fn phi_later_sw_refusal(program: &str) -> String {
-    format!(
-        "-use_sw_tback in the rounds after a PHI-BLAST round 1 (-phi_pattern with \
-         -num_iterations other than 1; NCBI BLAST+ 2.17.0's results there are not yet checked) \
-         is not supported by LOSAT's {program}"
-    )
-}
-
 /// The refusal of `what` by the reason NCBI's compiler has for it.
 fn refusal(what: &str) -> PhiError {
     let why = match what {

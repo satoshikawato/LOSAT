@@ -456,12 +456,9 @@ fn a_subjects_minus_frame_counts_from_its_true_length() {
     // NCBI's `int` length for the query: 2^31 + 15 is -2^31 + 15, which gives frame 0 here.
     let length = (1i64 << 31) + 15;
     assert_eq!(frame(length - 1, Strand::Minus, length, AlignRow::Query), 0);
-    // Below 2^31 both rows give NCBI's frame.
+    // Below 2^31 both rows give NCBI's frame: -((20 - 10 - 1) % 3 + 1).
     for row in [AlignRow::Query, AlignRow::Subject] {
-        assert_eq!(
-            frame(10, Strand::Minus, 20, row),
-            -(((20 - 10 - 1) % 3 + 1) as i32)
-        );
+        assert_eq!(frame(10, Strand::Minus, 20, row), -1);
     }
 }
 

@@ -864,12 +864,14 @@ pub(super) fn write_phi_tax_report(
             let query = &queries[result];
             match batch_warnings.as_deref_mut() {
                 Some(warnings) => {
+                    let titles = warnings.title_decodes();
                     let (reads, sink) = warnings.reads_and_sink();
                     report.write_result(
                         result,
                         writer,
                         sink,
                         reads.map(|cursor| (cursor, result)),
+                        titles,
                         query.title,
                         query.length,
                     )?;
@@ -878,6 +880,7 @@ pub(super) fn write_phi_tax_report(
                     result,
                     writer,
                     &mut std::io::sink(),
+                    None,
                     None,
                     query.title,
                     query.length,

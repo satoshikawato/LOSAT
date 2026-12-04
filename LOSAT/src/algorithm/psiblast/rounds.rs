@@ -282,6 +282,12 @@ pub(crate) struct PsiRoundIo {
     /// one for each subject; the round's inclusion set and next PSSM are made of the first,
     /// `(*results)[0]`): this call reports its query and subject only.
     pub(crate) extra_result: bool,
+    /// deltablast's round 1 of a subject set (`-subject` of two records or more), the result of a
+    /// subject after the first: the messages of the search's query (its warnings, those of
+    /// `PsiBlastSetupScoreBlock` too) are the first subject's result's only
+    /// (`BlastBuildSearchResultSet` sizes the query's messages to the results), so this one
+    /// writes none.
+    pub(crate) later_subject: bool,
     /// deltablast: the letters of the next PSSM's query, the query of the domains' PSSM (the
     /// record's with the lower case of `-lcase_masking` as X, `delta_hooks::CddPssm`); `None` for
     /// psiblast (the record's).
@@ -291,6 +297,14 @@ pub(crate) struct PsiRoundIo {
     /// (deltablast_app.cpp:569-577 reads the function's round-1 result, `results_1st_query`).
     pub(crate) first_round_ancillary: Option<super::pssm::PssmAncillary>,
     pub(crate) outcome: std::sync::Mutex<Option<RoundOutcome>>,
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2362-2389
+    /// The run's result reported before this call's is its query's (its round before, its
+    /// subject before in deltablast's round 1 of `-subject`, or its section of deltablast's
+    /// `-show_domain_hits` before round 1): the result joins the XML2 and JSON report that NCBI's
+    /// formatter holds for its Seq-id (`BlastpXml::follows_query`), as the next `Iteration` of
+    /// that report. Not deltablast's round 2 after round 1 of a batch of several queries, which
+    /// ends with the batch's last query's result.
+    pub(crate) follows_query: bool,
     /// psiblast `-phi_pattern`'s rounds after round 1 (item PS8b): the batch's context 0 that
     /// PHI-BLAST's round 1 left in the options handle of the archive (`RoundOutcome::phi_handle`);
     /// `None` for the other rounds.

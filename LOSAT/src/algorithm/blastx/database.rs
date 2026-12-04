@@ -96,8 +96,9 @@ impl BlastxDatabase {
     }
 
     /// Whether NCBI's formatter keeps its scope across query batches (`shared::TaxdbRun::
-    /// set_keeps_scope`: BLAST XML, outfmt 5), and whether XML2/JSON taxonomy reads belong to a
-    /// secondary format (`shared::TaxdbRun::set_separate_xml2`).
+    /// set_keeps_scope`, `SeqDb::set_formatter_keeps_scope`: BLAST XML, outfmt 5), and whether
+    /// XML2/JSON taxonomy reads belong to a secondary format
+    /// (`shared::TaxdbRun::set_separate_xml2`).
     pub(crate) fn keeping_scope(
         mut self,
         keeps: bool,
@@ -105,8 +106,10 @@ impl BlastxDatabase {
         record_keeps: Option<bool>,
     ) -> Self {
         self.taxdb.set_keeps_scope(keeps);
+        self.db.set_formatter_keeps_scope(keeps);
         self.taxdb.set_separate_xml2(separate_xml2);
         self.taxdb.set_record_keeps_scope(record_keeps);
+        self.taxdb.set_single_round_scope(true);
         self
     }
 
@@ -540,6 +543,12 @@ pub(crate) struct ReportedSubjects {
     /// answer: a subject whose `Hit` throws, one that no report loads), which the refusals, the
     /// names, the taxonomy reads and the run's record of the loads take.
     loads: HitLoads,
+    /// The loader's `m_Ids` after the walk of the batch's loads (`HitLoads::of_noted`), for the
+    /// order of those loads in the run's record of the batch (`note_loaded`, which takes it and
+    /// drops it: kept only until that note, before the batch's reports are written); `None`
+    /// where the walk tells no order (`HitLoads::of_noted`) or the batch loads nothing
+    /// (`resolves_subjects` false: no note of it has loads to order).
+    walk: Option<crate::report::db_subject::WalkIds>,
     /// The sequences with parsed Seq-ids by rank (empty when the batch reports none): their
     /// ids and titles come from their definition lines (`report::db_subject`), and `titles`
     /// holds the title of their first definition line.
@@ -829,7 +838,8 @@ impl ReportedSubjects {
     /// subject's Seq-align id (`report::tabular::reads_subject`), the only kind that refuses the
     /// ids. `structured`: outfmt 5 or 13 to 16, which read the Bioseq. `taxonomy`: whether the
     /// report writes the sequences' taxids or their names (13 to 16, a table of taxonomy fields;
-    /// `ParsedSubject::fetched`). `prefetched`: whether the batch's prefetch reads the subjects
+    /// `ParsedSubject::fetched`).
+    /// `prefetched`: whether the batch's prefetch reads the subjects
     /// (`shared::prefetches_subjects`, and the batch's Seq-aligns do not outnumber a positive
     /// `PRE_FETCH_SEQS_LIMIT`, `shared::prefetch_off`), which where no report reads their Bioseqs
     /// refuses what it cannot read as NCBI does (`shared::check_prefetched_parsed`).
@@ -847,14 +857,15 @@ impl ReportedSubjects {
     /// every report that NCBI cuts reads, `ResolvedOptions::shown_lists`: BLAST XML, XML2 and
     /// JSON too, whose `Hit`s `HitLoads` reads from the same lists, `BatchResults::cut_lists`).
     /// `after`: what the reports do after a subject whose lookup throws (the run's answer,
-    /// `FormatThrow::of_formats`, or a refusal with its reason), for `HitLoads::of_call` (where `read`
-    /// is one by one, which subjects throw and which no report loads; the refusals, the names, the
-    /// tables' rows, the taxonomy reads and the run's record of the loads, `note_loaded`, take that
-    /// one answer), with how a pairwise report reads the subjects (`pairwise_read_order`): the
-    /// batch's reports come after the loads of the record (the batches before and the calls
-    /// before, `TaxdbRun::loads_before`), in the batch's scope (`HitLoads::of_call`). `holder_tables`:
-    /// what the tables read of a holder besides its record (`shared::HolderTables`), which
-    /// decides whether the reports write the record of a holder (`shown_records`).
+    /// `FormatThrow::of_formats`, or a refusal with its reason), for `HitLoads::of_noted` (where
+    /// `read` is one by one, which subjects throw and which no report loads; the refusals, the
+    /// names, the tables' rows, the taxonomy reads and the run's record of the loads,
+    /// `note_loaded`, take that one answer), with how a pairwise report reads the subjects
+    /// (`pairwise_read_order`): the batch's reports come after the loads of the record (the batches
+    /// before and the calls before, `TaxdbRun::loads_before`), in the batch's scope
+    /// (`HitLoads::of_noted`). `holder_tables`: what the tables read of a holder besides its record
+    /// (`shared::HolderTables`), which decides whether the reports write the record of a holder
+    /// (`shown_records`).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn for_batch(
         database: &BlastxDatabase,
@@ -992,9 +1003,10 @@ impl ReportedSubjects {
             }
         }
         let mut pairwise_reads = pairwise_reads.into_iter();
-        // The reports of one query batch, in its scope; the lines of a holder that no report
-        // names are read from the database.
-        let loads = HitLoads::of_call(
+        // The reports of one query batch, in its scope, with the walk's `m_Ids` for the batch's
+        // note (`note_loaded`); the lines of a holder that no report names are read from the
+        // database.
+        let (loads, walk) = HitLoads::of_noted(
             database.taxdb.loads_before(read.batch),
             after,
             report_lists.iter().map(|lists| {
@@ -1038,6 +1050,7 @@ impl ReportedSubjects {
         };
         let mut reported = ReportedSubjects {
             resolves_subjects: reads || prefetched,
+            walk: walk.filter(|_| reads || prefetched),
             ..ReportedSubjects::default()
         };
         for (&oid, title) in &listed {
@@ -1226,9 +1239,10 @@ impl ReportedSubjects {
                     .collect(),
             );
         }
-        // NCBI's posts of each read of a reported sequence's definition line by a table's rows,
-        // by rank (`shared::title_decodes`, made where the database has a title that posts; each
-        // row asks whether its read posts, `TabularWriter::title_posts`).
+        // NCBI's posts of each read of a reported sequence's definition line by a report's
+        // formatter, by rank (`shared::title_decodes`, made where the database has a title that posts;
+        // each reader asks whether its read posts, `TabularWriter::title_posts`,
+        // `QueryWarnings::title_read`).
         if reports {
             reported.title_decodes =
                 shared::title_decodes(&database.db, &reported.ordinals, database.program);
@@ -1287,27 +1301,58 @@ impl ReportedSubjects {
     /// count that `subjects` asks cannot tell), and the lists nest in `BatchResults` by query
     /// of each search batch, not one slice by query of the call (review 7, L2). `batch`: the
     /// reader batch's number in the run (`for_batch`).
+    ///
+    /// With them the walk's held loads of the batch's reports and the order of its loads
+    /// (`walk`, `TaxdbRun::note_loaded_with`), as psiblast's rounds give theirs: the record takes
+    /// the walk's answer of each load, which sequence registered a handle last, and the loads that
+    /// NCBI's places answered with another sequence than the lookup's (line DBID hr2w2 review,
+    /// F2: without an order, a handle that another sequence of the batch registers is unknown in
+    /// the recorded scope, where the walk knows the answer). Not where NCBI's XML stream cut a
+    /// report of the batch before its hits: the walk makes that report's loads, which NCBI does
+    /// not, so its order is not NCBI's there. The walk's `m_Ids` is dropped here.
     pub(crate) fn note_loaded(
-        &self,
+        &mut self,
         (database, batch): (&BlastxDatabase, usize),
         batches: &[BatchResults],
         gapped: bool,
         loads: shared::BatchLoads,
         cuts: shared::XmlCuts<'_>,
     ) {
+        let walk = self.walk.take();
+        let this = &*self;
         if database.parsed_seqids() {
-            database.taxdb.note_loaded(batch, || {
-                loaded_lists(batches, gapped, loads, cuts)
-                    // Not a subject that no report loads (`HitLoads::loaded`: one whose `Hit`
-                    // throws, or that is shown only after it).
-                    .filter(move |list| self.loads.loaded(list.oid))
-                    .map(|list| {
-                        shared::PrefetchSubject::unflipped(
-                            self.ordinals[list.oid],
-                            self.parsed_subject(list.oid),
-                        )
-                    })
+            // Every report of the batch is one that NCBI writes (`report_spans`).
+            let reports: usize = batches.iter().map(|batch| batch.queries.len()).sum();
+            let uncut = batches.iter().all(|batch| {
+                let first = batch.query_ordinal;
+                loads
+                    .report_spans(cuts, first..first + batch.queries.len())
+                    .map(|span| span.len())
+                    .sum::<usize>()
+                    == batch.queries.len()
             });
+            let held = if uncut {
+                this.loads.held_loads(0..reports)
+            } else {
+                Vec::new()
+            };
+            let order = walk.filter(|_| uncut);
+            database.taxdb.note_loaded_with(
+                batch,
+                || {
+                    loaded_lists(batches, gapped, loads, cuts)
+                        // Not a subject that no report loads (`HitLoads::loaded`: one whose `Hit`
+                        // throws, or that is shown only after it).
+                        .filter(move |list| this.loads.loaded(list.oid))
+                        .map(|list| {
+                            shared::PrefetchSubject::unflipped(
+                                this.ordinals[list.oid],
+                                this.parsed_subject(list.oid),
+                            )
+                        })
+                },
+                (&held, order),
+            );
         }
     }
 

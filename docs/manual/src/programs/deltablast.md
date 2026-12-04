@@ -14,7 +14,7 @@ With the NCBI names installed (see [Coming from NCBI BLAST+](../from-ncbi-blast.
 ## Input
 
 - **Query.** A protein FASTA file with `-query` (`-query -` reads the standard input). It can hold several queries.
-- **Database or subject.** `-db` names a protein BLAST database (see [BLAST databases](../databases.md)). `-subject` searches a protein FASTA file instead, and `-subject_loc START-STOP` searches part of the subject.
+- **Database or subject.** `-db` names a protein BLAST database (see [BLAST databases](../databases.md)). `-subject` searches a protein FASTA file instead, and `-subject_loc START-STOP` searches part of the subject. With several subject records, round 1 searches them together, as NCBI does, and reports each subject in a report of its own.
 - **Domain database.** `-rpsdb NAME` names the database of conserved domains (default `cdd_delta`). LOSAT finds it as it finds `-db`: in the current folder, then in the folders of `BLASTDB`. It must be a DELTA-BLAST domain database: NCBI's `cdd_delta`, which you can download from NCBI's FTP site (`blast/db/cdd_delta.tar.gz`), or one built by `losat makeprofiledb -dbtype delta` or NCBI's `makeprofiledb -dbtype delta`. Besides the files of an RPS database it needs the `.freq`, `.wcounts` and `.obsr` files; where one is missing you get NCBI's error. See [BLAST databases](../databases.md).
 - **Database filters.** `-taxids`, `-taxidlist`, `-negative_taxids`, `-negative_taxidlist`, `-no_taxid_expansion`, `-seqidlist` and `-negative_seqidlist` keep every round to the sequences they select.
 
@@ -67,9 +67,9 @@ The other options of NCBI's `deltablast` that `psiblast` also has work as they d
 
 ## Output
 
-`losat deltablast` writes `-outfmt` `0` to `12`, `18` and `20`, and `-html` (with `-outfmt` `0` to `4` and `18`). Formats `6`, `7`, `10` and `20` take a custom field list, for example `-outfmt "6 qseqid sseqid evalue"`. With `-outfmt 0` to `4`, the report shows each round. With `-outfmt 5`, the BLAST XML holds one `Iteration` per round. With `-outfmt 7`, the comment lines count rounds. With `-outfmt 8`, `9`, `11`, `12` and `18`, each round writes its Seq-annot, BLAST archive (ASN.1 text, ASN.1 binary or XML via `ARCHIVE_FORMAT`), JSON Seq-align set or organism report; `-outfmt 11` archives round-trip through [`blast_formatter`](blast_formatter.md). `-export_search_strategy` writes one `Blast4-request` per query batch. See [Output formats](../output-formats.md).
+`losat deltablast` writes `-outfmt` `0` to `16`, `18` and `20`, and `-html` (with `-outfmt` `0` to `4` and `18`). Formats `6`, `7`, `10` and `20` take a custom field list, for example `-outfmt "6 qseqid sseqid evalue"`. With `-outfmt 0` to `4`, the report shows each round. With `-outfmt 5`, the BLAST XML holds one `Iteration` per round, and so does each query's report in `-outfmt` `13` to `16` (BLAST JSON and XML2; `13` and `14` need `-out` and write one file per report beside it), except that with `-num_iterations 0` and several queries read together the first query of each batch gets two reports there, its round 1 among the others' and its later rounds last, as in NCBI BLAST+. With `-outfmt 7`, the comment lines count rounds. With `-outfmt 8`, `9`, `11`, `12` and `18`, each round writes its Seq-annot, BLAST archive (ASN.1 text, ASN.1 binary or XML via `ARCHIVE_FORMAT`), JSON Seq-align set or organism report; `-outfmt 11` archives round-trip through [`blast_formatter`](blast_formatter.md). `-export_search_strategy` writes one `Blast4-request` per query batch. See [Output formats](../output-formats.md).
 
-With `-show_domain_hits`, each query's results start with the hits of its domain search, as `rpsblast` reports them against the domain database (under the heading `Results from domain search` in `-outfmt 0` to `4`, as an earlier `Iteration` in `-outfmt 5`, and before the protein rows in tabular and Seq-annot outputs; with `-num_iterations 1` and `-outfmt 11` the archive holds no domain hits, while with `-num_iterations` other than `1` the pairwise domain section precedes the archives, as in NCBI BLAST+), and the report's first and last lines name the domain database too (`Conserved Domain Database:`). With `-num_iterations 0` and several queries read together, the domain hits of all of them come first.
+With `-show_domain_hits`, each query's results start with the hits of its domain search, as `rpsblast` reports them against the domain database (under the heading `Results from domain search` in `-outfmt 0` to `4`, as an earlier `Iteration` in `-outfmt 5` and `13` to `16`, and before the protein rows in tabular and Seq-annot outputs; with `-num_iterations 1` and `-outfmt 11` the archive holds no domain hits, while with `-num_iterations` other than `1` the pairwise domain section precedes the archives, as in NCBI BLAST+), and the report's first and last lines name the domain database too (`Conserved Domain Database:`). With `-num_iterations 0` and several queries read together, the domain hits of all of them come first.
 
 With `-query_loc START-STOP`, each query is searched over that part, as in `psiblast`: the reports give the part's coordinates and the record's length (the range's length in `-outfmt 5`), the archive and search strategy store the whole record with `RequiredStart` and `RequiredEnd`, and the domain hits are shown in the record's coordinates.
 
@@ -83,16 +83,12 @@ The output is the same as NCBI BLAST+ 2.17.0's `deltablast -num_threads 1` (stan
 
 ## What LOSAT refuses
 
-Not yet supported:
-
-- `-outfmt` `13` to `16`. `-outfmt` 17, 19 and 21, and 13 and 14 without `-out`, get NCBI's own errors.
-
-Also refused:
+`-outfmt` 17, 19 and 21, and 13 and 14 without `-out`, get NCBI's own errors. LOSAT refuses:
 
 - `-remote`, `-entrez_query` and `-import_search_strategy`.
-- `-use_sw_tback`.
+- With `-use_sw_tback`, a query and subject whose Smith-Waterman alignment NCBI BLAST+ never finishes, and a query or round on which it crashes, one whose last alignment fails after the query has kept one. The results of the query batches and rounds before are written. See [Rare and pathological inputs](../refusals-edge-cases.md#deltablast).
 - A domain database of several volumes.
-- A `-subject` file with more records than the hit-list limit (`-max_target_seqs`, `-num_descriptions`, or `-num_alignments`).
+- `-outfmt` `13` to `16` with `-db` in a few cases: a query whose report NCBI makes after it drops the query and whose id is also that of a database sequence (with `-show_domain_hits`, also that of a domain database sequence) or, with `-parse_deflines`, one that NCBI's scope matches with a query in the batch of the first later query of another id; with rounds and `-parse_deflines`, a batch whose first query has the id of the first or last query of the batch before, where either batch holds several queries; and a damaged taxonomy database on the search path.
 - Some runs of several queries, where NCBI crashes.
 - With `-window_size 0` and a low `-threshold`, a one-hit alignment of negative length whose window of 11 letters passes the last position of the PSSM that a round searches. NCBI BLAST+ reads past its PSSM there and crashes. LOSAT writes the reports before it and then stops with the error.
 

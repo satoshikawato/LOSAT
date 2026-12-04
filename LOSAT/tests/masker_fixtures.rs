@@ -726,7 +726,7 @@ struct RefusedRow {
 }
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 47] = [
+const REFUSED_ROWS: [RefusedRow; 45] = [
     // NCBI's database reader does not open it: NCBI then asks its servers (its remote loader's
     // failure under `unshare -rn`).
     RefusedRow {
@@ -819,16 +819,6 @@ const REFUSED_ROWS: [RefusedRow; 47] = [
         ncbi_err: "GetFrame",
         losat_err: "the query frame on the minus strand of a query location of a local id",
     },
-    // The pairwise report (outfmt 0) of a translated search's archive (PR 4c of line RG-F3): NCBI
-    // writes it.
-    RefusedRow {
-        program: "blast_formatter",
-        name: "refused_pw_rpstblastn",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "a translated search",
-    },
     // `-subject` sequences with `BL2SEQ_LEGACY` at outfmt 0: NCBI writes the legacy bl2seq
     // report, which LOSAT's search programs refuse too (decision O8 of PR 4).
     RefusedRow {
@@ -875,16 +865,6 @@ const REFUSED_ROWS: [RefusedRow; 47] = [
         ncbi_status: 0,
         ncbi_err: "",
         losat_err: "PRE_FETCH_SEQS_LIMIT=2147483647",
-    },
-    // The query-anchored reports (outfmt 1 to 4) of a translated search's archive (PR 4c of line
-    // RG-F3): NCBI writes them.
-    RefusedRow {
-        program: "blast_formatter",
-        name: "refused_qa1_rpstblastn",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "a translated search",
     },
     // `-subject` sequences with `BL2SEQ_LEGACY` at outfmt 3: NCBI writes the legacy bl2seq
     // report (decision O8 of PR 4).
@@ -1847,7 +1827,10 @@ fn blast_formatter_structured_out_dev_full_matches_ncbi() {
 /// `-out` and a failed standard error too; with `-logfile` the runtime's text goes to the standard
 /// error, the posts to the file. SAM's records are written after each object's formatter ends,
 /// unreported: the next formatter's start finds the stream bad (an archive of three objects; on
-/// standard output its post's tie aborts). Needs `/dev/full`, `sh` and `prlimit`.
+/// standard output its post's tie aborts). `-outfmt 12` at a value that is not a number or
+/// infinite: the throw's flush fails unseen, then the 802.5 post and, on a file, the 802.4 of the
+/// stream's `Close`; on standard output the post's flush aborts. Needs `/dev/full`, `sh` and
+/// `prlimit`.
 #[cfg(target_os = "linux")]
 #[test]
 fn blast_formatter_failed_streams_give_ncbis_results() {
@@ -1960,7 +1943,7 @@ fn blast_formatter_failed_streams_give_ncbis_results() {
         fs::remove_dir_all(&out).unwrap();
         checked += 1;
     }
-    assert_eq!(checked, 23);
+    assert_eq!(checked, 29);
 }
 
 // `run_dustmasker`, `run_segmasker`, `run_windowmasker`, `run_convert2blastmask` and

@@ -454,7 +454,10 @@ fn heading_of(title: &[u8]) -> String {
         &[0],
         0..1,
         None,
-        &mut crate::report::query_warnings::no_places,
+        &mut crate::report::query_warnings::ReportHooks::new(
+            &mut crate::report::query_warnings::no_places,
+            false,
+        ),
         |writer: &mut Vec<u8>, _, _| writer.write_all(b"<hsp>\n"),
     )
     .unwrap();
@@ -1682,12 +1685,13 @@ fn later_part_html_posts_wait_for_first_shown_hsp_with_class_n() {
                 rank: 1,
                 posts: &posts,
             };
-            let mut hook = |place: ReportPlace, writer: &mut Vec<u8>| -> io::Result<()> {
+            let mut at = |place: ReportPlace, writer: &mut Vec<u8>| -> io::Result<()> {
                 if let ReportPlace::Html(post) = place {
                     placed.push((writer.len(), post));
                 }
                 Ok(())
             };
+            let mut hook = crate::report::query_warnings::ReportHooks::new(&mut at, false);
             write_database_subject_alignments_part(
                 &mut out,
                 None,
@@ -1801,12 +1805,13 @@ fn tblastn_nullb_skip_split_parts_match_serial_for_record_and_database_html() {
                 rank: 1,
                 posts: &posts,
             };
-            let mut hook = |place: ReportPlace, writer: &mut Vec<u8>| -> io::Result<()> {
+            let mut at = |place: ReportPlace, writer: &mut Vec<u8>| -> io::Result<()> {
                 if let ReportPlace::Html(post) = place {
                     placed.push((writer.len(), post));
                 }
                 Ok(())
             };
+            let mut hook = crate::report::query_warnings::ReportHooks::new(&mut at, false);
             if is_db {
                 write_database_subject_alignments_part(
                     &mut out,
@@ -2025,5 +2030,69 @@ fn pairwise_query_structs_stay_compact_without_archive_ancillary() {
         std::mem::size_of::<BlastnPairwiseQuery>() <= 128,
         "BlastnPairwiseQuery grew to {} bytes",
         std::mem::size_of::<BlastnPairwiseQuery>()
+    );
+}
+
+#[test]
+fn write_hsp_identities_shows_positives_for_rpstblastn_and_psitblastn() {
+    let mut hit = PairwiseHit::from(Hit {
+        identity: 100.0,
+        length: 10,
+        mismatch: 0,
+        gapopen: 0,
+        q_start: 1,
+        q_end: 10,
+        s_start: 1,
+        s_end: 10,
+        e_value: 1e-5,
+        bit_score: 50.0,
+        num_ident: 10,
+        query_frame: 1,
+        query_length: 10,
+        q_idx: 0,
+        s_idx: 0,
+        raw_score: 100,
+        sort_query_offset: 0,
+        sort_query_end: 0,
+        sort_subject_offset: 0,
+        sort_subject_end: 0,
+        has_sort_offsets: false,
+        gap_info: None,
+        num_positives: 10,
+    });
+    hit.query_seq = Some("ACDEFGHIKL".to_string());
+    hit.subject_seq = Some("ACDEFGHIKL".to_string());
+    hit.positives = Some(10);
+
+    for program in ["rpstblastn", "psitblastn", "blastp"] {
+        let mut out = Vec::new();
+        let config = PairwiseConfig {
+            program: program.to_string(),
+            show_frame: false,
+            ..PairwiseConfig::default()
+        };
+        write_hsp_identities(&mut out, &hit, &config).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(
+            text.contains("Positives = 10/10 (100%)"),
+            "{program} dropped Positives: {text:?}"
+        );
+    }
+
+    let mut out = Vec::new();
+    let config = PairwiseConfig {
+        program: "blastn".to_string(),
+        show_frame: false,
+        ..PairwiseConfig::default()
+    };
+    write_hsp_identities(&mut out, &hit, &config).unwrap();
+    let text = String::from_utf8(out).unwrap();
+    assert!(
+        !text.contains("Positives"),
+        "blastn showed Positives: {text:?}"
+    );
+    assert!(
+        text.contains("Strand=Plus/Plus"),
+        "blastn missing Strand: {text:?}"
     );
 }

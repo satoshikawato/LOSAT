@@ -621,9 +621,10 @@ impl TabularSpec {
     }
 
     /// Whether NCBI's formatter reads the subject's definition line for each row
-    /// (`CSeqDB::ExtractBlastDefline`, `algorithm::common::database::FormatterTitleReads::Rows`):
-    /// one of the subject's `sall*` ids, taxonomy or title fields, once for the row whatever
-    /// their number. Not the organism report's, which reads its own.
+    /// (`CSeqDB::ExtractBlastDefline`; the formatter reads at
+    /// `algorithm::common::database::check_reported_title`): one of the subject's `sall*` ids,
+    /// taxonomy or title fields, once for the row whatever their number. Not the organism
+    /// report's, which reads its own.
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:809-842
     pub fn reads_defline(&self) -> bool {

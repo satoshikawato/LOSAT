@@ -79,7 +79,8 @@ pub struct Xml2Run {
     /// Whether NCBI's formatter has dropped the queries from its scope before it makes the held
     /// reports (`query_dropped`): psiblast's FASTA queries against a database, whose loop resets
     /// the scope after each query's rounds (`ResetScopeHistory`), before the next query's first
-    /// result or the epilog makes the held report. Its `Search` then names the query by its
+    /// result or the epilog makes the held report (deltablast's: the last query of each batch,
+    /// `queries_dropped`). Its `Search` then names the query by its
     /// Seq-loc's id (`AsFastaString`) without a title, and each `Hsp` is the catch's: its Seq-align
     /// scores without coordinates or rows (`blast_xml::writer::write_caught_hsp`). A `-subject`
     /// search never resets its scope, and psiblast's PSSM query (`-in_pssm`, `-in_msa`) is not
@@ -93,10 +94,19 @@ pub struct Xml2Run {
 /// queries from the scope (`Xml2Run::query_dropped`): an iterative search (`iterative`) of FASTA
 /// queries (`fasta_queries`; not psiblast's PSSM query of `-in_pssm` or `-in_msa`, which is added
 /// to the scope once, outside the loop of queries that resets it) against a database
-/// (`subject_search` false: `ResetScopeHistory` does nothing for a search of subject records).
-/// The one rule of the programs' `Xml2Run`s.
-pub fn queries_dropped(subject_search: bool, iterative: bool, fasta_queries: bool) -> bool {
-    iterative && fasta_queries && !subject_search
+/// (`subject_search` false: `ResetScopeHistory` does nothing for a search of subject records),
+/// for the last query of its batch (`last_of_batch`): the loop resets the scope after each batch,
+/// and a held report is made at the next query's first result, which for the queries before the
+/// last of a deltablast batch of one round comes inside the batch (psiblast's batches are of one
+/// query, psiblast_app.cpp:468; deltablast_app.cpp:236-242). The one rule of the programs'
+/// `Xml2Run`s.
+pub fn queries_dropped(
+    subject_search: bool,
+    iterative: bool,
+    fasta_queries: bool,
+    last_of_batch: bool,
+) -> bool {
+    iterative && fasta_queries && !subject_search && last_of_batch
 }
 
 impl Xml2Run {

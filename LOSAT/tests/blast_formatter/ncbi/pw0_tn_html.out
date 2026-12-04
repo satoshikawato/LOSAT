@@ -1,0 +1,142 @@
+<HTML>
+<HEAD><TITLE>BLAST Search Results</TITLE></HEAD>
+<BODY BGCOLOR="#FFFFFF" LINK="#0000FF" VLINK="#660099" ALINK="#660099">
+<PRE>
+
+<b>TBLASTN 2.17.0+</b>
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=9254694&dopt=Citation">Reference</a>:</b>
+Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer,
+Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997),
+"Gapped BLAST and PSI-BLAST: a new generation of protein database
+search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: in/s3.fa
+           3 sequences; 1,000 total letters
+
+
+
+<b>Query=</b> tq1 tblastn query
+
+Length=200
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+s2 subject two                                                        <a href=#BL_ORD_ID:1>202</a>     8e-72
+s1 subject one                                                        <a href=#BL_ORD_ID:0>190</a>     3e-67
+s3 subject three                                                      <a href=#BL_ORD_ID:2>121</a>     5e-41
+
+
+><a name=BL_ORD_ID:1></a> s2 subject two
+Length=400
+
+ Score = 202 bits (513),  Expect = 8e-72, Method: Compositional matrix adjust.
+ Identities = 97/100 (97%), Positives = 97/100 (97%), Gaps = 0/100 (0%)
+ Frame = -1
+
+Query  101  ALTHCLVAVSPRYGTTSTWTGHDFGTGCEEICFCVWGVNNANWVPALRLTTVVDHHLQPN  160
+            ALTHCLVAVSPRYGTTST TGHDFGTGCEEICFCV GVNNANWVPALRLTTVVDHHLQPN
+Sbjct  400  ALTHCLVAVSPRYGTTST*TGHDFGTGCEEICFCV*GVNNANWVPALRLTTVVDHHLQPN  221
+
+Query  161  SLEMAALNIAGKSYVSWQYMVGTRPCRLKDSGLLGQYPTA  200
+            SLEMAALNIAGKSYVS QYMVGTRPCRLKDSGLLGQYPTA
+Sbjct  220  SLEMAALNIAGKSYVS*QYMVGTRPCRLKDSGLLGQYPTA  101
+
+
+ Score = 182 bits (463),  Expect = 4e-64, Method: Compositional matrix adjust.
+ Identities = 94/103 (91%), Positives = 95/103 (92%), Gaps = 0/103 (0%)
+ Frame = +2
+
+Query  1    LMSFVIDHGSMRQSRDKTIVVKVRSWVLSEQSAILKWTRSRAHHILLWDIGFASNVKRRH  60
+            LMSFVIDHGSMRQSRDKTIVVKV SWVLSEQSAILK TRSRAHHILL DIGFASNVKRRH
+Sbjct  32   LMSFVIDHGSMRQSRDKTIVVKVSSWVLSEQSAILKSTRSRAHHILL*DIGFASNVKRRH  211
+
+Query  61   FWRFRLEVVVDDCGWSWRWHPIGVVHSLNAETDLLTPRTKALT  103
+            F R RLEVVVDDCG S RWHPIGVVHSLNAETDLLTPRTK +T
+Sbjct  212  F*RIRLEVVVDDCG*S*RWHPIGVVHSLNAETDLLTPRTKIMT  340
+
+
+><a name=BL_ORD_ID:0></a> s1 subject one
+Length=400
+
+ Score = 190 bits (483),  Expect = 3e-67, Method: Compositional matrix adjust.
+ Identities = 97/103 (94%), Positives = 98/103 (95%), Gaps = 0/103 (0%)
+ Frame = +2
+
+Query  1    LMSFVIDHGSMRQSRDKTIVVKVRSWVLSEQSAILKWTRSRAHHILLWDIGFASNVKRRH  60
+            LMSFVIDHGSMRQSRDKTIVVKVRSWVLSEQSAILK TRSRAHHILL DIGFASNVKRRH
+Sbjct  32   LMSFVIDHGSMRQSRDKTIVVKVRSWVLSEQSAILK*TRSRAHHILL*DIGFASNVKRRH  211
+
+Query  61   FWRFRLEVVVDDCGWSWRWHPIGVVHSLNAETDLLTPRTKALT  103
+            F RFRLEVVVDDCG SWRWHPIGVVHSLNAETDLLTPRTK +T
+Sbjct  212  F*RFRLEVVVDDCG*SWRWHPIGVVHSLNAETDLLTPRTKIMT  340
+
+
+ Score = 183 bits (464),  Expect = 2e-64, Method: Compositional matrix adjust.
+ Identities = 91/100 (91%), Positives = 91/100 (91%), Gaps = 0/100 (0%)
+ Frame = -1
+
+Query  101  ALTHCLVAVSPRYGTTSTWTGHDFGTGCEEICFCVWGVNNANWVPALRLTTVVDHHLQPN  160
+            ALTHCL AVSPRYGTTST TGHDFGTGCEEICF V GVNNANWVPA RLTTVVDHHLQP 
+Sbjct  400  ALTHCLGAVSPRYGTTST*TGHDFGTGCEEICFRV*GVNNANWVPAPRLTTVVDHHLQPK  221
+
+Query  161  SLEMAALNIAGKSYVSWQYMVGTRPCRLKDSGLLGQYPTA  200
+            SLEMAALNIAGKS VS QYMVGTRPC LKDSGLLGQYPTA
+Sbjct  220  SLEMAALNIAGKSNVS*QYMVGTRPCLLKDSGLLGQYPTA  101
+
+
+><a name=BL_ORD_ID:2></a> s3 subject three
+Length=200
+
+ Score = 121 bits (304),  Expect = 5e-41, Method: Compositional matrix adjust.
+ Identities = 60/66 (91%), Positives = 60/66 (91%), Gaps = 0/66 (0%)
+ Frame = -1
+
+Query  101  ALTHCLVAVSPRYGTTSTWTGHDFGTGCEEICFCVWGVNNANWVPALRLTTVVDHHLQPN  160
+            ALTHCL AVSPRYGTTST TGHDFGTGCEEICF V GVNNANWVPA RLTTVVDHHLQP 
+Sbjct  200  ALTHCLGAVSPRYGTTST*TGHDFGTGCEEICFRV*GVNNANWVPAPRLTTVVDHHLQPK  21
+
+Query  161  SLEMAA  166
+            SLEMAA
+Sbjct  20   SLEMAA  3
+
+
+ Score = 89.4 bits (220),  Expect = 3e-28, Method: Compositional matrix adjust.
+ Identities = 42/46 (91%), Positives = 43/46 (93%), Gaps = 0/46 (0%)
+ Frame = +3
+
+Query  58   RRHFWRFRLEVVVDDCGWSWRWHPIGVVHSLNAETDLLTPRTKALT  103
+            RRHF RFRLEVVVDDCG SWRWHPIGVVHSLNAETDLLTPRTK +T
+Sbjct  3    RRHF*RFRLEVVVDDCG*SWRWHPIGVVHSLNAETDLLTPRTKIMT  140
+
+
+
+Lambda      K        H
+   0.324    0.135    0.465 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 46728
+
+
+  Database: in/s3.fa
+    Posted date:  Nov 23, 2026  7:19 AM
+  Number of letters in database: 1,000
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40
+</PRE>
+</BODY>
+</HTML>

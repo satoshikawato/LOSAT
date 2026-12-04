@@ -95,8 +95,9 @@ impl TblastnDatabase {
     }
 
     /// Whether NCBI's formatter keeps its scope across query batches (`shared::TaxdbRun::
-    /// set_keeps_scope`: BLAST XML, outfmt 5), and whether XML2/JSON taxonomy reads belong to a
-    /// secondary format (`shared::TaxdbRun::set_separate_xml2`).
+    /// set_keeps_scope`, `SeqDb::set_formatter_keeps_scope`: BLAST XML, outfmt 5), and whether
+    /// XML2/JSON taxonomy reads belong to a secondary format
+    /// (`shared::TaxdbRun::set_separate_xml2`).
     pub(super) fn keeping_scope(
         mut self,
         keeps: bool,
@@ -104,8 +105,10 @@ impl TblastnDatabase {
         record_keeps: Option<bool>,
     ) -> Self {
         self.taxdb.set_keeps_scope(keeps);
+        self.db.set_formatter_keeps_scope(keeps);
         self.taxdb.set_separate_xml2(separate_xml2);
         self.taxdb.set_record_keeps_scope(record_keeps);
+        self.taxdb.set_single_round_scope(true);
         self
     }
 
@@ -596,10 +599,11 @@ impl TblastnDatabase {
     }
 }
 
-/// NCBI's posts of each read of a reported subject's definition line by a formatter
-/// (`shared::title_decodes`), by rank (the key of TBLASTN's report writers), of the subjects of
-/// `reported` in `database`, made where the database has a title that posts; each row asks
-/// whether its read posts (`TabularWriter::title_posts`). Empty without either.
+/// NCBI's posts of each read of a reported sequence's definition line by the rows or the pairwise
+/// report (`shared::title_decodes`), by rank (the key of TBLASTN's report writers), of the
+/// subjects of `reported` in `database`, made where the database has a title that posts; each
+/// reader asks whether its read posts (`TabularWriter::title_posts`, `QueryWarnings::title_read`).
+/// Empty without either.
 pub(super) fn title_decodes(
     database: Option<&TblastnDatabase>,
     reported: Option<&ReportedSubjects>,

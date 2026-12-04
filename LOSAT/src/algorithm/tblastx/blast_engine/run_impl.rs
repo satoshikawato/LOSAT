@@ -2593,8 +2593,10 @@ fn write_tblastx_outputs(
                                     .input
                                     .placements
                                     .length(q_idx, query.seq().len()),
-                                karlin: stats.karlin,
-                                effective_search_space: stats.eff_searchsp,
+                                ancillary: crate::report::pairwise::TblastxPairwiseQuery::of_search(
+                                    stats.karlin,
+                                    stats.eff_searchsp,
+                                ),
                             }
                         })
                         .collect();
@@ -2620,7 +2622,7 @@ fn write_tblastx_outputs(
                                 .map(|s_idx| run.subject_letters.length(s_idx) as i64)
                                 .sum(),
                         },
-                        matrix_name: args.matrix_name().to_string(),
+                        matrix_name: Some(args.matrix_name().to_string()),
                         word_threshold: args.word_threshold(),
                         // The window as given, signed: an imported strategy can carry a
                         // negative one, which the footer prints (`Window for multiple hits: -1`).
@@ -4606,19 +4608,11 @@ fn run_batch_loop(
                         // The record that the report shows (`query_batch::xml_shown_of`).
                         let shown_scopes = query_scopes.borrow();
                         let xml_cut = |query: usize| {
-                            let shown = crate::blastinput::query_batch::xml_shown_of(
+                            crate::algorithm::common::database::XmlCuts::record_cut(
+                                query_records,
                                 shown_scopes.as_ref().map(|s| s.numbered_from(0)),
                                 query,
-                            );
-                            query_records.get(shown).is_some_and(|record| {
-                                crate::report::blast_xml::names::iteration_cut_before_hits(
-                                    record.local_id.as_bytes(),
-                                    record.warning_id(),
-                                    record.believed(),
-                                    &record.title,
-                                    false,
-                                )
-                            })
+                            )
                         };
                         let reads = reports.reads.borrow();
                         // The posts before each query's report: those of the prefetch of the batch
@@ -5244,9 +5238,10 @@ impl BatchReports<'_> {
                 .map(|taxdb| taxdb.report_names(Some(self.args.app().ncbi_name()))),
             _ => None,
         };
-        // NCBI's posts of each read of a reported sequence's definition line by the rows.
-        // Made where the database has a title that posts (`shared::title_decodes`); each row asks
-        // whether its read posts (`TabularWriter::title_posts`).
+        // NCBI's posts of each read of a reported sequence's definition line by the rows or the
+        // pairwise report, made where the database has a title that posts (`shared::title_decodes`);
+        // each reader asks whether its read posts (`TabularWriter::title_posts`,
+        // `QueryWarnings::title_read`).
         let title_decodes = match (&self.subjects, &database) {
             (ShownSubjects::Database { database, .. }, Some(shown)) => {
                 database.title_decodes(shown.reported)

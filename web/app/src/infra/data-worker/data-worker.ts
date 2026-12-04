@@ -20,7 +20,7 @@ import {
   type ReactorAbi,
   type ToolControl,
 } from 'losat';
-import type { FileInflater, InputChecker, RecordScanner, WholeFileInflater } from 'losat/ports';
+import type { FileInflater, InputChecker, RecordScanner, RunOutputSink, WholeFileInflater } from 'losat/ports';
 import type { CountsStore } from '../../ports/counts';
 import type { ExampleStore } from '../../ports/example';
 import { DataService } from '../data/data-service';
@@ -30,7 +30,14 @@ import { inflateFile } from '../data/inflate';
 import { opfsAccess } from '../data/opfs-block-store';
 import { startDataSession, type SessionLocks } from '../data/session';
 import { FakeInputChecker, FakeScanner } from '../fake/fake-fasta';
-import { COUNTS_STORE_METHODS, DATA_GATEWAY_METHODS, DATA_WORKER_METHODS, EXAMPLE_STORE_METHODS, type DataWorkerApi } from './methods';
+import {
+  COUNTS_STORE_METHODS,
+  DATA_GATEWAY_METHODS,
+  DATA_WORKER_METHODS,
+  EXAMPLE_STORE_METHODS,
+  isRunOutputPost,
+  type DataWorkerApi,
+} from './methods';
 import { serveRpc, type RpcEndpoint } from './rpc';
 
 const token = crypto.randomUUID();
@@ -143,6 +150,11 @@ const counts = started.then(async (session): Promise<CountsStore> => {
 const endpoint = Promise.all([service, examples, counts]).then(
   ([data, saved, savedCounts]): DataWorkerApi => ({
     ...delegate(data, DATA_GATEWAY_METHODS),
+    // The sink stays here: the page posts the run's output messages to this worker (gateway.ts, runOutputs below).
+    openRun: async (runId, outputs) => {
+      await data.openRun(runId, outputs);
+      return undefined as unknown as RunOutputSink;
+    },
     ...delegate(saved, EXAMPLE_STORE_METHODS),
     ...delegate(savedCounts, COUNTS_STORE_METHODS),
     inflateFile: (file, maxBytes) => whole.inflateFile(file, maxBytes),
@@ -155,6 +167,13 @@ const endpoint = Promise.all([service, examples, counts]).then(
 );
 
 serveRpc(self as unknown as RpcEndpoint, endpoint, DATA_WORKER_METHODS);
+
+// The messages of runs' outputs, which the page posts beside the calls (gateway.ts; losat/ports: run-output.ts), in order.
+self.addEventListener('message', (event) => {
+  const data = (event as MessageEvent<unknown>).data;
+  if (!isRunOutputPost(data)) return;
+  void service.then((target) => target.postRunOutput(data.runId, data.message));
+});
 
 function delegate<T extends object, K extends keyof T>(target: T, methods: readonly K[]): Pick<T, K> {
   return Object.fromEntries(

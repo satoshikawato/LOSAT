@@ -118,14 +118,36 @@ pub(crate) struct RedoLink {
 }
 
 impl RedoLink {
-    /// The parameters of the redo of the search whose traceback cutoff is `cutoff_score_min`
-    /// (one context) and whose query context is `context`.
-    pub(crate) fn new(cutoff_score_min: i32, context: LinkContext) -> Self {
+    /// The parameters of the redo at `factor` (`SCALING_FACTOR` for composition-based statistics,
+    /// 1 for `-comp_based_stats 0 -use_sw_tback`): one body for `new` and `new_with_scale`.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2450-2461
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3100-3109
+    #[inline(always)]
+    fn build(cutoff_score_min: i32, context: LinkContext, factor: f64) -> Self {
         Self {
-            cutoff_s: (cutoff_score_min as f64 * SCALING_FACTOR) as i32,
+            cutoff_s: (cutoff_score_min as f64 * factor) as i32,
             params: EvenGapLinkParams::traceback(),
             context,
         }
+    }
+
+    /// The parameters of the redo of the search whose traceback cutoff is `cutoff_score_min`
+    /// (one context) and whose query context is `context`.
+    pub(crate) fn new(cutoff_score_min: i32, context: LinkContext) -> Self {
+        Self::build(cutoff_score_min, context, SCALING_FACTOR)
+    }
+
+    /// `new` at the scale `scale` (`smith_waterman::RedoScale`: the cutoff times `scale.factor`,
+    /// truncated), for psiblast's Smith-Waterman redo (`-use_sw_tback`).
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn new_with_scale(
+        cutoff_score_min: i32,
+        context: LinkContext,
+        scale: smith_waterman::RedoScale,
+    ) -> Self {
+        Self::build(cutoff_score_min, context, scale.factor)
     }
 }
 
@@ -240,21 +262,18 @@ struct Redone {
 }
 
 impl<'a> RedoRun<'a> {
-    /// The values of the search that the redo scales (`s_RescaleSearch` on `kbp_gap` and the gap
-    /// costs, `s_GetAlignParams`) and the query's data, from the scaled gapped block `karlin`
-    /// (Lambda over the scaling factor, the K of the redo's copy) with its `log_k`, the search's
-    /// unscaled gap costs, the final gapped X-drop of the search in bits (`-xdrop_gap_final` or the
-    /// protein default) and in raw score, and the PSSM the redo starts from (the matrix of NCBI's
-    /// thread-local copy, which each adjustment overwrites). psiblast's run starts from the file's
-    /// PSSM; RPS-BLAST's from zeros, one run for each profile.
+    /// One constructor body for `new` (constant `SCALING_FACTOR`) and `new_with_scale`
+    /// (`scale.factor`), inlined at both so the default redo keeps its constant scaling.
     ///
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1682-1695
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2117-2133
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2437-2450
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2374-2383
-    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2308-2331 (`s_GetQueryInfo`:
-    /// `Blast_ReadAaComposition` and `s_CreateWordArray` of the query)
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2308-2331
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3100-3109
+    #[inline(always)]
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn new(
+    fn build(
         query: &'a [u8],
         query_nomask: &'a [u8],
         karlin: KarlinParams,
@@ -263,6 +282,7 @@ impl<'a> RedoRun<'a> {
         (x_drop_final_bits, x_drop_final): (f64, i32),
         matrix: QueryPssm,
         scratch: PssmGapScratch,
+        factor: f64,
     ) -> Self {
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1682-1695
         let query_u_as_c: Vec<u8> = query
@@ -284,8 +304,8 @@ impl<'a> RedoRun<'a> {
             query_true_amino_acids: read_aa_composition(query).num_true_amino_acids,
             karlin,
             log_k,
-            gap_open: blast_nint(gap_costs.0 as f64 * SCALING_FACTOR),
-            gap_extend: blast_nint(gap_costs.1 as f64 * SCALING_FACTOR),
+            gap_open: blast_nint(gap_costs.0 as f64 * factor),
+            gap_extend: blast_nint(gap_costs.1 as f64 * factor),
             x_dropoff: crate::core::x_drop::redo_x_dropoff(x_drop_final_bits, lambda, x_drop_final),
             near_identical_cutoff: (NEAR_IDENTICAL_BITS_PER_POSITION * std::f64::consts::LN_2)
                 / lambda,
@@ -295,6 +315,77 @@ impl<'a> RedoRun<'a> {
             bound_exceeded: None,
             profile_reads: None,
         }
+    }
+
+    /// The values of the search that the redo scales (`s_RescaleSearch` on `kbp_gap` and the gap
+    /// costs, `s_GetAlignParams`) and the query's data, from the scaled gapped block `karlin`
+    /// (Lambda over the scaling factor, the K of the redo's copy) with its `log_k`, the search's
+    /// unscaled gap costs, the final gapped X-drop of the search in bits (`-xdrop_gap_final` or the
+    /// protein default) and in raw score, and the PSSM the redo starts from (the matrix of NCBI's
+    /// thread-local copy, which each adjustment overwrites). psiblast's run starts from the file's
+    /// PSSM; RPS-BLAST's from zeros, one run for each profile.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2117-2133
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2437-2450
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2374-2383
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2308-2331 (`s_GetQueryInfo`:
+    /// `Blast_ReadAaComposition` and `s_CreateWordArray` of the query)
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn new(
+        query: &'a [u8],
+        query_nomask: &'a [u8],
+        karlin: KarlinParams,
+        log_k: f64,
+        gap_costs: (i32, i32),
+        x_drop_final: (f64, i32),
+        matrix: QueryPssm,
+        scratch: PssmGapScratch,
+    ) -> Self {
+        Self::build(
+            query,
+            query_nomask,
+            karlin,
+            log_k,
+            gap_costs,
+            x_drop_final,
+            matrix,
+            scratch,
+            SCALING_FACTOR,
+        )
+    }
+
+    /// `new` at the scale `scale` (`smith_waterman::RedoScale`; `new` is always `SCALING_FACTOR`,
+    /// the scale of every redo with composition-based statistics), for unit tests of psiblast's
+    /// Smith-Waterman redo (`-use_sw_tback`). Production callers go through
+    /// `PssmRedo1::redo_run_with_scale`, which shares `Self::build` directly.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3100-3109
+    #[cfg(test)]
+    #[cold]
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn new_with_scale(
+        query: &'a [u8],
+        query_nomask: &'a [u8],
+        karlin: KarlinParams,
+        log_k: f64,
+        gap_costs: (i32, i32),
+        x_drop_final: (f64, i32),
+        matrix: QueryPssm,
+        scratch: PssmGapScratch,
+        scale: smith_waterman::RedoScale,
+    ) -> Self {
+        Self::build(
+            query,
+            query_nomask,
+            karlin,
+            log_k,
+            gap_costs,
+            x_drop_final,
+            matrix,
+            scratch,
+            scale.factor,
+        )
     }
 
     /// The larger of `gap_x_dropoff_final` times `NCBIMATH_LN2` over `min_lambda` and
@@ -415,36 +506,10 @@ impl PssmRedo1<'_> {
         for q_idx in 0..preliminary_hit_lists.len() {
             // A list's HSPs as the redo reads them (`s_ResultHspToDistinctAlign`), with its
             // subject and best e-value, in the order of the sorted preliminary hit list.
-            let matches: Vec<(u32, f64, Vec<BlastpPreliminaryHsp>)> =
-                if let Some(hit_list) = compact_hit_lists[q_idx].take() {
-                    let count = hit_list.hsplist_count;
-                    hit_list
-                        .hsplist_array
-                        .into_iter()
-                        .take(count)
-                        .map(|list| {
-                            let hsps = list.hsps.iter().map(|hsp| hsp.hsp).collect();
-                            (list.oid, list.best_evalue, hsps)
-                        })
-                        .collect()
-                } else if let Some(hit_list) = preliminary_hit_lists[q_idx].take() {
-                    let count = hit_list.hsplist_count;
-                    hit_list
-                        .hsplist_array
-                        .into_iter()
-                        .take(count)
-                        .map(|list| {
-                            let hsps = list
-                                .hsps
-                                .iter()
-                                .map(super::traceback0::preliminary_hsp)
-                                .collect();
-                            (list.oid, list.best_evalue, hsps)
-                        })
-                        .collect()
-                } else {
-                    Vec::new()
-                };
+            let matches = take_preliminary_matches(
+                &mut preliminary_hit_lists[q_idx],
+                &mut compact_hit_lists[q_idx],
+            );
             for (oid, best_evalue, hsps) in matches {
                 if hsps.is_empty() {
                     continue;
@@ -469,21 +534,23 @@ impl PssmRedo1<'_> {
         Ok(fill_results_from_compo_heaps(self.hitlist_size, &mut heaps))
     }
 
-    /// The scaled values of the search (`s_RescaleSearch` on `kbp_gap` and the gap costs, the
-    /// copy's K from `_PSIUpdateLambdaK`, `s_GetAlignParams`) and the query's data.
+    /// One body for `redo_run` (constant `SCALING_FACTOR`) and `redo_run_with_scale`
+    /// (`scale.factor`), inlined at both so the default redo keeps its constant scaling.
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2117-2133
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2437-2450
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2374-2383
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2308-2331 (`s_GetQueryInfo`:
     /// `Blast_ReadAaComposition` and `s_CreateWordArray` of the query)
-    fn redo_run(&self) -> RedoRun<'_> {
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3100-3109
+    #[inline(always)]
+    fn build_redo_run(&self, factor: f64) -> RedoRun<'_> {
         let ctx = self.context;
         let query = &ctx.aa_seq[1..ctx.aa_seq.len() - 1];
         let query_nomask_full = ctx.aa_seq_nomask.as_deref().unwrap_or(&ctx.aa_seq);
         let query_nomask = &query_nomask_full[1..query_nomask_full.len() - 1];
-        let lambda = self.karlin.lambda / SCALING_FACTOR;
-        RedoRun::new(
+        let lambda = self.karlin.lambda / factor;
+        RedoRun::build(
             query,
             query_nomask,
             KarlinParams {
@@ -496,7 +563,22 @@ impl PssmRedo1<'_> {
             (self.x_drop_final_bits, self.x_drop_final),
             self.pssm.clone(),
             PssmGapScratch::new(),
+            factor,
         )
+    }
+
+    /// The scaled values of the search (`s_RescaleSearch` on `kbp_gap` and the gap costs, the
+    /// copy's K from `_PSIUpdateLambdaK`, `s_GetAlignParams`) and the query's data.
+    fn redo_run(&self) -> RedoRun<'_> {
+        self.build_redo_run(SCALING_FACTOR)
+    }
+
+    /// `redo_run` at the scale `scale` (`smith_waterman::RedoScale`), for psiblast's
+    /// Smith-Waterman redo (`-use_sw_tback`).
+    #[cold]
+    #[inline(never)]
+    pub(super) fn redo_run_with_scale(&self, scale: smith_waterman::RedoScale) -> RedoRun<'_> {
+        self.build_redo_run(scale.factor)
     }
 
     /// The redo of one match of the PSSM query: the subject read from the database, then
@@ -518,6 +600,48 @@ impl PssmRedo1<'_> {
             link: self.link,
         }
         .redo_match(run, oid, hsps, subject_read.residues()))
+    }
+}
+
+/// Extracts one query's preliminary matches (subject OID, best e-value and preliminary HSPs)
+/// in the order of its sorted preliminary hit list, taking the list from `compact` or `full`:
+/// one body for `PssmRedo1::run` and `smith_waterman::PssmSwRedo::run`.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:788-800
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3093-3110
+#[inline(always)]
+pub(super) fn take_preliminary_matches(
+    full: &mut Option<BlastpHitList>,
+    compact: &mut Option<BlastpHitList<XPrelimHsp>>,
+) -> Vec<(u32, f64, Vec<BlastpPreliminaryHsp>)> {
+    if let Some(hit_list) = compact.take() {
+        let count = hit_list.hsplist_count;
+        hit_list
+            .hsplist_array
+            .into_iter()
+            .take(count)
+            .map(|list| {
+                let hsps = list.hsps.iter().map(|hsp| hsp.hsp).collect();
+                (list.oid, list.best_evalue, hsps)
+            })
+            .collect()
+    } else if let Some(hit_list) = full.take() {
+        let count = hit_list.hsplist_count;
+        hit_list
+            .hsplist_array
+            .into_iter()
+            .take(count)
+            .map(|list| {
+                let hsps = list
+                    .hsps
+                    .iter()
+                    .map(super::traceback0::preliminary_hsp)
+                    .collect();
+                (list.oid, list.best_evalue, hsps)
+            })
+            .collect()
+    } else {
+        Vec::new()
     }
 }
 
@@ -550,7 +674,7 @@ pub(crate) trait RedoSubject<'a>: Copy {
         self,
         matching: &RedoMatch<'_>,
         run: &mut RedoRun<'_>,
-        sw: &mut smith_waterman::RpsSwScratch,
+        sw: &mut smith_waterman::PssmSwScratch,
         heap: &mut BlastCompoHeap,
         oid: u32,
         hsps: &[BlastpPreliminaryHsp],
@@ -586,7 +710,7 @@ impl<'a> RedoSubject<'a> for ProteinSubject {
         self,
         matching: &RedoMatch<'_>,
         run: &mut RedoRun<'_>,
-        sw: &mut smith_waterman::RpsSwScratch,
+        sw: &mut smith_waterman::PssmSwScratch,
         heap: &mut BlastCompoHeap,
         oid: u32,
         hsps: &[BlastpPreliminaryHsp],
@@ -626,7 +750,7 @@ impl<'a> RedoSubject<'a> for FrameSubject<'a> {
         self,
         matching: &RedoMatch<'_>,
         run: &mut RedoRun<'_>,
-        sw: &mut smith_waterman::RpsSwScratch,
+        sw: &mut smith_waterman::PssmSwScratch,
         heap: &mut BlastCompoHeap,
         oid: u32,
         hsps: &[BlastpPreliminaryHsp],
@@ -733,8 +857,17 @@ impl Kept {
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:102-116
     #[inline(always)]
     fn score(self, scaled: i32) -> i32 {
+        self.score_at(scaled, SCALING_FACTOR)
+    }
+
+    /// `score` at the redo's `scaling_factor` (`smith_waterman::RedoScale::factor`, for psiblast's
+    /// Smith-Waterman redo; one body for `score` and `score_at`).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:102-116
+    #[inline(always)]
+    pub(super) fn score_at(self, scaled: i32, scaling_factor: f64) -> i32 {
         match self {
-            Self::Normalized => blast_nint(scaled as f64 / SCALING_FACTOR),
+            Self::Normalized => blast_nint(scaled as f64 / scaling_factor),
             Self::Raw => scaled,
         }
     }
@@ -744,9 +877,24 @@ impl Kept {
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:102-116
     #[inline(always)]
     fn bit_score(self, score: i32, lambda: f64, log_k: f64) -> f64 {
+        self.bit_score_at(score, lambda, log_k, SCALING_FACTOR)
+    }
+
+    /// `bit_score` at the redo's `scaling_factor` (`smith_waterman::RedoScale::factor`, for
+    /// psiblast's Smith-Waterman redo; one body for `bit_score` and `bit_score_at`).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:102-116
+    #[inline(always)]
+    pub(super) fn bit_score_at(
+        self,
+        score: i32,
+        lambda: f64,
+        log_k: f64,
+        scaling_factor: f64,
+    ) -> f64 {
         match self {
             Self::Normalized => {
-                (score as f64 * lambda * SCALING_FACTOR - log_k) / std::f64::consts::LN_2
+                (score as f64 * lambda * scaling_factor - log_k) / std::f64::consts::LN_2
             }
             Self::Raw => 0.0,
         }
@@ -841,7 +989,7 @@ impl RedoMatch<'_> {
         let query_length = self.query_length;
         let subject_length = subject.len() as i32;
         let best_evalue = match &self.link {
-            Some(link) => link_redone(&mut redone, link, run, subject_length)?,
+            Some(link) => link_redone::<XDropRedo>(&mut redone, link, run, subject_length)?,
             None => {
                 // `crate::common::best_evalue`'s fold, fused with the e-value loop (one pass).
                 let mut best_evalue = crate::common::BEST_EVALUE_START;
@@ -1086,7 +1234,7 @@ impl RedoMatch<'_> {
                     !C::SUBJECT_IS_TRANSLATED,
                     "the redo of frames has no sum statistics"
                 );
-                link_redone(&mut redone, link, run, subject_length)?
+                link_redone::<C>(&mut redone, link, run, subject_length)?
             }
             None => {
                 // `crate::common::best_evalue`'s fold, fused with the e-value loop (one pass).
@@ -1595,7 +1743,7 @@ fn redo_window_alignment(
 /// linking reads the redo's scaled Lambda and logK (`RedoLink::context`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:1801-1811
-fn link_redone(
+fn link_redone<C: RedoInstance>(
     redone: &mut Vec<Redone>,
     link: &RedoLink,
     run: &RedoRun<'_>,

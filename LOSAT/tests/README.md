@@ -317,6 +317,11 @@ Its `blastx-xml-fixtures/` section runs every blastx row of BLAST XML, XML2 and 
 (`check_losat.py`) and of `db_search_manifest/blastx*.tsv` (`db_search_fixtures.py check`)
 through each WASI command at `-num_threads 1`, exactly: in these formats blastx reads its
 query file before the search, on the open file itself.
+Its `rpstblastn-xml-fixtures/` section runs every rpstblastn row of the same formats
+(`-outfmt` 5 and 13 to 16) of `db_search_manifest/rpstblastn*.tsv`
+(`db_search_fixtures.py check`), including piped and regular-file standard-input queries
+(`rpstblastn.tsv` and `rpstblastn.kb7e.tsv`), through each WASI command at `-num_threads 1`,
+exactly: rpstblastn shares blastx's query pre-scan and seekable-copy path on WASI.
 
 Every supported explicit N > 1 uses N total compute threads: the caller plus
 N-1 child workers. Diagnostics report pool_threads=N and caller_participates=true;

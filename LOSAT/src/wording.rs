@@ -20,12 +20,12 @@
 //!   producer for every program.
 //! - NCBI's message texts that name NCBI's C++ Toolkit (a class, a function, a member, an
 //!   enumerator, a text of the C++ library: `[Error in x_Finalize()] Exception: `,
-//!   `CSeq_align::GetSeqRange(): `, `Empty CBlastQueryVector`): LOSAT's words for each, one
-//!   table (`INTERNAL_NAMES`; the Owner's 「Q-O3F-TAG：C」, 2026-11-30), and one rule for the
-//!   getters of NCBI's serial objects (`serial_getter`). A writer of a message whose other
-//!   words are LOSAT's already (an engine's error, a post of NCBI's text after LOSAT's prefix)
-//!   applies that table and that rule alone ([`internal_names_text`]), on the command line and
-//!   in the library alike.
+//!   `CSeq_align::GetSeqRange(): `, `CFastaReader: `, `Empty CBlastQueryVector`): LOSAT's words
+//!   for each, one table (`INTERNAL_NAMES`; the Owner's 「Q-O3F-TAG：C」, 2026-11-30), and one
+//!   rule for the getters of NCBI's serial objects (`serial_getter`). A writer of a message
+//!   whose other words are LOSAT's already (an engine's error, a post of NCBI's text after
+//!   LOSAT's prefix) applies that table and that rule alone ([`internal_names_text`]), on the
+//!   command line and in the library alike.
 //!
 //! NCBI's diagnostic codes such as `(106.15)`, the message bodies (but for the texts of
 //! `INTERNAL_NAMES` and `serial_getter`), the exit statuses and every
@@ -33,7 +33,9 @@
 //! the input: the piece of a string that a byte's post quotes (`Bad char [0x<hex>] in string at
 //! <position>`, then the piece that holds the byte, `ReplacedChar::message`) is copied as it is
 //! (an archive's `ident "2.17.0+"` quoted from an input made by NCBI stays NCBI's version;
-//! `quoted_piece`).
+//! `quoted_piece`), and so is the gap modifier's value or name that a FASTA reader's warning
+//! quotes from a gap line (`Unknown gap-type: `, `Unknown linkage-evidence: ` or `Unknown gap
+//! modifier name(s): `, then the rest of the line; `quoted_modifier`).
 //!
 //! [`losat_text`] is also the one mapping from NCBI's frozen bytes to LOSAT's (AGENTS.md rule 8):
 //! LOSAT's text is `losat_text` of NCBI's, so every comparison of LOSAT's output or messages with
@@ -82,8 +84,12 @@
 //!
 //! Each rule keeps its text on its line and maps a collapsed space as it maps a line break with
 //! an indentation, so the mapping of an archive's message (white space collapsed,
-//! `report::archive::error_lines`) is the collapsed mapping of the message. LOSAT's prefixes have
-//! the length of NCBI's, so an archive's message keeps NCBI's wraps.
+//! `report::archive::error_lines`) is the collapsed mapping of the message, but for the text after
+//! a piece that a message quotes from the input (`quoted_piece`, `quoted_modifier`): that piece
+//! runs to the end of its line, which in a collapsed message is the message's end, so the text
+//! after it there stays as it is. (Each warning that quotes a gap modifier is a message of its
+//! own, in an archive too.) LOSAT's prefixes have the length of NCBI's, so an archive's message
+//! keeps NCBI's wraps.
 
 use std::borrow::Cow;
 
@@ -365,8 +371,26 @@ const METHOD_PREFIXES: &[(&str, &str)] = &[
     ),
 ];
 
-/// The `<Class>: ` prefixes of NCBI's messages.
-const CLASS_PREFIXES: &[(&str, &str)] = &[];
+/// The `<Class>: ` prefixes of NCBI's messages: the class becomes the data or the step in words
+/// (`FASTA input: `), NCBI's sentence after it stays; where NCBI's sentence says it all, the
+/// class alone is left out (`Cannot memory map file '`).
+const CLASS_PREFIXES: &[(&str, &str)] = &[
+    ("CFastaReader: ", "FASTA input: "),
+    (
+        "CMemoryFile: Cannot memory map file '",
+        "Cannot memory map file '",
+    ),
+    (
+        "CNcbiRegistry: Syntax error in system-wide configuration file: ",
+        "Syntax error in system-wide configuration file: ",
+    ),
+    ("CObjectIStream: ", "Input stream: "),
+    ("CObjectIStreamAsnBinary: ", "ASN.1 input: "),
+    ("CObjectOStream: ", "Output stream: "),
+    ("CSeqDBColumn: ", "Database column file: "),
+    ("CSeqVector_CI: ", "Sequence letters: "),
+    ("CSeq_loc_CI: ", "Seq-loc: "),
+];
 
 /// NCBI's sentences that name a class or an enumerator.
 const CLASS_NOUNS: &[(&str, &str)] = &[
@@ -553,12 +577,12 @@ fn serial_getter(text: &[u8]) -> Option<(usize, Vec<u8>)> {
 }
 
 /// The length of the piece at the start of `rest` that a message quotes from the input and that
-/// stays as it is (`quoted_piece`), with `out` the bytes written before it.
+/// stays as it is (`quoted_piece`, `quoted_modifier`), with `out` the bytes written before it.
 fn kept_piece(out: &[u8], rest: &[u8]) -> Option<usize> {
-    if rest.first() == Some(&b'B') && matches!(out.last(), None | Some(b'\n' | b' ')) {
-        quoted_piece(rest)
-    } else {
-        None
+    match rest.first() {
+        Some(b'B') if matches!(out.last(), None | Some(b'\n' | b' ')) => quoted_piece(rest),
+        Some(b'U') => quoted_modifier(rest),
+        _ => None,
     }
 }
 
@@ -1256,6 +1280,31 @@ fn quoted_piece(text: &[u8]) -> Option<usize> {
         .position(|&b| b == b'\n')
         .unwrap_or(piece.len())];
     piece.contains(&byte).then_some(start + piece.len())
+}
+
+/// The texts before the gap modifier's value or name that a FASTA reader's warning quotes from a
+/// gap line (`[gap-type=<value>]`, `[linkage-evidence=<value>]`, `[<name>=...]`), each followed
+/// by the input's bytes up to the end of the line.
+///
+/// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:1230-1235
+/// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:1257-1262
+/// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:1270-1275
+const GAP_MODIFIER_POSTS: [&[u8]; 3] = [
+    b"Unknown gap-type: ",
+    b"Unknown linkage-evidence: ",
+    b"Unknown gap modifier name(s): ",
+];
+
+/// The length of a FASTA reader's warning that quotes a gap modifier at the start of `text`
+/// (`GAP_MODIFIER_POSTS`) up to the end of its line: the quoted value or name is the input's
+/// bytes, which stay as they are (wherever the line is written: after another program's progress
+/// text on the same line, as makembindex's `creating <file>...`, too).
+fn quoted_modifier(text: &[u8]) -> Option<usize> {
+    let post = GAP_MODIFIER_POSTS
+        .iter()
+        .find(|post| text.starts_with(post))?;
+    let rest = &text[post.len()..];
+    Some(post.len() + rest.iter().position(|&b| b == b'\n').unwrap_or(rest.len()))
 }
 
 /// The length of NCBI's rpsbproc banner `<title> v0.5.1` at the start of `text`.

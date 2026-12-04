@@ -72,6 +72,58 @@ fn xml2_block_plan_admits_outfmt_13_to_16() {
     }
 }
 
+// A table of a field list that shows no alignment letters reads a database's subjects as the
+// default fields do (only for the recount of the HSPs with an O or a gap character,
+// `XShownResidues::WithO`); a field of the rows, rpsblast's identities and the reports that render
+// the alignments read every final subject's letters.
+#[test]
+fn tables_without_rows_read_letters_only_to_recount() {
+    use crate::algorithm::blastp::tabular::custom_tabular_spec;
+    use crate::report::pairwise::PairwiseView;
+    use report_prep::recounts_letters_only;
+    let custom = |outfmt: &str, app| {
+        BlastpReport::CustomTabular(custom_tabular_spec(outfmt, app).expect("a field list"))
+    };
+    for app in [
+        BlastpApp::Blastp,
+        BlastpApp::Psiblast,
+        BlastpApp::Deltablast,
+    ] {
+        for report in [
+            BlastpReport::Text(OutputFormat::Tabular),
+            BlastpReport::Text(OutputFormat::TabularWithComments),
+            BlastpReport::Archive,
+            custom("6 score", app),
+            custom(
+                "6 qseqid sseqid pident length qstart qend sstart send evalue bitscore score",
+                app,
+            ),
+            custom("7 nident mismatch gaps", app),
+            custom("10 qseqid sseqid", app),
+        ] {
+            assert!(recounts_letters_only(report, app), "{app:?} {report:?}");
+        }
+        for report in [
+            custom("6 qseq", app),
+            custom("6 sseq", app),
+            custom("7 pident btop", app),
+            custom("10 positive", app),
+            custom("6 score ppos", app),
+            BlastpReport::Pairwise(PairwiseView::Pairwise),
+            BlastpReport::Xml,
+        ] {
+            assert!(!recounts_letters_only(report, app), "{app:?} {report:?}");
+        }
+    }
+    // A delimiter alone makes a spec of blastp's only (psiblast's and deltablast's formatters
+    // keep the tab: their `6 delim=@` is the default outfmt 6, `TabularSpec::of_app`).
+    let blastp = BlastpApp::Blastp;
+    assert!(recounts_letters_only(custom("6 delim=@", blastp), blastp));
+    let rps = BlastpApp::Rpsblast;
+    assert!(recounts_letters_only(custom("6 score", rps), rps));
+    assert!(!recounts_letters_only(custom("6 pident", rps), rps));
+}
+
 // EXPERIMENT (LOSAT_X_BPLISTEDLEAN): a stored residue reads as the letter that
 // `ListedSubjects::read_titles` writes into its record (`ncbistdaa_to_ascii`), for every code
 // and for a code past the table; the O test and the O of a rendered row agree.

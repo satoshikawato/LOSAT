@@ -100,7 +100,6 @@ fn tables_without_rows_read_letters_only_to_recount() {
             ),
             custom("7 nident mismatch gaps", app),
             custom("10 qseqid sseqid", app),
-            custom("6 delim=@", app),
         ] {
             assert!(recounts_letters_only(report, app), "{app:?} {report:?}");
         }
@@ -116,6 +115,10 @@ fn tables_without_rows_read_letters_only_to_recount() {
             assert!(!recounts_letters_only(report, app), "{app:?} {report:?}");
         }
     }
+    // A delimiter alone makes a spec of blastp's only (psiblast's and deltablast's formatters
+    // keep the tab: their `6 delim=@` is the default outfmt 6, `TabularSpec::of_app`).
+    let blastp = BlastpApp::Blastp;
+    assert!(recounts_letters_only(custom("6 delim=@", blastp), blastp));
     let rps = BlastpApp::Rpsblast;
     assert!(recounts_letters_only(custom("6 score", rps), rps));
     assert!(!recounts_letters_only(custom("6 pident", rps), rps));

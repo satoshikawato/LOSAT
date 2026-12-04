@@ -111,7 +111,7 @@ Seq-entry ::= seq {
 }
 
 #[test]
-fn autodef_is_refused_only_when_entered_and_bypassed_for_tls_and_refseq_contig() {
+fn autodef_generates_title_when_entered_and_bypasses_tls_and_refseq_contig() {
     let autodef_nucl = b"\
 Seq-entry ::= seq {
   id { other { accession \"NZ_000001\" } },
@@ -122,8 +122,9 @@ Seq-entry ::= seq {
   inst { repr raw, mol dna, length 4, seq-data iupacna \"ACGT\" }
 }
 ";
-    let err = read_text_err(autodef_nucl);
-    assert!(matches!(err, WriteDbError::Unsupported(ref msg) if msg.contains("AutoDef")));
+    let generated = read_text_ok(autodef_nucl);
+    assert_eq!(generated.len(), 1);
+    assert_eq!(generated[0].title, b"Escherichia coli sequence");
 
     // NT_ (refseq contig -> m_IsNZ) and tech targeted (m_IsTLS) bypass AutoDef in NCBI.
     let bypassed = b"\
@@ -399,4 +400,275 @@ Bioseq-set ::= {
             "{name} must require feature index"
         );
     }
+}
+
+/// AutoDef `GetOverlappingGene` propagates `CSeq_loc::GetStrand()` throws (`equiv`, `mix` with
+/// `equiv`) instead of swallowing `Thrown`, and resolves multi-Bioseq gene overlaps cleanly.
+#[test]
+fn autodef_equiv_cds_throws_get_strand_unsupported() {
+    let dna = "ATGAAACGCATTAGCACCACCATTACCACCACCATCACCATTACCACAGGTAACGGTGCGGGCTGACGCGTACAGGAAACACAGAAAAAAGCCCGCACCTGACAGTGCGGGCTTTTTTTT";
+    let gene =
+        r#"{ data gene { locus "TP53" }, location int { from 0, to 119, id local str "s1" } }"#;
+    let prot = r#"xref { { data prot { name { "tumor protein p53" } } } }"#;
+    let make_entry = |cds_feat: &str| {
+        format!(
+            r#"Seq-entry ::= seq {{
+  id {{ local str "s1" }},
+  descr {{
+    source {{ org {{ taxname "Escherichia coli" }} }},
+    user {{ type str "AutodefOptions", data {{}} }}
+  }},
+  inst {{ repr raw, mol dna, length 120, seq-data iupacna "{dna}" }},
+  annot {{ {{ data ftable {{
+    {gene},
+    {cds_feat}
+  }} }} }}
+}}
+"#
+        )
+    };
+    let i1 = r#"int { from 10, to 109, id local str "s1" }"#;
+    let equiv_cases = [
+        (
+            "equiv1",
+            format!(r#"{{ data cdregion {{}}, location equiv {{ {i1} }}, {prot} }}"#),
+        ),
+        (
+            "equiv2",
+            format!(r#"{{ data cdregion {{}}, location equiv {{ {i1}, {i1} }}, {prot} }}"#),
+        ),
+        (
+            "mix_equiv",
+            format!(
+                r#"{{ data cdregion {{}}, location mix {{ int {{ from 10, to 49, id local str "s1" }}, equiv {{ int {{ from 60, to 109, id local str "s1" }} }} }}, {prot} }}"#
+            ),
+        ),
+        (
+            "equiv_noprot",
+            format!(r#"{{ data cdregion {{}}, location equiv {{ {i1}, {i1} }} }}"#),
+        ),
+    ];
+    for (name, cds_feat) in &equiv_cases {
+        let input = make_entry(cds_feat);
+        let msg = read_text_ncbi_what(input.as_bytes());
+        assert!(
+            msg.contains("CSeq_loc::GetStrand(): unsupported location typeequiv"),
+            "{name}: expected GetStrand equiv exception, got: {msg}"
+        );
+    }
+
+    // Plain interval baseline matches NCBI title.
+    let base = make_entry(&format!(
+        r#"{{ data cdregion {{}}, location {i1}, {prot} }}"#
+    ));
+    let bios = read_text_ok(base.as_bytes());
+    assert_eq!(bios.len(), 1);
+    assert_eq!(
+        String::from_utf8_lossy(&bios[0].title),
+        "Escherichia coli tumor protein p53 (TP53) gene, complete cds"
+    );
+
+    // Multi-Bioseq gene & CDS overlap (both orderings) resolves through unified
+    // `best_contained_gene_idx`.
+    let set_input = format!(
+        r#"Seq-entry ::= set {{
+  class genbank,
+  descr {{
+    source {{ org {{ taxname "Escherichia coli" }} }},
+    user {{ type str "AutodefOptions", data {{}} }}
+  }},
+  seq-set {{
+    seq {{ id {{ local str "s1" }}, inst {{ repr raw, mol dna, length 120, seq-data iupacna "{dna}" }} }},
+    seq {{ id {{ local str "s2" }}, inst {{ repr raw, mol dna, length 120, seq-data iupacna "{dna}" }} }}
+  }},
+  annot {{ {{ data ftable {{
+    {{ data gene {{ locus "TP53" }}, location mix {{ int {{ from 0, to 119, id local str "s1" }}, int {{ from 0, to 119, id local str "s2" }} }} }},
+    {{ data cdregion {{}}, location mix {{ int {{ from 0, to 49, id local str "s2" }}, int {{ from 10, to 59, id local str "s1" }} }}, {prot} }}
+  }} }} }}
+}}
+"#
+    );
+    let bios = read_text_ok(set_input.as_bytes());
+    assert_eq!(bios.len(), 2);
+    for (bio, expected_id) in bios.iter().zip(["lcl|s1", "lcl|s2"]) {
+        assert_eq!(bio.first_id_fasta(), expected_id);
+        assert_eq!(
+            String::from_utf8_lossy(&bio.title),
+            "Escherichia coli tumor protein p53 (TP53) gene, complete cds"
+        );
+    }
+}
+
+/// Lazy AutoDef initialization triggered only on a later Bioseq (after an earlier Bioseq has
+/// already been yielded) resolves newly interned AutoDef-only features and versionless accessions.
+#[test]
+fn lazy_autodef_on_later_bioseq_resolves_features_and_versionless_ids() {
+    let dna = "ATGAAACGCATTAGCACCACCATTACCACCACCATCACCATTACCACAGGTAACGGTGCGGGCTGACGCGTACAGGAAACACAGAAAAAAGCCCGCACCTGACAGTGCGGGCTTTTTTTT";
+    let input = format!(
+        r#"Seq-entry ::= set {{
+  class nuc-prot,
+  descr {{
+    source {{ org {{ taxname "Escherichia coli" }} }}
+  }},
+  seq-set {{
+    seq {{
+      id {{ genbank {{ accession "AAF12345", version 1 }} }},
+      descr {{ molinfo {{ biomol peptide }} }},
+      inst {{ repr raw, mol aa, length 10, seq-data ncbieaa "MKRISTTITT" }},
+      annot {{ {{ data ftable {{
+        {{ data prot {{ name {{ "lazy resolved protein" }} }}, location int {{ from 0, to 9, id genbank {{ accession "AAF12345" }} }} }}
+      }} }} }}
+    }},
+    seq {{
+      id {{ genbank {{ accession "AF123457", version 1 }} }},
+      descr {{
+        user {{ type str "AutodefOptions", data {{}} }}
+      }},
+      inst {{ repr raw, mol dna, length 120, seq-data iupacna "{dna}" }},
+      annot {{ {{ data ftable {{
+        {{ data cdregion {{}}, product whole genbank {{ accession "AAF12345" }}, location int {{ from 0, to 29, id genbank {{ accession "AF123457" }} }} }},
+        {{ data rna {{ type rRNA, ext name "16S ribosomal RNA" }}, location int {{ from 40, to 119, id genbank {{ accession "AF123457" }} }} }}
+      }} }} }}
+    }}
+  }}
+}}
+"#
+    );
+    let bios = read_text_ok(input.as_bytes());
+    assert_eq!(bios.len(), 2);
+    assert_eq!(
+        String::from_utf8_lossy(&bios[0].title),
+        "lazy resolved protein [Escherichia coli]"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&bios[1].title),
+        "Escherichia coli lazy resolved protein gene, complete cds; and 16S ribosomal RNA gene, complete sequence"
+    );
+}
+
+/// The gene an automatic title looks up for a feature over the origin of a circular Bioseq
+/// (NCBI BLAST+ 2.17.0 makeblastdb, probes s2_* of the D3c-5 wording PR): the search that
+/// ignores strands keeps the location's strand in its two ranges, so on minus they do not go
+/// back and the gene NCBI picks is named (on minus, with strands ignored, both genes hold the
+/// feature alike and NCBI's order of the genes decides), also with a third gene beside them and
+/// for an RNA feature. On `both-rev` the two ranges go back in NCBI too, which LOSAT does not
+/// model (`FEAT_CIRCULAR`).
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:1034-1062,1366-1412
+/// NCBI reference (598d8ae6): c++/src/objmgr/annot_types_ci.cpp:148-150
+/// NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:2696-2740
+#[test]
+fn autodef_gene_over_the_origin_keeps_the_strand_of_the_location() {
+    let seq = "ACGT".repeat(30);
+    let entry = |feats: &[String]| {
+        format!(
+            r#"Seq-entry ::= seq {{
+  id {{ local str "c1" }},
+  descr {{ source {{ org {{ taxname "Escherichia coli" }} }}, user {{ type str "AutodefOptions", data {{}} }} }},
+  inst {{ repr raw, mol dna, length 120, topology circular, seq-data iupacna "{seq}" }},
+  annot {{ {{ data ftable {{ {} }} }} }}
+}}
+"#,
+            feats.join(", ")
+        )
+    };
+    let iv = |from: u32, to: u32, strand: &str| {
+        format!(r#"int {{ from {from}, to {to}, strand {strand}, id local str "c1" }}"#)
+    };
+    // Two pieces over the origin, in the order of the strand.
+    let over = |a: u32, b: u32, c: u32, d: u32, strand: &str| {
+        if strand == "plus" {
+            format!("mix {{ {}, {} }}", iv(c, d, strand), iv(a, b, strand))
+        } else {
+            format!("mix {{ {}, {} }}", iv(a, b, strand), iv(c, d, strand))
+        }
+    };
+    let gene = |locus: &str, loc: String| {
+        format!(r#"{{ data gene {{ locus "{locus}" }}, location {loc} }}"#)
+    };
+    let cds = |loc: String| {
+        format!(
+            r#"{{ data cdregion {{}}, location {loc}, xref {{ {{ data prot {{ name {{ "myprot" }} }} }} }} }}"#
+        )
+    };
+    let rrna = |loc: String| {
+        format!(r#"{{ data rna {{ type rRNA, ext name "16S ribosomal RNA" }}, location {loc} }}"#)
+    };
+    let one_two = |s: &str, tight: &str, wide: &str, feat: &dyn Fn(String) -> String| {
+        vec![
+            gene(tight, over(0, 29, 90, 119, s)),
+            gene(wide, over(0, 39, 80, 119, s)),
+            feat(over(0, 19, 100, 119, s)),
+        ]
+    };
+    let pair = |a: &str, b: &str| {
+        format!("Escherichia coli {a} gene, complete sequence; and myprot ({b}) gene, complete cds")
+    };
+    let mut gc = one_two("minus", "gA", "gB", &cds);
+    gc.push(gene("gC", iv(40, 59, "minus")));
+    let mg1 = "Escherichia coli gA gene, complete sequence; myprot (gB) gene, complete cds; and \
+               gC gene, complete sequence";
+    let cases: Vec<(&str, Vec<String>, String)> = vec![
+        ("s2_m", one_two("minus", "gA", "gB", &cds), pair("gA", "gB")),
+        (
+            "s2_m_w",
+            one_two("minus", "gB", "gA", &cds),
+            pair("gB", "gA"),
+        ),
+        (
+            "s2_m_r",
+            vec![
+                gene("gB", over(0, 39, 80, 119, "minus")),
+                gene("gA", over(0, 29, 90, 119, "minus")),
+                cds(over(0, 19, 100, 119, "minus")),
+            ],
+            pair("gA", "gB"),
+        ),
+        (
+            "s2_m_eq",
+            vec![
+                gene("gB", over(0, 29, 90, 119, "minus")),
+                gene("gA", over(0, 29, 90, 119, "minus")),
+                cds(over(0, 19, 100, 119, "minus")),
+            ],
+            pair("gB", "gA"),
+        ),
+        (
+            "s2_m1",
+            vec![
+                gene("gB", over(0, 39, 80, 119, "minus")),
+                cds(over(0, 19, 100, 119, "minus")),
+            ],
+            "Escherichia coli myprot (gB) gene, complete cds".into(),
+        ),
+        ("s2_mg1", gc, mg1.into()),
+        ("s2_p", one_two("plus", "gA", "gB", &cds), pair("gB", "gA")),
+        (
+            "s2_p_w",
+            one_two("plus", "gB", "gA", &cds),
+            pair("gA", "gB"),
+        ),
+        (
+            "s2_rm",
+            one_two("minus", "gA", "gB", &rrna),
+            "Escherichia coli gA and 16S ribosomal RNA (gB) genes, complete sequence".into(),
+        ),
+        (
+            "s2_rm_w",
+            one_two("minus", "gB", "gA", &rrna),
+            "Escherichia coli gB and 16S ribosomal RNA (gA) genes, complete sequence".into(),
+        ),
+    ];
+    for (name, feats, title) in &cases {
+        let bios = read_text_ok(entry(feats).as_bytes());
+        assert_eq!(bios.len(), 1, "{name}");
+        assert_eq!(String::from_utf8_lossy(&bios[0].title), *title, "{name}");
+    }
+    // makeblastdb refuses where it keeps the title: the reader gives both titles and the code.
+    let mut br = one_two("minus", "gA", "gB", &cds);
+    br[2] = cds(over(0, 19, 100, 119, "both-rev"));
+    let both_rev = read_text_ok(entry(&br).as_bytes());
+    assert_eq!(both_rev[0].title_alternatives.len(), 1, "s2_br");
+    let code = both_rev[0].title_pick_order.unwrap_or_default();
+    assert!(code.contains("circular range"), "s2_br: {code}");
 }

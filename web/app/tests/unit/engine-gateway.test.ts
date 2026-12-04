@@ -1,18 +1,25 @@
 // The Wasm EngineGateway's runtime generations (web/packages/losat/src/infra/engine-worker/gateway.ts) with a
 // fake Engine worker: runs, phases, cancel, renewal, faults, errors, the use count of the
-// threaded instance and the links of the thread workers and the memory keeper (link.ts). The real Engine worker runs
-// in the browsers (tests/e2e/engine.spec.ts).
+// threaded instance and the signals of the thread workers and the memory keeper (signals.ts). The real Engine worker
+// runs in the browsers (tests/e2e/engine.spec.ts).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ENGINE_ENDED, ENGINE_NOT_STARTED, WasmEngine, type EngineAssets, type LifeLocks, type WasmEngineOptions } from 'losat';
-import { InputMismatchError, RunCancelledError, type EngineRunRequest, type RuntimeInfo } from 'losat/ports';
+import {
+  InputMismatchError,
+  RunCancelledError,
+  type EngineRunRequest,
+  type RunOutputMessage,
+  type RunOutputSink,
+  type RuntimeInfo,
+} from 'losat/ports';
 import { InstanceUse } from '../../../packages/losat/src/infra/engine-worker/instance-use';
+import { EngineSignals } from '../../../packages/losat/src/infra/engine-worker/signals';
 import {
   SLOT_PREPARING,
   SLOT_RUNNING,
   type EngineCommand,
   type EngineEvent,
   type EngineInit,
-  type LinkRole,
   type WorkerPrepare,
   type WorkerRun,
   type WorkerRunResult,
@@ -85,11 +92,6 @@ const ASSETS: EngineAssets = {
   threads: { url: '/threads.wasm', sha256: 'b'.repeat(64), size: 1, artifactSha256: 'c'.repeat(64), transform: 'shared-memory guard' },
 };
 
-const ports: MessagePort[] = [];
-afterEach(() => {
-  for (const port of ports.splice(0)) port.close();
-});
-
 function setup(renewal?: { maxRuns?: number; highWaterBytes?: number }, extra: Partial<WasmEngineOptions> = {}) {
   const workers: FakeWorker[] = [];
   const engine = new WasmEngine({
@@ -113,54 +115,42 @@ function request(runId: string, threads: number | 'auto' = 1): EngineRunRequest 
   return { runId, argv: ['blastn', '-query', 'q.fa', '-subject', 's.fa'], query: input, subject: input, requestedThreads: threads };
 }
 
-function output(): MessagePort {
-  const channel = new MessageChannel();
-  ports.push(channel.port1, channel.port2);
-  return channel.port1;
+function output(received?: RunOutputMessage[]): RunOutputSink {
+  return {
+    postMessage: (message) => {
+      received?.push(message);
+    },
+  };
 }
 
-/**
- * A link of `worker`'s generation (link.ts), as the Engine worker posts one for a thread worker or the keeper: returns
- * the end that the thread worker or the keeper holds. `answer` gets each message on it and returns what to post back,
- * if anything.
- */
-function link(worker: FakeWorker, role: LinkRole, answer: (message: unknown) => unknown = () => undefined): MessagePort {
-  const channel = new MessageChannel();
-  ports.push(channel.port1, channel.port2);
-  channel.port1.onmessage = (event: MessageEvent) => {
-    const reply = answer(event.data);
-    if (reply !== undefined) channel.port1.postMessage(reply);
-  };
-  worker.send({ type: 'link', generation: worker.init.generation, role, port: channel.port2 });
-  return channel.port1;
+interface FakeKeeperHandle {
+  readonly host: number;
+  readonly signals: EngineSignals;
+  grow(): void;
+  close(): void;
 }
 
-/** As `link`; the main thread's end records `name` in `closed` when the Gateway closes it. */
-function watchedLink(
-  worker: FakeWorker,
-  role: LinkRole,
-  name: string,
-  closed: string[],
-  answer: (message: unknown) => unknown = () => undefined,
-): MessagePort {
-  const channel = new MessageChannel();
-  ports.push(channel.port1, channel.port2);
-  channel.port1.onmessage = (event: MessageEvent) => {
-    const reply = answer(event.data);
-    if (reply !== undefined) channel.port1.postMessage(reply);
+/** The keeper of `worker`'s generation on its shared signal buffer: `onGrow` runs on a grow request; returning false defers `grown()`. */
+function fakeKeeper(worker: FakeWorker, onGrow: () => boolean | void): FakeKeeperHandle {
+  const signals = new EngineSignals(worker.init.use!);
+  const host = signals.nextHost();
+  let closed = false;
+  void signals.asked(host).then((latest) => {
+    if (!latest || closed) return;
+    if (onGrow() !== false) signals.grown(host);
+  });
+  return {
+    host,
+    signals,
+    grow: () => signals.grown(host),
+    close: () => {
+      closed = true;
+    },
   };
-  const close = channel.port2.close.bind(channel.port2);
-  channel.port2.close = () => {
-    closed.push(name);
-    close();
-  };
-  worker.send({ type: 'link', generation: worker.init.generation, role, port: channel.port2 });
-  return channel.port1;
 }
 
-/** The keeper of `worker`'s generation on its link: `answer` gets each message and returns what to post back, if anything. */
-function fakeKeeper(worker: FakeWorker, answer: (message: unknown) => unknown): MessagePort {
-  return link(worker, 'keeper', answer);
+function sendFault(worker: FakeWorker, tid: number, message: string): void {
+  new EngineSignals(worker.init.use!).fault({ type: 'fault', tid, message });
 }
 
 /** Waits until `condition` holds. */
@@ -241,10 +231,9 @@ describe('WasmEngine', () => {
     const { engine, workers } = setup(undefined, { onRuntimeEnd: (end) => ends.push(end) });
     const run = engine.run(request('r1', 4), output(), () => {});
     const worker = await posted(() => workers[0], 1);
-    const asked: Array<{ message: unknown; terminated: boolean }> = [];
-    const keeper = fakeKeeper(worker, (message) => {
-      asked.push({ message, terminated: worker.terminated });
-      return { type: 'grown' };
+    const asked: Array<{ terminated: boolean }> = [];
+    const keeper = fakeKeeper(worker, () => {
+      asked.push({ terminated: worker.terminated });
     });
     // The Engine worker calls into the threaded instance; no message tells the Gateway.
     const use = worker.use;
@@ -256,7 +245,7 @@ describe('WasmEngine', () => {
     expect(use.enter()).toBe(false);
     expect(use.retiring()).toBe(true);
     await until(() => worker.terminated);
-    expect(asked).toEqual([{ message: { type: 'grow' }, terminated: false }]);
+    expect(asked).toEqual([{ terminated: false }]);
     expect(ends).toEqual(['grown']);
     keeper.close();
 
@@ -265,8 +254,7 @@ describe('WasmEngine', () => {
     const next = engine.run(request('r2', 4), output(), () => {});
     const second = await posted(() => workers[1], 1);
     const other = fakeKeeper(second, () => {
-      asked.push({ message: 'second keeper asked', terminated: second.terminated });
-      return { type: 'grown' };
+      asked.push({ terminated: second.terminated });
     });
     const secondUse = second.use;
     expect(secondUse.enter()).toBe(true);
@@ -293,7 +281,6 @@ describe('WasmEngine', () => {
     let asked = 0;
     const keeper = fakeKeeper(worker, () => {
       asked++;
-      return { type: 'grown' };
     });
     // The Engine worker warms the threaded instance up; the search waits behind it.
     const use = worker.use;
@@ -313,7 +300,7 @@ describe('WasmEngine', () => {
     const { engine, workers } = setup(undefined, { onRuntimeEnd: (end) => ends.push(end) });
     const run = engine.run(request('r1', 4), output(), () => {});
     const worker = await posted(() => workers[0], 1);
-    const keeper = fakeKeeper(worker, () => ({ type: 'grown' }));
+    const keeper = fakeKeeper(worker, () => undefined);
     const use = worker.use;
     expect(use.enter()).toBe(true);
     // As ThreadHost.spawn counts a thread: its slot runs until the thread returns.
@@ -343,7 +330,7 @@ describe('WasmEngine', () => {
     let asked = 0;
     const keeper = fakeKeeper(worker, () => {
       asked++;
-      return undefined;
+      return false;
     });
     const use = worker.use;
     expect(use.enter()).toBe(true);
@@ -365,7 +352,7 @@ describe('WasmEngine', () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(worker.terminated).toBe(false);
     expect(ends).toEqual([]);
-    keeper.postMessage({ type: 'grown' });
+    keeper.grow();
     await until(() => worker.terminated);
     expect(ends).toEqual(['grown']);
     keeper.close();
@@ -378,10 +365,9 @@ describe('WasmEngine', () => {
     let terminatedWhenAsked: boolean | undefined;
     const keeper = fakeKeeper(worker, () => {
       terminatedWhenAsked = worker.terminated;
-      return { type: 'grown' };
     });
     expect(worker.use.enter()).toBe(true);
-    link(worker, 'thread').postMessage({ type: 'fault', tid: 2, message: 'The engine stopped: thread 2 trapped' });
+    sendFault(worker, 2, 'The engine stopped: thread 2 trapped');
     await expect(run).rejects.toThrow('The engine stopped: thread 2 trapped');
     await until(() => worker.terminated);
     expect(terminatedWhenAsked).toBe(false);
@@ -395,8 +381,8 @@ describe('WasmEngine', () => {
     const worker = await posted(() => workers[0], 1);
     let answer: () => void = () => undefined;
     const keeper = fakeKeeper(worker, () => {
-      answer = () => keeper.postMessage({ type: 'grown' });
-      return undefined;
+      answer = () => keeper.grow();
+      return false;
     });
     // The call stopped, and a thread of its search still runs: the Engine worker kept it and the keeper.
     const use = worker.use;
@@ -647,9 +633,9 @@ describe('WasmEngine', () => {
     const worker = await posted(() => workers[0], 1);
     const asked: unknown[] = [];
     // The keeper ended with the worker: it answers nothing.
-    const keeper = fakeKeeper(worker, (message) => {
-      asked.push(message);
-      return undefined;
+    const keeper = fakeKeeper(worker, () => {
+      asked.push('grow');
+      return false;
     });
     worker.send({ type: 'started', generation: 1 });
     worker.send({ type: 'life', generation: 1, held: true });
@@ -676,9 +662,9 @@ describe('WasmEngine', () => {
       const worker = await posted(() => workers[0], 1);
       const asked: unknown[] = [];
       // The keeper has not answered yet; it ends with the worker.
-      const keeper = fakeKeeper(worker, (message) => {
-        asked.push(message);
-        return undefined;
+      const keeper = fakeKeeper(worker, () => {
+        asked.push('grow');
+        return false;
       });
       worker.send({ type: 'started', generation: 1 });
       if (life) worker.send({ type: 'life', generation: 1, held: true });
@@ -722,7 +708,7 @@ describe('WasmEngine', () => {
 
     it('and stops waiting for the lock once the keeper answered', async () => {
       const search = await threadedSearch();
-      const keeper = fakeKeeper(search.worker, () => ({ type: 'grown' }));
+      const keeper = fakeKeeper(search.worker, () => undefined);
       search.engine.cancel('r1');
       await expect(search.run).rejects.toBeInstanceOf(RunCancelledError);
       await until(() => search.worker.terminated);
@@ -754,79 +740,58 @@ describe('WasmEngine', () => {
     expect((await next).runtimeGeneration).toBe(2);
   });
 
-  it('fails the search when a thread worker reports a fault on its link', async () => {
+  it('fails the search when a thread worker reports a fault on the shared signal buffer', async () => {
     const { engine, workers } = setup();
     const run = engine.run(request('r1', 4), output(), () => undefined);
     const worker = await posted(() => workers[0], 1);
-    link(worker, 'thread').postMessage({ type: 'fault', tid: 2, message: 'The engine stopped: thread 2 trapped' });
+    sendFault(worker, 2, 'The engine stopped: thread 2 trapped');
     await expect(run).rejects.toThrow('The engine stopped: thread 2 trapped');
     expect(worker.terminated).toBe(true);
   });
 
-  it('fails the search when the Engine worker reports a fault of its thread host', async () => {
+  it('fails the search when a thread host reports a start-timeout fault on the shared signal buffer', async () => {
     const { engine, workers } = setup();
     const run = engine.run(request('r1', 4), output(), () => undefined);
     const worker = await posted(() => workers[0], 1);
-    worker.send({ type: 'fault', generation: 1, tid: 3, message: 'The engine stopped: thread 3 did not start in time' });
+    sendFault(worker, 3, 'The engine stopped: thread 3 did not start in time');
     await expect(run).rejects.toThrow('The engine stopped: thread 3 did not start in time');
     expect(worker.terminated).toBe(true);
   });
 
-  it("answers the hello on each link, which the thread worker or the keeper waits for before it is ready", async () => {
+  it('relays run output messages to the active run sink and drops messages after the run settles', async () => {
     const { engine, workers } = setup();
-    const run = engine.run(request('r1', 4), output(), () => undefined);
+    const received: RunOutputMessage[] = [];
+    const run = engine.run(request('r1'), output(received), () => undefined);
     const worker = await posted(() => workers[0], 1);
-    for (const role of ['thread', 'keeper'] as const) {
-      const answers: unknown[] = [];
-      link(worker, role, (message) => void answers.push(message)).postMessage({ type: 'hello' });
-      await until(() => answers.length === 1);
-      expect(answers).toEqual([{ type: 'hello' }]);
-    }
+    const chunk: RunOutputMessage = { type: 'chunk', stream: 1, bytes: new Uint8Array([1, 2, 3]) };
+    const end: RunOutputMessage = { type: 'end', chunks: 1, bytes: 3 };
+    worker.send({ type: 'output', generation: 1, runId: 'r1', message: chunk });
+    worker.send({ type: 'output', generation: 1, runId: 'other', message: chunk });
+    worker.send({ type: 'output', generation: 1, runId: 'r1', message: end });
     worker.send({ type: 'done', generation: 1, runId: 'r1', ok: true, result: RESULT });
     await run;
+    worker.send({ type: 'output', generation: 1, runId: 'r1', message: chunk });
+    expect(received).toEqual([chunk, end]);
   });
 
-  it('closes the links of a generation when it ends', async () => {
+  it('asks only the latest host keeper to grow when an earlier host was replaced', async () => {
     const { engine, workers } = setup();
     const run = engine.run(request('r1', 4), output(), () => undefined);
     const worker = await posted(() => workers[0], 1);
-    const closed: string[] = [];
-    watchedLink(worker, 'keeper', 'keeper', closed);
-    watchedLink(worker, 'thread', 'thread', closed);
-    expect(closed).toEqual([]);
-    engine.cancel('r1');
-    await expect(run).rejects.toBeInstanceOf(RunCancelledError);
-    expect(worker.terminated).toBe(true);
-    expect(closed).toEqual(['keeper', 'thread']);
-  });
-
-  // The review of line WQA's D8, L1 (2026-11-20): the runtime makes a new ThreadHost after a search on the other module or
-  // a failed preparation, and the links of the one before, whose workers had ended, stayed open until the generation
-  // ended: with Auto threads alternating small and large searches, up to 32 more for each switch.
-  it('closes the links of a thread host once the next host links its keeper, and asks only that keeper to grow', async () => {
-    const { engine, workers } = setup();
-    const run = engine.run(request('r1', 4), output(), () => undefined);
-    const worker = await posted(() => workers[0], 1);
-    const closed: string[] = [];
     const asked: string[] = [];
-    const keeper = (name: string) =>
-      watchedLink(worker, 'keeper', name, closed, () => {
-        asked.push(name);
-        return { type: 'grown' };
-      });
-    keeper('keeper 1');
-    watchedLink(worker, 'thread', 'thread 1', closed);
-    watchedLink(worker, 'thread', 'thread 2', closed);
-    expect(closed).toEqual([]);
-    keeper('keeper 2');
-    expect(closed).toEqual(['keeper 1', 'thread 1', 'thread 2']);
-    watchedLink(worker, 'thread', 'thread 3', closed);
+    const first = fakeKeeper(worker, () => {
+      asked.push('keeper 1');
+    });
+    const second = fakeKeeper(worker, () => {
+      asked.push('keeper 2');
+    });
     expect(worker.use.enter()).toBe(true);
     engine.cancel('r1');
     await expect(run).rejects.toBeInstanceOf(RunCancelledError);
     await until(() => worker.terminated);
     expect(asked).toEqual(['keeper 2']);
-    expect(closed).toEqual(['keeper 1', 'thread 1', 'thread 2', 'keeper 2', 'thread 3']);
+    first.close();
+    second.close();
   });
 
   it('prepares the runtime of a search before it comes, once per thread count, and runs the search there', async () => {
@@ -929,33 +894,32 @@ describe("WasmEngine where the site's data is blocked", () => {
     expect((await run).runtimeGeneration).toBe(1);
   });
 
-  it('fails a threaded search whose thread stopped, which its thread worker reports on its link', async () => {
+  it('fails a threaded search whose thread stopped, which its thread worker reports on the shared buffer', async () => {
     const { engine, workers } = setup();
     const run = engine.run(request('r1', 4), output(), () => undefined);
     const worker = await posted(() => workers[0], 1);
-    const keeper = fakeKeeper(worker, () => ({ type: 'grown' }));
+    const keeper = fakeKeeper(worker, () => undefined);
     expect(worker.use.enter()).toBe(true);
-    link(worker, 'thread').postMessage({ type: 'fault', tid: 2, message: 'The engine stopped: thread 2 trapped' });
+    sendFault(worker, 2, 'The engine stopped: thread 2 trapped');
     await expect(run).rejects.toThrow('The engine stopped: thread 2 trapped');
     await until(() => worker.terminated);
     keeper.close();
   });
 
-  it('ends a cancelled threaded search in use once the keeper grew the memory, asked on its link', async () => {
+  it('ends a cancelled threaded search in use once the keeper grew the memory, asked on the shared buffer', async () => {
     const ends: string[] = [];
     const { engine, workers } = setup(undefined, { onRuntimeEnd: (end) => ends.push(end) });
     const run = engine.run(request('r1', 4), output(), () => undefined);
     const worker = await posted(() => workers[0], 1);
-    const asked: Array<{ message: unknown; terminated: boolean }> = [];
-    const keeper = fakeKeeper(worker, (message) => {
-      asked.push({ message, terminated: worker.terminated });
-      return { type: 'grown' };
+    const asked: Array<{ terminated: boolean }> = [];
+    const keeper = fakeKeeper(worker, () => {
+      asked.push({ terminated: worker.terminated });
     });
     expect(worker.use.enter()).toBe(true);
     engine.cancel('r1');
     await expect(run).rejects.toBeInstanceOf(RunCancelledError);
     await until(() => worker.terminated);
-    expect(asked).toEqual([{ message: { type: 'grow' }, terminated: false }]);
+    expect(asked).toEqual([{ terminated: false }]);
     expect(ends).toEqual(['grown']);
     keeper.close();
   });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { sha256Hex } from 'losat';
-import type { EngineRunRequest } from 'losat/ports';
+import type { EngineRunRequest, RunOutputSink } from 'losat/ports';
 import { Coordinator, isToolRun } from '../../src/application/coordinator';
 import { holdsInputs, SearchDraft } from '../../src/application/draft';
 import { ResultsBrowser } from '../../src/application/results';
@@ -30,7 +30,7 @@ function makeHarness() {
   const engine = new FakeEngine();
   const seenRequests: EngineRunRequest[] = [];
   const wrappedEngine = Object.assign(Object.create(Object.getPrototypeOf(engine)), engine, {
-    run: (request: EngineRunRequest, output: MessagePort, onPhase: (phase: 'preparing' | 'running' | 'finalizing') => void) => {
+    run: (request: EngineRunRequest, output: RunOutputSink, onPhase: (phase: 'preparing' | 'running' | 'finalizing') => void) => {
       seenRequests.push(request);
       return engine.run(request, output, onPhase);
     },

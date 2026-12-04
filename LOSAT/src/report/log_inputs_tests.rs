@@ -657,11 +657,14 @@ fn new_style_index_volumes_are_refused_only_where_the_run_reads_them() {
     }
     std::fs::write(dir.join("al.nal"), b"TITLE al\nDBLIST v1 v2\n").unwrap();
     let shd = dir.join("v1.shd");
-    assert!(!SuperHeader {
-        num_seq: 1,
-        num_vol: 3
-    }
-    .save(shd.as_os_str().as_encoded_bytes()));
+    assert_eq!(
+        SuperHeader {
+            num_seq: 1,
+            num_vol: 3
+        }
+        .save(shd.as_os_str().as_encoded_bytes()),
+        crate::report::ostream::StreamEnd::Written
+    );
     std::fs::write(dir.join("v1.00.idx"), b"x").unwrap();
     let words = db_words(&dir.join("al"), &["-use_index", "true"]);
     assert_blastn_refused(

@@ -181,7 +181,9 @@ impl MakedbError {
                 | WriteDbError::Io { .. },
             ) => 255,
             MakedbError::Build(WriteDbError::OutOfMemory) => 4,
-            MakedbError::Build(WriteDbError::ClosedPipe) => crate::cli::NativeError::write_failure().exit,
+            MakedbError::Build(WriteDbError::ClosedPipe) => {
+                crate::cli::NativeError::write_failure().exit
+            }
             MakedbError::Output(_) => 6,
             MakedbError::Database(error) if !is_refusal(error) => 2,
             MakedbError::Build(WriteDbError::Database(_)) => 2,
@@ -1589,7 +1591,9 @@ impl CoutLog<'_> {
             return Err(std::io::ErrorKind::BrokenPipe.into());
         }
         if self.0.bad() {
-            return Err(std::io::Error::other("a write of the standard output failed"));
+            return Err(std::io::Error::other(
+                "a write of the standard output failed",
+            ));
         }
         Ok(())
     }
@@ -1849,7 +1853,9 @@ pub(crate) fn run_in(
         }
     };
     let end = finish(result, &end_messages, &mut diag, files);
-    ended(end, &mut **err.borrow_mut())
+    // A named borrow: one in the tail expression would outlive `err` and `noted`.
+    let mut cerr = err.borrow_mut();
+    ended(end, &mut **cerr)
 }
 
 /// The run's two standard streams that makeblastdb's diagnostics, its log and its writer share

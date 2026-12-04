@@ -5,10 +5,10 @@
 use crate::cli::NcbiStdio;
 use crate::ncbi_app::args::Args;
 use crate::ncbi_app::files::OutputDevice;
+use crate::report::ostream::StreamEnd;
 use crate::seqdb::date::iso8601_date_time;
 use crate::seqdb::{SearchPath, SeqDb, SeqType};
 use crate::writedb::cout::cout;
-use crate::report::ostream::StreamEnd;
 use crate::writedb::metadata::{
     db_files_metadata, ended_file, metadata_user_path, write_metadata, DbMetadata,
 };

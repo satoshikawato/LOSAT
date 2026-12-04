@@ -1359,7 +1359,14 @@ pub(super) fn prefetch_reported_subjects(
                 .title_posts(
                     database,
                     hit_lists,
-                    query_batches.iter().map(|batch| &batch.searched),
+                    query_batches.iter().map(|batch| {
+                        (
+                            &batch.searched,
+                            batch_prefetch
+                                .report_read(batch.searched.start, ranges.x_ordinal_base)
+                                .batch,
+                        )
+                    }),
                     prefetched,
                 )?
                 .into_iter()

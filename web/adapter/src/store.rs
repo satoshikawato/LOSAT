@@ -1538,41 +1538,53 @@ mod tests {
     // does (review 2 of line DBID item s7wk-a11, B1, 2026-12-05).
     #[test]
     fn a_weak_id_family_is_read_only_for_the_archive() {
-        let query = b">q\nMKVLAAGIVA\n";
-        let families: [(&[u8], &str); 2] = [
+        let families = [
             (
-                b">gb|AB000001.1|LOCN record 0\nMKVLAAGIVA\n>gb||LOCN record 2\nMKVLAAGIVA\n",
+                ["gb|AB000001.1|LOCN record 0", "gb||LOCN record 2"],
                 "with and without an accession",
             ),
             (
-                b">gb|LOCUSV.1| first\nMKVLAAGIVA\n>gb|LOCUSV| no version\nMKVLAAGIVA\n",
+                ["gb|LOCUSV.1| first", "gb|LOCUSV| no version"],
                 "with and without a version",
             ),
         ];
-        let base = ["blastp", "-query", "q", "-subject", "s", "-parse_deflines"];
         let strategy = ["-export_search_strategy", "s.asn"];
-        for (subject, family) in families {
-            for extra in [
-                &[][..],
-                &strategy,
-                &[&strategy[..], &["-outfmt", "5"]].concat(),
-            ] {
-                let words = [&base[..], extra].concat();
-                match register_inputs(&words, query, subject) {
-                    Err(error) => assert!(error.contains(family), "{words:?}: {error}"),
-                    Ok(read) => panic!("{words:?} read the family: {read:?}"),
+        let protein = "MKVLAAGIVA";
+        let nucleotide = "ACGTACGTACGTAC";
+        for (program, query, letters) in [
+            ("blastp", protein, protein),
+            ("blastn", nucleotide, nucleotide),
+            ("tblastn", protein, nucleotide),
+        ] {
+            let base = [program, "-query", "q", "-subject", "s", "-parse_deflines"];
+            let query = format!(">q\n{query}\n");
+            for (deflines, family) in families {
+                let subject = deflines
+                    .map(|defline| format!(">{defline}\n{letters}\n"))
+                    .concat();
+                let (query, subject) = (query.as_bytes(), subject.as_bytes());
+                for extra in [
+                    &[][..],
+                    &strategy,
+                    &[&strategy[..], &["-outfmt", "5"]].concat(),
+                ] {
+                    let words = [&base[..], extra].concat();
+                    match register_inputs(&words, query, subject) {
+                        Err(error) => assert!(error.contains(family), "{words:?}: {error}"),
+                        Ok(read) => panic!("{words:?} read the family: {read:?}"),
+                    }
                 }
-            }
-            for extra in [
-                &["-outfmt", "11"][..],
-                &[&strategy[..], &["-outfmt", "11"]].concat(),
-            ] {
-                let words = [&base[..], extra].concat();
-                let (query, subject, response) = register_inputs(&words, query, subject)
-                    .unwrap_or_else(|error| panic!("{words:?}: {error}"));
-                release(query).unwrap();
-                release(subject).unwrap();
-                assert!(response.contains(r#""index":1,"#), "{words:?}: {response}");
+                for extra in [
+                    &["-outfmt", "11"][..],
+                    &[&strategy[..], &["-outfmt", "11"]].concat(),
+                ] {
+                    let words = [&base[..], extra].concat();
+                    let (query, subject, response) = register_inputs(&words, query, subject)
+                        .unwrap_or_else(|error| panic!("{words:?}: {error}"));
+                    release(query).unwrap();
+                    release(subject).unwrap();
+                    assert!(response.contains(r#""index":1,"#), "{words:?}: {response}");
+                }
             }
         }
     }

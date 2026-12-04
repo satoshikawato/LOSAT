@@ -9,6 +9,7 @@
 // `losat-web:windowmasker:<taxid>` from `beginCounts` to its end (or the tab's), so two tabs never
 // write one file. It writes with synchronous access handles, which exist only in dedicated
 // workers: it runs in the Data worker.
+import { failureName } from 'losat/domain';
 import { COUNTS_FILE, COUNTS_LOCK_PREFIX, countsEntryOf, countsLockName, parseTaxid, type CountsMadeMeta } from '../../domain/counts';
 import {
   COUNTS_BUSY,
@@ -76,7 +77,7 @@ export class OpfsCountsStore implements CountsStore {
       try {
         release = await this.acquire(taxid, true);
       } catch (error) {
-        const name = (error as { name?: unknown }).name;
+        const name = failureName(error);
         if (name === COUNTS_BUSY || name === COUNTS_IN_USE) return undefined;
         throw error;
       }
@@ -223,7 +224,7 @@ export class OpfsCountsStore implements CountsStore {
     try {
       release = await this.acquire(taxid, true);
     } catch (error) {
-      if ((error as { name?: unknown }).name !== COUNTS_BUSY) throw error;
+      if (failureName(error) !== COUNTS_BUSY) throw error;
       release = await this.acquire(taxid, false);
     }
     try {

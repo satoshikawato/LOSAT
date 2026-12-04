@@ -7,10 +7,11 @@
 // Data worker (WholeFileInflater, the path of a source named .gz: one decoder in the app, the
 // command line's; swebok-improve SW8 D2), and a body that something on the way already decoded is
 // kept as it is. Nothing is sent but the request for the file's URL.
+import { failureText } from 'losat/domain';
 import { INFLATED_TOO_LARGE, isUnavailable, type WholeFileInflater } from 'losat/ports';
 import type { DownloadProgress, DownloadRequest, DownloadResult, FileDownloader } from '../../ports/example';
 import { dateOf } from '../../domain/download-sentences';
-import { ask, contentLength, messageOf, PART_BYTES } from './http';
+import { ask, contentLength, PART_BYTES } from './http';
 
 const GZIP_MAGIC = [0x1f, 0x8b] as const;
 
@@ -71,7 +72,7 @@ async function readBody(
         result = await reader.read();
       } catch (error) {
         if (signal.aborted) throw signal.reason;
-        return { ok: false, reason: 'unreachable', detail: messageOf(error) };
+        return { ok: false, reason: 'unreachable', detail: failureText(error).message };
       }
       if (result.done) break;
       const chunk = result.value;
@@ -107,11 +108,11 @@ async function readBody(
     inflated = await inflater.inflateFile(new File([body], `${request.fileName}.gz`), request.maxBytes);
   } catch (error) {
     if (signal.aborted) throw signal.reason;
-    if (error instanceof Error && error.name === INFLATED_TOO_LARGE) return { ok: false, reason: 'too-large' };
+    if (failureText(error).name === INFLATED_TOO_LARGE) return { ok: false, reason: 'too-large' };
     // The engine's decoders could not be loaded, or the Data worker stopped: the file was blamed for it, "could not be
     // decompressed" (line WQA's sweep, D1; its review, M2, 2026-11-19).
-    if (isUnavailable(error)) return { ok: false, reason: 'unavailable', detail: messageOf(error) };
-    return { ok: false, reason: 'corrupt', detail: messageOf(error) };
+    if (isUnavailable(error)) return { ok: false, reason: 'unavailable', detail: failureText(error).message };
+    return { ok: false, reason: 'corrupt', detail: failureText(error).message };
   }
   signal.throwIfAborted();
   return { ok: true, data: new Blob([inflated], { type: 'text/plain' }), downloadedBytes: downloaded };

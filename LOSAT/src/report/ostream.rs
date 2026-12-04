@@ -1107,7 +1107,7 @@ impl Core {
     }
 
     /// How the stream's writes so far ended (`ReportStream::finish_tool`).
-    fn end(&self) -> StreamEnd {
+    fn stream_end(&self) -> StreamEnd {
         if self.closed {
             StreamEnd::Closed
         } else if self.bad {
@@ -1981,7 +1981,7 @@ impl ReportStream {
             // A failed write marks the stream (`failed_ncbi_write`), which the end reads.
             let _ = core.flush_buffer(Tie::No);
         }
-        core.end()
+        core.stream_end()
     }
 
     /// The end of a tool's stream where the run ended at a write elsewhere that met a closed pipe
@@ -1992,7 +1992,7 @@ impl ReportStream {
         // NCBI's writes so far were made where NCBI made them (`Core::emit`).
         let mut core = lock(&self.0);
         core.held.clear();
-        core.end()
+        core.stream_end()
     }
 
     /// The handle by which a formatter that writes into the stream declares NCBI's regions and

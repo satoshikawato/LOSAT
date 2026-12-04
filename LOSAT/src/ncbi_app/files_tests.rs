@@ -184,6 +184,7 @@ fn caller(out: &mut dyn Write) -> OutputFile<'_> {
         cut_aware: false,
         throws: false,
         sigpipe: true,
+        files: OpenFiles::disk(),
     })
 }
 

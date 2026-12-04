@@ -880,6 +880,167 @@ fn a_failed_write_of_a_blastp_pairwise_format_exits_as_ncbi() {
     }
 }
 
+/// A run of `words` whose standard output is `/dev/full`, or whose `-out` is (`to_out`).
+#[cfg(target_os = "linux")]
+fn run_on_dev_full(words: &[String], to_out: bool) -> Output {
+    let mut command = clean_losat_command();
+    command.args(words);
+    if to_out {
+        command.args(["-out", "/dev/full"]);
+    } else {
+        command.stdout(
+            fs::OpenOptions::new()
+                .write(true)
+                .open("/dev/full")
+                .expect("open /dev/full"),
+        );
+    }
+    command.output().expect("run losat")
+}
+
+/// The end of a tool's run whose write failed (a full disk): status 6 and LOSAT's text of a
+/// failed write as the last line of the standard error, and no panic.
+#[cfg(target_os = "linux")]
+fn assert_failed_write_end(output: &Output, case: &str) {
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(6), "{case}: {stderr}");
+    assert!(
+        stderr.ends_with("BLAST failed to write output\n")
+            && stderr.matches("BLAST failed to write output").count() == 1
+            && !stderr.contains("panicked"),
+        "{case}: {stderr}"
+    );
+}
+
+// A failed write of the masking and database tools' output that is no closed pipe (`/dev/full`)
+// leaves NCBI's stream bad, the later writes dropped, and NCBI BLAST+ 2.17.0's tools end with exit
+// status 0 and no text (dustmasker, segmasker, windowmasker, blastdbcmd, convert2blastmask, ws
+// 2026-12-04, line RG-T `T/rgt10/f2f3/result_dev.txt`). LOSAT's run goes on as NCBI's and ends
+// with "BLAST failed to write output", exit status 6 (line RG's RGCUT-1, Owner 2026-12-04
+// Q-RGCUT=A: a failed run never ends with exit status 0), to `-out /dev/full` and to a standard
+// output on `/dev/full`.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_failed_write_of_a_tool_s_output_ends_with_status_6() {
+    let tests = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let path = |name: &str| tests.join(name).to_string_lossy().into_owned();
+    let runs: [Vec<String>; 8] = [
+        vec![
+            "dustmasker".into(),
+            "-in".into(),
+            path("dustmasker/in/basic.fa"),
+        ],
+        vec![
+            "dustmasker".into(),
+            "-in".into(),
+            path("dustmasker/in/basic.fa"),
+            "-outfmt".into(),
+            "fasta".into(),
+        ],
+        vec![
+            "segmasker".into(),
+            "-in".into(),
+            path("segmasker/in/basic.fa"),
+        ],
+        vec![
+            "windowmasker".into(),
+            "-mk_counts".into(),
+            "-in".into(),
+            path("winmask/fasta/dm2L_3k.fa"),
+        ],
+        vec![
+            "windowmasker".into(),
+            "-ustat".into(),
+            path("winmask/counts/dm2L_u9.binary"),
+            "-in".into(),
+            path("winmask/fasta/dm2L_3k.fa"),
+        ],
+        vec![
+            "blastdbcmd".into(),
+            "-db".into(),
+            path("blastdbcmd/db/d4"),
+            "-entry".into(),
+            "all".into(),
+        ],
+        vec![
+            "blastdbcmd".into(),
+            "-db".into(),
+            path("blastdbcmd/db/d4"),
+            "-info".into(),
+        ],
+        vec![
+            "convert2blastmask".into(),
+            "-in".into(),
+            path("convert2blastmask/in/lc.fa"),
+            "-masking_algorithm".into(),
+            "dust".into(),
+            "-masking_options".into(),
+            "o".into(),
+            "-outfmt".into(),
+            "interval".into(),
+        ],
+    ];
+    for words in &runs {
+        for to_out in [true, false] {
+            let output = run_on_dev_full(words, to_out);
+            assert_failed_write_end(&output, &format!("{words:?}, -out {to_out}"));
+        }
+    }
+}
+
+// blastdb_aliastool's files that it writes by their names (`-seqid_file_out`, `-gi_file_out`) and
+// a tool's `-logfile` (its posts): NCBI BLAST+ 2.17.0 drops a failed write of each (exit status 0,
+// line RG-T `T/rgt10/f2f3/result_dev2.txt`); LOSAT ends the run with "BLAST failed to write
+// output", exit status 6 (RGCUT-1, Owner 2026-12-04 Q-RGCUT=A).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_failed_write_of_a_tool_s_file_or_log_ends_with_status_6() {
+    let input =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/blastdb_aliastool/in");
+    let path = |name: &str| input.join(name).to_string_lossy().into_owned();
+    let gi_out = TempPath::keep_on_failure(temp_path("gi_file_out", "bgl"));
+    let gi_out_name = gi_out.to_string_lossy().into_owned();
+    let runs: [(&str, Vec<String>); 3] = [
+        (
+            "-seqid_file_out /dev/full",
+            vec![
+                "-seqid_file_in".into(),
+                path("ids.txt"),
+                "-seqid_file_out".into(),
+                "/dev/full".into(),
+            ],
+        ),
+        (
+            "-gi_file_out /dev/full",
+            vec![
+                "-gi_file_in".into(),
+                path("gi_ok.txt"),
+                "-gi_file_out".into(),
+                "/dev/full".into(),
+            ],
+        ),
+        (
+            "-logfile /dev/full",
+            vec![
+                "-gi_file_in".into(),
+                path("gi_ok.txt"),
+                "-gi_file_out".into(),
+                gi_out_name,
+                "-logfile".into(),
+                "/dev/full".into(),
+            ],
+        ),
+    ];
+    for (case, words) in &runs {
+        let output = clean_losat_command()
+            .arg("blastdb_aliastool")
+            .args(words)
+            .output()
+            .expect("run blastdb_aliastool");
+        assert_failed_write_end(&output, case);
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6695-6696
 // A search whose standard output is on `/dev/full`, after a warning (`-max_target_seqs 1`):
 // with standard error on `/dev/full` too, `cerr` is bad before the report fails, and a bad

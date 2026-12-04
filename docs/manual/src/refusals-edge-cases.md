@@ -319,7 +319,7 @@ With `-use_sw_tback`, in round 1 and in the later rounds, with `-comp_based_stat
 - A name written from a record of a damaged `taxdb.btd` that reaches past NCBI's mapping of the file is refused: the super kingdom of `%K` and of `-tax_info`, and any name of a record whose third tab is past the mapping.
 - NCBI reads memory past its mapping there. What it writes, or whether it crashes, depends on its memory. The other names of such a record are written as NCBI writes them, and so are NCBI's messages for the other damaged taxonomy databases.
 - A taxonomy lookup that reads a record of an empty `taxdb.btd` is refused, because NCBI maps the file as a null pointer and crashes.
-- After a failed write of the retrieved sequences the retrieval goes on, as NCBI's does. A closed pipe ends it at once, with exit status 0 where NCBI is ended by the signal.
+- After a failed write of the retrieved sequences the retrieval goes on, as NCBI's does, and ends with `BLAST failed to write output` (exit status 6), where NCBI ends with 0. A closed pipe ends it at once, with exit status 0 where NCBI is ended by the signal.
 - A database date that NCBI does not read for `-metadata`, an empty index file of `-list` with `%t`, and damaged column files are refused. NCBI crashes or prints a path.
 - A database whose volume of an alias has masks but not the algorithm is refused.
 - `%m` digits that overflow NCBI's `int` are refused.

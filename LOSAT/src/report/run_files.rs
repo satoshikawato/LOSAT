@@ -750,10 +750,7 @@ impl OpenFiles {
 
     /// `Failed` where a failed write was noted (`note_failed_write`).
     fn noted_end(&self) -> crate::report::ostream::StreamEnd {
-        if self
-            .write_failed
-            .load(std::sync::atomic::Ordering::Relaxed)
-        {
+        if self.write_failed.load(std::sync::atomic::Ordering::Relaxed) {
             crate::report::ostream::StreamEnd::Failed
         } else {
             crate::report::ostream::StreamEnd::Written
@@ -779,7 +776,9 @@ impl OpenFiles {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner),
         );
-        let mut end = self.noted_end().and(crate::report::ostream::StreamEnd::Closed);
+        let mut end = self
+            .noted_end()
+            .and(crate::report::ostream::StreamEnd::Closed);
         for stream in streams {
             end = end.and(stream.end_at_closed_pipe());
         }

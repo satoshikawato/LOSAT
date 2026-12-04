@@ -1,0 +1,1 @@
+- The masking and database tools now end with an error when their output cannot be written, for example on a full disk; before, they ended with exit status 0.

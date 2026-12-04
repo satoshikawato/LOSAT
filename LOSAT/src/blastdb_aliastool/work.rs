@@ -702,7 +702,9 @@ fn convert_seqid_file(
     };
     // A list that is made or written as NCBI's `ofstream` fails (its failure dropped) ends the
     // run with "BLAST failed to write output" (`OpenFiles::note_write`).
-    let mut output = args.files().note_write(std::fs::File::create(&out_filename));
+    let mut output = args
+        .files()
+        .note_write(std::fs::File::create(&out_filename));
     // The input is read after the output is made: an output of the input's name leaves nothing
     // to read.
     let mut bytes = Vec::new();

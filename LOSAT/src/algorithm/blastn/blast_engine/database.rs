@@ -1990,11 +1990,12 @@ impl BlastnDatabase {
             }
             return Err(error);
         }
+        // Asked before the batch's prefetch: the run's record as it is.
         posts.append(&shared::batch_title_posts(
             &self.db,
             aligned,
             warning.is_some(),
-            prefetch.then_some(&self.taxdb),
+            prefetch.then(|| shared::PrefetchLookups::now(&self.taxdb)),
             self.program,
         )?);
         Ok(())

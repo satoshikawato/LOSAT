@@ -3656,7 +3656,13 @@ impl XBucketChunks {
     #[inline(never)]
     fn open(&mut self, b: usize) -> u32 {
         let chunk = self.link.len() as u32;
-        self.arena.resize(self.arena.len() + X_BX_CHUNK as usize, 0);
+        let entries = self.arena.len() + X_BX_CHUNK as usize;
+        if entries > self.arena.capacity() {
+            // The arena moves: the pool forgets the address it lent it at (`XPool::take`), so that
+            // a buffer at that address later does not inherit its touched bytes.
+            X_BX_ARENAS.x_disown(&self.arena);
+        }
+        self.arena.resize(entries, 0);
         // No NCBI counterpart: map `link` once it reaches `X_MAPPED_FROM` bytes so large builds do
         // not double and strand multi-MiB freed link tables in per-thread glibc arenas across units.
         if self.link.len() == self.link.capacity() {

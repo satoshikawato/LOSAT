@@ -76,34 +76,53 @@ const heading = ref<HTMLElement>();
 const alignments = ref<InstanceType<typeof AlignmentsView>>();
 const dotPlotSection = ref<HTMLElement | null>(null);
 /**
- * DotPlot mounts only when the Dot Plot section comes within 300 px of the window,
+ * DotPlot mounts only when the Dot Plot section comes near the window (DOT_PLOT_NEAR),
  * and stays mounted for the run so initial Hits paint costs nothing extra on large runs.
  */
 const dotPlotMounted = ref(false);
-let dotPlotObserver: IntersectionObserver | undefined;
+/** How near to the window (px, above or below it) the section mounts DotPlot. */
+const DOT_PLOT_NEAR = 300;
+/** Removes the scroll listener and the observer that mount DotPlot (both, whichever mounted it). */
+let removeDotPlotTriggers: (() => void) | undefined;
 
-function stopDotPlotObserver(): void {
-  dotPlotObserver?.disconnect();
-  dotPlotObserver = undefined;
+function stopDotPlotTriggers(): void {
+  removeDotPlotTriggers?.();
+  removeDotPlotTriggers = undefined;
 }
 
-// Only the observer mounts it: a section in a hidden pane (Outputs or Run details shown) never
-// intersects, where a test of its place in the window (a hidden element is at 0) found it in view.
+// Two triggers mount it, whichever comes first. The window's scroll event (the reader scrolls down to the section) runs
+// in the frame that shows the scroll, before its animation frames: the plot mounts, and DotPlot draws its first frame,
+// in that frame. An observer reports in a task after the frame it saw the section in: alone, it had the plot drawn
+// outside a frame and shown a frame later. The observer mounts it on every other change that brings the section near (a
+// tab shown, the page above it shorter, the window taller).
+// A section in a hidden pane (Outputs or Run details shown) has a box of 0 x 0 at the window's top: the scroll's test
+// requires a height, where a test of its place alone found it in view, and the observer never finds it intersecting.
 watch(
   [dotPlotSection, () => state.value.runId],
   ([element, runId], [, prevRunId]) => {
     if (runId !== prevRunId) dotPlotMounted.value = false;
-    stopDotPlotObserver();
+    stopDotPlotTriggers();
     if (element == null || dotPlotMounted.value) return;
-    dotPlotObserver = new IntersectionObserver(
+    const mount = () => {
+      dotPlotMounted.value = true;
+      stopDotPlotTriggers();
+    };
+    const near = new IntersectionObserver(
       (entries) => {
-        if (!entries.some((entry) => entry.isIntersecting)) return;
-        dotPlotMounted.value = true;
-        stopDotPlotObserver();
+        if (entries.some((entry) => entry.isIntersecting)) mount();
       },
-      { rootMargin: '300px 0px' },
+      { rootMargin: `${DOT_PLOT_NEAR}px 0px` },
     );
-    dotPlotObserver.observe(element);
+    const onScroll = () => {
+      const box = element.getBoundingClientRect();
+      if (box.height > 0 && box.top <= window.innerHeight + DOT_PLOT_NEAR && box.bottom >= -DOT_PLOT_NEAR) mount();
+    };
+    near.observe(element);
+    window.addEventListener('scroll', onScroll, { passive: true });
+    removeDotPlotTriggers = () => {
+      near.disconnect();
+      window.removeEventListener('scroll', onScroll);
+    };
   },
   { flush: 'post' },
 );
@@ -202,7 +221,7 @@ onMounted(() => {
 onUnmounted(() => {
   document.removeEventListener('pointerdown', onPointerDown);
   document.removeEventListener('keydown', onDownloadsKey);
-  stopDotPlotObserver();
+  stopDotPlotTriggers();
 });
 
 /**

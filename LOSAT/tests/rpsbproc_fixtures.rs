@@ -977,11 +977,12 @@ fn rpsbproc_refuses_reader_variables() {
 // error on `/dev/full`), `merged` (standard error into the pipe of standard output). NCBI's
 // rpsbproc 0.5.1 never reads its streams' state: a failed write drops the later writes of that
 // stream and the run goes on to its exit status (where it is 0 after a failed write of the report,
-// LOSAT's is 6 with its text of a failed write: `without_failed_write_end`). A write that meets a closed pipe ends NCBI's
+// LOSAT's is 6 with its text of a failed write). A write that meets a closed pipe ends NCBI's
 // process by SIGPIPE (its frozen `rc` is `-13`, the signal): LOSAT has written what NCBI wrote
-// before it and ends there with exit status 0 and no text (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES
-// exception 10), also where the write is a post to a `-logfile` on that pipe (`-logfile /dev/stdout`,
-// `-logfile /dev/stderr`). The `-o` file `out.txt` and the `-logfile` file `log.txt` are compared as
+// before it and ends there with its text of a failed write on a standard error that is open and
+// exit status 6 (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10; the Owner's answer
+// 「Q-RGT-PIPE=A」 of 2026-12-04, exit status 0 and no text before), also where the write is a post
+// to a `-logfile` on that pipe (`-logfile /dev/stdout`, `-logfile /dev/stderr`). The `-o` file `out.txt` and the `-logfile` file `log.txt` are compared as
 // in `compare_rows` (a run that ends before `Init` opens them leaves none).
 #[cfg(target_os = "linux")]
 #[test]
@@ -1044,22 +1045,32 @@ fn rpsbproc_gives_ncbis_bytes_on_failed_and_closed_streams() {
         let code = status
             .code()
             .unwrap_or_else(|| panic!("{case}: ended by a signal ({status:?})"));
-        // A report on a full standard output; `-help`, `-xmlhelp` and `-version` there end as
-        // NCBI's (line RG-T item W2f).
-        let (err, status) = if case.starts_with("full.")
-            && !matches!(words[..], ["-help"] | ["-xmlhelp"] | ["-version"])
-            && frozen_status(&oracle, &case) == 0
-        {
-            without_failed_write_end(&case, &err, code)
-        } else {
-            (&err[..], code)
+        // LOSAT's end of a failed write (exit status 6) where NCBI's run ended with 0 after a
+        // failed write of the report (standard output on `/dev/full`) and where a write met a
+        // closed pipe (NCBI's SIGPIPE): its text after NCBI's on standard error, which is taken
+        // off, but where standard error is the closed pipe; `-help`, `-xmlhelp` and `-version`
+        // there end as NCBI's (line RG-T item W2f).
+        let info = matches!(words[..], ["-help"] | ["-xmlhelp"] | ["-version"]);
+        let frozen = frozen_status(&oracle, &case);
+        let failed_end = !info && ((case.starts_with("full.") && frozen == 0) || frozen == -13);
+        let err = match failed_end && !case.starts_with("errclosed.") {
+            true => err
+                .strip_suffix(b"BLAST failed to write output\n".as_slice())
+                .unwrap_or_else(|| {
+                    panic!(
+                        "{case}: no text of a failed write at the end of stderr:\n{}",
+                        String::from_utf8_lossy(&err)
+                    )
+                }),
+            false => &err[..],
         };
         assert_same_streams(&oracle, &case, &out, err);
-        let expected = match frozen_status(&oracle, &case) {
+        let expected = match frozen {
+            _ if failed_end => 6,
             -13 => 0,
             frozen => frozen,
         };
-        assert_eq!(status, expected, "{case}: exit status");
+        assert_eq!(code, expected, "{case}: exit status");
         for (suffix, made) in [("outfile", "out.txt"), ("log", "log.txt")] {
             let expected = oracle.join(format!("{case}.{suffix}"));
             let got = fs::read(dir.join(made)).ok();

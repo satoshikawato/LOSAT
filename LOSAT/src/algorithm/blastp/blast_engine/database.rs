@@ -2245,6 +2245,113 @@ impl ListedTitles<'_> {
         found
     }
 
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:380-424
+    /// deltablast's `-show_domain_hits` where `-rpsdb` is not `-db` (`DeltaRun::scope_domain`):
+    /// NCBI's scope asks the domain database's BLAST database data loader (priority 9) before
+    /// `-db`'s (10) for each subject's Seq-align id, so where the domain database's lookup of it
+    /// (`SeqidLookup::seqid_to_oid`) gives a sequence whose Bioseq holds it (a definition line
+    /// that holds it, `DeflineSet::bioseq_defline`), every report that reads the subject's Bioseq
+    /// writes that domain sequence's (ids, title, taxid, length and letters at the Seq-align's
+    /// coordinates; `report_prep::HeldLetters`) and `-db`'s loader is never asked for the id
+    /// (`report::db_subject::CallReads::found`). Returns those subjects of the final hit lists
+    /// `hit_lists` and of the further prefetched subjects `prefetched` (psiblast's, by report),
+    /// by rank, with the domain sequence's record (`ShownBioseq` of the domain database's
+    /// sequence, `shared::sequence_record`). A subject whose id no domain sequence holds, and the
+    /// subjects without parsed Seq-ids (`gnl|BL_ORD_ID|N`, which no domain Bioseq holds), stay
+    /// `-db`'s (probes `pz`, `pzc`, `pzn` of line DBID item dlz). LOSAT refuses by name where the
+    /// domain database's lookup does not answer as NCBI's (its files do not open, the lookup
+    /// fails), where the sequence it gives holds no line with the id, and where the scope of a
+    /// query that reports the subject finds a query for the id too (the queries' entries and the
+    /// domain loader are at one priority).
+    pub(super) fn domain_shown(
+        &self,
+        hit_lists: &[Option<BlastpHitList>],
+        prefetched: &[Vec<usize>],
+        domain: &BlastpDatabase,
+    ) -> Result<Vec<(usize, crate::report::shown_bioseq::ShownBioseq)>> {
+        let mut shown = Vec::new();
+        if self.parsed.is_empty() {
+            return Ok(shown);
+        }
+        let mut ranks = Self::reported(hit_lists);
+        ranks.extend(prefetched.iter().flatten().copied());
+        let db = domain.seqdb();
+        let refuse = |rank: usize, reason: &str| {
+            shared::parsed_refusal(
+                self.oid(rank),
+                &format!(
+                    "{reason} (deltablast -show_domain_hits: NCBI BLAST+ asks the domain \
+                     database (-rpsdb) for a reported sequence's Seq-align id before -db)"
+                ),
+                self.program,
+            )
+        };
+        let mut lookup = None;
+        let seen = self.seen();
+        for rank in ranks {
+            let Some(subject) = self.parsed.get(rank).and_then(Option::as_ref) else {
+                continue;
+            };
+            let lookup = match &lookup {
+                Some(lookup) => lookup,
+                None => lookup.insert(db.seqid_lookup().map_err(|_| {
+                    refuse(rank, "is not looked up as NCBI's: the lookup files of the domain database do not open")
+                })?),
+            };
+            let id = subject.alignment_id();
+            let oid = match lookup.seqid_to_oid(id) {
+                Ok(Some(oid)) => oid,
+                Ok(None) => continue,
+                Err(_) => {
+                    return Err(refuse(
+                        rank,
+                        "has a Seq-align id whose lookup in the domain database fails",
+                    ))
+                }
+            };
+            let ordinal = db.ordinal_of(oid);
+            let queries = hit_lists.iter().enumerate().filter_map(|(query, list)| {
+                let list = list.as_ref()?;
+                let count = list.hsplist_count.min(list.hsplist_array.len());
+                list.hsplist_array[..count]
+                    .iter()
+                    .any(|hsp_list| hsp_list.oid as usize == rank)
+                    .then_some(query)
+            });
+            if seen.hides_ordinal(queries, self.listed.ordinals[rank]) {
+                return Err(refuse(
+                    rank,
+                    "has a Seq-align id that both a query and a domain database sequence hold",
+                ));
+            }
+            let header = db
+                .read_header(ordinal)
+                .map_err(|error| shared::database_error(error, self.program))?;
+            let line = match &header {
+                crate::seqdb::SequenceHeader::Parsed(set) => set.bioseq_defline(id),
+                _ => None,
+            };
+            let (Some(line), crate::seqdb::SequenceHeader::Parsed(set)) = (line, header) else {
+                return Err(refuse(
+                    rank,
+                    "has a Seq-align id that the domain database's lookup gives for a sequence \
+                     whose definition lines do not hold it",
+                ));
+            };
+            let record = shared::parsed_record(db, ordinal, set, self.program)?;
+            let bioseq = crate::report::shown_bioseq::ShownBioseq::new(
+                &record,
+                db.sequence(ordinal),
+                line,
+                subject,
+            )
+            .map_err(|reason| refuse(rank, &reason))?;
+            shown.push((rank, bioseq));
+        }
+        Ok(shown)
+    }
+
     /// Queries read without `-parse_deflines` (line RG item X7; T3a review 2 D2, PS15a-1,
     /// PS15a-2): the check of line RG item X7 (`report::query_bioseq::check` with `run`) of each
     /// subject with parsed Seq-ids of the final hit lists `hit_lists` of the batch's searched
@@ -3667,11 +3774,13 @@ impl ListedTitles<'_> {
     /// writes the subjects' taxids or their names (13 to 16, a table of taxonomy fields).
     /// `hit_lists` are in the order of the reports. `loads`: what the reports do at each
     /// subject's `Hit` (`hit_loads`, the one answer: a `Hit` that throws, a subject that no
-    /// report loads, one for which NCBI's places give another sequence). Returns, by rank, the
-    /// records of the holders that the reports write for subjects (`shown_record`), whose own
-    /// checks are made here; `holder_tables`: what the tables read of a holder besides its record
-    /// (`shared::HolderTables`); `writers`: the call's reports as line RG item X7 sorts them
-    /// (`shared::ShownHolders`).
+    /// report loads, one for which NCBI's places give another sequence); `domain`: by rank
+    /// (ascending), the records of deltablast's domain sequences that NCBI's scope gives for
+    /// subjects before `-db`'s loader is asked (`domain_shown`), which take the holders' place.
+    /// Returns, by rank, the records of the holders and domain sequences that the reports write
+    /// for subjects (`shown_record`), whose own checks are made here; `holder_tables`: what the
+    /// tables read of a holder besides its record (`shared::HolderTables`); `writers`: the call's
+    /// reports as line RG item X7 sorts them (`shared::ShownHolders`).
     #[allow(clippy::too_many_arguments)]
     pub(super) fn check_parsed_reports(
         &self,
@@ -3680,7 +3789,10 @@ impl ListedTitles<'_> {
         fetched: bool,
         joined: bool,
         taxonomy: bool,
-        loads: &HitLoads,
+        (loads, domain): (
+            &HitLoads,
+            &[(usize, crate::report::shown_bioseq::ShownBioseq)],
+        ),
         (words, holder_tables, writers): (
             crate::report::tabular::PrintedIds,
             shared::HolderTables,
@@ -3721,7 +3833,12 @@ impl ListedTitles<'_> {
                         ordinal,
                     );
                     let seen_by_scope = finds.every;
+                    let domain_record = domain
+                        .binary_search_by_key(&rank, |&(shown, _)| shown)
+                        .ok()
+                        .map(|index| domain[index].1.clone());
                     let shown = match &holders {
+                        _ if domain_record.is_some() => domain_record,
                         Some(holders) => self.shown_record(
                             holders,
                             loads,

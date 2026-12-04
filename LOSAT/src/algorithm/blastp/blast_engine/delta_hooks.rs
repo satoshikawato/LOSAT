@@ -336,7 +336,10 @@ impl DeltaRun {
         {
             return None;
         }
-        self.side.lock().expect("deltablast's domain database").clone()
+        self.side
+            .lock()
+            .expect("deltablast's domain database")
+            .clone()
     }
 
     /// `-show_domain_hits`: the domain database's report for the outfmt 0 prolog and epilog

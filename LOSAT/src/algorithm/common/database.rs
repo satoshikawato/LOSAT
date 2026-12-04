@@ -4695,6 +4695,45 @@ fn database_record(
         .in_database(db.sequence(ordinal))
 }
 
+/// The record of the sequence `ordinal` of `db` (with parsed Seq-ids) as the reports read a
+/// reported sequence (`database_record`), read by its ordinal id: a holder of another subject's
+/// Seq-align id (`ShownHolders::holder_record`) and the sequence of deltablast's domain database
+/// that NCBI's scope gives for one (`-show_domain_hits`, BLASTP's `ListedTitles::domain_shown`).
+/// `program` names LOSAT's refusals.
+pub(crate) fn sequence_record(
+    db: &SeqDb,
+    ordinal: u32,
+    program: &str,
+) -> Result<crate::report::db_subject::ParsedSubject> {
+    let header = db
+        .read_header(ordinal)
+        .map_err(|error| database_error(error, program))?;
+    let crate::seqdb::SequenceHeader::Parsed(set) = header else {
+        return Err(parsed_refusal(
+            db.oid(ordinal),
+            "holds the Seq-align id of another sequence without parsed Seq-ids (internal error)",
+            program,
+        ));
+    };
+    parsed_record(db, ordinal, set, program)
+}
+
+/// [`sequence_record`] of the definition lines `set` read from the header of the sequence
+/// `ordinal` of `db`.
+pub(crate) fn parsed_record(
+    db: &SeqDb,
+    ordinal: u32,
+    set: crate::seqid::DeflineSet,
+    program: &str,
+) -> Result<crate::report::db_subject::ParsedSubject> {
+    let subject = crate::report::db_subject::ParsedSubject::new(set)
+        .map_err(|reason| parsed_refusal(db.oid(ordinal), &reason, program))?;
+    let headers = HeaderReader::new(db, false);
+    Ok(database_record(db, subject, ordinal, |taxid| {
+        headers.source_taxname(Some(taxid))
+    }))
+}
+
 /// With `-parse_deflines`, LOSAT's refusal of a reported database sequence whose Seq-align id is
 /// the id of a query of a scope: `found`, what that scope finds for it
 /// (`seqid::relation::QueryFinds::found` of `query_batch::QueryScopes::of_query` of a query that
@@ -5845,24 +5884,7 @@ impl<'d> ShownHolders<'d> {
         &self,
         holder: crate::seqdb::DbSequence,
     ) -> Result<crate::report::db_subject::ParsedSubject> {
-        let ordinal = holder.ordinal();
-        let header = self
-            .db
-            .read_header(ordinal)
-            .map_err(|error| database_error(error, self.program))?;
-        let crate::seqdb::SequenceHeader::Parsed(set) = header else {
-            return Err(parsed_refusal(
-                self.db.oid(ordinal),
-                "holds the Seq-align id of another sequence without parsed Seq-ids (internal error)",
-                self.program,
-            ));
-        };
-        let subject = crate::report::db_subject::ParsedSubject::new(set)
-            .map_err(|reason| parsed_refusal(self.db.oid(ordinal), &reason, self.program))?;
-        let headers = HeaderReader::new(self.db, false);
-        Ok(database_record(self.db, subject, ordinal, |taxid| {
-            headers.source_taxname(Some(taxid))
-        }))
+        sequence_record(self.db, holder.ordinal(), self.program)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1328-1359

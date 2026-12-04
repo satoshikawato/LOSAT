@@ -12171,7 +12171,7 @@ fn prefetch_call<'a>(
     let held = report_prep::HeldLetters::recounted(
         (&prefetched.shown_records, found),
         &ranges.query_input.placements,
-        database,
+        (database, prefetched.domain.as_ref()),
         (&mut hit_lists, &mut engine_counts),
         phi_call.as_mut(),
         (query_records, &args, shown_subjects),

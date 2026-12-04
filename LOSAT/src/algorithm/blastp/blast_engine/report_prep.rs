@@ -471,6 +471,91 @@ pub(super) struct ReportedPrefetch {
     /// (`ListedTitles::check_parsed_reports`), which `run_call` puts in the subjects' places
     /// (`ListedTitles::show_holders`) before the writers read them.
     pub(super) shown_records: Vec<(usize, crate::report::shown_bioseq::ShownBioseq)>,
+    /// deltablast's `-show_domain_hits`: the domain database and the ranks of `shown_records`
+    /// whose records are its sequences' (`DomainRecords`); `None` where none is.
+    pub(super) domain: Option<DomainRecords>,
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256
+/// The subjects for which NCBI's scope gives a sequence of deltablast's domain database
+/// (`-show_domain_hits`, `database::ListedTitles::domain_shown`): the domain database, whose
+/// headers and letters the reports read for them (`check_reported_title`, `HeldLetters`), their
+/// records, by rank (ascending), which the checks of the reports take as the subjects' Bioseqs
+/// (`ListedTitles::check_parsed_reports`) and `run_call` puts in their places with the holders'.
+pub(super) struct DomainRecords {
+    side: std::sync::Arc<super::delta_hooks::DomainSide>,
+    records: Vec<(usize, crate::report::shown_bioseq::ShownBioseq)>,
+}
+
+impl DomainRecords {
+    /// The records `records` (by rank, ascending) of the domain database of `side`; every report
+    /// of `hit_lists` (and its further prefetched subjects, `call_reads`) that has one of those
+    /// subjects finds it in the domain database before `-db`'s loader is asked, so the call's walk
+    /// loads nothing of it (`CallReads::found`). A PSSM's read of one (psiblast's rounds and
+    /// `-out_pssm`, `CallReads::after`), which NCBI makes of the domain sequence's letters, is
+    /// LOSAT's refusal.
+    fn of(
+        side: std::sync::Arc<super::delta_hooks::DomainSide>,
+        records: Vec<(usize, crate::report::shown_bioseq::ShownBioseq)>,
+        hit_lists: &[Option<BlastpHitList>],
+        call_reads: &mut crate::report::db_subject::CallReads,
+    ) -> Result<Self> {
+        let domain = Self { side, records };
+        if call_reads
+            .after
+            .iter()
+            .flatten()
+            .any(|&rank| domain.has(rank))
+        {
+            anyhow::bail!(
+                "a PSSM (-num_iterations other than 1, -out_pssm or -out_ascii_pssm) of a \
+                 database sequence whose Seq-align id the domain database (-rpsdb) holds, with \
+                 -show_domain_hits: NCBI BLAST+ reads the domain database's sequence for it; this \
+                 is not supported by LOSAT's DELTABLAST"
+            );
+        }
+        for (query, hit_list) in hit_lists.iter().enumerate() {
+            let reported = hit_list.iter().flat_map(|hit_list| {
+                hit_list.hsplist_array[..hit_list.hsplist_count.min(hit_list.hsplist_array.len())]
+                    .iter()
+                    .filter_map(|hsp_list| hsp_list.hsps.first().map(|hsp| hsp.s_idx as usize))
+            });
+            let further = call_reads
+                .prefetched
+                .get(query)
+                .into_iter()
+                .flatten()
+                .copied();
+            let found: Vec<usize> = reported
+                .chain(further)
+                .filter(|&rank| domain.has(rank))
+                .collect();
+            call_reads
+                .found
+                .extend(found.into_iter().map(|rank| (query, rank)));
+        }
+        Ok(domain)
+    }
+
+    /// Whether the subject of rank `rank` is the domain database's.
+    fn has(&self, rank: usize) -> bool {
+        self.records
+            .binary_search_by_key(&rank, |&(shown, _)| shown)
+            .is_ok()
+    }
+
+    /// The database whose sequence the reports read for the subject of rank `rank`: the domain
+    /// database's where its record is (`has`), else `main`.
+    pub(super) fn database_of<'d>(
+        domain: Option<&'d Self>,
+        rank: usize,
+        main: &'d database::BlastpDatabase,
+    ) -> &'d database::BlastpDatabase {
+        match domain {
+            Some(domain) if domain.has(rank) => domain.side.database(),
+            _ => main,
+        }
+    }
 }
 
 /// Check the reported subjects before any format is written and read each query batch's prefetch
@@ -669,6 +754,24 @@ pub(super) fn prefetch_reported_subjects(
     if let Some(titles) = &listed_titles {
         call_reads.found = titles.found_keys(reported_lists, &call_reads.prefetched);
     }
+    // deltablast's `-show_domain_hits` with a domain database of its own: the subjects whose
+    // Seq-align id NCBI's scope finds in the domain database (`ListedTitles::domain_shown`),
+    // which the walk leaves out of `-db`'s loads as the found ones (one test per call otherwise).
+    let domain = match (
+        args.delta
+            .as_deref()
+            .and_then(super::DeltaRun::scope_domain),
+        &listed_titles,
+    ) {
+        (Some(side), Some(titles)) => {
+            let shown =
+                titles.domain_shown(reported_lists, &call_reads.prefetched, side.database())?;
+            (!shown.is_empty())
+                .then(|| DomainRecords::of(side, shown, reported_lists, &mut call_reads))
+        }
+        _ => None,
+    }
+    .transpose()?;
     let (hit_loads, walk) = listed_titles
         .as_ref()
         .map_or_else(Default::default, |titles| {
@@ -758,7 +861,12 @@ pub(super) fn prefetch_reported_subjects(
                 BlastpReport::CustomTabular(spec) => spec.needs().taxonomy,
                 _ => false,
             }),
-            &hit_loads,
+            (
+                &hit_loads,
+                domain
+                    .as_ref()
+                    .map_or(&[][..], |domain| domain.records.as_slice()),
+            ),
             (
                 format_plans.iter().fold(
                     crate::report::tabular::PrintedIds::default(),
@@ -774,10 +882,11 @@ pub(super) fn prefetch_reported_subjects(
                 &BlastpReport::found_writers(args, format_plans, reports.psi_round),
             ),
         )?;
-        // The holders' titles are read as the subjects' own (`check_reported_titles`).
-        for (_, bioseq) in &shown_records {
+        // The holders' titles are read as the subjects' own (`check_reported_titles`), a domain
+        // sequence's from the domain database.
+        for (rank, bioseq) in &shown_records {
             crate::algorithm::common::database::check_reported_title(
-                db.seqdb(),
+                DomainRecords::database_of(domain.as_ref(), *rank, db).seqdb(),
                 bioseq.ordinal(),
                 bioseq.record.replaced_title_bytes(),
                 title_reads,
@@ -1385,6 +1494,7 @@ pub(super) fn prefetch_reported_subjects(
         hit_loads,
         title_decodes,
         shown_records,
+        domain,
     })
 }
 
@@ -1952,7 +2062,8 @@ fn shown_residues(residues: &[u8], end: usize) -> EncodedProtein {
 }
 
 impl HeldLetters {
-    /// The holders' letters of the subjects of `shown_records` (by rank) read from `database`,
+    /// The holders' letters of the subjects of `shown_records` (by rank) read from `database`
+    /// (deltablast's domain sequences from the domain database, `domain`),
     /// and the found queries' letters of the pairs of `hit_lists` (`found(query, rank)`, the call's
     /// query, `database::ListedTitles::found_at`; `None` where the scope finds no reported
     /// subject, so that other calls pay one test), with the HSPs of those subjects in `hit_lists`
@@ -1968,7 +2079,7 @@ impl HeldLetters {
             Option<&F>,
         ),
         query_offsets: &crate::blastinput::seq_range::Placements,
-        database: Option<&database::BlastpDatabase>,
+        (database, domain): (Option<&database::BlastpDatabase>, Option<&DomainRecords>),
         (hit_lists, engine_counts): (&mut [Option<BlastpHitList>], &mut EngineCounts),
         phi: Option<&mut super::phi_hooks::PhiCall>,
         (query_records, args, subjects): (
@@ -1991,7 +2102,7 @@ impl HeldLetters {
             .into_iter()
             .flat_map(|database| shown_records.iter().map(move |shown| (database, shown)))
         {
-            let block = database
+            let block = DomainRecords::database_of(domain, *rank, database)
                 .seqdb()
                 .x_read_sequence_pooled(bioseq.ordinal())
                 .map_err(|error| {

@@ -6,4 +6,6 @@
   sharing; Safari 15.2 to 15.4 said that it cannot start workers from a worker, and Safari 15.5 to
   16.3 most likely blamed the memory sharing like Firefox (not checked on a device). None said that
   a newer version can. A failed step of a tool's output no longer stops the run's later steps: the run ends
-  with its failure and its temporary blocks are removed.
+  with its failure and its temporary blocks are removed. A failure whose reason cannot be read is still
+  reported, as "an error without a message", instead of leaving a search, a tool run or a call to
+  the Data worker unanswered.

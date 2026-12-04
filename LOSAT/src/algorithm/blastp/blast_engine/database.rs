@@ -262,31 +262,57 @@ impl BlastpDatabase {
         })
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-410 (cited at
+    // `report::db_subject::HitLoads::make_held`: the `Hit`s load in order until one throws)
     /// LOSAT's refusal of a `Hit` of the held report that the calls before handed on (`held_in`,
-    /// `CallReads::held_in`) whose load where this call made the report (`loads`) gives another
-    /// sequence (`HitLoad::Shown`) or is refused (`HitLoad::Refused`: `ParsedSubject::fetched`, as
-    /// `ListedTitles::check_parsed_reports` for a call's own `Hit`s, which checked the others; the
-    /// XML2 and JSON `Hit`s show the taxonomy).
+    /// `CallReads::held_in`) whose load where this call made the report (`loads`,
+    /// `HitLoads::made`) gives another sequence (`HitLoad::Shown`) or is refused
+    /// (`HitLoad::Refused`). Where the report is written, its record is checked
+    /// (`ParsedSubject::fetched`, as `ListedTitles::check_parsed_reports` for a call's own `Hit`s,
+    /// which checked the others; the XML2 and JSON `Hit`s show the taxonomy). Where a later `Hit`
+    /// of the report throws, the report fails and no record of it is written: only the load is,
+    /// another sequence's blob whose taxonomy texts can differ from the subject's
+    /// (`shared::check_prefetched_parsed`, as a batch's prefetch's load of such a subject;
+    /// `HeldArrival` writes the subject's texts). The `Hit`s after the one that throws load
+    /// nothing.
     pub(super) fn check_held_in(
         &self,
         held_in: &[crate::report::db_subject::HeldHit],
         loads: &HitLoads,
     ) -> Result<()> {
-        for (place, hit) in held_in.iter().enumerate() {
-            // A load that finds the subject was checked in the call of its report.
-            let load = loads.carried(place);
-            let Some(subject) = hit.subject.as_deref().filter(|_| {
-                matches!(
-                    load,
-                    crate::report::db_subject::HitLoad::Shown(_)
-                        | crate::report::db_subject::HitLoad::Refused(_)
-                )
-            }) else {
-                continue;
-            };
-            subject.fetched(true, load).map_err(|reason| {
-                shared::parsed_refusal(self.oid_map().oid(hit.ordinal), &reason, self.program)
-            })?;
+        for made in loads.made() {
+            let loaded = &made.hits[..made.thrown.unwrap_or(made.hits.len())];
+            for &key in loaded {
+                let crate::report::db_subject::HeldKey::Carried(place) = key else {
+                    continue;
+                };
+                // A load that finds the subject was checked in the call of its report.
+                let load = loads.carried(place);
+                let hit = &held_in[place];
+                let Some(subject) = hit.subject.as_deref().filter(|_| {
+                    matches!(
+                        load,
+                        crate::report::db_subject::HitLoad::Shown(_)
+                            | crate::report::db_subject::HitLoad::Refused(_)
+                    )
+                }) else {
+                    continue;
+                };
+                if made.thrown.is_some() {
+                    shared::check_prefetched_parsed(
+                        &self.db,
+                        subject,
+                        load,
+                        (hit.ordinal, shared::PrefetchLookups::unknown(&self.taxdb)),
+                        false,
+                        self.program,
+                    )?;
+                    continue;
+                }
+                subject.fetched(true, load).map_err(|reason| {
+                    shared::parsed_refusal(self.oid_map().oid(hit.ordinal), &reason, self.program)
+                })?;
+            }
         }
         Ok(())
     }

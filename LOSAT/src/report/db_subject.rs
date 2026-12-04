@@ -10215,6 +10215,23 @@ impl HitLoads {
         self.reaches(report) || (self.ended_at_arrival && self.reached == Some(report))
     }
 
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:283-321
+    /// Whether NCBI's run passes the report `report` (counted from 0): it reaches the reads after
+    /// it ([`HitLoads::prefetches`] of the next report), where psiblast makes the query's PSSM and
+    /// writes its file, before the next query's search. A report whose load ended the run, or
+    /// whose PSSM's read did, is not passed; a held report made at the next arrival or the epilog
+    /// leaves its query passed though it throws there.
+    pub fn passes(&self, report: usize) -> bool {
+        self.prefetches(report + 1)
+    }
+
+    /// Whether a load ended NCBI's run in this call or an earlier one ([`HitLoads::reaches`]): the
+    /// run ends with NCBI's exception of that load, after the files of the reports it passed
+    /// ([`HitLoads::passes`]).
+    pub fn ends_run(&self) -> bool {
+        self.reached.is_some()
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp (`SeqidToOid`,
     // cited at `common::database::HeaderReader::resolution`): the lookup of a Seq-align id reads
     // the headers of its candidates (the version check) before it throws on a volume's file.

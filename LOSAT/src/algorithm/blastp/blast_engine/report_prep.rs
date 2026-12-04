@@ -1336,8 +1336,8 @@ pub(super) fn prefetch_reported_subjects(
                             // their texts among the PSSM's warnings (`ListedTitles::pssm_load_texts`).
                             // A report that ends the run makes no PSSM; a held one makes it before
                             // the next query's arrival, where it ends the run
-                            // (`HitLoads::prefetches`).
-                            if pssm_made && hit_loads.prefetches(query + 1) {
+                            // (`HitLoads::passes`).
+                            if pssm_made && hit_loads.passes(query) {
                                 let texts = titles.pssm_load_texts(
                                     database,
                                     pssm_reads,
@@ -1537,12 +1537,15 @@ fn make_pssms(
     // asked by the maker of the saved PSSMs query by query (`psiblast_pssms`).
     let check = GeneratedIdCheck::of(prep).filter(|_| prep.pssm_making.files.is_some());
     let found_refusal = |query: usize| check.as_ref().and_then(|check| check.pssm_refusal(query));
+    // NCBI makes a query's PSSM only where its run passes the query's report
+    // (`HitLoads::passes`).
+    let passes = |query: usize| hit_loads.passes(query);
     prep.pssm_making.make(
         prep.args,
         (prep.contexts, prep.gapped_params, prep.database),
         prep.ranges,
         prep.reports.psi_round,
-        (prep.pssm_reads, &found_refusal),
+        (prep.pssm_reads, &found_refusal, &passes),
         files,
     )?;
     Ok(refusal)

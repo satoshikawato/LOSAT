@@ -3382,7 +3382,9 @@ fn psiblast_pssm_aligns(
 /// written stops the run after its report (`PssmStop`, handled by `search`), with the PSSMs of
 /// the queries before it; so does one whose PSSM LOSAT refuses (`found_refusal`: its reads take
 /// a found query's letters in a reported sequence's place, line RG item X7), after its read
-/// messages, as the next PSSM of a round (`RoundOutcome::next`).
+/// messages, as the next PSSM of a round (`RoundOutcome::next`). Only the queries whose reports
+/// NCBI's run passes (`passes`, `HitLoads::passes`) have PSSMs: where a load ends the run, their
+/// files are written before its error (`run_call`).
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:147-162
 // The query is its record's Bioseq, whole also with `-query_loc`; its Seq-align id is
 // `Query_<n>` (`n` its position in the input, as the reports name it); the ancillary data are
@@ -3399,9 +3401,10 @@ fn psiblast_pssms(
     shown_subjects: ShownSubjects<'_>,
     contexts: &[QueryContext],
     gapped: &KarlinParams,
-    (keys, found_refusal): (
+    (keys, found_refusal, passes): (
         psi_round::SubjectKeys<'_>,
         &dyn Fn(usize) -> Option<anyhow::Error>,
+        &dyn Fn(usize) -> bool,
     ),
 ) -> Result<crate::algorithm::psiblast::pssm::PssmFiles> {
     use crate::algorithm::psiblast::pssm::{
@@ -3420,7 +3423,11 @@ fn psiblast_pssms(
         h: gapped.h,
     };
     let mut files = PssmFiles::new(request);
-    for (query, aligns) in aligns.iter().enumerate() {
+    // The queries whose reports NCBI's run passes: a load that ends the run (at a query's report,
+    // its PSSM's reads, or the next arrival, where a held report throws) leaves the files of the
+    // queries before it (`HitLoads::passes`).
+    let passed = (0..aligns.len()).take_while(|&query| passes(query)).count();
+    for (query, aligns) in aligns[..passed].iter().enumerate() {
         let Some(aligns) = aligns.as_ref().filter(|aligns| !aligns.is_empty()) else {
             continue;
         };
@@ -12906,14 +12913,23 @@ fn report_call(
                 crate::cli::NativeError::exception(&thrown.exception).into()
             ));
     }
-    output_result?;
-    pssm_posts_after.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:319-321
-    // The files were staged before the reports (`psiblast_pssms`); an error before this point
-    // has dropped them, and no PSSM file has changed (`PssmFiles`).
-    if let Some(files) = psiblast_pssms {
-        files.commit()?;
+    // NCBI writes each query's PSSM file after its report, before the next query's search, so a
+    // load that ends the run (NCBI's exception at a report, or at a held report's arrival or the
+    // epilog, `HitLoads::ends_run`) leaves the files of the queries that the run passed, the only
+    // ones staged (`psiblast_pssms`), as the rounds write each query's file at once
+    // (`psi_round::write_round_pssm`). Any other error drops the staged files, and no PSSM file
+    // has changed (`PssmFiles`).
+    let ended_by_load = output_result.as_ref().is_err_and(|error| {
+        prefetched.hit_loads.ends_run() && error.is::<crate::cli::NativeError>()
+    });
+    if output_result.is_ok() || ended_by_load {
+        pssm_posts_after.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
+        if let Some(files) = psiblast_pssms {
+            files.commit()?;
+        }
     }
+    output_result?;
 
     if let Some(timing) = timing.as_ref() {
         print_blastp_timing(timing, t_total);

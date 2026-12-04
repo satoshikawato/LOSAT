@@ -295,6 +295,13 @@ impl<'b> JsonEncoder<'b> {
         self.drained_lines += lines;
     }
 
+    /// The bytes of the document that the encoder holds, from the document's start (what
+    /// `drain_front` drops and `keep_stack_head` keeps; `Encoder::held` holds the output's bytes
+    /// before the document too, which `encoder::Traced` counts as foreign).
+    pub fn document_held(&self) -> &[u8] {
+        &self.out[self.start..]
+    }
+
     /// The length of the output written so far (`XmlEncoder::written`).
     pub fn written(&self) -> usize {
         self.out.len()

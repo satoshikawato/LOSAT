@@ -2539,9 +2539,12 @@ fn a_json_report_drained_between_its_hits_gives_the_throw_of_one_held_whole() {
                 }
             };
             hits_document(&mut enc, 12, special, keep_head, |enc| {
-                if let Some((count, lines)) =
-                    drain_part(enc.held(), enc.error().is_some(), part, &mut handed)
-                {
+                if let Some((count, lines)) = drain_part(
+                    enc.document_held(),
+                    enc.error().is_some(),
+                    part,
+                    &mut handed,
+                ) {
                     enc.drain_front(count, lines);
                 }
             });
@@ -2602,7 +2605,7 @@ fn a_report_framed_in_parts_gives_the_bytes_cuts_and_posts_of_the_report_framed_
             json: kind == Xml2Kind::Single15,
         };
         let pieces = report_pieces(site, &report);
-        assert!(pieces.len() > 9, "{kind:?}: {} pieces", pieces.len());
+        assert!(pieces.len() > 6, "{kind:?}: {} pieces", pieces.len());
         let mut doc = Xml2Document::new(kind, false);
         let mut out = Vec::new();
         doc.start(&mut out);

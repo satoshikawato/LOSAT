@@ -36,6 +36,10 @@ trait Xml2Encoder: Encoder {
     /// throw reads no stack.
     fn keep_stack_head(&mut self) {}
 
+    /// The bytes of the report that the encoder holds, from the report's start or the last
+    /// `drain_front` (`Encoder::held`, `JsonEncoder::document_held`).
+    fn report_held(&self) -> &[u8];
+
     /// Drops the first `count` bytes held, with their `lines` ends of line, handed on
     /// (`XmlEncoder::drain_front`, `JsonEncoder::drain_front`).
     fn drain_front(&mut self, count: usize, lines: u64);
@@ -52,6 +56,10 @@ impl Xml2Encoder for XmlEncoder<'_> {
         XmlEncoder::written(self)
     }
 
+    fn report_held(&self) -> &[u8] {
+        self.held()
+    }
+
     fn drain_front(&mut self, count: usize, lines: u64) {
         XmlEncoder::drain_front(self, count, lines);
     }
@@ -64,6 +72,10 @@ impl Xml2Encoder for XmlEncoder<'_> {
 impl Xml2Encoder for JsonEncoder<'_> {
     fn written(&self) -> usize {
         JsonEncoder::written(self)
+    }
+
+    fn report_held(&self) -> &[u8] {
+        self.document_held()
     }
 
     fn keep_stack_head(&mut self) {
@@ -699,7 +711,7 @@ impl<E: Xml2Encoder> HitWrite for Xml2Hits<'_, '_, E> {
             return Ok(());
         }
         let replaced = self.enc.take_replaced_posts();
-        let held = self.enc.held();
+        let held = self.enc.report_held();
         parts.feed(held, parts.handed + held.len(), replaced);
         if let Some((count, lines)) = parts.hand(held, part)? {
             self.enc.drain_front(count, lines);
@@ -1263,7 +1275,7 @@ impl<F: SideFiles> StructuredXml for Xml2Writer<F> {
                 );
                 let replaced = enc.take_posts();
                 let thrown = enc.take_thrown().map(StreamThrow::Xml);
-                parts.end(enc.held(), result, replaced, thrown)
+                parts.end(enc.report_held(), result, replaced, thrown)
             } else {
                 let mut enc = JsonEncoder::array_element(report);
                 let result = write_report(
@@ -1280,7 +1292,7 @@ impl<F: SideFiles> StructuredXml for Xml2Writer<F> {
                     hits,
                 );
                 let thrown = enc.take_thrown().map(StreamThrow::Json);
-                parts.end(enc.held(), result, Vec::new(), thrown)
+                parts.end(enc.report_held(), result, Vec::new(), thrown)
             };
             self.report.clear();
             return result;

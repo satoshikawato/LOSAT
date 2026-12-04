@@ -492,29 +492,16 @@ impl DomainRecords {
     /// of `hit_lists` (and its further prefetched subjects, `call_reads`) that has one of those
     /// subjects finds it in the domain database before `-db`'s loader is asked, so the call's walk
     /// loads nothing of it (`CallReads::found`), while its rows read the domain sequence's
-    /// loaded Bioseq (`CallReads::domain`). A PSSM's read of one (psiblast's rounds and
-    /// `-out_pssm`, `CallReads::after`), which NCBI makes of the domain sequence's letters, is
-    /// LOSAT's refusal.
+    /// loaded Bioseq (`CallReads::domain`). A PSSM's read of one (the rounds' PSSMs,
+    /// `CallReads::after`) reads the domain sequence's letters (`ListedTitles::pssm_holds`),
+    /// and none of `-db`'s (the walk's `load_after`).
     fn of(
         side: std::sync::Arc<super::delta_hooks::DomainSide>,
         records: Vec<(usize, crate::report::shown_bioseq::ShownBioseq)>,
         hit_lists: &[Option<BlastpHitList>],
         call_reads: &mut crate::report::db_subject::CallReads,
-    ) -> Result<Self> {
+    ) -> Self {
         let domain = Self { side, records };
-        if call_reads
-            .after
-            .iter()
-            .flatten()
-            .any(|&rank| domain.has(rank))
-        {
-            anyhow::bail!(
-                "a PSSM (-num_iterations other than 1, -out_pssm or -out_ascii_pssm) of a \
-                 database sequence whose Seq-align id the domain database (-rpsdb) holds, with \
-                 -show_domain_hits: NCBI BLAST+ reads the domain database's sequence for it; this \
-                 is not supported by LOSAT's DELTABLAST"
-            );
-        }
         for (query, hit_list) in hit_lists.iter().enumerate() {
             let reported = hit_list.iter().flat_map(|hit_list| {
                 hit_list.hsplist_array[..hit_list.hsplist_count.min(hit_list.hsplist_array.len())]
@@ -538,7 +525,7 @@ impl DomainRecords {
         call_reads
             .domain
             .extend(domain.records.iter().map(|&(rank, _)| rank));
-        Ok(domain)
+        domain
     }
 
     /// Whether the subject of rank `rank` is the domain database's.
@@ -546,6 +533,16 @@ impl DomainRecords {
         self.records
             .binary_search_by_key(&rank, |&(shown, _)| shown)
             .is_ok()
+    }
+
+    /// The domain database and the records, for the PSSMs' reads (`ListedTitles::pssm_holds`).
+    fn for_pssm(
+        domain: Option<&Self>,
+    ) -> Option<(
+        &database::BlastpDatabase,
+        &[(usize, crate::report::shown_bioseq::ShownBioseq)],
+    )> {
+        domain.map(|domain| (domain.side.database(), domain.records.as_slice()))
     }
 
     /// The database whose sequence the reports read for the subject of rank `rank`: the domain
@@ -769,14 +766,19 @@ pub(super) fn prefetch_reported_subjects(
         &listed_titles,
     ) {
         (Some(side), Some(titles)) => {
-            let shown =
-                titles.domain_shown(reported_lists, &call_reads.prefetched, side.database())?;
+            let shown = titles.domain_shown(
+                reported_lists,
+                (&call_reads.prefetched, &call_reads.after),
+                (
+                    side.database(),
+                    database.expect("listed titles are a database's"),
+                ),
+            )?;
             (!shown.is_empty())
                 .then(|| DomainRecords::of(side, shown, reported_lists, &mut call_reads))
         }
         _ => None,
-    }
-    .transpose()?;
+    };
     let domain_records = domain
         .as_ref()
         .map_or(&[][..], |domain| domain.records.as_slice());
@@ -828,7 +830,11 @@ pub(super) fn prefetch_reported_subjects(
     let walk = walk.filter(|_| reports.psi_round.is_some());
     // The PSSMs, whose reads come after the round's reports (`make_pssms`); a read that LOSAT
     // does not make as NCBI is refused after the reports' refusals, below.
-    let pssm_refusal = make_pssms(prep, &hit_loads, psiblast_pssms)?;
+    let pssm_refusal = make_pssms(
+        prep,
+        (&hit_loads, DomainRecords::for_pssm(domain.as_ref())),
+        psiblast_pssms,
+    )?;
     let mut shown_records = Vec::new();
     if let Some(titles) = listed_titles.as_ref() {
         let db = database.expect("listed titles are a database's");
@@ -1017,6 +1023,7 @@ pub(super) fn prefetch_reported_subjects(
     // where the batch at `start` stops, and for the run's record of psiblast's rounds where a
     // prefetch of the run can stop (`ListedTitles::note_loaded`).
     let hit_loads_ref = &hit_loads;
+    let domain_ref = domain.as_ref();
     let loaded = |start: usize| {
         crate::algorithm::common::database::LoadedBefore {
             hits: &hit_lists[..start],
@@ -1045,14 +1052,13 @@ pub(super) fn prefetch_reported_subjects(
                         .filter(|&rank| hit_loads_ref.loaded_in(span.clone(), rank))
                         .collect();
                     // A PSSM read that another sequence answers loads none of the subject's own
-                    // (`HitLoads::read_after`).
+                    // (`HitLoads::read_after`), nor one of a domain sequence (`DomainRecords`).
                     if pssm_made {
                         for query in span {
-                            ranks.extend(
-                                pssm_reads.one_by_one(query).iter().filter(|&&rank| {
-                                    hit_loads_ref.read_after(query, rank).is_none()
-                                }),
-                            );
+                            ranks.extend(pssm_reads.one_by_one(query).iter().filter(|&&rank| {
+                                hit_loads_ref.read_after(query, rank).is_none()
+                                    && !domain_ref.is_some_and(|domain| domain.has(rank))
+                            }));
                         }
                     }
                     ranks
@@ -1511,7 +1517,13 @@ pub(super) fn prefetch_reported_subjects(
 /// LOSAT's refusal of a read that it does not make as NCBI, for after the reports' refusals.
 fn make_pssms(
     prep: &ReportPrep<'_, '_>,
-    hit_loads: &crate::report::db_subject::HitLoads,
+    (hit_loads, domain): (
+        &crate::report::db_subject::HitLoads,
+        Option<(
+            &database::BlastpDatabase,
+            &[(usize, crate::report::shown_bioseq::ShownBioseq)],
+        )>,
+    ),
     files: &mut Option<PssmFiles>,
 ) -> Result<Option<anyhow::Error>> {
     let refusal = match (
@@ -1519,9 +1531,12 @@ fn make_pssms(
         prep.listed_titles.as_ref(),
         prep.database,
     ) {
-        (true, Some(titles), Some(database)) => {
-            titles.pssm_holds(database, prep.pssm_reads, hit_loads, prep.batch_prefetch)?
-        }
+        (true, Some(titles), Some(database)) => titles.pssm_holds(
+            database,
+            prep.pssm_reads,
+            (hit_loads, domain),
+            prep.batch_prefetch,
+        )?,
         _ => None,
     };
     // LOSAT's refusal of a saved PSSM whose reads take a found query's letters (line RG item X7),

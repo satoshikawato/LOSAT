@@ -8255,10 +8255,11 @@ pub const NO_HOLDER_LINES: HolderLines<'static> = &|_| None;
 /// id that the loader registers ([`WalkIds`]), no holder; their answer is `HitLoad::Loaded`, and a
 /// subject that no other report loads is not loaded ([`HitLoads::loaded`]: its rows are the found
 /// query's, which look nothing up). Empty where no reported subject is found (one test per report
-/// on an ordinary run). `domain`: the keys of `found` whose Bioseq NCBI's scope finds in
-/// deltablast's domain database (`-show_domain_hits`, BLASTP's `ListedTitles::domain_shown`)
-/// rather than as a query: `-db`'s loader is not asked for them either, but their Bioseq is the
-/// domain sequence's, which is loaded and whose taxids the rows look up ([`HitLoads::loaded`]).
+/// on an ordinary run). `domain`: the keys of `found` (and of `after`) whose Bioseq NCBI's scope
+/// finds in deltablast's domain database (`-show_domain_hits`, BLASTP's
+/// `ListedTitles::domain_shown`) rather than as a query: `-db`'s loader is not asked for them
+/// either (nor by the reads after a report, `load_after`), but their Bioseq is the domain
+/// sequence's, which is loaded and whose taxids the rows look up ([`HitLoads::loaded`]).
 /// `held`: the call's reports are held until the next report arrives (psiblast's XML2 and JSON
 /// documents, `blast_xml2::reports_held`), so a report whose `Hit` throws ends the run there.
 #[derive(Clone, Debug, Default)]
@@ -9024,6 +9025,10 @@ impl HitLoads {
             return;
         }
         for &key in call.after(report) {
+            // A domain sequence's (`CallReads::domain`): `-db`'s loader is not asked.
+            if call.domain.contains(&key) {
+                continue;
+            }
             if let Some(subject) = parsed(key) {
                 if let HitLoad::Shown(shown) = walk.read(subject) {
                     self.after_shown.insert((report, key), shown);

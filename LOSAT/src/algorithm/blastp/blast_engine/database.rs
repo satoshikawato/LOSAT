@@ -2255,29 +2255,38 @@ impl ListedTitles<'_> {
     /// writes that domain sequence's (ids, title, taxid, length and letters at the Seq-align's
     /// coordinates; `report_prep::HeldLetters`) and `-db`'s loader is never asked for the id
     /// (`report::db_subject::CallReads::found`). Returns those subjects of the final hit lists
-    /// `hit_lists` and of the further prefetched subjects `prefetched` (psiblast's, by report),
-    /// by rank, with the domain sequence's record (`ShownBioseq` of the domain database's
+    /// `hit_lists`, of the further prefetched subjects `prefetched` (psiblast's, by report) and
+    /// of the PSSMs' reads `after` (by report, `ListedTitles::pssm_holds`, which read the domain
+    /// sequence's letters), by rank, with the domain sequence's record (`ShownBioseq` of the domain database's
     /// sequence, `shared::sequence_record`). A subject whose id no domain sequence holds, and the
     /// subjects without parsed Seq-ids (`gnl|BL_ORD_ID|N`, which no domain Bioseq holds), stay
     /// `-db`'s (probes `pz`, `pzc`, `pzn` of line DBID item dlz). LOSAT refuses by name where the
     /// domain database's lookup does not answer as NCBI's (its files do not open, the lookup
-    /// fails), where the sequence it gives holds no line with the id or a header with a
-    /// UTF8String (whose warning NCBI's load of it posts), and where the scope of one query that
-    /// reports the subject finds a query for the id and that of another does not. A subject that
-    /// the scope of every query reporting it finds as a query is the query's (`found_keys`).
+    /// fails), where the sequence it gives holds no line with the id, where its header holds a
+    /// UTF8String and the run has not posted NCBI's warning of one (`main`'s or the domain
+    /// database's `SeqDb::utf8_posted`; NCBI's load of it posts it), and where the scope of one
+    /// query that reports or reads the subject finds a query for the id and that of another does
+    /// not (`queries_finding`). A subject that the scope of every query reporting or reading it
+    /// finds as a query is the query's (`found_keys`).
     pub(super) fn domain_shown(
         &self,
         hit_lists: &[Option<BlastpHitList>],
-        prefetched: &[Vec<usize>],
-        domain: &BlastpDatabase,
+        (prefetched, after): (&[Vec<usize>], &[Vec<usize>]),
+        (domain, main): (&BlastpDatabase, &BlastpDatabase),
     ) -> Result<Vec<(usize, crate::report::shown_bioseq::ShownBioseq)>> {
         let mut shown = Vec::new();
         if self.parsed.is_empty() {
             return Ok(shown);
         }
         let mut ranks = Self::reported(hit_lists);
-        ranks.extend(prefetched.iter().flatten().copied());
+        ranks.extend(prefetched.iter().chain(after).flatten().copied());
         let db = domain.seqdb();
+        // NCBI's warning of a UTF8String header is posted once per process
+        // (`SeqDb::take_utf8_post`, shared by the two databases as the domain search's reads
+        // share it, `DeltaRun`'s `CddDomains`): once the run has posted it, the domain loader's
+        // load of such a header posts nothing (probe `u8a` of line DBID item dlz, a domain hit
+        // whose header the domain search read first).
+        let utf8_posted = db.utf8_posted() || main.seqdb().utf8_posted();
         let refuse = |rank: usize, reason: &str| {
             shared::parsed_refusal(
                 self.oid(rank),
@@ -2289,7 +2298,6 @@ impl ListedTitles<'_> {
             )
         };
         let mut lookup = None;
-        let seen = self.seen();
         for rank in ranks {
             let Some(subject) = self.parsed.get(rank).and_then(Option::as_ref) else {
                 continue;
@@ -2306,24 +2314,23 @@ impl ListedTitles<'_> {
                         list.hsplist_array[..count]
                             .iter()
                             .any(|hsp_list| hsp_list.oid as usize == rank)
-                    }) || prefetched
-                        .get(query)
-                        .is_some_and(|ranks| ranks.contains(&rank))
+                    }) || [prefetched, after].iter().any(|by_query| {
+                        by_query
+                            .get(query)
+                            .is_some_and(|ranks| ranks.contains(&rank))
+                    })
                 })
                 .collect();
-            let listed = self.listed.ordinals[rank];
-            if seen.hides_ordinal(queries.iter().copied(), listed) {
-                continue;
-            }
-            if queries
-                .iter()
-                .any(|&query| seen.hides_ordinal([query], listed))
-            {
-                return Err(refuse(
-                    rank,
-                    "has a Seq-align id that the scope of one query that reports it finds as a \
-                     query, and that of another in the domain database",
-                ));
+            match self.queries_finding(queries.iter().copied(), rank) {
+                Some(true) => continue,
+                Some(false) => {
+                    return Err(refuse(
+                        rank,
+                        "has a Seq-align id that the scope of one query that reports or reads it \
+                         finds as a query, and that of another in the domain database",
+                    ))
+                }
+                None => {}
             }
             let lookup = match &lookup {
                 Some(lookup) => lookup,
@@ -2344,16 +2351,19 @@ impl ListedTitles<'_> {
             };
             let ordinal = db.ordinal_of(oid);
             // NCBI's domain loader reads the header where it loads the sequence and posts its
-            // warning of a UTF8String there, which LOSAT does not model for the domain database.
-            if db
-                .location_of(ordinal)
-                .and_then(|at| db.utf8_string_path_at(at))
-                .is_some()
+            // warning of a UTF8String there where the run has not posted it (probe `u8b`): the
+            // place of that post among the call's loads is modelled for `-db`'s loads only
+            // (`SeqDb::scope_utf8_loads`), not for the domain database's.
+            if !utf8_posted
+                && db
+                    .location_of(ordinal)
+                    .and_then(|at| db.utf8_string_path_at(at))
+                    .is_some()
             {
                 return Err(refuse(
                     rank,
                     "has a Seq-align id that the domain database gives for a sequence whose \
-                     header holds a UTF8String",
+                     header holds a UTF8String, whose warning NCBI BLAST+ posts at its load",
                 ));
             }
             let header = db
@@ -3202,6 +3212,30 @@ impl ListedTitles<'_> {
         Ok(reads)
     }
 
+    /// How the scopes of the call's queries `queries` (those whose reports or reads reach the
+    /// subject of rank `rank`) find a query for its Seq-align id
+    /// (`report::query_bioseq::FoundFrom::hides_ordinal`: a `-parse_deflines` id or a generated
+    /// one): `None` where none does, `Some(true)` where every one does (NCBI's scope gives the
+    /// query's Bioseq), `Some(false)` where only some do (another Bioseq for the others).
+    fn queries_finding(
+        &self,
+        queries: impl Iterator<Item = usize> + Clone,
+        rank: usize,
+    ) -> Option<bool> {
+        let seen = self.seen();
+        if !seen.any() {
+            return None;
+        }
+        let ordinal = self.listed.ordinals[rank];
+        if seen.hides_ordinal(queries.clone(), ordinal) {
+            return Some(true);
+        }
+        let mut queries = queries;
+        queries
+            .any(|query| seen.hides_ordinal([query], ordinal))
+            .then_some(false)
+    }
+
     /// Whether the scope of the queries whose PSSM reads the subject of rank `rank` (`reads`'
     /// order) finds a query for its Seq-align id (`report::query_bioseq::FoundFrom::hides_ordinal`:
     /// a `-parse_deflines` id or a generated one): `None` where no such query's scope finds it,
@@ -3210,23 +3244,13 @@ impl ListedTitles<'_> {
     /// reads the query's letters for those and the lookup's for the others; review 2 of line DBID
     /// hr-2a phase B, M1).
     fn pssm_found_by_scope(&self, reads: &PssmReads, rank: usize) -> Option<Result<(), String>> {
-        let seen = self.seen();
-        if !seen.any() {
-            return None;
-        }
-        let ordinal = self.listed.ordinals[rank];
-        let readers = || {
-            reads
-                .order
-                .iter()
-                .filter(move |(_, order)| order.iter().any(|&(read, _)| read == rank))
-                .map(|&(query, _)| query)
-        };
-        if seen.hides_ordinal(readers(), ordinal) {
+        let readers = reads
+            .order
+            .iter()
+            .filter(move |(_, order)| order.iter().any(|&(read, _)| read == rank))
+            .map(|&(query, _)| query);
+        if self.queries_finding(readers, rank)? {
             return Some(Ok(()));
-        }
-        if !readers().any(|query| seen.hides_ordinal([query], ordinal)) {
-            return None;
         }
         let id = self
             .parsed_subject(rank)
@@ -3297,7 +3321,13 @@ impl ListedTitles<'_> {
         &self,
         database: &BlastpDatabase,
         reads: &PssmReads,
-        hit_loads: &HitLoads,
+        (hit_loads, domain): (
+            &HitLoads,
+            Option<(
+                &BlastpDatabase,
+                &[(usize, crate::report::shown_bioseq::ShownBioseq)],
+            )>,
+        ),
         prefetch: &shared::BatchPrefetch,
     ) -> Result<Option<anyhow::Error>> {
         let mut held = std::collections::BTreeMap::new();
@@ -3314,6 +3344,42 @@ impl ListedTitles<'_> {
                     .hides_ordinal([*query], self.listed.ordinals[rank])
                 {
                     continue;
+                }
+                // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256
+                // deltablast's `-show_domain_hits`: the scope of the PSSM's read is the reports'
+                // (`domain_shown`), so the read takes the domain sequence's letters (probe
+                // `pzx.it2` of line DBID item dlz: those of a domain sequence shorter than the
+                // Seq-align's range are not read, `Failed to retrieve sequence`, as for any
+                // other sequence, `psiblast::pssm::input_msa`).
+                if let Some((domain_db, records)) = domain {
+                    if let Ok(index) = records.binary_search_by_key(&rank, |&(shown, _)| shown) {
+                        // A domain sequence that no report or prefetch of the call loaded is
+                        // loaded by the read, whose lookups of its taxids can write texts or
+                        // throw (`shared::TaxdbRun`), which LOSAT does not model for the
+                        // domain database's loads.
+                        if !hit_loads.loaded(rank)
+                            && [domain_db, database]
+                                .iter()
+                                .any(|db| db.loads_write_texts() || db.taxdb.load_throws(&db.db))
+                        {
+                            refusal.get_or_insert_with(|| {
+                                shared::parsed_refusal(
+                                    self.oids.oid(self.listed.ordinals[rank]),
+                                    "has a Seq-align id that the domain database (-rpsdb) holds, \
+                                     and only psiblast's PSSM reads it there, whose load looks \
+                                     its taxids up in a taxonomy database that writes texts or \
+                                     throws, which LOSAT does not model for the domain database",
+                                    self.program,
+                                )
+                            });
+                            continue;
+                        }
+                        held.insert(
+                            (*query, rank),
+                            self.pssm_letters(domain_db, records[index].1.ordinal())?,
+                        );
+                        continue;
+                    }
                 }
                 let Some(shown) = hit_loads.read_after(*query, rank) else {
                     continue;

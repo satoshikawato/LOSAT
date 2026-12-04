@@ -2916,6 +2916,36 @@ pub(crate) fn repeat_slice_from(scopes: Option<QueryScopesFrom<'_>>) -> RepeatSl
     }
 }
 
+/// The length that NCBI's tabular rows show (`qlen`, outfmt 7's) for each of a call's queries
+/// whose searched lengths are `lengths`: its own, or for a query whose ids repeat an earlier
+/// record's that record's (`RepeatQuery::first_length`; `scopes`: the call's, `None` without
+/// `-parse_deflines`). Made once per call: `lengths` itself where no query of the call shows
+/// another length, so the report reads one length per query and tests no scope per query.
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:880-887
+pub(crate) fn shown_lengths<'l>(
+    scopes: Option<QueryScopesFrom<'_>>,
+    lengths: &'l [usize],
+) -> std::borrow::Cow<'l, [usize]> {
+    let mut shown = std::borrow::Cow::Borrowed(lengths);
+    let Some(QueryScopesFrom { scopes, first }) = scopes else {
+        return shown;
+    };
+    let from = scopes
+        .repeats
+        .partition_point(|&(searched, _)| searched < first);
+    for &(searched, repeat) in &scopes.repeats[from..] {
+        let query = searched - first;
+        match lengths.get(query) {
+            Some(&length) if length != repeat.first_length => {
+                shown.to_mut()[query] = repeat.first_length;
+            }
+            Some(_) => {}
+            None => break,
+        }
+    }
+    shown
+}
+
 /// `QueryScopesFrom::xml_show` of the call's query `query` where the call has the run's scopes
 /// (`None` without `-parse_deflines`: the default).
 pub(crate) fn xml_show_of(scopes: Option<QueryScopesFrom<'_>>, query: usize) -> XmlShow {

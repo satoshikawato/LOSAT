@@ -6185,6 +6185,10 @@ fn write_custom_tabular(
             report.is_html,
         );
     }
+    // The lengths that the rows show: `query_lengths` itself in a batch without a query whose ids
+    // repeat an earlier record of another length.
+    let shown_lengths =
+        crate::blastinput::query_batch::shown_lengths(report.query_scopes, query_lengths);
     let tab = BlastnTabular {
         spec,
         queries: report.queries,
@@ -6193,7 +6197,7 @@ fn write_custom_tabular(
         query_titles,
         searched_lengths: query_lengths,
         range_length: report.ranges.queries.range_length,
-        query_scopes: report.query_scopes,
+        shown_lengths: &shown_lengths,
         ungapped: report.ungapped,
         database: subject_title,
         subjects,

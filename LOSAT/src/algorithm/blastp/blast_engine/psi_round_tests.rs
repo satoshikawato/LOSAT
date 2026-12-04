@@ -49,10 +49,12 @@ fn the_pssm_reads_an_absent_evalue_as_10_and_any_negative_one_as_0() {
 }
 
 // Line DBID item s7wk-pscut (probes `blastdb-ids-20261021/R/ad70/pscut/i1/probe/` pscut, psi2off,
-// psi1off, psw2): NCBI 2.17.0's scope holds, after a query batch whose prefetch runs, every
-// `-subject` record of its Seq-aligns before psiblast's `-max_target_seqs` cut; after one that
-// reads one by one, the records that its reports show and those that its PSSM reads (a Seq-align
-// below `-inclusion_ethresh`), each read a lookup that can find another record weakly.
+// psi1off, psw2; review 1, `R/ad71/pscutrv1/work/p/` p1, ge8, pw2f): NCBI 2.17.0's scope holds,
+// after a query batch whose prefetch runs, every `-subject` record of its Seq-aligns before
+// psiblast's `-max_target_seqs` cut; after one that reads one by one, the records that the rows of
+// its reports read (none for outfmt 8 or a table of fields that read no subject) and then those
+// that its PSSM reads (a Seq-align below `-inclusion_ethresh`), in their order, each read a lookup
+// that can find another record weakly.
 #[test]
 fn the_scope_holds_the_records_that_a_prefetch_or_a_pssm_reads_beyond_the_cut() {
     use super::super::report_prep::RecordReads;
@@ -111,29 +113,48 @@ fn the_scope_holds_the_records_that_a_prefetch_or_a_pssm_reads_beyond_the_cut() 
             hit_list.prune_by_size(1);
         }
     };
-    let reads = |pssm: bool| {
+    use crate::report::tabular::SubjectFetch;
+    let reads = |pssm: bool, rows: SubjectFetch| {
         let mut hit_lists = uncut();
         let mut reads = RecordReads::prefetched(&hit_lists, one_by_one);
         if pssm {
             reads.add_pssm_reads(&hit_lists, one_by_one, 0.002);
         }
         cut(&mut hit_lists);
-        reads.add_shown(&hit_lists);
+        reads.add_report_reads(&hit_lists, one_by_one, rows);
         reads
     };
-    // The prefetch loads the record beyond the cut (pscut); the PSSM reads the included one
-    // beyond it, not the one above the threshold (psi2off, psw2).
-    let with_pssm = reads(true);
-    assert_eq!(with_pssm.of(0..1).collect::<Vec<_>>(), [0, 2]);
-    assert_eq!(with_pssm.of(1..2).collect::<Vec<_>>(), [0, 1]);
-    assert_eq!(with_pssm.of(0..2).collect::<Vec<_>>(), [0, 2, 0, 1]);
-    // Without a PSSM, a batch that reads one by one holds what its reports show (psi1off).
-    let without = reads(false);
-    assert_eq!(without.of(0..1).collect::<Vec<_>>(), [0, 2]);
-    assert_eq!(without.of(1..2).collect::<Vec<_>>(), [1]);
+    let all = |reads: &RecordReads, part: fn(&RecordReads, std::ops::Range<usize>) -> Vec<usize>| {
+        [part(reads, 0..1), part(reads, 1..2), part(reads, 0..2)]
+    };
+    let loads = |reads: &RecordReads, queries| reads.loads(queries).collect();
+    let pssm = |reads: &RecordReads, queries| reads.pssm_reads(queries).collect();
+    let held = |reads: &RecordReads, queries| reads.held(queries).collect();
+    // The prefetch loads the record beyond the cut (pscut); the reports of the batch that reads
+    // one by one read the one that they show, and then the PSSM reads the included ones in their
+    // order, also beyond the cut, not the one above the threshold (psi2off, psw2, p1).
+    let with_pssm = reads(true, SubjectFetch::Every);
+    assert_eq!(all(&with_pssm, loads), [vec![2, 0], vec![1], vec![2, 0, 1]]);
+    assert_eq!(all(&with_pssm, pssm), [vec![], vec![1, 0], vec![1, 0]]);
+    assert_eq!(
+        all(&with_pssm, held),
+        [vec![2, 0], vec![1, 1, 0], vec![2, 0, 1, 1, 0]]
+    );
+    // Without a PSSM, a batch that reads one by one holds what its reports read (psi1off).
+    let without = reads(false, SubjectFetch::Every);
+    assert_eq!(all(&without, held), [vec![2, 0], vec![1], vec![2, 0, 1]]);
+    // Reports that read no subject (outfmt 8, a table of fields that read none): the PSSM's reads
+    // alone (ge8, pw2f); without a PSSM, nothing.
+    let seq_annot = reads(true, SubjectFetch::Never);
+    assert_eq!(all(&seq_annot, loads), [vec![2, 0], vec![], vec![2, 0]]);
+    assert_eq!(all(&seq_annot, held), [vec![2, 0], vec![1, 0], vec![2, 0, 1, 0]]);
+    assert_eq!(
+        all(&reads(false, SubjectFetch::Never), held),
+        [vec![2, 0], vec![], vec![2, 0]]
+    );
     // No `-subject` records with parsed ids: none.
-    assert_eq!(RecordReads::default().of(0..2).count(), 0);
+    assert_eq!(all(&RecordReads::default(), held), [vec![], vec![], vec![]]);
     // The refusal of the batches that read one by one takes these (`db_subject::
-    // refuse_weak_batches`, tested in `report::db_subject`'s tests): pscut's `gb||LOCUSZ` finds the
+    // refuse_weak_reads`, tested in `report::db_subject`'s tests): pscut's `gb||LOCUSZ` finds the
     // prefetched `emb||LOCUSZ` (query 0's subject 0 above) weakly.
 }

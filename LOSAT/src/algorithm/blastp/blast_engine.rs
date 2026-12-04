@@ -2265,6 +2265,26 @@ impl BlastpReport {
         )
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1066-1133 (cited at
+    // `shared::PrefetchFormat::report_rows`)
+    /// Which rows of the report, as the first format of a run (`archive_after_prefetch`, as
+    /// `prefetch_format`), read the subjects' Bioseqs, which NCBI's formatters fetch one by one
+    /// where a batch's prefetch does not run: a custom tabular report's only for fields that read
+    /// them (`TabularSpec::subject_fetch`); none of the Seq-annots (8, 9 and 12) and the archive
+    /// (11) (`shared::PrefetchFormat::report_rows`, the one owner); every row of the other formats.
+    /// The one answer of the loads of a database's subjects (`report_prep::
+    /// prefetch_reported_subjects`) and of the reads of the `-subject` records
+    /// (`report_prep::RecordReads`).
+    fn report_rows(self, archive_after_prefetch: bool) -> crate::report::tabular::SubjectFetch {
+        self.prefetch_format(archive_after_prefetch)
+            .report_rows(match self {
+                BlastpReport::CustomTabular(spec) => {
+                    spec.subject_fetch(crate::blastinput::app::Program::Blastp)
+                }
+                _ => crate::report::tabular::SubjectFetch::Every,
+            })
+    }
+
     /// Whether NCBI prefetches the subjects that each query batch reports before the batch's
     /// reports (outfmt 0 to 7 and 13 to 18, 10 and 20 as 6 and 7; with
     /// `PRE_FETCH_SEQS_LIMIT=2147483647` also 8, 9 and 12, and psiblast's / multi-round
@@ -12269,7 +12289,9 @@ fn prefetch_call<'a>(
     // `BlastpReports::record_hits`, to which the call adds its own, and those of the call's
     // earlier batches): each batch's `ReportValues::record_reads`, which a batch whose prefetch is
     // on loads before the formatter's cut and one whose prefetch is off reads for its reports and
-    // its PSSM. A refusal comes before any
+    // then for its PSSM, whatever the format (`db_subject::refuse_weak_reads`: the PSSM's reads
+    // are refused in every format's run, also one whose reports look nothing up, such as outfmt
+    // 8). A refusal comes before any
     // byte of the call, in a run of one call the whole run's: the block search, whose later
     // blocks would refuse after the bytes of the earlier ones, does not run with such records
     // (`x_query_block_plan`, `db_subject::records_find_each_other`).
@@ -12294,28 +12316,31 @@ fn prefetch_call<'a>(
                         args.app.name(),
                     ))?;
             }
-            if let Some(lookups) = crate::report::db_subject::RecordLookups::of(
+            let lookups = crate::report::db_subject::RecordLookups::of(
                 format.report_format(),
                 match outfmt {
                     BlastpReport::CustomTabular(spec) => Some(*spec),
                     _ => None,
                 },
                 crate::blastinput::app::Program::Blastp,
-            ) {
-                format
-                    .refusal
-                    .check(crate::report::db_subject::refuse_weak_batches(
-                        &believed,
-                        lookups,
-                        &earlier,
-                        batch_prefetch
-                            .report_batches()
-                            .map(|(batch, one_by_one)| (one_by_one, record_reads.of(batch))),
-                        args.app.name(),
-                    ))?;
-            }
+            );
+            format
+                .refusal
+                .check(crate::report::db_subject::refuse_weak_reads(
+                    &believed,
+                    lookups,
+                    &earlier,
+                    batch_prefetch.report_batches().map(|(batch, one_by_one)| {
+                        (
+                            one_by_one,
+                            record_reads.loads(batch.clone()),
+                            record_reads.pssm_reads(batch),
+                        )
+                    }),
+                    args.app.name(),
+                ))?;
         }
-        earlier.add(record_reads.of(0..hit_lists.len()));
+        earlier.add(record_reads.held(0..hit_lists.len()));
     }
     let subject_ids: std::borrow::Cow<'_, [crate::algorithm::common::tabular::SubjectId]> =
         if format_plans.iter().any(|outfmt| outfmt.is_tabular()) {

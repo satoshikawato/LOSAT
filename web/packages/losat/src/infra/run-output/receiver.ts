@@ -1,7 +1,7 @@
 // Data worker side of the run output channel (ports/run-output.ts).
 import type { RunOutput } from '../../domain/output-format.js';
 import { isOutputPlace, type OutputPlace } from '../../domain/run-files.js';
-import { isRunOutput, OUTPUT_STREAMS, type OutputStream, type RunOutputMessage } from '../../ports/run-output.js';
+import { isRunOutput, OUTPUT_STREAMS, type OutputStream, type RunOutputMessage, type RunOutputSink } from '../../ports/run-output.js';
 
 export type RunOutputResult =
   /** `end` arrived and its totals agree with what arrived. */
@@ -13,7 +13,7 @@ export type RunOutputResult =
   /** The receiver was closed before `end`. */
   | { readonly state: 'closed' };
 
-export class RunOutputReceiver {
+export class RunOutputReceiver implements RunOutputSink {
   /** Settles once: on `end`, on `fail`, on a broken message, or on `close`. */
   readonly finished: Promise<RunOutputResult>;
   private settle!: (result: RunOutputResult) => void;
@@ -27,14 +27,17 @@ export class RunOutputReceiver {
    * throw.
    */
   constructor(
-    private readonly port: MessagePort,
-    onChunk: (stream: OutputStream, bytes: Uint8Array) => void,
-    onDiscard: (stream: RunOutput, error: OutputPlace) => void,
+    private readonly onChunk: (stream: OutputStream, bytes: Uint8Array) => void,
+    private readonly onDiscard: (stream: RunOutput, error: OutputPlace) => void,
   ) {
     this.finished = new Promise((resolve) => {
       this.settle = resolve;
     });
-    port.onmessage = (event: MessageEvent<unknown>) => this.receive(event.data, onChunk, onDiscard);
+  }
+
+  /** Takes the next message of the run (what the engine's RunOutputWriter sent), as it arrived. */
+  postMessage(message: unknown): void {
+    this.receive(message, this.onChunk, this.onDiscard);
   }
 
   /** Stops receiving; later messages are dropped. */
@@ -79,8 +82,6 @@ export class RunOutputReceiver {
   private finish(result: RunOutputResult): void {
     if (this.done) return;
     this.done = true;
-    this.port.onmessage = null;
-    this.port.close();
     this.settle(result);
   }
 }

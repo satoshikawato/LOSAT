@@ -19,9 +19,9 @@ import db_search_fixtures
 import losat_wording  # noqa: E402  (LOSAT's words in NCBI's bytes, AGENTS.md rule 8)
 from wasm_performance import validate_thread_evidence
 
-# The output formats in which blastx reads its query file before the search (BLAST XML 5, and XML2 and JSON 13 to
-# 16; LOSAT/src/algorithm/blastx/blast_xml.rs `prescan_queries`), whose frozen rows run through each WASI command
-# (`blastx_prescan_checkers`).
+# The output formats in which blastx and rpstblastn read their query input before the search (BLAST XML 5, and XML2
+# and JSON 13 to 16; LOSAT/src/algorithm/blastx/blast_xml.rs `prescan_queries`), whose frozen rows run through each
+# WASI command (`blastx_prescan_checkers`, `rpstblastn_stdin_checkers`).
 BLASTX_PRESCAN_FORMATS = "5,13,14,15,16"
 
 
@@ -32,6 +32,15 @@ def blastx_prescan_checkers(wrapper):
     return [("subject", [ROOT / "docs/evidence/losat_web_e2a/check_losat.py", "--losat", wrapper, "--programs", "blastx",
                          "--threads", "1", "--outfmts", BLASTX_PRESCAN_FORMATS], "\tDIFF\t"),
             ("db", [TESTS / "db_search_fixtures.py", "check", "--losat", wrapper, "--program", "blastx",
+                    "--threads", "1", "--outfmts", BLASTX_PRESCAN_FORMATS], "\tdiffers\t")]
+
+
+def rpstblastn_stdin_checkers(wrapper):
+    """The checker of the native gates that runs rpstblastn's rows of BLASTX_PRESCAN_FORMATS (BLAST XML 5, and
+    XML2 and JSON 13 to 16, including its piped and regular-file standard-input query rows) through `wrapper` (a
+    LOSAT command), at -num_threads 1, exactly: (name, argv after the interpreter, the marker of a differing line)
+    for the -db rows (db_search_fixtures.py)."""
+    return [("db", [TESTS / "db_search_fixtures.py", "check", "--losat", wrapper, "--program", "rpstblastn",
                     "--threads", "1", "--outfmts", BLASTX_PRESCAN_FORMATS], "\tdiffers\t")]
 
 
@@ -296,6 +305,16 @@ def main():
     # (LOSAT/src/algorithm/blastx/blast_xml.rs `prescan_queries`): it reads the open file itself and puts it back
     # where it was, as NCBI's IsIStreamEmpty reads ahead on its one stream. Before, it read a second handle on the
     # file, which WASI cannot make, and every such run stopped with 'Argument "query". File is not accessible'.
+    # NCBI reference (598d8ae6): c++/src/app/blast/rpstblastn_app.cpp:151-156
+    # rpstblastn's BLAST XML (outfmt 5), XML2 and JSON (13 to 16) through each WASI command, at -num_threads 1:
+    # every rpstblastn row of these formats of the frozen NCBI -db fixtures (db_search_manifest/rpstblastn*.tsv,
+    # including piped and regular-file standard-input query rows in rpstblastn.tsv and rpstblastn.kb7e.tsv), byte
+    # for byte, by the checker of the native gates (`rpstblastn_stdin_checkers`), through the same wrapper.
+    # rpstblastn shares blastx's pre-scan path (LOSAT/src/algorithm/blastx/native.rs), which copies a non-seekable
+    # query stream into an unnamed temporary file (`input_files::into_seekable_copy`); on WASI that file is made
+    # in the current directory (`temporary_output`). Before PR #1878, `into_seekable_copy` asked for a temporary
+    # directory (None on WASI) and every piped rpstblastn run in these formats stopped with
+    # `unsupported RPSTBLASTN query input for -outfmt N: use a regular file`.
     for kind in (kind for kind in ["serial", "threaded"] if kind in prefixes):
         wrapper = out / "psiblast-fixtures" / kind / "losat"
         wrapper.parent.mkdir(parents=True, exist_ok=True)
@@ -307,7 +326,8 @@ def main():
                 ("psiblast-fixtures", "db", [TESTS / "db_search_fixtures.py", "check", "--losat", wrapper, "--program",
                                              "psiblast", "--threads", "1"],
                  "\tdiffers\t"),
-                *(("blastx-xml-fixtures", *checker) for checker in blastx_prescan_checkers(wrapper))]:
+                *(("blastx-xml-fixtures", *checker) for checker in blastx_prescan_checkers(wrapper)),
+                *(("rpstblastn-xml-fixtures", *checker) for checker in rpstblastn_stdin_checkers(wrapper))]:
             label = f"{section}/{kind}/{name}"
             started = time.monotonic()
             try:

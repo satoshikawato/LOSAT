@@ -1652,6 +1652,26 @@ class OutputFormatSelectionTests(unittest.TestCase):
             self.assertEqual(run.returncode, 0, (name, run.stderr))
             self.assertRegex(run.stdout.splitlines()[-1], r"^# (fixtures=0 differing=\[\]|rows=0 differing=0 )", name)
 
+    def test_the_wasi_section_runs_every_rpstblastn_xml_and_json_row(self):
+        import check_wasm_threading as wasm
+
+        formats = wasm.BLASTX_PRESCAN_FORMATS.split(",")
+        args = argparse.Namespace(only="", program="rpstblastn", outfmts=wasm.BLASTX_PRESCAN_FORMATS)
+        every = [row for row in db_fixtures.read_manifest()[1] if row["program"] == "rpstblastn"]
+        selected = [row for row in every if db_fixtures.selected(row, args)]
+        self.assertEqual(sorted({db_fixtures.format_number(row) for row in selected}, key=int), formats)
+        self.assertEqual(selected, [row for row in every if db_fixtures.format_number(row) in formats])
+        selected_ids = {row["row_id"] for row in selected}
+        for row_id in ("db.rpstbn.of5.stdin", "db.rpstbn.of5.stdinfile",
+                       "db.kb7e.rpstbn.empty.5", "db.kb7e.rpstbn.empty.15", "db.kb7e.rpstbn.empty.16",
+                       "db.kb7e.rpstbn.pipe.15", "db.kb7e.rpstbn.pipe.16",
+                       "db.kb7e.rpstbn.file.15", "db.kb7e.rpstbn.file.16"):
+            self.assertIn(row_id, selected_ids)
+        for name, checker, _ in wasm.rpstblastn_stdin_checkers(Path("no-such-losat")):
+            run = subprocess.run([sys.executable, *checker, "--only", "no-such-row"], capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, (name, run.stderr))
+            self.assertRegex(run.stdout.splitlines()[-1], r"^# rows=0 differing=0 ", name)
+
 
 class StartupTraceNoticeTests(unittest.TestCase):
     """`check_startup_trace_notice` against stub executables standing in for `losat`."""

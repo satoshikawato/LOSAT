@@ -2604,11 +2604,14 @@ fn write_tblastx_outputs(
                         .map(|(q_idx, ((query, stats), title))| {
                             crate::report::pairwise::TblastxPairwiseQuery {
                                 query_name: title.to_vec(),
+                                // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:742-744
                                 // The query record's length, also with `-query_loc`, or the
                                 // earlier record's for a query read past it.
                                 query_length: run.query_bioseq_length(q_idx, query.seq().len()),
-                                karlin: stats.karlin,
-                                effective_search_space: stats.eff_searchsp,
+                                ancillary: crate::report::pairwise::TblastxPairwiseQuery::of_search(
+                                    stats.karlin,
+                                    stats.eff_searchsp,
+                                ),
                             }
                         })
                         .collect();
@@ -2634,7 +2637,7 @@ fn write_tblastx_outputs(
                                 .map(|s_idx| run.subject_letters.length(s_idx) as i64)
                                 .sum(),
                         },
-                        matrix_name: args.matrix_name().to_string(),
+                        matrix_name: Some(args.matrix_name().to_string()),
                         word_threshold: args.word_threshold(),
                         // The window as given, signed: an imported strategy can carry a
                         // negative one, which the footer prints (`Window for multiple hits: -1`).

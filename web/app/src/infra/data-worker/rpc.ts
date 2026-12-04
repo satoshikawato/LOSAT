@@ -2,7 +2,7 @@
 // serves the methods of one object; the main thread gets an object with the same methods,
 // each of which returns a promise. Errors keep their name and message.
 //
-// Transfer rule for results: a MessagePort, and a typed array (a Uint8Array, or a column of
+// Transfer rule for results: a typed array (a Uint8Array, or a column of
 // an HSP table) that owns its whole buffer
 // (at the top level or as a property of the result), are transferred instead of copied.
 // A served object must therefore return buffers that it does not keep.
@@ -52,6 +52,8 @@ export function serveRpc<T extends object>(
   ready.catch(() => undefined);
   endpoint.addEventListener('message', (event) => {
     const request = (event as MessageEvent<RpcRequest>).data;
+    // Not a call: a message of another protocol on the same endpoint (data-worker.ts, the outputs of runs), not answered.
+    if (typeof request?.id !== 'number') return;
     void (async () => {
       try {
         if (!allowed.has(request.method)) throw new Error(`unknown method ${request.method}`);
@@ -168,8 +170,7 @@ export function rpcClient<T extends object>(endpoint: RpcEndpoint, methods: read
 function transferables(value: unknown): Transferable[] {
   const found: Transferable[] = [];
   const add = (item: unknown) => {
-    if (item instanceof MessagePort) found.push(item);
-    else if (
+    if (
       ArrayBuffer.isView(item) &&
       !(item instanceof DataView) &&
       item.buffer instanceof ArrayBuffer &&

@@ -116,11 +116,9 @@ function request(runId: string, threads: number): EngineRunRequest {
   return { runId, argv: ['blastp', '-query', 'q.fa', '-subject', 's.fa'], query: input, subject: input, requestedThreads: threads };
 }
 
-/** A port for a search's output; closed by the test's end. */
-function output(): MessagePort {
-  const channel = new MessageChannel();
-  channel.port2.close();
-  return channel.port1;
+/** A no-op sink for a search's output. */
+function output() {
+  return { postMessage: () => undefined };
 }
 
 /** Lets the promises that are due settle. */

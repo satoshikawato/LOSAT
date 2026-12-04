@@ -2916,6 +2916,25 @@ pub(crate) fn repeat_slice_from(scopes: Option<QueryScopesFrom<'_>>) -> RepeatSl
     }
 }
 
+/// The call's queries below `count`, numbered as the call numbers them, whose ids repeat an
+/// earlier record's, with their `RepeatQuery`, ascending (`scopes`: the call's, `None` without
+/// `-parse_deflines`). A report makes what every query shows as for any query, then sets what
+/// these show: none in a call without them, so no query tests its scope.
+pub(crate) fn call_repeats<'s>(
+    scopes: Option<QueryScopesFrom<'s>>,
+    count: usize,
+) -> impl Iterator<Item = (usize, RepeatQuery)> + 's {
+    let (repeats, first) = match scopes {
+        Some(QueryScopesFrom { scopes, first }) => (scopes.repeats.as_slice(), first),
+        None => (&[][..], 0),
+    };
+    let from = repeats.partition_point(|&(searched, _)| searched < first);
+    let to = repeats.partition_point(|&(searched, _)| searched < first + count);
+    repeats[from..to]
+        .iter()
+        .map(move |&(searched, repeat)| (searched - first, repeat))
+}
+
 /// The length that NCBI's tabular rows show (`qlen`, outfmt 7's) for each of a call's queries
 /// whose searched lengths are `lengths`: its own, or for a query whose ids repeat an earlier
 /// record's that record's (`RepeatQuery::first_length`; `scopes`: the call's, `None` without
@@ -2927,20 +2946,9 @@ pub(crate) fn shown_lengths<'l>(
     lengths: &'l [usize],
 ) -> std::borrow::Cow<'l, [usize]> {
     let mut shown = std::borrow::Cow::Borrowed(lengths);
-    let Some(QueryScopesFrom { scopes, first }) = scopes else {
-        return shown;
-    };
-    let from = scopes
-        .repeats
-        .partition_point(|&(searched, _)| searched < first);
-    for &(searched, repeat) in &scopes.repeats[from..] {
-        let query = searched - first;
-        match lengths.get(query) {
-            Some(&length) if length != repeat.first_length => {
-                shown.to_mut()[query] = repeat.first_length;
-            }
-            Some(_) => {}
-            None => break,
+    for (query, repeat) in call_repeats(scopes, lengths.len()) {
+        if lengths[query] != repeat.first_length {
+            shown.to_mut()[query] = repeat.first_length;
         }
     }
     shown

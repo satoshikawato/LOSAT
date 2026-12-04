@@ -1533,15 +1533,8 @@ pub(super) fn write_pairwise(
         .map(|(q_idx, &query_length)| BlastpPairwiseQuery {
             query_name: Vec::new(),
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:742-744
-            // The query record's length, also with `-query_loc`; of the earlier record whose
-            // Bioseq the scope finds for a query read past it (`RepeatQuery`).
-            query_length: reports
-                .query_scopes
-                .and_then(|scopes| scopes.repeat(q_idx))
-                .map_or_else(
-                    || ranges.query_input.placements.length(q_idx, query_length),
-                    |repeat| repeat.first_length,
-                ),
+            // The query record's length, also with `-query_loc`.
+            query_length: ranges.query_input.placements.length(q_idx, query_length),
             // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:87,100
             ungapped_karlin: psi_report_karlin
                 .map_or(contexts[q_idx].karlin_params, |karlin| karlin.ungapped),
@@ -1553,6 +1546,14 @@ pub(super) fn write_pairwise(
             batch_skipped: query_batch_skipped[q_idx],
         })
         .collect();
+    // A query whose ids repeat an earlier record's shows the length of that record, whose Bioseq
+    // the scope finds (`RepeatQuery`).
+    let call_queries = pairwise_queries.len();
+    for (q_idx, repeat) in
+        crate::blastinput::query_batch::call_repeats(reports.query_scopes, call_queries)
+    {
+        pairwise_queries[q_idx].query_length = repeat.first_length;
+    }
     let mut pairwise_report = BlastpPairwiseReport {
         version: crate::wording::REPORT_VERSION.to_string(),
         database_name: crate::report::pairwise::scan_mode_definition_bytes(subject_input_label),
@@ -2041,6 +2042,10 @@ pub(super) fn write_custom_tabular(
         args.report_program().to_uppercase(),
         crate::wording::REPORT_VERSION
     );
+    // The lengths that the rows show: `query_lengths` itself in a call without a query whose ids
+    // repeat an earlier record of another length.
+    let shown_lengths =
+        crate::blastinput::query_batch::shown_lengths(reports.query_scopes, query_lengths);
     let tab = tabular::BlastpTabular {
         spec,
         app: args.app,
@@ -2055,7 +2060,7 @@ pub(super) fn write_custom_tabular(
         query_titles,
         searched_lengths: query_lengths,
         range_length: ranges.query_input.range_length,
-        query_scopes: reports.query_scopes,
+        shown_lengths: &shown_lengths,
         ungapped: args.ungapped,
         database: context
             .database_name
@@ -2083,19 +2088,18 @@ pub(super) fn write_custom_tabular(
     // length, also with `-query_loc` (as outfmt 0's, `pairwise_queries`).
     if spec.kind == crate::report::tabular::TabularKind::TaxReport {
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:874-888
-        let record_lengths: Vec<usize> = query_lengths
+        let mut record_lengths: Vec<usize> = query_lengths
             .iter()
             .enumerate()
-            .map(|(q_idx, &length)| {
-                reports
-                    .query_scopes
-                    .and_then(|scopes| scopes.repeat(q_idx))
-                    .map_or_else(
-                        || ranges.query_input.placements.length(q_idx, length),
-                        |repeat| repeat.first_length,
-                    )
-            })
+            .map(|(q_idx, &length)| ranges.query_input.placements.length(q_idx, length))
             .collect();
+        // A query whose ids repeat an earlier record's shows that record's length (`RepeatQuery`).
+        let call_queries = record_lengths.len();
+        for (q_idx, repeat) in
+            crate::blastinput::query_batch::call_repeats(reports.query_scopes, call_queries)
+        {
+            record_lengths[q_idx] = repeat.first_length;
+        }
         // PHI-BLAST: each batch's caption, then the report of each occurrence.
         if let Some(phi) = phi.as_ref() {
             let batches = phi_tax_batches(phi);
@@ -2205,6 +2209,10 @@ pub(super) fn write_custom_tabular(
                 .iter()
                 .map(|&q_idx| query_lengths[q_idx])
                 .collect();
+            let occurrence_shown_lengths: Vec<_> = result_queries
+                .iter()
+                .map(|&q_idx| shown_lengths[q_idx])
+                .collect();
             let unsearched = vec![unsearched; results];
             let last = batch_index + 1 == phi.call.batches.len();
             // A reported sequence that the scope finds as the query shows the query in the
@@ -2219,6 +2227,7 @@ pub(super) fn write_custom_tabular(
                 query_records: &records,
                 query_titles: &titles,
                 searched_lengths: &lengths,
+                shown_lengths: &occurrence_shown_lengths,
                 unsearched: &unsearched,
                 hits_found: None,
                 epilog: (reports.epilog && last).then_some(0),

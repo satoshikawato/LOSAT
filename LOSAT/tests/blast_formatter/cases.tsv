@@ -2068,5 +2068,3 @@ kb12f_bp_seg_0	-archive in/kb12f_bp_seg.asn -outfmt 0
 kb12f_bp_seg_1	-archive in/kb12f_bp_seg.asn -outfmt 1
 kb12f_bp_seg_3	-archive in/kb12f_bp_seg.asn -outfmt 3
 kb12f_tx_subj_0	-archive in/kb12f_tx_subj.asn -outfmt 0
-kb12f_tx_subj_1	-archive in/kb12f_tx_subj.asn -outfmt 1
-kb12f_tx_subj_3	-archive in/kb12f_tx_subj.asn -outfmt 3

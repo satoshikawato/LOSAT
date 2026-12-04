@@ -8546,7 +8546,7 @@ fn check_batch_found_queries(
     (batch_lengths, batch_input_lengths): (&[usize], &[usize]),
     (start, input_end, ranged, xml): (usize, usize, bool, bool),
     query_scopes: Option<&crate::blastinput::query_batch::QueryScopes>,
-    batch_scope: &dyn Fn(usize) -> crate::seqid::relation::QueryIndex,
+    (batch_scope, scope_first): (&dyn Fn(usize) -> crate::seqid::relation::QueryIndex, usize),
     query_bioseqs: &mut crate::report::query_bioseq::FoundShown,
     program: &str,
 ) -> Result<Option<anyhow::Error>> {
@@ -8640,12 +8640,18 @@ fn check_batch_found_queries(
     // The record of each number of that scope, whose Bioseq the reports write for a
     // sequence that it finds (line RG item X7-2b, `GeneratedQueries::with_records`):
     // whole under `-query_loc`, its length the input length, its letters where kept (as
-    // `found`).
-    let (scope_records, scope_lengths): (&[FastaRecord], Option<&[usize]>) = match queries {
-        x_query_stream::Queries::Records { input, .. } if xml => (&input[..], None),
-        _ => (input_records, Some(batch_input_lengths)),
-    };
+    // `found`). The batch's input records hold the numbers from `scope_first` (the batch's
+    // first input record of the run in the scope kept of the batches read, `xml_scope`); the
+    // records of the batches before, which the run no longer holds there, give none, so that
+    // LOSAT refuses such a find (its reports cannot write that query) instead of writing
+    // another query's record (line RG item X7-2c).
+    let (scope_records, scope_lengths, scope_first): (&[FastaRecord], Option<&[usize]>, usize) =
+        match queries {
+            x_query_stream::Queries::Records { input, .. } if xml => (&input[..], None, 0),
+            _ => (input_records, Some(batch_input_lengths), scope_first),
+        };
     let found_record = |item: usize| {
+        let item = item.checked_sub(scope_first)?;
         let record = scope_records.get(item)?;
         let length = match scope_lengths {
             Some(lengths) => *lengths.get(item)?,
@@ -9587,7 +9593,11 @@ fn run_in_pool(
                 (&batch_lengths, &batch_input_lengths),
                 (start, input_end, ranged, xml),
                 query_scopes.as_ref(),
-                &batch_scope,
+                // The scope kept of the batches read numbers the batch's records from its first.
+                (
+                    &batch_scope,
+                    if xml_scope.is_some() { input_start } else { 0 },
+                ),
                 &mut query_bioseqs,
                 args.app().name(),
             ) {

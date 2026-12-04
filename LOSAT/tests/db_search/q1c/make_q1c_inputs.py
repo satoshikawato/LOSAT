@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Line RG, series Q, Q1c (rows db.pd.q1c.*, db.ps.q1c.*; line DBID U1d: db.pd.u1d.*): -parse_deflines query inputs: two queries of one Seq-id, and a query whose id a reported database sequence
+"""Line RG, series Q, Q1c (rows db.pd.q1c.*, db.ps.q1c.*; line DBID U1d, U1e: db.pd.u1d.*, db.pd.u1e.*): -parse_deflines query inputs: two queries of one Seq-id, and a query whose id a reported database sequence
 holds, each in one query batch and in two (BATCH_SIZE=1). usage (from LOSAT/): python3 tests/db_search/q1c/make_q1c_inputs.py tests/db_search tests/db_search/q1c"""
 import os
 import random
@@ -234,16 +234,35 @@ def u1d(name, a, b):
         write(f'u1d_ilc_{stem}.{ext}', [A, (A[0], a[:20] + a[20:60].lower() + a[60:])])
 
 
+# Line DBID item U1e (2026-12-04, rows db.pd.u1e.*): a repeat of a query Seq-id under another defline or with other
+# letters. NCBI's scope finds the first record of the id for both, so the repeat is searched in the first record's
+# letters (the stretch it reads) and shown with the first record's id, title and length. u1e_ii: A, then A's letters
+# under another title; u1e_iii: c1, then c2 (other letters, the same length); u1e_iiis: c1, then c2 shorter by k
+# letters; u1e_ivs: c1, another record, then c2 shorter by k; u1e_iiil: c2 shorter by k, then c1 (the repeat reads past
+# the first record's end: LOSAT's named refusal). k = 6 residues or 30 bases.
+def u1e(name, a, c1, c2):
+    stem, ext = name.rsplit('.', 1)
+    k = 6 if ext == 'faa' else 30
+    write(f'u1e_ii_{stem}.{ext}', [('lcl|u1 same title', a), ('lcl|u1 other title', a)])
+    write(f'u1e_iii_{stem}.{ext}', [('lcl|u1 first', c1), ('lcl|u1 second', c2)])
+    write(f'u1e_iiis_{stem}.{ext}', [('lcl|u1 first', c1), ('lcl|u1 second', c2[:-k])])
+    write(f'u1e_ivs_{stem}.{ext}', [('lcl|u1 first', c1), ('lcl|u2 another record', c2), ('lcl|u1 second', c2[:-k])])
+    write(f'u1e_iiil_{stem}.{ext}', [('lcl|u1 first', c2[:-k]), ('lcl|u1 second', c1)])
+
+
 for stem, same, other in (('bp.faa', 'pd_dup_q.faa', 'dup2_bp.faa'), ('tn.faa', 'pd_dup_q.faa', 'dup2_tn.faa'),
                           ('bn.fna', 'pd_dup_q.fna', 'dup2_bn.fna'), ('bx.fna', 'pd_dup_q.fna', 'dup2_bx.fna'),
                           ('tx.fna', 'pd_dup_q.fna', 'dup2_tx.fna')):
     c1, c2 = (s for _, s in recs(os.path.join(os.path.relpath(out, src), other)))
-    u1d(stem, recs(same)[0][1], c2[:min(len(c1), len(c2))])
+    n = min(len(c1), len(c2))
+    u1d(stem, recs(same)[0][1], c2[:n])
+    u1e(stem, recs(same)[0][1], c1[:n], c2[:n])
 q40, nq4 = recs('../fasta/rps/q40.faa'), recs('../fasta/rps/nq4.fna')
 serpin, dbs = recs('delta/q_serpin.faa')[0][1], dict((d.split()[0], s) for d, s in recs('delta/dbs.faa'))
-u1d('rp.faa', q40[0][1], q40[1][1][:min(len(q40[0][1]), len(q40[1][1]))])
-u1d('rt.fna', nq4[1][1], nq4[2][1][:min(len(nq4[1][1]), len(nq4[2][1]))])
-u1d('dl.faa', serpin, dbs['s2'][:min(len(serpin), len(dbs['s2']))])
+for stem, a, b in (('rp.faa', q40[0][1], q40[1][1]), ('rt.fna', nq4[1][1], nq4[2][1]), ('dl.faa', serpin, dbs['s2'])):
+    n = min(len(a), len(b))
+    u1d(stem, a, b[:n])
+    u1e(stem, a, a[:n], b[:n])
 # deltablast -outfmt 5 of one batch (row db.pd.u1d.dl.lab.one.5): a result whose Seq-id matches an earlier query of its
 # batch shows that query's id, title and length (NCBI 2.17.0: NP_000001.1, first title, 364), where LOSAT, which reports
 # each query of a deltablast batch in a call of its own, showed its own id with "No definition line" (line DBID, U1d probe).

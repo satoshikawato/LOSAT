@@ -1921,6 +1921,9 @@ pub(super) struct HeldLetters {
     held: Vec<(u32, EncodedProtein)>,
     /// By (call's query, rank), ascending: the found query's residues, as `held`.
     found: Vec<((u32, u32), EncodedProtein)>,
+    /// The found queries' records of the pairs of `found`, in its order: what the pairwise
+    /// reports write in the subjects' places (line RG item X7-3, `report::pairwise::FoundRecords`).
+    found_records: Vec<crate::report::pairwise::FoundRecord>,
 }
 
 /// The residues `residues` (NCBIstdaa, `len` of them) of a Bioseq that the rows read in a
@@ -1974,7 +1977,9 @@ impl HeldLetters {
         F: Fn(usize, usize) -> Option<&'f crate::report::shown_bioseq::FoundBioseq>,
     {
         let program = args.app.name();
-        let found = found.map_or_else(Vec::new, |found| Self::found_pairs(hit_lists, found));
+        let (found, found_records) = found.map_or_else(Default::default, |found| {
+            Self::found_pairs(hit_lists, found)
+        });
         let database = database.filter(|_| !shown_records.is_empty());
         if database.is_none() && found.is_empty() {
             return Ok(Self::default());
@@ -2017,7 +2022,11 @@ impl HeldLetters {
         for ((_, holder), end) in held.iter_mut().zip(ends) {
             *holder = shown_residues(&holder.aa_seq, end);
         }
-        let held = Self { held, found };
+        let held = Self {
+            held,
+            found,
+            found_records,
+        };
         let is_phi = phi.is_some();
         let (occurrences, phi_shown) = match phi {
             Some(phi) => phi.occurrences_mut(),
@@ -2045,18 +2054,23 @@ impl HeldLetters {
     pub(super) fn of_holders(held: Vec<(u32, EncodedProtein)>) -> Self {
         Self {
             held,
-            found: Vec::new(),
+            ..Self::default()
         }
     }
 
     /// The found queries' residues of the pairs of `hit_lists` whose subject the scope finds as
     /// a query (`found(query, rank)`), by (query, rank), each to the end of the pair's HSPs
     /// (`shown_residues`): the Bioseq's letters in NCBIstdaa as the formatter's `CSeqVector`
-    /// reads them (upper case, O stays O, `psiblast::pssm::ncbistdaa_letters`).
+    /// reads them (upper case, O stays O, `psiblast::pssm::ncbistdaa_letters`); and their
+    /// records (`FoundBioseq::record`) in the same order.
+    #[allow(clippy::type_complexity)]
     fn found_pairs<'f>(
         hit_lists: &[Option<BlastpHitList>],
         found: &dyn Fn(usize, usize) -> Option<&'f crate::report::shown_bioseq::FoundBioseq>,
-    ) -> Vec<((u32, u32), EncodedProtein)> {
+    ) -> (
+        Vec<((u32, u32), EncodedProtein)>,
+        Vec<crate::report::pairwise::FoundRecord>,
+    ) {
         let mut pairs = Vec::new();
         for (query, hit_list) in hit_lists.iter().enumerate() {
             let Some(hit_list) = hit_list else {
@@ -2078,12 +2092,21 @@ impl HeldLetters {
                     .unwrap_or(0);
                 let residues =
                     crate::algorithm::psiblast::pssm::ncbistdaa_letters(bioseq.letters());
-                pairs.push(((query as u32, rank as u32), shown_residues(&residues, end)));
+                pairs.push((
+                    (query as u32, rank as u32),
+                    (
+                        shown_residues(&residues, end),
+                        std::sync::Arc::clone(&bioseq.record),
+                    ),
+                ));
             }
         }
         pairs.sort_unstable_by_key(|&(pair, _)| pair);
         pairs.dedup_by_key(|&mut (pair, _)| pair);
         pairs
+            .into_iter()
+            .map(|(pair, (letters, record))| ((pair, letters), (pair, record)))
+            .unzip()
     }
 
     /// The residues (between two sentinels) and length that the reports of the call's query
@@ -2111,6 +2134,12 @@ impl HeldLetters {
             .binary_search_by_key(&(s_idx as u32), |&(rank, _)| rank)
             .ok()
             .map(|index| &self.held[index].1)
+    }
+
+    /// The found queries' records that the pairwise reports write in their subjects' places
+    /// (`report::pairwise::FoundRecords`; empty where the scope finds no reported subject).
+    pub(super) fn found_records(&self) -> crate::report::pairwise::FoundRecords<'_> {
+        crate::report::pairwise::FoundRecords::new(&self.found_records)
     }
 
     /// Whether the reports read no holder's or found query's letters.

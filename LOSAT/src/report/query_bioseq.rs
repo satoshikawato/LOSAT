@@ -777,7 +777,8 @@ impl FoundWriters<'_> {
     /// Whether every report shows NCBI's bytes for a sequence that the scope finds by its own
     /// Seq-align id under `-parse_deflines` (KB-12, `FoundShown::note`): a table that reads no
     /// letter of the found Bioseq and the organism report (`tabular_shows`), the Seq-annots and
-    /// the archive, or every report writes the found query ([`Self::writes_found`]), in a program
+    /// the archive, the pairwise report where [`Self::finds_of`] gives [`WrittenFinds::All`]
+    /// (line RG item X7-3), or every report writes the found query ([`Self::writes_found`]), in a program
     /// that writes own-id finds ([`WrittenFinds::All`]). A call whose search reads the found
     /// letters for a PSSM (`search_reads`) refuses an own-id find at once, where a generated-id
     /// find writes the round and refuses the next PSSM only where the letters differ over an HSP
@@ -823,7 +824,8 @@ impl FoundWriters<'_> {
     /// ([`rows_read_found`]), and SAM (BLASTN's) the query's length and letters and the SAM id
     /// that `GetAccVer` gives from the Seq-align id and the query's ids
     /// (`ParsedSubject::sam_id_found_as`). The pairwise, query-anchored and structured reports
-    /// (X7-2c, X7-3) keep LOSAT's refusal. The
+    /// (X7-2c, X7-3) keep LOSAT's refusal of these finds (the pairwise report writes own and weak
+    /// finds, [`Self::shows_shown`] by [`Self::finds_of`]). The
     /// rows of TBLASTX's tables, which NCBI ends where an HSP straddles the found query's end,
     /// are checked apart ([`first_rows_throw`]). Never where the program writes no find
     /// ([`WrittenFinds::Refused`]).

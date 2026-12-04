@@ -4433,9 +4433,9 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
         part: std::ops::Range<usize>,
         place: super::query_warnings::ReportHook<'_, '_, W>,
     ) -> io::Result<()> {
-        let parsed =
-            self.found
-                .parsed_at(self.parsed_subjects, || group_query(group), s_idx);
+        let parsed = self
+            .found
+            .parsed_at(self.parsed_subjects, || group_query(group), s_idx);
         write_blastp_subject_part(
             writer,
             probe,

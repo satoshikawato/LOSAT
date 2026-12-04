@@ -191,9 +191,9 @@ impl<'a> RoundSections<'a> {
             .subject_titles
             .get(&s_idx)
             .map_or(&[][..], Vec::as_slice);
-        let parsed = self
-            .found
-            .parsed_at(self.parsed_subjects, || super::group_query(group), s_idx);
+        let parsed =
+            self.found
+                .parsed_at(self.parsed_subjects, || super::group_query(group), s_idx);
         database_description_label(
             title,
             super::stored_source(self.subject_sources, s_idx),
@@ -513,9 +513,9 @@ impl QuerySections for RoundSections<'_> {
         part: std::ops::Range<usize>,
         place: ReportHook<'_, '_, W>,
     ) -> io::Result<()> {
-        let parsed = self
-            .found
-            .parsed_at(self.parsed_subjects, || super::group_query(group), s_idx);
+        let parsed =
+            self.found
+                .parsed_at(self.parsed_subjects, || super::group_query(group), s_idx);
         write_blastp_subject_part(
             writer,
             probe,

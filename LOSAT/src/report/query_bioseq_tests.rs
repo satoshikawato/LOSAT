@@ -1093,6 +1093,77 @@ fn a_generated_id_is_refused_where_a_report_differs() {
     assert!(!writers(Program::Blastn, vec![FoundWriter::Pairwise]).shows_shown());
 }
 
+// Line RG item X7-3 (RG-XT's Q-XT2): the pairwise report (outfmt 0, with `-html` and `-show_gis`)
+// writes BLASTP's engine's own and weak finds (blastp, psiblast's first round, deltablast) from
+// the found query's record and letters; other programs, the query-anchored formats, the
+// structured reports, and the programs' narrower rules keep LOSAT's refusal.
+#[test]
+fn the_pairwise_report_writes_blastp_finds() {
+    use crate::blastinput::app::Program;
+    let writers = |program, writers, finds, search_reads| FoundWriters {
+        program,
+        writers,
+        search_reads,
+        finds,
+    };
+    let pairwise = |program, finds| {
+        writers(
+            program,
+            vec![FoundWriter::Pairwise],
+            finds,
+            SearchReads::None,
+        )
+    };
+    let blastp = pairwise(Program::Blastp, WrittenFinds::All);
+    assert_eq!(blastp.finds_of(&FoundWriter::Pairwise), WrittenFinds::All);
+    assert!(blastp.shows_shown());
+    // Generated-id finds keep `PAIRWISE_EFFECT` (`writes_found`).
+    assert!(!blastp.writes_found());
+    for finds in [
+        WrittenFinds::GeneratedOnly,
+        WrittenFinds::WithoutRows,
+        WrittenFinds::Refused,
+    ] {
+        let narrower = pairwise(Program::Blastp, finds);
+        assert_eq!(narrower.finds_of(&FoundWriter::Pairwise), finds);
+        assert!(!narrower.shows_shown(), "{finds:?}");
+    }
+    for program in [
+        Program::Blastn,
+        Program::Blastx,
+        Program::Tblastn,
+        Program::Tblastx,
+    ] {
+        let other = pairwise(program, WrittenFinds::All);
+        assert_eq!(
+            other.finds_of(&FoundWriter::Pairwise),
+            WrittenFinds::Refused
+        );
+        assert!(!other.shows_shown(), "{program:?}");
+    }
+    for writer in [FoundWriter::Anchored, FoundWriter::Structured] {
+        assert_eq!(blastp.finds_of(&writer), WrittenFinds::Refused);
+        let run = writers(
+            Program::Blastp,
+            vec![FoundWriter::Pairwise, writer],
+            WrittenFinds::All,
+            SearchReads::None,
+        );
+        assert!(!run.shows_shown());
+    }
+    assert_eq!(blastp.finds_of(&FoundWriter::Annots), WrittenFinds::All);
+    // A round that makes a PSSM of the found letters refuses an own-id find at once.
+    for search_reads in [SearchReads::Psiblast, SearchReads::Deltablast] {
+        let rounds = writers(
+            Program::Blastp,
+            vec![FoundWriter::Pairwise],
+            WrittenFinds::All,
+            search_reads,
+        );
+        assert!(!rounds.shows_shown());
+    }
+}
+
 #[test]
 fn a_generated_number_is_a_local_query_id_in_any_case() {
     let number = |text: &str| crate::seqid::relation::generated_number(&believed(text).ids[0]);

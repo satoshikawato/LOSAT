@@ -271,8 +271,13 @@ fn assert_database_row(archive: &str, db: &str, format: &str, row: &str) {
         .collect();
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let status = super::super::run_with(&line, &mut &input[..], &mut out, &mut err);
-    let want_out = swap(read(format!("{dir}ncbi/{row}.out")));
-    let want_err = swap(read(format!("{dir}ncbi/{row}.err")));
+    // NCBI's bytes in LOSAT's words, as the fixture rows compare them (tests/masker_fixtures.rs
+    // `expected_row`).
+    let want_out = swap(
+        crate::wording::losat_output_bytes(&read(format!("{dir}ncbi/{row}.out"))).into_owned(),
+    );
+    let want_err =
+        swap(crate::wording::losat_bytes(&read(format!("{dir}ncbi/{row}.err"))).into_owned());
     let want_status: i32 = String::from_utf8(read(format!("{dir}ncbi/{row}.rc")))
         .unwrap()
         .trim()

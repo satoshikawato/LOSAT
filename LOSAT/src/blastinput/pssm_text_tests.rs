@@ -826,9 +826,10 @@ fn an_element_stated_as_null_is_where_the_writer_throws() {
         // not written yet (probe4 t_dn1.opssm: line 11 after ten line breaks).
         let element = text.find("NULL\n").unwrap();
         let line = text[..element].matches('\n').count();
+        // NCBI's text in LOSAT's words (`crate::wording::losat_text`).
         assert_eq!(
             String::from_utf8(thrown.post(Some("psiblast"))).unwrap(),
-            format!("Error: (802.5) [psiblast] CObjectOStream: error at line {line}: {trace}: cannot write unassigned member NULL element while writing container \n")
+            crate::wording::losat_text(&format!("Error: (802.5) [psiblast] CObjectOStream: error at line {line}: {trace}: cannot write unassigned member NULL element while writing container \n"))
         );
         let what = String::from_utf8(thrown.exception().what()).unwrap();
         // `what()` ends with a line feed (`NcbiException::what`).

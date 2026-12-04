@@ -533,8 +533,11 @@ fn what_ends_the_query_reading_comes_with_its_batch() {
             && !report.contains("# BLAST processed"),
         "{report}"
     );
+    // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
     assert!(
-        stderr.starts_with("LOSAT query error: CFastaReader: "),
+        stderr.starts_with(&*losat::wording::losat_text(
+            "LOSAT query error: CFastaReader: "
+        )),
         "{stderr}"
     );
     let (code, stdout, stderr) = cli_run(&query.0, &subject.0, &["-outfmt", "7"], &[]);
@@ -546,10 +549,9 @@ fn what_ends_the_query_reading_comes_with_its_batch() {
         .expect_err("the reader fails");
     assert!(matches!(error, Error::Input(_)), "{error:?}");
     assert!(
-        error
-            .message()
-            .starts_with(b"LOSAT query error: CFastaReader: ")
-            && stderr.as_bytes().starts_with(error.message()),
+        error.message().starts_with(&losat::wording::losat_bytes(
+            b"LOSAT query error: CFastaReader: "
+        )) && stderr.as_bytes().starts_with(error.message()),
         "{error}"
     );
     let mut blank = text.into_bytes();

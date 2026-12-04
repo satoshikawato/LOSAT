@@ -181,11 +181,14 @@ fn a_utf8_string_of_a_header_is_warned_in_the_volume_s_line() {
     let (out, err, status, files) = run_in_dir("utf8", &words, b"");
     assert_eq!((out.as_str(), status), ("", 0));
     assert_eq!(files, vec!["o.00.idx".to_string()]);
+    // NCBI's text in LOSAT's words (`crate::wording::losat_text`).
     assert_eq!(
         err,
-        "creating @O@.00.idx...Warning: (803.10) CObjectIStreamAsnBinary: UTF8String data for \
-         VisibleString member Blast-def-line-set.E.title, ASN.1 specification may need an \
-         update\ndone\ncreating @O@.01.idx...removed (empty)\n"
+        crate::wording::losat_text(
+            "creating @O@.00.idx...Warning: (803.10) CObjectIStreamAsnBinary: UTF8String data for \
+             VisibleString member Blast-def-line-set.E.title, ASN.1 specification may need an \
+             update\ndone\ncreating @O@.01.idx...removed (empty)\n"
+        )
     );
 }
 

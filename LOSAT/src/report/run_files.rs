@@ -525,21 +525,6 @@ pub(crate) enum ToolLog {
     Stdout,
 }
 
-/// The files that one run of a tool opens by name for writing (`ncbi_app::run_app`: the file of
-/// `-logfile` and the outputs, `-out FILE`), as the system opens them (line NP WW3a, D-WW3-9,
-/// 2026-11-23). On `Disk` the file system's: `-logfile` as `diag_target` opens it, an output made
-/// or emptied by `File::create`, as before. For a `Receiver`, each name as the command line of a
-/// user on Linux opens it in the run's working directory (`log_name`, `output_name`), in the run's
-/// table of files (`FileTable`, which a search's files share), where every name of one path is
-/// one file (`file_key`: `x`, `./x` and `sub/../x` are one), shared as the system shares a file
-/// that a process opens twice (`-out x -logfile x`): each opening writes at its own position, the
-/// output's opening empties the file, the log's appends to its end. A file goes to the receiver
-/// as it is written (`FileReceiver::open`) or whole when the run's files end, which they do when
-/// the run ends (`ncbi_app::run_app`, `RunFiles::end`).
-///
-/// The tools' output streams that the run opened (`keep_stream`: NCBI's `-out` and `cout`,
-/// `ncbi_app::files::tool_stream`) are ended after the run and its texts (`finish_streams`), as
-/// NCBI's arguments close their streams after `Run`.
 /// The tools' output streams of a run (`OpenFiles::keep_stream`) and how its other outputs ended
 /// (`EndNotes`), in one allocation of the run.
 #[derive(Default)]
@@ -547,8 +532,9 @@ struct RunStreams {
     list: Mutex<Vec<crate::report::ostream::ReportStream>>,
     /// `NOTED_FAILED` where a write of an output of the run that is none of `list` failed other
     /// than at a closed pipe (a file that a tool writes by its name, the caller's writer of a
-    /// library run's standard output), `NOTED_CLOSED` where a write of that caller's writer met a
-    /// pipe whose reader has closed it.
+    /// library run's standard output), `NOTED_CLOSED` where such a write met a pipe whose reader
+    /// has closed it (the caller's writer, a file that a tool writes by its name and that is a
+    /// named pipe, `blastdb_aliastool`'s standard output).
     noted: std::sync::atomic::AtomicU8,
 }
 
@@ -559,7 +545,9 @@ const NOTED_CLOSED: u8 = 2;
 
 /// The handle by which an output of a run that is none of its streams notes how its writes ended
 /// (`OpenFiles::end_notes`: the caller's writer of a library run's standard output,
-/// `ncbi_app::files::CallerOutput`), which the run's end reads (`OpenFiles::finish_streams`).
+/// `ncbi_app::files::CallerOutput`; a file that a tool writes by its name and the standard output
+/// of `blastdb_aliastool`, through `OpenFiles::note_write`), which the run's end reads
+/// (`OpenFiles::finish_streams`).
 #[derive(Clone)]
 pub(crate) struct EndNotes(Arc<RunStreams>);
 
@@ -580,6 +568,21 @@ impl EndNotes {
     }
 }
 
+/// The files that one run of a tool opens by name for writing (`ncbi_app::run_app`: the file of
+/// `-logfile` and the outputs, `-out FILE`), as the system opens them (line NP WW3a, D-WW3-9,
+/// 2026-11-23). On `Disk` the file system's: `-logfile` as `diag_target` opens it, an output made
+/// or emptied by `File::create`, as before. For a `Receiver`, each name as the command line of a
+/// user on Linux opens it in the run's working directory (`log_name`, `output_name`), in the run's
+/// table of files (`FileTable`, which a search's files share), where every name of one path is
+/// one file (`file_key`: `x`, `./x` and `sub/../x` are one), shared as the system shares a file
+/// that a process opens twice (`-out x -logfile x`): each opening writes at its own position, the
+/// output's opening empties the file, the log's appends to its end. A file goes to the receiver
+/// as it is written (`FileReceiver::open`) or whole when the run's files end, which they do when
+/// the run ends (`ncbi_app::run_app`, `RunFiles::end`).
+///
+/// The tools' output streams that the run opened (`keep_stream`: NCBI's `-out` and `cout`,
+/// `ncbi_app::files::tool_stream`) are ended after the run and its texts (`finish_streams`), as
+/// NCBI's arguments close their streams after `Run`.
 #[derive(Clone)]
 pub(crate) struct OpenFiles {
     table: Option<Arc<FileTable>>,
@@ -758,12 +761,15 @@ impl OpenFiles {
         EndNotes(self.streams.clone())
     }
 
-    /// `note_failed_write` where `result`, the outcome of making or writing such an output (a file
-    /// that NCBI's `ofstream` makes, whose failure it drops), is an error other than a closed pipe
-    /// (`report::ostream::ends_like_sigpipe`, exception 10); `result` is given back.
+    /// Notes where `result`, the outcome of making or writing such an output (a file that NCBI's
+    /// `ofstream` makes, or the run's standard output, whose failure it drops), is an error: a
+    /// closed pipe (`report::ostream::ends_like_sigpipe`, exception 10) as `note_closed_pipe`, any
+    /// other error as `note_failed_write`; `result` is given back.
     pub(crate) fn note_write<T>(&self, result: std::io::Result<T>) -> std::io::Result<T> {
         if let Err(error) = &result {
-            if !crate::report::ostream::ends_like_sigpipe(error) {
+            if crate::report::ostream::ends_like_sigpipe(error) {
+                self.end_notes().note_closed_pipe();
+            } else {
                 self.note_failed_write();
             }
         }

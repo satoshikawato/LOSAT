@@ -429,7 +429,7 @@ fn made(
 /// and where NCBI's then ends with exit status 0 (`K10d_seqid_file_out_nodir`), LOSAT ends with
 /// "BLAST failed to write output", exit status 6 (line RG's RGCUT-1, Owner 2026-12-04 Q-RGCUT=A:
 /// a failed run ends with an exit status other than 0; `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES`
-/// exception 10, version 1.47). Other cases end as NCBI's.
+/// exception 10, version 1.50). Other cases end as NCBI's.
 fn failed_write_end(program: &str, cwd: &Path, args: &[Vec<u8>], rc: i32) -> (i32, &'static [u8]) {
     let unmade = program == "blastdb_aliastool"
         && args.windows(2).any(|pair| {

@@ -1948,6 +1948,68 @@ fn posts_from_failed<T>(
     from_failed
 }
 
+/// LOSAT's refusals of the `-subject` records whose ids `-parse_deflines` read
+/// (`records_parsed`, by subject index, of `subjects`) in outfmt 0 to 4, and those of the records
+/// that NCBI's scope takes for one where it looks them up one by one
+/// (`db_subject::refuse_weak_batches`), each such format's (`FormatRefusal`): of each query batch
+/// (`batch_spans`, of the queries of `results`) whose prefetch is off (`shared::BatchPrefetch`, of
+/// the batch's Seq-aligns, `gapped` or not; a record's prefetch never fails,
+/// `ParsedSubject::of_record`), of the records with hits in that batch, against those of the
+/// run's earlier batches (the run's one call of `search` holds them all).
+fn refuse_parsed_records(
+    records_parsed: &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
+    subjects: &[FastaRecord],
+    results: &[super::stage_d_results::KappaResultHitList],
+    batch_spans: &[std::ops::Range<usize>],
+    gapped: bool,
+    outputs: &mut ReportOutputs<'_>,
+) -> Result<()> {
+    let believed: Vec<_> = subjects.iter().map(|record| record.believed()).collect();
+    let prefetch = crate::algorithm::common::database::BatchPrefetch::of(
+        super::database::prefetch_format(&outputs.formats),
+        results.len(),
+        0,
+        batch_spans,
+        |span| super::database::seq_aligns_of(&results[span], gapped),
+        |_| false,
+    );
+    for format in outputs.formats.iter_mut() {
+        let number = crate::blastinput::app::parse_formatting_string(format.outfmt)?.number;
+        if (0..=4).contains(&number) {
+            format
+                .refusal
+                .check(crate::report::db_subject::check_pairwise_records(
+                    records_parsed,
+                    false,
+                    "TBLASTN",
+                ))?;
+        }
+        if let Some(lookups) = crate::report::db_subject::RecordLookups::of(
+            format.report_format(),
+            super::tabular::tabular_spec(format.outfmt).as_ref(),
+            crate::blastinput::app::Program::Tblastn,
+        ) {
+            format
+                .refusal
+                .check(crate::report::db_subject::refuse_weak_batches(
+                    &believed,
+                    lookups,
+                    &crate::report::db_subject::RecordHits::default(),
+                    prefetch.report_batches().map(|(batch, one_by_one)| {
+                        (
+                            one_by_one,
+                            results[batch].iter().flat_map(
+                                super::stage_d_results::KappaResultHitList::aligned_subjects,
+                            ),
+                        )
+                    }),
+                    "TBLASTN",
+                ))?;
+        }
+    }
+    Ok(())
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:177-208
 /// The search's first request of the database's OIDs (`-db`'s `database`), in the first batch
 /// NCBI searches (not one of invalid queries only: `skipped`, each query's batch's): NCBI's lines
@@ -3243,21 +3305,16 @@ fn search(
         } else {
             Vec::new()
         };
-        // LOSAT's refusals of these records in outfmt 0 to 4, each such format's
-        // (`FormatRefusal`).
+        // LOSAT's refusals of these records (`refuse_parsed_records`).
         if !records_parsed.is_empty() {
-            for format in outputs.formats.iter_mut() {
-                let number = crate::blastinput::app::parse_formatting_string(format.outfmt)?.number;
-                if (0..=4).contains(&number) {
-                    format
-                        .refusal
-                        .check(crate::report::db_subject::check_pairwise_records(
-                            &records_parsed,
-                            false,
-                            "TBLASTN",
-                        ))?;
-                }
-            }
+            refuse_parsed_records(
+                &records_parsed,
+                subjects,
+                &results,
+                &batch_spans,
+                resolved.gapped,
+                outputs,
+            )?;
         }
         let (report_records, report_letters, shown) = match (&reported, database) {
             (Some(reported), Some(database)) => (

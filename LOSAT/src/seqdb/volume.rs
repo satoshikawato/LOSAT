@@ -312,8 +312,8 @@ impl Volume {
     /// sequence that starts at `start`: `start - lead()`, or 0 where the protein's residues start
     /// the file (`start` 0, no byte before them; NCBI's copying readers, `GetBioseq`,
     /// `GetSequenceAsString` and blastdbcheck's, read the residues only, so its letters are the
-    /// file's first bytes, the leading NUL included). The one owner of that byte; a search refuses
-    /// a protein at `start` 0 (`x_protein_read_range`).
+    /// file's first bytes, the leading NUL included). The one owner of that byte; a search's scan
+    /// refuses a protein at `start` 0 (`x_protein_read_range`).
     fn block_start(&self, start: u64) -> u64 {
         start.saturating_sub(self.lead())
     }
@@ -397,19 +397,23 @@ impl Volume {
     /// left extension reads the leading sentinel, `B[-1]`, where its band reaches the first
     /// residue). The copying readers' refusals hold (`x_protein_copy_range`). At `start` 0 the
     /// file has no byte before the residues for the leading sentinel that LOSAT's search block
-    /// holds, refused here in LOSAT's words alone: what NCBI BLAST+ 2.17.0 does there depends on
-    /// the search (in blastp, blastx and psiblast its read of the byte before the mapping ends by
-    /// `SIGSEGV` where the extension reaches it, and the search completes where none does; its
-    /// rpstblastn completes; probe of line RG item T8p).
+    /// holds: what NCBI BLAST+ 2.17.0 does there depends on the search (in blastp, blastx and
+    /// psiblast its read of the byte before the mapping ends by `SIGSEGV` where the extension
+    /// reaches it, and the search completes where none does; its rpstblastn completes; probe of
+    /// line RG item T8p). The blocks of a search's scan refuse it here in LOSAT's words alone
+    /// ([`FileStart::Refused`]); the one sequence read for the stages after the scan reads the
+    /// residues from the file's first byte, after the block's own NUL
+    /// ([`FileStart::OwnSentinel`]).
     fn x_protein_read_range(
         &self,
         file: &DbFile,
         start: u64,
         len: i32,
         named: u64,
+        file_start: FileStart,
     ) -> Result<(u64, u64), SeqDbError> {
-        let (_, read_end) = self.x_protein_copy_range(file, start, len)?;
-        let Some(lead_start) = start.checked_sub(1) else {
+        let range = self.x_protein_copy_range(file, start, len)?;
+        if start == 0 && file_start == FileStart::Refused {
             return Err(SeqDbError::Unsupported {
                 path: file.path().to_path_buf(),
                 message: format!(
@@ -417,8 +421,8 @@ impl Volume {
                      leading sentinel of LOSAT's search"
                 ),
             });
-        };
-        Ok((lead_start, read_end))
+        }
+        Ok(range)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1784-1804
@@ -790,6 +794,27 @@ impl Volume {
             first_oid,
             BlockBuffer::New,
             false,
+            FileStart::Refused,
+        )
+    }
+
+    /// [`Self::read_protein_search_block`] of the one protein `oid` for the stages after a
+    /// search's scan: a protein whose residues start the sequence file is read after the block's
+    /// own NUL ([`FileStart::OwnSentinel`]).
+    pub fn read_protein_search_sequence(
+        &self,
+        oid: u32,
+        first_ordinal: u32,
+        first_oid: u32,
+    ) -> Result<SequenceBlock, SeqDbError> {
+        self.read_protein_search_block_in(
+            oid,
+            oid.saturating_add(1),
+            first_ordinal,
+            first_oid,
+            BlockBuffer::New,
+            false,
+            FileStart::OwnSentinel,
         )
     }
 
@@ -812,6 +837,7 @@ impl Volume {
             first_oid,
             BlockBuffer::New,
             stop_at_negative,
+            FileStart::Refused,
         )
     }
 
@@ -867,6 +893,7 @@ impl Volume {
             first_oid,
             BlockBuffer::Given(kept),
             false,
+            FileStart::Refused,
         )
     }
 
@@ -886,6 +913,7 @@ impl Volume {
             first_oid,
             BlockBuffer::Given(kept),
             stop_at_negative,
+            FileStart::Refused,
         )
     }
 
@@ -897,6 +925,7 @@ impl Volume {
         first_oid: u32,
         buffer: BlockBuffer<'_>,
         stop_at_negative: bool,
+        file_start: FileStart,
     ) -> std::result::Result<SequenceBlock, SeqDbError> {
         assert!(
             self.index.seqtype == SeqType::Protein,
@@ -943,8 +972,8 @@ impl Volume {
         // only computes pointer arithmetic without dereferencing `.psq`; negative lengths end
         // iteration in multithreaded DB-split mode (`seqdbimpl.cpp:699-707`), length 0 is skipped
         // in both single-thread and multithreaded modes, and a positive length is refused where
-        // the file has no bytes (NCBI crashes) or no byte before it (`start == 0`: no leading
-        // sentinel) (`x_protein_read_range`).
+        // the file has no bytes (NCBI crashes) or, in a search's scan, no byte before it
+        // (`start == 0`: no leading sentinel) (`x_protein_read_range`).
         let count = seq_offsets.len() - 1;
         let mut data = vec![0u8];
         let mut packed_offsets = Vec::with_capacity(seq_offsets.len());
@@ -971,18 +1000,27 @@ impl Volume {
                 packed_offsets.push(data.len() as u32);
                 prev_skipped = true;
             } else {
-                let (lead_start, read_end) = self.x_protein_read_range(
+                let (read_start, read_end) = self.x_protein_read_range(
                     file,
                     u64::from(start),
                     len_i32,
                     u64::from(first_oid) + i as u64,
+                    file_start,
                 )?;
-                let raw = file.read_range(lead_start, read_end)?;
-                if i == 0 || prev_skipped {
-                    let last = data.len() - 1;
-                    data[last] = raw[0];
-                }
-                data.extend_from_slice(&raw[1..]);
+                let raw = file.read_range(read_start, read_end)?;
+                // Where the residues start the file (`FileStart::OwnSentinel`), the block's last
+                // byte (a NUL: the block's first, or the one of a skipped sequence, as a start of
+                // 0 after the first sequence follows offsets that go down) stays before them.
+                let residues = if start == 0 {
+                    &raw[..]
+                } else {
+                    if i == 0 || prev_skipped {
+                        let last = data.len() - 1;
+                        data[last] = raw[0];
+                    }
+                    &raw[1..]
+                };
+                data.extend_from_slice(residues);
                 packed_offsets.push(data.len() as u32);
                 prev_skipped = false;
             }
@@ -2631,6 +2669,19 @@ enum BlockBuffer<'a> {
     /// EXPERIMENT (LOSAT_X_BPDBKEEP, LOSAT_X_BNMAPPED): the worker's buffer
     /// (`File::x_read_range_into`).
     Given(&'a mut Vec<u8>),
+}
+
+/// What a protein search block does with a protein whose residues start its sequence file
+/// (`start` 0: no byte before them for the block's leading sentinel; `Volume::x_protein_read_range`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FileStart {
+    /// Refused: the blocks of a search's scan, whose left gapped extensions NCBI runs on the
+    /// residues in place.
+    Refused,
+    /// Read after the block's own NUL: the one sequence read for the stages after the scan
+    /// (`SeqDb::read_protein_search_sequence`), which reach such a protein where the scan does
+    /// not read it (rpstblastn's reports of a profile; its scan reads the profiles' scores).
+    OwnSentinel,
 }
 
 /// A contiguous range of sequences of one volume, held in memory.

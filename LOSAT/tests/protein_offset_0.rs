@@ -3,8 +3,10 @@
 //! it as the first residue (NCBIstdaa 0, a gap) before the residues as built: `-entry` and
 //! `-range` print `-` for it, `-outfmt %s` the byte 255, `%l` one residue more and `%h` the hash
 //! of those letters. The other protein reads as built. The expected texts are NCBI's (3 identical
-//! runs each, versions 4 and 5). The searches refuse such a database in LOSAT's words, naming
-//! the program the user ran (`rpstblastn` here, whose search NCBI completes).
+//! runs each, versions 4 and 5). `rpstblastn`, whose search reads the profiles' scores and its
+//! reports the profile's letters, gives NCBI's output on such a database (line RG item T8r); the
+//! searches whose extensions read the protein in place refuse it in LOSAT's words, naming the
+//! program the user ran, also where NCBI's extensions do not reach its first residue.
 
 #![cfg(target_os = "linux")]
 
@@ -143,7 +145,7 @@ fn offset_0_rps_db(dir: &Path) {
 }
 
 #[test]
-fn rpstblastn_refuses_a_profile_at_offset_0_in_its_own_name() {
+fn rpstblastn_searches_a_profile_at_offset_0_as_ncbi_does() {
     let dir = scratch("rps");
     offset_0_rps_db(&dir);
     let query = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fasta/rps/ps15n.fna");
@@ -161,14 +163,41 @@ fn rpstblastn_refuses_a_profile_at_offset_0_in_its_own_name() {
             "6",
         ],
     );
-    let want = format!(
-        "Error: {}/rps_cdd.psq: unsupported database: sequence 0: start offset 0 leaves no byte \
-         before the sequence for the leading sentinel of LOSAT's search; this database is not \
-         supported by LOSAT's RPSTBLASTN\n",
-        dir.display()
+    // NCBI BLAST+ 2.17.0's line (3 identical runs): the hit is the profile at offset 0 (OID 0,
+    // 191 letters with the leading NUL).
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(
+        text(&out.stdout),
+        "lower\tCDD:177038\t11.170\t188\t166\t1\t1\t564\t2\t188\t8.78e-108\t295\n"
     );
-    assert_eq!(text(&out.stderr), want);
-    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
-    assert!(out.stdout.is_empty(), "{}", text(&out.stdout));
+    assert!(out.stderr.is_empty(), "{}", text(&out.stderr));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// blastp and psiblast of `P1` refuse the database of `offset_0_db` (versions 4 and 5). NCBI
+/// BLAST+ 2.17.0 completes there, as no left extension reaches the first residue of the protein at
+/// offset 0, and crashes where one does (`P0`); which rows LOSAT gives NCBI's output in is the
+/// Owner's question Q-T8R-SENTINEL (line RG item T8r).
+#[test]
+fn blastp_and_psiblast_refuse_a_protein_at_offset_0_in_their_own_names() {
+    for version in ["4", "5"] {
+        let dir = scratch(&format!("q1-{version}"));
+        offset_0_db(&dir, version);
+        std::fs::write(dir.join("q1.faa"), format!(">q1\n{P1}\n")).unwrap();
+        for (program, name) in [("blastp", "BLASTP"), ("psiblast", "PSIBLAST")] {
+            let args = [program, "-db", "db/db", "-query", "q1.faa", "-outfmt", "6"];
+            let out = losat(&dir, &args);
+            let want = format!(
+                "Error: {}/db/db.psq: unsupported database: sequence 0: start offset 0 leaves no \
+                 byte before the sequence for the leading sentinel of LOSAT's search; this \
+                 database is not supported by LOSAT's {name}\n",
+                dir.display()
+            );
+            let case = format!("v{version} {args:?}");
+            assert_eq!(text(&out.stderr), want, "{case}");
+            assert_eq!(out.status.code(), Some(1), "{case}");
+            assert!(out.stdout.is_empty(), "{case}: {}", text(&out.stdout));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

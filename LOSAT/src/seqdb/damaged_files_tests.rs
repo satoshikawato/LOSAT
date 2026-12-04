@@ -1660,11 +1660,13 @@ fn open_in_dir(dir: &Path, stem: &str, seqtype: SeqType) -> SeqDb {
 /// segmasker) reads that byte, the sentinel NUL, as a first residue (NCBIstdaa 0, a gap) and the
 /// residues as built after it (NCBI BLAST+ 2.17.0: `blastdbcmd -entry` prints `-MKTAY...`,
 /// blastdbcheck passes, 3 runs each). Its blastp, blastx and psiblast read the byte before it,
-/// outside the mapping, where the left extension reaches the first residue (`SIGSEGV`); LOSAT's
-/// searches refuse the protein, which leaves no byte for the leading sentinel of their block, in
-/// LOSAT's words alone. Versions 4 and 5, with the arrays held and read.
+/// outside the mapping, where the left extension reaches the first residue (`SIGSEGV`); the
+/// blocks of LOSAT's search scans refuse the protein, which leaves no byte for the leading
+/// sentinel of their block, in LOSAT's words alone, and the one sequence read for the stages
+/// after the scan (rpstblastn's reports) holds its own NUL before it (line RG item T8r). Versions
+/// 4 and 5, with the arrays held and read.
 #[test]
-fn a_protein_at_offset_0_reads_from_the_first_byte_and_the_searches_refuse_it() {
+fn a_protein_at_offset_0_reads_from_the_first_byte_and_the_search_scans_refuse_it() {
     use super::volume::Volume;
     use super::XDbIdxRead;
     for stem in ["prot_v4", "prot_v5"] {
@@ -1703,17 +1705,17 @@ fn a_protein_at_offset_0_reads_from_the_first_byte_and_the_searches_refuse_it() 
             "/{stem}.psq: unsupported database: sequence 0: start offset 0 leaves no byte before \
              the sequence for the leading sentinel of LOSAT's search"
         );
-        for search in [
-            db.read_protein_search_block(range),
-            db.read_protein_search_sequence(0),
-        ] {
-            let error = search.unwrap_err();
-            assert!(
-                matches!(error, SeqDbError::Unsupported { .. })
-                    && error.to_string().ends_with(&refusal),
-                "{stem}: {error}"
-            );
-        }
+        let error = db.read_protein_search_block(range).unwrap_err();
+        assert!(
+            matches!(error, SeqDbError::Unsupported { .. })
+                && error.to_string().ends_with(&refusal),
+            "{stem}: {error}"
+        );
+        let mut with_sentinels = vec![0u8];
+        with_sentinels.extend(&first);
+        with_sentinels.push(0);
+        let one = db.read_protein_search_sequence(0).unwrap();
+        assert_eq!(one.protein_with_sentinels(0), with_sentinels, "{stem}");
         for mode in [XDbIdxRead::Off, XDbIdxRead::On] {
             let volume = Volume::open_as(&dir.join(stem), SeqType::Protein, mode).unwrap();
             let block = volume.read_block(0, count, 0, 0).unwrap();
@@ -1723,6 +1725,12 @@ fn a_protein_at_offset_0_reads_from_the_first_byte_and_the_searches_refuse_it() 
                     volume.read_protein_search_block(0, count, 0, 0),
                     Err(SeqDbError::Unsupported { .. })
                 ),
+                "{stem} {mode:?}"
+            );
+            let one = volume.read_protein_search_sequence(0, 0, 0).unwrap();
+            assert_eq!(
+                one.protein_with_sentinels(0),
+                with_sentinels,
                 "{stem} {mode:?}"
             );
         }

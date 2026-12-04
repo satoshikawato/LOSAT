@@ -4109,13 +4109,13 @@ impl SeqDb {
         })
     }
 
-    /// Reads the one protein sequence `ordinal` for a search, skipping byte reads when its NCBI
-    /// 32-bit length is not positive (`Volume::read_protein_search_block`).
+    /// Reads the one protein sequence `ordinal` for the stages of a search after its scan,
+    /// skipping byte reads when its NCBI 32-bit length is not positive
+    /// (`Volume::read_protein_search_sequence`).
     pub fn read_protein_search_sequence(&self, ordinal: u32) -> Result<SequenceBlock, SeqDbError> {
         let at = self.find_volume(ordinal)?;
-        self.volumes[at.volume].read_protein_search_block(
+        self.volumes[at.volume].read_protein_search_sequence(
             at.vol_oid,
-            at.vol_oid + 1,
             at.id,
             self.location_oid(&at),
         )

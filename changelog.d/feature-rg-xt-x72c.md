@@ -9,3 +9,9 @@
   run, a later batch's hit on an earlier batch's query is written as NCBI writes it, and
   `psiblast` and `deltablast` `-outfmt 13` to `16` of a FASTA query that the database holds now
   write that database sequence for the dropped query.
+  With `-parse_deflines`, a query whose id differs from a database sequence's id in letter case
+  alone is written as NCBI's caught `Hit` (the sequence's id and length) in a run of one query
+  batch, and refused in a run of several; a reported database sequence whose id a query of the
+  batch that makes the report holds is refused; `deltablast -show_domain_hits` refuses a
+  main-database sequence whose id the domain database also holds. A sequence with the id of a
+  later batch's query stays refused in `-outfmt 5`.

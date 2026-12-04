@@ -6569,8 +6569,9 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   translation), rows `db.x7.*` and `db.x72c.*`. Outfmt 5 keeps NCBI's scope for the whole run, so a later batch's hit on
   an earlier batch's query shows that query (BLASTN's batches read one by one keep the earlier records whose ids the
   database may hold, decision XT-X7-2c-3, rows `db.ldo.bn.query2.5` and `db.ldo.bn.query2plain.5`); a sequence with the
-  id of a later batch's query stays refused (NCBI stops with an exception from `CSeqVector_CI`, row
-  `db.pd.q1c.bp.clash.before.b1.5`). psiblast's and deltablast's XML2 and JSON reports (13 to 16) of a FASTA query
+  id of a later batch's query stays refused (in BLASTP NCBI stops with an exception from `CSeqVector_CI`, row
+  `db.pd.q1c.bp.clash.before.b1.5`; in BLASTN and TBLASTX it writes a report, rows `db.pd.q1c.bn.clash.before.b1.5` and
+  `db.pd.q1c.tx.clash.before.b1.5`, and in RPSBLAST it writes the profile's record, item X7-2f). psiblast's and deltablast's XML2 and JSON reports (13 to 16) of a FASTA query
   against a database, which NCBI makes after it drops the query from its scope, write the database sequence that holds
   the query's Seq-id as the query: its Seq-id, generated title and letters at the query's positions, and the Hits written
   after the drop show that sequence (decisions XT-X7-2c-4 and XT-X7-2c-5, rows `db.ps15b4.r.nzp.self.15` and `.16`,
@@ -6578,7 +6579,12 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   Those reports refuse a sequence whose id another sequence of the database holds too (or holds in another letter case),
   a sequence without a parsed header or without a definition line that holds the id, one whose title NCBI makes from the
   taxonomy database's name of its source or cannot generate, one with a letter outside NCBIstdaa, and a call that writes
-  XML2 or JSON together with another format where it finds a query for a reported database sequence. The refusal stays in BLASTX, TBLASTN and RPSTBLASTN (line RG-XT item X7-4),
+  XML2 or JSON together with another format where it finds a query for a reported database sequence. With
+  `-parse_deflines`, a query whose id differs from a database sequence's id in letter case alone is written as NCBI's
+  caught Hit (the sequence's id and length) when the run searches one query batch (rows `db.x72c.ps.qc_case.f13` to `f16`),
+  and refused when it searches several (item X7-2g); a database sequence whose id a query of the batch that makes the
+  report holds is refused too (item X7-2g); and deltablast's `-show_domain_hits` refuses a main-database sequence whose id
+  the domain database also holds, where NCBI shows the domain database's sequence (line DBID item dlz). The refusal stays in BLASTX, TBLASTN and RPSTBLASTN (line RG-XT item X7-4),
   in the pairwise and query-anchored reports (outfmt 0 to 4, item X7-3), with psiblast's `-phi_pattern`, with an
   `-in_pssm` whose PSSM query has iupacaa letters in lower case (version 1.153), and in psiblast's and deltablast's next
   PSSM, or the one they save, where the found query's letters differ over an HSP (item X7-2d, row

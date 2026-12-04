@@ -351,3 +351,145 @@ fn the_hit_of_a_found_query_has_the_query_bioseqs_names_and_length() {
     let (names, length) = cache.hit(None, 1, "BLASTP").unwrap();
     assert_eq!((&names.title[..], length), (&b"db title"[..], 200));
 }
+
+// The `Hit` of a query that NCBI's scope finds by its own `-parse_deflines` id or weakly (line RG
+// item X7-2c): the query record's id, title and length where the scope finds the query for the
+// sequence by the Seq-align id itself (`gb|AAQ00001.1|`: a best id that is no local one, so the
+// `HitDescr` has an accession) or where NCBI's exact weak rule takes it (the unversioned
+// `gb|AAQ00002|` of the database for the query `gb|AAQ00002.1|`: the frozen NCBI 2.17.0 row
+// `db.x72c.ps.weak_unver.p1d.f5` shows the query's id, title and length with the accession
+// without the version); the sequence that no query is found for, a query of another call and a
+// report made after NCBI dropped the queries show the sequence's own.
+#[test]
+fn the_hit_of_a_query_found_by_its_own_or_a_weak_id_has_the_query_bioseqs_names() {
+    use crate::report::db_subject::{HitLoads, LoadsBefore};
+    use crate::report::query_bioseq::{FoundShown, QueryRecordRef};
+    let believed = |text: &str| {
+        crate::blastinput::fasta_reader::believed::BelievedIds::new(
+            crate::seqid::parse::parse_ids(text.as_bytes(), 0, &mut |_| {})
+                .unwrap()
+                .into_iter()
+                .flatten()
+                .collect(),
+            crate::report::archive::bioseq::SeqLocStrand::Unknown,
+        )
+    };
+    let subject_of = |text: &str| {
+        Some(Arc::new(
+            ParsedSubject::new(crate::seqid::DeflineSet {
+                deflines: vec![crate::seqid::BlastDefline {
+                    title: Some(b"db title".to_vec()),
+                    ids: believed(text).ids,
+                    ..Default::default()
+                }],
+                utf8: false,
+            })
+            .unwrap(),
+        ))
+    };
+    // The database's sequences: 0 `gb|AAQ00001.1|`, 1 `gb|AAQ00002|`, 2 `gb|AAQ00003.1|`.
+    let parsed = vec![
+        subject_of("gb|AAQ00001.1|"),
+        subject_of("gb|AAQ00002|"),
+        subject_of("gb|AAQ00003.1|"),
+    ];
+    let loads = HitLoads::of(
+        LoadsBefore::none(),
+        None,
+        [(true, vec![Some(0), Some(1), Some(2)])],
+        |rank: usize| parsed[rank].as_deref(),
+        |_, _| 0,
+    );
+    let queries = [
+        (believed("gb|AAQ00001.1|"), &b"query one"[..], 148),
+        (believed("gb|AAQ00002.1|"), &b"query two"[..], 150),
+    ];
+    let record = |h: usize| {
+        queries
+            .get(h)
+            .map(|(believed, title, length)| QueryRecordRef {
+                believed: Some(believed),
+                local_id: "",
+                title,
+                length: *length,
+                letters: b"HMF",
+            })
+    };
+    let mut seen = FoundShown::default();
+    for (ordinal, text) in [(3u32, "gb|AAQ00001.1|"), (7, "gb|AAQ00002|")] {
+        let reported = believed(text).ids.into_iter().next().unwrap();
+        let keys = crate::seqid::relation::ReportedKeys::of(&reported, None);
+        // The one query of each call (0 and 1) reports its sequence: query 0 sequence 3, query 1
+        // sequence 7.
+        let query = usize::from(ordinal == 7);
+        seen.note(
+            query,
+            ordinal,
+            (&keys, &reported),
+            0..usize::MAX,
+            0..usize::MAX,
+            record,
+            true,
+        )
+        .unwrap();
+    }
+    let titles: Vec<Arc<[u8]>> = vec![Arc::from(&b"db title"[..]); 3];
+    let subjects = XmlSubjects::Database {
+        ordinals: &[3, 7, 9],
+        oids: crate::seqdb::OidMap::unrestricted(),
+        titles: XmlTitles::Shared(&titles),
+        taxids: &[],
+        taxonomy: &[],
+        length: &|_| 200,
+        parsed: &parsed,
+        parsed_taxonomy: &[],
+        loads: &loads,
+        found: FoundHits {
+            queries: seen.numbered_from(0),
+            protein: true,
+        },
+    };
+    let mut cache = SubjectNameCache::new(&subjects);
+    // Found by the Seq-align id itself: the query's id, accession without the version, title and
+    // length.
+    let (names, length) = cache.hit(Some(0), 0, "BLASTP").unwrap();
+    assert_eq!(
+        (
+            &names.id[..],
+            &names.accession[..],
+            &names.title[..],
+            length
+        ),
+        (
+            &b"gb|AAQ00001.1|"[..],
+            &b"AAQ00001"[..],
+            &b"query one"[..],
+            148
+        )
+    );
+    assert_eq!(names.descriptions.len(), 1);
+    assert_eq!(&names.descriptions[0].id[..], b"gb|AAQ00001.1|");
+    assert_eq!(&names.descriptions[0].accession[..], b"AAQ00001");
+    assert_eq!(
+        names.descriptions[0].title.as_deref(),
+        Some(&b"query one"[..])
+    );
+    // Found weakly (the exact rule of the pair holds): the query's, not the database's.
+    let (names, length) = cache.hit(Some(1), 1, "BLASTP").unwrap();
+    assert_eq!(
+        (&names.id[..], &names.title[..], length),
+        (&b"gb|AAQ00002.1|"[..], &b"query two"[..], 150)
+    );
+    // A call's other query, and a sequence that no scope finds a query for, show the sequence's
+    // own; so does a report made after the queries were dropped.
+    for (query, s_idx) in [(Some(1), 0), (Some(0), 1), (Some(0), 2), (Some(2), 0)] {
+        let (names, length) = cache.hit(query, s_idx, "BLASTP").unwrap();
+        assert_eq!(
+            (&names.title[..], length),
+            (&b"db title"[..], 200),
+            "{query:?} {s_idx}"
+        );
+    }
+    let (names, length) = cache.hit(None, 0, "BLASTP").unwrap();
+    assert_eq!((&names.title[..], length), (&b"db title"[..], 200));
+}

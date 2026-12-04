@@ -2765,3 +2765,589 @@ fn earlier_queries_of_text_ids_find_own_weak_and_several() {
         Some(Found::Several { weak: false })
     );
 }
+
+/// Opens the protein database `name` of `tests/db_search`.
+fn open_protein_db(name: &str) -> crate::seqdb::SeqDb {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/db_search")
+        .join(name);
+    crate::seqdb::SeqDb::open(path.to_str().unwrap(), crate::seqdb::SeqType::Protein).unwrap()
+}
+
+/// `EarlierQueries::found` (line RG item X7-2c, decision XT-X7-2c-3; BLASTN's streamed outfmt 5
+/// reads a later batch's reported sequence by it): the record kept whose local id is the Seq-align
+/// id of the reported sequence, in any letter case (NCBI's scope compares local string ids without
+/// case), with its input length; a record not kept (here `Query_2` and `Query_3`, ids that the
+/// database `of1/bnqid` does not hold), an id of another type and an id of no record are not
+/// found. The numbering is the run's input records across two batches that kept records.
+#[test]
+fn earlier_queries_find_a_kept_record_by_its_local_id_in_any_letter_case() {
+    let bnqid = open_test_dbs(&["of1/bnqid"]);
+    let lookup = EarlierQueries::database_lookup(&bnqid);
+    let record = |local_id: &str, length: usize| {
+        (
+            crate::record::FastaRecord::new(local_id, local_id.as_bytes(), b"ACGT"),
+            length,
+        )
+    };
+    let mut earlier = EarlierQueries::default();
+    // Batch 1 (the run's records 0 and 1): the generated id `Query_1` is held, `Query_2` is not.
+    let (first, second) = (record("Query_1", 11), record("Query_2", 12));
+    earlier.keep_batch(0, &[first.0, second.0], &[first.1, second.1], &lookup);
+    // Batch 2 (records 2 and 3): `Query_3` is not held; a record whose id is no generated one is
+    // kept as any id.
+    let (third, fourth) = (record("Query_3", 13), record("other_rec", 14));
+    earlier.keep_batch(2, &[third.0, fourth.0], &[third.1, fourth.1], &lookup);
+    assert_eq!(earlier.len(), 2);
+    assert!(earlier.record(0).is_some() && earlier.record(3).is_some());
+    assert!(earlier.record(1).is_none() && earlier.record(2).is_none());
+    let found = |text: &str| {
+        earlier
+            .found(&subject(text))
+            .map(|(record, length)| (record.local_id.clone(), length))
+    };
+    for text in ["lcl|Query_1", "lcl|QUERY_1", "lcl|query_1", "lcl|qUeRy_1"] {
+        assert_eq!(found(text), Some(("Query_1".to_owned(), 11)), "{text}");
+    }
+    for text in ["lcl|other_rec", "lcl|OTHER_REC"] {
+        assert_eq!(found(text), Some(("other_rec".to_owned(), 14)), "{text}");
+    }
+    // Not kept, no record, not a local id.
+    for text in [
+        "lcl|Query_2",
+        "lcl|QUERY_3",
+        "lcl|Query_4",
+        "lcl|Query_01",
+        "gb|AAQ00001.1|",
+        "gnl|db|Query_1",
+    ] {
+        assert_eq!(found(text), None, "{text}");
+    }
+    // A local number id is no string id.
+    assert_eq!(found("lcl|1"), None);
+}
+
+/// `SpanHolders::read` (the holders of a span, read on across batches by the calls of outfmt 5's
+/// scope of a run): a holder found by a weak key (`gb|AAQ00001|` for `gb|AAQ00001.1|`); a query
+/// that a call has not read is not found; a later batch's holder with an id that an earlier one
+/// holds makes the find `Several`, which was a single holder before.
+#[test]
+fn span_holders_read_weak_holders_and_a_several_that_a_later_batch_adds() {
+    use crate::seqid::relation::Found;
+    let queries = [
+        (believed("gb|AAQ00001.1|"), &b"one"[..], 10),
+        (believed("gb|AAQ00002.1|"), &b"two"[..], 12),
+        (believed("gb|AAQ00001.1|"), &b"three"[..], 14),
+    ];
+    let upto = |end: usize| {
+        let all = records(&queries);
+        move |h: usize| all(h).filter(|_| h < end)
+    };
+    let weak = |text: &str| crate::seqid::relation::ReportedKeys::of(&id(text), None);
+    let mut holders = SpanHolders::from(0);
+    // The first batch (query 0): its own id and the weak form of it; the second query not yet.
+    let read = holders.read(0..usize::MAX, &upto(1));
+    assert_eq!(read.next, 1);
+    assert_eq!(
+        read.index.found(&keys("gb|AAQ00001.1|")),
+        Some(Found::Query {
+            item: 0,
+            weak: false
+        })
+    );
+    assert_eq!(
+        read.index.found(&weak("gb|AAQ00001|")),
+        Some(Found::Query {
+            item: 0,
+            weak: true
+        })
+    );
+    assert_eq!(read.index.found(&keys("gb|AAQ00002.1|")), None);
+    // The second batch's call reads on from the second query, the first is not read again.
+    let read = holders.read(0..usize::MAX, &upto(2));
+    assert_eq!(read.next, 2);
+    assert_eq!(
+        read.index.found(&keys("gb|AAQ00002.1|")),
+        Some(Found::Query {
+            item: 1,
+            weak: false
+        })
+    );
+    assert_eq!(
+        read.index.found(&keys("gb|AAQ00001.1|")),
+        Some(Found::Query {
+            item: 0,
+            weak: false
+        })
+    );
+    // A third batch adds a second holder of the first id: Several, own and weak.
+    let read = holders.read(0..usize::MAX, &upto(3));
+    assert_eq!(read.next, 3);
+    assert_eq!(
+        read.index.found(&keys("gb|AAQ00001.1|")),
+        Some(Found::Several { weak: false })
+    );
+    assert!(matches!(
+        read.index.found(&weak("gb|AAQ00001|")),
+        Some(Found::Several { .. })
+    ));
+    assert_eq!(
+        read.index.found(&keys("gb|AAQ00002.1|")),
+        Some(Found::Query {
+            item: 1,
+            weak: false
+        })
+    );
+    // A span that starts at a later query reads from there: the first two are no holders.
+    let mut later = SpanHolders::from(2);
+    let read = later.read(2..usize::MAX, &upto(3));
+    assert_eq!(read.next, 3);
+    assert_eq!(
+        read.index.found(&keys("gb|AAQ00001.1|")),
+        Some(Found::Query {
+            item: 2,
+            weak: false
+        })
+    );
+    assert_eq!(read.index.found(&keys("gb|AAQ00002.1|")), None);
+}
+
+/// A dropped query whose id the database holds with another version state alone
+/// (`found_dropped_query`, line RG item X7-2c): the loader resolves the unversioned
+/// `ref|NP_100001|` to the versioned record `ref|NP_100001.1|` of `multidb/pP`, which is then its
+/// find, as for the exact id; another version is no find. (A query of the scope's batch is found
+/// weakly before the database, `a_dropped_query_is_found_in_the_first_database_that_holds_its_id_alone`.)
+#[test]
+fn a_dropped_query_is_found_in_the_database_by_a_weak_id() {
+    let db = open_protein_db("multidb/pP");
+    let lookup = db.seqid_lookup().ok();
+    let found = |text: &str, batches: usize| {
+        let databases = [ScopeDatabase {
+            sequence: DATABASE_SEQUENCE,
+            lookup: lookup.as_ref(),
+            indexed: None,
+        }];
+        found_dropped_query(&id(text), None, &databases, batches, "PSIBLAST")
+            .map_err(|error| error.to_string())
+    };
+    assert_eq!(found("ref|NP_100001.1|", 1), Ok(Some((0, 1))));
+    for batches in [1, 3] {
+        assert_eq!(found("ref|NP_100001|", batches), Ok(Some((0, 1))));
+        assert_eq!(found("ref|NP_100001.2|", batches), Ok(None));
+    }
+}
+
+/// A dropped query whose id a database sequence holds in another letter case alone
+/// (`found_dropped_query` with `batches`, line RG item X7-2c, round fixF12): with one searched
+/// batch the query is not found (`Ok(None)`: the report shows it by its Seq-loc id, the catch's
+/// `Hit`, `DroppedReport::hit`); with several NCBI's scope takes the two ids for one, shows that
+/// sequence for the query, and LOSAT refuses it. `tests/db_search/ids/pshare_v5` holds `lcl|abc`
+/// (OID 4) and `lcl|ABC` (OID 5); the same with `multidb/pU` (no accession table) in a list
+/// asks the files with the table (`ScopeDatabase::indexed`).
+#[test]
+fn a_dropped_query_that_a_case_variant_holds_is_refused_in_a_run_of_several_batches() {
+    let refusal_words = ["in another letter case", "query batches"];
+    let shared = open_protein_db("ids/pshare_v5");
+    let lookup = shared.seqid_lookup().unwrap();
+    let found = |text: &str, batches: usize| {
+        let databases = [ScopeDatabase {
+            sequence: DATABASE_SEQUENCE,
+            lookup: Some(&lookup),
+            indexed: None,
+        }];
+        found_dropped_query(&id(text), None, &databases, batches, "PSIBLAST")
+            .map_err(|error| error.to_string())
+    };
+    // `lcl|Abc`: held as `lcl|abc` and `lcl|ABC`, neither exactly.
+    assert_eq!(found("lcl|Abc", 1), Ok(None));
+    for batches in [2, 5] {
+        let refusal = found("lcl|Abc", batches).unwrap_err();
+        assert!(
+            refusal.starts_with("the query lcl|Abc has the Seq-id of the database sequence ")
+                && refusal_words.iter().all(|words| refusal.contains(words))
+                && refusal.contains(&format!("in a run of {batches} query batches")),
+            "{refusal}"
+        );
+        // An id that no sequence holds in any case is not found in either run.
+        assert_eq!(found("lcl|zzz", batches), Ok(None));
+    }
+    // The same through the files with the accession table of a list where NCBI's lookup throws
+    // (`pU` has no accession table): the case variant is found there, and an id that the files
+    // with the table hold exactly is refused whatever the number of batches.
+    let mixed = open_protein_db_list(&["ids/pshare_v5", "multidb/pU"]);
+    let lookup = mixed.seqid_lookup().ok();
+    let indexed = mixed
+        .seqid_lookup()
+        .ok()
+        .map(crate::seqdb::lookup::SeqidLookup::in_indexed_files);
+    let in_list = |text: &str, batches: usize| {
+        let databases = [ScopeDatabase {
+            sequence: DATABASE_SEQUENCE,
+            lookup: lookup.as_ref(),
+            indexed: indexed.as_ref(),
+        }];
+        found_dropped_query(&id(text), None, &databases, batches, "PSIBLAST")
+            .map_err(|error| error.to_string())
+    };
+    assert_eq!(in_list("lcl|Abc", 1), Ok(None));
+    let refusal = in_list("lcl|Abc", 2).unwrap_err();
+    assert!(
+        refusal_words.iter().all(|words| refusal.contains(words)),
+        "{refusal}"
+    );
+    assert_eq!(in_list("lcl|zzz", 2), Ok(None));
+    let exact = in_list("lcl|abc", 1).unwrap_err();
+    assert!(
+        exact.contains("lookup of the id fails on a database without the accession table"),
+        "{exact}"
+    );
+}
+
+/// Opens the protein databases `names` of `tests/db_search` as one list.
+fn open_protein_db_list(names: &[&str]) -> crate::seqdb::SeqDb {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search");
+    let list: Vec<String> = names
+        .iter()
+        .map(|name| dir.join(name).to_str().unwrap().to_owned())
+        .collect();
+    crate::seqdb::SeqDb::open(&list.join(" "), crate::seqdb::SeqType::Protein).unwrap()
+}
+
+/// `ScopeDatabase::may_hold` (line RG item X7-2c, round fixF12: deltablast's `-show_domain_hits`
+/// asks the domain database for the Seq-align id of each reported sequence): an id that a
+/// sequence holds exactly (`lcl|abc` of `ids/pshare_v5`), one that differs in letter case from
+/// the id of a sequence (`lcl|Abc`, `gb|fff00032.1|`), one that no sequence holds; a lookup that
+/// throws for the lack of the accession table answers from its files with the table
+/// (`indexed`), and may hold where there is none, as where the lookup fails or the lookup files
+/// do not open.
+#[test]
+fn a_scope_database_may_hold_an_id_exactly_or_in_another_letter_case() {
+    let shared = open_protein_db("ids/pshare_v5");
+    let lookup = shared.seqid_lookup().unwrap();
+    let database = ScopeDatabase {
+        sequence: DATABASE_SEQUENCE,
+        lookup: Some(&lookup),
+        indexed: None,
+    };
+    for text in ["lcl|abc", "lcl|ABC", "lcl|Abc", "lcl|555", "gb|FFF00032.1|"] {
+        assert!(database.may_hold(&id(text)), "{text}");
+    }
+    for text in ["lcl|zzz", "lcl|5555", "gb|FFF00099.1|"] {
+        assert!(!database.may_hold(&id(text)), "{text}");
+    }
+    // A list whose lookup throws (`pU` has no accession table): `pP`'s files answer.
+    let mixed = open_protein_db_list(&["multidb/pP", "multidb/pU"]);
+    let lookup = mixed.seqid_lookup().unwrap();
+    assert!(lookup.seqid_to_oid(&id("ref|NP_100001.1|")).is_err());
+    let indexed = mixed
+        .seqid_lookup()
+        .ok()
+        .map(crate::seqdb::lookup::SeqidLookup::in_indexed_files);
+    let database = ScopeDatabase {
+        sequence: DATABASE_SEQUENCE,
+        lookup: Some(&lookup),
+        indexed: indexed.as_ref(),
+    };
+    assert!(database.may_hold(&id("ref|NP_100001.1|")));
+    assert!(database.may_hold(&id("ref|np_100001.1|")));
+    assert!(!database.may_hold(&id("ref|NP_999999.1|")));
+    // No files with the table: nothing is known, so it may hold. The same for lookup files that
+    // do not open.
+    let database = ScopeDatabase {
+        sequence: DATABASE_SEQUENCE,
+        lookup: Some(&lookup),
+        indexed: None,
+    };
+    assert!(database.may_hold(&id("ref|NP_999999.1|")));
+    let database = ScopeDatabase {
+        sequence: DATABASE_SEQUENCE,
+        lookup: None,
+        indexed: None,
+    };
+    assert!(database.may_hold(&id("lcl|zzz")));
+}
+
+/// `DroppedReport::hit`, the one decision of what the XML2 and JSON report of a dropped query
+/// shows for a reported sequence (line RG item X7-2c, round fixF12; NCBI BLAST+ 2.17.0 probes
+/// `qc_case.f13`-`f16`, `qc_then_other.f15`, `other_then_exact.f15`, `dlb.b.show.f15`):
+/// - `Database`: no find of the query, and the sequence's own key is not the query's;
+/// - `Caught`: the query has no find and the sequence's Seq-align id has the own key of the
+///   query's Seq-loc id (an id that differs in letter case alone: the first id of
+///   `ref|NP_999999.1|lcl|myprot` is the Seq-loc's, so `lcl|myprot` is no catch);
+/// - `Query(found)`: the batch that makes the report holds the id, own or weak, before anything;
+/// - `Domain`: deltablast's `-show_domain_hits` domain database may hold the id.
+#[test]
+fn a_dropped_reports_hit_is_the_database_the_catch_a_later_query_or_the_domain_database() {
+    use crate::seqid::relation::{Found, QueryFinds};
+    let query = |text: &str, find: Option<DroppedFind>| DroppedQuery::new(&id(text), find);
+    fn report_of(query: &DroppedQuery) -> DroppedReport<'_> {
+        DroppedReport {
+            query: Some(query),
+            ..DroppedReport::default()
+        }
+    }
+    // No query record, no catch.
+    assert_eq!(
+        DroppedReport::default().hit(&subject("lcl|myprot")),
+        DroppedHit::Database
+    );
+    // The query lcl|myprot has no find: its Seq-loc id is the sequence's id in any letter case.
+    let plain = query("lcl|myprot", None);
+    let plain_report = report_of(&plain);
+    for text in ["lcl|myprot", "lcl|MyProt", "lcl|MYPROT"] {
+        assert_eq!(
+            plain_report.hit(&subject(text)),
+            DroppedHit::Caught,
+            "{text}"
+        );
+    }
+    for text in ["lcl|other", "lcl|myprot2", "gb|AAQ00001.1|", "lcl|1"] {
+        assert_eq!(
+            plain_report.hit(&subject(text)),
+            DroppedHit::Database,
+            "{text}"
+        );
+    }
+    // A query whose Seq-loc id is its first id (`ref|NP_999999.1|`) is not caught by the sequence
+    // `lcl|myprot` that holds its other id, but by `ref|np_999999.1|`'s own key.
+    let first = query("ref|NP_999999.1|lcl|myprot", None);
+    let first_report = report_of(&first);
+    assert_eq!(
+        first_report.hit(&subject("lcl|myprot")),
+        DroppedHit::Database
+    );
+    assert_eq!(
+        first_report.hit(&subject("ref|NP_999999.1|")),
+        DroppedHit::Caught
+    );
+    // A query with a find (a database sequence that the lookup found) is never caught.
+    let found = query(
+        "lcl|myprot",
+        Some(DroppedFind {
+            id: Vec::new(),
+            title: Vec::new(),
+            letters: Vec::new(),
+        }),
+    );
+    assert_eq!(
+        report_of(&found).hit(&subject("lcl|MyProt")),
+        DroppedHit::Database
+    );
+
+    // The queries of the batch that makes the report: own and weak, before the catch.
+    let (first_id, second_id) = (id("lcl|MyProt"), id("gb|AAQ00001.1|"));
+    let scope = crate::seqid::relation::QueryIndex::of_shown([(0, &first_id), (1, &second_id)]);
+    let maker = DroppedReport {
+        maker: Some(QueryFinds::Index(&scope)),
+        ..report_of(&plain)
+    };
+    assert_eq!(
+        maker.hit(&subject("lcl|myprot")),
+        DroppedHit::Query(Found::Query {
+            item: 0,
+            weak: false
+        })
+    );
+    assert_eq!(
+        maker.hit(&subject("gb|AAQ00001.1|")),
+        DroppedHit::Query(Found::Query {
+            item: 1,
+            weak: false
+        })
+    );
+    assert_eq!(
+        maker.hit(&subject("gb|AAQ00001|")),
+        DroppedHit::Query(Found::Query {
+            item: 1,
+            weak: true
+        })
+    );
+    assert_eq!(maker.hit(&subject("lcl|other")), DroppedHit::Database);
+
+    // The domain database (`x7r/domqid`: lcl|Query_1, lcl|myprof, lcl|Query_2) before `-db`'s
+    // sequence; the maker's query comes before it.
+    let domain_db = open_protein_db("x7r/domqid");
+    let domain_lookup = domain_db.seqid_lookup().ok();
+    let domain = ScopeDatabase {
+        sequence: DOMAIN_DATABASE_SEQUENCE,
+        lookup: domain_lookup.as_ref(),
+        indexed: None,
+    };
+    let with_domain = DroppedReport {
+        domain: Some(&domain),
+        ..DroppedReport::default()
+    };
+    for text in ["lcl|Query_1", "lcl|QUERY_1", "lcl|MyProf"] {
+        assert_eq!(
+            with_domain.hit(&subject(text)),
+            DroppedHit::Domain,
+            "{text}"
+        );
+    }
+    assert_eq!(
+        with_domain.hit(&subject("lcl|Query_3")),
+        DroppedHit::Database
+    );
+    let scope = crate::blastinput::query_batch::index_of_bioseq_ids(&[id("lcl|Query_1")]);
+    let both = DroppedReport {
+        maker: Some(QueryFinds::Index(&scope)),
+        domain: Some(&domain),
+        query: Some(&plain),
+    };
+    assert!(matches!(
+        both.hit(&subject("lcl|Query_1")),
+        DroppedHit::Query(_)
+    ));
+    assert_eq!(both.hit(&subject("lcl|Query_2")), DroppedHit::Domain);
+    // Past the domain database, the query's own catch.
+    assert_eq!(both.hit(&subject("lcl|MyProt")), DroppedHit::Caught);
+    assert_eq!(both.hit(&subject("lcl|other")), DroppedHit::Database);
+}
+
+/// `DroppedHit::refuse`: the answers that the report writes are `Ok`; a later batch's query
+/// refuses with the words of the query batch whose result makes the report, a weak find with the
+/// weak form, and the domain database with `-show_domain_hits`, each naming the sequence's OID.
+#[test]
+fn a_dropped_hits_refusals_name_the_batch_or_the_domain_database() {
+    use crate::seqid::relation::Found;
+    let reported = subject("lcl|MyProt");
+    let oid = || crate::seqdb::Oid::of_unrestricted(7);
+    assert!(DroppedHit::Database
+        .refuse(&reported, oid, "PSIBLAST")
+        .is_ok());
+    assert!(DroppedHit::Caught
+        .refuse(&reported, oid, "PSIBLAST")
+        .is_ok());
+    let own = DroppedHit::Query(Found::Query {
+        item: 1,
+        weak: false,
+    })
+    .refuse(&reported, oid, "PSIBLAST")
+    .unwrap_err()
+    .to_string();
+    for words in [
+        "database sequence 7 has the Seq-id of a query read with -parse_deflines",
+        "the query batch whose result makes its XML2 and JSON report (outfmt 13 to 16",
+        "this is not supported by LOSAT's PSIBLAST",
+    ] {
+        assert!(own.contains(words), "{words}: {own}");
+    }
+    let weak = DroppedHit::Query(Found::Query {
+        item: 1,
+        weak: true,
+    })
+    .refuse(&subject("gb|AAQ00001|"), oid, "DELTABLAST")
+    .unwrap_err()
+    .to_string();
+    for words in [
+        "database sequence 7 has the Seq-align id gb|AAQ00001|",
+        "match weakly",
+        "the query batch whose result makes its XML2 and JSON report",
+        "LOSAT's DELTABLAST",
+    ] {
+        assert!(weak.contains(words), "{words}: {weak}");
+    }
+    let domain = DroppedHit::Domain
+        .refuse(&reported, oid, "DELTABLAST")
+        .unwrap_err()
+        .to_string();
+    for words in [
+        "database sequence 7 has a Seq-align id that the domain database (-rpsdb) holds",
+        "-show_domain_hits",
+        "LOSAT's DELTABLAST",
+    ] {
+        assert!(domain.contains(words), "{words}: {domain}");
+    }
+}
+
+/// `DroppedFind::read`'s refusals that no row reaches (rows `db.ps15b4.r.x72c.{nodefl,several,
+/// taxname}.15` pin the line without the id, the several and the taxonomy name of a parsed
+/// record): a database without parsed Seq-ids (`multidb/pU`, makeblastdb without
+/// `-parse_seqids`); the title of a record that NCBI's generator reads past the end of (`, ,` of
+/// `gnl|TEST|punct1` in `ids/refuse_v5`); the title that NCBI makes from the taxonomy database's
+/// name of the source (an empty title with a taxid: `emb|CAA55502.1|` of `ids/refuse_v5`,
+/// `gb|EEE00006.1|` of `ids/pdupe_t`); a letter outside NCBIstdaa (the first residue of a copy of
+/// `ids/refuse_v5` changed to the code 99). Each refuses with the query, the sequence's OID and
+/// the cause.
+#[test]
+fn a_dropped_finds_refusals_name_the_cause_in_the_sequence() {
+    let refusal = |db: &crate::seqdb::SeqDb, oid: u32, text: &str| {
+        DroppedFind::read(db, oid, &id(text), "PSIBLAST")
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    };
+    let starts = |oid: u32, text: &str| {
+        format!("the query {text} has the Seq-id of the database sequence {oid}, ")
+    };
+    let check = |result: Result<(), String>, oid: u32, text: &str, cause: &str| {
+        let message = result.expect_err(text);
+        assert!(
+            message.starts_with(&format!("{}{cause}", starts(oid, text)))
+                && message.ends_with("this is not supported by LOSAT's PSIBLAST"),
+            "{message}"
+        );
+    };
+    // No parsed Seq-ids.
+    let unparsed = open_protein_db("multidb/pU");
+    check(
+        refusal(&unparsed, 0, "lcl|Query_1"),
+        0,
+        "lcl|Query_1",
+        "whose definition lines hold no parsed Seq-id",
+    );
+    let refuse = open_protein_db("ids/refuse_v5");
+    // A title that NCBI's generator reads past the end of.
+    check(
+        refusal(&refuse, 4, "gnl|TEST|punct1"),
+        4,
+        "gnl|TEST|punct1",
+        "whose title NCBI BLAST+ cannot generate",
+    );
+    // The title from the taxonomy name of the source: an empty title and a taxid.
+    check(
+        refusal(&refuse, 1, "emb|CAA55502.1|"),
+        1,
+        "emb|CAA55502.1|",
+        "whose title NCBI BLAST+ makes from the taxonomy database's name of its source",
+    );
+    let source = open_protein_db("ids/pdupe_t");
+    check(
+        refusal(&source, 0, "gb|EEE00006.1|"),
+        0,
+        "gb|EEE00006.1|",
+        "whose title NCBI BLAST+ makes from the taxonomy database's name of its source",
+    );
+    // A title that the record has is the Ok case of the same database: oid 0's first line.
+    assert!(refusal(&refuse, 0, "ref|XP_700001.1|").is_ok());
+
+    // A letter outside NCBIstdaa: the first residue of a copy of the database (the data file
+    // starts with a 0 byte, then the first sequence).
+    let dir = crate::utils::test_dir::TempDir::unique("dropped-find-letter");
+    let source_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/ids");
+    for entry in std::fs::read_dir(&source_dir).unwrap() {
+        let path = entry.unwrap().path();
+        let is_copy = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with("refuse_v5."));
+        if is_copy {
+            std::fs::copy(&path, dir.join(path.file_name().unwrap())).unwrap();
+        }
+    }
+    let psq = dir.join("refuse_v5.psq");
+    let mut bytes = std::fs::read(&psq).unwrap();
+    assert_eq!(bytes[0], 0);
+    bytes[1] = 99;
+    std::fs::write(&psq, bytes).unwrap();
+    let copy = crate::seqdb::SeqDb::open(
+        dir.join("refuse_v5").to_str().unwrap(),
+        crate::seqdb::SeqType::Protein,
+    )
+    .unwrap();
+    check(
+        refusal(&copy, 0, "ref|XP_700001.1|"),
+        0,
+        "ref|XP_700001.1|",
+        "with a letter outside NCBIstdaa",
+    );
+}

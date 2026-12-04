@@ -2817,6 +2817,43 @@ fn a_database_fails_as_on_the_command_line() {
     assert!(outcome.reports[0].bytes.is_empty());
 }
 
+/// A psiblast call whose XML2 or JSON report and another format take one search (line RG item
+/// X7-2c, `prefetch_call`): the query `lcl|kco1` is a database sequence's id (`kb12c/kcp`,
+/// `-parse_deflines`, the inputs of the frozen row `db.x72c.ps.own_lcl.p2d.f15`), so NCBI's scope
+/// finds that query for the reported sequence and BLAST XML shows it, but the XML2 and JSON reports
+/// are made after NCBI drops the query and show the database's sequence: the two cannot both be
+/// exact in one call. The library can request several formats in one call (the command line writes
+/// one stream per call, so no row reaches this).
+#[test]
+fn a_psiblast_call_with_xml2_and_another_format_refuses_a_found_query() {
+    let query = engine_tests("db_search/kb12c/qpp_own_lcl_2.faa");
+    let db = engine_tests("db_search/kb12c/kcp");
+    let search = validate(Program::Psiblast, &["-evalue", "1e-10", "-parse_deflines"]).unwrap();
+    let bytes = std::fs::read(query).unwrap();
+    let (records, none) = read_inputs(&search, &bytes, b"").unwrap();
+    assert!(none.is_empty());
+    let inputs = || Inputs::database(&records, &db);
+    // The XML2 or JSON report alone, BLAST XML alone, and the table with either: written (the
+    // table does not show the found query; the pairwise report is refused by the dropped hits'
+    // own check, `refuse_dropped_hits`).
+    for formats in [&["15"][..], &["16"], &["5"], &["15", "6"], &["16", "11"]] {
+        let outcome = run_collect(&search, inputs(), formats).unwrap();
+        assert!(!outcome.reports[0].bytes.is_empty(), "{formats:?}");
+    }
+    // The XML2 or JSON report with BLAST XML, which shows the query that NCBI's scope finds for
+    // the sequence, in either order: refused after the search, with the words of the refusal.
+    for formats in [["15", "5"], ["5", "15"], ["16", "5"]] {
+        let error = run_collect(&search, inputs(), &formats).unwrap_err();
+        let text = error.to_string();
+        assert!(
+            text.starts_with("-outfmt 13 to 16 with another format, where NCBI BLAST+'s scope")
+                && text.contains("finds a query for a reported database sequence")
+                && text.contains("this is not supported by LOSAT's PSIBLAST"),
+            "{formats:?}: {text}"
+        );
+    }
+}
+
 /// `run_makeblastdb` takes the masking options of the command line (`-mask_data`, `-mask_id`,
 /// `-mask_desc`): the database it writes has the mask column of the command line's, read back
 /// by `blastdbcmd` through the library and through the binary alike.

@@ -1696,7 +1696,10 @@ impl<'r> HspMaker<'_, '_, 'r> {
             // NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:171-230
             // `GetSeqStart` / `GetSeqStop` of the Std-seg's query row, then of its subject row
             // (`GetSeqRange`), before the rows' letters: a row with no letters throws ("Row is
-            // empty"), which ends the report as a letter read's exception does.
+            // empty"), and so does a row whose first segment is a gap, whose id is then unset
+            // and differs from the next segment's ("Row seqids not consistent": `rpstblastn
+            // -use_sw_tback` HSPs that start with a gap in the profile row); either ends the
+            // report as a letter read's exception does.
             for row in 0..2 {
                 align.row_range(row).map_err(caught_read_stop)?;
             }

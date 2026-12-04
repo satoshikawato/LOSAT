@@ -569,3 +569,26 @@ for (const size of SIZES) {
     await shoot(page, browserName, size.name, '40-results-not-yet-supported-details');
   });
 }
+
+// --- a run with an approved exception -------------------------------------------------------
+
+for (const size of SIZES) {
+  test(`run details of a run with an approved exception at the ${size.name} size`, async ({ page, browserName }) => {
+    await page.setViewportSize({ width: size.width, height: size.height });
+    await navigate(page, '/');
+    await expect(page.getByTestId('storage-status')).toBeAttached();
+    // 41: TBLASTX against local subjects with -db_gencode 4 (an approved exception): Run details show its notice.
+    await program(page, 'tblastx');
+    await openFiles(page, 'query', [{ name: 'tblastx_ambig_query.fasta', text: fasta('outfmt0/tblastx_ambig_query.fasta') }]);
+    await openFiles(page, 'subject', [{ name: 'tblastx_ambig_subject.fasta', text: fasta('outfmt0/tblastx_ambig_subject.fasta') }]);
+    await openParameters(page);
+    await page.getByTestId('param-db_gencode').selectOption('4');
+    await expect(page.getByTestId('argv-validation')).toHaveAttribute('data-state', 'ok');
+    await submit(page);
+    await waitStatus(page, 1, 'completed');
+    await openResults(page, 1);
+    await page.getByTestId('results-view-details').click();
+    await expect(page.getByTestId('verification-exception')).toContainText('-db_gencode 4');
+    await shoot(page, browserName, size.name, '41-run-details-exceptions');
+  });
+}

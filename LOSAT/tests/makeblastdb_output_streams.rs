@@ -7,11 +7,11 @@
 //! delete, because it holds a directory that cannot be read) or written (a link to `/dev/full`)
 //! is written to nowhere and the build goes on (LOSAT's build too, which then ends with LOSAT's
 //! text of a failed write, `BLAST failed to write output`, and exit status 6 where it would end
-//! with 0: line RG's RGCUT-1, the Owner's answer 「Q-RGCUT=A」 of 2026-12-04). The volume file under its numbered name is
-//! renamed whatever it is (a directory, a link). The database is then opened: a missing index
-//! file or alias file ends with the reader's message and exit status 2, any other missing file
-//! is left out of the metadata. The metadata file is the one stream whose failure is reported,
-//! by NCBI's serializer when it is destroyed; a flush that fails ends with exit status 6.
+//! with 0: line RG's RGCUT-1, the Owner's answer 「Q-RGCUT=A」 of 2026-12-04). The volume file under
+//! its numbered name is renamed whatever it is (a directory, a link). The database is then opened:
+//! a missing index file or alias file ends with the reader's message and exit status 2, any other
+//! missing file is left out of the metadata. The metadata file is the one stream whose failure is
+//! reported, by NCBI's serializer when it is destroyed; a flush that fails ends with exit status 6.
 //! A duplicate id in the last sequence is found when the close publishes it: the files of the
 //! build are removed, then the writer's destructors write the lookup files and the files a
 //! volume makes when it closes.

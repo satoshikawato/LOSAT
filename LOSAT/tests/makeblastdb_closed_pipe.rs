@@ -5,11 +5,11 @@
 //! of the build is made: only the output directory, which the constructor creates first, is
 //! there. LOSAT ends at that line with `BLAST failed to write output` on its standard error and
 //! exit status 6 (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10; the Owner's answer
-//! 「Q-RGT-PIPE=A」 of 2026-12-04, exit status 0 and no message before). With `-logfile` the log goes to its file and
-//! the build runs as with an open pipe; a `-logfile` that is the closed pipe ends the build as the
-//! standard output does. Without `-logfile`, a standard error that is such a pipe ends the build
-//! at NCBI's first post there (`a_post_on_a_closed_standard_error_ends_the_build_where_ncbis_ends`,
-//! line RG item T8c round 4).
+//! 「Q-RGT-PIPE=A」 of 2026-12-04, exit status 0 and no message before). With `-logfile` the log goes
+//! to its file and the build runs as with an open pipe; a `-logfile` that is the closed pipe ends
+//! the build as the standard output does. Without `-logfile`, a standard error that is such a pipe
+//! ends the build at NCBI's first post there
+//! (`a_post_on_a_closed_standard_error_ends_the_build_where_ncbis_ends`, line RG item T8c round 4).
 //!
 //! NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:1165-1177
 //! (the constructor: the output directory, the first lines of the log, `DeleteBlastDb`),

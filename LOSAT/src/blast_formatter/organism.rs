@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use anyhow::Result;
 
-use super::pairwise::{PostOut, SinkCell, StreamOut};
+use super::pairwise::{covered_program, PostOut, SinkCell, StreamOut, UNCOVERED_PROGRAM};
 use super::refusals::ORGANISM_FORMAT;
 use super::tabular::{
     first_read_texts, load_texts_of, prefetch_object, prefetches, query_sets_taxon, refused_in,
@@ -23,7 +23,6 @@ use crate::algorithm::common::database::{
     check_reported_title, prefetch_warning_of, subject_taxonomy, tabular_names, ReportedHeader,
     RowLookups, TaxdbRun, TaxdbSetting, TitleReads,
 };
-use crate::report::archive::read::options::EProgram;
 use crate::report::archive::read::request::{Queries, Request};
 use crate::report::archive::read::Stop;
 use crate::report::db_subject::{joined_in_reports, ParsedSubject};
@@ -42,35 +41,6 @@ use crate::seqid::ParsedSeqId;
 /// The refusal of a form that the organism report does not write yet.
 fn refused(what: &str) -> anyhow::Error {
     refused_in(ORGANISM_FORMAT, what)
-}
-
-/// The programs whose Seq-aligns the organism report reads: those of one Dense-seg or Dense-diag
-/// per HSP (blastn's tasks, blastp, PSI-BLAST, DELTA-BLAST, PHI-BLAST of a protein query,
-/// RPS-BLAST); the translated programs stay refused by name until their Std-seg support lands.
-fn covered(program: EProgram) -> bool {
-    matches!(
-        program,
-        EProgram::Blastn
-            | EProgram::Megablast
-            | EProgram::DiscMegablast
-            | EProgram::Blastp
-            | EProgram::PsiBlast
-            | EProgram::DeltaBlast
-            | EProgram::PhiBlastp
-            | EProgram::RpsBlast
-    )
-}
-
-/// Whether `program` is a translated search (Std-seg Seq-aligns).
-fn translated(program: EProgram) -> bool {
-    matches!(
-        program,
-        EProgram::Blastx
-            | EProgram::Tblastn
-            | EProgram::Tblastx
-            | EProgram::RpsTblastn
-            | EProgram::PsiTblastn
-    )
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:987-1000
@@ -138,7 +108,7 @@ fn check_skips(
                 let matched = compare(id_a, id_b) == Sic::Yes;
                 let joined = matches!(
                     (parsed_of(s_a), parsed_of(s_b)),
-                    (Some(x), Some(y)) if joined_in_reports(x, y)
+                    (Some(x), Some(y)) if joined_in_reports(x.alignment_id(), y.alignment_id())
                 );
                 if matched != joined {
                     return Err(refused(
@@ -199,14 +169,8 @@ pub(super) fn print_object(
     sink: &mut dyn ReportSink,
 ) -> Result<()> {
     let options = inputs.options;
-    if translated(options.program) {
-        return Err(refused("a translated search (Std-seg Seq-aligns)"));
-    }
-    if !covered(options.program) {
-        return Err(refused(
-            "a program other than blastn, blastp, psiblast, deltablast, PHI-BLAST of a protein \
-             query and rpsblast",
-        ));
+    if !covered_program(options.program) {
+        return Err(refused(UNCOVERED_PROGRAM));
     }
     if matches!(request.queries, Queries::SeqLocList(_)) {
         return Err(refused(

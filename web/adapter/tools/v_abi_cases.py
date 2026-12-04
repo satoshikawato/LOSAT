@@ -490,7 +490,7 @@ COPIES = {"blastn": 72, "blastp": 30, "tblastn": 16, "blastx": 72, "tblastx": 10
 def reader_error() -> list[dict]:
     """A query whose reader fails on a record of its second query batch (line WQA's sweep, D10,
     2026-11-19): the CLI searches the first batch, writes its report and ends with the reader's error
-    (`CFastaReader: Near line N, ...`, exit 1) in the batch that reads the record; `register` takes
+    (`FASTA input: Near line N, ...`, exit 1) in the batch that reads the record; `register` takes
     the records before it with the error (abi_v2.md §4), and the run ends with the same error. The
     records fill more than each program's first batch (BLASTP 10000 letters, TBLASTN 20000, BLASTX
     and TBLASTX 10002, BLASTN's `CBatchSizeMixer` batch for a subject of 5000 letters), as in
@@ -1187,8 +1187,8 @@ def tool() -> list[dict]:
     add_bf("error.rid_empty", "-rid ''", failure=True)
     add_bf("error.rid_refused", "-rid ABCDEFGH01R", failure=True)
     add_bf("error.rid_archive", "-rid ABCDEFGH01R -archive in/bn.asn", failure=True)
-    # The structured formats of a translated search (a BLASTX archive) stay refused until PR 5c of line RG-F3.
-    add_bf("error.of5_translated_refused", "-archive in/bx.asn -outfmt 5", failure=True)
+    # The structured formats of an archive of queries given as locations (NCBI BLAST+ reads them from its servers).
+    add_bf("error.of5_located_refused", "-archive in/pdq_acc.asn -outfmt 5", failure=True)
     add_bf("error.missing_archive", "-archive in/no_such.asn -outfmt 8", failure=True)
     add_bf("error.empty_archive", "-archive in/empty.asn -outfmt 8", failure=True)
     add_bf("error.cut_archive", "-archive in/cut2.asn -outfmt 8", failure=True)
@@ -1210,7 +1210,7 @@ def tool() -> list[dict]:
             ("rid_refused", "-rid ABCDEFGH01R", True),
             ("rid_archive", "-rid X -archive in/bn.asn", True),
             ("unknown_opt", "-archive in/bn.asn -nosuchopt", True),
-            ("late_of5_translated", "-archive in/bx.asn -outfmt 5", "late_failure"),
+            ("late_of5_located", "-archive in/pdq_acc.asn -outfmt 5", "late_failure"),
             ("refusal.logfile_existing", "-archive in/bn.asn -outfmt 8 -logfile in/bn.asn", "refusal"),
             ("refusal.logfile_missing_archive", "-archive missing.asn -outfmt 8 -logfile missing.asn", "refusal"),
             # The run opens -out once it has read the archive's first search: an -out that LOSAT Web does not write

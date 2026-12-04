@@ -260,12 +260,13 @@ pub struct ScopeResolution {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum GivenBuild {
     /// A Bioseq that does not hold the Seq-align id: the scope's handle is null (`gi|777` of
-    /// `lcl|777 ^A gi|777`), and the subject's refusal is the lookup's. Also where the lookup
+    /// `lcl|777 ^A gi|777`; `pdb|1ABC|` of `pdb|1ABC|AB`, line RG-KB item 12i), and the
+    /// subject's refusal is the lookup's. Also where the lookup
     /// gives no such sequence.
     #[default]
     Null,
-    /// A Bioseq that holds the Seq-align id (the ids of its definition line that holds the id or
-    /// its local form compare equal to it, `scope_bioseq`'s `bioseq`): a holder whose record the
+    /// A Bioseq that holds the Seq-align id (the scope finds it by an id of its definition line
+    /// that holds the id or its local form, `scope_bioseq`'s `bioseq`): a holder whose record the
     /// writers write ([`ParsedSubject::lookup_gives_holder`]).
     Bioseq,
     /// The build throws (none of its definition lines holds the Seq-align id as the load reads

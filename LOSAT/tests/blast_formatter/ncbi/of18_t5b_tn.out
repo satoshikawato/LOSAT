@@ -1,0 +1,21 @@
+
+                                          Tax BLAST report                                          
+
+Query= gb|EEE00005.1| duplicated record
+
+Length=220
+
+                                           Organism Report                                           
+Accession                                 Description                                Score E-value 
+
+                                   Homo sapiens (human) [primates]                                   
+ AB410011  titled human b                                                              466   8e-174  
+ AB410003  Homo sapiens                                                                466   8e-174  
+ AB410002  titled human                                                                466   8e-174  
+
+                              Last entry sp. (last common) [lastblast]                              
+ AB410010  Last entry sp.                                                              466   8e-174  
+ AB410007  first                                                                       466   8e-174  
+ AB410007  first                                                                       19.6  0.41    
+ AB410006  t99990 again                                                                466   8e-174  
+ AB410004  Last entry sp.                                                              466   8e-174  

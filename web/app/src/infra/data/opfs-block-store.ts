@@ -2,6 +2,7 @@
 // synchronous access handles, which exist only in dedicated workers, so it runs only in
 // the Data worker. Blocks of one working session live under tmp/<session-token>/; their
 // names are internal tokens, never input names.
+import { failureName } from 'losat/domain';
 import {
   asStorageFull,
   checkRange,
@@ -300,7 +301,7 @@ async function firstRoot(storage: StorageManager): Promise<FileSystemDirectoryHa
     try {
       return await storage.getDirectory();
     } catch (error) {
-      const name = (error as { name?: unknown }).name;
+      const name = failureName(error);
       if (name === 'UnknownError' && attempt < 2) continue;
       throw name === 'SecurityError' ? new StorageRefusedError(error) : error;
     }
@@ -319,7 +320,7 @@ async function sessionRemoved(token: string): Promise<boolean> {
     await (await root.getDirectoryHandle(TMP_DIRECTORY)).getDirectoryHandle(token);
     return false;
   } catch (error) {
-    if ((error as { name?: unknown }).name === 'NotFoundError') return true;
+    if (failureName(error) === 'NotFoundError') return true;
     throw error;
   }
 }
@@ -364,7 +365,7 @@ async function hasEntry(directory: FileSystemDirectoryHandle, name: string): Pro
     await directory.getFileHandle(name);
     return true;
   } catch (error) {
-    if ((error as { name?: unknown }).name === 'TypeMismatchError') return true;
+    if (failureName(error) === 'TypeMismatchError') return true;
     ignoreNotFound(error);
     return false;
   }
@@ -381,7 +382,7 @@ async function removeEntry(directory: FileSystemDirectoryHandle, name: string, r
       await directory.removeEntry(name, { recursive });
       return;
     } catch (error) {
-      const busy = (error as { name?: unknown }).name === 'NoModificationAllowedError';
+      const busy = failureName(error) === 'NoModificationAllowedError';
       if (!busy || attempt >= 40) {
         ignoreNotFound(error);
         return;
@@ -392,5 +393,5 @@ async function removeEntry(directory: FileSystemDirectoryHandle, name: string, r
 }
 
 function ignoreNotFound(error: unknown): void {
-  if ((error as { name?: unknown }).name !== 'NotFoundError') throw error;
+  if (failureName(error) !== 'NotFoundError') throw error;
 }

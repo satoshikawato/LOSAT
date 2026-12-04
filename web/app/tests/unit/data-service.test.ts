@@ -14,6 +14,13 @@ const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 const sha256 = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).digest('hex');
 
+/** A reason whose `instanceof` throws: a revoked Proxy (ECMA-262 Proxy [[GetPrototypeOf]]). */
+function revokedProxy(): unknown {
+  const { proxy, revoke } = Proxy.revocable({}, {});
+  revoke();
+  return proxy;
+}
+
 function service(overrides: Partial<DataServiceDeps> & { store?: MemoryBlockStore } = {}) {
   let token = 0;
   const store = overrides.store ?? new MemoryBlockStore();
@@ -457,6 +464,69 @@ describe('DataService runs and storage status', () => {
     expect(removals).toBeGreaterThan(0);
   });
 
+  // Line WQA, D49b: a command whose failure could not be turned into an Error rejected, and so did the run's command chain:
+  // every later command of the run rejected unrun, and its commit neither answered with the failure nor removed the blocks.
+  const UNREADABLE = 'an error without a message';
+  it.each([
+    // String() of it throws.
+    ['an object without a prototype', () => Object.create(null) as unknown, UNREADABLE],
+    // `instanceof` of it throws.
+    ['a revoked Proxy', () => revokedProxy(), UNREADABLE],
+    // Its name is not read (a store-full reason is told by its name), but its string form is: the run keeps those words.
+    [
+      'an object whose name getter throws',
+      () => ({
+        get name(): string {
+          throw new Error('no name');
+        },
+      }),
+      '[object Object]',
+    ],
+    [
+      'an Error whose message getter throws',
+      () =>
+        Object.defineProperty(new Error(), 'message', {
+          get(): string {
+            throw new Error('no message');
+          },
+        }),
+      UNREADABLE,
+    ],
+  ])("answers every command of a tool run after one whose store failed with %s, with the run's failure", async (_, why, words) => {
+    const store = new MemoryBlockStore();
+    const create = store.create.bind(store);
+    store.create = async (path) => {
+      if (path.endsWith('/f0')) throw why();
+      return create(path);
+    };
+    const removeAll = store.removeAll.bind(store);
+    const removed: string[] = [];
+    store.removeAll = async (prefix) => {
+      removed.push(prefix);
+      await removeAll(prefix);
+    };
+    const { data } = service({ store });
+    await data.openToolRun('tool-1');
+    const failure = { name: 'Error', message: words };
+    expect(await data.toolOutput('tool-1', { id: 1, op: 'open', key: 'file:0', name: 'db.pin' })).toEqual({
+      id: 1,
+      ok: false,
+      error: failure,
+    });
+    expect(await data.toolOutput('tool-1', { id: 2, op: 'stdout', bytes: encoder.encode('later') })).toEqual({
+      id: 2,
+      ok: false,
+      error: failure,
+    });
+    expect(await data.toolOutput('tool-1', { id: 3, op: 'commit' })).toEqual({ id: 3, ok: false, error: failure });
+    expect(removed).toContain('tools/token-1');
+    expect(await data.toolOutput('tool-1', { id: 4, op: 'commit' })).toEqual({
+      id: 4,
+      ok: false,
+      error: { name: 'Error', message: 'run tool-1 was discarded' },
+    });
+  });
+
   it('counts the HSP records as readHits reads them: blank lines and empty chunks are not records', async () => {
     const { data } = service();
     const port = await data.openRun('run-1');
@@ -488,6 +558,26 @@ describe('DataService runs and storage status', () => {
     writer.end();
     await expect(data.commitRun('run-1')).rejects.toThrow('Not enough temporary storage');
     expect(store.usage()).toBe(0);
+  });
+
+  // Line WQA, D49b: the same reason left `append` from its catch, so the run kept no failure and lost the chunk.
+  it('keeps a store failure whose reason is a revoked Proxy as the run failure', async () => {
+    const store = new MemoryBlockStore();
+    const create = store.create.bind(store);
+    store.create = async (path) => {
+      const writer = await create(path);
+      return {
+        ...writer,
+        append: () => {
+          throw revokedProxy();
+        },
+      };
+    };
+    const { data } = service({ store });
+    const writer = new RunOutputWriter(await data.openRun('run-1'));
+    writer.write(6, encoder.encode('row'));
+    writer.end();
+    await expect(data.commitRun('run-1')).rejects.toThrow('an error without a message');
   });
 
   it('reports the memory budget of results kept in memory with its own message', async () => {

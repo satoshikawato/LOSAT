@@ -166,30 +166,26 @@ enum TopEdge {
 }
 
 /// One column (`SwGapInfo`) of a checkpoint of the record (`ScanRecord`) in 4 bytes, exactly:
-/// `step`, its score minus the score of the column before it (0 before the first column), and
-/// `gap`, its score minus its gap score, both in wrapping `i32` arithmetic. The score is the score
-/// before plus the step and the gap score the score minus the gap, wrapping, so the code gives the
-/// column back wherever the step lies in -32767..=32767 and the gap, read as a `u32`, in
-/// 0..=65535. Every other column is kept whole in its checkpoint's list of escaped columns
-/// (`ScanRecord::escapes`, in column order) and coded `ESCAPED_COLUMN`, whose step `i16::MIN` no
-/// coded column has. A cell's score is at least 0 and at least its gap score, and at most
-/// `open + extend` below the score before it in its row (`cell`), so a column escapes only where
-/// its values are far apart (huge costs or scores); the coding is exact either way.
+/// in the low 16 bits the step, its score minus the score of the column before it (0 before the
+/// first column), as an `i16`, and in the high 16 bits the gap, its score minus its gap score, as
+/// a `u16`, both in wrapping `i32` arithmetic. The score is the score before plus the step and the
+/// gap score the score minus the gap, wrapping, so the code gives the column back wherever the
+/// step lies in -32767..=32767 and the gap, read as a `u32`, in 0..=65535. Every other column is
+/// kept whole in its checkpoint's list of escaped columns (`ScanRecord::escapes`, in column order)
+/// and coded `ESCAPED_COLUMN`, whose step `i16::MIN` no coded column has. A cell's score is at
+/// least 0 and at least its gap score, and at most `open + extend` below the score before it in
+/// its row (`cell`), so a column escapes only where its values are far apart (huge costs or
+/// scores); the coding is exact either way. One `u32`, so that `ScanRecord::store` codes and
+/// compares a column with one value (its loop vectorizes).
 // No NCBI counterpart: the record's form of NCBI's `SwGapInfo` (smith_waterman.c:38-43).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct CodedColumn {
-    step: i16,
-    gap: u16,
-}
+struct CodedColumn(u32);
 
 /// The step of an escaped column's code (`CodedColumn`).
 const ESCAPED: i16 = i16::MIN;
 
-/// The code of a column kept whole (`CodedColumn`).
-const ESCAPED_COLUMN: CodedColumn = CodedColumn {
-    step: ESCAPED,
-    gap: 0,
-};
+/// The code of a column kept whole (`CodedColumn`): step `ESCAPED`, gap 0.
+const ESCAPED_COLUMN: CodedColumn = CodedColumn(ESCAPED as u16 as u32);
 
 impl CodedColumn {
     /// The code of `column` after a column whose score is `before`: `ESCAPED_COLUMN` where its
@@ -199,24 +195,39 @@ impl CodedColumn {
         let step = column.no_gap.wrapping_sub(before);
         let gap = column.no_gap.wrapping_sub(column.gap_exists) as u32;
         if (-32_767..=32_767).contains(&step) & (gap <= u32::from(u16::MAX)) {
-            Self {
-                // Both fit, as just tested.
-                step: step as i16,
-                gap: gap as u16,
-            }
+            // Both fit, as just tested.
+            Self(u32::from(step as u16) | (gap << 16))
         } else {
             ESCAPED_COLUMN
         }
+    }
+
+    /// The step (the low 16 bits).
+    #[inline(always)]
+    fn step(self) -> i16 {
+        self.0 as u16 as i16
+    }
+
+    /// The gap (the high 16 bits).
+    #[inline(always)]
+    fn gap(self) -> u16 {
+        (self.0 >> 16) as u16
+    }
+
+    /// Whether the column is kept whole (`ESCAPED_COLUMN`, the only code whose step is `ESCAPED`).
+    #[inline(always)]
+    fn is_escaped(self) -> bool {
+        self.step() == ESCAPED
     }
 
     /// The column that the code (not `ESCAPED_COLUMN`) gives after a column whose score is
     /// `before`.
     #[inline(always)]
     fn column(self, before: i32) -> SwGapInfo {
-        let no_gap = before.wrapping_add(i32::from(self.step));
+        let no_gap = before.wrapping_add(i32::from(self.step()));
         SwGapInfo {
             no_gap,
-            gap_exists: no_gap.wrapping_sub(i32::from(self.gap)),
+            gap_exists: no_gap.wrapping_sub(i32::from(self.gap())),
         }
     }
 }
@@ -341,7 +352,9 @@ impl ScanRecord {
     /// columns recorded there before: the codes and the escaped columns are the same exactly where
     /// the columns are, the coding being one-to-one. The strip's first column is coded after a
     /// score of 0. The codes come from a loop without a branch (a select a column); only a strip
-    /// with an escaped column reads its columns again, to list those.
+    /// with an escaped column reads its columns again, to list those. One call a tile, out of line
+    /// (as `load`); the loop vectorizes, each column's code and its compare being one `u32`.
+    #[inline(never)]
     fn store(&mut self, checkpoint: usize, strip: usize, columns: &[SwGapInfo]) -> bool {
         let start = checkpoint * self.columns + strip * self.strip;
         let codes = &mut self.checkpoints[start..][..columns.len()];
@@ -350,8 +363,8 @@ impl ScanRecord {
         for (code, column) in codes.iter_mut().zip(columns) {
             let new = CodedColumn::of(column, before);
             before = column.no_gap;
-            escaped |= new.step == ESCAPED;
-            same &= *code == new;
+            escaped |= new.is_escaped();
+            same &= code.0 == new.0;
             *code = new;
         }
         self.spare.clear();
@@ -360,7 +373,7 @@ impl ScanRecord {
                 columns
                     .iter()
                     .zip(codes.iter())
-                    .filter(|(_, code)| code.step == ESCAPED)
+                    .filter(|(_, code)| code.is_escaped())
                     .map(|(&column, _)| column),
             );
         }
@@ -371,13 +384,16 @@ impl ScanRecord {
     }
 
     /// Writes strip `strip` of checkpoint `checkpoint`, as `store` recorded it, into `columns`.
+    /// Out of line: inlined into the scan, its loop took 14 instructions a column instead of 12
+    /// (two counters; ws, psiblast and blastp `-use_sw_tback`, callgrind).
+    #[inline(never)]
     fn load(&self, checkpoint: usize, strip: usize, columns: &mut [SwGapInfo]) {
         let start = checkpoint * self.columns + strip * self.strip;
         let codes = &self.checkpoints[start..][..columns.len()];
         let mut escapes = self.escapes[checkpoint * self.strips + strip].iter();
         let mut before = 0;
         for (column, &code) in columns.iter_mut().zip(codes) {
-            *column = if code.step == ESCAPED {
+            *column = if code.is_escaped() {
                 *escapes.next().expect("`store` lists every escaped column")
             } else {
                 code.column(before)
@@ -1329,12 +1345,24 @@ where
     record.tops[..strips].fill(TopEdge::Recorded);
     let mut scan_row = ScanRow::new();
     let mut computed = 0;
+    let first_strip = (changed.columns.first / strip).min(strips);
+    // Whether a tile of the segment before, computed in this scan, left its bottom edge unequal to
+    // the recorded one: whether a top edge is `TopEdge::Changed`.
+    let mut edge_changed = false;
     for segment in (changed.rows.first / step).min(segments)..segments {
         let (first_row, end_row) = (segment * step, ((segment + 1) * step).min(query_length));
+        // Below the changed rectangle, a tile is computed only from a changed top edge or from a
+        // left cut that a tile computed to its left changed: with no top edge changed, no later
+        // tile is computed, and the scan ends (with one strip, at the first checkpoint after the
+        // last changed row whose columns equal the recorded ones).
+        if first_row > changed.rows.last && !edge_changed {
+            break;
+        }
+        edge_changed = false;
         let rows_meet = changed.rows.meets(first_row, end_row);
         // Whether the tile to the left, computed in this scan, changed its right cut.
         let mut left_changed = false;
-        for strip_index in (changed.columns.first / strip).min(strips)..strips {
+        for strip_index in first_strip..strips {
             let (first_column, end_column) = (
                 strip_index * strip,
                 ((strip_index + 1) * strip).min(columns),
@@ -1396,6 +1424,7 @@ where
             } else {
                 TopEdge::Changed
             };
+            edge_changed |= !same;
             left_changed = cut_changed;
         }
     }

@@ -293,6 +293,7 @@ test("WindowMasker's mask data goes to makeblastdb's -mask_data (Use as -mask_da
   await page.getByTestId('tool-use-as-mask-data').click();
 
   await expect(page.getByTestId('mk-panel')).toBeVisible();
+  await expect(page.getByTestId('tab-makeblastdb')).toBeFocused();
   await expect(page.getByTestId('mk-parameter-form')).toBeVisible();
   await expect(page.getByTestId('mk-param-mask_data')).toHaveValue('windowmasker-run1.asnb');
   await expect(page.getByTestId('mk-run-files')).toContainText('windowmasker-run1.asnb');
@@ -588,6 +589,7 @@ test("real engine: WindowMasker's mask data handed to makeblastdb's -mask_data m
   await page.getByTestId('wm-run-losat').click();
   await waitStatus(page, 1, 'completed');
   await page.getByTestId('tool-use-as-mask-data').click();
+  await expect(page.getByTestId('tab-makeblastdb')).toBeFocused();
   await expect(page.getByTestId('mk-param-mask_data')).toHaveValue('windowmasker-run1.asnb');
 
   // makeblastdb on the same FASTA with that mask data.

@@ -739,6 +739,7 @@ test.describe('WindowMasker with real reactors and native CLI', () => {
     await openOutputTab(page, 'file-0');
     await clickMaskWithCounts(page);
     await expectWmTabSelected(page);
+    await expect(page.getByTestId('tab-windowmasker')).toBeFocused();
     await expect(page.getByTestId('wm-stage-mask')).toBeChecked();
     await expect(page.getByTestId('wm-ustat-chosen')).toContainText('wmasker.obinary');
     await clearWmFasta(page);

@@ -271,6 +271,45 @@ async function watchReads(page: Page): Promise<{ asked: () => Promise<number>; f
 }
 
 /**
+ * Holds back the reads of outfmt 0 byte ranges that the page asks of the Data worker (the requests
+ * that watchReads counts: a Range's section, the selected HSP's alignment, a subject's heading):
+ * from `hold()` they are not sent; `release()` sends them in the order asked and gives their
+ * number. What they bring then comes at a time the test chose.
+ */
+async function holdReads(page: Page): Promise<{ hold: () => Promise<void>; release: () => Promise<number> }> {
+  await page.evaluate(() => {
+    const w = window as unknown as { __held?: [Worker, unknown, Transferable[]][] | null };
+    if (w.__held !== undefined) return;
+    w.__held = null;
+    const post = Worker.prototype.postMessage as (this: Worker, message: unknown, transfer: Transferable[]) => void;
+    Worker.prototype.postMessage = function (this: Worker, message: unknown, transfer: Transferable[]) {
+      const request = message as { method?: unknown; args?: unknown[] } | null;
+      const held = w.__held;
+      if (held != null && typeof request === 'object' && request !== null && request.method === 'readOutputRange' && request.args?.[1] === 0) {
+        held.push([this, message, transfer]);
+        return;
+      }
+      post.call(this, message, transfer);
+    } as typeof Worker.prototype.postMessage;
+  });
+  return {
+    hold: async () => {
+      await page.evaluate(() => {
+        (window as unknown as { __held: unknown[] | null }).__held ??= [];
+      });
+    },
+    release: () =>
+      page.evaluate(() => {
+        const w = window as unknown as { __held: [Worker, unknown, Transferable[]][] | null };
+        const held = w.__held ?? [];
+        w.__held = null;
+        for (const [worker, message, transfer] of held) worker.postMessage(message, transfer);
+        return held.length;
+      }),
+  };
+}
+
+/**
  * Waits until the Alignments ask for no more sections and every section asked for has arrived:
  * every read asked for is answered, the sections answered are shown, and neither changes for
  * 700 ms. (Unchanged counts alone were read as settled in CI while nine reads were unanswered.)
@@ -1843,6 +1882,10 @@ test('the dot plot: the section shows its plot only as it comes near the window,
   await openRun(page, 1);
   const section = page.getByTestId('results-dotplot');
   await expect(section).toBeAttached();
+  // Two frames: the observer has seen the section, more than its 300 px below the window, so the
+  // plot is not there because the section is far, not because the observer has yet to run.
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  expect(await section.evaluate((element) => element.getBoundingClientRect().top - window.innerHeight)).toBeGreaterThan(300);
   await expect(section.getByTestId('dotplot')).toHaveCount(0);
   for (const tab of ['outputs', 'details'] as const) {
     await show(page, tab);
@@ -1858,6 +1901,193 @@ test('the dot plot: the section shows its plot only as it comes near the window,
   // Back on Hits, the section brought into view: the plot is there, drawn.
   await show(page, 'dotplot');
   await expect(section.getByTestId('dotplot-canvas')).toHaveAttribute('data-drawn', /^[1-9]/);
+});
+
+test('the dot plot: made again while Outputs shows, as another query is chosen there, it is drawn at its stage width on Hits', async ({ page }) => {
+  // Narrower than the plot's largest side: the plot's size follows the width of its stage.
+  await page.setViewportSize({ width: 900, height: 720 });
+  const record = repeats(300, 6).toString();
+  const sequence = record.slice(record.indexOf('\n') + 1);
+  // Queries 1 to 3 are the record, with hits; query 4 is unrelated, with none (as the FakeEngine leaves every fourth
+  // query).
+  await program(page, 'blastn');
+  await paste(page, 'query', `${[1, 2, 3].map((n) => `>q${n}\n${sequence}`).join('')}>q4\n${dna(51, 1800)}\n`);
+  await paste(page, 'subject', record);
+  await run(page, 1);
+  await openRun(page, 1);
+  await show(page, 'dotplot');
+  const section = page.getByTestId('results-dotplot');
+  const canvas = section.getByTestId('dotplot-canvas');
+  const ruler = section.locator('.plot-ruler');
+  const width = (locator: Locator) => locator.evaluate((element) => element.getBoundingClientRect().width);
+  await expect(canvas).toHaveAttribute('data-drawn', /^[1-9]/);
+  const plot = (await canvas.getAttribute('data-plot'))!;
+  // While Outputs shows, the query without hits takes the section away and the first query makes it again: its plot
+  // is made in the hidden Hits, where its stage has no width.
+  await show(page, 'outputs');
+  await page.getByTestId('query-row-3').click();
+  await expect(page.getByTestId('query-row-3')).toHaveAttribute('aria-pressed', 'true');
+  await expect(section).toHaveCount(0);
+  await page.getByTestId('query-row-0').click();
+  await expect(page.getByTestId('query-row-0')).toHaveAttribute('aria-pressed', 'true');
+  await expect(canvas).toBeAttached();
+  expect(await width(ruler)).toBe(0);
+  // On Hits it is drawn at the width of its stage, the size it had when first shown.
+  await show(page, 'dotplot');
+  await expect(canvas).toHaveAttribute('data-drawn', /^[1-9]/);
+  await expect(canvas).toHaveAttribute('data-plot', plot);
+  expect(Math.abs((await width(ruler)) - (await width(canvas)))).toBeLessThanOrEqual(1);
+});
+
+// The plot keeps its place while the reader is at it (the pointer over its section, or the focus in it) and it is on
+// the screen: what the Alignments above it read or show then (a Range's section, the alignment of the HSP chosen on it,
+// a subject's heading) moves nothing under the reader. A jump to the Alignments keeps the Range jumped to instead. The
+// reads are held back (holdReads), so that what they bring comes while the reader is there. These need several HSPs.
+
+/** Runs BLASTN of a record of six copies of a unit against `subjects` copies of it (about 11 HSPs each) and opens it. */
+async function openRepeats(page: Page, subjects = 1): Promise<void> {
+  const record = repeats(300, 6).toString();
+  const sequence = record.slice(record.indexOf('\n') + 1);
+  await program(page, 'blastn');
+  await paste(page, 'query', record);
+  await paste(page, 'subject', subjects === 1 ? record : Array.from({ length: subjects }, (_, i) => `>s${i + 1}\n${sequence}`).join(''));
+  await run(page, 1);
+  await openRun(page, 1);
+}
+
+/** Where an element's top is in the window. */
+const topIn = async (locator: Locator): Promise<number> => (await locator.boundingBox())!.y;
+
+test('the dot plot stays under the pointer while a Range above it is read', async ({ page }) => {
+  test.skip(!BUILD_HAS_ENGINE, 'the FakeEngine writes one HSP');
+  const reads = await holdReads(page);
+  await openRepeats(page);
+  await show(page, 'hits');
+  const last = rangeBlocks(page).last().getByTestId('range-section');
+  await expect(last).toHaveAttribute('data-state', 'pending');
+  await reads.hold();
+  // The last Range, not read yet, at the window's top, and the plot under it, under the pointer.
+  await rangeBlocks(page).last().evaluate((element) => window.scrollBy(0, element.getBoundingClientRect().top - 20));
+  const canvas = page.getByTestId('dotplot-canvas');
+  await expect(canvas).toHaveAttribute('data-drawn', /^[1-9]/);
+  const plot = (await canvas.boundingBox())!;
+  expect(plot.y).toBeLessThan(page.viewportSize()!.height - 80);
+  await page.mouse.move(plot.x + plot.width / 2, plot.y + 40);
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const before = await topIn(canvas);
+  await expect(last).toHaveAttribute('data-state', 'pending');
+  expect(await reads.release()).toBeGreaterThan(0);
+  await expect(last).toHaveAttribute('data-state', 'ready');
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  expect(Math.abs((await topIn(canvas)) - before)).toBeLessThanOrEqual(1);
+});
+
+test('the dot plot stays where it is as a subject chosen in it brings its heading and alignment', async ({ page }) => {
+  test.skip(!BUILD_HAS_ENGINE, 'the FakeEngine writes one HSP');
+  const reads = await holdReads(page);
+  await openRepeats(page, 3);
+  await show(page, 'dotplot');
+  const canvas = page.getByTestId('dotplot-canvas');
+  await expect(canvas).toHaveAttribute('data-drawn', /^[1-9]/);
+  await reads.hold();
+  await canvas.evaluate((element) => window.scrollBy(0, element.getBoundingClientRect().top - 300));
+  const select = page.getByTestId('dotplot-subject');
+  const far = (await select.locator('option').last().getAttribute('value'))!;
+  await select.focus();
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const before = await topIn(canvas);
+  await select.selectOption(far);
+  await expect(page.getByTestId('alignments-subject')).toHaveAttribute('data-subject', far);
+  await expect(page.getByTestId('hsp-detail')).toHaveAttribute('data-state', 'loading');
+  expect(await reads.release()).toBeGreaterThan(0);
+  await expect(page.getByTestId('detail-heading')).toBeVisible();
+  await expect(page.getByTestId('hsp-detail')).toHaveAttribute('data-state', 'ready');
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  expect(Math.abs((await topIn(canvas)) - before)).toBeLessThanOrEqual(1);
+});
+
+test('the dot plot: "Show alignment" while the HSP is read keeps the Range jumped to at the top', async ({ page }) => {
+  test.skip(!BUILD_HAS_ENGINE, 'the FakeEngine writes one HSP');
+  const reads = await holdReads(page);
+  await openRepeats(page);
+  await reads.hold();
+  await show(page, 'dotplot');
+  const canvas = page.getByTestId('dotplot-canvas');
+  await expect(canvas).toHaveAttribute('data-drawn', /^[1-9]/);
+  await canvas.focus();
+  // p from the first HSP selects the last: its Range is the Alignments' last, just above the plot.
+  const first = (await canvas.getAttribute('data-selected'))!;
+  await page.keyboard.press('p');
+  await expect(canvas).not.toHaveAttribute('data-selected', first);
+  const chosen = (await canvas.getAttribute('data-selected'))!;
+  await page.keyboard.press('Enter');
+  const popup = page.getByTestId('dotplot-popup');
+  await expect(popup).toBeFocused();
+  await popup.getByTestId('dotplot-popup-alignment').focus();
+  await page.keyboard.press('Enter');
+  const label = page.getByTestId(`range-${chosen.replace(':', '-')}`).getByTestId('range-label');
+  await expect(label).toBeFocused();
+  const detail = page.getByTestId('hsp-detail');
+  await expect(detail).toHaveAttribute('data-hsp', chosen);
+  await expect(detail).toHaveAttribute('data-state', 'loading');
+  expect(await reads.release()).toBeGreaterThan(0);
+  await expect(detail).toHaveAttribute('data-state', 'ready');
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const top = await topIn(label);
+  expect(top).toBeGreaterThanOrEqual(-1);
+  expect(top).toBeLessThanOrEqual(16);
+  await expect(label).toBeFocused();
+});
+
+test('the dot plot stays where it is as n, p or a row of its list chooses an HSP, whose alignment is read above it', async ({ page }) => {
+  test.skip(!BUILD_HAS_ENGINE, 'the FakeEngine writes one HSP');
+  const reads = await holdReads(page);
+  await openRepeats(page);
+  await reads.hold();
+  await show(page, 'dotplot');
+  const canvas = page.getByTestId('dotplot-canvas');
+  await expect(canvas).toHaveAttribute('data-drawn', /^[1-9]/);
+  await canvas.evaluate((element) => window.scrollBy(0, element.getBoundingClientRect().top - 300));
+  await canvas.focus();
+  const detail = page.getByTestId('hsp-detail');
+  // p: the last HSP, not read yet; p: the one before it, maybe read with the last's neighbours; n: the last again, read.
+  for (const [key, unread] of [['p', true], ['p', false], ['n', false]] as const) {
+    await reads.hold();
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const [before, selected] = [await topIn(canvas), (await canvas.getAttribute('data-selected'))!];
+    await page.keyboard.press(key);
+    await expect(canvas).not.toHaveAttribute('data-selected', selected);
+    const chosen = (await canvas.getAttribute('data-selected'))!;
+    await expect(detail).toHaveAttribute('data-hsp', chosen);
+    if (unread) await expect(detail).toHaveAttribute('data-state', 'loading');
+    await reads.release();
+    await expect(detail).toHaveAttribute('data-state', 'ready');
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    expect(Math.abs((await topIn(canvas)) - before), `${key}: the plot moved`).toBeLessThanOrEqual(1);
+  }
+  // A row of the plot's own list of HSPs, while the plot is still on the screen above it: an HSP whose Range is not read.
+  await canvas.evaluate((element) => window.scrollBy(0, element.getBoundingClientRect().bottom - 150));
+  const key = await page.evaluate(() => {
+    const rows = [...document.querySelectorAll('[data-testid="results-dotplot"] [data-testid^="hsp-row-"]')];
+    const keys = rows.map((row) => row.getAttribute('data-testid')!.slice('hsp-row-'.length));
+    const unread = (k: string) =>
+      document.querySelector(`[data-testid="range-${k}"] [data-testid="range-section"]`)?.getAttribute('data-state') === 'pending';
+    return keys.find((k) => unread(k) && document.querySelector(`[data-testid="range-${k}"] [data-testid="hsp-detail"]`) === null);
+  });
+  expect(key).toBeDefined();
+  const row = page.getByTestId('results-dotplot').getByTestId(`hsp-row-${key}`);
+  await reads.hold();
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const [rowBefore, canvasBefore] = [await topIn(row), await topIn(canvas)];
+  await row.click();
+  await expect(row).toHaveAttribute('aria-selected', 'true');
+  await expect(detail).toHaveAttribute('data-hsp', key!.replace('-', ':'));
+  await expect(detail).toHaveAttribute('data-state', 'loading');
+  expect(await reads.release()).toBeGreaterThan(0);
+  await expect(detail).toHaveAttribute('data-state', 'ready');
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  expect(Math.abs((await topIn(row)) - rowBefore)).toBeLessThanOrEqual(1);
+  expect(Math.abs((await topIn(canvas)) - canvasBefore)).toBeLessThanOrEqual(1);
 });
 
 test('the dot plot: a popup taller than a short plot is under it, and stays there', async ({ page }) => {

@@ -25,6 +25,9 @@ and for the rows of outfmt 13 and 14 and psiblast's PSSM files two more, files a
   files must be the 1-thread ones) and removes them where NCBI's N-thread run is its 1-thread run; a plain `freeze`
   refreezes them. The rows of rpsblast and rpstblastn (NCBI's `-num_threads 1` output at every count), copy, device,
   valgrind and near rows and `-subject` searches (NCBI runs them on one thread) have none.
+  Both freezes read NCBI's stdout and stderr with the source path of the Bioconda build of NCBI 2.17.0
+  (`/opt/conda/conda-bld/blast_<n>/work/c++/`, as on ws) rewritten to the release tree's (`db_search_fixtures.release_tree`), so
+  that a freeze with either build compares and writes the same bytes.
   Four rules of the N-thread freezes (`db_search_fixtures.py`, module docstring):
   - A covers part ` | ncbi-threads: 1` records a row where NCBI's run at `-num_threads N` ends by a signal or its
     three runs differ (an NCBI-defect exception that PD-LOSAT-NCBI-DEFECTS must list): the row keeps the 1-thread
@@ -194,8 +197,8 @@ and for the rows of outfmt 13 and 14 and psiblast's PSSM files two more, files a
   (`LOSAT/src/api/mod.rs:78-86`) names what a call reads of its process, and these formatter settings are not among
   them; the library's host, LOSAT Web, runs `-html` with an empty environment and a run directory of the files that
   the argv names (`docs/web/abi_v2.md` §3), so no Web run has them.
-- `check_wasm_threading.py`: a few rows by id, every psiblast row (`psiblast.html.tsv` included) and blastx's rows of outfmt 5 and 13 to 16; no row of
-  outfmt 0 to 4 or 18 (the `-html` rows) of the other blast programs (rpsblast and rpstblastn have none there).
+- `check_wasm_threading.py`: a few rows by id, every psiblast row (`psiblast.html.tsv` included), blastx's rows of outfmt 5 and 13 to 16, and rpstblastn's rows of outfmt 5 and 13 to 16 (including its piped and regular-file standard-input query rows); no row of
+  outfmt 0 to 4 or 18 (the `-html` rows) of the other blast programs (rpsblast has none there).
 - The Rust tests that read this directory read named program files (`blastp.tsv`, `psiblast.tsv`, `blastx.tsv`,
   `tblastn.tsv`, `tblastx.tsv`) and select their own rows, never a family file such as `<program>.html.tsv`;
   `check_manifest_sizes.py` checks the size of every file.

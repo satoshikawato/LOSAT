@@ -6,5 +6,5 @@
   query-anchored reports, where NCBI BLAST+ merges the rows of several sequences (and stops with
   its error where its merge does). A query location of a local id that no place holds gets NCBI
   BLAST+'s error and exit status.
-- A Seq-id of an archive's alignments that the archive's database does not hold is now refused
-  with that Seq-id named; before, the message said that the database could not be opened.
+- The refusal of a Seq-id of an archive (a subject's, a query location's or a row's query id)
+  that the archive's database does not hold now names that Seq-id.

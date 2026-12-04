@@ -8,21 +8,78 @@
 //! decide or aborts; on a stored message of severity Fatal it stops with a stack trace of its own
 //! binary.
 
+use crate::blastinput::app::output_format;
 use crate::ncbi_app::Diag;
 
 /// The output formats that blast_formatter writes; it refuses the others by name
 /// (`Refusal::OutputFormat`).
-pub(crate) const WRITTEN_FORMATS: [i32; 13] = [0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 20];
+pub(crate) const WRITTEN_FORMATS: [i32; 20] = [
+    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 20,
+];
+
+/// The name of the output formats of a `Refusal::NotCovered`: its words, the formats' numbers in
+/// parentheses, and whether they name several formats (`are`) or one (`is`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct FormatsName {
+    pub(crate) words: &'static str,
+    pub(crate) several: bool,
+}
 
 /// The tabular formats' name in `Refusal::NotCovered`.
-pub(crate) const TABULAR_FORMATS: &str = "tabular output formats (6, 7, 10 and 20)";
+pub(crate) const TABULAR_FORMATS: FormatsName = FormatsName {
+    words: "tabular output formats (6, 7, 10 and 20)",
+    several: true,
+};
 
 /// The pairwise and query-anchored formats' name in `Refusal::NotCovered`.
-pub(crate) const PAIRWISE_FORMATS: &str = "pairwise and query-anchored output formats (0 to 4)";
+pub(crate) const PAIRWISE_FORMATS: FormatsName = FormatsName {
+    words: "pairwise and query-anchored output formats (0 to 4)",
+    several: true,
+};
+
+/// The structured XML / JSON formats' name in `Refusal::NotCovered`.
+pub(crate) const STRUCTURED_FORMATS: FormatsName = FormatsName {
+    words: "structured XML and JSON output formats (5, 13, 14, 15 and 16)",
+    several: true,
+};
+
+/// The name in `Refusal::NotCovered` of the formats that write the output format `number`: of the
+/// refusals of the readers that the tabular, pairwise, structured, SAM and organism reports share
+/// (`tabular::ObjectInputs::formats`).
+pub(crate) fn formats_of(number: i32) -> FormatsName {
+    if super::structured::is_structured(number) {
+        STRUCTURED_FORMATS
+    } else if (output_format::PAIRWISE..=output_format::FLAT_QUERY_ANCHORED_NO_IDENTITIES)
+        .contains(&number)
+    {
+        PAIRWISE_FORMATS
+    } else if number == output_format::SAM {
+        SAM_FORMAT
+    } else if number == output_format::TAX_FORMAT {
+        ORGANISM_FORMAT
+    } else {
+        TABULAR_FORMATS
+    }
+}
 
 /// The archive formats' name in `Refusal::NotCovered`: `-outfmt 11` in each encoding of
 /// `ARCHIVE_FORMAT`.
-pub(crate) const ARCHIVE_FORMATS: &str = "archive output formats (11 in ASN.1 text, binary or XML)";
+pub(crate) const ARCHIVE_FORMATS: FormatsName = FormatsName {
+    words: "archive output formats (11 in ASN.1 text, binary or XML)",
+    several: true,
+};
+
+/// The SAM output format's name in `Refusal::NotCovered`.
+pub(crate) const SAM_FORMAT: FormatsName = FormatsName {
+    words: "SAM output format (17)",
+    several: false,
+};
+
+/// The organism report's name in `Refusal::NotCovered`.
+pub(crate) const ORGANISM_FORMAT: FormatsName = FormatsName {
+    words: "organism report (18)",
+    several: false,
+};
 
 /// The output formats of NCBI's blast_formatter (0 to 18 and 20; `-help`, probe P2.201): the
 /// tests' list of the refusals (`documented`).
@@ -44,9 +101,9 @@ pub(crate) enum Refusal {
     /// The database of an archive (its name) that NCBI's database reader does not open with the
     /// archive's taxid list: NCBI's blast_formatter then asks NCBI's servers for its sequences.
     Database(String),
-    /// A Seq-id of an archive's Seq-aligns (a subject's, or a query location's) that its database
-    /// (the name) does not hold, the id in FASTA form: NCBI's blast_formatter then asks NCBI's
-    /// servers for its sequence.
+    /// A Seq-id of the archive (a subject of its Seq-aligns, a query location's, or a row's query
+    /// id) that its database (the name), opened here, does not hold, the id in FASTA form: NCBI's
+    /// scope then asks NCBI's servers for its sequence.
     NotInDatabase { database: String, id: String },
     /// An archive on which NCBI's code reads memory that the archive does not decide, follows a
     /// null pointer or aborts (`report::archive::read::Stop`, the format guess's undecided
@@ -56,11 +113,12 @@ pub(crate) enum Refusal {
     UnreadArchive(String),
     /// A stored message of the severity `Fatal`, whose post ends NCBI's program (`abort`).
     FatalMessage,
-    /// `PRE_FETCH_SEQS_LIMIT=2147483647` with an output format that LOSAT writes (0 to 4, 8, 9, 12):
-    /// NCBI's blast_formatter then loads each subject of the results through its data loaders
-    /// (its BLAST database loader, or NCBI's servers where the database or the subjects lack
-    /// one), which may post their own texts (decision C3-1 of line RG).
-    Prefetch,
+    /// `PRE_FETCH_SEQS_LIMIT=2147483647` with an output format that LOSAT writes (0 to 5, 8, 9, 12
+    /// and 13 to 16; the run's number): NCBI's blast_formatter then loads each subject of the
+    /// results through its data loaders (its BLAST database loader, or NCBI's servers where the
+    /// database or the subjects lack one), which may post their own texts (decision C3-1 of line
+    /// RG).
+    Prefetch(i32),
     /// An archive of the mapper (its task, `mapr2g`), whose name NCBI's formatter maps back to
     /// the mapper; NCBI's programs write no such archive (PHI-BLAST's archives end with NCBI's
     /// engine error instead, `search_program::blast_type`).
@@ -85,7 +143,7 @@ pub(crate) enum Refusal {
     /// throw, or in the archive formats when a local or general id names a database sequence),
     /// Std-seg rows without query letters when no query field is asked, and sequences or rows whose
     /// ids NCBI's scope may find otherwise than LOSAT. What it is.
-    NotCovered { format: &'static str, what: String },
+    NotCovered { format: FormatsName, what: String },
     /// A subject sequence of an archive of `-subject` sequences (`BL2SEQ_LEGACY` unset) whose
     /// letters NCBI's formatter reads in its search setup in a way that LOSAT does not reproduce
     /// (`archive::setup_subjects`): what it holds.
@@ -134,9 +192,9 @@ impl Refusal {
                  by LOSAT's {}",
                 super::PROGRAM
             ),
-            Refusal::Prefetch => format!(
+            Refusal::Prefetch(format) => format!(
                 "PRE_FETCH_SEQS_LIMIT=2147483647, with which NCBI BLAST+ loads the subject \
-                 sequences of output formats 0 to 4, 8, 9 and 12 ahead (from NCBI's servers where the \
+                 sequences of output format {format} ahead (from NCBI's servers where the \
                  database lacks one), is not supported by LOSAT's {}",
                 super::PROGRAM
             ),
@@ -162,7 +220,9 @@ impl Refusal {
                 super::PROGRAM
             ),
             Refusal::NotCovered { format, what } => format!(
-                "the {format} of a BLAST archive with {what} are not supported by LOSAT's {}",
+                "the {} of a BLAST archive with {what} {} not supported by LOSAT's {}",
+                format.words,
+                if format.several { "are" } else { "is" },
                 super::PROGRAM
             ),
             Refusal::SubjectSetup(what) => format!(
@@ -191,15 +251,18 @@ impl Refusal {
             Refusal::Undecided(_) => "no defined result".to_string(),
             Refusal::UnreadArchive(_) => "form that LOSAT does not read".to_string(),
             Refusal::FatalMessage => "severity Fatal".to_string(),
-            Refusal::Prefetch => "`PRE_FETCH_SEQS_LIMIT=2147483647`".to_string(),
+            Refusal::Prefetch(_) => "`PRE_FETCH_SEQS_LIMIT=2147483647`".to_string(),
             Refusal::Program(_) => "mapper".to_string(),
             Refusal::Unwritable(_, 11) => "`-outfmt` `11` (request or results)".to_string(),
             Refusal::Unwritable(..) => "`12` (results)".to_string(),
             Refusal::SeqLocQuery => "seq-loc-list".to_string(),
             // The formats' name without their numbers (`tabular output formats`).
-            Refusal::NotCovered { format, .. } => {
-                format.split(" (").next().unwrap_or(format).to_string()
-            }
+            Refusal::NotCovered { format, .. } => format
+                .words
+                .split(" (")
+                .next()
+                .unwrap_or(format.words)
+                .to_string(),
             Refusal::SubjectSetup(_) => "sets up the subject sequences".to_string(),
         }
     }
@@ -214,7 +277,7 @@ impl std::fmt::Display for Refusal {
 
 impl std::error::Error for Refusal {}
 
-/// The written formats as a list in words: `6, 7, 8, 9, 10, 11, 12 and 20`.
+/// The written formats as a list in words: `0, 1, 2, 3, 4, 6, ..., 12, 17, 18 and 20`.
 fn written_formats() -> String {
     let names: Vec<String> = WRITTEN_FORMATS.iter().map(i32::to_string).collect();
     match names.split_last() {
@@ -245,7 +308,7 @@ pub(crate) fn documented() -> Vec<Refusal> {
         Refusal::Undecided(""),
         Refusal::UnreadArchive(String::new()),
         Refusal::FatalMessage,
-        Refusal::Prefetch,
+        Refusal::Prefetch(0),
         Refusal::Program("mapr2g"),
         Refusal::Unwritable("", 11),
         Refusal::Unwritable("", 12),
@@ -259,7 +322,19 @@ pub(crate) fn documented() -> Vec<Refusal> {
             what: String::new(),
         },
         Refusal::NotCovered {
+            format: STRUCTURED_FORMATS,
+            what: String::new(),
+        },
+        Refusal::NotCovered {
             format: ARCHIVE_FORMATS,
+            what: String::new(),
+        },
+        Refusal::NotCovered {
+            format: SAM_FORMAT,
+            what: String::new(),
+        },
+        Refusal::NotCovered {
+            format: ORGANISM_FORMAT,
             what: String::new(),
         },
         Refusal::SubjectSetup(String::new()),

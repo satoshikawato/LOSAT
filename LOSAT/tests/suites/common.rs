@@ -47,6 +47,8 @@ mod database_sequence_without_letters;
 mod db_empty_title;
 #[path = "../db_seqidlist.rs"]
 mod db_seqidlist;
+#[path = "../db_statistics_first_oid.rs"]
+mod db_statistics_first_oid;
 #[path = "../db_stop_held_batches.rs"]
 mod db_stop_held_batches;
 #[path = "../db_taxdb_unreadable.rs"]
@@ -69,6 +71,10 @@ mod function_size_limit;
 mod gi_mask_read;
 #[path = "../import_search_strategy.rs"]
 mod import_search_strategy;
+#[path = "../index_count_2p31.rs"]
+mod index_count_2p31;
+#[path = "../index_count_2p31_mixed.rs"]
+mod index_count_2p31_mixed;
 #[path = "../library_api.rs"]
 mod library_api;
 #[path = "../library_examples.rs"]
@@ -171,8 +177,12 @@ mod parse_deflines_subject;
 mod protein_db_32bit_lengths;
 #[path = "../protein_db_hard_long.rs"]
 mod protein_db_hard_long;
+#[path = "../protein_offset_0.rs"]
+mod protein_offset_0;
 #[path = "../redo_contain_idx.rs"]
 mod redo_contain_idx;
+#[path = "../redo_sw_inc.rs"]
+mod redo_sw_inc;
 #[path = "../report_counts_cli.rs"]
 mod report_counts_cli;
 #[path = "../rps_pipeline.rs"]
@@ -199,6 +209,8 @@ mod tax_report_streams;
 mod taxdb_tool_texts;
 #[path = "../taxonomy_read_order.rs"]
 mod taxonomy_read_order;
+#[path = "../tool_logfile_closed_pipe.rs"]
+mod tool_logfile_closed_pipe;
 #[path = "../web_v1_search_space.rs"]
 mod web_v1_search_space;
 #[path = "../windows_local_time.rs"]

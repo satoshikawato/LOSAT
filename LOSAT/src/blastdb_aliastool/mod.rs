@@ -11,6 +11,8 @@
 
 mod work;
 
+pub(crate) use work::{aggregate_names, alias_mode, AliasMode, AliasOptions, AliasPlan};
+
 use std::ffi::OsString;
 
 use crate::ncbi_app::Tool;
@@ -38,6 +40,7 @@ static TOOL: Tool = Tool {
     help_full: None,
     short_description: None,
     dry_run: None,
+    closed_pipe_ends_run: true,
 };
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdb_aliastool.cpp:704-708

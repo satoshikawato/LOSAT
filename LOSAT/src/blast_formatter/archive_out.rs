@@ -13,9 +13,7 @@ use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::io::Write;
 
-use super::archive::{
-    invalid_archive, post_line, stop_error, Output, SkipWriter, Spill, SPILL_LAG,
-};
+use super::archive::{invalid_archive, post_line, stop_error, Output, Spill};
 use super::loader_bioseq::LoaderBioseq;
 use super::refusals::{Refusal, ARCHIVE_FORMATS};
 use super::tabular::{self, located_queries};
@@ -41,7 +39,7 @@ use crate::report::serial::asn_types::table::member;
 use crate::report::serial::asn_types::view::V;
 use crate::report::serial::asn_types::write::{write_value, ValueWriter};
 use crate::report::serial::asn_types::Value;
-use crate::report::serial::encoder::{Encoder, ReplacedChar, SerialError, Traced};
+use crate::report::serial::encoder::{BufferPiece, Encoder, ReplacedChar, SerialError, Traced};
 use crate::report::serial::xml::XmlEncoder;
 use crate::seqdb::SeqDb;
 use crate::seqid::accguide::is_local_id;
@@ -210,11 +208,17 @@ impl ResultsSource for &ResultsOut<'_> {
         enc: &mut E,
         flush: &mut dyn FnMut(&mut E),
     ) -> anyhow::Result<()> {
-        // One `ValueWriter` for the Seq-aligns, as `ArchiveDocument::write_aligns`.
+        // NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:880-898
+        // One `ValueWriter` for the Seq-aligns, spilling inside large nested containers too, as
+        // `ArchiveDocument::write_aligns`.
         let mut writer = ValueWriter::new();
         for align in &self.alignments {
             enc.element();
-            writer.write(enc, align.ty, align.value);
+            writer.write_spilling(enc, align.ty, align.value, |enc| {
+                if enc.buffered() >= crate::report::archive::writer::FLUSH_BYTES {
+                    flush(enc);
+                }
+            });
             flush(enc);
         }
         Ok(())
@@ -358,6 +362,7 @@ pub(super) fn write_archive(
     database: Option<&[u8]>,
     opened: Option<(&[u8], &SeqDb)>,
     taxdb: &TaxdbRun,
+    loaders: &tabular::LoaderRun,
     believe: bool,
     psi_step: Result<u32, ()>,
     output: &mut Output<'_>,
@@ -398,6 +403,7 @@ pub(super) fn write_archive(
     let located = tabular::ScopeInputs {
         database: opened,
         taxdb,
+        loaders,
         believe,
         format: ARCHIVE_FORMATS,
     };
@@ -588,14 +594,7 @@ fn located_endpoint<'a>(
         Some(_) => Vec::new(),
         None => search.request.subject.bioseqs(),
     };
-    let entries = match located_queries(
-        located.database,
-        &subjects,
-        located.taxdb,
-        located.believe,
-        queries,
-        ARCHIVE_FORMATS,
-    )? {
+    let entries = match located_queries(located, &subjects, queries)? {
         tabular::Located::Found(entries) if !entries.iter().all(tabular::QueryEntry::found) => {
             return Err(Refusal::Undecided(tabular::LOCAL_ELSEWHERE).into())
         }
@@ -666,93 +665,33 @@ fn encode_archive<E: Encoder>(
 
 /// NCBI's insertions of the archive `doc` into the stream (`Traced::pieces`, as the search
 /// programs' `report::archive::writer::archive_pieces`): the writes of its object stream's
-/// buffer, from a second encoding of it, whose bytes are dropped.
+/// buffer, from a second encoding of it, and that encoding's bytes.
 #[cold]
 #[inline(never)]
-fn archive_pieces(encoding: ArchiveEncoding, doc: &ArchiveDoc<'_>) -> Vec<usize> {
-    fn pieces<E: Encoder>(mut enc: Traced<E>, doc: &ArchiveDoc<'_>) -> Vec<usize> {
+fn archive_pieces(encoding: ArchiveEncoding, doc: &ArchiveDoc<'_>) -> (Vec<BufferPiece>, Vec<u8>) {
+    fn pieces<E: Encoder>(mut enc: Traced<E>, doc: &ArchiveDoc<'_>) -> Vec<BufferPiece> {
         encode_archive(&mut enc, doc, None);
-        enc.piece_sizes()
+        enc.pieces().to_vec()
     }
     let mut bytes = Vec::new();
-    match encoding {
+    let pieces = match encoding {
         ArchiveEncoding::Text => pieces(Traced::new(AsnTextEncoder::new(&mut bytes), 0), doc),
         ArchiveEncoding::Binary => pieces(Traced::new(AsnBinaryEncoder::new(&mut bytes), 0), doc),
         ArchiveEncoding::Xml => pieces(Traced::xml(XmlEncoder::archive(&mut bytes), 0), doc),
         ArchiveEncoding::Nothing => Vec::new(),
-    }
+    };
+    (pieces, bytes)
 }
 
-/// Streams `doc` in `encoding` through the plain encoder with `Spill`; on
-/// `SerialError::NonVisibleChar`, re-encodes through `Traced` (no prefix: `blast_formatter` sets
-/// none) dropping the bytes already handed on.
+/// Streams `doc` in `encoding` through `Traced` with `Spill`: each write of NCBI's object stream's
+/// buffer (its pieces) is handed on by itself, one insertion into the stream, and a string byte
+/// that NCBI's stream replaces is posted on `diagnostics` where NCBI posts it (no prefix:
+/// `blast_formatter` sets none). On an error of the encoder the bytes handed on stay written.
 fn write_archive_streamed(
     encoding: ArchiveEncoding,
     doc: &ArchiveDoc<'_>,
     buf: &mut Vec<u8>,
     out: &mut dyn Write,
-    diagnostics: &mut dyn Write,
-) -> anyhow::Result<()> {
-    buf.clear();
-    let (plain, held, written, io_error) = {
-        let spill = RefCell::new(Spill::new(&mut *out, SPILL_LAG));
-        let plain = run_plain(encoding, doc, buf, Some(&spill));
-        let (held, written, io_error) = spill.into_inner().into_parts();
-        (plain, held, written, io_error)
-    };
-    if let Some(error) = io_error {
-        return Err(error.into());
-    }
-    match plain {
-        Ok(()) => {
-            out.write_all(&held)?;
-            out.write_all(buf)?;
-            Ok(())
-        }
-        Err(SerialError::NonVisibleChar(_)) => {
-            let mut skip = SkipWriter {
-                inner: out,
-                skip: written,
-            };
-            write_archive_posting(encoding, doc, buf, &mut skip, diagnostics)
-        }
-        Err(error) => Err(unwritable_archive(error)),
-    }
-}
-
-fn run_plain(
-    encoding: ArchiveEncoding,
-    doc: &ArchiveDoc<'_>,
-    buf: &mut Vec<u8>,
-    spill: Option<&RefCell<Spill<'_>>>,
-) -> Result<(), SerialError> {
-    match encoding {
-        ArchiveEncoding::Text => {
-            let mut enc = AsnTextEncoder::new(buf);
-            encode_archive(&mut enc, doc, spill);
-            enc.error().map_or(Ok(()), Err)
-        }
-        ArchiveEncoding::Binary => {
-            let mut enc = AsnBinaryEncoder::new(buf);
-            encode_archive(&mut enc, doc, spill);
-            enc.error().map_or(Ok(()), Err)
-        }
-        ArchiveEncoding::Xml => {
-            let mut enc = XmlEncoder::archive(buf);
-            encode_archive(&mut enc, doc, spill);
-            enc.error().map_or(Ok(()), Err)
-        }
-        ArchiveEncoding::Nothing => Ok(()),
-    }
-}
-
-#[cold]
-#[inline(never)]
-fn write_archive_posting(
-    encoding: ArchiveEncoding,
-    doc: &ArchiveDoc<'_>,
-    buf: &mut Vec<u8>,
-    writer: &mut dyn Write,
     diagnostics: &mut dyn Write,
 ) -> anyhow::Result<()> {
     buf.clear();
@@ -764,32 +703,37 @@ fn write_archive_posting(
         ArchiveEncoding::Text => write_traced_archive(
             Traced::new(AsnTextEncoder::new(buf), 0).posting(post),
             doc,
-            writer,
+            out,
         ),
         ArchiveEncoding::Binary => write_traced_archive(
             Traced::new(AsnBinaryEncoder::new(buf), 0).posting(post),
             doc,
-            writer,
+            out,
         ),
         ArchiveEncoding::Xml => write_traced_archive(
             Traced::xml(XmlEncoder::archive(buf), 0).posting(post),
             doc,
-            writer,
+            out,
         ),
         ArchiveEncoding::Nothing => Ok(()),
     }
 }
 
+/// The archive written through `enc` (`write_archive_streamed`), then what `enc` holds.
 fn write_traced_archive<E: Encoder>(
     mut enc: E,
     doc: &ArchiveDoc<'_>,
-    writer: &mut dyn Write,
+    out: &mut dyn Write,
 ) -> anyhow::Result<()> {
-    encode_archive(&mut enc, doc, None);
+    let spill = RefCell::new(Spill::new(&mut *out));
+    encode_archive(&mut enc, doc, Some(&spill));
+    if let Some(error) = spill.into_inner().into_error() {
+        return Err(error.into());
+    }
     if let Some(error) = enc.error() {
         return Err(unwritable_archive(error));
     }
-    enc.flush_to(writer, true)?;
+    enc.flush_to(out, true)?;
     Ok(())
 }
 

@@ -1,10 +1,10 @@
 // Run output channel contract (losat/ports run-output.ts, ports/data.ts RunStore): an engine-side
-// writer sends the outputs of a run over the MessagePort of `openRun`, and the data layer
+// writer sends the outputs of a run to the sink of `openRun`, and the data layer
 // stages, commits, discards and reads them. Vitest runs it in one thread; Playwright runs
 // it with the writer in a separate worker and the real Data worker (OPFS). S09 runs it with
 // the writer inside the real Engine worker.
 import { CUSTOM_OUTPUT, type RunOutput } from 'losat/domain';
-import { DIAGNOSTICS_STREAM, HITS_STREAM, type OutputStream } from 'losat/ports';
+import { DIAGNOSTICS_STREAM, HITS_STREAM, type OutputStream, type RunOutputSink } from 'losat/ports';
 import type { RunStore } from '../../src/ports/data';
 import {
   check,
@@ -48,8 +48,8 @@ export interface RemoteWriter {
 export interface RunOutputEnv {
   /** The data layer; the cases use distinct run ids, so one data layer may serve them all. */
   readonly data: RunStore;
-  /** An engine-side writer on `port`; the environment may transfer the port to a worker. */
-  writer(port: MessagePort): Promise<RemoteWriter>;
+  /** An engine-side writer targeting `output`. */
+  writer(output: RunOutputSink): Promise<RemoteWriter>;
   /** Bytes that the data layer holds in temporary storage. */
   usage(): Promise<number>;
   /** Makes the storage refuse more data; `restore` undoes it. */
@@ -351,6 +351,7 @@ export const RUN_OUTPUT_CASES: readonly ContractCase<RunOutputEnv>[] = [
   },
   {
     name: 'storage full: the run fails with the reason, and committed runs stay readable',
+    needs: 'quota',
     async run(env) {
       const earlier = await openWriter(env, 'run-l');
       await earlier.write(6, bytes('earlier result\n'));

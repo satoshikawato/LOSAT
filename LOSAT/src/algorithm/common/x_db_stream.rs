@@ -9,10 +9,18 @@
 //! The stream:
 //!
 //! - `XDbStream::new` reads the database once in blocks of `STORE_BLOCK_BYTES`, with the checks
-//!   of the copy in its order (`common::database::x_check_nucleotide_stores`). A block of one
-//!   sequence (a long one) is checked without its 2-bit data: its last 2-bit byte and its
-//!   ambiguity data only (`SeqDb::x_nucleotide_check`). Its error is the error that the copy
-//!   gave, which fails the same query batch with the same text. The check keeps the number of
+//!   of the copy in its order (`common::database::x_check_nucleotide_stores`), as the search
+//!   reads them: where NCBI's multithreaded scan stops at a sequence of negative length
+//!   (`SeqDb::mt_stop_at_negative`, which each program sets from NCBI's choice of the split),
+//!   the check stops there and the search reads the sequences before it only; else a sequence of
+//!   negative length is one of no bases, which the search skips. A block of one
+//!   sequence (a long one) is checked without its 2-bit data: its last 2-bit byte only
+//!   (`SeqDb::x_nucleotide_search_check`). Its error is the error that the copy gave, which fails
+//!   the same query batch with the same text. The check decodes no ambiguity data: NCBI reads them
+//!   only where it fetches the letters of a sequence with hits (`common::database::AmbiguityFetch`),
+//!   so a read keeps the error of data that cannot be read (`XDbStream::fetched`) for that
+//!   fetch, its store and views holding no runs, and a damaged sequence without hits is searched
+//!   by its 2-bit data as NCBI searches it. The check keeps the number of
 //!   sequences, the longest, the sum of the lengths and the first length (`XChecked`), not a
 //!   length per sequence (a `u32` each was 529 MB on core_nt, held through the search; NCBI maps
 //!   the index): a search reads the length of a sequence where it reads the sequence
@@ -62,12 +70,13 @@
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
 
 use anyhow::Result;
 
 use crate::algorithm::common::database as shared;
+use crate::algorithm::common::database::{AmbiguityFault, AmbiguityFetch, StoredRuns};
 use crate::algorithm::common::db_mask_search::{SearchMask, SubjectMasks};
 use crate::algorithm::common::hard_chunk_walk::{HardStarts, NcbiStart, NcbiWalk};
 use crate::seqdb::{AmbiguityRun, SeqDb, SeqDbError, SequenceBlock};
@@ -221,6 +230,23 @@ pub(crate) struct XDbStream<'a> {
     /// The cuts made of the sequences, by their key (`x_kept_cut`).
     #[cfg(any(feature = "parallel", test))]
     cuts: Mutex<Vec<(u64, Arc<[u32]>)>>,
+    /// The sequences read whose ambiguity data cannot be read (`StoredRuns`), by ordinal id, with
+    /// the error: their stores and views hold no runs (every entry the data hold where only NCBI's
+    /// reads past them fail, `AmbiguityFault::reach`), the search reads their 2-bit data, and a
+    /// fetch of their letters fails (`fetched`; of the bases before an end, `fetched_to`).
+    faults: Mutex<HashMap<usize, AmbiguityFault>>,
+    /// Whether `faults` holds one (read before its lock).
+    any_fault: AtomicBool,
+    /// The sequences read whose ambiguity runs' offsets decrease (`seqdb::na8_runs_descend`, only
+    /// a damaged database) or whose data NCBI's whole rebuild reads past (`AmbiguityFault::reach`),
+    /// by ordinal id, with their runs as stored: the slices of NCBI's partial fetch (`slices`) and
+    /// of its data loader (`shown`) can have other letters than their stores.
+    descending: Mutex<HashMap<usize, Arc<[AmbiguityRun]>>>,
+    /// Whether `descending` holds one (read before its lock).
+    any_descending: AtomicBool,
+    /// NCBI's number of threads of the search (`common::database::ncbi_effective_threads`), which
+    /// decides the error of the traceback's fetch (`traceback_fetch`).
+    ncbi_threads: usize,
     /// The blocks read (`with_block`).
     #[cfg(test)]
     block_reads: AtomicUsize,
@@ -252,6 +278,11 @@ impl<'a> XDbStream<'a> {
             masked_stores: XSharedReads::new(),
             #[cfg(any(feature = "parallel", test))]
             cuts: Mutex::new(Vec::new()),
+            faults: Mutex::new(HashMap::new()),
+            any_fault: AtomicBool::new(false),
+            descending: Mutex::new(HashMap::new()),
+            any_descending: AtomicBool::new(false),
+            ncbi_threads: shared::ncbi_effective_threads(threads),
             #[cfg(test)]
             block_reads: AtomicUsize::new(0),
             #[cfg(test)]
@@ -472,7 +503,9 @@ impl<'a> XDbStream<'a> {
         })
     }
 
-    /// The number of sequences.
+    /// The number of sequences that the search reads: those before the stop of NCBI's
+    /// multithreaded scan at a negative length (`common::database::x_check_nucleotide_stores`),
+    /// every sequence without it.
     pub(crate) fn count(&self) -> usize {
         self.checked.count
     }
@@ -507,8 +540,9 @@ impl<'a> XDbStream<'a> {
     }
 
     /// The number of bases of sequence `ordinal` read from the index and the last byte of its 2-bit
-    /// data (`common::database::x_nucleotide_length`, NCBI's `GetSeqLength`), without a block or
-    /// the sequence: the length of the sequence's store, for the reports that read no letters.
+    /// data (`common::database::x_nucleotide_length`, the length NCBI's `x_GetSequence` gives),
+    /// without a block or the sequence: the length of the sequence's store, for the search's
+    /// sequence of a block of its own and the reports that read no letters.
     /// A read that fails is an `XReadError`.
     pub(crate) fn read_length(&self, ordinal: usize) -> Result<usize> {
         #[cfg(test)]
@@ -571,13 +605,213 @@ impl<'a> XDbStream<'a> {
         cut
     }
 
-    /// Sequence `ordinal`, packed as the copy of the database packed it, with one read (`XReadError` if it fails).
+    /// Sequence `ordinal`, packed as the copy of the database packed it, with one read (`XReadError`
+    /// if it fails). A sequence whose ambiguity data cannot be read is stored without runs, and the
+    /// error is kept for the fetch of its letters (`fetched`).
     pub(crate) fn read(&self, ordinal: usize) -> Result<PackedNucleotide> {
         #[cfg(test)]
         self.x_failed(ordinal..ordinal + 1)?;
-        let ordinal = u32::try_from(ordinal).expect("a database ordinal id fits Uint4");
-        shared::x_read_nucleotide_store(self.db, ordinal, self.program, self.mapped)
-            .map_err(|error| XReadError(error).into())
+        let oid = u32::try_from(ordinal).expect("a database ordinal id fits Uint4");
+        let (store, fault, descending) =
+            shared::x_read_nucleotide_store(self.db, oid, self.program, self.mapped)
+                .map_err(XReadError)?;
+        if let Some(fault) = fault {
+            self.keep_fault(ordinal, fault);
+        }
+        if let Some(runs) = descending {
+            self.descending
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(ordinal, runs.into());
+            self.any_descending.store(true, Ordering::Release);
+        }
+        Ok(store)
+    }
+
+    /// The stored runs of sequence `ordinal`, read before, when their offsets decrease
+    /// (`descending`), else `None`.
+    fn descending_runs(&self, ordinal: usize) -> Option<Arc<[AmbiguityRun]>> {
+        if !self.any_descending.load(Ordering::Acquire) {
+            return None;
+        }
+        self.descending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&ordinal)
+            .cloned()
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1538
+    /// Whether NCBI fetches parts of a sequence after the preliminary stage
+    /// (`SeqDb::supports_partial_fetching`): only then are the slices of `descending` read
+    /// (`slices`). NCBI reads it for each batch of its traceback, so it is read here where a
+    /// sequence is traced, not before the search (its error: a longest length past NCBI's
+    /// mapping of an index file).
+    fn partial(&self) -> Result<bool> {
+        self.db
+            .supports_partial_fetching()
+            .map_err(|error| shared::database_error(error, self.program))
+    }
+
+    /// Whether the slices of NCBI's partial fetch of sequence `ordinal`, read before, can have
+    /// other letters than its store (`slices`). The error is that of `partial`.
+    pub(crate) fn x_descending(&self, ordinal: usize) -> Result<bool> {
+        Ok(self.partial()? && self.descending_runs(ordinal).is_some())
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:119-150
+    /// Sequence `ordinal`, read before as `store`, as NCBI's formatters read it through its data
+    /// loader (`PackedNucleotide::loader` of its stored runs): `None` where those are the store's
+    /// letters (no stored runs whose offsets decrease, `descending`, or at most one slice).
+    pub(crate) fn loader_of(
+        &self,
+        ordinal: usize,
+        store: &PackedNucleotide,
+    ) -> Option<PackedNucleotide> {
+        store.loader(&self.descending_runs(ordinal)?)
+    }
+
+    /// Sequence `ordinal` with the letters that the reports show (`read_shared`, or where NCBI's
+    /// data loader gives other letters, `loader_of`).
+    pub(crate) fn read_shown(&self, ordinal: usize) -> Result<Arc<PackedNucleotide>> {
+        let store = self.read_shared(ordinal)?;
+        Ok(match self.loader_of(ordinal, &store) {
+            Some(shown) => Arc::new(shown),
+            None => store,
+        })
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:322-370 and
+    // c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1518-1539, 1565-1595
+    /// Sequence `ordinal` as NCBI's partial fetch of `ranges` (`common::database::x_partial_ranges`)
+    /// reads it after the preliminary stage (`read_stage`'s whole sequence otherwise): each slice
+    /// with its own region tests of the stored runs (`PackedNucleotide::x_slices`), with
+    /// `-db_hard_mask` `B` over its stored masks after them. `None` where the slices have the
+    /// store's letters: NCBI fetches it whole (`SeqDb::supports_partial_fetching` false) or its
+    /// runs' offsets do not decrease (`x_descending`). Slices that read its ambiguity data past
+    /// their end give the error of the traceback's fetch (`fetched_to`).
+    pub(crate) fn slices(
+        &self,
+        ordinal: usize,
+        ranges: &[(usize, usize)],
+    ) -> Result<Option<PackedNucleotide>> {
+        if !self.partial()? {
+            return Ok(None);
+        }
+        let store = self.read_shared(ordinal)?;
+        let Some(runs) = self.descending_runs(ordinal) else {
+            return Ok(None);
+        };
+        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1565-1595
+        // The slices read the ambiguity data up to the last one's end
+        // (`SequenceBlock::x_nucleotide_blastna_ranges`).
+        let end = ranges
+            .iter()
+            .map(|&(_, to)| to.min(store.len()))
+            .max()
+            .unwrap_or(0);
+        self.fetched_to(ordinal, end, self.traceback_fetch())?;
+        let sliced = store.x_slices(&runs, ranges);
+        drop(store);
+        let Some(mask) = self.mask.filter(|mask| mask.hard()) else {
+            return Ok(Some(sliced));
+        };
+        self.with_stored_masks(ordinal, mask, false, |masks| {
+            crate::algorithm::common::db_mask_search::mask_nucleotide_store(&sliced, masks)
+        })
+        .map(Some)
+    }
+
+    /// The runs of sequence `ordinal` for its store or its view: none where its ambiguity data
+    /// cannot be read (every entry they hold where only NCBI's reads past them fail,
+    /// `AmbiguityFault::reach`), whose error is kept for the fetch of its letters (`fetched`).
+    fn kept_runs(&self, ordinal: usize, stored: StoredRuns) -> Vec<AmbiguityRun> {
+        match stored.fault {
+            None => stored.runs,
+            Some(fault) => {
+                let runs = match fault.reach {
+                    Some(_) => stored.runs,
+                    None => Vec::new(),
+                };
+                self.keep_fault(ordinal, fault);
+                runs
+            }
+        }
+    }
+
+    fn keep_fault(&self, ordinal: usize, fault: AmbiguityFault) {
+        self.faults
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(ordinal, fault);
+        self.any_fault.store(true, Ordering::Release);
+    }
+
+    /// The error of the ambiguity data of sequence `ordinal`, read before, that cannot be read
+    /// (`kept_runs`), or `None`.
+    fn fault(&self, ordinal: usize) -> Option<AmbiguityFault> {
+        if !self.any_fault.load(Ordering::Acquire) {
+            return None;
+        }
+        self.faults
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&ordinal)
+            .cloned()
+    }
+
+    /// Whether the ambiguity data of sequence `ordinal`, read before, cannot be read: its store and
+    /// its views hold no runs or runs that NCBI's whole rebuild reads past, so its letters are not
+    /// those of its bases (`fetched` reads them).
+    pub(crate) fn ambiguity_unread(&self, ordinal: usize) -> bool {
+        self.fault(ordinal).is_some()
+    }
+
+    /// The fetch of the letters of sequence `ordinal`, read before, by `fetch`, where NCBI reads
+    /// its ambiguity data: the error of data that cannot be read
+    /// (`common::database::ambiguity_fetch_error`), as an `XReadError`.
+    pub(crate) fn fetched(&self, ordinal: usize, fetch: AmbiguityFetch) -> Result<()> {
+        match self.fault(ordinal) {
+            None => Ok(()),
+            Some(fault) => Err(self.fetch_error(ordinal, &fault, fetch)),
+        }
+    }
+
+    /// The fetch by `fetch` of the letters of sequence `ordinal`, read before, as a region that ends
+    /// at base `end` (a partial fetch's slices, the slices of NCBI's data loader): the error of
+    /// `fetched` where the region's read meets it (`AmbiguityFault::meets`).
+    pub(crate) fn fetched_to(
+        &self,
+        ordinal: usize,
+        end: usize,
+        fetch: AmbiguityFetch,
+    ) -> Result<()> {
+        match self.fault(ordinal) {
+            Some(fault) if fault.meets(end) => Err(self.fetch_error(ordinal, &fault, fetch)),
+            _ => Ok(()),
+        }
+    }
+
+    fn fetch_error(
+        &self,
+        ordinal: usize,
+        fault: &AmbiguityFault,
+        fetch: AmbiguityFetch,
+    ) -> anyhow::Error {
+        XReadError(shared::ambiguity_fetch_error(
+            &fault.error,
+            self.db.oid(ordinal as u32),
+            fetch,
+            self.program,
+        ))
+        .into()
+    }
+
+    /// The traceback's fetch of a subject's letters by NCBI's threads of the search.
+    pub(crate) fn traceback_fetch(&self) -> AmbiguityFetch {
+        AmbiguityFetch::Traceback {
+            mt_threads: self.ncbi_threads,
+        }
     }
 
     /// Sequence `ordinal` (`read`), shared with whatever holds it already: a stage or a query batch
@@ -695,7 +929,12 @@ impl<'a> XDbStream<'a> {
         Err(XReadError(error).into())
     }
 
-    /// The block of the sequences `first..end` of the grid (`XReadError` if it cannot be read).
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1817-1841
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:699-707
+    /// The block of the sequences `first..end` of the grid (`XReadError` if it cannot be read), as
+    /// the search reads it (`SeqDb::x_read_nucleotide_scanned_block`: a sequence of negative
+    /// length is one of no bases, and the block ends at it where NCBI's multithreaded scan stops
+    /// there; the check, `XDbStream::new`, made the scan's checks of the excluded OIDs once).
     fn read_grid_block(&self, first: u32, end: u32) -> Result<SequenceBlock> {
         #[cfg(test)]
         self.block_reads.fetch_add(1, Ordering::Relaxed);
@@ -706,20 +945,22 @@ impl<'a> XDbStream<'a> {
             .x_block_range(first, end)
             .expect("a block of the grid is a range of the database");
         self.db
-            .read_block(range)
+            .x_read_nucleotide_scanned_block(range)
             .map_err(|error| XReadError(shared::search_read_error(error, self.program)).into())
     }
 
     /// The length and the ambiguity runs of sequence `ordinal`, sequence `i` of `block`, with the
-    /// errors of its store (`XReadError`).
+    /// errors of its store (`XReadError`): none where its ambiguity data cannot be read
+    /// (`kept_runs`).
     pub(crate) fn parts_in(
         &self,
         block: &SequenceBlock,
         i: usize,
         ordinal: usize,
     ) -> Result<(usize, Vec<AmbiguityRun>)> {
-        shared::x_nucleotide_parts_in(block, i, || self.db.oid(ordinal as u32), self.program)
-            .map_err(|error| XReadError(error).into())
+        let (length, runs) =
+            shared::x_nucleotide_parts_in(block, i, self.program).map_err(XReadError)?;
+        Ok((length, self.kept_runs(ordinal, runs)))
     }
 }
 

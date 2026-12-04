@@ -10,7 +10,7 @@ Questions and answers for the problems people meet most. Each answer is based on
 Error: the NCBI BLAST+ option -remote is not supported by LOSAT's BLASTN
 ```
 
-The command exits with status 1 and runs nothing. For an output format that NCBI writes and LOSAT does not (in `psiblast`, `deltablast` or `tblastn -in_pssm`), see [Output formats](output-formats.md) and [`psiblast` and `deltablast` refuse some `-outfmt` values](#psiblast-and-deltablast-refuse-some--outfmt-values).
+The command exits with status 1 and runs nothing. For an output format that NCBI writes and LOSAT does not (`tblastn -in_pssm -outfmt 11`), see [Output formats](output-formats.md) and [Which `-outfmt` values `psiblast`, `deltablast` and `tblastn -in_pssm` write](#which--outfmt-values-psiblast-deltablast-and-tblastn--in_pssm-write).
 
 **Why?** LOSAT stops with an error for each option and value it does not implement. It never ignores an option and never runs something else in its place, so a result you get is the result you asked for.
 
@@ -101,13 +101,12 @@ These apply when you run `losat.wasm` yourself. See [Platforms and WebAssembly](
 
 First check [Differences from NCBI BLAST+](differences.md). A few differences are on purpose, for example a local `tblastx` or `tblastn` subject translated with `-db_gencode`, the last digit of some full-precision values on macOS, and the `CL:` tag of SAM output. If your case is not covered there, it is a bug: please report it.
 
-## `psiblast` and `deltablast` refuse some `-outfmt` values
+## Which `-outfmt` values `psiblast`, `deltablast` and `tblastn -in_pssm` write
 
-`psiblast` and `deltablast` write `-outfmt 0` to `12`, `18` and `20` (for `psiblast`, from a FASTA query, `-in_pssm` or `-in_msa`, at any `-num_iterations`; for `deltablast`, at any `-num_iterations`). `tblastn -in_pssm` writes every format but `11`.
+`psiblast` writes `-outfmt 0` to `16`, `18` and `20` from a FASTA query, `-in_pssm`, `-in_msa` or `-phi_pattern`, at any `-num_iterations`, and `deltablast` writes `0` to `16`, `18` and `20` at any `-num_iterations`. `tblastn -in_pssm` writes every format but `11`.
 
-- Formats `13` to `16` in `psiblast` and `deltablast` stop before the search with `Error: output format N is not supported by LOSAT's PSIBLAST yet` or `... DELTABLAST yet` (for `psiblast`, with a FASTA query, `-in_pssm` or `-in_msa` alike). The refusal comes before any query, PSSM or alignment file is read, so it also comes for a file that NCBI BLAST+ cannot read. Formats `13` and `14` without `-out`, and `17`, `19` and `21`, get NCBI BLAST+'s own errors instead (`Please provide a file name for outfmt 13.`).
-- `tblastn -in_pssm -outfmt 11` stops after the PSSM is read, because NCBI's own run of it stops with a C++ exception whose report changes from run to run.
-- Each exits with status 1.
+- With `-phi_pattern`, formats `8`, `9` and `12` get NCBI's own error (exit status 3) where an alignment is found.
+- `tblastn -in_pssm -outfmt 11` stops (exit status 1) after the PSSM is read, because NCBI's own run of it stops with a C++ exception whose report changes from run to run.
 
 Use NCBI BLAST+ if your workflow requires those formats.
 

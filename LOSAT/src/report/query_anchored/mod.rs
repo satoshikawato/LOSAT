@@ -609,6 +609,23 @@ pub(crate) trait Sequences {
     /// which `aln_vec::AlnMap::seq_string` reverse-complements or translates for a row.
     fn letters(&self, seq: SeqKey, from: u32, to: u32, out: &mut Vec<u8>);
 
+    // NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnvec.hpp:287-313
+    /// The size of `seq`'s sequence vector where a row can read past its end, which
+    /// `aln_vec::AlnMap::seq_string` then reads as `GetSeqString` does
+    /// (`row_letters::seq_string_range`): a database subject whose rows show another sequence's
+    /// letters (a holder shorter than the subject, line DBID hr-2), the tabular formats' rows.
+    /// `None` where every row lies in its sequence.
+    fn size(&self, _seq: SeqKey) -> Option<u32> {
+        None
+    }
+
+    /// Whether `seq` is a protein sequence: on a minus-strand row NCBI's `CSeqVector` reverses
+    /// protein letters without nucleotide complementing (`seq_vector_ci.cpp`).
+    // NCBI reference (598d8ae6): c++/src/objmgr/seq_vector_ci.cpp:318-335
+    fn is_protein(&self, _seq: SeqKey) -> bool {
+        false
+    }
+
     /// The genetic code of a translated row (`CAlnVec::SetGenCode`, showalign.cpp:2100-2101): the
     /// query's `m_MasterGeneticCode` for row 0 (`master`), the database's `m_SlaveGeneticCode` for
     /// every other row, whatever its sequence (a row of the query other than row 0 too: BLASTX's
@@ -629,6 +646,11 @@ pub(crate) trait Sequences {
     /// Appends the masks of `seq`: the query's `TMaskedQueryRegions`, a subject's of
     /// `GetSubjectMasks` (inclusive, 0-based, in the records), each with its frame (`Mask`).
     fn masks(&self, seq: SeqKey, out: &mut Vec<Mask>);
+
+    /// Whether the Seq-ids of `a`'s and `b`'s rows match (`CSeq_id::Match`,
+    /// `seqid::relation::row_matches`), as `x_FillLocList` compares a mask's id (its sequence's) with
+    /// a row's (`fill_loc_list`); true for one sequence.
+    fn rows_match(&self, a: SeqKey, b: SeqKey) -> bool;
 }
 
 /// A mask (`CSeqLocInfo`): its first and last position (inclusive, 0-based, in the record) and its
@@ -647,6 +669,13 @@ pub(crate) trait ReportSequences: Sync {
     fn subject_is_query(&self, q_idx: usize, s_idx: u32) -> bool;
     fn query_letters(&self, q_idx: usize, from: u32, to: u32, out: &mut Vec<u8>);
     fn subject_letters(&self, s_idx: u32, from: u32, to: u32, out: &mut Vec<u8>);
+
+    /// The size of subject `s_idx`'s sequence vector where its rows can read past its end
+    /// (`Sequences::size`).
+    fn subject_size(&self, _s_idx: u32) -> Option<u32> {
+        None
+    }
+
     fn query_label(&self, q_idx: usize, out: &mut Vec<u8>);
     fn subject_label(&self, s_idx: u32, out: &mut Vec<u8>);
     fn query_masks(&self, q_idx: usize, out: &mut Vec<Mask>);
@@ -663,6 +692,20 @@ pub(crate) trait ReportSequences: Sync {
     fn row_letters(&self, _row: u32, _from: u32, _to: u32, _out: &mut Vec<u8>) {}
     fn row_label(&self, _row: u32, _out: &mut Vec<u8>) {}
     fn row_masks(&self, _q_idx: usize, _row: u32, _out: &mut Vec<Mask>) {}
+    /// The Seq-id of such a row in the Seq-aligns (the query id of its first Seq-align, which
+    /// `CAlnMix` keeps for the sequence), which `Sequences::rows_match` compares.
+    fn row_seq_id(&self, _row: u32) -> crate::report::seqid::SeqId<'_> {
+        unreachable!("no query row of another sequence")
+    }
+
+    /// The Seq-id of query `q_idx` in the Seq-aligns (`FastaRecord::seq_id`), which its masks and
+    /// its rows have (`Sequences::rows_match`).
+    fn query_seq_id(&self, q_idx: usize) -> crate::report::seqid::SeqId<'_>;
+
+    /// The Seq-id of subject `s_idx` in the Seq-aligns: a `-subject` record's
+    /// (`FastaRecord::seq_id`), a database sequence's Seq-align id (`ParsedSubject::alignment_id`),
+    /// or `gnl|BL_ORD_ID|n` without parsed Seq-ids (`subject_seq_id`).
+    fn subject_seq_id(&self, s_idx: u32) -> crate::report::seqid::SeqId<'_>;
 
     /// The genetic code of the query's translated row 0 (`Sequences::genetic_code`).
     fn query_genetic_code(&self) -> Option<crate::algorithm::tblastx::report::DisplayCode> {
@@ -691,6 +734,13 @@ impl Sequences for OfQuery<'_> {
         }
     }
 
+    fn size(&self, seq: SeqKey) -> Option<u32> {
+        match seq {
+            SeqKey::Query | SeqKey::Row(_) => None,
+            SeqKey::Subject(s_idx) => self.sequences.subject_size(s_idx),
+        }
+    }
+
     fn label(&self, seq: SeqKey, out: &mut Vec<u8>) {
         match seq {
             SeqKey::Query => self.sequences.query_label(self.q_idx, out),
@@ -713,6 +763,28 @@ impl Sequences for OfQuery<'_> {
         } else {
             self.sequences.subject_genetic_code()
         }
+    }
+
+    fn rows_match(&self, a: SeqKey, b: SeqKey) -> bool {
+        let id = |seq: SeqKey| match seq {
+            SeqKey::Query => self.sequences.query_seq_id(self.q_idx),
+            SeqKey::Subject(s_idx) => self.sequences.subject_seq_id(s_idx),
+            SeqKey::Row(row) => self.sequences.row_seq_id(row),
+        };
+        a == b || crate::seqid::relation::row_matches(id(a), id(b))
+    }
+}
+
+/// The Seq-align id of a reported database sequence: its parsed Seq-align id (`parsed`,
+/// `ParsedSubject::alignment_id`), else `gnl|BL_ORD_ID|n` of its OID `oid`
+/// (`ReportSequences::subject_seq_id`, as `database_label` labels it).
+pub(crate) fn database_seq_id(
+    parsed: Option<&crate::report::db_subject::ParsedSubject>,
+    oid: crate::seqdb::Oid,
+) -> crate::report::seqid::SeqId<'_> {
+    match parsed {
+        Some(parsed) => crate::report::seqid::SeqId::Db(parsed.alignment_id()),
+        None => crate::report::seqid::SeqId::BlOrdId(oid),
     }
 }
 
@@ -816,8 +888,7 @@ pub(crate) fn subject_is_query_record(
 
 /// The refusal of a run whose query `record` (one record as a query and as a subject under
 /// `-parse_deflines`) has a query-anchored section that NCBI BLAST+ aborts on (`ncbi_aborts`,
-/// asked by `pairwise::section_aborts`), named as the refusal of its masks in outfmt 0 names it
-/// (`believed::refuse_shared_masks`).
+/// asked by `pairwise::section_aborts`), named by its Seq-align id (`label::fasta`).
 pub(crate) fn aborted_section(
     record: &crate::blastinput::fasta_reader::FastaRecord,
     program: &str,
@@ -917,12 +988,36 @@ fn unasked_merge_stop(error: aln_mix::MixError) -> io::Error {
 /// also a subject, `aln_mix::MixError::NcbiThrows`) fails the section with NCBI's exception before
 /// its first byte, as NCBI's leaves `DisplaySeqalign` there (`NcbiException::into_io_error`; the
 /// program's report ends with it, `cli::NativeError::of_writer`).
+#[inline(always)]
 pub(crate) fn write_section<W: Write + ?Sized>(
     writer: &mut W,
     view: View,
     line_length: usize,
     hsps: &Hsps,
     sequences: &dyn Sequences,
+) -> io::Result<()> {
+    write_decorated_section(
+        writer,
+        view,
+        line_length,
+        hsps,
+        sequences,
+        &super::pairwise::PlainRows,
+    )
+}
+
+/// `write_section` with the query feature of `decoration` (PHI-BLAST's `pattern` row,
+/// `phi_round::PatternRow`) over the query's row of each line that it meets
+/// (`display_row_data_set`); `pairwise::PlainRows` has none.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2142-2162
+pub(crate) fn write_decorated_section<W: Write + ?Sized, D: super::pairwise::RowDecoration>(
+    writer: &mut W,
+    view: View,
+    line_length: usize,
+    hsps: &Hsps,
+    sequences: &dyn Sequences,
+    decoration: &D,
 ) -> io::Result<()> {
     if hsps.is_empty() {
         return writer.write_all(b"\n");
@@ -952,8 +1047,7 @@ pub(crate) fn write_section<W: Write + ?Sized>(
         // A row that `x_PrepareRowData` cannot translate (`aln_vec::UnknownGeneticCode`) throws
         // inside the `try` of the group, after its heading and before any line of it: NCBI
         // writes nothing more of the group.
-        let rows = match prepare_rows(&map, line_length, hsps.query_bioseq, query_frame, sequences)
-        {
+        let rows = match prepare_rows(&map, line_length, query_frame, sequences) {
             Err(error)
                 if aln_vec::UnknownGeneticCode::is(&error)
                     || aln_vec::TranslateNaToAa::is(&error) =>
@@ -962,7 +1056,7 @@ pub(crate) fn write_section<W: Write + ?Sized>(
             }
             rows => rows?,
         };
-        display_rows(writer, &map, view, line_length, rows, sequences)?;
+        display_rows(writer, &map, view, line_length, rows, sequences, decoration)?;
     }
     Ok(())
 }
@@ -1226,7 +1320,6 @@ struct RowData {
 fn prepare_rows(
     map: &AlnMap<'_>,
     line_length: usize,
-    query_bioseq: Option<u32>,
     query_frame: i8,
     sequences: &dyn Sequences,
 ) -> io::Result<RowData> {
@@ -1261,8 +1354,12 @@ fn prepare_rows(
         let index = *lists.entry(key).or_insert_with(|| {
             intervals.clear();
             sequences.masks(key, &mut intervals);
-            data.masks
-                .push(fill_loc_list(map, key, query_bioseq, &intervals));
+            data.masks.push(fill_loc_list(
+                map,
+                key,
+                |a, b| sequences.rows_match(a, b),
+                &intervals,
+            ));
             data.masks.len() - 1
         });
         let frame = if row == 0 {
@@ -1276,29 +1373,34 @@ fn prepare_rows(
 }
 
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4291-4338
-/// A mask goes to the columns of the first row of its sequence whose letters it meets (on a
-/// minus-strand row its end is the first column), and `x_OutputSeq` puts those columns in lower
-/// case in every row of that sequence of frame 0: a subject's mask spreads to the same columns of
-/// its other HSPs' rows, also of the other strand (PD-LOSAT-NCBI-DEFECTS rule 2, DECISIONS
-/// T3-6). The rows of a subject that is the query's own Bioseq (`query_bioseq`) have the query's
-/// id, so the query's row, the first, takes its masks.
+/// A mask goes to the columns of the first row whose Seq-id matches the mask's (its sequence
+/// `key`'s: `rows_match`, `CSeq_id::Match`) and whose letters it meets (on a minus-strand row its
+/// end is the first column), and `x_OutputSeq` puts those columns in lower case in every row of
+/// that sequence of frame 0: a subject's mask spreads to the same columns of its other HSPs' rows,
+/// also of the other strand (PD-LOSAT-NCBI-DEFECTS rule 2, DECISIONS T3-6). A row of another
+/// sequence whose id matches takes the masks that it meets first: the query's row, the first, a
+/// subject's whose id matches the query's (the rows of a record read as the query and as a
+/// subject too), and a row of a subject whose id matches the query's takes the query's masks that
+/// miss the rows before it (line RG-KB item 12d).
 fn fill_loc_list(
     map: &AlnMap<'_>,
     key: SeqKey,
-    query_bioseq: Option<u32>,
+    rows_match: impl Fn(SeqKey, SeqKey) -> bool,
     masks: &[Mask],
 ) -> Vec<(i64, i64, i8)> {
-    let own = |row_key: SeqKey| match query_bioseq {
-        Some(subject) => {
-            let one = |key: SeqKey| key == SeqKey::Query || key == SeqKey::Subject(subject);
-            row_key == key || (one(row_key) && one(key))
-        }
-        None => row_key == key,
-    };
     let mut list = Vec::new();
+    // Whether the id of another sequence's rows matches the mask's, asked once for each sequence
+    // whose rows a mask meets before its own.
+    let mut asked: std::collections::HashMap<SeqKey, bool> = std::collections::HashMap::new();
+    let mut matches = |row_key: SeqKey| {
+        row_key == key
+            || *asked
+                .entry(row_key)
+                .or_insert_with(|| rows_match(key, row_key))
+    };
     for &(from, to, frame) in masks {
         for row in 0..map.num_rows() {
-            if own(map.seq_key(row)) && map.seq_start(row) <= to && from <= map.seq_stop(row) {
+            if map.seq_start(row) <= to && from <= map.seq_stop(row) && matches(map.seq_key(row)) {
                 let (first, last) = if map.is_positive_strand(row) {
                     (from, to)
                 } else {
@@ -1334,7 +1436,7 @@ pub(crate) struct HspMasks {
     // `set_row_met`, each with its place in its list, and the gap runs of the row that
     // `fill_row_loc_list` places masks on.
     met: Vec<(u32, Mask)>,
-    gaps: Vec<(u32, u32)>,
+    gaps: [Vec<(u32, u32)>; 2],
 }
 
 impl HspMasks {
@@ -1373,75 +1475,78 @@ impl HspMasks {
         self.met.clear();
     }
 
-    /// Sets row `row`'s list to the masks `masks` (`fill_row_loc_list` of the row `letters`) and
-    /// its frame to `frame`.
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn set_row(
+    /// Sets row `row`'s list to the masks `masks` of its sequence, each at the columns of the first
+    /// row of the HSP that it meets among the row itself (`own`) and the other row (`other`, given
+    /// where the two rows' Seq-ids match: `seqid::relation::RowPairs`), in the rows' order
+    /// (`fill_row_loc_list`), and its frame to `frame`.
+    pub(crate) fn set_row<O: Fn(usize) -> bool, T: Fn(usize) -> bool>(
         &mut self,
         row: usize,
         frame: i8,
-        letters: &[u8],
-        residue: impl Fn(usize) -> bool,
-        seq_range: (u32, u32),
-        plus: bool,
-        width: u32,
+        own: LocRow<'_, O>,
+        other: Option<LocRow<'_, T>>,
         masks: impl IntoIterator<Item = Mask>,
     ) {
         let list = &mut self.lists[row];
         list.clear();
-        fill_row_loc_list(
-            letters,
-            residue,
-            seq_range,
-            plus,
-            width,
-            masks,
-            &mut self.gaps,
-            list,
-        );
+        if row == 0 {
+            fill_row_loc_list(Some(&own), other.as_ref(), masks, &mut self.gaps, list);
+        } else {
+            fill_row_loc_list(other.as_ref(), Some(&own), masks, &mut self.gaps, list);
+        }
         self.frames[row] = frame;
     }
 
-    /// Adds the masks of `seek` that meet `low..=high`, as `mask(from, to)`, to the masks of the
-    /// next `set_row_met`, after those added before, in the order of `seek`'s list.
+    /// Adds the masks of `seek` that meet `low..=high`, or the range `also` (the other row's,
+    /// `set_row`), as `mask(from, to)`, to the masks of the next `set_row_met`, after those added
+    /// before, in the order of `seek`'s list, each once.
     pub(crate) fn add_meeting<P: Copy + Ord>(
         &mut self,
         seek: &MaskSeek<P>,
         low: P,
         high: P,
+        also: Option<(P, P)>,
         mask: impl Fn(P, P) -> Mask,
     ) {
         let start = self.met.len();
         seek.for_each_meeting(low, high, |from, to, index| {
             self.met.push((index, mask(from, to)));
         });
+        let Some((low, high)) = also else {
+            self.met[start..].sort_unstable_by_key(|&(index, _)| index);
+            return;
+        };
+        seek.for_each_meeting(low, high, |from, to, index| {
+            self.met.push((index, mask(from, to)));
+        });
         self.met[start..].sort_unstable_by_key(|&(index, _)| index);
+        // A mask that meets both ranges was added twice.
+        let mut kept = start;
+        for at in start..self.met.len() {
+            if at == start || self.met[at].0 != self.met[kept - 1].0 {
+                self.met[kept] = self.met[at];
+                kept += 1;
+            }
+        }
+        self.met.truncate(kept);
     }
 
     /// `set_row` of the masks added by `add_meeting` since the last `set_row_met`.
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn set_row_met(
+    pub(crate) fn set_row_met<O: Fn(usize) -> bool, T: Fn(usize) -> bool>(
         &mut self,
         row: usize,
         frame: i8,
-        letters: &[u8],
-        residue: impl Fn(usize) -> bool,
-        seq_range: (u32, u32),
-        plus: bool,
-        width: u32,
+        own: LocRow<'_, O>,
+        other: Option<LocRow<'_, T>>,
     ) {
         let list = &mut self.lists[row];
         list.clear();
-        fill_row_loc_list(
-            letters,
-            residue,
-            seq_range,
-            plus,
-            width,
-            self.met.iter().map(|&(_, mask)| mask),
-            &mut self.gaps,
-            list,
-        );
+        let masks = self.met.iter().map(|&(_, mask)| mask);
+        if row == 0 {
+            fill_row_loc_list(Some(&own), other.as_ref(), masks, &mut self.gaps, list);
+        } else {
+            fill_row_loc_list(other.as_ref(), Some(&own), masks, &mut self.gaps, list);
+        }
         self.met.clear();
         self.frames[row] = frame;
     }
@@ -1513,47 +1618,53 @@ impl<P: Copy + Ord> MaskSeek<P> {
     }
 }
 
-/// `x_FillLocList` (`fill_loc_list`) of one row of an HSP's own alignment of two rows (outfmt 0,
-/// `HspAlnVec`), from the row's letters: `letters` are its columns, `residue(column)` says
-/// whether a column holds a residue (not a gap), `seq_range` is its first and last position
-/// (`GetSeqStart`, `GetSeqStop`: 0-based, in the masks' coordinates; nucleotides for a row of
-/// width 3, three a residue), `plus` its strand. A mask that meets the range goes to the
-/// columns of its two ends (`GetAlnPosFromSeqPos` with `eBackwards` and `try_reverse_dir`: the
-/// column of the residue that holds the position, or of the row's first or last residue for a
-/// position outside the row); masks that miss the row are left out. The same columns as
-/// `fill_loc_list` gives over the HSP's `CAlnMap` (unit test
-/// `tests_t4a1::row_loc_list_matches_fill_loc_list`), without making the map: a row of a pairwise
-/// alignment holds its positions without a break, so a position's residue is its count from the
-/// row's first position, and the residue's column that count plus the gap columns before it
-/// (`gap_runs`, in `gaps`).
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn fill_row_loc_list(
-    letters: &[u8],
-    residue: impl Fn(usize) -> bool,
-    seq_range: (u32, u32),
-    plus: bool,
-    width: u32,
-    masks: impl IntoIterator<Item = Mask>,
-    gaps: &mut Vec<(u32, u32)>,
-    out: &mut Vec<(i64, i64, i8)>,
-) {
-    let (lo, hi) = seq_range;
-    // The index of the row's last residue, found when the first mask meets the row.
-    let mut last_residue: Option<u32> = None;
-    for (from, to, frame) in masks {
-        if to < lo || from > hi {
-            continue;
-        }
-        let last = match last_residue {
-            Some(last) => last,
-            None => {
-                let Some(last) = gap_runs(letters.len(), &residue, gaps).checked_sub(1) else {
-                    return;
-                };
-                last_residue = Some(last);
-                last
-            }
-        };
+/// One row of an HSP's own alignment of two rows (outfmt 0, `HspAlnVec`) as `x_FillLocList` reads
+/// it (`fill_row_loc_list`): `letters` are its columns, `residue(column)` says whether a column
+/// holds a residue (not a gap), `seq_range` is its first and last position (`GetSeqStart`,
+/// `GetSeqStop`: 0-based, in its sequence's coordinates, which `x_FillLocList` compares with the
+/// masks' as they are; nucleotides for a row of width 3, three a residue), `plus` its strand and
+/// `width` its width.
+#[derive(Clone, Copy)]
+pub(crate) struct LocRow<'a, R> {
+    pub(crate) letters: &'a [u8],
+    pub(crate) residue: R,
+    pub(crate) seq_range: (u32, u32),
+    pub(crate) plus: bool,
+    pub(crate) width: u32,
+}
+
+/// The `other` row of `HspMasks::set_row` of a pair whose rows' Seq-ids do not match, in the tests: none.
+#[cfg(test)]
+pub(crate) const NO_ROW: Option<LocRow<'static, fn(usize) -> bool>> = None;
+
+impl<R: Fn(usize) -> bool> LocRow<'_, R> {
+    /// Whether the mask `from..=to` meets the row's range (`IntersectingWith`).
+    #[inline(always)]
+    fn meets(&self, from: u32, to: u32) -> bool {
+        !(to < self.seq_range.0 || from > self.seq_range.1)
+    }
+
+    /// The columns of the mask `from..=to`'s two ends on the row (`GetAlnPosFromSeqPos` with
+    /// `eBackwards` and `try_reverse_dir`: the column of the residue that holds the position, or
+    /// of the row's first or last residue for a position outside the row; on a minus-strand row
+    /// its end is the first column). `last` is the index of the row's last residue and `gaps`
+    /// its gap runs (`gap_runs`), found when the first mask lands on the row; `None` for a row
+    /// without residues. Inlined in each arm of `fill_row_loc_list`: out of line, BLASTN `-db`
+    /// outfmt 0 with DUST masks ran 0.2 % more instructions (RG-KB 12d A/B).
+    #[inline(always)]
+    fn columns(
+        &self,
+        from: u32,
+        to: u32,
+        last: &mut Option<Option<u32>>,
+        gaps: &mut Vec<(u32, u32)>,
+    ) -> Option<(i64, i64)> {
+        let last = *last.get_or_insert_with(|| {
+            gap_runs(self.letters.len(), &self.residue, gaps).checked_sub(1)
+        });
+        let last = last?;
+        let (lo, hi) = self.seq_range;
+        let (plus, width) = (self.plus, self.width);
         let column = |pos: u32| -> i64 {
             let index = if plus {
                 if pos < lo {
@@ -1574,7 +1685,43 @@ pub(crate) fn fill_row_loc_list(
             i64::from(index + gap_columns)
         };
         let (first, end) = if plus { (from, to) } else { (to, from) };
-        out.push((column(first), column(end), frame));
+        Some((column(first), column(end)))
+    }
+}
+
+/// `x_FillLocList` (`fill_loc_list`) of one row's list of an HSP's own alignment of two rows
+/// (outfmt 0, `HspAlnVec`), from the rows' letters: each mask of `masks` goes to the columns of
+/// the first row of `first` and `second` (the rows whose Seq-ids match the mask's, in the rows'
+/// order: the row itself, and the other row where the two rows' ids match) whose range it meets
+/// (`LocRow::columns`); masks that miss them are left out. The same columns as `fill_loc_list`
+/// gives over the HSP's `CAlnMap` (unit tests `tests_t4a1::row_loc_list_matches_fill_loc_list`
+/// and `pair_loc_list_matches_fill_loc_list`), without making the map: a row of a pairwise
+/// alignment holds its positions without a break, so a position's residue is its count from the
+/// row's first position, and the residue's column that count plus the gap columns before it
+/// (`gap_runs`, in `gaps`, one buffer for each of the two rows).
+pub(crate) fn fill_row_loc_list<A: Fn(usize) -> bool, B: Fn(usize) -> bool>(
+    first: Option<&LocRow<'_, A>>,
+    second: Option<&LocRow<'_, B>>,
+    masks: impl IntoIterator<Item = Mask>,
+    gaps: &mut [Vec<(u32, u32)>; 2],
+    out: &mut Vec<(i64, i64, i8)>,
+) {
+    let [first_gaps, second_gaps] = gaps;
+    // Each row's last residue, found when the first mask lands on it.
+    let (mut first_last, mut second_last) = (None, None);
+    for (from, to, frame) in masks {
+        let columns = match (first, second) {
+            (Some(row), _) if row.meets(from, to) => {
+                row.columns(from, to, &mut first_last, first_gaps)
+            }
+            (_, Some(row)) if row.meets(from, to) => {
+                row.columns(from, to, &mut second_last, second_gaps)
+            }
+            _ => continue,
+        };
+        if let Some((start, end)) = columns {
+            out.push((start, end, frame));
+        }
     }
 }
 
@@ -1645,13 +1792,14 @@ pub(crate) fn write_output_seq<W: io::Write + ?Sized>(
 /// (`j` stays below 2^31: an alignment of more than 2^30 columns would make NCBI's `int` wrap.
 /// An alignment of no columns, the merge of BLASTX HSPs of length 0 alone, ends at `TSeqPos`
 /// 4294967295, which `(int)` makes -1: no line.)
-fn display_rows<W: Write + ?Sized>(
+fn display_rows<W: Write + ?Sized, D: super::pairwise::RowDecoration>(
     writer: &mut W,
     map: &AlnMap<'_>,
     view: View,
     line_length: usize,
     mut rows: RowData,
     sequences: &dyn Sequences,
+    decoration: &D,
 ) -> io::Result<()> {
     let aln_stop = i64::from(map.aln_stop() as i32);
     let mut prev_stop = vec![0i32; map.num_rows()];
@@ -1668,6 +1816,7 @@ fn display_rows<W: Write + ?Sized>(
             j,
             &mut prev_stop,
             sequences,
+            decoration,
         )?;
         writer.write_all(&out)?;
         j += line_length as i64;
@@ -1686,9 +1835,10 @@ fn add_space(out: &mut Vec<u8>, n: usize) {
 /// The identity test reads the letters before any mask puts them in lower case (`x_OutputSeq`
 /// masks a copy), so a masked identical letter is a `.`. The label is the whole id
 /// (`x_DisplaySequenceIDForQueryAnchored` without HTML, alignment statistics or sequence
-/// property labels).
+/// property labels). The query's row (row 0) has the feature row of `decoration` above it where
+/// the feature meets the line (`write_feature_line`).
 #[allow(clippy::too_many_arguments)]
-fn display_row_data_set(
+fn display_row_data_set<D: super::pairwise::RowDecoration>(
     out: &mut Vec<u8>,
     map: &AlnMap<'_>,
     view: View,
@@ -1697,6 +1847,7 @@ fn display_row_data_set(
     aln_start: i64,
     prev_stop: &mut [i32],
     sequences: &dyn Sequences,
+    decoration: &D,
 ) -> io::Result<()> {
     let aln_stop = i64::from(map.aln_stop());
     let actual_line_len = if aln_stop - aln_start + 1 < line_length as i64 {
@@ -1724,6 +1875,11 @@ fn display_row_data_set(
                     if letters[index] == query[0][index] && letters[index].is_ascii_alphabetic() {
                         letters[index] = b'.';
                     }
+                }
+            }
+            if row == 0 {
+                if let Some(positions) = decoration.query_positions() {
+                    write_feature_line::<D>(out, map, rows, cur_range, positions);
                 }
             }
             out.extend_from_slice(&rows.labels[row]);
@@ -1759,11 +1915,56 @@ fn display_row_data_set(
     Ok(())
 }
 
+/// The feature row of the query positions `from..=to` (0-based) on the line of columns
+/// `line` (`x_PrintFeatures` of row 0), where the feature meets it: the positions clipped to the
+/// query row's (`GetSeqStart`, `GetSeqStop`) and taken to the alignment's columns
+/// (`GetAlnPosFromSeqPos`), `x_SetFeatureInfo`'s string of the alignment's width with the feature's
+/// letter over them, and of it the line's columns after the id and the margin of the rows' starts
+/// (no start is shown). A minus-strand query row has no feature here: PHI-BLAST's queries are
+/// proteins.
+///
+/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4352-4389
+/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2945-2969
+/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:900-916
+#[cold]
+fn write_feature_line<D: super::pairwise::RowDecoration>(
+    out: &mut Vec<u8>,
+    map: &AlnMap<'_>,
+    rows: &RowData,
+    line: (i64, i64),
+    (from, to): (u32, u32),
+) {
+    if !map.is_positive_strand(0) {
+        return;
+    }
+    let aln_from = i64::from(map.aln_pos_from_seq_pos(0, from.max(map.seq_start(0))));
+    let aln_to = i64::from(map.aln_pos_from_seq_pos(0, to.min(map.seq_stop(0))));
+    if aln_to < aln_from || !(line.0 <= aln_to && aln_from <= line.1) {
+        return;
+    }
+    out.extend_from_slice(D::FEATURE_ID.as_bytes());
+    add_space(
+        out,
+        (rows.max_id_len + 2 + rows.max_start_len + 2).saturating_sub(D::FEATURE_ID.len()),
+    );
+    out.extend((line.0..=line.1).map(|column| {
+        if (aln_from..=aln_to).contains(&column) {
+            D::FEATURE_CHAR
+        } else {
+            b' '
+        }
+    }));
+    out.push(b'\n');
+}
+
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1594-1627
 /// (`k_IdStartMargin`, `k_StartSequenceMargin` and `k_SeqStopMargin` are 2, showalign.cpp:96-98;
 /// the `size_t` sum of `maxStartLen` less `startLen`, plus 2, is at least 1.) `html`: the view's
-/// `eHtml` (`View::html`), which `x_OutputSeq` reads for the row's masks only.
+/// `eHtml` (`View::html`), which `x_OutputSeq` reads for the row's masks only. Inlined into each
+/// instance of its one caller (`display_row_data_set`), as the compiler inlines it into a caller
+/// of one instance: the row lines of every program's outfmt 1 to 4 make no call.
 #[allow(clippy::too_many_arguments)]
+#[inline(always)]
 fn display_sequence_line(
     out: &mut Vec<u8>,
     rows: &RowData,
@@ -1922,7 +2123,10 @@ struct Insert {
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1629-1677
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3099-3120
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3076-3096
+/// Inlined into each instance of its one caller (`display_row_data_set`), as
+/// `display_sequence_line`.
 #[allow(clippy::too_many_arguments)]
+#[inline(always)]
 fn display_inserts(
     out: &mut Vec<u8>,
     map: &AlnMap<'_>,
@@ -2007,7 +2211,9 @@ fn column(line: &mut [u8], index: i64) -> io::Result<Option<&mut u8>> {
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3031-3073
 /// (The recursion as a loop.) The letters of an insertion are not masked; they are the row's
 /// (`GetSeqString`: reverse-complemented on a minus-strand row, translated on a row of width 3,
-/// whose insertion's length is in nucleotides).
+/// whose insertion's length is in nucleotides). Inlined into `display_inserts` (and thus into
+/// each instance of `display_row_data_set`), matching the compiler's single-instance inlining.
+#[inline(always)]
 fn do_fills(
     map: &AlnMap<'_>,
     row: usize,
@@ -2085,6 +2291,8 @@ fn adjust_insert(
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_hr2dl;
 #[cfg(test)]
 mod tests_ps15b2;
 #[cfg(test)]

@@ -50,7 +50,7 @@ fn url(ids: &[ParsedSeqId], rank: usize, nucleotide: bool, place: LinkPlace) -> 
 fn links(file: Option<&[u8]>, db: &[u8]) -> HtmlLinks {
     HtmlLinks {
         registry: InitConfig::of(
-            "blastp",
+            Some("blastp"),
             file.map(|bytes| (".ncbirc".into(), bytes.to_vec())),
         )
         .unwrap(),
@@ -403,7 +403,7 @@ TI:12345</a><a name=TI:12345></a> trace subject\n"
 fn a_registry_that_throws_skips_the_heading() {
     let bad = HtmlLinks {
         registry: InitConfig::of(
-            "blastp",
+            Some("blastp"),
             Some((".ncbirc".into(), b"this line has no equals sign\n".to_vec())),
         )
         .unwrap(),

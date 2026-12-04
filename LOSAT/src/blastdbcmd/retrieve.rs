@@ -20,7 +20,7 @@ use crate::seqdb::isam::{seqdb_simplify_accession, SimplifyError};
 use crate::seqdb::lookup::{IdLookup, ID_OVERFLOWS};
 use crate::seqdb::tax_files::NO_ACCESSION_INFO;
 use crate::seqdb::taxdb::{SourceNames, TaxCache};
-use crate::seqdb::{MaskBlock, MaskRanges, SeqDb, SeqDbError, SeqLocation, SeqType};
+use crate::seqdb::{MaskBlock, MaskRanges, RebuildDna, SeqDb, SeqDbError, SeqLocation, SeqType};
 use crate::seqid::accguide::parse_flags::{ANY_LOCAL, DEFAULT, PARTIAL_OK, RAW_TEXT};
 use crate::seqid::label::{content, fasta};
 use crate::seqid::parse::seq_id_from_text;
@@ -375,11 +375,14 @@ impl<'a> Source<'a> {
             let block = self.db.read_sequence_at(at)?;
             Ok(protein_string_letters(slice(block.protein(0), range)))
         } else {
-            self.nucleotide_letters(oid, range, true)
+            self.nucleotide_letters(oid, range, true, RebuildDna::Na8)
         }
     }
 
-    /// The letters of the FASTA path (`CSeqVector` in `Ncbieaa` or `Iupacna`).
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/blastdb_format/blastdb_dataextract.cpp:111-114
+    /// The letters of the FASTA path (`CSeqVector` in `Ncbieaa` or `Iupacna`) of the Bioseq that
+    /// `GetBioseq` makes, whose nucleotide `Seq-data` is NCBI's `RebuildDna::Na4` of the whole
+    /// sequence.
     pub fn fasta_letters(&self, oid: u32, range: Option<(u32, u32)>) -> Result<Vec<u8>, Stop> {
         if self.protein {
             let at = self.at(oid)?;
@@ -390,16 +393,19 @@ impl<'a> Source<'a> {
             let block = self.db.read_sequence_at(at)?;
             Ok(protein_fasta_letters(slice(block.protein(0), range)))
         } else {
-            self.nucleotide_letters(oid, range, false)
+            self.nucleotide_letters(oid, range, false, RebuildDna::Na4)
         }
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1619-1628
+    /// The IUPAC letters of nucleotide `oid` (of `range` when one is given) as NCBI's `rebuild`
+    /// writes them: `Na8` for `GetSequenceAsString`, `Na4` for `GetBioseq`.
     fn nucleotide_letters(
         &self,
         oid: u32,
         range: Option<(u32, u32)>,
         error_when_empty: bool,
+        rebuild: RebuildDna,
     ) -> Result<Vec<u8>, Stop> {
         let at = self.at(oid)?;
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1627-1628
@@ -416,9 +422,9 @@ impl<'a> Source<'a> {
         Ok(match range {
             Some((from, to)) => {
                 self.db
-                    .nucleotide_iupac_range_at(at, from as usize, to as usize + 1)?
+                    .nucleotide_iupac_range_at(at, from as usize, to as usize + 1, rebuild)?
             }
-            None => self.db.nucleotide_iupac_at(at)?,
+            None => self.db.nucleotide_iupac_at(at, rebuild)?,
         })
     }
 
@@ -569,10 +575,14 @@ impl Output<'_, '_> {
         self.closed()
     }
 
+    // NCBI reference (598d8ae6): c++/src/serial/serialobject.cpp:816-828
+    // NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:317-355
+    // NCBI reference (598d8ae6): c++/include/serial/impl/objostr.inl:58-61
+    // NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:910-918
     /// The write of `object` to `m_Out` through `MSerial_AsnText`: the ASN.1 text document
     /// `document`, with NCBI's post of each byte its text stream replaces
-    /// (`bioseq::write_asn_text`). The object stream's `Close` writes its buffer and does not
-    /// flush `m_Out`.
+    /// (`bioseq::write_asn_text`), then the end of `WriteObject`'s object stream: its
+    /// `Close` (`DefaultFlush`, no `fFlagNoAutoFlush`) writes its buffer and flushes `m_Out`.
     pub fn asn_text<D: AsnTextDocument>(&mut self, document: &D) -> Result<(), Stop> {
         let diag = &mut *self.diag;
         write_asn_text(document, &mut *self.out, |replaced| {
@@ -581,7 +591,20 @@ impl Output<'_, '_> {
                 return Err(std::io::ErrorKind::BrokenPipe.into());
             }
             Ok(())
-        })
+        })?;
+        self.out.ncbi_flush().map_err(Stop::write)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:2722-2725
+    /// The end of the FASTA formatter (`CBlastDB_FastaFormatter`, whose `CFastaOstream` the
+    /// destructor flushes) at the end of `x_ProcessSearchRequest`'s `try`, before its catch posts
+    /// what stopped the retrieval; none where a post met the closed pipe of `-logfile`, which
+    /// ended NCBI's process there. A closed pipe of the output ends the run at the flush
+    /// (`OutputFile::closed`).
+    fn end_fasta(&mut self) {
+        if !self.diag.closed() {
+            let _ = self.out.ncbi_flush();
+        }
     }
 
     /// The line of `x_Print` whose one field is the ASN.1 text document `document`, which NCBI
@@ -739,6 +762,8 @@ pub(super) fn process(
     if out.closed() || diag.closed() {
         return 0;
     }
+    // The lines of a build of the OID list that no write or post of the retrieval followed.
+    super::write_alias_cerr(db, diag);
     match result {
         Ok(false) => 0,
         Ok(true) => 1,
@@ -812,34 +837,48 @@ fn request(
         stdin,
         output: Output { out, diag },
     };
-    // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:819-847
+    let result = search_type(&mut run, args, &mut config, tax_ids);
+    if matches!(run.formatter, Formatter::Fasta(_)) {
+        run.output.end_fasta();
+    }
+    result
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:819-847
+/// `x_ProcessSearchType`: the retrieval that the arguments ask for.
+fn search_type(
+    run: &mut Run,
+    args: &Args,
+    config: &mut Config,
+    tax_ids: Option<&BTreeSet<i32>>,
+) -> Result<bool, Stop> {
     // A taxid list excludes `-entry` and `-entry_batch` but not `-ipg` and `-ipg_batch`
     // (its exclusion names `pig`, which is no argument): those then go first.
     let (entry, entry_batch) = (args.bytes("entry"), args.os_value("entry_batch"));
     match (entry.as_deref(), entry_batch) {
         (Some(b"all"), _) => {
-            run.dump_all(&config)?;
+            run.dump_all(config)?;
             Ok(false)
         }
         (_, Some(file)) => {
             if args.given("get_dups") {
-                run.batch_entry(file, &mut config)
+                run.batch_entry(file, config)
             } else {
-                run.batch_entry_no_dup(file, &mut config)
+                run.batch_entry_no_dup(file, config)
             }
         }
-        (Some(entry), None) => run.entry(entry, &config),
+        (Some(entry), None) => run.entry(entry, config),
         (None, None) => {
             if let Some(pig) = args.value("ipg") {
                 // The reader took a value of `int` (`AsInteger`).
                 let pig = args.integer("ipg").ok_or_else(|| {
                     Stop::refused(format!("-ipg {pig} is not a number of 32 bits"))
                 })?;
-                run.ipg(pig, &config)
+                run.ipg(pig, config)
             } else if let Some(file) = args.os_value("ipg_batch") {
-                run.batch_pig(file, &mut config)
+                run.batch_pig(file, config)
             } else if let Some(tax_ids) = tax_ids {
-                run.tax_id_list(tax_ids, &config)
+                run.tax_id_list(tax_ids, config)
             } else {
                 Err(Stop::Ncbi(
                     "Must specify query type: one of 'entry', 'entry_batch', or 'pig'".to_string(),
@@ -920,7 +959,7 @@ fn read_mask_specifiers(
     source: &Source,
     diag: &mut Diag,
 ) -> Result<Vec<i32>, Stop> {
-    let Some(first_at) = outfmt.windows(2).position(|window| window == b"%m") else {
+    let Some(first_at) = first_mask_specifier(outfmt) else {
         return Ok(Vec::new());
     };
     let invalid = || Stop::Ncbi("Invalid filtering algorithm ID for outfmt %m.".to_string());
@@ -958,6 +997,100 @@ fn read_mask_specifiers(
     Ok(algos)
 }
 
+/// The kind of output that `x_InitSearchRequest` chooses for the `-outfmt` value `given`, with
+/// the format text that it keeps (`%b`, `%f` and `%d` each make the whole format), before the
+/// `%m` specifiers are read; `Err` NCBI's exception of `%f`, `%b` and `%d` given together.
+fn requested_output(given: &[u8]) -> Result<(Vec<u8>, OutputKind), Stop> {
+    let mut outfmt = given.to_vec();
+    let has = |text: &[u8], spec: &str| contains(text, spec.as_bytes());
+    if (has(&outfmt, "%f") && (has(&outfmt, "%b") || has(&outfmt, "%d")))
+        || (has(&outfmt, "%b") && has(&outfmt, "%d"))
+    {
+        return Err(Stop::Ncbi(
+            "The %f, %b, %d output format options cannot be specified together.".to_string(),
+        ));
+    }
+    let mut kind = OutputKind::Fields(Vec::new(), Vec::new());
+    if has(&outfmt, "%b") {
+        outfmt = b"%b".to_vec();
+        kind = OutputKind::Bioseq;
+    }
+    if has(&outfmt, "%f") {
+        outfmt = b"%f".to_vec();
+        kind = OutputKind::Fasta;
+    }
+    if has(&outfmt, "%d") {
+        outfmt = b"%d".to_vec();
+    }
+    Ok((outfmt, kind))
+}
+
+/// The place of the first `%m` of the format text `outfmt`, where `read_mask_specifiers` reads
+/// the masks' algorithms.
+fn first_mask_specifier(outfmt: &[u8]) -> Option<usize> {
+    outfmt.windows(2).position(|window| window == b"%m")
+}
+
+/// What the retrieval reads of each sequence it writes, by its `-outfmt` (no NCBI counterpart:
+/// line WQA D26, the files of a database that `-logfile` must not name, `seqdb::DbUse`), as the
+/// request reads the format (`requested_output`, `FormatSpec::parse`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct OutputReads {
+    /// The definition lines (the header file): the FASTA and Bioseq formatters, a specifier
+    /// that reads them (`FormatSpec::reads_deflines`, `%d`).
+    pub(crate) headers: bool,
+    /// The letters (the sequence file): the FASTA and Bioseq formatters, `%s` and the hash `%h`.
+    pub(crate) letters: bool,
+    /// The length of each sequence (`%l`), which a nucleotide volume reads from its sequence
+    /// file.
+    pub(crate) lengths: bool,
+    /// The masks of each sequence (`%m`).
+    pub(crate) masks: bool,
+    /// Letters that `-mask_sequence_with` masks: the FASTA formatter, `%s`.
+    pub(crate) masked_letters: bool,
+}
+
+impl OutputReads {
+    /// The output without `-outfmt`: the FASTA formatter.
+    pub(crate) const FASTA: Self = Self {
+        headers: true,
+        letters: true,
+        lengths: false,
+        masks: false,
+        masked_letters: true,
+    };
+
+    /// What the request of the `-outfmt` value `given` reads; nothing for a format the request
+    /// refuses before it reads a sequence.
+    pub(crate) fn of_outfmt(given: &[u8]) -> Self {
+        let nothing = Self {
+            headers: false,
+            letters: false,
+            lengths: false,
+            masks: false,
+            masked_letters: false,
+        };
+        match requested_output(given) {
+            Ok((_, OutputKind::Fasta)) => Self::FASTA,
+            Ok((_, OutputKind::Bioseq)) => Self {
+                masked_letters: false,
+                ..Self::FASTA
+            },
+            Ok((text, OutputKind::Fields(..))) => match FormatSpec::parse(&text, Vec::new()) {
+                Ok(spec) => Self {
+                    headers: spec.reads_deflines(),
+                    letters: spec.writes_letters() || spec.hashes_letters(),
+                    lengths: spec.writes_lengths(),
+                    masks: first_mask_specifier(&text).is_some(),
+                    masked_letters: spec.writes_letters(),
+                },
+                Err(_) => nothing,
+            },
+            Err(_) => nothing,
+        }
+    }
+}
+
 /// `x_InitSearchRequest`: the configuration and the kind of output.
 fn init_search_request(
     args: &Args,
@@ -967,27 +1100,8 @@ fn init_search_request(
     let mut config = Config::default();
     let mut kind = OutputKind::Fasta;
     if let Some(given) = args.bytes("outfmt") {
-        let mut outfmt = given.into_owned();
-        let has = |text: &[u8], spec: &str| contains(text, spec.as_bytes());
-        if (has(&outfmt, "%f") && (has(&outfmt, "%b") || has(&outfmt, "%d")))
-            || (has(&outfmt, "%b") && has(&outfmt, "%d"))
-        {
-            return Err(Stop::Ncbi(
-                "The %f, %b, %d output format options cannot be specified together.".to_string(),
-            ));
-        }
-        kind = OutputKind::Fields(Vec::new(), Vec::new());
-        if has(&outfmt, "%b") {
-            outfmt = b"%b".to_vec();
-            kind = OutputKind::Bioseq;
-        }
-        if has(&outfmt, "%f") {
-            outfmt = b"%f".to_vec();
-            kind = OutputKind::Fasta;
-        }
-        if has(&outfmt, "%d") {
-            outfmt = b"%d".to_vec();
-        }
+        let (mut outfmt, chosen) = requested_output(&given)?;
+        kind = chosen;
         let mask_algos = read_mask_specifiers(&mut outfmt, source, diag)?;
         if let OutputKind::Fields(text, algos) = &mut kind {
             *text = outfmt;
@@ -1208,6 +1322,8 @@ impl Run<'_, '_, '_> {
     /// The error that the retrieval posts (`ERR_POST` at severity `Error`, with `message`)
     /// ([`Output::post`]).
     fn post(&mut self, message: impl AsRef<[u8]>) -> Result<(), Stop> {
+        // The lines of the lookup's build of the OID list come before its post.
+        super::write_alias_cerr(self.source.db, self.output.diag);
         self.output.post(message)
     }
 
@@ -1231,6 +1347,9 @@ impl Run<'_, '_, '_> {
         if self.formatter.reads_deflines() {
             self.source.db.build_oid_list()?;
         }
+        // The lines of the build of the OID list (the walk or the lookup that found `oid`, or the
+        // read above) come before the record's posts.
+        super::write_alias_cerr(self.source.db, self.output.diag);
         match self
             .formatter
             .write(self.source, oid, config, target, &mut self.output)
@@ -1435,19 +1554,28 @@ impl Run<'_, '_, '_> {
     /// RG D1a-2): `Ok(None)` for NCBI's -1, a refusal where NCBI's OID stays uninitialised (no
     /// volume has PIG files: probes J204, J205, J212, J214 of line BDC, where the stack's value
     /// happened to be no OID).
-    fn pig_to_oid(&self, pig: i32) -> Result<Option<u32>, Stop> {
+    fn pig_to_oid(&mut self, pig: i32) -> Result<Option<u32>, Stop> {
         let lookup = self
             .ids
             .lookup
             .as_ref()
             .expect("an IPG request looks ids up");
-        lookup.pig_to_oid(pig)?.ok_or_else(|| {
-            Stop::refused(
-                "-ipg and -ipg_batch on a database without PIG files (.ppi, .ppd): NCBI \
-                 writes an OID it never set"
-                    .to_string(),
-            )
-        })
+        match lookup.pig_to_oid(pig)? {
+            Some(found) => Ok(found),
+            None => {
+                // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:265-292
+                // NCBI's next read of the OID it never set builds the OID list
+                // (`x_CheckOrFindOID`): its lines come before NCBI's next words (probe O4-20,
+                // rows `-ipg` of a lazy alias).
+                self.source.db.build_oid_list()?;
+                super::write_alias_cerr(self.source.db, self.output.diag);
+                Err(Stop::refused(
+                    "-ipg and -ipg_batch on a database without PIG files (.ppi, .ppd): NCBI \
+                     writes an OID it never set"
+                        .to_string(),
+                ))
+            }
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:219-222

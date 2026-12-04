@@ -1524,6 +1524,141 @@ fn the_search_receiver_reads_logfile_against_registered_files() {
     );
 }
 
+// Line WQA D26 item 2: LOSAT Web refuses the files of a `-db` that the command line refuses (one
+// producer, `SeqDb::read_paths`): besides the lookup candidates, a missing component file of a
+// volume and the GI-mask files of the alias file's `MASKLIST`.
+#[test]
+fn the_search_receiver_refuses_the_databases_files_as_the_command_line() {
+    struct CleanDir(std::path::PathBuf);
+    impl Drop for CleanDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let tmp_dir = std::env::temp_dir().join(format!("losat-d26-search-{}", std::process::id()));
+    let _clean = CleanDir(tmp_dir.clone());
+    if tmp_dir.exists() {
+        std::fs::remove_dir_all(&tmp_dir).unwrap();
+    }
+    std::fs::create_dir_all(&tmp_dir).unwrap();
+    let fixture = format!(
+        "{}/../../LOSAT/tests/db_search/arch_tbx_snucl",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    for ext in ["nhr", "nin", "nsq"] {
+        std::fs::copy(format!("{fixture}.{ext}"), tmp_dir.join(format!("v.{ext}"))).unwrap();
+    }
+    std::fs::write(
+        tmp_dir.join("m.nal"),
+        format!(
+            "TITLE m\nDBLIST v\nMASKLIST {}\n",
+            tmp_dir.join("mk").display()
+        ),
+    )
+    .unwrap();
+    let db = tmp_dir.join("m");
+    let db = db.to_str().unwrap();
+    let words = |log: &str| -> Vec<String> {
+        [
+            "blastn",
+            "-task",
+            "blastn",
+            "-query",
+            "q.fa",
+            "-db",
+            db,
+            "-outfmt",
+            "6",
+            "-num_threads",
+            "1",
+            "-logfile",
+            log,
+        ]
+        .map(str::to_string)
+        .to_vec()
+    };
+    let want = |path: &str| {
+        format!(
+            "a -logfile file '{path}' that is a file of the run's directory (LOSAT Web reads the \
+             run's files and writes none of them) is not supported by LOSAT's BLASTN"
+        )
+    };
+    // A search opens the id indexes that the volume has, for the lookups of the ids that the
+    // database holds (line WQA D26 part 2, R4): the string and GI indexes where the volume has
+    // them, the trace-id index where it has a trace-id or a string index (a version 4 volume has
+    // no LMDB file). v has none of them, so these names are the run's log.
+    let id_indexes = ["v.nsd", "v.nsi", "v.nnd", "v.nni", "v.ntd", "v.nti"];
+    for name in id_indexes {
+        let path = tmp_dir.join(name);
+        let path = path.to_str().unwrap();
+        let owned = words(path);
+        let words: Vec<&str> = owned.iter().map(String::as_str).collect();
+        validate(&words).unwrap_or_else(|error| panic!("{name} without the index: {error}"));
+        run_db_of(&words)
+            .0
+            .unwrap_or_else(|error| panic!("{name} without the index: run: {error}"));
+    }
+    // With a string and a GI index beside v (the check reads only that the volume has the file),
+    // the run opens all six, and they are refused as the command line refuses them.
+    let placeholders = ["v.nsi", "v.nsd", "v.nni", "v.nnd"];
+    for name in placeholders {
+        std::fs::write(tmp_dir.join(name), b"x").unwrap();
+    }
+    for name in id_indexes {
+        let path = tmp_dir.join(name);
+        let path = path.to_str().unwrap();
+        let owned = words(path);
+        let words: Vec<&str> = owned.iter().map(String::as_str).collect();
+        assert_eq!(
+            validate(&words).unwrap_err(),
+            want(path),
+            "{name}: validate"
+        );
+        assert_eq!(run_db_of(&words).0.unwrap_err(), want(path), "{name}: run");
+    }
+    for name in placeholders {
+        std::fs::remove_file(tmp_dir.join(name)).unwrap();
+    }
+    let plain_validate = |path: &str, name: &str| {
+        let owned = words(path);
+        let argv: Vec<&str> = owned.iter().map(String::as_str).collect();
+        validate(&argv).unwrap_or_else(|error| panic!("{name}: {error}"));
+        owned
+    };
+    // The GI index and the GI-mask files are opened with a mask option only.
+    for name in ["v.nog", "mk.gni", "mk.gno"] {
+        let path = tmp_dir.join(name);
+        let path = path.to_str().unwrap();
+        let mut owned = words(path);
+        owned.extend(["-db_soft_mask".to_string(), "0".to_string()]);
+        let masked: Vec<&str> = owned.iter().map(String::as_str).collect();
+        assert_eq!(
+            validate(&masked).unwrap_err(),
+            want(path),
+            "{name}: validate"
+        );
+        assert_eq!(run_db_of(&masked).0.unwrap_err(), want(path), "{name}: run");
+        let owned = plain_validate(path, &format!("{name} without a mask option"));
+        let plain: Vec<&str> = owned.iter().map(String::as_str).collect();
+        run_db_of(&plain)
+            .0
+            .unwrap_or_else(|error| panic!("{name} without a mask option: {error}"));
+    }
+    // Files not opened by this run: LMDB on a version 4 volume, header-hash, IPG index without
+    // `-ipglist`, seqid LMDB without `-seqidlist`, and metadata.
+    for name in ["v.ndb", "v.nhd", "v.npd", "v.nos", "v.njs"] {
+        let path = tmp_dir.join(name);
+        plain_validate(path.to_str().unwrap(), name);
+    }
+    // Control: a name that the run does not read is the run's log, with the search's hits.
+    let owned = words("run.log");
+    let control: Vec<&str> = owned.iter().map(String::as_str).collect();
+    validate(&control).unwrap();
+    let (res, streams) = run_db_of(&control);
+    res.unwrap();
+    assert!(!stream_text(&streams, 6).is_empty(), "control returns hits");
+}
+
 /// `registered_run_files` uses one reader regardless of whether the argv parses (line WQA D19
 /// round R1): the same argv with and without an unknown option and with `-h` yields the same
 /// registered names for blastn (with `-window_masker_taxid`), tblastx, and psiblast.
@@ -2009,6 +2144,54 @@ fn the_start_json_tells_the_files_and_the_dry_run() {
         start_json(&["rpsblast"]).unwrap_err(),
         "rpsblast is not available in the browser (ABI v2)"
     );
+}
+
+// A tool's *start* (ABI 18, line WQA WSR-B2, 2026-12-01): what the run prints in place of its run,
+// its `-conffile` and its dry run; no file of a search's.
+#[test]
+fn the_start_json_of_a_tool_tells_what_it_prints() {
+    let tool_start = |conffile: &str, dry_run: bool, prints: &str| {
+        format!(
+            r#"{{"conffile":{conffile},"log_file":null,"log_file_name":null,"strategy_file":null,"dry_run":{dry_run},"register_inputs":false,"prints":{prints},"database":false,"query_file":null,"out_pssm":null,"out_ascii_pssm":null,"save_each_pssm":false}}"#
+        )
+    };
+    assert_eq!(
+        start_json(&["windowmasker", "-in", "g.fa", "-mk_counts", "-out", "c"]).unwrap(),
+        tool_start("null", false, "null")
+    );
+    assert_eq!(
+        start_json(&["windowmasker", "-in", "g.fa", "-help"]).unwrap(),
+        tool_start("null", false, r#""help""#)
+    );
+    // `-out -help` names the file `-help`; a version word is read wherever it stands.
+    assert_eq!(
+        start_json(&["windowmasker", "-out", "-help"]).unwrap(),
+        tool_start("null", false, "null")
+    );
+    assert_eq!(
+        start_json(&["segmasker", "-conffile", "c.ini", "-out", "-version"]).unwrap(),
+        tool_start("null", false, r#""version""#)
+    );
+    assert_eq!(
+        start_json(&["dustmasker", "-conffile", "c.ini", "-dryrun", "-h"]).unwrap(),
+        tool_start(r#""c.ini""#, false, r#""help""#)
+    );
+    assert_eq!(
+        start_json(&["dustmasker", "-conffile", "c.ini", "-dryrun"]).unwrap(),
+        tool_start(r#""c.ini""#, true, "null")
+    );
+    for tool in crate::tool::TOOLS {
+        assert_eq!(
+            start_json(&[tool, "-xmlhelp"]).unwrap(),
+            tool_start("null", false, r#""help""#),
+            "{tool}"
+        );
+    }
+    assert_eq!(
+        start_json(&["makeblastdb", "-dbtype", "nucl", "-help-full"]).unwrap(),
+        tool_start("null", false, r#""help""#)
+    );
+    assert!(start_json(&["no_such_tool", "-help"]).is_err());
 }
 
 // NCBI BLAST+ 2.17.0 (probes `log_warn`, `log_engine_err` of line RG `E/SURVEY_E1.md`): TBLASTX

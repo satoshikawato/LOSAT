@@ -44,7 +44,7 @@ The other items are rare cases in which NCBI BLAST+ crashes, reads outside its m
 ### One-hit gapped starts past the end of a sequence
 
 - **What you see.** The same output as NCBI (apart from the version line, which names LOSAT) where NCBI does not crash, and a result where NCBI sometimes crashes.
-- **When.** `blastp`, `blastx` or `tblastn` with `-window_size 0` (one-hit word finder) and a low `-threshold`, when the 11-letter window of a one-hit alignment passes the end of a sequence.
+- **When.** `blastp`, `blastx`, `tblastn` or round 1 of `psiblast` with `-window_size 0` (one-hit word finder) and a low `-threshold`, when the 11-letter window of a one-hit alignment passes the end of a sequence.
 - **Why.** NCBI reads memory outside its buffer there. LOSAT reads the letters past the end as the end marker. Under valgrind, NCBI's output is LOSAT's output in all the cases of the test.
 - **Record.** [The decision record on NCBI BLAST+ defects](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md).
 
@@ -172,6 +172,12 @@ The other items are rare cases in which NCBI BLAST+ crashes, reads outside its m
 - **When.** A damaged `taxdb.btd` whose record ends past NCBI's mapping, where the output does not write the bytes read there. Output that would write those bytes is refused (see [What LOSAT refuses](refusals.md)).
 - **Record.** [The decision record on NCBI BLAST+ defects](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md).
 
+### An index file whose header runs past NCBI's mapping
+
+- **What you see.** LOSAT writes what NCBI writes (apart from the version line, which names LOSAT) when NCBI completes. Whether NCBI completes depends on its memory map: it may crash, or fail with "Could not construct all volumes.", on the same files.
+- **When.** A damaged database whose index file (`.pin`, `.nin`) has a header that passes the end of the file's last 4,096-byte page (a title longer than the file), where the output uses only the fields inside the page: for example `blastdbcmd -list` with `%f %p %t` when the title holds a NUL inside the page. Output that uses a field past the page is refused: every program but `blastdbcmd -list` when a count (of sequences or letters) lies past the page, `blastdbcmd -info` (it prints the longest length, the header's last field), `-list` with a letter whose field lies past the page, and a version 5 database whose title passes the page (the name of its LMDB file follows the title).
+- **Record.** [The decision record on NCBI BLAST+ defects](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md).
+
 ### `blastx -use_sw_tback` in e-value mode
 
 - **What you see.** LOSAT writes a report where NCBI BLAST+ 2.17.0 crashes, and the same report in every run and at every `-num_threads`. Where NCBI ends, LOSAT's report is NCBI's in the cases we ran, except that NCBI's rows can change from one run to the next.
@@ -221,6 +227,13 @@ The other items are rare cases in which NCBI BLAST+ crashes, reads outside its m
 - **Why.** NCBI multiplies the number of bytes by 4 in a 32-bit integer, which overflows from 2^31 bases (undefined in C++). LOSAT does the multiplication in 64 bits.
 - **Record.** [The decision record on NCBI BLAST+ defects](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md), approved exception 40.
 
+### Compressed lookup table that needs more than 1024 overflow banks
+
+- **What you see.** LOSAT searches to the end and writes NCBI's output where NCBI exits 0. Where NCBI crashes, LOSAT writes the output NCBI would write with enough banks; for a batch whose queries each fit, that is the output NCBI writes with `BATCH_SIZE=1`. NCBI BLAST+ 2.17.0 aborts (exit status 134, `malloc(): corrupted top size`) when a query batch's table needs more than 1024 overflow banks, and a table that needs exactly 1025 banks runs to its end only because the extra pointer lands in spare bytes of the allocator's block.
+- **When.** `blastp -task blastp-fast`, `blastx` and `tblastn` with a very low `-threshold` and a large `-word_size` (for example `-word_size 6 -threshold 0.1`), a few hundred query letters per batch (about 5 GB of memory in NCBI). With the default `-threshold` no search comes near the limit. LOSAT 0.1.0 stopped with an internal error on these searches.
+- **Why.** NCBI keeps the overflow cells of the table in banks of 209,710 cells that hang from an array of 1024 pointers and does not check the count. LOSAT takes as many banks as the words need. Where a batch needs more than 1024, NCBI's result is not defined; LOSAT writes the result of a table with enough banks. When each query of the batch fits on its own, NCBI gives that result with `BATCH_SIZE=1`, which searches each query on its own table; a single query that needs more than 1025 banks overruns NCBI's array with `BATCH_SIZE=1` too, so there is no NCBI output to compare with.
+- **Record.** [The decision record on NCBI BLAST+ defects](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md), approved exception 42.
+
 ## Platforms
 
 ### Last digit of a full-precision value on macOS
@@ -241,7 +254,7 @@ These cases are about what the program prints around the search, not the search 
 
 ### Threads with `-subject`
 
-- **What you see.** With `-subject`, NCBI BLAST+ ignores `-num_threads` and writes `'num_threads' is currently ignored when 'subject' is specified.` on the standard error. LOSAT uses the threads you ask for and does not print the line. A strategy's subjects (`-import_search_strategy`) are searched once with the threads you ask for, and the output is that of `-num_threads 1`; NCBI prints every alignment once per thread, or stops with an error. Above the CPU count NCBI also writes `Number of threads was reduced to N to match the number of available CPUs`; LOSAT does not.
+- **What you see.** With `-subject`, NCBI BLAST+ ignores `-num_threads` and writes `'num_threads' is currently ignored when 'subject' is specified.` on the standard error. LOSAT uses the threads you ask for and does not print the line. A strategy's subjects (`-import_search_strategy`) are searched once with the threads you ask for, and the output is that of `-num_threads 1`; NCBI prints every alignment once per thread, or stops with an error. Above the CPU count NCBI also writes `Number of threads was reduced to N to match the number of available CPUs`; LOSAT does not. With `-outfmt 11`, NCBI BLAST+ also puts each of these two warnings in the archive's `messages`; LOSAT does not.
 - **Why.** The output is the same at every thread count, so using the threads makes the search faster without changing its output. Every other byte of standard output and standard error equals NCBI's, apart from the version line and the error prefixes, which name LOSAT, and `blastn`'s progress bar on a terminal (next section).
 - **Memory with more than 64 threads.** LOSAT's memory grows with each thread, while NCBI BLAST+'s does not grow with `-num_threads` in a `-subject` search, which it runs on one thread. Above 64 threads LOSAT can then use more memory than NCBI BLAST+: in the v0.2.0 tests (development build `ff07c6a7d`, 64 logical CPUs), up to 1.21 times NCBI's peak memory at 96 threads and up to 1.44 times at 128 threads (`tblastn -subject`; also `blastx`, `blastn` and `blastp` with `-subject`, and `tblastn` with a database of one sequence), while LOSAT finished 8 to 69 times sooner.
 
@@ -258,8 +271,8 @@ These cases are about what the program prints around the search, not the search 
 
 ### Wording of messages
 
-- **What you see.** Messages refer to LOSAT, not to NCBI's product: the last line of a query or options error reads `Please refer to the LOSAT user manual.`, and an error that NCBI reports as a C++ exception shows its message only, without NCBI's `NCBI C++ Exception:` header, source file, line, class name and function (`Error: Cannot convert string 'abc' to Int8 (position 0)`).
-- **What does not change.** The message texts, NCBI's diagnostic codes such as `(106.15)`, the exit statuses and every search result. The error prefixes name LOSAT, as [the version line and the error prefixes](#the-version-line-and-the-error-prefixes-name-losat) describes.
+- **What you see.** Messages refer to LOSAT, not to NCBI's product: the last line of a query or options error reads `Please refer to the LOSAT user manual.`, and an error that NCBI reports as a C++ exception shows its message only, without NCBI's `NCBI C++ Exception:` header, source file, line, class name and function (`Error: Cannot convert string 'abc' to Int8 (position 0)`). Some message texts that name a class, a function or another internal part of NCBI's C++ Toolkit say it in LOSAT's words (`Empty sequence list` where NCBI writes `Empty CBlastQueryVector`); the others, such as `CSeq_align::GetSeqRange(): Row is empty`, keep NCBI's words until later changes of this release.
+- **What does not change.** The other words of the message texts, NCBI's diagnostic codes such as `(106.15)`, the exit statuses and every search result. The error prefixes name LOSAT, as [the version line and the error prefixes](#the-version-line-and-the-error-prefixes-name-losat) describes.
 - **Record.** [The decision record on command-line behavior outside the search results](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-CLI-NONSEARCH-DIFFERENCES.md), exception 12.
 
 ### Version text
@@ -279,13 +292,13 @@ These cases are about what the program prints around the search, not the search 
 
 ### SAM output: the `CL:` tag
 
-- **What you see.** In `blastn -outfmt 17`, the `CL:` tag of the `@PG` line holds LOSAT's own command line, as it was run. `VN:` reads `LOSAT 0.2.0` where NCBI writes `2.17.0+` (see [the version line](#the-version-line-and-the-error-prefixes-name-losat)). The rest of the document is NCBI's, byte for byte. A search run through the library has no command line, so its `@PG` line has no `CL:` tag.
+- **What you see.** In `blastn -outfmt 17` and `blast_formatter -outfmt 17`, the `CL:` tag of the `@PG` line holds LOSAT's own command line, as it was run. `VN:` reads `LOSAT 0.2.0` where NCBI writes `2.17.0+` (see [the version line](#the-version-line-and-the-error-prefixes-name-losat)). The rest of the document is NCBI's, byte for byte. A search run through the library has no command line, so its `@PG` line has no `CL:` tag.
 - **Record.** [The decision record on command-line behavior outside the search results](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-CLI-NONSEARCH-DIFFERENCES.md), exception 13. See also [Output formats](output-formats.md).
 
 ### A write that fails, a closed pipe, memory
 
 - **A search program runs out of memory**: NCBI catches it and writes `BLAST ran out of memory` (exit status 4). LOSAT aborts.
-- **The reader of a pipe closes it** (`... | head`): NCBI is ended by the signal (exit status 141 in a shell, no message). LOSAT stops at once and reports the write failure for outfmt 0, 6 and 7 (exit status 6 for outfmt 0), or stops with exit status 0 for `blastdbcmd`, `dustmasker`, `segmasker`, `windowmasker`, `convert2blastmask`, `makembindex` (`-show_filters`, `-stat`, and index outputs that are named pipes), the log of `makeblastdb` (a reader that is gone when it starts leaves no new file, and an existing database of the name stays as it was), `makeprofiledb` (its deletion log line and writer `cout` line), `rpsbproc` (its report and its standard error), and for the version and help texts. A short report that LOSAT has written before the reader closes ends with status 0 where NCBI is ended later. A closed pipe on the standard error of a search program or `blast_formatter` loses the messages only: NCBI is ended by the signal at its first message (`blast_formatter` only at a message it writes before it starts on the first search in the archive; a later message does not end it, and it ends as LOSAT does), while LOSAT writes the whole report and ends as NCBI's does when its standard error is a full device.
+- **The reader of a pipe closes it** (`... | head`): NCBI is ended by the signal (exit status 141 in a shell, no message). LOSAT stops at once and reports the write failure for outfmt 0, 6 and 7 (exit status 6 for outfmt 0), or stops with exit status 0 for `blastdbcmd`, `dustmasker`, `segmasker`, `windowmasker`, `convert2blastmask`, `makembindex` (`-show_filters`, `-stat`, and index outputs that are named pipes), the log of `makeblastdb` (a reader that is gone when it starts leaves no new file, and an existing database of the name stays as it was), `makeprofiledb` (its deletion log line and writer `cout` line), `rpsbproc` (its report and its standard error), and for the version and help texts. Those tools, `blastdb_aliastool` and `blastdbcheck` also stop with exit status 0 at the first message they write to a `-logfile` or a standard error that is the closed pipe, such as `-logfile /dev/stdout`, with nothing written after it (`makembindex` makes no index when its first progress line is lost; `windowmasker -infmt seqids` runs on to exit status 1, as NCBI's does; an error in the arguments keeps exit status 1). `makeblastdb` without `-logfile` stops the same way at its first message to a standard error that is the closed pipe: the files it wrote before stay as NCBI's ended run leaves them, and no database is made where NCBI's makes none (a malformed `.ncbirc`, a `-mask_data` file that does not exist, letters of the other molecule type or letters that are not residues, an accession warning with `-parse_seqids`, a title that is not ASCII); an error in the arguments and a refusal of LOSAT's own keep exit status 1. The search programs and `blast_formatter` write their report where NCBI writes it, so a run meets the closed pipe at the write that ends NCBI's run, and a report written whole before the reader closes ends with status 0 in both. A closed pipe on the standard error of a search program or `blast_formatter` loses the messages only: NCBI is ended by the signal at its first message (`blast_formatter` only at a message it writes before it starts on the first search in the archive; a later message does not end it, and it ends as LOSAT does), while LOSAT writes the whole report and ends as NCBI's does when its standard error is a full device.
 - **Standard output closed at the start** (`>&-`): NCBI fails on its first write. LOSAT writes the report to `/dev/null` and exits as the search ends.
 
 These are error paths: when the output can be written, the output matches NCBI's.
@@ -333,6 +346,13 @@ Record: [The decision record on blastdbcmd output that NCBI gets wrong](https://
 - **When.** `windowmasker` with an `-ids` or `-exclude_ids` file matched as text (without `-text_match F`), in masking or with `-mk_counts`, when a line gives an empty id: a line that starts with a space or a tab, or a line `>`, `|`, `>|`, `>>` or `>>|` (alone or before a space or a tab).
 - **Why.** NCBI's error says that it ignores the id, but NCBI then stores the id far past the end of its list of ids, which is undefined in C++. LOSAT does what the error says.
 - **Record.** [The decision record on NCBI BLAST+ defects](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md).
+
+### `blast_formatter`: queries in a set inside the archive's set of queries
+
+- **What you see.** LOSAT writes the report of the same archive with every query at the top level of its set of queries, at every output format it writes. NCBI BLAST+ 2.17.0 crashes (exit status 139) without output.
+- **When.** `blast_formatter -archive` of an archive whose set of queries holds a set of queries (more queries than entries at its top level) and whose query masks name no more queries than those top-level entries (including archives without masks). No BLAST+ program writes such an archive; a hand-made one can. Archives whose masks name more queries than the top-level entries are refused.
+- **Why.** NCBI counts the queries of the archive by the entries at the top level and its results by every query, and reads past the end of its list of the queries' masks, which is undefined in C++. LOSAT reads every query of the nested sets in order.
+- **Record.** [The decision record on NCBI BLAST+ defects](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md), approved exception 41.
 
 ### `blastdbcheck`: alias count checks and `-ends` near 2^31
 

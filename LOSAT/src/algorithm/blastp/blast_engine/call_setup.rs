@@ -729,13 +729,12 @@ pub(super) fn db_extent<'a>(
     // The total length of a database is the one of its index files, not a sum over
     // sequences read; NCBI's `Int8` on every target (an alias file's `LENGTH` is not bounded by
     // the letters LOSAT holds). A subject set's lengths are in memory (at most `isize::MAX`).
-    let total_db_len = match (database, args.whole_subject_set) {
-        (None, Some((letters, _))) => letters,
-        (None, None) => subjects
+    let total_db_len = match database {
+        None => subjects
             .iter()
             .map(|subject| subject.aa_len as i64)
             .sum::<i64>(),
-        (Some(database), _) => database.total_letters(),
+        Some(database) => database.total_letters(),
     };
     // rpsblast: the search units of the database (`rps_hooks::with_units`, line RG D1a-4), whose
     // first unit's numbers the set-up reads in place of the database's (`rps_hooks::RpsSetup`).
@@ -781,9 +780,6 @@ pub(super) fn db_extent<'a>(
     // NCBI's `Int4`: negative for an alias file's negative `NSEQ` or one of 2^31 or more.
     let num_subjects: i32 = match database {
         None if total_db_len == 0 => 1,
-        None if args.whole_subject_set.is_some() => {
-            args.whole_subject_set.map_or(1, |(_, count)| count)
-        }
         None => i32::try_from(subjects.len().max(1)).unwrap_or(i32::MAX),
         Some(database) => rps_setup.map_or_else(
             || database.statistics_num_sequences(),
@@ -1067,6 +1063,20 @@ pub(super) fn call_search_spaces<'s>(
                 };
                 return Ok((space_of, Some(space)));
             }
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:778-848
+            // NCBI computes nothing for a context that is not valid (its Karlin-Altschul block
+            // failed on the query, or it has no letters): its space stays the options' (the
+            // `-searchsp` given, else 0) and its length adjustment is 0, for every database
+            // length. The same setup serves BLASTP, PSI-BLAST, DELTABLAST and RPSBLAST.
+            if !ctx.is_valid {
+                let space = SearchSpace {
+                    effective_space: given_searchsp as f64,
+                    length_adjustment: 0,
+                };
+                // No exact value where the length of 0 returned before the contexts.
+                let exact = (given_searchsp != 0 || eff_db_length != 0).then_some(given_searchsp);
+                return Ok((space, exact));
+            }
             if given_searchsp != 0 {
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:826-846
                 // The given space is the context's: only its length adjustment is computed.
@@ -1107,20 +1117,6 @@ pub(super) fn call_search_spaces<'s>(
     for (context_index, ctx) in contexts.iter().enumerate() {
         let (space, exact) = match setup_space(context_index, ctx) {
             Ok(space) => space,
-            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:778-848
-            // NCBI computes no space for a context that is not valid: its space stays the
-            // options' (here 0) and its length adjustment 0, which no report of it reads (its
-            // footer prints 0). LOSAT computes it as a valid context's; where that overflows
-            // `Int8`, the context has NCBI's values and the search goes on (NCBI 2.17.0 blastp
-            // of X-only queries over an alias file's `LENGTH` of 2^55: exit 0, line RG item
-            // bp-SF1).
-            Err(_) if !ctx.is_valid => (
-                SearchSpace {
-                    effective_space: 0.0,
-                    length_adjustment: 0,
-                },
-                Some(0),
-            ),
             Err(overflow) => {
                 return Err(overflow_failure(
                     args,

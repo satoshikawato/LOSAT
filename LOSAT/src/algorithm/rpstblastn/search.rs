@@ -84,6 +84,7 @@ impl RpsTblastnSearch for TranslatedRpsSearch {
         // whose refusals come at each unit's search of a batch (`search_window`).
         let units = RpsUnits::of(
             database.x_seqdb(),
+            database.statistics(),
             options.effective_search_space,
             options.db_length,
             PROGRAM,

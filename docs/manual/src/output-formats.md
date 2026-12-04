@@ -23,18 +23,18 @@ A value that NCBI rejects gets NCBI's error. A format that NCBI writes but a LOS
 | `10` | Comma-separated values | all nine search programs |
 | `11` | BLAST archive (ASN.1 text, ASN.1 binary or XML) | all nine search programs |
 | `12` | Seqalign, JSON | all nine search programs |
-| `13` | Multiple-file BLAST JSON (needs `-out`) | all but `psiblast` and `deltablast` |
-| `14` | Multiple-file BLAST XML2 (needs `-out`) | all but `psiblast` and `deltablast` |
-| `15` | Single-file BLAST JSON | all but `psiblast` and `deltablast` |
-| `16` | Single-file BLAST XML2 | all but `psiblast` and `deltablast` |
+| `13` | Multiple-file BLAST JSON (needs `-out`) | all nine search programs |
+| `14` | Multiple-file BLAST XML2 (needs `-out`) | all nine search programs |
+| `15` | Single-file BLAST JSON | all nine search programs |
+| `16` | Single-file BLAST XML2 | all nine search programs |
 | `17` | SAM | `blastn` only |
 | `18` | Organism report | all nine search programs |
 | `20` | Comma-separated values with header lines | all nine search programs |
 
 Some programs write fewer formats than the table shows:
 
-- `psiblast` writes `0` to `12`, `18` and `20`, with a FASTA query, `-in_pssm` or `-in_msa`. Its XML report holds one `Iteration` per round; it writes one query-anchored report, Seq-annot, JSON Seq-align set, archive or organism report per round. Formats `13` to `16` are not yet supported.
-- `deltablast` writes `0` to `12`, `18` and `20`, with `6`, `7`, `10` and `20` taking a custom field list. Its report shows each round, as `psiblast`'s does. Formats `13` to `16` are not yet supported.
+- `psiblast` writes `0` to `16`, `18` and `20`, with a FASTA query, `-in_pssm` or `-in_msa`. Its XML report holds one `Iteration` per round, and so does each query's report in formats `13` to `16` (one `Search` per round with `-subject`); it writes one query-anchored report, Seq-annot, JSON Seq-align set, archive or organism report per round.
+- `deltablast` writes `0` to `16`, `18` and `20`, with `6`, `7`, `10` and `20` taking a custom field list. Its report shows each round, as `psiblast`'s does, in formats `13` to `16` too (one `Iteration` per round in each query's report; with `-num_iterations 0` and several queries read together, the first query of a batch gets two reports, its round 1 among the others' and its later rounds last).
 - `tblastn` with `-in_pssm` writes every format but `11`.
 
 `rpsbproc` is not a search: it writes its own tab-delimited report (see [rpsbproc](programs/rpsbproc.md)). `makeblastdb`, `blastdbcmd`, `dustmasker`, `segmasker`, `windowmasker`, `convert2blastmask`, `makembindex`, `makeprofiledb`, `blastdb_aliastool`, `blastdbcheck` and `cleanup-blastdb-volumes.py` have their own formats, listed on their pages. `blast_formatter` writes `-outfmt` `0` (its default) to `4` (also with `-html`, for archives of `blastn`, `blastp`, `psiblast`, `deltablast`, PHI-BLAST of a protein query (`psiblast -phi_pattern`) and `rpsblast`), `6`, `7`, `8`, `9`, `10`, `12` and `20` from the `-outfmt 11` archive of a search, and the archive itself again with `-outfmt 11` (see [blast_formatter](programs/blast_formatter.md)).

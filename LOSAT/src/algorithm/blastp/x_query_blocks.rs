@@ -64,13 +64,11 @@
 //!   `x_CleanAndCompress` reads past): the blocks are searched only when no
 //!   subject's title is refused (`blast_engine.rs` `x_block_shown_titles_allowed`, with `-db`
 //!   `database::x_titles_allow_blocks`), so that none comes after the reports of the blocks
-//!   before. The other refusals are those of outfmt 6 above. Two refusals of a query's record
-//!   are made per block instead, in the call of the block that holds the query, before that
-//!   block's first byte and after the reports of the blocks before (`run_call`): outfmt 0's
-//!   refusal of the masks of a record that is both a query and a subject under `-parse_deflines`
-//!   (`believed::refuse_shared_masks`; where outfmt 0 can fail alone, such a record takes the
-//!   search of all queries, `x_query_block_plan`), and outfmt 1 to 4's refusal of such a record's section
-//!   that NCBI BLAST+ aborts on (`pairwise::blastp_section_aborts`; what NCBI writes before its
+//!   before. The other refusals are those of outfmt 6 above. One refusal of a query's record is
+//!   made per block instead, in the call of the block that holds the query, before that block's
+//!   first byte and after the reports of the blocks before (`run_call`): outfmt 1 to 4's refusal
+//!   of the section of a record that is both a query and a subject under `-parse_deflines` that
+//!   NCBI BLAST+ aborts on (`pairwise::blastp_section_aborts`; what NCBI writes before its
 //!   abort depends on its buffers). The refusals of a database sequence that NCBI shows as a
 //!   query (`ListedTitles::refuse_generated_ids`, `refuse_display_ids_of_queries`) sit at
 //!   the same place, but run only in the search of all queries: such a sequence has parsed
@@ -123,13 +121,11 @@
 //!   is the reference's (its query starts shifted by the block's start).
 //!
 //! The same argument covers the reference path's one table of all queries against NCBI's table
-//! per query batch. A block's table is tested for NCBI's overflow banks with the block's own
-//! batches (`blast_engine.rs` `ncbi_compressed_lookup_tables`), and the block search is taken only
-//! where the words of each batch's offsets show that no batch's table fills them
-//! (`x_word_blocks`, tested before the first block), so that the reference path's refusal,
-//! which comes before any row, is never made in a later block. The same counts also close a block
-//! before a batch whose words would take the block's table past the slots of NCBI's largest batch
-//! table (`x_word_blocks`): NCBI holds one batch's table at a time, so with a lowered threshold a
+//! per query batch. A block's table keeps the lookup segments of the block's own batches
+//! (`blast_engine.rs` `call_table_segments`) and takes as many overflow banks as their words need
+//! (approved exception Q-BANK), so its build refuses nothing. The words of each batch's offsets
+//! close a block before a batch whose words would take the block's table past the slots of NCBI's
+//! largest batch table (`x_word_blocks`): NCBI holds one batch's table at a time, so with a lowered threshold a
 //! block of 50,000 letters would hold several times NCBI's table. A block is still made of whole
 //! batches of the whole input, so the argument above holds for it.
 //!
@@ -170,7 +166,7 @@
 //!   the `searched` flag of the query's batch, a batch property, and blocks are whole batches).
 //!   The framing state that outlives a report (the count of documents written, whether the start
 //!   was written, the held document) moves from block to block (`Xml2Carry`, taken from a block's
-//!   document and put into the next block's, `BlastpReports::x_xml2_carry`); the epilog flag is
+//!   document and put into the next block's, `BlastpReports::xml2_carries`); the epilog flag is
 //!   the last block's, as for outfmt 5. The refusals before the first byte are those of outfmt 5
 //!   (the same `x_block_xml_run_allowed` and `x_block_xml_subjects_allowed`, and with `-db`
 //!   `x_titles_read_allow_blocks`) and the taxid and taxonomy database ones of the two formats
@@ -221,13 +217,13 @@
 //!   are updated by a document in the order the documents are written, which is the order of the
 //!   blocks, so a block sees what the search of all queries has at that batch. The refusals
 //!   before the first byte are those of outfmt 8 (with `-db` the definition lines,
-//!   `database::x_titles_read_allow_blocks`: the archive reads the same Seq-ids). A string that
-//!   the archive does not write as it is (`report::archive::ArchiveEncoding::writes_text`) is
-//!   written with NCBI's posts where its document is written (`write_archive`), in a block as in
-//!   the search of all queries. The errors that NCBI turns into an error archive (`run`) come
-//!   after the documents of the batches before, from the same handle. In a call of several outputs, hit records or an observer
-//!   the plan is refused for 11 as for 15 and 16: the handle's muting and
-//!   messages with several formats were argued for the CLI's shape.
+//!   `database::x_titles_read_allow_blocks`: the archive reads the same Seq-ids). A string with a
+//!   byte that the archive's stream replaces is written with NCBI's posts where its document is
+//!   written (`write_archive`), in a block as in the search of all queries. The errors that NCBI
+//!   turns into an error archive (`run`) come after the documents of the batches before, from the
+//!   same handle. In a call of several outputs, hit records or an observer the plan is refused for
+//!   11 as for 15 and 16: the handle's muting and messages with several formats were argued for
+//!   the CLI's shape.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:690-698
 //! NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:360-368,2232-2246
@@ -1052,7 +1048,7 @@ impl<'a> XLookupFlat<'a> {
 // NCBI computes the contexts' Karlin blocks one after the other; each reads only its own context's
 // letters, so computing them as tasks of the lookup build (on any thread, in any order) gives each
 // context the same block (`XBlosum62LookupQuery`). The table's build reads only the query, the
-// segments and the contexts' `q_idx` and `frame_base` (`ncbi_compressed_lookup_tables`), never a
+// segments and the contexts' `q_idx` and `frame_base` (`call_table_segments`), never a
 // Karlin block, and the computation has no error path (an invalid context is a flag), so no error
 // moves. Scheduling only.
 /// EXPERIMENT (LOSAT_X_BPLKPFLAT): the contexts' Karlin blocks as extra tasks of the build

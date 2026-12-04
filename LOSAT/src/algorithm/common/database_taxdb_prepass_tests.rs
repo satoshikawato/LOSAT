@@ -520,7 +520,7 @@ fn the_prefetch_reads_a_subject_by_its_seq_align_id_as_ncbis_loader_does() {
             &db,
             &subject,
             crate::report::db_subject::HitLoad::Loaded,
-            ordinal,
+            (ordinal, PrefetchLookups::unknown(&TaxdbRun::default())),
             false,
             "BLASTP",
         );
@@ -562,9 +562,15 @@ fn the_prefetch_reads_a_subject_by_its_seq_align_id_as_ncbis_loader_does() {
         assert_eq!(shown.len(), 1, "{loads:?}");
         let (ordinal, subject) = shown[0];
         let load = loads[&(*ordinal as usize)];
-        let error = check_prefetched_parsed(&db, subject, load, *ordinal, false, "BLASTP")
+        let run = TaxdbRun::default();
+        let lookups = (*ordinal, PrefetchLookups::unknown(&run));
+        let error = check_prefetched_parsed(&db, subject, load, lookups, false, "BLASTP")
             .expect_err(&format!("pshare_cd {ordinal}: {load:?}"));
         assert!(format!("{error:#}").contains(stops), "{error:#}");
+        // Where every reporting query's scope finds the id, NCBI's prefetch finds the query and
+        // loads no other sequence for it (`HitLoads::load_seen`; line DBID pcnc, session 5).
+        let seen = check_prefetched_parsed(&db, subject, load, lookups, true, "BLASTP");
+        assert!(seen.is_ok(), "pshare_cd {ordinal}: {seen:?}");
     }
     // `lcl|777` before `gi|777`: the formatters do not find the Bioseq, which the prefetch
     // reads as itself; it fails where it asks for the length (a minus-strand alignment).
@@ -1124,7 +1130,7 @@ fn the_loads_before_a_stopping_lookup_follow_ncbis_order_of_seq_id_handles() {
     assert_eq!(given.instead, Some(vec![1]), "{}", given.why);
     assert!(given.why.contains("(OID 1)"), "{}", given.why);
     // `ldq`'s `lcl|Query_1`: NCBI's scope finds it where it holds a query with that id
-    // (`QueryScope`, the owner of the queries' ids), never in the database.
+    // (`seqid::relation::QueryIndex`, the owner of what the scope finds), never in the database.
     let db = open(&["lda", "ldq"]);
     let parsed = headers_of(&db);
     let stop = parsed
@@ -1137,18 +1143,18 @@ fn the_loads_before_a_stopping_lookup_follow_ncbis_order_of_seq_id_handles() {
         .unwrap() as u32;
     let stopping = PrefetchSubject::unflipped(stop, parsed[stop as usize].as_deref());
     let stop_parsed = parsed[stop as usize].as_ref().unwrap();
-    let scope_refuses = |scope: &dyn Fn() -> crate::blastinput::query_batch::QueryScope| {
+    let scope_refuses = |scope: &dyn Fn() -> crate::seqid::relation::QueryIndex| {
         unsure(
             &db,
             &TaxdbRun::default(),
             &[stopping],
-            PrefetchQueries::new(0, scope),
+            PrefetchQueries::new(0, Some(0), scope),
             stop_parsed,
         )
         .inspect(|why| assert!(why.contains("NCBI's scope holds a query"), "{why}"))
         .is_some()
     };
-    use crate::blastinput::query_batch::QueryScope;
+    use crate::blastinput::query_batch::{index_of_bioseq_ids, index_of_shown_records};
     let records = |fasta: &[u8], parse_deflines: bool| {
         let config = crate::blastinput::fasta_reader::ReaderConfig::query("BLASTP", true, false)
             .with_parse_deflines(parse_deflines);
@@ -1164,9 +1170,9 @@ fn the_loads_before_a_stopping_lookup_follow_ncbis_order_of_seq_id_handles() {
     // The batch of query 0 (its generated id `Query_1`, `FastaRecord::local_id`), of both, or
     // of query 1 alone (the scope of a later batch, outside outfmt 5, which keeps the batches
     // before: `ResetScopeHistory`).
-    assert!(scope_refuses(&|| QueryScope::of_shown_records(&two[..1])));
-    assert!(scope_refuses(&|| QueryScope::of_shown_records(&two)));
-    assert!(!scope_refuses(&|| QueryScope::of_shown_records(&two[1..])));
+    assert!(scope_refuses(&|| index_of_shown_records(&two[..1])));
+    assert!(scope_refuses(&|| index_of_shown_records(&two)));
+    assert!(!scope_refuses(&|| index_of_shown_records(&two[1..])));
     // A record that `-query_loc` drops (40 letters, `-query_loc 50-140`) keeps its number and
     // stays in its batch's scope (review 2, H2): the batch's input records, not its searched
     // queries, make the scope.
@@ -1181,7 +1187,7 @@ fn the_loads_before_a_stopping_lookup_follow_ncbis_order_of_seq_id_handles() {
     let batch = cut.input.batches(u32::MAX).remove(0);
     assert_eq!((batch.input.clone(), batch.searched.clone()), (0..2, 0..1));
     assert_eq!(cut.records[0].local_id, "Query_2");
-    assert!(scope_refuses(&|| QueryScope::of_shown_records(
+    assert!(scope_refuses(&|| index_of_shown_records(
         &short[batch.input.clone()]
     )));
     // With `-parse_deflines` the scope holds the ids of the deflines, and no generated id
@@ -1191,23 +1197,17 @@ fn the_loads_before_a_stopping_lookup_follow_ncbis_order_of_seq_id_handles() {
         true,
     );
     assert!(believed[0].believed().is_some());
-    assert!(!scope_refuses(&|| QueryScope::of_shown_records(&believed)));
+    assert!(!scope_refuses(&|| index_of_shown_records(&believed)));
     // The PSSM's query of `-in_pssm` (review 2, H4): its Bioseq's ids, `lcl|Query_1` or
     // `lcl|myprot`.
     let local = |id: &str| {
         crate::seqid::ParsedSeqId::Local(crate::seqid::model::ObjectId::Str(id.as_bytes().to_vec()))
     };
-    assert!(scope_refuses(&|| QueryScope::of_bioseq_ids(&[local(
-        "Query_1"
-    )])));
-    assert!(!scope_refuses(&|| QueryScope::of_bioseq_ids(&[local(
-        "myprot"
-    )])));
+    assert!(scope_refuses(&|| index_of_bioseq_ids(&[local("Query_1")])));
+    assert!(!scope_refuses(&|| index_of_bioseq_ids(&[local("myprot")])));
     // Local ids of any case are one handle (`lcl|QUERY_1`); a leading zero is another id.
-    assert!(scope_refuses(&|| QueryScope::of_bioseq_ids(&[local(
-        "QUERY_1"
-    )])));
-    assert!(!scope_refuses(&|| QueryScope::of_bioseq_ids(&[local(
+    assert!(scope_refuses(&|| index_of_bioseq_ids(&[local("QUERY_1")])));
+    assert!(!scope_refuses(&|| index_of_bioseq_ids(&[local(
         "Query_01"
     )])));
 }
@@ -1293,8 +1293,8 @@ fn a_batch_with_two_stopping_lookups_ends_at_the_first_that_ncbi_makes() {
     let local = |id: &str| {
         crate::seqid::ParsedSeqId::Local(crate::seqid::model::ObjectId::Str(id.as_bytes().to_vec()))
     };
-    let scope = || crate::blastinput::query_batch::QueryScope::of_bioseq_ids(&[local("Query_1")]);
-    let queries = PrefetchQueries::new(0, &scope);
+    let scope = || crate::blastinput::query_batch::index_of_bioseq_ids(&[local("Query_1")]);
+    let queries = PrefetchQueries::new(0, Some(0), &scope);
     for subjects in [
         [subject(&parsed, q1), subject(&parsed, s2)],
         [subject(&parsed, s2), subject(&parsed, q1)],
@@ -1503,7 +1503,7 @@ fn the_texts_that_a_cut_report_left_go_to_the_first_asking_load_before_the_stop(
             db,
             run,
             read.iter().map(|&ordinal| (ordinal, ordinal, None)),
-            RowLookups::None,
+            (RowLookups::None, &nothing_found),
             "BLASTP",
         )
         .unwrap();
@@ -1512,8 +1512,12 @@ fn the_texts_that_a_cut_report_left_go_to_the_first_asking_load_before_the_stop(
     };
     // The batch of query `query` after the outfmt 5 reports `before`.
     fn after_reports<'a>(query: usize, before: &'a XmlReportsBefore<'a>) -> PrefetchQueries<'a> {
-        PrefetchQueries::new(query, &crate::blastinput::query_batch::QueryScope::default)
-            .after_xml_reports(Some(before))
+        PrefetchQueries::new(
+            query,
+            Some(query),
+            &crate::seqid::relation::QueryIndex::default,
+        )
+        .after_xml_reports(Some(before))
     }
     let none = |_: usize| None;
     let cut = |query: usize| query == 0;
@@ -1549,7 +1553,7 @@ fn the_texts_that_a_cut_report_left_go_to_the_first_asking_load_before_the_stop(
         .unwrap();
     for queries in [
         after_reports(1, &made),
-        PrefetchQueries::new(1, &crate::blastinput::query_batch::QueryScope::default),
+        PrefetchQueries::new(1, Some(1), &crate::seqid::relation::QueryIndex::default),
     ] {
         assert_eq!(
             stopped(batch_prefetch(
@@ -1566,8 +1570,16 @@ fn the_texts_that_a_cut_report_left_go_to_the_first_asking_load_before_the_stop(
     // A batch between whose prefetch loads `|1` (its posts before query 1's report) takes
     // them first: the stop of query 2 writes NCBI's error alone.
     let mut between = crate::report::diag_log::Posts::new();
-    between
-        .loads(subject_read_texts(&db, &run, [(1, 1, None)], RowLookups::None, "BLASTP").unwrap());
+    between.loads(
+        subject_read_texts(
+            &db,
+            &run,
+            [(1, 1, None)],
+            (RowLookups::None, &nothing_found),
+            "BLASTP",
+        )
+        .unwrap(),
+    );
     let prefetched = |query: usize| (query == 1).then_some(&between);
     let taken = XmlCuts::of(true, &cut)
         .reports_before(&reads, &prefetched)
@@ -1654,7 +1666,7 @@ fn the_texts_that_a_cut_report_left_go_to_the_first_asking_load_before_the_stop(
             (1, 1, None),
             (holder, holder, parsed[holder as usize].as_deref()),
         ],
-        RowLookups::None,
+        (RowLookups::None, &nothing_found),
         "BLASTP",
     )
     .unwrap()];
@@ -1743,11 +1755,11 @@ fn the_record_before_a_stop_holds_only_what_ncbis_reports_and_prefetches_loaded(
             hits: std::slice::from_ref(query),
             spans: &[0..1],
             format: PrefetchFormat::of(6, false),
+            limit,
             rows: Every,
             cuts,
         }
-        .subjects_at(
-            limit,
+        .subjects(
             |hits, span| hits.get(span),
             |_, hits| hits.iter().map(|query| query.traceback.len()).sum(),
             |_, hits, loads| {
@@ -1826,14 +1838,14 @@ fn the_record_before_a_stop_holds_only_what_ncbis_reports_and_prefetches_loaded(
             (1, 1, None),
             (holder, holder, parsed[holder as usize].as_deref()),
         ],
-        RowLookups::None,
+        (RowLookups::None, &nothing_found),
         "BLASTP",
     )
     .unwrap()];
     assert!(String::from_utf8_lossy(&reads[0][0].text).contains("wrong magic number"));
     let none = |_: usize| None;
     let before = cuts.reports_before(&reads, &none).unwrap();
-    let queries = PrefetchQueries::new(1, &crate::blastinput::query_batch::QueryScope::default)
+    let queries = PrefetchQueries::new(1, Some(1), &crate::seqid::relation::QueryIndex::default)
         .after_xml_reports(Some(&before));
     assert_eq!(
         native(stop(&record(&both, Some(1), cuts), &queries)),
@@ -1858,7 +1870,11 @@ fn stop_order(db: &SeqDb, subjects: &[PrefetchSubject<'_>]) -> LoadOrder {
 }
 
 fn stop_queries(query: usize) -> PrefetchQueries<'static> {
-    PrefetchQueries::new(query, &crate::blastinput::query_batch::QueryScope::default)
+    PrefetchQueries::new(
+        query,
+        Some(query),
+        &crate::seqid::relation::QueryIndex::default,
+    )
 }
 
 #[test]
@@ -2573,6 +2589,7 @@ fn the_search_and_the_readers_refuse_a_null_mapping_whose_last_lookup_faults() {
         offset_error_taxid: None,
         maps_null: true,
         opening: false,
+        open_failed: false,
     };
     let search = TaxdbRun::default();
     // The database stores parsed Seq-ids: each subject with its parsed definition lines.
@@ -4119,19 +4136,10 @@ fn a_subject_that_a_query_hides_counts_in_the_map_of_its_batch() {
     let stopping = PrefetchSubject::unflipped(ordinal, Some(&*parsed));
     assert!(stopping.stops());
     // A query read with -parse_deflines holds the dual record's Seq-align id.
-    let held = || {
-        let mut scope = crate::blastinput::query_batch::QueryScope::default();
-        scope.add_ids_of([
-            &crate::blastinput::fasta_reader::believed::BelievedIds::new(
-                vec![parsed.alignment_id().clone()],
-                crate::report::archive::bioseq::SeqLocStrand::Unknown,
-            ),
-        ]);
-        scope
-    };
+    let held = || crate::seqid::relation::QueryIndex::of_shown([(0, parsed.alignment_id())]);
     let scope = held();
     assert!(parsed.hidden_by_query(|| &scope));
-    let hiding = PrefetchQueries::new(0, &held);
+    let hiding = PrefetchQueries::new(0, Some(0), &held);
     // `gnl|BL_ORD_ID|4` and on (sequences without parsed Seq-ids: their ordinal ids, packed 4 and
     // more; the map does not read them).
     let unparsed: Vec<PrefetchSubject<'_>> = (4..205)
@@ -4158,6 +4166,114 @@ fn a_subject_that_a_query_hides_counts_in_the_map_of_its_batch() {
         assert_eq!(map, batch_map(&db, &reached));
         assert_eq!(reached.len(), others + 1);
         assert!(reached.iter().any(PrefetchSubject::stops));
+    }
+}
+
+/// Step 0 of line RG item X7-2a-2: NCBI's scope answers a Seq-align id that it finds as a query of
+/// the batch before its BLAST database data loader is asked (`scope_impl.cpp:3288-3297`), so the
+/// batch's prefetch neither looks such a subject up nor loads it, whatever its load would do
+/// (`PrefetchQueries::finds`, by the batch's queries in the numbering of the found view), and its
+/// id still counts in the batch's map ([`prefetched_subjects`]). The dual record of
+/// `pdbchain/pdbdual`, whose Bioseq's build throws (it stops a batch that reaches it), noted as
+/// found by query 1's scope (`FoundShown::note_generated`), in a scope that does not hide it.
+#[test]
+fn a_subject_that_the_batch_scope_finds_as_a_query_is_left_out_of_its_prefetch() {
+    let cwd = empty_cwd("pfwfound");
+    let search = SearchPath::new(&cwd, None, None);
+    let path = root().join("db_search/pdbchain/pdbdual");
+    let db = SeqDb::open_in(path.to_str().unwrap().as_bytes(), SeqType::Protein, &search).unwrap();
+    let headers = HeaderReader::new(&db, false);
+    let (ordinal, parsed) = (0..db.num_seqs())
+        .find_map(
+            |ordinal| match read_header(&headers, ordinal, 0, "BLASTP").unwrap() {
+                ReportedHeader::Parsed(subject) if subject.bioseq_load_throws() => {
+                    Some((ordinal, subject))
+                }
+                _ => None,
+            },
+        )
+        .expect("the dual record");
+    let stopping = PrefetchSubject::unflipped(ordinal, Some(&*parsed));
+    let mut seen = crate::report::query_bioseq::FoundShown::default();
+    seen.note_generated(1, ordinal);
+    let none = crate::seqid::relation::QueryIndex::default;
+    let plain = PrefetchQueries::new(1, Some(1), &none);
+    assert!(!plain.finds(ordinal));
+    let empty = none();
+    assert!(!parsed.hidden_by_query(|| &empty));
+    // The batch of the run's queries 1 and 2 finds it; the batch of query 0 does not.
+    let finding = plain.finding(seen.numbered_from(0), 1..3);
+    assert!(finding.finds(ordinal));
+    assert!(!finding.finds(ordinal + 1));
+    assert!(finding.hides(ordinal, None, &std::cell::OnceCell::new()));
+    let other_batch = PrefetchQueries::new(0, Some(0), &none).finding(seen.numbered_from(0), 0..1);
+    assert!(!other_batch.finds(ordinal));
+    // In the call's numbering of a call from the run's query 1: its query 0.
+    assert!(plain.finding(seen.numbered_from(1), 0..1).finds(ordinal));
+    let unparsed: Vec<PrefetchSubject<'_>> = (4..205)
+        .map(|ordinal| PrefetchSubject::unflipped(ordinal, None))
+        .collect();
+    let batch = |others: usize| {
+        let mut all = unparsed[..others].to_vec();
+        all.push(stopping);
+        all
+    };
+    for others in [199, 200] {
+        let (map, reached) = prefetched_subjects(&db, batch(others), &finding);
+        assert_eq!(reached.len(), others);
+        assert!(!reached.iter().any(|subject| subject.ordinal == ordinal));
+        // Its id counts in the map: 200 ids are one map, 201 are in pieces.
+        assert_eq!(map, (others == 200).then_some(MANY_IDS));
+        assert!(!batch_stops(&db, batch(others), &finding));
+        assert!(batch_stops(&db, batch(others), &other_batch));
+    }
+    // Review 1 of line RG item X7-2a-2, reviewer B2's N4: a find by the `-parse_deflines` query's
+    // own id (`FoundShown::note` of the dual record's keys, which query 1, `pdb|1AB1|A`, holds)
+    // hides the subject as the generated find does. A weak find (keys of an accession without the
+    // version that query 2 has, NCBI's weak match too; of a name with the release of `sp|` for
+    // query 3's without, LOSAT's weak keys alone) is not noted, so the prefetch reaches the
+    // subject and stops.
+    let believed = |text: &str| {
+        crate::blastinput::fasta_reader::believed::BelievedIds::new(
+            crate::seqid::parse::parse_ids(text.as_bytes(), 0, &mut |_| {})
+                .unwrap()
+                .into_iter()
+                .flatten()
+                .collect(),
+            crate::report::archive::bioseq::SeqLocStrand::Unknown,
+        )
+    };
+    let holders = [
+        believed("gb|AAQ00009.1|"),
+        believed("pdb|1AB1|A"),
+        believed("gb|AAQ00001.1|"),
+        believed("gb||NAMEA_HUMAN"),
+    ];
+    let record = |h: usize| {
+        holders
+            .get(h)
+            .map(|believed| crate::report::query_bioseq::QueryRecordRef {
+                believed,
+                title: b"q",
+                length: 3,
+            })
+    };
+    let mut own = crate::report::query_bioseq::FoundShown::default();
+    let keys = parsed.reported_keys();
+    assert_eq!(own.note(1, ordinal, keys, 0..4, 0..4, record, true), Ok(()));
+    let own_finding = plain.finding(own.numbered_from(0), 1..3);
+    assert!(own_finding.finds(ordinal));
+    assert!(!batch_stops(&db, batch(200), &own_finding));
+    for weak in ["gb|AAQ00001|", "sp|P0C000|NAMEA_HUMAN"] {
+        let keys = crate::seqid::relation::ReportedKeys::of(&believed(weak).ids[0], None);
+        let mut weakly = crate::report::query_bioseq::FoundShown::default();
+        assert!(weakly
+            .note(1, ordinal, &keys, 0..4, 0..4, record, true)
+            .is_err());
+        let weak_finding =
+            PrefetchQueries::new(1, Some(1), &none).finding(weakly.numbered_from(0), 1..3);
+        assert!(!weak_finding.finds(ordinal), "{weak}");
+        assert!(batch_stops(&db, batch(200), &weak_finding), "{weak}");
     }
 }
 
@@ -4305,7 +4421,7 @@ fn a_load_that_may_not_be_made_is_refused_where_it_would_post_the_utf8_warning()
     let utf8 = |ordinal: usize| {
         (*parsed[ordinal])
             .clone()
-            .scope_utf8(Some(crate::seqdb::DbSequence::of_unrestricted(
+            .scope_utf8(Some(crate::seqdb::VolumeRecord::of_one_volume(
                 ordinal as u32,
             )))
     };
@@ -4975,4 +5091,905 @@ fn one_by_one_query_reads_stops_at_throw_and_collapses_joined_copies() {
         one_by_one_query_reads([0, 1, 2, 3], parsed, &loads, false, false),
         vec![0, 1, 2, 3]
     );
+}
+
+// Review 4 of line RG-KB item 9b-2, R4-N2: NCBI's taxonomy cache is a volume's (`m_TaxCache`, cited
+// at `SlotHolds::walk`), so the model of the prefetch loads' lookups
+// (`TaxdbRun::title_loads_write_texts`) trusts the slot of the offset error's taxid that a load
+// before filled only in a volume where no other taxid of the volume takes that slot, and it finds
+// every such volume (`taxonomy_cache_collisions`), not only the first.
+#[test]
+fn a_volume_where_another_taxid_takes_the_offset_taxids_slot_never_keeps_it() {
+    // The volumes tc_h1 (99990: a clean title, then one that posts), tc_h3 (99990 and 100246, one
+    // slot) and its copy tc_h3b, in the order of their names (as NCBI opens an alias's volumes),
+    // with the taxonomy database whose last entry, 99990, begins past the end of taxdb.btd (its
+    // lookup writes the offset error).
+    let dir = TempDir::unique("collision-volumes");
+    let tchar = root().join("db_search/tchar");
+    for (from, to) in [
+        ("tc_h3_p", "tc_h3_p"),
+        ("tc_h1_p", "tc_h1_p"),
+        ("tc_h3_p", "tc_h3b_p"),
+    ] {
+        for extension in ["phr", "pin", "psq"] {
+            std::fs::copy(
+                tchar.join(format!("{from}.{extension}")),
+                dir.join(format!("{to}.{extension}")),
+            )
+            .unwrap();
+        }
+    }
+    std::fs::write(
+        dir.join("tc_h313_p.pal"),
+        "TITLE tc h3 h1 h3b alias\nDBLIST tc_h3_p tc_h1_p tc_h3b_p\n",
+    )
+    .unwrap();
+    let cwd = empty_cwd("collision-volumes");
+    let taxdb = variant("offset_last_past_end");
+    let search = SearchPath::new(&cwd, Some(taxdb.as_os_str()), None);
+    let path = dir.join("tc_h313_p");
+    let db = SeqDb::open_in(path.to_str().unwrap().as_bytes(), SeqType::Protein, &search).unwrap();
+    assert_eq!(db.num_seqs(), 6);
+    let run = TaxdbRun::default();
+    assert_eq!(
+        (0..3)
+            .map(|volume| db.volume_index(2 * volume).unwrap())
+            .collect::<Vec<_>>(),
+        [0, 1, 2]
+    );
+    assert!(!run.collision_volume(&db, 0));
+    assert!(run.collision_volume(&db, 1));
+    assert!(run.collision_volume(&db, 2));
+    // No load looked 99990 up in tc_h1 yet: the load of its title that posts writes the error.
+    assert!(run.title_loads_write_texts(&db, [1]));
+    // A batch's prefetch loads every subject, each volume's 99990 among them.
+    run.note_title_loads(&db, 0..6);
+    // tc_h1's slot holds 99990 from then on; in either copy of tc_h3, 100246 takes it.
+    assert!(!run.title_loads_write_texts(&db, [0, 1]));
+    assert!(run.title_loads_write_texts(&db, [2]));
+    assert!(run.title_loads_write_texts(&db, [4]));
+}
+
+// The merge of dev d43d28c439 (line DBID item pcnc) into line RG-KB item 9b-2: the check of a
+// batch's prefetch loads among the posts of their titles (`TaxdbRun::title_loads_write_texts`)
+// asks the one rule of a fault where `taxdb.btd` is mapped as a null pointer
+// (`TaxdbRun::load_faults`): a lookup faults only where it reads a record, so a load of a taxid
+// whose record is empty writes nothing there.
+#[test]
+fn a_prefetch_load_on_an_empty_btd_faults_only_where_its_lookup_reads_a_record() {
+    // tc_tax_p: the subjects of tc, each with taxid 9606.
+    let cwd = empty_cwd("title-load-faults");
+    // `btd_empty`: the record of 9606 has a positive size in a `taxdb.btd` of no byte (a read).
+    let db = db_search("tchar/tc_tax_p", Some(&variant("btd_empty")), &cwd);
+    let run = TaxdbRun::default();
+    assert!(run.prefetch_texts(&db).maps_null);
+    assert!(run.load_faults(&db, &[9606]));
+    run.note_title_loads(&db, [0]);
+    assert!(run.title_loads_write_texts(&db, [1]));
+    // `taxdb.bti` of `offsets_equal`, whose record of 9606 is empty (no read), with a
+    // `taxdb.btd` of no byte: after a batch whose load opened the database, a later batch's load
+    // of 9606 writes nothing.
+    let dir = TempDir::unique("title-load-faults-taxdb");
+    std::fs::copy(
+        variant("offsets_equal").join("taxdb.bti"),
+        dir.join("taxdb.bti"),
+    )
+    .unwrap();
+    std::fs::write(dir.join("taxdb.btd"), b"").unwrap();
+    let db = db_search("tchar/tc_tax_p", Some(&dir), &cwd);
+    let run = TaxdbRun::default();
+    assert!(run.prefetch_texts(&db).maps_null);
+    assert!(!run.load_faults(&db, &[9606]));
+    run.note_title_loads(&db, [0]);
+    assert!(!run.title_loads_write_texts(&db, [1]));
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297 (cited at
+// `ParsedSubject::hidden_by_query`)
+/// Line RG item X7-2a-2, step 0: a subject that the scope of its report's batch finds as a query
+/// (`found`) is not read: no lookup, no blob, so no entry and no text, and the texts of opening a
+/// damaged taxonomy database (`bad_magic`) wait for the first read that loads a blob. Its row is
+/// the found query's, which looks no taxid up, so rows that look up every taxid or each taxid
+/// open nothing either (review 1 of line RG item X7-2a-2, B1 and reviewer B's N4).
+#[test]
+fn a_subject_found_as_a_query_reads_nothing_and_opens_no_taxdb() {
+    let cwd = TempDir::unique("x72a2-found");
+    let bad_magic = root().join("seqdb/taxdb/bad_magic");
+    let search = SearchPath::new(&cwd, Some(bad_magic.as_os_str()), None);
+    let list: Vec<String> = ["ldb", "ldp"]
+        .iter()
+        .map(|name| {
+            root()
+                .join("db_search/multidb")
+                .join(name)
+                .to_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect();
+    let db = SeqDb::open_in(list.join(" ").as_bytes(), SeqType::Protein, &search).unwrap();
+    for rows in [RowLookups::None, RowLookups::Every, RowLookups::Taxids] {
+        let run = TaxdbRun::default();
+        let read = |found: &dyn Fn(u32) -> bool| {
+            subject_read_texts(&db, &run, [(1, 1, None)], (rows, found), "BLASTP").unwrap()
+        };
+        assert!(read(&|_| true).is_empty(), "{rows:?}");
+        let reads = read(&nothing_found);
+        let text = String::from_utf8_lossy(&reads[0].text).into_owned();
+        assert!(text.contains("wrong magic number"), "{rows:?}: {text}");
+    }
+}
+
+#[test]
+fn a_holders_load_writes_the_subjects_texts_in_its_volume_or_after_the_lookups_before() {
+    // Line DBID item pcnc: the texts of NCBI's load of a holder in the subject's place
+    // (`PrefetchLookups::same_texts`), each load a sequence by ordinal id with the taxids that its
+    // volume looks up. `offset_last_past_end` writes the offset error of taxid 99990 and no text
+    // of opening; `pdup_ab` has two volumes and no taxonomy cache collision.
+    let last = 99990;
+    let cwd = empty_cwd("holder_texts");
+    let db = db_search("ids/pdup_ab", Some(&variant("offset_last_past_end")), &cwd);
+    let texts = LookupTexts::of(&db);
+    assert_eq!(texts.offset_error_taxid, Some(last));
+    assert!(!texts.open && !texts.unknown);
+    let run = TaxdbRun::default();
+    assert!(run.cache_collision(&db).is_none());
+    let second = (0..db.num_oids())
+        .find(|&ordinal| db.volume_index(ordinal).is_ok_and(|volume| volume == 1))
+        .expect("pdup_ab: a sequence of its second volume");
+    let same = |lookups: PrefetchLookups<'_>, loads: [(u32, &[i32]); 2]| {
+        lookups.same_texts(&db, texts, loads)
+    };
+    // One volume: the first lookup of the offset error's taxid writes it, whichever load makes
+    // it; a load that looks up another taxid besides, or the same taxid again, writes no more.
+    for lookups in [PrefetchLookups::unknown(&run), PrefetchLookups::now(&run)] {
+        assert!(same(lookups, [(0, &[last]), (0, &[last])]));
+        assert!(same(lookups, [(second, &[last]), (second, &[7, last])]));
+        assert!(same(lookups, [(0, &[]), (0, &[])]));
+        assert!(same(lookups, [(0, &[7]), (0, &[8])]));
+        assert!(!same(lookups, [(0, &[last]), (0, &[])]));
+        assert!(!same(lookups, [(0, &[last]), (0, &[7])]));
+    }
+    // Two volumes: the holder's volume looks the taxid up where the subject's does not, unless
+    // both slots hold it already, by the lookups that the run recorded (pcn: batch 2's load of C).
+    let one = [last];
+    let apart: [(u32, &[i32]); 2] = [(0, &one), (second, &one)];
+    assert!(!same(PrefetchLookups::unknown(&run), apart));
+    assert!(!same(PrefetchLookups::now(&run), apart));
+    let hold = |volume: usize, holds: SlotHolds| {
+        let mut record = run.volume_lookups.lock().unwrap();
+        record.offset_slots.entry(volume).or_default().holds = holds;
+    };
+    hold(0, SlotHolds::Last);
+    assert!(!same(PrefetchLookups::now(&run), apart));
+    hold(1, SlotHolds::Either);
+    assert!(!same(PrefetchLookups::now(&run), apart));
+    hold(1, SlotHolds::Last);
+    assert!(same(PrefetchLookups::now(&run), apart));
+    assert!(!same(PrefetchLookups::unknown(&run), apart));
+    // Loads that look up no taxid write nothing either way.
+    assert!(same(PrefetchLookups::now(&run), [(0, &[]), (second, &[])]));
+    // After the batches' prefetches: the slots as the prefetch of the subject's batch began (line
+    // DBID pcnc D-13). RG-D's pcn walk at BATCH_SIZE=1: batch 1's prefetch began before the slot
+    // held the offset error's taxid, batch 2's after it.
+    let after = |batch| PrefetchLookups::after_prefetch(&run).of_batch(batch);
+    hold(1, SlotHolds::Other);
+    run.note_prefetch(&db, 1);
+    hold(1, SlotHolds::Last);
+    run.note_prefetch(&db, 2);
+    assert!(!same(after(Some(1)), apart));
+    assert!(same(after(Some(2)), apart));
+    // No batch named (the subject in several batches' prefetches), a batch whose prefetch the run
+    // did not note, or the subject not named yet.
+    assert!(!same(after(None), apart));
+    assert!(!same(after(Some(3)), apart));
+    assert!(!same(PrefetchLookups::after_prefetch(&run), apart));
+    // Later lookups leave the records as the prefetches began.
+    hold(1, SlotHolds::Other);
+    assert!(same(after(Some(2)), apart));
+    assert!(!same(after(Some(1)), apart));
+    assert!(!same(PrefetchLookups::now(&run), apart));
+    // A batch number noted again keeps its first record (review of session 5, F3): without a
+    // collision `SlotHolds::Last` stays, so only a later record could take a load wrongly.
+    hold(1, SlotHolds::Last);
+    run.note_prefetch(&db, 1);
+    assert!(!same(after(Some(1)), apart));
+    // A taxonomy database that writes texts of opening (`bad_magic`): one volume where both loads
+    // look a taxid up, as the run's first lookup comes at either; never by the lookups before.
+    let db = db_search("ids/pdup_ab", Some(&variant("bad_magic")), &cwd);
+    let texts = LookupTexts::of(&db);
+    assert!(texts.open);
+    let run = TaxdbRun::default();
+    let same = |loads: [(u32, &[i32]); 2]| PrefetchLookups::now(&run).same_texts(&db, texts, loads);
+    assert!(same([(0, &[5]), (0, &[6])]));
+    assert!(!same([(0, &[5]), (0, &[])]));
+    assert!(!same([(0, &[5]), (second, &[5])]));
+    assert!(same([(0, &[]), (second, &[])]));
+    // A taxonomy cache collision (`tm_cache150`: a volume holds 99990 and 150, of one slot) keeps
+    // the answer of the texts that the loads can write: the order of the loads decides them.
+    let db = db_search("tm_cache150", Some(&variant("offset_last_past_end")), &cwd);
+    let texts = LookupTexts::of(&db);
+    let run = TaxdbRun::default();
+    assert!(run.cache_collision(&db).is_some());
+    run.volume_lookups
+        .lock()
+        .unwrap()
+        .offset_slots
+        .entry(0)
+        .or_default()
+        .holds = SlotHolds::Last;
+    for lookups in [PrefetchLookups::unknown(&run), PrefetchLookups::now(&run)] {
+        assert!(!lookups.same_texts(&db, texts, [(0, &[last]), (1, &[last])]));
+        assert!(!lookups.same_texts(&db, texts, [(0, &[last]), (0, &[last])]));
+    }
+}
+
+#[test]
+fn the_shared_check_takes_a_holder_of_the_subjects_volume_with_its_taxids() {
+    // Line DBID item pcnc (RG-D bp-taxgate's rows `db.o4b2_10.bp.pshare.6qe` and `.6qe.b1`):
+    // `pshare_t5` is one volume, every sequence with taxid 99990, whose lookup in
+    // `offset_last_past_end` writes the offset error; `lcl|555` is the id of its first sequence
+    // and a line of its second. NCBI's prefetch loads one for the other's Seq-align id, whose
+    // lookups in that volume write what the subject's own load writes.
+    use crate::report::db_subject::{HitLoad, LoadsBefore, ScopeWalk};
+    let cwd = empty_cwd("holder_volume");
+    let db = db_search(
+        "ids/pshare_t5",
+        Some(&variant("offset_last_past_end")),
+        &cwd,
+    );
+    let headers = HeaderReader::new(&db, false);
+    let parsed: Vec<_> = [0, 1]
+        .map(
+            |ordinal| match read_header(&headers, ordinal, 0, "BLASTP").unwrap() {
+                ReportedHeader::Parsed(subject) => (ordinal, subject),
+                _ => panic!("pshare_t5 {ordinal}: a sequence with parsed Seq-ids"),
+            },
+        )
+        .into();
+    let loads = ScopeWalk::new(LoadsBefore::none(), Some(false)).bulk(
+        parsed
+            .iter()
+            .map(|(ordinal, subject)| (*ordinal as usize, &**subject)),
+    );
+    let shown: Vec<_> = parsed
+        .iter()
+        .filter(|(ordinal, _)| matches!(loads[&(*ordinal as usize)], HitLoad::Shown(_)))
+        .collect();
+    assert_eq!(shown.len(), 1, "{loads:?}");
+    let (ordinal, subject) = shown[0];
+    let load = loads[&(*ordinal as usize)];
+    let HitLoad::Shown(holder) = load else {
+        unreachable!()
+    };
+    let holder = holder.holder().expect("pshare_t5: the holder");
+    let held = defline_set_taxids(&db.defline_set(holder.ordinal()).unwrap());
+    // The texts that the two loads can write differ (each looks the taxid up)...
+    assert!(LookupTexts::of(&db).differ(&subject.volume_taxids(), &held));
+    // ...but not in one volume: the check takes it, after any lookups or none.
+    let run = TaxdbRun::default();
+    for lookups in [PrefetchLookups::unknown(&run), PrefetchLookups::now(&run)] {
+        check_prefetched_parsed(&db, subject, load, (*ordinal, lookups), false, "BLASTP")
+            .unwrap_or_else(|error| panic!("pshare_t5 {ordinal}: {error:#}"));
+    }
+}
+
+#[test]
+fn the_shared_check_compares_the_holder_with_the_blob_that_losat_loads() {
+    // Review 1 of RG-D bp-taxgate, H1: LOSAT's prefetch loads the blob that the subject's lookup
+    // gives (`prefetch_load`), which can be a third sequence in another volume. `prd_tu` is
+    // `prd_tu2y` (Y `gi|777|gb|YYY00001.1|`, taxid 99990, which `offset_last_past_end` writes the
+    // offset error of) before `prd_ua` (A: `lcl|777` before `gi|777`, whose lookup gives Y).
+    use crate::report::db_subject::FoundInstead;
+    let last = 99990;
+    let cwd = empty_cwd("third_holder");
+    let db = db_search("ids/prd_tu", Some(&variant("offset_last_past_end")), &cwd);
+    let texts = LookupTexts::of(&db);
+    assert_eq!(texts.offset_error_taxid, Some(last));
+    let run = TaxdbRun::default();
+    assert!(run.cache_collision(&db).is_none());
+    let headers = HeaderReader::new(&db, false);
+    let found: Vec<_> = (0..db.num_oids())
+        .filter_map(
+            |ordinal| match read_header(&headers, ordinal, 0, "BLASTP").ok()? {
+                ReportedHeader::Parsed(subject) => match subject.found() {
+                    Some(FoundInstead::Sequence(other)) => {
+                        Some((ordinal, other.ordinal(), subject))
+                    }
+                    _ => None,
+                },
+                _ => None,
+            },
+        )
+        .collect();
+    let (a, y, subject) = found
+        .iter()
+        .find(|(a, y, _)| db.volume_index(*a).ok() != db.volume_index(*y).ok())
+        .unwrap_or_else(|| panic!("prd_tu: a subject whose lookup gives another volume's Y"));
+    let (blob, own) = prefetch_load(&db, *a, subject, "BLASTP")
+        .unwrap()
+        .expect("prd_tu: LOSAT's prefetch loads Y for A");
+    assert_eq!(blob, *y);
+    assert!(own.contains(&last), "{own:?}");
+    // A holder of A's volume that looks up what A's own record does: the same texts as A's own
+    // load, not as Y's, which looks the offset error's taxid up in Y's volume first.
+    let held = subject.volume_taxids();
+    assert!(!held.contains(&last), "{held:?}");
+    for lookups in [PrefetchLookups::unknown(&run), PrefetchLookups::now(&run)] {
+        assert!(!lookups.differ(&db, texts, [(*a, &held), (*a, &held)]));
+        assert!(lookups.differ(&db, texts, [(blob, &own), (*a, &held)]));
+    }
+}
+
+#[test]
+fn the_holder_writer_asks_the_shared_checks_question_of_losats_load() {
+    // Line DBID item pcnc, review of session 5, F1 (probe `R/ad50/pcnc/rv/probe`, `-db "pa pb
+    // pc"` at BATCH_SIZE=1 without a taxonomy database: NCBI BLAST+ 2.17.0 writes the holder's
+    // record, rc 0): LOSAT's prefetch loads Y for A (`prd_tu`), in another volume than a holder
+    // that NCBI loads in A's place. No text where no taxonomy database is found or where it
+    // writes none (`good`), for lookups that LOSAT does not know (BLASTP's) and those of a named
+    // batch or none (BLASTN's); the offset error of Y's taxid 99990 differs.
+    use crate::report::db_subject::FoundInstead;
+    let cwd = empty_cwd("holder_writer_load");
+    for (taxdb, differs) in [
+        (None, false),
+        (Some(variant("good")), false),
+        (Some(variant("offset_last_past_end")), true),
+    ] {
+        let db = db_search("ids/prd_tu", taxdb.as_deref(), &cwd);
+        let texts = LookupTexts::of(&db);
+        let run = TaxdbRun::default();
+        let headers = HeaderReader::new(&db, false);
+        let (a, y, subject) = (0..db.num_oids())
+            .find_map(
+                |ordinal| match read_header(&headers, ordinal, 0, "BLASTP").ok()? {
+                    ReportedHeader::Parsed(subject) => match subject.found() {
+                        Some(FoundInstead::Sequence(other))
+                            if db.volume_index(ordinal).ok()
+                                != db.volume_index(other.ordinal()).ok() =>
+                        {
+                            Some((ordinal, other.ordinal(), subject))
+                        }
+                        _ => None,
+                    },
+                    _ => None,
+                },
+            )
+            .expect("prd_tu: a subject whose lookup gives another volume's Y");
+        if taxdb.is_some() {
+            let (blob, _) = prefetch_load(&db, a, &subject, "BLASTP").unwrap().unwrap();
+            assert_eq!(blob, y);
+        }
+        let held = db.defline_set(a).unwrap();
+        let after = |batch| PrefetchLookups::after_prefetch(&run).of_batch(batch);
+        for lookups in [PrefetchLookups::unknown(&run), after(Some(0)), after(None)] {
+            let answer = lookups
+                .load_differs(&db, texts, (a, &*subject), (a, &held), "BLASTP")
+                .unwrap();
+            assert_eq!(answer, differs, "{taxdb:?}");
+        }
+    }
+}
+
+#[test]
+fn the_holder_writer_takes_a_prefetch_that_loads_nothing_as_no_lookup() {
+    // Line DBID item pcnc, review of session 5, F2: where LOSAT's prefetch reads nothing for the
+    // subject (`Prefetched::Nothing`), `prefetch_load`'s `(ordinal, [])` is its load, not the
+    // subject's own taxids: a holder of its volume with the offset error's taxid writes the error
+    // that LOSAT's prefetch does not (`pshare_t5`: one volume, every sequence with 99990).
+    use crate::report::db_subject::FoundInstead;
+    let cwd = empty_cwd("holder_writer_nothing");
+    let db = db_search(
+        "ids/pshare_t5",
+        Some(&variant("offset_last_past_end")),
+        &cwd,
+    );
+    let texts = LookupTexts::of(&db);
+    let headers = HeaderReader::new(&db, false);
+    let subject = |ordinal| match read_header(&headers, ordinal, 0, "BLASTP").unwrap() {
+        ReportedHeader::Parsed(subject) => subject,
+        _ => panic!("pshare_t5 {ordinal}: a sequence with parsed Seq-ids"),
+    };
+    let own = subject(0);
+    let held = db.defline_set(1).unwrap();
+    assert_eq!(defline_set_taxids(&held), [99990]);
+    let run = TaxdbRun::default();
+    let lookups = PrefetchLookups::unknown(&run);
+    // Its own load: one volume, the same lookups.
+    assert!(!lookups
+        .load_differs(&db, texts, (0, &*own), (1, &held), "BLASTP")
+        .unwrap());
+    let nothing = crate::report::db_subject::ParsedSubject::clone(&own)
+        .found_instead(Some(FoundInstead::Nothing));
+    assert_eq!(
+        prefetch_load(&db, 0, &nothing, "BLASTP").unwrap(),
+        Some((0, Vec::new()))
+    );
+    assert!(lookups
+        .load_differs(&db, texts, (0, &nothing), (1, &held), "BLASTP")
+        .unwrap());
+}
+
+#[test]
+fn the_holder_writer_writes_a_holder_of_another_volume_than_losats_load_without_a_taxdb() {
+    // Line DBID item pcnc, review 2, S1: F1 through `ShownHolders::shown` (rows
+    // `db.hr2.bp.f1.*`, `tests/db_search/pcnc`). X (ordinal 2, `pc`) has the Seq-align id
+    // gi|9001, whose lookup gives Y (ordinal 0, `pa`): LOSAT's prefetch loads Y's blob. NCBI's
+    // places give H (ordinal 1, `pb`, whose line 1 holds gi|9001), in another volume. No
+    // taxonomy database is found, so no load writes a text, and NCBI BLAST+ 2.17.0 writes H's
+    // record. The writer before review 1 refused it (`written && !same_texts`, a load of another
+    // sequence than the subject in another volume than the holder's).
+    use crate::report::db_subject::HitLoads;
+    let cwd = empty_cwd("holder_writer_f1");
+    let search = SearchPath::new(&cwd, None, None);
+    let list: Vec<String> = ["pa", "pb", "pc"]
+        .iter()
+        .map(|name| {
+            root()
+                .join("db_search/pcnc")
+                .join(name)
+                .to_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect();
+    let db = SeqDb::open_in(list.join(" ").as_bytes(), SeqType::Protein, &search).unwrap();
+    assert!(!db.taxdb_found());
+    let headers = HeaderReader::new(&db, false);
+    let ReportedHeader::Parsed(subject) = read_header(&headers, 2, 0, "BLASTP").unwrap() else {
+        panic!("pcnc: X with parsed Seq-ids");
+    };
+    let (blob, _) = prefetch_load(&db, 2, &subject, "BLASTP")
+        .unwrap()
+        .expect("pcnc: LOSAT's prefetch loads a blob for X");
+    assert_ne!(blob, 2);
+    assert_ne!(db.volume_index(blob).ok(), db.volume_index(1).ok());
+    let loads = HitLoads::writing_holder(0, crate::seqdb::DbSequence::of_unrestricted(1), 1);
+    let run = TaxdbRun::default();
+    for lookups in [
+        PrefetchLookups::unknown(&run),
+        PrefetchLookups::after_prefetch(&run),
+    ] {
+        let holders = ShownHolders::new(
+            &db,
+            (crate::blastinput::app::Program::Blastp, None),
+            "BLASTP",
+            lookups,
+        );
+        let shown = holders
+            .shown(
+                &loads,
+                0,
+                (2, &*subject),
+                (HolderTables::default(), Default::default()),
+                Default::default(),
+            )
+            .unwrap();
+        assert_eq!(shown.map(|bioseq| bioseq.ordinal()), Some(1));
+    }
+}
+
+#[test]
+fn a_subject_that_losats_prefetch_refuses_keeps_the_offset_error_slots_clause() {
+    // Line DBID item pcnc, review 2, N3: where LOSAT's prefetch refuses the subject
+    // (`prefetch_load` None: a copy whose taxonomy texts the reads tell apart), `load_differs`
+    // asks the subject's own taxids with the clause of the offset error's slot. On `tm_cache150`
+    // (taxids 99990, 150, 99990) a load of 150 clears 99990 from its slot, which
+    // `LookupTexts::differ` alone does not see.
+    use crate::report::db_subject::{CopyApart, FoundInstead};
+    let cwd = empty_cwd("refused_slot");
+    let db = db_search("tm_cache150", Some(&variant("offset_last_past_end")), &cwd);
+    let texts = LookupTexts::of(&db);
+    let run = TaxdbRun::default();
+    assert!(run.cache_collision(&db).is_some());
+    let headers = HeaderReader::new(&db, false);
+    let ReportedHeader::Parsed(own) = read_header(&headers, 1, 0, "BLASTP").unwrap() else {
+        panic!("tm_cache150 1: a sequence with parsed Seq-ids");
+    };
+    let held = db.defline_set(1).unwrap();
+    assert_eq!(defline_set_taxids(&held), [150]);
+    assert_eq!(own.volume_taxids(), [150]);
+    assert!(!texts.differ(&[150], &[150]));
+    let refused = crate::report::db_subject::ParsedSubject::clone(&own).found_instead(Some(
+        FoundInstead::CopyApart(
+            crate::seqdb::DbSequence::of_unrestricted(0),
+            CopyApart::TaxonomyTexts,
+        ),
+    ));
+    assert_eq!(prefetch_load(&db, 1, &refused, "BLASTP").unwrap(), None);
+    for lookups in [PrefetchLookups::unknown(&run), PrefetchLookups::now(&run)] {
+        assert!(lookups
+            .load_differs(&db, texts, (1, &refused), (1, &held), "BLASTP")
+            .unwrap());
+    }
+}
+
+#[test]
+fn a_holder_whose_lookup_faults_on_an_empty_btd_differs() {
+    // Line DBID item pcnc, review 2, N1 (D-22): an empty `taxdb.btd` (`btd_empty`, mapped as a
+    // null pointer). NCBI's load of a holder that looks up 9606 (a record of 37 bytes) faults
+    // wherever LOSAT's load of the subject does not look it up; holders of taxids outside the
+    // index (777, 100000) find nothing, and NCBI answers.
+    let cwd = empty_cwd("holder_faults");
+    let db = db_search("ids/pdup_ab", Some(&variant("btd_empty")), &cwd);
+    let run = TaxdbRun::default();
+    let texts = LookupTexts::of(&db);
+    assert!(!texts.unknown && run.prefetch_texts(&db).maps_null);
+    assert!(run.cache_collision(&db).is_none());
+    assert!(!texts.differ(&[777], &[9606]));
+    for lookups in [PrefetchLookups::unknown(&run), PrefetchLookups::now(&run)] {
+        assert!(lookups.differ(&db, texts, [(0, &[777]), (0, &[9606])]));
+        assert!(lookups.differ(&db, texts, [(0, &[777]), (1, &[100000, 9606])]));
+        assert!(!lookups.differ(&db, texts, [(0, &[777]), (0, &[100000])]));
+        // Review 3, N-c: LOSAT's own load that looks up 9606 faults as well (its refusal names
+        // the texts, not the crash of the volume's load).
+        assert!(lookups.differ(&db, texts, [(0, &[9606]), (0, &[777])]));
+    }
+}
+
+#[test]
+fn a_holder_whose_lookup_reads_no_record_of_an_empty_btd_is_answered() {
+    // Line DBID item pcnc, review 3, N-d: on an empty `taxdb.btd` (mapped as a null pointer) a
+    // lookup that reads no record does not fault, so NCBI answers and no check refuses. Here
+    // `taxdb.bti` of `offsets_equal` (10090 has the offset of 9606, whose record is empty, and
+    // 99990 is the last entry, whose size is the offset error: no read) with a `taxdb.btd`
+    // of no byte; 10090 keeps a record of positive size (a read: a fault).
+    let cwd = empty_cwd("empty_record_cwd");
+    let dir = TempDir::unique("empty_record_taxdb");
+    std::fs::copy(
+        variant("offsets_equal").join("taxdb.bti"),
+        dir.join("taxdb.bti"),
+    )
+    .unwrap();
+    std::fs::write(dir.join("taxdb.btd"), b"").unwrap();
+    let db = db_search("ids/pdup_ab", Some(&dir), &cwd);
+    let run = TaxdbRun::default();
+    let texts = LookupTexts::of(&db);
+    assert!(!texts.unknown && run.prefetch_texts(&db).maps_null);
+    assert!(run.cache_collision(&db).is_none());
+    // The one rule of a fault (`TaxdbRun::load_faults`), which the record of the lookups does not
+    // change.
+    assert!(!run.load_faults(&db, &[9606]));
+    assert!(!run.load_faults(&db, &[99990]));
+    assert!(!run.load_faults(&db, &[777, 9606, 99990]));
+    assert!(run.load_faults(&db, &[10090]));
+    assert!(run.load_faults(&db, &[9606, 10090]));
+    for lookups in [PrefetchLookups::unknown(&run), PrefetchLookups::now(&run)] {
+        assert!(!lookups.differ(&db, texts, [(0, &[777]), (0, &[9606])]));
+        // 99990 is the offset error's taxid: `differ` is true by the offset error's rule (written
+        // once per volume), not by a fault.
+        assert!(lookups.differ(&db, texts, [(0, &[99990]), (1, &[99990])]));
+        assert!(lookups.differ(&db, texts, [(0, &[777]), (0, &[10090])]));
+    }
+}
+
+#[test]
+fn a_load_of_another_taxid_of_the_offset_errors_slot_differs_under_a_cache_collision() {
+    // Review 2 of RG-D bp-taxgate, R2-H1: NCBI's 256-slot cache clears the offset error's taxid
+    // (99990) at a lookup of any other taxid of its slot (150): on `tm_cache150`, whose volume
+    // holds both, a holder of taxid 150 in place of a subject of none leaves the slot apart for
+    // the later loads of 99990. `LookupTexts::differ` asks for the taxid itself only.
+    let cwd = empty_cwd("slot_taxid");
+    let db = db_search("tm_cache150", Some(&variant("offset_last_past_end")), &cwd);
+    let texts = LookupTexts::of(&db);
+    let run = TaxdbRun::default();
+    assert!(run.cache_collision(&db).is_some());
+    assert!(texts.takes_error_slot(150) && texts.takes_error_slot(99990));
+    assert!(!texts.takes_error_slot(7) && !texts.takes_error_slot(-150));
+    assert!(!texts.differ(&[], &[150]));
+    for lookups in [PrefetchLookups::unknown(&run), PrefetchLookups::now(&run)] {
+        assert!(lookups.differ(&db, texts, [(0, &[]), (0, &[150])]));
+        assert!(lookups.differ(&db, texts, [(0, &[150]), (0, &[7])]));
+        assert!(!lookups.differ(&db, texts, [(0, &[7]), (0, &[8])]));
+        assert!(lookups.same_texts(&db, texts, [(0, &[]), (0, &[])]));
+    }
+    // No collision (`pdup_ab`): a volume without 99990 looks 150 up without effect on it.
+    let db = db_search("ids/pdup_ab", Some(&variant("offset_last_past_end")), &cwd);
+    let run = TaxdbRun::default();
+    assert!(run.cache_collision(&db).is_none());
+    let texts = LookupTexts::of(&db);
+    assert!(!PrefetchLookups::now(&run).differ(&db, texts, [(0, &[]), (0, &[150])]));
+    // An empty `taxdb.btd` (`btd_empty`, mapped as a null pointer: a lookup that reads a record
+    // faults, as its taxid decides): no two loads of taxids are taken for the same.
+    let db = db_search("ids/pdup_ab", Some(&variant("btd_empty")), &cwd);
+    let run = TaxdbRun::default();
+    let texts = LookupTexts::of(&db);
+    if !texts.unknown {
+        assert!(run.prefetch_texts(&db).maps_null);
+    }
+    let same = |loads: [(u32, &[i32]); 2]| PrefetchLookups::now(&run).same_texts(&db, texts, loads);
+    assert!(!same([(0, &[5]), (0, &[6])]));
+    assert!(same([(0, &[]), (0, &[])]));
+}
+
+#[test]
+fn note_prefetch_numbered_by_walk() {
+    // RG-D pf-batch D3: the writer notes the slots as a batch's prefetch begins under the walk's
+    // number of the batch (`BatchPrefetch::report_read`'s `ReportRead::batch`: its first query
+    // plus the call's base, a BPQBLOCK block or psiblast query after the first), which the checks
+    // after the prefetches ask (`PrefetchLookups::of_batch`), not under its first query in the
+    // call; a batch that the walk does not number notes nothing.
+    let cwd = empty_cwd("note_prefetch_numbered_by_walk");
+    let db = db_search("ids/pdup_ab", Some(&variant("offset_last_past_end")), &cwd);
+    assert!(LookupTexts::of(&db).offset_error_taxid.is_some());
+    let one = |_: std::ops::Range<usize>| 1;
+    let never = |_: std::ops::Range<usize>| false;
+    let prefetch = BatchPrefetch::at(None, PrefetchFormat::of(0, true), 1, 0, &[], (one, never));
+    let number = prefetch.report_read(0, 3).batch;
+    assert_eq!(number, Some(3));
+    let scope = crate::seqid::relation::QueryIndex::default;
+    let noted = |batch: Option<usize>| -> Vec<usize> {
+        let run = TaxdbRun::default();
+        batch_prefetch(
+            &db,
+            &run,
+            std::iter::empty(),
+            std::iter::empty(),
+            "BLASTP",
+            &PrefetchQueries::new(0, batch, &scope),
+        )
+        .unwrap();
+        let record = run.volume_lookups.lock().unwrap();
+        let mut numbers: Vec<usize> = record.before_prefetch.keys().copied().collect();
+        numbers.sort_unstable();
+        numbers
+    };
+    assert_eq!(noted(number), [3]);
+    assert_eq!(noted(None), Vec::<usize>::new());
+}
+
+/// A subject for which a query of the batch's scope takes the id and whose load would write a
+/// text (a taxid where the taxonomy database writes texts at its lookups) is left out of the
+/// prefetch's loads, as NCBI loads nothing of it (line RG item X7-1r; probe `bp.tax.badmagic` of
+/// line RG item X7-1): the X7 fixture `x7r/ptax`, whose `lcl|Query_1` has taxid 9606, under a
+/// taxonomy database with a wrong magic number. Without that query, its load writes the text.
+#[test]
+fn the_prefetch_loads_nothing_of_a_subject_that_a_query_takes() {
+    let cwd = empty_cwd("pfwfound");
+    let db = db_search("x7r/ptax", Some(&variant("bad_magic")), &cwd);
+    let parsed = parsed_subjects(&db);
+    let found = parsed
+        .iter()
+        .position(|subject| {
+            subject.alignment_fasta() == b"lcl|Query_1"
+                && subject.load_writes_text(true)
+                && !subject.load_writes_text(false)
+        })
+        .expect("lcl|Query_1 with a taxid") as u32;
+    let text = |scope: &dyn Fn() -> crate::seqid::relation::QueryIndex| {
+        let run = TaxdbRun::default();
+        let batch = [PrefetchSubject::unflipped(
+            found,
+            Some(&parsed[found as usize]),
+        )];
+        let posts = batch_prefetch(
+            &db,
+            &run,
+            std::iter::empty(),
+            batch,
+            "BLASTP",
+            &PrefetchQueries::new(0, Some(0), scope),
+        )
+        .unwrap();
+        String::from_utf8(posts.text()).unwrap()
+    };
+    let generated = || crate::blastinput::query_batch::index_of_generated_ids(["Query_1"]);
+    assert_eq!(text(&generated), "");
+    assert_eq!(
+        text(&crate::seqid::relation::QueryIndex::default),
+        "Error: [blastp] Error: Tax database file has wrong magic number.\n"
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1356-1394
+/// Only a query that the scope surely finds takes a subject from the prefetch's loads
+/// (`QueryIndex::surely_finds`; review 1 of line XT item X7-2a-1, B1 and S3): the fixture
+/// `x7r/pweak_tax` (NCBI BLAST+ 2.17.0 makeblastdb v5 `-parse_seqids` of `pweak_tax.faa` with
+/// `-taxid_map pweak_tax.map`: `gb|FFF00090.1|`, and `sp|P0C000|NAMEA_HUMAN` with taxid 9606,
+/// whose load writes the text of a taxonomy database with a wrong magic number). A query with its
+/// own id, or two (several alike), take it; one that it matches weakly does not (`sp|P0C000.1|`,
+/// an accession with a version for one without), nor one that it does not find at all
+/// (`gb||NAMEA_HUMAN`: a name without the release of `sp|`, which NCBI's x_FindMatchByName does
+/// not match; decision XT-X7-2a1-11 and the b1row probe of line XT item X7-2a-1).
+#[test]
+fn only_a_query_found_by_the_id_itself_takes_a_subject_from_the_prefetch() {
+    use crate::seqid::relation::QueryIndex;
+    let cwd = empty_cwd("pfwweak");
+    let db = db_search("x7r/pweak_tax", Some(&variant("bad_magic")), &cwd);
+    let parsed = parsed_subjects(&db);
+    let named = parsed
+        .iter()
+        .position(|subject| {
+            subject.alignment_fasta() == b"sp|P0C000|NAMEA_HUMAN"
+                && subject.load_writes_text(true)
+                && !subject.load_writes_text(false)
+        })
+        .expect("sp|P0C000|NAMEA_HUMAN with a taxid") as u32;
+    let text = |queries: &[&str]| {
+        let ids: Vec<_> = queries
+            .iter()
+            .map(|text| {
+                crate::seqid::parse::seq_id_from_text(
+                    text.as_bytes(),
+                    crate::seqid::accguide::parse_flags::ANY_RAW,
+                    &mut |_| {},
+                )
+                .expect("a Seq-id")
+            })
+            .collect();
+        let scope = || QueryIndex::of_shown(ids.iter().enumerate());
+        let batch = [PrefetchSubject::unflipped(
+            named,
+            Some(&parsed[named as usize]),
+        )];
+        let posts = batch_prefetch(
+            &db,
+            &TaxdbRun::default(),
+            std::iter::empty(),
+            batch,
+            "BLASTP",
+            &PrefetchQueries::new(0, Some(0), &scope),
+        )
+        .unwrap();
+        String::from_utf8(posts.text()).unwrap()
+    };
+    let written = "Error: [blastp] Error: Tax database file has wrong magic number.\n";
+    assert_eq!(text(&["sp|P0C000|NAMEA_HUMAN"]), "");
+    assert_eq!(
+        text(&["sp|P0C000|NAMEA_HUMAN", "sp|P0C000|NAMEA_HUMAN"]),
+        ""
+    );
+    assert_eq!(text(&["sp|P0C000.1|"]), written);
+    assert_eq!(text(&["gb||NAMEA_HUMAN"]), written);
+    assert_eq!(text(&[]), written);
+}
+
+// Review 1 of line RG item X7-1r, D1: the prefetch keeps a stopping subject whose load would
+// write a text and whose own id a query of the batch's scope holds (form B leaves out only the
+// loads of the others), so `prefetch_stop` has its stopping subject and refuses it as a stop that
+// NCBI's scope may take (`stop_lookup_unsure`), where the branch before this fix panicked
+// (`load_before_stop`: "a stopping batch has a stopping subject").
+#[test]
+fn a_stopping_subject_that_a_query_takes_stays_in_the_prefetch() {
+    // `multidb` (make_multidb.py --loadord-only): `ldq`'s `lcl|Query_1` (taxid 9606), whose
+    // lookup beside `lda` (no accession table) fails with NCBI's `DB contains no accession
+    // info.`; with `bad_magic`, its load would write the taxonomy database's text.
+    let cwd = TempDir::unique("x71r-d1");
+    let search = SearchPath::new(&cwd, Some(variant("bad_magic").as_os_str()), None);
+    let list: Vec<String> = ["lda", "ldq"]
+        .iter()
+        .map(|name| {
+            root()
+                .join("db_search/multidb")
+                .join(name)
+                .to_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect();
+    let db = SeqDb::open_in(list.join(" ").as_bytes(), SeqType::Protein, &search).unwrap();
+    let headers = HeaderReader::new(&db, false);
+    let parsed: Vec<Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>> = (0..db
+        .num_seqs())
+        .map(
+            |ordinal| match read_header(&headers, ordinal, 0, "BLASTP").unwrap() {
+                ReportedHeader::Parsed(subject) => Some(subject),
+                _ => None,
+            },
+        )
+        .collect();
+    let stop = parsed
+        .iter()
+        .position(|header| {
+            header.as_ref().is_some_and(|subject| {
+                subject.prefetch_stops().is_some()
+                    && subject.alignment_fasta() == b"lcl|Query_1"
+                    && subject.load_writes_text(true)
+            })
+        })
+        .expect("ldq's stopping lcl|Query_1 with a taxid") as u32;
+    assert!(TaxdbRun::default().loads_write_texts(&db));
+    use crate::blastinput::query_batch::{index_of_bioseq_ids, index_of_generated_ids};
+    use crate::seqid::relation::QueryIndex;
+    let prefetch = |scope: &dyn Fn() -> QueryIndex| {
+        batch_prefetch(
+            &db,
+            &TaxdbRun::default(),
+            std::iter::empty(),
+            [PrefetchSubject::unflipped(
+                stop,
+                parsed[stop as usize].as_deref(),
+            )],
+            "BLASTP",
+            &PrefetchQueries::new(0, Some(0), scope),
+        )
+    };
+    let local = |id: &str| {
+        crate::seqid::ParsedSeqId::Local(crate::seqid::model::ObjectId::Str(id.as_bytes().to_vec()))
+    };
+    // A query of the scope holds the id (its generated id, or the id of a query read with
+    // `-parse_deflines`): LOSAT's refusal, as where the load writes no text.
+    let generated = || index_of_generated_ids(["Query_1"]);
+    let shown = || index_of_bioseq_ids(&[local("Query_1")]);
+    for scope in [&generated as &dyn Fn() -> QueryIndex, &shown] {
+        let refusal = prefetch(scope).unwrap_err();
+        assert!(!refusal.is::<ErrorAfterBatchReports>(), "{refusal}");
+        let why = refusal.to_string();
+        assert!(
+            why.contains("may not look up: NCBI's scope holds a query"),
+            "{why}"
+        );
+    }
+    // The control: no query holds it, so NCBI's prefetch stops at its lookup with NCBI's error
+    // alone (nothing loads before it).
+    let failure = prefetch(&QueryIndex::default)
+        .unwrap_err()
+        .downcast::<ErrorAfterBatchReports>()
+        .unwrap();
+    assert_eq!(failure.query, Some(0));
+    let native = failure.error.downcast::<NativeError>().unwrap();
+    assert_eq!(native.exit, 2);
+    assert_eq!(
+        String::from_utf8(native.message).unwrap(),
+        "LOSAT database error: DB contains no accession info.\n"
+    );
+}
+
+#[test]
+fn prefetch_lookups_each_shown_selects_each_shown_batch_and_falls_back_when_none() {
+    use crate::report::db_subject::{HitLoad, PrefetchAnswer, ShownBy, ShownInstead, ThrowRefusal};
+    use crate::seqdb::DbSequence;
+
+    let run = TaxdbRun::default();
+    let after = PrefetchLookups::after_prefetch(&run);
+    let shown = |ordinal: u32| {
+        HitLoad::Shown(ShownInstead::unlined(
+            Some(DbSequence::of_unrestricted(ordinal)),
+            ShownBy::Order,
+        ))
+    };
+    let collect = |lookups: PrefetchLookups<'_>, answers: &[PrefetchAnswer]| {
+        let mut seen = Vec::new();
+        lookups
+            .each_shown(answers, |answer, batch_lookups| {
+                seen.push((answer, batch_lookups.slots));
+                Ok(())
+            })
+            .unwrap();
+        seen
+    };
+
+    // No Shown answers (empty, or only non-Shown answers): called once with `of_batch(None)`
+    // (slots `None` for `after_prefetch`, `Now` for `now`).
+    assert_eq!(collect(after, &[]), vec![(None, None)]);
+    let loaded = PrefetchAnswer::for_test(Some(0), HitLoad::Loaded);
+    let refused = PrefetchAnswer::for_test(Some(2), HitLoad::Refused(ThrowRefusal::Mixed));
+    let non_shown = [loaded, refused];
+    assert_eq!(collect(after, &non_shown), vec![(None, None)]);
+    assert_eq!(
+        collect(PrefetchLookups::now(&run), &non_shown),
+        vec![(None, Some(SlotsAt::Now))]
+    );
+
+    // Shown answers for batches 1 and 3, mixed with non-Shown answers: called twice, with each
+    // Shown batch's slots, skipping non-Shown answers.
+    let s1 = shown(10);
+    let s3 = shown(30);
+    let mixed = [
+        loaded,
+        PrefetchAnswer::for_test(Some(1), s1),
+        refused,
+        PrefetchAnswer::for_test(Some(3), s3),
+    ];
+    assert_eq!(
+        collect(after, &mixed),
+        vec![
+            (Some(s1), Some(SlotsAt::BeforePrefetchOf(1))),
+            (Some(s3), Some(SlotsAt::BeforePrefetchOf(3))),
+        ]
+    );
+
+    // An unnumbered Shown answer passes `of_batch(None)` (slots `None`).
+    let unnumbered = [PrefetchAnswer::for_test(None, s1)];
+    assert_eq!(collect(after, &unnumbered), vec![(Some(s1), None)]);
 }

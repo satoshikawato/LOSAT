@@ -73,6 +73,7 @@ fn open_with_taxdb(name: &str, taxdb: Option<&str>, cwd: &std::path::Path) -> Tb
     .unwrap();
     TblastxDatabase {
         parsed: db.has_parsed_seqids().unwrap(),
+        statistics: db.statistics().unwrap(),
         db,
         name: name.as_bytes().to_vec(),
         taxdb: shared::TaxdbRun::default(),
@@ -111,6 +112,16 @@ fn hit_on(ordinal: u32) -> TblastxHsp {
         subject_frame: 1,
         num: 1,
     }
+}
+
+// DBID hr2c3 review 1 (S1): how far the HSPs of each rank reach on its bases, in one pass over
+// the reported hits (subjects named by rank): the highest base of their places, on either strand.
+#[test]
+fn the_reach_of_each_rank_is_its_highest_base_in_one_pass() {
+    let mut minus = hit_on(0);
+    (minus.hit.s_start, minus.hit.s_end) = (40, 12);
+    let reaches = held_reaches(&[minus, hit_on(0), hit_on(2)], 3);
+    assert_eq!(reaches, [40, 0, 30]);
 }
 
 // DBID item T: a batch's prefetch looks up the sequences that its reported hits name, once
@@ -219,6 +230,7 @@ fn the_pairwise_reads_are_those_of_the_writers_rows() {
         &code,
         &placements,
         &placements,
+        Default::default,
         None,
     );
     let titles = DatabaseTitles::new();

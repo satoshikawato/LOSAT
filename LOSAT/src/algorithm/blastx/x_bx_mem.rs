@@ -114,11 +114,12 @@
 //!   The compressed lookup table (`-word_size` 5 to 7; line NP, SC9b (2), SC9d, SC9e) is built the
 //!   same way, with K the one the search keeps to (`LOSAT_X_BXCLUTCAP`): the build was nearly all
 //!   of such a unit's work (131 of 138 thread-seconds, 800 cDNAs x scer_pep, word 6, 8 threads).
-//!   Word size 5's by the bucket fill in parts (`tblastx/lookup/x_clut_direct.rs`
-//!   `x_bx_buckets_with`: the query offsets cut into runs, each run's appends in chunks of its
-//!   own, the buckets laid out and filled by ranges), word sizes 6 and 7 by the parallel flat
-//!   builder (`tblastx/lookup/x_clut_par.rs`); each gives the argument that the table is the
-//!   one-thread build's. The parallel flat builder's appends and stripes passes touch each append
+//!   By the bucket fill in parts (`tblastx/lookup/x_clut_direct.rs` `x_bx_buckets_with`, and
+//!   `x_buckets_with` past 2^16 letters: the query offsets cut into runs, each run's appends of its
+//!   own, the buckets laid out and filled by ranges; word sizes 6 and 7 too since line RG item
+//!   X-bxmem-r), and with LOSAT_X_BPFFILL off by the parallel flat builder
+//!   (`tblastx/lookup/x_clut_par.rs`); each gives the argument that the table is the one-thread
+//!   build's. The parallel flat builder's appends and stripes passes touch each append
 //!   about twice as often as the bucket fill: in their place for word size 5, at 4 threads (3
 //!   units on 4 threads, little idle) its builds took 6 % more instructions than the bucket fill
 //!   on one thread and the run 2-4 % more time. The vectors are a set the pool of BLASTX's tables
@@ -570,13 +571,28 @@ pub(crate) fn cross_build_parts(pool: &crate::utils::threading::SearchPool<'_>) 
 pub(crate) struct XCapRun {
     batches: AtomicUsize,
     wave_chunks: AtomicUsize,
+    redo_board:
+        OnceLock<std::sync::Arc<crate::algorithm::blastx::runtime::x_redo_board::XRedoBoard>>,
 }
 
 // No NCBI counterpart: the counts of the searches whose pool carries no `XCapRun`.
 static X_PROCESS_RUN: XCapRun = XCapRun {
     batches: AtomicUsize::new(0),
     wave_chunks: AtomicUsize::new(0),
+    redo_board: OnceLock::new(),
 };
+
+/// No NCBI counterpart (scheduling only): the run's composition-redo board (`x_redo_board.rs`)
+/// when `XCapRun` is attached to `pool`.
+pub(crate) fn redo_board<'a>(
+    pool: &crate::utils::threading::SearchPool<'a>,
+) -> Option<&'a std::sync::Arc<crate::algorithm::blastx::runtime::x_redo_board::XRedoBoard>> {
+    pool.x_ext::<XCapRun>().map(|run| {
+        run.redo_board.get_or_init(|| {
+            std::sync::Arc::new(crate::algorithm::blastx::runtime::x_redo_board::XRedoBoard::new())
+        })
+    })
+}
 
 impl XCapRun {
     /// No NCBI counterpart: `pool` with `self` attached, so that the run's batches count here and

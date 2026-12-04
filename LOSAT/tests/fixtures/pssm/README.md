@@ -79,3 +79,18 @@ that NCBI's `-outfmt 11` stops at the element in its three streams (ASN.1 text, 
 probe `c3c/probeA2/`).
 
 `ps7b_allx_ratios.asn`: a 10-residue all-X protein query with frequency ratios only (`intermediateData.freqRatios`, no `finalData`), hand-written for `db.ps7b.inpssm.allx_ratios.B45.6` and `db.ps7b.tbn.allx_ratios.B45.6` (line PS, item PS7b) to test NCBI's ungapped-before-gapped score-block error order in `PsiBlastComputePssmScores` when `-matrix BLOSUM45` does not support 11/1.
+
+`ps_sw_tk_scores.asn.gz`: `ps4_tk_paja.asn.gz` without the Pssm member `intermediateData` (scores only, no frequency
+ratios), gzipped without a name or time by `../db_search/pssw/make_pssw.py`; the PSSM query of rows `db.sw.scores.*`
+(line PS-SW, PSIBLAST `-use_sw_tback` with a PSSM of scores only).
+
+`ps_sw_hd0.asn.gz`: the PSSM of `../db_search/t5/hd_q0.faa` from NCBI psiblast (`-subject ../db_search/t5/hd.faa
+-num_iterations 1 -save_pssm_after_last_round`), gzipped without a name or time by `../db_search/pssw/make_pssw.py
+--fix2-only`; the PSSM query of rows `db.sw.utf8.*` and `db.sw.rej.hdr2.*` (line PS-SW fix round 2, PSIBLAST
+`-use_sw_tback` on the databases `pssw/pfu8` and `pssw/pfu2t`).
+
+`psp1_substart_r1.asn.gz`: NCBI BLAST+ 2.17.0's `psiblast -query tests/fasta/strategy/substart_q.faa -subject
+tests/fasta/strategy/substart_s.faa -window_size 0 -word_size 3 -threshold 1 -evalue 1e5 -seg no -comp_based_stats 0
+-num_iterations 1 -save_pssm_after_last_round -out_pssm` under valgrind (`valgrind -q`; natively NCBI crashes in that
+round, PD-LOSAT-NCBI-DEFECTS exception 3), gzipped (`gzip -n -9`); LOSAT writes the same bytes. Its `-in_pssm` search
+of the same subject is `db.psp1.inpssm.6.reject` (line PS, item PSP1).

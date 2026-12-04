@@ -10,7 +10,7 @@ runs its searches through this package.
 - `losat-web-threads.wasm` runs a search on several threads. It needs memory that is shared
   between threads, which a browser allows only on a cross-origin isolated page (below).
 
-The two builds speak the same ABI (ABI v2 at version 17, `docs/web/abi_v2.md` in the repository). A search
+The two builds speak the same ABI (ABI v2 at version 18, `docs/web/abi_v2.md` in the repository). A search
 gets an argv, as on the command line, and FASTA bytes (or `-in_pssm`/`-in_msa` files in the run directory). It writes outfmt 0, 6 and 7 byte for byte
 as the command line does, and it also writes an HSP record for each hit. This holds for a host that
 drops the output that the engine tells it to discard (stream 9, in "Use").
@@ -27,7 +27,7 @@ ABI version that the reactors report (`losat_web2_abi_version`):
 
 | package | engine | ABI |
 |---|---|---|
-| 0.2.0 | 0.2.0 | 17 |
+| 0.2.0 | 0.2.0 | 18 |
 
 `losat/reactors/artifacts.json` is the record of the build of the two modules: how they were built
 and the SHA-256 of each as it was built. The threaded module in the package is that build with a guard
@@ -77,8 +77,9 @@ const engine = new WasmEngine({ assets: ENGINE_ASSETS, control });
 
 `engine.describe(program)` lists a program's options with their defaults, and
 `engine.validate(argv)` checks an argv the way the command line checks it. `engine.run(request,
-port, onPhase)` runs one search. The outputs arrive on the `MessagePort` as chunks of each
-stream; `RunOutputReceiver` reads them on the other end of a `MessageChannel`. `EngineInput.records`
+output, onPhase)` runs one search. The outputs arrive at `output` (a `RunOutputSink`) as chunks of
+each stream; a `RunOutputReceiver` is one, and reads them. The page gives each message on from the
+engine's worker; no port is moved between threads. `EngineInput.records`
 holds the ID and length of every record of the input. `ReactorScanner` produces them, and the
 engine checks them before it searches. When the reader fails on a query record, the scan ends there:
 its records are those before it, and `reader_error` gives the command line's message, the offset
@@ -175,10 +176,16 @@ current directory, `/work`: a relative name is a file of it, an absolute one (`/
 a path is looked up as the OS looks it up (`nofolder/../db/nt` fails), as on the command line run from
 that directory. Such a run has no `subject`, and `engine.start(argv)` says so (`database`). The engine opens the files by those names and reads each in place with `FileReaderSync` in the
 workers: the bytes that it needs and, for a file read in order, up to 1 MiB ahead (a read of a file costs
-about a millisecond whatever its size, so a file read in small pieces is read in fewer, larger ones). Each
-worker keeps the last 8 MiB that it read, as an OS cache keeps them: bytes read again come from there, and
-each place of a file that is read in order (a database's index is read in two places in turn) is read ahead
-from where its last read ended. A database is never copied whole into memory or into the browser's storage. Every thread of a threaded search reads the same files.
+about a millisecond whatever its size, so a file read in small pieces is read in fewer, larger ones). A
+run's threads keep what their reads took, as an OS cache keeps it: each thread the last 8 MiB of its reads (at most 64
+pieces, counted by their exact bytes), as before, and, in a threaded search, the reads that went ahead are copied into
+one store that the run makes when it opens its files, that every thread of the run takes bytes from, and that is freed
+with the run (at most 8 MiB in 64 KiB blocks for the run, counted against the thread that read them). A read that does
+not go ahead stays its thread's own, which no other thread's reads push out. The run's memory for them, its threads' own
+reads and every block of the store that a read has written, stays within 8 MiB per thread, as before: where a thread's
+own read would pass that, the thread's own reads used longest ago go, or, with none left, the read is not kept. Bytes read again come from there, and each place of a file that is read in order (a database's index is read in two places in turn; the
+blocks of a database that the threads take in turn) is read ahead from where its last read ended, whichever thread
+read it. A database is never copied whole into memory or into the browser's storage. Every thread of a threaded search reads the same files.
 
 BLASTN's `-filtering_db` (a database of repeats that masks the query) runs the same way, with `-db` or
 with a `-subject`: give the run the repeat database's files (every file of that database, as for `-db`)

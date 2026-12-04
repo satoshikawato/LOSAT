@@ -58,4 +58,4 @@ If you parsed `-outfmt 6` or `7` output in v0.1.0, nothing changes: the columns 
 
 ## What is still not available
 
-`psiblast` and `deltablast` output formats `13` to `16`, `makeprofiledb -dbtype cobalt`, `blast_formatter` formats other than `0` to `4`, `6` to `12` and `20`, `psiblast -phi_pattern` with more than one round (or `-html`) and the options that need NCBI's servers (`-remote`, `-entrez_query`) are not in v0.2.0. The [Introduction](introduction.md) lists them, and [What LOSAT refuses](refusals.md) shows the error you get.
+`makeprofiledb -dbtype cobalt`, `blast_formatter`'s pairwise, query-anchored, structured and organism-report formats of translated searches, and the options that need NCBI's servers (`-remote`, `-entrez_query`) are not in v0.2.0. The [Introduction](introduction.md) lists them, and [What LOSAT refuses](refusals.md) shows the error you get.

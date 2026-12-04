@@ -134,7 +134,10 @@ Blast4-archive ::= {
               accession "AB000011",
               version 1
             },
-            general { db "SRA", tag str "nowhere" }
+            general {
+              db "SRA",
+              tag str "nowhere"
+            }
           },
           starts {
             0,

@@ -9,7 +9,10 @@ Blast4-archive ::= {
           from 0,
           to 39,
           strand unknown,
-          id general { db "XYZ", tag str "nowhere" }
+          id general {
+            db "XYZ",
+            tag str "nowhere"
+          }
         }
       },
       subject database "in/db/bpgb",
@@ -118,7 +121,10 @@ Blast4-archive ::= {
           dim 2,
           numseg 1,
           ids {
-            general { db "XYZ", tag str "nowhere" },
+            general {
+              db "XYZ",
+              tag str "nowhere"
+            },
             swissprot {
               name "E1A2_TEST",
               accession "P0E1A2",
@@ -180,7 +186,10 @@ Blast4-archive ::= {
           dim 2,
           numseg 1,
           ids {
-            general { db "XYZ", tag str "nowhere" },
+            general {
+              db "XYZ",
+              tag str "nowhere"
+            },
             swissprot {
               name "E1A1_TEST",
               accession "P0E1A1",

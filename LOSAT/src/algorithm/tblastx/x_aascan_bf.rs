@@ -74,7 +74,7 @@ pub fn print_summary() {
     let units = UNITS.load(Ordering::Relaxed);
     let calls = CALLS.load(Ordering::Relaxed);
     if x_stats() && units > 0 {
-        eprintln!("[X_STATS] TBNSCANBF units={units} calls={calls}");
+        crate::report::ostream::diag_line!("[X_STATS] TBNSCANBF units={units} calls={calls}");
     }
 }
 

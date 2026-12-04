@@ -317,6 +317,7 @@ class OsText(Sites):
             "    print!{\"[X] {}\", p.display()};\n"
             "    eprintln!(r\"[X] {}\", { let q = p.display(); q });\n"
             "    println!(\n        \"[X] {}\",\n        p.display()\n    );\n"
+            "    crate::report::ostream::diag_line!(\"[DPCAPTURE] {}\", p.display());\n"
             "}\n",
             {}, "os-text")
 

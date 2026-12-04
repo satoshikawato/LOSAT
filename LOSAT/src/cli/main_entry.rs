@@ -67,9 +67,10 @@ fn run_main_entry() -> Result<()> {
         .ok()
         .as_deref()
         == Some("1");
-    // Diagnostic (LOSAT_STARTUP_TRACE): its lines go out as the notices above do.
+    // Diagnostic (LOSAT_STARTUP_TRACE): its lines are LOSAT's diagnostics (`diag_line!`: a line
+    // that cannot be written is dropped, and the report and NCBI's posts are not touched).
     if startup_trace {
-        let _ = crate::report::ostream::cerr_post(b"[startup] enter main\n");
+        crate::report::ostream::diag_line!("[startup] enter main");
     }
     // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:1295-1298
     // `losat blastdbcmd` reads its command line with NCBI's argument reader
@@ -359,7 +360,7 @@ fn run_main_entry() -> Result<()> {
         _ => drop(target),
     }
     if startup_trace {
-        let _ = crate::report::ostream::cerr_post(b"[startup] after the options are read\n");
+        crate::report::ostream::diag_line!("[startup] after the options are read");
     }
     // The search programs write an error's text before its error archive, where NCBI's
     // `CATCH_ALL` posts it (`cli::post_native_error`).

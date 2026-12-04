@@ -30,9 +30,10 @@ Families (key: what is counted):
   `xdiag::`, and a site inside a call, macro call, tuple or array, up to the enclosing block, that
   has a string literal starting `LOSAT_` as an argument
   (`eprintln!("LOSAT_X_DPCAPTURE: {}", p.display())`), and a site anywhere inside the arguments of
-  `eprintln!`, `eprint!`, `format!`, `println!` or `print!` whose first argument is a string
-  literal that starts with a bracketed tag of upper-case letters, digits and `_` that starts with
-  a letter (`eprintln!("[X_REACH] {}", p.display())`; not `"[11] ..."`, an SQLite code).
+  `eprintln!`, `eprint!`, `format!`, `println!`, `print!` or `diag_line!` (LOSAT's diagnostic
+  line, `report::ostream`) whose first argument is a string literal that starts with a bracketed
+  tag of upper-case letters, digits and `_` that starts with a letter
+  (`eprintln!("[X_REACH] {}", p.display())`; not `"[11] ..."`, an SQLite code).
 - `direct-io`: output written, or a closed pipe judged, outside the output owners
   `LOSAT/src/report/ostream.rs` (`ReportStream`, `ends_like_sigpipe`), `LOSAT/src/ncbi_app/files.rs`
   (`open_output_file`), `LOSAT/src/report/run_files.rs` and
@@ -43,8 +44,9 @@ Families (key: what is counted):
   `std::`), `stderr` (`io::stderr` in the same forms; `eprint!` and `eprintln!`, also with
   `std::`: they panic when the write fails, on a full device or into a pipe whose reader has
   gone, where `report::ostream::cerr_post` drops the line as NCBI's `cerr` does; line RG-T item
-  W2h counted them, most of them LOSAT's debug lines behind `LOSAT_*` variables, and moved the
-  ones a default run writes onto `cerr_post`), `file-create` (`File::create`,
+  W2h counted them and moved the ones a default run writes onto `cerr_post` and LOSAT's
+  diagnostic lines behind `LOSAT_*` variables onto `report::ostream::diag_line!`, which drops a
+  line that cannot be written without touching the report or NCBI's posts), `file-create` (`File::create`,
   `File::create_new`, `File::options`, `OpenOptions::new`, `fs::write`), `closed-pipe`
   (`ErrorKind::BrokenPipe`, a mention of `ends_like_sigpipe` other than its definition and
   imports).
@@ -707,7 +709,7 @@ LOSAT_LITERAL_RE = re.compile(r'(?:[bc]?r#*)?"LOSAT_')
 # "[X_REACH] ...": a debug tag. Not "[11] database disk image is malformed" (an SQLite code the
 # user reads, seqdb/tax_sqlite.rs), so the tag starts with a letter.
 TAG_LITERAL_RE = re.compile(r'(?:[bc]?r#*)?"\[[A-Z][A-Z0-9_]*\]')
-TAG_MACROS = frozenset({"eprintln", "eprint", "format", "println", "print"})
+TAG_MACROS = frozenset({"eprintln", "eprint", "format", "println", "print", "diag_line"})
 MACRO_BEFORE_RE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)\s*!\s*$")
 
 
@@ -750,7 +752,7 @@ def names_debug(condition: str) -> bool:
 
 def tagged_macro(source: Text, open_: int) -> bool:
     """Whether the group at `open_` is the arguments of `eprintln!`, `eprint!`, `format!`,
-    `println!` or `print!` (any path before it) whose first argument is a string literal that
+    `println!`, `print!` or `diag_line!` (any path before it) whose first argument is a string literal that
     starts with a bracketed tag (`eprintln!("[X_REACH] cannot write {}", ..)`)."""
     m = MACRO_BEFORE_RE.search(source.masked, max(0, open_ - 40), open_)
     if m is None or m.group(1) not in TAG_MACROS or not name_starts(source.masked, m.start()):

@@ -4148,6 +4148,39 @@ pub fn cerr_post(text: &[u8]) -> std::io::Result<()> {
     Ok(())
 }
 
+/// No NCBI counterpart: a text of LOSAT's own diagnostics (the variables of `utils::xdiag`,
+/// `LOSAT_TIMING`, `LOSAT_DIAGNOSTICS`, `LOSAT_WASI_THREADS_DEBUG`, a `verbose` path), written on
+/// the process's standard error with one `write_all`, which `std::io::Stderr` makes under one lock
+/// of standard error, so that no other thread's line comes inside it; the device is the one
+/// `eprintln!` wrote to (the `-logfile` file where it replaced standard error, nowhere on
+/// wasm32-unknown-unknown, where the standard library's standard error takes and drops every
+/// write). A write that fails (a full device, a pipe whose reader has gone) is dropped and the run
+/// goes on, where `eprintln!` panicked (line RG-T item W2h). It is not NCBI's `cerr`
+/// (`cerr_post`), as NCBI writes no such text: it neither makes the report on standard output
+/// write what it holds (`tie_standard_output`), so that the report's writes, and how a failed
+/// one ends the run, stay those of the run without the variable, nor marks `cerr` bad (`Cerr`),
+/// so that NCBI's own posts are written, or fail, as they would without it. `diag_line!` is its
+/// `eprintln!`.
+pub fn diagnostic_post(text: &[u8]) {
+    use std::io::Write;
+    let _ = std::io::stderr().write_all(text);
+}
+
+/// No NCBI counterpart: `eprintln!` for LOSAT's diagnostic lines (`diagnostic_post`: a line that
+/// cannot be written is dropped). The arguments are `format!`'s, and the line ends with a newline,
+/// so a working standard error takes the bytes `eprintln!` wrote.
+macro_rules! diag_line {
+    () => {
+        $crate::report::ostream::diagnostic_post(b"\n")
+    };
+    ($($arg:tt)*) => {{
+        let mut line = ::std::format!($($arg)*);
+        line.push('\n');
+        $crate::report::ostream::diagnostic_post(line.as_bytes());
+    }};
+}
+pub(crate) use diag_line;
+
 /// The terminal's `cerr` where the run's messages follow `-logfile`
 /// (`ncbi_environment::terminal_stderr`): its own state, as the posts to that file are no writes
 /// of `cerr`.

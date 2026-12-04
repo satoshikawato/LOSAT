@@ -1,0 +1,1 @@
+- LOSAT's diagnostic output, such as `LOSAT_TIMING`'s timings and `LOSAT_DIAGNOSTICS`' tblastx report, no longer crashes the run when standard error cannot be written (a full disk, or a pipe whose reader has gone): the lines are dropped and the search ends with its usual result and exit status.

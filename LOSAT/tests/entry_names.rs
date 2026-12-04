@@ -587,11 +587,13 @@ fn the_bioconda_recipe_tests_every_program() {
 }
 
 // A line of LOSAT's own on a standard error that cannot take it, a full device or a pipe whose
-// reader has gone, is dropped as NCBI's posts are (`report::ostream::cerr_post`): the run ends as
-// it would have, never with a panic (`eprintln!` panicked there). `--install-shims` with a wrong
+// reader has gone, is dropped (`eprintln!` panicked there): the run ends as it would have, with
+// the report of the same run whose standard error takes the line. `--install-shims` with a wrong
 // command line or a directory it refuses ends with exit status 1; the notice of a diagnostic
-// variable that the build ignores leaves the run as it is (line RG-T item W2h; RGCUT-1, Owner
-// 2026-12-04 Q-RGCUT=A).
+// variable that the build ignores leaves the run as it is (both posted as NCBI's posts are,
+// `report::ostream::cerr_post`); so do LOSAT's diagnostic lines, `LOSAT_TIMING`'s and
+// `LOSAT_DIAGNOSTICS`'s (`report::ostream::diag_line!`). Line RG-T item W2h; RGCUT-1, Owner
+// 2026-12-04 Q-RGCUT=A.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_failed_post_of_losats_own_stderr_line_does_not_panic() {
@@ -626,14 +628,66 @@ fn a_failed_post_of_losats_own_stderr_line_does_not_panic() {
     }
     let taken = temp_dir("w2h-taken");
     fs::write(shim(&taken, "blastp"), "NCBI\n").unwrap();
+    // A query of 600 bases and a subject that holds 400 of them: a few hits.
+    let mut state = 1u32;
+    let bases: String = (0..600)
+        .map(|_| {
+            state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            char::from(b"ACGT"[(state >> 16) as usize % 4])
+        })
+        .collect();
+    let query = taken.join("q.fa");
+    let subject = taken.join("s.fa");
+    fs::write(&query, format!(">q1\n{bases}\n")).unwrap();
+    fs::write(
+        &subject,
+        format!(">s1\n{}{}\n", &bases[100..500], "ACGT".repeat(50)),
+    )
+    .unwrap();
+    let (query, subject) = (query.to_str().unwrap(), subject.to_str().unwrap());
     let taken = taken.to_str().unwrap();
-    let version = run(losat(), &["blastn", "-version"]);
-    assert_eq!(version.status.code(), Some(0), "{version:?}");
-    for (words, variable, status) in [
-        (&["--install-shims", "a", "b"][..], None, 1),
-        (&["--install-shims", taken], None, 1),
-        (&["blastn", "-version"], Some("LOSAT_TRACE_HSP"), 0),
+    let search = |program| {
+        [
+            program, "-query", query, "-subject", subject, "-outfmt", "6",
+        ]
+    };
+    for (words, variable, status, line) in [
+        (
+            &["--install-shims", "a", "b"][..],
+            None,
+            1,
+            "usage: losat --install-shims",
+        ),
+        (
+            &["--install-shims", taken],
+            None,
+            1,
+            "losat --install-shims: ",
+        ),
+        (
+            &["blastn", "-version"],
+            Some("LOSAT_TRACE_HSP"),
+            0,
+            "LOSAT_TRACE_HSP is ignored",
+        ),
+        (&search("blastn"), Some("LOSAT_TIMING"), 0, "[TIMING] "),
+        (
+            &search("tblastx"),
+            Some("LOSAT_DIAGNOSTICS"),
+            0,
+            "=== Phase 1a: ",
+        ),
     ] {
+        let written = run_to(words, variable, Stdio::piped());
+        assert_eq!(
+            written.status.code(),
+            Some(status),
+            "{words:?} {variable:?}: {written:?}"
+        );
+        assert!(
+            String::from_utf8_lossy(&written.stderr).contains(line),
+            "{words:?} {variable:?}: {written:?}"
+        );
         for (sink, stderr) in sinks() {
             let ran = run_to(words, variable, stderr);
             assert_eq!(
@@ -641,9 +695,7 @@ fn a_failed_post_of_losats_own_stderr_line_does_not_panic() {
                 Some(status),
                 "{words:?} {variable:?}, standard error {sink}: {ran:?}"
             );
-            if status == 0 {
-                assert_eq!(ran.stdout, version.stdout, "{words:?} {variable:?} {sink}");
-            }
+            assert_eq!(ran.stdout, written.stdout, "{words:?} {variable:?} {sink}");
         }
     }
     assert_eq!(

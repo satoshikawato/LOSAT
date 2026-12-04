@@ -3388,6 +3388,21 @@ impl<'a> ShownLetters<'a> {
         bioseq.map_or(Self::Ascii(record), Self::Bioseq)
     }
 
+    /// The letters at the positions `start..end` (0-based), those of them that these letters hold
+    /// (none past their end): the letters that a row reading those positions reads
+    /// (`restore_displayed_o`). A Bioseq's stay a Bioseq's.
+    fn within(self, start: usize, end: usize) -> Self {
+        let range = |letters: &'a [u8]| {
+            let end = end.min(letters.len());
+            letters.get(start.min(end)..end).unwrap_or_default()
+        };
+        match self {
+            Self::Ascii(letters) => Self::Ascii(range(letters)),
+            Self::Stored(residues) => Self::Stored(range(residues)),
+            Self::Bioseq(letters) => Self::Bioseq(range(letters)),
+        }
+    }
+
     /// Whether a letter is a pyrrolysine (O).
     fn has_o(self) -> bool {
         match self {
@@ -3583,6 +3598,13 @@ impl<'a> ShownSubjects<'a> {
 /// as O, and a PSSM query's Bioseq letters as they are (`ShownLetters::shown`). The columns of
 /// the residues are those of the alignment's operations (`RowSide::reads`), not the row's
 /// letters other than `-`: a gap character is a residue too (`recounted`).
+///
+/// A column changes only where the letter that the row reads at its position shows other than the
+/// search's (`ShownLetters::shown`), and the row reads the positions of its residues alone
+/// (`RowSide::residues` from `row_start`), so the test of those letters alone
+/// (`ShownLetters::within`) shows every row as the test of the whole sequence did, and reads no
+/// more letters than the row: a test of the whole sequence for each HSP read all of a long
+/// subject's letters again for each of its HSPs.
 fn restore_displayed_o(
     row: Option<String>,
     sequence: ShownLetters<'_>,
@@ -3590,12 +3612,14 @@ fn restore_displayed_o(
     side: RowSide,
 ) -> Option<String> {
     let row = row?;
-    if !sequence.shows_other_letters() {
-        return Some(row);
-    }
     let implicit = [GapEditOp::Sub(hit.length as u32)];
     let ops = hit.gap_info.as_deref().unwrap_or(&implicit);
-    let mut position = row_start(hit, side);
+    let start = row_start(hit, side);
+    let end = start.saturating_add(side.residues(ops));
+    if !sequence.within(start, end).shows_other_letters() {
+        return Some(row);
+    }
+    let mut position = start;
     let mut columns = row.chars();
     let mut shown = String::with_capacity(row.len());
     for op in ops {

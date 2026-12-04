@@ -140,7 +140,10 @@ started on, and an upload requires that commit to be the source of the tag `v<ve
 tree, `.github/` aside (`.github/scripts/release_tag_source.sh`). The crate run also compares its
 package byte for byte with the `.crate` file of the GitHub release, whose `.cargo_vcs_info.json` names
 the tagged commit, so it passes only on that commit: nothing merges into `main` from the tag until the
-crates.io upload has finished.
+crates.io upload has finished. `.github/workflows/auto-merge.yml` arms auto-merge on every pull
+request into `main` from a branch of this repository that is not a draft, Dependabot's included, so
+during that time disable auto-merge on any pull request into `main` ("Disable auto-merge" on its
+page, or `gh pr merge --disable-auto <number>`).
 
 1. PyPI: workflow `Python wheels` (`.github/workflows/python-wheels.yml`) with `publish` = `pypi`
    (`testpypi` rehearses the same upload on TestPyPI from any commit). It builds the five wheels and

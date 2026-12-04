@@ -4222,6 +4222,30 @@ impl SeqDb {
         )
     }
 
+    /// No NCBI counterpart (only where the bytes are kept): the residues of protein `ordinal`
+    /// between two `sentinel` bytes (`SequenceBlock::x_into_protein_between`), with their number,
+    /// read by [`SeqDb::x_read_sequence_into`] into a new buffer of exactly those bytes, or of
+    /// `least` residues and the two bytes where that is more: never a buffer of
+    /// `utils::x_mapped::X_BYTES`, and no copy. For the reads of BLASTP's reports that keep a
+    /// sequence's letters while the reports keep the pool's idle buffers for the subjects they show
+    /// (`ListedSubjects::x_read_shown`): another sequence's letters shown for a subject
+    /// (`report_prep::HeldLetters`, psiblast's PSSM reads), a found query's sequence; a long
+    /// sequence then maps no buffer of the pool beside the one that keeps its letters. The reads,
+    /// checks and errors of `protein_length`, then of `read_sequence`.
+    pub(crate) fn x_read_protein_exact(
+        &self,
+        ordinal: u32,
+        sentinel: u8,
+        least: usize,
+    ) -> Result<(Vec<u8>, usize), SeqDbError> {
+        let residues = self.protein_length(ordinal)? as usize;
+        let mut buffer = Vec::new();
+        buffer.reserve_exact(residues.max(least) + 2);
+        let block = self.x_read_sequence_into(ordinal, &mut buffer)?;
+        let residues = block.protein(0).len();
+        Ok((block.x_into_protein_between(sentinel), residues))
+    }
+
     /// The number of residues of protein `ordinal`, read from the index
     /// alone (`read_sequence(ordinal)`'s `protein(0).len()`).
     pub fn protein_length(&self, ordinal: u32) -> Result<u32, SeqDbError> {

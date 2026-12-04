@@ -3099,14 +3099,16 @@ impl ListedTitles<'_> {
         if len < 1 {
             return Ok(None);
         }
-        Ok(Some(
-            database
-                .db
-                .x_read_sequence_pooled(ordinal)
-                .map_err(|error| shared::database_error(error, self.program))?
-                .protein(0)
-                .to_vec(),
-        ))
+        // In a buffer of exactly the sequence's bytes (`SeqDb::x_read_protein_exact`: none of the
+        // pool's, which the reports keep for the subjects they show), its residues moved to the
+        // start in place.
+        let (mut letters, residues) = database
+            .db
+            .x_read_protein_exact(ordinal, NCBISTDAA_GAP, 0)
+            .map_err(|error| shared::database_error(error, self.program))?;
+        letters.copy_within(1..=residues, 0);
+        letters.truncate(residues);
+        Ok(Some(letters))
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:259-299 (cited at

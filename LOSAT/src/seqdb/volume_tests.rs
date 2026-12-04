@@ -1698,10 +1698,12 @@ fn pooled_sequence_read_matches_read_sequence_and_returns_long_buffer_to_pool() 
 // bytes in the read's own buffer (`SeqDb::x_read_sequence_into` into a buffer of exactly the
 // residues and two bytes keeps its address and capacity: no copy), whatever bytes the file holds
 // around them; where the residues start the file (no byte before them) it moves them one byte up,
-// in place when the buffer has room for it.
+// in place when the buffer has room for it. `SeqDb::x_read_protein_exact` gives them in a new
+// buffer of exactly those bytes, or of `least` residues and the two bytes where that is more (not
+// one of the pool's, whose buffers are whole pages), with their number.
 #[test]
 fn protein_between_sentinels_keeps_the_read_buffer() {
-    use crate::seqdb::{SearchPath, SeqDb};
+    use crate::seqdb::{SearchPath, SeqDb, SeqDbError};
     use crate::utils::test_dir::TempDir;
     use crate::utils::x_mapped::X_MAPPED_FROM;
 
@@ -1745,7 +1747,24 @@ fn protein_between_sentinels_keeps_the_read_buffer() {
             (addr, residues.len() + 2),
             "ordinal {ordinal}: the read's own buffer"
         );
+        for least in [0, residues.len() + 7] {
+            let (bytes, count) = db.x_read_protein_exact(ordinal, 30, least).unwrap();
+            assert_eq!(
+                bytes.capacity(),
+                residues.len().max(least) + 2,
+                "ordinal {ordinal}, least {least}: exactly its bytes"
+            );
+            assert_eq!(
+                (bytes, count),
+                (between(residues, 30), residues.len()),
+                "ordinal {ordinal}, least {least}"
+            );
+        }
     }
+    assert!(matches!(
+        db.x_read_protein_exact(2, 0, 0),
+        Err(SeqDbError::Range(_))
+    ));
     // Residues that start the file: no byte before them.
     let block = |data: Vec<u8>| SequenceBlock {
         seqtype: SeqType::Protein,

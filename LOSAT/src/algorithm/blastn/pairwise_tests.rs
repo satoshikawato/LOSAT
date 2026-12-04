@@ -377,3 +377,35 @@ fn an_all_n_query_has_no_ungapped_block() {
     let acgt = query_ungapped_karlin(b"ACGTACGTTTGA", 2, -3).unwrap();
     assert!((acgt.lambda - 0.634).abs() < 5e-4);
 }
+
+// Line RG item X7-2b: the rows of a reported sequence whose Bioseq NCBI's scope finds as a query
+// read that query's letters in the sequence's place (`found_rows_into`): to their end, then gaps
+// (a found query shorter than the sequence), and on the minus strand the rows of those letters
+// reverse-complemented, as for a holder's.
+#[test]
+fn found_rows_read_the_found_query_letters() {
+    use crate::blastinput::seq_range::QueryInput;
+    let searched = vec![record(b"AACCGGTT")];
+    let input = QueryInput::whole(&searched);
+    let queries = QueryRecords::new(&searched, &input, &[], 0);
+    let (mut q, mut s) = (b"stale".to_vec(), b"stale".to_vec());
+    let plus = hsp(1, (2, 7), (0, 5), Some(vec![GapEditOp::Sub(5)]));
+    found_rows_into(&plus, queries, b"CCG", &mut q, &mut s).unwrap();
+    assert_eq!((q.as_slice(), s.as_slice()), (&b"CCGGT"[..], &b"CCG--"[..]));
+    let minus = hsp(
+        -1,
+        (1, 6),
+        (0, 4),
+        Some(vec![GapEditOp::Ins(1), GapEditOp::Sub(4)]),
+    );
+    let found = b"CCGGT";
+    found_rows_into(&minus, queries, found, &mut q, &mut s).unwrap();
+    let held = displayed_rows(
+        &minus,
+        whole(searched[0].seq()),
+        (found.len(), true),
+        |from, to| found[from..to].to_vec(),
+    )
+    .unwrap();
+    assert_eq!((q, s), held);
+}

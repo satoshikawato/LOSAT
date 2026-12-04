@@ -261,7 +261,9 @@ the rows of rpsblast and rpstblastn (the library API has no such program), those
 `-query` and `-in_pssm` (the library's query is one or the other), those that give `-in_msa` with either of them,
 those with `-msa_master_idx` or `-ignore_msa_master` and no `-in_msa` (the library takes the options with the
 alignment, `Inputs::msa`), those that write the search strategy file (`-export_search_strategy`, which the
-library refuses), those that read the query from
+library refuses), those that read one (`-import_search_strategy`, which the library refuses in an argv: its search
+strategy is bytes, `Search::read_strategy` and `Inputs::strategy`, checked against the command line in
+`tests/library_strategy.rs`; the example takes no such input), those that read the query from
 standard input (the library's query is records), and those that set NCBI's settings of the process for its
 formatter, a `cwd=` token or a token of `PROCESS_SETTINGS` (FMTCFG, NCBI, NCBI_DONT_USE_NCBIRC;
 `process_settings`), are `library-skip`. The library API's contract names what a call reads of its process
@@ -700,12 +702,16 @@ def is_sam_outfmt(outfmt: str) -> bool:
 # The @PG line's start before its CL tag: NCBI's version (frozen bytes) or LOSAT's (LOSAT's output and
 # NCBI's bytes in LOSAT's words, `losat_wording`).
 _SAM_PGS = tuple(b"\n@PG\tID:0\tVN:" + version for version in (losat_wording.NCBI_VERSION, losat_wording.LOSAT_VERSION))
+# The @PG line's PN tag, which ends its CL tag: the search's program (blastn, or tblastx where BLASTN's application runs a
+# TBLASTX search strategy, -import_search_strategy).
+_SAM_PN = re.compile(rb"\tPN:[a-z]+\n")
 
 
 def strip_sam_cl(data: bytes) -> bytes:
     """The SAM document without the CL tag of its @PG line: the bytes from the `\tCL:` that follows
     `\n@PG\tID:0\tVN:2.17.0+` (NCBI's) or `\n@PG\tID:0\tVN:LOSAT 0.2.0` (LOSAT's) up to, not including,
-    the first following `\tPN:blastn\n`.
+    the first following `\tPN:<program>\n` (`blastn`, or `tblastx` for a TBLASTX search strategy run by BLASTN's
+    application); the PN tag itself is compared.
 
     The one rule that the SAM (outfmt 17) rows of every fixture compare with, on the frozen NCBI bytes (as
     frozen, or in LOSAT's words) and on LOSAT's (DECISIONS 7 of the outfmt line): LOSAT writes its own command
@@ -719,8 +725,8 @@ def strip_sam_cl(data: bytes) -> bytes:
     else:
         return data
     start = head + len(pg)
-    end = data.find(b"\tPN:blastn\n", start + len(b"\tCL:"))
-    return data if end < 0 else data[:start] + data[end:]
+    end = _SAM_PN.search(data, start + len(b"\tCL:"))
+    return data if end is None else data[:start] + data[end.start():]
 
 
 def frozen_stdout(row: dict[str, str], stdout: bytes) -> bytes:
@@ -1873,8 +1879,9 @@ def check_row(row: dict[str, str], losat: Path, threads: int, env: dict[str, str
     # (`xinclude.ALIGNMENT_OPTIONS`) without `-in_msa` (`Inputs::msa` is the library's alignment
     # query, line LIB item 1.6), nor a row that writes the search strategy file
     # (`-export_search_strategy`: the library writes none and refuses it, `api::search::STRATEGY_FILES`,
-    # line RG item F1b-1). A row with a PHI-BLAST pattern (`-phi_pattern`) runs through the library's
-    # `Inputs::phi_pattern` (line PS item PS8b).
+    # line RG item F1b-1), nor a row that reads one (`-import_search_strategy`: the library takes the strategy as bytes,
+    # `api::search::API_OWNED`, `Search::read_strategy`, and refuses the option in an argv; line RG item X7-2b). A row
+    # with a PHI-BLAST pattern (`-phi_pattern`) runs through the library's `Inputs::phi_pattern` (line PS item PS8b).
     # A row that sets NCBI's settings of the process for its formatter (`process_settings`: the run directory's
     # `.ncbirc` and FMTCFG file, `$NCBI`) is not a library call either: the API's contract
     # (LOSAT/src/api/mod.rs:78-86) does not name them among what a call reads of its process, and the library's
@@ -1887,6 +1894,7 @@ def check_row(row: dict[str, str], losat: Path, threads: int, env: dict[str, str
                     or ("-in_msa" not in argv
                         and any(word in xinclude.ALIGNMENT_OPTIONS for word in argv))
                     or "-export_search_strategy" in argv
+                    or "-import_search_strategy" in argv
                     or query_stdin(row) or process_settings(row)
                     or device_mode(row)):
         return "library-skip", ""

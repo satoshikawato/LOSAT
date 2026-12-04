@@ -5099,7 +5099,7 @@ fn joined_apart(
     use crate::report::db_subject::{joined_in_reports, joins_as_copy};
     match (previous, subject) {
         (Some((before, a)), Some((ordinal, b)))
-            if joined_in_reports(a, b) && !joins_as_copy(a, b) =>
+            if joined_in_reports(a.alignment_id(), b.alignment_id()) && !joins_as_copy(a, b) =>
         {
             Some((before, ordinal))
         }

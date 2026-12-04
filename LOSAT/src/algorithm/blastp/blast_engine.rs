@@ -12087,9 +12087,9 @@ fn prefetch_call<'a>(
                     .check(crate::report::db_subject::refuse_weak_batches(
                         &believed,
                         lookups,
-                        batch_prefetch.one_by_one_batches().map(|batch| {
-                            database::ListedTitles::reported_ranks(&hit_lists[batch])
-                        }),
+                        batch_prefetch
+                            .one_by_one_batches()
+                            .map(|batch| database::ListedTitles::reported_ranks(&hit_lists[batch])),
                         args.app.name(),
                     ))?;
             }

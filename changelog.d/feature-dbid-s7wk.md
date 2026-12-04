@@ -4,5 +4,6 @@
   names and length, then the HSPs of both records; in the tables `qcovs` is the coverage of both records on the
   first record's rows and `N/A` on the other's, and `qcovus` is NCBI's. LOSAT showed each record as a hit of its own,
   with exit status 0. Refused by name instead (exit status 1): `-outfmt 11`, whose archive NCBI writes with one
-  record in the other's place, and, in a query batch whose prefetch is off (`PRE_FETCH_SEQS_LIMIT`), the reports in
-  which NCBI shows one record in the other's place.
+  record in the other's place, and the reports in which NCBI shows one record in the other's place: where both records
+  have hits in one query batch whose prefetch is off (`PRE_FETCH_SEQS_LIMIT`) or fails. Records with hits only in
+  different query batches are shown each as itself, as NCBI shows them.

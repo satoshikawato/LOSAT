@@ -2387,9 +2387,9 @@ fn write_tblastx_outputs(
                     .check(crate::report::db_subject::refuse_weak_batches(
                         &believed,
                         lookups,
-                        prefetch.one_by_one_batches().map(|batch| {
-                            of_queries(batch).iter().map(|&(_, subject)| subject)
-                        }),
+                        prefetch
+                            .one_by_one_batches()
+                            .map(|batch| of_queries(batch).iter().map(|&(_, subject)| subject)),
                         args.app().name(),
                     ))?;
             }

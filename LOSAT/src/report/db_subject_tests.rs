@@ -2151,8 +2151,10 @@ fn pdb_ids_without_a_chain_match_any_chain_of_the_molecule() {
         });
         ParsedSubject::new(one_defline(vec![id])).unwrap()
     };
-    assert!(joined_in_reports(&pdb(None), &pdb(Some("AA"))));
-    assert!(!joined_in_reports(&pdb(Some("A")), &pdb(Some("B"))));
+    let joined =
+        |a: ParsedSubject, b: ParsedSubject| joined_in_reports(a.alignment_id(), b.alignment_id());
+    assert!(joined(pdb(None), pdb(Some("AA"))));
+    assert!(!joined(pdb(Some("A")), pdb(Some("B"))));
 }
 
 // Line DBID N3: the copies of one record in the databases of an alias (three of r1, two of
@@ -2182,7 +2184,7 @@ fn copies_of_one_record_are_joined_and_other_matching_ids_are_not() {
         }
         for (earlier, later) in [(7, 6), (6, 3), (0, 1), (2, 5)] {
             assert!(
-                !joined_in_reports(&s[earlier], &s[later]),
+                !joined_in_reports(s[earlier].alignment_id(), s[later].alignment_id()),
                 "{name} {earlier} {later}"
             );
             assert!(
@@ -2198,7 +2200,10 @@ fn copies_of_one_record_are_joined_and_other_matching_ids_are_not() {
             .filter(|subject| subject.alignment_fasta().starts_with(prefix.as_bytes()))
             .collect();
         assert_eq!(pair.len(), 2, "{prefix}");
-        assert!(joined_in_reports(pair[0], pair[1]), "{prefix}");
+        assert!(
+            joined_in_reports(pair[0].alignment_id(), pair[1].alignment_id()),
+            "{prefix}"
+        );
         assert!(!joins_as_copy(pair[0], pair[1]), "{prefix}");
     }
     let parsed: Vec<Option<std::sync::Arc<ParsedSubject>>> = open("pjoin_abc")
@@ -7504,22 +7509,20 @@ fn record_lookups_are_the_archives_and_those_of_the_reports_that_read_the_subjec
         fields: parse_fields(fields),
         delimiter: b"\t".to_vec(),
     };
-    let of = |format: ReportFormat, spec: Option<&TabularSpec>, program: Program, off: bool| {
-        RecordLookups::of(Some(format), spec, program, off)
+    let of = |format: ReportFormat, spec: Option<&TabularSpec>, program: Program| {
+        RecordLookups::of(Some(format), spec, program)
     };
-    for off in [false, true] {
-        assert_eq!(
-            of(ReportFormat::ArchiveFormat, None, Program::Blastp, off),
-            Some(RecordLookups::Archive)
-        );
-        for format in [
-            ReportFormat::TaxFormat,
-            ReportFormat::AsnText,
-            ReportFormat::AsnBinary,
-            ReportFormat::JsonSeqalign,
-        ] {
-            assert_eq!(of(format, None, Program::Blastp, off), None, "{format:?}");
-        }
+    assert_eq!(
+        of(ReportFormat::ArchiveFormat, None, Program::Blastp),
+        Some(RecordLookups::Archive)
+    );
+    for format in [
+        ReportFormat::TaxFormat,
+        ReportFormat::AsnText,
+        ReportFormat::AsnBinary,
+        ReportFormat::JsonSeqalign,
+    ] {
+        assert_eq!(of(format, None, Program::Blastp), None, "{format:?}");
     }
     for format in [
         ReportFormat::Pairwise,
@@ -7528,43 +7531,32 @@ fn record_lookups_are_the_archives_and_those_of_the_reports_that_read_the_subjec
         ReportFormat::Json,
     ] {
         assert_eq!(
-            of(format, None, Program::Blastp, true),
+            of(format, None, Program::Blastp),
             Some(RecordLookups::PrefetchOff),
             "{format:?}"
         );
-        assert_eq!(of(format, None, Program::Blastp, false), None, "{format:?}");
     }
     let unread = spec("qseqid evalue");
     let read = spec("qseqid sseqid");
     assert_eq!(
-        of(ReportFormat::Tabular, Some(&unread), Program::Blastp, true),
+        of(ReportFormat::Tabular, Some(&unread), Program::Blastp),
         None
     );
     assert_eq!(
-        of(ReportFormat::Tabular, Some(&read), Program::Blastp, true),
+        of(ReportFormat::Tabular, Some(&read), Program::Blastp),
         Some(RecordLookups::PrefetchOff)
     );
     // BLASTN's identities read no letters of the subject; BLASTP's do.
     let identities = spec("qseqid pident");
     assert_eq!(
-        of(
-            ReportFormat::Tabular,
-            Some(&identities),
-            Program::Blastn,
-            true
-        ),
+        of(ReportFormat::Tabular, Some(&identities), Program::Blastn),
         None
     );
     assert_eq!(
-        of(
-            ReportFormat::Tabular,
-            Some(&identities),
-            Program::Blastp,
-            true
-        ),
+        of(ReportFormat::Tabular, Some(&identities), Program::Blastp),
         Some(RecordLookups::PrefetchOff)
     );
-    assert_eq!(RecordLookups::of(None, None, Program::Blastp, false), None);
+    assert_eq!(RecordLookups::of(None, None, Program::Blastp), None);
 }
 
 // Line DBID item S7 (probes `blastdb-ids-20261021/R/ad63/s7wk/p1/`, HANDOVER1): NCBI 2.17.0's
@@ -7661,25 +7653,31 @@ fn reports_without_a_prefetch_refuse_records_with_hits_that_find_each_other_weak
     assert!(off(&[Some(&unversioned), None, Some(&versioned)], &[0, 1]).is_ok());
 }
 
-// Line DBID item S7: the hits of a run's `-subject` records add up across its query batches, and
-// a batch's prefetch counts as off from the batch whose running count of Seq-aligns passes
-// `PRE_FETCH_SEQS_LIMIT` (`PrefetchFormat::runs_at`), whatever each batch alone counts.
+// Line DBID item S7 (review 1 B1, probe `blastdb-ids-20261021/R/ad68/s7wkrv1/work/blk/`,
+// xye_b1pf): NCBI 2.17.0's prefetch counts the Seq-aligns of one query batch and its scope forgets
+// the records a batch read before the next, so where the reports read the records one by one, a
+// family is refused only where one batch has hits of two of its records; the archive refuses the
+// family whatever the batches.
 #[test]
-fn record_hits_add_up_across_query_batches() {
-    use crate::algorithm::common::database::PrefetchFormat;
-    let table = PrefetchFormat::of(6, false);
-    let mut hits = RecordHits::default();
-    assert!(!hits.has(0));
-    hits.add(2, [0, 0]);
-    assert!(hits.has(0) && !hits.has(1) && !hits.has(3));
-    assert!(!hits.prefetch_off(table, Some(2)));
-    hits.add(1, [3]);
-    assert!(hits.has(0) && hits.has(3) && !hits.has(2) && !hits.has(9));
-    assert!(hits.prefetch_off(table, Some(2)));
-    assert!(!hits.prefetch_off(table, Some(3)));
-    assert!(!hits.prefetch_off(table, None));
-    assert!(!hits.prefetch_off(table, Some(i32::MAX)));
-    assert!(hits.prefetch_off(table, Some(0)));
-    hits.add(0, []);
-    assert!(!hits.prefetch_off(table, Some(3)));
+fn reports_without_a_prefetch_refuse_a_weak_family_per_query_batch() {
+    let emb_y = believed(vec![name_alone(ParsedSeqId::Embl, "LOCUSY")]);
+    let gb_y = believed(vec![name_alone(ParsedSeqId::Genbank, "LOCUSY")]);
+    let records = [Some(&emb_y), None, Some(&gb_y)];
+    let off = |batches: Vec<Vec<usize>>| {
+        refuse_weak_batches(&records, RecordLookups::PrefetchOff, batches, "blastp")
+    };
+    assert!(off(vec![vec![0, 0], vec![2]]).is_ok());
+    assert!(off(vec![vec![2], vec![1], vec![0]]).is_ok());
+    assert!(off(vec![]).is_ok());
+    let error = off(vec![vec![0], vec![2, 0, 2]]).unwrap_err().to_string();
+    assert!(
+        error.contains("emb||LOCUSY") && error.contains("gb||LOCUSY"),
+        "{error}"
+    );
+    assert!(off(vec![vec![1], vec![2, 1, 0]]).is_err());
+    let archive = |batches: Vec<Vec<usize>>| {
+        refuse_weak_batches(&records, RecordLookups::Archive, batches, "blastp")
+    };
+    assert!(archive(vec![]).is_err());
+    assert!(archive(vec![vec![0], vec![2]]).is_err());
 }

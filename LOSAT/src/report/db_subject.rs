@@ -7056,14 +7056,15 @@ pub fn wrap_title(title: &[u8], out: &mut Vec<u8>) {
     }
 }
 
-/// Whether NCBI's XML and outfmt 0 reports join the hits of `a` and `b` when they follow each
-/// other in a hit list: their Seq-align ids match (`CSeq_id::Match`, which holds
-/// when `Compare` gives `e_YES`).
+/// Whether NCBI's XML and outfmt 0 reports join the hits of two subjects whose Seq-align ids
+/// (`ParsedSubject::alignment_id`, or `BelievedIds::best` of a `-subject` record) are `a` and `b`
+/// when they follow each other in a hit list: the ids match (`CSeq_id::Match`, which holds when
+/// `Compare` gives `e_YES`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:478-487
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1750-1757
-pub fn joined_in_reports(a: &ParsedSubject, b: &ParsedSubject) -> bool {
-    compare(&a.alignment_id, &b.alignment_id) == Sic::Yes
+pub fn joined_in_reports(a: &ParsedSeqId, b: &ParsedSeqId) -> bool {
+    compare(a, b) == Sic::Yes
 }
 
 // No NCBI counterpart: LOSAT joins the hits that NCBI joins only where they are copies of one
@@ -7080,7 +7081,7 @@ pub fn joins_as_copy(earlier: &ParsedSubject, later: &ParsedSubject) -> bool {
         taxid: None,
         ..defline.clone()
     };
-    joined_in_reports(earlier, later)
+    joined_in_reports(&earlier.alignment_id, &later.alignment_id)
         && earlier.set.deflines.len() == later.set.deflines.len()
         && earlier
             .set
@@ -7094,12 +7095,14 @@ pub fn joins_as_copy(earlier: &ParsedSubject, later: &ParsedSubject) -> bool {
 // `joined_in_reports`)
 /// Whether `later`, which follows `earlier` in a hit list, is shown in `earlier`'s hit by the
 /// reports that join following hits (`joined_in_reports`) as LOSAT writes them: two `-subject`
-/// records (`of_record`; `records_join`), or copies of one database record (`joins_as_copy`).
+/// records (`of_record`), or copies of one database record (`joins_as_copy`).
 /// LOSAT refuses two other database sequences (`common::database::refuse_joined_hits`). Only
 /// copies are one Bioseq for NCBI's scope: two records are two, each alignment showing its own
 /// record (`pairwise::section_hsps`).
 pub fn joins_in_hit(earlier: &ParsedSubject, later: &ParsedSubject) -> bool {
-    (earlier.record && later.record && joined_in_reports(earlier, later))
+    (earlier.record
+        && later.record
+        && joined_in_reports(&earlier.alignment_id, &later.alignment_id))
         || joins_as_copy(earlier, later)
 }
 
@@ -7126,21 +7129,6 @@ pub fn rank_is_record(parsed: &[Option<std::sync::Arc<ParsedSubject>>], index: u
         .get(index)
         .and_then(Option::as_deref)
         .is_some_and(|subject| subject.record)
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:478-487 (cited at
-// `joined_in_reports`)
-/// `joins_in_hit` of two `-subject` records that `-parse_deflines` read, by their ids: their
-/// Seq-align ids (`BelievedIds::best`, the `alignment_id` of `of_record`) match. NCBI's scope
-/// holds each record, which the batch's prefetch reads by its own id, so its alignments show its
-/// own letters and the hit the names and length of the first record (probes of line DBID item S7,
-/// `blastdb-ids-20261021/R/ad63/s7wk/HANDOVER1.md`; where the reports read the records one by one,
-/// `refuse_weak_records`).
-pub fn records_join(
-    earlier: &crate::blastinput::fasta_reader::believed::BelievedIds,
-    later: &crate::blastinput::fasta_reader::believed::BelievedIds,
-) -> bool {
-    compare(&earlier.best, &later.best) == Sic::Yes
 }
 
 /// Where NCBI's scope looks the `-subject` records up by their ids one by one, which
@@ -7236,7 +7224,8 @@ pub fn refuse_weak_batches<B: IntoIterator<Item = usize>>(
 /// record found in the other's place (probes of line DBID item S7,
 /// `blastdb-ids-20261021/R/ad63/s7wk/HANDOVER1.md` and `p2/`), which LOSAT does not act on (a
 /// weak find is only refused, decision XT-X7-2a1-11). At the default prefetch the batch reads
-/// each record by its own id, and its reports show each record's letters (`records_join`).
+/// each record by its own id, and its reports show each record's letters
+/// (`blast_xml::subjects::XmlSubjects::joins`).
 /// `program` names the running application.
 pub fn refuse_weak_records(
     records: &[Option<&crate::blastinput::fasta_reader::believed::BelievedIds>],
@@ -7307,7 +7296,7 @@ fn refuse_weak_among(
             let where_ = match lookups {
                 RecordLookups::Archive => "the archive (-outfmt 11) lists",
                 RecordLookups::PrefetchOff => {
-                    "where the prefetch of a query batch is off (PRE_FETCH_SEQS_LIMIT) or fails, its reports show"
+                    "where both have hits in a query batch whose prefetch is off (PRE_FETCH_SEQS_LIMIT) or fails, its reports show"
                 }
             };
             return Err(crate::algorithm::common::database::parsed_records_refusal(format!(

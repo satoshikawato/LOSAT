@@ -717,7 +717,7 @@ export async function loadFile(
       try {
         bytes = new Uint8Array(await file.slice(offset, Math.min(size, offset + FILE_CHUNK_BYTES)).arrayBuffer());
       } catch (error) {
-        throw new FileReadError(error instanceof Error ? error.message : String(error), { cause: error });
+        throw new FileReadError(failureText(error).message, { cause: error });
       }
       call(() => abi.fileChunk(handle, bytes, buffer!));
     }

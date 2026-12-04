@@ -21,6 +21,7 @@
 // filters) are the files of the instance's working directory for that run (run-directory.ts), which the
 // engine opens by name and reads in place; a run of -db takes no subject (line WQA D12a, 2026-11-20).
 import { recordMismatch, type RecordKey } from '../../domain/dataset.js';
+import { failureText } from '../../domain/failure.js';
 import { namedRunFiles, readStoredZip, type MessagePlace, type OutputPlace, type RunFile } from '../../domain/run-files.js';
 import { InputMismatchError, withRunFiles, withRunOutputFailed, type EnginePhase, type StartInfo, type ToolValidation } from '../../ports/engine.js';
 import { DIAGNOSTICS_STREAM, isRunOutput, OUTPUT_STREAMS, type OutputStream, type RunOutputSink } from '../../ports/run-output.js';
@@ -156,14 +157,14 @@ export class EngineRuntime {
         loaded = await this.load('threaded');
       } catch (error) {
         // Not possible in this browser or page: later searches of this runtime run serially too.
-        this.threadedUnavailable = `the threaded engine could not start: ${messageOf(error)}`;
+        this.threadedUnavailable = `the threaded engine could not start: ${failureText(error).message}`;
         fallbackReason = this.threadedUnavailable;
       }
       try {
         await loaded?.threads!.prepare(request.threads - 1);
       } catch (error) {
         // A thread worker that did not become ready: the next search tries with new ones.
-        fallbackReason = `the threaded engine could not start: ${messageOf(error)}`;
+        fallbackReason = `the threaded engine could not start: ${failureText(error).message}`;
         this.dispose();
         loaded = undefined;
       }
@@ -491,7 +492,7 @@ export class EngineRuntime {
       loaded = await this.load('threaded');
     } catch (error) {
       // As in run: later searches of this runtime run serially, with this reason.
-      this.threadedUnavailable = `the threaded engine could not start: ${messageOf(error)}`;
+      this.threadedUnavailable = `the threaded engine could not start: ${failureText(error).message}`;
       throw error;
     }
     try {
@@ -658,10 +659,6 @@ function inUse<T>(use: InstanceUse | undefined, body: () => T): T {
   }
 }
 
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 /**
  * The output that the engine's signal of stream 9 names (ABI v2 §5), an output stream of the run
  * that failed, and where its error is: stream 3 (the diagnostics), stream 8 (the run's files: the
@@ -732,7 +729,7 @@ function failedWithFiles(error: unknown, chunks: readonly Uint8Array[], start: S
   try {
     runFiles = readRunFiles(chunks, start);
   } catch (unreadable) {
-    failed.message = `${failed.message} (${messageOf(unreadable)})`;
+    failed.message = `${failed.message} (${failureText(unreadable).message})`;
     return failed;
   }
   return runFiles.length === 0 ? failed : withRunFiles(failed, runFiles);

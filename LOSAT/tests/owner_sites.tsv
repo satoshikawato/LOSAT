@@ -53,7 +53,10 @@
 # that flips that family, and only to the count found (never above the base's count; --list keeps
 # a lower frozen, so that no pull request can regenerate the list past the ratchet). A row raised
 # for a pull request that has not merged by then falls back to the count found, and that pull
-# request goes through the owner.
+# request goes through the owner. Under --base, a family that is shrink-only here or at the base
+# may not have more sites per key, summed over the files, nor an exemption more matches, than the
+# tree at the base has, so a row or an exemption left above what is found (STALE) gives no room
+# for a new site.
 # A count above its row fails CI (UNEXPECTED). A count below its row (STALE) is printed with a
 # warning and does not fail: lower the row in the same change when you can. Never edit a count by
 # hand, except to carry a moved site's frozen (lower the source row's frozen and raise the target's

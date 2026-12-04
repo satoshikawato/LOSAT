@@ -635,14 +635,48 @@ fn name_span(line: &[u8], at: usize) -> (usize, usize) {
 
 /// The entry of [`NOT_YET_MAPPED`] that holds the name at `at` of `line`: one that overlaps the
 /// name or touches it (`CSeqVector_CI: ` holds `CSeqVector_CI`, and not the name of
-/// `CSeqVector_CI::GetSeqData: `, which the table maps). Each name needs its own entry.
+/// `CSeqVector_CI::GetSeqData: `, which the table maps). Each name needs its own entry. An entry
+/// without `::` (a class, `CMemoryFile:`) holds no qualified name (`CMemoryFile::Map()`): a
+/// method's text of a class whose own prefix waits is a text of the table's.
 fn not_yet_mapped_at(line: &[u8], at: usize) -> Option<usize> {
     let (start, end) = name_span(line, at);
+    let qualified = |text: &[u8]| text.windows(2).any(|pair| pair == b"::");
+    let method = qualified(&line[start..end]);
     NOT_YET_MAPPED.iter().position(|entry| {
         let entry = entry.as_bytes();
-        (0..=line.len().saturating_sub(entry.len()))
-            .any(|s| line[s..].starts_with(entry) && s <= end && start <= s + entry.len())
+        (!method || qualified(entry))
+            && (0..=line.len().saturating_sub(entry.len()))
+                .any(|s| line[s..].starts_with(entry) && s <= end && start <= s + entry.len())
     })
+}
+
+#[test]
+fn not_yet_mapped_holds_classes_not_their_methods() {
+    let held = |line: &str| {
+        let line = line.as_bytes();
+        (0..line.len())
+            .filter(|&at| names_internals_at(line, at))
+            .all(|at| not_yet_mapped_at(line, at).is_some())
+    };
+    for line in [
+        "Error: CMemoryFile: Cannot memory map file 'x'",
+        "Error: CFastaReader: Title is too long",
+        "CObjectIStreamAsnBinary: read error",
+        "Error: CSeqVector_CI: bad",
+        "Self-reference in CSeqMap",
+    ] {
+        assert!(held(line), "{line:?}");
+    }
+    for line in [
+        "Error: CMemoryFile::Map(): x",
+        "CFastaReader::ParseDefLine(): x",
+        "CObjectIStreamAsnBinary::ReadByte(): x",
+        "CSeq_loc_CI::x_Foo(): x",
+        "CSeqVector_CI::GetSeqData: x",
+        "CNewClass::GetBar(): x",
+    ] {
+        assert!(!held(line), "{line:?}");
+    }
 }
 
 #[test]

@@ -803,9 +803,14 @@ BLAST+.
    other families (such as the `CFastaReader: ` prefix) join the table in the pull requests that
    follow within the same release; until then a test of
    `LOSAT/src/wording_tests.rs` (`frozen_messages_name_no_internals_of_ncbis_toolkit`) lists them
-   and fails on any other such name in a frozen standard error, log or archive message, or in a
-   standard stream of NCBI's run that a test manifest holds as hex (columns `*_hex`) or as text
-   (columns `stdout` and `stderr`, and `error` and `<program>_error` for NCBI's error message). The
+   and fails on any other such name in the frozen files it reads: a standard error or a log
+   (`*.err`, `*.stderr`, a name with `stderr`, `*.log`), the message strings of an archive or a
+   report (`*.out`, `*.asn`, `*.xml`), and a standard stream of NCBI's run that a test manifest
+   with a header row holds as hex (columns `*_hex`) or as text (columns `stdout` and `stderr`, and
+   `error` and `<program>_error` for NCBI's error message). It does not yet read the merged
+   streams (`*.merged`), the `*.exception` and `*.stdout` freezes, other text freezes and the
+   manifests without a header row; the pull request that maps the `CFastaReader: ` and
+   `CObjectOStream` texts extends it to them. The
    names that NCBI's ASN.1 specifications define (`Seq-align`, `Seq-inst.length`,
    `Blast4-request`) are words of the data formats and stay. Since version 1.25 the error
    category prefixes, the version

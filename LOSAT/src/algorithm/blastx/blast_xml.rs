@@ -1858,6 +1858,7 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
                                         place.length as i32,
                                     ),
                                     hit_frame: 0,
+                                    framed: [true, false],
                                     qrow: &qrow,
                                     srow: &srow,
                                     ops: Some(&hsp.edit_script),

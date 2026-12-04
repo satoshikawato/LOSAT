@@ -587,7 +587,10 @@ impl TblastnArgs {
                 }
             }
         }
-        result
+        // The run's end: a failed write of the report that the run went on after (SAM's records,
+        // outfmt 11's 802.4 post, a write NCBI makes unchecked) ends it with exit status 6
+        // (`ReportStream::end`; Owner decision RGCUT-1, 2026-12-04, Q-RGCUT=A).
+        stream.end(result)
     }
 }
 

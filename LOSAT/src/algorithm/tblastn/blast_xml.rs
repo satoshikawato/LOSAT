@@ -792,6 +792,7 @@ impl PreparedXml {
                                         hit_to,
                                         record_length,
                                     ),
+                                    framed: [false, true],
                                     qrow: qrow.as_bytes(),
                                     srow: srow.as_bytes(),
                                     ops: Some(&payload.edit_script),

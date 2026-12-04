@@ -7346,8 +7346,10 @@ pub fn refuse_weak_records(
 /// every program, whatever the hits, the query batches and the prefetch). Where the id finds
 /// several read records, the scope takes the one of NCBI's choice among the ids found
 /// (`seqid::relation::weak_match_choice`: an accession without a version lists the read record of
-/// its highest version, in any of GenBank, EMBL and DDBJ; probes of s7wk-a11 implementers 2 and 3,
-/// `R/ad70/a11/i2/probe/` s_v2 to s_v4, s_ve). The search strategy lists the records as read.
+/// its highest version, in any of GenBank, EMBL and DDBJ, and so does a name without an accession
+/// among records of that name with accessions; probes of s7wk-a11 implementers 2 and 3,
+/// `R/ad70/a11/i2/probe/` s_v2 to s_v4, s_ve, and of its fix round 1, `R/ad72/a11/fix1/probe/` nd).
+/// The search strategy lists the records as read.
 /// LOSAT's refusal where that choice is not sure (it follows the order of the scope's handles,
 /// which an id's text does not settle for handles of one packed value: `gb|X.1|` and `tpg|X.2|`,
 /// two trees, probe s_vo) or where the exact rule does not confirm a found record.

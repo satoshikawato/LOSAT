@@ -7701,6 +7701,42 @@ fn the_archive_lists_the_earlier_record_that_a_records_id_finds_weakly() {
         error.ends_with("not supported by LOSAT's blastp"),
         "{error}"
     );
+    // A name with and without an accession (fix round 1 of s7wk-a11, `R/ad72/a11/fix1/probe/`):
+    // the name without one finds every read record of the name, and a record of the name with an
+    // accession finds the read one without; of several, the highest version in one tree (nd), and
+    // LOSAT refuses equal versions (ne) and two trees (nt).
+    let locn = |kind: fn(crate::seqid::model::TextseqId) -> ParsedSeqId,
+                accession: Option<&str>,
+                version: Option<i32>| {
+        believed(vec![kind(crate::seqid::model::TextseqId {
+            accession: accession.map(|accession| accession.as_bytes().to_vec()),
+            name: Some(b"LOCN".to_vec()),
+            version,
+            ..Default::default()
+        })])
+    };
+    let gb_1 = locn(ParsedSeqId::Genbank, Some("AB000001"), Some(1));
+    let emb_2 = locn(ParsedSeqId::Embl, Some("XY000002"), Some(2));
+    let gb_3 = locn(ParsedSeqId::Genbank, Some("AB000003"), Some(1));
+    let tpg_2 = locn(ParsedSeqId::Tpg, Some("XY000002"), Some(2));
+    let gb_1v2 = locn(ParsedSeqId::Genbank, Some("AB000001"), Some(2));
+    let name = locn(ParsedSeqId::Genbank, None, None);
+    for (records, listed) in [
+        (&[&gb_1, &emb_2, &name][..], &[0, 1, 1][..]),
+        (&[&gb_1, &name], &[0, 0]),
+        (&[&name, &gb_1], &[0, 0]),
+        (&[&name, &gb_1, &emb_2], &[0, 0, 0]),
+        (&[&name, &gb_1, &gb_1v2], &[0, 0, 0]),
+        (&[&gb_1, &name, &gb_1v2], &[0, 0, 2]),
+    ] {
+        let records: Vec<_> = records.iter().map(|&record| Some(record)).collect();
+        assert_eq!(archive(&records).unwrap(), listed);
+    }
+    for records in [[&gb_1, &gb_3, &name], [&gb_1, &tpg_2, &name]] {
+        let records: Vec<_> = records.iter().map(|&record| Some(record)).collect();
+        let error = archive(&records).unwrap_err().to_string();
+        assert!(error.contains("gb||LOCN"), "{error}");
+    }
 }
 
 // Line DBID item S7 (probes `blastdb-ids-20261021/R/ad63/s7wk/p1/`, n_o0pf, n_o6pf): where a

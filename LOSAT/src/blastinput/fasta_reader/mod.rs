@@ -54,9 +54,9 @@ pub struct ReaderConfig {
     /// (`refuse_range_in_archive`). The library API reads before it knows the formats.
     pub archive_known: bool,
     /// Whether the run writes the archive (`-outfmt 11`), whose list of the `-subject` records
-    /// answers two records of one accession with and without a version
-    /// (`report::db_subject::archive_listed`): the subject reader leaves them to it
-    /// (`believed::duplicate_id`).
+    /// answers two records of one accession with and without a version, or of one name with and
+    /// without an accession (`report::db_subject::archive_listed`): the subject reader leaves them
+    /// to it (`believed::duplicate_id`).
     pub writes_archive: bool,
 }
 

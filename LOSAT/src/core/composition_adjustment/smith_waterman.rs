@@ -386,12 +386,12 @@ impl ScanRecord {
         }
     }
 
-    /// Ends the window's use of the record at the end of its round loop: no later window reads it
-    /// (`fits` holds for no window with a row) and the thread keeps its memory for the record of
-    /// its next window.
+    /// Ends the window's use of the record at the end of its round loop: the record becomes that
+    /// of the empty window (no tile, as `resize` sizes it), so no later window with a row or a
+    /// subject position reads the window's tiles (`fits` fails for it) and a window of neither
+    /// scans no tile; the thread keeps its memory for the record of its next window.
     fn finish(&mut self) {
-        self.rows = 0;
-        self.columns = 0;
+        self.resize_tiles(0, 0, 1, 1);
     }
 }
 

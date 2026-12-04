@@ -5,7 +5,8 @@
 use super::*;
 use crate::report::blast_xml::matrix::FormattingMatrix;
 use crate::report::blast_xml::{
-    QueryMask, StructuredXml, XmlHit, XmlHsp, XmlQuery, XmlRun, XmlStats, REFERENCE_GAPPED_BLAST,
+    QueryMask, ResultSet, StructuredXml, XmlHit, XmlHsp, XmlQuery, XmlRun, XmlStats,
+    REFERENCE_GAPPED_BLAST,
 };
 use crate::report::serial::encoder::Encoder;
 use crate::report::serial::json::JsonEncoder;
@@ -168,7 +169,7 @@ fn invalid_query(message: &[u8]) -> XmlQuery<'_> {
         len: 30,
         stats: XmlStats::NONE,
         message: Some(message),
-        searched: false,
+        result: ResultSet::Unsearched,
         masks: &[],
         joins_held: false,
     }
@@ -238,6 +239,57 @@ fn an_unsearched_query_lists_no_masks() {
         writer.finish(&mut out).unwrap();
         assert_eq!(String::from_utf8(out).unwrap(), expected);
     }
+}
+
+#[test]
+fn a_trimmed_result_has_no_hits_member_and_keeps_its_masks() {
+    // Item 5NH (probes of agent 5NH-1, 2026-12-04, NCBI BLAST+ 2.17.0 blast_formatter
+    // `-num_alignments 0` on in/mask_p.asn): `TrimSeqAlign` to a hitlist size of 0 resets the
+    // alignment set of a result with alignments; its `Search` lists the query's masks, has no
+    // `hits` member and ` \nNo hits found` after its message "No hits found".
+    let masks = [QueryMask {
+        from: 10,
+        to: 19,
+        frame: 0,
+    }];
+    for (kind, masking, message, hits) in [
+        (
+            Xml2Kind::Single16,
+            ["<query-masking>", "<from>10</from>", "<to>19</to>"],
+            "<message>No hits found &#xa;No hits found</message>",
+            "<hits>",
+        ),
+        (
+            Xml2Kind::Single15,
+            ["\"query_masking\": [", "\"from\": 10,", "\"to\": 19"],
+            "\"message\": \"No hits found \\u000ANo hits found\"",
+            "\"hits\"",
+        ),
+    ] {
+        let run = run(None, "");
+        let mut writer = Xml2Writer::new(kind, params(Xml2Target::Subjects(1)));
+        let mut out = Vec::new();
+        let query = XmlQuery {
+            message: Some(b"No hits found"),
+            result: ResultSet::Trimmed,
+            masks: &masks,
+            ..invalid_query(b"")
+        };
+        writer
+            .query(&run, &query, &mut out, |_| {
+                panic!("a trimmed result has no hits")
+            })
+            .unwrap();
+        writer.finish(&mut out).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(masking.iter().all(|part| text.contains(part)), "{text}");
+        assert!(text.contains(message), "{text}");
+        assert!(!text.contains(hits), "{text}");
+    }
+    assert!(ResultSet::Trimmed.has_masks() && !ResultSet::Trimmed.has_alignment_set());
+    assert_eq!(ResultSet::trimmed_to(0, true), ResultSet::Trimmed);
+    assert_eq!(ResultSet::trimmed_to(0, false), ResultSet::Searched);
+    assert_eq!(ResultSet::trimmed_to(1, true), ResultSet::Searched);
 }
 
 // Line PS, PS15b-2: an iterative search (`Xml2Run::iterative`, tblastn `-in_pssm`) holds its
@@ -1103,7 +1155,7 @@ fn one_hsp_framed(
         len: 12,
         stats: XmlStats::NONE,
         message: None,
-        searched: true,
+        result: ResultSet::Searched,
         masks: &masks,
         joins_held: false,
     };
@@ -1210,7 +1262,7 @@ fn a_db_len_of_minus_two_to_the_63_is_written_as_its_digits() {
             len: 12,
             stats: XmlStats::NONE,
             message: None,
-            searched: true,
+            result: ResultSet::Searched,
             masks: &[],
             joins_held: false,
         };
@@ -1302,7 +1354,7 @@ fn blastn_document(kind: Xml2Kind, minus: bool) -> String {
         len: 12,
         stats: XmlStats::NONE,
         message: None,
-        searched: true,
+        result: ResultSet::Searched,
         masks: &masks,
         joins_held: false,
     };
@@ -1898,7 +1950,7 @@ fn many_hits_16(
         len: 12,
         stats: XmlStats::NONE,
         message,
-        searched: true,
+        result: ResultSet::Searched,
         masks: &[],
         joins_held: false,
     };

@@ -2833,12 +2833,44 @@ fn a_psiblast_call_with_xml2_and_another_format_refuses_a_found_query() {
     let (records, none) = read_inputs(&search, &bytes, b"").unwrap();
     assert!(none.is_empty());
     let inputs = || Inputs::database(&records, &db);
-    // The XML2 or JSON report alone, BLAST XML alone, and the table with either: written (the
-    // table does not show the found query; the pairwise report is refused by the dropped hits'
-    // own check, `refuse_dropped_hits`).
-    for formats in [&["15"][..], &["16"], &["5"], &["15", "6"], &["16", "11"]] {
+    // The XML2 or JSON report alone, BLAST XML alone: written.
+    for formats in [&["15"][..], &["16"], &["5"]] {
         let outcome = run_collect(&search, inputs(), formats).unwrap();
         assert!(!outcome.reports[0].bytes.is_empty(), "{formats:?}");
+    }
+    // The table with the XML2 or JSON report, in either order: written, and each format's bytes
+    // are those of the call with that format alone (the pairwise report is refused by the dropped
+    // hits' own check, `refuse_dropped_hits`).
+    for formats in [
+        ["15", "6"],
+        ["6", "15"],
+        ["16", "11"],
+        ["11", "16"],
+        ["15", "7"],
+        ["7", "15"],
+    ] {
+        let outcome = run_collect(&search, inputs(), &formats).unwrap();
+        assert_eq!(outcome.reports.len(), formats.len(), "{formats:?}");
+        for (format, report) in formats.iter().zip(&outcome.reports) {
+            assert_eq!(report.outfmt, *format, "{formats:?}");
+            let alone = run_collect(&search, inputs(), &[*format]).unwrap();
+            let alone = &alone.reports[0].bytes;
+            assert!(!alone.is_empty(), "{format}");
+            if report.bytes != *alone {
+                let (call, one) = (
+                    String::from_utf8_lossy(&report.bytes),
+                    String::from_utf8_lossy(alone),
+                );
+                let line = call.lines().zip(one.lines()).position(|(a, b)| a != b);
+                let (a, b) = line.map_or((None, None), |at| {
+                    (call.lines().nth(at), one.lines().nth(at))
+                });
+                panic!(
+                    "{formats:?}: format {format} of the call differs from the call with that \
+                     format alone; first differing line {line:?}\n  call: {a:?}\n  alone: {b:?}"
+                );
+            }
+        }
     }
     // The XML2 or JSON report with BLAST XML, which shows the query that NCBI's scope finds for
     // the sequence, in either order: refused after the search, with the words of the refusal.

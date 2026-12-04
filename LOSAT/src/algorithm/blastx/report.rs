@@ -451,6 +451,9 @@ impl RecordsParsed {
             return Ok(());
         };
         let believed: Vec<_> = subjects.iter().map(FastaRecord::believed).collect();
+        // The lists in the reports' order (`BatchResults::put_in_report_order`): the reads in
+        // NCBI's order (`db_subject::SeqAlignReads`).
+        debug_assert!(batches.iter().all(|batch| batch.in_report_order));
         let with_hits = || {
             batches
                 .iter()
@@ -466,7 +469,10 @@ impl RecordsParsed {
             &believed,
             lookups,
             &mut hits[report],
-            [(prefetch.loads_one_by_one(), with_hits())],
+            [(
+                prefetch.loads_one_by_one(),
+                crate::report::db_subject::SeqAlignReads::of_report(with_hits()),
+            )],
             options.app.name(),
         )?;
         hits[report].add(with_hits());

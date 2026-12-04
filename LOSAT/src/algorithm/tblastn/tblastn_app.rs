@@ -2003,8 +2003,10 @@ fn refuse_parsed_records(
                     prefetch.report_batches().map(|(batch, one_by_one)| {
                         (
                             one_by_one,
-                            results[batch].iter().flat_map(
-                                super::stage_d_results::KappaResultHitList::aligned_subjects,
+                            crate::report::db_subject::SeqAlignReads::of_report(
+                                results[batch].iter().flat_map(
+                                    super::stage_d_results::KappaResultHitList::aligned_subjects,
+                                ),
                             ),
                         )
                     }),

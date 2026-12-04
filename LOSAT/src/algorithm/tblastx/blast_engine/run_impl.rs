@@ -2363,25 +2363,19 @@ fn write_tblastx_outputs(
             .iter()
             .map(|record| record.believed())
             .collect();
-        // One Seq-align for each subject of each query: the search is ungapped
-        // (`database::seq_aligns_of`, which reads them in report order).
-        let mut aligned: Vec<(usize, usize)> = hits
-            .iter()
-            .map(|hsp| (hsp.hit.q_idx as usize, hsp.hit.s_idx as usize))
-            .collect();
-        aligned.sort_unstable();
-        aligned.dedup();
-        let of_queries = |queries: std::ops::Range<usize>| {
-            let from = aligned.partition_point(|&(query, _)| query < queries.start);
-            let to = aligned.partition_point(|&(query, _)| query < queries.end);
-            &aligned[from..to.max(from)]
-        };
+        // The hits are in report order, queries in input order (`write_tblastx_outputs`'s
+        // pairwise reports), so each batch's Seq-aligns and their reads in NCBI's order are those
+        // of its queries' hits (`database::subject_hsps`, one for each subject of each query: the
+        // search is ungapped).
+        debug_assert!(hits.is_sorted_by_key(|hsp| hsp.hit.q_idx));
+        let of_queries =
+            |queries: std::ops::Range<usize>| super::super::database::query_hits(&hits, queries);
         let prefetch = crate::algorithm::common::database::BatchPrefetch::of(
             super::super::database::prefetch_format(&outputs.formats),
             run.queries.len(),
             0,
             run.archive_spans,
-            |span| of_queries(span).len(),
+            |span| super::super::database::seq_aligns_of(of_queries(span)),
             |_| false,
         );
         for (format, output_format) in outputs.formats.iter_mut().zip(&output_formats) {
@@ -2409,7 +2403,10 @@ fn write_tblastx_outputs(
                         prefetch.report_batches().map(|(batch, one_by_one)| {
                             (
                                 one_by_one,
-                                of_queries(batch).iter().map(|&(_, subject)| subject),
+                                crate::report::db_subject::SeqAlignReads::of_report(
+                                    super::super::database::subject_hsps(of_queries(batch))
+                                        .map(|hsps| hsps[0].hit.s_idx as usize),
+                                ),
                             )
                         }),
                         args.app().name(),
@@ -2418,7 +2415,7 @@ fn write_tblastx_outputs(
         }
         run.record_hits
             .borrow_mut()
-            .add(aligned.iter().map(|&(_, subject)| subject));
+            .add(hits.iter().map(|hsp| hsp.hit.s_idx as usize));
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1199-1220
     // The Seq-aligns (outfmt 8, 12) show the engine's identities and positives

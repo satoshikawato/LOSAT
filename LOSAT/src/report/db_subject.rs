@@ -7213,6 +7213,46 @@ impl RecordLookups {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:673-678 (cited at blastp's
+// `report_prep::seq_align_subjects`)
+/// The `-subject` records that the reports of one query batch read (or its prefetch loads), in
+/// NCBI's read order: the subjects of the batch's Seq-aligns in the order of its reports (queries
+/// in order, each query's final hit list in the order that its writers write it), each record once
+/// where it follows itself (a subject's HSPs follow each other in its list). The one form in which
+/// the refusals take a batch's reads (`refuse_weak_batches`, `refuse_weak_reads`), whose rule is
+/// in order (`refuse_batch_reads`: a read finds the records held before it, never one read after
+/// it). Each program makes it from the hit lists that its writers write, after its last step that
+/// orders or cuts them (`SeqAlignReads::of_report`), never from a set of subject indices or a
+/// sorted one: line DBID item s7wk-pscut, combined review B1 (`blastdb-ids-20261021/R/ad73/
+/// s7cmbrv/`): tblastx's sorted (query, subject) pairs and blastn's hit lists before their final
+/// sort gave the file's order, and the in-order rule wrote a weakly found record's bytes where
+/// NCBI shows the other.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SeqAlignReads(Vec<usize>);
+
+impl SeqAlignReads {
+    /// The reads of the subjects `subjects` of a batch's Seq-aligns, in the reports' order.
+    pub fn of_report(subjects: impl IntoIterator<Item = usize>) -> Self {
+        let mut reads = SeqAlignReads::default();
+        reads.extend(subjects);
+        reads
+    }
+
+    /// Adds the subjects `subjects`, read after those before, each once where it follows itself.
+    pub fn extend(&mut self, subjects: impl IntoIterator<Item = usize>) {
+        for subject in subjects {
+            if self.0.last() != Some(&subject) {
+                self.0.push(subject);
+            }
+        }
+    }
+
+    /// The reads in their order.
+    pub fn iter(&self) -> impl Iterator<Item = usize> + '_ {
+        self.0.iter().copied()
+    }
+}
+
 /// The `-subject` records with hits in the query batches of a run so far, by subject index: the
 /// records that NCBI's scope holds after those batches, each batch's prefetch or reports having
 /// loaded its records with hits (`refuse_weak_batches`; psiblast's prefetch those beyond the
@@ -7290,11 +7330,11 @@ impl RecordHits {
 /// the records beyond its `-max_target_seqs` cut (probes `blastdb-ids-20261021/R/ad70/pscut/i1/
 /// probe/`, pscut; line DBID item s7wk-pscut); the reads of its PSSM are `refuse_weak_reads`'s.
 /// Where no batch reads one by one (the default prefetch), nothing is refused.
-pub fn refuse_weak_batches<B: IntoIterator<Item = usize>>(
+pub fn refuse_weak_batches(
     records: &[Option<&crate::blastinput::fasta_reader::believed::BelievedIds>],
     lookups: RecordLookups,
     earlier: &mut RecordHits,
-    batches: impl IntoIterator<Item = (bool, B)>,
+    batches: impl IntoIterator<Item = (bool, SeqAlignReads)>,
     program: &str,
 ) -> anyhow::Result<()> {
     refuse_weak_reads(
@@ -7331,21 +7371,17 @@ pub fn refuse_weak_batches<B: IntoIterator<Item = usize>>(
 /// reports' `pir||ABCD`. The refusal comes before any byte of the call (the callers check it
 /// before the call's reports), also where NCBI writes the batch's reports before its PSSM reads
 /// the record (review 2 of line DBID item s7wk-pscut, N2): a refused run writes no report.
-pub fn refuse_weak_reads<R, P>(
+pub fn refuse_weak_reads<P: IntoIterator<Item = usize>>(
     records: &[Option<&crate::blastinput::fasta_reader::believed::BelievedIds>],
     lookups: Option<RecordLookups>,
     earlier: &mut RecordHits,
-    batches: impl IntoIterator<Item = (bool, R, P)>,
+    batches: impl IntoIterator<Item = (bool, SeqAlignReads, P)>,
     program: &str,
-) -> anyhow::Result<()>
-where
-    R: IntoIterator<Item = usize>,
-    P: IntoIterator<Item = usize>,
-{
+) -> anyhow::Result<()> {
     if lookups == Some(RecordLookups::Archive) {
         return refuse_weak_records(records, |_| true, RecordLookups::Archive, program);
     }
-    let batches: Vec<(bool, R, Vec<usize>)> = batches
+    let batches: Vec<(bool, SeqAlignReads, Vec<usize>)> = batches
         .into_iter()
         .map(|(one_by_one, reads, pssm)| (one_by_one, reads, pssm.into_iter().collect()))
         .collect();
@@ -7356,14 +7392,11 @@ where
         return Ok(());
     }
     let mut held = HeldBefore::of(earlier.keyed(records));
-    let mut reads: Vec<usize> = Vec::new();
-    for (one_by_one, batch, pssm) in batches {
-        reads.clear();
-        reads.extend(batch);
+    for (one_by_one, reads, pssm) in batches {
         if one_by_one {
             refuse_batch_reads(records, &held, (&reads, lookups), &pssm, program)?;
         }
-        held.add(records, reads.iter().chain(&pssm).copied());
+        held.add(records, reads.iter().chain(pssm.iter().copied()));
     }
     Ok(())
 }
@@ -7371,13 +7404,14 @@ where
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:420-450 (cited at
 // `refuse_weak_reads`)
 /// LOSAT's refusal of the reads of one query batch that reads its records one by one, in NCBI's
-/// order: its reports' (`reports.0`, in the Seq-aligns' order; refused where `reports.1`, the
-/// format's lookups, says that its reports show them; in either order where the reports sort the
-/// hits, `RecordLookups::PrefetchOffSorted`: each is held before any is read), then its PSSM's
-/// (`pssm`, in their order), each against the records that NCBI's scope holds before it (`held`, those of the earlier calls
-/// and batches, and the batch's reads before it that found none): a read of a record that the
-/// scope does not hold that finds a held record weakly (`seqid::relation::weak_keys` of its ids
-/// among the other's `kind_keys`) shows that record in its place, or the PSSM takes its letters.
+/// order: its reports' (`reports.0`, in the Seq-aligns' order, `SeqAlignReads`; refused where
+/// `reports.1`, the format's lookups, says that its reports show them; in either order where the
+/// reports sort the hits, `RecordLookups::PrefetchOffSorted`: each is held before any is read),
+/// then its PSSM's (`pssm`, in their order), each against the records that NCBI's scope holds
+/// before it (`held`, those of the earlier calls and batches, and the batch's reads before it that
+/// found none): a read of a record that the scope does not hold that finds a held record weakly
+/// (`seqid::relation::weak_keys` of its ids among the other's `kind_keys`) shows that record in
+/// its place, or the PSSM takes its letters.
 /// The lookups are one-way for some ids (`pir|ABCD|` finds `pir||ABCD`, not the reverse), so a
 /// read never finds a record read after it (probes of line DBID item s7wk-pscut review 2,
 /// `blastdb-ids-20261021/R/ad72/pscutrv2/work/p/`: p1m2i1, p1m2, bp1m2, bp1m2f0 NCBI's bytes,
@@ -7387,7 +7421,7 @@ where
 fn refuse_batch_reads(
     records: &[Option<&crate::blastinput::fasta_reader::believed::BelievedIds>],
     held: &HeldBefore<'_>,
-    reports: (&[usize], Option<RecordLookups>),
+    reports: (&SeqAlignReads, Option<RecordLookups>),
     pssm: &[usize],
     program: &str,
 ) -> anyhow::Result<()> {
@@ -7400,7 +7434,7 @@ fn refuse_batch_reads(
     if sorted {
         // Each of the reports' records is held before any is read (a record held before the batch
         // too: the lookups find it there first, `HeldKinds::finds`).
-        for &index in reports {
+        for index in reports.iter() {
             if let Some(ids) = records.get(index).copied().flatten() {
                 scope.hold(index, ids);
             }
@@ -7408,7 +7442,7 @@ fn refuse_batch_reads(
     }
     let reads = reports
         .iter()
-        .map(|&index| (false, index))
+        .map(|index| (false, index))
         .chain(pssm.iter().map(|&index| (true, index)));
     for (by_pssm, index) in reads {
         let Some(ids) = records.get(index).copied().flatten() else {

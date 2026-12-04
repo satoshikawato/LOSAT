@@ -4891,9 +4891,6 @@ struct BlastnReportInputs<'a> {
     /// of a database search, by rank (`database::ReportedSubjects::sources`; empty without them
     /// and for a subject set).
     database_sources: &'a [crate::report::defline::SourceTaxname],
-    /// Whether the hit lists were finished after each query batch's traceback (a database
-    /// search, `run_in_pool`), not by `post_process_hits_and_write`.
-    finished_hit_lists: bool,
     /// Whether NCBI's epilog (`PrintEpilog`: the outfmt 0 footer, outfmt 7's last line)
     /// follows the reports; an error in a later batch skips it.
     epilog: bool,
@@ -5380,12 +5377,44 @@ fn drop_hsps_of_score_zero(hit_list: &mut BlastnHitList) {
     hit_list.hsplist_count = hit_list.hsplist_array.len();
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:836-867
+/// Finishes the hit lists `hit_lists` of a call over `-subject`'s records (`finish_query_hit_list`
+/// of each query, of the lengths `query_lengths`, then `drop_hsps_of_score_zero`): the final lists
+/// in the reports' order, which every reader of the call's lists reads (`write_reports_untimed`:
+/// the batches' prefetch counts their Seq-aligns, and the refusal of the records that NCBI's scope
+/// finds one for the other reads them in that order, `db_subject::SeqAlignReads`; then the
+/// writers). A database search has finished the hit lists of each query batch after its traceback
+/// (`run_in_pool`: NCBI reads the definition lines of the batch's final hit lists between the two
+/// steps).
+fn finish_record_hit_lists(
+    hit_lists: &mut [Option<BlastnHitList>],
+    query_lengths: &[usize],
+    args: &BlastnArgs,
+) {
+    for (q_idx, hit_list) in hit_lists.iter_mut().enumerate() {
+        let Some(hit_list) = hit_list else {
+            continue;
+        };
+        finish_query_hit_list(
+            hit_list,
+            query_lengths.get(q_idx).copied().unwrap_or_default(),
+            args.report_counts.hitlist_size,
+            args.max_hsps_per_subject.unwrap_or(0),
+            args.qcov_hsp_perc.unwrap_or(0.0),
+            args.subject_besthit,
+            args.culling_limit_value(),
+            args.best_hit(),
+            args.ungapped,
+            // A FASTA subject set (NCBI's `dbscan` source totals its records): a set without
+            // letters finds no hit.
+            true,
+        );
+        drop_hsps_of_score_zero(hit_list);
+    }
+}
+
 fn post_process_hits_and_write(
     mut hit_lists: Vec<Option<BlastnHitList>>,
-    hitlist_size: usize,
-    max_hsps_per_subject: usize,
-    query_cov_hsp_perc: f64,
-    subject_besthit: bool,
     query_lengths: &[usize],
     outputs: &mut ReportOutputs<'_>,
     verbose: bool,
@@ -5417,34 +5446,6 @@ fn post_process_hits_and_write(
         );
     }
     let chain_start = std::time::Instant::now();
-
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:836-867
-    // A database search has finished the hit lists of each query batch after its traceback
-    // (`run_in_pool`: NCBI reads the definition lines of the batch's final hit lists between
-    // the two steps), so they are not finished again.
-    if !report.finished_hit_lists {
-        for (q_idx, hit_list_opt) in hit_lists.iter_mut().enumerate() {
-            let hit_list = match hit_list_opt {
-                Some(value) => value,
-                None => continue,
-            };
-            finish_query_hit_list(
-                hit_list,
-                query_lengths.get(q_idx).copied().unwrap_or_default(),
-                hitlist_size,
-                max_hsps_per_subject,
-                query_cov_hsp_perc,
-                subject_besthit,
-                report.culling_limit,
-                report.best_hit,
-                report.ungapped,
-                // A FASTA subject set (NCBI's `dbscan` source totals its records): a set
-                // without letters finds no hit.
-                true,
-            );
-            drop_hsps_of_score_zero(hit_list);
-        }
-    }
 
     let total_hits: usize = hit_lists
         .iter()
@@ -10418,6 +10419,10 @@ fn write_reports_untimed(
     let megablast = args.structured_megablast_reference();
     let config = configure_task(args);
     let mut hit_lists = results.hit_lists;
+    // `-subject`'s lists are finished before anything reads them (`finish_record_hit_lists`).
+    if matches!(subjects.source, SubjectSource::Prepared(_)) {
+        finish_record_hit_lists(&mut hit_lists, results.lengths, args);
+    }
     // The SAM documents (outfmt 17), one per SAM format: the stream's, which only its last call
     // writes (the stream acts for one format), else documents of this call's own, which it
     // writes at its end (the off path's single call, and the calls that write the document of
@@ -10585,13 +10590,12 @@ fn write_reports_untimed(
             results.batches,
             !args.ungapped,
         );
+        // The subjects of the batch's Seq-aligns in the reports' order (the lists are final,
+        // `finish_record_hit_lists`), as the batches' prefetch counts them
+        // (`database::seq_align_lists`).
         let batch_records = |batch: std::ops::Range<usize>| {
-            hit_lists[batch].iter().flatten().flat_map(|hit_list| {
-                let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
-                hit_list.hsplist_array[..count]
-                    .iter()
-                    .flat_map(|hsp_list| hsp_list.hsps.iter().map(|hsp| hsp.s_idx as usize))
-            })
+            database::seq_align_lists(&hit_lists[batch])
+                .flat_map(|hsp_list| hsp_list.hsps.iter().map(|hsp| hsp.s_idx as usize))
         };
         let mut own_hits = crate::report::db_subject::RecordHits::default();
         let earlier = written.record_hits.take().unwrap_or(&mut own_hits);
@@ -10619,7 +10623,14 @@ fn write_reports_untimed(
                         &mut *earlier,
                         prefetch
                             .report_batches()
-                            .map(|(batch, one_by_one)| (one_by_one, batch_records(batch))),
+                            .map(|(batch, one_by_one)| {
+                                (
+                                    one_by_one,
+                                    crate::report::db_subject::SeqAlignReads::of_report(
+                                        batch_records(batch),
+                                    ),
+                                )
+                            }),
                         args.app().name(),
                     ))?;
             }
@@ -10706,7 +10717,6 @@ fn write_reports_untimed(
             .as_ref()
             .map_or(&every_loaded, |reported| &reported.loads),
         database_seen: subjects.seen.numbered_from(written.queries),
-        finished_hit_lists: reported.is_some(),
         epilog,
         stops: !epilog && !written.continues,
         show_gis: args.show_gis,
@@ -10758,13 +10768,8 @@ fn write_reports_untimed(
     // `User specified sequence set (Input: PATH)` for a subject set, the `-db` value for a
     // database (`ShownSubjects`).
     let subject_title = &subjects.shown.name;
-    let hitlist_size = args.report_counts.hitlist_size;
     post_process_hits_and_write(
         hit_lists,
-        hitlist_size,
-        args.max_hsps_per_subject.unwrap_or(0),
-        args.qcov_hsp_perc.unwrap_or(0.0),
-        args.subject_besthit,
         results.lengths,
         outputs,
         args.verbose,

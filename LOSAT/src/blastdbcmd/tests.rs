@@ -205,7 +205,8 @@ fn a_failed_write_of_the_metadata_is_ncbi_s_report() {
     } else {
         (
             6,
-            "BLAST failed to write output: COStreamBuffer::Flush: failed\n".to_string(),
+            // NCBI's `COStreamBuffer::Flush: failed` in LOSAT's words (`wording::INTERNAL_NAMES`).
+            "BLAST failed to write output: Output buffer: flush failed\n".to_string(),
         )
     };
     assert_eq!(run_on(&words, "", &mut FullDisk), expected);

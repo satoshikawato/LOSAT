@@ -301,7 +301,7 @@ fn expected(program: &str, case: &Case) -> Streams {
 /// write (its later writes dropped, or a `maskinfo_*` object's `Close` that posts its failed
 /// flush), LOSAT writes the same bytes and texts and ends with "BLAST failed to write output",
 /// exit status 6 (line RG's RGCUT-1, Owner 2026-12-04 Q-RGCUT=A: a failed run ends with an exit
-/// status other than 0; `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 10, version 1.46). A row
+/// status other than 0; `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 10, version 1.47). A row
 /// that NCBI ends otherwise, and blast_formatter's rows, are NCBI's.
 fn failed_write_end(program: &str, case: &Case, ncbi: Streams) -> Streams {
     let to_full = case
@@ -1489,8 +1489,7 @@ fn the_empty_id_rows_are_ncbis_crash_and_near_input() {
             let err = String::from_utf8(err).unwrap();
             assert_eq!(err.lines().count(), 1, "{name}");
             assert!(
-                err.starts_with("Error: CWinMaskConfig::CIdSet_TextMatch::insert(): bad id: ")
-                    && err.ends_with(": ignoring\n"),
+                err.starts_with("Error: Id list: bad id: ") && err.ends_with(": ignoring\n"),
                 "{name}: {err}"
             );
         }

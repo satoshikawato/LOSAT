@@ -1,7 +1,7 @@
 # Product Decision: CLI behaviour outside the search results
 
 - Decision ID: `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES`
-- Version: 1.46 (pending: the Owner's review of exception 14 and of exception 12's prefixes, line NW2's pull request)
+- Version: 1.47 (pending: the Owner's review of exception 14 and of exception 12's prefixes, line NW2's pull request)
 - Date: 2026-10-02 (1.0); 1.1 the same day (exception 5, Session S07+++b); 1.2 the same day
   (the timing of a closed pipe, exceptions 3 and 5, Session S07+++b); 1.3 2026-10-03
   (exception 6, a standard output closed at the start, Session S08b); 1.4 2026-10-05 (NCBI
@@ -130,14 +130,20 @@
   standing instruction; blast_formatter's cost above dev accepted by the Owner, 2026-12-01 16:36
   JST, verbatim 「推奨通り」 to line RG's question Q-T8e-P4b, option A (task-clock +1.41 % with
   outfmt 8 and +2.19 % with outfmt 11); numbered after line RG-F3 item TAG-A's 1.44, first 1.40);
-  1.46 2026-12-04 (exceptions 9 and 10: a failed write that is no closed pipe, of a tool's output, of
+  1.46 2026-12-04 (exception 12: the messages that start with an NCBI C++ method's name
+  (`CSeq_align::GetSeqRange(): Row is empty`) and the getters of NCBI's serial objects
+  (`CSeq_id::GetGeneral(): Invalid choice selection: ...`) read in LOSAT's words, in the same
+  table, and the test of the table also reads the standard streams that test manifests hold as
+  hex or as text; the Owner's answer Q-O3F-TAG = C of 2026-11-30; line RG-F3 item TAG-B);
+  1.47 2026-12-04 (exceptions 9 and 10: a failed write that is no closed pipe, of a tool's output, of
   a file that it writes by its name or of its `-logfile`, ends a run that NCBI's tool ends with exit
   status 0 with `BLAST failed to write output`, exit status 6; the Owner's decision RGCUT-1 of
   2026-12-04 13:2x JST, verbatim 「すべて推奨通り」 (question Q-RGCUT, option A: a failed run ends with
   an exit status other than 0, the failure's form is not matched to NCBI's); line RG-T item W2a;
   and a closed pipe of their outputs or messages, which ended them with exit status 0, ends so too
   (exception 10 lists the paths not yet so; the Owner's answer of 2026-12-04 16:38 JST, verbatim
-  「Q-RGT-PIPE=A」, which replaces the exit status 0 of the Owner's choice Q-KD-1=A of 2026-11-24))
+  「Q-RGT-PIPE=A」, which replaces the exit status 0 of the Owner's choice Q-KD-1=A of 2026-11-24);
+  numbered after line RG-F3 item TAG-B's 1.46)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++ (E2g), on the items
   that the BLASTN inventory (`docs/evidence/losat_web_e2g/INVENTORY.tsv`, moved to a release
   asset on 2026-10-23: [ARCHIVED.md](../evidence/losat_web_e2g/ARCHIVED.md); actions `S08` and
@@ -392,8 +398,8 @@ BLAST+.
    with its own exit status (0 for a run that reads its input to the end), as NCBI's; a full
    standard error drops its texts, as NCBI's `cerr` does (NCBI rpsbproc 0.5.1, both builds, 82 runs
    on ws, 2026-11-27, the same bytes and exit status in each). A closed pipe is exception 10.
-   Version 1.46: such a run that NCBI's rpsbproc ends with exit status 0 ends with `BLAST failed to
-   write output` on standard error and exit status 6 (exception 10, version 1.46).
+   Version 1.47: such a run that NCBI's rpsbproc ends with exit status 0 ends with `BLAST failed to
+   write output` on standard error and exit status 6 (exception 10, version 1.47).
 10. **Closed pipe in blastdbcmd's, dustmasker's, segmasker's, windowmasker's and convert2blastmask's output,
    in makeblastdb's log, in makembindex's `-show_filters`, `-stat` and index outputs that are named pipes, in makeprofiledb's log and
    standard output, in rpsbproc's report and standard error, in the messages of those tools and of blastdb_aliastool
@@ -412,7 +418,7 @@ BLAST+.
    reader has closed ends the program by SIGPIPE outside Windows (exit status 141 from the
    shell, no message; exception 5). LOSAT's runtime ignores SIGPIPE (exception 5), so LOSAT
    sees the failed write and ends the program at once, in every mode and format: nothing more is
-   read, written or reported, as in NCBI's ended process. Since version 1.46 the run then ends as
+   read, written or reported, as in NCBI's ended process. Since version 1.47 the run then ends as
    the search programs end at a closed pipe, with `BLAST failed to write output` on standard error
    (none where the standard error is the closed pipe) and exit status 6, whatever the program
    would have ended with after that write (an error in the arguments keeps exit status 1); before,
@@ -458,7 +464,7 @@ BLAST+.
    aborts (exit status 134): LOSAT refuses it, also where the input then fails. The Owner,
    2026-11-30 20:05 JST, answered line WW's report of 20:03 JST, which offered this text as the
    recommended wording of exception 10 for version 1.40, with 「推奨通り」 (as recommended).
-   Since version 1.46 (the Owner's decision RGCUT-1 of 2026-12-04, Q-RGCUT=A: a failed run ends
+   Since version 1.47 (the Owner's decision RGCUT-1 of 2026-12-04, Q-RGCUT=A: a failed run ends
    with an exit status other than 0) a run that NCBI's tool ends with exit status 0 after such a
    failed write (the later writes dropped, or a `maskinfo_*` object's `Close` that posts its
    failed flush) ends, after the same bytes and texts, with `BLAST failed to write output` on
@@ -819,11 +825,28 @@ BLAST+.
    LOSAT's (`[Error in x_Finalize()] Exception: ` reads
    `[Error while ending a taxonomy database query] Exception: `, `Empty CBlastQueryVector` reads
    `Empty sequence list`, `Failed s_BlastXMLAddIteration Q(0/1` reads
-   `Cannot write a query to the XML report`), and the comparisons apply it to NCBI's freezes as
-   well. The texts of the other families (such as `CSeq_align::GetSeqRange(): Row is empty`) join
-   the table in the pull requests that follow within the same release; until then a test of
+   `Cannot write a query to the XML report`; since version 1.46 a message that starts with the
+   name of an NCBI C++ method names the data or the step instead:
+   `CSeq_align::GetSeqRange(): Row is empty` reads `Seq-align range: Row is empty`), and the
+   comparisons apply it to NCBI's freezes as well. Since version 1.46 the getters of NCBI's
+   serial objects also leave their names out, by one rule of `LOSAT/src/wording.rs`
+   (`serial_getter`) for every getter whose class spells the ASN.1 type (and, for a member, whose
+   method spells the member):
+   `CSeq_id::GetGeneral(): Invalid choice selection: NCBI-Seqloc::Seq-id.local` reads
+   `Invalid choice selection: NCBI-Seqloc::Seq-id.local (expected general)`, and
+   `CSeq_inst::GetLength(): Attempt to get unassigned member NCBI-Sequence::Seq-inst.length`
+   reads `Attempt to get unassigned member NCBI-Sequence::Seq-inst.length`. The texts of the
+   other families (such as the `CFastaReader: ` prefix) join the table in the pull requests that
+   follow within the same release; until then a test of
    `LOSAT/src/wording_tests.rs` (`frozen_messages_name_no_internals_of_ncbis_toolkit`) lists them
-   and fails on any other such name in a frozen standard error, log or archive message. The
+   and fails on any other such name in the frozen files it reads: a standard error or a log
+   (`*.err`, `*.stderr`, a name with `stderr`, `*.log`), the message strings of an archive or a
+   report (`*.out`, `*.asn`, `*.xml`), and a standard stream of NCBI's run that a test manifest
+   with a header row holds as hex (columns `*_hex`) or as text (columns `stdout` and `stderr`, and
+   `error` and `<program>_error` for NCBI's error message). It does not yet read the merged
+   streams (`*.merged`), the `*.exception` and `*.stdout` freezes, other text freezes and the
+   manifests without a header row; the pull request that maps the `CFastaReader: ` and
+   `CObjectOStream` texts extends it to them. The
    names that NCBI's ASN.1 specifications define (`Seq-align`, `Seq-inst.length`,
    `Blast4-request`) are words of the data formats and stay. Since version 1.25 the error
    category prefixes, the version
@@ -835,7 +858,8 @@ BLAST+.
    Release-notes sentence: Error messages refer to the LOSAT user manual and no longer show NCBI's
    C++ exception reports (source paths, class names), and the texts of `INTERNAL_NAMES` give the
    names of NCBI's C++ Toolkit in LOSAT's words (`Empty CBlastQueryVector` reads `Empty sequence
-   list`); the `BLAST ... error:` prefixes and exit statuses are unchanged.
+   list`, `CSeq_align::GetSeqRange(): Row is empty` reads `Seq-align range: Row is empty`); the
+   `BLAST ... error:` prefixes and exit statuses are unchanged.
 
 14. **LOSAT's name and version, and LOSAT's error prefixes** (version 1.25, 2026-11-21). The Owner,
    2026-11-21, on a LOSAT Web screenshot whose failed run kept an outfmt 0 output that starts

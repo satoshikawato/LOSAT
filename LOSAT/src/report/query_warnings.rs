@@ -1765,8 +1765,59 @@ pub fn query_messages(
     identity_cbs_reset: bool,
     empty_database: bool,
 ) -> Vec<String> {
+    letter_messages(
+        seq,
+        QueryRead::Protein,
+        valid,
+        identity_cbs_reset,
+        empty_database,
+    )
+}
+
+/// How a query's set-up reads its letters (`messages_of`): as a protein, whose O characters it
+/// reads as X with a warning (`replaced_o_message`), or as the nucleotides of a translated query
+/// (BLASTX, TBLASTX, RPSTBLASTN), which it reads without warnings.
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:548-552 and 606-623
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum QueryRead {
+    Protein,
+    Translated,
+}
+
+/// The messages of a query (`query_messages`), whose ids may repeat an earlier record's
+/// (`repeat`: `query_batch::QueryScopes::repeat` of it): if its set-up read passes its earlier
+/// record's end (`query_batch::RepeatQuery::message`, whose letters NCBI never reads: no O
+/// warning), that failure's message replaces the others of its letters; a query read within its
+/// earlier record's letters (`seq`: those letters) has the messages of any other. Every program's
+/// writer of the messages of a query that can repeat another's makes them here.
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:615-640
+pub(crate) fn messages_of(
+    seq: &[u8],
+    read: QueryRead,
+    repeat: Option<crate::blastinput::query_batch::RepeatQuery>,
+    valid: bool,
+    identity_cbs_reset: bool,
+    empty_database: bool,
+) -> Vec<String> {
+    match repeat.and_then(crate::blastinput::query_batch::RepeatQuery::message) {
+        None => letter_messages(seq, read, valid, identity_cbs_reset, empty_database),
+        Some(past_first) => past_first_messages(past_first, identity_cbs_reset, empty_database),
+    }
+}
+
+/// `messages_of` a query whose letters its set-up reads (`read`).
+#[inline(always)]
+fn letter_messages(
+    seq: &[u8],
+    read: QueryRead,
+    valid: bool,
+    identity_cbs_reset: bool,
+    empty_database: bool,
+) -> Vec<String> {
     let mut messages = Vec::new();
-    messages.extend(replaced_o_message(seq));
+    if read == QueryRead::Protein {
+        messages.extend(replaced_o_message(seq));
+    }
     if identity_cbs_reset {
         messages.push(IDENTITY_CBS_RESET_MESSAGE.to_string());
     }
@@ -1781,23 +1832,15 @@ pub fn query_messages(
     messages
 }
 
-/// `query_messages` for a query whose ids repeat an earlier record's (`repeat`): if its set-up
-/// read passes its earlier record's end (`query_batch::RepeatQuery::message`, whose letters NCBI
-/// never reads: no O warning), that failure's message replaces the others of its letters; a query
-/// read within its earlier record's letters (`seq`: those letters) has the messages of any other.
-// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:615-640
+/// `messages_of` a query whose set-up read passes its earlier record's end (`past_first`: the
+/// message of that failure).
 #[cold]
 #[inline(never)]
-pub(crate) fn query_messages_repeat(
-    seq: &[u8],
-    repeat: crate::blastinput::query_batch::RepeatQuery,
-    valid: bool,
+fn past_first_messages(
+    past_first: String,
     identity_cbs_reset: bool,
     empty_database: bool,
 ) -> Vec<String> {
-    let Some(past_first) = repeat.message() else {
-        return query_messages(seq, valid, identity_cbs_reset, empty_database);
-    };
     let mut messages = Vec::new();
     if identity_cbs_reset {
         messages.push(IDENTITY_CBS_RESET_MESSAGE.to_string());

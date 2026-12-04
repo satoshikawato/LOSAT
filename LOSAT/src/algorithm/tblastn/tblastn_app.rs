@@ -2111,8 +2111,8 @@ fn query_warning_text(
 /// (`batches.warnings`), then, where the first format writes them (`result_warnings`), its own
 /// (`query_warning_text`), else, where a later format writes them (`later`), its own kept by query
 /// for that format (the second list, `later_lines`, one line per query). A query whose ids repeat
-/// an earlier record's has the messages of its read (`query_messages_repeat`) in place of those
-/// of its letters.
+/// an earlier record's has the messages of its read (`query_warnings::messages_of`) in place of
+/// those of its letters.
 fn own_query_warnings(
     queries: &[FastaRecord],
     query_validity: &[bool],
@@ -2157,8 +2157,8 @@ fn own_query_warnings(
         })
         .collect();
     // A query whose ids repeat an earlier record's has the messages of its read
-    // (`query_messages_repeat`): its warning replaces the one made above. Every query has one line
-    // of `later_lines`.
+    // (`query_warnings::messages_of`): its warning replaces the one made above. Every query has one
+    // line of `later_lines`.
     if result_warnings || later {
         let call_queries = query_warning_lines.len();
         crate::blastinput::query_batch::fix_run_repeats(
@@ -2166,9 +2166,10 @@ fn own_query_warnings(
             call_queries,
             |index, repeat| {
                 let query = &queries[index];
-                let messages = crate::report::query_warnings::query_messages_repeat(
+                let messages = crate::report::query_warnings::messages_of(
                     query.seq(),
-                    repeat,
+                    crate::report::query_warnings::QueryRead::Protein,
+                    Some(repeat),
                     query_validity[index],
                     index < identity_warned,
                     filtered_empty && !query_batch_skipped[index],

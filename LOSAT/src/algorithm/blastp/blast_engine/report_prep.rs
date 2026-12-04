@@ -360,9 +360,9 @@ fn warning_flags(prep: &ReportPrep<'_, '_>) -> (bool, bool, bool) {
 }
 
 /// In `query_warning_lines`, the warnings of the call's queries whose ids repeat an earlier
-/// record's (`query_messages_repeat`): each replaces the one made with the query's own messages.
-/// Every query has one line of `later_lines`. rpsblast over several volumes writes none of its
-/// messages.
+/// record's (`query_warnings::messages_of`): each replaces the one made with the query's own
+/// messages. Every query has one line of `later_lines`. rpsblast over several volumes writes none
+/// of its messages.
 #[cold]
 #[inline(never)]
 fn fix_repeat_warnings(
@@ -389,9 +389,10 @@ fn fix_repeat_warnings(
             call_queries,
             |q_idx, repeat| {
                 let record = &query_records[q_idx];
-                let messages = crate::report::query_warnings::query_messages_repeat(
+                let messages = crate::report::query_warnings::messages_of(
                     searched_letters(reports.psi_round, record.seq()),
-                    repeat,
+                    crate::report::query_warnings::QueryRead::Protein,
+                    Some(repeat),
                     query_valid[q_idx],
                     reports.x_queries_before + q_idx < reports.identity_warned,
                     filtered_empty && !query_batch_skipped[q_idx],

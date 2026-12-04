@@ -45,7 +45,7 @@ use crate::report::blast_xml::{
     XmlQuery, XmlRun, XmlStats, REFERENCE_GAPPED_BLAST,
 };
 use crate::report::blast_xml2::{Xml2Run, Xml2Target};
-use crate::report::query_warnings::{query_messages, query_messages_repeat, QueryWarnings};
+use crate::report::query_warnings::{messages_of, query_messages, QueryRead, QueryWarnings};
 use crate::report::serial::seqalign::{
     read_num_ident, reported_std_seg_rows_range, row_range_exception, seqalign_evalue_read,
 };
@@ -290,11 +290,12 @@ pub(super) fn prepare(
         })
         .collect::<Result<Vec<_>>>()?;
     // A query whose ids repeat an earlier record's has the messages of that record's Bioseq
-    // (`query_messages_repeat`), set after the others.
+    // (`query_warnings::messages_of`), set after the others.
     for (q_idx, repeat) in crate::blastinput::query_batch::call_repeats(scopes, reports) {
-        let messages = query_messages_repeat(
+        let messages = messages_of(
             query_records[q_idx].seq(),
-            repeat,
+            QueryRead::Protein,
+            Some(repeat),
             query_validity[q_idx],
             q_idx < values.identity_warned,
             values.filtered_empty && !query_batch_skipped[q_idx],

@@ -926,15 +926,12 @@ fn write_pairwise(
                 effective_search_space: stat.map_or(0, |p| p.search_space),
             });
             // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1450-1452
-            let mut query_warnings = if repeats.is_empty()
-                && !batch.search_skipped
-                && !options.filtered_empty
-                && !query.sequence.is_empty()
-            {
-                Vec::new()
-            } else {
-                query_warning_cold(options, query, batch.search_skipped, repeats.get(absolute))
-            };
+            let mut query_warnings =
+                if query_may_warn(options, query, batch.search_skipped, !repeats.is_empty()) {
+                    query_warning_cold(options, query, batch.search_skipped, repeats.get(absolute))
+                } else {
+                    Vec::new()
+                };
             query_warnings.extend_from_slice(shown.query_fetches(batch.query_ordinal + qidx));
             warnings.push(crate::report::diag_log::Posts::of_lines(query_warnings));
             reads.push(shown.query_reads(batch.query_ordinal + qidx).clone());
@@ -1757,7 +1754,7 @@ pub(super) fn query_warning_cold(
     }
     let empty_database = options.filtered_empty && !search_skipped;
     let past_first = past_first.and_then(crate::blastinput::query_batch::RepeatQuery::message);
-    if !query.sequence.is_empty() && !search_skipped && !empty_database && past_first.is_none() {
+    if !query_may_warn(options, query, search_skipped, past_first.is_some()) {
         return Vec::new();
     }
     // The id and the title, cut as every program's query warning (`RecordNames::warning_query_id`).
@@ -1780,6 +1777,22 @@ pub(super) fn query_warning_cold(
     }
     bytes.push(b'\n');
     bytes
+}
+
+/// Whether a query can have a warning (`query_warning_cold`): a batch NCBI did not search, a list
+/// that left the database empty, a record without letters, or a read past an earlier record's end
+/// (`repeat`). The writers test it before they call `query_warning_cold`, with `repeat` true when
+/// the call has any query that repeats an earlier record's ids (`RepeatSlice::is_empty`), so a
+/// run without these tests no query further; `query_warning_cold` tests it with the query's own
+/// read. A condition of a new warning goes here, so that every writer meets it.
+#[inline(always)]
+pub(super) fn query_may_warn(
+    options: &ResolvedOptions,
+    query: &FastaRecord,
+    search_skipped: bool,
+    repeat: bool,
+) -> bool {
+    repeat || search_skipped || options.filtered_empty || query.sequence.is_empty()
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:123-135

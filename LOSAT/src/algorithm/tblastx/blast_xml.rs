@@ -98,13 +98,15 @@ pub(super) fn setup_messages(
     query: &FastaRecord,
     repeat: Option<crate::blastinput::query_batch::RepeatQuery>,
 ) -> Vec<String> {
-    match repeat.and_then(crate::blastinput::query_batch::RepeatQuery::message) {
-        Some(past_first) => vec![past_first],
-        None if query.seq().is_empty() => {
-            vec![crate::algorithm::blastn::blast_engine::NO_DATA_MESSAGE.to_string()]
-        }
-        None => Vec::new(),
-    }
+    use crate::report::query_warnings::{messages_of, QueryRead};
+    messages_of(
+        query.seq(),
+        QueryRead::Translated,
+        repeat,
+        true,
+        false,
+        false,
+    )
 }
 
 /// The `Statistics` of a query: the first valid context's length adjustment, effective search

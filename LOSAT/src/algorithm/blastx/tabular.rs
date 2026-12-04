@@ -26,7 +26,9 @@ use super::empty_rows::{
     AlignQueryIds, MappedRows, SubjectLoc, TabularEmptyRow,
 };
 use super::input::FastaRecord;
-use super::report::{alignment, has_seqalign, query_endpoints, query_warning_cold, ShownSubjects};
+use super::report::{
+    alignment, has_seqalign, query_endpoints, query_may_warn, query_warning_cold, ShownSubjects,
+};
 use super::runtime::BatchResults;
 use crate::algorithm::common::tabular::FailedValues;
 use crate::cli::NativeError;
@@ -452,11 +454,7 @@ pub(super) fn write_blastx_tabular(
         for (qidx, lists) in batch.queries.iter().enumerate() {
             let query = &queries[batch.query_ordinal + qidx];
             // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1450-1452
-            if !repeats.is_empty()
-                || batch.search_skipped
-                || options.filtered_empty
-                || query.sequence.is_empty()
-            {
+            if query_may_warn(options, query, batch.search_skipped, !repeats.is_empty()) {
                 let warning = query_warning_cold(
                     options,
                     query,
@@ -1158,11 +1156,7 @@ fn write_blastx_tax_report(
             let query = &queries[batch.query_ordinal + qidx];
             // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1450-1452
             // `cerr` is tied to `cout`: the report before the texts reaches the output first.
-            if !repeats.is_empty()
-                || batch.search_skipped
-                || options.filtered_empty
-                || query.sequence.is_empty()
-            {
+            if query_may_warn(options, query, batch.search_skipped, !repeats.is_empty()) {
                 let warning = query_warning_cold(
                     options,
                     query,

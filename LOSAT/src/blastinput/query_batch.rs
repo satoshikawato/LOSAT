@@ -2356,15 +2356,6 @@ impl QueryScopes {
         }
     }
 
-    #[cold]
-    #[inline(never)]
-    fn find_repeat(&self, query: usize) -> Option<RepeatQuery> {
-        self.repeats
-            .binary_search_by_key(&query, |&(searched, _)| searched)
-            .ok()
-            .map(|at| self.repeats[at].1)
-    }
-
     /// Whether the searched query `query` of the batches added repeats an earlier record's ids in
     /// a batch that NCBI searches (`RepeatQuery`; `scopes`: the run's scopes, `None` without
     /// `-parse_deflines`).
@@ -2374,7 +2365,7 @@ impl QueryScopes {
         if scopes.repeats.is_empty() {
             return None;
         }
-        scopes.find_repeat(query)
+        find_repeat(&scopes.repeats, query)
     }
 
     /// Whether a later batch's query can repeat the ids of an earlier batch's record that the
@@ -2386,7 +2377,7 @@ impl QueryScopes {
 
     /// The searched queries of `queries` (the run's numbers) that repeat earlier records' ids
     /// (`repeat`), ascending: empty in a run without them (`scopes`: `None` without
-    /// `-parse_deflines`).
+    /// `-parse_deflines`). The one cut of the store by queries (`call_repeats` too).
     pub(crate) fn repeats_in(
         scopes: Option<&Self>,
         queries: std::ops::Range<usize>,
@@ -2791,21 +2782,14 @@ fn query_messages_in_cold(
     identity_cbs_reset: bool,
     empty_database: bool,
 ) -> Vec<String> {
-    match QueryScopes::repeat(Some(scopes), query) {
-        None => crate::report::query_warnings::query_messages(
-            seq,
-            valid,
-            identity_cbs_reset,
-            empty_database,
-        ),
-        Some(repeat) => crate::report::query_warnings::query_messages_repeat(
-            seq,
-            repeat,
-            valid,
-            identity_cbs_reset,
-            empty_database,
-        ),
-    }
+    crate::report::query_warnings::messages_of(
+        seq,
+        crate::report::query_warnings::QueryRead::Protein,
+        QueryScopes::repeat(Some(scopes), query),
+        valid,
+        identity_cbs_reset,
+        empty_database,
+    )
 }
 
 /// `QueryScopes` of the searched queries from `first` (`QueryScopes::numbered_from`).
@@ -2907,17 +2891,20 @@ impl<'a> RepeatSlice<'a> {
         if self.repeats.is_empty() {
             return None;
         }
-        self.binary_search_repeat(self.first + query)
+        find_repeat(self.repeats, self.first + query)
     }
+}
 
-    #[cold]
-    #[inline(never)]
-    fn binary_search_repeat(self, query: usize) -> Option<RepeatQuery> {
-        self.repeats
-            .binary_search_by_key(&query, |&(searched, _)| searched)
-            .ok()
-            .map(|at| self.repeats[at].1)
-    }
+/// The `RepeatQuery` of the searched query `query` (the run's number) in `repeats`, the store of
+/// `QueryScopes` (ascending by query): the one search of it, of `QueryScopes::repeat` and
+/// `RepeatSlice::get`, which test first that the store holds any.
+#[cold]
+#[inline(never)]
+fn find_repeat(repeats: &[(usize, RepeatQuery)], query: usize) -> Option<RepeatQuery> {
+    repeats
+        .binary_search_by_key(&query, |&(searched, _)| searched)
+        .ok()
+        .map(|at| repeats[at].1)
 }
 
 /// Borrowed slice of repeated queries of `scopes` (`None` without `-parse_deflines`).
@@ -2953,13 +2940,8 @@ pub(crate) fn call_repeats<'s>(
     scopes: Option<QueryScopesFrom<'s>>,
     count: usize,
 ) -> impl Iterator<Item = (usize, RepeatQuery)> + 's {
-    let (repeats, first) = match scopes {
-        Some(QueryScopesFrom { scopes, first }) => (scopes.repeats.as_slice(), first),
-        None => (&[][..], 0),
-    };
-    let from = repeats.partition_point(|&(searched, _)| searched < first);
-    let to = repeats.partition_point(|&(searched, _)| searched < first + count);
-    repeats[from..to]
+    let first = scopes.map_or(0, |scopes| scopes.first);
+    QueryScopes::repeats_in(scopes.map(|scopes| scopes.scopes), first..first + count)
         .iter()
         .map(move |&(searched, repeat)| (searched - first, repeat))
 }

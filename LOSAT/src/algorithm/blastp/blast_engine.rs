@@ -13059,22 +13059,18 @@ fn unknown_matrix_message(
     records: &[FastaRecord],
     past_first: impl Fn(usize) -> Option<crate::blastinput::query_batch::RepeatQuery>,
 ) -> String {
+    use crate::report::query_warnings::{messages_of, QueryRead};
     crate::algorithm::common::unknown_matrix::unknown_matrix_message_of(
-        records
-            .iter()
-            .enumerate()
-            .map(|(query, record)| match past_first(query) {
-                None => {
-                    crate::report::query_warnings::query_messages(record.seq(), true, false, false)
-                }
-                Some(repeat) => crate::report::query_warnings::query_messages_repeat(
-                    record.seq(),
-                    repeat,
-                    true,
-                    false,
-                    false,
-                ),
-            }),
+        records.iter().enumerate().map(|(query, record)| {
+            messages_of(
+                record.seq(),
+                QueryRead::Protein,
+                past_first(query),
+                true,
+                false,
+                false,
+            )
+        }),
     )
 }
 

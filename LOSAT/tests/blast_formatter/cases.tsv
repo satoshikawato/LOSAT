@@ -2059,3 +2059,14 @@ refused_nest_mask_n2_0	-archive in/nest_mask_n2.asn
 refused_nest_mask_n2_5	-archive in/nest_mask_n2.asn -outfmt 5
 refused_nest_mask_n2_6	-archive in/nest_mask_n2.asn -outfmt 6
 refused_nest_mask_n2_11	-archive in/nest_mask_n2.asn -outfmt 11
+# Rows from kb12f_bn_subj_0 on (line RG-KB item 12f, 2026-12-04): NCBI BLAST+ 2.17.0 on ws (env_blast), every NCBI run under unshare -rn, in this directory: in/kb12f_bn_subj.asn by blastn -query in/kb12f_n.fna -subject in/kb12f_n.fna -parse_deflines -outfmt 11 -out in/kb12f_bn_subj.asn (default DUST), in/kb12f_bp_seg.asn by blastp -query in/kb12f_p.faa -subject in/kb12f_p.faa -parse_deflines -seg yes, in/kb12f_tx_subj.asn by tblastx -query in/kb12f_t.fna -subject in/kb12f_t.fna -parse_deflines (default SEG). Two queries, of which only the second has masks; the first query's hits include the subject of the second's id. NCBI's archive leaves out the masks of a query without any and hands the mask lists to the queries by their place, so the second query's masks come to the first query's block (and the second's block has none); its rows show no mask whose id is not their own, so NCBI writes these reports as without those masks. LOSAT refused them ("a query mask whose Seq-id matches the rows of an alignment otherwise than the query's Seq-align id does").
+kb12f_bn_subj_0	-archive in/kb12f_bn_subj.asn -outfmt 0
+kb12f_bn_subj_0h	-archive in/kb12f_bn_subj.asn -outfmt 0 -html
+kb12f_bn_subj_1	-archive in/kb12f_bn_subj.asn -outfmt 1
+kb12f_bn_subj_3	-archive in/kb12f_bn_subj.asn -outfmt 3
+kb12f_bp_seg_0	-archive in/kb12f_bp_seg.asn -outfmt 0
+kb12f_bp_seg_1	-archive in/kb12f_bp_seg.asn -outfmt 1
+kb12f_bp_seg_3	-archive in/kb12f_bp_seg.asn -outfmt 3
+kb12f_tx_subj_0	-archive in/kb12f_tx_subj.asn -outfmt 0
+kb12f_tx_subj_1	-archive in/kb12f_tx_subj.asn -outfmt 1
+kb12f_tx_subj_3	-archive in/kb12f_tx_subj.asn -outfmt 3

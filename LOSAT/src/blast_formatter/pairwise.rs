@@ -180,9 +180,11 @@ pub(super) struct PairwiseInputs<'a> {
     pub(super) masks: &'a [Vec<MaskRange<'a>>],
 }
 
-/// Checks during the plan pass whether any query mask Seq-id matches a Seq-align's rows
-/// differently from how the query's first Seq-align id does (`query_masks`), avoiding a separate
-/// pass over the query's alignments.
+/// Checks during the plan pass whether any query mask that the report shows, or that a Seq-align's
+/// query row shows, places otherwise than `query_masks` and the rows' pairs place it, avoiding a
+/// separate pass over the query's alignments. A mask whose Seq-id matches neither the query's first
+/// Seq-align id nor the alignment's query row is never shown, whatever subject row it matches: a
+/// row shows only the masks of its own Seq-id (`MaskIdCheck::visit`).
 struct MaskIdCheck<'a> {
     mask_ids: Vec<&'a ParsedSeqId>,
     last: Option<((&'a ParsedSeqId, &'a ParsedSeqId), usize)>,
@@ -208,6 +210,19 @@ impl<'a> MaskIdCheck<'a> {
         }
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1244-1251
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2485-2510
+    /// Notes the alignment of rows `row_ids` (query, subject) of the query whose first Seq-align
+    /// id is `first_query_id`, against subject `s_idx` whose first Seq-align id is `run_id`.
+    /// NCBI puts the query's masks in the query row's list, each through the first row whose
+    /// Seq-id matches its own (`x_FillLocList`), and the query row shows only those whose Seq-id
+    /// matches the row's. `query_masks` shows the masks whose Seq-id matches `first_query_id`
+    /// (kept), through the subject row where the pair's ids match (`RowPairs`). That is NCBI's
+    /// placement unless a mask's Seq-id matches the alignment's query row otherwise than
+    /// `first_query_id`, or a kept mask's matches the subject row otherwise than
+    /// `first_query_id` matches `run_id`: a mismatch. A mask that neither id matches is shown on
+    /// no row, whichever subject row it matches (a two-query search of which only the second is
+    /// masked: its masks come to the first query's block, line RG-KB item 12f).
     #[inline]
     fn visit(
         &mut self,
@@ -227,7 +242,7 @@ impl<'a> MaskIdCheck<'a> {
         for &mask_id in &self.mask_ids {
             let kept = crate::seqid::relation::matches(mask_id, first_query_id);
             if crate::seqid::relation::matches(mask_id, row_ids.0) != kept
-                || crate::seqid::relation::matches(mask_id, row_ids.1) != (kept && pair_matches)
+                || (kept && crate::seqid::relation::matches(mask_id, row_ids.1) != pair_matches)
             {
                 self.mismatch = true;
                 return;
@@ -2511,9 +2526,10 @@ fn refuse_anchored_aborts(
 /// alignment whose Seq-id matches the mask's (`seqid::relation::matches`), which the reports ask
 /// of the query's Seq-align id (`PlannedQuery::row_pairs`, `query_anchored::Sequences::rows_match`):
 /// the masks of a subject whose Seq-id matches the query's go through its rows too (line RG-KB
-/// item 12d). A mask whose id relates to an alignment's rows otherwise than the query's id does
-/// (an id that matches one row's and not the other's where the query's id matches both, or a
-/// subject's and not the query's) is refused.
+/// item 12d). The query row shows only the masks whose Seq-id matches its own (`x_OutputSeq`): a
+/// mask whose id does not match the query's is shown nowhere, whatever subject row it matches
+/// (line RG-KB item 12f, `MaskIdCheck::visit`). Refused: a mask whose id matches the query rows of
+/// the query's alignments unevenly, or matches the query's id but not the same subject rows.
 fn query_masks(
     queries: &[QueryEntry<'_>],
     masks: &[Vec<MaskRange<'_>>],
@@ -2530,9 +2546,9 @@ fn query_masks(
         };
         if pq.mask_mismatch {
             return Err(refused(
-                "a query mask whose Seq-id matches the rows of an alignment otherwise \
-                 than the query's Seq-align id does, through whose rows NCBI BLAST+ \
-                 places it",
+                "a query mask whose Seq-id matches the query rows of a query's alignments \
+                 unevenly, or matches the query's Seq-align id but not the same subject rows \
+                 as that id",
             ));
         }
         for mask in list {

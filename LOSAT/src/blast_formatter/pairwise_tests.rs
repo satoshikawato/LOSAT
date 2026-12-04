@@ -367,3 +367,42 @@ fn described_by_query_refuses_display_id_naming_several_query_bioseqs() {
         "{message}"
     );
 }
+
+#[test]
+fn mask_check_refuses_only_masks_whose_rows_differ_from_the_query_ids() {
+    use crate::seqid::model::{ObjectId, TextseqId};
+    let local = |s: &[u8]| ParsedSeqId::Local(ObjectId::Str(s.to_vec()));
+    let genbank = |version: Option<i32>| {
+        ParsedSeqId::Genbank(TextseqId {
+            name: None,
+            accession: Some(b"AB000011".to_vec()),
+            release: None,
+            version,
+        })
+    };
+    fn mismatch(mask: &ParsedSeqId, rows: &[(&ParsedSeqId, &ParsedSeqId)]) -> bool {
+        let list = [MaskRange {
+            id: mask,
+            from: 200,
+            to: 280,
+            frame: 0,
+        }];
+        let mut check = MaskIdCheck::new(Some(&list), true);
+        for (s_idx, &(query, subject)) in rows.iter().enumerate() {
+            check.visit(rows[0].0, (query, subject), subject, s_idx);
+        }
+        check.mismatch
+    }
+    let (q1, q2) = (local(b"q1"), local(b"q2"));
+    // Query 2's masks on query 1's block (a two-query search of which only query 2 is masked,
+    // line RG-KB item 12f): no row shows them, whichever subject row is query 2's.
+    assert!(!mismatch(&q2, &[(&q1, &q1), (&q1, &q2)]));
+    // The query's own masks, also through its own subject row (line RG-KB item 12d).
+    assert!(!mismatch(&q1, &[(&q1, &q1), (&q1, &q2)]));
+    // Still refused: query rows of other Seq-ids that the mask matches unevenly, and a mask that
+    // matches the query's id but not the same subject rows (a version on one id only).
+    assert!(mismatch(&q2, &[(&q1, &q1), (&q2, &q1)]));
+    let (bare, v1, v2) = (genbank(None), genbank(Some(1)), genbank(Some(2)));
+    assert!(mismatch(&v2, &[(&bare, &v1)]));
+    assert!(!mismatch(&v1, &[(&bare, &v1)]));
+}

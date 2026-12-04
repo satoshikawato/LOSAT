@@ -26,8 +26,9 @@
 //! reads and BLASTNA letters (`X_BYTES`, idle bound `x_pool_idle_bytes`), BLASTP's database blocks
 //! of `X_MAPPED_FROM` bytes or more (`X_BYTES` too), the reads of one sequence of that size after
 //! the preliminary stage (`SeqDb::x_read_sequence_pooled`: the composition-based redo, the
-//! traceback and the reports' reads again, which the reports keep lent until they are done,
-//! BLASTP's `XShownEncoded`; `X_BYTES` too), TBLASTN's `-db` reads
+//! traceback and the reports' reads again; `X_BYTES` too; BLASTP's reports keep a subject's
+//! letters in an idle buffer that has touched their bytes already until they are done,
+//! `XPool::x_take_resident`, `XShownEncoded`), TBLASTN's `-db` reads
 //! and, while a `-db` stream is open, its large frames (`X_BYTES` too, `tblastn/x_db_stream.rs`),
 //! and the scratch of the ungapped hits' sort (`blastn` `X_SORT`, its own bound); a buffer that
 //! its thread keeps from one subject to the next (the ungapped hits) is mapped but not pooled,
@@ -152,10 +153,22 @@ impl<T: Copy> XPool<T> {
     /// buffer that holds `need` is lent, so that it is not moved before it is given back (its
     /// touched bytes are kept by its address).
     pub(crate) fn take(&self, need: usize) -> Option<Vec<T>> {
-        self.take_touched(need, usize::MAX).map(|mut v| {
+        self.take_touched(need, usize::MAX, false).map(|mut v| {
             v.clear();
             v
         })
+    }
+
+    /// No NCBI counterpart: an idle buffer that has touched `need` elements' bytes already (of
+    /// those, the one that touched the fewest), so that `need` elements in it add no resident
+    /// page; `None` where there is none, and below `X_MAPPED_FROM` bytes, where the pool lends
+    /// none (`x_filled`). It keeps the elements its last user left in it, as `x_filled`'s does;
+    /// it goes back with `give`.
+    pub(crate) fn x_take_resident(&self, need: usize) -> Option<Vec<T>> {
+        if need.saturating_mul(std::mem::size_of::<T>().max(1)) < X_MAPPED_FROM {
+            return None;
+        }
+        self.take_touched(need, usize::MAX, true)
     }
 
     /// `reserve` of an empty buffer for `len` elements, then the buffer filled to `len` elements:
@@ -166,7 +179,7 @@ impl<T: Copy> XPool<T> {
     pub(crate) fn x_filled(&self, len: usize, fill: T) -> Vec<T> {
         let mut v = Vec::new();
         if len.saturating_mul(std::mem::size_of::<T>().max(1)) >= X_MAPPED_FROM {
-            if let Some(pooled) = self.take_touched(len, usize::MAX) {
+            if let Some(pooled) = self.take_touched(len, usize::MAX, false) {
                 v = pooled;
                 v.truncate(len);
             }
@@ -213,7 +226,7 @@ impl<T: Copy> XPool<T> {
     /// touched pages, which the pool's idle bound no longer counts.
     pub(crate) fn x_take_near(&self, need: usize) -> Option<Vec<T>> {
         let bytes = need.saturating_mul(std::mem::size_of::<T>().max(1));
-        self.take_touched(need, bytes.saturating_mul(2))
+        self.take_touched(need, bytes.saturating_mul(2), false)
             .map(|mut v| {
                 v.clear();
                 v
@@ -221,8 +234,9 @@ impl<T: Copy> XPool<T> {
     }
 
     /// The idle buffer `take` lends among those that touched at most `most` bytes, with the
-    /// elements its last user left in it (`give`).
-    fn take_touched(&self, need: usize, most: usize) -> Option<Vec<T>> {
+    /// elements its last user left in it (`give`); with `resident` only one that touched `need`
+    /// elements' bytes already.
+    fn take_touched(&self, need: usize, most: usize, resident: bool) -> Option<Vec<T>> {
         if !X_MAPPED_ALLOCATOR {
             return None;
         }
@@ -239,6 +253,9 @@ impl<T: Copy> XPool<T> {
             .filter(|(_, (_, touched))| *touched >= bytes)
             .min_by_key(|(_, (_, touched))| *touched)
             .or_else(|| {
+                if resident {
+                    return None;
+                }
                 st.idle
                     .iter()
                     .enumerate()

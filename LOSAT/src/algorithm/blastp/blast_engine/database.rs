@@ -843,7 +843,8 @@ pub(super) struct ListedSubjects {
     /// The sequences as stored (O stays O), between two sentinel bytes, by rank: empty
     /// until the redo has run (it reads each match's subject from the database, `x_list`), and
     /// then what the reports read (`x_read_shown`): a subject whose residues no report reads holds
-    /// its length only (`aa_seq` empty). Each read keeps its buffer (`XShownEncoded`).
+    /// its length only (`aa_seq` empty). Each subject read is in its read's buffer, without a
+    /// copy (`XShownEncoded`).
     pub(super) encoded: XShownEncoded,
     /// The number of residues of each subject, by rank (`x_list`).
     x_lengths: Vec<u32>,

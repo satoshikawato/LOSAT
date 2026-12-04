@@ -1783,40 +1783,79 @@ fn listed_subjects_are_read_by_ordinal_and_renamed_to_ranks() {
         .unwrap();
 }
 
-// The residues that the reports keep (`XShownEncoded`) give a buffer of `X_MAPPED_FROM` bytes or
-// more back to `X_BYTES` when they are dropped, as the reads' buffers go back when done; a shorter
-// one is freed.
+// The residues that the reports keep (`XShownEncoded::x_lend`) take the idle buffers of the pool
+// that have touched their bytes already, the longest subjects first (in rank order the first long
+// subject would take the larger buffer and the longest none); a subject that no idle buffer holds
+// without new pages takes none (its read makes one of exactly its bytes); a short subject takes
+// none. When the reports are done, the pool's buffers go back to it, and only those.
 #[test]
-fn shown_residues_give_long_buffers_back_to_the_pool() {
-    use crate::utils::x_mapped::{x_pool_idle_bytes, X_BYTES, X_MAPPED_ALLOCATOR, X_MAPPED_FROM};
-    let len = X_MAPPED_FROM + 2;
-    let mut entered = false;
-    let mut short_entered = false;
-    // A parallel test may take the idle buffer between the drop and the look: try again.
-    for _ in 0..3 {
-        let long = X_BYTES.x_filled(len, NCBISTDAA_GAP);
-        let short = vec![NCBISTDAA_GAP; 40];
-        let addrs = (long.as_ptr() as usize, short.as_ptr() as usize);
-        drop(XShownEncoded(vec![
-            EncodedProtein {
-                aa_seq: long,
-                aa_len: len - 2,
-            },
-            EncodedProtein {
-                aa_seq: short,
-                aa_len: 38,
-            },
-        ]));
-        short_entered |= X_BYTES.contains_idle(addrs.1);
-        entered = X_BYTES.contains_idle(addrs.0);
-        if entered {
-            break;
+fn shown_residues_take_resident_buffers_longest_first() {
+    use crate::utils::x_mapped::{XPool, X_MAPPED_ALLOCATOR, X_MAPPED_FROM};
+    fn unbounded() -> usize {
+        usize::MAX
+    }
+    // A pool of this test's own, which no parallel test takes from.
+    static POOL: XPool<u8> = XPool::new(unbounded);
+    let mf = X_MAPPED_FROM;
+    // Idle buffers that touched 3 MiB + 2, 2 MiB + 2 and 1 MiB + 5 bytes.
+    let mut idle: Vec<Vec<u8>> = [3 * mf + 2, 2 * mf + 2, mf + 5]
+        .iter()
+        .map(|&len| POOL.x_filled(len, 7))
+        .collect();
+    let addrs: Vec<usize> = idle.iter().map(|v| v.as_ptr() as usize).collect();
+    for v in &mut idle {
+        POOL.give(v);
+    }
+    // By rank: 1 MiB + 10 residues (1 MiB + 12 bytes: more than the third buffer touched), 40,
+    // 2 MiB, 3 MiB, and 5 MiB not read.
+    let lengths = [mf + 10, 40, 2 * mf, 3 * mf, 5 * mf];
+    let subjects = lengths
+        .iter()
+        .map(|&aa_len| EncodedProtein {
+            aa_seq: Vec::new(),
+            aa_len,
+        })
+        .collect();
+    let shown = XShownEncoded::x_lend(&POOL, subjects, &[0, 1, 2, 3]);
+    let held: Vec<usize> = shown.iter().map(|s| s.aa_seq.as_ptr() as usize).collect();
+    if X_MAPPED_ALLOCATOR {
+        assert_eq!(shown.lent, vec![3, 2], "the longest subjects first");
+        assert_eq!((held[3], held[2]), (addrs[0], addrs[1]));
+        for rank in [0, 1, 4] {
+            assert_eq!(
+                shown[rank].aa_seq.capacity(),
+                0,
+                "rank {rank}: no pool buffer"
+            );
+        }
+        assert!(
+            POOL.contains_idle(addrs[2]),
+            "a buffer that touched too few bytes stays"
+        );
+    } else {
+        assert!(shown.lent.is_empty());
+    }
+    drop(shown);
+    if X_MAPPED_ALLOCATOR {
+        for addr in &addrs {
+            assert!(POOL.contains_idle(*addr), "the lent buffers go back");
         }
     }
-    assert!(!short_entered, "a short buffer stays out of the pool");
-    if X_MAPPED_ALLOCATOR && x_pool_idle_bytes() >= len {
-        assert!(entered, "a long buffer of the reports goes back to X_BYTES");
-    }
+    // A buffer that the pool did not lend is freed, not pooled, however long.
+    let exact = Vec::with_capacity(2 * mf + 2);
+    let exact_addr = exact.as_ptr() as usize;
+    let mut shown = XShownEncoded::x_lend(
+        &POOL,
+        vec![EncodedProtein {
+            aa_seq: Vec::new(),
+            aa_len: 2 * mf,
+        }],
+        &[],
+    );
+    shown.subjects[0].aa_seq = exact;
+    drop(shown);
+    assert!(!POOL.contains_idle(exact_addr));
+    POOL.x_clear_idle();
 }
 
 // EXPERIMENT (LOSAT_X_BPLISTEDLEAN): the lean titles are the records' titles, rank by rank,

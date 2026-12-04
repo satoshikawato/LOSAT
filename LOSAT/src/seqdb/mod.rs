@@ -4202,6 +4202,26 @@ impl SeqDb {
         self.x_read_sequence_mapped(ordinal).map(XPooledBlock::new)
     }
 
+    /// No NCBI counterpart (only where the bytes are kept): [`SeqDb::read_sequence`] into
+    /// `buffer` (taken, with the bytes its last user left in it, which the read writes over;
+    /// `Volume::x_read_block_into`), which must hold the sequence's file range: the caller picks
+    /// where the bytes are kept (BLASTP's reports, `ListedSubjects::x_read_shown`). The reads,
+    /// checks and errors of `read_sequence`.
+    pub(crate) fn x_read_sequence_into(
+        &self,
+        ordinal: u32,
+        buffer: &mut Vec<u8>,
+    ) -> Result<SequenceBlock, SeqDbError> {
+        let at = self.find_volume(ordinal)?;
+        self.volumes[at.volume].x_read_block_into(
+            at.vol_oid,
+            at.vol_oid + 1,
+            ordinal,
+            self.location_oid(&at),
+            buffer,
+        )
+    }
+
     /// The number of residues of protein `ordinal`, read from the index
     /// alone (`read_sequence(ordinal)`'s `protein(0).len()`).
     pub fn protein_length(&self, ordinal: u32) -> Result<u32, SeqDbError> {

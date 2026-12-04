@@ -3346,7 +3346,8 @@ impl ListedTitles<'_> {
                     return Err(shared::parsed_refusal(
                         self.oids.oid(self.listed.ordinals[rank]),
                         &format!(
-                            "{reason}, and is in psiblast's traceback hit list, whose batch's prefetch fails at it after it may have loaded that sequence (NCBI BLAST+ 2.17.0 prefetches the list also beyond -max_target_seqs, where no report shows it)"
+                            "{reason}, and is in {}'s traceback hit list, whose batch's prefetch fails at it after it may have loaded that sequence (NCBI BLAST+ 2.17.0 prefetches the list also beyond -max_target_seqs, where no report shows it)",
+                            self.program
                         ),
                         self.program,
                     ));
@@ -3392,7 +3393,8 @@ impl ListedTitles<'_> {
                     return Err(shared::parsed_refusal(
                         self.oids.oid(self.listed.ordinals[rank]),
                         &format!(
-                            "{reason}, and is in psiblast's traceback hit list, which NCBI BLAST+ 2.17.0 prefetches (also beyond -max_target_seqs, where no report shows it)"
+                            "{reason}, and is in {}'s traceback hit list, which NCBI BLAST+ 2.17.0 prefetches (also beyond -max_target_seqs, where no report shows it)",
+                            self.program
                         ),
                         self.program,
                     ))

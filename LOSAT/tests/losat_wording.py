@@ -142,7 +142,7 @@ def _tag(text: bytes, i: int) -> tuple[int, bytes] | None:
         return None
     k += 1
     f = k
-    while f < len(text) and (text[f : f + 1].isalnum() and text[f] < 128 or text[f : f + 1] in (b"_", b":", b"~")):
+    while f < len(text) and (text[f : f + 1].isalnum() and text[f] < 128 or text[f : f + 1] in (b"_", b":", b"~", b"{", b"}")):
         f += 1
     if f > k:
         if text[k:f].endswith(b"::operator") and text.startswith(b"()", f):
@@ -277,6 +277,39 @@ def _quoted_piece(text: bytes, i: int) -> int | None:
     return end if int(m.group(1), 16) in text[m.end():end] else None
 
 
+# NCBI's serial getters (`wording::serial_getter`, rule S): `C<Type>::Get<Variant>(): ` before the choice's or
+# the member's sentence, the class spelling the ASN.1 type (and, for a member, the method spelling the member).
+_SERIAL_GETTER = re.compile(rb"C([A-Za-z0-9_]*)::Get([A-Z][A-Za-z0-9_]*)\(\): (?:Invalid choice selection: ([A-Za-z0-9-]+)::"
+                            rb"([A-Za-z0-9-]*)\.(not set|[a-z0-9-]*)|Attempt to get unassigned member ([A-Za-z0-9-]+)::"
+                            rb"([A-Za-z0-9-]*)\.([a-z0-9-]+))")
+_LOSAT_CHOICE = re.compile(rb"Invalid choice selection: ([A-Za-z0-9-]+)::([A-Za-z0-9-]*)\.(not set|[a-z0-9-]*) "
+                           rb"\(expected ([A-Za-z0-9-]+)\)")
+_LOSAT_UNASSIGNED = re.compile(rb"(?<!\(\): )Attempt to get unassigned member ([A-Za-z0-9-]+)::([A-Za-z0-9-]*)\.([a-z0-9-]+)")
+
+
+def _cxx(name: bytes, upper: bool) -> bytes:
+    """NCBI's C++ spelling of an ASN.1 name: `_` for `-`, the first letter in capitals for a method."""
+    name = name.replace(b"-", b"_")
+    return name[:1].upper() + name[1:] if upper else name
+
+
+def _serial_getter(text: bytes, i: int) -> tuple[int, bytes] | None:
+    """The end of the message of an NCBI serial getter at `i` and LOSAT's words for it
+    (`wording::serial_getter`), or None."""
+    m = _SERIAL_GETTER.match(text, i)
+    if m is None:
+        return None
+    if m.group(3) is not None:
+        if not m.group(3) or m.group(1) != _cxx(m.group(4), False):
+            return None
+        getter = m.group(2)
+        variant = getter[:1].lower() + getter[1:].replace(b"_", b"-")
+        return m.end(), text[m.start(3) - len(b"Invalid choice selection: ") : m.end()] + b" (expected " + variant + b")"
+    if m.group(1) != _cxx(m.group(7), False) or m.group(2) != _cxx(m.group(8), True):
+        return None
+    return m.start(6) - len(b"Attempt to get unassigned member "), b""
+
+
 def _internal_name_starts(text: bytes) -> dict[int, tuple[bytes, bytes]]:
     """Each position of `text` where an NCBI text of `INTERNAL_NAMES` starts, with the first such entry
     of the table (`wording::internal_name`)."""
@@ -310,6 +343,11 @@ def losat_bytes(text: bytes) -> bytes:
         if name is not None:
             out += name[1]
             i += len(name[0])
+            continue
+        getter = _serial_getter(text, i) if text.startswith(b"C", i) else None
+        if getter is not None:
+            out += getter[1]
+            i = getter[0]
             continue
         if text.startswith(NCBI_VERSION, i) and out.endswith(bytes([_BER_VISIBLE_STRING, len(NCBI_VERSION)])):
             out[-1] = len(LOSAT_VERSION)
@@ -656,6 +694,10 @@ def ncbi_hash_form(losat: bytes, positions: bool = True) -> bytes:
     # LOSAT's words for NCBI's internal names first: the positions below are read in NCBI's words.
     for ncbi, ours in INTERNAL_NAMES:
         out = out.replace(ours, ncbi)
+    out = _LOSAT_UNASSIGNED.sub(lambda m: b"C" + _cxx(m.group(2), False) + b"::Get" + _cxx(m.group(3), True) + b"(): "
+                                + m.group(0), out)
+    out = _LOSAT_CHOICE.sub(lambda m: b"C" + _cxx(m.group(2), False) + b"::Get" + _cxx(m.group(4), True)
+                            + b"(): Invalid choice selection: " + m.group(1) + b"::" + m.group(2) + b"." + m.group(3), out)
     out = out.replace(_RPSBPROC_TITLE + b" " + REPORT_VERSION, _NCBI_RPSBPROC_BANNER)
     out = _XMLHELP_LOSAT.sub(lambda m: m.group(1) + _ncbi_xmlhelp_version(m.group(2)) + m.group(3), out)
     if positions:
@@ -671,6 +713,9 @@ def ncbi_hash_form(losat: bytes, positions: bool = True) -> bytes:
 def names_ncbi(output: bytes) -> bytes | None:
     """The first of NCBI's words that LOSAT no longer writes (its version, a `BLAST ... error:` prefix,
     the BLAST+ user-manual footer, an NCBI text of `INTERNAL_NAMES`) found in LOSAT's `output`, or None."""
+    getter = next((m for m in _SERIAL_GETTER.finditer(output) if _serial_getter(output, m.start())), None)
+    if getter is not None:
+        return getter.group(0)
     for needle in (NCBI_VERSION, NCBI_USER_MANUAL_FOOTER, *(ncbi for ncbi, _ in ERROR_PREFIXES),
                    *(ncbi for ncbi, _ in INTERNAL_NAMES)):
         at = output.find(needle)
@@ -691,6 +736,10 @@ def unescape_sample(field: str) -> str:
     return re.sub(r"\\x([0-9a-fA-F]{2})", lambda m: chr(int(m.group(1), 16)), field)
 
 
+# An exception's `(<class>::<code>) ` tag, which `ncbi_hash_form` cannot read back.
+_EXCEPTION_TAG = re.compile(rb"\(\w+::[\w ]+\)")
+
+
 def check_samples() -> int:
     count = 0
     for line in SAMPLES.read_text(encoding="utf-8").splitlines():
@@ -700,7 +749,8 @@ def check_samples() -> int:
         if losat_text(ncbi) != losat or losat_text(losat) != losat:
             raise RuntimeError(f"{SAMPLES}: {ncbi!r} maps to {losat_text(ncbi)!r}, not {losat!r}")
         # Without an exception report, LOSAT's text reads back as NCBI's (`ncbi_hash_form`).
-        plain = not any(needle in ncbi.encode() for needle in (_HEADER, _NCBI_POSITION, b"::"))
+        plain = not any(needle in ncbi.encode() for needle in (_HEADER, _NCBI_POSITION)) and not _EXCEPTION_TAG.search(
+            ncbi.encode())
         if plain and ncbi_hash_form(losat.encode()) != ncbi.encode():
             raise RuntimeError(f"{SAMPLES}: {losat!r} reads back as {ncbi_hash_form(losat.encode())!r}, not {ncbi!r}")
         count += 1

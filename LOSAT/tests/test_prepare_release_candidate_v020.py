@@ -47,9 +47,10 @@ def raw_contract() -> dict:
 
 
 def unfilled_contract() -> dict:
-    """The repository contract with every lineage field empty, as on dev before a cut. On the
-    release branch the repository contract is filled (plan section 7, step 5), so a test of the
-    unfilled state empties it here instead of reading it as it is."""
+    """The repository contract with every lineage field empty, as on dev before a cut. In the
+    release documents merged into `main`, and on dev after the `main` -> `dev` sync, the repository
+    contract is filled (plan section 7, steps 5 and 6), so a test of the unfilled state empties it here
+    instead of reading it as it is."""
     contract = raw_contract()
     lineage = contract["certification_lineage"]
     lineage["candidate_sha"] = ""
@@ -236,7 +237,7 @@ class ContractTests(unittest.TestCase):
         self.assertTrue(all(v == "" for v in toolchain["output_affecting_environment"].values()))
 
     def test_lineage_shape_is_fixed_in_the_repository(self) -> None:
-        # Unfilled on dev; filled on release/0.2 from the cut on (plan section 7, step 5).
+        # Unfilled on dev before a cut; filled on main from step 5 and on dev after the sync (plan 7).
         lineage = release.load_contract(REPO_ROOT)["certification_lineage"]
         self.assertEqual(sorted(lineage["runs"]), ["B", "C", "F", "G", "H", "I"])
         self.assertEqual(lineage["runs"]["G"]["required_consecutive_green"], 3)

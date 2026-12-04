@@ -40,66 +40,72 @@ pub(crate) struct XPrelimHsp {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:780-794
-/// 0-based position of a preliminary PHI-BLAST HSP in its subject's `PhiSearch::prelim` list.
+// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_hits.h:126-148
+/// What a preliminary PHI-BLAST HSP keeps of NCBI's `BlastHSP` for the traceback besides its
+/// extent, score, pattern starts (`gapped_query_start` / `gapped_subject_start`) and e-value: the
+/// query occurrence (`pat_info->index`), the subject hit's length (`pat_info->length`) and the
+/// size of its linked set of `-sum_stats true` (`num`). With them the traceback
+/// (`s_PHITracebackFromHSPList`) aligns the kept HSPs as they are, without searching the
+/// subject again.
 ///
-/// Carried on `XPrelimHsp` without growing `XPrelimHsp` (64 B) by storing `index + 1` as a
-/// positive `i32` in `BlastpPreliminaryHsp::query_frame` (`0` remains the unset sentinel used by
-/// non-PHI protein HSPs).
+/// Carried on `XPrelimHsp` without growing it (64 B) in the three `Int4` fields that a PHI-BLAST
+/// preliminary list never reads: `query_frame` holds `occurrence + 1` (positive: `0` stays the
+/// unset value of every other protein HSP), `subject_frame` the hit length (>= 1) and
+/// `query_context` the set size (>= 1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct PhiPrelimOrdinal(usize);
+pub(crate) struct PhiPrelimTag {
+    pub(crate) occurrence: usize,
+    pub(crate) s_pattern_length: i32,
+    pub(crate) num: i32,
+}
 
-impl PhiPrelimOrdinal {
-    /// Wraps a 0-based index into a subject's preliminary PHI-BLAST HSP list (`Int4` range).
-    #[inline]
-    pub(crate) fn new(index: usize) -> Self {
-        assert!(
-            index < i32::MAX as usize,
-            "PHI preliminary HSP index {index} exceeds Int4 range"
-        );
-        Self(index)
-    }
-
-    /// Returns the 0-based index into the subject's preliminary PHI-BLAST HSP list.
-    #[inline]
-    pub(crate) fn index(self) -> usize {
-        self.0
-    }
-
-    /// The ordinal that [`XPrelimHsp::with_phi_ordinal`] attached to the preliminary HSP `hsp`, or
-    /// `None` when unset (`query_frame <= 0`).
+impl PhiPrelimTag {
+    /// The tag that [`XPrelimHsp::with_phi_tag`] attached to the preliminary HSP `hsp`, or `None`
+    /// when unset (`query_frame <= 0`).
     #[inline]
     pub(crate) fn of(hsp: &BlastpPreliminaryHsp) -> Option<Self> {
-        usize::try_from(hsp.query_frame)
-            .ok()
-            .and_then(|value| value.checked_sub(1))
-            .map(Self)
+        let occurrence = usize::try_from(hsp.query_frame).ok()?.checked_sub(1)?;
+        Some(Self {
+            occurrence,
+            s_pattern_length: hsp.subject_frame,
+            num: hsp.query_context,
+        })
     }
 }
 
 impl XPrelimHsp {
-    /// Attaches the HSP's position in its subject's `PhiSearch::prelim` list.
-    ///
-    /// Stored in `self.hsp.query_frame` as `ordinal.index() + 1` (positive `i32`) so
-    /// `XPrelimHsp` stays 64 bytes. Safe for PHI-BLAST because:
+    /// Attaches the PHI-BLAST values of `tag` (`occurrence + 1` in `query_frame`, the hit length
+    /// in `subject_frame`, the set size in `query_context`) so `XPrelimHsp` stays 64 bytes. Safe
+    /// for PHI-BLAST because:
     /// - `HitListHsp`, `BlastpHitList`, `PrelimCulling`, `PrelimBestHit`, `exclude_fetched`,
-    ///   `listed_ordinals`, `rename_to_ranks`, and `x_db_keep` never read `query_frame`.
-    /// - Preliminary endpoint purges (`preliminary_hits_share_*_endpoint`) and
-    ///   `query_split::merge_two_hsps` do not read `query_frame` (and never run for PHI-BLAST).
+    ///   `listed_ordinals`, `rename_to_ranks`, and `x_db_keep` read none of the three fields.
+    /// - Preliminary endpoint purges (`preliminary_hits_share_*_endpoint`), the split of a
+    ///   subject's hits by query (`blastp_query_index_from_preliminary_context`), and
+    ///   `move_to_query` / `query_split::merge_two_hsps` never run for PHI-BLAST.
     /// - `ResolvedBlastpArgs::phi` forces `NoCompositionBasedStats` and disables query splitting,
     ///   so PHI-BLAST lists never pass through `x_expand_hit_list`, `x_finish_compact_lists`,
     ///   `kappa`, `x_redo_par`, or ordinary `traceback`; `phi_traceback` consumes
-    ///   `compact_hit_lists` directly and builds final `BlastpHsp`s with `query_frame = 0`.
+    ///   `compact_hit_lists` directly and builds the final `BlastpHsp`s from the traced HSPs
+    ///   (`preliminary_of`), not from these fields.
+    /// - The merge of a long subject's parts (`merge_prelim_subject_chunks`), which compares
+    ///   `query_context` and `subject_frame`, runs before the tag is attached (`phi_prelim`).
     #[inline]
-    pub(crate) fn with_phi_ordinal(mut self, ordinal: PhiPrelimOrdinal) -> Self {
-        self.hsp.query_frame = (ordinal.0 + 1) as i32;
+    pub(crate) fn with_phi_tag(mut self, tag: PhiPrelimTag) -> Self {
+        self.hsp.query_frame = tag
+            .occurrence
+            .checked_add(1)
+            .and_then(|value| i32::try_from(value).ok())
+            .expect("a PHI query occurrence in Int4 range");
+        self.hsp.subject_frame = tag.s_pattern_length;
+        self.hsp.query_context = tag.num;
         self
     }
 
-    /// Returns the PHI preliminary ordinal previously attached by [`Self::with_phi_ordinal`],
-    /// or `None` when unset (`query_frame <= 0`).
+    /// The PHI-BLAST values attached by [`Self::with_phi_tag`], or `None` when unset
+    /// (`query_frame <= 0`).
     #[inline]
-    pub(crate) fn phi_ordinal(&self) -> Option<PhiPrelimOrdinal> {
-        PhiPrelimOrdinal::of(&self.hsp)
+    pub(crate) fn phi_tag(&self) -> Option<PhiPrelimTag> {
+        PhiPrelimTag::of(&self.hsp)
     }
 }
 

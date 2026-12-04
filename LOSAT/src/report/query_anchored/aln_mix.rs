@@ -65,6 +65,7 @@
 //! so far is left out (`CAlnMixMatches::Add` throws, `Mix::add`).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::num::NonZeroU32;
 use std::ops::ControlFlow;
 
 use super::{AddFlags, Denseg, Hsps, SeqKey};
@@ -132,6 +133,38 @@ type SeqIx = usize;
 type SegIx = usize;
 /// A `CAlnMixStarts` iterator as the key it points to; `None` is `end()`.
 type It = Option<u32>;
+
+/// A `SeqIx` or an index into `Mix::matches` as a match or a sequence keeps it: 32 bits, stored
+/// as the index plus one so that `Option<Ix>` takes 4 bytes as well. The merge holds a few per
+/// match (`MixMatch`, `MixSeq::match_list`), so their width is the merge's memory (with usize
+/// indices a match was 64 bytes and a place of a list 16).
+///
+/// 32 bits hold every index of a section: a match is one of its HSPs' segments
+/// (`super::Hsps::segments`, 20 bytes each) and takes 40 bytes of its own, a sequence 120, and a
+/// list holds a match at most twice, so 2^32 matches, sequences or places of a list would need
+/// over 100 GiB of the section's state first; NCBI's own indices of the mix's rows and Dense-segs
+/// are `int` (`m_DsIdx`, `m_SeqIdx`, `m_RowIdx`, alnseq.hpp:161-164, alnmatch.hpp:181). `narrow`
+/// stops loudly where one would not fit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Ix(NonZeroU32);
+
+impl Ix {
+    fn new(index: usize) -> Self {
+        Self(NonZeroU32::MIN.saturating_add(narrow(index)))
+    }
+
+    fn get(self) -> usize {
+        (self.0.get() - 1) as usize
+    }
+}
+
+/// `index` in 32 bits, below `u32::MAX` (the bound at `Ix`).
+fn narrow(index: usize) -> u32 {
+    u32::try_from(index)
+        .ok()
+        .filter(|&index| index < u32::MAX)
+        .expect("an index of a section's merge fits 32 bits (the bound at `Ix`)")
+}
 
 /// Why the merge stops.
 #[derive(Debug)]
@@ -227,16 +260,16 @@ struct MixSeq {
     row_idx: i32,
     /// `m_DsIdx`: the Dense-seg whose subject row this row is (`fQuerySeqMergeOnly`).
     ds_idx: u32,
-    extra_row: Option<SeqIx>,
+    extra_row: Option<Ix>,
     /// `m_AnotherRow`: the sequence's row of another Dense-seg row (`fPreserveRows`, `Mix::add`).
-    another_row: Option<SeqIx>,
-    ref_by: Option<SeqIx>,
+    another_row: Option<Ix>,
+    ref_by: Option<Ix>,
     /// `m_MatchList`: the matches of other refseqs that hold this sequence, in the order they
     /// were added; an erased match leaves `None` in its place, so that the place each match
     /// keeps (`MixMatch::slots`, NCBI's `m_MatchIter1` and `m_MatchIter2`) stays valid.
-    match_list: Vec<Option<usize>>,
+    match_list: Vec<Option<Ix>>,
     /// The matches of `match_list` that are not erased (`m_MatchList.empty()` is `live == 0`).
-    live: usize,
+    live: u32,
     /// `m_Starts`: the sequence's positions, each the start of a segment.
     starts: BTreeMap<u32, SegIx>,
     /// `m_Starts.current` (`Build`).
@@ -273,10 +306,10 @@ impl MixSeq {
 /// `CAlnMixMatch`: one segment of an input Dense-seg (`CAlnMixMatches::Add`).
 #[derive(Clone, Copy)]
 struct MixMatch {
-    seq1: SeqIx,
+    seq1: Ix,
     start1: u32,
     /// `m_AlnSeq2`, null for a segment of one row.
-    seq2: Option<SeqIx>,
+    seq2: Option<Ix>,
     start2: u32,
     len: u32,
     ds_idx: u32,
@@ -285,7 +318,7 @@ struct MixMatch {
     strands_differ: bool,
     /// The places of the match in the `match_list` of `seq1` and of `seq2` (`m_MatchIter1`,
     /// `m_MatchIter2`), set where a pass that it does not belong to adds it there.
-    slots: [usize; 2],
+    slots: [u32; 2],
 }
 
 /// `CAlnMixSegment`: `m_StartIts` keyed as `SSeqComp` orders it, by the row's
@@ -450,7 +483,7 @@ impl Mix {
         }
         while self.seqs[seq].row_idx != row {
             match self.seqs[seq].another_row {
-                Some(another) => seq = another,
+                Some(another) => seq = another.get(),
                 None => {
                     let mut another = MixSeq::new(key);
                     another.width = self.seqs[seq].width;
@@ -461,7 +494,7 @@ impl Mix {
                     self.seqs.push(another);
                     let another = self.seqs.len() - 1;
                     self.order.push(another);
-                    self.seqs[seq].another_row = Some(another);
+                    self.seqs[seq].another_row = Some(Ix::new(another));
                     return another;
                 }
             }
@@ -471,20 +504,21 @@ impl Mix {
 
     /// Adds match `index` to the `match_list` of `seq` (at the end of `m_MatchList`) and
     /// returns its place there.
-    fn push_match(&mut self, seq: SeqIx, index: usize) -> usize {
+    fn push_match(&mut self, seq: SeqIx, index: usize) -> u32 {
         let list = &mut self.seqs[seq];
-        list.match_list.push(Some(index));
+        let place = narrow(list.match_list.len());
+        list.match_list.push(Some(Ix::new(index)));
         list.live += 1;
-        list.match_list.len() - 1
+        place
     }
 
     /// `m_MatchList.erase` of the match at `slot` of `seq`'s list, where the list is not empty.
-    fn erase_match(&mut self, seq: SeqIx, slot: usize) {
+    fn erase_match(&mut self, seq: SeqIx, slot: u32) {
         let list = &mut self.seqs[seq];
         if list.live > 0
             && list
                 .match_list
-                .get_mut(slot)
+                .get_mut(slot as usize)
                 .is_some_and(|at| at.take().is_some())
         {
             list.live -= 1;
@@ -592,9 +626,9 @@ impl Mix {
                     self.seqs[ds_seq[0]].strand_score += signed(minus1);
                     self.seqs[ds_seq[1]].strand_score += signed(minus2);
                     self.matches.push(MixMatch {
-                        seq1: ds_seq[0],
+                        seq1: Ix::new(ds_seq[0]),
                         start1,
-                        seq2: Some(ds_seq[1]),
+                        seq2: Some(Ix::new(ds_seq[1])),
                         start2,
                         len,
                         ds_idx: self.ds_cnt,
@@ -604,7 +638,7 @@ impl Mix {
                     })
                 }
                 (Some(start1), None) => self.matches.push(MixMatch {
-                    seq1: ds_seq[0],
+                    seq1: Ix::new(ds_seq[0]),
                     start1,
                     seq2: None,
                     start2: 0,
@@ -615,7 +649,7 @@ impl Mix {
                     slots: [0; 2],
                 }),
                 (None, Some(start1)) => self.matches.push(MixMatch {
-                    seq1: ds_seq[1],
+                    seq1: Ix::new(ds_seq[1]),
                     start1,
                     seq2: None,
                     start2: 0,
@@ -911,10 +945,9 @@ impl Mix {
             };
             if at_end {
                 self.seqs[refseq].ref_by = None;
-                let connected =
-                    self.order.iter().copied().find(|&seq| {
-                        self.seqs[seq].live > 0 && self.seqs[seq].ref_by == Some(refseq)
-                    });
+                let connected = self.order.iter().copied().find(|&seq| {
+                    self.seqs[seq].live > 0 && self.seqs[seq].ref_by.map(Ix::get) == Some(refseq)
+                });
                 if let Some(seq) = connected {
                     if seq == refseq {
                         return Err(MixError::Internal(
@@ -952,19 +985,21 @@ impl Mix {
                 match_list_i += 1;
                 self.seqs[refseq].match_list[match_list_i - 1]
                     .ok_or(MixError::Internal("an erased place of a refseq's matches"))?
+                    .get()
             };
             let mut matched = self.matches[index];
-            if matched.seq1 != refseq {
-                if matched.seq2 != Some(refseq) {
+            let (seq1, seq2) = (matched.seq1.get(), matched.seq2.map(Ix::get));
+            if seq1 != refseq {
+                if seq2 != Some(refseq) {
                     // A candidate of its rows for their passes.
-                    let slot1 = self.push_match(matched.seq1, index);
-                    let slot2 = matched.seq2.map_or(0, |seq2| self.push_match(seq2, index));
+                    let slot1 = self.push_match(seq1, index);
+                    let slot2 = seq2.map_or(0, |seq2| self.push_match(seq2, index));
                     self.matches[index].slots = [slot1, slot2];
                     continue;
                 }
                 // `m_AlnSeq2` is the refseq: the match's rows swapped (and their places).
                 matched = MixMatch {
-                    seq1: refseq,
+                    seq1: Ix::new(refseq),
                     start1: matched.start2,
                     seq2: Some(matched.seq1),
                     start2: matched.start1,
@@ -974,7 +1009,7 @@ impl Mix {
             }
             if !first_refseq {
                 // `this match is used, erase from seq1 list`.
-                self.erase_match(matched.seq1, matched.slots[0]);
+                self.erase_match(matched.seq1.get(), matched.slots[0]);
             }
             if self.merge_match(matched, refseq, first_refseq)?.is_break() {
                 for seq in &mut self.seqs {
@@ -1028,7 +1063,7 @@ impl Mix {
         refseq: SeqIx,
         first_refseq: bool,
     ) -> Result<ControlFlow<()>, MixError> {
-        let mut seq1 = matched.seq1;
+        let mut seq1 = matched.seq1.get();
         if self.seqs[seq1].width == 3 {
             seq1 = self.set_seq_frame(seq1, matched.start1, matched.ds_idx);
         }
@@ -1037,7 +1072,7 @@ impl Mix {
                 if self.seqs[seq1].ds_idx == matched.ds_idx {
                     break;
                 }
-                match self.seqs[seq1].extra_row {
+                match self.seqs[seq1].extra_row.map(Ix::get) {
                     Some(row) => seq1 = row,
                     None => {
                         return Err(MixError::NcbiThrows(NcbiException::new(
@@ -1048,10 +1083,10 @@ impl Mix {
                 }
             }
         }
-        let mut seq2 = matched.seq2;
+        let mut seq2 = matched.seq2.map(Ix::get);
         let mut fits = true;
         if let Some(mut row) = seq2 {
-            self.seqs[row].ref_by = Some(refseq);
+            self.seqs[row].ref_by = Some(Ix::new(refseq));
             if !first_refseq {
                 // `this match is used erase from seq2 list`.
                 self.erase_match(row, matched.slots[1]);
@@ -1082,7 +1117,7 @@ impl Mix {
             return Ok(ControlFlow::Continue(()));
         };
         while !fits {
-            match self.seqs[row].extra_row {
+            match self.seqs[row].extra_row.map(Ix::get) {
                 None => {
                     let mut extra = MixSeq::new(self.seqs[row].key);
                     extra.width = self.seqs[row].width;
@@ -1093,7 +1128,7 @@ impl Mix {
                     self.seqs.push(extra);
                     let extra = self.seqs.len() - 1;
                     self.extra_rows.push(extra);
-                    self.seqs[row].extra_row = Some(extra);
+                    self.seqs[row].extra_row = Some(Ix::new(extra));
                     row = extra;
                     break;
                 }
@@ -1178,7 +1213,7 @@ impl Mix {
             return seq;
         }
         while self.seqs[seq].frame != frame {
-            match self.seqs[seq].extra_row {
+            match self.seqs[seq].extra_row.map(Ix::get) {
                 None => {
                     let mut new_seq = MixSeq::new(self.seqs[seq].key);
                     new_seq.positive_strand = self.seqs[seq].positive_strand;
@@ -1190,7 +1225,7 @@ impl Mix {
                     self.seqs.push(new_seq);
                     let new_seq = self.seqs.len() - 1;
                     self.extra_rows.push(new_seq);
-                    self.seqs[seq].extra_row = Some(new_seq);
+                    self.seqs[seq].extra_row = Some(Ix::new(new_seq));
                     return new_seq;
                 }
                 Some(extra) => seq = extra,
@@ -1209,7 +1244,7 @@ impl Mix {
                 self.rows.push(seq);
                 self.seqs[seq].row_idx = count;
                 count += 1;
-                while let Some(extra) = self.seqs[seq].extra_row {
+                while let Some(extra) = self.seqs[seq].extra_row.map(Ix::get) {
                     seq = extra;
                     self.seqs[seq].row_idx = count;
                     count += 1;
@@ -1573,3 +1608,7 @@ pub(crate) fn merge(hsps: &Hsps, group: &[usize]) -> Result<Option<Denseg>, MixE
     mix.fill_unaligned_regions()?;
     mix.create_denseg().map(Some)
 }
+
+#[cfg(test)]
+#[path = "aln_mix_tests.rs"]
+mod tests;

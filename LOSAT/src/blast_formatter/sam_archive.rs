@@ -21,7 +21,7 @@ use crate::report::archive::read::Stop;
 use crate::report::db_subject::{forced_accession, is_acc_ver};
 use crate::report::record::{QueryRecord, SubjectRecord};
 use crate::report::sam::{
-    SamAlign, SamDocument, SamId, SamLetters, SamRow, SamScores, SamSequence, SamSpec,
+    SamAlign, SamDocument, SamId, SamKey, SamLetters, SamRow, SamScores, SamSequence, SamSpec,
 };
 use crate::report::seqid::SeqId;
 use crate::report::serial::asn_types::view::V;
@@ -233,7 +233,7 @@ pub(super) fn print_object(
                 searched_length: i32::try_from(length).unwrap_or(i32::MAX),
                 offset: 0,
             }),
-            key: named as u64,
+            key: SamKey::Own(named as u64),
             index: named,
             length,
         };
@@ -255,7 +255,7 @@ pub(super) fn print_object(
                     offset: 0,
                     use_this_seqid: &[],
                 }),
-                key: slot as u64,
+                key: SamKey::Own(slot as u64),
                 index: slots.sources[slot],
                 length: slots.lengths[slot],
             })

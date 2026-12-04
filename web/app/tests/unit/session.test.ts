@@ -436,6 +436,50 @@ describe('why a session keeps its data in memory', () => {
     expect(detail('a string')).toBe('a string');
   });
 
+  it('never throws, for a reason that cannot be read (a revoked Proxy, a getter that throws)', () => {
+    const { proxy, revoke } = Proxy.revocable({}, {});
+    revoke();
+    const nameThrows = Object.defineProperty(new Error('x'), 'name', {
+      get: () => {
+        throw new Error('getter');
+      },
+    });
+    expect(detail(proxy)).toBe('an error without a message');
+    // A name that cannot be read gives "Error", and the message is kept (as failureText does).
+    expect(detail(nameThrows)).toBe('Error: x');
+  });
+
+  it('falls back to memory, and says why, for a reason that cannot be read (a revoked Proxy) at every step', async () => {
+    const { proxy, revoke } = Proxy.revocable({}, {});
+    revoke();
+    // The root cannot be opened: its reason is read without a throw (the class tests too), and is any other failure.
+    const unopened = await startDataSession({ token: 'own', locks: new FakeLocks(), opfs: opfs({ space: proxy }) });
+    expect(unopened.store.backend).toBe('memory');
+    expect(unopened.fallbackReason).toBe(UNOPENED_REASON);
+    expect(unopened.fallbackError).toBe('an error without a message');
+    // open() fails twice: the same.
+    const broken = await startDataSession({ token: 'own', locks: new FakeLocks(), opfs: opfs({ open: proxy }) });
+    expect(broken.fallbackReason).toBe(BROKEN_REASON);
+    expect(broken.fallbackError).toBe('an error without a message');
+    // Listing the sessions fails with it: the cleanup says so, and the session still opens.
+    const listed = await startDataSession({ token: 'own', locks: new FakeLocks(), opfs: opfs({ list: proxy }) });
+    expect(listed.store.backend).toBe('memory');
+    expect(await listed.cleanup).toEqual({ state: 'unavailable', reason: UNREADABLE_CLEANUP, error: 'an error without a message' });
+    // A lock request of the cleanup rejects with it: the cleanup is 'unavailable' (its promise does not reject).
+    class RefusingLocks extends FakeLocks {
+      override async request(name: string, options: { ifAvailable?: boolean }, callback: (lock: object | null) => Promise<void>) {
+        if (name === `${SESSION_LOCK_PREFIX}dead`) throw proxy;
+        return super.request(name, options, callback);
+      }
+    }
+    const locked = await startDataSession({
+      token: 'own',
+      locks: new RefusingLocks(),
+      opfs: { space: async () => new FakeSpace(['dead']), open: async () => new MemoryBlockStore() },
+    });
+    expect(await locked.cleanup).toEqual({ state: 'unavailable', reason: LOCK_FAILED_CLEANUP, error: 'an error without a message' });
+  });
+
   it('no reason quotes the browser or names its mechanisms', () => {
     const reasons = [REFUSED_REASON, FULL_REASON, UNSUPPORTED_REASON, UNRESERVED_REASON, UNOPENED_REASON, BROKEN_REASON];
     const cleanups = [NO_LOCKS_CLEANUP, LOCK_FAILED_CLEANUP, UNREADABLE_CLEANUP];

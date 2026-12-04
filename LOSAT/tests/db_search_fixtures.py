@@ -121,7 +121,13 @@ databases of the inflated directory, not paths. `freeze` and `check` refuse to s
   T8a): `-out /dev/stdout`, standard output a pipe and standard error into it (`2>&1`), whose merged bytes are the
   frozen .out (no .err), so the row pins where each message lands in the report; `stdout-closed`, `stderr-closed`: a
   pipe whose reader closed before the start, LOSAT's only (NCBI is ended by SIGPIPE), whose expectation is the
-  `ncbi-near` row of the full device (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 5). `check --library` skips these rows (`library-skip`): the library writes
+  `ncbi-near` row of the full device (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 5). A device row whose
+  `covers` cell has a part ` | losat-write-failure` is one where NCBI's run ends with exit status 0 although the
+  write of its report failed (SAM, whose writer drops its write errors; the end of a report held in NCBI's buffer
+  until the exit): LOSAT's run ends with exit status 6 and NCBI's stderr followed by "BLAST failed to write
+  output\n" (`WRITE_FAILURE`, `cli::NativeError::write_failure`; Owner decision RGCUT-1, 2026-12-04, 「Q-RGCUT=A」:
+  a failed write is never a silent difference), and the bytes that reached the device are still NCBI's
+  (`losat_write_failure`; a flagged row whose NCBI exit status is not 0 is a problem). `check --library` skips these rows (`library-skip`): the library writes
   no standard output or standard error of NCBI's, and the `-out` file of its `run_to_file` (the command line's stream,
   `report::ostream::ReportStream::of_library_file`) is checked against the command line in `tests/library_api.rs`;
   outside Linux they are `device-skip`.
@@ -261,7 +267,9 @@ the rows of rpsblast and rpstblastn (the library API has no such program), those
 `-query` and `-in_pssm` (the library's query is one or the other), those that give `-in_msa` with either of them,
 those with `-msa_master_idx` or `-ignore_msa_master` and no `-in_msa` (the library takes the options with the
 alignment, `Inputs::msa`), those that write the search strategy file (`-export_search_strategy`, which the
-library refuses), those that read the query from
+library refuses), those that read one (`-import_search_strategy`, which the library refuses in an argv: its search
+strategy is bytes, `Search::read_strategy` and `Inputs::strategy`, checked against the command line in
+`tests/library_strategy.rs`; the example takes no such input), those that read the query from
 standard input (the library's query is records), and those that set NCBI's settings of the process for its
 formatter, a `cwd=` token or a token of `PROCESS_SETTINGS` (FMTCFG, NCBI, NCBI_DONT_USE_NCBIRC;
 `process_settings`), are `library-skip`. The library API's contract names what a call reads of its process
@@ -700,12 +708,16 @@ def is_sam_outfmt(outfmt: str) -> bool:
 # The @PG line's start before its CL tag: NCBI's version (frozen bytes) or LOSAT's (LOSAT's output and
 # NCBI's bytes in LOSAT's words, `losat_wording`).
 _SAM_PGS = tuple(b"\n@PG\tID:0\tVN:" + version for version in (losat_wording.NCBI_VERSION, losat_wording.LOSAT_VERSION))
+# The @PG line's PN tag, which ends its CL tag: the search's program (blastn, or tblastx where BLASTN's application runs a
+# TBLASTX search strategy, -import_search_strategy).
+_SAM_PN = re.compile(rb"\tPN:[a-z]+\n")
 
 
 def strip_sam_cl(data: bytes) -> bytes:
     """The SAM document without the CL tag of its @PG line: the bytes from the `\tCL:` that follows
     `\n@PG\tID:0\tVN:2.17.0+` (NCBI's) or `\n@PG\tID:0\tVN:LOSAT 0.2.0` (LOSAT's) up to, not including,
-    the first following `\tPN:blastn\n`.
+    the first following `\tPN:<program>\n` (`blastn`, or `tblastx` for a TBLASTX search strategy run by BLASTN's
+    application); the PN tag itself is compared.
 
     The one rule that the SAM (outfmt 17) rows of every fixture compare with, on the frozen NCBI bytes (as
     frozen, or in LOSAT's words) and on LOSAT's (DECISIONS 7 of the outfmt line): LOSAT writes its own command
@@ -719,8 +731,8 @@ def strip_sam_cl(data: bytes) -> bytes:
     else:
         return data
     start = head + len(pg)
-    end = data.find(b"\tPN:blastn\n", start + len(b"\tCL:"))
-    return data if end < 0 else data[:start] + data[end:]
+    end = _SAM_PN.search(data, start + len(b"\tCL:"))
+    return data if end is None else data[:start] + data[end.start():]
 
 
 def frozen_stdout(row: dict[str, str], stdout: bytes) -> bytes:
@@ -846,6 +858,18 @@ def ncbi_stderr(row: dict[str, str]) -> bool:
     """Whether a `losat-rejection` row's stderr before its refusal is NCBI's up to its exception report (a
     ` | ncbi-stderr` part of its covers cell), frozen as <row_id>.err."""
     return any(part.strip() == "ncbi-stderr" for part in row["covers"].split(" | ")[1:])
+
+
+# LOSAT's end of a run whose report it failed to write, where NCBI's ends with exit status 0
+# (`cli::NativeError::write_failure`, Owner decision RGCUT-1, 2026-12-04).
+WRITE_FAILURE = (6, b"BLAST failed to write output\n")
+
+
+def losat_write_failure(row: dict[str, str]) -> bool:
+    """Whether LOSAT's run of a device row ends with exit status 6 and "BLAST failed to write output" after NCBI's
+    stderr where NCBI's ends with exit status 0 (a ` | losat-write-failure` part of its covers cell; the module's
+    docstring, RGCUT-1)."""
+    return any(part.strip() == "losat-write-failure" for part in row["covers"].split(" | ")[1:])
 
 
 def under_valgrind(row: dict[str, str]) -> bool:
@@ -1873,8 +1897,9 @@ def check_row(row: dict[str, str], losat: Path, threads: int, env: dict[str, str
     # (`xinclude.ALIGNMENT_OPTIONS`) without `-in_msa` (`Inputs::msa` is the library's alignment
     # query, line LIB item 1.6), nor a row that writes the search strategy file
     # (`-export_search_strategy`: the library writes none and refuses it, `api::search::STRATEGY_FILES`,
-    # line RG item F1b-1). A row with a PHI-BLAST pattern (`-phi_pattern`) runs through the library's
-    # `Inputs::phi_pattern` (line PS item PS8b).
+    # line RG item F1b-1), nor a row that reads one (`-import_search_strategy`: the library takes the strategy as bytes,
+    # `api::search::API_OWNED`, `Search::read_strategy`, and refuses the option in an argv; line RG item X7-2b). A row
+    # with a PHI-BLAST pattern (`-phi_pattern`) runs through the library's `Inputs::phi_pattern` (line PS item PS8b).
     # A row that sets NCBI's settings of the process for its formatter (`process_settings`: the run directory's
     # `.ncbirc` and FMTCFG file, `$NCBI`) is not a library call either: the API's contract
     # (LOSAT/src/api/mod.rs:78-86) does not name them among what a call reads of its process, and the library's
@@ -1887,6 +1912,7 @@ def check_row(row: dict[str, str], losat: Path, threads: int, env: dict[str, str
                     or ("-in_msa" not in argv
                         and any(word in xinclude.ALIGNMENT_OPTIONS for word in argv))
                     or "-export_search_strategy" in argv
+                    or "-import_search_strategy" in argv
                     or query_stdin(row) or process_settings(row)
                     or device_mode(row)):
         return "library-skip", ""
@@ -2001,6 +2027,17 @@ def check_row(row: dict[str, str], losat: Path, threads: int, env: dict[str, str
                                                if effective in counts else (int(row["rc"]), out, err))
     expected_out_losat = in_losat_words(threaded_out)
     expected_err_losat = in_losat_words(threaded_err)
+    # A failed write where NCBI's run ends with exit status 0 ends LOSAT's with exit status 6 and its text after
+    # NCBI's stderr (`losat_write_failure`, RGCUT-1); the device's bytes stay NCBI's.
+    write_failure_problem = None
+    if losat_write_failure(row):
+        if device_mode(row) is None:
+            write_failure_problem = "losat-write-failure on a row with no device"
+        elif expected_rc != 0:
+            write_failure_problem = f"losat-write-failure, but NCBI's exit status is {expected_rc}, not 0"
+        else:
+            expected_rc, text = WRITE_FAILURE
+            expected_err_losat += text
     # The library reads the whole query before it searches: a reader error ends the call there,
     # with the command line's message of it, before the reports of the batches before it.
     if library and run.returncode != 0 and expected_rc != 0 and run.stdout == b"" \
@@ -2008,6 +2045,8 @@ def check_row(row: dict[str, str], losat: Path, threads: int, env: dict[str, str
         return "library-input-error", ""
     # A copy row's expectation is the cut of its frozen whole NCBI output (`copy_row_problems`).
     problems = copy_row_problems(row) if copies_cell(row) is not None else []
+    if write_failure_problem:
+        problems.append(write_failure_problem)
     if files:
         problems += xinclude.problems(written, row, FROZEN, first_difference)
     elif sha256(out) != row["stdout_sha256"] or len(out) != int(row["stdout_bytes"]):

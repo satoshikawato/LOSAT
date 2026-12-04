@@ -108,7 +108,7 @@ fn check_skips(
                 let matched = compare(id_a, id_b) == Sic::Yes;
                 let joined = matches!(
                     (parsed_of(s_a), parsed_of(s_b)),
-                    (Some(x), Some(y)) if joined_in_reports(x, y)
+                    (Some(x), Some(y)) if joined_in_reports(x.alignment_id(), y.alignment_id())
                 );
                 if matched != joined {
                     return Err(refused(

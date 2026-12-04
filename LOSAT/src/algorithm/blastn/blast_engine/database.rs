@@ -1990,11 +1990,12 @@ impl BlastnDatabase {
             }
             return Err(error);
         }
+        // Asked before the batch's prefetch: the run's record as it is.
         posts.append(&shared::batch_title_posts(
             &self.db,
             aligned,
             warning.is_some(),
-            prefetch.then_some(&self.taxdb),
+            prefetch.then(|| shared::PrefetchLookups::now(&self.taxdb)),
             self.program,
         )?);
         Ok(())
@@ -2159,12 +2160,14 @@ pub(super) fn seq_aligns_of(hit_lists: &[Option<BlastnHitList>], gapped: bool) -
 /// Whether the batch of each query of `hit_lists` (final hit lists by query) prefetches
 /// (`shared::BatchPrefetch::of`): `batches` are the queries of each batch, numbered from `first`
 /// (the query of `hit_lists[0]`), `seq_aligns_of` counts a batch's Seq-aligns (`gapped`), and a
-/// batch's prefetch fails where one of its subjects' lookup throws on the id (`titles`). The one
+/// batch's prefetch fails where one of its subjects' lookup throws on the id (`titles`; `None`
+/// for `-subject`'s records, whose lookups never throw, `ParsedSubject::of_record`). The one
 /// producer of the prefetch that the reports' loads read (`hit_loads`; `reported_subjects`; the
-/// run loop's reads of a batch, one batch with `batches` empty).
+/// run loop's reads of a batch, one batch with `batches` empty) and of the batches of the
+/// refusal of the records that NCBI's scope finds one for the other (`run::write_reports`).
 pub(super) fn batches_prefetch(
     format: shared::PrefetchFormat,
-    (hit_lists, titles): (&[Option<BlastnHitList>], &DatabaseTitles),
+    (hit_lists, titles): (&[Option<BlastnHitList>], Option<&DatabaseTitles>),
     first: usize,
     batches: &[std::ops::Range<usize>],
     gapped: bool,
@@ -2182,7 +2185,7 @@ pub(super) fn batches_prefetch(
                     .flatten()
                     .flat_map(|hit_list| hit_list.hsplist_array.iter())
                     .filter(|hsp_list| !hsp_list.hsps.is_empty())
-                    .map(|hsp_list| titled_parsed(titles, hsp_list.oid as usize)),
+                    .map(|hsp_list| titled_parsed(titles?, hsp_list.oid as usize)),
             )
         },
     )
@@ -2696,7 +2699,13 @@ pub(super) fn reported_subjects(
     // positive `PRE_FETCH_SEQS_LIMIT` reads nothing of them before its reports, which read
     // them one by one; `shared::BatchReads::shown`); where the prefetch fails, the batch writes
     // NCBI's warning (`BlastnDatabase::batch_prefetch`).
-    let prefetch = batches_prefetch(format, (hit_lists, titles), first_query, batches, gapped);
+    let prefetch = batches_prefetch(
+        format,
+        (hit_lists, Some(titles)),
+        first_query,
+        batches,
+        gapped,
+    );
     let reads = prefetch.reads(
         hit_lists
             .iter()

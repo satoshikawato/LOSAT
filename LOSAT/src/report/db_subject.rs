@@ -7312,61 +7312,91 @@ pub fn refuse_weak_records(
 /// (`seqid::relation::weak_keys` among the read records' `kind_keys`, which `weak_match_holds`
 /// confirms) is listed as that record, and any other as itself, which the scope has then read
 /// (probes of line DBID item s7wk-a11, `blastdb-ids-20261021/R/ad70/a11/NOTES.md` section 1:
-/// every program, whatever the hits, the query batches and the prefetch). The search strategy
-/// lists the records as read. LOSAT's refusal where the id may find several read records (the
-/// scope then takes the one of the better Seq-id handle) or one that the exact rule does not
-/// confirm. `program` names the running application.
+/// every program, whatever the hits, the query batches and the prefetch). Where the id finds
+/// several read records, the scope takes the one with the best of the ids found
+/// (`seqid::relation::better_handle`: an accession without a version lists the read record of its
+/// highest version, in any of GenBank, EMBL and DDBJ; probes of s7wk-a11 implementers 2 and 3,
+/// `R/ad70/a11/i2/probe/` s_v2 to s_v4, s_ve). The search strategy lists the records as read.
+/// LOSAT's refusal where the found ids have no best one (the scope then takes the last of them in
+/// the order of its handles, which an id's text does not settle: `gb|X.1|` and `tpg|X.2|`, two
+/// trees, probe s_vo) or where the exact rule does not confirm a found record.
+/// `program` names the running application.
 pub fn archive_listed(
     records: &[Option<&crate::blastinput::fasta_reader::believed::BelievedIds>],
     program: &str,
 ) -> anyhow::Result<Vec<usize>> {
-    use crate::seqid::relation::{kind_keys, weak_keys, weak_match_holds};
-    // The kind keys of the read records, each with the first read record that holds it and
-    // whether another read record holds it too.
-    let mut held: std::collections::HashMap<u64, (usize, bool)> = std::collections::HashMap::new();
+    use crate::seqid::relation::{better_handle, kind_keys, weak_keys, weak_match_holds};
+    // The kind keys of the read records, each with the read records that hold it, in read order.
+    let mut held: std::collections::HashMap<u64, Vec<usize>> = std::collections::HashMap::new();
     let mut listed: Vec<usize> = (0..records.len()).collect();
-    let (mut weak, mut keys) = (Vec::new(), Vec::new());
+    let (mut weak, mut keys, mut found) = (Vec::new(), Vec::new(), Vec::new());
+    let name = |index: usize| {
+        let mut fasta = Vec::new();
+        label::fasta(&records[index].expect("a record with ids").best, &mut fasta);
+        String::from_utf8_lossy(&fasta).into_owned()
+    };
     for (index, ids) in records.iter().enumerate() {
         let Some(ids) = ids else {
             continue;
         };
         weak.clear();
         weak_keys(&ids.best, &mut weak);
-        let mut found: Option<usize> = None;
-        let mut several = false;
-        for &(first, shared) in weak.iter().filter_map(|key| held.get(key)) {
-            several |= shared || found.is_some_and(|found| found != first);
-            found.get_or_insert(first);
-        }
-        if let Some(found) = found {
-            let confirmed = records[found]
-                .is_some_and(|read| read.ids.iter().any(|id| weak_match_holds(&ids.best, id)));
-            if several || !confirmed {
-                let name = |index: usize| {
-                    let mut fasta = Vec::new();
-                    label::fasta(&records[index].expect("a record with ids").best, &mut fasta);
-                    String::from_utf8_lossy(&fasta).into_owned()
-                };
-                return Err(crate::algorithm::common::database::parsed_records_refusal(format!(
-                    "the subject record {} has a Seq-id by which NCBI BLAST+ may find several subject records before it, as {} (the archive (-outfmt 11) lists the record found in its place); this is not supported by LOSAT's {program}",
-                    name(index),
-                    name(found)
-                )));
+        found.clear();
+        found.extend(
+            weak.iter()
+                .filter_map(|key| held.get(key))
+                .flatten()
+                .copied(),
+        );
+        found.sort_unstable();
+        found.dedup();
+        if !found.is_empty() {
+            // The ids of the found records that `best` finds (the scope's handles), each with its
+            // record; a found record with none is one that the keys alone take.
+            let mut handles = Vec::new();
+            for &read in &found {
+                let before = handles.len();
+                let read_ids = &records[read].expect("a read record has ids").ids;
+                handles.extend(
+                    read_ids
+                        .iter()
+                        .filter(|id| weak_match_holds(&ids.best, id))
+                        .map(|id| (read, id)),
+                );
+                if handles.len() == before {
+                    return Err(weak_refusal(&name(index), &name(read), program));
+                }
             }
-            listed[index] = found;
+            let best = handles.iter().find(|(_, id)| {
+                handles
+                    .iter()
+                    .all(|(_, other)| std::ptr::eq(*id, *other) || better_handle(id, other))
+            });
+            let Some(&(best, _)) = best else {
+                return Err(weak_refusal(&name(index), &name(found[0]), program));
+            };
+            listed[index] = best;
             continue;
         }
         keys.clear();
         for id in &ids.ids {
             kind_keys(id, &mut keys);
         }
+        keys.sort_unstable();
+        keys.dedup();
         for &key in &keys {
-            held.entry(key)
-                .and_modify(|(first, shared)| *shared |= *first != index)
-                .or_insert((index, false));
+            held.entry(key).or_default().push(index);
         }
     }
     Ok(listed)
+}
+
+/// `archive_listed`'s refusal of the record `record` (its best id in FASTA form), whose id finds
+/// the read record `found` and maybe others where the scope's choice is not sure.
+fn weak_refusal(record: &str, found: &str, program: &str) -> anyhow::Error {
+    crate::algorithm::common::database::parsed_records_refusal(format!(
+        "the subject record {record} has a Seq-id by which NCBI BLAST+ may find several subject records before it, as {found} (the archive (-outfmt 11) lists the record found in its place); this is not supported by LOSAT's {program}"
+    ))
 }
 
 /// `refuse_weak_records` of the records `considered` (subject indices in ascending order), where

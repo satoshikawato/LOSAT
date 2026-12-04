@@ -7593,7 +7593,9 @@ fn record_lookups_are_the_archives_and_those_of_the_reports_that_read_the_subjec
 // (`emb||LOCUSY` then `gb||LOCUSY`: n_o11, v1 the other order, v7 with `gb||MIDDLE` between them;
 // p3 a third member in lower case); two accessions (v5) find nothing. An accession without a
 // version finds its versions only (`seqid::relation::weak_keys`), so only a record after the
-// versioned one is found there. LOSAT refuses an id that finds several read records.
+// versioned one is found there; of several read versions, the highest in any of GenBank, EMBL and
+// DDBJ (`R/ad70/a11/i2/probe/`, s_v3, s_v3r, s_v4, s_ve, s_vm). LOSAT refuses an id that finds read
+// records of two trees (s_vo: the scope's order of their handles decides).
 #[test]
 fn the_archive_lists_the_earlier_record_that_a_records_id_finds_weakly() {
     let archive = |records: &[Option<
@@ -7647,8 +7649,47 @@ fn the_archive_lists_the_earlier_record_that_a_records_id_finds_weakly() {
         archive(&[Some(&unversioned), Some(&versioned)]).unwrap(),
         [0, 1]
     );
-    // Two read versions: the scope takes the one of the better handle, which LOSAT refuses.
-    let error = archive(&[Some(&versioned), Some(&second), Some(&unversioned)])
+    // Several read versions: the scope takes the highest, whatever the order.
+    let third = believed(vec![gb("CCC00020", 3)]);
+    assert_eq!(
+        archive(&[Some(&versioned), Some(&second), Some(&unversioned)]).unwrap(),
+        [0, 1, 1]
+    );
+    assert_eq!(
+        archive(&[Some(&second), Some(&versioned), Some(&unversioned)]).unwrap(),
+        [0, 1, 0]
+    );
+    assert_eq!(
+        archive(&[
+            Some(&versioned),
+            Some(&third),
+            Some(&second),
+            Some(&unversioned)
+        ])
+        .unwrap(),
+        [0, 1, 2, 1]
+    );
+    assert_eq!(
+        archive(&[Some(&second), Some(&unversioned), Some(&third)]).unwrap(),
+        [0, 0, 2]
+    );
+    // GenBank, EMBL and DDBJ are one tree.
+    let embl_second = believed(vec![ParsedSeqId::Embl(crate::seqid::model::TextseqId {
+        accession: Some(b"CCC00020".to_vec()),
+        version: Some(2),
+        ..Default::default()
+    })]);
+    assert_eq!(
+        archive(&[Some(&embl_second), Some(&versioned), Some(&unversioned)]).unwrap(),
+        [0, 1, 0]
+    );
+    // Two trees: no version ranks the handles, which LOSAT refuses.
+    let tpg_second = believed(vec![ParsedSeqId::Tpg(crate::seqid::model::TextseqId {
+        accession: Some(b"CCC00020".to_vec()),
+        version: Some(2),
+        ..Default::default()
+    })]);
+    let error = archive(&[Some(&versioned), Some(&tpg_second), Some(&unversioned)])
         .unwrap_err()
         .to_string();
     assert!(

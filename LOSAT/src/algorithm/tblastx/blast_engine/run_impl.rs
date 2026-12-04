@@ -1129,6 +1129,7 @@ fn read_subject_set(
         subject_file,
         ReaderConfig::subject(args.app().name(), false, settings.data_loaders)
             .with_defline(args.archive.is_some() || args.strategy.is_some())
+            .with_archive(args.archive.is_some())
             .with_parse_deflines(args.parse_deflines),
     );
     subject_source.set_id_scope(args.id_scope.clone());

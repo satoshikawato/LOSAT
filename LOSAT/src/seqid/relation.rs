@@ -392,6 +392,24 @@ pub(crate) fn weak_match_holds(reported: &ParsedSeqId, query: &ParsedSeqId) -> b
         && !super::mask_handle::textseq_packs(text)
 }
 
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_mapper.cpp:301-311
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:99-103 and 1564-1571
+/// `CSeq_id_Handle::IsBetter`: whether NCBI's scope takes the handle of the id `better` over that
+/// of `other` among the handles that an id finds weakly (`CDataSource_ScopeInfo::x_GetSeqMatch`
+/// skips a handle that the one it holds is better than): both in one tree
+/// (`mask_handle::handle_tree`: GenBank, EMBL and DDBJ share one), and `better` a text Seq-id with
+/// a version where `other` has none or a lower one. Ids of no text tree have no version.
+pub(crate) fn better_handle(better: &ParsedSeqId, other: &ParsedSeqId) -> bool {
+    use super::mask_handle::handle_tree;
+    let (Some(text), Some(other_text)) = (better.textseq(), other.textseq()) else {
+        return false;
+    };
+    handle_tree(better) == handle_tree(other)
+        && text
+            .version
+            .is_some_and(|version| other_text.version.is_none_or(|other| version > other))
+}
+
 /// Adds to `keys` the keys of `id` that `weak_keys` gives for the ids that find it.
 pub(crate) fn kind_keys(id: &ParsedSeqId, keys: &mut impl Extend<u64>) {
     keys.extend(version_keys(id).map(|(own, _)| own));

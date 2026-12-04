@@ -96,7 +96,7 @@ fn reader_config(
         None => config.with_defline(true).with_archive_unknown(),
         // The command line's reader, which keeps the deflines for the archive and refuses as it
         // reads what the archive cannot write (`refuse_range_in_archive`).
-        Some(writes) => config.with_defline(writes),
+        Some(writes) => config.with_defline(writes).with_archive(writes),
     }
 }
 

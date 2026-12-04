@@ -713,6 +713,7 @@ impl<R: Read> FastaReader<R> {
                         self.config.role,
                         self.config.program,
                         self.config.program,
+                        self.config.writes_archive,
                     )
                 })
                 .flatten()

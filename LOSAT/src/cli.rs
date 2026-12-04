@@ -692,9 +692,17 @@ impl fmt::Display for NativeError {
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:177-184
 impl std::error::Error for NativeError {}
 
-/// Whether `error` is `NativeError::silent_end` (including a writer's `StrategyWriteFault`).
+/// Whether `error` is `NativeError::silent_end`.
 pub(crate) fn is_silent_end(error: &anyhow::Error) -> bool {
     NativeError::caught(error).is_some_and(|native| native.exit == 0 && native.message.is_empty())
+}
+
+/// Whether `error` carries a failed piece write of `-export_search_strategy`
+/// (`report::ostream::StrategyWriteFault`), which ends the run (`NativeError::of_writer_exception`).
+pub(crate) fn is_strategy_write_fault(error: &anyhow::Error) -> bool {
+    error
+        .find::<std::io::Error>()
+        .is_some_and(crate::report::ostream::is_strategy_write_fault)
 }
 
 // NCBI reference (598d8ae6): c++/include/corelib/ncbiexpt.hpp:946
@@ -717,9 +725,12 @@ impl NativeError {
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:242-247
     /// The end of a run by a `CIOException` other than `eFlush`, which `CATCH_ALL` ends without a
     /// post and with the run's status, 0 (a `CEofException` of a PSSM file that ends after its
-    /// header; the failed write of the object manager's message after the diagnostic stream
-    /// failed). The programs that write an error archive write it of the messages saved before
-    /// (`is_silent_end`).
+    /// header). The programs that write an error archive write it of the messages saved before
+    /// (`is_silent_end`). NCBI's other such ends are failed writes, which end LOSAT's run with
+    /// `write_failure` (Owner decision RGCUT-1, 2026-12-04, Q-RGCUT=A): a piece write of the
+    /// search strategy file (`of_writer_exception`), of an outfmt 13 or 14 side file
+    /// (`report::ostream::write_side_file`), and of the object manager's message after the
+    /// diagnostic stream failed (`objmgr::annot_index::End::FailedWrite`).
     pub(crate) fn silent_end() -> Self {
         Self {
             exit: 0,
@@ -826,6 +837,18 @@ impl NativeError {
         }
     }
 
+    /// `write_failure` after `posts`, the posts that NCBI made where the write failed and that
+    /// the run writes with the error (the report stream's region, `ostream::Core::finish`; a side
+    /// file's write fault, `ostream::write_side_file`): their text, then "BLAST failed to write
+    /// output", exit status 6.
+    pub(crate) fn write_failure_after(posts: &[u8]) -> NativeError {
+        let failure = NativeError::write_failure();
+        NativeError {
+            exit: failure.exit,
+            message: [posts, &failure.message].concat(),
+        }
+    }
+
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:256-259
     /// `CATCH_ALL`'s report of a `std::bad_alloc` (a string or byte block of a PSSM file in ASN.1
     /// binary whose length passes every allocation, `report::serial::asn_input::reserve`): exit
@@ -856,11 +879,14 @@ impl NativeError {
     /// one mapping of such an error: at the programs' report boundaries (`of_writer`, BLASTX's
     /// `native::report_error`) and, through `caught`, at the command line's end
     /// (`exit_on_native_error`) and in the library's message (`api::error::chain_bytes`), so the
-    /// library's bytes are the command line's.
+    /// library's bytes are the command line's. A failed piece write of the search strategy file
+    /// (`report::ostream::StrategyWriteFault`), which NCBI's `CATCH_ALL` swallows (exit status 0),
+    /// ends LOSAT's run as a failed write (`write_failure`, after the write fault's post that the
+    /// stream made; Owner decision RGCUT-1, 2026-12-04, Q-RGCUT=A).
     pub(crate) fn of_writer_exception<E: CaughtError + ?Sized>(error: &E) -> Option<NativeError> {
         let io = error.find::<std::io::Error>()?;
         if crate::report::ostream::is_strategy_write_fault(io) {
-            return Some(NativeError::silent_end());
+            return Some(NativeError::write_failure());
         }
         crate::ncbi_exception::NcbiException::of_io_error(io).map(NativeError::exception)
     }

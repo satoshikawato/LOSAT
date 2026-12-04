@@ -73,7 +73,7 @@ fn open_with_taxdb(name: &str, taxdb: Option<&str>, cwd: &std::path::Path) -> Tb
     db.read_name_records(path.to_str().unwrap().as_bytes(), false)
         .unwrap();
     TblastnDatabase {
-        statistics: db.statistics().unwrap(),
+        statistics: db.statistics(),
         db,
         name: name.as_bytes().to_vec(),
         taxdb: shared::TaxdbRun::default(),

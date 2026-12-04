@@ -260,10 +260,9 @@ impl BlastpDatabase {
             program,
             formatter,
         )?;
-        // The statistics, with the setup's read of OID 0 for a total that is not positive.
-        let statistics = db
-            .statistics()
-            .map_err(|error| shared::database_error(error, program))?;
+        // The statistics, with the setup's read of OID 0 for a total that is not positive (its
+        // error is the first searched batch's: `shared::first_oid_read_error`).
+        let statistics = db.statistics();
         Ok(Self {
             db,
             statistics,

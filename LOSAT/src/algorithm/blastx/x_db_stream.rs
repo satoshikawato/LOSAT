@@ -166,12 +166,9 @@ impl<'a> XStreamDb<'a> {
     /// `x_check_stores`), scanning all `db.num_seqs()` ordinals (for unit tests).
     #[cfg(test)]
     pub(crate) fn new(db: &'a SeqDb, longest: usize) -> Self {
-        let statistics = db
-            .statistics()
-            .expect("the statistics of a test's database");
         Self::with_scan_count_long(
             db,
-            statistics,
+            db.statistics(),
             longest,
             db.num_seqs() as usize,
             false,
@@ -184,8 +181,7 @@ impl<'a> XStreamDb<'a> {
     fn with_block_bytes(db: &'a SeqDb, longest: usize, block_bytes: u64) -> Self {
         Self::with_block_bytes_and_count(
             db,
-            db.statistics()
-                .expect("the statistics of a test's database"),
+            db.statistics(),
             longest,
             db.num_seqs() as usize,
             block_bytes,

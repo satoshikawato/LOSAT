@@ -806,7 +806,7 @@ fn databases_that_need_unread_data_are_rejected() {
     let db = SeqDb::open(&db_name("alias_twice"), SeqType::Protein).unwrap();
     assert_eq!((db.num_seqs(), db.num_oids()), (20, 20));
     assert_eq!((db.ncbi_num_seqs(), db.printed_num_seqs()), (30, 30));
-    assert_eq!(db.statistics_numbers().unwrap(), (2403, 30));
+    assert_eq!(db.statistics_numbers(), (2403, 30));
 }
 
 #[test]
@@ -868,7 +868,7 @@ fn alias_nseq_and_length_are_ncbis_walks() {
             "{name}: the reports' counts"
         );
         assert_eq!(
-            db.statistics_numbers().unwrap(),
+            db.statistics_numbers(),
             (counts.1 as i64, counts.0),
             "{name}"
         );
@@ -930,21 +930,21 @@ fn alias_count_keys_follow_ncbis_walks() {
     both("DBLIST prot_v4\nSTATS_NSEQ 40\nSTATS_TOTLEN 4000\n");
     let db = open("DBLIST inner prot_v4\n").unwrap();
     assert_eq!((db.num_seqs_stats(), db.total_length_stats()), (40, 4000));
-    assert_eq!(db.statistics_numbers().unwrap(), (4000, 40));
+    assert_eq!(db.statistics_numbers(), (4000, 40));
     assert_eq!(
         (db.printed_num_seqs(), db.printed_total_length()),
         (20, 1602)
     );
     let db = open("DBLIST prot_v4\nSTATS_NSEQ 0\nSTATS_TOTLEN 0\n").unwrap();
-    assert_eq!(db.statistics_numbers().unwrap(), (801, 10));
+    assert_eq!(db.statistics_numbers(), (801, 10));
     let db = open("DBLIST prot_v4\nSTATS_TOTLEN 5000\n").unwrap();
-    assert_eq!(db.statistics_numbers().unwrap(), (5000, 10));
+    assert_eq!(db.statistics_numbers(), (5000, 10));
     // NSEQ 0: NCBI warns that the database is empty and searches its sequences; the statistics
     // count no sequence.
     let db = open("DBLIST prot_v4\nNSEQ 0\n").unwrap();
     assert!(db.filtered_empty());
     assert_eq!(
-        (db.num_seqs(), db.statistics_numbers().unwrap()),
+        (db.num_seqs(), db.statistics_numbers()),
         (10, (801, 0))
     );
     // The average length reads no STATS_* key and divides by at least one.
@@ -956,23 +956,23 @@ fn alias_count_keys_follow_ncbis_walks() {
     // 2^31 (INT_MIN), a LENGTH of 2^63 or more (negative: the setup reads OID 0's length and one
     // sequence, the Gumbel block the negative total, and the results are not sorted).
     let db = open("DBLIST prot_v4\nNSEQ -1\n").unwrap();
-    assert_eq!(db.statistics_numbers().unwrap(), (801, -1));
+    assert_eq!(db.statistics_numbers(), (801, -1));
     assert_eq!((db.printed_num_seqs(), db.average_length()), (-1, 801));
     let db = open("DBLIST prot_v4\nNSEQ 2147483648\n").unwrap();
-    assert_eq!(db.statistics_numbers().unwrap(), (801, i32::MIN));
+    assert_eq!(db.statistics_numbers(), (801, i32::MIN));
     let db = open("DBLIST prot_v4\nLENGTH 9223372036854775809\n").unwrap();
-    let statistics = db.statistics().unwrap();
+    let statistics = db.statistics();
     assert_eq!(statistics.setup_count, 1);
     assert_eq!(statistics.gumbel_db_length, i64::MIN + 1);
     assert_eq!(statistics.engine_db_length, i64::MIN + 1);
     assert!(!statistics.per_subject() && !statistics.sorts_results());
     assert_eq!(db.printed_total_length(), 9_223_372_036_854_775_809);
     let db = open("DBLIST prot_v4\nLENGTH 4294967296000000000\n").unwrap();
-    assert!(db.statistics().unwrap().sorts_results());
+    assert!(db.statistics().sorts_results());
     // `LENGTH 0` over sequences: NCBI's statistics of each subject (line RG D1a-3 part 2), with the
     // setup's fallback to OID 0 and one sequence; no sort of the results.
     let db = open("DBLIST prot_v4\nLENGTH 0\n").unwrap();
-    let statistics = db.statistics().unwrap();
+    let statistics = db.statistics();
     assert!(statistics.per_subject() && !statistics.sorts_results());
     assert_eq!(
         (statistics.setup_count, statistics.gumbel_db_length),
@@ -1291,7 +1291,7 @@ fn a_failing_oid_list_does_not_fail_the_statistics_read_of_oid_0() {
     let mut db = SeqDb::open_search_in(b"ol0", SeqType::Nucleotide, &path).unwrap();
     assert_eq!((db.ncbi_num_seqs(), db.total_length()), (3, 0));
     db.fail_search_reads_with_oid_list();
-    assert_eq!(db.statistics_numbers().unwrap(), (first, 1));
+    assert_eq!(db.statistics_numbers(), (first, 1));
     let error = db.volumes()[0].open_sequence_file().unwrap_err();
     assert_eq!(
         error.ncbi_preliminary_message().as_deref(),

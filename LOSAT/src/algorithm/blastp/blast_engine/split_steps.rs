@@ -168,7 +168,7 @@ fn setup_failure(error: anyhow::Error) -> anyhow::Error {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:925-982 (cited at
 // `SplitBatchSteps`)
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:228-250
-/// What the subjects give the setup of a batch: the read of OID 0 (`first_oid_read_fails`) or
+/// What the subjects give the setup of a batch: the read of OID 0 (`first_oid_read_error`) or
 /// the search's read of a sequence file that cannot be opened (`sequence_file_read_error`, which
 /// `CLocalBlast` reports as `Database memory map file error`), and the checks of the setup's
 /// subject length after LOSAT's refusal of a count of 0 (`call_setup::setup_fails`, with the
@@ -186,12 +186,12 @@ impl SetupFailures {
         subjects: &[EncodedProtein],
         any_valid: bool,
     ) -> Self {
-        if database.is_some_and(BlastpDatabase::first_oid_read_fails) {
+        if let Some(error) =
+            database.and_then(|database| database.first_oid_read_error(args.app.name()))
+        {
             return Self {
                 read_fails: Some(ReadFails::Setup),
-                read_error: Some(
-                    PreliminaryReadError::from_static("Database memory map file error").into(),
-                ),
+                read_error: Some(error),
                 checks: Ok(()),
             };
         }
@@ -427,23 +427,33 @@ pub(super) fn first_batch_setup<'a>(
     let (args, database, skipped) = (call.args, subject_source.database(), batches.1);
     let reads = call_steps(call, subject_source, subjects, contexts, batches)?
         .reads(|text| setup_error(b"", text))?;
-    // A database without sequences (makeblastdb builds none; a volume whose index holds
-    // no sequence) and without an alias file's LENGTH or STATS_TOTLEN
-    // (`SeqDb::first_oid_read_fails`): NCBI opens it, writes the outfmt 0 prolog, reads the
-    // first query batch and fails in that batch's preliminary search, where its reader cannot
-    // map the sequence file (fixture `LOSAT/tests/seqdb/db/empty`).
+    // The setup's read of OID 0 that fails (`common::database::first_oid_read_error`): a database
+    // without sequences (makeblastdb builds none; a volume whose index holds no sequence) and
+    // without an alias file's LENGTH or STATS_TOTLEN, or an OID 0 whose sequence file cannot be
+    // mapped: NCBI opens it, writes the outfmt 0 prolog, reads the first query batch and fails in
+    // that batch's preliminary search, where its reader cannot map the sequence file (fixture
+    // `LOSAT/tests/seqdb/db/empty`). LOSAT's refusal of the read is the first searched batch's
+    // failure (`batch_failure`).
     // A first batch of invalid queries only is not searched: the batches up to the first one that
     // is are reported before the error (`preliminary_search_error`); a call of invalid
     // queries only searches no batch, and NCBI reports them (NCBI 2.17.0 blastp, an all-X query
     // and the empty database: exit 0).
-    if let Some(database) = database.filter(|database| {
-        database.first_oid_read_fails()
-            && (call.query_chunk || skipped.iter().any(|skipped| !skipped))
-    }) {
-        return Err(setup_error(
-            database.name(),
-            "Database memory map file error",
-        ));
+    if call.query_chunk || skipped.iter().any(|skipped| !skipped) {
+        if let Some((database, error)) = database.and_then(|database| {
+            database
+                .first_oid_read_error(args.app.name())
+                .map(|error| (database, error))
+        }) {
+            return Err(match error.downcast::<PreliminaryReadError>() {
+                Ok(read_error) => setup_error(
+                    database.name(),
+                    &String::from_utf8_lossy(read_error.as_bytes()),
+                ),
+                Err(refusal) => {
+                    batch_failure(args, first_searched_query(batches.0, skipped), refusal)
+                }
+            });
+        }
     }
     let extent = call_setup::db_extent(args, database, subjects)?;
     // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:257-276

@@ -603,7 +603,7 @@ fn a_list_without_a_kept_sequence_has_the_statistics_of_oid_zero() {
         };
         let whole = (db.total_length() as i64, db.num_seqs() as i32);
         assert!(!db.filtered_empty());
-        assert_eq!(db.statistics_numbers().unwrap(), whole, "{name}");
+        assert_eq!(db.statistics_numbers(), whole, "{name}");
         let mut warnings = Vec::new();
         db.restrict(
             &DbList::Seqids(list_of(b"UNKNOWN1\n", false)),
@@ -613,7 +613,7 @@ fn a_list_without_a_kept_sequence_has_the_statistics_of_oid_zero() {
         assert!(db.filtered_empty(), "{name}");
         assert_eq!((db.num_seqs(), db.total_length()), (0, 0), "{name}");
         assert_eq!(
-            db.statistics_numbers().unwrap(),
+            db.statistics_numbers(),
             (first as i64, 1),
             "{name}"
         );

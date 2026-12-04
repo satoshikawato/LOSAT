@@ -99,10 +99,10 @@ fn first_database_read<'d>(
     let before_setup = pssm_failure
         .as_ref()
         .is_some_and(|failure| failure.precedes_setup_checks());
-    if database.first_oid_read_fails() {
+    if let Some(read_error) = database.first_oid_read_error() {
         let error = match pssm_failure {
             Some(failure) => failure.error("TBLASTN"),
-            None => PreliminaryReadError::from_static("Database memory map file error").into(),
+            None => read_error,
         };
         return (Err((error, ReadFails::Setup)), before_setup);
     }

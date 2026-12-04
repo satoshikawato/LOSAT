@@ -71,7 +71,7 @@ fn open_with_taxdb(name: &str, taxdb: Option<&str>, cwd: &std::path::Path) -> Bl
     let path = tests.join("db_search").join(name);
     let db = SeqDb::open_in(path.to_str().unwrap().as_bytes(), SeqType::Protein, &search).unwrap();
     BlastxDatabase {
-        statistics: db.statistics().unwrap(),
+        statistics: db.statistics(),
         db,
         name: name.as_bytes().to_vec(),
         taxdb: shared::TaxdbRun::default(),
@@ -416,7 +416,7 @@ fn read_titles_does_not_let_shown_source_refusal_overtake_earlier_refusal_or_hea
     );
     let db = SeqDb::open_in(spec.as_bytes(), SeqType::Protein, &search).unwrap();
     let database = BlastxDatabase {
-        statistics: db.statistics().unwrap(),
+        statistics: db.statistics(),
         db,
         name: spec.into_bytes(),
         taxdb: shared::TaxdbRun::default(),

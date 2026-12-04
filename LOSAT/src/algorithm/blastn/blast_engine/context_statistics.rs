@@ -17,7 +17,7 @@
 //! through the first batch's outputs before it is returned, as it did in `search_query_batch`.
 
 use super::{
-    after_batch_reports, context_lengths, database, database_search_error, prolog_with_report,
+    after_batch_reports, context_lengths, database_search_error, prolog_with_report,
     reborrow_outputs, write_format_prolog, write_pairwise_prologs, BatchOutputs, BatchStage,
     BlastnArgs, ContextKarlin, KarlinParams, NuclScoringSpec, QueryBatching, QueryContext,
     SequenceData, SetupOnly, ShownSubjects, SubjectSource, FIRST_BATCH_OUTPUTS,
@@ -322,14 +322,14 @@ pub(super) fn setup_failure(
 }
 
 /// Where a `-db` search first fails to read the database in a split query batch (`SplitBatchSteps`):
-/// `ReadFails::Setup` when the volume has no sequences (`SeqDb::first_oid_read_fails`: OID 0 in
-/// `BLAST_GapAlignSetUp`, blast_setup.c:925-937), or `ReadFails::Search` when a sequence file
+/// `ReadFails::Setup` when the read of OID 0 fails (`common::database::first_oid_read_error`: OID 0
+/// in `BLAST_GapAlignSetUp`, blast_setup.c:925-938), or `ReadFails::Search` when a sequence file
 /// cannot be opened in the preliminary stage.
 pub(super) fn split_read_fails(subjects: SubjectSource<'_>) -> Option<ReadFails> {
     let SubjectSource::Database(database) = subjects else {
         return None;
     };
-    if database.first_oid_read_fails() {
+    if database.first_oid_read_error().is_some() {
         Some(ReadFails::Setup)
     } else if database.sequence_file_read_error().is_some() {
         Some(ReadFails::Search)
@@ -344,11 +344,9 @@ pub(super) fn split_read_error(subjects: SubjectSource<'_>) -> Option<anyhow::Er
     let SubjectSource::Database(database) = subjects else {
         return None;
     };
-    if database.first_oid_read_fails() {
-        Some(database::PreliminaryReadError::from_static("Database memory map file error").into())
-    } else {
-        database.sequence_file_read_error()
-    }
+    database
+        .first_oid_read_error()
+        .or_else(|| database.sequence_file_read_error())
 }
 
 /// The checks of `BLAST_GapAlignSetUp` on the subjects and greedy extension parameters after the
@@ -464,9 +462,9 @@ pub(super) fn traceback_setup_error(
 ///   context is not searched (`CheckInternalData`), so it does not.
 /// - A database without sequences (makeblastdb builds none; a volume whose index holds none) has a
 ///   total length of 0 (unless an alias file's LENGTH or STATS_TOTLEN gives one:
-///   `SeqDb::first_oid_read_fails`), so the setup asks its reader for the length of OID 0, which
-///   it does not have: NCBI's search stage reports the reader's error as a database file that
-///   cannot be read (local_blast.cpp:240-251). Shown with the oracle (campaign dbsearch-20261012,
+///   `common::database::first_oid_read_error`), so the setup asks its reader for the length of
+///   OID 0, which it does not have: NCBI's search stage reports the reader's error as a database
+///   file that cannot be read (local_blast.cpp:240-251). Shown with the oracle (campaign dbsearch-20261012,
 ///   `$BUILD_ROOT/dbsearch/db4/smoke/empty`: the nucleotide fixture's index with no sequence): the
 ///   outfmt 0 prolog, then `BLAST engine error: Database memory map file error`, exit status 3,
 ///   for outfmt 0, 6 and 7.
@@ -498,10 +496,9 @@ pub(super) fn check_gap_align_setup(
     shown: &ShownSubjects,
 ) -> Result<()> {
     if let SubjectSource::Database(database) = subjects {
-        if database.first_oid_read_fails() {
+        if let Some(error) = database.first_oid_read_error() {
             return Err(database_search_error(
-                database::PreliminaryReadError::from_static("Database memory map file error")
-                    .into(),
+                error,
                 first_batch,
                 outputs,
                 intro,

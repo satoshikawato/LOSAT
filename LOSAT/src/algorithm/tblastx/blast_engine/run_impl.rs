@@ -1883,8 +1883,9 @@ fn search(
     // `-db`: the database checked once before the first batch (`TblastxDatabase::x_stream`), as a
     // copy of its sequences would be read, and its sequences read where each batch searches them
     // (`Subjects::Stream`); NCBI reads them first in the preliminary search of the first batch
-    // with a valid context (a batch without one is not searched, `CheckInternalData`). A
-    // database without sequences (BLASTN's `Database memory map file error`) or a sequence file
+    // with a valid context (a batch without one is not searched, `CheckInternalData`). A read of
+    // OID 0 that fails (`first_oid_read_error`: BLASTN's `Database memory map file error` of a
+    // database without sequences, or LOSAT's refusal of the read) or a sequence file
     // that cannot be read fails that batch, after the reports of the batches before
     // (`run_in_pool`), and LOSAT's refusal of a damaged file stops the run there; a run without
     // such a batch never searches the file. A read that fails during a batch's search (a database
@@ -1892,15 +1893,9 @@ fn search(
     let whole_subjects = Placements::default();
     let (stream, stores_error) = match &source {
         SubjectSource::Database(database) => {
-            let opened = if database.first_oid_read_fails() {
-                Err(
-                    crate::algorithm::common::database::PreliminaryReadError::from_static(
-                        "Database memory map file error",
-                    )
-                    .into(),
-                )
-            } else {
-                database.x_stream(args.num_threads, db_mask.as_ref())
+            let opened = match database.first_oid_read_error() {
+                Some(error) => Err(error),
+                None => database.x_stream(args.num_threads, db_mask.as_ref()),
             };
             match opened {
                 Ok(stream) => (Some(stream), None),

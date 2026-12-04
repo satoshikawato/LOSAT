@@ -157,10 +157,9 @@ impl TblastnDatabase {
             PROGRAM,
             true,
         )?;
-        // The statistics, with the setup's read of OID 0 for a total that is not positive.
-        let statistics = db
-            .statistics()
-            .map_err(|error| shared::database_error(error, PROGRAM))?;
+        // The statistics, with the setup's read of OID 0 for a total that is not positive (its
+        // error is the first searched batch's: `shared::first_oid_read_error`).
+        let statistics = db.statistics();
         Ok(Self {
             db,
             statistics,
@@ -221,10 +220,11 @@ impl TblastnDatabase {
         self.db.list_gis()
     }
 
-    /// Whether the first query batch with a valid context fails with NCBI's `Database memory map
-    /// file error` (`SeqDb::first_oid_read_fails`: no OID, and statistics that read OID 0).
-    pub(super) fn first_oid_read_fails(&self) -> bool {
-        self.db.first_oid_read_fails()
+    /// The error of the setup of the first query batch with a valid context in its read of OID 0
+    /// (`shared::first_oid_read_error`: NCBI's `Database memory map file error`, or LOSAT's
+    /// refusal), none where that read succeeds or is not made.
+    pub(super) fn first_oid_read_error(&self) -> Option<anyhow::Error> {
+        shared::first_oid_read_error(&self.db, PROGRAM)
     }
 
     /// What a PSSM search's first read of the database meets (`shared::PsiSearchReadFailure`:

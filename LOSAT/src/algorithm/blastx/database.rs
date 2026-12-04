@@ -31,7 +31,7 @@ use super::input::FastaRecord;
 use super::runtime::BatchResults;
 use super::subjects::Subjects;
 use super::PROTEIN_SUBJECTS;
-use crate::algorithm::common::database::{self as shared, PreliminaryReadError};
+use crate::algorithm::common::database as shared;
 use crate::blastinput::ncbi_environment::ApplicationSettings;
 use crate::report::blast_xml::HitTaxonomy;
 use crate::report::db_subject::{HitLoads, ParsedSubject};
@@ -161,10 +161,9 @@ impl BlastxDatabase {
             posts,
             true,
         )?;
-        // The statistics, with the setup's read of OID 0 for a total that is not positive.
-        let statistics = db
-            .statistics()
-            .map_err(|error| shared::database_error(error, refusal))?;
+        // The statistics, with the setup's read of OID 0 for a total that is not positive (its
+        // error is the first searched batch's: `shared::first_oid_read_error`).
+        let statistics = db.statistics();
         Ok(Self {
             db,
             statistics,
@@ -378,8 +377,8 @@ impl BlastxDatabase {
     /// sequences: `(longest, scan_count)`, allowing subjects longer than `MAX_DBSEQ_LEN` when
     /// `allow_long` is true (`-db_hard_mask`, where the hard-chunk loop splits and merges them).
     pub(crate) fn x_open_stream_with_long(&self, allow_long: bool) -> Result<(usize, usize)> {
-        if self.db.first_oid_read_fails() {
-            return Err(PreliminaryReadError::from_static("Database memory map file error").into());
+        if let Some(error) = shared::first_oid_read_error(&self.db, self.program) {
+            return Err(error);
         }
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:324-373,684-710
         // A list that includes no OID leaves no block, but NCBI's multithreaded DB-split scan
@@ -462,8 +461,8 @@ impl BlastxDatabase {
 /// threads read first. LOSAT's refusals name the program `program`
 /// (`BlastxDatabase::program`).
 pub(super) fn x_check_whole(db: &SeqDb, program: &str, allow_long: bool) -> Result<usize> {
-    if db.first_oid_read_fails() {
-        return Err(PreliminaryReadError::from_static("Database memory map file error").into());
+    if let Some(error) = shared::first_oid_read_error(db, program) {
+        return Err(error);
     }
     let mut longest = 0;
     let mut first_too_long = None;

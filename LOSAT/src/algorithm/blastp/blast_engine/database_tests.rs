@@ -204,24 +204,21 @@ fn prot_v4_at_the_page_end(
     (dir, path)
 }
 
-/// A total length of 0 makes the statistics read the length of OID 0 (`BLAST_GapAlignSetUp`),
-/// which BLASTP takes where it opens its database (line RG item T8n): with the header array and
-/// the start of OID 0 inside the page and its end past it, the open refuses that read with the
-/// one text of a read past the page (NCBI BLAST+ 2.17.0 reads memory past its mapping there);
-/// the same file with its total opens. With only the last offset past the page, the statistics
-/// hold the length of OID 0 and 1 sequence, as NCBI's setup does.
+/// A total length of 0 makes the setup of the first query batch with a valid context read the
+/// length of OID 0 (`BLAST_GapAlignSetUp`), which BLASTP asks there, not where it opens its
+/// database (line RG items T8n, T8o): with the header array and the start of OID 0 inside the
+/// page and its end past it, the open completes and that read refuses with the one text of a read
+/// past the page (NCBI BLAST+ 2.17.0 reads memory past its mapping there); the same file with its
+/// total makes no such read. With only the last offset past the page, the statistics hold the
+/// length of OID 0 and 1 sequence, as NCBI's setup does.
 #[test]
-fn a_total_of_0_reads_oid_0_where_blastp_opens_its_database() {
+fn a_total_of_0_reads_oid_0_in_the_first_setup_of_blastp() {
     let settings = ApplicationSettings::default();
     let count = open("prot_v4").num_sequences() as usize;
     assert!(count >= 2);
     let (_dir, path) = prot_v4_at_the_page_end(4 * (count + 1) + 4, true);
-    let error = format!(
-        "{:#}",
-        BlastpDatabase::open(&path, &settings, "BLASTP")
-            .err()
-            .unwrap()
-    );
+    let database = BlastpDatabase::open(&path, &settings, "BLASTP").unwrap();
+    let error = format!("{:#}", database.first_oid_read_error("BLASTP").unwrap());
     assert!(
         error.contains(
             "the index file ends inside its offset arrays (8 bytes wanted at offset 4092"
@@ -229,9 +226,11 @@ fn a_total_of_0_reads_oid_0_where_blastp_opens_its_database() {
         "{error}"
     );
     let (_dir, path) = prot_v4_at_the_page_end(4 * (count + 1) + 4, false);
-    assert!(BlastpDatabase::open(&path, &settings, "BLASTP").is_ok());
+    let database = BlastpDatabase::open(&path, &settings, "BLASTP").unwrap();
+    assert!(database.first_oid_read_error("BLASTP").is_none());
     let (_dir, path) = prot_v4_at_the_page_end(8 * (count + 1) - 4, true);
     let database = BlastpDatabase::open(&path, &settings, "BLASTP").unwrap();
+    assert!(database.first_oid_read_error("BLASTP").is_none());
     let first = open("prot_v4").seqdb().protein_length(0).unwrap();
     assert_eq!(
         (
@@ -2250,7 +2249,7 @@ fn blocks_with_the_prefetch_need_lookups_that_cannot_be_refused() {
         let db =
             SeqDb::open_in(path.to_str().unwrap().as_bytes(), SeqType::Protein, &search).unwrap();
         let database = BlastpDatabase {
-            statistics: db.statistics().unwrap(),
+            statistics: db.statistics(),
             db,
             name: b"sprot_tax".to_vec(),
             taxdb: shared::TaxdbRun::default(),

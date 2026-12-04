@@ -9790,7 +9790,7 @@ fn search_split_query_batches(
             // batches before it, one at a time, and wrote their requests). No NCBI error reaches
             // here today: a chunk reads the database only for a valid context of its parts, whose
             // query is valid in the call, so the call's own search above has read the same
-            // database and made the same checks first (`first_oid_read_fails`, the reads,
+            // database and made the same checks first (`first_oid_read_error`, the reads,
             // `OLD_FSC`'s average length; RG K4b review M1b, probe K/k4b/agent6/m1b: an all-X query
             // longer than a chunk, a query whose second chunk is all X, an empty database and one
             // without its sequence file, 28 cases equal to NCBI). Such an error would write no

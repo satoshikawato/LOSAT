@@ -615,10 +615,9 @@ impl BlastnDatabase {
         // statistics' number of sequences, a count of 0 LOSAT's refusal there
         // (`context_statistics`, `shared::check_setup_count`).
         // The setup's total is not negative (`DbStatistics::setup_total`). The statistics read the
-        // length of OID 0 for a total that is not positive.
-        let statistics = db
-            .statistics()
-            .map_err(|error| shared::database_error(error, app.name()))?;
+        // length of OID 0 for a total that is not positive (its error is the first searched
+        // batch's: `shared::first_oid_read_error`).
+        let statistics = db.statistics();
         let metadata = SubjectMetadata {
             db_len_total: statistics.setup_total,
             db_num_seqs: statistics.setup_count,

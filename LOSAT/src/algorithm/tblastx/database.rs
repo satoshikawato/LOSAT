@@ -166,10 +166,9 @@ impl TblastxDatabase {
             app.ncbi_name(),
             true,
         )?;
-        // The statistics, with the setup's read of OID 0 for a total that is not positive.
-        let statistics = db
-            .statistics()
-            .map_err(|error| shared::database_error(error, app.name()))?;
+        // The statistics, with the setup's read of OID 0 for a total that is not positive (its
+        // error is the first searched batch's: `shared::first_oid_read_error`).
+        let statistics = db.statistics();
         // TBLASTX has no Gumbel block: the setup of a batch with a valid context divides by the
         // statistics' number of sequences, a count of 0 LOSAT's refusal there
         // (`context_cutoffs`, `shared::check_setup_count`).

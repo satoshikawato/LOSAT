@@ -244,7 +244,8 @@ fn exercise(dir: &Path, name: &str, seqtype: SeqType, masks: bool, tally: &mut T
     let _ = (db.title(), db.date(), db.total_length());
     tally.check(db.max_length());
     let _ = (db.min_length(), db.is_version5());
-    tally.check(db.statistics_numbers());
+    let _ = db.statistics_numbers();
+    tally.check(db.first_oid_read_error().map_or(Ok(()), Err));
     tally.check(db.has_parsed_seqids());
     let ordinals = db.num_seqs().min(MAX_ORDINALS);
     for ordinal in 0..ordinals {
@@ -1478,12 +1479,13 @@ fn with_total_length_0(index: &Path, title_at: usize, strings: usize) {
 /// setup of a search (`BLAST_GapAlignSetUp`), so its open, `blastdbcmd -info` ("2 sequences; 0
 /// total residues"), `-list` and `blastdb_aliastool` complete (NCBI BLAST+ 2.17.0), and its
 /// searches read that length past the page (SIGSEGV, or bytes of other memory). LOSAT opens the
-/// volume without the read and its statistics refuse it where they read it
-/// (`SeqDb::statistics`, which the searches take where they open their database): every array
-/// past the page, or the header array inside it; with only the last offset past the page, the
-/// statistics read OID 0's length as NCBI's setup does.
+/// volume without the read and refuses it where NCBI's setup reads it, in the setup of the first
+/// query batch with a valid context (`SeqDb::first_oid_read_error`, line RG item T8o; the
+/// statistics count 0 there, which nothing reads): every array past the page, or the header array
+/// inside it; with only the last offset past the page, the statistics read OID 0's length as
+/// NCBI's setup does.
 #[test]
-fn an_index_with_a_total_length_of_0_reads_oid_0_only_in_the_statistics() {
+fn an_index_with_a_total_length_of_0_reads_oid_0_only_in_the_first_setup() {
     for (stem, seqtype, ext, title_at, strings) in HEADER_FIXTURES {
         let built = SearchPath::new(&fixture_dir(), None, None);
         let built = SeqDb::open_in(stem.as_bytes(), seqtype, &built).unwrap();
@@ -1522,14 +1524,20 @@ fn an_index_with_a_total_length_of_0_reads_oid_0_only_in_the_statistics() {
                 "{case}"
             );
             assert!(db.statistics_length_is_empty(), "{case}");
-            assert!(!db.first_oid_read_fails() && !db.filtered_empty(), "{case}");
+            assert!(!db.filtered_empty(), "{case}");
             match oid_at {
-                Some(at) => assert_eq!(
-                    db.statistics().unwrap_err().to_string(),
-                    arrays_past_the_page(&index, oid_entries, at),
-                    "{case}"
-                ),
-                None => assert_eq!(db.statistics_numbers().unwrap(), (first, 1), "{case}"),
+                Some(at) => {
+                    assert_eq!(
+                        db.first_oid_read_error().map(|error| error.to_string()),
+                        Some(arrays_past_the_page(&index, oid_entries, at)),
+                        "{case}"
+                    );
+                    assert_eq!(db.statistics_numbers(), (0, 0), "{case}");
+                }
+                None => {
+                    assert!(!db.first_oid_read_fails(), "{case}");
+                    assert_eq!(db.statistics_numbers(), (first, 1), "{case}");
+                }
             }
         }
     }

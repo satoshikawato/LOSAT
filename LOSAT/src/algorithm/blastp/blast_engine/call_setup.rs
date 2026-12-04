@@ -851,7 +851,7 @@ pub(super) fn db_extent<'a>(
 /// unit's (review D of line RG D1a-4, N2). Where the total is not positive NCBI counts 1
 /// (blast_setup.c:929-937, cited at `SeqDb::statistics_total_length`): a database whose statistics
 /// count 0 of no letters has no OID 0 to read, NCBI's failed read, which `run_call` reports before
-/// this test (`SeqDb::first_oid_read_fails`); a FASTA subject set counts at least 1 (`db_extent`),
+/// this test (`SeqDb::first_oid_read_error`); a FASTA subject set counts at least 1 (`db_extent`),
 /// so only a database search reaches 0 (review E of D1a-4, N2). The one test of the refusal:
 /// `check_setup_count` makes it in the call, after the reports of the batches before the call's
 /// first searched batch, where NCBI crashes (`split_steps::first_batch_setup`, line RG item

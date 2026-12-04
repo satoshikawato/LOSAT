@@ -400,6 +400,9 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
                     end += 1;
                 }
                 let (subject, subject_record_length) = cache.hit(q_idx, s_idx as usize, program)?;
+                // The rows of a sequence whose Bioseq the scope finds as a query read that
+                // query's letters (line RG item X7-2c, `XmlSubjects::found`).
+                let found = subjects.found(q_idx, s_idx as usize);
                 let hit = XmlHit::of(subject, subject_record_length);
                 // NCBI's messages about the taxonomy database: opening and the volume's lookup
                 // at the first `Hit` that needs them, the lookup of the `Hit` every time
@@ -427,15 +430,26 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
                         )])? {
                             continue;
                         }
-                        run.subject_letters.rows_into(
-                            hsp,
-                            query.seq(),
-                            &query_code,
-                            &db_code,
-                            &mut window,
-                            &mut query_row,
-                            &mut subject_row,
-                        );
+                        match found {
+                            Some(found) => super::report::found_rows_into(
+                                hsp,
+                                query.seq(),
+                                found.letters(),
+                                &query_code,
+                                &db_code,
+                                &mut query_row,
+                                &mut subject_row,
+                            ),
+                            None => run.subject_letters.rows_into(
+                                hsp,
+                                query.seq(),
+                                &query_code,
+                                &db_code,
+                                &mut window,
+                                &mut query_row,
+                                &mut subject_row,
+                            ),
+                        }
                         let hit = &hsp.hit;
                         // The Seq-align's endpoints, lower first: the tabular order of a
                         // minus frame is not the XML's.

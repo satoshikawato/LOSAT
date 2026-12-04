@@ -16,7 +16,7 @@
 use anyhow::{Context, Result};
 
 use super::hsp::BlastnHitList;
-use super::pairwise::xml_rows_into;
+use super::pairwise::{found_rows_into, xml_rows_into};
 use super::x_subject_store::SubjectLetters;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::report::blast_xml::names;
@@ -284,6 +284,9 @@ pub(crate) fn write_blastn_xml<W: StructuredXml>(
             for range in ranges {
                 let s_idx = lists[range.start].hsps[0].s_idx as usize;
                 let (subject, length) = subjects.hit(q_idx, s_idx, program)?;
+                // The rows of a sequence whose Bioseq the scope finds as a query read that
+                // query's letters (line RG item X7-2c, `XmlSubjects::found`).
+                let found = xml.subjects.found(q_idx, s_idx);
                 let hit = XmlHit::of(subject, length);
                 // NCBI's messages about the taxonomy database: opening and the volume's lookup
                 // at the first `Hit` that needs them, the lookup of the `Hit` every time.
@@ -322,13 +325,22 @@ pub(crate) fn write_blastn_xml<W: StructuredXml>(
                             )
                             .into());
                         }
-                        xml_rows_into(
-                            hsp,
-                            xml.query_records,
-                            xml.letters,
-                            &mut query_row,
-                            &mut subject_row,
-                        )
+                        match found {
+                            Some(found) => found_rows_into(
+                                hsp,
+                                xml.query_records,
+                                found.letters(),
+                                &mut query_row,
+                                &mut subject_row,
+                            ),
+                            None => xml_rows_into(
+                                hsp,
+                                xml.query_records,
+                                xml.letters,
+                                &mut query_row,
+                                &mut subject_row,
+                            ),
+                        }
                         .context("BLASTN report rows of a final HSP")?;
                         let minus = hsp.query_frame < 0;
                         hsps.hsp(&XmlHsp {

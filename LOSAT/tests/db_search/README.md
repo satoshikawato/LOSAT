@@ -3522,3 +3522,13 @@ p1, p2 and p3 of `blastdb-ids-20261021/R/ad63/s7wk`). Every row runs with `-subj
   `PRE_FETCH_SEQS_LIMIT=1` both records are held from earlier batches when `qf`'s batch (prefetch off) reads them, and
   NCBI joins them in `qf`'s hit as at the default prefetch (`db.x7.s7.bp.held2.f7`, outfmt 7 with `qcovs`; probe `hb7`
   in `R/ad70/fix1/probe/`).
+- `q_cut.fa` (`qry` = `lcl|rnd`'s letters followed by `emb||LOCUSZ`'s, then `qxrr` = `gb||LOCUSZ`'s followed by
+  `lcl|rnd`'s twice) and `q_w.fa` (`qe` = `emb||LOCUSZ`'s letters, then `qrg` = `lcl|rnd`'s followed by `gb||LOCUSZ`'s
+  first 60), against `s_ur.fa` with `-max_target_seqs 1`: PSIBLAST's prefetch counts and loads the subjects of all of a
+  batch's Seq-aligns before the cut (XML too), and in a batch whose prefetch is off the PSSM for the next round reads the
+  subjects of its Seq-aligns below `-inclusion_ethresh` one by one, also those that the cut keeps out of a tabular
+  report; NCBI's scope holds those records for the later batches, which then show the held record in the place of the
+  one they found (`db.x7.s7.ps.cut.reject` with `PRE_FETCH_SEQS_LIMIT=2`, its XML `ps.cutx`, `ps.cutp` and `ps.pssmw`
+  with `PRE_FETCH_SEQS_LIMIT=1 -num_iterations 2`); review 3 of item S7 B1, probes in
+  `blastdb-ids-20261021/R/ad70/pscut/i1/probe/` (pscut, pscutx, psi2off, psw2; the controls psi1off, pscut0, bpcut and
+  the run lines in `R/ad71/pscut/probe/run_all.sh`).

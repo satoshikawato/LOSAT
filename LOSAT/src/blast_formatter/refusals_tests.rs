@@ -90,12 +90,12 @@ fn the_texts_are_losat_s() {
 fn one_format_is_and_several_formats_are_not_covered() {
     let one = Refusal::NotCovered {
         format: ORGANISM_FORMAT,
-        what: "a translated search (Std-seg Seq-aligns)".to_string(),
+        what: "discontinuous Seq-aligns".to_string(),
     };
     assert_eq!(
         one.reason(),
-        "the organism report (18) of a BLAST archive with a translated search (Std-seg \
-         Seq-aligns) is not supported by LOSAT's BLAST_FORMATTER"
+        "the organism report (18) of a BLAST archive with discontinuous Seq-aligns is not \
+         supported by LOSAT's BLAST_FORMATTER"
     );
     let several = Refusal::NotCovered {
         format: TABULAR_FORMATS,

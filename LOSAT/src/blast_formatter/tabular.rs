@@ -4893,7 +4893,7 @@ impl<'r> LetterCache<'r> {
 /// `QueryLookups::entry` gives: a row's database query is past the scope's queries) and the
 /// subject `source` reads (`BioseqKey`): a query location's, a row's database query's and a
 /// database subject's are none.
-fn row_keys(
+pub(super) fn row_keys(
     (q_idx, query): (usize, &QueryEntry<'_>),
     source: &SubjectSource,
 ) -> [Option<BioseqKey>; 2] {

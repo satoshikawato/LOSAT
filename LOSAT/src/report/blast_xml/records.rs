@@ -256,6 +256,13 @@ pub struct XmlHsp<'a> {
     pub hit_to: i32,
     pub query_frame: i32,
     pub hit_frame: i32,
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:247-259
+    /// Whether the HSP sets the query's and the subject's frame (`SetQuery_frame`,
+    /// `SetHit_frame`): a nucleotide sequence (`IsNa` of its Bioseq) in a Std-seg (translated)
+    /// Seq-align, such as the query of BLASTX, TBLASTX and RPSTBLASTN and the subject of TBLASTN,
+    /// PSI-TBLASTN and TBLASTX. The XML2 and JSON reports write only a frame that is set; BLAST
+    /// XML writes both, 0 where none is set.
+    pub framed: [bool; 2],
     /// The rows as the alignment shows them: the unmasked, upper-case query letters and the
     /// subject letters, `-` for a gap, equally long.
     pub qrow: &'a [u8],
@@ -305,6 +312,7 @@ impl XmlHsp<'_> {
             hit_to: 0,
             query_frame: 0,
             hit_frame: 0,
+            framed: [false, false],
             qrow: &[],
             srow: &[],
             ops: None,

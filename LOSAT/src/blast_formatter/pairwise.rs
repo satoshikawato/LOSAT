@@ -73,17 +73,21 @@ use crate::seqid::id_scope::Finds;
 use crate::seqid::ParsedSeqId;
 use crate::stats::tables::KarlinParams;
 
-/// The programs whose Seq-aligns the pairwise and query-anchored formats write: those of one
-/// Dense-seg or Dense-diag per HSP (blastn's tasks, blastp, PSI-BLAST, DELTA-BLAST, PHI-BLAST of
-/// a protein query, RPS-BLAST) and the translated programs of Std-segs (`Translated`).
-fn pairwise_covered(program: EProgram) -> bool {
+/// The programs whose Seq-aligns the pairwise and query-anchored formats, the structured formats
+/// (`structured.rs`) and the organism report (`organism.rs`) write: those of one Dense-seg or
+/// Dense-diag per HSP (blastn's tasks, blastp, PSI-BLAST, DELTA-BLAST, PHI-BLAST of a protein
+/// query, RPS-BLAST) and the translated programs of Std-segs (`Translated`).
+pub(super) fn covered_program(program: EProgram) -> bool {
     Translated::of(program).is_some() || denseg_program(program)
 }
 
+/// What the refusal of a program that `covered_program` does not take names.
+pub(super) const UNCOVERED_PROGRAM: &str = "a program other than blastn, blastp, blastx, tblastn, \
+     tblastx, psiblast, deltablast, PHI-BLAST of a protein query, rpsblast and rpstblastn";
+
 /// The programs of one Dense-seg or Dense-diag per HSP (blastn's tasks, blastp, PSI-BLAST,
-/// DELTA-BLAST, PHI-BLAST of a protein query, RPS-BLAST): those of the structured formats
-/// (`structured.rs`).
-pub(super) fn denseg_program(program: EProgram) -> bool {
+/// DELTA-BLAST, PHI-BLAST of a protein query, RPS-BLAST).
+fn denseg_program(program: EProgram) -> bool {
     matches!(
         program,
         EProgram::Blastn
@@ -442,11 +446,8 @@ pub(super) fn print_object(
     sink: &mut dyn ReportSink,
 ) -> Result<()> {
     let options = inputs.options;
-    if !pairwise_covered(options.program) {
-        return Err(refused(
-            "a program other than blastn, blastp, blastx, tblastn, tblastx, psiblast, \
-             deltablast, PHI-BLAST of a protein query, rpsblast and rpstblastn",
-        ));
+    if !covered_program(options.program) {
+        return Err(refused(UNCOVERED_PROGRAM));
     }
     let translated = Translated::of(options.program);
     // Queries given as locations: the sequences that NCBI's scope gives for them (the database's

@@ -1908,6 +1908,7 @@ fn write_phi_window(
                 anchored_sequences.as_ref().map(|sequences| {
                     sequences as &dyn crate::report::query_anchored::ReportSequences
                 }),
+                report_view.held.found_records(),
             )
         })
         .map_err(crate::cli::NativeError::of_writer)?;

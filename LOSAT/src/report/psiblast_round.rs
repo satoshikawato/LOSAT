@@ -344,12 +344,15 @@ impl<'a> RoundSections<'a> {
     ) -> io::Result<()> {
         // As the round's (`subject`): no mask spans; `phi_round` places the subject's load posts
         // itself (`x_pairwise_par::alignment_start`).
+        let parsed =
+            self.found
+                .parsed_at(self.parsed_subjects, || super::group_query(group), s_idx);
         write_blastp_subject_part(
             writer,
             probe,
             self.config,
             self.database.is_some(),
-            self.parsed_subjects,
+            &parsed,
             self.subject_sources,
             self.loads,
             group,

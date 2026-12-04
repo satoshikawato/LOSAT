@@ -2075,3 +2075,11 @@ kb12g_tx_selfs_1	-archive in/kb12g_tx_selfs.asn -outfmt 1
 kb12g_tx_selfs_4	-archive in/kb12g_tx_selfs.asn -outfmt 4
 kb12g_tx_t_db_3	-archive in/kb12g_tx_t_db.asn -outfmt 3
 kb12g_bp_selfseg3_1	-archive in/kb12g_bp_selfseg3.asn -outfmt 1
+# Rows from kb12g_bx_db_0 on (line RG-KB items 12f and 12g, 2026-12-05): NCBI BLAST+ 2.17.0 on ws (makeblastdb, blastx, blastn and blast_formatter of the official release build), every NCBI run under unshare -rn, prlimit and timeout, in this directory, by remaining-gaps-20261112/K/kb/i12g/g3/freeze_g3.py: in/db/kb12g_bxp by makeblastdb -in in/kb12g_bx_s.faa -dbtype prot -parse_seqids (the frame 1 translations of the two queries of in/kb12f_t.fna, stop codons as X, under the queries' own ids), in/kb12g_bx_db.asn by blastx -query in/kb12f_t.fna -db in/db/kb12g_bxp -parse_deflines -outfmt 11 (only the second query has SEG masks), and in/kb12g_bx_nm_db.asn is that archive without its masks member. NCBI merges a blastx query-anchored section keeping each sequence's rows, so a database sequence under the query's own id is merged as the query's own record; that merge throws (CAlnMixMerger::x_Merge, exit status 255) after the report's first bytes in outfmt 1 to 4, also without masks; outfmt 0 is written. in/db/kb12f_nl by makeblastdb -in in/kb12f_n.fna -dbtype nucl -parse_seqids and in/kb12f_bn_db.asn by blastn -query in/kb12f_n.fna -db in/db/kb12f_nl -parse_deflines -outfmt 11; in/kb12f_bn_lc.asn by blastn -query in/kb12f_lc.fna -subject in/kb12f_lc.fna -parse_deflines -dust no -lcase_masking -outfmt 11 (lower case in the second query only): the masks of the second query, which NCBI's archive gives to the first, are shown nowhere.
+kb12g_bx_db_0	-archive in/kb12g_bx_db.asn -outfmt 0
+kb12g_bx_db_1	-archive in/kb12g_bx_db.asn -outfmt 1
+kb12g_bx_db_3	-archive in/kb12g_bx_db.asn -outfmt 3
+kb12g_bx_nm_db_2	-archive in/kb12g_bx_nm_db.asn -outfmt 2
+kb12g_bx_nm_db_4	-archive in/kb12g_bx_nm_db.asn -outfmt 4
+kb12f_bn_db_1	-archive in/kb12f_bn_db.asn -outfmt 1
+kb12f_bn_lc_0	-archive in/kb12f_bn_lc.asn -outfmt 0

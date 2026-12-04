@@ -652,7 +652,10 @@ pub(crate) fn read(
             return Err(ReadEnd::Exit(diag.report_arg_exception(&error, None)));
         }
     };
-    Err(ReadEnd::Exit(print(out, text.as_bytes(), diag)))
+    Err(match print(out, text.as_bytes(), diag) {
+        0 => ReadEnd::Exit(0),
+        status => ReadEnd::WriteFailed(status),
+    })
 }
 
 /// Prints `text` in place of the run (`cli::print`: a version, a help text) on `out`; the run's
@@ -671,6 +674,10 @@ pub(crate) enum ReadEnd {
     /// The run ends with this exit status: `read` has written what NCBI writes (the help on the
     /// standard output, an argument error's report).
     Exit(i32),
+    /// The text printed in place of the run (the help, the XML) could not be written on `out`:
+    /// the run ends with this exit status, the end of a failed write that `print` wrote on the
+    /// diagnostics (`Diag::write_failure`).
+    WriteFailed(i32),
     /// LOSAT's refusal of a word that the caller does not run (`-xmlhelp` in the library API),
     /// not written: the caller writes it as its refusals (`Diag::refuse` on the command line).
     Refused(String),
@@ -1071,7 +1078,7 @@ fn run_app_target<'a>(
     // writes none.
     let args = match read(tool, &words, out, &mut diag, xml_help, files) {
         Ok(args) => args,
-        Err(ReadEnd::Exit(status)) => return status,
+        Err(ReadEnd::Exit(status) | ReadEnd::WriteFailed(status)) => return status,
         Err(ReadEnd::Refused(reason)) => return diag.refuse(&reason),
     };
     let settings = match start.settings() {

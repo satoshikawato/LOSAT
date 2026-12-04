@@ -511,6 +511,10 @@ fn makeblastdb_started(
     let args = match read {
         Ok(args) => args,
         Err(crate::ncbi_app::ReadEnd::Exit(0)) => return (0, Ok(())),
+        // The help on `output` failed: the run's end, as the version's above.
+        Err(crate::ncbi_app::ReadEnd::WriteFailed(status)) => {
+            return (status, outcome(status, recorded.bytes))
+        }
         Err(crate::ncbi_app::ReadEnd::Exit(status)) => {
             return (status, Err(Error::written_argv(recorded.bytes)))
         }

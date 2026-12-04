@@ -295,7 +295,9 @@ fn run_main_entry() -> Result<()> {
         // A post of the reader that met a closed pipe ended the run (`Diag::closed`; makeblastdb).
         Ok(_) if diag.closed() => std::process::exit(0),
         Ok(args) => args,
-        Err(crate::ncbi_app::ReadEnd::Exit(status)) => std::process::exit(status),
+        Err(
+            crate::ncbi_app::ReadEnd::Exit(status) | crate::ncbi_app::ReadEnd::WriteFailed(status),
+        ) => std::process::exit(status),
         Err(crate::ncbi_app::ReadEnd::Refused(reason)) => std::process::exit(diag.refuse(&reason)),
     };
     // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:705-707, 292-296

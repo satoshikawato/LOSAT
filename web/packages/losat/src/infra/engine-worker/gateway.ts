@@ -22,6 +22,7 @@
 // thread, if that comes first), and given to a generation before its first such command (modulesFor, loadAhead,
 // giveThreads; line NP WW4k).
 import type { CountsFile } from '../../domain/counts.js';
+import { toError } from '../../domain/failure.js';
 import type { DirectoryFile, RegistryFile } from '../../domain/run-files.js';
 import { parseToolDescription, type ToolDescription } from '../../domain/tool-description.js';
 import {
@@ -243,7 +244,7 @@ export class WasmEngine implements EngineGateway, ToolEngine {
       };
       this.active = active;
       this.launch(active, request).catch((error: unknown) => {
-        this.settle(active, error instanceof Error ? error : new Error(String(error)));
+        this.settle(active, toError(error));
       });
     });
   }
@@ -301,7 +302,7 @@ export class WasmEngine implements EngineGateway, ToolEngine {
       };
       this.active = active;
       signal?.addEventListener('abort', stop, { once: true });
-      this.launchTool(active, argv, options.directory).catch((error: unknown) => this.settle(active, error instanceof Error ? error : new Error(String(error))));
+      this.launchTool(active, argv, options.directory).catch((error: unknown) => this.settle(active, toError(error)));
     });
   }
 
@@ -380,7 +381,7 @@ export class WasmEngine implements EngineGateway, ToolEngine {
         } catch (error) {
           // A worker that cannot be started (a refused `new Worker`, a throwing `createWorker`): every check that waits for one
           // fails with the reason, as a run does (`launchTool`); a later call asks again.
-          for (const validation of waiting) this.dropValidation(validation, toThrown(error));
+          for (const validation of waiting) this.dropValidation(validation, toError(error));
           return;
         }
         for (const validation of waiting) {
@@ -395,14 +396,14 @@ export class WasmEngine implements EngineGateway, ToolEngine {
           try {
             this.post(generation.worker, command);
           } catch (error) {
-            this.dropValidation(validation, toThrown(error));
+            this.dropValidation(validation, toError(error));
           }
         }
       },
       (error: unknown) => {
         // The serial module did not load: the checks that wait fail with the reason (a later call loads it again).
         for (const validation of [...this.validations.values()].filter((entry) => entry.generation === undefined)) {
-          this.dropValidation(validation, toThrown(error));
+          this.dropValidation(validation, toError(error));
         }
       },
     );
@@ -428,14 +429,14 @@ export class WasmEngine implements EngineGateway, ToolEngine {
       return;
     }
     if (event.error.stopped === true) this.fail(generation, new Error(ENGINE_ENDED), true);
-    validation.reject(toError(event.error));
+    validation.reject(errorOfWorker(event.error));
   }
 
   /** A tool run whose sink failed: its worker ends (the tool may still be running), and the run rejects with the sink's error. */
   private stopTool(active: ActiveRun, error: unknown): void {
     if (active.settled) return;
     if (active.generation !== undefined && active.generation === this.current) this.retire();
-    this.settle(active, error instanceof Error ? error : new Error(String(error)));
+    this.settle(active, toError(error));
   }
 
   private async launch(active: ActiveRun, request: EngineRunRequest): Promise<void> {
@@ -647,14 +648,14 @@ export class WasmEngine implements EngineGateway, ToolEngine {
       // The result comes once the router has handed every chunk and frame that the worker posted before it to the sinks.
       router.finish().then(
         (collected) => this.settle(active, undefined, { status, ...collected }),
-        (error: unknown) => this.settle(active, error instanceof Error ? error : new Error(String(error))),
+        (error: unknown) => this.settle(active, toError(error)),
       );
       return;
     }
     if (event.type !== 'done') return;
     if (!event.ok) {
       if (event.error.stopped === true) this.retire();
-      this.settle(active, toError(event.error));
+      this.settle(active, errorOfWorker(event.error));
       return;
     }
     const { result } = event;
@@ -808,17 +809,12 @@ function workerInput(program: string, input: EngineInput): WorkerInput {
   };
 }
 
-/** A thrown value as an Error. */
-function toThrown(error: unknown): Error {
-  return error instanceof Error ? error : new Error(String(error));
-}
-
 /**
  * Rebuilds an error of the worker with its name and message (as web/app/src/infra/data-worker/rpc.ts),
  * the files of a failed run (`runFilesOf`), and whether it ended the run's output with `fail`
  * (`runOutputFailedOf`).
  */
-function toError(error: WorkerError): Error {
+function errorOfWorker(error: WorkerError): Error {
   if (error.name === 'InputMismatchError' && error.role !== undefined && error.detail !== undefined) {
     return new InputMismatchError(error.role, error.detail);
   }

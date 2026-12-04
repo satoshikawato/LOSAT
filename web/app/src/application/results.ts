@@ -4,7 +4,7 @@
 // rank), never by a row number of a table, and a detail that arrives after the selection
 // moved on is dropped. Values shown come from the stored outputs and the HSP records
 // (docs/web/results_columns.md); the domain functions group, sort and filter them.
-import { runFileOption, type MessagePlace, type OutputPlace, type ProgramId, type RecordKey, type RunOutput, type SequenceKind, type ToolDescription } from 'losat/domain';
+import { failureText, runFileOption, type MessagePlace, type OutputPlace, type ProgramId, type RecordKey, type RunOutput, type SequenceKind, type ToolDescription } from 'losat/domain';
 import type { ProgramDescription } from 'losat/ports';
 import { recordName } from '../domain/dataset';
 import { runTask } from '../domain/argv';
@@ -860,7 +860,7 @@ export class ResultsBrowser {
       });
     } catch (error) {
       if (!sameHsp(this.state.get().hsp, id)) return;
-      this.set({ detail: { id, state: 'failed', error: errorMessage(error) } });
+      this.set({ detail: { id, state: 'failed', error: failureText(error).message } });
     }
   }
 
@@ -933,7 +933,7 @@ export function optionGrammar(description: ProgramDescription): OptionGrammar {
  * one of its outputs in the Outputs, say it alike (WA2-BR-01).
  */
 export function unreadableResults(run: AnyRunView, error: unknown): string {
-  return `The results of run ${run.snapshot.number} could not be read: ${errorMessage(error)}`;
+  return `The results of run ${run.snapshot.number} could not be read: ${failureText(error).message}`;
 }
 
 /**
@@ -999,6 +999,3 @@ function endSentence(message: string): string {
   return /[.!?]["')\]]*$/.test(text) ? text : `${text}.`;
 }
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}

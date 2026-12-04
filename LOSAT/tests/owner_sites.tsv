@@ -404,7 +404,7 @@ scope	LOSAT/src/algorithm/blastn/blast_engine/run.rs	scope_walk	1	1
 scope	LOSAT/src/algorithm/blastn/hsp.rs	lookup	1	1	
 scope	LOSAT/src/algorithm/blastn/x_tab_par.rs	lookup	1	1	
 scope	LOSAT/src/algorithm/blastp/blast_engine.rs	lookup	11	8	#1875 (deltablast -outfmt 13-16: held_report_scope calls scopes.of_query(after + maker)); #1887 checks listed_titles.seen().any() before reading found-query letters and tabular saccver (NCBI tabular.cpp:836-866,1006-1020)
-scope	LOSAT/src/algorithm/blastp/blast_engine.rs	query_refusal	3	2	feature/rg-xt-x72c (X7-2c, XT-X7-2c-6): resolve_seen_queries checks a call's batches one by one, with `record` limited to the queries searched up to that batch, because BLASTP's one call holds every batch and a find of a later batch's query would otherwise reach the earlier batch's span holders (NCBI: CSeqVector_CI refusal, c++/src/objmgr/scope_impl.cpp:3288-3297)
+scope	LOSAT/src/algorithm/blastp/blast_engine.rs	query_refusal	2	2	feature/rg-xt-x72c (X7-2c, XT-X7-2c-6): resolve_seen_queries checks a call's batches one by one, with `record` limited to the queries searched up to that batch, because BLASTP's one call holds every batch and a find of a later batch's query would otherwise reach the earlier batch's span holders (NCBI: CSeqVector_CI refusal, c++/src/objmgr/scope_impl.cpp:3288-3297)
 scope	LOSAT/src/algorithm/blastp/blast_engine/database.rs	lookup	22	17	#1851 scope step 0; #1887 reads FoundFrom::of for found query Bioseqs (NCBI tabular.cpp:836-866, scope_impl.cpp:3288-3297)
 scope	LOSAT/src/algorithm/blastp/blast_engine/database.rs	query_refusal	5	5	
 scope	LOSAT/src/algorithm/blastp/blast_engine/database.rs	scope_walk	1	1	
@@ -473,7 +473,7 @@ scope	LOSAT/src/report/pairwise.rs	lookup	7	7
 scope	LOSAT/src/report/psiblast_round.rs	lookup	1	1	
 scope	LOSAT/src/report/query_bioseq.rs	lookup	13	8	#1851 scope step 0; #1875 (deltablast -outfmt 13-16: refuse_found_dropped_query calls scope.found(&keys)); #1887 reads GeneratedQueries::found/found_record and FoundShown::of/note_generated to carry generated-id found query Bioseqs (NCBI tabular.cpp:474-507,836-866)
 scope	LOSAT/src/report/query_bioseq.rs	query_index_new	1	1	
-scope	LOSAT/src/report/query_bioseq.rs	query_refusal	2	2	
+scope	LOSAT/src/report/query_bioseq.rs	query_refusal	1	2	
 scope	LOSAT/src/report/query_bioseq.rs	subject_keys	2	1	#1875 (deltablast -outfmt 13-16: refuse_found_dropped_query builds ReportedKeys::of(query_id, None) for the dropped query's own and weak scope keys; c++/src/algo/blast/format/blastxml2_format.cpp:586-594, c++/src/objects/seq/seq_id_tree.cpp:1494-1507)
 scope	LOSAT/src/report/tax_report.rs	lookup	1	1	
 scope	LOSAT/src/seqid/id_scope.rs	lookup	1	1	

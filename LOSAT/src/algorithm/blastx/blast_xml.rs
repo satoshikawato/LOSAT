@@ -1748,6 +1748,7 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
                 searched: batch.has_alignment_set(options),
                 masks: &masks,
                 joins_held: show.joins_held,
+                found: false,
             };
             // The texts of the subjects that the query's report reads one by one, written where
             // NCBI loads the subject of each `Hit` (`HitSink::position`, `ReadCursor`).

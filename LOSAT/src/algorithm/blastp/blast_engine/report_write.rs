@@ -774,6 +774,7 @@ fn write_xml_of<const PHI: bool>(
         run_queries: reports.all_searched_queries,
         follows_query: reports.psi_round.is_some_and(|io| io.follows_query),
         results: phi_results.as_ref().map(|results| &results.results[..]),
+        dropped_finds: &args.dropped_finds,
     };
     if PHI && xml2_kind.is_none() {
         if let Some(phi) = phi {
@@ -830,23 +831,13 @@ fn write_xml_of<const PHI: bool>(
             warnings.as_mut(),
         )?,
         Some(kind) => {
-            // A psiblast round's query is its run's: a FASTA query, or the PSSM's of `-in_pssm`
-            // and `-in_msa` (a later round searches a PSSM of either, `PsiRoundIo::fasta_query`).
-            let fasta_queries = reports
-                .psi_round
-                .map_or(args.psi_search.is_none(), |io| io.fasta_query);
-            // Its report is made after NCBI drops its batch where it is the batch's last report
-            // (`ScopeRecords::dropped`).
-            let last_of_batch = reports
-                .scope_records
-                .is_none_or(|scope| scope.dropped == Some(ranges.searched_base));
             let mut document = crate::report::blast_xml2::Xml2Writer::for_run(
                 kind,
                 blastp_xml2_run(
                     args,
                     database.is_some(),
                     subject_records,
-                    (fasta_queries, last_of_batch),
+                    xml2_call_queries(args, reports, ranges),
                 ),
                 args.out.as_deref(),
                 side_sink.as_ref(),
@@ -1049,7 +1040,7 @@ pub(super) fn blastp_xml2_run(
     args: &ResolvedBlastpArgs,
     database: bool,
     subject_records: &[FastaRecord],
-    (fasta_queries, last_of_batch): (bool, bool),
+    queries: (bool, bool),
 ) -> crate::report::blast_xml2::Xml2Run {
     let program_type = args.xml2_program_type();
     crate::report::blast_xml2::Xml2Run {
@@ -1078,13 +1069,43 @@ pub(super) fn blastp_xml2_run(
         query_gencode: None,
         db_gencode: None,
         program_type,
-        query_dropped: crate::report::blast_xml2::queries_dropped(
-            !database,
-            program_type.is_some_and(crate::report::record::ProgramType::is_iterative),
-            fasta_queries,
-            last_of_batch,
-        ),
+        query_dropped: xml2_query_dropped(args, database, queries),
     }
+}
+
+/// `Xml2Run::query_dropped` of `blastp_xml2_run`'s inputs (`blast_xml2::queries_dropped`): the
+/// one rule of the call's XML2 and JSON reports and of the rows that they read
+/// (`prefetch_call`: no query found for a subject there).
+pub(super) fn xml2_query_dropped(
+    args: &ResolvedBlastpArgs,
+    database: bool,
+    (fasta_queries, last_of_batch): (bool, bool),
+) -> bool {
+    crate::report::blast_xml2::queries_dropped(
+        !database,
+        args.xml2_program_type()
+            .is_some_and(crate::report::record::ProgramType::is_iterative),
+        fasta_queries,
+        last_of_batch,
+    )
+}
+
+/// The call's queries as `blastp_xml2_run` reads them: whether they are FASTA queries (a psiblast
+/// round's query is its run's: a FASTA query, or the PSSM's of `-in_pssm` and `-in_msa`; a later
+/// round searches a PSSM of either, `PsiRoundIo::fasta_query`), and whether the call's report is
+/// made after NCBI drops its batch, where it is the batch's last report (`ScopeRecords::dropped`).
+pub(super) fn xml2_call_queries(
+    args: &ResolvedBlastpArgs,
+    reports: &BlastpReports<'_>,
+    ranges: &BlastpRanges<'_>,
+) -> (bool, bool) {
+    let fasta_queries = reports
+        .psi_round
+        .map_or(args.psi_search.is_none(), |io| io.fasta_query);
+    let last_of_batch = reports
+        .scope_records
+        .is_none_or(|scope| scope.dropped == Some(ranges.searched_base));
+    (fasta_queries, last_of_batch)
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:562

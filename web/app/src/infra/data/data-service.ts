@@ -597,7 +597,14 @@ export class DataService implements DataGateway {
     cmd: ToolOutputCommand,
     reply: (msg: ToolOutputReply) => void,
   ): Promise<void> {
-    const removeToolBlocks = () => this.deps.store.removeAll(toolRunPrefix(run.token)).catch(() => undefined);
+    // Best effort, and never throws: a store that throws at once is caught like one that rejects.
+    const removeToolBlocks = async () => {
+      try {
+        await this.deps.store.removeAll(toolRunPrefix(run.token));
+      } catch {
+        // Ignored, as a removal that failed always was.
+      }
+    };
     const requireOpenFile = (key: string) => {
       const file = run.files.get(key);
       if (file === undefined || file.closed) throw new Error(`tool output ${key} is not open`);
@@ -609,27 +616,29 @@ export class DataService implements DataGateway {
       void removeToolBlocks();
       reply({ id: cmd.id, ok: false, error: { name: normalized.name, message: normalized.message } });
     };
-    if (cmd.op === 'discard') {
-      if (this.toolRuns.get(runId) === run) {
-        this.toolRuns.delete(runId);
-        await removeToolBlocks();
-      }
-      reply({ id: cmd.id, ok: true });
-      return;
-    }
-    if (this.toolRuns.get(runId) !== run) {
-      reply({ id: cmd.id, ok: false, error: { name: 'Error', message: `run ${runId} was discarded` } });
-      return;
-    }
-    if (run.failure !== undefined) {
-      if (cmd.op === 'commit') {
-        this.toolRuns.delete(runId);
-        await removeToolBlocks();
-      }
-      reply({ id: cmd.id, ok: false, error: { name: run.failure.name, message: run.failure.message } });
-      return;
-    }
+    // Every command runs inside the try: whatever throws or rejects is the run's failure, answered and kept (line WQA,
+    // D49b), so the run's command chain (toolOutput) never rejects and its later commands are still answered.
     try {
+      if (cmd.op === 'discard') {
+        if (this.toolRuns.get(runId) === run) {
+          this.toolRuns.delete(runId);
+          await removeToolBlocks();
+        }
+        reply({ id: cmd.id, ok: true });
+        return;
+      }
+      if (this.toolRuns.get(runId) !== run) {
+        reply({ id: cmd.id, ok: false, error: { name: 'Error', message: `run ${runId} was discarded` } });
+        return;
+      }
+      if (run.failure !== undefined) {
+        if (cmd.op === 'commit') {
+          this.toolRuns.delete(runId);
+          await removeToolBlocks();
+        }
+        reply({ id: cmd.id, ok: false, error: { name: run.failure.name, message: run.failure.message } });
+        return;
+      }
       if (cmd.op === 'stdout') {
         run.stdout.append(cmd.bytes);
         run.stdoutSize += cmd.bytes.length;
@@ -915,6 +924,12 @@ async function readRanges(file: Blob, ranges: ReadonlyArray<readonly [number, nu
   return concatBytes(parts);
 }
 
+/** `error` as an Error; never throws, also for a reason that has no string form (an object without a prototype). */
 function toError(error: unknown): Error {
-  return error instanceof Error ? error : new Error(String(error));
+  if (error instanceof Error) return error;
+  try {
+    return new Error(String(error));
+  } catch {
+    return new Error(Object.prototype.toString.call(error));
+  }
 }

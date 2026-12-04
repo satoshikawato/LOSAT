@@ -457,6 +457,44 @@ describe('DataService runs and storage status', () => {
     expect(removals).toBeGreaterThan(0);
   });
 
+  // Line WQA, D49b: a command whose failure could not be turned into an Error rejected, and so did the run's command chain:
+  // every later command of the run rejected unrun, and its commit neither answered with the failure nor removed the blocks.
+  it("answers every command of a tool run after one whose store failed without an Error, with the run's failure", async () => {
+    const store = new MemoryBlockStore();
+    const create = store.create.bind(store);
+    store.create = async (path) => {
+      // A reason without a string form: String() of it throws.
+      if (path.endsWith('/f0')) throw Object.create(null);
+      return create(path);
+    };
+    const removeAll = store.removeAll.bind(store);
+    const removed: string[] = [];
+    store.removeAll = async (prefix) => {
+      removed.push(prefix);
+      await removeAll(prefix);
+    };
+    const { data } = service({ store });
+    await data.openToolRun('tool-1');
+    const failure = { name: 'Error', message: '[object Object]' };
+    expect(await data.toolOutput('tool-1', { id: 1, op: 'open', key: 'file:0', name: 'db.pin' })).toEqual({
+      id: 1,
+      ok: false,
+      error: failure,
+    });
+    expect(await data.toolOutput('tool-1', { id: 2, op: 'stdout', bytes: encoder.encode('later') })).toEqual({
+      id: 2,
+      ok: false,
+      error: failure,
+    });
+    expect(await data.toolOutput('tool-1', { id: 3, op: 'commit' })).toEqual({ id: 3, ok: false, error: failure });
+    expect(removed).toContain('tools/token-1');
+    expect(await data.toolOutput('tool-1', { id: 4, op: 'commit' })).toEqual({
+      id: 4,
+      ok: false,
+      error: { name: 'Error', message: 'run tool-1 was discarded' },
+    });
+  });
+
   it('counts the HSP records as readHits reads them: blank lines and empty chunks are not records', async () => {
     const { data } = service();
     const port = await data.openRun('run-1');

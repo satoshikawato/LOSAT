@@ -2105,7 +2105,14 @@ fn xml2_report_in_parts(
                 cuts.push(at, Cut::Insertion);
             }
         }
-        cuts.object_pieces(0, part);
+        // The bytes NCBI's buffer kept after the part's writes (`BufferPiece::leave`).
+        let kept = part.last().map_or(0, |piece| piece.leave);
+        let after = if last {
+            &[][..]
+        } else {
+            &report[from + size..(from + size + kept).min(report.len())]
+        };
+        cuts.object_pieces(0, part, after);
         if last {
             cuts.push(size, Cut::Flush);
             cuts.push(size, Cut::Site(Site::Report));
@@ -2127,7 +2134,11 @@ fn xml2_report_in_parts(
         _ => Ok(()),
     };
     drop(ostream);
-    let ended = native(stream.finish(result));
+    // A file with room for the whole report ends the run as a success.
+    let ended = match stream.finish(result) {
+        Ok(()) => (0, String::new()),
+        result => native(result),
+    };
     let kept = lock(&kept).clone();
     let posts = String::from_utf8(lock(&posts).clone()).unwrap();
     (kept, posts, ended)
@@ -2136,9 +2147,9 @@ fn xml2_report_in_parts(
 #[test]
 fn an_xml2_report_in_parts_fails_at_the_device_where_the_report_written_whole_does() {
     // M-F3b S3: a report of 16 handed on in parts, each ending after a write of NCBI's buffer
-    // that left nothing in it, on a file that fills inside a later part, at a part's end, or at
-    // the report's `Close`: the file keeps the same bytes, the same posts, the same end as the
-    // report written in one part.
+    // (which keeps its last byte, `BufferPiece::leave`, for the next write), on a file that fills
+    // inside a later part, at a part's end, or at the report's `Close`: the file keeps the same
+    // bytes, the same posts, the same end as the report written in one part.
     let report = [
         &b"<BlastOutput2>\n"[..],
         &b"  <x>12345</x>\n".repeat(1500),
@@ -2147,11 +2158,11 @@ fn an_xml2_report_in_parts_fails_at_the_device_where_the_report_written_whole_do
     .concat();
     let pieces = report_pieces(Site::Xml2Report { json: false }, &report);
     assert!(pieces.len() > 4, "{} pieces", pieces.len());
-    // Every other write that leaves nothing in the buffer ends a part.
-    let ends: Vec<usize> = (1..pieces.len())
-        .filter(|&k| pieces[k - 1].leave == 0)
-        .step_by(2)
-        .collect();
+    // Every other write of the buffer ends a part; each leaves a byte in it.
+    assert!(pieces[..pieces.len() - 1]
+        .iter()
+        .all(|piece| piece.leave == 1));
+    let ends: Vec<usize> = (2..pieces.len()).step_by(2).collect();
     assert!(ends.len() > 1, "{ends:?}");
     // The byte where each part ends.
     let part_ends: Vec<usize> = std::iter::once(0)

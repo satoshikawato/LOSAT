@@ -2623,7 +2623,19 @@ fn a_report_framed_in_parts_gives_the_bytes_cuts_and_posts_of_the_report_framed_
                 next_post += 1;
             }
             let last = n + 1 == groups.len();
-            doc.report_part(&report[from..to], group.to_vec(), here, last, &mut out);
+            // The bytes NCBI's buffer kept after the group's writes, which the next group writes.
+            let after = match group.last() {
+                Some(piece) if !last => &report[to..to + piece.leave],
+                _ => &[][..],
+            };
+            doc.report_part(
+                &report[from..to],
+                group.to_vec(),
+                after,
+                here,
+                last,
+                &mut out,
+            );
             from = to;
         }
         doc.end_report(&out);
@@ -2781,10 +2793,11 @@ fn a_report_handed_on_after_each_hit_gives_the_document_of_the_report_written_at
             assert_eq!(none, 0);
             let (parts, handed) = hits_report(kind, hits, title, true);
             assert!(handed > 3, "{kind:?} {case}: {handed} parts");
-            assert!(
-                !whole.posts.is_empty() || case == "plain",
-                "{kind:?} {case}"
-            );
+            // NCBI's JSON stream escapes a control character (`\u0001`) without a post, and
+            // writes a UTF-8 title as it is (it throws only at a NaN or an infinity): of 15, only
+            // the XML stream's cases post.
+            let posts = case != "plain" && kind == Xml2Kind::Single16;
+            assert_eq!(!whole.posts.is_empty(), posts, "{kind:?} {case}");
             assert_eq!(
                 String::from_utf8_lossy(&parts.bytes),
                 String::from_utf8_lossy(&whole.bytes),

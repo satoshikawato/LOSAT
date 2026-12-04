@@ -2529,12 +2529,16 @@ pub struct Cuts {
 /// The bytes `at..end` of a buffer with `Cuts`, of an object of NCBI's object streams from the
 /// start of its region in the buffer (where the buffer declares it, or the buffer's start where it
 /// goes on from the part before, `CursorCarry`), and NCBI's writes of its object stream's buffer
-/// of them (`pieces`, as many bytes).
+/// of them (`pieces`, as many bytes). Where the buffer holds a part of the object that is not its
+/// last, `after` holds the object's bytes that NCBI's buffer kept after the part's writes (their
+/// `BufferPiece::leave`, which the part after writes): where a write of the part fails, `Close`
+/// writes them again (`ReportStream::resolve_object`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct ObjectBytes {
     at: usize,
     end: usize,
     pieces: Vec<BufferPiece>,
+    after: Vec<u8>,
 }
 
 impl Cuts {
@@ -2570,17 +2574,25 @@ impl Cuts {
     /// NCBI's writes of its object stream's buffer (`pieces`) of the bytes from `at` of an object
     /// of NCBI's object streams (`Site::Xml2Report`) whose region the buffer declared at `at`, goes
     /// on with at its start (`Cuts::cursor_after`), or goes on with after the bytes before `at`
-    /// (`object_pieces` of them).
-    pub(crate) fn object_pieces(&mut self, at: usize, pieces: Vec<BufferPiece>) {
+    /// (`object_pieces` of them); `after`: the object's bytes that NCBI's buffer kept after these
+    /// writes, where the object goes on after the buffer (else none).
+    pub(crate) fn object_pieces(&mut self, at: usize, pieces: Vec<BufferPiece>, after: &[u8]) {
         let end = at + pieces.iter().map(|piece| piece.size).sum::<usize>();
         match self.objects.last_mut() {
             Some(object) if object.end == at => {
                 object.end = end;
                 object.pieces.extend(pieces);
+                object.after.clear();
+                object.after.extend_from_slice(after);
             }
             _ => {
                 debug_assert!(self.objects.last().is_none_or(|object| object.end <= at));
-                self.objects.push(ObjectBytes { at, end, pieces });
+                self.objects.push(ObjectBytes {
+                    at,
+                    end,
+                    pieces,
+                    after: after.to_vec(),
+                });
             }
         }
     }
@@ -2642,10 +2654,10 @@ impl Cuts {
 /// next part's first write returns (the one write of the whole report returns it after what
 /// follows the region, `CutCursor::write`). A part ends where every byte before it is final in
 /// NCBI's order (BLAST XML: after a `Hit`, in `Site::XmlIteration`; outfmt 16 and 15: after a
-/// write of the report's object stream's buffer that left nothing in it, in
-/// `Site::Xml2Report`), never inside an object of `Site::Serial`, whose failure needs the
-/// object's bytes from its start. A part inside a report of outfmt 16 or 15 holds NCBI's writes
-/// of its bytes (`Cuts::object_pieces`), and its first write declares the region again
+/// write of the report's object stream's buffer, in `Site::Xml2Report`), never inside an object
+/// of `Site::Serial`, whose failure needs the object's bytes from its start. A part inside a
+/// report of outfmt 16 or 15 holds NCBI's writes of its bytes and the bytes the buffer kept
+/// after them (`Cuts::object_pieces`), and its first write declares the region again
 /// (`ReportWrite::site`): every write of the object before it reached the device, so NCBI's
 /// writes from the part's start decide where the object's write fails as those from the
 /// object's start do (`CutCursor::region_failed`).
@@ -3099,15 +3111,16 @@ impl CutCursor<'_> {
                 .find(|(_, cut)| matches!(cut, Cut::Site(_)))
                 .map_or(report.len(), |&(at, _)| at);
             let object = &report[start.min(end)..end];
-            // The writes that the region's bytes came with; else the region holds the object
-            // from its start (an object written whole, as a held output replays it): NCBI's
-            // writes of it, taken back from its bytes.
+            // The writes that the region's bytes came with, and the bytes NCBI's buffer kept
+            // after them where the object goes on after the buffer; else the region holds the
+            // object from its start (an object written whole, as a held output replays it):
+            // NCBI's writes of it, taken back from its bytes.
             let taken_back;
-            let pieces = match self.objects.iter().find(|object| object.at == start) {
-                Some(object) => &object.pieces[..],
+            let (pieces, after) = match self.objects.iter().find(|object| object.at == start) {
+                Some(recorded) => (&recorded.pieces[..], &recorded.after[..]),
                 None => {
                     taken_back = report_pieces(site, object);
-                    &taken_back[..]
+                    (&taken_back[..], &[][..])
                 }
             };
             debug_assert!(
@@ -3115,7 +3128,11 @@ impl CutCursor<'_> {
                     || pieces.iter().map(|piece| piece.size).sum::<usize>() == object.len(),
                 "NCBI's writes of the report's bytes in the buffer (`Cuts::object_pieces`)"
             );
-            writer.resolve_object(pieces, object)
+            if after.is_empty() {
+                writer.resolve_object(pieces, object)
+            } else {
+                writer.resolve_object(pieces, &[object, after].concat())
+            }
         } else {
             Err(error)
         };

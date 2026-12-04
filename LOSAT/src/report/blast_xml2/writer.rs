@@ -95,6 +95,7 @@ trait PartFrame {
         &mut self,
         bytes: &[u8],
         pieces: Vec<BufferPiece>,
+        after: &[u8],
         posts: Vec<DocumentPost>,
         last: bool,
         out: &mut Vec<u8>,
@@ -113,11 +114,12 @@ impl<F: SideFiles> PartFrame for Xml2Document<F> {
         &mut self,
         bytes: &[u8],
         pieces: Vec<BufferPiece>,
+        after: &[u8],
         posts: Vec<DocumentPost>,
         last: bool,
         out: &mut Vec<u8>,
     ) {
-        Xml2Document::report_part(self, bytes, pieces, posts, last, out);
+        Xml2Document::report_part(self, bytes, pieces, after, posts, last, out);
     }
 
     fn end_report(&mut self, out: &[u8]) {
@@ -139,9 +141,10 @@ impl<F: SideFiles> PartFrame for Xml2Document<F> {
 /// while its `Hit`s are serialized (`Xml2Hits::drain`, `end`): NCBI serializes the report into
 /// its object stream, whose buffer writes its pieces to the output stream as it fills
 /// (`out_buffer::ObjectPieces`, the model of that buffer, fed the report's bytes as they are
-/// made). A part is the bytes of the buffer's writes up to its last write that left nothing behind
-/// (`BufferPiece::leave` 0), handed to the framing (`PartFrame::report_part`) with the posts of the
-/// control characters replaced in them (at what the buffer had written there,
+/// made). A part is the bytes of the buffer's writes so far, handed to the framing
+/// (`PartFrame::report_part`) with the bytes the buffer kept after them (`BufferPiece::leave` of
+/// its last write: NCBI's `Close` writes them again where a write of the part fails) and the posts
+/// of the control characters replaced in them (at what the buffer had written there,
 /// `out_buffer::xml_written_at`), and then on (`HitWrite::drain`'s `part`); the encoder drops it
 /// (`Xml2Encoder::drain_front`). The rest is the last part (`end`): the bytes, writes and posts of
 /// the report handed whole (`Xml2Document::write`), in the same places.
@@ -238,8 +241,9 @@ impl<'p> ReportParts<'p> {
     }
 
     /// Hands the next part of the report on, of `held` (all fed): the bytes of the buffer's writes
-    /// up to its last that left nothing behind, if any, to the framing and then to `part`;
-    /// returns their length and ends of line, which the encoder drops.
+    /// not handed yet, if any, to the framing (with the bytes the buffer kept after them, which
+    /// the buffer held when it wrote, so `held` has them) and then to `part`; returns their length
+    /// and ends of line, which the encoder drops.
     fn hand(
         &mut self,
         held: &[u8],
@@ -247,10 +251,13 @@ impl<'p> ReportParts<'p> {
     ) -> Result<Option<(usize, u64)>> {
         debug_assert_eq!(self.fed, self.handed + held.len(), "the bytes held are fed");
         let pieces = self.model.pieces();
-        let Some(last) = pieces.iter().rposition(|piece| piece.leave == 0) else {
+        let Some(leave) = pieces.last().map(|last| last.leave) else {
             return Ok(None);
         };
-        let count: usize = pieces[..=last].iter().map(|piece| piece.size).sum();
+        let all = pieces.len();
+        let count: usize = pieces.iter().map(|piece| piece.size).sum();
+        let kept = count..(count + leave).min(held.len());
+        debug_assert_eq!(kept.len(), leave, "the buffer held what it kept");
         // The ends of line fed less those of the bytes handed before and of the bytes kept: no
         // byte handed is read again.
         let lines = self.model.lines()
@@ -260,9 +267,9 @@ impl<'p> ReportParts<'p> {
         if !std::mem::replace(&mut self.begun, true) {
             self.frame.begin_report(self.out);
         }
-        let pieces = self.model.take_pieces(last + 1);
+        let pieces = self.model.take_pieces(all);
         self.frame
-            .report_part(&held[..count], pieces, posts, false, self.out);
+            .report_part(&held[..count], pieces, &held[kept], posts, false, self.out);
         part(self.out, self.frame.take_posts())?;
         self.out.clear();
         self.handed += count;
@@ -317,7 +324,7 @@ impl<'p> ReportParts<'p> {
         }
         let pieces = self.model.into_pieces();
         self.frame
-            .report_part(&held[..at], pieces, made.posts, true, self.out);
+            .report_part(&held[..at], pieces, &[], made.posts, true, self.out);
         self.frame.end_report(self.out);
         Ok(())
     }

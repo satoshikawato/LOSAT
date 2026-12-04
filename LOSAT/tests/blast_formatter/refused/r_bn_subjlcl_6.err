@@ -1,0 +1,1 @@
+Error: the Seq-id 'lcl|nowhere' of the BLAST archive is not in the database 'in/db/s3gb'; for a local Seq-id NCBI BLAST+ asks no server and then finds no sequence, which is not supported by LOSAT's BLAST_FORMATTER

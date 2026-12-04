@@ -103,8 +103,13 @@ pub(crate) enum Refusal {
     Database(String),
     /// A Seq-id of the archive (a subject of its Seq-aligns, a query location's, or a row's query
     /// id) that its database (the name), opened here, does not hold, the id in FASTA form: NCBI's
-    /// scope then asks NCBI's servers for its sequence.
-    NotInDatabase { database: String, id: String },
+    /// scope then asks NCBI's servers for its sequence, or for a local id (`local`) asks no server
+    /// and finds no sequence.
+    NotInDatabase {
+        database: String,
+        id: String,
+        local: bool,
+    },
     /// An archive on which NCBI's code reads memory that the archive does not decide, follows a
     /// null pointer or aborts (`report::archive::read::Stop`, the format guess's undecided
     /// answer): what NCBI meets.
@@ -170,10 +175,24 @@ impl Refusal {
                  then asks NCBI's servers for its sequences, which is not supported by LOSAT's {}",
                 super::PROGRAM
             ),
-            Refusal::NotInDatabase { database, id } => format!(
+            Refusal::NotInDatabase {
+                database,
+                id,
+                local: false,
+            } => format!(
                 "the Seq-id '{id}' of the BLAST archive is not in the database '{database}'; \
                  NCBI BLAST+ then asks NCBI's servers for its sequence, which is not supported by \
                  LOSAT's {}",
+                super::PROGRAM
+            ),
+            Refusal::NotInDatabase {
+                database,
+                id,
+                local: true,
+            } => format!(
+                "the Seq-id '{id}' of the BLAST archive is not in the database '{database}'; \
+                 for a local Seq-id NCBI BLAST+ asks no server and then finds no sequence, which \
+                 is not supported by LOSAT's {}",
                 super::PROGRAM
             ),
             Refusal::Undecided(what) => format!(
@@ -247,7 +266,8 @@ impl Refusal {
             Refusal::Rid => "`-rid`".to_string(),
             Refusal::OutputFormat(number) => format!("`{number}`"),
             Refusal::Database(_) => "cannot be opened".to_string(),
-            Refusal::NotInDatabase { .. } => "does not hold".to_string(),
+            Refusal::NotInDatabase { local: false, .. } => "does not hold".to_string(),
+            Refusal::NotInDatabase { local: true, .. } => "asks no server".to_string(),
             Refusal::Undecided(_) => "no defined result".to_string(),
             Refusal::UnreadArchive(_) => "form that LOSAT does not read".to_string(),
             Refusal::FatalMessage => "severity Fatal".to_string(),
@@ -304,6 +324,12 @@ pub(crate) fn documented() -> Vec<Refusal> {
         Refusal::NotInDatabase {
             database: String::new(),
             id: String::new(),
+            local: false,
+        },
+        Refusal::NotInDatabase {
+            database: String::new(),
+            id: String::new(),
+            local: true,
         },
         Refusal::Undecided(""),
         Refusal::UnreadArchive(String::new()),

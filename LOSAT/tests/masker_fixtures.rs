@@ -726,7 +726,7 @@ struct RefusedRow {
 }
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 69] = [
+const REFUSED_ROWS: [RefusedRow; 70] = [
     // A Seq-id of the archive's alignments that the database lacks (a subject's, or a row's
     // query): NCBI asks its servers, which fails here (`unshare -rn`) with posts; its exit status
     // is the row's.
@@ -967,6 +967,16 @@ const REFUSED_ROWS: [RefusedRow; 69] = [
         ncbi_status: 255,
         ncbi_err: "www.ncbi.nlm.nih.gov",
         losat_err: "queries given as locations that neither the database nor the subjects hold",
+    },
+    // A Seq-align subject of a local id that the database lacks, at -outfmt 6: NCBI asks no
+    // server and throws a null-pointer exception with a stack trace of its own binary.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "r_bn_subjlcl_6",
+        kind: "NotInDatabase",
+        ncbi_status: 255,
+        ncbi_err: "Attempt to access NULL pointer",
+        losat_err: "for a local Seq-id NCBI BLAST+ asks no server",
     },
     // A location `gnl|BL_ORD_ID|0` that the database does not hold under that id: NCBI asks its
     // servers; LOSAT names the sequence's definition line, which does not hold it.

@@ -3455,12 +3455,27 @@ pub(crate) fn write_blastp_query_header<W: Write + ?Sized>(
     crate::cli::insert(writer, b"\n")
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1470-1476
+/// The result set's heading line that starts a query's report in outfmt 0 to 4
+/// (`PrintOneResultSet`), before the query's Bioseq is looked up: psiblast's and deltablast's
+/// `Results from round N`, deltablast's `Results from domain search`; nothing for `None`. The one
+/// writer of it, for the preamble (`write_query_preamble`) and for a query that the scope does not
+/// resolve, whose report ends after it.
+pub(crate) fn write_section_heading<W: Write + ?Sized>(
+    writer: &mut W,
+    section: Option<SectionHeading>,
+) -> io::Result<()> {
+    match section {
+        Some(section) => section.write(writer),
+        None => Ok(()),
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1474-1476
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1489-1494
 /// The start of a query's report in outfmt 0 to 4 (`PrintOneResultSet`), the one writer of it:
-/// the result set's heading line (`section`: psiblast's and deltablast's `Results from round N`,
-/// deltablast's `Results from domain search`), two line feeds and the query's `Query=` block
-/// (`write_blastp_query_header`).
+/// the result set's heading line (`write_section_heading`), two line feeds and the query's
+/// `Query=` block (`write_blastp_query_header`).
 pub(crate) fn write_query_preamble<W: Write + ?Sized>(
     writer: &mut W,
     section: Option<SectionHeading>,
@@ -3468,9 +3483,7 @@ pub(crate) fn write_query_preamble<W: Write + ?Sized>(
     query_length: usize,
     html: bool,
 ) -> io::Result<()> {
-    if let Some(section) = section {
-        section.write(writer)?;
-    }
+    write_section_heading(writer, section)?;
     writer.write_all(b"\n\n")?;
     write_blastp_query_header(writer, query_title, query_length, html)
 }

@@ -28,8 +28,8 @@ use super::refusals::{Refusal, PAIRWISE_FORMATS};
 use super::tabular::{
     database_load, formatter_matrix, load_texts_of, prefetch_object, prefetches, query_sets_taxon,
     read_bioseq, read_bioseq_map, set_titles, BioseqRecords, LetterCache, LetterEnd, LoadsAt,
-    ObjectInputs, QueryEntry, QueryLookups, ReportSink, ScopeBioseqs, ScopeInputs, SubjectSource,
-    Subjects,
+    ObjectInputs, QueryEntry, QueryLetters, QueryLookups, ReportSink, ScopeBioseqs, ScopeInputs,
+    SubjectSource, Subjects,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -1317,10 +1317,16 @@ pub(super) fn print_object(
     let Some((q, error, preamble)) = stopped else {
         return Ok(());
     };
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:458-461
+    // psiblast's result sets start with their round's heading.
+    let section = psi_task.then_some(crate::report::pairwise::SectionHeading::Round(round_number));
     if !preamble {
-        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1478-1486
-        // The queries before, then the post of the query that the scope does not resolve.
-        out.flush().map_err(|error| cell.error_of(error))?;
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1474-1486
+        // The queries before, the query's heading, then the post of the query that the scope
+        // does not resolve.
+        crate::report::pairwise::write_section_heading(&mut out, section)
+            .and_then(|()| out.flush())
+            .map_err(|error| cell.error_of(error))?;
         cell.sink
             .borrow_mut()
             .post(&crate::ncbi_exception::post_line(
@@ -1335,7 +1341,7 @@ pub(super) fn print_object(
     // The queries before, then the start of the report of the query whose Seq-align throws.
     crate::report::pairwise::write_query_preamble(
         &mut out,
-        psi_task.then_some(crate::report::pairwise::SectionHeading::Round(round_number)),
+        section,
         &block_queries[q].title,
         usize::try_from(block_queries[q].length).unwrap_or(0),
         config.html.is_some(),
@@ -2039,7 +2045,7 @@ fn validate_object_hits<'r>(
 ) -> Result<()> {
     // The sequences that the rows read, each checked whole once before its first row
     // (`read_bioseq_map`: a read that throws is refused; a query location's database sequence,
-    // `database_letters`), by `(kind, index)`: 0 a query (an index of `QueryLookups::entry`), 1 a
+    // `QueryEntry::letters`), by `(kind, index)`: 0 a query (an index of `QueryLookups::entry`), 1 a
     // `-subject` Bioseq.
     let db_err = |error| crate::algorithm::common::database::database_error(error, PROGRAM);
     let mut read_bioseqs: HashSet<(u8, usize)> = HashSet::new();
@@ -2048,19 +2054,13 @@ fn validate_object_hits<'r>(
             return Ok(());
         }
         let (bioseq, what) = match key {
-            (0, at) => {
-                let query = lookups.entry(queries, at);
-                match (query.bioseq(), query.database_sequence(), db) {
-                    (Some(bioseq), _, _) => (bioseq, "a query Bioseq"),
-                    (None, Some((ordinal, _)), Some(db)) => {
-                        return super::tabular::database_letters(db, ordinal)
-                            .map(drop)
-                            .map_err(db_err);
-                    }
-                    // A location that no place holds ends the report at its block.
-                    _ => return Ok(()),
-                }
-            }
+            (0, at) => match lookups.entry(queries, at).letters(db) {
+                Some(Ok(QueryLetters::Bioseq(bioseq))) => (bioseq, "a query Bioseq"),
+                Some(Ok(QueryLetters::Database(_))) => return Ok(()),
+                Some(Err(error)) => return Err(db_err(error)),
+                // A location that no place holds ends the report at its block.
+                None => return Ok(()),
+            },
             (_, at) => (subject_bioseqs[at], "a -subject Bioseq"),
         };
         read_bioseq_map(bioseq, what)
@@ -2492,20 +2492,19 @@ fn anchored_query_sequence(
     db: Option<&crate::seqdb::SeqDb>,
     show_gis: bool,
 ) -> Result<(Vec<u8>, Vec<u8>)> {
-    let (letters, ids): (Vec<u8>, Vec<ParsedSeqId>) =
-        match (query.bioseq(), query.database_sequence(), db) {
-            (Some(bioseq), _, _) => (
-                read_bioseq(bioseq, "a query Bioseq").map_err(unread_letters)?,
-                bioseq.ids().cloned().collect(),
-            ),
-            (None, Some((ordinal, _)), Some(db)) => (
-                super::tabular::database_letters(db, ordinal).map_err(|error| {
-                    crate::algorithm::common::database::database_error(error, PROGRAM)
-                })?,
-                query.located_ids().to_vec(),
-            ),
-            _ => unreachable!("a query row's sequence that NCBI's scope gives"),
-        };
+    let (letters, ids): (Vec<u8>, Vec<ParsedSeqId>) = match query.letters(db) {
+        Some(Ok(QueryLetters::Bioseq(bioseq))) => (
+            read_bioseq(bioseq, "a query Bioseq").map_err(unread_letters)?,
+            bioseq.ids().cloned().collect(),
+        ),
+        Some(Ok(QueryLetters::Database(letters))) => (letters, query.located_ids().to_vec()),
+        Some(Err(error)) => {
+            return Err(crate::algorithm::common::database::database_error(
+                error, PROGRAM,
+            ))
+        }
+        None => unreachable!("a query row's sequence that NCBI's scope gives"),
+    };
     let mut label = Vec::new();
     fill_seqid(&ids, show_gis, &mut label);
     Ok((letters, label))

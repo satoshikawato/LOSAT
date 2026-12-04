@@ -556,6 +556,15 @@ enum QuerySequence<'r> {
     Unresolved,
 }
 
+/// A query's letters as the rows read them (`QueryEntry::letters`).
+pub(super) enum QueryLetters<'r> {
+    /// A query Bioseq of the request.
+    Bioseq(Bioseq<'r>),
+    /// The letters of a query location's database sequence whole (IUPAC, or the protein's FASTA
+    /// letters).
+    Database(Vec<u8>),
+}
+
 /// One query of the request as the rows show it: its Bioseq, or the database's Bioseq of a query
 /// given as a location (`located_query`).
 #[derive(Clone)]
@@ -648,6 +657,23 @@ impl<'r> QueryEntry<'r> {
         match self.sequence {
             QuerySequence::Bioseq(bioseq) => Some(bioseq),
             QuerySequence::Database(_) | QuerySequence::Unresolved => None,
+        }
+    }
+
+    /// Where the rows read the query's letters: its Bioseq of the request (which the caller
+    /// reads, whole or through its sequence map), or the letters of a query location's database
+    /// sequence whole, read here (`database_letters`); `None` for a location that no place holds
+    /// or without the database `db`.
+    pub(super) fn letters(
+        &self,
+        db: Option<&SeqDb>,
+    ) -> Option<std::result::Result<QueryLetters<'r>, crate::seqdb::SeqDbError>> {
+        match (self.sequence, db) {
+            (QuerySequence::Bioseq(bioseq), _) => Some(Ok(QueryLetters::Bioseq(bioseq))),
+            (QuerySequence::Database(ordinal), Some(db)) => {
+                Some(database_letters(db, ordinal).map(QueryLetters::Database))
+            }
+            _ => None,
         }
     }
 
@@ -2277,13 +2303,13 @@ fn lookup_database_oid(
 /// Seq-align subject id, or a query location's): the first OID of the restricted database's
 /// lookup (`seqid_to_oid`), its header read for `id` as the loader builds its Bioseq
 /// (`read_header_of_id`: the definition line that holds `id`, which can be another than the
-/// search programs' Seq-align id). Not found is NCBI's ask of its servers
-/// (`Refusal::NotInDatabase`); a lookup that throws, a header with a UTF8String, a parsed header
-/// whose Bioseq NCBI's lookup or loader may not give as it is (`ParsedSubject::found`,
-/// `unfetchable`, `bioseq_load_throws`, `scope_finds_none`, or a Bioseq whose ids NCBI's scope
-/// does not find for `id`, `id_scope::scope_finds`) are refused; an id that an earlier load
-/// registered gives that load's OID (`LoaderRun::resolve`, refused where the map may have dropped
-/// it). The scope's places ([`ScopeWalk::load`]) are asked at the load, and the load's ids kept
+/// search programs' Seq-align id). Not found is NCBI's ask of its servers, or for a local id
+/// no sequence and no ask (`Refusal::NotInDatabase`); a lookup that throws, a header with a
+/// UTF8String, a parsed header whose Bioseq NCBI's lookup or loader may not give as it is
+/// (`ParsedSubject::found`, `unfetchable`, `bioseq_load_throws`, `scope_finds_none`, or a Bioseq
+/// whose ids NCBI's scope does not find for `id`, `id_scope::scope_finds`) are refused; an id
+/// that an earlier load registered gives that load's OID (`LoaderRun::resolve`, refused where
+/// the map may have dropped it). The scope's places ([`ScopeWalk::load`]) are asked at the load, and the load's ids kept
 /// for the objects after it (`LoaderRun::note_source`), by the caller.
 fn database_sequence(
     (name, db): (&[u8], &SeqDb),
@@ -2299,6 +2325,7 @@ fn database_sequence(
         return Err(Refusal::NotInDatabase {
             database: String::from_utf8_lossy(name).into_owned(),
             id: String::from_utf8_lossy(&fasta).into_owned(),
+            local: matches!(id, ParsedSeqId::Local(_)),
         }
         .into());
     };
@@ -4775,10 +4802,13 @@ impl<'r> LetterCache<'r> {
         let keys = row_keys((q_idx, query), source);
         self.maps.set(scope, keys);
         let db_failed = |error| LetterEnd::Refusal(database_error(error, PROGRAM));
-        if let QuerySequence::Database(ordinal) = query.sequence {
-            if self.located.as_ref().is_none_or(|(at, _)| *at != q_idx) {
-                let (_, db) = inputs.database.expect("a database query");
-                let letters = database_letters(db, ordinal).map_err(db_failed)?;
+        if matches!(query.sequence, QuerySequence::Database(_))
+            && self.located.as_ref().is_none_or(|(at, _)| *at != q_idx)
+        {
+            let db = inputs.database.map(|(_, db)| db);
+            if let Some(QueryLetters::Database(letters)) =
+                query.letters(db).transpose().map_err(db_failed)?
+            {
                 self.located = Some((q_idx, letters));
             }
         }

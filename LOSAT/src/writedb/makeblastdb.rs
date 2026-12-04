@@ -1591,12 +1591,17 @@ impl CoutLog<'_> {
             return Err(std::io::ErrorKind::BrokenPipe.into());
         }
         if self.0.bad() {
-            return Err(std::io::Error::other(
-                "a write of the standard output failed",
-            ));
+            return Err(failed_cout_write());
         }
         Ok(())
     }
+}
+
+/// The error of `CoutLog` after a write of the standard output failed (`CoutLog::state`), out of
+/// the line of a run whose writes are made.
+#[cold]
+fn failed_cout_write() -> std::io::Error {
+    std::io::Error::other("a write of the standard output failed")
 }
 
 impl Write for CoutLog<'_> {
@@ -2125,12 +2130,17 @@ fn ended(end: RunEnd, cerr: &mut dyn Write) -> i32 {
 /// An output of the run that makeblastdb writes (its log on standard output or in the file of
 /// `-logfile`, the writer's lines on standard output) whose failed write other than at a closed
 /// pipe is noted in the run's files (`OpenFiles::note_write`), which the run's end reads
-/// (`finish`). The writes go on as they went.
+/// (`finish`). The writes go on as they went, each by the writer's own `write_all`, as they went
+/// before the note (P4: the default loop of `write` calls costs every line of the log).
 struct Noted<'f, W>(W, &'f OpenFiles);
 
 impl<W: Write> Write for Noted<'_, W> {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         self.1.note_write(self.0.write(buf))
+    }
+
+    fn write_all(&mut self, buf: &[u8]) -> std::io::Result<()> {
+        self.1.note_write(self.0.write_all(buf))
     }
 
     fn flush(&mut self) -> std::io::Result<()> {

@@ -1063,13 +1063,7 @@ impl Document {
             }
             hit_posts.document(doc_posts);
             flush_report_end(
-                &self.buf,
-                &hit_posts,
-                q_idx,
-                serial_end,
-                &mut carry,
-                output,
-                diag,
+                &self.buf, &hit_posts, q_idx, serial_end, &mut carry, output, diag,
             )?;
         }
         Ok(())

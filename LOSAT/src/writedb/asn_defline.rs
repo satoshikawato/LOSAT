@@ -4228,15 +4228,10 @@ impl TseFeatureIndex {
     }
 
     /// Whether `CFeat_CI` with `SetOverlapTotalRange` collects `cand_loc` for the feature
-    /// iterator on `query_loc` (`AddGenesForCds`, `feat_ci_collects`). It never throws; the
-    /// `Result` stays for the callers that read it with `?`.
-    fn cfeat_tree_collects(
-        &self,
-        query_loc: &CompactLoc,
-        cand_loc: &CompactLoc,
-    ) -> Result<bool, Thrown> {
+    /// iterator on `query_loc` (`AddGenesForCds`, `feat_ci_collects`).
+    fn cfeat_tree_collects(&self, query_loc: &CompactLoc, cand_loc: &CompactLoc) -> bool {
         let query = self.handle_range_map(query_loc, false);
-        Ok(self.feat_ci_collects(&query, cand_loc, false, false))
+        self.feat_ci_collects(&query, cand_loc, false, false)
     }
 
     /// `CHandleRange::GetStrandsFlag` of all the handles of `loc`.
@@ -4376,8 +4371,8 @@ impl TseFeatureIndex {
             if own.is_some_and(|o| std::ptr::eq(o, g)) {
                 continue;
             }
-            if self.cfeat_tree_collects(&cds.loc, &g.loc)?
-                || self.cfeat_tree_collects(&m.loc, &g.loc)?
+            if self.cfeat_tree_collects(&cds.loc, &g.loc)
+                || self.cfeat_tree_collects(&m.loc, &g.loc)
             {
                 alone = false;
                 break;
@@ -4415,7 +4410,7 @@ impl TseFeatureIndex {
                 let rank = !m.segment;
                 if best.is_some_and(|b| b.0 || !rank)
                     || here.is_some_and(|h| (h.0 && !rank) || h.1 == mi)
-                    || !self.cfeat_tree_collects(&cds.loc, &m.loc)?
+                    || !self.cfeat_tree_collects(&cds.loc, &m.loc)
                 {
                     continue;
                 }
@@ -4442,9 +4437,10 @@ impl TseFeatureIndex {
     /// neither, which suppresses the gene: the CDS has no gene); else the gene of the overlap
     /// scan of the parent's own ranges (`overlap_gene`), which is none when no gene holds it.
     /// The scan of a parent with the range and trans-splicing of the CDS is the CDS's own.
-    /// LOSAT refuses a Gene-ref that names several genes of the tree, and a parent it does not
-    /// scan (its strand or place differs from the CDS's, or the CDS is not inside it), whose
-    /// gene is the CDS's own when no other gene touches them.
+    /// LOSAT refuses a Gene-ref that names several genes of the tree, an mRNA that names a
+    /// segment of the tree, and a parent it does not scan (its strand or place differs from the
+    /// CDS's, or the CDS is not inside it), whose gene is the CDS's own when no other gene
+    /// touches them and neither the CDS nor the parent is trans-spliced (`best_gene_for_cds`).
     ///
     /// NCBI reference (598d8ae6): c++/src/objmgr/util/feature.cpp:1408-1426,1493-1560
     /// NCBI reference (598d8ae6): c++/src/objmgr/util/feature.cpp:2059,2106-2232,2737-2759
@@ -4460,7 +4456,7 @@ impl TseFeatureIndex {
             for fid in &m.feat_id_xrefs {
                 for &si in self.mrna_by_feat_id.get(fid).into_iter().flatten() {
                     let seg = &self.mrnas[si];
-                    if seg.segment && self.cfeat_tree_collects(&cds.loc, &seg.loc)? {
+                    if seg.segment && self.cfeat_tree_collects(&cds.loc, &seg.loc) {
                         return Err(Thrown::Unmodeled(FEAT_MRNA_REF));
                     }
                 }
@@ -4469,8 +4465,8 @@ impl TseFeatureIndex {
         for fid in &m.feat_id_xrefs {
             for &gi in self.gene_by_feat_id.get(fid).into_iter().flatten() {
                 let g = &self.genes[gi];
-                if self.cfeat_tree_collects(&m.loc, &g.loc)?
-                    && self.cfeat_tree_collects(&cds.loc, &g.loc)?
+                if self.cfeat_tree_collects(&m.loc, &g.loc)
+                    && self.cfeat_tree_collects(&cds.loc, &g.loc)
                 {
                     return Ok(MrnaChain::Gene(gi));
                 }
@@ -7243,8 +7239,8 @@ impl HandleRange {
     /// range that starts before (after, on minus) the last non-empty one makes the location
     /// `circular`, whose ranges from then on go to the minus total. With `more` (a segment of
     /// the master that the location skips), the range sets `more_before` and `more_after` where
-    /// it is the first or the strands differ, and `more_after` where it goes on in one strand
-    /// without turning back.
+    /// it is the first or the handle already holds both strands, and `more_after` where it
+    /// goes on in one strand without turning back.
     fn add(&mut self, range: (u64, u64), strand: i32, circular_test: bool, more: bool) {
         match self.ranges.first().copied() {
             Some((_, first)) if self.single_strand => {
@@ -8840,9 +8836,9 @@ const QUERY_THROWS: &str = "starts from a location whose start, stop or strand L
 
 const FEAT_CIRCULAR: &str = "orders features by a circular range LOSAT does not model (the \
      search by a CDS location whose ranges go back on the strand of a Seq-id: one under more than \
-     one Seq-id or on a Seq-id with no Bioseq, or one on the strand both-rev over the origin of a \
-     circular Bioseq; a location that goes back with no piece after it; or a location NCBI \
-     splits at the origin of a circular Bioseq whose inst has no length)";
+     one Seq-id, or one on the strand both-rev over the origin of a circular Bioseq; a location \
+     that goes back with no piece after it; or a location NCBI splits at the origin of a \
+     circular Bioseq whose inst has no length)";
 const FEAT_MAPPED: &str = "orders features that NCBI maps from the parts of a sequence map onto \
      the Bioseq, by the converted range, which LOSAT does not map";
 const FEAT_LOC_REF: &str = "orders a feature whose location has a piece that is a reference to \

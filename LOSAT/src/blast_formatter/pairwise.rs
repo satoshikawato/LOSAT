@@ -1732,11 +1732,11 @@ fn bioseq_in_hits(hit_sources: &[u32]) -> bool {
 /// `PlannedQuery::hits_by_runs`) do not stay the hits that LOSAT shows: the query-anchored
 /// formats (`view`), whose rows NCBI's `CAlnMix` makes per Bioseq (`x_IdentifyAlnMixSeq`: the
 /// rows of both hits together, before the hits between them; LOSAT's rows are per hit), and the
-/// sorts (`-sorthits`, `-sorthsps` 1 to 4, `ReportSort::sorts`), after which NCBI's description table and alignments join
-/// the Seq-aligns that follow each other where their ids match, which can make those hits one
-/// (NCBI BLAST+ 2.17.0 on an archive of the ids `gb||LOCN`, `sp|P99999.1|OTHER` and
-/// `gb|XY000002.2|LOCN` with `-sorthits 4`; review 3 S1 of line DBID s7wk-a11). The pairwise
-/// format unsorted shows each hit as NCBI does.
+/// sorts (`-sorthits`, `-sorthsps` 1 to 4, `ReportSort::sorts`), after which NCBI's description
+/// table and alignments join the Seq-aligns that follow each other where their ids match, which
+/// can make those hits one (NCBI BLAST+ 2.17.0 on an archive of the ids `gb||LOCN`,
+/// `sp|P99999.1|OTHER` and `gb|XY000002.2|LOCN` with `-sorthits 4`; review 3 S1 of line DBID
+/// s7wk-a11). The pairwise format unsorted shows each hit as NCBI does.
 fn refuse_bioseq_in_hits(
     view: PairwiseView,
     sort: crate::report::hit_sort::ReportSort,
@@ -1750,8 +1750,8 @@ fn refuse_bioseq_in_hits(
     if sort.sorts() {
         return Err(refused(
             "a query with two hits of one subject Bioseq (ids of it that do not match) under a \
-             sort of -sorthits or -sorthsps (1 to 4), after which NCBI BLAST+ joins the Seq-aligns of matching ids \
-             that follow each other",
+             sort of -sorthits or -sorthsps (1 to 4), after which NCBI BLAST+ joins the \
+             Seq-aligns of matching ids that follow each other",
         ));
     }
     Ok(())

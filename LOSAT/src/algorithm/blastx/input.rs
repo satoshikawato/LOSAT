@@ -352,6 +352,19 @@ impl FastaRecord {
         }
     }
 
+    /// The record's `placement` in the Bioseq that NCBI's scope finds for its ids
+    /// (`bioseq_length`): the start of its interval and the Bioseq's length, in which the reports
+    /// read the frames of its rows. Found once per query and handed to the per-HSP code
+    /// (`report::alignment`, `empty_rows::MappedRows::of`).
+    #[inline]
+    pub(crate) fn bioseq_placement(&self) -> crate::blastinput::seq_range::RecordPlacement {
+        let place = self.placement();
+        crate::blastinput::seq_range::RecordPlacement {
+            offset: place.offset,
+            length: self.bioseq_length_with(place.length),
+        }
+    }
+
     /// The record's lower-case runs `[left, right]` in the whole record: those of its whole
     /// letters where it keeps them, else its masks moved from the searched letters into the
     /// record (a record cut without its whole letters has no lower-case letter just before its

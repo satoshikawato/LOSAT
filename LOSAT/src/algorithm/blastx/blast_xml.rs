@@ -1375,21 +1375,25 @@ pub(super) fn scan_queries(
         let scopes = query_scopes.as_ref();
         let repeats = crate::blastinput::query_batch::repeat_slice(scopes);
         for (index, query) in batch.iter().enumerate() {
-            let show = match scopes {
+            // A query read past its earlier record (`read_past`) shows that record's title
+            // (`RepeatQuery`), which the batch does not hold (an earlier batch's record, checked
+            // by its own result, or one that `-query_loc` skips). A run without scopes (`None`
+            // without `-parse_deflines`) has no label and no repeat.
+            let (show, read_past) = match scopes {
                 Some(_) => {
-                    crate::blastinput::query_batch::QueryScopes::xml_show(scopes, written + index)
+                    let show = crate::blastinput::query_batch::QueryScopes::xml_show(
+                        scopes,
+                        written + index,
+                    );
+                    let read_past = show.label.is_none() && repeats.get(written + index).is_some();
+                    (show, read_past)
                 }
-                None => crate::blastinput::query_batch::XmlShow::default(),
+                None => (crate::blastinput::query_batch::XmlShow::default(), false),
             };
             // Check the record whose title this result actually shows: a result that joins a held
             // report shows the held report's lead, not its own record; one with a batch label
             // shows that earlier record of the batch when this result is written.
-            let check = if holds_back && show.joins_held {
-                Ok(())
-            } else if show.label.is_none() && repeats.get(written + index).is_some() {
-                // A query read past its earlier record shows that record's title
-                // (`RepeatQuery`), which the batch does not hold (an earlier batch's record,
-                // checked by its own result, or one that `-query_loc` skips).
+            let check = if (holds_back && show.joins_held) || read_past {
                 Ok(())
             } else {
                 let shown = show.label.map_or(query, |label| &batch[label - written]);

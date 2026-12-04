@@ -400,7 +400,9 @@ pub(super) fn query_read_again(args: &BlastxArgs) -> bool {
 /// of a `-query_loc` interval, keeping each defline line where the search keeps them,
 /// `keep_defline`) from a query file that can be read again (`query_read_again`); else the
 /// delivery keeps the records: every one where a later batch's repeat cannot be known ahead
-/// (`QueryScopes::repeats_unknown_ahead` of the run's scopes `scopes`), else those listed.
+/// (`QueryScopes::repeats_unknown_ahead` of the run's scopes `scopes`), else those listed. A run
+/// without scopes (`None` without `-parse_deflines`) has no repeat: it lists none, and makes no
+/// reader for them.
 pub(super) fn run_earlier_records<'a>(
     args: &'a BlastxArgs,
     settings: &'a QueryStreamSettings,
@@ -408,7 +410,7 @@ pub(super) fn run_earlier_records<'a>(
     keep_defline: bool,
     scopes: Option<&QueryScopes>,
 ) -> EarlierRecords<'a, HeldRecord> {
-    if query_read_again(args) {
+    if scopes.is_some() && query_read_again(args) {
         EarlierRecords::read_again(Box::new(move |inputs: &[usize]| {
             reread_query_records(args, settings, batch_size, keep_defline, inputs, around)
         }))

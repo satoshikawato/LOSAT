@@ -8,6 +8,7 @@ use crate::{common::GapEditOp, report::query_warnings::EMPTY_DATABASE_MESSAGE};
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3563-3581
 use super::empty_rows::SubjectLoc;
 use super::PROTEIN_SUBJECTS;
+use crate::blastinput::seq_range::RecordPlacement;
 use crate::report::query_anchored::MaskSeek;
 use crate::utils::matrix::protein_display_score;
 use anyhow::{ensure, Result};
@@ -120,13 +121,16 @@ pub(super) fn display_query_residue(
 }
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:200-244
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:996-1028
+/// `query_place` is the query's place in its Bioseq (`FastaRecord::bioseq_placement`), found
+/// once per query by the caller.
 pub(crate) fn alignment(
     hsp: &Hsp,
     subject: &FastaRecord,
     query_record: &FastaRecord,
+    query_place: RecordPlacement,
     code: &crate::utils::genetic_code::GeneticCode,
 ) -> Result<DisplayAlignment> {
-    Ok(display_alignment(hsp, subject, query_record, code, None)?.0)
+    Ok(display_alignment(hsp, subject, query_record, query_place, code, None)?.0)
 }
 
 /// `alignment` and the counts of its rows (`RowCounts`), the positives by `matrix` (the
@@ -135,10 +139,11 @@ pub(crate) fn counted_alignment(
     hsp: &Hsp,
     subject: &FastaRecord,
     query_record: &FastaRecord,
+    query_place: RecordPlacement,
     code: &crate::utils::genetic_code::GeneticCode,
     matrix: crate::config::ScoringMatrix,
 ) -> Result<(DisplayAlignment, RowCounts)> {
-    display_alignment(hsp, subject, query_record, code, Some(matrix))
+    display_alignment(hsp, subject, query_record, query_place, code, Some(matrix))
 }
 
 /// The display alignment of `alignment`, with the counts of its rows where `counts` gives the
@@ -150,6 +155,7 @@ fn display_alignment(
     hsp: &Hsp,
     subject: &FastaRecord,
     query_record: &FastaRecord,
+    query_place: RecordPlacement,
     code: &crate::utils::genetic_code::GeneticCode,
     counts: Option<crate::config::ScoringMatrix>,
 ) -> Result<(DisplayAlignment, RowCounts)> {
@@ -208,16 +214,14 @@ fn display_alignment(
     // (NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:411-422,
     // `seq_range::record_frame`).
     // A query whose ids repeat an earlier record's: in the length of that record, whose Bioseq
-    // NCBI's scope finds (`FastaRecord::bioseq_length`).
-    let query_place = query_record.placement();
-    let record_length = query_record.bioseq_length_with(query_place.length);
-    let frame = if query_place.offset == 0 && record_length == query_length {
+    // NCBI's scope finds (`FastaRecord::bioseq_placement`).
+    let frame = if query_place.offset == 0 && query_place.length == query_length {
         raw.frame
     } else {
         crate::blastinput::seq_range::record_frame(
             raw.frame > 0,
             (qstart - 1) as usize + query_place.offset,
-            record_length,
+            query_place.length,
         ) as i8
     };
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3563-3581
@@ -1123,7 +1127,8 @@ pub(super) fn pairwise_hits(
         for (qidx, lists) in batch.queries.iter().enumerate() {
             let absolute = batch.query_ordinal + qidx;
             let query = &queries[absolute];
-            let query_bioseq_length = query.bioseq_length();
+            // The query's place in its Bioseq, once per query (`FastaRecord::bioseq_placement`).
+            let query_place = query.bioseq_placement();
             // The query's masks (as the query-anchored reports read them), by frame.
             let query_masks = if lists.is_empty() {
                 Vec::new()
@@ -1143,8 +1148,14 @@ pub(super) fn pairwise_hits(
                     if !has_seqalign(hsp, options.gapped) {
                         continue;
                     }
-                    let (a, counts) =
-                        counted_alignment(hsp, subject, query, &code, options.scoring)?;
+                    let (a, counts) = counted_alignment(
+                        hsp,
+                        subject,
+                        query,
+                        query_place,
+                        &code,
+                        options.scoring,
+                    )?;
                     let raw = &hsp.hsp;
                     // The report's hit is the HSP's Seq-align, so its offsets end where the
                     // Seq-align does (`Hsp::seqalign_ends`); their one reader here is
@@ -1165,7 +1176,7 @@ pub(super) fn pairwise_hits(
                         num_ident: counts.identity,
                         query_frame: i32::from(a.frame),
                         // The Bioseq's, which the frame is read in.
-                        query_length: query_bioseq_length,
+                        query_length: query_place.length,
                         q_idx: u32::try_from(absolute)?,
                         s_idx: u32::try_from(list.oid)?,
                         raw_score: raw.score,

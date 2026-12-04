@@ -516,15 +516,16 @@ pub(super) fn write_blastx_tabular(
                 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:880-887
                 // `qlen` and the `qcovs` of the subjects: the length of the `-query_loc` range as
                 // given (even where it ends past the record), else the query's Bioseq's
-                // (`FastaRecord::bioseq_length`).
-                let bioseq_length = if repeats.is_empty() {
-                    query.placement().length
+                // (`FastaRecord::bioseq_length`). The query's place in that Bioseq is also where
+                // its rows read their frames (`report::alignment`), found once per query.
+                let query_place = if repeats.is_empty() {
+                    query.placement()
                 } else {
-                    query.bioseq_length()
+                    query.bioseq_placement()
                 };
                 let query_length = options
                     .query_range
-                    .map_or(bioseq_length, |range| range.length());
+                    .map_or(query_place.length, |range| range.length());
                 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1497-1499
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1034-1043
                 // The length against which `hsp_percent_coverage` counts an HSP's residues in its
@@ -840,7 +841,7 @@ pub(super) fn write_blastx_tabular(
                         } else {
                             // The writer counts the rows' identities and positives
                             // (`TabularWriter::row`); `alignment` makes no counts.
-                            a = alignment(hsp, subject, query, &code)?;
+                            a = alignment(hsp, subject, query, query_place, &code)?;
                             // NCBI reads the alignment's rows when a field reads its counts
                             // (`COUNTS_FIELDS`, or `nident` with the engine's identities above 0;
                             // BLASTX fetches the sequences, so `nident`, `mismatch` and `pident`

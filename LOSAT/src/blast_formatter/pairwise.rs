@@ -254,7 +254,7 @@ struct PlannedQuery<'a> {
     hits: usize,
     /// The Seq-aligns (index in `aligns`) of a `-subject` Bioseq other than their run's first
     /// Seq-align's, with that Bioseq's subject (`runs[hits + at]`), in their order.
-    joined_aligns: Vec<(u32, u32)>,
+    joined_aligns: Vec<(usize, usize)>,
     /// The first Std-seg Seq-align, past the description table and among the alignments shown,
     /// that NCBI cannot convert to a Dense-seg (`CreateDensegFromStdseg`), by its index in
     /// `aligns`, and its exception: the alignment display throws it there, and the Seq-aligns
@@ -281,12 +281,11 @@ impl PlannedQuery<'_> {
     /// run's, or the `-subject` Bioseq shown in that run's hit whose Seq-align it is
     /// (`joined_aligns`).
     fn subject_of(&self, i: usize) -> u32 {
-        let at = u32::try_from(i).unwrap_or(u32::MAX);
         match self
             .joined_aligns
-            .binary_search_by_key(&at, |&(align, _)| align)
+            .binary_search_by_key(&i, |&(align, _)| align)
         {
-            Ok(found) => (self.hits + self.joined_aligns[found].1 as usize) as u32,
+            Ok(found) => u32::try_from(self.hits + self.joined_aligns[found].1).unwrap_or(u32::MAX),
             Err(_) => self.align_s_idx[i],
         }
     }
@@ -453,7 +452,7 @@ pub(super) fn print_object(
         // run, the source and the first Seq-align's id of each, and their Seq-aligns
         // (`PlannedQuery::joined_aligns`).
         let mut joined: Vec<(usize, u32, &ParsedSeqId)> = Vec::new();
-        let mut joined_aligns: Vec<(u32, u32)> = Vec::new();
+        let mut joined_aligns: Vec<(usize, usize)> = Vec::new();
         let mut previous: Option<(&ParsedSeqId, usize)> = None;
         // The runs of subject ids among the query's Seq-aligns before this one.
         let mut runs_before = 0usize;
@@ -530,6 +529,8 @@ pub(super) fn print_object(
                 }
             }
             let source = subjects.index_of(inputs, &scope, id)?;
+            // `runs` holds source indices (`Subjects::sources`) as u32, as `align_s_idx` its subjects.
+            let source_at = u32::try_from(source).unwrap_or(u32::MAX);
             let s_idx = if same_hit {
                 runs.len() - 1
             } else if matches!(previous, Some((_, previous_source)) if previous_source == source) {
@@ -538,7 +539,7 @@ pub(super) fn print_object(
                      BLAST+ shows as two subjects",
                 ));
             } else {
-                runs.push(source as u32);
+                runs.push(source_at);
                 run_ids.push(id);
                 runs_before += 1;
                 runs.len() - 1
@@ -548,24 +549,22 @@ pub(super) fn print_object(
             // the search's `-subject` records shown in one hit (`db_subject::joins_in_hit`;
             // NCBI BLAST+ 2.17.0 on an archive of the Bioseqs `emb||LOCUSY` and `gb||LOCUSY`,
             // review 1 S1 of line DBID s7wk). A database's subjects stay their run's.
-            let subject_id =
-                if same_hit && inputs.database.is_none() && runs[s_idx] != source as u32 {
-                    let source = source as u32;
-                    let at = match joined
-                        .iter()
-                        .rposition(|&(run, at, _)| run == s_idx && at == source)
-                    {
-                        Some(at) => at,
-                        None => {
-                            joined.push((s_idx, source, id));
-                            joined.len() - 1
-                        }
-                    };
-                    joined_aligns.push((align_s_idx.len() as u32, at as u32));
-                    joined[at].2
-                } else {
-                    run_ids[s_idx]
+            let subject_id = if same_hit && inputs.database.is_none() && runs[s_idx] != source_at {
+                let at = match joined
+                    .iter()
+                    .rposition(|&(run, at, _)| run == s_idx && at == source_at)
+                {
+                    Some(at) => at,
+                    None => {
+                        joined.push((s_idx, source_at, id));
+                        joined.len() - 1
+                    }
                 };
+                joined_aligns.push((align_s_idx.len(), at));
+                joined[at].2
+            } else {
+                run_ids[s_idx]
+            };
             let first_q = *first_query_id.get_or_insert(query_id);
             mask_check.visit(first_q, (query_id, id), subject_id);
             previous = Some((id, source));

@@ -228,7 +228,7 @@ fn plan_of(
     align_s_idx: Vec<u32>,
     runs: Vec<u32>,
     hits: usize,
-    joined_aligns: Vec<(u32, u32)>,
+    joined_aligns: Vec<(usize, usize)>,
 ) -> PlannedQuery<'static> {
     PlannedQuery {
         aligns: Vec::new(),

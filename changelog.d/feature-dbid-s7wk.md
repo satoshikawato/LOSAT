@@ -7,3 +7,6 @@
   record in the other's place, and the reports in which NCBI shows one record in the other's place: where both records
   have hits in one query batch whose prefetch is off (`PRE_FETCH_SEQS_LIMIT`) or fails. Records with hits only in
   different query batches are shown each as itself, as NCBI shows them.
+- `blast_formatter` on an archive of a `-subject` search with two such records shown in one hit: each HSP is shown
+  with its own record's letters, coordinates and identities, as NCBI BLAST+ 2.17.0 shows it (`-outfmt` `0` to `5` and
+  `13` to `16`). LOSAT showed every HSP of the hit with the first record's letters.

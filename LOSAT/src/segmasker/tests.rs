@@ -235,17 +235,21 @@ impl Write for FullDisk {
     }
 }
 
-// As dustmasker's (review 2 of K1, F1): the text writers go on silently, exit status 0; the
-// `seqloc_*` writers' failure, which NCBI's `CObjectOStream` reports, is LOSAT's refusal; a
-// `maskinfo_*` object that the standard output's buffer holds (under 4 KiB) is posted by the
-// stream's failed `Close`, exit status 0.
+// As dustmasker's (review 2 of K1, F1): the text writers go on silently, exit status 0 in NCBI's
+// segmasker; the `seqloc_*` writers' failure, which NCBI's `CObjectOStream` reports, is LOSAT's
+// refusal; a `maskinfo_*` object that the standard output's buffer holds (under 4 KiB) is posted
+// by the stream's failed `Close`, exit status 0 in NCBI's. Where NCBI ends with exit status 0,
+// LOSAT ends with "BLAST failed to write output", exit status 6 (line RG's RGCUT-1, Owner
+// 2026-12-04 Q-RGCUT=A).
 #[test]
-fn a_failed_write_is_silent_for_the_text_writers_refused_for_seqloc_and_posted_for_maskinfo() {
+fn a_failed_write_ends_the_text_writers_with_status_6_refuses_seqloc_and_posts_maskinfo() {
+    let failure = crate::cli::NativeError::write_failure();
+    let failure_text = String::from_utf8(failure.text().into_owned()).unwrap();
     for (outfmt, status) in [
-        ("interval", 0),
-        ("fasta", 0),
+        ("interval", 6),
+        ("fasta", 6),
         ("seqloc_asn1_text", 1),
-        ("maskinfo_xml", 0),
+        ("maskinfo_xml", 6),
     ] {
         let words = [OsString::from("-outfmt"), OsString::from(outfmt)];
         let input = b">a\nQQQQQQQQQQQQQQQQQQQQ\n";
@@ -265,9 +269,10 @@ fn a_failed_write_is_silent_for_the_text_writers_refused_for_seqloc_and_posted_f
             crate::report::ostream::close_failure_posts("", object.len())
                 .into_iter()
                 .map(|line| String::from_utf8(line).unwrap())
-                .collect()
-        } else if status == 0 {
-            String::new()
+                .collect::<String>()
+                + &failure_text
+        } else if status == failure.exit {
+            failure_text.clone()
         } else {
             format!(
                 "Error: a failed write of the -outfmt {outfmt} output (NCBI's serial stream \

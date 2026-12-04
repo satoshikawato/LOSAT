@@ -121,22 +121,25 @@ fn a_closed_pipe_ends_the_run_silently() {
 // `fasta` write nothing more, silently, exit status 0; the `seqloc_*` writers' `CObjectOStream`
 // reports the failure, which LOSAT refuses; a `maskinfo_*` object that the standard output's
 // buffer holds (under 4 KiB) is posted by the stream's failed `Close`, exit status 0 (WW4f R2:
-// the table's rows `ww4f_ok_*_full`).
+// the table's rows `ww4f_ok_*_full`). Where NCBI ends with exit status 0, LOSAT ends with "BLAST
+// failed to write output", exit status 6 (line RG's RGCUT-1, Owner 2026-12-04 Q-RGCUT=A).
 #[test]
-fn a_failed_write_is_silent_for_the_text_writers_refused_for_seqloc_and_posted_for_maskinfo() {
+fn a_failed_write_ends_the_text_writers_with_status_6_refuses_seqloc_and_posts_maskinfo() {
     let input = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests")
         .join("dustmasker")
         .join("in")
         .join("basic.fa");
+    let failure = crate::cli::NativeError::write_failure();
+    let failure_text = String::from_utf8(failure.text().into_owned()).unwrap();
     for (outfmt, status) in [
-        ("interval", 0),
-        ("acclist", 0),
-        ("fasta", 0),
+        ("interval", 6),
+        ("acclist", 6),
+        ("fasta", 6),
         ("seqloc_asn1_text", 1),
         ("seqloc_xml", 1),
-        ("maskinfo_asn1_bin", 0),
-        ("maskinfo_xml", 0),
+        ("maskinfo_asn1_bin", 6),
+        ("maskinfo_xml", 6),
     ] {
         let words = [
             OsString::from("-in"),
@@ -160,9 +163,10 @@ fn a_failed_write_is_silent_for_the_text_writers_refused_for_seqloc_and_posted_f
             crate::report::ostream::close_failure_posts("", object.len())
                 .into_iter()
                 .map(|line| String::from_utf8(line).unwrap())
-                .collect()
-        } else if status == 0 {
-            String::new()
+                .collect::<String>()
+                + &failure_text
+        } else if status == failure.exit {
+            failure_text.clone()
         } else {
             format!(
                 "Error: a failed write of the -outfmt {outfmt} output (NCBI's serial stream \
@@ -175,7 +179,8 @@ fn a_failed_write_is_silent_for_the_text_writers_refused_for_seqloc_and_posted_f
 
 // NCBI 2.17.0 with `-out /dev/full` (WW4f R2, probe 4 of part N, WW/ww4f/logs/r2n/probe4): a
 // `maskinfo_*` object of up to 8,190 bytes gets the posts of the serial stream's failed `Close`,
-// then the run's end (exit status 0) or its input's failure; one of 8,191 bytes or more fails a
+// then the run's end (exit status 0, where LOSAT ends with "BLAST failed to write output", exit
+// status 6: RGCUT-1) or its input's failure; one of 8,191 bytes or more fails a
 // write before the `Close`, which aborts NCBI (exit status 134): LOSAT's refusal. The `-out`
 // file opens as the command line's (`open_output_file`): LOSAT Web's `/dev/full` (`run_in`) on
 // every host, and the system's (`run_with`) where the host has one.
@@ -263,7 +268,12 @@ fn a_maskinfo_object_of_8191_bytes_or_more_on_a_failed_out_file_is_refused() {
                     .into_iter()
                     .map(|line| String::from_utf8(line).unwrap())
                     .collect();
-                (status, posts + &failure)
+                if status == 0 {
+                    let end = crate::cli::NativeError::write_failure();
+                    (end.exit, posts + &String::from_utf8_lossy(&end.text()))
+                } else {
+                    (status, posts + &failure)
+                }
             } else {
                 (
                     1,
@@ -282,7 +292,8 @@ fn a_maskinfo_object_of_8191_bytes_or_more_on_a_failed_out_file_is_refused() {
 // NCBI 2.17.0 with its standard output on `/dev/full` (WW4f R2, probe 4 of part N): an object
 // that the standard output's buffer (4,096 bytes) holds at the serial stream's `Close` (ASN.1
 // binary up to 4,095 bytes, ASN.1 text up to 4,096) gets the posts of its failed flush, exit
-// status 0; one byte more fails a write before the `Close`, which aborts NCBI: LOSAT's refusal.
+// status 0 (LOSAT's then "BLAST failed to write output", exit status 6: RGCUT-1); one byte more
+// fails a write before the `Close`, which aborts NCBI: LOSAT's refusal.
 // The caller's writer of a library run is the standard output, as `tests/masker_fixtures.rs`'
 // run of the command line with the same inputs (`in/stdout_full_*.fa`) and words (review R2 of
 // WW4f, F1).
@@ -326,12 +337,14 @@ fn a_maskinfo_object_on_a_failed_callers_writer_ends_as_on_the_command_lines_sta
                 ),
             )
         } else {
+            let end = crate::cli::NativeError::write_failure();
             (
-                0,
+                end.exit,
                 crate::report::ostream::close_failure_posts("", length)
                     .into_iter()
                     .map(|line| String::from_utf8(line).unwrap())
-                    .collect(),
+                    .collect::<String>()
+                    + &String::from_utf8_lossy(&end.text()),
             )
         };
         assert_eq!(

@@ -988,10 +988,11 @@ fn a_failed_write_of_a_tool_s_output_ends_with_status_6() {
     }
 }
 
-// blastdb_aliastool's files that it writes by their names (`-seqid_file_out`, `-gi_file_out`) and
-// a tool's `-logfile` (its posts): NCBI BLAST+ 2.17.0 drops a failed write of each (exit status 0,
-// line RG-T `T/rgt10/f2f3/result_dev2.txt`); LOSAT ends the run with "BLAST failed to write
-// output", exit status 6 (RGCUT-1, Owner 2026-12-04 Q-RGCUT=A).
+// A file that blastdb_aliastool writes by its name (`-seqid_file_out`) and a tool's `-logfile`
+// (its posts): NCBI BLAST+ 2.17.0 drops a failed write of each (exit status 0, line RG-T
+// `T/rgt10/f2f3/result_dev2.txt`); LOSAT ends the run with "BLAST failed to write output", exit
+// status 6 (RGCUT-1, Owner 2026-12-04 Q-RGCUT=A). (`-gi_file_out` on a full device ends with the
+// error "/dev/full not written", exit status 2, before this rule.)
 #[cfg(target_os = "linux")]
 #[test]
 fn a_failed_write_of_a_tool_s_file_or_log_ends_with_status_6() {
@@ -1000,22 +1001,13 @@ fn a_failed_write_of_a_tool_s_file_or_log_ends_with_status_6() {
     let path = |name: &str| input.join(name).to_string_lossy().into_owned();
     let gi_out = TempPath::keep_on_failure(temp_path("gi_file_out", "bgl"));
     let gi_out_name = gi_out.to_string_lossy().into_owned();
-    let runs: [(&str, Vec<String>); 3] = [
+    let runs: [(&str, Vec<String>); 2] = [
         (
             "-seqid_file_out /dev/full",
             vec![
                 "-seqid_file_in".into(),
                 path("ids.txt"),
                 "-seqid_file_out".into(),
-                "/dev/full".into(),
-            ],
-        ),
-        (
-            "-gi_file_out /dev/full",
-            vec![
-                "-gi_file_in".into(),
-                path("gi_ok.txt"),
-                "-gi_file_out".into(),
                 "/dev/full".into(),
             ],
         ),

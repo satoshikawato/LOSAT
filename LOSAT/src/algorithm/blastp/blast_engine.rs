@@ -6964,7 +6964,7 @@ fn refuse_held_xml2_reports(
             let found = crate::report::query_bioseq::found_dropped_query(
                 &id,
                 held_report_maker(batches, searched, &id, query)
-                    .and_then(|maker| Some(batches.query_scopes.as_ref()?.of_query(maker))),
+                    .and_then(|maker| Some(batches.query_scopes.as_ref()?.of_query_batch(maker))),
                 &databases,
                 searched_batches,
                 program,
@@ -7037,7 +7037,8 @@ fn same_held_id(a: &crate::seqid::ParsedSeqId, b: &crate::seqid::ParsedSeqId) ->
 /// not join the report, after `ResetScopeHistory` has put that query's batch in NCBI's scope
 /// (`QueryBatches::searched_span`); `None` where no searched query does (the epilog makes it, with
 /// no query in the scope). The one maker of both kinds of query ids: under `-parse_deflines`, the
-/// scope of the maker's batch (`QueryScopes::of_query`) is asked for the dropped query's own id
+/// scope of the maker's batch alone (`QueryScopes::of_query_batch`, also where the call writes BLAST XML,
+/// whose scope NCBI keeps for the run) is asked for the dropped query's own id
 /// (`refuse_held_xml2_reports`) and for the reported sequences (`refuse_dropped_hits`); without
 /// it, the generated ids `Query_N` of the maker's batch are asked for the reported sequences
 /// (`ReportMaker::Generated`: a database sequence `lcl|Query_2` in the report of the first of
@@ -7107,7 +7108,7 @@ fn refuse_dropped_hits(
                 let maker =
                     held_report_maker(batches, searched, &held_query_id(record), first + query)?;
                 Some(match reports.query_scopes {
-                    Some(scopes) => ReportMaker::Shown(scopes.run().of_query(maker)),
+                    Some(scopes) => ReportMaker::Shown(scopes.run().of_query_batch(maker)),
                     None => {
                         let records = batches.input_span(maker);
                         ReportMaker::Generated {
@@ -7355,6 +7356,14 @@ fn search(
                 outputs,
                 database.is_some(),
             ))
+            // A held XML2 or JSON report's maker asks its batch's scope alone
+            // (`held_report_maker`), also where BLAST XML gives the call the run's scope.
+            .with_batch_keys(outputs.formats.iter().any(|format| {
+                format
+                    .report_format()
+                    .and_then(crate::report::blast_xml2::Xml2Kind::of)
+                    .is_some()
+            }))
     });
     let batches = match args.app {
         // NCBI reference (598d8ae6): c++/src/app/blast/rpsblast_app.cpp:158-159

@@ -38,6 +38,47 @@ fn every_searched_query_knows_where_its_batch_starts() {
     assert_eq!(inputs, vec![0..2, 0..2, 2..4, 2..4, 4..5]);
 }
 
+// blast_fasta_input.cpp:395 adds each record to NCBI's scope before the range throws, so a
+// record that `-query_loc` drops (`QueryInput::skipped`) keeps its number and its place in the
+// batch: `input_span` holds the input records, `searched_span` only the searched queries
+// (line RG item X7-2c, review 31 E3-5: `ReportMaker::Generated` numbers its queries from the
+// input records).
+#[test]
+fn input_span_holds_the_records_that_the_query_range_drops() {
+    use super::QueryReading;
+    use crate::blastinput::fasta_reader::FastaRecord;
+    use crate::blastinput::seq_range::{cut_queries, parse_sequence_range, RangeRole};
+    // Records of 50, 300 and 300 letters with `-query_loc 100-300`: the first is too short for
+    // the range and is not searched; the batch size of 100 letters ends a batch at each
+    // searched record, so the dropped record is read with the batch of the first query.
+    let records: Vec<FastaRecord> = [50usize, 300, 300]
+        .iter()
+        .enumerate()
+        .map(|(i, &len)| FastaRecord::new(format!("q{i}"), b"", &vec![b'A'; len]))
+        .collect();
+    let range = parse_sequence_range("100-300", RangeRole::Query).unwrap();
+    let ranged = cut_queries(&records, &range);
+    assert_eq!(ranged.input.skipped, vec![true, false, false]);
+    assert_eq!(ranged.input.ordinals, vec![1, 2]);
+    let batches = super::read_query_batches(
+        &records,
+        &ranged.records,
+        &ranged.input,
+        QueryReading::Records,
+        100,
+        true,
+        None,
+    );
+    assert!(batches.stop.is_none());
+    // (first input record, first searched query) of the two batches.
+    assert_eq!(batches.starts, vec![(0, 0), (2, 1)]);
+    assert_eq!(batches.input_span(0), 0..2);
+    assert_eq!(batches.searched_span(0), 0..1);
+    assert_eq!(batches.input_span(1), 2..3);
+    assert_eq!(batches.searched_span(1), 1..2);
+    assert_ne!(batches.input_span(1), batches.searched_span(1));
+}
+
 // Probe K4f of line RG (NCBI 2.17.0, `-matrix blosum62`): the strategy's last request is that
 // of the batch of the run's first searched query, or of its second where the report is held;
 // a held run of one searched query (also one that an empty batch stops) writes every request.

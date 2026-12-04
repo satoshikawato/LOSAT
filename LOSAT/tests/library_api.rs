@@ -2886,6 +2886,37 @@ fn a_psiblast_call_with_xml2_and_another_format_refuses_a_found_query() {
     }
 }
 
+/// A psiblast call of two queries that writes XML2 or JSON with BLAST XML from one search (line RG
+/// item X7-2c, review 31 C2-1): BLAST XML gives the call the run's scope, but the XML2 and JSON
+/// report of the first query is made after NCBI drops it, in the scope of the second query's batch
+/// alone (`QueryScopes::of_query_batch`), which does not hold the first query's id: each format is
+/// written as the call of that format alone (the run's scope refused every such call).
+#[test]
+fn a_psiblast_call_of_two_queries_with_xml2_and_blast_xml_writes_each_format_alone() {
+    let db = engine_tests("db_search/kb12c/kcp");
+    let search = validate(Program::Psiblast, &["-evalue", "1e-10", "-parse_deflines"]).unwrap();
+    // kco1's letters, which the database holds under lcl|kco1, for two queries of other ids.
+    let letters =
+        "IIDAPFHHTHSNGIATEDHTRFSMYGPTLCGWYGTGMADTNAVNGFYEMRWEYFTAICSWIFGCVIWQKHWYSMNVFRNN\
+                   PWGLCQVKQKRDRLAPRSSIYEGMHIADMHPLAIMIKMAW";
+    let text = format!(">lcl|q1 first\n{letters}\n>lcl|q2 second\n{letters}\n");
+    let (records, none) = read_inputs(&search, text.as_bytes(), b"").unwrap();
+    assert!(none.is_empty());
+    for formats in [["5", "15"], ["15", "5"], ["5", "16"]] {
+        let outcome = run_collect(&search, Inputs::database(&records, &db), &formats)
+            .unwrap_or_else(|error| panic!("{formats:?}: {error}"));
+        assert_eq!(outcome.reports.len(), formats.len(), "{formats:?}");
+        for (format, report) in formats.iter().zip(&outcome.reports) {
+            let alone = run_collect(&search, Inputs::database(&records, &db), &[*format]).unwrap();
+            assert!(!alone.reports[0].bytes.is_empty(), "{format}");
+            assert!(
+                report.bytes == alone.reports[0].bytes,
+                "{formats:?}: format {format} of the call differs from the call with that format alone"
+            );
+        }
+    }
+}
+
 /// `run_makeblastdb` takes the masking options of the command line (`-mask_data`, `-mask_id`,
 /// `-mask_desc`): the database it writes has the mask column of the command line's, read back
 /// by `blastdbcmd` through the library and through the binary alike.

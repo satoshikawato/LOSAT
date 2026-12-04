@@ -160,7 +160,8 @@ pub(crate) enum QueryScopeSpan {
 impl QueryScopeSpan {
     /// The span of a search with `-subject` (`subject`) or a database, whose reports `xml`
     /// include outfmt 5 (where one call writes several formats, outfmt 5 among them gives the
-    /// larger span).
+    /// larger span; the maker of a held XML2 or JSON report still asks its batch's scope alone,
+    /// `QueryScopes::of_query_batch`).
     pub(crate) fn of(subject: bool, xml: bool) -> Self {
         if subject || xml {
             QueryScopeSpan::Run
@@ -1272,6 +1273,10 @@ pub(crate) struct QueryScopes {
     adding: QueryScope,
     /// The first searched query of each scope.
     starts: Vec<usize>,
+    /// With `QueryScopeSpan::Run`, where the call also writes outfmt 13 to 16
+    /// (`with_batch_keys`): each batch's first searched query and the keys of its records' ids
+    /// alone, the scope of one batch that NCBI's formatter of those formats keeps (`of_query_batch`).
+    batch_keys: Option<Vec<(usize, crate::seqid::relation::ScopeKeySet)>>,
     /// The ids of every query of the run, for the reported database sequences where they come
     /// before the batches add theirs (`with_whole_run`).
     whole_run: Option<crate::seqid::relation::QueryIndex>,
@@ -1921,6 +1926,7 @@ impl QueryScopes {
             finished: Vec::new(),
             adding: QueryScope::default(),
             starts: Vec::new(),
+            batch_keys: None,
             whole_run: None,
             read_ahead: false,
             added: 0,
@@ -1971,6 +1977,18 @@ impl QueryScopes {
     /// anything of their repeated records' letters are marked (`ScopeRefusal::xml_takes`).
     pub(crate) fn with_xml_matrix_failure(mut self, failure: Option<XmlMatrixFailure>) -> Self {
         self.xml_matrix = failure;
+        self
+    }
+
+    /// With `xml2` (the call writes outfmt 13 to 16) and the run's span (`QueryScopeSpan::Run`,
+    /// where the call also writes BLAST XML): each batch keeps the keys of its records' ids alone,
+    /// for the scope of one batch that NCBI's formatter of outfmt 13 to 16 keeps (`of_query_batch`; a
+    /// library call writes outfmt 5 with them from one search, review 31 of line RG item X7-2c,
+    /// C2-1). Other calls keep none.
+    pub(crate) fn with_batch_keys(mut self, xml2: bool) -> Self {
+        if xml2 && self.span == QueryScopeSpan::Run {
+            self.batch_keys = Some(Vec::new());
+        }
         self
     }
 
@@ -2319,7 +2337,21 @@ impl QueryScopes {
         }
         scope.records += records_read;
         match self.span {
-            QueryScopeSpan::Run => scope.index.settle(),
+            QueryScopeSpan::Run => {
+                scope.index.settle();
+                if let Some(batch_keys) = self.batch_keys.as_mut() {
+                    let batch = crate::seqid::relation::QueryIndex::of_shown(
+                        batch_records
+                            .clone()
+                            .enumerate()
+                            .filter_map(|(place, record)| Some((before + place, record.believed?)))
+                            .flat_map(|(item, believed)| {
+                                believed.ids.iter().map(move |id| (item, id))
+                            }),
+                    );
+                    batch_keys.push((first_searched, batch.finish()));
+                }
+            }
             // A scope of one batch takes no more records: its keys alone stay for `of_query`, and
             // its records' letters go before the batch's search (review 1 of line XT item X7-2a-1,
             // S2; fix 4).
@@ -2389,6 +2421,22 @@ impl QueryScopes {
         }
         let after = self.starts.partition_point(|&start| start <= query);
         QueryFinds::Keys(&self.finished[after.saturating_sub(1)])
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2376-2394
+    /// The scope of the batch of the searched query `query` alone, which NCBI's formatter of
+    /// outfmt 13 to 16 keeps (it empties its scope after each batch, `ResetScopeHistory`): `of_query`
+    /// of a scope of one batch, and with the run's span the batch's keys of `with_batch_keys`
+    /// (`of_query` without them).
+    pub(crate) fn of_query_batch(&self, query: usize) -> crate::seqid::relation::QueryFinds<'_> {
+        let kept = self.batch_keys.as_ref().and_then(|batches| {
+            let after = batches.partition_point(|&(start, _)| start <= query);
+            batches.get(after.checked_sub(1)?)
+        });
+        match kept {
+            Some((_, keys)) => crate::seqid::relation::QueryFinds::Keys(keys),
+            None => self.of_query(query),
+        }
     }
 
     /// The searched queries of the scope of the searched query `query` (`of_query`): those of its

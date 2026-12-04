@@ -506,7 +506,7 @@ const NOT_YET_MAPPED: &[&str] = &[
     "CObjectOStream",
     "CObjectIStream",
     "CNcbiRegistry",
-    "CSeqVector_CI",
+    "CSeqVector_CI: ",
     // Object frames and texts of the C++ library.
     "eFrame",
     "basic_string::",
@@ -619,8 +619,8 @@ fn name_span(line: &[u8], at: usize) -> (usize, usize) {
 }
 
 /// The entry of [`NOT_YET_MAPPED`] that holds the name at `at` of `line`: one that overlaps the
-/// name or touches it (`CSeq_align::` before `GetSeqRange()`, `(): Attempt to get unassigned
-/// member ` after a getter). Each name needs its own entry.
+/// name or touches it (`CSeqVector_CI: ` holds `CSeqVector_CI`, and not the name of
+/// `CSeqVector_CI::GetSeqData: `, which the table maps). Each name needs its own entry.
 fn not_yet_mapped_at(line: &[u8], at: usize) -> Option<usize> {
     let (start, end) = name_span(line, at);
     NOT_YET_MAPPED.iter().position(|entry| {

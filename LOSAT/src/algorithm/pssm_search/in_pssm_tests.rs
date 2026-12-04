@@ -393,8 +393,9 @@ fn ncbis_unit_test_pssms_are_read_or_refused() {
         search.annot.abort,
         Some(crate::objmgr::annot_index::Abort::Native {
             exit: 255,
-            message: b"Error: CSeq_entry::GetSeq(): Invalid choice selection: \
-          NCBI-Seqset::Seq-entry.not set\n\n"
+            // NCBI's `CSeq_entry::GetSeq(): ` in LOSAT's words (`wording::serial_getter`).
+            message: b"Error: Invalid choice selection: \
+          NCBI-Seqset::Seq-entry.not set (expected seq)\n\n"
                 .to_vec()
         })
     );

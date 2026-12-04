@@ -10,6 +10,9 @@
 use crate::common::GapEditOp::{self, Del, Ins, Sub};
 
 const ROW_SEQIDS_MSG: &str = "CSeq_align::GetSeqRange(): Row seqids not consistent.";
+/// [`ROW_SEQIDS_MSG`] as a post writes it, in LOSAT's words (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES
+/// exception 12).
+const ROW_SEQIDS_POST: &str = "Seq-align range: Row seqids not consistent.";
 
 enum Expected {
     /// Report succeeds (exit 0) and writes the HSP / row with no exception.
@@ -151,7 +154,7 @@ fn blastx_and_tblastn_subject_writers_handle_mapped_leading_gaps_identically() {
                         "{ctx}: XML must return exit 0, got {error:?}"
                     );
                     assert!(
-                        stderr.contains(ROW_SEQIDS_MSG),
+                        stderr.contains(ROW_SEQIDS_POST),
                         "{ctx}: missing caught exception in stderr {stderr:?}"
                     );
                     assert!(

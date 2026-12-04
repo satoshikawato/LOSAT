@@ -381,6 +381,18 @@ impl OutFile {
             OutState::Made { .. } | OutState::Unmade | OutState::Failed => result,
         }
     }
+
+    /// The end of the call's run after its error archive (`ReportOutputs::end_out`), as the
+    /// command line's run ends its `-out` stream (`ReportStream::end`): ended first if it was not
+    /// (`finish`), and a run that ended well but whose writes of the file failed ends with "BLAST
+    /// failed to write output", exit status 6 (Owner decision RGCUT-1, 2026-12-04, Q-RGCUT=A).
+    pub(crate) fn end(&mut self, result: anyhow::Result<()>) -> anyhow::Result<()> {
+        let result = self.finish(result);
+        match &mut self.state {
+            OutState::Made { stream, .. } => stream.end(result),
+            OutState::Unmade | OutState::Failed => result,
+        }
+    }
 }
 
 impl Write for OutFile {
@@ -901,6 +913,19 @@ impl<'a> ReportOutputs<'a> {
             .iter_mut()
             .fold(result, |result, format| match &mut format.sink {
                 OutputSink::Out(out) => out.finish(result),
+                _ => result,
+            })
+    }
+
+    /// The end of the call's run after its error archive (`finish_archive`), whose result is
+    /// `result`: the `-out` file of `run_to_file` ends as the command line's `-out` stream ends
+    /// (`OutFile::end`: a failed write of the file ends a run that ended well with exit status 6);
+    /// the other sinks are the caller's.
+    pub(crate) fn end_out(&mut self, result: anyhow::Result<()>) -> anyhow::Result<()> {
+        self.formats
+            .iter_mut()
+            .fold(result, |result, format| match &mut format.sink {
+                OutputSink::Out(out) => out.end(result),
                 _ => result,
             })
     }

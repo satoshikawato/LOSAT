@@ -627,7 +627,10 @@ impl TaxSubjects for SubjectTable<'_> {
         previous == subject
             || matches!(
                 (self.parsed(previous), self.parsed(subject)),
-                (Some(a), Some(b)) if crate::report::db_subject::joined_in_reports(a, b)
+                (Some(a), Some(b)) if crate::report::db_subject::joined_in_reports(
+                    a.alignment_id(),
+                    b.alignment_id()
+                )
             )
     }
 

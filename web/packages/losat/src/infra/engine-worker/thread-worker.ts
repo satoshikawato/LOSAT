@@ -3,6 +3,7 @@
 // (`wasi_thread_start`), counts it off the instance's use count (instance-use.ts), and then
 // prepares itself again for the next thread. A thread that stops is reported to the main thread on the generation's
 // shared buffer (signals.ts).
+import { failureString } from '../../domain/failure.js';
 import { stopMessage } from '../reactor/abi.js';
 import { instantiateThread } from '../reactor/instance.js';
 import { RunDirectory } from '../reactor/run-directory.js';
@@ -59,7 +60,7 @@ async function prepare(): Promise<void> {
     prepared = { start: thread.start, wasi };
     setState(SLOT_READY);
   } catch (error) {
-    scope.postMessage({ type: 'failed', message: `a thread worker could not be prepared: ${String(error)}` });
+    scope.postMessage({ type: 'failed', message: `a thread worker could not be prepared: ${failureString(error)}` });
     setState(SLOT_FAILED);
   }
 }

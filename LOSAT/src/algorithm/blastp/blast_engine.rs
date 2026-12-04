@@ -2129,19 +2129,9 @@ fn validate_requested_blastp_support(args: &ResolvedBlastpArgs) -> Result<()> {
     // rpsblast's redo reads its own flag (`RpsSearch::use_sw_tback`) and leaves this one off. With
     // `-ungapped` (allowed only in mode 0), NCBI crashes at the redo's set-up of every searched
     // batch, and LOSAT refuses there (`redo_run::sw_ungapped_check`).
-    // PHI-BLAST's round 1 takes no Smith-Waterman traceback, and the rounds after it
-    // (`-num_iterations` other than 1) are refused with `phi_search::pattern::phi_later_sw_refusal`
-    // until checked against NCBI (`PhiLaterOptions::use_sw_tback`, item PS8b).
-    let later_sw = args
-        .phi_rounds
-        .as_deref()
-        .is_some_and(|rounds| rounds.later.as_ref().is_ok_and(|later| later.use_sw_tback));
-    if later_sw {
-        bail!(
-            "{}",
-            crate::algorithm::phi_search::pattern::phi_later_sw_refusal(program)
-        );
-    }
+    // PHI-BLAST's round 1 takes no Smith-Waterman traceback, and the rounds after it take it as
+    // the PSI-BLAST options of NCBI's second `SetOptions` say (`PhiLaterOptions::use_sw_tback`,
+    // item PS8b).
     debug_assert!(!(args.use_sw_tback && args.app == BlastpApp::Rpsblast));
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_options.c:1389-1392
     // The compressed lookup table runs at each of its word sizes, 5 to 7

@@ -107,7 +107,10 @@ pub(super) struct TblastxTabular<'a, 'r> {
 /// Writes the report of every query of `tab.run` to `writer`: outfmt 20's header line first
 /// (for the run's first queries), then for each query its warnings (and the taxonomy database's
 /// warning of its formatter) before its lines, and outfmt 7's last line after the last query when
-/// `run.epilog`. `probe` marks each row (the format observer).
+/// `run.epilog`. `probe` marks each row (the format observer). Out of line, so that its row loop
+/// keeps its values in registers rather than share them with the other formats' writers in the
+/// caller (no NCBI counterpart: code placement only).
+#[inline(never)]
 pub(super) fn write_tblastx_tabular(
     tab: &TblastxTabular<'_, '_>,
     writer: &mut crate::cli::NcbiOstream<'_>,

@@ -2059,7 +2059,7 @@ refused_nest_mask_n2_0	-archive in/nest_mask_n2.asn
 refused_nest_mask_n2_5	-archive in/nest_mask_n2.asn -outfmt 5
 refused_nest_mask_n2_6	-archive in/nest_mask_n2.asn -outfmt 6
 refused_nest_mask_n2_11	-archive in/nest_mask_n2.asn -outfmt 11
-# Rows from of5_bx on (line RG item F3 PR 5c, agents 5C-1 to 5C-4 of ad-RG-F3-34/37, 2026-12-04): the structured XML and JSON formats (5, 13-16) and the organism report (18) of translated-search archives (blastx, tblastn, tblastn -in_pssm, tblastx, rpstblastn; -db and -subject, genetic codes other than 1, minus strands, masks, ungapped, a batch, BL2SEQ_LEGACY=1 -subject archives, a blastx+tblastn archive whose report ends with NCBI's caught exceptions). NCBI BLAST+ 2.17.0 blast_formatter, the official release build on the local machine, every NCBI run under unshare -rn and prlimit with NCBI_CONFIG_PATH = this directory and BLAST_USAGE_REPORT=false, run twice with identical bytes (F3/tmp/5c/tools/probe5c.py, freeze5c.py). New archives (the official 2.17.0 search programs, local, unshare -rn): in/t5b_bx.asn = blastx -query ../db_search/ids/ndup.fna -db pmv, in/t5b_tn.asn = tblastn -query ../db_search/ids/pdup.faa -db nmv, in/t5b_tx.asn = tblastx -query ../db_search/ids/ndup.fna -db nmv -evalue 1e-20 -max_hsps 2 (BLASTDB=../db_search/t5b, -outfmt 11; formatted with the taxonomy database ../seqdb/taxdb/good), in/mix_bx_p.asn = in/bx.asn followed by in/bp_db.asn (a blastx object before a blastp one). The tblastn -in_pssm rows read in/ptn.asn and in/ptn_subj.asn, the hand-edited archives of the of6_ptn rows (in/tn.asn and in/tn_subj.asn with their service changed to psi, as NCBI's servers save PSI-TBLASTN results): NCBI BLAST+ 2.17.0's own tblastn -in_pssm -outfmt 11 writes no archive (exit status 255).
+# Rows from of5_bx on (line RG item F3 PR 5c, agents 5C-1 to 5C-4 of ad-RG-F3-34/37, 2026-12-04): the structured XML and JSON formats (5, 13-16) and the organism report (18) of translated-search archives (blastx, tblastn, tblastn -in_pssm, tblastx, rpstblastn; -db and -subject, genetic codes other than 1, minus strands, masks, ungapped, a batch, BL2SEQ_LEGACY=1 -subject archives, a blastx+tblastn archive whose report ends with NCBI's caught exceptions). NCBI BLAST+ 2.17.0 blast_formatter, the official release build on the local machine, every NCBI run under unshare -rn and prlimit with NCBI_CONFIG_PATH = this directory and BLAST_USAGE_REPORT=false, run twice with identical bytes (F3/tmp/5c/tools/probe5c.py, freeze5c.py). New archives (the official 2.17.0 search programs, local, unshare -rn): in/t5b_bx.asn = blastx -query ../db_search/ids/ndup.fna -db pmv, in/t5b_tn.asn = tblastn -query ../db_search/ids/pdup.faa -db nmv, in/t5b_tx.asn = tblastx -query ../db_search/ids/ndup.fna -db nmv -evalue 1e-20 -max_hsps 2 (BLASTDB=../db_search/t5b, -outfmt 11; formatted with the taxonomy database ../seqdb/taxdb/good), in/mix_bx_p.asn = in/bx.asn followed by in/bp_db.asn (a blastx object before a blastp one). The tblastn -in_pssm rows read in/ptn.asn and in/ptn_subj.asn, the hand-edited archives of the of6_ptn rows (in/tn.asn and in/tn_subj.asn with their service changed to psi, as NCBI's servers save PSI-TBLASTN results): NCBI BLAST+ 2.17.0's own tblastn -in_pssm -outfmt 11 writes no results (an error archive, exit status 255).
 of5_bx	-archive in/bx.asn -outfmt 5
 of13_bx	-archive in/bx.asn -outfmt 13 -out @OUT@/o.json
 of14_bx	-archive in/bx.asn -outfmt 14 -out @OUT@/o.xml
@@ -2248,3 +2248,28 @@ of5_sh_tx_d1f_pf0	BL2SEQ_LEGACY=1 PRE_FETCH_SEQS_LIMIT=0 -archive in/sh_tx_d1f.a
 of15_sh_tx_d1f_pf0	BL2SEQ_LEGACY=1 PRE_FETCH_SEQS_LIMIT=0 -archive in/sh_tx_d1f.asn -outfmt 15
 of5_sh_tn_d1_pf0	BL2SEQ_LEGACY=1 PRE_FETCH_SEQS_LIMIT=0 -archive in/sh_tn_d1.asn -outfmt 5
 of15_sh_tn_d1_pf0	BL2SEQ_LEGACY=1 PRE_FETCH_SEQS_LIMIT=0 -archive in/sh_tn_d1.asn -outfmt 15
+# Rows of5_sw_rtn_p to of18_z_bx_w (line RG item F3 PR 5c, review R-5c-2 L-N1 and D41-4, agent 5C-9 of ad-RG-F3-41, 2026-12-04): NCBI BLAST+ 2.17.0 blast_formatter, the official release build on the local machine, every run under unshare -rn with BLAST_USAGE_REPORT=false, twice identical (F3/tmp/5c/tools/probe5c.py, freeze5c.py). New archives of the official 2.17.0 search programs (local, unshare -rn, -outfmt 11): in/sw_rtn_p.asn, in/sw_rtn_m.asn and in/sw_rtn_pm.asn = rpstblastn -query ../fasta/rps/nest_p.fna, nest_m.fna and nest_pm.fna -db in/rps/rps_mini -use_sw_tback (a full copy of rps_mini with its .aux, .loo, .rps and .freq under that path): HSPs whose profile row starts with a gap, where NCBI reads the row ranges of each HSP before its letters and catches the inconsistent row ids as it catches an empty row (5: rc 0 with empty Iteration_hits; 13/14: rc 255; 15/16: rc 0 without a report; also with PRE_FETCH_SEQS_LIMIT=0). in/z_bx_w.asn = blastx -query ../fasta/outfmt0/x2g_s1w_q.fna -subject ../fasta/outfmt0/x2g_s1o_s.faa -ungapped -window_size 0 -comp_based_stats 0 -seg no -word_size 3 -threshold 3 -evalue 1e5, whose query row starts at 4294967294: rows at 0, 6, 7 and 18; at 5 and 13 to 16 LOSAT refuses the Std-seg interval that starts past 2^31 - 1 (exit status 1), where NCBI BLAST+ stops with an error of its own on the segment lengths (a failure-form difference, Owner 2026-12-04 Q-RGCUT=A).
+of5_sw_rtn_p	-archive in/sw_rtn_p.asn -outfmt 5
+of13_sw_rtn_p	-archive in/sw_rtn_p.asn -outfmt 13 -out @OUT@/o.json
+of14_sw_rtn_p	-archive in/sw_rtn_p.asn -outfmt 14 -out @OUT@/o.xml
+of15_sw_rtn_p	-archive in/sw_rtn_p.asn -outfmt 15
+of16_sw_rtn_p	-archive in/sw_rtn_p.asn -outfmt 16
+of18_sw_rtn_p	-archive in/sw_rtn_p.asn -outfmt 18
+of5_sw_rtn_m	-archive in/sw_rtn_m.asn -outfmt 5
+of13_sw_rtn_m	-archive in/sw_rtn_m.asn -outfmt 13 -out @OUT@/o.json
+of14_sw_rtn_m	-archive in/sw_rtn_m.asn -outfmt 14 -out @OUT@/o.xml
+of15_sw_rtn_m	-archive in/sw_rtn_m.asn -outfmt 15
+of16_sw_rtn_m	-archive in/sw_rtn_m.asn -outfmt 16
+of18_sw_rtn_m	-archive in/sw_rtn_m.asn -outfmt 18
+of5_sw_rtn_pm	-archive in/sw_rtn_pm.asn -outfmt 5
+of13_sw_rtn_pm	-archive in/sw_rtn_pm.asn -outfmt 13 -out @OUT@/o.json
+of14_sw_rtn_pm	-archive in/sw_rtn_pm.asn -outfmt 14 -out @OUT@/o.xml
+of15_sw_rtn_pm	-archive in/sw_rtn_pm.asn -outfmt 15
+of16_sw_rtn_pm	-archive in/sw_rtn_pm.asn -outfmt 16
+of18_sw_rtn_pm	-archive in/sw_rtn_pm.asn -outfmt 18
+of5_sw_rtn_p_pf0	PRE_FETCH_SEQS_LIMIT=0 -archive in/sw_rtn_p.asn -outfmt 5
+of15_sw_rtn_m_pf0	PRE_FETCH_SEQS_LIMIT=0 -archive in/sw_rtn_m.asn -outfmt 15
+of0_z_bx_w	-archive in/z_bx_w.asn
+of6_z_bx_w	-archive in/z_bx_w.asn -outfmt 6
+of7_z_bx_w	-archive in/z_bx_w.asn -outfmt 7
+of18_z_bx_w	-archive in/z_bx_w.asn -outfmt 18

@@ -37,7 +37,7 @@ For every option: `losat blastdb_aliastool -help`.
 
 ## Differences from NCBI BLAST+
 
-None in the files or the messages, apart from the date written into each file, for the inputs LOSAT runs.
+None in the files or the messages, apart from the date written into each file, for the inputs LOSAT runs, except where an output cannot be written:
 
 When a file that `blastdb_aliastool` writes by its name (`-seqid_file_out`, `-gi_file_out`, an alias file) or its `-logfile` cannot be written, as on a full disk, or when the text of `-seqid_file_info` or a list that `-seqid_file_out` writes to `/dev/stdout` meets a standard output that is full or whose reader has closed the pipe, LOSAT ends with `BLAST failed to write output` (exit status 6) where NCBI ends with exit status 0 (or, at a closed pipe, by SIGPIPE). See [A write that fails, a closed pipe, memory](../differences.md#a-write-that-fails-a-closed-pipe-memory) and [the decision record on command-line behavior outside the search results](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-CLI-NONSEARCH-DIFFERENCES.md), exception 10.
 

@@ -313,6 +313,24 @@ impl Diag<'_> {
         }
     }
 
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:252-255 (cited at
+    // `cli::NativeError::write_failure`)
+    /// The end of a run whose text printed in place of its run could not be written (`print`: a
+    /// full device, a pipe whose reader has closed it), which NCBI's programs end with exit status
+    /// 0 and no text, or by SIGPIPE: LOSAT's text of a failed write, "BLAST failed to write
+    /// output", on the standard error stream itself (as LOSAT's refusals, `refuse`: `-logfile`
+    /// does not hide it), and its exit status 6, as the search programs end (line RG's RGCUT-1,
+    /// Owner 2026-12-04 Q-RGCUT=A: a failed run never ends with 0; a closed pipe too, Owner
+    /// 2026-12-04 Q-RGT-PIPE=A). No text where a write to the standard error failed (`failed`, a
+    /// closed pipe there too).
+    pub(crate) fn write_failure(&mut self) -> i32 {
+        let failure = crate::cli::NativeError::write_failure();
+        if !self.failed {
+            self.write_stderr(&failure.text(), false);
+        }
+        failure.exit
+    }
+
     // NCBI reference (598d8ae6): c++/src/connect/ncbi_socket.c:866-873
     /// NCBI's process ignores SIGPIPE from here on (the connection library started: windowmasker's
     /// GenBank loader, `windowmasker::work::start_genbank_loader`): a later text to the file of
@@ -605,7 +623,9 @@ pub(crate) fn prints(tool: &Tool, words: &[OsString]) -> Option<&'static str> {
 ///   <message>` for each message of the chain, oldest first, and `Error:  <message>` of the
 ///   exception's own (`Diag::report_arg_exception`); exit status 1.
 ///
-/// A failed write is dropped, as NCBI's programs drop a failed write to `cout` and `cerr`.
+/// A help text that cannot be written on `out` ends the run as a failed write (`print`: exit
+/// status 6, where NCBI's programs drop it, line RG's RGCUT-1); a failed write of an argument
+/// error's report is dropped, as NCBI's programs drop a failed write to `cerr`.
 pub(crate) fn read(
     tool: &'static Tool,
     words: &[OsString],
@@ -632,8 +652,17 @@ pub(crate) fn read(
             return Err(ReadEnd::Exit(diag.report_arg_exception(&error, None)));
         }
     };
-    let _ = out.write_all(text.as_bytes()).and_then(|()| out.flush());
-    Err(ReadEnd::Exit(0))
+    Err(ReadEnd::Exit(print(out, text.as_bytes(), diag)))
+}
+
+/// Prints `text` in place of the run (`cli::print`: a version, a help text) on `out`; the run's
+/// exit status: 0, or where the write failed the end of a failed write on `diag`
+/// (`Diag::write_failure`, exit status 6).
+pub(crate) fn print(out: &mut dyn Write, text: &[u8], diag: &mut Diag) -> i32 {
+    match crate::cli::print(out, text) {
+        Ok(()) => 0,
+        Err(_) => diag.write_failure(),
+    }
 }
 
 /// How a read of the arguments (`read`) ends where it gives none.
@@ -1007,11 +1036,9 @@ fn run_app_target<'a>(
         // `-version` and the full versions (`ncbi_version::print`, line RG item E3), before the
         // arguments are read, whatever their bytes.
         Preparsed::Version(request) => {
-            let _ = out.write_all(
-                crate::ncbi_version::print_with_components(request, tool.program, tool.components)
-                    .as_bytes(),
-            );
-            return 0;
+            let text =
+                crate::ncbi_version::print_with_components(request, tool.program, tool.components);
+            return print(out, text.as_bytes(), &mut diag);
         }
         Preparsed::Words { words, dryrun, .. } => (words, dryrun),
     };

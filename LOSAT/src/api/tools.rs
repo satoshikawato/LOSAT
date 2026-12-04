@@ -461,9 +461,16 @@ fn makeblastdb_started(
     (call, files): (MakeblastdbCall, &OpenFiles),
 ) -> (i32, Result<(), Error>) {
     let words = || ["losat", "makeblastdb"].iter().chain(argv).copied();
+    let tool = crate::cli::reader::tool("makeblastdb").expect("makeblastdb is on the reader");
+    // The version on `output`; a failed write ends the run as the command line's
+    // (`ncbi_app::print`: exit status 6 and its text on the diagnostics).
     if let Some(text) = crate::cli::ncbi_version_request(words()) {
-        let _ = output.write_all(text.as_bytes());
-        return (0, Ok(()));
+        let mut diag = crate::ncbi_app::Diag::new(&opened.target, &mut recorded, tool);
+        // A library run or a run of LOSAT Web is no process that SIGPIPE ends.
+        diag.ignore_sigpipe();
+        let status = crate::ncbi_app::print(output, text.as_bytes(), &mut diag);
+        drop(diag);
+        return (status, outcome(status, recorded.bytes));
     }
     match opened
         .start
@@ -478,7 +485,6 @@ fn makeblastdb_started(
     // diagnostics and its posts where the diagnostics go (the file of `-logfile`); `-xmlhelp`
     // prints NCBI's XML in LOSAT Web, as on the command line (`cli::xml_help_text`), and the
     // library refuses it.
-    let tool = crate::cli::reader::tool("makeblastdb").expect("makeblastdb is on the reader");
     let (words, dryrun) = match preparse(argv) {
         Preparsed::Words { words, dryrun, .. } => (words, dryrun),
         Preparsed::Version(_) => unreachable!("the versions are printed above"),

@@ -245,6 +245,15 @@ fn one_place_unit_starts_beside_a_scan(max_live: usize, max_places: usize, first
     assert_eq!(*written.lock().unwrap(), [0, 1]);
 }
 
+/// How long a unit of the one-at-a-time tests holds its scan for the next unit, which must not start
+/// before the scan ends: a flow that started it beside the scan would start it within this time, so
+/// those tests fail every time on such a flow (line RG item X-K1, PR #1893 review 2), not only when
+/// the next unit happens to start in a window of a few instructions.
+const SCAN_HOLD: std::time::Duration = std::time::Duration::from_millis(200);
+
+/// Units of `places` places each, `max_live` and `max_places` as `x_flow`'s: every unit but the last
+/// holds its scan for `SCAN_HOLD` and checks that the next one did not start during it, then waits in
+/// its batch end until the next one starts; the reports are written in the reader's order.
 fn units_scan_one_at_a_time(places: usize, max_live: usize, max_places: usize) {
     use std::sync::{Condvar, Mutex};
     const UNITS: usize = 3;
@@ -278,14 +287,26 @@ fn units_scan_one_at_a_time(places: usize, max_live: usize, max_places: usize) {
         let search = |unit: &XUnit, _alone: bool, scan_end: &dyn Fn()| {
             let index: usize = unit.batch[0].internal_id.parse().expect("a unit's number");
             let (lock, wake) = &started;
-            {
-                let mut state = lock.lock().expect("the units started");
-                state.0.push(index);
-                state.1 += 1;
-                assert_eq!(state.1, 1, "unit {index} scans beside another");
-                wake.notify_all();
+            let mut state = lock.lock().expect("the units started");
+            state.0.push(index);
+            state.1 += 1;
+            let scans = state.1;
+            wake.notify_all();
+            if scans == 1 && index + 1 < UNITS {
+                state = wake
+                    .wait_timeout_while(state, SCAN_HOLD, |state| !state.0.contains(&(index + 1)))
+                    .expect("the units started")
+                    .0;
             }
-            lock.lock().expect("the units started").1 -= 1;
+            let next_started = state.0.contains(&(index + 1));
+            state.1 -= 1;
+            drop(state);
+            assert_eq!(scans, 1, "unit {index} scans beside another");
+            assert!(
+                !next_started,
+                "unit {} started during the scan of unit {index}",
+                index + 1
+            );
             scan_end();
             if index + 1 < UNITS {
                 let state = lock.lock().expect("the units started");
@@ -336,16 +357,18 @@ fn units_scan_one_at_a_time(places: usize, max_live: usize, max_places: usize) {
 }
 
 /// Under the capped K = 1 flow bounds of a `LOSAT_X_BXW4CAP` table (`flow_bound(1) = 4`,
-/// `lookahead = 1`, `flow_live(1, ..) = 2`, `max_places = 1`), many units with ahead preparation
-/// and inner pool work keep at most one scan active at a time, overlap the next unit's scan with
-/// the previous unit's batch end, wake the bounded reader without waiting for a fixed timer, and
-/// write every unit in reader order.
+/// `lookahead = 1`, `flow_live(1, ..) = 2`, `max_places = 1`), many units of one place with inner
+/// pool work (`xitems::x_map`) keep at most one scan active at a time (the first `HELD` units hold
+/// their scans for `SCAN_HOLD`, and the next unit does not start during them), start the next unit's
+/// scan during the previous unit's batch end, keep at most two units live, and write every unit in
+/// reader order. The wakeup of the flow's waiting thread is checked in `utils::threading`'s tests.
 #[test]
 fn capped_k1_flow_overlaps_batch_ends_and_wakes_reader_in_order() {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Condvar, Mutex};
 
     const UNITS: usize = 12;
+    const HELD: usize = 3;
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(4)
         .build()
@@ -382,16 +405,29 @@ fn capped_k1_flow_overlaps_batch_ends_and_wakes_reader_in_order() {
             max_live_seen.fetch_max(live_now, Ordering::AcqRel);
             let scans_now = active_scans.fetch_add(1, Ordering::AcqRel) + 1;
             max_scans.fetch_max(scans_now, Ordering::AcqRel);
-            assert_eq!(scans_now, 1, "unit {index} scanned beside another");
-            // Exercise inner pool work + flow wakeup on every unit.
-            let sums: Vec<usize> = crate::utils::xitems::x_map(8, |i| index + i);
-            assert_eq!(sums.len(), 8);
             {
                 let (lock, wake) = &started;
                 lock.lock().expect("started").push(index);
                 wake.notify_all();
             }
+            // Inner pool work on every unit.
+            let sums: Vec<usize> = crate::utils::xitems::x_map(8, |i| index + i);
+            assert_eq!(sums.len(), 8);
+            let next_started = index < HELD && {
+                let (lock, wake) = &started;
+                let state = lock.lock().expect("started");
+                let (state, _) = wake
+                    .wait_timeout_while(state, SCAN_HOLD, |s| !s.contains(&(index + 1)))
+                    .expect("started");
+                state.contains(&(index + 1))
+            };
             active_scans.fetch_sub(1, Ordering::AcqRel);
+            assert_eq!(scans_now, 1, "unit {index} scanned beside another");
+            assert!(
+                !next_started,
+                "unit {} started during the scan of unit {index}",
+                index + 1
+            );
             scan_end();
             // Wait for the next unit to enter its scan during this batch end so overlap is proven.
             if index + 1 < UNITS {

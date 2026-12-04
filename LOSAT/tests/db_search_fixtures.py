@@ -129,11 +129,11 @@ databases of the inflated directory, not paths. `freeze` and `check` refuse to s
   a failed write is never a silent difference), and the bytes that reached the device are still NCBI's
   (`losat_write_failure`; a flagged row whose NCBI exit status is not 0 is a problem). A row without a device has
   that part where the object manager cut its run at the failed write of an object's text after it failed the main
-  thread's diagnostic stream (`objmgr::annot_index::End::FailedWrite`; the `om` rows f33, k04, k07, k08, k09, k13,
-  k16 and k17), whose NCBI run ends with exit status 0 and nothing more: LOSAT's run ends with exit status 6 and,
-  after NCBI's stderr, the line feed that the failed stream writes of its text (`MUTED_WRITE_FAILURE`); its
-  `-outfmt 11` error archive gains that line feed's empty message (`with_empty_archive_message`). `check
-  --library` skips the device rows (`library-skip`): the library writes
+  thread's diagnostic stream (`objmgr::annot_index::End::FailedWrite`; the rows of the object manager's cases f33,
+  k04, k07, k08, k09, k13, k16, k17 and w1), whose NCBI run ends with exit status 0 and nothing more: LOSAT's run
+  ends with exit status 6 and, after NCBI's stderr, the line feed that the failed stream writes of its text
+  (`MUTED_WRITE_FAILURE`); its `-outfmt 11` error archive gains that line feed's empty message
+  (`with_empty_archive_message`). `check --library` skips the device rows (`library-skip`): the library writes
   no standard output or standard error of NCBI's, and the `-out` file of its `run_to_file` (the command line's stream,
   `report::ostream::ReportStream::of_library_file`) is checked against the command line in `tests/library_api.rs`;
   outside Linux they are `device-skip`.

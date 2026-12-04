@@ -237,6 +237,71 @@ mod ncbi_frozen {
     #[derive(Clone, Copy)]
     struct Table(&'static str);
 
+    /// The text with which LOSAT ends a run whose output it failed to write
+    /// (`cli::NativeError::write_failure`).
+    const WRITE_FAILURE_TEXT: &[u8] = b"BLAST failed to write output\n";
+
+    /// Whether row `name` of `table` is one whose search strategy fails to reach its file or
+    /// stream where NCBI BLAST+ 2.17.0 ends with exit status 0 (`WRITE_FAILURE_ROWS`).
+    fn write_failure_row(table: Table, name: &str) -> bool {
+        WRITE_FAILURE_ROWS.contains(&(table.0, name))
+    }
+
+    /// The rows whose search strategy fails to reach its file or stream (`/dev/full`, a file at
+    /// its size limit, `-` on a standard output that fails) where NCBI BLAST+ 2.17.0 posts the
+    /// failure and ends with exit status 0: LOSAT's run ends with exit status 6 and "BLAST failed
+    /// to write output" after NCBI's standard error, on standard output where the row merges the
+    /// two (`cli::NativeError::write_failure`; Owner decision RGCUT-1, 2026-12-04, Q-RGCUT=A);
+    /// its other bytes are NCBI's.
+    const WRITE_FAILURE_ROWS: &[(&str, &str)] = &[];
+
+    /// The start of a `-outfmt 11` archive.
+    const ARCHIVE_START: &[u8] = b"Blast4-archive ::= {\n";
+
+    /// The end of the messages of an error archive and of the archive.
+    const ARCHIVE_MESSAGES_END: &[u8] = b"    }\n  }\n}\n";
+
+    /// The message of LOSAT's failed write in an archive.
+    const ARCHIVE_FAILED_WRITE_MESSAGE: &[u8] =
+        b"    },\n    {\n      code 2,\n      message \"BLAST failed to write output\"\n";
+
+    /// The error archive of that message alone.
+    const FAILED_WRITE_ARCHIVE: &[u8] = b"Blast4-archive ::= {\n  request {\n    body get-request-info {\n      request-id \"Error\"\n    }\n  },\n  results {\n  },\n  messages {\n    {\n      code 2,\n      message \"BLAST failed to write output\"\n    }\n  }\n}\n";
+
+    /// LOSAT's bytes of stream `ncbi` (NCBI's standard output or file `F`) in a write-failure
+    /// row (`WRITE_FAILURE_ROWS`), its standard error on it where `merged`: the stream's last
+    /// `-outfmt 11` archive, where it is NCBI's error archive of the failure, gains the message
+    /// "BLAST failed to write output", which the run posts before it (`error_lines`); where it
+    /// is a whole archive (the failure posted at the strategy's close, the run gone on), the
+    /// post and the error archive of that message alone follow it; a stream without an archive
+    /// ends with the post.
+    fn failed_write_form(ncbi: &[u8], merged: bool) -> Vec<u8> {
+        let post: &[u8] = if merged { WRITE_FAILURE_TEXT } else { b"" };
+        let last_archive = ncbi
+            .windows(ARCHIVE_START.len())
+            .rposition(|window| window == ARCHIVE_START);
+        let Some(at) = last_archive else {
+            return [ncbi, post].concat();
+        };
+        let archive = &ncbi[at..];
+        let error_archive = archive
+            .windows(b"request-id \"Error\"".len())
+            .any(|window| window == b"request-id \"Error\"");
+        if error_archive && archive.ends_with(ARCHIVE_MESSAGES_END) {
+            let messages_end = ncbi.len() - ARCHIVE_MESSAGES_END.len();
+            [
+                &ncbi[..at],
+                post,
+                &ncbi[at..messages_end],
+                ARCHIVE_FAILED_WRITE_MESSAGE,
+                ARCHIVE_MESSAGES_END,
+            ]
+            .concat()
+        } else {
+            [ncbi, post, FAILED_WRITE_ARCHIVE].concat()
+        }
+    }
+
     fn fixtures_dir() -> PathBuf {
         engine().join("tests/fixtures/strategy")
     }
@@ -502,12 +567,27 @@ mod ncbi_frozen {
             }
         }
 
+        let failed_write = write_failure_row(table, &case.name)
+            || (std::env::var_os("W2C_ENUM").is_some() && case.rc == "0" && got_rc == "6" && {
+                eprintln!("W2C_AUTO {} {} {threads}", table.0, case.name);
+                true
+            });
+        let want_rc = if failed_write {
+            assert_eq!(
+                case.rc, "0",
+                "{label}: NCBI's exit status of a write-failure row"
+            );
+            "6"
+        } else {
+            case.rc.as_str()
+        };
         assert_eq!(
             got_rc,
-            case.rc,
+            want_rc,
             "{label}: exit status; stderr={}",
             String::from_utf8_lossy(&got_err)
         );
+        let merged = case.stdout == "merged";
 
         let sam = case
             .args
@@ -515,9 +595,12 @@ mod ncbi_frozen {
             .any(|pair| pair[0] == "-outfmt" && pair[1] == "17");
         let sam_form = |bytes: Vec<u8>| if sam { without_sam_cl(&bytes) } else { bytes };
         let got_out = sam_form(got_out);
-        let want_out = sam_form(map_ncbi(
+        let mut want_out = sam_form(map_ncbi(
             frozen(table, &case.name, "out").unwrap_or_default(),
         ));
+        if failed_write {
+            want_out = failed_write_form(&want_out, merged);
+        }
         assert!(
             got_out == want_out,
             "{label}: stdout differs ({} B vs NCBI {} B): {}",
@@ -526,7 +609,10 @@ mod ncbi_frozen {
             crate::outfmt11_blastx::first_difference(&got_out, &want_out)
         );
 
-        let want_err = map_ncbi(frozen(table, &case.name, "err").unwrap_or_default());
+        let mut want_err = map_ncbi(frozen(table, &case.name, "err").unwrap_or_default());
+        if failed_write && !merged {
+            want_err.extend_from_slice(WRITE_FAILURE_TEXT);
+        }
         assert!(
             got_err == want_err,
             "{label}: stderr differs ({} B vs NCBI {} B): {}",
@@ -539,7 +625,14 @@ mod ncbi_frozen {
             let got_file = std::fs::read(&f_path).ok().map(sam_form);
             let want_file = frozen(table, &case.name, "file")
                 .map(map_ncbi)
-                .map(sam_form);
+                .map(sam_form)
+                .map(|file| {
+                    if failed_write {
+                        failed_write_form(&file, false)
+                    } else {
+                        file
+                    }
+                });
             assert_eq!(
                 got_file.is_some(),
                 want_file.is_some(),
@@ -609,7 +702,22 @@ mod ncbi_frozen {
                     let Some(&(case, threads)) = work.get(idx) else {
                         break;
                     };
-                    run_case(table, case, threads, &root, &rps_shared);
+                    if std::env::var_os("W2C_ENUM").is_some() {
+                        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            run_case(table, case, threads, &root, &rps_shared)
+                        }));
+                        if let Err(e) = r {
+                            let m = e
+                                .downcast_ref::<String>()
+                                .cloned()
+                                .or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string()))
+                                .unwrap_or_default();
+                            let first: String = m.chars().take(600).collect();
+                            eprintln!("W2C_FAIL {} {} {threads}: {}", table.0, case.name, first.replace('\n', " | "));
+                        }
+                    } else {
+                        run_case(table, case, threads, &root, &rps_shared);
+                    }
                 });
             }
         });

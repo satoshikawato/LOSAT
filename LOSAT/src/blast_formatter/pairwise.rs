@@ -50,7 +50,7 @@ use crate::report::pairwise::psiblast_round::{
     write_psiblast_epilog, write_psiblast_round_report, ReportRound,
 };
 use crate::report::pairwise::{
-    blastn_section_hsps, blastp_section_aborts, blastp_section_frees, blastx_section_aborts,
+    blastn_section_hsps, blastp_section_aborts, blastp_section_frees, blastx_section_stop,
     scan_mode_definition_bytes, section_aborts, tblastx_section_aborts,
     write_blastn_pairwise_prolog, write_blastn_pairwise_report, write_blastp_epilog,
     write_blastp_pairwise_prolog, write_blastp_pairwise_window, write_blastx_epilog,
@@ -61,7 +61,9 @@ use crate::report::pairwise::{
     PairwiseHit, PairwiseView, TblastxPairwiseQuery, TblastxPairwiseReport,
 };
 use crate::report::query_anchored::aln_vec::{AlnMap, MapBuffers};
-use crate::report::query_anchored::{fill_seqid, pair_plus, Denseg, Mask, ReportSequences, SeqKey};
+use crate::report::query_anchored::{
+    fill_seqid, pair_plus, Denseg, Mask, MergeStop, ReportSequences, SeqKey,
+};
 use crate::report::query_warnings::QueryWarnings;
 use crate::report::serial::seqalign::{Segments, Strand};
 use crate::report::serial::seqalign_read::{iter_set, AlnScores, PairDenseg, ReadAlign, ReadStop};
@@ -1958,8 +1960,10 @@ fn validate_object_hits<'r>(
     let mut checked_prot: Vec<bool> = vec![false; sources.len()];
     let mut checked_nucl: Vec<Option<(u32, u32)>> = vec![None; sources.len()];
     let mut zero_len_queries: Vec<bool> = vec![false; planned.len()];
-    // A TBLASTN database sequence whose Seq-id names a query's record is the subject of one rule
-    // (`refuse_tblastn_query_subjects`), asked after the other HSPs are validated.
+    // A database sequence whose Seq-id names a query's record is the subject of one rule
+    // (`refuse_db_query_subjects`), asked after the other HSPs are validated; TBLASTN's HSPs of
+    // one are left to it here (their rows translate a nucleotide record read against the query's
+    // protein record).
     let tblastn_db = translated == Some(Translated::Tblastn) && db.is_some();
     let names_query = |at: u32| matches!(sources[at as usize], SubjectSource::Query(_));
 
@@ -2070,8 +2074,19 @@ fn validate_object_hits<'r>(
         }
     }
 
-    if tblastn_db {
-        refuse_tblastn_query_subjects(
+    // NCBI's scope finds a query's Bioseq for a database sequence whose Seq-id names the query's
+    // record. TBLASTN's subject rows translate the nucleotide record, where NCBI shows that query's
+    // protein letters (every view). BLASTX's subject rows read the query's record untranslated,
+    // as NCBI's outfmt 0 does with each alignment on its own; a query-anchored section (outfmt 1
+    // to 4) merges the query's HSPs by record, which LOSAT's does not do with such a subject.
+    let query_record_rows = db.is_some()
+        && match translated {
+            Some(Translated::Tblastn) => true,
+            Some(Translated::Blastx) => view != PairwiseView::Pairwise,
+            _ => false,
+        };
+    if query_record_rows {
+        refuse_db_query_subjects(
             planned,
             queries,
             sources,
@@ -2082,8 +2097,8 @@ fn validate_object_hits<'r>(
             scratch,
             codes,
             (nucleotide, rows_nucleotide),
-            matrix,
-            view.reading(report_sort, shown_counts),
+            (translated, matrix),
+            (view, report_sort, num_alignments, shown_counts),
         )?;
     }
 
@@ -2178,20 +2193,23 @@ fn read_subjects(
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:291, 486
-/// The refusal of a TBLASTN archive of a database search (`-db`) whose pairwise or query-anchored
-/// report shows a database sequence whose Seq-id names one of the queries' protein records, its
-/// own query's or another's (`SubjectSource::Query`; `makeblastdb -parse_seqids`,
-/// `-parse_deflines`): NCBI's scope finds that query's Bioseq for the subject and shows its protein
-/// letters on the subject's rows at protein positions, where LOSAT's rows translate a nucleotide
-/// record (review 2 of line RG-KB item 12g); LOSAT does not write these yet (line RG-KB item 12h).
-/// Shown: the subject's hit has a description line or an alignment (`read_subjects`, `reading`).
-/// Asked after `validate_object_hits` has validated the other HSPs (it leaves these to this rule),
-/// so that their refusals keep their place; the model converts every hit of the query
-/// (`build_query_hits`), so where it does not convert, it stops at a hit of such a sequence (one
-/// past the query's length, its nucleotides read against the query's protein record), which is
-/// refused with the same text, shown or not.
+/// The refusal of a TBLASTN or BLASTX archive of a database search (`-db`) whose report (`view`)
+/// shows a database sequence whose Seq-id names one of the queries' records, its own query's or
+/// another's (`SubjectSource::Query`; `makeblastdb -parse_seqids`, `-parse_deflines`), where
+/// LOSAT's rows are not NCBI's (`validate_object_hits`: TBLASTN in every view, BLASTX in the
+/// query-anchored ones): NCBI's scope finds that query's Bioseq for the subject, whose protein
+/// letters TBLASTN's shows at protein positions and whose merge BLASTX's section makes by record
+/// (review 2 of line RG-KB item 12g, probe 5); LOSAT does not write these yet (line RG-KB item
+/// 12h). Shown: the subject's hit has a description line or an alignment (`read_subjects`).
+/// Asked after `validate_object_hits` has validated the other HSPs (it leaves TBLASTN's of these
+/// to this rule), so that their refusals keep their place, for the queries in order up to one
+/// whose BLASTX section NCBI's merge stops on before its first byte (`blastx_section_stop`: the
+/// query's own record as a subject, NCBI's exception or abort, which the report ends with). The
+/// model converts every hit of the query (`build_query_hits`), so where it does not convert, it
+/// stops at a hit of such a sequence (a TBLASTN one past the query's length, its nucleotides read
+/// against the query's protein record), which is refused with the same text, shown or not.
 #[allow(clippy::too_many_arguments)]
-fn refuse_tblastn_query_subjects<'r>(
+fn refuse_db_query_subjects<'r>(
     planned: &[PlannedQuery<'_>],
     queries: &[QueryEntry<'r>],
     sources: &[SubjectSource],
@@ -2202,12 +2220,16 @@ fn refuse_tblastn_query_subjects<'r>(
     scratch: &mut HspScratch,
     codes: &GeneticCodes,
     (nucleotide, rows_nucleotide): (bool, bool),
-    matrix: ScoringMatrix,
-    reading: crate::report::pairwise::PairwiseReading,
+    (translated, matrix): (Option<Translated>, ScoringMatrix),
+    (view, report_sort, num_alignments, shown_counts): (
+        PairwiseView,
+        crate::report::hit_sort::ReportSort,
+        usize,
+        crate::report::db_subject::Shown,
+    ),
 ) -> Result<()> {
     let names_query = |at: u32| matches!(sources[at as usize], SubjectSource::Query(_));
-    let refusal =
-        || refused("a tblastn database sequence whose Seq-id names a query's protein record");
+    let refusal = || refused("a database sequence whose Seq-id names a query's record");
     let mut hits = Vec::new();
     for (q, pq) in planned.iter().enumerate() {
         if !pq.runs.iter().any(|&at| names_query(at)) {
@@ -2225,13 +2247,43 @@ fn refuse_tblastn_query_subjects<'r>(
             letters,
             scratch,
             (nucleotide, rows_nucleotide),
-            Some(Translated::Tblastn),
+            translated,
             matrix,
             (usize::MAX, 0),
             &mut hits,
         )
         .map_err(|_| refusal())?;
-        if read_subjects(pq, shown, &hits, reading)
+        if translated == Some(Translated::Blastx) {
+            let titles: Vec<Arc<[u8]>> = pq
+                .runs
+                .iter()
+                .map(|&at| Arc::clone(&shown[at as usize].title))
+                .collect();
+            let parsed: Vec<Option<Arc<ParsedSubject>>> = pq
+                .runs
+                .iter()
+                .map(|&at| shown[at as usize].parsed.clone())
+                .collect();
+            let is_query = |s_idx: u32| {
+                pq.runs.get(s_idx as usize).is_some_and(
+                    |&at| matches!(sources[at as usize], SubjectSource::Query(idx) if idx == q),
+                )
+            };
+            let stop = blastx_section_stop(
+                view,
+                report_sort,
+                num_alignments,
+                q,
+                &hits,
+                &titles,
+                &parsed,
+                is_query,
+            )?;
+            if stop.is_some() {
+                return Ok(());
+            }
+        }
+        if read_subjects(pq, shown, &hits, view.reading(report_sort, shown_counts))
             .into_iter()
             .any(|key| names_query(pq.runs[key]))
         {
@@ -2676,17 +2728,20 @@ fn refuse_anchored_aborts(
         // A database sequence whose Seq-id names the query's own record (`-parse_seqids`,
         // `-parse_deflines`): the merge throws (`write_section` writes NCBI's exception) or
         // aborts as the report's section tells.
-        Some(Translated::Blastx) if db_subjects => blastx_section_aborts(
-            view,
-            sort,
-            num_alignments,
-            q,
-            hits,
-            subject_titles,
-            parsed,
-            is_query,
-        )
-        .map_err(io_error)?,
+        Some(Translated::Blastx) if db_subjects => {
+            blastx_section_stop(
+                view,
+                sort,
+                num_alignments,
+                q,
+                hits,
+                subject_titles,
+                parsed,
+                is_query,
+            )
+            .map_err(io_error)?
+                == Some(MergeStop::Aborts)
+        }
         // One Seq-id on a nucleotide and a protein record among the `-subject` sequences, which
         // no search of NCBI BLAST+ writes (its search ends with an exception).
         Some(Translated::Blastx | Translated::Tblastn) => {

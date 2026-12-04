@@ -1175,14 +1175,30 @@ const K_GROUP_FRAMES: [i8; K_NUM_FRAME] = [1, 2, 3, -1, -2, -3];
 /// application catches NCBI's exception and exits, its stream flushed, and `write_section` writes
 /// what NCBI writes before it and fails with it.
 pub(crate) fn ncbi_aborts(hsps: &Hsps) -> io::Result<bool> {
+    Ok(merge_stop(hsps)? == Some(MergeStop::Aborts))
+}
+
+/// How NCBI BLAST+'s merge of a query-anchored section stops before the section's first byte,
+/// where the report ends (`merge_stop`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MergeStop {
+    /// `aln_mix::MixError::NcbiAborts` (`ncbi_aborts`).
+    Aborts,
+    /// `aln_mix::MixError::NcbiThrows`: the report ends with NCBI's exception (`write_section`).
+    Throws,
+}
+
+/// Where NCBI BLAST+'s merge of the section of `hsps` stops (`ncbi_aborts`), its groups merged in
+/// order; `None` for a section that it writes (only a section with the query's own Bioseq stops).
+pub(crate) fn merge_stop(hsps: &Hsps) -> io::Result<Option<MergeStop>> {
     if hsps.query_bioseq.is_none() || hsps.is_empty() {
-        return Ok(false);
+        return Ok(None);
     }
     for indices in hsps.groups().iter().filter(|indices| !indices.is_empty()) {
         match aln_mix::merge(hsps, indices) {
             Ok(_) => {}
-            Err(aln_mix::MixError::NcbiAborts) => return Ok(true),
-            Err(aln_mix::MixError::NcbiThrows(_)) => return Ok(false),
+            Err(aln_mix::MixError::NcbiAborts) => return Ok(Some(MergeStop::Aborts)),
+            Err(aln_mix::MixError::NcbiThrows(_)) => return Ok(Some(MergeStop::Throws)),
             Err(aln_mix::MixError::NcbiFreesSegment) => {
                 return Err(internal(
                     "a match of length 0 in a section with the query's own Bioseq",
@@ -1198,7 +1214,7 @@ pub(crate) fn ncbi_aborts(hsps: &Hsps) -> io::Result<bool> {
             Err(aln_mix::MixError::Internal(what)) => return Err(internal(what)),
         }
     }
-    Ok(false)
+    Ok(None)
 }
 
 /// Whether NCBI BLAST+'s merge of the section of `hsps` frees a segment that it still reads

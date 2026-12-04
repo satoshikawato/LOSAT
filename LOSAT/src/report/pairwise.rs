@@ -3983,7 +3983,7 @@ fn blastn_row_segments(
 /// of width 3 in the hit's frame of the query's record, a protein subject row; an HSP of length 0,
 /// whose rows the writer reaches as the engine made them, `blastx_mapped_empty_rows`: one segment
 /// of length 0 without widths, `seqalign::empty_row_segments`), for the report
-/// (`BlastxSections::alignments`) and the archive's check (`blastx_section_aborts`). NCBI adds
+/// (`BlastxSections::alignments`) and the archive's check (`blastx_section_stop`). NCBI adds
 /// BLASTX's HSPs with `fPreserveRows`, so a subject whose Seq-id names the query's own record
 /// (`is_query`: a database sequence of an archive, read by blast_formatter) is merged as the
 /// query's `m_AnotherRow`.
@@ -4178,11 +4178,12 @@ pub(crate) fn blastp_section_aborts(
     )
 }
 
-/// Whether NCBI BLAST+ aborts on the query-anchored section (`view`) of query `q_idx` of a
-/// BLASTX archive (`section_aborts` of the report's own `blastx_section_hsps`), `parsed` the
-/// subjects with parsed Seq-ids by subject index, whose hits join as the report's.
+/// Where NCBI BLAST+'s merge stops on the query-anchored section (`view`) of query `q_idx` of a
+/// BLASTX archive, aborting or throwing (`section_aborts` of the report's own
+/// `blastx_section_hsps`), `parsed` the subjects with parsed Seq-ids by subject index, whose hits
+/// join as the report's.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn blastx_section_aborts(
+pub(crate) fn blastx_section_stop(
     view: PairwiseView,
     sort: super::hit_sort::ReportSort,
     num_alignments: usize,
@@ -4191,8 +4192,8 @@ pub(crate) fn blastx_section_aborts(
     subject_titles: &[Arc<[u8]>],
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     is_query: impl Fn(u32) -> bool,
-) -> io::Result<bool> {
-    section_aborts(
+) -> io::Result<Option<super::query_anchored::MergeStop>> {
+    section_merge_stop(
         view,
         sort,
         num_alignments,
@@ -4340,8 +4341,35 @@ pub(crate) fn section_aborts(
     is_query: impl Fn(u32) -> bool,
     hsps_of: impl FnOnce(&super::x_pairwise_par::QueryGroup<'_>) -> super::query_anchored::Hsps,
 ) -> io::Result<bool> {
+    let stop = section_merge_stop(
+        view,
+        sort,
+        num_alignments,
+        q_idx,
+        rows,
+        subject_titles,
+        parsed,
+        is_query,
+        hsps_of,
+    )?;
+    Ok(stop == Some(super::query_anchored::MergeStop::Aborts))
+}
+
+/// `section_aborts`'s section, where NCBI BLAST+'s merge stops (`query_anchored::merge_stop`).
+#[allow(clippy::too_many_arguments)]
+fn section_merge_stop(
+    view: PairwiseView,
+    sort: super::hit_sort::ReportSort,
+    num_alignments: usize,
+    q_idx: usize,
+    rows: &[PairwiseHit],
+    subject_titles: &[Arc<[u8]>],
+    parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+    is_query: impl Fn(u32) -> bool,
+    hsps_of: impl FnOnce(&super::x_pairwise_par::QueryGroup<'_>) -> super::query_anchored::Hsps,
+) -> io::Result<Option<super::query_anchored::MergeStop>> {
     if view == PairwiseView::Pairwise {
-        return Ok(false);
+        return Ok(None);
     }
     let Some(group) = blastp_report_group(
         view.report_sort(sort),
@@ -4350,16 +4378,16 @@ pub(crate) fn section_aborts(
         subject_titles,
         section_joins(parsed),
     ) else {
-        return Ok(false);
+        return Ok(None);
     };
     if !group
         .aligned(num_alignments)
         .iter()
         .any(|&s_idx| is_query(s_idx))
     {
-        return Ok(false);
+        return Ok(None);
     }
-    super::query_anchored::ncbi_aborts(&hsps_of(&group))
+    super::query_anchored::merge_stop(&hsps_of(&group))
 }
 
 /// The group of query `q_idx` of a report (`QueryGroup::sorted`, which `for_sections` also
@@ -7112,7 +7140,7 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
                 group,
                 (self.parsed_subjects, Some(self.loads)),
                 // No aligned subject names the query's record: the search programs refuse one,
-                // and `blast_formatter` refuses a database's (`refuse_tblastn_query_subjects`)
+                // and `blast_formatter` refuses a database's (`refuse_db_query_subjects`)
                 // and a `-subject` one (`refuse_anchored_aborts`).
                 |_| false,
                 tblastn_row_segments,

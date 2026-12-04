@@ -338,6 +338,17 @@ impl<'a> ShownSubjects<'a> {
         }
     }
 
+    /// The reported database sequences with parsed Seq-ids by rank, or the records whose ids
+    /// `-parse_deflines` read by index (empty without them).
+    pub(crate) fn parsed_subjects(
+        &self,
+    ) -> &'a [Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>] {
+        match *self {
+            ShownSubjects::Fasta { parsed, .. } => &parsed.subjects,
+            ShownSubjects::Database { reported, .. } => reported.parsed(),
+        }
+    }
+
     /// The taxonomy database's messages of the query `ordinal`'s own fetches, which follow its
     /// warnings where `PRE_FETCH_SEQS_LIMIT` turned its batch's prefetch off
     /// (`ReportedSubjects::fetch_by_query`); empty otherwise.
@@ -887,7 +898,13 @@ fn write_pairwise(
                     options.num_descriptions as usize,
                     q_idx,
                     hits,
-                    |_, _| false,
+                    |previous, s_idx| {
+                        crate::report::db_subject::rank_joins_in_hit(
+                            records_parsed,
+                            previous as usize,
+                            s_idx as usize,
+                        )
+                    },
                 ))
             },
             records_parsed,

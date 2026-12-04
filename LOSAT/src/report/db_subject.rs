@@ -7090,6 +7090,157 @@ pub fn joins_as_copy(earlier: &ParsedSubject, later: &ParsedSubject) -> bool {
             .all(|(a, b)| without_taxid(a) == without_taxid(b))
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:478-487 (cited at
+// `joined_in_reports`)
+/// Whether `later`, which follows `earlier` in a hit list, is shown in `earlier`'s hit by the
+/// reports that join following hits (`joined_in_reports`) as LOSAT writes them: two `-subject`
+/// records (`of_record`; `records_join`), or copies of one database record (`joins_as_copy`).
+/// LOSAT refuses two other database sequences (`common::database::refuse_joined_hits`). Only
+/// copies are one Bioseq for NCBI's scope: two records are two, each alignment showing its own
+/// record (`pairwise::section_hsps`).
+pub fn joins_in_hit(earlier: &ParsedSubject, later: &ParsedSubject) -> bool {
+    (earlier.record && later.record && joined_in_reports(earlier, later))
+        || joins_as_copy(earlier, later)
+}
+
+/// `joins_in_hit` of the subjects of ranks (or subject indices) `earlier` and `later` of `parsed`
+/// (the subjects with parsed Seq-ids): false where either has none.
+pub fn rank_joins_in_hit(
+    parsed: &[Option<std::sync::Arc<ParsedSubject>>],
+    earlier: usize,
+    later: usize,
+) -> bool {
+    match (
+        parsed.get(earlier).and_then(Option::as_deref),
+        parsed.get(later).and_then(Option::as_deref),
+    ) {
+        (Some(earlier), Some(later)) => joins_in_hit(earlier, later),
+        _ => false,
+    }
+}
+
+/// Whether subject `index` of `parsed` (the subjects with parsed Seq-ids) is a `-subject` record
+/// (`ParsedSubject::of_record`).
+pub fn rank_is_record(parsed: &[Option<std::sync::Arc<ParsedSubject>>], index: usize) -> bool {
+    parsed
+        .get(index)
+        .and_then(Option::as_deref)
+        .is_some_and(|subject| subject.record)
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:478-487 (cited at
+// `joined_in_reports`)
+/// `joins_in_hit` of two `-subject` records that `-parse_deflines` read, by their ids: their
+/// Seq-align ids (`BelievedIds::best`, the `alignment_id` of `of_record`) match. NCBI's scope
+/// holds each record, which the batch's prefetch reads by its own id, so its alignments show its
+/// own letters and the hit the names and length of the first record (probes of line DBID item S7,
+/// `blastdb-ids-20261021/R/ad63/s7wk/HANDOVER1.md`; where the reports read the records one by one,
+/// `refuse_weak_records`).
+pub fn records_join(
+    earlier: &crate::blastinput::fasta_reader::believed::BelievedIds,
+    later: &crate::blastinput::fasta_reader::believed::BelievedIds,
+) -> bool {
+    compare(&earlier.best, &later.best) == Sic::Yes
+}
+
+/// Where NCBI's scope looks the `-subject` records up by their ids one by one, which
+/// `refuse_weak_records` refuses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecordLookups {
+    /// The archive (outfmt 11) lists each record with the first record before it in the file that
+    /// the scope finds by one of its ids, whatever the hits.
+    Archive,
+    /// The reports of a batch whose prefetch `PRE_FETCH_SEQS_LIMIT` turns off read the records
+    /// with hits one by one: a family of records shows the one that the scope finds first.
+    PrefetchOff,
+}
+
+// No NCBI counterpart: LOSAT refuses where NCBI's scope finds a record weakly
+// (`seqid::relation::weak_keys`).
+/// LOSAT's refusal of the `-subject` records whose ids `-parse_deflines` read (`records`, by
+/// subject index; `None`: a record without them) that NCBI's scope takes for one where it looks
+/// them up one by one (`lookups`): of the records that `considered` takes, one with an id by which
+/// the scope finds another such record weakly (`seqid::relation::weak_keys` of the id among the
+/// other's `kind_keys`): before it in the file for the archive, either way for the reports of a
+/// batch whose prefetch is off. NCBI then shows the record found in the other's place (probes of
+/// line DBID item S7, `blastdb-ids-20261021/R/ad63/s7wk/HANDOVER1.md` and `p2/`), which LOSAT does
+/// not act on (a weak find is only refused, decision XT-X7-2a1-11). At the default prefetch the
+/// batch reads each record by its own id, and its reports show each record's letters
+/// (`records_join`). `program` names the running application.
+pub fn refuse_weak_records(
+    records: &[Option<&crate::blastinput::fasta_reader::believed::BelievedIds>],
+    considered: impl Fn(usize) -> bool,
+    lookups: RecordLookups,
+    program: &str,
+) -> anyhow::Result<()> {
+    use crate::seqid::relation::{kind_keys, weak_keys};
+    let considered: Vec<(
+        usize,
+        &crate::blastinput::fasta_reader::believed::BelievedIds,
+    )> = records
+        .iter()
+        .enumerate()
+        .filter(|&(index, _)| considered(index))
+        .filter_map(|(index, ids)| ids.map(|ids| (index, ids)))
+        .collect();
+    // The kind keys of the records held so far (all of them where the lookups go either way),
+    // with the first record that holds each.
+    let mut held: std::collections::HashMap<u64, usize> = std::collections::HashMap::new();
+    let hold = |held: &mut std::collections::HashMap<u64, usize>,
+                index: usize,
+                ids: &crate::blastinput::fasta_reader::believed::BelievedIds| {
+        let mut keys = Vec::new();
+        for id in &ids.ids {
+            kind_keys(id, &mut keys);
+        }
+        for key in keys {
+            held.entry(key).or_insert(index);
+        }
+    };
+    if lookups == RecordLookups::PrefetchOff {
+        for &(index, ids) in &considered {
+            hold(&mut held, index, ids);
+        }
+    }
+    let mut weak = Vec::new();
+    for &(index, ids) in &considered {
+        weak.clear();
+        for id in &ids.ids {
+            weak_keys(id, &mut weak);
+        }
+        if let Some(&found) = weak
+            .iter()
+            .filter_map(|key| held.get(key))
+            .find(|&&found| found != index)
+        {
+            let name = |index: usize| {
+                let mut fasta = Vec::new();
+                label::fasta(
+                    &records[index].expect("a considered record").best,
+                    &mut fasta,
+                );
+                String::from_utf8_lossy(&fasta).into_owned()
+            };
+            let (first, second) = (index.min(found), index.max(found));
+            let where_ = match lookups {
+                RecordLookups::Archive => "the archive (-outfmt 11) lists",
+                RecordLookups::PrefetchOff => {
+                    "where PRE_FETCH_SEQS_LIMIT turns the prefetch of a batch off, its reports show"
+                }
+            };
+            anyhow::bail!(
+                "the subject records {} and {} have Seq-ids by which NCBI BLAST+ finds one for the other ({where_} the record found in the other's place); this is not supported by LOSAT's {program}",
+                name(first),
+                name(second)
+            );
+        }
+        if lookups == RecordLookups::Archive {
+            hold(&mut held, index, ids);
+        }
+    }
+    Ok(())
+}
+
 /// `joins_as_copy` of the subjects of ranks `earlier` and `later` of `parsed` (the subjects with
 /// parsed Seq-ids by rank): false where either has none.
 pub fn rank_joins_as_copy(

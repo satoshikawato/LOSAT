@@ -5970,7 +5970,7 @@ fn check_pairwise_shown_titles(
         view.args,
         view.pairwise_hits,
         rows_of,
-        view.listed_titles,
+        view.listed_parsed,
         view.psi_found_before,
     );
     match view.listed_titles {

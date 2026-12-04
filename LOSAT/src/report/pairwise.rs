@@ -3763,7 +3763,8 @@ struct BlastpSections<'a> {
 /// HSPs in their order. An HSP's Dense-seg is its Seq-align's, which `segments_of` makes and gives
 /// its rows' strands and query frame of (`seqalign::protein_row_segments`,
 /// `nucleotide_row_segments`, `translated_row_segments`); the subjects shown in one hit (copies of
-/// a database record, `joins`) are the hit's subject, one Bioseq for NCBI's scope; `is_query`
+/// a database record, `joins`) are the hit's subject, one Bioseq for NCBI's scope, but for
+/// `-subject` records, each its own (`db_subject::joins_in_hit`); `is_query`
 /// tells the subject that is the query's own Bioseq. A subject whose Bioseq NCBI's scope does not
 /// get (`parsed`, by subject index: `ParsedSubject::scope_finds_none`) is left out, and counted
 /// among the first `num_alignments`. A subject whose load gives the Bioseq that another subject
@@ -3803,6 +3804,16 @@ fn section_hsps(
         let row = anchored_section_row(group, aligned, s_idx, loads).unwrap_or(s_idx);
         for hit in &group.subject_hits[&s_idx] {
             let strands = segments_of(hit, &mut segments);
+            // A `-subject` record shown in another record's hit is its own Bioseq for NCBI's
+            // scope (`db_subject::joins_in_hit`): its own row.
+            let own = hit.hit.s_idx;
+            let row = if own != s_idx
+                && crate::report::db_subject::rank_is_record(parsed, own as usize)
+            {
+                own
+            } else {
+                row
+            };
             hsps.push_dense_seg(row, segments.starts(), segments.lens(), 0, 0, strands);
         }
     }
@@ -4249,13 +4260,11 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
     }
 
     fn joins(&self, previous: u32, s_idx: u32) -> bool {
-        // `-subject` records with one id are refused before any report.
-        self.database.is_some()
-            && crate::report::db_subject::rank_joins_as_copy(
-                self.parsed_subjects,
-                previous as usize,
-                s_idx as usize,
-            )
+        crate::report::db_subject::rank_joins_in_hit(
+            self.parsed_subjects,
+            previous as usize,
+            s_idx as usize,
+        )
     }
 
     fn head<W: crate::report::ostream::ReportWrite>(
@@ -5515,13 +5524,11 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
     }
 
     fn joins(&self, previous: u32, s_idx: u32) -> bool {
-        // `-subject` records with one id are refused before any report.
-        self.report.database.is_some()
-            && crate::report::db_subject::rank_joins_as_copy(
-                &self.report.parsed_subjects,
-                previous as usize,
-                s_idx as usize,
-            )
+        crate::report::db_subject::rank_joins_in_hit(
+            &self.report.parsed_subjects,
+            previous as usize,
+            s_idx as usize,
+        )
     }
 
     fn head<W: crate::report::ostream::ReportWrite>(
@@ -6286,13 +6293,11 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
     }
 
     fn joins(&self, previous: u32, s_idx: u32) -> bool {
-        // `-subject` records with one id are refused before any report.
-        self.database.is_some()
-            && crate::report::db_subject::rank_joins_as_copy(
-                &self.report.parsed_subjects,
-                previous as usize,
-                s_idx as usize,
-            )
+        crate::report::db_subject::rank_joins_in_hit(
+            &self.report.parsed_subjects,
+            previous as usize,
+            s_idx as usize,
+        )
     }
 
     fn head<W: crate::report::ostream::ReportWrite>(
@@ -6624,16 +6629,15 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
         (self.config.sort, self.config.tblastx())
     }
 
-    // The subjects' hits; a copy of one record that follows another is shown in its hit
-    // (`QueryGroup::new`, `db_subject::joins_as_copy`).
+    // The subjects' hits; a copy of one record, or a `-subject` record whose Seq-align id
+    // matches, that follows another is shown in its hit (`QueryGroup::new`,
+    // `db_subject::joins_in_hit`).
     fn joins(&self, previous: u32, s_idx: u32) -> bool {
-        // `-subject` records with one id are refused before any report.
-        self.database.is_some()
-            && crate::report::db_subject::rank_joins_as_copy(
-                self.parsed_subjects,
-                previous as usize,
-                s_idx as usize,
-            )
+        crate::report::db_subject::rank_joins_in_hit(
+            self.parsed_subjects,
+            previous as usize,
+            s_idx as usize,
+        )
     }
 
     fn head<W: crate::report::ostream::ReportWrite>(
@@ -7263,13 +7267,14 @@ impl super::x_pairwise_par::QuerySections for BlastxSections<'_> {
         (self.config.sort, self.config.tblastx())
     }
 
-    // A copy of one record of the database that follows another is shown in its hit
-    // (`QueryGroup::new`, `db_subject::joins_as_copy`); `-subject` records with one id are
-    // refused before any report.
+    // A copy of one record of the database, or a `-subject` record whose Seq-align id matches,
+    // that follows another is shown in its hit (`QueryGroup::new`, `db_subject::joins_in_hit`).
     fn joins(&self, previous: u32, s_idx: u32) -> bool {
-        self.database.is_some_and(|(_, _, parsed, _)| {
-            crate::report::db_subject::rank_joins_as_copy(parsed, previous as usize, s_idx as usize)
-        })
+        let parsed = match self.database {
+            Some((_, _, parsed, _)) => parsed,
+            None => self.records_parsed,
+        };
+        crate::report::db_subject::rank_joins_in_hit(parsed, previous as usize, s_idx as usize)
     }
 
     fn head<W: crate::report::ostream::ReportWrite>(

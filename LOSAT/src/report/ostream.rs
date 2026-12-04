@@ -3542,12 +3542,15 @@ type StrategyArchive<'a> = Option<&'a crate::report::archive::ArchiveHandle>;
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1155-1172
 // NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6476-6493
 /// Posts `text` as one `ERROR` diagnostic to `diagnostics` and, when `archive` is active
-/// (outfmt 11), saves it as one `code 2` message (`ArchiveHandle::write_post`).
+/// (outfmt 11), saves it as one `code 2` message (`ArchiveHandle::write_post`). NCBI's texts that
+/// name NCBI's C++ Toolkit are written in LOSAT's words (`crate::wording::internal_names_bytes`,
+/// `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 12), on both.
 pub(crate) fn post_strategy_error(
     diagnostics: &mut dyn std::io::Write,
     archive: StrategyArchive<'_>,
     text: &[u8],
 ) -> std::io::Result<()> {
+    let text = &*crate::wording::internal_names_bytes(text);
     match archive {
         Some(handle) => handle.write_post(diagnostics, crate::report::diag_log::ERROR, text),
         None => diagnostics.write_all(text),

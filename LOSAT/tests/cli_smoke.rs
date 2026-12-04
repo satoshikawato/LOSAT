@@ -428,9 +428,10 @@ fn malformed_fasta_reports_parse_error() {
     let _ = fs::remove_file(&subject);
 
     assert_eq!(output.status.code(), Some(1), "malformed FASTA should fail");
+    // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
     assert_eq!(
         String::from_utf8_lossy(&output.stderr),
-        "LOSAT query error: CFastaReader: Near line 2, there's a line that doesn't look like plausible data, but it's not marked as defline or comment.\n"
+        losat::wording::losat_text("LOSAT query error: CFastaReader: Near line 2, there's a line that doesn't look like plausible data, but it's not marked as defline or comment.\n")
     );
 }
 
@@ -615,9 +616,10 @@ fn concatenated_parts_are_read_whole_with_the_plain_line_numbers() {
             "{format}: {rows}"
         );
         assert_eq!(bad.status.code(), Some(1), "{format}");
+        // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
         assert_eq!(
             String::from_utf8_lossy(&bad.stderr),
-            "LOSAT query error: CFastaReader: Near line 2, there's a line that doesn't look like plausible data, but it's not marked as defline or comment.\n",
+            losat::wording::losat_text("LOSAT query error: CFastaReader: Near line 2, there's a line that doesn't look like plausible data, but it's not marked as defline or comment.\n"),
             "{format}"
         );
     }
@@ -825,7 +827,8 @@ fn a_reader_error_in_a_later_query_batch_follows_the_earlier_reports() {
     let first = run(None);
     let _ = fs::remove_file(&query);
     let _ = fs::remove_file(&subject);
-    let error = "LOSAT query error: CFastaReader: Near line 8, there's a line that doesn't look like plausible data, but it's not marked as defline or comment.\n";
+    // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
+    let error = losat::wording::losat_text("LOSAT query error: CFastaReader: Near line 8, there's a line that doesn't look like plausible data, but it's not marked as defline or comment.\n");
     for output in [&later, &first] {
         assert_eq!(output.status.code(), Some(1));
         assert_eq!(String::from_utf8_lossy(&output.stderr), error);

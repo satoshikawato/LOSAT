@@ -1280,7 +1280,10 @@ fn the_pairwise_report_writes_blastn_finds() {
     assert!(seen.is_empty());
     let call = seen.numbered_from(0);
     assert!(!call.any());
-    assert_eq!(call.described_query(0, 4).map(FoundBioseq::length), Some(360));
+    assert_eq!(
+        call.described_query(0, 4).map(FoundBioseq::length),
+        Some(360)
+    );
     assert!(call.of(0, 4).is_none());
     assert!(call.described_query(1, 4).is_none());
     // A later call's query 0 is the run's query 1.

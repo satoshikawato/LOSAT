@@ -1888,7 +1888,7 @@ fn object_query_reads<'r>(
             (usize::MAX, 0),
             &mut hits,
         )?;
-        let loads: Vec<_> = query_reads(pq, shown, &hits, reading)
+        let loads: Vec<_> = pairwise_reads(pq, shown, &hits, reading)
             .subjects()
             .into_iter()
             .filter_map(|key| {
@@ -2170,7 +2170,7 @@ fn validate_object_hits<'r>(
 /// What the pairwise report of one query reads, `hits` its rows (`build_query_hits`): its hits,
 /// each the subjects (by index in `pq.runs`) that it shows, those with a description line and the
 /// number with an alignment, `QueryGroup::read_order` of the writer's groups and sort (`reading`).
-fn query_reads(
+fn pairwise_reads(
     pq: &PlannedQuery<'_>,
     shown: &[SourceShown],
     hits: &[PairwiseHit],
@@ -2284,7 +2284,7 @@ fn check_query_record_rows<'r>(
                 return Ok(());
             }
         }
-        let reads = query_reads(pq, shown, &hits, view.reading(report_sort, shown_counts));
+        let reads = pairwise_reads(pq, shown, &hits, view.reading(report_sort, shown_counts));
         if reads.hits[..reads.aligned]
             .iter()
             .flatten()

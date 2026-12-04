@@ -2417,7 +2417,8 @@ fn pssm_reads_without_parsed_ids_reach_the_domain_loader_and_not_the_db_walk() {
 /// `LoaderAnswers` (line DBID item dlzpdb): two PDB ids that differ only in the case of the
 /// molecule name are one handle, so a domain hit `pdb|2XYZ|B` answered by its own domain sequence
 /// and a main report's `pdb|2xyz|B` answered by `-db` join, in either order (probes `pr.dm2.*`,
-/// `pp.dm3.*`); a chain's case gives another handle (probe `pt.dm6.*`), the same sequence answers
+/// `pp.dm3.*`), and so do the ids of the domain Bioseq besides its Seq-align id (probes
+/// `px.dm7.*`); a chain's case gives another handle (probe `pt.dm6.*`), the same sequence answers
 /// any id, and two asks of the main reports that `-db` answers are the walk's.
 #[test]
 fn loader_answers_join_asks_of_one_handle() {
@@ -2431,34 +2432,55 @@ fn loader_answers_join_asks_of_one_handle() {
         domain,
         ordinal,
     };
+    // The earlier ask that a later one of the one id `text` joins.
+    let one = |answers: &mut LoaderAnswers, text: &[u8], later| {
+        answers
+            .ask_joins([&id(text)], later)
+            .map(|(_, earlier)| earlier)
+    };
     let section_own = ask(true, true, 1);
     let main_own = ask(false, false, 0);
     for (first, second) in [(section_own, main_own), (main_own, section_own)] {
         let mut answers = LoaderAnswers::default();
-        assert_eq!(answers.answer(&id(b"pdb|2XYZ|B"), first), None);
-        assert_eq!(answers.answer(&id(b"pdb|2xyz|B"), second), Some(first));
+        assert_eq!(one(&mut answers, b"pdb|2XYZ|B", first), None);
+        assert_eq!(one(&mut answers, b"pdb|2xyz|B", second), Some(first));
     }
+    // The domain Bioseq's other id joins, in either order, and is the one named.
+    let (main2, upper, lower) = (
+        id(b"sp|P00002.1|MAIN2"),
+        id(b"pdb|2XYZ|B"),
+        id(b"pdb|2xyz|B"),
+    );
     let mut answers = LoaderAnswers::default();
-    assert_eq!(answers.answer(&id(b"pdb|1ABC|A"), section_own), None);
-    assert_eq!(answers.answer(&id(b"pdb|1ABC|a"), main_own), None);
-    // The domain sequence answers the main report's id too (an accession's case: `ps.dm4.*`).
-    assert_eq!(answers.answer(&id(b"sp|P00002.1|"), section_own), None);
     assert_eq!(
-        answers.answer(&id(b"sp|p00002.1|"), ask(false, true, 1)),
+        answers.ask_joins([&main2, &main2, &upper], section_own),
+        None
+    );
+    assert_eq!(
+        answers.ask_joins([&lower], main_own),
+        Some((&lower, section_own))
+    );
+    let mut answers = LoaderAnswers::default();
+    assert_eq!(answers.ask_joins([&lower], main_own), None);
+    assert_eq!(
+        answers.ask_joins([&main2, &main2, &upper], section_own),
+        Some((&upper, main_own))
+    );
+    let mut answers = LoaderAnswers::default();
+    assert_eq!(one(&mut answers, b"pdb|1ABC|A", section_own), None);
+    assert_eq!(one(&mut answers, b"pdb|1ABC|a", main_own), None);
+    // The domain sequence answers the main report's id too (an accession's case: `ps.dm4.*`).
+    assert_eq!(one(&mut answers, b"sp|P00002.1|", section_own), None);
+    assert_eq!(
+        one(&mut answers, b"sp|p00002.1|", ask(false, true, 1)),
         None
     );
     // Two -db sequences of one handle in the main reports: the walk's, not a join here.
-    assert_eq!(
-        answers.answer(&id(b"pdb|3DEF|C"), ask(false, false, 2)),
-        None
-    );
-    assert_eq!(
-        answers.answer(&id(b"pdb|3def|C"), ask(false, false, 3)),
-        None
-    );
+    assert_eq!(one(&mut answers, b"pdb|3DEF|C", ask(false, false, 2)), None);
+    assert_eq!(one(&mut answers, b"pdb|3def|C", ask(false, false, 3)), None);
     // A domain sequence for one of them is a join.
     assert_eq!(
-        answers.answer(&id(b"pdb|3DEF|C"), ask(false, true, 4)),
+        one(&mut answers, b"pdb|3DEF|C", ask(false, true, 4)),
         Some(ask(false, false, 2))
     );
 }

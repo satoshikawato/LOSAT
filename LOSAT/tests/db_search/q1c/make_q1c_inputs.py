@@ -264,6 +264,16 @@ for stem, a, b in (('rp.faa', q40[0][1], q40[1][1]), ('rt.fna', nq4[1][1], nq4[2
     n = min(len(a), len(b))
     u1d(stem, a, b[:n])
     u1e(stem, a, a[:n], b[:n])
+# deltablast, O letters in a repeat of a query Seq-id (row db.pd.u1e.dl.o.0, line RG-KB item 7d, 2026-12-05): the first
+# record (u1e_iii's c1) and its shorter repeat with other letters (u1e_iiis's c2) each hold O; NCBI 2.17.0 posts no O
+# warning for either (the repeat is searched in the first record's letters).
+n = min(len(serpin), len(dbs['s2']))
+o_first, o_second = list(serpin[:n]), list(dbs['s2'][:n - 6])
+for at in (9, 120):
+    o_first[at] = 'O'
+for at in (4, 30, 31):
+    o_second[at] = 'O'
+write('u1e_o_dl.faa', [('lcl|u1 first', ''.join(o_first)), ('lcl|u1 second', ''.join(o_second))])
 # deltablast -outfmt 5 of one batch (row db.pd.u1d.dl.lab.one.5): a result whose Seq-id matches an earlier query of its
 # batch shows that query's id, title and length (NCBI 2.17.0: NP_000001.1, first title, 364), where LOSAT, which reports
 # each query of a deltablast batch in a call of its own, showed its own id with "No definition line" (line DBID, U1d probe).

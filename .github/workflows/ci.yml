@@ -95,7 +95,7 @@ jobs:
       # (LOSAT/tests/check_scope_sites.py finds them). LOSAT/tests/owner_sites.tsv freezes the
       # sites per family, file and key: a count above its row fails, a row rises above its frozen
       # count only with the pull request named at the start of its case (and not at all once its
-      # family is shrink-only; until the v0.2.0 cut, 2026-12-04 18:00 JST, every family is
+      # family is shrink-only; until the v0.2.0 cut (C5), every family is
       # reasons, and after it the code moves onto its owner instead), and a count below its row,
       # or an exemption that takes fewer loops than its count, is printed with a warning (lower the
       # row when you can). `--strict` fails on that too. The list and scope_owners.tsv of a pull

@@ -632,12 +632,26 @@ impl SwBatchStatus {
     }
 }
 
-/// The error of a query batch whose last redone match failed its Smith-Waterman redo
-/// (`SwRedoFailed`), for `program` (NCBI's name, `blastp`): NCBI's `Traceback failed` (exit 3),
-/// or, when the batch's first query holds a redone match (`first_query_holds_match`), LOSAT's
-/// refusal of the batch where NCBI's clean-up crashes (PD-LOSAT-NCBI-DEFECTS 1.53, 1.73 for
-/// TBLASTN and 1.152 for PSIBLAST, whose batch is a round of one query; rule 3; exit 1). The caller
-/// puts it after the reports of the batches before.
+/// What one search of a Smith-Waterman redo holds, which the crash refusal of
+/// `sw_batch_failed_error` names: a query batch (BLASTP, BLASTX, TBLASTN), or one query
+/// (PSIBLAST, which reads one query at a time, and DELTABLAST, whose batch runs one PSSM search
+/// per query), where the batch's first query is the query itself.
+///
+/// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:468
+/// NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:114-170
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SwSearchUnit {
+    Batch,
+    Query,
+}
+
+/// The error of a search (a query batch, or with `SwSearchUnit::Query` one query) whose last
+/// redone match failed its Smith-Waterman redo (`SwRedoFailed`), for `program` (NCBI's name,
+/// `blastp`): NCBI's `Traceback failed` (exit 3), or, when the batch's first query holds a redone
+/// match (`first_query_holds_match`), LOSAT's refusal of the search where NCBI's clean-up crashes
+/// (PD-LOSAT-NCBI-DEFECTS 1.53, 1.73 for TBLASTN, 1.152 for PSIBLAST and 1.155 for DELTABLAST,
+/// whose searches are rounds of one query; rule 3; exit 1), which names the search's `unit`. The
+/// caller puts it after the reports of the batches before.
 ///
 /// NCBI keeps the last nonzero status of its threads, and its traceback throws `Traceback failed`
 /// on it; the clean-up after it frees the heaps' arrays before it pops them:
@@ -646,10 +660,18 @@ impl SwBatchStatus {
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3795-3802
 #[cold]
 #[inline(never)]
-pub(crate) fn sw_batch_failed_error(program: &str, first_query_holds_match: bool) -> anyhow::Error {
+pub(crate) fn sw_batch_failed_error(
+    program: &str,
+    unit: SwSearchUnit,
+    first_query_holds_match: bool,
+) -> anyhow::Error {
     if first_query_holds_match {
+        let (search, kept) = match unit {
+            SwSearchUnit::Batch => ("a query batch", "the batch's first query"),
+            SwSearchUnit::Query => ("a query", "the query"),
+        };
         anyhow::anyhow!(
-            "a query batch whose last match fails its Smith-Waterman redo (-use_sw_tback) after a match of the batch's first query was redone and kept, with which NCBI BLAST+ 2.17.0's {program} crashes, is not supported by LOSAT's {}",
+            "{search} whose last match fails its Smith-Waterman redo (-use_sw_tback) after a match of {kept} was redone and kept, with which NCBI BLAST+ 2.17.0's {program} crashes, is not supported by LOSAT's {}",
             program.to_ascii_uppercase()
         )
     } else {
@@ -681,8 +703,8 @@ pub(crate) fn sw_list_without_hsps_error(program: &str, evalue: f64) -> anyhow::
 }
 
 /// LOSAT's refusal of a match whose Smith-Waterman redo does not end in NCBI (`SwRedoEndless`;
-/// PD-LOSAT-NCBI-DEFECTS 1.53, 1.73 for TBLASTN and 1.152 for PSIBLAST, rule 3, within the class of
-/// RPS-BLAST's refusal of 1.30), for
+/// PD-LOSAT-NCBI-DEFECTS 1.53, 1.73 for TBLASTN, 1.152 for PSIBLAST and 1.155 for DELTABLAST,
+/// rule 3, within the class of RPS-BLAST's refusal of 1.30), for
 /// `program` (NCBI's name, `blastp`) and what makes the score of 0 significant there (`why`). The
 /// caller puts it after the reports of the batches before. Exit status 1, its message.
 #[cold]

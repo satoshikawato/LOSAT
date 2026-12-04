@@ -1,0 +1,10 @@
+Seq-entry ::= seq {
+  id { local str "s1" },
+  descr { source { org { taxname "Escherichia coli" } }, user { type str "AutodefOptions", data { { label id 7, data bool TRUE } } } },
+  inst {
+    repr raw,
+    mol dna,
+    length 120,
+    seq-data iupacna "ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT"
+  }
+}

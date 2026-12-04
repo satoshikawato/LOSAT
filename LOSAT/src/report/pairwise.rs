@@ -66,6 +66,17 @@ pub struct PairwiseConfig {
     /// section (`-show_domain_hits`); `None` otherwise (psiblast's first round then writes its
     /// round's heading, `BlastpSections::head`).
     pub section: Option<SectionHeading>,
+    /// The exception of NCBI's conversion to a Dense-seg (`CreateDensegFromStdseg`) of the query's
+    /// HSPs that LOSAT's `blast_formatter` read from an archive and could not convert
+    /// (`PairwiseEdge::unconverted`): the alignment display throws it at the first of them that it
+    /// converts (`x_pairwise_par::unconverted_at`). `None` for every other report.
+    pub(crate) unconverted: Option<Box<crate::ncbi_exception::NcbiException>>,
+    /// Whether the rows of the HSPs are nucleotide rows of an untranslated query (BLASTN's
+    /// segments and strands), where NCBI's display of the HSPs (the flags of the program of
+    /// `program`: `nucleotide_display`) is not the program of the rows: `blast_formatter` shows
+    /// each Seq-align of an archive by its own rows' widths and the first object's program (two
+    /// archives in one file). `None`: the rows are those of the program (every search).
+    pub(crate) rows_nucleotide: Option<bool>,
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1470-1476
@@ -108,11 +119,28 @@ impl Default for PairwiseConfig {
             html: None,
             unreadable_query: None,
             section: None,
+            unconverted: None,
+            rows_nucleotide: None,
         }
     }
 }
 
 impl PairwiseConfig {
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:300-335
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1570-1573
+    /// Whether the program's display is a nucleotide alignment's (`m_AlignType`,
+    /// `m_MidLineStyle`): the Identities line without Positives, the `Strand=` line, and bars in
+    /// the middle line; BLASTN's alone.
+    pub(crate) fn nucleotide_display(&self) -> bool {
+        self.program == "blastn"
+    }
+
+    /// Whether the HSPs' rows are those of an untranslated nucleotide query (`rows_nucleotide`).
+    pub(crate) fn nucleotide_rows(&self) -> bool {
+        self.rows_nucleotide
+            .unwrap_or_else(|| self.nucleotide_display())
+    }
+
     /// The Seq-id text of NCBI's line in place of each alignment of the subject `s_idx` where the
     /// query's sequence cannot be read (`UnreadableQuery`); `None` for a readable query.
     fn unreadable_query_id(
@@ -432,6 +460,39 @@ pub(crate) enum PairwiseEdge {
     /// the HSP inside its per-HSP `try` block, and outfmt 1-4 merges the query segment without a
     /// subject row.
     NullbEmptySubjectRow { left: bool },
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1943-1948
+    /// `blast_formatter`: a Std-seg Seq-align of an archive that NCBI cannot convert to a Dense-seg
+    /// (`PairwiseConfig::unconverted`), past the description table, or one that no part of the
+    /// report reads: the hit carries its query and subject only. The alignment display throws at
+    /// the first such HSP of its aligned subjects (`x_pairwise_par::unconverted_at`).
+    Unconverted,
+    /// `blast_formatter`: an `Unconverted` HSP whose Std-seg converts to a Dense-seg where only
+    /// TBLASTX's translation of that Dense-seg throws (`hit_sort::HspScores::untranslated`).
+    /// A unit variant, not a field of `Unconverted`: a second variant with data would end the
+    /// enum's one-byte layout and grow `PairwiseHit` by 8 bytes.
+    UnconvertedUntranslated,
+}
+
+impl PairwiseEdge {
+    /// The edge of a `blast_formatter` HSP that the report never converts: `untranslated` when
+    /// only TBLASTX's translation of its Dense-seg throws.
+    pub(crate) fn unconverted(untranslated: bool) -> Self {
+        if untranslated {
+            Self::UnconvertedUntranslated
+        } else {
+            Self::Unconverted
+        }
+    }
+
+    /// `Some(untranslated)` for an HSP that the report never converts (`unconverted`), `None`
+    /// for every other HSP.
+    pub(crate) fn as_unconverted(self) -> Option<bool> {
+        match self {
+            Self::Unconverted => Some(false),
+            Self::UnconvertedUntranslated => Some(true),
+            _ => None,
+        }
+    }
 }
 
 impl PairwiseHit {
@@ -1907,12 +1968,8 @@ fn ncbi_percent_match(numerator: usize, denominator: usize) -> usize {
     }
 }
 
-/// The `Expect` label of an HSP's header: `Expect` followed by n in parentheses for an HSP whose
-/// Seq-align has the "sum_n" score n above 0 (`PairwiseHit::sum_n`: the searches give it for a
-/// linked set of n > 1 HSPs, as their Seq-aligns hold it, blast_seqalign.cpp:1180-1182; an
-/// archive's Seq-align may hold any value), else `Expect` (showalign.cpp:3593-3598, cited at
-/// `write_hsp_info`).
-/// The fields of an HSP's score line (`insert_score_line_to`).
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3586-3606
+/// The fields of an HSP's score line (`x_DisplayAlignInfo`'s insertions, `insert_score_line_to`).
 struct ScoreLine<'a> {
     bits: &'a str,
     raw_score: i32,
@@ -1921,23 +1978,25 @@ struct ScoreLine<'a> {
     method: &'a str,
 }
 
-#[inline(always)]
-fn push_u64_bytes(out: &mut Vec<u8>, value: u64, digits: &mut [u8; 21]) {
-    out.extend_from_slice(crate::utils::decimal::decimal_digits(value, false, digits));
-}
-
-#[inline(always)]
-fn push_i32_bytes(out: &mut Vec<u8>, value: i32, digits: &mut [u8; 21]) {
-    out.extend_from_slice(crate::utils::decimal::decimal_digits(
-        value.unsigned_abs() as u64,
-        value < 0,
-        digits,
-    ));
-}
-
-/// Sink of NCBI's individual `operator<<` insertions, shared by `ReportWrite` and `StreamInserter`.
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:304-336
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3586-3606
+/// Where the insertions of an HSP's header go (`insert_score_line_to`, `insert_identity_info_to`;
+/// each `insert_part` one of NCBI's `operator<<` insertions): the report's stream
+/// (`WriteInsertSink`), its locked inserter (`StreamInserter`), or the bytes of NCBI's buffer
+/// where the whole header fits in its room (`Vec<u8>`, `insert_score_and_identity`): one
+/// formatter of the header for every destination.
 trait InsertSink {
     fn insert_part(&mut self, bytes: &[u8]) -> io::Result<()>;
+}
+
+/// The bytes that NCBI's buffer takes without a write (`StreamInserter::push_within_room`): each
+/// insertion appended to them, which is what the stream does with an insertion below its room.
+impl InsertSink for Vec<u8> {
+    #[inline(always)]
+    fn insert_part(&mut self, part: &[u8]) -> io::Result<()> {
+        self.extend_from_slice(part);
+        Ok(())
+    }
 }
 
 impl InsertSink for crate::report::ostream::StreamInserter<'_> {
@@ -1947,6 +2006,7 @@ impl InsertSink for crate::report::ostream::StreamInserter<'_> {
     }
 }
 
+/// The report's stream as an `InsertSink`: each part one `ReportWrite::insertion`.
 struct WriteInsertSink<'a, W: ReportWrite + ?Sized>(&'a mut W);
 
 impl<W: ReportWrite + ?Sized> InsertSink for WriteInsertSink<'_, W> {
@@ -1956,11 +2016,13 @@ impl<W: ReportWrite + ?Sized> InsertSink for WriteInsertSink<'_, W> {
     }
 }
 
-#[inline]
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3593-3606
 /// NCBI's insertions of an HSP's score line (`x_DisplayAlignInfo`): ` Score = `, the bit score,
 /// ` `, `bits (`, the raw score, `),`, two spaces, `Expect`, `(`, `sum_n`, `)` for a positive
-/// `sum_n`, ` = `, the e-value, the method's text (when not empty), then `"\n"`.
+/// `sum_n` (`PairwiseHit::sum_n`: the searches give it for a linked set of n > 1 HSPs, as their
+/// Seq-aligns hold it, blast_seqalign.cpp:1180-1182; an archive's Seq-align may hold any value),
+/// ` = `, the e-value, the method's text (when not empty), then `"\n"`.
+#[inline]
 fn insert_score_line_to<S: InsertSink + ?Sized>(
     sink: &mut S,
     score: &ScoreLine<'_>,
@@ -1989,26 +2051,6 @@ fn insert_score_line_to<S: InsertSink + ?Sized>(
         sink.insert_part(score.method.as_bytes())?;
     }
     sink.insert_part(b"\n")
-}
-
-/// Appends the exact bytes of `insert_score_line_to` directly to `out` when NCBI's stream buffer
-/// has room for the whole HSP header without triggering a write.
-fn push_score_line_bytes(out: &mut Vec<u8>, score: &ScoreLine<'_>) {
-    let mut digits = [0u8; 21];
-    out.extend_from_slice(b" Score = ");
-    out.extend_from_slice(score.bits.as_bytes());
-    out.extend_from_slice(b" bits (");
-    push_i32_bytes(out, score.raw_score, &mut digits);
-    out.extend_from_slice(b"),  Expect");
-    if let Some(n) = score.sum_n.filter(|&n| n > 0) {
-        out.push(b'(');
-        push_u64_bytes(out, n.unsigned_abs() as u64, &mut digits);
-        out.push(b')');
-    }
-    out.extend_from_slice(b" = ");
-    out.extend_from_slice(score.evalue.as_bytes());
-    out.extend_from_slice(score.method.as_bytes());
-    out.push(b'\n');
 }
 
 /// The counts of an HSP's identities line (`insert_identity_info_to`).
@@ -2061,24 +2103,6 @@ fn insert_ratio<S: InsertSink + ?Sized>(
     insert_u64(sink, percent as u64, digits)?;
     sink.insert_part(b"%")?;
     sink.insert_part(b")")
-}
-
-#[inline(always)]
-fn push_ratio_bytes(
-    out: &mut Vec<u8>,
-    label: &[u8],
-    count: usize,
-    columns: u64,
-    percent: usize,
-    digits: &mut [u8; 21],
-) {
-    out.extend_from_slice(label);
-    push_u64_bytes(out, count as u64, digits);
-    out.push(b'/');
-    push_u64_bytes(out, columns, digits);
-    out.extend_from_slice(b" (");
-    push_u64_bytes(out, percent as u64, digits);
-    out.extend_from_slice(b"%)");
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:304-336
@@ -2147,63 +2171,14 @@ fn insert_identity_info_to<S: InsertSink + ?Sized>(
     sink.insert_part(b"\n")
 }
 
-/// Appends the exact bytes of `insert_identity_info_to` directly to `out` when NCBI's stream
-/// buffer has room for the whole HSP header without triggering a write.
-fn push_identity_info_bytes(
-    out: &mut Vec<u8>,
-    info: &IdentityInfo,
-    strands: Option<(&str, &str)>,
-    frames: Option<(i32, Option<i32>)>,
-) {
-    let mut digits = [0u8; 21];
-    let columns = info.columns as u64;
-    push_ratio_bytes(
-        out,
-        b" Identities = ",
-        info.identities,
-        columns,
-        info.identity_percent,
-        &mut digits,
-    );
-    if let Some((pos, pct)) = info.positives {
-        push_ratio_bytes(out, b", Positives = ", pos, columns, pct, &mut digits);
-    }
-    push_ratio_bytes(
-        out,
-        b", Gaps = ",
-        info.gaps,
-        columns,
-        info.gap_percent,
-        &mut digits,
-    );
-    out.push(b'\n');
-    if let Some((q_strand, s_strand)) = strands {
-        out.extend_from_slice(b" Strand=");
-        out.extend_from_slice(q_strand.as_bytes());
-        out.push(b'/');
-        out.extend_from_slice(s_strand.as_bytes());
-        out.push(b'\n');
-    }
-    if let Some((first, second)) = frames {
-        out.extend_from_slice(b" Frame = ");
-        if first > 0 {
-            out.push(b'+');
-        }
-        push_i32_bytes(out, first, &mut digits);
-        if let Some(second) = second {
-            out.push(b'/');
-            if second > 0 {
-                out.push(b'+');
-            }
-            push_i32_bytes(out, second, &mut digits);
-        }
-        out.push(b'\n');
-    }
-    out.push(b'\n');
-}
-
-/// Inserts an HSP's score line and identity/strand/frame lines under one stream lock, pushing
-/// directly into NCBI's held buffer when the whole header fits within `room` without a write.
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3586-3606
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:304-336
+/// An HSP's header: the score line's insertions (`insert_score_line_to`), then those of its
+/// identities, strand and frame lines (`insert_identity_info_to`), under one lock of the stream.
+/// Where the whole header is fewer bytes than NCBI's buffer takes without a write
+/// (`StreamInserter::push_within_room`; at most 384 bytes besides its texts: the numbers' 20
+/// digits at most), no insertion of it can write, so the same formatters append its bytes to
+/// what the buffer holds (`InsertSink for Vec<u8>`); otherwise each insertion goes to the stream.
 fn insert_score_and_identity<W: ReportWrite + ?Sized>(
     writer: &mut W,
     score: &ScoreLine<'_>,
@@ -2218,11 +2193,12 @@ fn insert_score_and_identity<W: ReportWrite + ?Sized>(
             + strands.map_or(0, |(q, s)| q.len() + s.len() + 12)
             + 384;
         if writer.try_with_inserter(&mut |ins| {
+            let mut held = Ok(());
             if ins.push_within_room(max_bytes, |out| {
-                push_score_line_bytes(out, score);
-                push_identity_info_bytes(out, info, strands, frames);
+                held = insert_score_line_to(out, score)
+                    .and_then(|()| insert_identity_info_to(out, info, strands, frames));
             })? {
-                return Ok(());
+                return held;
             }
             insert_score_line_to(ins, score)?;
             insert_identity_info_to(ins, info, strands, frames)
@@ -2235,8 +2211,10 @@ fn insert_score_and_identity<W: ReportWrite + ?Sized>(
     insert_identity_info_to(&mut sink, info, strands, frames)
 }
 
-/// Computes the `IdentityInfo`, optional strand pair, and optional frames for `write_hsp_info` and
-/// `write_hsp_info_raw_score`.
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3985-4022
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3152-3161
+/// The counts, the strands and the frames of the identities line of `hit` that `s_DisplayIdentityInfo`
+/// inserts (`insert_identity_info_to`), for `write_hsp_info` and `write_hsp_info_raw_score`.
 fn hsp_identity_parts(
     hit: &PairwiseHit,
     config: &PairwiseConfig,
@@ -2260,7 +2238,11 @@ fn hsp_identity_parts(
         (true, Some(qf), Some(sf)) => Some((i32::from(qf), Some(i32::from(sf)))),
         _ => None,
     };
-    if config.program.contains("blast") && !config.program.contains("blastn") {
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:300-335
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1570-1573
+    // A protein or translated display shows Identities, Positives and Gaps; a nucleotide display
+    // (`blastn`, `nucleotide_display()`) Identities, Gaps and the strands.
+    if !config.nucleotide_display() {
         let info = IdentityInfo {
             identities: num_ident,
             columns: align_len,
@@ -2270,8 +2252,13 @@ fn hsp_identity_parts(
             gap_percent: gap_pct,
         };
         (info, None, frames)
-    } else if config.program == "blastn" {
+    } else {
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1794-1805,2131-2141
+        // The displayed counts come from the two rows (before the lowercase masking of
+        // the display), and the gaps are the gap columns of the alignment (`x_GetNumGaps`'s
+        // chunks): `gaps` above, the hit's count of its edit script's gaps, which BLASTN's rows
+        // always give (`algorithm::blastn::pairwise::Rows`; a query letter past the query's
+        // record shows the gap character too, remaining-gaps X1b-p).
         let (query_row, subject_row) = (
             hit.query_seq.as_deref().unwrap_or_default().as_bytes(),
             hit.subject_seq.as_deref().unwrap_or_default().as_bytes(),
@@ -2292,18 +2279,11 @@ fn hsp_identity_parts(
             gap_percent: ncbi_percent_match(gaps, columns),
         };
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4011-4018
+        // The strand is the HSP's (its query frame; the shown query is on its plus
+        // strand), not the order of the coordinates, which is the same for an HSP of one
+        // letter.
         let subject_strand = if h.query_frame < 0 { "Minus" } else { "Plus" };
         (info, Some(("Plus", subject_strand)), frames)
-    } else {
-        let info = IdentityInfo {
-            identities: num_ident,
-            columns: align_len,
-            identity_percent: ident_pct,
-            positives: None,
-            gaps,
-            gap_percent: gap_pct,
-        };
-        (info, None, frames)
     }
 }
 
@@ -2453,7 +2433,8 @@ fn write_alignment_with_sequences<W: ReportWrite, D: RowDecoration>(
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1600-1625
     let max_start_len = coordinate_width(hit);
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1570-1573
-    let nucleotide = config.program == "blastn";
+    let display_nucleotide = config.nucleotide_display();
+    let nucleotide = config.rows_nucleotide.unwrap_or(display_nucleotide);
     // The rows' end gaps (`row_spans`). A BLASTN alignment (X-drop or greedy) starts and ends
     // with a substitution and has none: a `-` at the end of its query row fills a segment past the
     // query's end, the gap character (alnvec.cpp:288-297, cited at `row_spans`;
@@ -2482,7 +2463,7 @@ fn write_alignment_with_sequences<W: ReportWrite, D: RowDecoration>(
                 query_span,
                 subject_span,
                 compared,
-                nucleotide,
+                display_nucleotide,
                 config.protein_matrix,
             );
         }
@@ -2492,7 +2473,7 @@ fn write_alignment_with_sequences<W: ReportWrite, D: RowDecoration>(
             .map(|(&q, s)| {
                 let q = char::from(compared[usize::from(q as u8)]);
                 let s = s.to_ascii_uppercase();
-                if nucleotide {
+                if display_nucleotide {
                     if q == s {
                         '|'
                     } else {
@@ -3874,30 +3855,6 @@ fn write_tblastn_unsearched_query_footer_spacing<W: crate::report::ostream::Repo
     Ok(())
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:445-478:
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:477-478
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1491-1491
-fn write_blastp_query_footer_spacing<W: crate::report::ostream::ReportWrite>(
-    writer: &mut W,
-    ungapped_karlin: KarlinParams,
-    gapped_karlin: KarlinParams,
-    gumbel: Option<BlastGumbelBlk>,
-    gapped: bool,
-    effective_search_space: i64,
-    trailing: bool,
-) -> io::Result<()> {
-    write_query_footer(
-        writer,
-        &Ancillary::of_search(
-            Some((ungapped_karlin, gapped_karlin)),
-            gumbel,
-            gapped,
-            effective_search_space,
-        ),
-        trailing,
-    )
-}
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2266-2268
 // Observed, not taken from a library's source: inserting a null `const char*` into NCBI's
 // stream sets `badbit` (see `write_matrix_line`).
@@ -4158,12 +4115,22 @@ pub fn write_blastp_pairwise_window<W: crate::report::ostream::ReportWrite>(
         return writer.flush();
     }
 
-    // The blank lines before the epilog (blast_format.cpp:2249): two insertions of `NcbiEndl`,
-    // each a flush.
-    crate::report::ostream::ncbi_endl(writer)?;
-    crate::report::ostream::ncbi_endl(writer)?;
-    write_blastp_final_footer(writer, report, database, config.html.is_some())?;
+    write_blastp_epilog(writer, report, database, config.html.is_some())?;
     writer.flush()
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2249-2285
+/// The epilog of BLASTP's and TBLASTN's reports: the blank lines before it (two insertions of
+/// `NcbiEndl`, each a flush), then the footer.
+pub(crate) fn write_blastp_epilog<W: ReportWrite>(
+    writer: &mut W,
+    report: &BlastpPairwiseReport,
+    database: Option<&PairwiseDatabase>,
+    html: bool,
+) -> io::Result<()> {
+    crate::report::ostream::ncbi_endl(writer)?;
+    crate::report::ostream::ncbi_endl(writer)?;
+    write_blastp_final_footer(writer, report, database, html)
 }
 
 /// The parts of one query's BLASTP pairwise report (`x_pairwise_par::QuerySections`).
@@ -4287,6 +4254,7 @@ fn blastp_section_hsps(
         Option<&crate::report::db_subject::HitLoads>,
     ),
     is_query: impl Fn(u32) -> bool,
+    nucleotide: bool,
 ) -> super::query_anchored::Hsps {
     section_hsps(
         super::query_anchored::Hsps::default(),
@@ -4294,7 +4262,13 @@ fn blastp_section_hsps(
         group,
         parsed,
         is_query,
-        |hit, segments| blastp_row_segments(&hit.hit, segments),
+        |hit, segments| {
+            if nucleotide {
+                blastn_row_segments(hit, segments)
+            } else {
+                blastp_row_segments(&hit.hit, segments)
+            }
+        },
     )
 }
 
@@ -4325,15 +4299,24 @@ pub(crate) fn blastn_section_hsps(
         group,
         parsed,
         is_query,
-        |hit, segments| match hit.left_of_record() {
-            Some(left) if hit.hit.gap_info.is_none() => {
-                super::serial::seqalign::nucleotide_left_of_record_segments(
-                    &hit.hit, left, segments,
-                )
-            }
-            _ => super::serial::seqalign::nucleotide_row_segments(&hit.hit, segments),
-        },
+        blastn_row_segments,
     )
+}
+
+/// The Dense-seg segments of a BLASTN HSP, for its rows in outfmt 1 to 4 (`blastn_section_hsps`):
+/// `seqalign::nucleotide_row_segments`. `blast_formatter` also gives them to the rows of a BLASTN
+/// Seq-align that the BLASTP writer shows (a file whose first archive is another program's:
+/// `blastp_section_hsps`).
+fn blastn_row_segments(
+    hit: &PairwiseHit,
+    segments: &mut super::serial::seqalign::Segments,
+) -> super::query_anchored::HspStrands {
+    match hit.left_of_record() {
+        Some(left) if hit.hit.gap_info.is_none() => {
+            super::serial::seqalign::nucleotide_left_of_record_segments(&hit.hit, left, segments)
+        }
+        _ => super::serial::seqalign::nucleotide_row_segments(&hit.hit, segments),
+    }
 }
 
 /// `section_hsps` of a BLASTX section (`seqalign::translated_row_segments`: a nucleotide query row
@@ -4521,7 +4504,7 @@ pub(crate) fn blastp_section_aborts(
         rows,
         subject_titles,
         &is_query,
-        |group| blastp_section_hsps(num_alignments, group, (&[], None), &is_query),
+        |group| blastp_section_hsps(num_alignments, group, (&[], None), &is_query, false),
     )
 }
 
@@ -4552,6 +4535,7 @@ pub(crate) fn blastp_section_frees(
         &group,
         (&[], None),
         |_| false,
+        false,
     ))
 }
 
@@ -4808,6 +4792,20 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
         thrown_load(self.loads, self.parsed_subjects, s_idx)
     }
 
+    fn unconverted(&self) -> Option<&crate::ncbi_exception::NcbiException> {
+        self.config.unconverted.as_deref()
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4590-4610
+    // Only a report with HSPs that NCBI cannot convert (`unconverted`) throws in the `-html`
+    // Dense-segs, so ordinary reports skip allocating Seq-id texts.
+    fn alignment_id_texts(&self, s_idx: u32) -> Option<[Vec<u8>; 2]> {
+        self.config
+            .unconverted
+            .is_some()
+            .then(|| subject_alignment_id_texts(self.parsed_subjects, None, s_idx))
+    }
+
     fn view(&self) -> PairwiseView {
         self.config.view
     }
@@ -4834,6 +4832,7 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
                 group,
                 (self.parsed_subjects, Some(self.loads)),
                 |s_idx| sequences.subject_is_query(q_idx, s_idx),
+                self.config.nucleotide_rows(),
             )
         })
     }
@@ -6180,6 +6179,23 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
         thrown_load(self.loads, &self.report.parsed_subjects, s_idx)
     }
 
+    fn unconverted(&self) -> Option<&crate::ncbi_exception::NcbiException> {
+        self.config.unconverted.as_deref()
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4590-4610
+    // Only a report with HSPs that NCBI cannot convert (`unconverted`) throws in the `-html`
+    // Dense-segs, so ordinary reports skip allocating Seq-id texts.
+    fn alignment_id_texts(&self, s_idx: u32) -> Option<[Vec<u8>; 2]> {
+        self.config.unconverted.is_some().then(|| {
+            subject_alignment_id_texts(
+                &self.report.parsed_subjects,
+                self.report.subject_oids.as_deref(),
+                s_idx,
+            )
+        })
+    }
+
     fn view(&self) -> PairwiseView {
         self.config.view
     }
@@ -6285,9 +6301,30 @@ pub struct TblastxPairwiseQuery {
     /// The query's title bytes (`Query=`; empty without a title).
     pub query_name: Vec<u8>,
     pub query_length: usize,
-    /// The ungapped block of the query's first valid context; `None` for an invalid query.
-    pub karlin: Option<KarlinParams>,
-    pub effective_search_space: i64,
+    /// The query's footer (`write_query_footer`): the search's of the ungapped block of the
+    /// query's first valid context (`TblastxPairwiseQuery::of_search`), blast_formatter's of
+    /// the archive (`Ancillary::of_archive`).
+    pub ancillary: Ancillary,
+}
+
+impl TblastxPairwiseQuery {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:82-100
+    /// The search's footer of a query whose first valid context has the ungapped block
+    /// `karlin` (`None` for an invalid query): TBLASTX is ungapped and has no Gumbel block, and
+    /// a query without a valid context in a searched batch prints neither block and a search
+    /// space of 0 (blast_results.cpp:92-94).
+    pub fn of_search(karlin: Option<KarlinParams>, effective_search_space: i64) -> Ancillary {
+        Ancillary::of_search(
+            karlin.map(|block| (block, block)),
+            None,
+            false,
+            if karlin.is_some() {
+                effective_search_space
+            } else {
+                0
+            },
+        )
+    }
 }
 
 /// Run-level data of the TBLASTX pairwise report.
@@ -6297,8 +6334,10 @@ pub struct TblastxPairwiseReport {
     /// NCBI's `Int8` (`BlastpPairwiseReport::database_num_sequences`).
     pub database_num_sequences: i64,
     pub database_total_letters: i64,
-    /// The `-matrix` name as typed (`options.GetMatrixName()`), BLOSUM62 when omitted.
-    pub matrix_name: String,
+    /// The `-matrix` name as typed (`options.GetMatrixName()`), BLOSUM62 when omitted; `None`
+    /// where the options of an archive name none (blast_formatter's), whose matrix line sets
+    /// badbit (`write_matrix_line`).
+    pub matrix_name: Option<String>,
     /// `-threshold` and `-window_size` (the epilog prints them when they are not 0).
     pub word_threshold: f64,
     pub window_size: i32,
@@ -6442,28 +6481,6 @@ fn write_tblastx_alignment<W: ReportWrite>(
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:451-478
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:583-603
-// TBLASTX is ungapped and has no Gumbel block: only the ungapped Karlin block of the
-// query's first valid context is printed. A query without a valid context in a searched
-// batch prints neither block and a search space of 0 (blast_results.cpp:92-94).
-fn write_tblastx_query_footer<W: crate::report::ostream::ReportWrite>(
-    writer: &mut W,
-    query: &TblastxPairwiseQuery,
-) -> io::Result<()> {
-    // `x_PrintOneQueryFooter`'s first `NcbiEndl` flushes the stream.
-    crate::report::ostream::ncbi_endl(writer)?;
-    if let Some(karlin) = query.karlin {
-        write_ka_block(writer, false, false, &[karlin.lambda, karlin.k, karlin.h])?;
-    }
-    writer.insertion(b"\n")?;
-    let space = if query.karlin.is_some() {
-        query.effective_search_space
-    } else {
-        0
-    };
-    write_search_space_line(writer, space)
-}
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2249,2256-2259
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2266-2288
 // TBLASTX is ungapped, so the gap penalties are not printed.
@@ -6485,7 +6502,7 @@ fn write_tblastx_epilog<W: crate::report::ostream::ReportWrite>(
             report.database_total_letters,
         )?,
     }
-    write_matrix_line(writer, Some(&report.matrix_name))?;
+    write_matrix_line(writer, report.matrix_name.as_deref())?;
     write_epilog_end(
         writer,
         report.word_threshold,
@@ -6791,7 +6808,7 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
             if report.unsearched.get(q_idx).copied().unwrap_or(false) {
                 write_tblastn_unsearched_query_footer_spacing(writer, false)?;
             } else {
-                write_tblastx_query_footer(writer, query)?;
+                write_query_footer(writer, &query.ancillary, false)?;
             }
             return Ok(());
         };
@@ -6878,6 +6895,20 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
         thrown_load(self.loads, &self.report.parsed_subjects, s_idx)
     }
 
+    fn unconverted(&self) -> Option<&crate::ncbi_exception::NcbiException> {
+        self.config.unconverted.as_deref()
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4590-4610
+    // Only a report with HSPs that NCBI cannot convert (`unconverted`) throws in the `-html`
+    // Dense-segs, so ordinary reports skip allocating Seq-id texts.
+    fn alignment_id_texts(&self, s_idx: u32) -> Option<[Vec<u8>; 2]> {
+        self.config
+            .unconverted
+            .is_some()
+            .then(|| subject_alignment_id_texts(&self.report.parsed_subjects, None, s_idx))
+    }
+
     fn view(&self) -> PairwiseView {
         self.config.view
     }
@@ -6920,7 +6951,7 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
         writer: &mut W,
         q_idx: usize,
     ) -> io::Result<()> {
-        write_tblastx_query_footer(writer, &self.queries[q_idx])
+        write_query_footer(writer, &self.queries[q_idx].ancillary, false)
     }
 }
 
@@ -7051,10 +7082,7 @@ pub fn write_tblastn_pairwise_report<W: crate::report::ostream::ReportWrite>(
     if !epilog {
         return writer.flush();
     }
-    // The blank lines before the epilog (blast_format.cpp:2249), each a flush.
-    crate::report::ostream::ncbi_endl(&mut writer)?;
-    crate::report::ostream::ncbi_endl(&mut writer)?;
-    write_blastp_final_footer(&mut writer, report, database, config.html.is_some())?;
+    write_blastp_epilog(&mut writer, report, database, config.html.is_some())?;
     writer.flush()
 }
 
@@ -7231,7 +7259,7 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3650-3668:
         // display leaves an extra blank line after each translated HSP.
         let write_hsp = |writer: &mut W, hit: &PairwiseHit, hsp_index: HspIndex| {
-            write_tblastn_hsp_info(writer, hit)?;
+            write_tblastn_hsp_info(writer, hit, false)?;
             write_tblastn_alignment(writer, hit, self.row_masks.of(hsp_index), config)?;
             writer.insertion(b"\n")
         };
@@ -7281,6 +7309,10 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
 
     fn thrown(&self, s_idx: u32) -> Option<(&crate::ncbi_exception::NcbiException, bool)> {
         thrown_load(self.loads, self.parsed_subjects, s_idx)
+    }
+
+    fn unconverted(&self) -> Option<&crate::ncbi_exception::NcbiException> {
+        self.config.unconverted.as_deref()
     }
 
     fn view(&self) -> PairwiseView {
@@ -7337,7 +7369,7 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
     // Only reports carrying a NULLB Dense-seg / CAlnVec throw edge (`has_nullb_denseg_edge`) can
     // throw in `subject_densegs`, so ordinary reports skip allocating Seq-id texts.
     fn alignment_id_texts(&self, s_idx: u32) -> Option<[Vec<u8>; 2]> {
-        self.has_nullb_denseg_edge
+        (self.has_nullb_denseg_edge || self.config.unconverted.is_some())
             .then(|| subject_alignment_id_texts(self.parsed_subjects, self.subject_oids, s_idx))
     }
 
@@ -7382,9 +7414,14 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3578-3604,2122-2149:
 // Format the identities, positives, and gaps summary line.
 // TBLASTN reports one translated subject frame, without a query frame.
+///
+/// `nucleotide`: the program's display is a nucleotide alignment's (`PairwiseConfig::
+/// nucleotide_display`, a BLASTX Seq-align that `blast_formatter` shows under BLASTN's program):
+/// the line has no Positives and the strands (`Strand=`) come before the frame.
 fn write_tblastn_hsp_info<W: ReportWrite + ?Sized>(
     writer: &mut W,
     hit: &PairwiseHit,
+    nucleotide: bool,
 ) -> io::Result<()> {
     let h = &hit.hit;
     let bits = format_bitscore_ncbi(h.bit_score);
@@ -7413,14 +7450,25 @@ fn write_tblastn_hsp_info<W: ReportWrite + ?Sized>(
     let percent = |n: usize| ncbi_percent_match(n, length);
     let positives = hit.positives.unwrap_or(h.num_positives);
     let gaps = hit.query_range_lengths().gaps;
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:300-320
+    // A nucleotide display has no Positives and a `Strand=` line.
     let info = IdentityInfo {
         identities: h.num_ident,
         columns: length,
         identity_percent: percent(h.num_ident),
-        positives: Some((positives, percent(positives))),
+        positives: (!nucleotide).then(|| (positives, percent(positives))),
         gaps,
         gap_percent: percent(gaps),
     };
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4011-4018
+    let strand = |frame: Option<i8>| {
+        if frame.is_some_and(|f| f < 0) {
+            "Minus"
+        } else {
+            "Plus"
+        }
+    };
+    let strands = nucleotide.then(|| (strand(hit.query_frame), strand(hit.subject_frame)));
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:321-332
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:321-331
     // The frames come from the alignment's rows: an HSP with empty rows (BLASTX's ungapped HSPs
@@ -7433,7 +7481,7 @@ fn write_tblastn_hsp_info<W: ReportWrite + ?Sized>(
         writer,
         &score,
         &info,
-        None,
+        strands,
         frame.map(|frame| (i32::from(frame), None)),
     )
 }
@@ -7660,7 +7708,7 @@ impl BlastxSections<'_> {
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3650-3668:
         // display leaves an extra blank line after each translated HSP.
         let write_hsp = |writer: &mut W, hit: &PairwiseHit, hsp_index: HspIndex| {
-            write_tblastn_hsp_info(writer, hit)?;
+            write_tblastn_hsp_info(writer, hit, config.nucleotide_display())?;
             write_blastx_alignment(writer, hit, self.row_masks.of(hsp_index), config)?;
             writer.insertion(b"\n")
         };
@@ -7829,6 +7877,10 @@ impl super::x_pairwise_par::QuerySections for BlastxSections<'_> {
         thrown_load(self.loads, parsed, s_idx)
     }
 
+    fn unconverted(&self) -> Option<&crate::ncbi_exception::NcbiException> {
+        self.config.unconverted.as_deref()
+    }
+
     fn view(&self) -> PairwiseView {
         self.config.view
     }
@@ -7861,7 +7913,7 @@ impl super::x_pairwise_par::QuerySections for BlastxSections<'_> {
     // Only `-subject`'s Dense-segs throw (`remaps`, the test of `subject_densegs`), so a `-db`
     // report gives no texts and makes none: where `subject_densegs` throws, this gives texts.
     fn alignment_id_texts(&self, s_idx: u32) -> Option<[Vec<u8>; 2]> {
-        self.remaps()
+        (self.remaps() || self.config.unconverted.is_some())
             .then(|| subject_alignment_id_texts(self.records_parsed, None, s_idx))
     }
 
@@ -7961,7 +8013,9 @@ pub fn write_blastx_epilog(
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:445-478
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:583-613
 /// The footer of a BLASTX or TBLASTN query (`BlastpPairwiseQuery::valid` and `batch_skipped`: its
-/// Karlin blocks, `gapped`: the gapped one, `gapped_karlin`: the query's, `query_gapped_karlin`).
+/// Karlin blocks, `gapped`: the gapped one, `gapped_karlin`: the query's, `query_gapped_karlin`):
+/// the report's `ancillary` where blast_formatter has the object's footer whole
+/// (`Ancillary::of_archive`), as BLASTP's (`BlastpPairwiseQuery::footer`).
 fn write_translated_query_footer(
     writer: &mut impl crate::report::ostream::ReportWrite,
     query: &BlastpPairwiseQuery,
@@ -7969,36 +8023,22 @@ fn write_translated_query_footer(
     gapped_karlin: KarlinParams,
     gapped: bool,
 ) -> io::Result<()> {
-    let (valid, skipped) = (query.valid, query.batch_skipped);
-    if skipped {
+    if query.batch_skipped {
         return write_tblastn_unsearched_query_footer_spacing(writer, false);
     }
-    if valid && gapped {
-        return write_blastp_query_footer_spacing(
+    if query.valid {
+        return write_query_footer(
             writer,
-            query.ungapped_karlin,
-            gapped_karlin,
-            report.gumbel,
-            true,
-            query.effective_search_space,
+            &query.footer(
+                report.ancillary.as_deref(),
+                gapped_karlin,
+                report.gumbel,
+                gapped,
+            ),
             false,
         );
     }
-    // `x_PrintOneQueryFooter`'s first `NcbiEndl` flushes the stream.
-    crate::report::ostream::ncbi_endl(writer)?;
-    if valid {
-        let karlin = &query.ungapped_karlin;
-        write_ka_block(writer, false, false, &[karlin.lambda, karlin.k, karlin.h])?;
-    }
-    writer.insertion(b"\n")?;
-    write_search_space_line(
-        writer,
-        if valid {
-            query.effective_search_space
-        } else {
-            0
-        },
-    )
+    write_invalid_query_footer(writer)
 }
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1596-1627
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:120-134
@@ -8044,6 +8084,11 @@ fn write_blastx_alignment(
         masks,
         width,
         |writer, columns| {
+            // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2125-2160
+            // A nucleotide display (BLASTN's program) has a bar where the letters are the same.
+            if config.nucleotide_display() {
+                return write_bar_middle(writer, q, s, columns, hit.query_case);
+            }
             write_protein_middle(
                 writer,
                 q,
@@ -8056,6 +8101,30 @@ fn write_blastx_alignment(
         },
         &PlainRows,
     )
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2125-2157
+/// The middle line of a nucleotide display (`m_MidLineStyle` eBar) of rows `query` and `subject`
+/// (the letters of a translated row): a bar where the letters are the same, a space elsewhere.
+fn write_bar_middle<W: Write>(
+    writer: &mut W,
+    query: &[u8],
+    subject: &[u8],
+    columns: std::ops::Range<usize>,
+    query_case: super::row_letters::QueryCase,
+) -> io::Result<()> {
+    let compared = query_case.compared_letters();
+    let middle = query[columns.clone()]
+        .iter()
+        .zip(&subject[columns])
+        .map(|(&q, &s)| {
+            if compared[usize::from(q)] == s.to_ascii_uppercase() {
+                b'|'
+            } else {
+                b' '
+            }
+        });
+    write_buffered(writer, middle)
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3152-3161

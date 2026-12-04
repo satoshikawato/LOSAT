@@ -1963,13 +1963,19 @@ pub(super) fn stop_error(stop: Stop) -> anyhow::Error {
 /// `what()`). The archive reader and the request's options raise no `CInputException` or
 /// `CArgException`.
 fn exception_error(exception: &NcbiException) -> anyhow::Error {
+    if is_serial_exception(exception) {
+        invalid_archive()
+    } else {
+        NativeError::exception(exception).into()
+    }
+}
+
+/// Whether `exception` is of a serial exception class (`CSerialException` and the classes of
+/// `wording::SERIAL_EXCEPTION_CLASSES`): the run reports it as an invalid archive.
+pub(super) fn is_serial_exception(exception: &NcbiException) -> bool {
     let kind = exception.kind();
     let class = kind.split("::").next().unwrap_or(kind);
-    match class {
-        "CSerialException" => invalid_archive(),
-        class if crate::wording::SERIAL_EXCEPTION_CLASSES.contains(&class) => invalid_archive(),
-        _ => NativeError::exception(exception).into(),
-    }
+    class == "CSerialException" || crate::wording::SERIAL_EXCEPTION_CLASSES.contains(&class)
 }
 
 #[cfg(test)]

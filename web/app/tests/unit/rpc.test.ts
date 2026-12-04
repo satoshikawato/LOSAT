@@ -1,10 +1,9 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { rpcClient, serveRpc, type RpcEndpoint } from '../../src/infra/data-worker/rpc';
 
 interface Service {
   add(a: number, b: number): Promise<number>;
   fail(): Promise<never>;
-  channel(): Promise<MessagePort>;
   bytes(): Promise<{ readonly data: Uint8Array }>;
   hidden(): Promise<string>;
   count(bytes: Uint8Array, onStep: (step: number, of: number) => void): Promise<string>;
@@ -18,11 +17,6 @@ class Impl implements Service {
     const error = new Error('Not enough temporary storage');
     error.name = 'StorageFullError';
     throw error;
-  }
-  async channel() {
-    const channel = new MessageChannel();
-    channel.port2.onmessage = (event) => channel.port2.postMessage(`echo ${String(event.data)}`);
-    return channel.port1;
   }
   async bytes() {
     return { data: new Uint8Array([1, 2, 3]) };
@@ -39,16 +33,24 @@ class Impl implements Service {
   }
 }
 
-const open: MessagePort[] = [];
-afterEach(() => {
-  for (const port of open.splice(0)) port.close();
-});
+/** Two in-memory endpoints wired asynchronously with structuredClone and transfer. */
+function pair(): [RpcEndpoint, RpcEndpoint] {
+  const left = new EventTarget();
+  const right = new EventTarget();
+  const make = (self: EventTarget, peer: EventTarget): RpcEndpoint => ({
+    postMessage: (message, transfer) => {
+      const cloned = structuredClone(message, { transfer });
+      queueMicrotask(() => peer.dispatchEvent(new MessageEvent('message', { data: cloned })));
+    },
+    addEventListener: (type, listener) => self.addEventListener(type, listener),
+  });
+  return [make(left, right), make(right, left)];
+}
 
 function connect(service: Service | Promise<Service> = new Impl()) {
-  const channel = new MessageChannel();
-  open.push(channel.port1, channel.port2);
-  serveRpc(channel.port2, service, ['add', 'fail', 'channel', 'bytes', 'count']);
-  return rpcClient<Service>(channel.port1, ['add', 'fail', 'channel', 'bytes', 'hidden', 'count']);
+  const [clientEnd, serverEnd] = pair();
+  serveRpc(serverEnd, service, ['add', 'fail', 'bytes', 'count']);
+  return rpcClient<Service>(clientEnd, ['add', 'fail', 'bytes', 'hidden', 'count']);
 }
 
 describe('rpc', () => {
@@ -90,14 +92,14 @@ describe('rpc', () => {
     await expect(connect().hidden()).rejects.toThrow('unknown method hidden');
   });
 
-  it('transfers a returned MessagePort', async () => {
-    const port = await connect().channel();
-    open.push(port);
-    const reply = new Promise((resolve) => {
-      port.onmessage = (event) => resolve(event.data);
-    });
-    port.postMessage('hello');
-    expect(await reply).toBe('echo hello');
+  it('ignores a message that is not a call and does not answer it', async () => {
+    const [clientEnd, serverEnd] = pair();
+    const replies: unknown[] = [];
+    clientEnd.addEventListener('message', (event) => replies.push((event as MessageEvent).data));
+    serveRpc(serverEnd, new Impl(), ['add']);
+    clientEnd.postMessage({ type: 'run-output', runId: 'r1', message: { type: 'end', totals: {} } }, []);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(replies).toEqual([]);
   });
 
   it('rejects every call when the service fails to start', async () => {

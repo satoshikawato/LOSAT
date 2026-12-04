@@ -16,9 +16,13 @@ use std::hash::{Hash, Hasher};
 
 use rustc_hash::{FxHashMap, FxHasher};
 
+use super::asn_autodef::{
+    build_autodef_bioseq_input, find_autodef_options_user, resolve_gene_for_feature, AutoDefTseData,
+};
 use super::fasta_source::{post_seq_id_warning, Warn};
 use super::WriteDbError;
 use crate::ncbi_exception::{NcbiException, ThrowSite};
+use crate::report::defline::autodef::{generate_autodef_title_with, AutoDefError};
 use crate::report::defline::flags::{
     apply_keyword_clauses, apply_molinfo_tech, compute_use_pdb_compound, genome, orgmod, seq_repr,
     subsource, topology, unreviewed_prefix_from_unannotated, unverified_prefix_from_types,
@@ -38,14 +42,14 @@ use crate::seqid::mask_handle::{
 };
 use crate::seqid::model::{Date, Dbtag, ObjectId, ParsedSeqId, PdbSeqId, TextseqId};
 
-fn as_choice(val: &Value) -> Option<(usize, &Value)> {
+pub(super) fn as_choice(val: &Value) -> Option<(usize, &Value)> {
     match val {
         Value::Choice(c, inner) => Some((usize::from(*c), inner.as_ref())),
         _ => None,
     }
 }
 
-fn as_list(val: &Value) -> Option<&[Value]> {
+pub(super) fn as_list(val: &Value) -> Option<&[Value]> {
     match val {
         Value::List(items) => Some(items.as_slice()),
         _ => None,
@@ -53,7 +57,7 @@ fn as_list(val: &Value) -> Option<&[Value]> {
 }
 
 #[inline]
-fn idx_u32(n: usize) -> u32 {
+pub(super) fn idx_u32(n: usize) -> u32 {
     u32::try_from(n).expect("TSE index fits in u32")
 }
 
@@ -62,7 +66,7 @@ fn idx_u32(n: usize) -> u32 {
 /// NCBI reference (598d8ae6): c++/include/objmgr/impl/tse_info.hpp:335-346
 /// NCBI reference (598d8ae6): c++/src/objmgr/tse_info.cpp:1514-1531,1644-1654
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-enum FeatObjId {
+pub(super) enum FeatObjId {
     Id(i32),
     Str(Vec<u8>),
 }
@@ -79,7 +83,7 @@ fn feat_obj_id(val: &Value) -> Option<FeatObjId> {
     }
 }
 
-fn local_feat_id(val: &Value) -> Option<FeatObjId> {
+pub(super) fn local_feat_id(val: &Value) -> Option<FeatObjId> {
     as_choice(val)
         .filter(|(c, _)| *c == member::feat_id::LOCAL.index())
         .and_then(|(_, v)| feat_obj_id(v))
@@ -100,7 +104,18 @@ fn local_feat_ids(feat: &Value) -> Vec<FeatObjId> {
     out
 }
 
-fn obj_id_str(val: &Value) -> Option<&[u8]> {
+/// Whether a `User-object` value has a string `type` matching `"AutodefOptions"` (ASCII
+/// case-insensitive).
+///
+/// NCBI reference (598d8ae6): c++/src/objects/general/User_object.cpp:625-644
+#[inline(always)]
+pub(super) fn is_autodef_options_user(user: &Value) -> bool {
+    user.member(member::user_object::TYPE.index())
+        .and_then(obj_id_str)
+        .is_some_and(|ty| ty.len() == 14 && ty.eq_ignore_ascii_case(b"AutodefOptions"))
+}
+
+pub(super) fn obj_id_str(val: &Value) -> Option<&[u8]> {
     match as_choice(val) {
         Some((c, Value::Str(b))) if c == member::object_id::STR.index() => Some(b),
         _ => None,
@@ -122,7 +137,7 @@ pub(crate) enum HandleKey {
 }
 
 /// Index of a Seq-id of the TSE's feature and segment locations in `SeqIdInterner`.
-type IdRef = u32;
+pub(super) type IdRef = u32;
 
 /// No `IdRef`: the end of a `SeqIdInterner::same_hash` chain, the `id` of a literal `MapPiece`.
 const NO_ID: IdRef = IdRef::MAX;
@@ -172,7 +187,7 @@ impl SeqIdInterner {
 
     /// The entry of `id`, made on its first occurrence (its handle key then taken in the order
     /// NCBI's object manager takes it while it indexes the TSE).
-    fn intern(&mut self, id: &ParsedSeqId) -> IdRef {
+    pub(super) fn intern(&mut self, id: &ParsedSeqId) -> IdRef {
         if let Some(last) = self.last {
             let at = last as usize;
             if matches!(self.keys[at], Some(HandleKey::Bytes(_))) && self.ids[at] == *id {
@@ -277,8 +292,8 @@ impl SeqIdInterner {
 
 /// One interval/whole/point piece of a `Seq-loc`.
 #[derive(Clone, Debug)]
-struct LocPiece {
-    id: Option<IdRef>,
+pub(super) struct LocPiece {
+    pub(super) id: Option<IdRef>,
     from: u64,
     /// Exclusive upper bound (`to + 1`) when `is_whole` is false.
     to_open: u64,
@@ -417,7 +432,7 @@ struct ScopedIds {
 /// Compact representation of a `Seq-loc` extracted during the TSE walk.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct CompactLoc {
-    pieces: Vec<LocPiece>,
+    pub(super) pieces: Vec<LocPiece>,
     /// What the location adds to a feature iterator's map of ranges between its pieces
     /// (`loc_walk`), in `CSeq_loc_CI` order.
     marks: Vec<LocMark>,
@@ -425,7 +440,7 @@ pub(crate) struct CompactLoc {
     /// `build_indices` for `LocIds::Scoped`.
     strand: i32,
     /// Whether the top-level `Seq-loc` is `mix` or `packed-int` (`CAnnotObjectType_Less`).
-    is_complex: bool,
+    pub(super) is_complex: bool,
     /// What `CFeatTree` reads of the location to split a range over the origin of a circular
     /// Bioseq (`TseFeatureIndex::cfeat_tree_entries`).
     bio_ends: BioEnds,
@@ -438,7 +453,7 @@ pub(crate) struct CompactLoc {
     /// has no Seq-id and no range of its own here.
     feat_ref: bool,
     /// The first Seq-id in `CSeq_loc_CI` order, `empty` sub-locations included (`s_GetId`).
-    first_id: Option<IdRef>,
+    pub(super) first_id: Option<IdRef>,
     ids: LocIds,
     /// Whether `strand` waits for the picks of ties (`TseFeatureIndex::loc_strand`).
     deferred: Deferred,
@@ -478,7 +493,7 @@ enum QueryReads {
 
 /// What throws in a read of `QueryReads`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum LocThrow {
+pub(super) enum LocThrow {
     /// `CSeqLocException` `eUnsupported` of `CSeq_loc::GetStrand` on an `equiv`.
     EquivStrand,
     /// `CSeqLocException` `eUnsupported` of `CSeq_loc::GetStop` on an `equiv`.
@@ -622,7 +637,7 @@ impl CompactLoc {
     /// `sequence::GetStrand` without a scope (`s_TestForOverlapEx`).
     ///
     /// NCBI reference (598d8ae6): c++/src/objmgr/util/seq_loc_util.cpp:481-513,1874-1891
-    fn strand_free(&self) -> i32 {
+    pub(super) fn strand_free(&self) -> i32 {
         if !self.exact && matches!(self.ids, LocIds::Scoped(_)) {
             0
         } else {
@@ -635,7 +650,7 @@ impl CompactLoc {
     /// compares; none for any other location.
     ///
     /// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:688-858
-    fn sub_loc_ranges(&self) -> impl Iterator<Item = (u64, u64)> + '_ {
+    pub(super) fn sub_loc_ranges(&self) -> impl Iterator<Item = (u64, u64)> + '_ {
         let (stored, pieces): (&[(u64, u64)], &[LocPiece]) = match &self.sub_ranges {
             Some(ranges) => (ranges, &[]),
             None if self.is_complex => (&[], &self.pieces),
@@ -1063,7 +1078,7 @@ impl BiosrcFeature {
 /// with fewer sub-locations.
 ///
 /// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:722-858
-fn compare_sub_loc(
+pub(super) fn compare_sub_loc(
     mut x: impl Iterator<Item = (u64, u64)>,
     mut y: impl Iterator<Item = (u64, u64)>,
     minus: bool,
@@ -1220,6 +1235,8 @@ pub(crate) struct TseFeatureIndex {
     segset_master: Option<usize>,
     /// The master's segments as the annotation index knows them (`master_segments`).
     master_segs: MasterSegs,
+    /// AutoDef full-feature index, allocated only when an `AutodefOptions` descriptor exists.
+    autodef: Option<Box<AutoDefTseData>>,
 }
 
 /// The `whole` pieces of the master's map with the Seq-id of each and whether the TSE finds
@@ -1260,6 +1277,18 @@ struct MasterSegs {
 /// before it starts), which is still a reference for `HasSegmentOfType` and the walks
 /// (`is_ref`). A `gap` is a segment of no range that is not data: a literal without data or
 /// with gap data, or an `empty`, `null` or unset location (a gap of length zero).
+/// One mapped segment slice from a part Bioseq into a master Bioseq (`CSeqMap`).
+#[derive(Clone, Copy)]
+pub(super) struct SegMapping {
+    pub(super) seg_bio: usize,
+    pub(super) seg_from: u64,
+    pub(super) seg_to_open: u64,
+    pub(super) master_offset: u64,
+    pub(super) minus: bool,
+}
+
+/// `MapPiece` is one piece of a Bioseq's sequence map (`CSeqMap`): a reference to a Seq-id
+/// (`is_ref`), or a gap/literal.
 #[derive(Clone, Copy)]
 struct MapPiece {
     id: IdRef,
@@ -3301,6 +3330,9 @@ impl TseFeatureIndex {
         self.interner.by_hash = FxHashMap::default();
         self.interner.same_hash = Vec::new();
         self.resolve_ids(bioseq_ids);
+        if self.autodef.is_some() {
+            self.build_autodef_indices();
+        }
         if self.prots.is_empty()
             && self.genes.is_empty()
             && self.cds.is_empty()
@@ -3431,9 +3463,102 @@ impl TseFeatureIndex {
         }
     }
 
+    #[cold]
+    #[inline(never)]
+    fn build_autodef_indices(&mut self) {
+        if let Some(mut ad) = self.autodef.take() {
+            ad.build_indices(self);
+            self.autodef = Some(ad);
+        }
+    }
+
+    pub(crate) fn has_autodef(&self) -> bool {
+        self.autodef.is_some()
+    }
+
+    pub(crate) fn enable_autodef(&mut self) {
+        if self.autodef.is_none() {
+            self.autodef = Some(Box::default());
+        }
+    }
+
+    pub(crate) fn record_autodef_set(&mut self, parent: Option<usize>, class: i32) {
+        if let Some(ad) = self.autodef.as_deref_mut() {
+            ad.record_set(parent, class);
+        }
+    }
+
+    pub(crate) fn record_autodef_bioseq(
+        &mut self,
+        bio_idx: usize,
+        parent_set: Option<usize>,
+        repr: i32,
+        bio_len: u64,
+    ) {
+        if let Some(ad) = self.autodef.as_deref_mut() {
+            ad.record_bioseq(bio_idx, parent_set, repr, bio_len);
+        }
+    }
+
+    pub(crate) fn scan_autodef_annots(
+        &mut self,
+        annot_val: &Value,
+        owner_bio: Option<usize>,
+        owner_set: Option<usize>,
+    ) {
+        if let Some(mut ad) = self.autodef.take() {
+            ad.scan_annots(annot_val, owner_bio, owner_set, &mut self.interner);
+            self.autodef = Some(ad);
+        }
+    }
+
+    pub(super) fn bioseq_of_id_ref(&self, id_ref: IdRef) -> Option<usize> {
+        self.bio_of(id_ref)
+    }
+
+    pub(super) fn autodef_range_on(&self, loc: &CompactLoc, bio_idx: usize) -> (u64, u64) {
+        self.handle_range_on(loc, bio_idx, true)
+            .view
+            .unwrap_or(EMPTY_RANGE)
+    }
+
+    /// Maps segment slices of `bio_idx` (from `CSeqMap`, `map_pieces`) into `bio_idx` coordinates.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objmgr/seq_map.cpp:1300-1370
+    pub(super) fn seg_mappings(&self, bio_idx: usize) -> Vec<SegMapping> {
+        let Some(pieces) = self.map_pieces.get(&bio_idx) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        let mut master_offset = 0u64;
+        for p in pieces.iter() {
+            let piece_len = match p.len {
+                Some(len) => len,
+                None if p.whole => self
+                    .bio_of(p.id)
+                    .and_then(|bi| self.bioseq_lengths.get(bi).copied().flatten())
+                    .unwrap_or(0),
+                None => 0,
+            };
+            if p.is_ref() && piece_len > 0 {
+                if let Some(seg_bio) = self.bio_of(p.id) {
+                    out.push(SegMapping {
+                        seg_bio,
+                        seg_from: p.start,
+                        seg_to_open: p.start.saturating_add(piece_len),
+                        master_offset,
+                        minus: p.minus,
+                    });
+                }
+            }
+            master_offset = master_offset.saturating_add(piece_len);
+        }
+        out
+    }
+
     /// Resolves the ordered list of Bioseq indices targeted by `bio_idx` (itself, plus any
     /// segment Bioseqs of a segmented Bioseq, found through the scope).
-    fn target_bioseqs(&self, bio_idx: usize) -> Vec<usize> {
+    pub(super) fn target_bioseqs(&self, bio_idx: usize) -> Vec<usize> {
         let mut out = vec![bio_idx];
         let seg_loc = self
             .bioseq_seg_locs
@@ -3910,7 +4035,18 @@ impl TseFeatureIndex {
     ///
     /// NCBI reference (598d8ae6): c++/src/objmgr/seq_annot_info.cpp:757-785
     /// NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:2696-2745,3132-3137,3294-3296,3432-3470
+    #[inline(always)]
     fn feat_ci_collects(
+        &self,
+        query: &[(IdRef, HandleRange)],
+        feat: &CompactLoc,
+        intervals: bool,
+        unresolved: bool,
+    ) -> bool {
+        self.feat_ci_collects_impl::<false>(query, feat, intervals, unresolved)
+    }
+
+    fn feat_ci_collects_impl<const IGNORE_STRAND: bool>(
         &self,
         query: &[(IdRef, HandleRange)],
         feat: &CompactLoc,
@@ -3937,7 +4073,7 @@ impl TseFeatureIndex {
                         let meets = hr.ranges.iter().any(|&(r, _)| ranges_meet(r, key));
                         meets
                             && if !intervals {
-                                hr.strands_flag() & fhr.strands_flag() != 0
+                                IGNORE_STRAND || hr.strands_flag() & fhr.strands_flag() != 0
                             } else if fhr.has_gaps() {
                                 hr.intersecting_with(fhr)
                             } else {
@@ -3968,7 +4104,17 @@ impl TseFeatureIndex {
     ///
     /// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:979-998,1001-1062,1085-1097
     /// NCBI reference (598d8ae6): c++/include/util/range.hpp:140-156,255-300
+    #[inline(always)]
     fn overlap_query(&self, loc: &CompactLoc) -> Result<OverlapQuery, Thrown> {
+        self.overlap_query_impl::<false>(loc)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:979-1097
+    #[inline(always)]
+    fn overlap_query_impl<const IGNORE_STRAND: bool>(
+        &self,
+        loc: &CompactLoc,
+    ) -> Result<OverlapQuery, Thrown> {
         if matches!(loc.query[0], QueryReads::Equiv) {
             return Err(Thrown::Unmodeled(QUERY_TOP_LEVEL));
         }
@@ -3999,12 +4145,13 @@ impl TseFeatureIndex {
                 };
                 let first = (0, crange_pos(stop.wrapping_add(1)));
                 let second = (crange_pos(start), len);
+                let eff_strand = if IGNORE_STRAND { 0 } else { strand };
                 if is_reverse_strand(strand) {
-                    hr.add(second, strand, true, false);
-                    hr.add(first, strand, true, false);
+                    hr.add(second, eff_strand, true, false);
+                    hr.add(first, eff_strand, true, false);
                 } else {
-                    hr.add(first, strand, true, false);
-                    hr.add(second, strand, true, false);
+                    hr.add(first, eff_strand, true, false);
+                    hr.add(second, eff_strand, true, false);
                 }
             }
             QueryReads::At { .. } if bio.is_none() => {
@@ -4018,7 +4165,12 @@ impl TseFeatureIndex {
                 stop,
                 strand,
             } => {
-                let range = (crange_pos(start), crange_pos(stop.wrapping_add(1)));
+                let (s, e) = if IGNORE_STRAND && start > stop {
+                    (stop, start)
+                } else {
+                    (start, stop)
+                };
+                let range = (crange_pos(s), crange_pos(e.wrapping_add(1)));
                 let has_ref = bio.is_some_and(|b| {
                     self.map_pieces
                         .get(&b)
@@ -4027,10 +4179,16 @@ impl TseFeatureIndex {
                 if range.0 >= range.1 && has_ref {
                     return Err(Thrown::Unmodeled(QUERY_EMPTY_WALK));
                 }
-                hr.add(range, strand, true, false);
+                let eff_strand = if IGNORE_STRAND { 0 } else { strand };
+                hr.add(range, eff_strand, true, false);
             }
             QueryReads::Other | QueryReads::Equiv => {
-                hr.add(RANGE_WHOLE, self.loc_strand(loc), true, false)
+                let eff_strand = if IGNORE_STRAND {
+                    0
+                } else {
+                    self.loc_strand(loc)
+                };
+                hr.add(RANGE_WHOLE, eff_strand, true, false)
             }
         }
         Ok(OverlapQuery {
@@ -4812,8 +4970,34 @@ impl TseFeatureIndex {
         cds: &CdsFeature,
         query: &OverlapQuery,
     ) -> Result<Option<&GeneFeature>, Thrown> {
-        let cds_ranges = self.loc_ranges_by_rev(&cds.loc, false);
-        let circ = self.circular_query(&cds.loc);
+        Ok(self
+            .best_contained_gene_idx::<false>(&cds.loc, cds as *const CdsFeature as usize, query)?
+            .map(|gi| &self.genes[gi]))
+    }
+
+    /// Unified `sequence::GetBestOverlappingFeat` (`eSubtype_gene`, `eOverlap_Contained`) for both
+    /// `x_GetSegSeqInfoViaCDS` (`IGNORE_STRAND = false`) and `CAutoDef`'s `GetOverlappingGene`.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:896-943,950-1205
+    /// NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:1054-1183,1375-1386,2737-2740
+    fn best_contained_gene_idx<const IGNORE_STRAND: bool>(
+        &self,
+        loc: &CompactLoc,
+        feat_addr: usize,
+        query: &OverlapQuery,
+    ) -> Result<Option<usize>, Thrown> {
+        let cds_ranges = self.loc_ranges_by_rev(loc, false);
+        let circ = if IGNORE_STRAND {
+            false
+        } else {
+            self.circular_query(loc)
+        };
+        let q_plus = if IGNORE_STRAND {
+            Some(loc_with_strand_plus(loc))
+        } else {
+            None
+        };
+        let q_ref = q_plus.as_ref().unwrap_or(loc);
         // The best of the candidates of the iterator's search on `bio` (none: only the
         // unresolved Seq-ids of `query`).
         let pick = |bio: Option<usize>| -> Result<Option<usize>, Thrown> {
@@ -4825,14 +5009,25 @@ impl TseFeatureIndex {
                 self.genes.iter().map(|g| &g.loc),
             );
             // `CFeat_CI` orders the candidates by their index keys.
-            let cds_odd = bio.and_then(|bi| self.query_odd_on(query, &cds.loc, bi));
+            let cds_odd = bio.and_then(|bi| self.query_odd_on(query, loc, bi));
             let mut cands: Vec<(u64, (u64, u64), usize, Option<&'static str>)> = Vec::new();
             for gi in found {
                 let g = &self.genes[gi];
-                if !self.feat_ci_collects(&query.handles, &g.loc, false, query.unresolved) {
+                if !self.feat_ci_collects_impl::<IGNORE_STRAND>(
+                    &query.handles,
+                    &g.loc,
+                    false,
+                    query.unresolved,
+                ) {
                     continue;
                 }
-                let Some(diff) = self.test_for_overlap_contained(&g.loc, &cds.loc, circ) else {
+                let diff = if IGNORE_STRAND {
+                    let g_plus = loc_with_strand_plus(&g.loc);
+                    self.test_for_overlap_contained(&g_plus, q_ref, false)
+                } else {
+                    self.test_for_overlap_contained(&g.loc, loc, circ)
+                };
+                let Some(diff) = diff else {
                     continue;
                 };
                 let key = bio
@@ -4858,8 +5053,14 @@ impl TseFeatureIndex {
                 .collect();
             let (code, odd) = label_sort_odd(&cands, &intervals, &labels);
             let gis: Vec<usize> = cands.iter().map(|c| c.2).collect();
-            let key = OrderLookup::ContainedGene
-                .of_feature(cds, &[&[bio.unwrap_or(usize::MAX)][..], &gis[..]].concat());
+            let key = OrderLookup::ContainedGene.of(
+                feat_addr,
+                &[
+                    &[bio.unwrap_or(usize::MAX), usize::from(IGNORE_STRAND)][..],
+                    &gis[..],
+                ]
+                .concat(),
+            );
             Ok(self.odd_order_pick(key, code, &odd, |order| {
                 order
                     .iter()
@@ -4875,15 +5076,102 @@ impl TseFeatureIndex {
                     .map(|&i| cands[i].2)
             }))
         };
-        let first_bio =
-            OrderLookup::FirstBio.of_feature(cds, &[OrderLookup::ContainedGene as usize]);
-        let best = if self.range_bios(&cds_ranges).is_empty() {
-            pick(None)?
+        let first_bio = OrderLookup::FirstBio.of(
+            feat_addr,
+            &[
+                OrderLookup::ContainedGene as usize,
+                usize::from(IGNORE_STRAND),
+            ],
+        );
+        if self.range_bios(&cds_ranges).is_empty() {
+            pick(None)
         } else {
-            self.pick_on_each_first_bio(first_bio, &cds_ranges, |bi| pick(Some(bi)))?
-        };
-        Ok(best.map(|gi| &self.genes[gi]))
+            self.pick_on_each_first_bio(first_bio, &cds_ranges, |bi| pick(Some(bi)))
+        }
     }
+
+    /// `sequence::GetBioseqFromSeqLoc` for `GetGeneForFeature`: first Bioseq resolved by `loc`.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:1532
+    pub(super) fn bioseq_from_seqloc(&self, loc: &CompactLoc) -> Option<usize> {
+        loc.first_id.and_then(|r| self.bio_of(r)).or_else(|| {
+            loc.pieces
+                .iter()
+                .find_map(|p| p.id.and_then(|r| self.bio_of(r)))
+        })
+    }
+
+    /// `sequence::GetOverlappingGene` with `eTransSplicing` for `CAutoDef`, propagating
+    /// `CSeq_loc::GetStrand()` and `GetOverlappingFeatures` exceptions (`Thrown`).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:1366-1412
+    #[cold]
+    #[inline(never)]
+    pub(super) fn get_overlapping_gene_for_autodef(
+        &self,
+        loc: &CompactLoc,
+        loc_strand: Result<i32, LocThrow>,
+        is_trans_spliced: bool,
+    ) -> Result<Option<usize>, Thrown> {
+        let feat_addr = loc as *const CompactLoc as usize;
+        let try_yes = || -> Result<Option<usize>, Thrown> {
+            let query = self.overlap_query_impl::<true>(loc)?;
+            let Some(gi) = self.best_contained_gene_idx::<true>(loc, feat_addr, &query)? else {
+                return Ok(None);
+            };
+            Ok((self.genes[gi].loc.pieces.len() >= 2).then_some(gi))
+        };
+        let try_no = || -> Result<Option<usize>, Thrown> {
+            let query = self.overlap_query_impl::<false>(loc)?;
+            let Some(gi) = self.best_contained_gene_idx::<false>(loc, feat_addr, &query)? else {
+                return Ok(None);
+            };
+            Ok((self.genes[gi].loc.pieces.len() < 2).then_some(gi))
+        };
+        if is_trans_spliced {
+            return try_yes();
+        }
+        let strand = loc_strand.map_err(Thrown::Loc)?;
+        if strand == 3 || strand == 255 {
+            return try_yes();
+        }
+        match try_yes()? {
+            Some(gi) => Ok(Some(gi)),
+            None => try_no(),
+        }
+    }
+
+    /// Whether gene `gi` has any location piece resolving to `bio_idx` (`GetLocalGeneByLocus`).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:1471-1505
+    pub(super) fn gene_is_on_bioseq(&self, gi: usize, bio_idx: usize) -> bool {
+        let loc = &self.genes[gi].loc;
+        if let Some(r) = loc.first_id.filter(|_| loc.exact) {
+            return self.bio_of(r) == Some(bio_idx);
+        }
+        loc.pieces
+            .iter()
+            .any(|p| p.id.and_then(|r| self.bio_of(r)) == Some(bio_idx))
+    }
+}
+
+/// `CSeq_loc::SetStrand` to `eNa_strand_plus` on a `CompactLoc` (`GetOverlappingFeatures` under
+/// `fBestFeat_IgnoreStrand`).
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:1104-1118
+fn loc_with_strand_plus(loc: &CompactLoc) -> CompactLoc {
+    let mut out = loc.clone();
+    out.strand = if out.pieces.iter().all(|p| p.is_whole) {
+        0
+    } else {
+        1
+    };
+    for p in &mut out.pieces {
+        if !p.is_whole {
+            p.strand = 1;
+        }
+    }
+    out
 }
 
 /// The code and the candidates of `best_contained_gene` (diff, range, gene, what LOSAT does not
@@ -4964,14 +5252,14 @@ impl OrderLookup {
 /// `IsReverse` for `ENa_strand`: true for `minus` (2) and `both-rev` (4).
 ///
 /// NCBI reference (598d8ae6): c++/include/objects/seqloc/Na_strand.hpp:75-79
-fn is_reverse_strand(s: i32) -> bool {
+pub(super) fn is_reverse_strand(s: i32) -> bool {
     matches!(s, 2 | 4)
 }
 
 /// `Reverse` for `ENa_strand` used by `SeqLocRevCmpl`.
 ///
 /// NCBI reference (598d8ae6): c++/include/objects/seqloc/Na_strand.hpp:90-105
-fn reverse_strand(s: i32) -> i32 {
+pub(super) fn reverse_strand(s: i32) -> i32 {
     match s {
         0 | 1 => 2,
         2 => 1,
@@ -5712,7 +6000,7 @@ impl OwnStrand {
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/util/seq_loc_util.cpp:300-513
 /// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:3541-3630
-fn extract_loc(root: &Value, interner: &mut SeqIdInterner) -> CompactLoc {
+pub(super) fn extract_loc(root: &Value, interner: &mut SeqIdInterner) -> CompactLoc {
     let mut out = CompactLoc::default();
     (out.length_unknown, out.revcomp_unsupported) = loc_throws(root);
     out.query = [query_reads(root, false), query_reads(root, true)];
@@ -5908,7 +6196,7 @@ fn bond_strand(mut a: i32, mut b: i32) -> i32 {
 /// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc_mix.cpp:219-255
 /// NCBI reference (598d8ae6): c++/src/objects/seqloc/Packed_seqint.cpp:188-210
 /// NCBI reference (598d8ae6): c++/include/objects/seqloc/Na_strand.hpp:90-104
-fn seq_loc_strand(loc: &Value, rev: bool) -> Result<i32, LocThrow> {
+pub(super) fn seq_loc_strand(loc: &Value, rev: bool) -> Result<i32, LocThrow> {
     let leaf = |s: Option<i32>| {
         let s = s.unwrap_or(0);
         if rev {
@@ -6124,7 +6412,7 @@ fn loc_has_id(loc: &Value) -> bool {
 /// Why NCBI's `CSeqMap` of a Bioseq cannot be built (`map_throw`): the map is built at its first
 /// use and kept only when built, so every use throws (`Thrown::SeqMap`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum MapThrow {
+pub(super) enum MapThrow {
     /// A `bond` location of the ext (`CSeqMap::x_Add`).
     Bond,
     /// A `feat` location of the ext (`CSeqMap::x_Add`).
@@ -6352,7 +6640,7 @@ fn for_each_loc_seq_id<'a>(
 /// Calls `f` with each point of the `points` of a `Packed-seqpnt`, in order, in whichever form
 /// the reader gave the SEQUENCE OF INTEGER (numbers in a list of their own, or `Int` values), and
 /// returns how many there are.
-fn for_each_packed_point(points: &Value, mut f: impl FnMut(i64)) -> usize {
+pub(super) fn for_each_packed_point(points: &Value, mut f: impl FnMut(i64)) -> usize {
     let mut count = 0;
     let mut each = |n: i64| {
         count += 1;
@@ -6822,6 +7110,13 @@ fn extract_map_r_enzyme(inst: &Value) -> Option<&[u8]> {
     enzyme
 }
 
+/// Borrowed Bioseq context only constructed when `AutodefOptions` is active for the Bioseq.
+struct AutoDefViewCtx<'a> {
+    bio_descr: &'a [Value],
+    ancestors: &'a [&'a [Value]],
+    ids: &'a [ParsedSeqId],
+}
+
 /// Feature query adapter bridging `TseFeatureIndex` to `report::defline::flags::DeflineFeatures`.
 struct BioseqFeatureView<'a> {
     index: &'a TseFeatureIndex,
@@ -6839,6 +7134,7 @@ struct BioseqFeatureView<'a> {
     /// The Bioseqs of unset `inst` length whose map this pass built (`seq_map`), each with
     /// whether a walk resolved the map's length (`Progress::maps`).
     map_uses: RefCell<Vec<(u32, bool)>>,
+    autodef_ctx: Option<&'a AutoDefViewCtx<'a>>,
 }
 
 /// Where a walk of the sequence maps starts (`BioseqFeatureView::walk`): a Bioseq, over its
@@ -8132,6 +8428,44 @@ impl DeflineFeatures for BioseqFeatureView<'_> {
         self.gap_walk()
     }
 
+    #[cold]
+    #[inline(never)]
+    fn autodef_title(&self) -> Option<Vec<u8>> {
+        // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3974-3991
+        if self.thrown.borrow().is_some() {
+            return None;
+        }
+        let ctx = self.autodef_ctx?;
+        let ad = self.index.autodef.as_deref()?;
+        let opt_val = find_autodef_options_user(ctx.bio_descr, ctx.ancestors)?;
+        let input = build_autodef_bioseq_input(
+            self.index,
+            ad,
+            self.bio_idx,
+            ctx.bio_descr,
+            ctx.ancestors,
+            ctx.ids,
+            opt_val,
+        );
+        let resolve_gene = |feat: &crate::report::defline::autodef::AutoDefFeature| {
+            match resolve_gene_for_feature(self.index, ad, feat.raw_feat_idx) {
+                Ok(g) => Ok(g),
+                Err(t) => {
+                    self.throw(t);
+                    Err(AutoDefError::Aborted)
+                }
+            }
+        };
+        match generate_autodef_title_with(&input, &resolve_gene) {
+            Ok(title) => Some(title),
+            Err(AutoDefError::Aborted) => None,
+            Err(err) => {
+                self.throw(Thrown::AutoDef(err));
+                None
+            }
+        }
+    }
+
     fn has_biosrc_clone_feature(&self) -> bool {
         // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:1407-1433
         if self.walk(&self.whole_self(), true).is_none() {
@@ -8458,7 +8792,7 @@ type MadeTitle = (
 /// What ends a title (`BioseqFeatureView::thrown`): an exception NCBI throws, or a read LOSAT
 /// does not model (a refusal, with what it is).
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum Thrown {
+pub(super) enum Thrown {
     /// `CSeqMapException` `eFail` for a Seq-id the scope does not find, with its message.
     Unknown(Vec<u8>),
     /// `CSeqMapException` `eSelfReference` of a map iterator.
@@ -8478,6 +8812,8 @@ enum Thrown {
     NullScope(Vec<u8>),
     /// The throw of a read of the location `GetOverlappingFeatures` searches (`LocThrow`).
     Loc(LocThrow),
+    /// An exception thrown by `CAutoDef` while parsing options or building clauses.
+    AutoDef(AutoDefError),
     Unmodeled(&'static str),
 }
 
@@ -8672,6 +9008,46 @@ impl Thrown {
             Thrown::Loc(LocThrow::Unmodeled) => {
                 return Thrown::Unmodeled(QUERY_THROWS).into_error();
             }
+            // NCBI reference (598d8ae6): c++/src/serial/exception.cpp:122-150
+            Thrown::AutoDef(AutoDefError::ObjectIdNotStr) => (
+                ThrowSite {
+                    file: "src/objects/general/Object_id_.cpp",
+                    line: 96,
+                    kind: "CInvalidChoiceSelection::eFail",
+                    function: None,
+                },
+                b"CObject_id::GetStr(): Invalid choice selection: NCBI-General::Object-id.id"
+                    .to_vec(),
+            ),
+            // NCBI reference (598d8ae6): c++/src/serial/exception.cpp:122-150
+            Thrown::AutoDef(AutoDefError::ObjectIdUnset) => (
+                ThrowSite {
+                    file: "src/objects/general/Object_id_.cpp",
+                    line: 96,
+                    kind: "CInvalidChoiceSelection::eFail",
+                    function: None,
+                },
+                b"CObject_id::GetStr(): Invalid choice selection: NCBI-General::Object-id.not set"
+                    .to_vec(),
+            ),
+            // Observed from NCBI BLAST+ 2.17.0 binaries for `basic_string::substr`'s
+            // `std::out_of_range` at `PluralizeInterval`; not taken from a library's source.
+            // NCBI reference (598d8ae6): c++/src/objmgr/util/autodef_feature_clause_base.cpp:665-665
+            Thrown::AutoDef(AutoDefError::OutOfRange { pos, size }) => {
+                return WriteDbError::Std(format!(
+                    "basic_string::substr: __pos (which is {pos}) > this->size() (which is {size})"
+                ));
+            }
+            // NCBI reference (598d8ae6): c++/src/serial/serialobject.cpp:277-297
+            Thrown::AutoDef(AutoDefError::TaxnameUnset) => (
+                UNASSIGNED_MEMBER,
+                b"COrg_ref::GetTaxname(): Attempt to get unassigned member \
+                  NCBI-Organism::Org-ref.taxname"
+                    .to_vec(),
+            ),
+            Thrown::AutoDef(AutoDefError::Aborted) => {
+                unreachable!("AutoDefError::Aborted is intercepted before wrapping in Thrown")
+            }
             Thrown::Unmodeled(what) => {
                 return WriteDbError::Unsupported(format!(
                     "a title whose feature lookup {what} (a case LOSAT does not model) is not \
@@ -8716,7 +9092,8 @@ pub(crate) fn title_pick_refusal(order: Option<&'static str>) -> WriteDbError {
 }
 
 /// Runs full `CDeflineGenerator::GenerateDefline` over a typed ASN.1 Bioseq, its ancestor
-/// descriptors, and the TSE feature index, refusing only `AutoDef` (`D3c-6`).
+/// descriptors, and the TSE feature index, including `CAutoDef` titles when `AutodefOptions` is
+/// present.
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:612-1434,3928-4107
 pub(crate) fn generate_asn_bioseq_title(
@@ -8747,24 +9124,6 @@ pub(crate) fn generate_asn_bioseq_title(
         post_seq_id_warning(w, &mut |msg: &[u8]| posts.push(msg.to_vec()));
     });
 
-    // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:876-877
-    // After the Seq-ids, `x_SetFlags` reads every descriptor of the Bioseq and of its sets
-    // through its reference (its loop needs the comments, so it ends at the last): one stated as
-    // NULL ends the run there (`null_pointer`; probe D3c-6a y13, y14).
-    if std::iter::once(bio_descr)
-        .chain(ancestors.iter().copied())
-        .flatten()
-        .any(|desc| matches!(desc, Value::Null))
-    {
-        let muted = crate::ncbi_exception::main_diag_failbit();
-        if muted {
-            for post in &posts {
-                warn(post);
-            }
-        }
-        return Err(super::asn_source::null_pointer(muted));
-    }
-
     let mut inp = DeflineInput {
         is_na,
         is_aa,
@@ -8794,7 +9153,24 @@ pub(crate) fn generate_asn_bioseq_title(
         ..DeflineInput::default()
     };
 
-    let has_autodef = scan_descriptors_into(bio_descr, ancestors, &mut inp);
+    // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:876-877
+    // After the Seq-ids, `x_SetFlags` reads every descriptor of the Bioseq and of its sets
+    // through its reference (its loop needs the comments, so it ends at the last): one stated as
+    // NULL ends the run there (`null_pointer`; probe D3c-6a y13, y14).
+    let may_have_autodef = index.is_none_or(TseFeatureIndex::has_autodef);
+    inp.has_autodef = match scan_descriptors_into(bio_descr, ancestors, may_have_autodef, &mut inp)
+    {
+        Ok(has_autodef) => has_autodef,
+        Err(()) => {
+            let muted = crate::ncbi_exception::main_diag_failbit();
+            if muted {
+                for post in &posts {
+                    warn(post);
+                }
+            }
+            return Err(super::asn_source::null_pointer(muted));
+        }
+    };
 
     if is_map {
         if let Some(enz) = extract_map_r_enzyme(inst) {
@@ -8807,21 +9183,15 @@ pub(crate) fn generate_asn_bioseq_title(
         inp.delta_gap_count = count_seq_map_gaps(inst, repr, length);
     }
 
-    // D3c-6 boundary: refuse only when NCBI's `GenerateDefline` enters `CAutoDef`: with no
-    // title (or none kept for unfinished HTGS); trimming the trailing punctuation never empties
-    // a title, as it keeps a title made only of it.
-    // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3952-3991
-    let main_title_empty = inp.reconstruct || inp.main_title.is_empty();
-    if main_title_empty && inp.is_na && has_autodef && !inp.is_tls && !inp.is_nz {
-        return Err(WriteDbError::Unsupported(
-            "AutoDef title generation is not supported by LOSAT's makeblastdb".to_string(),
-        ));
-    }
-
     let ((defline, title_posts, thrown, _), others, pick_order) = if let Some(index) = index {
         index.begin_title(bio_idx);
         // The maps of Bioseqs of unset length that each pass built (`Progress::maps`).
         let pass_maps: RefCell<Vec<Vec<(u32, bool)>>> = RefCell::new(Vec::new());
+        let autodef_ctx = inp.has_autodef.then_some(AutoDefViewCtx {
+            bio_descr,
+            ancestors,
+            ids,
+        });
         let make = || {
             let view = BioseqFeatureView {
                 index,
@@ -8831,6 +9201,7 @@ pub(crate) fn generate_asn_bioseq_title(
                 unmodeled: Cell::new(false),
                 walks: RefCell::new(Vec::new()),
                 map_uses: RefCell::new(Vec::new()),
+                autodef_ctx: autodef_ctx.as_ref(),
             };
             view.resolve_references();
             let defline = generate_defline_core(&inp, Some(&view))
@@ -8928,15 +9299,16 @@ pub(crate) fn generate_asn_bioseq_title(
     }
 }
 
-/// Populates `inp` from Bioseq and ancestor descriptors in `CSeqdesc_CI` order, returning whether
-/// any `AutodefOptions` user object (case-insensitive) is present.
+/// Populates `inp` from Bioseq and ancestor descriptors in `CSeqdesc_CI` order, returning
+/// `Err(())` if any descriptor is `Value::Null`, otherwise `Ok(has_autodef)`.
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:840-1150,1264-1406
 fn scan_descriptors_into<'a>(
     bio_descr: &'a [Value],
     ancestors: &[&'a [Value]],
+    may_have_autodef: bool,
     inp: &mut DeflineInput<'a>,
-) -> bool {
+) -> Result<bool, ()> {
     const F_MOLINFO: u8 = 1 << 0;
     const F_USER: u8 = 1 << 1;
     const F_SOURCE: u8 = 1 << 2;
@@ -8959,7 +9331,12 @@ fn scan_descriptors_into<'a>(
         .enumerate()
     {
         let on_bioseq = level_idx == 0;
-        for (choice, inner) in level.iter().filter_map(as_choice) {
+        for desc in level {
+            let (choice, inner) = match desc {
+                Value::Choice(c, inner) => (usize::from(*c), inner.as_ref()),
+                Value::Null => return Err(()),
+                _ => continue,
+            };
             if choice == member::seqdesc::MOLINFO.index() {
                 if needed & F_MOLINFO == 0 {
                     continue;
@@ -8982,15 +9359,21 @@ fn scan_descriptors_into<'a>(
                 }
                 needed &= !F_MOLINFO;
             } else if choice == member::seqdesc::USER.index() {
+                if !may_have_autodef && needed & F_USER == 0 {
+                    continue;
+                }
                 if let Some(ty) = inner
                     .member(member::user_object::TYPE.index())
                     .and_then(obj_id_str)
                 {
-                    if ty.eq_ignore_ascii_case(b"AutodefOptions") {
+                    if may_have_autodef
+                        && ty.len() == 14
+                        && ty.eq_ignore_ascii_case(b"AutodefOptions")
+                    {
                         has_autodef = true;
                     }
                     if needed & F_USER != 0 {
-                        if ty.eq_ignore_ascii_case(b"Unverified") {
+                        if ty.len() == 10 && ty.eq_ignore_ascii_case(b"Unverified") {
                             inp.is_unverified = true;
                             needed &= !F_USER;
                             let (mut feat, mut mis, mut cont, mut org) =
@@ -9025,7 +9408,7 @@ fn scan_descriptors_into<'a>(
                             }
                             inp.unverified_prefix =
                                 unverified_prefix_from_types(feat, mis, cont, org);
-                        } else if ty.eq_ignore_ascii_case(b"Unreviewed") {
+                        } else if ty.len() == 10 && ty.eq_ignore_ascii_case(b"Unreviewed") {
                             inp.is_unreviewed = true;
                             let mut unannot = false;
                             if let Some(fields) = inner
@@ -9053,7 +9436,7 @@ fn scan_descriptors_into<'a>(
                                 }
                             }
                             inp.unreviewed_prefix = unreviewed_prefix_from_unannotated(unannot);
-                        } else if ty == b"AutodefOptions" {
+                        } else if may_have_autodef && ty == b"AutodefOptions" {
                             if let Some(fields) = inner
                                 .member(member::user_object::DATA.index())
                                 .and_then(as_list)
@@ -9152,7 +9535,7 @@ fn scan_descriptors_into<'a>(
         );
     }
 
-    has_autodef
+    Ok(has_autodef)
 }
 
 fn populate_primary_biosource<'a>(bsrc: &'a Value, inp: &mut DeflineInput<'a>) {

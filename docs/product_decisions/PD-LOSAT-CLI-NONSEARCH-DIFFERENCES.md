@@ -1,7 +1,7 @@
 # Product Decision: CLI behaviour outside the search results
 
 - Decision ID: `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES`
-- Version: 1.46 (pending: the Owner's review of exception 14 and of exception 12's prefixes, line NW2's pull request)
+- Version: 1.47 (pending: the Owner's review of exception 14 and of exception 12's prefixes, line NW2's pull request)
 - Date: 2026-10-02 (1.0); 1.1 the same day (exception 5, Session S07+++b); 1.2 the same day
   (the timing of a closed pipe, exceptions 3 and 5, Session S07+++b); 1.3 2026-10-03
   (exception 6, a standard output closed at the start, Session S08b); 1.4 2026-10-05 (NCBI
@@ -129,12 +129,21 @@
   ended at; the timing of version 1.2 restated; line RG item T8e; Owner-delegated, the same
   standing instruction; blast_formatter's cost above dev accepted by the Owner, 2026-12-01 16:36
   JST, verbatim 「推奨通り」 to line RG's question Q-T8e-P4b, option A (task-clock +1.41 % with
-  outfmt 8 and +2.19 % with outfmt 11); numbered after line RG-F3 item TAG-A's 1.44, first 1.40)
+  outfmt 8 and +2.19 % with outfmt 11); numbered after line RG-F3 item TAG-A's 1.44, first 1.40);
   1.46 2026-12-04 (exception 12: the messages that start with an NCBI C++ method's name
   (`CSeq_align::GetSeqRange(): Row is empty`) and the getters of NCBI's serial objects
   (`CSeq_id::GetGeneral(): Invalid choice selection: ...`) read in LOSAT's words, in the same
   table, and the test of the table also reads the standard streams that test manifests hold as
-  hex or as text; the Owner's answer Q-O3F-TAG = C of 2026-11-30; line RG-F3 item TAG-B)
+  hex or as text; the Owner's answer Q-O3F-TAG = C of 2026-11-30; line RG-F3 item TAG-B);
+  1.47 2026-12-04 (exceptions 9 and 10: a failed write that is no closed pipe, of a tool's output, of
+  a file that it writes by its name or of its `-logfile`, ends a run that NCBI's tool ends with exit
+  status 0 with `BLAST failed to write output`, exit status 6; the Owner's decision RGCUT-1 of
+  2026-12-04 13:2x JST, verbatim 「すべて推奨通り」 (question Q-RGCUT, option A: a failed run ends with
+  an exit status other than 0, the failure's form is not matched to NCBI's); line RG-T item W2a;
+  and a closed pipe of their outputs or messages, which ended them with exit status 0, ends so too
+  (exception 10 lists the paths not yet so; the Owner's answer of 2026-12-04 16:38 JST, verbatim
+  「Q-RGT-PIPE=A」, which replaces the exit status 0 of the Owner's choice Q-KD-1=A of 2026-11-24);
+  numbered after line RG-F3 item TAG-B's 1.46)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++ (E2g), on the items
   that the BLASTN inventory (`docs/evidence/losat_web_e2g/INVENTORY.tsv`, moved to a release
   asset on 2026-10-23: [ARCHIVED.md](../evidence/losat_web_e2g/ARCHIVED.md); actions `S08` and
@@ -389,6 +398,8 @@ BLAST+.
    with its own exit status (0 for a run that reads its input to the end), as NCBI's; a full
    standard error drops its texts, as NCBI's `cerr` does (NCBI rpsbproc 0.5.1, both builds, 82 runs
    on ws, 2026-11-27, the same bytes and exit status in each). A closed pipe is exception 10.
+   Version 1.47: such a run that NCBI's rpsbproc ends with exit status 0 ends with `BLAST failed to
+   write output` on standard error and exit status 6 (exception 10, version 1.47).
 10. **Closed pipe in blastdbcmd's, dustmasker's, segmasker's, windowmasker's and convert2blastmask's output,
    in makeblastdb's log, in makembindex's `-show_filters`, `-stat` and index outputs that are named pipes, in makeprofiledb's log and
    standard output, in rpsbproc's report and standard error, in the messages of those tools and of blastdb_aliastool
@@ -406,8 +417,21 @@ BLAST+.
    dustmasker 1.0.0, segmasker 1.0.0, windowmasker 1.0.0 or convert2blastmask 2.17.0 to a pipe whose
    reader has closed ends the program by SIGPIPE outside Windows (exit status 141 from the
    shell, no message; exception 5). LOSAT's runtime ignores SIGPIPE (exception 5), so LOSAT
-   sees the failed write and ends the program at once, with exit status 0 and no message, in
-   every mode and format: nothing more is read, written or reported, as in NCBI's ended process.
+   sees the failed write and ends the program at once, in every mode and format: nothing more is
+   read, written or reported, as in NCBI's ended process. Since version 1.47 the run then ends as
+   the search programs end at a closed pipe, with `BLAST failed to write output` on standard error
+   (none where the standard error is the closed pipe) and exit status 6, whatever the program
+   would have ended with after that write (an error in the arguments keeps exit status 1); before,
+   it ended with exit status 0 and no message. The Owner, 2026-12-04 16:38 JST, answered line
+   RG-T's question Q-RGT-PIPE with 「Q-RGT-PIPE=A」, choosing the option 「道具も 0 以外で終える（検索と同じ
+   exit 6「BLAST failed to write output」）。例外 10 の終了コードの文を書き換える。」 (the tools also end with an
+   exit status other than 0, exit status 6 and `BLAST failed to write output` as the searches;
+   rewrite the exit-status sentence of exception 10). Not yet so: blastdbcmd's `-metadata`,
+   makeblastdb's log, makembindex's `-show_filters`, `-stat` and index outputs, makeprofiledb's own
+   log and standard output, rpsbproc's report and standard error, and the version and help texts
+   still end with exit status 0 and no message, as told below (line RG-T items W2b, W2e, W2f); their
+   messages to a `-logfile` or a standard error that is the closed pipe end with exit status 6
+   (makembindex's and makeprofiledb's too), except makeblastdb's and rpsbproc's.
    Since version 1.36 (line RG item T8a) the output goes through NCBI's stream (its buffer, its
    insertions and flushes), so LOSAT meets the closed pipe at NCBI's write that meets it: at the
    flush of a `-out` file's buffer when it fills or is flushed, or, as NCBI's `cerr` is tied to
@@ -440,6 +464,18 @@ BLAST+.
    aborts (exit status 134): LOSAT refuses it, also where the input then fails. The Owner,
    2026-11-30 20:05 JST, answered line WW's report of 20:03 JST, which offered this text as the
    recommended wording of exception 10 for version 1.40, with 「推奨通り」 (as recommended).
+   Since version 1.47 (the Owner's decision RGCUT-1 of 2026-12-04, Q-RGCUT=A: a failed run ends
+   with an exit status other than 0) a run that NCBI's tool ends with exit status 0 after such a
+   failed write (the later writes dropped, or a `maskinfo_*` object's `Close` that posts its
+   failed flush) ends, after the same bytes and texts, with `BLAST failed to write output` on
+   standard error (also where `-logfile` takes the run's messages) and exit status 6, in each of
+   these tools and in rpsbproc (exception 9); so does a failed write of a file that
+   blastdb_aliastool writes by its name (`-seqid_file_out`, `-gi_file_out`, its alias files and
+   those of makeprofiledb) or of the run's posts to the file of `-logfile`. A run that ends with
+   another exit status keeps it, and a closed pipe ends as above (exit status 6). Not yet so:
+   makeblastdb's log (`-logfile`, standard output), makembindex's outputs, blastdbcheck's log,
+   makeprofiledb's own log and standard output, and blastdbcmd's `-metadata` (below), which end as
+   NCBI's (line RG-T items W2b, W2e).
    blastdbcmd's `-metadata` is not refused since version 1.28: its serial stream, its buffer
    and the stream under it (the `-out` file's `ofstream`, or `cout`) are NCBI's, so a failed write gives
    NCBI's lines, file bytes and exit status (6 when the flush of the part of the document that the buffers

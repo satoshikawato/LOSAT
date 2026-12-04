@@ -540,10 +540,50 @@ pub(crate) enum ToolLog {
 /// The tools' output streams that the run opened (`keep_stream`: NCBI's `-out` and `cout`,
 /// `ncbi_app::files::tool_stream`) are ended after the run and its texts (`finish_streams`), as
 /// NCBI's arguments close their streams after `Run`.
+/// The tools' output streams of a run (`OpenFiles::keep_stream`) and how its other outputs ended
+/// (`EndNotes`), in one allocation of the run.
+#[derive(Default)]
+struct RunStreams {
+    list: Mutex<Vec<crate::report::ostream::ReportStream>>,
+    /// `NOTED_FAILED` where a write of an output of the run that is none of `list` failed other
+    /// than at a closed pipe (a file that a tool writes by its name, the caller's writer of a
+    /// library run's standard output), `NOTED_CLOSED` where a write of that caller's writer met a
+    /// pipe whose reader has closed it.
+    noted: std::sync::atomic::AtomicU8,
+}
+
+/// `RunStreams::noted`: a failed write.
+const NOTED_FAILED: u8 = 1;
+/// `RunStreams::noted`: a closed pipe.
+const NOTED_CLOSED: u8 = 2;
+
+/// The handle by which an output of a run that is none of its streams notes how its writes ended
+/// (`OpenFiles::end_notes`: the caller's writer of a library run's standard output,
+/// `ncbi_app::files::CallerOutput`), which the run's end reads (`OpenFiles::finish_streams`).
+#[derive(Clone)]
+pub(crate) struct EndNotes(Arc<RunStreams>);
+
+impl EndNotes {
+    /// Notes a failed write other than at a closed pipe (`report::ostream::StreamEnd::Failed`).
+    pub(crate) fn note_failed_write(&self) {
+        self.0
+            .noted
+            .fetch_or(NOTED_FAILED, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Notes a write that met a pipe whose reader has closed it, which ends the run as a stream's
+    /// closed pipe ends it (`report::ostream::StreamEnd::Closed`).
+    pub(crate) fn note_closed_pipe(&self) {
+        self.0
+            .noted
+            .fetch_or(NOTED_CLOSED, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct OpenFiles {
     table: Option<Arc<FileTable>>,
-    streams: Arc<Mutex<Vec<crate::report::ostream::ReportStream>>>,
+    streams: Arc<RunStreams>,
     /// The run is the command line's process (`ncbi_app::run`, `of_command_line`): its output
     /// streams are NCBI's and tied to its standard error (`ncbi_app::files::tool_stream`).
     command_line: bool,
@@ -699,26 +739,70 @@ impl OpenFiles {
     /// (`finish_streams`).
     pub(crate) fn keep_stream(&self, stream: crate::report::ostream::ReportStream) {
         self.streams
+            .list
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push(stream);
     }
 
+    /// Notes a failed write of an output of the run that is not one of its streams (a file that a
+    /// tool writes by its name, the caller's writer of a library run's standard output), other
+    /// than at a closed pipe: the run's end reads it (`finish_streams`).
+    pub(crate) fn note_failed_write(&self) {
+        self.end_notes().note_failed_write();
+    }
+
+    /// The handle by which an output of the run that is none of its streams notes how its writes
+    /// ended (`EndNotes`), which the run's end reads (`finish_streams`).
+    pub(crate) fn end_notes(&self) -> EndNotes {
+        EndNotes(self.streams.clone())
+    }
+
+    /// `note_failed_write` where `result`, the outcome of making or writing such an output (a file
+    /// that NCBI's `ofstream` makes, whose failure it drops), is an error other than a closed pipe
+    /// (`report::ostream::ends_like_sigpipe`, exception 10); `result` is given back.
+    pub(crate) fn note_write<T>(&self, result: std::io::Result<T>) -> std::io::Result<T> {
+        if let Err(error) = &result {
+            if !crate::report::ostream::ends_like_sigpipe(error) {
+                self.note_failed_write();
+            }
+        }
+        result
+    }
+
     /// Ends the tools' output streams of the run, in the order it opened them
-    /// (`ReportStream::finish_tool`): whether a write met a closed pipe, which ended NCBI's
-    /// process (`report::ostream::ends_like_sigpipe`).
-    pub(crate) fn finish_streams(&self) -> bool {
+    /// (`ReportStream::finish_tool`): how the run's outputs ended (`StreamEnd`), a write that
+    /// met a closed pipe, which ended NCBI's process (`report::ostream::ends_like_sigpipe`), or
+    /// one that failed otherwise (`note_failed_write` too).
+    pub(crate) fn finish_streams(&self) -> crate::report::ostream::StreamEnd {
         let streams = std::mem::take(
             &mut *self
                 .streams
+                .list
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner),
         );
-        let mut closed = false;
+        let mut end = self.noted_end();
         for stream in streams {
-            closed |= stream.finish_tool().is_err() || stream.closed();
+            end = end.and(stream.finish_tool());
         }
-        closed
+        end
+    }
+
+    /// `Failed` where a failed write was noted (`EndNotes::note_failed_write`), then `Closed`
+    /// where a closed pipe was (`EndNotes::note_closed_pipe`).
+    fn noted_end(&self) -> crate::report::ostream::StreamEnd {
+        let noted = self
+            .streams
+            .noted
+            .load(std::sync::atomic::Ordering::Relaxed);
+        if noted & NOTED_FAILED != 0 {
+            crate::report::ostream::StreamEnd::Failed
+        } else if noted & NOTED_CLOSED != 0 {
+            crate::report::ostream::StreamEnd::Closed
+        } else {
+            crate::report::ostream::StreamEnd::Written
+        }
     }
 
     /// Ends the tools' output streams of a run that ended at a write that met a closed pipe
@@ -727,21 +811,27 @@ impl OpenFiles {
     /// NCBI's buffer holds (`ReportStream::end_at_closed_pipe`; an `-out` file of blastdbcmd keeps
     /// only the blocks its buffer wrote before a post to a closed `-logfile`, line RG item T8d); a
     /// library run is no process that the signal ends, and its streams end as `finish_streams`
-    /// ends them.
-    pub(crate) fn end_streams_at_closed_pipe(&self) {
+    /// ends them. `Closed`, or `Failed` where a write failed otherwise before (`StreamEnd::and`).
+    pub(crate) fn end_streams_at_closed_pipe(&self) -> crate::report::ostream::StreamEnd {
         if !self.command_line {
-            self.finish_streams();
-            return;
+            return self
+                .finish_streams()
+                .and(crate::report::ostream::StreamEnd::Closed);
         }
         let streams = std::mem::take(
             &mut *self
                 .streams
+                .list
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner),
         );
+        let mut end = self
+            .noted_end()
+            .and(crate::report::ostream::StreamEnd::Closed);
         for stream in streams {
-            stream.end_at_closed_pipe();
+            end = end.and(stream.end_at_closed_pipe());
         }
+        end
     }
 
     /// The target of the `-logfile` value `name` (`RunFiles::log_target`), whose file, for a

@@ -308,7 +308,7 @@ direct-io	LOSAT/src/utils/xreach.rs	file-create	1	1
 direct-io	LOSAT/src/web_api/v1_blastn.rs	stderr	1	1	
 direct-io	LOSAT/src/web_api/v1_blastp.rs	stderr	1	1	
 direct-io	LOSAT/src/web_api/v1_tblastx.rs	stderr	1	1	
-direct-io	LOSAT/src/writedb/alias_file.rs	file-create	5	5	
+direct-io	LOSAT/src/writedb/alias_file.rs	file-create	4	4	
 direct-io	LOSAT/src/writedb/build_db.rs	closed-pipe	1	1	
 direct-io	LOSAT/src/writedb/cout.rs	closed-pipe	1	1	
 direct-io	LOSAT/src/writedb/makeblastdb.rs	closed-pipe	6	6	

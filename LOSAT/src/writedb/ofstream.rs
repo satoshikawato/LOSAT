@@ -566,6 +566,20 @@ impl<F: RawFile> Stream<F> {
             self.setstate(IoState::FAIL);
         }
     }
+
+    /// The stream's destructor (`Drop for FileBuf`: what it holds written, the file closed),
+    /// with whether a write or the close of the file that it opened failed other than at a
+    /// closed pipe: NCBI's stream drops the failure, which LOSAT's tools report at the run's end
+    /// (`report::run_files::OpenFiles::note_failed_write`). A stream that opened no file is no
+    /// failed write here (its user reports a file that is not there), nor one after the run met a
+    /// closed pipe ([`ended_at_closed_pipe`]: the destructor writes nothing).
+    pub(crate) fn end_failed(mut self) -> bool {
+        if self.buf.file.is_none() || ended_at_closed_pipe() {
+            return false;
+        }
+        self.close();
+        self.fail() && !self.buf.closed_pipe
+    }
 }
 
 impl<F: RawFile> std::fmt::Debug for Stream<F> {

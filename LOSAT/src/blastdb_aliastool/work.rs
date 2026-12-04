@@ -183,7 +183,9 @@ fn convert_gi_file(args: &Args, stdin: &mut Cin<'_>, diag: &mut Diag) -> Result<
     };
     let (file, count) = convert_gi_list(input, &gi_file_out);
     diag.post(&format!("Converted {count} GIs into binary GI file"));
-    drop(file);
+    if file.end_failed() {
+        args.files().note_failed_write();
+    }
     // A post that met a closed pipe ended NCBI's process there (`Diag::closed`).
     if diag.closed() {
         return Ok(());
@@ -298,7 +300,9 @@ fn create_alias_file(
             gilist.as_slice(),
         ];
         diag.post_bytes(&line.concat());
-        drop(file);
+        if file.end_failed() {
+            args.files().note_failed_write();
+        }
         if diag.closed() {
             return Ok(());
         }
@@ -371,6 +375,7 @@ fn create_alias_from_mode(
                 filter,
                 &search_path(settings),
                 cerr,
+                args.files(),
             )?)
         }
         AliasMode::Volumes(num_volumes) => Some(alias_file::create_volumes_alias_file(
@@ -380,6 +385,7 @@ fn create_alias_from_mode(
             title,
             &search_path(settings),
             cerr,
+            args.files(),
         )?),
         AliasMode::OidMasks { db, mask } => {
             alias_file::create_oid_mask_db(
@@ -390,6 +396,7 @@ fn create_alias_from_mode(
                 title,
                 &search_path(settings),
                 cerr,
+                args.files(),
             )?;
             None
         }
@@ -657,15 +664,15 @@ fn add_vdbs(
         text.extend_from_slice(b"\" ");
     }
     text.push(b'\n');
-    let file = std::fs::OpenOptions::new()
+    let written = std::fs::OpenOptions::new()
         .write(true)
         .create(true)
         .append(append)
         .truncate(!append)
-        .open(path_of_bytes(filename));
-    if let Ok(mut file) = file {
-        let _ = file.write_all(&text);
-    }
+        .open(path_of_bytes(filename))
+        .and_then(|mut file| file.write_all(&text));
+    // NCBI's `ofstream` drops a failure; the run's end reports it (`OpenFiles::note_write`).
+    let _ = args.files().note_write(written);
     Ok(())
 }
 
@@ -693,7 +700,11 @@ fn convert_seqid_file(
         Some(title) => title.into_owned(),
         None => base_name(&input_name).to_vec(),
     };
-    let mut output = std::fs::File::create(&out_filename).ok();
+    // A list that is made or written as NCBI's `ofstream` fails (its failure dropped) ends the
+    // run with "BLAST failed to write output" (`OpenFiles::note_write`).
+    let mut output = args
+        .files()
+        .note_write(std::fs::File::create(&out_filename));
     // The input is read after the output is made: an output of the input's name leaves nothing
     // to read.
     let mut bytes = Vec::new();
@@ -722,8 +733,8 @@ fn convert_seqid_file(
     let db = db.as_ref().map(|(db, volumes)| (db, volumes.as_slice()));
     match seqidlist_bytes(&seqid_list, &title, db) {
         Ok(list) => {
-            if let Some(output) = &mut output {
-                let _ = output.write_all(&list);
+            if let Ok(output) = &mut output {
+                let _ = args.files().note_write(output.write_all(&list));
             }
             Ok(0)
         }
@@ -755,8 +766,11 @@ fn seqid_file_info(
             error => Failure::Reader(error),
         })?;
     let text = seqidlist::info_text(&bytes).map_err(|text| Failure::SeqDb(text.into_bytes()))?;
-    let _ = out.write_all(&text);
-    let _ = out.flush();
+    // A failed write (`cout`'s, which NCBI drops) ends the run with "BLAST failed to write
+    // output" (`OpenFiles::note_write`).
+    let _ = args
+        .files()
+        .note_write(out.write_all(&text).and_then(|()| out.flush()));
     Ok(())
 }
 

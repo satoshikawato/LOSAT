@@ -421,6 +421,32 @@ fn made(
     out
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:252-255 (cited at
+// `cli::NativeError::write_failure`)
+/// The exit status and the text after NCBI's standard error with which LOSAT ends a case of
+/// `program` whose NCBI exit status is `rc`: blastdb_aliastool with an output file (`-out`,
+/// `-seqid_file_out`, `-gi_file_out`) named in a directory that `cwd` does not have makes no file,
+/// and where NCBI's then ends with exit status 0 (`K10d_seqid_file_out_nodir`), LOSAT ends with
+/// "BLAST failed to write output", exit status 6 (line RG's RGCUT-1, Owner 2026-12-04 Q-RGCUT=A:
+/// a failed run ends with an exit status other than 0; `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES`
+/// exception 10, version 1.47). Other cases end as NCBI's.
+fn failed_write_end(program: &str, cwd: &Path, args: &[Vec<u8>], rc: i32) -> (i32, &'static [u8]) {
+    let unmade = program == "blastdb_aliastool"
+        && args.windows(2).any(|pair| {
+            matches!(&pair[0][..], b"-out" | b"-seqid_file_out" | b"-gi_file_out")
+                && Path::new(std::ffi::OsStr::from_bytes(&pair[1]))
+                    .parent()
+                    .is_some_and(|parent| {
+                        !parent.as_os_str().is_empty() && !cwd.join(parent).is_dir()
+                    })
+        });
+    if unmade && rc == 0 {
+        (6, b"BLAST failed to write output\n")
+    } else {
+        (rc, b"")
+    }
+}
+
 #[test]
 fn names_that_are_not_utf8_keep_their_bytes_as_in_ncbi() {
     let manifest = std::fs::read_to_string(fixtures().join("cases.tsv")).unwrap();
@@ -440,10 +466,11 @@ fn names_that_are_not_utf8_keep_their_bytes_as_in_ncbi() {
         let cwd = set_up(setup, &d);
         let mut words_of_argv = argv.split(' ');
         let program = words_of_argv.next().unwrap();
+        let args: Vec<Vec<u8>> = words_of_argv.map(|word| words(word, &db)).collect();
         let mut command = Command::new(BIN);
         command.current_dir(&cwd).arg(program);
-        for word in words_of_argv {
-            command.arg(OsString::from_vec(words(word, &db)));
+        for arg in &args {
+            command.arg(OsString::from_vec(arg.clone()));
         }
         for name in [
             "BLASTDB",
@@ -464,18 +491,23 @@ fn names_that_are_not_utf8_keep_their_bytes_as_in_ncbi() {
         let after = snapshot(&d);
         let made = made(&d, &before, &after);
         ran += 1;
-        let rc: i32 = std::fs::read_to_string(fixtures().join(format!("expected/{case}.rc")))
-            .unwrap()
-            .trim()
-            .parse()
-            .unwrap();
+        let (rc, end) = failed_write_end(
+            program,
+            &cwd,
+            &args,
+            std::fs::read_to_string(fixtures().join(format!("expected/{case}.rc")))
+                .unwrap()
+                .trim()
+                .parse()
+                .unwrap(),
+        );
         let expected_files =
             std::fs::read(fixtures().join(format!("expected/{case}.files"))).unwrap();
         let ok = match kind {
             "ncbi" => {
                 output.status.code() == Some(rc)
                     && without_time(&output.stdout) == expected(case, "stdout", &db)
-                    && output.stderr == expected(case, "stderr", &db)
+                    && output.stderr == [expected(case, "stderr", &db), end.to_vec()].concat()
                     && made == expected_files
             }
             other => panic!("kind {other}"),
@@ -497,7 +529,7 @@ fn names_that_are_not_utf8_keep_their_bytes_as_in_ncbi() {
                 }
             }
             failures.push(format!(
-                "{case}: rc {:?} (NCBI {rc})\nstdout {:?}\nstderr {:?}\nmade {:?}\nwant_made {:?}{extra}",
+                "{case}: rc {:?} (expected {rc})\nstdout {:?}\nstderr {:?}\nmade {:?}\nwant_made {:?}{extra}",
                 output.status.code(),
                 String::from_utf8_lossy(&output.stdout),
                 String::from_utf8_lossy(&output.stderr),

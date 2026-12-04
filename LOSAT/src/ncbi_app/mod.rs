@@ -18,6 +18,7 @@ use std::io::{Read, Write};
 use crate::blastinput::ncbi_environment::{
     log_file, preparse, ApplicationSettings, ApplicationStart, DiagTarget, Preparsed, TextPlace,
 };
+use crate::report::ostream::StreamEnd;
 use crate::report::run_files::{OpenFiles, RunFiles, ToolLog};
 use crate::report::serial::encoder::ReplacedChar;
 
@@ -54,8 +55,9 @@ pub(crate) struct Tool {
     pub(crate) dry_run: Option<Body>,
     /// Whether a text that meets a pipe whose reader has closed it, a post to the file of
     /// `-logfile` (`Diag::write_log_file`) or a write to the standard error itself (`Diag::cerr`,
-    /// a post to `cerr`), ends the run there with exit status 0, where SIGPIPE ends NCBI's process
-    /// (`Diag::end_at_closed_pipe`): the programs that PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception
+    /// a post to `cerr`), ends the run there, where SIGPIPE ends NCBI's process
+    /// (`Diag::end_at_closed_pipe`; the run's end is a failed write's, exit status 6: Owner
+    /// 2026-12-04 Q-RGT-PIPE=A): the programs that PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception
     /// 10 names. Otherwise the failed write is dropped and the run goes on (blast_formatter and the
     /// search programs' reader, whose closed standard error exception 5 names).
     pub(crate) closed_pipe_ends_run: bool,
@@ -124,6 +126,9 @@ pub(crate) struct Diag<'a> {
     /// The run reported an argument error (`report_arg_exception`, `post_arg_error`), whose exit
     /// status 1 stays where its text met a closed pipe (`argument_error`).
     argument_error: bool,
+    /// A write to the file of `-logfile` failed other than at a closed pipe (`write_log_file`):
+    /// the run's end reads it (`log_end`).
+    log_failed: bool,
 }
 
 impl<'a> Diag<'a> {
@@ -146,6 +151,7 @@ impl<'a> Diag<'a> {
             closed: false,
             sigpipe: tool.closed_pipe_ends_run,
             argument_error: false,
+            log_failed: false,
         }
     }
 }
@@ -232,8 +238,9 @@ impl Diag<'_> {
 
     /// Whether a write of the run's output met a closed pipe before a text (`before_text`), or a
     /// text to the file of `-logfile` (`write_log_file`) or to the standard error (`write_stderr`)
-    /// did: the run ends at once, exit status 0, no text (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES
-    /// exception 10).
+    /// did: the run ends at once, with LOSAT's text of a failed write and exit status 6
+    /// (`write_failure`; PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10, Owner 2026-12-04
+    /// Q-RGT-PIPE=A).
     pub(crate) fn closed(&self) -> bool {
         self.closed
     }
@@ -296,12 +303,15 @@ impl Diag<'_> {
     // writes each post at once and ignores what the write returns)
     // NCBI reference (598d8ae6): c++/src/connect/ncbi_socket.c:866-873 (cited at
     // `report::ostream::ends_like_sigpipe`: NCBI keeps SIGPIPE's default action)
-    /// Writes `text` to the file of `-logfile`: a failed write is dropped, as NCBI's file handler
-    /// drops it, except one that meets a pipe whose reader has closed it, which ends NCBI's process
-    /// by SIGPIPE at that post. In the programs of exception 10 (`Tool::closed_pipe_ends_run`;
-    /// `sigpipe` until `ignore_sigpipe`) the run ends there (`end_at_closed_pipe`: exit status 0,
-    /// no later text; the program stops where it looks at `closed` after a post), and the command
-    /// line's output streams lose what their buffers hold
+    /// Writes `text` to the file of `-logfile`: a failed write is dropped and the run goes on, as
+    /// NCBI's file handler drops it, but the run's end reports it (`log_failed`, `log_end`: exit
+    /// status 6 where NCBI's is 0; line RG's RGCUT-1, Owner 2026-12-04 Q-RGCUT=A), except one that
+    /// meets a pipe whose reader has closed it, which ends NCBI's process by SIGPIPE at that post.
+    /// In the programs of exception 10 (`Tool::closed_pipe_ends_run`; `sigpipe` until
+    /// `ignore_sigpipe`) the run ends there (`end_at_closed_pipe`: no later NCBI text, the run's
+    /// end is a failed write's, exit status 6, Owner 2026-12-04 Q-RGT-PIPE=A; the program stops
+    /// where it looks at `closed` after a post), and the command line's output
+    /// streams lose what their buffers hold
     /// (`report::run_files::OpenFiles::end_streams_at_closed_pipe`): NCBI BLAST+ 2.17.0 with
     /// `-logfile /dev/stdout` or `/dev/stderr` on a pipe closed before the start, line RG item T8d
     /// (rpsbproc's own diagnostics, `rpsbproc::Diagnostics`, end so since item T8b).
@@ -309,15 +319,29 @@ impl Diag<'_> {
         if let Err(error) = self.target.try_write_to_file(text) {
             if self.sigpipe && files::ends_like_sigpipe(&error) {
                 self.end_at_closed_pipe();
+            } else {
+                self.log_failed = true;
             }
+        }
+    }
+
+    /// How the run's writes to the file of `-logfile` ended (`write_log_file`): `Failed` where
+    /// one failed other than at a closed pipe.
+    pub(crate) fn log_end(&self) -> StreamEnd {
+        if self.log_failed {
+            StreamEnd::Failed
+        } else {
+            StreamEnd::Written
         }
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:252-255 (cited at
     // `cli::NativeError::write_failure`)
-    /// The end of a run whose text printed in place of its run could not be written (`print`: a
-    /// full device, a pipe whose reader has closed it), which NCBI's programs end with exit status
-    /// 0 and no text, or by SIGPIPE: LOSAT's text of a failed write, "BLAST failed to write
+    /// The end of a run whose output or `-logfile` could not be written
+    /// (`report::ostream::StreamEnd::Failed`), or whose text printed in place of its run (`print`:
+    /// a version, a help text) could not be, which NCBI's tools end with exit status 0 and no
+    /// text, or met a pipe whose reader has closed it (`StreamEnd::Closed`, `closed`), where
+    /// SIGPIPE ends NCBI's process: LOSAT's text of a failed write, "BLAST failed to write
     /// output", on the standard error stream itself (as LOSAT's refusals, `refuse`: `-logfile`
     /// does not hide it), and its exit status 6, as the search programs end (line RG's RGCUT-1,
     /// Owner 2026-12-04 Q-RGCUT=A: a failed run never ends with 0; a closed pipe too, Owner
@@ -1067,7 +1091,7 @@ fn run_app_target<'a>(
         None => start.config_load(&mut |text, _| diag.write_text(text)),
     };
     if diag.closed() {
-        return 0;
+        return diag.write_failure();
     }
     match loaded {
         Ok(None) => {}
@@ -1112,22 +1136,30 @@ fn run_app_target<'a>(
     };
     // NCBI's arguments close the program's output streams after `Run` and its texts (the `-out`
     // file's buffer is written then, standard output's at the exit). Where a write of them met a
-    // closed pipe, NCBI's process ended there by SIGPIPE: exit status 0, no message
-    // (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10). Where a text met it (`Diag::closed`),
-    // NCBI's process ended before its streams' end: their buffers' bytes are lost.
-    let mut closed = if diag.closed() {
-        files.end_streams_at_closed_pipe();
-        true
+    // closed pipe, NCBI's process ended there by SIGPIPE (exit status 141). Where a text met it
+    // (`Diag::closed`), NCBI's process ended before its streams' end: their buffers' bytes are
+    // lost. Where a write of an output or of `-logfile` failed otherwise, which NCBI's tools never
+    // read (exit status 0), a run that ended well ends with LOSAT's text of a failed write, exit
+    // status 6 (`Diag::write_failure`; line RG's RGCUT-1, Owner 2026-12-04 Q-RGCUT=A); a closed
+    // pipe ends so too, the status of the run after it aside, as the search programs end
+    // (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10; Owner 2026-12-04 Q-RGT-PIPE=A).
+    let mut end = if diag.closed() {
+        files.end_streams_at_closed_pipe()
     } else {
         files.finish_streams()
     };
     if let Err(error) = out.flush() {
-        closed |= files::ends_like_sigpipe(&error);
+        end = end.and(if files::ends_like_sigpipe(&error) {
+            StreamEnd::Closed
+        } else {
+            StreamEnd::Failed
+        });
     }
-    if closed && !diag.argument_error() {
-        return 0;
+    match end.and(diag.log_end()) {
+        StreamEnd::Failed if status == 0 => diag.write_failure(),
+        StreamEnd::Closed if !diag.argument_error() => diag.write_failure(),
+        _ => status,
     }
-    status
 }
 
 #[cfg(test)]

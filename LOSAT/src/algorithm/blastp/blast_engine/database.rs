@@ -2328,29 +2328,32 @@ impl ListedTitles<'_> {
         // finds as a query is the query's (`found_keys`), and the domain loader is not asked.
         // Where only some of them find it, its Bioseq differs by query, which one record cannot
         // carry. The queries of each subject are gathered once, and only where the scope finds
-        // a subject as a query at all (review 1 of item dlz, S5).
-        let queries = self
-            .seen()
-            .any()
-            .then(|| Self::queries_by_rank(hit_lists, prefetched, after));
+        // a subject as a query at all (`queries_finding` asks for them; review 1 of item dlz, S5).
+        let by_rank = std::cell::OnceCell::new();
+        let by_rank = &by_rank;
+        let queries_of = move |rank: usize| {
+            by_rank
+                .get_or_init(|| Self::queries_by_rank(hit_lists, prefetched, after))
+                .get(&rank)
+                .map_or(&[][..], Vec::as_slice)
+                .iter()
+                .copied()
+        };
         let mut lookup = None;
         // The loads of shown sequences that fault, with their ranks (S3, below).
         let mut faults: Vec<(usize, anyhow::Error)> = Vec::new();
         for rank in ranks {
             let subject = self.parsed.get(rank).and_then(Option::as_ref);
-            if let Some(queries) = &queries {
-                let of_rank = queries.get(&rank).map_or(&[][..], Vec::as_slice);
-                match self.queries_finding(of_rank.iter().copied(), rank) {
-                    Some(true) => continue,
-                    Some(false) => {
-                        return Err(refuse(
-                            rank,
-                            "has a Seq-align id that the scope of one query that reports or reads \
-                             it finds as a query, and that of another in the domain database",
-                        ))
-                    }
-                    None => {}
+            match self.queries_finding(|| queries_of(rank), rank) {
+                Some(true) => continue,
+                Some(false) => {
+                    return Err(refuse(
+                        rank,
+                        "has a Seq-align id that the scope of one query that reports or reads it \
+                         finds as a query, and that of another in the domain database",
+                    ))
                 }
+                None => {}
             }
             let lookup = match &lookup {
                 Some(lookup) => lookup,
@@ -2461,14 +2464,9 @@ impl ListedTitles<'_> {
             // The fault of the first query batch whose loads reach a faulting sequence (each
             // query's batch is the one its first query reaching it names, `of_batch`), the first
             // of the walk in that batch.
-            let queries =
-                queries.unwrap_or_else(|| Self::queries_by_rank(hit_lists, prefetched, after));
             let (query, error) = faults
                 .into_iter()
-                .map(|(rank, error)| {
-                    let first = queries.get(&rank).and_then(|of| of.first().copied());
-                    (first.unwrap_or(0), error)
-                })
+                .map(|(rank, error)| (queries_of(rank).next().unwrap_or(0), error))
                 .min_by_key(|&(query, _)| query)
                 .expect("a fault");
             return Err(shared::batch_loads_error(query, error));
@@ -3328,16 +3326,18 @@ impl ListedTitles<'_> {
     /// subject of rank `rank`) find a query for its Seq-align id
     /// (`report::query_bioseq::FoundFrom::hides_ordinal`: a `-parse_deflines` id or a generated
     /// one): `None` where none does, `Some(true)` where every one does (NCBI's scope gives the
-    /// query's Bioseq), `Some(false)` where only some do (another Bioseq for the others).
-    fn queries_finding(
+    /// query's Bioseq), `Some(false)` where only some do (another Bioseq for the others). The
+    /// queries are asked for (`queries`) only where the scope finds a query for any subject.
+    fn queries_finding<I: Iterator<Item = usize> + Clone>(
         &self,
-        queries: impl Iterator<Item = usize> + Clone,
+        queries: impl FnOnce() -> I,
         rank: usize,
     ) -> Option<bool> {
         let seen = self.seen();
         if !seen.any() {
             return None;
         }
+        let queries = queries();
         let ordinal = self.listed.ordinals[rank];
         if seen.hides_ordinal(queries.clone(), ordinal) {
             return Some(true);
@@ -3361,7 +3361,7 @@ impl ListedTitles<'_> {
             .iter()
             .filter(move |(_, order)| order.iter().any(|&(read, _)| read == rank))
             .map(|&(query, _)| query);
-        if self.queries_finding(readers, rank)? {
+        if self.queries_finding(|| readers, rank)? {
             return Some(Ok(()));
         }
         let id = self
@@ -3451,7 +3451,7 @@ impl ListedTitles<'_> {
                 };
                 // The query's scope gives a query for the id (`pssm_found_by_scope`): no place's
                 // sequence is read.
-                if self.queries_finding(std::iter::once(*query), rank) == Some(true) {
+                if self.queries_finding(|| std::iter::once(*query), rank) == Some(true) {
                     continue;
                 }
                 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256

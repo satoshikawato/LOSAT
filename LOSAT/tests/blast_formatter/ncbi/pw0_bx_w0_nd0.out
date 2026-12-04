@@ -1,0 +1,227 @@
+BLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: x2g f0616 subjects
+           1 sequences; 11 total letters
+
+
+
+Query= f0616_q
+
+Length=56
+
+
+>f0616_s
+Length=11
+
+ Score =  8.9 bits (13),  Expect = 0.62
+ Identities = 2/5 (40%), Positives = 3/5 (60%), Gaps = 0/5 (0%)
+ Frame = -1
+
+Query  41  IMHRC  27
+           +M  C
+Sbjct  5   MMEYC  9
+
+
+ Score =  7.9 bits (11),  Expect = 1.2
+ Identities = 1/2 (50%), Positives = 2/2 (100%), Gaps = 0/2 (0%)
+ Frame = +3
+
+Query  18  HC  23
+           +C
+Sbjct  8   YC  9
+
+
+ Score =  7.9 bits (11),  Expect = 1.2
+ Identities = 1/2 (50%), Positives = 2/2 (100%), Gaps = 0/2 (0%)
+ Frame = -3
+
+Query  45  CY  40
+           C+
+Sbjct  9   CH  10
+
+
+ Score =  8.9 bits (13),  Expect(3) = 2.1
+ Identities = 2/3 (67%), Positives = 2/3 (67%), Gaps = 0/3 (0%)
+ Frame = -3
+
+Query  24  CSE  16
+           C E
+Sbjct  9   CHE  11
+
+
+ Score =  5.6 bits (6),  Expect(3) = 2.1
+ Identities = 0/4 (0%), Positives = 3/4 (75%), Gaps = 0/4 (0%)
+ Frame = -2
+
+Query  49  KLLL  38
+           + ++
+Sbjct  3   RFMM  6
+
+
+ Score =  5.6 bits (6),  Expect(3) = 2.1
+ Identities = 0/0 (100%), Positives = 0/0 (100%), Gaps = 0/0 (100%)
+
+
+ Score =  7.0 bits (9),  Expect = 2.2
+ Identities = 1/1 (100%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+ Frame = -2
+
+Query  37  C  35
+           C
+Sbjct  9   C  9
+
+
+ Score =  8.4 bits (12),  Expect(2) = 2.4
+ Identities = 1/2 (50%), Positives = 2/2 (100%), Gaps = 0/2 (0%)
+ Frame = -3
+
+Query  12  FC  7
+           +C
+Sbjct  8   YC  9
+
+
+ Score =  5.2 bits (5),  Expect(2) = 2.4
+ Identities = 1/1 (100%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+ Frame = -1
+
+Query  38  M  36
+           M
+Sbjct  2   M  2
+
+
+ Score =  7.0 bits (9),  Expect(2) = 2.9
+ Identities = 1/1 (100%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+ Frame = +1
+
+Query  34  C  36
+           C
+Sbjct  9   C  9
+
+
+ Score =  6.1 bits (7),  Expect(2) = 2.9
+ Identities = 1/2 (50%), Positives = 2/2 (100%), Gaps = 0/2 (0%)
+ Frame = +1
+
+Query  13  QF  18
+           +F
+Sbjct  3   RF  4
+
+
+ Score =  6.6 bits (8),  Expect = 3.0
+ Identities = 1/1 (100%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+ Frame = +3
+
+Query  18  H  20
+           H
+Sbjct  10  H  10
+
+
+ Score =  6.6 bits (8),  Expect = 3.0
+ Identities = 1/1 (100%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+ Frame = +3
+
+Query  36  H  38
+           H
+Sbjct  10  H  10
+
+
+ Score =  6.6 bits (8),  Expect(2) = 3.5
+ Identities = 1/1 (100%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+ Frame = -1
+
+Query  35  H  33
+           H
+Sbjct  10  H  10
+
+
+ Score =  6.1 bits (7),  Expect(2) = 3.5
+ Identities = 1/1 (100%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+ Frame = -3
+
+Query  42  Y  40
+           Y
+Sbjct  8   Y  8
+
+
+ Score =  7.0 bits (9),  Expect(2) = 4.3
+ Identities = 1/1 (100%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+ Frame = -1
+
+Query  14  C  12
+           C
+Sbjct  9   C  9
+
+
+ Score =  5.2 bits (5),  Expect(2) = 4.3
+ Identities = 1/1 (100%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+ Frame = -1
+
+Query  32  R  30
+           R
+Sbjct  3   R  3
+
+
+ Score =  6.6 bits (8),  Expect(2) = 5.2
+ Identities = 1/1 (100%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+ Frame = +1
+
+Query  28  H  30
+           H
+Sbjct  10  H  10
+
+
+ Score =  5.2 bits (5),  Expect(2) = 5.2
+ Identities = 0/2 (0%), Positives = 2/2 (100%), Gaps = 0/2 (0%)
+ Frame = +1
+
+Query  13  QF  18
+           ++
+Sbjct  7   EY  8
+
+
+ Score =  5.2 bits (5),  Expect = 7.9
+ Identities = 1/1 (100%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+ Frame = +1
+
+Query  31  R  33
+           R
+Sbjct  3   R  3
+
+
+ Score =  4.7 bits (4),  Expect = 11
+ Identities = 0/2 (0%), Positives = 2/2 (100%), Gaps = 0/2 (0%)
+ Frame = -2
+
+Query  25  LQ  20
+           ++
+Sbjct  6   ME  7
+
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+Gapped
+Lambda      K        H
+   -1.00    -1.00    -1.00 
+
+Effective search space used: 144
+
+
+  Database: x2g f0616 subjects
+    Posted date:  Nov 15, 2026  2:20 AM
+  Number of letters in database: 11
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Neighboring words threshold: 2

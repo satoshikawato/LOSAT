@@ -545,9 +545,9 @@ fn identifier_len(text: &[u8]) -> usize {
 
 /// Whether a name of NCBI's C++ Toolkit starts at `at` of `text`: a class (`CSeq_align::`,
 /// `CBlastQueryVector`), a function (`ncbi::CObject::Throw()`, `x_Finalize`,
-/// `s_BlastXMLAddIteration`, `CreateDensegFromStdseg()`), a text of the C++ library (`std::`,
-/// `basic_ios::`), an enumerator of NCBI's serial frames (`eFrameClass`), NCBI's exception header
-/// or its `[Error in ` tag.
+/// `s_BlastXMLAddIteration`, `CreateDensegFromStdseg()`), a destructor (`~COStreamBuffer`), a
+/// text of the C++ library (`std::`, `basic_ios::`), an enumerator of NCBI's serial frames
+/// (`eFrameClass`), NCBI's exception header or its `[Error in ` tag.
 fn names_internals_at(text: &[u8], at: usize) -> bool {
     let rest = &text[at..];
     if [b"[Error in ".as_slice(), b"NCBI C++", b"std::"]
@@ -563,6 +563,15 @@ fn names_internals_at(text: &[u8], at: usize) -> bool {
     let length = identifier_len(rest);
     let (name, after) = rest.split_at(length);
     if SINGLE_WORD_CLASSES.contains(&name) {
+        return true;
+    }
+    // A class's destructor (`~COStreamBuffer`).
+    if at > 0
+        && text[at - 1] == b'~'
+        && name.len() > 2
+        && name[0] == b'C'
+        && name[1].is_ascii_uppercase()
+    {
         return true;
     }
     if name.len() > 2 && name[0] == b'C' && name[1].is_ascii_uppercase() {
@@ -641,6 +650,7 @@ fn names_internals_finds_the_names_of_ncbis_toolkit() {
         " Frame type= eFrameClass, Object type= Search",
         "ncbi::CObject::ThrowNullPointerException() offset=0x92",
         "CreateDensegFromStdseg(): Inconsistent strands!",
+        "~COStreamBuffer: exception while closing ",
     ] {
         assert!(names_internals(text.as_bytes()), "{text:?}");
     }

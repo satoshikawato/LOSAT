@@ -46,7 +46,7 @@
 # Policy, one `#policy` line per family below. reasons: a change may add a site by raising the
 # count of its row (or adding a row with frozen 0) and naming its pull request in case; a count
 # above frozen with an empty case fails. shrink-only: no count may rise above frozen, case or not.
-# Until 2026-12-04 18:00 JST (v0.2.0's cut C5) every family is reasons; after it a pull request
+# Until v0.2.0's cut (C5, which has no fixed date) every family is reasons; after it a pull request
 # flips the families that have an owner to shrink-only. That pull request runs --list on its base,
 # which gives each row the count found there, and then sets frozen to count by hand in each row of
 # the families it flips: the one time frozen rises, and --base accepts it only in the pull request

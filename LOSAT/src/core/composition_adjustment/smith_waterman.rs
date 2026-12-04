@@ -119,18 +119,22 @@ fn checkpoint_rows(rows: usize, columns: usize) -> usize {
 /// The subject positions of a strip of a window of `rows` query positions and `columns` subject
 /// positions (`ScanRecord`): the fewer of `max(16384, 12 * rows)`, so that the cuts between strips
 /// (`CutCarry`, 12 bytes a row) keep at most 1 byte a column, and
-/// `ceil(columns * row_segments / row_segments_unbounded)`, so that a tile holds at most the cells
-/// of a segment of `row_segments_unbounded` segments over every column (a later scan computes
-/// whole tiles, no larger than those segments); at least 1. A window of at most 16,384 columns is
-/// one strip (both are at least `columns` there), and its record is its checkpoints alone.
-/// Every width gives the values of the scan of every row (`recorded_scan`).
+/// `floor(columns * unbounded / checkpoint_rows)`, `unbounded` the rows of a segment of
+/// `row_segments_unbounded` segments (`ceil(rows / row_segments_unbounded)`, at least 1), so that
+/// a tile holds at most the cells of such a segment over every column (a later scan computes whole
+/// tiles, no larger than those segments); at least 1. A window of at most 16,384 columns is one
+/// strip (both are at least `columns` there: its segments are those unbounded ones), and its
+/// record is its checkpoints alone. Every width gives the values of the scan of every row
+/// (`recorded_scan`).
 // No NCBI counterpart: the spacing of the record's cuts.
 fn strip_columns(rows: usize, columns: usize) -> usize {
     let cut_bytes = CHECKPOINT_VALUES.max(rows.saturating_mul(size_of::<CutCarry>()));
-    // At most `columns + 131,072` (`row_segments`): no overflow.
-    let segment_cells =
-        (columns * row_segments(columns)).div_ceil(row_segments_unbounded(columns));
-    cut_bytes.min(segment_cells).max(1)
+    let unbounded = rows.div_ceil(row_segments_unbounded(columns)).max(1);
+    // At most `columns` (a segment of `row_segments` holds at least `unbounded` rows), in `u64`
+    // so that the product does not overflow a 32-bit `usize`.
+    let segment_columns =
+        (columns as u64 * unbounded as u64 / checkpoint_rows(rows, columns) as u64) as usize;
+    cut_bytes.min(segment_columns).max(1)
 }
 
 /// What a row of the recording scan carries from the last column of a strip into the first column
@@ -234,8 +238,9 @@ impl CodedColumn {
 /// window; cuts of 12 bytes a row, at most `max(C, 96 * R)` bytes for a window of R rows and C
 /// columns (`strip_columns`: a cut each `max(16384, 12 * R)` columns or more, or fewer than 8
 /// cuts); 12 bytes a tile (at most `7 + ceil(16384 / columns)` tiles in a window of one strip,
-/// 196,692 bytes for 1-column windows and under 7 KB from 30 columns; at most 72 tiles in a window
-/// of more strips and checkpoints, and `1 + C / 16384` without checkpoints); a list header of 24
+/// 196,692 bytes for 1-column windows and under 7 KB from 30 columns; `ceil(C / 16384)` at most
+/// in a window without checkpoints, wider than 131,072 columns; few in the others, 16 at most among
+/// the windows of the law's test, `the_tile_law_bounds_the_record`); a list header of 24
 /// bytes a strip of each checkpoint (at most 393,360 bytes; under 14 KB from 30 columns) and one
 /// byte a strip (`tops`); 8 bytes a column kept whole, whose capacity the kept-whole lists keep
 /// from earlier windows where columns did not fit (columns fit in 4 bytes unless scores and gap
@@ -314,17 +319,9 @@ impl ScanRecord {
         self.strip = strip;
         self.segments = segments;
         self.strips = strips;
-        grow(
-            &mut self.tile_bests,
-            segments * strips,
-            TileBest::default(),
-        );
+        grow(&mut self.tile_bests, segments * strips, TileBest::default());
         let checkpoints = segments.saturating_sub(1);
-        grow(
-            &mut self.checkpoints,
-            checkpoints * columns,
-            ESCAPED_COLUMN,
-        );
+        grow(&mut self.checkpoints, checkpoints * columns, ESCAPED_COLUMN);
         let lists = checkpoints * strips;
         if self.escapes.len() < lists {
             self.escapes.resize_with(lists, Vec::new);
@@ -1367,8 +1364,14 @@ where
                 } else {
                     RowCarry::from_cut(record.cuts[(strip_index - 1) * query_length + query_pos])
                 };
-                let found =
-                    score_only_cells::<V>(tile_letters, row, tile_columns, costs, best.score, &mut carry);
+                let found = score_only_cells::<V>(
+                    tile_letters,
+                    row,
+                    tile_columns,
+                    costs,
+                    best.score,
+                    &mut carry,
+                );
                 forbid_cells(tile_letters, tile_subject, first_column, ranges, false);
                 if let Some((score, match_seq_pos)) = found {
                     best = TileBest {
@@ -1387,8 +1390,7 @@ where
             }
             computed += (end_row - first_row) * (end_column - first_column);
             record.tile_bests[segment * strips + strip_index] = best;
-            let same =
-                segment + 1 == segments || record.store(segment, strip_index, tile_columns);
+            let same = segment + 1 == segments || record.store(segment, strip_index, tile_columns);
             record.tops[strip_index] = if same {
                 TopEdge::Same
             } else {

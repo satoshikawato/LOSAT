@@ -6014,33 +6014,47 @@ Scheduling (each value computed by one thread with the original function; order 
   forbidden range changes only its own rows and, through the columns, the rows after them until the columns come
   back to what they were. In a window of more than one HSP (the loop's own test of whether a round can follow,
   `redo_alignment.c` 1517 and 1529; a window of one HSP makes one round and keeps the scan of every row, which
-  records nothing) the scan keeps, on the thread's scratch, the best cell of every segment of rows between
-  checkpoints and the columns after every `ceil(rows / (7 + ceil(16384 / columns)))`-th row (at most
-  `6 + ceil(16384/columns)` checkpoints), each column coded exactly in 4 bytes (S minus the S before it, S minus C;
-  a column whose values do not fit is kept whole); a scan after the window's first starts at the checkpoint before
-  the first row a range pushed since the last scan holds, stops at the first checkpoint after the last such row
-  whose columns equal the recorded ones, and combines the segment bests in row order with strict `>` from 0 (NCBI's
-  test, `smith_waterman.c` 326-330). A cell reads only up, left and up-left, so the rows before the first changed
-  row and the rows after equal columns keep their values: every score, end and report stays the same (unit tests
-  `the_incremental_scan_equals_the_full_scan_in_every_round` (random windows, several rounds of the loop's pushes,
-  overlapping and adjacent ranges, low-entropy letters for ties, 0 to a few hundred rows and columns, a few of up
-  to 1,500 rows and 4,000 columns, and windows whose costs keep a column of every checkpoint whole; against the
-  scan of every row and, on small windows, NCBI's whole-matrix recurrence; fewer rows computed after the first
-  rounds), `a_resumed_first_round_scans_every_row_next` (the round loop, resumed or not, windows of one HSP among
-  them), `checkpoint_rows_bounds_the_record` (the checkpoints and bytes of every window up to 2,000 rows, titin's
-  length) and `a_coded_checkpoint_round_trips_and_compares_exactly` (the 4-byte coding and the comparison with the
-  recorded columns, values at and past the coding's reach, `i32`'s wrap); `tests/redo_sw_inc.rs`: the default
-  report equals `LOSAT_X_SWINC=0`'s and NCBI's frozen bytes on a blastp, a blastx and an rpsblast `-use_sw_tback`
-  case, and the `[X_STATS] SWINC scans=N rows=R full_rows=F` line shows fewer rows computed by default and every
-  row with `=0`). Memory per thread, kept for its next windows (each buffer only grows and keeps its own largest
-  size, which may come from different windows): coded columns below `28 * C + 65,536` bytes, C the columns of the
-  thread's widest window; segment bests 12 bytes per segment, at most `7 + ceil(16384 / columns)` segments per
-  window (at most 196,692 bytes, for 1-column windows; under 7 KB for windows of 30 columns or more); one list
-  header of 24 bytes per checkpoint (at most 393,360 bytes; under 14 KB for 30 columns or more); 8 bytes per column
-  kept whole, whose capacity the thread keeps from earlier windows where columns did not fit (columns fit in 4
-  bytes unless scores and gap costs are far beyond NCBI's accepted ones). So: below `28 * C + 65,536` bytes plus
-  about 20 KB for windows of 30 columns or more, and under 0.6 MB more in any case; titin x titin (34,350 x
-  34,350): 961,896 bytes (0.96 MB). Time and max RSS against dev (ws node 1, 16 cores, 8 rounds per cell,
+  records nothing) the scan keeps, on the thread's scratch, a record in tiles: segments of
+  `ceil(rows / S)` rows, `S = min(7 + ceil(16384 / columns), 1 + floor(131072 / columns))`, by strips of
+  `min(max(16384, 12 * rows), floor(columns * u / step))` subject positions (u the rows of a segment of
+  `7 + ceil(16384 / columns)`, so that a tile holds at most the cells of such a segment over every column; a window
+  of at most 16,384 columns is one strip with the segments of the first form); for each tile its best cell, for each
+  segment but the last the columns after it (a checkpoint), each column coded exactly in 4 bytes from the start of
+  its strip (S minus the S before it, S minus C; a column whose values do not fit is kept whole), and for each
+  boundary between strips a cut, what every row carries across it (the gap along the row, the score without it and
+  the score of the row before at the strip's last column, 12 bytes a row). A cell reads only up, left and up-left,
+  so a tile's cells depend only on its rows, the checkpoint above it and the cut on its left: a scan after the
+  window's first visits the tiles from the segment of the first row and the strip of the first column that a range
+  pushed since the last scan holds (`ForbiddenRanges::changed`, a rectangle), computes a tile that meets the
+  rectangle or whose top edge or left cut this scan changed, keeps every other tile's record, and combines the tile
+  bests by score and then the first cell in row order (NCBI's strict `>` from 0, `smith_waterman.c` 326-330: the
+  cell of the largest score with the smallest query and then subject position). Every score, end and report stays
+  the same (unit tests `the_incremental_scan_equals_the_full_scan_in_every_round` (random windows, several rounds of
+  the loop's pushes, overlapping and adjacent ranges, low-entropy letters for ties, 0 to a few hundred rows and
+  columns, a few of up to 1,500 rows and 4,000 columns, windows whose costs keep a column of every checkpoint whole,
+  and every other window in tiles the test forces, strips of 1 column up; against the scan of every row and, on
+  small windows, NCBI's whole-matrix recurrence; the same tile bests, checkpoints and cuts as the record of every
+  tile; fewer cells computed after the first rounds), `a_wide_window_scans_its_changed_tiles_only` (40 x 70,000 on
+  the law, 2 segments by 5 strips, 12 rounds), `ties_across_strips_keep_the_first_cell_of_the_window`,
+  `a_resumed_first_round_scans_every_row_next` (the round loop, resumed or not, windows of one HSP among them),
+  `the_tile_law_bounds_the_record` (the tiles and bytes of every window up to 2,000 rows, titin's length, 1.2 M
+  columns) and `a_coded_checkpoint_round_trips_and_compares_exactly` (the 4-byte coding, in strips too, and the
+  comparison with the recorded columns, values at and past the coding's reach, `i32`'s wrap);
+  `tests/redo_sw_inc.rs`: the default report equals `LOSAT_X_SWINC=0`'s and NCBI's frozen bytes on a blastp, a
+  blastx and an rpsblast `-use_sw_tback` case, and the `[X_STATS] SWINC scans=N cells=C full_cells=F` line shows
+  fewer cells computed by default and every cell with `=0`). Memory per thread, kept for its next windows (each
+  buffer only grows and keeps its own largest size, which may come from different windows): checkpoints of at most
+  131,072 coded columns (512 KiB) and below `28 * C + 65,536` bytes, C the columns of the thread's widest window;
+  cuts at most `max(C, 96 * R)` bytes (R rows), none in a window of at most 16,384 columns; tile bests 12 bytes per
+  tile (at most `7 + ceil(16384 / columns)` in a window of one strip, 196,692 bytes for 1-column windows, under 7 KB
+  for 30 columns or more; `ceil(C / 16384)` in a window wider than 131,072 columns); one list header of 24 bytes per
+  strip of each checkpoint (at most 393,360 bytes; under 14 KB for 30 columns or more); 8 bytes per column kept
+  whole, whose capacity the thread keeps from earlier windows where columns did not fit (columns fit in 4 bytes
+  unless scores and gap costs are far beyond NCBI's accepted ones). Titin x titin (34,350 x 34,350): 4 segments by
+  2 strips, 824,496 bytes; a 400-letter query against a 1,201,040-letter subject: one segment by 74 strips, 351,288
+  bytes (the first form kept 7 checkpoints of every column there, 33.6 MB, 28 bytes per subject letter, 2026-12-05).
+  The first form (rows only, 961,896 bytes for titin x titin) against the dev before it (ws node 1, 16 cores, 8
+  rounds per cell,
   every report NCBI's bytes, 2026-12-01): blastx of a 200 kb query against a protein database x0.123-0.127
   at 4, 8 and 16 threads (`BATCH_SIZE=40000`) and x0.122 (default batch, 16 threads), of a 9 kb query x0.131
   (4 threads); rpsblast x0.20-0.33; tblastn x0.28-0.42; blastp of one 6,729 x 6,157 window of 7 HSPs x0.49, of

@@ -1,0 +1,493 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: in/s3.fa
+           3 sequences; 1,000 total letters
+
+
+
+Query= qm minus and two HSPs
+
+Length=601
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+s2 subject two                                                        359     4e-103
+s1 subject one                                                        333     2e-95 
+s3 subject three                                                      226     4e-63 
+
+
+>s2 subject two
+Length=400
+
+ Score = 359 bits (194),  Expect = 4e-103
+ Identities = 199/201 (99%), Gaps = 2/201 (1%)
+ Strand=Plus/Minus
+
+Query  190  TGCGTTTAGGGAGTGAACAACGCCAATTGGGTGCCAGCGCTACGACTAACCACAGTCGTC  249
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  301  TGCGTTTAGGGAGTGAACAACGCCAATTGGGTGCCAGCGCTACGACTAACCACAGTCGTC  242
+
+Query  250  GACCACCACCTCCAACCTAATTCTCTAGAAATGGCGGCG--TAACATTGCTGGCAAATCC  307
+            |||||||||||||||||||||||||||||||||||||||  |||||||||||||||||||
+Sbjct  241  GACCACCACCTCCAACCTAATTCTCTAGAAATGGCGGCGCTTAACATTGCTGGCAAATCC  182
+
+Query  308  TATGTCTCATAACAGTATATGGTGGGCACGAGACCGTGTCGACTTAAGGATAGCGGATTG  367
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  181  TATGTCTCATAACAGTATATGGTGGGCACGAGACCGTGTCGACTTAAGGATAGCGGATTG  122
+
+Query  368  CTCGGACAATACCCAACTGCT  388
+            |||||||||||||||||||||
+Sbjct  121  CTCGGACAATACCCAACTGCT  101
+
+
+ Score = 296 bits (160),  Expect = 3e-84
+ Identities = 176/183 (96%), Gaps = 3/183 (2%)
+ Strand=Plus/Plus
+
+Query  419  TCGTGCCCACCATATACTGTTATGAGACATTGGATTTGCCAGCAATGTTAAGCGCCGCCA  478
+            |||||||||||||||||||||||||||||| |||||||||||||||||||||||||||||
+Sbjct  151  TCGTGCCCACCATATACTGTTATGAGACATAGGATTTGCCAGCAATGTTAAGCGCCGCCA  210
+
+Query  479  TTTCTAGAGATTTAGGTTGGAGGTGGTGGTACGCGACGACTGTGGTTAGTCGTGGCGCTG  538
+            |||||||||| |||||||||||||||||||   |||||||||||||||||||| ||||||
+Sbjct  211  TTTCTAGAGAATTAGGTTGGAGGTGGTGGT---CGACGACTGTGGTTAGTCGTAGCGCTG  267
+
+Query  539  GCACCCAATTGGCGTTGTTCACTCCCTAAACGCGGAAACAGATCTCCTCACACCCCGTAC  598
+            ||||||||||||||||||||||||||||||||| ||||||||||||||||||||||||||
+Sbjct  268  GCACCCAATTGGCGTTGTTCACTCCCTAAACGCAGAAACAGATCTCCTCACACCCCGTAC  327
+
+Query  599  CAA  601
+            |||
+Sbjct  328  CAA  330
+
+
+ Score = 281 bits (152),  Expect = 8e-80
+ Identities = 158/161 (98%), Gaps = 0/161 (0%)
+ Strand=Plus/Plus
+
+Query  2    GTGGTGGACGCTTATGAGTTTTGTGATAGACCACGGGTCAATGAGACAAAGTCGAGACAA  61
+            ||||||||||||||||||||||||||||||||||||||| ||||||||||||||||||||
+Sbjct  22   GTGGTGGACGCTTATGAGTTTTGTGATAGACCACGGGTCCATGAGACAAAGTCGAGACAA  81
+
+Query  62   GACCATTGTGGTAAAAGTTCGCAGTTGGGTATTGTCCGAGCAATCCGCTATCCTTAAGTA  121
+            ||||||||||||||||||| ||||||||||||||||||||||||||||||||||||||| 
+Sbjct  82   GACCATTGTGGTAAAAGTTAGCAGTTGGGTATTGTCCGAGCAATCCGCTATCCTTAAGTC  141
+
+Query  122  GACACGGTCTCGTGCCCACCATATACTGTTATGAGACATAG  162
+            |||||||||||||||||||||||||||||||||||||||||
+Sbjct  142  GACACGGTCTCGTGCCCACCATATACTGTTATGAGACATAG  182
+
+
+>s1 subject one
+Length=400
+
+ Score = 333 bits (180),  Expect = 2e-95
+ Identities = 193/199 (97%), Gaps = 2/199 (1%)
+ Strand=Plus/Minus
+
+Query  191  GCGTTTAGGGAGTGAACAACGCCAATTGGGTGCCAGCGCTACGACTAACCACAGTCGTCG  250
+            ||||||||||||||||||||||||||||||||||||||| ||||||||||||||||||||
+Sbjct  300  GCGTTTAGGGAGTGAACAACGCCAATTGGGTGCCAGCGCCACGACTAACCACAGTCGTCG  241
+
+Query  251  ACCACCACCTCCAACCTAATTCTCTAGAAATGGCGGCG--TAACATTGCTGGCAAATCCT  308
+            ||||||||||||||||||| ||||||||||||||||||  ||||||||||||||||||| 
+Sbjct  240  ACCACCACCTCCAACCTAAATCTCTAGAAATGGCGGCGCTTAACATTGCTGGCAAATCCA  181
+
+Query  309  ATGTCTCATAACAGTATATGGTGGGCACGAGACCGTGTCGACTTAAGGATAGCGGATTGC  368
+            ||||||||||||||||||||||||||||||||||||||| ||||||||||||||||||||
+Sbjct  180  ATGTCTCATAACAGTATATGGTGGGCACGAGACCGTGTCTACTTAAGGATAGCGGATTGC  121
+
+Query  369  TCGGACAATACCCAACTGC  387
+            |||||||||||||||||||
+Sbjct  120  TCGGACAATACCCAACTGC  102
+
+
+ Score = 318 bits (172),  Expect = 6e-91
+ Identities = 180/183 (98%), Gaps = 3/183 (2%)
+ Strand=Plus/Plus
+
+Query  419  TCGTGCCCACCATATACTGTTATGAGACATTGGATTTGCCAGCAATGTTAAGCGCCGCCA  478
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  151  TCGTGCCCACCATATACTGTTATGAGACATTGGATTTGCCAGCAATGTTAAGCGCCGCCA  210
+
+Query  479  TTTCTAGAGATTTAGGTTGGAGGTGGTGGTACGCGACGACTGTGGTTAGTCGTGGCGCTG  538
+            ||||||||||||||||||||||||||||||   |||||||||||||||||||||||||||
+Sbjct  211  TTTCTAGAGATTTAGGTTGGAGGTGGTGGT---CGACGACTGTGGTTAGTCGTGGCGCTG  267
+
+Query  539  GCACCCAATTGGCGTTGTTCACTCCCTAAACGCGGAAACAGATCTCCTCACACCCCGTAC  598
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  268  GCACCCAATTGGCGTTGTTCACTCCCTAAACGCGGAAACAGATCTCCTCACACCCCGTAC  327
+
+Query  599  CAA  601
+            |||
+Sbjct  328  CAA  330
+
+
+ Score = 296 bits (160),  Expect = 3e-84
+ Identities = 160/160 (100%), Gaps = 0/160 (0%)
+ Strand=Plus/Plus
+
+Query  1    AGTGGTGGACGCTTATGAGTTTTGTGATAGACCACGGGTCAATGAGACAAAGTCGAGACA  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  21   AGTGGTGGACGCTTATGAGTTTTGTGATAGACCACGGGTCAATGAGACAAAGTCGAGACA  80
+
+Query  61   AGACCATTGTGGTAAAAGTTCGCAGTTGGGTATTGTCCGAGCAATCCGCTATCCTTAAGT  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  81   AGACCATTGTGGTAAAAGTTCGCAGTTGGGTATTGTCCGAGCAATCCGCTATCCTTAAGT  140
+
+Query  121  AGACACGGTCTCGTGCCCACCATATACTGTTATGAGACAT  160
+            ||||||||||||||||||||||||||||||||||||||||
+Sbjct  141  AGACACGGTCTCGTGCCCACCATATACTGTTATGAGACAT  180
+
+
+>s3 subject three
+Length=200
+
+ Score = 226 bits (122),  Expect = 4e-63
+ Identities = 130/133 (98%), Gaps = 3/133 (2%)
+ Strand=Plus/Plus
+
+Query  469  AGCGCCGCCATTTCTAGAGATTTAGGTTGGAGGTGGTGGTACGCGACGACTGTGGTTAGT  528
+            ||||||||||||||||||||||||||||||||||||||||   |||||||||||||||||
+Sbjct  1    AGCGCCGCCATTTCTAGAGATTTAGGTTGGAGGTGGTGGT---CGACGACTGTGGTTAGT  57
+
+Query  529  CGTGGCGCTGGCACCCAATTGGCGTTGTTCACTCCCTAAACGCGGAAACAGATCTCCTCA  588
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  58   CGTGGCGCTGGCACCCAATTGGCGTTGTTCACTCCCTAAACGCGGAAACAGATCTCCTCA  117
+
+Query  589  CACCCCGTACCAA  601
+            |||||||||||||
+Sbjct  118  CACCCCGTACCAA  130
+
+
+ Score = 171 bits (92),  Expect = 2e-46
+ Identities = 96/98 (98%), Gaps = 0/98 (0%)
+ Strand=Plus/Minus
+
+Query  191  GCGTTTAGGGAGTGAACAACGCCAATTGGGTGCCAGCGCTACGACTAACCACAGTCGTCG  250
+            ||||||||||||||||||||||||||||||||||||||| ||||||||||||||||||||
+Sbjct  100  GCGTTTAGGGAGTGAACAACGCCAATTGGGTGCCAGCGCCACGACTAACCACAGTCGTCG  41
+
+Query  251  ACCACCACCTCCAACCTAATTCTCTAGAAATGGCGGCG  288
+            ||||||||||||||||||| ||||||||||||||||||
+Sbjct  40   ACCACCACCTCCAACCTAAATCTCTAGAAATGGCGGCG  3
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 567796
+
+
+  Database: in/s3.fa
+    Posted date:  Nov 23, 2026  7:19 AM
+  Number of letters in database: 1,000
+  Number of sequences in database:  3
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: PajaWSV proteins
+           86 sequences; 66,738 total letters
+
+
+
+Query= qx1 blastx query one
+
+Length=293
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+BDT63572.1 wsv270-like protein [Pasiphaea japonica whispovirus]       22.7    0.27 
+BDT63517.1 wsv188-like protein [Pasiphaea japonica whispovirus]       22.7    0.36 
+BDT63556.1 wsv447-like protein [Pasiphaea japonica whispovirus]       20.8    1.9  
+
+
+>BDT63572.1 wsv270-like protein [Pasiphaea japonica whispovirus]
+Length=141
+
+ Score = 22.7 bits (47),  Expect = 0.27, Method: Compositional matrix adjust.
+ Identities = 11/47 (23%), Gaps = 2/47 (4%)
+ Strand=Plus/Plus
+ Frame = +2
+
+Query  62   DHAAHLLFSANRWEVCSKIKQL--LDDGIHVVVSRRSKA*IPSSRAC  196
+                  | | |  |  |        ||  ||   |           |
+Sbjct  82   NFGGYILLSGNSGEIISGLGEPRDIDDELHVLSNRPNTTALFKIKNC  128
+
+
+>BDT63517.1 wsv188-like protein [Pasiphaea japonica whispovirus]
+Length=395
+
+ Score = 22.7 bits (47),  Expect = 0.36, Method: Composition-based stats.
+ Identities = 9/17 (53%), Gaps = 0/17 (0%)
+ Strand=Minus/Plus
+ Frame = -2
+
+Query  130  QQLFNFRTNFPTISRKQ  80
+            | ||    ||| | || 
+Sbjct  182  QKLFEASKNFPVIKRKE  198
+
+
+>BDT63556.1 wsv447-like protein [Pasiphaea japonica whispovirus]
+Length=1890
+
+ Score = 20.8 bits (42),  Expect = 1.9, Method: Compositional matrix adjust.
+ Identities = 9/23 (39%), Gaps = 0/23 (0%)
+ Strand=Plus/Plus
+ Frame = +3
+
+Query  117  LNNCWMMVFMLLSRDDQKHEYHH  185
+            |||     |   || |   |  |
+Sbjct  730  LNNISNDEFTVISREDTPKEIAH  752
+
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 2801970
+
+
+Query= qx2 no hits
+
+Length=150
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+BDT63522.1 wsv151-like protein [Pasiphaea japonica whispovirus]       22.7    0.073
+BDT63533.1 wsv289-like protein [Pasiphaea japonica whispovirus]       20.4    0.64 
+BDT63508.1 wsv001-like protein [Pasiphaea japonica whispovirus]       20.0    0.83 
+BDT63529.1 wsv332-like protein [Pasiphaea japonica whispovirus]       19.6    0.97 
+BDT63556.1 wsv447-like protein [Pasiphaea japonica whispovirus]       18.5    3.0  
+BDT63551.1 wsv423-like protein [Pasiphaea japonica whispovirus]       18.1    4.1  
+BDT63552.1 wsv427-like protein [Pasiphaea japonica whispovirus]       17.3    7.4  
+BDT63516.1 wsv143-like protein [Pasiphaea japonica whispovirus]       17.3    7.7  
+BDT63528.1 wsv192-like protein [Pasiphaea japonica whispovirus]       17.3    8.7  
+BDT63530.1 wsv327-like protein [Pasiphaea japonica whispovirus]       16.9    9.3  
+BDT63523.1 wsv011-like protein [Pasiphaea japonica whispovirus]       16.9    9.5  
+BDT63553.1 wsv433-like protein [Pasiphaea japonica whispovirus]       16.9    9.8  
+
+
+>BDT63522.1 wsv151-like protein [Pasiphaea japonica whispovirus]
+Length=1473
+
+ Score = 22.7 bits (47),  Expect = 0.073, Method: Composition-based stats.
+ Identities = 12/32 (38%), Gaps = 2/32 (6%)
+ Strand=Minus/Plus
+ Frame = -2
+
+Query  92   NILCPNWVGVPRPMLGDDKKRVYSSLS--LCS  3
+            ||| |     ||   ||        |   |||
+Sbjct  759  NILPPSFIKMPRINMGDVYENLADNLGGRLCS  790
+
+
+ Score = 22.7 bits (47),  Expect = 0.079, Method: Composition-based stats.
+ Identities = 13/32 (41%), Gaps = 1/32 (3%)
+ Strand=Plus/Plus
+ Frame = +2
+
+Query  47    LTSDVVHPPNSGTICFDYTWKISKNYFL*PTT  142
+             | |    | | ||  | |  | |      |||
+Sbjct  1371  LASNTGFPDNYGTVFFNYELK-SPSKIITPTT  1401
+
+
+>BDT63533.1 wsv289-like protein [Pasiphaea japonica whispovirus]
+Length=1527
+
+ Score = 20.4 bits (41),  Expect = 0.64, Method: Composition-based stats.
+ Identities = 9/32 (28%), Gaps = 3/32 (9%)
+ Strand=Plus/Plus
+ Frame = +2
+
+Query  59    VVHPPNSGTIC---FDYTWKISKNYFL*PTTL  145
+                | || |     |   ||         || 
+Sbjct  988   LIFPKNSETLASYGFEFVWKCTQEKYGYDTTM  1019
+
+
+>BDT63508.1 wsv001-like protein [Pasiphaea japonica whispovirus]
+Length=1283
+
+ Score = 20.0 bits (40),  Expect = 0.83, Method: Composition-based stats.
+ Identities = 11/29 (38%), Gaps = 6/29 (21%)
+ Strand=Plus/Plus
+ Frame = +3
+
+Query  24   VYALFVIA*HRTWYTHPIRAQYVSIIPGK  110
+            || |||       |     |  | || | 
+Sbjct  971  VYSLFVV------YNYTNYALFVTIIGGE  993
+
+
+>BDT63529.1 wsv332-like protein [Pasiphaea japonica whispovirus]
+Length=771
+
+ Score = 19.6 bits (39),  Expect = 0.97, Method: Composition-based stats.
+ Identities = 7/17 (41%), Gaps = 0/17 (0%)
+ Strand=Minus/Plus
+ Frame = -1
+
+Query  108  FQV*SKHIVPELGGCTT  58
+            |   | || |   ||  
+Sbjct  474  FNCNSFHILPNIKGCES  490
+
+
+>BDT63556.1 wsv447-like protein [Pasiphaea japonica whispovirus]
+Length=1890
+
+ Score = 18.5 bits (36),  Expect = 3.0, Method: Composition-based stats.
+ Identities = 6/11 (55%), Gaps = 0/11 (0%)
+ Strand=Minus/Plus
+ Frame = -1
+
+Query  78    ELGGCTTSDVR  46
+             |   | ||| |
+Sbjct  1822  EFASCLTSDMR  1832
+
+
+>BDT63551.1 wsv423-like protein [Pasiphaea japonica whispovirus]
+Length=815
+
+ Score = 18.1 bits (35),  Expect = 4.1, Method: Composition-based stats.
+ Identities = 9/22 (41%), Gaps = 2/22 (9%)
+ Strand=Plus/Plus
+ Frame = +2
+
+Query  8    TVIGLSIRAFCHRLTSDVVHPP  73
+            || |       || | | |  |
+Sbjct  123  TVTGVTTSS--HRTTTDTVATP  142
+
+
+>BDT63552.1 wsv427-like protein [Pasiphaea japonica whispovirus]
+Length=531
+
+ Score = 17.3 bits (33),  Expect = 7.4, Method: Composition-based stats.
+ Identities = 9/22 (41%), Gaps = 0/22 (0%)
+ Strand=Minus/Plus
+ Frame = -1
+
+Query  117  LEIFQV*SKHIVPELGGCTTSD  52
+            | |     ||| | |     ||
+Sbjct  67   LWILNYWQKHIIPSLPKNGRSD  88
+
+
+>BDT63516.1 wsv143-like protein [Pasiphaea japonica whispovirus]
+Length=2526
+
+ Score = 17.3 bits (33),  Expect = 7.7, Method: Composition-based stats.
+ Identities = 9/23 (39%), Gaps = 0/23 (0%)
+ Strand=Plus/Plus
+ Frame = +1
+
+Query  73    QFGHNMFRLYLENFQKLFPVTDH  141
+             ||     || |||       | |
+Sbjct  1660  QFPYFILRLCLENSDLVNTETTH  1682
+
+
+ Score = 16.9 bits (32),  Expect = 9.7, Method: Composition-based stats.
+ Identities = 5/7 (71%), Gaps = 0/7 (0%)
+ Strand=Plus/Plus
+ Frame = +1
+
+Query  55    GRGTPTQ  75
+             |||||  
+Sbjct  2130  GRGTPVE  2136
+
+
+>BDT63528.1 wsv192-like protein [Pasiphaea japonica whispovirus]
+Length=1039
+
+ Score = 17.3 bits (33),  Expect = 8.7, Method: Compositional matrix adjust.
+ Identities = 6/17 (35%), Gaps = 0/17 (0%)
+ Strand=Plus/Plus
+ Frame = +3
+
+Query  87   YVSIIPGKFPKTISCNR  137
+             |||      |   | |
+Sbjct  687  FVSIVSKVLKKSLPCER  703
+
+
+>BDT63530.1 wsv327-like protein [Pasiphaea japonica whispovirus]
+Length=820
+
+ Score = 16.9 bits (32),  Expect = 9.3, Method: Composition-based stats.
+ Identities = 4/12 (33%), Gaps = 0/12 (0%)
+ Strand=Minus/Plus
+ Frame = -2
+
+Query  116  WKFSRYNRNILC  81
+            || |       |
+Sbjct  103  WKLSNFAAKLMC  114
+
+
+>BDT63523.1 wsv011-like protein [Pasiphaea japonica whispovirus]
+Length=1243
+
+ Score = 16.9 bits (32),  Expect = 9.5, Method: Composition-based stats.
+ Identities = 6/12 (50%), Gaps = 0/12 (0%)
+ Strand=Plus/Plus
+ Frame = +1
+
+Query  13   DRLEYTRFLSSP  48
+            |||||      |
+Sbjct  381  DRLEYSSMETFP  392
+
+
+>BDT63553.1 wsv433-like protein [Pasiphaea japonica whispovirus]
+Length=1241
+
+ Score = 16.9 bits (32),  Expect = 9.8, Method: Composition-based stats.
+ Identities = 4/8 (50%), Gaps = 0/8 (0%)
+ Strand=Minus/Plus
+ Frame = -2
+
+Query  95   RNILCPNW  72
+               || ||
+Sbjct  810  KYVLCKNW  817
+
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 2801970
+
+
+  Database: PajaWSV proteins
+    Posted date:  Oct 13, 2026  1:44 PM
+  Number of letters in database: 66,738
+  Number of sequences in database:  86
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

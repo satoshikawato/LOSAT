@@ -7298,9 +7298,10 @@ where
         .into_iter()
         .map(|(one_by_one, reads, pssm)| (one_by_one, reads, pssm.into_iter().collect()))
         .collect();
-    if !batches.iter().any(|(one_by_one, _, pssm)| {
-        *one_by_one && (lookups.is_some() || !pssm.is_empty())
-    }) {
+    if !batches
+        .iter()
+        .any(|(one_by_one, _, pssm)| *one_by_one && (lookups.is_some() || !pssm.is_empty()))
+    {
         return Ok(());
     }
     let mut held = earlier.indices();

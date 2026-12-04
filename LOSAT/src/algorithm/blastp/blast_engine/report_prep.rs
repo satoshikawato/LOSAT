@@ -2618,12 +2618,22 @@ impl RecordReads {
     /// The loads of the queries `queries` (a query batch): where it reads one by one, its
     /// reports' reads in their order.
     pub(super) fn loads(&self, queries: Range<usize>) -> impl Iterator<Item = usize> + '_ {
-        self.loads.get(queries).into_iter().flatten().flatten().copied()
+        self.loads
+            .get(queries)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .copied()
     }
 
     /// The PSSM's reads of the queries `queries` (a query batch), in their order.
     pub(super) fn pssm_reads(&self, queries: Range<usize>) -> impl Iterator<Item = usize> + '_ {
-        self.pssm.get(queries).into_iter().flatten().flatten().copied()
+        self.pssm
+            .get(queries)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .copied()
     }
 
     /// The records that the scope holds after the queries `queries` (a record maybe more than

@@ -124,7 +124,8 @@ fn the_scope_holds_the_records_that_a_prefetch_or_a_pssm_reads_beyond_the_cut() 
         reads.add_report_reads(&hit_lists, one_by_one, rows);
         reads
     };
-    let all = |reads: &RecordReads, part: fn(&RecordReads, std::ops::Range<usize>) -> Vec<usize>| {
+    let all = |reads: &RecordReads,
+               part: fn(&RecordReads, std::ops::Range<usize>) -> Vec<usize>| {
         [part(reads, 0..1), part(reads, 1..2), part(reads, 0..2)]
     };
     let loads = |reads: &RecordReads, queries| reads.loads(queries).collect();
@@ -147,7 +148,10 @@ fn the_scope_holds_the_records_that_a_prefetch_or_a_pssm_reads_beyond_the_cut() 
     // alone (ge8, pw2f); without a PSSM, nothing.
     let seq_annot = reads(true, SubjectFetch::Never);
     assert_eq!(all(&seq_annot, loads), [vec![2, 0], vec![], vec![2, 0]]);
-    assert_eq!(all(&seq_annot, held), [vec![2, 0], vec![1, 0], vec![2, 0, 1, 0]]);
+    assert_eq!(
+        all(&seq_annot, held),
+        [vec![2, 0], vec![1, 0], vec![2, 0, 1, 0]]
+    );
     assert_eq!(
         all(&reads(false, SubjectFetch::Never), held),
         [vec![2, 0], vec![], vec![2, 0]]

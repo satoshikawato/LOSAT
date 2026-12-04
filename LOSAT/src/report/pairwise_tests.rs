@@ -1950,14 +1950,14 @@ fn tblastn_nullb_empty_subject_row_html_preprocess_and_id_texts() {
     assert_eq!(exc_right.site().line, 753);
     assert!(exc_right
         .to_string()
-        .contains("CAlnVec::x_GetSeqRightSeg(): Invalid Dense-seg: Row 1 contains gaps only."));
+        .contains("Alignment row stop: Invalid Dense-seg: Row 1 contains gaps only."));
 
     let err_left = check(PairwiseView::Pairwise, true).unwrap_err();
     let exc_left = crate::ncbi_exception::NcbiException::of_io_error(&err_left).unwrap();
     assert_eq!(exc_left.site().line, 732);
     assert!(exc_left
         .to_string()
-        .contains("CAlnVec::x_GetSeqLeftSeg(): Invalid Dense-seg: Row 1 contains gaps only."));
+        .contains("Alignment row start: Invalid Dense-seg: Row 1 contains gaps only."));
 
     // Outfmt 1-4 (`merges_alignments`): `CreateDensegFromStdseg` succeeds without reading row 1's start.
     check(

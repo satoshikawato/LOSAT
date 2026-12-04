@@ -1290,7 +1290,8 @@ fn strategy_stream_models_close_failure_and_subsequent_write_fault() {
     let lines: Vec<&str> = diag_text.lines().collect();
     assert_eq!(lines.len(), 4, "{diag_text}");
     assert!(lines[0].contains("error at byte 906: stack is empty: cannot close output stream"));
-    assert!(lines[1].contains("COStreamBuffer::Flush: failed"));
+    // NCBI's `COStreamBuffer::Flush: failed` in LOSAT's words.
+    assert!(lines[1].contains("Output buffer: flush failed"));
     assert!(lines[2].contains("byte 906: cannot close output stream"));
     assert!(lines[3].contains("Cannot close serializing output stream"));
     assert!(!diag_text.contains("CIOException"));

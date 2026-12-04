@@ -26,6 +26,9 @@ pub(crate) trait RequestRecord {
     /// line as read, else `>` and the title); a query of `-parse_deflines` with an id that is not
     /// local also as the Seq-loc of its searched interval (`seq_loc`).
     fn bioseq(&self, protein: bool) -> BioseqInput<'_>;
+    /// The ids that `-parse_deflines` read of the record (`None`: a record without them), by which
+    /// the archive's scope looks it up (`db_subject::archive_listed`).
+    fn scope_ids(&self) -> Option<&crate::blastinput::fasta_reader::believed::BelievedIds>;
     /// The number of letters searched (those of a `-query_loc` interval).
     fn searched_len(&self) -> usize;
     /// The lower-case runs `[from, to]` of the whole record (those of `-lcase_masking`), in the
@@ -46,6 +49,10 @@ impl RequestRecord for crate::blastinput::fasta_reader::FastaRecord {
             letters: self.archive_letters(),
             protein,
         }
+    }
+
+    fn scope_ids(&self) -> Option<&crate::blastinput::fasta_reader::believed::BelievedIds> {
+        self.believed()
     }
 
     fn searched_len(&self) -> usize {
@@ -125,10 +132,14 @@ pub(crate) struct RequestPolicy {
 
 /// The requests of a run's query batches (or of the batches of one call that writes their
 /// archives): the policy, the `-subject` records as the Bioseqs that every request holds (made
-/// once; `None` for `-db`) and the PSSM of a PSSM query (`with_pssm_query`).
+/// once; `None` for `-db`), the record that the archive lists in each one's place (`listed`) and
+/// the PSSM of a PSSM query (`with_pssm_query`).
 pub(crate) struct RunRequests<'a> {
     policy: RequestPolicy,
     subjects: Vec<BioseqInput<'a>>,
+    /// `db_subject::archive_listed` of the `-subject` records (empty for `-db`, and where it
+    /// refuses, which the run's refusal of the archive reports before it writes).
+    listed: Vec<usize>,
     /// The PSSM that every request holds in place of the batch's queries (`with_pssm_query`).
     pssm: Option<Arc<PssmWithParameters>>,
 }
@@ -137,10 +148,12 @@ impl<'a> RunRequests<'a> {
     /// The requests of a run of `policy`, with the `-subject` records `subjects` (`None` for `-db`),
     /// whose Bioseqs are made here once for every request.
     pub(crate) fn new<R: RequestRecord>(policy: RequestPolicy, subjects: Option<&'a [R]>) -> Self {
+        let subjects = subjects.unwrap_or_default();
+        let records: Vec<_> = subjects.iter().map(R::scope_ids).collect();
         RunRequests {
             policy,
+            listed: crate::report::db_subject::archive_listed(&records, "").unwrap_or_default(),
             subjects: subjects
-                .unwrap_or_default()
                 .iter()
                 .map(|record| BioseqInput {
                     seq_loc: None,
@@ -176,6 +189,7 @@ impl<'a> RunRequests<'a> {
             return each(&RequestInputs {
                 queries: RequestQueries::Pssm(pssm),
                 subjects: &self.subjects,
+                listed_subjects: &self.listed,
                 required: None,
                 lcase_masks: &[],
             });
@@ -202,6 +216,7 @@ impl<'a> RunRequests<'a> {
         each(&RequestInputs {
             queries: RequestQueries::Bioseqs(&query_inputs),
             subjects: &self.subjects,
+            listed_subjects: &self.listed,
             required,
             lcase_masks: &lcase_masks,
         })

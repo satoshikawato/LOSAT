@@ -7587,37 +7587,36 @@ fn record_lookups_are_the_archives_and_those_of_the_reports_that_read_the_subjec
     assert_eq!(RecordLookups::of(None, None, Program::Blastp), None);
 }
 
-// Line DBID item S7 (probes `blastdb-ids-20261021/R/ad63/s7wk/p1/`, HANDOVER1): NCBI 2.17.0's
-// archive lists each `-subject` record with the first record before it in the file that its ids
-// find weakly, whatever the hits (`emb||LOCUSY` then `gb||LOCUSY`: n_o11, v1 the other order, v7
-// with `gb||MIDDLE` between them); two accessions (v5) find nothing. An accession without a version
-// finds its versions only (`seqid::relation::weak_keys`), so only a record after the versioned one
-// is found there. LOSAT refuses each such pair by its names.
+// Line DBID items S7 and s7wk-a11 (probes `blastdb-ids-20261021/R/ad63/s7wk/p1/`, HANDOVER1, and
+// `R/ad70/a11/i1/probe/`, NOTES.md section 1): NCBI 2.17.0's archive lists in each `-subject`
+// record's place the record read before it that its best id finds weakly, whatever the hits
+// (`emb||LOCUSY` then `gb||LOCUSY`: n_o11, v1 the other order, v7 with `gb||MIDDLE` between them;
+// p3 a third member in lower case); two accessions (v5) find nothing. An accession without a
+// version finds its versions only (`seqid::relation::weak_keys`), so only a record after the
+// versioned one is found there. LOSAT refuses an id that finds several read records.
 #[test]
-fn the_archive_refuses_a_record_whose_ids_find_an_earlier_record_weakly() {
-    let archive =
-        |records: &[Option<&crate::blastinput::fasta_reader::believed::BelievedIds>]| {
-            refuse_weak_records(records, |_| false, RecordLookups::Archive, "blastp")
-        };
+fn the_archive_lists_the_earlier_record_that_a_records_id_finds_weakly() {
+    let archive = |records: &[Option<
+        &crate::blastinput::fasta_reader::believed::BelievedIds,
+    >]| { archive_listed(records, "blastp") };
     let emb_y = believed(vec![name_alone(ParsedSeqId::Embl, "LOCUSY")]);
     let gb_y = believed(vec![name_alone(ParsedSeqId::Genbank, "LOCUSY")]);
+    let dbj_y = believed(vec![name_alone(ParsedSeqId::Ddbj, "locusy")]);
     let middle = believed(vec![name_alone(ParsedSeqId::Genbank, "MIDDLE")]);
-    for records in [
-        vec![Some(&emb_y), Some(&gb_y)],
-        vec![Some(&gb_y), Some(&emb_y)],
-        vec![Some(&emb_y), None, Some(&middle), Some(&gb_y)],
-    ] {
-        let error = archive(&records).unwrap_err().to_string();
-        assert!(
-            error.contains("emb||LOCUSY") && error.contains("gb||LOCUSY"),
-            "{error}"
-        );
-        assert!(error.contains("the archive (-outfmt 11)"), "{error}");
-        assert!(
-            error.ends_with("not supported by LOSAT's blastp"),
-            "{error}"
-        );
-    }
+    assert_eq!(archive(&[Some(&emb_y), Some(&gb_y)]).unwrap(), [0, 0]);
+    assert_eq!(archive(&[Some(&gb_y), Some(&emb_y)]).unwrap(), [0, 0]);
+    assert_eq!(
+        archive(&[Some(&emb_y), None, Some(&middle), Some(&gb_y), Some(&dbj_y)]).unwrap(),
+        [0, 1, 2, 0, 0]
+    );
+    // The archive's refusal of the records is `archive_listed`'s.
+    assert!(refuse_weak_records(
+        &[Some(&emb_y), Some(&gb_y)],
+        |_| false,
+        RecordLookups::Archive,
+        "blastp"
+    )
+    .is_ok());
     let named = |kind: fn(crate::seqid::model::TextseqId) -> ParsedSeqId, accession: &str| {
         believed(vec![kind(crate::seqid::model::TextseqId {
             accession: Some(accession.as_bytes().to_vec()),
@@ -7630,14 +7629,37 @@ fn the_archive_refuses_a_record_whose_ids_find_an_earlier_record_weakly() {
         named(ParsedSeqId::Embl, "AB000001"),
         named(ParsedSeqId::Genbank, "AB000002"),
     );
-    assert!(archive(&[Some(&emb_a), Some(&gb_b)]).is_ok());
-    assert!(archive(&[Some(&emb_y), Some(&middle), None]).is_ok());
-    let (versioned, unversioned) = (
+    assert_eq!(archive(&[Some(&emb_a), Some(&gb_b)]).unwrap(), [0, 1]);
+    assert_eq!(
+        archive(&[Some(&emb_y), Some(&middle), None]).unwrap(),
+        [0, 1, 2]
+    );
+    let (versioned, unversioned, second) = (
         believed(vec![gb("CCC00020", 1)]),
         believed(vec![gb_unversioned("CCC00020")]),
+        believed(vec![gb("CCC00020", 2)]),
     );
-    assert!(archive(&[Some(&versioned), Some(&unversioned)]).is_err());
-    assert!(archive(&[Some(&unversioned), Some(&versioned)]).is_ok());
+    assert_eq!(
+        archive(&[Some(&versioned), Some(&unversioned)]).unwrap(),
+        [0, 0]
+    );
+    assert_eq!(
+        archive(&[Some(&unversioned), Some(&versioned)]).unwrap(),
+        [0, 1]
+    );
+    // Two read versions: the scope takes the one of the better handle, which LOSAT refuses.
+    let error = archive(&[Some(&versioned), Some(&second), Some(&unversioned)])
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("gb|CCC00020|") && error.contains("several subject records"),
+        "{error}"
+    );
+    assert!(error.contains("the archive (-outfmt 11)"), "{error}");
+    assert!(
+        error.ends_with("not supported by LOSAT's blastp"),
+        "{error}"
+    );
 }
 
 // Line DBID item S7 (probes `blastdb-ids-20261021/R/ad63/s7wk/p1/`, n_o0pf, n_o6pf): where a
@@ -7686,7 +7708,7 @@ fn reports_without_a_prefetch_refuse_records_with_hits_that_find_each_other_weak
 // one query batch, and a batch whose prefetch runs reads each record by its own id; its scope keeps
 // the records that the run's earlier batches loaded, so a batch whose reports read the records one
 // by one is refused where one of its records with hits finds another of them, or one with hits in
-// an earlier batch, weakly. The archive refuses the family whatever the batches.
+// an earlier batch, weakly. The archive lists the found record whatever the batches.
 #[test]
 fn reports_without_a_prefetch_refuse_a_weak_family_against_the_runs_earlier_batches() {
     let emb_y = believed(vec![name_alone(ParsedSeqId::Embl, "LOCUSY")]);
@@ -7727,7 +7749,7 @@ fn reports_without_a_prefetch_refuse_a_weak_family_against_the_runs_earlier_batc
     let archive = |batches: Vec<(bool, Vec<usize>)>| {
         refuse_weak_batches(&records, RecordLookups::Archive, &none, batches, "blastp")
     };
-    assert!(archive(vec![]).is_err());
+    assert!(archive(vec![]).is_ok());
     assert!(records_find_each_other(&records));
     assert!(!records_find_each_other(&[Some(&emb_y), None]));
 }

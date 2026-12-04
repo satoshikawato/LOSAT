@@ -761,12 +761,37 @@ fn acknowledged_text<'i>(
     title
 }
 
-/// The scope index (`id_scope::ScopeIndex`) of the ids of `bioseqs`, by position.
-pub(super) fn scope_index<'r>(bioseqs: impl IntoIterator<Item = Bioseq<'r>>) -> ScopeIndex {
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:885-938
+/// The Bioseq of `index` that NCBI's scope finds for the first id of `bioseq` where `bioseq` is
+/// equal to it (`equal` of its position): a Bioseq added to the scope after an equal one of its
+/// ids. The scope takes one of the two for those ids (the one it resolved first, else the first
+/// added), whose names and letters are the same, so the later adds no ids to `index`.
+fn repeated_bioseq(
+    index: &ScopeIndex,
+    bioseq: Bioseq<'_>,
+    equal: impl Fn(usize) -> bool,
+) -> Option<usize> {
+    match index.finds(bioseq.ids().next()?) {
+        Some(Finds::One(earlier)) if equal(earlier) => Some(earlier),
+        _ => None,
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:231-246
+/// The scope index (`id_scope::ScopeIndex`) of the ids of the `-subject` Bioseqs `subjects`, by
+/// position, which NCBI's blast_formatter adds to its scope one by one: a Bioseq equal to an
+/// earlier one that the scope finds for its first id adds none (`repeated_bioseq`), as the copy
+/// of an earlier record that NCBI's archive lists in the place of a record whose id finds it
+/// (`report::db_subject::archive_listed`, line DBID item s7wk-a11); any other two Bioseqs of one
+/// id stay several.
+pub(super) fn scope_index(subjects: &[Bioseq<'_>]) -> ScopeIndex {
     let mut index = ScopeIndex::default();
-    for (at, bioseq) in bioseqs.into_iter().enumerate() {
-        for id in bioseq.ids() {
-            index.add(at, id);
+    for (at, &bioseq) in subjects.iter().enumerate() {
+        let equal = |earlier: usize| subjects[earlier].value().value == bioseq.value().value;
+        if repeated_bioseq(&index, bioseq, equal).is_none() {
+            for id in bioseq.ids() {
+                index.add(at, id);
+            }
         }
     }
     index
@@ -815,19 +840,11 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         at: usize,
         bioseq: Bioseq<'r>,
     ) {
-        let repeated = bioseq
-            .ids()
-            .next()
-            .and_then(|id| match query_ids.finds(id) {
-                Some(Finds::One(earlier))
-                    if queries[earlier]
-                        .bioseq()
-                        .is_some_and(|added| added.value().value == bioseq.value().value) =>
-                {
-                    Some(earlier)
-                }
-                _ => None,
-            });
+        let repeated = repeated_bioseq(query_ids, bioseq, |earlier| {
+            queries[earlier]
+                .bioseq()
+                .is_some_and(|added| added.value().value == bioseq.value().value)
+        });
         match repeated {
             Some(earlier) => found[at] = earlier,
             None => {
@@ -877,7 +894,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             row_ids,
             query_of,
             subjects,
-            subject_ids: scope_index(subjects.iter().copied()),
+            subject_ids: scope_index(subjects),
         }
     }
 
@@ -3352,7 +3369,7 @@ pub(super) fn located_queries<'r>(
         )),
     });
     let Some((name, db)) = database else {
-        let index = scope_index(subjects.iter().copied());
+        let index = scope_index(subjects);
         let mut out = Vec::new();
         for id in ids {
             let id = id?;

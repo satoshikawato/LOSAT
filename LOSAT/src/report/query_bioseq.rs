@@ -472,8 +472,10 @@ const SKIPPED_HOLDER: usize = usize::MAX / 4;
 /// query, `record(h)` the run's searched query `h` (`None` past the run's last), then the records
 /// of the span's scope that a `-query_loc` range skips (`skipped`, numbered from
 /// [`SKIPPED_HOLDER`]). NCBI's reader adds those to its scope as it adds the searched ones
-/// (`blast_fasta_input.cpp:395, 458-460`), and a description line's lookup by a display id finds
-/// them (line RG item X7-3 b-6b).
+/// (`blast_fasta_input.cpp:395`) before it throws for a range that starts past the record's
+/// end (`blast_fasta_input.cpp:450-453`), which the batch's loop passes over
+/// (`blast_input.cpp:153-155`), and a description line's lookup by a display id finds them
+/// (line RG item X7-3 b-6b).
 fn holders_of<'r>(
     span: std::ops::Range<usize>,
     record: &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
@@ -489,6 +491,10 @@ fn holders_of<'r>(
             holders.add(h, id);
         }
     }
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:450-453
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:153-155
+    // The skipped records stay in the scope that the reader added them to.
     for (n, found) in skipped(first) {
         for id in found.believed.iter().flat_map(|believed| &believed.ids) {
             holders.add(SKIPPED_HOLDER.saturating_add(n), id);

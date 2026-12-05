@@ -9694,6 +9694,9 @@ pub(super) struct ScopeRecords<'a> {
     pub(super) records: &'a [FastaRecord],
     pub(super) start: usize,
     pub(super) end: usize,
+    /// Whether the `-query_loc` range skips each of `records` (the run's
+    /// `seq_range::QueryInput::skipped`; `report_prep::BatchScopes::skipped_records`).
+    pub(super) skipped: &'a [bool],
     pub(super) in_pssm: Option<&'a crate::algorithm::pssm_search::PsiSearch>,
     /// The query whose XML2 and JSON report the calls make after NCBI's loop drops the batch from
     /// the scope (`ResetScopeHistory`, before the next batch's first result or the epilog makes the

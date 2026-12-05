@@ -173,16 +173,29 @@ impl<'a> BatchScopes<'a> {
     }
 
     /// The records of the run's numbering (`scope_records`) and those that NCBI's reader added
-    /// for the batch of the searched queries `span`.
+    /// for the batch of the searched queries `span` (`batch_input`).
     fn batch_records(self, span: &Range<usize>) -> (&'a [FastaRecord], Range<usize>) {
+        let (records, batch, _) = self.batch_input(|searched| searched == span);
+        (records, batch)
+    }
+
+    /// The records of the run's numbering, those that NCBI's reader added for the batch whose
+    /// searched queries `pick` takes (psiblast's and deltablast's rounds: the round's batch,
+    /// `BlastpReports::scope_records`, whatever `pick`), and whether the `-query_loc` range skips
+    /// each record of that numbering (`seq_range::QueryInput::skipped`, `ScopeRecords::skipped`).
+    fn batch_input(
+        self,
+        pick: impl Fn(&Range<usize>) -> bool,
+    ) -> (&'a [FastaRecord], Range<usize>, &'a [bool]) {
         match self.reports.scope_records {
-            Some(scope) => (scope.records, scope.start..scope.end),
+            Some(scope) => (scope.records, scope.start..scope.end, scope.skipped),
             None => (
                 self.ranges.input_records,
                 self.query_batches
                     .iter()
-                    .find(|batch| batch.searched == *span)
+                    .find(|batch| pick(&batch.searched))
                     .map_or(0..0, |batch| batch.input.clone()),
+                self.ranges.query_input.skipped.as_slice(),
             ),
         }
     }
@@ -227,41 +240,32 @@ impl<'a> BatchScopes<'a> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:144-155
     /// The input records that the `-query_loc` range skips in NCBI's scope of the batch whose
     /// searched queries hold `first` (the call's numbering, `None` before the call's first query;
-    /// psiblast's and deltablast's rounds: the round's batch whatever `first`, `batch_records`),
+    /// psiblast's and deltablast's rounds: the round's batch whatever `first`; `batch_input`),
     /// each with its number in the run's records, in their order: NCBI's reader
     /// adds them to the batch's scope, and a description line's lookup by a display id finds them
-    /// (line RG item X7-3 b-6b, `query_bioseq::SeenRun::skipped`). The skip is
-    /// `seq_range::cut_queries`' own rule (`searched_letters`); none with `-in_pssm` or without a
+    /// (line RG item X7-3 b-6b, `query_bioseq::SeenRun::skipped`). The skip is the one that
+    /// `seq_range::cut_queries` made (`QueryInput::skipped`); none with `-in_pssm` or without a
     /// range.
     pub(super) fn skipped_records(
         self,
         first: Option<usize>,
     ) -> Vec<(usize, crate::report::query_bioseq::QueryRecordRef<'a>)> {
-        let (Some(range), None) = (self.args.query_range.as_ref(), self.in_pssm()) else {
+        if self.args.query_range.is_none() || self.in_pssm().is_some() {
+            return Vec::new();
+        }
+        let (records, batch, skipped) =
+            self.batch_input(|searched| first.is_some_and(|first| searched.contains(&first)));
+        let (Some(records), Some(skipped)) =
+            (records.get(batch.clone()), skipped.get(batch.clone()))
+        else {
             return Vec::new();
         };
-        let (records, batch) = match self.reports.scope_records {
-            Some(scope) => (scope.records, scope.start..scope.end),
-            None => (
-                self.ranges.input_records,
-                first
-                    .and_then(|first| {
-                        self.query_batches
-                            .iter()
-                            .find(|batch| batch.searched.contains(&first))
-                    })
-                    .map_or(0..0, |batch| batch.input.clone()),
-            ),
-        };
         records
-            .get(batch.clone())
-            .unwrap_or_default()
             .iter()
+            .zip(skipped)
             .zip(batch)
-            .filter(|(record, _)| {
-                crate::blastinput::seq_range::searched_letters(range, record.seq().len()).is_none()
-            })
-            .map(|(record, n)| (n, crate::report::query_bioseq::QueryRecordRef::of(record)))
+            .filter(|((_, &skip), _)| skip)
+            .map(|((record, _), n)| (n, crate::report::query_bioseq::QueryRecordRef::of(record)))
             .collect()
     }
 

@@ -8638,9 +8638,13 @@ fn check_batch_found_queries(
             },
         )
     };
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:450-453
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:153-155
     // The batch's input records that the `-query_loc` range skips (`QueryInput::skipped`, by
     // record of the batch), numbered in the run's input: NCBI's reader adds them to the batch's
-    // scope, and a description line's lookup by a display id finds them (line RG item X7-3 b-6b,
+    // scope before it throws for their range, which the batch's loop passes over, and a
+    // description line's lookup by a display id finds them (line RG item X7-3 b-6b,
     // `SeenRun::skipped`). The check asks the span of the batch's first searched query alone.
     let skipped = |first: usize| {
         if first != start {

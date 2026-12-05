@@ -2399,7 +2399,7 @@ fn the_json_streams_throw_names_its_frames_as_ncbis_object_stack() {
 
 #[test]
 fn the_json_streams_rebuilt_stack_holds_the_frames_open_at_the_value() {
-    // The stack rebuilt from the bytes (`json::written_stack`): the members and the variant closed
+    // The stack rebuilt from the bytes (`json::WrittenScan`): the members and the variant closed
     // before the value leave no frame, a string's quote, colon and brackets open none, and nested
     // containers give a container and an element frame each.
     let mut out = Vec::new();

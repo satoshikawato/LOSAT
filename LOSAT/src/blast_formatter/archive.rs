@@ -17,7 +17,6 @@
 //! here), on memory its input does not decide, or on a form LOSAT does not read, the run stops
 //! with LOSAT's refusal (`refusals::Refusal`) at the point where NCBI meets it.
 
-use std::cell::RefCell;
 use std::ffi::OsStr;
 use std::io::{Read, Write};
 use std::path::Path;
@@ -613,11 +612,7 @@ impl<'o> Output<'o> {
             diag,
             |out, diagnostics| write_streamed(format, desc, aligns, buf, out, diagnostics),
             || {
-                let document = ArchiveDocument {
-                    desc,
-                    aligns,
-                    spill: None,
-                };
+                let document = ArchiveDocument { desc, aligns };
                 document_pieces(format, &document)
             },
         )
@@ -1270,16 +1265,13 @@ pub(super) fn cerr_line(output: &mut Output<'_>, diag: &mut Diag, text: &[u8]) {
 }
 
 /// The Seq-annot of one query of an archive: the program's type and database in its `desc`, and
-/// the query's Seq-aligns as read, cut by `prune_seqalign`; `spill` takes the encoder's final
-/// bytes before a step of the writer once it holds `FLUSH_BYTES` (`Spill`), inside a Seq-align as
-/// between two.
-struct ArchiveDocument<'d, 's> {
+/// the query's Seq-aligns as read, cut by `prune_seqalign`.
+struct ArchiveDocument<'d> {
     desc: AnnotDesc<'d>,
     aligns: &'d [V<'d>],
-    spill: Option<&'d RefCell<Spill<'s>>>,
 }
 
-impl SeqAnnotDocument for ArchiveDocument<'_, '_> {
+impl SeqAnnotDocument for ArchiveDocument<'_> {
     fn desc(&self) -> AnnotDesc<'_> {
         self.desc
     }
@@ -1287,18 +1279,14 @@ impl SeqAnnotDocument for ArchiveDocument<'_, '_> {
     // NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:880-898
     /// Each Seq-align as the archive holds it (`asn_types::write::write_value`, by one
     /// `ValueWriter` for them all): NCBI's formatter writes the objects it read, through its
-    /// buffer, so the final bytes are handed on (`spill`) before a step of the writer once the
+    /// buffer, so `hand_on` (`Spill::after_step`) is called before a step of the writer once the
     /// encoder holds `FLUSH_BYTES`, inside a Seq-align (a long list of segments, a nest of any
     /// depth) as between two.
-    fn write_aligns<E: Encoder>(&self, enc: &mut E) {
+    fn write_aligns<E: Encoder, H: FnMut(&mut E)>(&self, enc: &mut E, hand_on: &mut H) {
         let mut writer = ValueWriter::new();
         for align in self.aligns {
             enc.element();
-            writer.write(enc, align.ty, align.value, FLUSH_BYTES, |enc| {
-                if let Some(spill) = self.spill {
-                    spill.borrow_mut().after_step(enc);
-                }
-            });
+            writer.write(enc, align.ty, align.value, FLUSH_BYTES, &mut *hand_on);
         }
     }
 }
@@ -1407,14 +1395,12 @@ where
     E: Encoder,
     P: FnMut(&ReplacedChar) -> std::io::Result<()>,
 {
-    let spill = RefCell::new(Spill::new(&mut *out));
-    let document = ArchiveDocument {
-        desc,
-        aligns,
-        spill: Some(&spill),
-    };
-    write_seq_annot(&mut enc, &document);
-    if let Some(error) = spill.into_inner().into_error() {
+    let mut spill = Spill::new(&mut *out);
+    let document = ArchiveDocument { desc, aligns };
+    write_seq_annot(&mut enc, &document, &mut |enc: &mut Traced<E, P>| {
+        spill.after_step(enc)
+    });
+    if let Some(error) = spill.into_error() {
         return Err(error.into());
     }
     match enc.error() {
@@ -1423,11 +1409,6 @@ where
             Ok(None)
         }
         Some(error @ SerialError::JsonDouble(_)) => {
-            let document = ArchiveDocument {
-                desc,
-                aligns,
-                spill: None,
-            };
             let Some(thrown) = json_throw(&document) else {
                 return Err(unwritable(error, format));
             };

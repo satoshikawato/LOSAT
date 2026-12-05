@@ -645,7 +645,7 @@ pub trait Encoder {
 #[derive(Clone, Copy, Debug)]
 enum Frame {
     /// A member (or, in the JSON stream's stack rebuilt from its bytes, a choice variant:
-    /// `json::written_stack`; the trace and the frame names show both alike): `.name`, its name
+    /// `json::WrittenScan`; the trace and the frame names show both alike): `.name`, its name
     /// `ObjectStack::names[from..to]`.
     Named { from: usize, to: usize },
     /// A SEQUENCE value of the type `names[from..to]` (`begin_sequence`, `eFrameClass`): nothing in

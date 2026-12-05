@@ -644,6 +644,36 @@ pub(crate) struct TypedReader<I: Input, P: PostSink = Vec<Post>> {
     held_elements: Vec<Value>,
     /// The last two Seq-ids kept in the object being read, the newest first (`shared_id`).
     recent_ids: [Option<Arc<ParsedSeqId>>; 2],
+    /// The classes that NCBI's process has surely built so far (`Built`).
+    built: Built,
+}
+
+/// The types whose type information NCBI's process has surely built, which its `MapType` finds by
+/// name (`GetClassInfoByName`): the type that each `CRef<>` read points to (`ReadPointer` is
+/// given it, `CPointerTypeInfo::GetPointedType`, which builds it), noted for the life of the
+/// stream, as NCBI's registry is its process's. The types of the values open at a `:name` value
+/// are built too (`TypedReader::surely_built`). A type that NCBI may also have built (a value
+/// read before, closed and not held by a `CRef<>`, or what its process built before the read) is
+/// not noted: what depends on it is LOSAT's refusal (`TypedReader::other_type`).
+// NCBI reference (598d8ae6): c++/src/serial/ptrinfo.cpp:210-227
+// NCBI reference (598d8ae6): c++/src/serial/classinfob.cpp:244-252
+struct Built([u64; BUILT_WORDS]);
+
+const BUILT_WORDS: usize = super::table::TYPES.len().div_ceil(64);
+
+impl Built {
+    #[inline(always)]
+    fn note(&mut self, ty: u16) {
+        let ty = usize::from(ty);
+        if let Some(word) = self.0.get_mut(ty / 64) {
+            *word |= 1 << (ty % 64);
+        }
+    }
+
+    fn has(&self, ty: u16) -> bool {
+        let ty = usize::from(ty);
+        self.0.get(ty / 64).is_some_and(|word| word & (1 << (ty % 64)) != 0)
+    }
 }
 
 /// A value being read that waits for a value inside it (`TypedReader::read_value`).
@@ -785,6 +815,7 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
             held_members: Vec::new(),
             held_elements: Vec::new(),
             recent_ids: [None, None],
+            built: Built([0; BUILT_WORDS]),
         }
     }
 

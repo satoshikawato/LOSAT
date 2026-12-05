@@ -923,7 +923,9 @@ fn on_failing_device(command: &mut Command, device: FailingDevice) {
 /// Q-RGCUT=A: a run that failed always ends non-zero), and nothing panics.
 #[cfg(target_os = "linux")]
 fn assert_failed_write_ends_with_6(output: &Output, context: &str) {
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    // A size limit refuses an instrumented build's profile too: its lines are not compared.
+    let stderr = crate::llvm_profile::without_profile_errors(&output.stderr);
+    let stderr = String::from_utf8_lossy(&stderr);
     assert_eq!(output.status.code(), Some(6), "{context}: {stderr}");
     assert!(
         stderr.ends_with("BLAST failed to write output\n"),

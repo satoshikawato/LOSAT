@@ -33,6 +33,9 @@ use std::sync::Arc;
 ///
 /// No NCBI counterpart: the refusal is LOSAT's (PD-LOSAT-NCBI-DEFECTS rule 3); NCBI writes bytes before
 /// the abort that depend on its buffers. It runs once per call, after `subject_titles` is made.
+/// The pairwise report (outfmt 0) writes a found query's record or title where `found` holds one
+/// (`found_records`, line RG item X7-3), as BLASTP's.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn refuse_anchored_reports(
     output_formats: &[BlastnOutputFormat],
     report: &BlastnReportInputs<'_>,
@@ -40,6 +43,7 @@ pub(super) fn refuse_anchored_reports(
     pairwise_hits: Option<&[PairwiseHit]>,
     subject_titles: &[Arc<[u8]>],
     rows_of: &dyn Fn(std::ops::Range<usize>) -> Result<Vec<PairwiseHit>>,
+    found: crate::report::pairwise::FoundRecords<'_>,
 ) -> Result<()> {
     // The query-anchored formats (outfmt 1 to 4, line RG T3b), before any format of the call is
     // written, as BLASTP's (`blast_engine::run_call`): a query whose own record is one of the
@@ -100,7 +104,23 @@ pub(super) fn refuse_anchored_reports(
                 crate::algorithm::common::database::refuse_display_ids_of_queries(
                     0..hit_lists.len(),
                     reported_ranks,
-                    |q_idx| described(*view, q_idx),
+                    |q_idx| {
+                        let ranks = described(*view, q_idx)?;
+                        if *view != crate::report::pairwise::PairwiseView::Pairwise {
+                            return Ok(ranks);
+                        }
+                        // The pairwise report writes the found query's record or title
+                        // (`found_records`), checked here as a shown title; the subjects whose
+                        // letters are another sequence's (`SubjectLetters::held`) stay refused.
+                        crate::algorithm::common::database::pairwise_unshown_ranks(
+                            ranks,
+                            |rank| report.subjects.held(rank as usize),
+                            |rank| found.record(q_idx, rank).map(Arc::as_ref),
+                            (false, reader.taxdb_found()),
+                            |rank| oids.oid(ordinals[rank as usize]),
+                            report.app.name(),
+                        )
+                    },
                     (report.database_parsed, &[]),
                     |rank| oids.oid(ordinals[rank as usize]),
                     |q_idx| crate::seqid::relation::QueryFinds::Index(batches.of_query(q_idx)),
@@ -178,6 +198,61 @@ fn query_rows<'h>(
 }
 
 /// The subjects of query `q_idx`'s final hit list (`hit_lists`), by rank or subject index.
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2279-2331
+/// The records that the pairwise report (outfmt 0) writes in the places of the reported
+/// sequences of a database search of the final hit lists `hit_lists` (`report::pairwise::FoundRecords`,
+/// line RG item X7-3, as BLASTP's), by (the call's query, rank), ascending: the record of the
+/// query Bioseq that NCBI's scope finds by a sequence's Seq-align id
+/// (`report::query_bioseq::FoundFrom::of`, `pairwise::found_record`), or the sequence's own with
+/// the title of the query that its display id names (`FoundFrom::described_query`,
+/// `pairwise::described_record`; not where its letters are another sequence's,
+/// `SubjectLetters::held`). Empty for a subject set and where the scope finds none.
+pub(super) fn found_records(
+    report: &BlastnReportInputs<'_>,
+    hit_lists: &[Option<BlastnHitList>],
+) -> Vec<crate::report::pairwise::FoundRecord> {
+    let Some(ordinals) = report.database_ordinals else {
+        return Vec::new();
+    };
+    let seen = report.database_seen;
+    let mut records = Vec::new();
+    for hsp_list in hit_lists
+        .iter()
+        .flatten()
+        .flat_map(|hit_list| &hit_list.hsplist_array)
+    {
+        let Some(hsp) = hsp_list.hsps.first() else {
+            continue;
+        };
+        let (q_idx, rank) = (hsp.q_idx as usize, hsp.s_idx as usize);
+        let Some(&ordinal) = ordinals.get(rank) else {
+            continue;
+        };
+        let record = match seen.of(q_idx, ordinal) {
+            Some(bioseq) => crate::report::pairwise::found_record(bioseq, report.show_gis),
+            None => {
+                let described = seen
+                    .described_query(q_idx, ordinal)
+                    .zip(report.database_parsed.get(rank).and_then(Option::as_deref));
+                let Some((bioseq, subject)) = described else {
+                    continue;
+                };
+                if report.subjects.held(rank) {
+                    continue;
+                }
+                Arc::new(crate::report::pairwise::described_record(
+                    subject, bioseq, false,
+                ))
+            }
+        };
+        records.push(((hsp.q_idx, hsp.s_idx), record));
+    }
+    records.sort_unstable_by_key(|&(pair, _)| pair);
+    records.dedup_by_key(|&mut (pair, _)| pair);
+    records
+}
+
 fn reported_subjects(hit_lists: &[Option<BlastnHitList>], q_idx: usize) -> Vec<u32> {
     hit_lists[q_idx]
         .iter()

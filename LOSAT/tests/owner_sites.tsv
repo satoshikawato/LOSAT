@@ -449,7 +449,7 @@ scope	LOSAT/src/algorithm/tblastn/tblastn_app.rs	query_index_new	1	1
 scope	LOSAT/src/algorithm/tblastn/tblastn_app.rs	query_refusal	1	1	
 scope	LOSAT/src/algorithm/tblastx/anchored.rs	lookup	3	3	
 scope	LOSAT/src/algorithm/tblastx/anchored.rs	query_refusal	1	1	
-scope	LOSAT/src/algorithm/tblastx/blast_engine/run_impl.rs	lookup	33	28	#1851 scope step 0: pass FoundFrom to batch prefetch, reports, and row taxdb checks (c++/src/objmgr/scope_impl.cpp:3288-3297)
+scope	LOSAT/src/algorithm/tblastx/blast_engine/run_impl.rs	lookup	35	28	wip/rg-kb-x73d-20261205 (X7-3 PR-D d-2): found_records reads FoundFrom::shows_any and shown_query, the found or described query whose record TBLASTX's pairwise report writes in a subject's place (NCBI 598d8ae6 c++/src/objtools/align_format/showdefline.cpp:404-405, 497-498; showalign.cpp:2279-2331); #1851 scope step 0: pass FoundFrom to batch prefetch, reports, and row taxdb checks (c++/src/objmgr/scope_impl.cpp:3288-3297)
 scope	LOSAT/src/algorithm/tblastx/blast_engine/run_impl.rs	query_index_new	1	1	
 scope	LOSAT/src/algorithm/tblastx/blast_engine/run_impl.rs	query_refusal	4	4	
 scope	LOSAT/src/algorithm/tblastx/blast_engine/run_impl.rs	scope_walk	1	1	

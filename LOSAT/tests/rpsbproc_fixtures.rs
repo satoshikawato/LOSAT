@@ -1066,11 +1066,7 @@ fn rpsbproc_gives_ncbis_bytes_on_failed_and_closed_streams() {
             false => &err[..],
         };
         assert_same_streams(&oracle, &case, &out, err);
-        let expected = match frozen {
-            _ if failed_end => 6,
-            -13 => 0,
-            frozen => frozen,
-        };
+        let expected = if failed_end { 6 } else { frozen };
         assert_eq!(code, expected, "{case}: exit status");
         for (suffix, made) in [("outfile", "out.txt"), ("log", "log.txt")] {
             let expected = oracle.join(format!("{case}.{suffix}"));

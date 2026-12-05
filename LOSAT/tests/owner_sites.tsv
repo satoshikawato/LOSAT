@@ -17,11 +17,12 @@
 #   does; the case says why text is right there (NCBI's own lossy text, or text never written).
 # - direct-io: owners LOSAT/src/report/ostream.rs, LOSAT/src/ncbi_app/files.rs,
 #   LOSAT/src/report/run_files.rs, LOSAT/src/algorithm/psiblast/pssm_save.rs (line WQA's D48 adds
-#   it). Write through ReportStream or ncbi_app::files (open_output_file), post a standard error
-#   line with report::ostream::cerr_post and a LOSAT diagnostic line with
-#   report::ostream::diag_line! (key stderr also counts eprint! and eprintln!, which panic when
-#   the write fails; line RG-T item W2h), and judge a closed pipe with report::ostream; the case
-#   names the pull request that moves the site onto an owner, or why none can.
+#   it), which own every key but print. Write through ReportStream or ncbi_app::files
+#   (open_output_file), NCBI's post with report::ostream::cerr_post, a line of LOSAT's own with
+#   report::ostream::diag_line! (key print counts print!, println!, eprint! and eprintln!, which
+#   panic when the write fails, in the owners too; line RG-T item W2h), and judge a closed pipe
+#   with report::ostream; the case names the pull request that moves the site onto an owner, or
+#   why none can.
 # - db-u32: no owner (the database readers and writers; preventive). Read a length or position as
 #   u64 or with u32::try_from; a cast that copies NCBI's own Int4 truncation may rise with the case
 #   `#<pr> NCBI Int4` and the NCBI source.

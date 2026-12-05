@@ -40,14 +40,14 @@ Families (key: what is counted):
   `LOSAT/src/algorithm/psiblast/pssm_save.rs` (the -out_pssm writer that line WQA's D48 adds;
   listed ahead of it). #1508, #1563, #1604, #1620, #1667, #1734, #1786, #1809 and #1812 moved the
   tools onto the owners one group at a time. Keys: `stdout` (`io::stdout` with or without
-  `std::`, through an alias of `std::io` or a bare import; `print!` and `println!`, also with
-  `std::`), `stderr` (`io::stderr` in the same forms; `eprint!` and `eprintln!`, also with
-  `std::`: they panic when the write fails, on a full device or into a pipe whose reader has
-  gone, where `report::ostream::cerr_post` drops the line as NCBI's `cerr` does; line RG-T item
-  W2h counted them and moved the ones a default run writes onto `cerr_post` and LOSAT's
-  diagnostic lines behind `LOSAT_*` variables onto `report::ostream::diag_line!`, which drops a
-  line that cannot be written without touching the report or NCBI's posts), `file-create` (`File::create`,
-  `File::create_new`, `File::options`, `OpenOptions::new`, `fs::write`), `closed-pipe`
+  `std::`, through an alias of `std::io` or a bare import), `stderr` (`io::stderr` in the same
+  forms), `print` (`print!`, `println!`, `eprint!` and `eprintln!`, also with `std::`; counted in
+  the owners too, which own the other four keys only, as these macros panic when the write
+  fails, on a full device or into a pipe whose reader has gone; line RG-T item W2h moved the last
+  ones, LOSAT's own standard error lines, onto `report::ostream::diag_line!`, which drops a line
+  that cannot be written without touching the report or NCBI's posts, and NCBI's posts stay on
+  `report::ostream::cerr_post`), `file-create` (`File::create`, `File::create_new`,
+  `File::options`, `OpenOptions::new`, `fs::write`), `closed-pipe`
   (`ErrorKind::BrokenPipe`, a mention of `ends_like_sigpipe` other than its definition and
   imports).
 - `db-u32`: `as u32` and `as i32` (the keys) in the database readers and writers, as a preventive
@@ -786,7 +786,7 @@ def os_text_sites(source: Text) -> Iterator[Hit]:
             yield m.start(1), m.group(1), ""
 
 
-PRINT_RE = re.compile(r"(e?)print(?:ln)?\s*!(?!=)")
+PRINT_RE = re.compile(r"e?print(?:ln)?\s*!(?!=)")
 FILE_CREATE_RE = re.compile(r"File\s*::\s*(?:create|create_new|options)\b|OpenOptions\s*::\s*new\b")
 FS_WRITE_RE = re.compile(r"fs\s*::\s*write\b")
 CLOSED_PIPE_RE = re.compile(r"ErrorKind\s*::\s*BrokenPipe\b|ends_like_sigpipe\b")
@@ -799,7 +799,7 @@ def direct_io_sites(source: Text) -> Iterator[Hit]:
     for m in PRINT_RE.finditer(masked):
         at = path_start(masked, m.start())
         if at is not None and masked[at - 1 : at] != ".":
-            yield at, "stderr" if m.group(1) else "stdout", ""
+            yield at, "print", ""
     for m in FILE_CREATE_RE.finditer(masked):
         if name_starts(masked, m.start()) and not source.in_use(m.start()):
             yield m.start(), "file-create", ""
@@ -1116,6 +1116,9 @@ class Family:
         return None if at is None else self.owners[at]
 
 
+# The keys of `direct-io` that its owners own: all but `print` (the print macros).
+DIRECT_IO_OWNED = ("stdout", "stderr", "file-create", "closed-pipe")
+
 DB_SCOPE = (
     "LOSAT/src/seqdb/", "LOSAT/src/writedb/", "LOSAT/src/dbindex/", "LOSAT/src/seqmasks_io/",
     "LOSAT/src/blastdbcmd/", "LOSAT/src/blastdbcheck/", "LOSAT/src/blast_formatter/",
@@ -1157,22 +1160,25 @@ FAMILIES = (
         name="direct-io",
         language="rs",
         scope=(),
+        # Every key but `print`: a print macro panics when its write fails, in an owner too.
         owners={
-            "LOSAT/src/report/ostream.rs": (),
-            "LOSAT/src/ncbi_app/files.rs": (),
-            "LOSAT/src/report/run_files.rs": (),
+            "LOSAT/src/report/ostream.rs": DIRECT_IO_OWNED,
+            "LOSAT/src/ncbi_app/files.rs": DIRECT_IO_OWNED,
+            "LOSAT/src/report/run_files.rs": DIRECT_IO_OWNED,
             # The -out_pssm writer that line WQA's D48 adds as an owner (not on dev yet).
-            "LOSAT/src/algorithm/psiblast/pssm_save.rs": (),
+            "LOSAT/src/algorithm/psiblast/pssm_save.rs": DIRECT_IO_OWNED,
         },
-        keys=("stdout", "stderr", "file-create", "closed-pipe"),
+        keys=(*DIRECT_IO_OWNED, "print"),
         needles=("stdout", "stderr", "print", "File", "OpenOptions", "write", "BrokenPipe",
                  "ends_like_sigpipe"),
         find=direct_io_sites,
         owner_text="LOSAT/src/report/ostream.rs, LOSAT/src/ncbi_app/files.rs, "
                    "LOSAT/src/report/run_files.rs, LOSAT/src/algorithm/psiblast/pssm_save.rs",
         advice="write through ReportStream (report/ostream.rs) or ncbi_app::files "
-               "(open_output_file), post a standard error line with report::ostream::cerr_post, "
-               "and judge a closed pipe with report::ostream",
+               "(open_output_file), write LOSAT's own standard error line with "
+               "report::ostream::diag_line! (NCBI's posts with cerr_post; no print!, println!, "
+               "eprint! or eprintln!, in the owners too: they panic when the write fails), and "
+               "judge a closed pipe with report::ostream",
     ),
     Family(
         name="db-u32",

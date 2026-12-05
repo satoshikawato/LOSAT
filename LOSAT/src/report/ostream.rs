@@ -4165,24 +4165,37 @@ pub fn cerr_post(text: &[u8]) -> std::io::Result<()> {
 /// write what it holds (`tie_standard_output`), so that the report's writes, and how a failed
 /// one ends the run, stay those of the run without the variable, nor marks `cerr` bad (`Cerr`),
 /// so that NCBI's own posts are written, or fail, as they would without it. `diag_line!` is its
-/// `eprintln!`.
+/// `eprintln!`. Cold and never inlined, as `eprintln!`'s `std::io::_eprint` is one call: the
+/// standard error's lock, the write and the dropped error stay out of the code that calls it.
+#[cold]
+#[inline(never)]
 pub fn diagnostic_post(text: &[u8]) {
     use std::io::Write;
     let _ = std::io::stderr().write_all(text);
 }
 
-/// No NCBI counterpart: `eprintln!` for LOSAT's own lines (`diagnostic_post`: a line that
-/// cannot be written is dropped). The arguments are `format!`'s, and the line ends with a newline,
-/// so a working standard error takes the bytes `eprintln!` wrote.
+/// No NCBI counterpart: the line of `diag_line!`, `args` and a newline, made here and posted with
+/// one `diagnostic_post`. Cold and never inlined, so that a `diag_line!` (in a hot loop too) is
+/// one call with the `format_args!` it was given, as `eprintln!` was, and not the formatting,
+/// the string's growth and its drop at every site.
+#[cold]
+#[inline(never)]
+pub fn diagnostic_line(args: std::fmt::Arguments<'_>) {
+    let mut line = std::fmt::format(args);
+    line.push('\n');
+    diagnostic_post(line.as_bytes());
+}
+
+/// No NCBI counterpart: `eprintln!` for LOSAT's own lines (`diagnostic_line`, `diagnostic_post`:
+/// a line that cannot be written is dropped). The arguments are `format!`'s, and the line ends
+/// with a newline, so a working standard error takes the bytes `eprintln!` wrote.
 macro_rules! diag_line {
     () => {
         $crate::report::ostream::diagnostic_post(b"\n")
     };
-    ($($arg:tt)*) => {{
-        let mut line = ::std::format!($($arg)*);
-        line.push('\n');
-        $crate::report::ostream::diagnostic_post(line.as_bytes());
-    }};
+    ($($arg:tt)*) => {
+        $crate::report::ostream::diagnostic_line(::std::format_args!($($arg)*))
+    };
 }
 pub(crate) use diag_line;
 

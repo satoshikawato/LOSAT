@@ -366,7 +366,7 @@ class DirectIo(Sites):
             "    eprint!(\"a\");\n    eprintln!(\"a\");\n    std::eprintln!(\"a\");\n"
             "    ::std::eprint!(\"a\");\n    eprintln!{\"a\"};\n"
             "}\n",
-            {"stdout": 8, "stderr": 7}, "direct-io")
+            {"stdout": 5, "stderr": 2, "print": 8}, "direct-io")
 
     def test_print_field_is_not_stdout(self) -> None:
         self.code(
@@ -374,7 +374,7 @@ class DirectIo(Sites):
             "    if o.print != 0 {}\n    if print != 0 {}\n    if self.print!=0 {}\n"
             "    println!(\"a\");\n"
             "}\n",
-            {"stdout": 1}, "direct-io")
+            {"print": 1}, "direct-io")
 
     def test_not_stdout(self) -> None:
         self.code(
@@ -392,7 +392,7 @@ class DirectIo(Sites):
         self.code(
             "fn f() {\n    eprintln!(\"a\");\n}\n"
             "#[cfg(test)]\nmod tests {\n    fn g() { eprintln!(\"a\"); eprint!(\"b\"); }\n}\n",
-            {"stderr": 1}, "direct-io")
+            {"print": 1}, "direct-io")
 
     def test_file_create(self) -> None:
         self.code(
@@ -417,7 +417,9 @@ class DirectIo(Sites):
             {"closed-pipe": 4}, "direct-io")
 
     def test_owners(self) -> None:
-        text = "fn f(p: &Path) { println!(\"a\"); File::create(p); }\n"
+        text = ("fn f(p: &Path, e: &Error) {\n    std::io::stdout();\n    io::stderr();\n"
+                "    File::create(p);\n    if e.kind() == ErrorKind::BrokenPipe {}\n}\n"
+                "#[cfg(test)]\nmod tests {\n    fn g() { println!(\"a\"); }\n}\n")
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             make_tree(root, {
@@ -429,6 +431,26 @@ class DirectIo(Sites):
                 "algorithm/psiblast/pssm_save.rs": text,
             }, "pub mod a;\npub mod report;\npub mod ncbi_app;\npub mod algorithm;\n")
             self.assertEqual(counts(root), {})
+
+    def test_print_macros_count_in_the_owners(self) -> None:
+        # A print macro panics when its write fails, in an owner too: key print is nobody's
+        # (line RG-T item W2h).
+        text = ("fn f() {\n    println!(\"a\");\n    eprintln!(\"b\");\n    std::eprint!(\"c\");\n"
+                "    io::stderr();\n}\n")
+        owners = ("report/ostream.rs", "report/run_files.rs", "ncbi_app/files.rs",
+                  "algorithm/psiblast/pssm_save.rs")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            make_tree(root, {
+                "report/mod.rs": "pub mod ostream;\npub mod run_files;\n",
+                "report/ostream.rs": text, "report/run_files.rs": text,
+                "ncbi_app/mod.rs": "pub mod files;\n", "ncbi_app/files.rs": text,
+                "algorithm/mod.rs": "pub mod psiblast;\n",
+                "algorithm/psiblast/mod.rs": "pub mod pssm_save;\n",
+                "algorithm/psiblast/pssm_save.rs": text,
+            }, "pub mod a;\npub mod report;\npub mod ncbi_app;\npub mod algorithm;\n")
+            self.assertEqual(counts(root),
+                             {("direct-io", f"LOSAT/src/{rel}", "print"): 3 for rel in owners})
 
 
 class DbU32(Sites):

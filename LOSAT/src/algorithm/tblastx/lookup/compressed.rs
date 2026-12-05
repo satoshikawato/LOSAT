@@ -226,7 +226,10 @@ impl BlastCompressedAaLookupTable {
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:782-849
-    pub fn add_word_hit(&mut self, index: usize, query_offset: i32) {
+    /// Once the cells cannot grow (`x_cells_out_of_memory`) the offset is dropped: a search's
+    /// table, filled here or by `add_encoded`, `add_unencoded` and `add_word_hits`, is read only
+    /// after `build_compressed_lookup_of` has checked that flag.
+    pub(crate) fn add_word_hit(&mut self, index: usize, query_offset: i32) {
         let num_entries = self.backbone[index].num_used;
         match num_entries {
             0 => {
@@ -270,7 +273,7 @@ impl BlastCompressedAaLookupTable {
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:859-909
-    pub fn add_encoded(&mut self, word: &[u8], query_offset: i32) {
+    pub(crate) fn add_encoded(&mut self, word: &[u8], query_offset: i32) {
         let index = compute_encoded_compressed_index(
             self.word_length as usize,
             word,
@@ -280,7 +283,7 @@ impl BlastCompressedAaLookupTable {
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:919-929
-    pub fn add_unencoded(&mut self, word: &[u8], query_offset: i32) -> bool {
+    pub(crate) fn add_unencoded(&mut self, word: &[u8], query_offset: i32) -> bool {
         let (index, skip) = compute_compressed_index(
             self.word_length as usize,
             word,
@@ -296,7 +299,7 @@ impl BlastCompressedAaLookupTable {
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1071-1121
-    pub fn add_word_hits(
+    pub(crate) fn add_word_hits(
         &mut self,
         info: &CompressedNeighborInfo,
         matrix: &CompressedScoreMatrix,
@@ -404,13 +407,13 @@ impl BlastCompressedAaLookupTable {
     ) {
         let word_size = self.word_length;
         for &(left, right) in locations {
-            // No NCBI counterpart: a table whose cells cannot grow takes no more segments (its
-            // builder ends the search out of memory).
-            if self.x_cells_out_of_memory {
-                return;
-            }
             let to = right - word_size + 1;
             for offset in left..=to {
+                // No NCBI counterpart: a table whose cells cannot grow takes no more query offsets
+                // (its builder ends the search out of memory); one test per offset, not per word.
+                if self.x_cells_out_of_memory {
+                    return;
+                }
                 let start = usize::try_from(offset)
                     .expect("NCBI BLAST compressed query offset must be non-negative");
                 let end = start + word_size as usize;

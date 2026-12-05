@@ -12,6 +12,7 @@ use crate::algorithm::tblastx::lookup::{build_ncbi_lookup, build_ncbi_lookup_for
 #[cfg(test)]
 use crate::algorithm::tblastx::translation::generate_frames;
 use crate::algorithm::tblastx::translation::QueryFrame;
+use crate::cli::NativeError;
 use crate::config::ScoringMatrix;
 #[cfg(test)]
 use crate::stats::lookup_protein_params_ungapped;
@@ -165,10 +166,14 @@ pub(super) enum XPlanLookup {
 
 /// The compressed lookup table of a query set (word sizes 5 to 7), kept for all its subjects as
 /// `XQuerySide` keeps the standard table: the first subject that needs it builds it while the
-/// others wait. A refusal is returned to that subject and leaves nothing behind.
+/// others wait. A build that fails with LOSAT's own failure (`NativeError`: out of memory, where
+/// the table's cells cannot grow) keeps that failure, and every later subject returns it without
+/// building again. A refusal (no table of these options) is returned to that subject and leaves
+/// nothing behind.
 #[derive(Default)]
 pub(super) struct XCompressedSide {
-    table: std::sync::OnceLock<std::sync::Arc<XCompressedLookup>>,
+    /// The outcome of the query set's one build: the table, or the build's `NativeError`.
+    table: std::sync::OnceLock<Result<std::sync::Arc<XCompressedLookup>, NativeError>>,
     /// Held while `table` is being built (on the builder's thread alone: no pool task waits on
     /// it while it runs others).
     in_progress: std::sync::Mutex<()>,
@@ -181,18 +186,21 @@ impl XCompressedSide {
         &self,
         build: impl FnOnce() -> Result<XCompressedLookup>,
     ) -> Result<std::sync::Arc<XCompressedLookup>> {
-        if let Some(table) = self.table.get() {
-            return Ok(std::sync::Arc::clone(table));
+        if let Some(outcome) = self.table.get() {
+            return Ok(outcome.clone()?);
         }
         let _in_progress = self
             .in_progress
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(table) = self.table.get() {
-            return Ok(std::sync::Arc::clone(table));
+        if let Some(outcome) = self.table.get() {
+            return Ok(outcome.clone()?);
         }
-        let built = std::sync::Arc::new(build()?);
-        Ok(std::sync::Arc::clone(self.table.get_or_init(|| built)))
+        let outcome = match build() {
+            Ok(built) => Ok(std::sync::Arc::new(built)),
+            Err(error) => Err(error.downcast::<NativeError>()?),
+        };
+        Ok(self.table.get_or_init(|| outcome).clone()?)
     }
 }
 

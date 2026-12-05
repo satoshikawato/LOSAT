@@ -92,12 +92,22 @@ fn exception(stop: Stop) -> (&'static str, u32, &'static str, String) {
 }
 
 /// The archives of rpsbproc's tests that are copies of NCBI's edited by hand
-/// (`fixtures/rpsbproc/README.md`: no query `seq-data`, a `delta` query): rpsbproc's own cases,
-/// not NCBI's writer's layout. (The whole `fixtures/rpsbproc/root/` directory holds synthetic
-/// root/bad-char/syntax-error inputs for rpsbproc and is skipped below alongside `arch/bad`.)
-const EDITED: [&str; 2] = [
+/// (`fixtures/rpsbproc/README.md`: no query `seq-data`, a `delta` query, `:Type` prefixes and
+/// `NULL` pointers in the archive's grammar): rpsbproc's own cases, not NCBI's writer's layout.
+/// (The whole `fixtures/rpsbproc/root/` directory holds synthetic root/bad-char/syntax-error
+/// inputs for rpsbproc and is skipped below alongside `arch/bad`.)
+const EDITED: [&str; 11] = [
     "fixtures/rpsbproc/arch/q_nodata.asn",
     "fixtures/rpsbproc/arch/mfirst_delta.asn",
+    "fixtures/rpsbproc/arch/first_level_type_prefixes.asn",
+    "fixtures/rpsbproc/arch/first_level_optional_nulls.asn",
+    "fixtures/rpsbproc/arch/first_level_ignored_list_nulls.asn",
+    "fixtures/rpsbproc/arch/first_level_bad_type_stop.asn",
+    "fixtures/rpsbproc/arch/first_level_type_bad_char.asn",
+    "fixtures/rpsbproc/arch/first_level_other_type_seq_id.asn",
+    "fixtures/rpsbproc/arch/first_level_other_type_seq_descr.asn",
+    "fixtures/rpsbproc/arch/refuse_entry_null.asn",
+    "fixtures/rpsbproc/arch/refuse_field_null.asn",
 ];
 
 /// The archives of blast_formatter's rows that are broken or edited by hand on purpose

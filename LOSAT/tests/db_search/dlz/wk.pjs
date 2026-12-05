@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "wk",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "wk.faa",
+  "number-of-letters": 62,
+  "number-of-sequences": 3,
+  "last-updated": "2026-12-04T23:37:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49740,
+  "bytes-to-cache": 178,
+  "files": [
+    "wk.pdb",
+    "wk.phr",
+    "wk.pin",
+    "wk.pog",
+    "wk.pos",
+    "wk.pot",
+    "wk.psq",
+    "wk.ptf",
+    "wk.pto"
+  ]
+}

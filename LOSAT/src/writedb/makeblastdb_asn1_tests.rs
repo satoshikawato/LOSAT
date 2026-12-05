@@ -310,6 +310,17 @@ fn run_case(args_words: &[String], env: MakedbEnv, stdin_bytes: &[u8]) -> (i32, 
     (rc, stdout, stderr)
 }
 
+/// The rows whose object's text fails to reach the failed diagnostic stream of the main thread
+/// (`objmgr::annot_index::End::FailedWrite`, survey D3c-6 x48 and x51), where NCBI's makeblastdb
+/// 2.17.0 ends with exit status 0 and nothing more: LOSAT's run ends as a failed write, exit
+/// status 6 and the line feed that the failed stream writes of its text after NCBI's standard
+/// error (`cli::NativeError::write_failure`, `cli::catch_all_text`; Owner decision RGCUT-1,
+/// 2026-12-04); its log and files are NCBI's.
+const WRITE_FAILURE_ROWS: [&str; 2] = [
+    "d3c6a_x48_failed_parse_then_empty",
+    "d3c6a_x51_ok_then_muted_failed_write",
+];
+
 #[test]
 fn all_frozen_ncbi_2_17_0_asn1_cases_match_byte_for_byte() {
     let (fix_a, _fix_m, fix_a_str, fix_m_str) = asn1_fixture_paths();
@@ -358,7 +369,17 @@ fn all_frozen_ncbi_2_17_0_asn1_cases_match_byte_for_byte() {
         };
 
         let (rc, stdout, stderr) = run_case(&words, env, &stdin_bytes);
-        let expected_rc: i32 = rc_str.parse().unwrap();
+        let ncbi_rc: i32 = rc_str.parse().unwrap();
+        let failed_write = WRITE_FAILURE_ROWS.contains(name);
+        let expected_rc = if failed_write {
+            assert_eq!(
+                ncbi_rc, 0,
+                "case {name}: NCBI's exit status of a write-failure row"
+            );
+            6
+        } else {
+            ncbi_rc
+        };
         assert_eq!(rc, expected_rc, "case {name}: rc mismatch");
 
         let actual_out = norm_log(&stdout, &dir_str, &fix_a_str, &fix_m_str);
@@ -370,7 +391,10 @@ fn all_frozen_ncbi_2_17_0_asn1_cases_match_byte_for_byte() {
         );
 
         let raw_expected_err = decode_hex(err_hex);
-        let expected_err = crate::wording::losat_bytes(&raw_expected_err);
+        let mut expected_err = crate::wording::losat_bytes(&raw_expected_err);
+        if failed_write {
+            expected_err.to_mut().push(b'\n');
+        }
         let actual_err = replace_bytes(
             &replace_bytes(
                 &replace_bytes(&stderr, dir_str.as_bytes(), b"<DIR>"),
@@ -401,8 +425,8 @@ fn all_frozen_ncbi_2_17_0_asn1_cases_match_byte_for_byte() {
         checked += 1;
     }
     assert!(
-        checked >= 395,
-        "expected >= 395 frozen cases, got {checked}"
+        checked >= 412,
+        "expected >= 412 frozen cases, got {checked}"
     );
 }
 
@@ -859,7 +883,7 @@ fn text_and_binary_asn1_produce_identical_databases() {
 }
 
 #[test]
-fn d3c6_autodef_and_ub_cases_are_refused_cleanly() {
+fn asn1_ub_cases_are_refused_cleanly() {
     let (_fix_a, fix_m, _, _) = asn1_fixture_paths();
     let env_default = MakedbEnv {
         skip_unverified: false,
@@ -905,16 +929,6 @@ fn d3c6_autodef_and_ub_cases_are_refused_cleanly() {
         }
     }
 
-    // D3c-6 boundary: untitled nucleotide sequence with AutodefOptions (not TLS, not RefSeq contig).
-    let autodef_nucl = br#"Seq-entry ::= seq {
-  id { other { accession "NZ_000001", version 1 } },
-  descr {
-    source { org { taxname "Escherichia coli" } },
-    user { type str "AutodefOptions", data {} }
-  },
-  inst { repr raw, mol dna, length 4, seq-data iupacna "ACGT" }
-}
-"#;
     let empty_delta = br#"Seq-entry ::= seq {
   id { local str "ed" },
   descr { title "t" },
@@ -928,12 +942,6 @@ fn d3c6_autodef_and_ub_cases_are_refused_cleanly() {
 }
 "#;
     for (label, bytes, env, substr) in [
-        (
-            "autodef_nucl",
-            autodef_nucl.as_slice(),
-            env_default,
-            "AutoDef",
-        ),
         (
             "empty_delta",
             empty_delta.as_slice(),

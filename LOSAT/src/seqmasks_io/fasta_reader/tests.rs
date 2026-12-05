@@ -638,10 +638,11 @@ fn a_data_line_after_32_bits_is_tested_again() {
         panic!("not the format error")
     };
     let what = String::from_utf8(exception.ncbi_what()).unwrap();
+    // NCBI's text in LOSAT's words (`crate::wording::losat_text`).
     assert!(
-        what.contains(
+        what.contains(&*crate::wording::losat_text(
             "CFastaReader: Near line 9, there's a line that doesn't look like plausible data"
-        ),
+        )),
         "{what}"
     );
 }

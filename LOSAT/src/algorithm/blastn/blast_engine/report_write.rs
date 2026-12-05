@@ -20,6 +20,7 @@ use crate::blastinput::query_batch::NO_DATA_MESSAGE;
 use crate::report::blast_xml::StructuredXml;
 use crate::report::pairwise::PairwiseHit;
 use crate::report::record::{QueryNames, SubjectNames};
+use crate::report::sam::SamFinds;
 use anyhow::Result;
 use std::sync::Arc;
 
@@ -61,7 +62,7 @@ pub(super) fn refuse_anchored_reports(
             q_idx,
             &rows,
             |previous, s_idx| {
-                crate::report::db_subject::rank_joins_as_copy(
+                crate::report::db_subject::rank_joins_in_hit(
                     report.database_parsed,
                     previous as usize,
                     s_idx as usize,
@@ -140,12 +141,13 @@ pub(super) fn refuse_anchored_reports(
                     q_idx,
                     &rows,
                     subject_titles,
+                    report.database_parsed,
                     is_query,
                     |group| {
                         crate::report::pairwise::blastn_section_hsps(
                             report.num_alignments,
                             group,
-                            (&[], None),
+                            (report.database_parsed, None),
                             is_query,
                         )
                     },
@@ -188,8 +190,8 @@ fn reported_subjects(hit_lists: &[Option<BlastnHitList>], q_idx: usize) -> Vec<u
 /// read (`report.database_parsed` of a call without `-db`;
 /// `common::database::refuse_described_records`, review 2 of line RG-KB item 12, N2), before any
 /// format of the call is written: each pairwise format's own (`FormatRefusal`), as the refusal of
-/// their titles (`db_subject::check_pairwise_records`). The report joins no hits of `-subject`
-/// records.
+/// their titles (`db_subject::check_pairwise_records`). The records shown in one hit
+/// (`db_subject::joins_in_hit`) show one description line, the first's.
 pub(super) fn refuse_described_records(
     output_formats: &[BlastnOutputFormat],
     formats: &mut [crate::api::local_blast::FormatOutput<'_>],
@@ -218,7 +220,13 @@ pub(super) fn refuse_described_records(
                         report.num_descriptions,
                         q_idx,
                         &rows,
-                        |_, _| false,
+                        |previous, s_idx| {
+                            crate::report::db_subject::rank_joins_in_hit(
+                                report.database_parsed,
+                                previous as usize,
+                                s_idx as usize,
+                            )
+                        },
                     ))
                 },
                 report.database_parsed,
@@ -280,10 +288,17 @@ pub(super) fn write_sam(
                 report.queries_before,
                 subject_names_of(report),
                 report.ranges.subjects.placements,
-                &sam::SubjectLengths {
-                    searched: &|rank| lengths[rank],
-                    whole: &|rank| lengths[rank],
-                },
+                (
+                    &sam::SubjectLengths {
+                        searched: &|rank| lengths[rank],
+                        whole: &|rank| lengths[rank],
+                    },
+                    // The query Bioseqs that the scopes find for the reported sequences (line
+                    // RG item X7-2b).
+                    SamFinds {
+                        of: &|q_idx, rank| report.database_seen.of(q_idx, ordinals[rank]),
+                    },
+                ),
                 &mut sam::BlastnSamLetters {
                     queries: report.query_records,
                     subjects: sam::SubjectSource::Database(&letters_of),
@@ -305,16 +320,19 @@ pub(super) fn write_sam(
                 report.queries_before,
                 SubjectNames::Records(report.subjects.records()),
                 report.ranges.subjects.placements,
-                &sam::SubjectLengths {
-                    searched: &|s_idx| report.subjects.len(s_idx),
-                    whole: &|s_idx| {
-                        report
-                            .ranges
-                            .subjects
-                            .placements
-                            .length(s_idx, report.subjects.len(s_idx))
+                (
+                    &sam::SubjectLengths {
+                        searched: &|s_idx| report.subjects.len(s_idx),
+                        whole: &|s_idx| {
+                            report
+                                .ranges
+                                .subjects
+                                .placements
+                                .length(s_idx, report.subjects.len(s_idx))
+                        },
                     },
-                },
+                    SamFinds { of: &|_, _| None },
+                ),
                 &mut sam::BlastnSamLetters {
                     queries: report.query_records,
                     subjects: sam::SubjectSource::Records(whole_records),

@@ -1,0 +1,3 @@
+qaccver,saccver,pident,length,mismatch,gapopen,qstart,qend,sstart,send,evalue,bitscore
+KCW91006.1,kcb5,100.000,200,0,0,1,200,1,200,3.44e-156,425
+KCW91006.1,KCW91006.1,7.500,120,111,0,201,320,1,120,4.34e-90,255

@@ -6,7 +6,7 @@
 // -num_threads and validate that argv (ABI v2 §7), register the query and, unless the
 // instance holds it, the subject, compare the records that the engine read with the
 // record tables (plan §5.4; a difference stops the run before any output), run, and send
-// the output streams to the Data worker's port, with the engine's signal of each output that
+// the output streams to the Data worker (through the page; ports/run-output.ts), with the engine's signal of each output that
 // failed (stream 9: the Data worker drops what it received of that output). A BLASTN search
 // with -window_masker_db also gives the engine the counts file, which the instance holds for
 // later BLASTN searches. A search with -conffile gives the engine the registry file for that
@@ -21,9 +21,10 @@
 // filters) are the files of the instance's working directory for that run (run-directory.ts), which the
 // engine opens by name and reads in place; a run of -db takes no subject (line WQA D12a, 2026-11-20).
 import { recordMismatch, type RecordKey } from '../../domain/dataset.js';
+import { failureText, isInstanceOf } from '../../domain/failure.js';
 import { namedRunFiles, readStoredZip, type MessagePlace, type OutputPlace, type RunFile } from '../../domain/run-files.js';
 import { InputMismatchError, withRunFiles, withRunOutputFailed, type EnginePhase, type StartInfo, type ToolValidation } from '../../ports/engine.js';
-import { DIAGNOSTICS_STREAM, isRunOutput, OUTPUT_STREAMS, type OutputStream } from '../../ports/run-output.js';
+import { DIAGNOSTICS_STREAM, isRunOutput, OUTPUT_STREAMS, type OutputStream, type RunOutputSink } from '../../ports/run-output.js';
 import type { CountsUse } from '../../domain/counts.js';
 import type { RunOutput } from '../../domain/output-format.js';
 import { ownedFrame, type ToolFrame } from '../../domain/tool-frames.js';
@@ -49,7 +50,6 @@ import { RunDirectory, TABLE_BYTES } from '../reactor/run-directory.js';
 import { createSharedMemory } from '../reactor/shared-memory.js';
 import { RunOutputWriter } from '../run-output/writer.js';
 import type { InstanceUse } from './instance-use.js';
-import type { MainLinks } from './link.js';
 import type {
   RuntimePath,
   WorkerCounts,
@@ -67,8 +67,6 @@ export interface RuntimeOptions {
   readonly serial: () => Promise<WebAssembly.Module>;
   readonly threads: () => Promise<{ readonly module: WebAssembly.Module; readonly artifact: ReactorArtifact }>;
   readonly builds: { readonly serial: string; readonly threads: string };
-  /** The links of the thread workers and the keeper of the threaded instance's shared memory to the main thread (link.ts). */
-  readonly main: MainLinks;
   /**
    * Whether the threaded instance is in use, shared with the Gateway (instance-use.ts): the
    * calls into it and the threads of its search pool count, and the Gateway ends this worker
@@ -129,6 +127,14 @@ export function threadedSupport(): string | undefined {
   }
   if (typeof SharedArrayBuffer !== 'function') return 'this browser has no SharedArrayBuffer';
   if (typeof Atomics?.wait !== 'function') return 'this browser cannot wait on shared memory in a worker';
+  // The page waits for its threads' signals without blocking (signals.ts): a browser without Atomics.waitAsync (Firefox
+  // before 145, Safari before 16.4) gets no InstanceUse from the Gateway (gateway.ts, pageSharesMemory). Its own reason
+  // here, before the Worker check: Firefox 79-144 was told "this page cannot share memory" (prepare), which sent the
+  // user to the page's isolation; Safari 15.2-15.4, which starts no worker from a worker (MDN browser-compat-data
+  // api/Worker.json: worker_support Safari 16.4, nested workers from 15.5 by a note under ecmascript_modules), "this
+  // browser cannot start workers from a worker", which did not say that a newer version can; Safari 15.5-16.3 most
+  // likely the Firefox words (not checked on a device).
+  if (typeof Atomics.waitAsync !== 'function') return 'this browser version cannot run a search on several threads; a newer version can';
   if (typeof Worker !== 'function') return 'this browser cannot start workers from a worker';
   return undefined;
 }
@@ -139,7 +145,7 @@ export class EngineRuntime {
 
   constructor(private readonly options: RuntimeOptions) {}
 
-  async run(request: WorkerRun, phase: (phase: EnginePhase) => void): Promise<WorkerRunResult> {
+  async run(request: WorkerRun, output: RunOutputSink, phase: (phase: EnginePhase) => void): Promise<WorkerRunResult> {
     phase('preparing');
     // A search of more than one thread that cannot run threaded runs on the serial module
     // with -num_threads 1 and the reason (plan §4.7).
@@ -151,14 +157,14 @@ export class EngineRuntime {
         loaded = await this.load('threaded');
       } catch (error) {
         // Not possible in this browser or page: later searches of this runtime run serially too.
-        this.threadedUnavailable = `the threaded engine could not start: ${messageOf(error)}`;
+        this.threadedUnavailable = `the threaded engine could not start: ${failureText(error).message}`;
         fallbackReason = this.threadedUnavailable;
       }
       try {
         await loaded?.threads!.prepare(request.threads - 1);
       } catch (error) {
         // A thread worker that did not become ready: the next search tries with new ones.
-        fallbackReason = `the threaded engine could not start: ${messageOf(error)}`;
+        fallbackReason = `the threaded engine could not start: ${failureText(error).message}`;
         this.dispose();
         loaded = undefined;
       }
@@ -194,7 +200,7 @@ export class EngineRuntime {
     if (use !== undefined && !use.enter()) throw new Error(ENDING);
     try {
       if (use !== undefined) this.options.onUse?.();
-      return this.search(loaded, request, fallbackReason, phase, windowMasker, registry);
+      return this.search(loaded, request, output, fallbackReason, phase, windowMasker, registry);
     } finally {
       use?.leave();
     }
@@ -289,6 +295,7 @@ export class EngineRuntime {
   private search(
     loaded: Loaded,
     request: WorkerRun,
+    output: RunOutputSink,
     fallbackReason: string | undefined,
     phase: (phase: EnginePhase) => void,
     windowMasker: CountsUse | undefined,
@@ -390,7 +397,7 @@ export class EngineRuntime {
           : { ...(readQuery === undefined ? {} : { query: readQuery }), ...(readSubject === undefined ? {} : { subject: readSubject }) };
       const shownIds = together?.shownIds;
 
-      const writer = new RunOutputWriter(request.output);
+      const writer = new RunOutputWriter(output);
       const linearBytesBefore = abi.memoryBytes();
       // The engine's standard error of this search only, for a stop message.
       loaded.instance.wasi.clear();
@@ -485,7 +492,7 @@ export class EngineRuntime {
       loaded = await this.load('threaded');
     } catch (error) {
       // As in run: later searches of this runtime run serially, with this reason.
-      this.threadedUnavailable = `the threaded engine could not start: ${messageOf(error)}`;
+      this.threadedUnavailable = `the threaded engine could not start: ${failureText(error).message}`;
       throw error;
     }
     try {
@@ -601,7 +608,7 @@ export class EngineRuntime {
   private async load(path: RuntimePath): Promise<Loaded> {
     const current = this.loaded;
     if (current?.path === path && current.instance.abi.stoppedBy === undefined) return current;
-    // The Gateway asks the keeper whose link came last (gateway.ts): the keeper of the other memory ends first.
+    // The keeper of the latest ThreadHost answers the Gateway (signals.ts, keep): the keeper of the other memory ends first.
     if (!this.dispose()) throw new Error(ENDING);
     if (path === 'serial') {
       const directory = new RunDirectory();
@@ -619,7 +626,7 @@ export class EngineRuntime {
     const { memory, maximumPages } = createSharedMemory(artifact.memory);
     // The table of the directory's descriptors, which every thread of the instance shares.
     const directory = new RunDirectory(new SharedArrayBuffer(TABLE_BYTES));
-    const threads = new ThreadHost({ module, memory, maximumPages, main: this.options.main, use, directory });
+    const threads = new ThreadHost({ module, memory, maximumPages, use, directory });
     try {
       const instance = await instantiateThreadedMain(module, memory, threads.spawn, directory);
       this.loaded = { path, instance, directory, threads, runs: 0, retained: undefined, counts: undefined, ran: new Set(), checkOnly: false };
@@ -650,10 +657,6 @@ function inUse<T>(use: InstanceUse | undefined, body: () => T): T {
   } finally {
     use?.leave();
   }
-}
-
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 /**
@@ -720,13 +723,13 @@ function readRunFiles(chunks: readonly Uint8Array[], start: StartInfo): RunFile[
  * be read is told after the run's error, which stays the run's.
  */
 function failedWithFiles(error: unknown, chunks: readonly Uint8Array[], start: StartInfo): unknown {
-  if (!(error instanceof Error)) return error;
+  if (!isInstanceOf(error, Error)) return error;
   const failed = withRunOutputFailed(error);
   let runFiles: RunFile[];
   try {
     runFiles = readRunFiles(chunks, start);
   } catch (unreadable) {
-    failed.message = `${failed.message} (${messageOf(unreadable)})`;
+    failed.message = `${failed.message} (${failureText(unreadable).message})`;
     return failed;
   }
   return runFiles.length === 0 ? failed : withRunFiles(failed, runFiles);

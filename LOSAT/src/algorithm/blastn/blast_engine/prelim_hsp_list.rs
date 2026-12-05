@@ -448,7 +448,11 @@ pub(super) fn gapped_score_list(
             }
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3886-4090 (no per-HSP logging)
             if verbose && idx % 100 == 0 {
-                eprintln!("[INFO] Gapped extension: {}/{}", idx, total_ungapped);
+                crate::report::ostream::diag_line!(
+                    "[INFO] Gapped extension: {}/{}",
+                    idx,
+                    total_ungapped
+                );
             }
             // Get query sequence for this hit (context-specific)
             let ctx = &query_contexts[uh.context_idx as usize];
@@ -789,9 +793,12 @@ pub(super) fn verbose_gapped_line(
     dbg_containment_skipped: usize,
     total_ungapped: usize,
 ) {
-    eprintln!(
+    crate::report::ostream::diag_line!(
         "[INFO] Gapped extension took {:?}: calls={}, skipped={}, total_ungapped={}",
-        gapped_elapsed, dbg_gapped_calls, dbg_containment_skipped, total_ungapped
+        gapped_elapsed,
+        dbg_gapped_calls,
+        dbg_containment_skipped,
+        total_ungapped
     );
 }
 

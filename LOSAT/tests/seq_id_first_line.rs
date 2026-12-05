@@ -240,9 +240,14 @@ fn with_the_data_loaders_off_the_line_is_read_as_ncbi_reads_it() {
                     ),
                 };
                 let (status, stdout, stderr) = &runs[0];
+                // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
                 assert_eq!(
                     (*status, stdout.as_slice(), stderr.as_str()),
-                    expected,
+                    (
+                        expected.0,
+                        expected.1,
+                        &*losat::wording::losat_text(expected.2)
+                    ),
                     "{what}"
                 );
             }

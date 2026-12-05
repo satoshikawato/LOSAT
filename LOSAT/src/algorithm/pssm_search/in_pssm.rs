@@ -1096,7 +1096,8 @@ pub(crate) fn psi_search_and_object_of(
         freq_ratios,
         stats,
         query: query_record_of(ids, title, &letters),
-        bioseq_letters: bioseq.map(std::sync::Arc::from),
+        bioseq_letters: bioseq
+            .map(|letters| super::BioseqLetters::LowerCasePssm(std::sync::Arc::from(letters))),
         query_ids: ids.to_vec(),
         validation_error,
         scores_error,

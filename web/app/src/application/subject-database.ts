@@ -9,7 +9,7 @@ import type { ToolDescription } from 'losat/domain';
 import { buildMakeblastdbArgv } from '../domain/tool-argv';
 import { seqdbNameList } from '../domain/list-flags';
 import { isTerminal, type ToolRunRecord } from '../domain/run';
-import { failureText } from './availability';
+import { failureSentence } from './availability';
 import { isToolRun, type AppState, type EnqueueResult, type MadeDatabase, type ToolRequest } from './coordinator';
 import { sameSubject, subjectForDatabase, type SearchDraft, type SubjectDatabaseInput, type SubjectForDatabase } from './draft';
 import { Store } from './store';
@@ -193,7 +193,7 @@ export class SubjectDatabase {
   }
 
   private failIfCurrent(job: Job, error: unknown): void {
-    if (this.job === job) this.fail(job, failureText(error));
+    if (this.job === job) this.fail(job, failureSentence(error));
   }
 
   private fail(job: Job, message: string): void {

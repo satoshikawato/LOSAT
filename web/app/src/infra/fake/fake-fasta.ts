@@ -8,7 +8,7 @@
 // `>?` gap line's size from its first digits (after `unk`), without NCBI's modifiers; and it
 // never takes a first line for a Seq-id that NCBI's data loaders would fetch. It refuses a record
 // over 2147483647 letters as the engine's reader does, in its words.
-import type { FastaParserKind, FastaReader, IndexedRecord, InputRole, ProgramId, RecordKey } from 'losat/domain';
+import { failureText, type FastaParserKind, type FastaReader, type IndexedRecord, type InputRole, type ProgramId, type RecordKey } from 'losat/domain';
 import type { InputCheck, InputChecker, RecordScanner, ScanResponse } from 'losat/ports';
 import { recordKey } from '../../domain/dataset';
 import { fastaParser, programById } from '../../domain/programs';
@@ -209,7 +209,7 @@ function dataLine(bytes: Uint8Array, at: number, end: number, line: number, buil
   }
   // NCBI checks the data lines of a record until it has a residue (a gap's letters are not its residues).
   if (builder.stored === 0 && !plausible(checked)) {
-    throw new ReaderStopError(`CFastaReader: Near line ${line}, there's a line that doesn't look like plausible data, but it's not marked as defline or comment.`);
+    throw new ReaderStopError(`FASTA input: Near line ${line}, there's a line that doesn't look like plausible data, but it's not marked as defline or comment.`);
   }
   for (let i = at; i < end && bytes[i] !== SEMICOLON; i++) {
     const residue = stored(bytes[i]!, parser);
@@ -249,7 +249,7 @@ export class FakeInputChecker implements InputChecker {
     try {
       scanned = fakeScan(bytes, program, role);
     } catch (error) {
-      return { ok: false, message: `failed to read ${role} FASTA: ${error instanceof Error ? error.message : String(error)}` };
+      return { ok: false, message: `failed to read ${role} FASTA: ${failureText(error).message}` };
     }
     const { records } = scanned;
     // The engine's reader error ends a query's records, and a run ends with it (line WQA's D10,

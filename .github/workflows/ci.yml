@@ -95,7 +95,7 @@ jobs:
       # (LOSAT/tests/check_scope_sites.py finds them). LOSAT/tests/owner_sites.tsv freezes the
       # sites per family, file and key: a count above its row fails, a row rises above its frozen
       # count only with the pull request named at the start of its case (and not at all once its
-      # family is shrink-only; until the v0.2.0 cut, 2026-12-04 18:00 JST, every family is
+      # family is shrink-only; until the v0.2.0 cut (C5), every family is
       # reasons, and after it the code moves onto its owner instead), and a count below its row,
       # or an exemption that takes fewer loops than its count, is printed with a warning (lower the
       # row when you can). `--strict` fails on that too. The list and scope_owners.tsv of a pull
@@ -103,14 +103,25 @@ jobs:
       # shrink-only to reasons, a frozen count rises only with a site moving files or in the pull
       # request that flips that family to shrink-only, and a cased excess, an exemption or an
       # owners' row that narrows the count needs a case of its own and is refused under
-      # shrink-only); a promotion into main is checked against its own list only (each change was
-      # compared when it merged into dev).
+      # shrink-only), and a shrink-only family's sites per key, summed over the files, and the
+      # matches each of its exemptions takes may not rise above those in the tree at that commit
+      # (read with git archive; a row or an exemption left above what is found gives no room); a
+      # promotion into main is checked against its own list only (each change was compared when
+      # it merged into dev).
       - name: Owner-site ratchet
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           BASE_REF: ${{ github.base_ref }}
         run: |
           if [[ "${GITHUB_ACTIONS:-}" == true && -n "$BASE_SHA" && "$BASE_REF" == dev ]]; then
+            # Compare with the dev that GitHub merged this pull request with: the first parent of
+            # the merge commit checked out. The event's base sha can be older (run 47262321417),
+            # and an older base leaves the room that fixes merged since have freed. The shallow
+            # checkout hides the parents, so they are read from the commit itself.
+            mapfile -t parents < <(git cat-file -p HEAD | sed -n 's/^parent //p')
+            if [[ ${#parents[@]} -eq 2 ]]; then
+              BASE_SHA="${parents[0]}"
+            fi
             git fetch --no-tags --depth=1 origin "$BASE_SHA"
             python3 LOSAT/tests/check_owner_sites.py --root . --base "$BASE_SHA"
           else

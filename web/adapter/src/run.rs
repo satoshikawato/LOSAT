@@ -3447,10 +3447,21 @@ mod tests {
                 ncbi_output_in_losat_words(&read(&format!("tests/fixtures/outfmt0/{id}.out")));
             let ours = streams.get(&stream).cloned().unwrap_or_default();
             assert!(ours == ncbi, "{id}: stream {stream}\n{}", text(&ours));
-            let stderr = ncbi_output_in_losat_words(
-                &std::fs::read(format!("{root}/tests/fixtures/outfmt0/{id}.err"))
-                    .unwrap_or_default(),
-            );
+            let mut stderr = std::fs::read(format!("{root}/tests/fixtures/outfmt0/{id}.err"))
+                .unwrap_or_default();
+            // The run completes, so stream 3 adds what the CLI's standard error for its other
+            // formats adds (docs/web/abi_v2.md §5): for an argv of outfmt 0 with `-sorthsps`
+            // (rows bfmix.*, line DBID item bfmix, 2026-12-05), the tabular formats' handler line
+            // (blast_args.cpp:2982-2988), NCBI's text as frozen for outfmt 6 (row t1.<program>.f6all).
+            if outfmt == "0" && words.contains(&"-sorthsps") {
+                let tabular = read(&format!("tests/fixtures/outfmt0/t1.{}.f6all.err", argv[0]));
+                let line = tabular
+                    .split_inclusive(|b| *b == b'\n')
+                    .find(|line| line.windows(9).any(|word| word == b"-sorthsps"))
+                    .unwrap_or_else(|| panic!("{id}: no -sorthsps line in t1.{}.f6all", argv[0]));
+                stderr.extend_from_slice(line);
+            }
+            let stderr = ncbi_output_in_losat_words(&stderr);
             let diagnostics = streams
                 .get(&STREAM_DIAGNOSTICS)
                 .cloned()

@@ -507,6 +507,35 @@ pub fn written_queries(queries: usize, stops: bool, holds_back: bool, held_start
     }
 }
 
+// No NCBI counterpart: LOSAT's output buffer.
+/// The bytes that a report written in parts (`HitWrite::drain`) collects after its last part
+/// before it hands the next one on, at the end of a `Hit`: one size for every report, the
+/// capacity of the buffer between the report's writer and its output, as a `BufWriter`'s. It
+/// chooses no path and changes no byte: every part ends where a `Hit` ends, and the parts put
+/// together are the report's bytes, writes and posts, however it is split (the unit tests split
+/// at every `Hit`, `report_part`); a report shorter than it is handed on whole at its end.
+pub(crate) const REPORT_PART: usize = 64 * 1024;
+
+/// `REPORT_PART`; 0 in the unit tests unless one sets it (`TEST_REPORT_PART`), so that they
+/// split their reports at every `Hit`.
+#[inline(always)]
+pub(crate) fn report_part() -> usize {
+    #[cfg(test)]
+    {
+        TEST_REPORT_PART.with(std::cell::Cell::get)
+    }
+    #[cfg(not(test))]
+    {
+        REPORT_PART
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// `report_part` in the unit tests of this thread.
+    pub(crate) static TEST_REPORT_PART: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The hit-level calls of a structured writer behind `HitSink`.
 pub trait HitWrite {
     fn hit(
@@ -947,8 +976,12 @@ impl HitWrite for Xml5Hits<'_> {
     }
 
     /// After each `Hit` the `Iteration` so far is final: NCBI has inserted the `Hit` into the
-    /// stream, and a later `Hit`'s exception leaves it there (the `Iteration` open after it).
+    /// stream, and a later `Hit`'s exception leaves it there (the `Iteration` open after it). It
+    /// is handed on once it holds `REPORT_PART` bytes (`report_part`).
     fn drain(&mut self, part: &mut dyn FnMut(&[u8], DocumentPosts) -> Result<()>) -> Result<()> {
+        if self.out.len() < report_part() {
+            return Ok(());
+        }
         let posts = DocumentPosts {
             posts: std::mem::take(self.posts),
             cuts: std::mem::take(self.cuts),

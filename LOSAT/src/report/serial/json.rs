@@ -27,9 +27,12 @@ pub struct JsonEncoder<'b> {
     /// there).
     start: usize,
     /// The bytes of the document that `drain_front` dropped from the front of `out` after
-    /// `start`, and their ends of line (`JsonThrow::at` and `JsonThrow::line` count them).
+    /// `start` (`JsonThrow::at` and `JsonThrow::line` count them).
     drained: usize,
-    drained_lines: u64,
+    /// The ends of line of the document before its offset `fed_to` (`drain_front`'s caller's
+    /// count, from which `JsonThrow::line` goes on; `fed_to` is `drained` or more).
+    fed_to: usize,
+    fed_lines: u64,
     /// The bytes that stand for the dropped ones where a throw rebuilds NCBI's object stack
     /// (`written_stack`): the document's head kept by `keep_stack_head`, and the offset of the
     /// document from which the bytes held follow it (the head's end, then each `drain_front`'s
@@ -203,7 +206,8 @@ impl<'b> JsonEncoder<'b> {
             error: None,
             start: out.len(),
             drained: 0,
-            drained_lines: 0,
+            fed_to: 0,
+            fed_lines: 0,
             stack_head: Vec::new(),
             stack_from: None,
             root: String::new(),
@@ -247,8 +251,11 @@ impl<'b> JsonEncoder<'b> {
             error,
             at: self.drained + held.len(),
             line: 1
-                + self.drained_lines
-                + held.iter().filter(|&&byte| byte == b'\n').count() as u64,
+                + self.fed_lines
+                + held[self.fed_to - self.drained..]
+                    .iter()
+                    .filter(|&&byte| byte == b'\n')
+                    .count() as u64,
             trace: stack.stack_trace(),
             frames: stack.frame_names(false),
         }));
@@ -266,23 +273,17 @@ impl<'b> JsonEncoder<'b> {
         self.stack_from = Some(self.drained + held.len());
     }
 
-    /// Drops the first `count` bytes that the encoder holds of its document (`Encoder::held`),
-    /// which hold `lines` ends of line: a report of outfmt 15 written in parts while it is made
+    /// Drops the first `count` bytes that the encoder holds of its document (`Encoder::held`): a
+    /// report of outfmt 15 written in parts while it is made
     /// (`blast_xml2::framing::Xml2Document::report_part`) hands each part on and keeps the rest.
     /// Called between two elements of the list that `keep_stack_head` stood before (after a
-    /// report's `Hit`), the place from which the bytes held continue the head's stack. The caller
-    /// counts the ends of line (`out_buffer::ObjectPieces`, which reads every byte it is fed), so
-    /// that no byte is read again here.
-    pub fn drain_front(&mut self, count: usize, lines: u64) {
-        let end = self.start + count;
-        debug_assert_eq!(
-            self.out[self.start..end]
-                .iter()
-                .filter(|&&byte| byte == b'\n')
-                .count() as u64,
-            lines,
-            "the ends of line of the bytes drained"
-        );
+    /// report's `Hit`), the place from which the bytes held continue the head's stack. The
+    /// caller's model of NCBI's buffer (`out_buffer::ObjectPieces`, which reads every byte it is
+    /// fed) was fed the first `fed` bytes held (`count` or more) and counts `fed_lines` ends of
+    /// line in the document up to there: a throw's line goes on from it, so that no byte is read
+    /// again here.
+    pub fn drain_front(&mut self, count: usize, fed: usize, fed_lines: u64) {
+        debug_assert!(count <= fed && fed <= self.out.len() - self.start);
         debug_assert!(
             count == 0 || self.stack_from.is_some(),
             "a drained document keeps its stack's head (keep_stack_head)"
@@ -290,9 +291,9 @@ impl<'b> JsonEncoder<'b> {
         if self.stack_from.is_some() {
             self.stack_from = Some(self.drained + self.out.len() - self.start);
         }
-        self.out.drain(self.start..end);
+        (self.fed_to, self.fed_lines) = (self.drained + fed, fed_lines);
+        self.out.drain(self.start..self.start + count);
         self.drained += count;
-        self.drained_lines += lines;
     }
 
     /// The bytes of the document that the encoder holds, from the document's start (what

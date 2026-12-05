@@ -12,8 +12,8 @@ use crate::ncbi_exception::program_prefix;
 use crate::report::blast_xml::hsp::{round6, MaskLetter};
 use crate::report::blast_xml::records::{HitTaxonomy, XmlHit, XmlHsp, XmlQuery, XmlRun, XmlStats};
 use crate::report::blast_xml::writer::{
-    count_hsp, int_member, real_member, replaced_posts, string_member, BufferSizes, DocumentPost,
-    DocumentPosts, HitSink, HitWrite, HspSink, HspWrite, Scratch, StructuredXml,
+    count_hsp, int_member, real_member, replaced_posts, report_part, string_member, BufferSizes,
+    DocumentPost, DocumentPosts, HitSink, HitWrite, HspSink, HspWrite, Scratch, StructuredXml,
 };
 use crate::report::serial::encoder::{Encoder, SerialError};
 use crate::report::serial::json::JsonEncoder;
@@ -40,9 +40,10 @@ trait Xml2Encoder: Encoder {
     /// `drain_front` (`Encoder::held`, `JsonEncoder::document_held`).
     fn report_held(&self) -> &[u8];
 
-    /// Drops the first `count` bytes held, with their `lines` ends of line, handed on
+    /// Drops the first `count` bytes held, handed on, of the first `fed` held that the model of
+    /// NCBI's buffer was fed, with `fed_lines` ends of line in the report up to there
     /// (`XmlEncoder::drain_front`, `JsonEncoder::drain_front`).
-    fn drain_front(&mut self, count: usize, lines: u64);
+    fn drain_front(&mut self, count: usize, fed: usize, fed_lines: u64);
 
     /// The control characters that the stream replaced since the last call (`XmlPost`,
     /// `XmlEncoder::take_posts`); the JSON stream replaces none.
@@ -60,8 +61,8 @@ impl Xml2Encoder for XmlEncoder<'_> {
         self.held()
     }
 
-    fn drain_front(&mut self, count: usize, lines: u64) {
-        XmlEncoder::drain_front(self, count, lines);
+    fn drain_front(&mut self, count: usize, fed: usize, fed_lines: u64) {
+        XmlEncoder::drain_front(self, count, fed, fed_lines);
     }
 
     fn take_replaced_posts(&mut self) -> Vec<XmlPost> {
@@ -82,8 +83,8 @@ impl Xml2Encoder for JsonEncoder<'_> {
         JsonEncoder::keep_stack_head(self);
     }
 
-    fn drain_front(&mut self, count: usize, lines: u64) {
-        JsonEncoder::drain_front(self, count, lines);
+    fn drain_front(&mut self, count: usize, fed: usize, fed_lines: u64) {
+        JsonEncoder::drain_front(self, count, fed, fed_lines);
     }
 }
 
@@ -167,9 +168,8 @@ pub(crate) struct ReportParts<'p> {
     model: crate::report::serial::out_buffer::ObjectPieces,
     /// The bytes of the report fed to `model`.
     fed: usize,
-    /// The bytes of the report handed on, and their ends of line.
+    /// The bytes of the report handed on.
     handed: usize,
-    handed_lines: u64,
     /// The control characters replaced in the bytes fed, not handed on yet, each with what the
     /// buffer had written at it (ascending).
     replaced: Vec<(u64, XmlPost)>,
@@ -199,7 +199,6 @@ impl<'p> ReportParts<'p> {
             },
             fed: 0,
             handed: 0,
-            handed_lines: 0,
             replaced: Vec::new(),
             waiting: Vec::new(),
             begun: false,
@@ -250,13 +249,14 @@ impl<'p> ReportParts<'p> {
 
     /// Hands the next part of the report on, of `held` (all fed): the bytes of the buffer's writes
     /// not handed yet, if any, to the framing (with the bytes the buffer kept after them, which
-    /// the buffer held when it wrote, so `held` has them) and then to `part`; returns their length
-    /// and ends of line, which the encoder drops.
+    /// the buffer held when it wrote, so `held` has them) and then to `part`; returns their length,
+    /// which the encoder drops (`Xml2Encoder::drain_front`, with the bytes fed and their ends of
+    /// line, `ObjectPieces::lines`).
     fn hand(
         &mut self,
         held: &[u8],
         part: &mut dyn FnMut(&[u8], DocumentPosts) -> Result<()>,
-    ) -> Result<Option<(usize, u64)>> {
+    ) -> Result<Option<usize>> {
         debug_assert_eq!(self.fed, self.handed + held.len(), "the bytes held are fed");
         let pieces = self.model.pieces();
         let Some(leave) = pieces.last().map(|last| last.leave) else {
@@ -266,11 +266,6 @@ impl<'p> ReportParts<'p> {
         let count: usize = pieces.iter().map(|piece| piece.size).sum();
         let kept = count..(count + leave).min(held.len());
         debug_assert_eq!(kept.len(), leave, "the buffer held what it kept");
-        // The ends of line fed less those of the bytes handed before and of the bytes kept: no
-        // byte handed is read again.
-        let lines = self.model.lines()
-            - self.handed_lines
-            - held[count..].iter().filter(|&&byte| byte == b'\n').count() as u64;
         let posts = self.posts_to((self.handed + count) as u64);
         if !std::mem::replace(&mut self.begun, true) {
             self.frame.begin_report(self.out)?;
@@ -281,8 +276,7 @@ impl<'p> ReportParts<'p> {
         part(self.out, self.frame.take_posts())?;
         self.out.clear();
         self.handed += count;
-        self.handed_lines += lines;
-        Ok(Some((count, lines)))
+        Ok(Some(count))
     }
 
     /// The end of the report, whose writer returned `result` with `held` (the bytes from
@@ -720,11 +714,17 @@ impl<E: Xml2Encoder> HitWrite for Xml2Hits<'_, '_, E> {
         if self.enc.error().is_some() {
             return Ok(());
         }
+        // The model is fed and a part handed on once the report holds `REPORT_PART` bytes since
+        // the last part (`report_part`), not at each `Hit`; `end` hands on the rest.
+        if self.enc.report_held().len() < report_part() {
+            return Ok(());
+        }
         let replaced = self.enc.take_replaced_posts();
         let held = self.enc.report_held();
-        parts.feed(held, parts.handed + held.len(), replaced);
-        if let Some((count, lines)) = parts.hand(held, part)? {
-            self.enc.drain_front(count, lines);
+        let fed = held.len();
+        parts.feed(held, parts.handed + fed, replaced);
+        if let Some(count) = parts.hand(held, part)? {
+            self.enc.drain_front(count, fed, parts.model.lines());
         }
         Ok(())
     }

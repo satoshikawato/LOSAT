@@ -108,10 +108,9 @@ pub struct XmlEncoder<'b, const OBJECT: bool = false> {
     /// Where this document starts in `out` (what `flush_to` hands over starts here).
     start: usize,
     /// Outside the object mode: the bytes of the document that `drain_front` dropped from the
-    /// front of `out`, and their ends of line. Every offset that the encoder gives
-    /// (`XmlPost::at`, `XmlThrow::at`) and the line of a post count from the document's start.
+    /// front of `out`. Every offset that the encoder gives (`XmlPost::at`, `XmlThrow::at`) and
+    /// the line of a post count from the document's start.
     drained: usize,
-    drained_lines: u64,
     /// The object mode: for each open `begin_sequence` / `variant`, how many tags it opened
     /// (an anonymous type opens none or only the variant's).
     opened: Vec<u8>,
@@ -131,7 +130,7 @@ pub struct XmlEncoder<'b, const OBJECT: bool = false> {
     /// mode (`encoder::Traced` adds their stack trace).
     replaced: Vec<Replaced>,
     /// `replace`'s count of the ends of line: those of the document before `lines_to` in `out`
-    /// (the drained ones too, `drain_front`).
+    /// (the drained ones too: `drain_front` takes the count of its caller's model).
     lines_to: usize,
     lines: u64,
     /// The standard-XML mode: a bit for each depth of `marks` whose tag is a CHOICE's type tag
@@ -291,28 +290,25 @@ impl<'b> XmlEncoder<'b, false> {
         self.out.len()
     }
 
-    /// Drops the first `count` bytes that the encoder holds of its document (`Encoder::held`),
-    /// which hold `lines` ends of line: a report of outfmt 16 written in parts while it is made
+    /// Drops the first `count` bytes that the encoder holds of its document (`Encoder::held`): a
+    /// report of outfmt 16 written in parts while it is made
     /// (`blast_xml2::framing::Xml2Document::report_part`) hands each part on and keeps the rest.
-    /// The offsets and the lines that the encoder gives later count the dropped bytes
-    /// (`drained`); the caller counts their ends of line (`out_buffer::ObjectPieces`, which
-    /// reads every byte it is fed: the stream writes a string's end of line as `&#xa;`, so each
-    /// one is markup), so that no byte is read again here.
-    pub fn drain_front(&mut self, count: usize, lines: u64) {
-        let end = self.start + count;
-        debug_assert_eq!(
-            count_byte(&self.out[self.start..end], b'\n') as u64,
-            lines,
-            "the ends of line of the bytes drained"
-        );
-        self.out.drain(self.start..end);
+    /// The caller's model of NCBI's buffer (`out_buffer::ObjectPieces`, which reads every byte
+    /// it is fed: the stream writes a string's end of line as `&#xa;`, so each one is markup)
+    /// was fed the first `fed` bytes held (`count` or more), and counts `fed_lines` ends of line
+    /// in the document up to there: the line count goes on from it, so that no byte is read
+    /// again here. The offsets and the lines that the encoder gives later count the dropped
+    /// bytes (`drained`).
+    pub fn drain_front(&mut self, count: usize, fed: usize, fed_lines: u64) {
+        debug_assert!(count <= fed && fed <= self.out.len() - self.start);
+        let fed_end = self.start + fed;
+        self.out.drain(self.start..self.start + count);
         self.drained += count;
-        self.drained_lines += lines;
-        if self.lines_to >= end {
+        if self.lines_to >= fed_end {
             // `lines` counted the document up to `lines_to`, which moves with the bytes held.
             self.lines_to -= count;
         } else {
-            (self.lines_to, self.lines) = (self.start, self.drained_lines);
+            (self.lines_to, self.lines) = (fed_end - count, fed_lines);
         }
     }
 }
@@ -339,7 +335,6 @@ impl<'b, const OBJECT: bool> XmlEncoder<'b, OBJECT> {
         Self {
             start,
             drained: 0,
-            drained_lines: 0,
             out,
             piece,
             module,
@@ -787,10 +782,7 @@ impl<'b, const OBJECT: bool> XmlEncoder<'b, OBJECT> {
     /// Counts the ends of line held after those counted (`lines`, from the bytes held after the
     /// last hand-on).
     fn count_lines(&mut self) {
-        if self.lines_to < self.start {
-            self.lines_to = self.start;
-            self.lines = self.drained_lines;
-        }
+        debug_assert!(self.lines_to >= self.start, "the lines are counted from the bytes held");
         self.lines_to = self.lines_to.min(self.out.len());
         self.lines += count_byte(&self.out[self.lines_to..], b'\n') as u64;
         self.lines_to = self.out.len();

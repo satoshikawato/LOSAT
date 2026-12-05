@@ -2539,20 +2539,21 @@ fn hits_document<E: Encoder>(
 /// How many of the bytes an encoder holds a test drains after a `Hit` (all, half, none).
 type DrainPart<'p> = Option<&'p dyn Fn(usize) -> usize>;
 
-/// The bytes that a test drains of `held` into `handed` (`DrainPart`), with their ends of line as
-/// `out_buffer::ObjectPieces` counts them; none once the stream failed (a report written in parts
-/// ends at its throw).
+/// The bytes that a test drains of `held` into `handed` (`DrainPart`), with the bytes held that
+/// the model of NCBI's buffer was fed (all) and the ends of line of the document up to there as
+/// `out_buffer::ObjectPieces` counts them (`drain_front`); none once the stream failed (a report
+/// written in parts ends at its throw).
 fn drain_part(
     held: &[u8],
     failed: bool,
     part: DrainPart<'_>,
     handed: &mut Vec<u8>,
-) -> Option<(usize, u64)> {
+) -> Option<(usize, usize, u64)> {
     let part = part.filter(|_| !failed)?;
     let count = part(held.len());
+    let fed_lines = handed.iter().chain(held).filter(|&&byte| byte == b'\n').count() as u64;
     handed.extend_from_slice(&held[..count]);
-    let lines = held[..count].iter().filter(|&&byte| byte == b'\n').count() as u64;
-    Some((count, lines))
+    Some((count, held.len(), fed_lines))
 }
 
 /// The ways `drain_part` drains: all the bytes held, half of them, none.
@@ -2581,10 +2582,10 @@ fn an_xml_report_drained_between_its_hits_gives_the_offsets_lines_and_throw_of_o
             special,
             |_| {},
             |enc| {
-                if let Some((count, lines)) =
+                if let Some((count, fed, fed_lines)) =
                     drain_part(enc.held(), enc.error().is_some(), part, &mut handed)
                 {
-                    enc.drain_front(count, lines);
+                    enc.drain_front(count, fed, fed_lines);
                 }
             },
         );
@@ -2627,13 +2628,13 @@ fn a_json_report_drained_between_its_hits_gives_the_throw_of_one_held_whole() {
                 }
             };
             hits_document(&mut enc, 12, special, keep_head, |enc| {
-                if let Some((count, lines)) = drain_part(
+                if let Some((count, fed, fed_lines)) = drain_part(
                     enc.document_held(),
                     enc.error().is_some(),
                     part,
                     &mut handed,
                 ) {
-                    enc.drain_front(count, lines);
+                    enc.drain_front(count, fed, fed_lines);
                 }
             });
             let thrown = enc.take_thrown();
@@ -2927,6 +2928,56 @@ fn a_report_handed_on_after_each_hit_gives_the_document_of_the_report_written_at
                 "{kind:?} {case}"
             );
             assert_eq!(parts, whole, "{kind:?} {case}");
+        }
+    }
+}
+
+/// Runs `f` with the reports written in parts collecting `bytes` before each part
+/// (`blast_xml::writer::report_part`; the unit tests' own is 0, a part at each `Hit`).
+fn with_report_part<T>(bytes: usize, f: impl FnOnce() -> T) -> T {
+    use crate::report::blast_xml::writer::TEST_REPORT_PART;
+    let before = TEST_REPORT_PART.with(|part| part.replace(bytes));
+    let result = f();
+    TEST_REPORT_PART.with(|part| part.set(before));
+    result
+}
+
+#[test]
+fn a_report_handed_on_in_parts_of_any_size_gives_the_document_of_the_report_written_at_its_end() {
+    // M-F3b: the bytes a report collects before it hands a part on (`REPORT_PART`, a buffer's
+    // capacity) choose no path and change no byte: a part at each `Hit`, parts of a few `Hit`s,
+    // of more than NCBI's buffer, of `REPORT_PART` (one part of 200 `Hit`s, then the end) and of
+    // more than the report (handed on whole at its end) give the report written at its end, its
+    // posts (control characters in many `Hit`s) and its throw at the same bytes.
+    use crate::report::blast_xml::writer::REPORT_PART;
+    const PLAIN: &[u8] = b"s1 title";
+    let posts: &dyn Fn(usize) -> &'static [u8] = &|n| {
+        if n % 7 == 3 {
+            b"s1 \x02title"
+        } else {
+            PLAIN
+        }
+    };
+    let throw: &dyn Fn(usize) -> &'static [u8] = &|n| {
+        if n == 190 {
+            b"s1 a\xc3\xa9b"
+        } else {
+            PLAIN
+        }
+    };
+    for kind in [Xml2Kind::Single16, Xml2Kind::Single15] {
+        for (case, title) in [("posts", posts), ("throw", throw)] {
+            let (whole, none) = hits_report(kind, 200, title, false, None);
+            assert_eq!(none, 0);
+            let mut handed = Vec::new();
+            for bytes in [0, 1_000, 5_000, REPORT_PART, 1 << 30] {
+                let (parts, count) =
+                    with_report_part(bytes, || hits_report(kind, 200, title, true, None));
+                assert_eq!(parts, whole, "{kind:?} {case} {bytes}");
+                handed.push(count);
+            }
+            assert!(handed[0] > handed[1] && handed[1] > handed[2], "{kind:?} {case} {handed:?}");
+            assert_eq!(handed[4], 0, "{kind:?} {case}");
         }
     }
 }

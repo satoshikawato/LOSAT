@@ -689,6 +689,7 @@ fn a_dropped_query_is_found_in_the_first_database_that_holds_its_id_alone() {
         let indexed = db.seqid_lookup().ok().map(SeqidLookup::in_indexed_files);
         let databases = [ScopeDatabase {
             sequence: DATABASE_SEQUENCE,
+            seqdb: db,
             lookup: lookup.as_ref(),
             indexed: indexed.as_ref(),
         }];
@@ -728,6 +729,7 @@ fn a_dropped_query_is_found_in_the_first_database_that_holds_its_id_alone() {
         let lookup = indexed.seqid_lookup().ok();
         let databases = [ScopeDatabase {
             sequence: DATABASE_SEQUENCE,
+            seqdb: &indexed,
             lookup: lookup.as_ref(),
             indexed: None,
         }];
@@ -783,11 +785,13 @@ fn a_dropped_query_is_found_in_the_first_database_that_holds_its_id_alone() {
         let databases = [
             ScopeDatabase {
                 sequence: DOMAIN_DATABASE_SEQUENCE,
+                seqdb: &domain_db,
                 lookup: domain.as_ref(),
                 indexed: None,
             },
             ScopeDatabase {
                 sequence: DATABASE_SEQUENCE,
+                seqdb: &indexed,
                 lookup: main.as_ref(),
                 indexed: None,
             },
@@ -820,6 +824,7 @@ fn a_dropped_querys_find_is_its_one_holder_with_that_definition_line() {
     let found = |text: &str| {
         let databases = [ScopeDatabase {
             sequence: DATABASE_SEQUENCE,
+            seqdb: &db,
             lookup: Some(&lookup),
             indexed: None,
         }];
@@ -840,7 +845,8 @@ fn a_dropped_querys_find_is_its_one_holder_with_that_definition_line() {
             "{refusal}"
         );
     }
-    let read = |oid: u32, text: &str| DroppedFind::read(&db, oid, &id(text), "PSIBLAST");
+    let read =
+        |oid: u32, text: &str| DroppedFind::read(&db_database(&db), oid, &id(text), "PSIBLAST");
     let find = read(3, "gb|FFF00032.1|").unwrap();
     assert_eq!(
         (&find.id[..], &find.title[..], find.letters.len()),
@@ -2937,6 +2943,7 @@ fn a_dropped_query_is_found_in_the_database_by_a_weak_id() {
     let found = |text: &str, batches: usize| {
         let databases = [ScopeDatabase {
             sequence: DATABASE_SEQUENCE,
+            seqdb: &db,
             lookup: lookup.as_ref(),
             indexed: None,
         }];
@@ -2967,6 +2974,7 @@ fn a_dropped_query_that_a_case_variant_holds_is_refused_in_a_run_of_several_batc
     let found = |text: &str, batches: usize| {
         let databases = [ScopeDatabase {
             sequence: DATABASE_SEQUENCE,
+            seqdb: &shared,
             lookup: Some(&lookup),
             indexed: None,
         }];
@@ -2998,6 +3006,7 @@ fn a_dropped_query_that_a_case_variant_holds_is_refused_in_a_run_of_several_batc
     let in_list = |text: &str, batches: usize| {
         let databases = [ScopeDatabase {
             sequence: DATABASE_SEQUENCE,
+            seqdb: &mixed,
             lookup: lookup.as_ref(),
             indexed: indexed.as_ref(),
         }];
@@ -3028,36 +3037,60 @@ fn open_protein_db_list(names: &[&str]) -> crate::seqdb::SeqDb {
     crate::seqdb::SeqDb::open(&list.join(" "), crate::seqdb::SeqType::Protein).unwrap()
 }
 
-/// `ScopeDatabase::may_hold` (line RG item X7-2c, round fixF12: deltablast's `-show_domain_hits`
-/// asks the domain database for the Seq-align id of each reported sequence): an id that a
-/// sequence holds exactly (`lcl|abc` of `ids/pshare_v5`), one that differs in letter case from
-/// the id of a sequence (`lcl|Abc`; an accession such as `gb|fff00032.1|`, which the database
-/// holds as `gb|FFF00032.1|`, is found by the lookup itself), one that no sequence holds; a lookup that
-/// throws for the lack of the accession table answers from its files with the table
-/// (`indexed`), and may hold where there is none, as where the lookup fails or the lookup files
-/// do not open.
+/// `-db`'s [`ScopeDatabase`] of `db` without its lookups, for `DroppedFind::read`.
+fn db_database(db: &crate::seqdb::SeqDb) -> ScopeDatabase<'_, '_> {
+    ScopeDatabase {
+        sequence: DATABASE_SEQUENCE,
+        seqdb: db,
+        lookup: None,
+        indexed: None,
+    }
+}
+
+/// `ScopeDatabase::serves` where LOSAT cannot decide (line RG item X7-2c, round fixF12:
+/// deltablast's `-show_domain_hits` asks the domain database for the Seq-align id of each reported
+/// sequence): an id that another sequence holds too, exactly or in another letter case
+/// (`lcl|abc`, `lcl|555` of `ids/pshare_v5`); one that differs in letter case from the id of a
+/// sequence (`lcl|Abc`, asked with `case`; an accession such as `gb|fff00032.1|`, which the
+/// database holds as `gb|FFF00032.1|`, is found by the lookup itself and kept, as the loader
+/// compares accessions in any letter case); one that no sequence holds; a lookup that throws for
+/// the lack of the accession table answers from its files with the table (`indexed`), and is
+/// unsure where there is none, as where the lookup fails or the lookup files do not open.
 #[test]
-fn a_scope_database_may_hold_an_id_exactly_or_in_another_letter_case() {
+fn a_scope_database_serves_one_holder_and_is_unsure_of_shared_ids() {
     let shared = open_protein_db("ids/pshare_v5");
     let lookup = shared.seqid_lookup().unwrap();
     let database = ScopeDatabase {
         sequence: DATABASE_SEQUENCE,
+        seqdb: &shared,
         lookup: Some(&lookup),
         indexed: None,
     };
-    for text in [
-        "lcl|abc",
-        "lcl|ABC",
-        "lcl|Abc",
-        "lcl|555",
-        "gb|FFF00032.1|",
-        "gb|fff00032.1|",
-    ] {
-        assert!(database.may_hold(&id(text)), "{text}");
+    let serves = |database: &ScopeDatabase<'_, '_>, text: &str, case: bool| {
+        database.serves(&id(text), case).unwrap()
+    };
+    for case in [false, true] {
+        for text in ["lcl|abc", "lcl|ABC", "lcl|555"] {
+            assert!(
+                matches!(
+                    serves(&database, text, case),
+                    Served::Unsure(Unsure::Shared(_))
+                ),
+                "{text}"
+            );
+        }
+        for text in ["gb|FFF00032.1|", "gb|fff00032.1|"] {
+            assert_eq!(serves(&database, text, case), Served::Kept(3), "{text}");
+        }
+        for text in ["lcl|zzz", "lcl|5555", "gb|FFF00099.1|"] {
+            assert_eq!(serves(&database, text, case), Served::Nothing, "{text}");
+        }
     }
-    for text in ["lcl|zzz", "lcl|5555", "gb|FFF00099.1|"] {
-        assert!(!database.may_hold(&id(text)), "{text}");
-    }
+    assert!(matches!(
+        serves(&database, "lcl|Abc", true),
+        Served::Unsure(Unsure::CaseVariant(4 | 5))
+    ));
+    assert_eq!(serves(&database, "lcl|Abc", false), Served::Nothing);
     // A list whose lookup throws (`pU` has no accession table): `pP`'s files answer.
     let mixed = open_protein_db_list(&["multidb/pP", "multidb/pU"]);
     let lookup = mixed.seqid_lookup().unwrap();
@@ -3068,26 +3101,155 @@ fn a_scope_database_may_hold_an_id_exactly_or_in_another_letter_case() {
         .map(crate::seqdb::lookup::SeqidLookup::in_indexed_files);
     let database = ScopeDatabase {
         sequence: DATABASE_SEQUENCE,
+        seqdb: &mixed,
         lookup: Some(&lookup),
         indexed: indexed.as_ref(),
     };
-    assert!(database.may_hold(&id("ref|NP_100001.1|")));
-    assert!(database.may_hold(&id("ref|np_100001.1|")));
-    assert!(!database.may_hold(&id("ref|NP_999999.1|")));
-    // No files with the table: nothing is known, so it may hold. The same for lookup files that
-    // do not open.
+    for text in ["ref|NP_100001.1|", "ref|np_100001.1|"] {
+        assert_eq!(
+            serves(&database, text, true),
+            Served::Unsure(Unsure::Unindexed(1)),
+            "{text}"
+        );
+    }
+    assert_eq!(serves(&database, "ref|NP_999999.1|", true), Served::Nothing);
+    // No files with the table: nothing is known. The same for lookup files that do not open.
     let database = ScopeDatabase {
-        sequence: DATABASE_SEQUENCE,
-        lookup: Some(&lookup),
         indexed: None,
+        ..database
     };
-    assert!(database.may_hold(&id("ref|NP_999999.1|")));
+    assert_eq!(
+        serves(&database, "ref|NP_999999.1|", true),
+        Served::Unsure(Unsure::LookupFails)
+    );
     let database = ScopeDatabase {
-        sequence: DATABASE_SEQUENCE,
         lookup: None,
+        ..database
+    };
+    assert_eq!(
+        serves(&database, "lcl|zzz", false),
+        Served::Unsure(Unsure::LookupFails)
+    );
+}
+
+/// The data loader's rule (`ScopeDatabase::serves`, `x_GetOid`: one of the ids of the sequence
+/// that the lookup gives compares equal to the id; review 35 of line RG item X7-2c, B1, M1, M2):
+/// `dlz/pq` holds `lcl|AB000001` (OID 1) and `dlz/wdom2` holds `gb|AB000001.1|` (OID 1). The
+/// lookup of `gb|AB000001|` in `pq` and of `lcl|AB000001` in `wdom2` gives that sequence by its
+/// accession, which the loader does not keep: it serves nothing, and the scope asks its next
+/// loader. So the dropped query `gb|AB000001|` is no find of `pq` (B1, cells `gbq.pd.f15` and
+/// `gbq.ps.pd.f15`: NCBI writes the query as one not found), the dropped query `lcl|AB000001` is
+/// `-db`'s find past the domain database (M1, cell `ab.pd.f15`: NCBI shows `-db`'s
+/// `lcl|AB000001`), and a reported `lcl|AB000001` is `-db`'s past the domain database in the
+/// report of a dropped query (M2, cell `ab2.pd.f15`); the domain database's `gb|AB000001.1|` is
+/// its own find and the domain database's answer, and its find's refusals name it as the domain
+/// database's sequence.
+#[test]
+fn a_scope_database_serves_only_what_its_loader_keeps() {
+    let main_db = open_protein_db("dlz/pq");
+    let domain_db = open_protein_db("dlz/wdom2");
+    let main_lookup = main_db.seqid_lookup().unwrap();
+    let domain_lookup = domain_db.seqid_lookup().unwrap();
+    assert_eq!(
+        main_lookup.seqid_to_oid(&id("gb|AB000001|")).unwrap(),
+        Some(1)
+    );
+    assert_eq!(
+        domain_lookup.seqid_to_oid(&id("lcl|AB000001")).unwrap(),
+        Some(1)
+    );
+    let main = ScopeDatabase {
+        sequence: DATABASE_SEQUENCE,
+        seqdb: &main_db,
+        lookup: Some(&main_lookup),
         indexed: None,
     };
-    assert!(database.may_hold(&id("lcl|zzz")));
+    let domain = ScopeDatabase {
+        sequence: DOMAIN_DATABASE_SEQUENCE,
+        seqdb: &domain_db,
+        lookup: Some(&domain_lookup),
+        indexed: None,
+    };
+    for case in [false, true] {
+        let serves = |database: &ScopeDatabase<'_, '_>, text: &str| {
+            database.serves(&id(text), case).unwrap()
+        };
+        assert_eq!(serves(&main, "lcl|AB000001"), Served::Kept(1));
+        assert_eq!(serves(&main, "gb|AB000001|"), Served::Nothing);
+        assert_eq!(serves(&domain, "gb|AB000001.1|"), Served::Kept(1));
+        assert_eq!(serves(&domain, "lcl|AB000001"), Served::Nothing);
+    }
+    let found = |databases: &[ScopeDatabase<'_, '_>], text: &str| {
+        found_dropped_query(&id(text), None, databases, 1, "DELTABLAST")
+            .map_err(|error| error.to_string())
+    };
+    assert_eq!(found(std::slice::from_ref(&main), "gb|AB000001|"), Ok(None));
+    let both = [domain, main];
+    assert_eq!(found(&both, "lcl|AB000001"), Ok(Some((1, 1))));
+    assert_eq!(found(&both, "gb|AB000001.1|"), Ok(Some((0, 1))));
+    let find = DroppedFind::read(&both[1], 1, &id("lcl|AB000001"), "DELTABLAST").unwrap();
+    assert_eq!(
+        (&find.id[..], &find.title[..]),
+        (&b"AB000001"[..], &b"main local ab"[..])
+    );
+    let find = DroppedFind::read(&both[0], 1, &id("gb|AB000001.1|"), "DELTABLAST").unwrap();
+    assert_eq!(
+        (&find.id[..], &find.title[..]),
+        (&b"AB000001.1"[..], &b"dom gb one"[..])
+    );
+    let refusal = DroppedFind::read(&both[0], 1, &id("lcl|Query_2"), "DELTABLAST")
+        .unwrap_err()
+        .to_string();
+    assert!(
+        refusal.starts_with(
+            "the query lcl|Query_2 has the Seq-id of the domain database (-rpsdb) sequence 1, \
+             which no definition line of it holds"
+        ),
+        "{refusal}"
+    );
+    let report = DroppedReport {
+        domain: Some(&both[0]),
+        ..DroppedReport::default()
+    };
+    assert_eq!(report.hit(&subject("lcl|AB000001")), DroppedHit::Database);
+    assert_eq!(report.hit(&subject("gb|AB000001.1|")), DroppedHit::Domain);
+}
+
+/// `DroppedReport::narrowed` (`ListedTitles::refuse_dropped_hits`, line RG item X7-2c, decisions
+/// XT-X7-2c-11 and -12): the domain database is asked for a reported sequence only where the
+/// scope of the query's batch found it as a query when the call loaded it (`Some(true)`); for a
+/// sequence that it did not find (`None`), or that the scope of another query found and this
+/// one's not (`Some(false)`), the report is asked without it, and a sequence that the domain
+/// database holds is the database's (`DroppedHit::Database`: the call's domain records hold the
+/// domain loader's answer, `ListedTitles::domain_shown`). Without a domain database the scope is
+/// not asked.
+#[test]
+fn a_dropped_report_asks_the_domain_database_only_for_a_sequence_found_as_a_query() {
+    let domain_db = open_protein_db("x7r/domqid");
+    let domain_lookup = domain_db.seqid_lookup().ok();
+    let domain = ScopeDatabase {
+        sequence: DOMAIN_DATABASE_SEQUENCE,
+        seqdb: &domain_db,
+        lookup: domain_lookup.as_ref(),
+        indexed: None,
+    };
+    let report = DroppedReport {
+        domain: Some(&domain),
+        ..DroppedReport::default()
+    };
+    let held = subject("lcl|Query_1");
+    assert_eq!(
+        report.narrowed(|| Some(true)).hit(&held),
+        DroppedHit::Domain
+    );
+    for found in [None, Some(false)] {
+        let narrowed = report.narrowed(|| found);
+        assert!(narrowed.domain.is_none(), "{found:?}");
+        assert_eq!(narrowed.hit(&held), DroppedHit::Database, "{found:?}");
+    }
+    let without = DroppedReport::default().narrowed(|| unreachable!("asked without a domain"));
+    assert!(without.domain.is_none());
+    assert_eq!(without.hit(&held), DroppedHit::Database);
 }
 
 /// `DroppedReport::hit`, the one decision of what the XML2 and JSON report of a dropped query
@@ -3098,7 +3260,8 @@ fn a_scope_database_may_hold_an_id_exactly_or_in_another_letter_case() {
 ///   query's Seq-loc id (an id that differs in letter case alone: the first id of
 ///   `ref|NP_999999.1|lcl|myprot` is the Seq-loc's, so `lcl|myprot` is no catch);
 /// - `Query(found)`: the batch that makes the report holds the id, own or weak, before anything;
-/// - `Domain`: deltablast's `-show_domain_hits` domain database may hold the id.
+/// - `Domain`: the data loader of deltablast's `-show_domain_hits` domain database may serve a
+///   sequence for the id (`ScopeDatabase::serves`).
 #[test]
 fn a_dropped_reports_hit_is_the_database_the_catch_a_later_query_or_the_domain_database() {
     use crate::seqid::relation::{Found, QueryFinds};
@@ -3207,6 +3370,7 @@ fn a_dropped_reports_hit_is_the_database_the_catch_a_later_query_or_the_domain_d
     let domain_lookup = domain_db.seqid_lookup().ok();
     let domain = ScopeDatabase {
         sequence: DOMAIN_DATABASE_SEQUENCE,
+        seqdb: &domain_db,
         lookup: domain_lookup.as_ref(),
         indexed: None,
     };
@@ -3430,7 +3594,8 @@ fn a_dropped_hits_refusals_name_the_batch_or_the_domain_database() {
         .to_string();
     for words in [
         "database sequence 7 has the Seq-align id of a query of its query batch (read with \
-         -parse_deflines, or generated), which the domain database (-rpsdb) holds",
+         -parse_deflines, or generated), for which the data loader of the domain database \
+         (-rpsdb) may serve a sequence of that database",
         "-show_domain_hits",
         "once it has dropped the query",
         "LOSAT's DELTABLAST",
@@ -3451,7 +3616,7 @@ fn a_dropped_hits_refusals_name_the_batch_or_the_domain_database() {
 #[test]
 fn a_dropped_finds_refusals_name_the_cause_in_the_sequence() {
     let refusal = |db: &crate::seqdb::SeqDb, oid: u32, text: &str| {
-        DroppedFind::read(db, oid, &id(text), "PSIBLAST")
+        DroppedFind::read(&db_database(db), oid, &id(text), "PSIBLAST")
             .map(|_| ())
             .map_err(|error| error.to_string())
     };

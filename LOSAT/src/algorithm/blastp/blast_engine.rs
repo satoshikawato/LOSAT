@@ -6928,20 +6928,21 @@ fn refuse_held_xml2_reports(
     let program = args.app.name();
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256
     // The databases of the scope in its order, whose sequences the finds read.
-    let sources: Vec<&database::BlastpDatabase> = domain.into_iter().chain([database]).collect();
-    let domain = domain.map(scope_lookups);
+    let domain_lookups = domain.map(|domain| (domain, scope_lookups(domain)));
     let main = scope_lookups(database);
     use crate::report::query_bioseq::{ScopeDatabase, DATABASE_SEQUENCE, DOMAIN_DATABASE_SEQUENCE};
     let mut databases = Vec::with_capacity(2);
-    if let Some((lookup, indexed)) = &domain {
+    if let Some((domain, (lookup, indexed))) = &domain_lookups {
         databases.push(ScopeDatabase {
             sequence: DOMAIN_DATABASE_SEQUENCE,
+            seqdb: domain.seqdb(),
             lookup: lookup.as_ref(),
             indexed: indexed.as_ref(),
         });
     }
     databases.push(ScopeDatabase {
         sequence: DATABASE_SEQUENCE,
+        seqdb: database.seqdb(),
         lookup: main.0.as_ref(),
         indexed: main.1.as_ref(),
     });
@@ -6976,7 +6977,7 @@ fn refuse_held_xml2_reports(
             )?;
             let find = match found {
                 Some((source, oid)) => Some(crate::report::query_bioseq::DroppedFind::read(
-                    sources[source].seqdb(),
+                    &databases[source],
                     oid,
                     &id,
                     program,
@@ -7096,11 +7097,15 @@ fn refuse_dropped_hits(
     // deltablast's main calls (`args.delta`; the calls of the domain reports have none).
     let side = args.delta.as_deref().and_then(DeltaRun::scope_domain);
     let lookups = side.as_deref().map(|side| scope_lookups(side.database()));
-    let domain = lookups.as_ref().map(|(lookup, indexed)| ScopeDatabase {
-        sequence: DOMAIN_DATABASE_SEQUENCE,
-        lookup: lookup.as_ref(),
-        indexed: indexed.as_ref(),
-    });
+    let domain = side
+        .as_deref()
+        .zip(lookups.as_ref())
+        .map(|(side, (lookup, indexed))| ScopeDatabase {
+            sequence: DOMAIN_DATABASE_SEQUENCE,
+            seqdb: side.database().seqdb(),
+            lookup: lookup.as_ref(),
+            indexed: indexed.as_ref(),
+        });
     // The run's searched queries, as the batches number them: the round calls' (psiblast's
     // rounds, deltablast's batches) `all_searched_queries`, else the call's from the run's first.
     let searched = reports

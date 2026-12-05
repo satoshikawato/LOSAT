@@ -10,8 +10,8 @@ pub(crate) fn push_decimal(out: &mut Vec<u8>, value: i64) {
 }
 
 /// Appends `value` right-aligned in a field of `width` bytes, spaces before its digits and sign
-/// (`{:>width$}`; the `operator<<` of an integer after `setw(width)`, one `sputn` of NCBI's with
-/// the padding inside): `push_decimal` where `width` is 0 or the digits fill it. The one form of
+/// (`{:>width$}`; the `operator<<` of an integer in a field of `width` set by `setw`, one `sputn`
+/// of NCBI's with the padding inside): `push_decimal` where `width` is 0 or the digits fill it. The one form of
 /// the ASCII PSSM's numbers (`psiblast::pssm::write_ascii_pssm`), where `format!` cost a heap
 /// string a number (line WQA, D48 P4).
 #[inline]

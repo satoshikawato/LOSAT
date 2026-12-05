@@ -88,8 +88,8 @@ impl InsertedText {
         self.sputn(text.as_bytes());
     }
 
-    /// `<<` of the integer `value` after `setw(width)`: one `sputn` of its digits with the
-    /// padding before them (`utils::decimal::push_decimal_right`).
+    /// `<<` of the integer `value` in a field of `width` (set by `setw`): one `sputn` of its
+    /// digits with the padding before them (`utils::decimal::push_decimal_right`).
     pub(crate) fn int(&mut self, width: usize, value: i64) {
         let at = self.bytes.len();
         crate::utils::decimal::push_decimal_right(&mut self.bytes, value, width);

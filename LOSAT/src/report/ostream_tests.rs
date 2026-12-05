@@ -1846,7 +1846,8 @@ fn a_side_file_written_in_parts_makes_the_writes_and_the_end_of_one_part() {
             let native = error
                 .downcast_ref::<crate::cli::NativeError>()
                 .expect("NCBI's end");
-            (native.exit, native.message.clone(), lock(&took).len())
+            let took = lock(&took).len();
+            (native.exit, native.message.clone(), took)
         };
         let whole = end(splits[0]);
         assert_eq!(whole.0, 0, "{limit}");

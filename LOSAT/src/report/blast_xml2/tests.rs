@@ -2692,10 +2692,11 @@ fn a_report_framed_in_parts_gives_the_bytes_cuts_and_posts_of_the_report_framed_
                 here,
                 last,
                 &mut out,
-            );
+            )
+            .expect("a part of a 16 or 15 report");
             from = to;
         }
-        doc.end_report(&out);
+        doc.end_report(&out, None).expect("a 16 or 15 report ends");
         let parts_posts = doc.take_posts();
         assert_eq!(out, whole, "{kind:?}");
         assert_eq!(parts_posts.posts, whole_posts.posts, "{kind:?}");

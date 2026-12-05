@@ -342,7 +342,10 @@ fn table_rows_read_their_values() {
 /// region of a feature, graph, alignment, location set or table location posts its header and
 /// what the failed stream gets of the object's ASN.1 text (without its last end of line; of a
 /// longer text than NCBI's buffer of 4096 bytes, the bytes that the buffer held when it first
-/// flushed), and the run ends with exit status 0 and nothing more: NCBI BLAST+ 2.17.0's bytes.
+/// flushed): NCBI BLAST+ 2.17.0's bytes. NCBI's run then ends with exit status 0 and nothing
+/// more; LOSAT's, cut there, ends as a failed write, exit status 6 and the line feed that the
+/// failed stream writes of its text (`cli::NativeError::write_failure`, `cli::catch_all_text`;
+/// Owner decision RGCUT-1, 2026-12-04).
 #[test]
 fn an_empty_region_after_the_failed_stream_writes_the_object() {
     let dumped = |annots: &[&str]| {
@@ -350,8 +353,8 @@ fn an_empty_region_after_the_failed_stream_writes_the_object() {
         assert_eq!(
             outcome.abort,
             Some(Abort::Native {
-                exit: 0,
-                message: Vec::new()
+                exit: 6,
+                message: b"\n".to_vec()
             })
         );
         assert!(outcome.muted);

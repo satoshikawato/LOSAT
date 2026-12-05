@@ -41,6 +41,11 @@
 //!   - stdout redirected to `/dev/full` with `-export_search_strategy /dev/stdout` (`dsofull`:
 //!     exit 6 for outfmt 0, SIGABRT with Close failure chain + `std::__ios_failure` for tabular /
 //!     XML / archive / organism reports).
+//! - Linux, both tables: where NCBI posts the strategy's failed write and ends with exit status
+//!   0, LOSAT's run ends with exit status 6 and "BLAST failed to write output"
+//!   (`WRITE_FAILURE_ROWS`, `failed_write_form`); the other bytes are NCBI's. Without a row:
+//!   `-export_search_strategy -` with `-out F` on a standard output on `/dev/full` or a closed
+//!   pipe ends the same way in every program, `F` the written run's report or its start.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -215,6 +220,70 @@ fn dash_standard_output_matches_across_threads() {
     }
 }
 
+/// `-export_search_strategy -` with the report in `-out F`, on a standard output that fails
+/// (`/dev/full`; a pipe whose reader is closed, where NCBI BLAST+ 2.17.0 dies of `SIGPIPE`), in
+/// every program: the run ends with exit status 6 and "BLAST failed to write output" once, after
+/// NCBI's posts of the strategy's failed write, and `F` holds the report of the run whose standard
+/// output is written, or the start of it (Owner decision RGCUT-1, 2026-12-04).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_strategy_on_a_failing_standard_output_ends_with_an_error() {
+    let dir = temp_run_dir("dash_fail");
+    for (prog, q, s, bsz) in BATCHES {
+        let run = |stdout: Stdio, out: &Path| {
+            clean_command(prog)
+                .env("BATCH_SIZE", bsz)
+                .args(["-query", q, "-subject", s, "-outfmt", "6"])
+                .arg("-out")
+                .arg(out)
+                .args(["-export_search_strategy", "-"])
+                .stdout(stdout)
+                .stderr(Stdio::piped())
+                .output()
+                .expect("run losat")
+        };
+        let written = dir.join(format!("{prog}.ok.o6"));
+        let ok = run(Stdio::piped(), &written);
+        assert_eq!(ok.status.code(), Some(0), "{prog}: the written run");
+        let report = std::fs::read(&written).unwrap();
+        let sinks: [(&str, &str, fn() -> Stdio); 2] = [
+            ("/dev/full", "full", || {
+                std::fs::OpenOptions::new()
+                    .write(true)
+                    .open("/dev/full")
+                    .unwrap()
+                    .into()
+            }),
+            ("closed pipe", "pipe", || {
+                let (reader, writer) = std::io::pipe().unwrap();
+                drop(reader);
+                writer.into()
+            }),
+        ];
+        for (sink, tag, stdout) in sinks {
+            let out = dir.join(format!("{prog}.{tag}.o6"));
+            let failed = run(stdout(), &out);
+            let stderr = String::from_utf8_lossy(&failed.stderr);
+            assert_eq!(failed.status.code(), Some(6), "{prog} {sink}: {stderr}");
+            let posts = stderr
+                .strip_suffix("BLAST failed to write output\n")
+                .unwrap_or_else(|| panic!("{prog} {sink}: {stderr}"));
+            assert!(
+                posts.contains("(802.") && !posts.contains("BLAST failed to write output"),
+                "{prog} {sink}: NCBI's posts of the failed write, then LOSAT's end once: {stderr}"
+            );
+            let got = std::fs::read(&out).unwrap_or_default();
+            assert!(
+                report.starts_with(&got),
+                "{prog} {sink}: the report ({} B) is the written run's ({} B) or its start",
+                got.len(),
+                report.len()
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[cfg(target_os = "linux")]
 mod ncbi_frozen {
     use super::*;
@@ -236,6 +305,230 @@ mod ncbi_frozen {
     /// A table of frozen cases: `<table>_cases.tsv` and the gzipped bytes in `<table>/`.
     #[derive(Clone, Copy)]
     struct Table(&'static str);
+
+    /// The text with which LOSAT ends a run whose output it failed to write
+    /// (`cli::NativeError::write_failure`).
+    const WRITE_FAILURE_TEXT: &[u8] = b"BLAST failed to write output\n";
+
+    /// Whether row `name` of `table` is one whose search strategy fails to reach its file or
+    /// stream where NCBI BLAST+ 2.17.0 ends with exit status 0 (`WRITE_FAILURE_ROWS`).
+    fn write_failure_row(table: Table, name: &str) -> bool {
+        WRITE_FAILURE_ROWS.contains(&(table.0, name))
+    }
+
+    /// The rows whose search strategy fails to reach its file or stream (`/dev/full`, a file at
+    /// its size limit, `-` on a standard output that fails) where NCBI BLAST+ 2.17.0 posts the
+    /// failure and ends with exit status 0: LOSAT's run ends with exit status 6 and "BLAST failed
+    /// to write output" after NCBI's standard error, on standard output where the row merges the
+    /// two (`cli::NativeError::write_failure`; Owner decision RGCUT-1, 2026-12-04, Q-RGCUT=A);
+    /// its other bytes are NCBI's.
+    const WRITE_FAILURE_ROWS: &[(&str, &str)] = &[
+        ("f1c1", "big.blastn.f11.fsz10000"),
+        ("f1c1", "big.blastn.f11.full"),
+        ("f1c1", "big.blastn.f6.fsz10000"),
+        ("f1c1", "big.blastn.f6.full"),
+        ("f1c1", "big.blastp.f0.fsz10000"),
+        ("f1c1", "big.blastp.f0.fsz3000"),
+        ("f1c1", "big.blastp.f0.full"),
+        ("f1c1", "big.blastp.f11.fsz10000"),
+        ("f1c1", "big.blastp.f11.fsz3000"),
+        ("f1c1", "big.blastp.f11.full"),
+        ("f1c1", "big.blastp.f6.fsz10000"),
+        ("f1c1", "big.blastp.f6.fsz3000"),
+        ("f1c1", "big.blastp.f6.full"),
+        ("f1c1", "big.blastx.f11.fsz10000"),
+        ("f1c1", "big.blastx.f11.full"),
+        ("f1c1", "big.blastx.f6.fsz10000"),
+        ("f1c1", "big.blastx.f6.full"),
+        ("f1c1", "big.rpsblast.f11.fsz10000"),
+        ("f1c1", "big.rpsblast.f11.full"),
+        ("f1c1", "big.rpsblast.f6.fsz10000"),
+        ("f1c1", "big.rpsblast.f6.full"),
+        ("f1c1", "big.tblastn.f0.fsz10000"),
+        ("f1c1", "big.tblastn.f0.fsz3000"),
+        ("f1c1", "big.tblastn.f0.full"),
+        ("f1c1", "big.tblastn.f11.fsz10000"),
+        ("f1c1", "big.tblastn.f11.fsz3000"),
+        ("f1c1", "big.tblastn.f11.full"),
+        ("f1c1", "big.tblastn.f6.fsz10000"),
+        ("f1c1", "big.tblastn.f6.fsz3000"),
+        ("f1c1", "big.tblastn.f6.full"),
+        ("f1c1", "fail.blastn.f0.fsz100"),
+        ("f1c1", "fail.blastn.f0.full"),
+        ("f1c1", "fail.blastn.f11.fsz100"),
+        ("f1c1", "fail.blastn.f11.full"),
+        ("f1c1", "fail.blastn.f18.full"),
+        ("f1c1", "fail.blastn.f5.full"),
+        ("f1c1", "fail.blastn.f6.fsz100"),
+        ("f1c1", "fail.blastn.f6.full"),
+        ("f1c1", "fail.blastn.f7.full"),
+        ("f1c1", "fail.blastp.f0.fsz100"),
+        ("f1c1", "fail.blastp.f0.full"),
+        ("f1c1", "fail.blastp.f11.fsz100"),
+        ("f1c1", "fail.blastp.f11.full"),
+        ("f1c1", "fail.blastp.f18.full"),
+        ("f1c1", "fail.blastp.f5.full"),
+        ("f1c1", "fail.blastp.f6.fsz100"),
+        ("f1c1", "fail.blastp.f6.full"),
+        ("f1c1", "fail.blastp.f7.full"),
+        ("f1c1", "fail.blastx.f0.full"),
+        ("f1c1", "fail.blastx.f11.full"),
+        ("f1c1", "fail.blastx.f6.full"),
+        ("f1c1", "fail.psiblast.f0.fsz100"),
+        ("f1c1", "fail.psiblast.f0.fsz5000"),
+        ("f1c1", "fail.psiblast.f0.full"),
+        ("f1c1", "fail.psiblast.f11.fsz100"),
+        ("f1c1", "fail.psiblast.f11.fsz5000"),
+        ("f1c1", "fail.psiblast.f11.full"),
+        ("f1c1", "fail.psiblast.f5.full"),
+        ("f1c1", "fail.psiblast.f6.fsz100"),
+        ("f1c1", "fail.psiblast.f6.fsz5000"),
+        ("f1c1", "fail.psiblast.f6.full"),
+        ("f1c1", "fail.psiblast.f7.full"),
+        ("f1c1", "fail.rpsblast.f0.full"),
+        ("f1c1", "fail.rpsblast.f11.full"),
+        ("f1c1", "fail.rpsblast.f6.full"),
+        ("f1c1", "fail.rpstblastn.f0.full"),
+        ("f1c1", "fail.rpstblastn.f11.full"),
+        ("f1c1", "fail.rpstblastn.f6.full"),
+        ("f1c1", "fail.tblastn.f0.fsz100"),
+        ("f1c1", "fail.tblastn.f0.full"),
+        ("f1c1", "fail.tblastn.f11.fsz100"),
+        ("f1c1", "fail.tblastn.f11.full"),
+        ("f1c1", "fail.tblastn.f18.full"),
+        ("f1c1", "fail.tblastn.f5.full"),
+        ("f1c1", "fail.tblastn.f6.fsz100"),
+        ("f1c1", "fail.tblastn.f6.full"),
+        ("f1c1", "fail.tblastn.f7.full"),
+        ("f1c1", "fail.tblastx.f0.full"),
+        ("f1c1", "fail.tblastx.f11.full"),
+        ("f1c1", "fail.tblastx.f6.full"),
+        ("f1c1", "held.blastx.f5.full"),
+        ("f1c1", "held.rpstblastn.f5.full"),
+        ("f1c1", "m.blastn.f0.fsz3000m"),
+        ("f1c1", "m.blastn.f0.fullm"),
+        ("f1c1", "m.blastn.f11.fullm"),
+        ("f1c1", "m.blastn.f5.fullm"),
+        ("f1c1", "m.blastn.f6.fsz3000m"),
+        ("f1c1", "m.blastn.f6.fullm"),
+        ("f1c1", "m.blastp.f0.fsz3000m"),
+        ("f1c1", "m.blastp.f0.fullm"),
+        ("f1c1", "m.blastp.f1.fsz3000m"),
+        ("f1c1", "m.blastp.f1.fullm"),
+        ("f1c1", "m.blastp.f11.fullm"),
+        ("f1c1", "m.blastp.f2.fsz3000m"),
+        ("f1c1", "m.blastp.f2.fullm"),
+        ("f1c1", "m.blastp.f3.fsz3000m"),
+        ("f1c1", "m.blastp.f3.fullm"),
+        ("f1c1", "m.blastp.f4.fsz3000m"),
+        ("f1c1", "m.blastp.f4.fullm"),
+        ("f1c1", "m.blastp.f5.fullm"),
+        ("f1c1", "m.blastp.f6.fullm"),
+        ("f1c1", "m.blastp.f7.fullm"),
+        ("f1c1", "m.blastx.f0.fsz3000m"),
+        ("f1c1", "m.blastx.f0.fullm"),
+        ("f1c1", "m.blastx.f11.fullm"),
+        ("f1c1", "m.blastx.f5.fullm"),
+        ("f1c1", "m.blastx.f6.fsz3000m"),
+        ("f1c1", "m.blastx.f6.fullm"),
+        ("f1c1", "m.psiblast.f0.fsz3000m"),
+        ("f1c1", "m.psiblast.f0.fullm"),
+        ("f1c1", "m.psiblast.f11.fullm"),
+        ("f1c1", "m.psiblast.f5.fullm"),
+        ("f1c1", "m.psiblast.f6.fullm"),
+        ("f1c1", "m.psiblast.f7.fullm"),
+        ("f1c1", "m.rpsblast.f0.fsz3000m"),
+        ("f1c1", "m.rpsblast.f0.fullm"),
+        ("f1c1", "m.rpsblast.f1.fsz3000m"),
+        ("f1c1", "m.rpsblast.f1.fullm"),
+        ("f1c1", "m.rpsblast.f11.fullm"),
+        ("f1c1", "m.rpsblast.f2.fsz3000m"),
+        ("f1c1", "m.rpsblast.f2.fullm"),
+        ("f1c1", "m.rpsblast.f3.fsz3000m"),
+        ("f1c1", "m.rpsblast.f3.fullm"),
+        ("f1c1", "m.rpsblast.f4.fsz3000m"),
+        ("f1c1", "m.rpsblast.f4.fullm"),
+        ("f1c1", "m.rpsblast.f5.fullm"),
+        ("f1c1", "m.rpsblast.f6.fullm"),
+        ("f1c1", "m.rpsblast.f7.fullm"),
+        ("f1c1", "m.rpstblastn.f0.fsz3000m"),
+        ("f1c1", "m.rpstblastn.f0.fullm"),
+        ("f1c1", "m.rpstblastn.f11.fullm"),
+        ("f1c1", "m.rpstblastn.f5.fullm"),
+        ("f1c1", "m.rpstblastn.f6.fsz3000m"),
+        ("f1c1", "m.rpstblastn.f6.fullm"),
+        ("f1c1", "m.tblastn.f0.fsz3000m"),
+        ("f1c1", "m.tblastn.f0.fullm"),
+        ("f1c1", "m.tblastn.f1.fsz3000m"),
+        ("f1c1", "m.tblastn.f1.fullm"),
+        ("f1c1", "m.tblastn.f11.fullm"),
+        ("f1c1", "m.tblastn.f2.fsz3000m"),
+        ("f1c1", "m.tblastn.f2.fullm"),
+        ("f1c1", "m.tblastn.f3.fsz3000m"),
+        ("f1c1", "m.tblastn.f3.fullm"),
+        ("f1c1", "m.tblastn.f4.fsz3000m"),
+        ("f1c1", "m.tblastn.f4.fullm"),
+        ("f1c1", "m.tblastn.f5.fullm"),
+        ("f1c1", "m.tblastn.f6.fullm"),
+        ("f1c1", "m.tblastn.f7.fullm"),
+        ("f1c1", "m.tblastx.f0.fsz3000m"),
+        ("f1c1", "m.tblastx.f0.fullm"),
+        ("f1c1", "m.tblastx.f11.fullm"),
+        ("f1c1", "m.tblastx.f5.fullm"),
+        ("f1c1", "m.tblastx.f6.fsz3000m"),
+        ("f1c1", "m.tblastx.f6.fullm"),
+        ("f1c1", "postpiece.blastp.f0.fullm"),
+        ("f1c1", "postpiece.blastp.f6.fullm"),
+        ("f1c2", "stratfull.psiblast.pssm2.f0"),
+        ("f1c2", "stratfullm.psiblast.pssm2.f0"),
+    ];
+
+    /// The start of a `-outfmt 11` archive.
+    const ARCHIVE_START: &[u8] = b"Blast4-archive ::= {\n";
+
+    /// The end of the messages of an error archive and of the archive.
+    const ARCHIVE_MESSAGES_END: &[u8] = b"    }\n  }\n}\n";
+
+    /// The message of LOSAT's failed write in an archive.
+    const ARCHIVE_FAILED_WRITE_MESSAGE: &[u8] =
+        b"    },\n    {\n      code 2,\n      message \"BLAST failed to write output\"\n";
+
+    /// The error archive of that message alone.
+    const FAILED_WRITE_ARCHIVE: &[u8] = b"Blast4-archive ::= {\n  request {\n    body get-request-info {\n      request-id \"Error\"\n    }\n  },\n  results {\n  },\n  messages {\n    {\n      code 2,\n      message \"BLAST failed to write output\"\n    }\n  }\n}\n";
+
+    /// LOSAT's bytes of stream `ncbi` (NCBI's standard output or file `F`) in a write-failure
+    /// row (`WRITE_FAILURE_ROWS`), its standard error on it where `merged`: the stream's last
+    /// `-outfmt 11` archive, where it is NCBI's error archive of the failure, gains the message
+    /// "BLAST failed to write output", which the run posts before it (`error_lines`); where it
+    /// is a whole archive (the failure posted at the strategy's close, the run gone on), the
+    /// post and the error archive of that message alone follow it; a stream without an archive
+    /// ends with the post.
+    fn failed_write_form(ncbi: &[u8], merged: bool) -> Vec<u8> {
+        let post: &[u8] = if merged { WRITE_FAILURE_TEXT } else { b"" };
+        let last_archive = ncbi
+            .windows(ARCHIVE_START.len())
+            .rposition(|window| window == ARCHIVE_START);
+        let Some(at) = last_archive else {
+            return [ncbi, post].concat();
+        };
+        let archive = &ncbi[at..];
+        let error_archive = archive
+            .windows(b"request-id \"Error\"".len())
+            .any(|window| window == b"request-id \"Error\"");
+        if error_archive && archive.ends_with(ARCHIVE_MESSAGES_END) {
+            let messages_end = ncbi.len() - ARCHIVE_MESSAGES_END.len();
+            [
+                &ncbi[..at],
+                post,
+                &ncbi[at..messages_end],
+                ARCHIVE_FAILED_WRITE_MESSAGE,
+                ARCHIVE_MESSAGES_END,
+            ]
+            .concat()
+        } else {
+            [ncbi, post, FAILED_WRITE_ARCHIVE].concat()
+        }
+    }
 
     fn fixtures_dir() -> PathBuf {
         engine().join("tests/fixtures/strategy")
@@ -502,12 +795,23 @@ mod ncbi_frozen {
             }
         }
 
+        let failed_write = write_failure_row(table, &case.name);
+        let want_rc = if failed_write {
+            assert_eq!(
+                case.rc, "0",
+                "{label}: NCBI's exit status of a write-failure row"
+            );
+            "6"
+        } else {
+            case.rc.as_str()
+        };
         assert_eq!(
             got_rc,
-            case.rc,
+            want_rc,
             "{label}: exit status; stderr={}",
             String::from_utf8_lossy(&got_err)
         );
+        let merged = case.stdout == "merged";
 
         let sam = case
             .args
@@ -515,9 +819,12 @@ mod ncbi_frozen {
             .any(|pair| pair[0] == "-outfmt" && pair[1] == "17");
         let sam_form = |bytes: Vec<u8>| if sam { without_sam_cl(&bytes) } else { bytes };
         let got_out = sam_form(got_out);
-        let want_out = sam_form(map_ncbi(
+        let mut want_out = sam_form(map_ncbi(
             frozen(table, &case.name, "out").unwrap_or_default(),
         ));
+        if failed_write {
+            want_out = failed_write_form(&want_out, merged);
+        }
         assert!(
             got_out == want_out,
             "{label}: stdout differs ({} B vs NCBI {} B): {}",
@@ -526,7 +833,10 @@ mod ncbi_frozen {
             crate::outfmt11_blastx::first_difference(&got_out, &want_out)
         );
 
-        let want_err = map_ncbi(frozen(table, &case.name, "err").unwrap_or_default());
+        let mut want_err = map_ncbi(frozen(table, &case.name, "err").unwrap_or_default());
+        if failed_write && !merged {
+            want_err.extend_from_slice(WRITE_FAILURE_TEXT);
+        }
         assert!(
             got_err == want_err,
             "{label}: stderr differs ({} B vs NCBI {} B): {}",
@@ -539,7 +849,14 @@ mod ncbi_frozen {
             let got_file = std::fs::read(&f_path).ok().map(sam_form);
             let want_file = frozen(table, &case.name, "file")
                 .map(map_ncbi)
-                .map(sam_form);
+                .map(sam_form)
+                .map(|file| {
+                    if failed_write {
+                        failed_write_form(&file, false)
+                    } else {
+                        file
+                    }
+                });
             assert_eq!(
                 got_file.is_some(),
                 want_file.is_some(),

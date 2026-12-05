@@ -7,7 +7,7 @@ use super::read::read_document;
 use super::table::named;
 use super::type_info;
 use super::write::{write_document, write_value, ValueWriter};
-use super::Value;
+use super::{member_index, TextRun, Value};
 use crate::report::serial::asn_ber::AsnBinaryEncoder;
 use crate::report::serial::asn_input::Names;
 use crate::report::serial::asn_text::AsnTextEncoder;
@@ -376,6 +376,43 @@ fn written_handing_on<E: Encoder>(
     most
 }
 
+/// Asserts that the bytes `handed` on by `written_handing_on` are those `whole` written at once, and
+/// that the encoder held (`most`) no more than `HAND_ON_BYTES` and 2 + `STEP_LINES` of the longest
+/// lines of a format of `lines` (the format's text keeps its current line and the end of line
+/// before it, `Encoder::flush_to`, and a step adds its lines, whose indentation grows with the
+/// depth), a bound that `whole` passes 100 times; or than `HAND_ON_BYTES` and 64 for the binary
+/// encoder, which keeps nothing.
+fn check_handed_on(whole: &[u8], handed: &[u8], most: usize, format: &str, lines: bool) {
+    let bound = if lines {
+        let longest = whole.split(|&byte| byte == b'\n').map(<[u8]>::len).max();
+        let bound = HAND_ON_BYTES + (2 + STEP_LINES) * (longest.unwrap_or(0) + 1);
+        assert!(whole.len() > 100 * bound, "{format}: {} bytes", whole.len());
+        bound
+    } else {
+        HAND_ON_BYTES + 64
+    };
+    assert!(most <= bound, "{format}: held {most} > {bound}");
+    assert!(handed == whole, "{format}: the bytes handed on differ");
+}
+
+/// `check_handed_on` of the value `$value` of the named type `$ty` written whole and by
+/// `written_handing_on` every `HAND_ON_BYTES` and every 64 bytes, by each encoder `$new` (of the
+/// format `$format`, of lines or not).
+macro_rules! hands_on_in_each_format {
+    ($ty:expr, $value:expr; $($format:literal, $lines:literal => $new:expr),*) => {$({
+        let mut whole = Vec::new();
+        let mut enc = $new(&mut whole);
+        write_document(&mut enc, $ty, $value);
+        drop(enc);
+        for every in [HAND_ON_BYTES, 64] {
+            let mut buf = Vec::new();
+            let mut handed = Vec::new();
+            let most = written_handing_on($new(&mut buf), $ty, $value, every, &mut handed);
+            check_handed_on(&whole, &handed, most, $format, $lines);
+        }
+    })*};
+}
+
 /// The writer's hook hands bytes on inside a value: a nest of 2,000 Seq-loc mixes (some 8 MB of
 /// ASN.1 text, whose deepest line has 4,000 bytes of indentation) is written by the ASN.1 text,
 /// binary, XML and JSON encoders with the same bytes as written whole, the encoder holding no more
@@ -391,37 +428,117 @@ fn the_writer_s_hook_hands_bytes_on_inside_a_value() {
     text.push_str("int { from 0, to 1, id local id 1 }");
     text.push_str(&" }".repeat(depth));
     let value = read(named::SEQ_LOC, &text);
-    // `lines`: the format's text keeps its current line and the end of line before it
-    // (`Encoder::flush_to`) and a step adds its lines, whose indentation grows with the depth; the
-    // binary encoder keeps nothing and writes O(depth) bytes in all.
-    let check = |whole: &[u8], handed: &[u8], most: usize, format: &str, lines: bool| {
-        let bound = if lines {
-            let longest = whole.split(|&byte| byte == b'\n').map(<[u8]>::len).max();
-            let bound = HAND_ON_BYTES + (2 + STEP_LINES) * (longest.unwrap_or(0) + 1);
-            assert!(whole.len() > 100 * bound, "{format}: {} bytes", whole.len());
-            bound
-        } else {
-            HAND_ON_BYTES + 64
-        };
-        assert!(most <= bound, "{format}: held {most} > {bound}");
-        assert!(handed == whole, "{format}: the bytes handed on differ");
-    };
-    macro_rules! each_format {
-        ($($format:literal, $lines:literal => $new:expr),*) => {$({
-            let mut whole = Vec::new();
-            let mut enc = $new(&mut whole);
-            write_document(&mut enc, named::SEQ_LOC, &value);
-            drop(enc);
-            for every in [HAND_ON_BYTES, 64] {
-                let mut buf = Vec::new();
-                let mut handed = Vec::new();
-                let most = written_handing_on($new(&mut buf), named::SEQ_LOC, &value, every, &mut handed);
-                check(&whole, &handed, most, $format, $lines);
-            }
-        })*};
-    }
-    each_format!(
+    hands_on_in_each_format!(named::SEQ_LOC, &value;
         "ASN.1 text", true => AsnTextEncoder::new,
+        "ASN.1 binary", false => AsnBinaryEncoder::new,
+        "XML", true => XmlEncoder::archive,
+        "JSON", true => JsonEncoder::new
+    );
+}
+
+/// The hook hands bytes on between the elements of a list that the reader kept as the numbers:
+/// a Dense-seg of 50,000 segments (100,000 starts and 50,000 lens, `Value::Int4s`) and a
+/// User-field of 100,000 REALs (`Value::Reals`) are written with the bytes held bounded as a nest
+/// is (`check_handed_on`), where the list written in one step held all its elements (O(n) bytes,
+/// O(n*d) in text at a depth d).
+#[test]
+fn the_writer_s_hook_hands_bytes_on_inside_a_list_of_numbers() {
+    let segments = 50_000;
+    let starts: Vec<String> = (0..2 * segments).map(|at| (at * 7).to_string()).collect();
+    let lens: Vec<String> = (0..segments).map(|at| (at % 90 + 1).to_string()).collect();
+    let text = format!(
+        "Dense-seg ::= {{ dim 2, numseg {segments}, ids {{ local id 1, local id 2 }}, \
+         starts {{ {} }}, lens {{ {} }} }}",
+        starts.join(", "),
+        lens.join(", ")
+    );
+    let seg = read(named::DENSE_SEG, &text);
+    let Value::Sequence(members) = &seg else {
+        panic!("a Dense-seg is a SEQUENCE");
+    };
+    let int4s = members
+        .iter()
+        .filter(|(_, value)| matches!(value, Value::Int4s(_)));
+    assert_eq!(int4s.count(), 2);
+    let reals = "{ 15, 10, -1 }, ".repeat(99_999) + "{ 15, 10, -1 }";
+    let text = format!("User-field ::= {{ label str \"r\", data reals {{ {reals} }} }}");
+    let field = read(named::USER_FIELD, &text);
+    let Value::Sequence(members) = &field else {
+        panic!("a User-field is a SEQUENCE");
+    };
+    assert!(members.iter().any(
+        |(_, value)| matches!(value, Value::Choice(_, data) if matches!(**data, Value::Reals(_)))
+    ));
+    for (ty, value) in [(named::DENSE_SEG, &seg), (named::USER_FIELD, &field)] {
+        hands_on_in_each_format!(ty, value;
+            "ASN.1 text", true => AsnTextEncoder::new,
+            "ASN.1 binary", false => AsnBinaryEncoder::new,
+            "XML", true => XmlEncoder::archive,
+            "JSON", true => JsonEncoder::new
+        );
+    }
+}
+
+/// The hook hands bytes on between the texts of a `Value::Texts` (the ids of a
+/// `secondary-accession` range): 100,000 numbered strings of a GB-block (written as the list of
+/// the same strings read is) and 20,000 numbered Seq-ids of a Seq-hist-rec are written with the
+/// bytes held bounded as a nest is (`check_handed_on`), where a run written in one step held all
+/// its texts.
+#[test]
+fn the_writer_s_hook_hands_bytes_on_inside_a_run_of_texts() {
+    let run = |count| TextRun::Numbered {
+        prefix: b"AB".to_vec(),
+        first: 1,
+        count,
+        digits: 6,
+    };
+    let accessions = member_index(named::GB_BLOCK, "extra-accessions") as u16;
+    let texts = Value::Texts(vec![TextRun::One(b"X1".to_vec()), run(100_000)]);
+    let block = Value::Sequence(vec![(accessions, texts)]);
+    let listed: Vec<String> = std::iter::once("\"X1\"".to_owned())
+        .chain((1..=100_000).map(|number| format!("\"AB{number:06}\"")))
+        .collect();
+    let text = format!(
+        "GB-block ::= {{ extra-accessions {{ {} }} }}",
+        listed.join(", ")
+    );
+    let text_of = |value: &Value| {
+        let mut out = Vec::new();
+        let mut enc = AsnTextEncoder::new(&mut out);
+        write_document(&mut enc, named::GB_BLOCK, value);
+        drop(enc);
+        out
+    };
+    assert!(text_of(&block) == text_of(&read(named::GB_BLOCK, &text)));
+    let ids = member_index(named::SEQ_HIST_REC, "ids") as u16;
+    let rec = Value::Sequence(vec![(ids, Value::Texts(vec![run(20_000)]))]);
+    for (ty, value) in [(named::GB_BLOCK, &block), (named::SEQ_HIST_REC, &rec)] {
+        hands_on_in_each_format!(ty, value;
+            "ASN.1 text", true => AsnTextEncoder::new,
+            "ASN.1 binary", false => AsnBinaryEncoder::new,
+            "XML", true => XmlEncoder::archive,
+            "JSON", true => JsonEncoder::new
+        );
+    }
+}
+
+/// The hook hands bytes on inside a delayed member that a stream of another format reads before
+/// it writes it (`update_member`): `Auth-list.names` of 100,000 strings, read from ASN.1 text, is
+/// written by the binary, XML and JSON encoders with the bytes held bounded as a nest is
+/// (`check_handed_on`), where the value read was written in one step. (The ASN.1 text stream
+/// copies the bytes kept, in one call: as many as the reader holds, whatever the depth.)
+#[test]
+fn the_writer_s_hook_hands_bytes_on_inside_a_delayed_member_read() {
+    let names = "\"a\", ".repeat(99_999) + "\"a\"";
+    let value = read(
+        named::AUTH_LIST,
+        &format!("Auth-list ::= {{ names str {{ {names} }} }}"),
+    );
+    assert!(matches!(
+        &value,
+        Value::Sequence(members) if matches!(members[0].1, Value::Delayed { .. })
+    ));
+    hands_on_in_each_format!(named::AUTH_LIST, &value;
         "ASN.1 binary", false => AsnBinaryEncoder::new,
         "XML", true => XmlEncoder::archive,
         "JSON", true => JsonEncoder::new

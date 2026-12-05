@@ -27,7 +27,7 @@ use anyhow::Result;
 use super::refusals::{Refusal, PAIRWISE_FORMATS};
 use super::tabular::{
     database_load, formatter_matrix, load_texts_of, prefetch_object, prefetches, query_sets_taxon,
-    read_bioseq, read_bioseq_map, set_titles, BioseqRecords, LetterCache, LetterEnd, LoadsAt,
+    read_bioseq, read_bioseq_map, BioseqRecords, LetterCache, LetterEnd, LoadsAt,
     ObjectInputs, QueryEntry, ReportSink, ScopeBioseqs, SubjectSource, Subjects,
 };
 use super::PROGRAM;
@@ -411,9 +411,6 @@ pub(super) fn print_object(
         return Err(refused(
             "queries given as locations, whose sequences NCBI BLAST+ reads from the database",
         ));
-    }
-    if set_titles(&request.queries) {
-        return Err(refused("a title on the Bioseq-set of the queries"));
     }
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:276-282
     if inputs.database.is_none() && std::env::var_os("BL2SEQ_LEGACY").is_some() {

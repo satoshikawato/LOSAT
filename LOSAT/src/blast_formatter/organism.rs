@@ -15,7 +15,7 @@ use super::pairwise::{covered_program, PostOut, SinkCell, StreamOut, UNCOVERED_P
 use super::refusals::ORGANISM_FORMAT;
 use super::tabular::{
     first_read_texts, load_texts_of, prefetch_object, prefetches, query_sets_taxon, refused_in,
-    set_titles, BioseqRecords, LoadsAt, ObjectInputs, QueryEntry, ReportSink, ScopeBioseqs,
+    BioseqRecords, LoadsAt, ObjectInputs, QueryEntry, ReportSink, ScopeBioseqs,
     SubjectSource, Subjects,
 };
 use super::PROGRAM;
@@ -176,9 +176,6 @@ pub(super) fn print_object(
         return Err(refused(
             "queries given as locations, whose sequences NCBI BLAST+ reads from the database",
         ));
-    }
-    if set_titles(&request.queries) {
-        return Err(refused("a title on the Bioseq-set of the queries"));
     }
     let protein = !super::search_program::program_type(options.program).subject_nucleotide;
     let db = inputs.database.map(|(_, db)| db);

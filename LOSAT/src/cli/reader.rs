@@ -307,6 +307,7 @@ pub(crate) fn read_argv(
         &mut diag,
         xml_help,
         &crate::report::run_files::OpenFiles::disk(),
+        None,
     ) {
         Ok(args) => args,
         Err(ReadEnd::Exit(0)) => {

@@ -25,13 +25,15 @@ use crate::blastinput::ncbi_environment::{
     log_file_name, log_path, ncbi_cwd, preparse, special_log_target, ApplicationStart, PathRules,
     Preparsed,
 };
-use crate::ncbi_app::args::{accepted, scan_argv_kinds, string_to_int8, Args, Kind};
+use crate::ncbi_app::args::{
+    program_reading, scan_argv_kinds, string_to_int8, Args, Kind, Reading,
+};
 use crate::ncbi_app::files;
 use crate::report::archive::read::import::{
     imports_strategies, kept_input, strategy_reads, KeptDatabase, MbIndexRequest, StrategyReads,
 };
 use crate::report::run_files::OpenFiles;
-use crate::seqdb::find::walk_blast_dbs;
+use crate::seqdb::find::{find, Found};
 use crate::seqdb::{DbUse, SearchPath, SeqDb, SeqType};
 use crate::utils::os_bytes::{os_str_bytes, path_of_bytes};
 use crate::utils::same_file::same_file_target;
@@ -70,17 +72,27 @@ pub(crate) struct RunInputs {
     new_alias: Option<NewAlias>,
     /// The walk of a directory for the databases in it that the run makes ([`DirWalk`]).
     pub(crate) walk: Option<DirWalk>,
+    /// The reading of the run's arguments that the check made (`None` where the check read none:
+    /// the run ends before its reader), which the run then opens (`ncbi_app::read`).
+    pub(crate) reading: Option<Reading>,
 }
 
 /// The walk of a directory that `blastdbcmd -list DIR` and `blastdbcheck -dir DIR` make for the
-/// databases in it (`seqdb::find::walk_blast_dbs`): the run reads the alias files
+/// databases in it (`seqdb::find::find`): the run reads the alias files
 /// of `-remove_redundant_dbs` and each database that the walk finds, as [`DbUse::walked`] says,
 /// the files that its `-logfile` creates before the walk among them.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct DirWalk {
     dir: Vec<u8>,
+    /// The run's `-dbtype` (`guess`: both types).
+    dbtype: String,
     recursive: bool,
     remove_redundant: bool,
+    /// The files other than those of `-logfile` that the run creates before its walk:
+    /// blastdbcmd's `-out`, blastdbcheck's report (the raw name of its `-logfile`). The check's
+    /// walk finds them for the run's walk (`Found::run_walk`), and leaves them out of its own
+    /// decision (`Found::walk`).
+    run_made: Vec<PathBuf>,
 }
 
 /// A database that the run reads with a sequence type and a use of its own: BLASTN's
@@ -121,6 +133,7 @@ impl RunInputs {
             db_use,
             new_alias: None,
             walk: None,
+            reading: None,
         }
     }
 }
@@ -180,9 +193,12 @@ pub(crate) enum MbIndexNames {
 /// library call's) and the run's files `files` (whose answer to the opening of an `fPreOpen` key
 /// decides whether the reader accepts the command line: `collect_run_inputs`), returning
 /// `Err(reason)` (without `is not supported` suffix, matching `RunFiles::log_target`) if refused.
+/// Where it is not refused, the reading of the arguments that the check made (`RunInputs::reading`,
+/// with the walk of the run's directory that it made: `Reading::with_walk`), which the run then
+/// opens in place of a reading of its own (`ncbi_app::read`); `None` where the check read none.
 ///
 /// Fast path: when `log_name` is `None` or a special target (`-`, `""`, `/dev/null`), returns
-/// `Ok(())` immediately without scanning `words` or touching the filesystem.
+/// `Ok(None)` immediately without scanning `words` or touching the filesystem.
 pub(crate) fn check_disk_logfile_with<S: AsRef<OsStr>>(
     program: &str,
     words: &[S],
@@ -190,26 +206,33 @@ pub(crate) fn check_disk_logfile_with<S: AsRef<OsStr>>(
     start: &ApplicationStart,
     files: &OpenFiles,
     log_name: Option<&OsStr>,
-) -> Result<(), String> {
-    if special_log_target(log_name).is_some() {
-        return Ok(());
-    }
-    let Some(raw_name) = log_name else {
-        return Ok(());
+) -> Result<Option<Reading>, String> {
+    let Some(raw_name) = disk_log_name(log_name) else {
+        return Ok(None);
     };
     let candidates = disk_log_candidates(program, raw_name);
     if candidates.is_empty() {
-        return Ok(());
+        return Ok(None);
     }
-    let inputs = collect_run_inputs(program, words, supplied, start, files);
-    if matches_any_input(program, &candidates, &inputs, start) {
+    let mut inputs = collect_run_inputs(program, words, supplied, start, files);
+    let mut walked = None;
+    if matches_any_input(program, &candidates, &inputs, start, &mut walked) {
         return Err(format!(
             "a -logfile file '{}' that is also an input file read by this run (appending \
              diagnostics to an input file corrupts it and can cause an endless read loop)",
             raw_name.display()
         ));
     }
-    Ok(())
+    Ok(inputs
+        .reading
+        .take()
+        .map(|reading| reading.with_walk(walked)))
+}
+
+/// The name of `-logfile` `log_name` whose file [`check_disk_logfile_with`] checks: `None` where
+/// it is absent or a special target (`-`, `""`, `/dev/null`: `special_log_target`).
+pub(crate) fn disk_log_name(log_name: Option<&OsStr>) -> Option<&OsStr> {
+    log_name.filter(|_| special_log_target(log_name).is_none())
 }
 
 /// The filesystem paths that opening `-logfile raw_name` on `Disk` would open or create for
@@ -261,7 +284,7 @@ fn disk_log_candidates(program: &str, raw_name: &OsStr) -> Vec<PathBuf> {
 /// (`-version`, `-version-full`, `-version-full-xml`, `-version-full-json`) exit before reading
 /// command-line inputs, and so does a command line that the program's argument reader does not
 /// accept (an argument error, such as an `fPreOpen` key whose file the run's files `files` do not
-/// open, `-h`, `-help`: `ncbi_app::args::accepted`) and `-dryrun`
+/// open, `-h`, `-help`: `ncbi_app::args::Reading::checked`) and `-dryrun`
 /// of a program whose `DryRun` reads nothing (`ncbi_environment::dry_run_reads_inputs`), so only
 /// the registry inputs recorded by `start` apply there too.
 pub(crate) fn collect_run_inputs<S: AsRef<OsStr>>(
@@ -291,20 +314,23 @@ pub(crate) fn collect_run_inputs<S: AsRef<OsStr>>(
         return inputs;
     }
     let read: Vec<OsString> = read.into_iter().map(OsStr::to_os_string).collect();
-    let Some(args) = accepted(program, &read, files) else {
+    let Some(reading) = program_reading(program, &read, files) else {
         return inputs;
     };
-    match program {
-        "windowmasker" => collect_windowmasker_inputs(words, &mut inputs),
-        "makeblastdb" => collect_makeblastdb_inputs(words, &mut inputs),
-        "rpsbproc" => collect_rpsbproc_inputs(words, &mut inputs),
-        "makembindex" => collect_makembindex_inputs(words, &mut inputs),
-        "dustmasker" | "segmasker" => collect_masker_inputs(program, words, &mut inputs),
-        _ => collect_general_inputs(program, words, &args, supplied, start, &mut inputs),
+    if let Some(args) = reading.checked(files) {
+        match program {
+            "windowmasker" => collect_windowmasker_inputs(words, &mut inputs),
+            "makeblastdb" => collect_makeblastdb_inputs(words, &mut inputs),
+            "rpsbproc" => collect_rpsbproc_inputs(words, &mut inputs),
+            "makembindex" => collect_makembindex_inputs(words, &mut inputs),
+            "dustmasker" | "segmasker" => collect_masker_inputs(program, words, &mut inputs),
+            _ => collect_general_inputs(program, words, args, supplied, start, &mut inputs),
+        }
+        if program == "blastdb_aliastool" {
+            inputs.new_alias = NewAlias::of(words, inputs.dbtype);
+        }
     }
-    if program == "blastdb_aliastool" {
-        inputs.new_alias = NewAlias::of(words, inputs.dbtype);
-    }
+    inputs.reading = Some(reading);
     inputs
 }
 
@@ -829,41 +855,45 @@ fn collect_general_inputs<S: AsRef<OsStr>>(
 /// ([`DirWalk`]): `blastdbcmd -list DIR` (`""` walks the working directory) and `blastdbcheck
 /// -dir DIR` (not empty).
 fn dir_walk(program: &str, args: &Args) -> Option<DirWalk> {
-    let dir = match program {
-        "blastdbcmd" => args.bytes("list")?,
-        "blastdbcheck" => args.bytes("dir").filter(|dir| !dir.is_empty())?,
+    let (dir, made) = match program {
+        // `-out` is opened before the walk, as NCBI's `Run` opens it first (`blastdbcmd::run_body`).
+        "blastdbcmd" => (args.bytes("list")?, args.os_value("out")),
+        // The report's stream, the file of `-logfile` by its raw name, is opened before the
+        // walk (`blastdbcheck::work::run`).
+        "blastdbcheck" => (
+            args.bytes("dir").filter(|dir| !dir.is_empty())?,
+            args.os_value("logfile").filter(|_| args.given("logfile")),
+        ),
         _ => return None,
     };
     Some(DirWalk {
         dir: dir.into_owned(),
+        dbtype: args.value("dbtype").unwrap_or("guess").to_owned(),
         recursive: args.given("recursive"),
         remove_redundant: args.given("remove_redundant_dbs"),
+        run_made: made
+            .filter(|name| !name.is_empty() && *name != "-")
+            .map(PathBuf::from)
+            .into_iter()
+            .collect(),
     })
 }
 
 impl DirWalk {
     /// Whether the walk reads a file that one of `candidates` (the files of `-logfile`) names:
     /// an alias file of `-remove_redundant_dbs`, or a file of a database that it finds, of the
-    /// `dbtype` of the run, read as the run's use `db_use` walked ([`DbUse::walked`]) says.
+    /// `dbtype` of the run, read as the run's use `db_use` walked ([`DbUse::walked`]) says. The
+    /// walk goes to `walked`, for the run (`Found::run_walk`).
     fn reads_any(
         &self,
         candidates: &[PathBuf],
-        dbtype: Option<SeqType>,
         db_use: DbUse,
         search_path: &SearchPath,
+        walked: &mut Option<Found>,
     ) -> bool {
-        let dbtype = match dbtype {
-            Some(SeqType::Protein) => "prot",
-            Some(SeqType::Nucleotide) => "nucl",
-            None => "guess",
-        };
-        let walk = walk_blast_dbs(
-            &self.dir,
-            dbtype,
-            self.recursive,
-            self.remove_redundant,
-            candidates,
-        );
+        let created: Vec<PathBuf> = candidates.iter().chain(&self.run_made).cloned().collect();
+        let found = walked.insert(find(&self.dir, &self.dbtype, self.recursive, &created));
+        let walk = found.walk(self.remove_redundant, candidates);
         if walk
             .alias_reads
             .iter()
@@ -1242,12 +1272,14 @@ fn opens_to_read(_path: &Path, _metadata: &std::fs::Metadata) -> bool {
 }
 
 /// Whether any path in `candidates` refers to the same file (or missing target) as any input in
-/// `inputs`.
+/// `inputs`. The walk of the run's directory that this makes (`RunInputs::walk`) goes to
+/// `walked`.
 fn matches_any_input(
     program: &str,
     candidates: &[PathBuf],
     inputs: &RunInputs,
     start: &ApplicationStart,
+    walked: &mut Option<Found>,
 ) -> bool {
     for candidate in candidates {
         if inputs
@@ -1299,7 +1331,7 @@ fn matches_any_input(
         return true;
     }
     if let Some(walk) = &inputs.walk {
-        if walk.reads_any(candidates, inputs.dbtype, inputs.db_use, &search_path) {
+        if walk.reads_any(candidates, inputs.db_use, &search_path, walked) {
             return true;
         }
     }

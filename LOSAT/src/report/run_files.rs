@@ -13,6 +13,7 @@ use std::io::{self, Write};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::blastinput::ncbi_environment::{diag_target, special_log_target, DiagTarget};
+use crate::ncbi_app::args::Reading;
 
 /// The receiver of the files of a run that a caller without files takes in place of the files
 /// (LOSAT Web's host): the side files of outfmt 13 and 14 (`report::blast_xml2::SideFileSink`) and
@@ -269,25 +270,28 @@ impl RunFiles {
     /// refusal where the run writes on disk (`writes_on_disk`) before opening or creating
     /// `-logfile` (line WQA D23, `Q-D23=A`): refuses any `-logfile` pointing to an input file read
     /// by `start.program()` with `words`, the library call's inputs `supplied` (none on the command
-    /// line) and `start` (`report::log_inputs::check_disk_logfile_with`).
+    /// line) and `start` (`report::log_inputs::check_disk_logfile_with`); with the target, the
+    /// check's reading of the arguments, which the run opens (`ncbi_app::read`; `None` where the
+    /// check read none).
     pub(crate) fn log_target_for<S: AsRef<OsStr>>(
         &self,
         words: &[S],
         supplied: crate::report::log_inputs::Supplied<'_>,
         start: &crate::blastinput::ncbi_environment::ApplicationStart,
         name: Option<&OsStr>,
-    ) -> Result<DiagTarget, String> {
-        if self.writes_on_disk() {
-            crate::report::log_inputs::check_disk_logfile_with(
+    ) -> Result<(DiagTarget, Option<Reading>), String> {
+        let checked = match crate::report::log_inputs::disk_log_name(name) {
+            Some(_) if self.writes_on_disk() => crate::report::log_inputs::check_disk_logfile_with(
                 start.program(),
                 words,
                 supplied,
                 start,
                 &OpenFiles::new(self),
                 name,
-            )?;
-        }
-        self.log_target(name)
+            )?,
+            _ => None,
+        };
+        Ok((self.log_target(name)?, checked))
     }
 
     /// Whether the run writes its files through the file system: `Disk`, or a `Receiver` whose run
@@ -867,14 +871,15 @@ impl OpenFiles {
 
     /// Like [`OpenFiles::log_target`], also enforcing the `Disk` self-reference refusal before
     /// opening or creating `-logfile` (`report::log_inputs::check_disk_logfile_with` of the run's
-    /// files).
+    /// files); with the target, the check's reading of the arguments, which the run opens
+    /// (`ncbi_app::read`; `None` where the check read none).
     pub(crate) fn log_target_for<S: AsRef<OsStr>>(
         &self,
         words: &[S],
         start: &crate::blastinput::ncbi_environment::ApplicationStart,
         name: Option<&OsStr>,
-    ) -> Result<ToolLog, String> {
-        if self
+    ) -> Result<(ToolLog, Option<Reading>), String> {
+        let checked = if self
             .table
             .as_ref()
             .is_none_or(|table| table.receiver.writes_working_directory())
@@ -886,9 +891,11 @@ impl OpenFiles {
                 start,
                 self,
                 name,
-            )?;
-        }
-        self.log_target(name)
+            )?
+        } else {
+            None
+        };
+        Ok((self.log_target(name)?, checked))
     }
 
     // No NCBI counterpart: NCBI's reader opens the file of an `fPreOpen` key as it reads the word

@@ -53,8 +53,13 @@ fn open_with<S: AsRef<OsStr> + Clone>(
     supplied: Supplied<'_>,
     files: &RunFiles,
 ) -> Result<Opened, Error> {
+    // The check's reading of the arguments is not the reader's here: a library search reads words
+    // that its argv does not hold (`api::search`'s query, subject and `-out`), and LOSAT Web's
+    // search reads its argv through `web_adapter::try_parse_cli`.
     open_logged(start, |start| {
-        files.log_target_for(words, supplied, start, log_file(words))
+        files
+            .log_target_for(words, supplied, start, log_file(words))
+            .map(|(target, _)| target)
     })
 }
 

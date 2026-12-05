@@ -649,10 +649,13 @@ pub(crate) fn prints(tool: &Tool, words: &[OsString]) -> Option<&'static str> {
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:685-697
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:1086-1112 (cited at
 // `Diag::report_arg_exception`)
-/// NCBI's reader of `tool`'s arguments `words` (`args::parse_in`, the words that the application
-/// leaves to it: `ncbi_environment::preparse`) with what NCBI's application writes for each
-/// outcome; the arguments, or the exit status of the command line that the reader ends. The one
-/// producer of these bytes for every caller of the reader.
+/// NCBI's reader of `tool`'s arguments `words` (`args::reading`, the words that the application
+/// leaves to it: `ncbi_environment::preparse`), opened in the run's files `files`
+/// (`args::Reading::open`), with what NCBI's application writes for each outcome; the arguments,
+/// or the exit status of the command line that the reader ends. The one producer of these bytes
+/// for every caller of the reader. The reading is `checked` where the `-logfile` check of the run
+/// made it (`report::log_inputs::check_disk_logfile_with`, of the same words), so that the run
+/// reads its arguments once.
 ///
 /// - `-h`: the short usage (`short_usage`) on `out`, exit status 0.
 /// - `-help` and `-help-full`: the program's `-help` text (`help_text`; `-help-full` the text of
@@ -679,8 +682,15 @@ pub(crate) fn read(
     diag: &mut Diag,
     xml_help: Option<fn(&str) -> Option<String>>,
     files: &OpenFiles,
+    checked: Option<args::Reading>,
 ) -> Result<Args, ReadEnd> {
-    let text = match args::parse_in(tool, words, files) {
+    let reading = checked.unwrap_or_else(|| args::reading(tool, words, files));
+    debug_assert_eq!(
+        reading.program(),
+        tool.program,
+        "the reading of another program"
+    );
+    let text = match reading.open(files) {
         Ok(args) => return Ok(args),
         Err(ArgsError::Usage) => short_usage(tool),
         Err(ArgsError::Help) => help_text(tool.help).into_owned(),
@@ -1009,11 +1019,11 @@ fn run_app_files(
                 tool.refusal_name,
             ))
         }
-        Ok(ToolLog::Target(target)) => {
+        Ok((ToolLog::Target(target), checked)) => {
             if command_line {
                 run_app_target(
                     tool,
-                    words,
+                    (words, checked),
                     (input, out, err),
                     body,
                     (start, xml_help),
@@ -1026,7 +1036,7 @@ fn run_app_files(
                 let mut tied_out = TiedOut(&shared);
                 run_app_target(
                     tool,
-                    words,
+                    (words, checked),
                     (input, &mut tied_out, err),
                     body,
                     (start, xml_help),
@@ -1035,7 +1045,7 @@ fn run_app_files(
                 )
             }
         }
-        Ok(ToolLog::Stdout) => {
+        Ok((ToolLog::Stdout, checked)) => {
             let files = files.clone().with_tool_log_stdout();
             let shared = RefCell::new(SharedStdout {
                 out,
@@ -1049,7 +1059,7 @@ fn run_app_files(
             let mut shared_out = SharedOut(&shared);
             let status = run_app_target(
                 tool,
-                words,
+                (words, checked),
                 (input, &mut shared_out, err),
                 body,
                 (start, xml_help),
@@ -1063,10 +1073,11 @@ fn run_app_files(
 }
 
 /// The body of `run_app` once the `-logfile` target (and optional shared stdout writer for
-/// `ToolLog::Stdout`) has been set up.
+/// `ToolLog::Stdout`) has been set up, with the reading of the arguments that the `-logfile` check
+/// made (`checked`, which `read` opens; `None` where the check read none).
 fn run_app_target<'a>(
     tool: &'static Tool,
-    words: &[OsString],
+    (words, checked): (&[OsString], Option<args::Reading>),
     (input, out, err): (&mut dyn Read, &mut dyn Write, &'a mut dyn Write),
     body: Body,
     (start, xml_help): (&ApplicationStart, Option<fn(&str) -> Option<String>>),
@@ -1122,7 +1133,7 @@ fn run_app_target<'a>(
     }
     // NCBI's XML, which the command line's run writes (`cli::xml_help_text`); the library API
     // writes none.
-    let args = match read(tool, &words, out, &mut diag, xml_help, files) {
+    let args = match read(tool, &words, out, &mut diag, xml_help, files, checked) {
         Ok(args) => args,
         Err(ReadEnd::Exit(status) | ReadEnd::WriteFailed(status)) => return status,
         Err(ReadEnd::Refused(reason)) => return diag.refuse(&reason),

@@ -19,6 +19,7 @@ fn check_disk_logfile<S: AsRef<OsStr>>(
         &OpenFiles::disk(),
         log_name,
     )
+    .map(|_| ())
 }
 
 fn fresh_dir(tag: &str) -> PathBuf {

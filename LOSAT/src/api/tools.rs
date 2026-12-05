@@ -342,6 +342,9 @@ pub(crate) fn makeblastdb_call(
     // (`ncbi_version::print`, line RG item E3), then the configuration load.
     let start = ApplicationStart::of_process("makeblastdb", argv);
     let name = log_file(argv);
+    // The reading of the arguments that the `-logfile` check makes, which the run's reader takes
+    // (`ncbi_app::read`).
+    let mut checked = None;
     let opened = super::start::open_logged(start, |start| {
         if let Some(reason) = name
             .filter(|name| special_log_target(Some(name)).is_none())
@@ -350,14 +353,20 @@ pub(crate) fn makeblastdb_call(
             return Err(reason);
         }
         match call {
-            MakeblastdbCall::WebCheck => files.log_target_for(
-                argv,
-                crate::report::log_inputs::Supplied::default(),
-                start,
-                name,
-            ),
+            MakeblastdbCall::WebCheck => {
+                let (target, reading) = files.log_target_for(
+                    argv,
+                    crate::report::log_inputs::Supplied::default(),
+                    start,
+                    name,
+                )?;
+                checked = reading;
+                Ok(target)
+            }
             MakeblastdbCall::Library | MakeblastdbCall::WebRun => {
-                match opened_files.log_target_for(argv, start, name)? {
+                let (log, reading) = opened_files.log_target_for(argv, start, name)?;
+                checked = reading;
+                match log {
                     ToolLog::Target(target) => Ok(target),
                     ToolLog::Stdout => Ok(DiagTarget::Stream(Mutex::new(Box::new(PendingWriter(
                         pending.clone(),
@@ -387,7 +396,7 @@ pub(crate) fn makeblastdb_call(
         input,
         &mut output,
         recorded,
-        (call, &opened_files),
+        (call, &opened_files, checked),
     );
     let _ = output.write_pending();
     drop(opened);
@@ -460,7 +469,11 @@ fn makeblastdb_started(
     input: &mut dyn Read,
     output: &mut dyn Write,
     mut recorded: Recorded<'_>,
-    (call, files): (MakeblastdbCall, &OpenFiles),
+    (call, files, checked): (
+        MakeblastdbCall,
+        &OpenFiles,
+        Option<crate::ncbi_app::args::Reading>,
+    ),
 ) -> (i32, Result<(), Error>) {
     let words = || ["losat", "makeblastdb"].iter().chain(argv).copied();
     let tool = crate::cli::reader::tool("makeblastdb").expect("makeblastdb is on the reader");
@@ -508,6 +521,7 @@ fn makeblastdb_started(
         &mut diag,
         xml_help,
         &crate::report::run_files::OpenFiles::disk(),
+        checked,
     );
     drop(diag);
     let args = match read {

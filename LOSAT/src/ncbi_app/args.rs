@@ -604,6 +604,10 @@ pub(crate) struct Args {
     /// Where the files that the program opens by name for writing go (`output_file`): the file
     /// system, or LOSAT Web's files (`OpenFiles`), which the application gives the arguments.
     files: OpenFiles,
+    /// The walk of the directory of `-list` (blastdbcmd) or `-dir` (blastdbcheck) that the
+    /// `-logfile` check of the run made (`report::log_inputs`), which the run takes in place of a
+    /// walk of its own (`seqdb::find::find_blast_dbs`); `None` where the check made none.
+    walked: Option<std::sync::Arc<crate::seqdb::find::Found>>,
     /// The names that the options' readers read (`given_option`, `option_or_default`, `flag`),
     /// for the test that every argument of a program is read.
     #[cfg(test)]
@@ -790,6 +794,12 @@ impl Args {
         &self.files
     }
 
+    /// The walk of the run's directory that the `-logfile` check of the run made, which the run
+    /// takes in place of a walk of its own (`seqdb::find::find_blast_dbs`).
+    pub(crate) fn walked(&self) -> Option<&crate::seqdb::find::Found> {
+        self.walked.as_deref()
+    }
+
     /// The arguments of a run whose files go to `files` (the application's: `ncbi_app::run_in`).
     pub(crate) fn with_files(self, files: &OpenFiles) -> Self {
         Args {
@@ -959,30 +969,116 @@ pub(crate) fn parse(tool: &Tool, words: &[OsString]) -> Result<Args, ArgsError> 
     parse_in(tool, words, &OpenFiles::disk())
 }
 
-/// The run's reading of `tool`'s arguments `words` ([`read_in`] of its descriptions, ordered by
-/// its usage), whose files go to `files` (`ncbi_app::read`).
+/// The run's reading of `tool`'s arguments `words` ([`reading`], opened in its files `files`:
+/// [`Reading::open`]).
 pub(crate) fn parse_in(
     tool: &Tool,
     words: &[OsString],
     files: &OpenFiles,
 ) -> Result<Args, ArgsError> {
-    read_in(tool_arguments(tool), tool.help, words, PreOpen::Open(files))
+    reading(tool, words, files).open(files)
+}
+
+// No NCBI counterpart: NCBI's reader opens the file of an `fPreOpen` key as it reads the key's
+// word (`CArg_OutputFile`); LOSAT's reading notes it, and its openings come after the reading
+// (`Reading::open`), in the words' order. The reading ends where NCBI's ends: an opening that
+// fails ends NCBI's reading at its word, so it comes before the error of every later word and of
+// the dependencies, and no opening after it is made.
+/// A reading of a program's arguments ([`reading`]) before the openings of its `fPreOpen` keys:
+/// the one reading of a run, which the `-logfile` check makes first where it reads the arguments
+/// (`report::log_inputs`, [`Reading::checked`]) and which the run then opens ([`Reading::open`],
+/// `ncbi_app::read`).
+#[derive(Debug)]
+pub(crate) struct Reading {
+    /// The program whose descriptions read the words (`Tool::program`).
+    program: &'static str,
+    /// The reader's outcome without the openings.
+    read: Result<Args, ArgsError>,
+    /// The `fPreOpen` keys that the reader read before it ended (blastdb_aliastool's
+    /// `-gi_file_out`), each with its value, in the words' order.
+    pre_open: Vec<(&'static str, OsString)>,
+}
+
+impl Reading {
+    /// The arguments that the run's reader gives the run in the run's files `files` where it
+    /// accepts them: `None` where it ends the run before the run reads an input (an argument error,
+    /// `-h`, `-help`, `-help-full` or `-xmlhelp`). An argument error includes the file of an
+    /// `fPreOpen` key that the run's reader cannot open (blastdb_aliastool's `-gi_file_out` in a
+    /// folder that is missing or read-only: NCBI 2.17.0 ends in its usage and reads nothing, probe
+    /// NCBI 2.17.0), which this asks `files` (`PreOpen::Check`) without making or emptying a file.
+    pub(crate) fn checked(&self, files: &OpenFiles) -> Option<&Args> {
+        self.pre_open
+            .iter()
+            .try_for_each(|(name, value)| {
+                files::pre_open_output(name, value, PreOpen::Check(files))
+            })
+            .ok()?;
+        self.read.as_ref().ok()
+    }
+
+    /// The run's outcome of the reading in the run's files `files`: the file of each `fPreOpen`
+    /// key made or emptied there in the words' order (`PreOpen::Open`), up to the first that does
+    /// not open, which is then the argument error.
+    pub(crate) fn open(self, files: &OpenFiles) -> Result<Args, ArgsError> {
+        for (name, value) in &self.pre_open {
+            files::pre_open_output(name, value, PreOpen::Open(files))
+                .map_err(ArgsError::Invalid)?;
+        }
+        self.read.map(|args| args.with_files(files))
+    }
+
+    /// The program whose arguments these are (`Tool::program`).
+    pub(crate) fn program(&self) -> &'static str {
+        self.program
+    }
+
+    /// The reading whose arguments carry the walk `walk` of the directory that the run walks
+    /// (`Args::walked`).
+    pub(crate) fn with_walk(self, walk: Option<crate::seqdb::find::Found>) -> Self {
+        Reading {
+            read: self.read.map(|args| Args {
+                walked: walk.map(std::sync::Arc::new),
+                ..args
+            }),
+            ..self
+        }
+    }
+}
+
+/// The reading of `tool`'s arguments `words` (the words that the application leaves to the
+/// reader, `ncbi_environment::preparse`) in the run's files `files`: [`read_in`] of the program's
+/// descriptions, its errors ordered by its usage.
+pub(crate) fn reading(tool: &Tool, words: &[OsString], files: &OpenFiles) -> Reading {
+    let mut pre_open = Vec::new();
+    let read = read_in(tool_arguments(tool), tool.help, words, files, &mut pre_open);
+    Reading {
+        program: tool.program,
+        read,
+        pre_open,
+    }
 }
 
 // No NCBI counterpart: NCBI's application opens `-logfile` before its reader reads the arguments
 // and reads its inputs only once the reader has accepted them; LOSAT checks the file of
 // `-logfile` against the run's inputs before it opens it (`report::log_inputs`).
-/// The arguments that the run's reader gives the run of `program` with `words` (the words that
-/// the application leaves to the reader, `ncbi_environment::preparse`) where it accepts them
-/// ([`read_in`] of the program's descriptions) with the run's files `files`; `None` where it ends
-/// the run before the run reads an input: an argument error, `-h`, `-help`, `-help-full` or
-/// `-xmlhelp`. An argument error includes the file of an
-/// `fPreOpen` key that the run's reader cannot open (blastdb_aliastool's `-gi_file_out` in a
-/// folder that is missing or read-only: NCBI 2.17.0 ends in its usage and reads nothing, probe
-/// NCBI 2.17.0); this reading asks `files` whether it opens (`PreOpen::Check`) and opens,
-/// makes and empties no file.
+/// The [`reading`] of the arguments `words` of the run of `program` in its files `files`, if
+/// `program` is on NCBI's reader (`ncbi_app`'s programs and `cli::reader`'s, each with its `Tool`).
+pub(crate) fn program_reading(
+    program: &str,
+    words: &[OsString],
+    files: &OpenFiles,
+) -> Option<Reading> {
+    let tool = super::tool(program).or_else(|| crate::cli::reader::tool(program))?;
+    Some(reading(tool, words, files))
+}
+
+/// The arguments that the run's reader gives the run of `program` with `words` where it accepts
+/// them in the run's files `files` ([`program_reading`], [`Reading::checked`]).
+#[cfg(test)]
 pub(crate) fn accepted(program: &str, words: &[OsString], files: &OpenFiles) -> Option<Args> {
-    read_in(arguments(program)?, "", words, PreOpen::Check(files)).ok()
+    program_reading(program, words, files)?
+        .checked(files)
+        .cloned()
 }
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:2856-2932
@@ -996,17 +1092,17 @@ pub(crate) fn accepted(program: &str, words: &[OsString], files: &OpenFiles) -> 
 /// as NCBI reads `argv`: a name is the bytes after the dash up to `=`, and a name that is not
 /// ASCII is not an argument's name (`is_argument_name`).
 ///
-/// The run's files are `pre_open`'s: the file of an `fPreOpen` key (blastdb_aliastool's
-/// `-gi_file_out`) is made or emptied there as its word is read, before the reader looks at the
-/// next word and at the dependencies (NCBI 2.17.0: `-gi_file_out x.bgl` alone leaves an empty
-/// `x.bgl` and the error that it requires `-gi_file_in`, probe G10 of row RG-D2a); the reading of
-/// [`accepted`] (`PreOpen::Check`) asks whether it opens, and the same error ends the reading
-/// where it does not.
+/// The file of an `fPreOpen` key (blastdb_aliastool's `-gi_file_out`), which NCBI's reader makes
+/// or empties as it reads the word, before it looks at the next word and at the dependencies
+/// (NCBI 2.17.0: `-gi_file_out x.bgl` alone leaves an empty `x.bgl` and the error that it
+/// requires `-gi_file_in`, probe G10 of row RG-D2a), goes to `pre_open` with its value, for
+/// [`Reading`]'s openings in the run's files `files`.
 fn read_in(
     arguments: Arguments,
     help: &str,
     words: &[OsString],
-    pre_open: PreOpen<'_>,
+    files: &OpenFiles,
+    pre_open: &mut Vec<(&'static str, OsString)>,
 ) -> Result<Args, ArgsError> {
     let mut values: BTreeMap<&'static str, Option<Value>> = BTreeMap::new();
     let mut numbers: BTreeMap<&'static str, Number> = BTreeMap::new();
@@ -1050,7 +1146,7 @@ fn read_in(
         } = create_arg(arguments, arg1, name, arg2)?;
         if desc.pre_open {
             if let Some(value) = &value {
-                files::pre_open_output(desc.name(), value, pre_open).map_err(ArgsError::Invalid)?;
+                pre_open.push((desc.name(), value.clone()));
             }
         }
         if values.contains_key(desc.name()) {
@@ -1077,7 +1173,8 @@ fn read_in(
         numbers,
         given,
         excluded,
-        files: pre_open.files().clone(),
+        files: files.clone(),
+        walked: None,
         #[cfg(test)]
         read: Default::default(),
     })
@@ -1193,6 +1290,7 @@ pub(crate) fn checked(tool: &Tool, given: &[(String, Option<OsString>)]) -> Opti
         given: names,
         excluded: Vec::new(),
         files: OpenFiles::disk(),
+        walked: None,
         #[cfg(test)]
         read: Default::default(),
     })

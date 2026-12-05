@@ -328,6 +328,7 @@ pub(super) fn list(
         dbtype,
         args.given("recursive"),
         args.given("remove_redundant_dbs"),
+        args.walked(),
     );
     let fmt = args
         .bytes("list_outfmt")

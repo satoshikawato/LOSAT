@@ -1208,7 +1208,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// Whether NCBI's scope of an object without a database gets no Bioseq for the Seq-align
     /// subject id `id`: no query and no `-subject` Bioseq of the request holds it.
     pub(super) fn holds_none(&self, id: &ParsedSeqId) -> bool {
-        self.query_ids.finds_first_added(id).is_none() && self.subjects_holding(id).is_none()
+        self.queries_holding(id).is_none() && self.subjects_holding(id).is_none()
     }
 }
 

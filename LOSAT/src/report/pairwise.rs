@@ -4382,12 +4382,79 @@ pub(crate) fn refuse_other_row_section(
     ) else {
         return Ok(());
     };
+    super::query_anchored::refuse_other_row_merge(&archive_section_hsps(
+        num_alignments,
+        &group,
+        parsed,
+        (nucleotide, rows_nucleotide),
+        (is_query, query_of),
+        other_rows,
+    ))
+}
+
+/// Whether NCBI BLAST+ aborts on the query-anchored section (`view`) of query `q_idx` of a
+/// blast_formatter archive (`section_aborts`), whose HSPs are the writer's
+/// (`archive_section_hsps`: its query rows of the other molecule `other_rows` too, which the
+/// merge reads at their own width). The arguments are those of `refuse_other_row_section`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn archive_section_aborts(
+    view: PairwiseView,
+    sort: super::hit_sort::ReportSort,
+    num_alignments: usize,
+    q_idx: usize,
+    rows: &[PairwiseHit],
+    subject_titles: &[Arc<[u8]>],
+    parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+    (nucleotide, rows_nucleotide): (bool, bool),
+    is_query: impl Fn(u32) -> bool,
+    query_of: impl Fn(HspIndex) -> super::query_anchored::SeqKey,
+    other_rows: &[(super::query_anchored::SeqKey, bool)],
+) -> io::Result<bool> {
+    section_aborts(
+        view,
+        sort,
+        num_alignments,
+        q_idx,
+        rows,
+        subject_titles,
+        parsed,
+        &is_query,
+        |group| {
+            archive_section_hsps(
+                num_alignments,
+                group,
+                parsed,
+                (nucleotide, rows_nucleotide),
+                (&is_query, &query_of),
+                other_rows,
+            )
+        },
+    )
+}
+
+/// The HSPs of the query-anchored section `group` of a blast_formatter archive as its writer
+/// makes them (`blastn_section_hsps` where `nucleotide`, else `blastp_section_hsps` with
+/// `rows_nucleotide`), with the query rows `other_rows` of the other molecule than the subjects'
+/// marked (`Hsps::set_other_query_rows`, as `write_anchored_section` marks them): one producer
+/// for the checks before the object's first byte (`archive_section_aborts`,
+/// `refuse_other_row_section`).
+fn archive_section_hsps(
+    num_alignments: usize,
+    group: &super::x_pairwise_par::QueryGroup<'_>,
+    parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+    (nucleotide, rows_nucleotide): (bool, bool),
+    (is_query, query_of): (
+        impl Fn(u32) -> bool,
+        impl Fn(HspIndex) -> super::query_anchored::SeqKey,
+    ),
+    other_rows: &[(super::query_anchored::SeqKey, bool)],
+) -> super::query_anchored::Hsps {
     let mut hsps = if nucleotide {
-        blastn_section_hsps(num_alignments, &group, (parsed, None), is_query, query_of)
+        blastn_section_hsps(num_alignments, group, (parsed, None), is_query, query_of)
     } else {
         blastp_section_hsps(
             num_alignments,
-            &group,
+            group,
             (parsed, None),
             is_query,
             query_of,
@@ -4400,7 +4467,7 @@ pub(crate) fn refuse_other_row_section(
             .find(|&&(key, _)| key == query)
             .map(|&(_, protein)| protein)
     });
-    super::query_anchored::refuse_other_row_merge(&hsps)
+    hsps
 }
 
 /// The group of query `q_idx` of a report (`QueryGroup::sorted`, which `for_sections` also

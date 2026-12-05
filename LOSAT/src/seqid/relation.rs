@@ -712,8 +712,10 @@ impl ScopeIndex {
     /// version: with a name or without, another release, `gb|` and `emb|` of an accession that
     /// does not pack), a local or general tag of a number (`id 123` and `str "123"`) and a patent
     /// (its `number` and its `app-number`). There one Bioseq of the key, with no other that a text
-    /// id's weak keys find, is the one NCBI finds by the handle or weakly; `Several` where the keys
-    /// hold more, which [`AddedHandles::finds`] tells apart by the Bioseqs' ids.
+    /// id's weak keys find, is the one NCBI finds by the handle or weakly, but for a patent or a
+    /// general tag below 0, whose forms NCBI does not link (`other_form_handle_key`); `Several`
+    /// there and where the keys hold more, which [`AddedHandles::finds`] tells apart by the
+    /// Bioseqs' ids (the one that holds the id's own handle, or none).
     pub(crate) fn finds_first_added(&self, id: &ParsedSeqId) -> Option<Finds> {
         let mut own = [0u64; 2];
         let mut own_len = 0;
@@ -741,7 +743,13 @@ impl ScopeIndex {
         match first {
             Some(item) if !merged => return Some(Finds::One(item)),
             Some(_) if several => return Some(Finds::Several),
-            Some(item) if id.textseq().is_none() => return Some(Finds::One(item)),
+            // One Bioseq of the key is the one NCBI finds only where `FindMatch` links the two
+            // forms (a local tag, a general tag of a number not below 0); else (a patent, a
+            // general tag below 0) only one that holds the id's own handle is found.
+            Some(item) if id.textseq().is_none() && other_form_handle_key(id).is_some() => {
+                return Some(Finds::One(item));
+            }
+            Some(_) if id.textseq().is_none() => return Some(Finds::Several),
             Some(item) => {
                 weak_keys(id, &mut weak);
                 return match self.found(&weak) {

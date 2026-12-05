@@ -273,6 +273,17 @@ fn finds_first_added_tells_the_forms_of_a_tag_and_a_patent_apart() {
     );
     let negative = [general(ObjectId::Id(-5)), general(ObjectId::Id(-5))];
     assert_eq!(first_added_id(&negative, &general(text("-5"))), None);
+    // Fix round 3 (review R-L2Q-3b H-1; probes `gn5`, `gn6`): one Bioseq of a form that NCBI does
+    // not link is not found either; one of a linked form is.
+    let gn5 = [general(ObjectId::Id(-5)), general(text("abc"))];
+    assert_eq!(first_added_id(&gn5, &general(text("-5"))), None);
+    let gn6 = [general(text("-5")), general(text("abc"))];
+    assert_eq!(first_added_id(&gn6, &general(ObjectId::Id(-5))), None);
+    let single = [local(ObjectId::Id(123))];
+    assert_eq!(
+        first_added_id(&single, &local(text("123"))),
+        Some(Finds::One(0))
+    );
     // The archives' patents (`pt1`, `pt3`): US `number "123"` and `app-number "123"`, seqid 1.
     let patent = |id: PatentNumber| {
         ParsedSeqId::Patent(PatentSeqId {
@@ -292,6 +303,8 @@ fn finds_first_added_tells_the_forms_of_a_tag_and_a_patent_apart() {
     // `pt3`: two Bioseqs of the patent's other number and none of its own.
     let pt3 = [number(), number()];
     assert_eq!(first_added_id(&pt3, &app_number()), None);
+    assert_eq!(first_added_id(&[number()], &app_number()), None);
+    assert_eq!(first_added_id(&[number()], &number()), Some(Finds::One(0)));
 }
 
 #[test]

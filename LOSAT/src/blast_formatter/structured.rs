@@ -94,8 +94,9 @@ fn refused(what: &str) -> anyhow::Error {
 /// The query that the report shows for each result (`tabular::shown_of`), refused where no
 /// query's Seq-id matches a result's (a query Bioseq whose best id is not its first id and is no
 /// query's first id, as ids `lcl|x` and `gb|AB000011.1|`): NCBI's report takes no query there and
-/// NCBI BLAST+ 2.17.0 exits 139 (SIGSEGV), so the report has no result to copy
-/// (PD-LOSAT-NCBI-DEFECTS 1.157, rule 3). Asked for object 1 before the prolog
+/// NCBI BLAST+ 2.17.0 exits 139 (SIGSEGV), or with a `-db` archive exits 255 at 13 and 14 and at
+/// 15 and 16 writes an error and the other results only, so the report has no result to copy
+/// (PD-LOSAT-NCBI-DEFECTS 1.157, rule 3; rows `l2q_p5n_*`). Asked for object 1 before the prolog
 /// (`Document::open`) and for each object before its first byte (`Document::object`).
 fn shown_or_refused(shown: Vec<Option<usize>>) -> Result<Vec<usize>> {
     shown

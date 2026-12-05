@@ -1363,8 +1363,9 @@
   memory, or never ends), rule 3 as 1.23, before the object's first byte; the sections of
   such rows whose merge NCBI finishes reproduced, rule 2; and `-outfmt 5`, `13` to `16` of a
   query sequence whose best Seq-id matches no query's first Seq-id, where NCBI crashes, or with a
-  database stops with an error or writes the other results with it, rejected the same way; decisions D-L2Q-5, D-L2Q-7 and D-L2Q-8 of the line's record and its coordinator's
-  D48-1 and D49-1; Owner-delegated, standing instruction 2026-09-29, restated 2026-10-07; numbered after dev's 1.156)
+  database stops with an error or writes the other results only, rejected the same way; decisions
+  D-L2Q-5, D-L2Q-7 and D-L2Q-8 of the line's record and its coordinator's D48-1 and D49-1;
+  Owner-delegated, standing instruction 2026-09-29, restated 2026-10-07; numbered after dev's 1.156)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++b (E2g), on the
   NCBI BLAST+ 2.17.0 behaviours that the BLASTN inventory
   (`docs/evidence/losat_web_e2g/INVENTORY.tsv`; moved to a release asset on 2026-10-23:

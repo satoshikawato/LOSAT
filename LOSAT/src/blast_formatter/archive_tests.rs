@@ -883,25 +883,24 @@ fn std_range_broken(align: &str) -> String {
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4471-4500
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1543-1559
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:522-526
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1941-1948
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1996-2009
 // Std-seg Seq-aligns: the description table processes a run when it has read the Seq-ids of the
 // next run's first Seq-align, or after the query's last, in its own order of reads (the first
 // Seq-align's `seq_hspnum` and scores, then every range, then each conversion), so a `bit_score`
 // of the other kind in the first run ends the report before the range of a later run that does
-// not read, whether that run is the query's last or not; a range that does not read in a run
-// whose first Seq-align carries a `seq_hspnum` other than 0 is read only by NCBI's alignment
-// display: refused. NCBI by source; probe when ws is back (line WQA item D43, review r4's M1, L4
-// and N1, ad-WQA-41, 2026-12-05).
+// not read, whether that run is the query's last or not. A run whose first Seq-align carries a
+// `seq_hspnum` other than 0 gives the table its `seq_` scores and is read only by the alignment
+// display, which converts each Std-seg as it reaches it: a broken one ends the report there with
+// NCBI's exception (rc 255), with `-outfmt` 0 after the alignments before it, with 1 and 3 after
+// the table (their merge converts every shown Seq-align first). NCBI BLAST+ 2.17.0's runs of
+// these archives (line WQA item D43, review r4's M1, L4 and N1, ad-WQA-42, 2026-12-06).
 #[test]
 fn the_description_table_reads_std_seg_runs_in_its_own_order() {
     let int_score = |aligns: &mut Vec<String>| {
         let real = "value real { 831889457671841, 10, -13 }";
         assert_eq!(aligns[0].matches(real).count(), 1);
         aligns[0] = aligns[0].replace(real, "value int 83");
-    };
-    let hspnum = |aligns: &mut Vec<String>| {
-        let first = "        score {\n          {\n";
-        let score = "            id str \"seq_hspnum\",\n            value int 1\n          },\n";
-        aligns[4] = aligns[4].replacen(first, &format!("{first}{score}          {{\n"), 1);
     };
     let broken = |aligns: &mut Vec<String>| aligns[4] = std_range_broken(&aligns[4]);
     // Subject_3's run (with the broken range) before Subject_2's: a run follows it.
@@ -943,25 +942,124 @@ fn the_description_table_reads_std_seg_runs_in_its_own_order() {
         assert_eq!((status, &out), (1, &head), "apart {order}: {err}");
         let before = warnings(&err).unwrap_or_else(|| panic!("apart {order}: {err}"));
         assert!(range_err.starts_with(&before), "apart {order}: {err}");
-        // A `seq_hspnum` of 1 on the broken run: only the alignment display reads its ranges.
+        // A `seq_hspnum` of 1 on the broken run: the table takes the run's `seq_` scores, and the
+        // report ends at the display of its broken Std-seg.
+        let shown = |aligns: &mut Vec<String>| {
+            aligns[4] = with_seq_hspnum(&aligns[4]);
+            if order {
+                apart(aligns);
+            }
+        };
+        let (status, whole, err) = run_on(&bx_subj_with(shown), &[]);
+        assert_eq!(status, 0, "hspnum {order}: {err}");
         let archive = bx_subj_with(|aligns| {
-            hspnum(aligns);
+            aligns[4] = with_seq_hspnum(&aligns[4]);
             broken(aligns);
             if order {
                 apart(aligns);
             }
         });
-        let (status, out, err) = run_on(&archive, &[]);
-        assert_eq!(
-            (status, out.as_slice()),
-            (1, &b""[..]),
-            "hspnum {order}: {err}"
-        );
-        assert!(
-            err.contains("a Std-seg Seq-align whose ranges or conversion"),
-            "hspnum {order}: {err}"
-        );
+        let display = before_line(&whole, b"> p3\n");
+        let table = before_line(&whole, b"> ");
+        for (words, len) in [
+            (&[][..], display),
+            (&["-outfmt", "1"][..], table),
+            (&["-outfmt", "3"][..], table),
+        ] {
+            let (status, out, err) = run_on(&archive, words);
+            assert_eq!(
+                (status, out.as_slice()),
+                (255, &whole[..len]),
+                "hspnum {order} {words:?}: {err}"
+            );
+            assert!(err.contains(QUERY_9), "hspnum {order} {words:?}: {err}");
+        }
     }
+}
+
+/// The text of NCBI's exception at the conversion of `std_range_broken`'s Std-seg.
+const QUERY_9: &str =
+    "CreateDensegFromStdseg(): Seq-ids: lcl|Query_1 and lcl|Query_9 are not identical!";
+
+/// `align` whose first score is a `seq_hspnum` of 1 (BLAST writes none: archives of other tools).
+fn with_seq_hspnum(align: &str) -> String {
+    let first = "        score {\n          {\n";
+    let score = "            id str \"seq_hspnum\",\n            value int 1\n          },\n";
+    let edited = align.replacen(first, &format!("{first}{score}          {{\n"), 1);
+    assert_ne!(edited, align);
+    edited
+}
+
+/// The length of `report` before its first line that starts with `start`.
+fn before_line(report: &[u8], start: &[u8]) -> usize {
+    report
+        .windows(start.len() + 1)
+        .position(|w| w[0] == b'\n' && &w[1..] == start)
+        .unwrap_or_else(|| panic!("{}", String::from_utf8_lossy(report)))
+        + 1
+}
+
+/// `report` with its one line that starts with `start` replaced by `line`.
+fn with_line(report: &[u8], start: &str, line: &str) -> Vec<u8> {
+    let text = std::str::from_utf8(report).unwrap();
+    assert_eq!(
+        text.lines().filter(|l| l.starts_with(start)).count(),
+        1,
+        "{text}"
+    );
+    text.split('\n')
+        .map(|l| if l.starts_with(start) { line } else { l })
+        .collect::<Vec<_>>()
+        .join("\n")
+        .into_bytes()
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1531
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4471-4500
+// A run whose first Seq-align carries a `seq_hspnum` other than 0: the description table's row
+// takes that Seq-align's `seq_` scores, `-1` where one is absent (bits `-1.0`, E-value `0.0`;
+// with `-sorthits`, total `-1.0`, query cover `-1%`, identity `0%`), the row of the Seq-align
+// first after the sort; `-sorthsps 1` writes the report as without it, and a broken Std-seg ends
+// the sorted report at its display as the unsorted one. NCBI BLAST+ 2.17.0's runs of these
+// archives (line WQA item D43, review r5's N1, ad-WQA-42, 2026-12-06).
+#[test]
+fn a_seq_hspnum_gives_the_description_table_the_seq_scores() {
+    let archive = bx_subj_with(|aligns| aligns[4] = with_seq_hspnum(&aligns[4]));
+    let (status, unsorted, err) = run_on(&archive, &[]);
+    let plain = run_on(&bx_subj_with(|_| {}), &[]);
+    let row = format!("{:<70}-1.0    0.0  ", "p3");
+    assert_eq!(
+        (status, unsorted.as_slice(), err.as_str()),
+        (0, with_line(&plain.1, "p3 ", &row).as_slice(), "")
+    );
+    let sorted = ["-sorthits", "1"];
+    let (status, out, err) = run_on(&archive, &sorted);
+    let plain = run_on(&bx_subj_with(|_| {}), &sorted);
+    let row = format!("{:<70}-1.0     -1.0   -1%    0.0    0%        ", "p3");
+    assert_eq!(
+        (status, out.as_slice(), err.as_str()),
+        (0, with_line(&plain.1, "p3 ", &row).as_slice(), "")
+    );
+    assert_eq!(
+        run_on(&archive, &["-sorthsps", "1"]),
+        (0, unsorted.clone(), String::new())
+    );
+    let broken = bx_subj_with(|aligns| aligns[4] = std_range_broken(&with_seq_hspnum(&aligns[4])));
+    let (status, head, err) = run_on(&broken, &sorted);
+    assert_eq!(
+        (status, head.as_slice()),
+        (255, &out[..before_line(&out, b"> p3\n")]),
+        "{err}"
+    );
+    assert!(err.contains(QUERY_9), "{err}");
+    let (status, head, err) = run_on(&broken, &["-sorthsps", "1"]);
+    let display = before_line(&unsorted, b"> p3\n");
+    assert_eq!(
+        (status, head.as_slice()),
+        (255, &unsorted[..display]),
+        "{err}"
+    );
+    assert!(err.contains(QUERY_9), "{err}");
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4361-4410

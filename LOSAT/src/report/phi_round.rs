@@ -193,7 +193,7 @@ pub(crate) fn write_phi_round_report(
                 group.described(report.num_descriptions),
                 group.subject_order.len() <= report.num_descriptions,
                 &group.subject_hits,
-                super::pairwise::GivenRows::none(),
+                crate::report::pairwise::GivenRows::none(),
                 false,
                 // psiblast does not hand `-sorthits` to the formatter (psiblast_app.cpp:502).
                 None,

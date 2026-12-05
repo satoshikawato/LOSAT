@@ -6327,12 +6327,28 @@ struct BlastpRanges<'a> {
     /// of `x_ordinal_base` unless `-query_loc` skips records before the call's queries (a range
     /// that starts past the end of its record: psiblast's rounds of a query after such a record).
     searched_base: usize,
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-369
+    /// deltablast's round 1 with one round, whose calls are the batch's queries' (`psi_round`'s
+    /// `DeltaCall`): the input position of the batch's first query. NCBI's one prefetch of the
+    /// round's results loads every query's subjects into the batch's one scope before the first
+    /// report, so the calls number their loads in the run's record by the batch, not by their
+    /// query (`batch_base`); `None` for every other call.
+    shared_batch: Option<usize>,
     /// A query chunk's search (`search_split_query_batches`): the options' search space of each
     /// context of the chunk's whole batch, which NCBI sets as the chunk's options
     /// (`SplitQuery_SetEffectiveSearchSpace`: 0 for a context that is not valid, unless
     /// `-searchsp` gives it) and the chunk reads by its own context index
     /// (`split_option_space`); `None` for every other search.
     split_search_spaces: Option<&'a [i64]>,
+}
+
+impl BlastpRanges<'_> {
+    /// The number of the query batch of the call's first query in the run's record of NCBI's
+    /// scopes (`BatchPrefetch::report_read`, `TaxdbRun::note_loaded`): `shared_batch`, else
+    /// `x_ordinal_base`.
+    fn batch_base(&self) -> usize {
+        self.shared_batch.unwrap_or(self.x_ordinal_base)
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:676-697
@@ -6861,8 +6877,8 @@ fn blastp_xml_failing_query(
 ///   rounds (`-num_iterations` other than 1) `-db`'s: NCBI formats a batch's domain sections
 ///   before round 1's prefetch (`deltablast_app.cpp:404-416`), so the arrival of the first
 ///   section makes the `-db` report that the batch before held, and writes the texts of its
-///   loads, before that prefetch's texts; LOSAT's walk makes those loads there
-///   (`PsiRoundIo::after_sections`) and writes their texts after the prefetch's. Elsewhere every
+///   loads, before that prefetch's texts; LOSAT makes it at the arrival of the batch's round 1,
+///   after the prefetch (`PsiRoundIo::follows_section`). Elsewhere every
 ///   call takes the held report's `Hit`s of its database and hands its own on (psiblast's
 ///   rounds, deltablast's results of round 1, its later rounds and its domain sections:
 ///   `held_report::HeldCarries`), and the report's loads write their texts where NCBI makes it
@@ -7415,6 +7431,7 @@ fn search(
             query_input: &done_input,
             subject_placements: &subjects.placements,
             x_ordinal_base: 0,
+            shared_batch: None,
             searched_base: 0,
             split_search_spaces: None,
         };
@@ -7833,6 +7850,7 @@ fn search(
                                 query_input: &block_input,
                                 subject_placements: &subjects.placements,
                                 x_ordinal_base: block.start,
+                                shared_batch: None,
                                 searched_base: block.start,
                                 split_search_spaces: None,
                             },
@@ -9649,6 +9667,7 @@ fn reports_then_batch_error(
         query_input: &prefix_input,
         subject_placements: ranges.subject_placements,
         x_ordinal_base: ranges.x_ordinal_base,
+        shared_batch: ranges.shared_batch,
         searched_base: ranges.searched_base,
         split_search_spaces: None,
     };
@@ -9995,6 +10014,7 @@ fn search_split_query_batches(
                     query_input: &part_input,
                     subject_placements: &seq_range::Placements::default(),
                     x_ordinal_base: 0,
+                    shared_batch: None,
                     searched_base: 0,
                     split_search_spaces: Some(&batch_option_spaces),
                 },

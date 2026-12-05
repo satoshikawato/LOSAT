@@ -699,7 +699,7 @@ pub(super) fn prefetch_reported_subjects(
             titles.prefetch_stop(
                 database?,
                 batch_ranges,
-                (batch_prefetch, ranges.x_ordinal_base),
+                (batch_prefetch, ranges.batch_base()),
                 prefetched_ranks,
                 &batch_scope,
             )
@@ -789,7 +789,6 @@ pub(super) fn prefetch_reported_subjects(
         crate::algorithm::blastp::held_report::HeldOf::Db
     };
     let held_carry = reports.xml2_carries.filter(|_| held);
-    refuse_others_section(args, reports, held_carry)?;
     let mut call_reads = crate::report::db_subject::CallReads {
         prefetched: psiblast_prefetched
             .as_ref()
@@ -802,7 +801,7 @@ pub(super) fn prefetch_reported_subjects(
         stop: prefetch_stop.as_ref().map(|span| {
             (
                 batch_prefetch
-                    .report_read(span.start, ranges.x_ordinal_base)
+                    .report_read(span.start, ranges.batch_base())
                     .batch,
                 prefetched_ranks(span.clone()),
             )
@@ -817,8 +816,6 @@ pub(super) fn prefetch_reported_subjects(
         // epilog (`psi_round::write_round_epilogs`).
         epilog: reports.epilog && reports.xml2_carries.is_none(),
         later: reports.xml2_carries.is_some() || !reports.last_call,
-        // deltablast's batch's first result of round 1 after its domain sections, with rounds.
-        before_prefetch: reports.psi_round.is_some_and(|io| io.after_sections),
         // The `Hit`s of the held report that the calls before handed on (`held_carry`).
         held_in: held_carry
             .map(|carries| carries.take_held_hits(held_of).hits)
@@ -854,9 +851,11 @@ pub(super) fn prefetch_reported_subjects(
     // A `Hit` that the calls before handed on and whose load here gives another record than the
     // one that the call of its report wrote is refused (`BlastpDatabase::check_held_in`).
     if let Some(database) = database.filter(|_| !call_reads.held_in.is_empty()) {
-        database.check_held_in(&call_reads.held_in, &hit_loads)?;
+        // A domain section's walk (`held_of`): the `-db` `Hit`s of its report were made before.
+        let others_made = (held_of == crate::algorithm::blastp::held_report::HeldOf::Domain)
+            .then(|| args.app.name());
+        database.check_held_in(&call_reads.held_in, &hit_loads, others_made)?;
     }
-    refuse_thrown_domain_section(args, held_of, &hit_loads)?;
     // The subject of a held report's `Hit`: one of the call's (its rank), or one that the calls
     // before handed on (its place in `held_in`).
     let held_hit = |key: &crate::report::db_subject::HeldKey| match *key {
@@ -882,7 +881,7 @@ pub(super) fn prefetch_reported_subjects(
             made.hits.iter().filter_map(held_hit).collect();
         let batch = reports.psi_round.filter(|_| !epilog).and_then(|_| {
             batch_prefetch
-                .report_read(made.at, ranges.x_ordinal_base)
+                .report_read(made.at, ranges.batch_base())
                 .batch
         });
         held_arrivals.push(database.held_arrival(made, &hits, batch)?);
@@ -1134,7 +1133,7 @@ pub(super) fn prefetch_reported_subjects(
                 &crate::algorithm::common::database::PrefetchQueries::new(
                     span.start,
                     batch_prefetch
-                        .report_read(span.start, ranges.x_ordinal_base)
+                        .report_read(span.start, ranges.batch_base())
                         .batch,
                     &scope,
                 )
@@ -1234,7 +1233,7 @@ pub(super) fn prefetch_reported_subjects(
                         // The batch's number in the run's record, as the walk names it (the
                         // writer's and every reader's, RG-D pf-batch D2/D3).
                         let number = batch_prefetch
-                            .report_read(batch.searched.start, ranges.x_ordinal_base)
+                            .report_read(batch.searched.start, ranges.batch_base())
                             .batch;
                         // A subject that the batch's scope finds as a query
                         // (`ListedTitles::seen`) is neither looked up nor loaded by its prefetch.
@@ -1446,7 +1445,7 @@ pub(super) fn prefetch_reported_subjects(
         if reports.psi_round.is_some() {
             titles.note_loaded(
                 database,
-                ranges.x_ordinal_base,
+                ranges.batch_base(),
                 || loaded(hit_lists.len()).map(|(_, rank)| rank),
                 (&hit_loads.held_loads(0..hit_lists.len()), walk),
             );
@@ -1572,7 +1571,7 @@ pub(super) fn prefetch_reported_subjects(
                         (
                             &batch.searched,
                             batch_prefetch
-                                .report_read(batch.searched.start, ranges.x_ordinal_base)
+                                .report_read(batch.searched.start, ranges.batch_base())
                                 .batch,
                         )
                     }),
@@ -1601,62 +1600,6 @@ pub(super) fn prefetch_reported_subjects(
         held_reads,
         domain,
     })
-}
-
-// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:404-416
-/// With rounds and a batch of several queries, the batch's last domain section is another query's
-/// than round 1's first result, whose arrival makes it after round 1's prefetch: the `-db` walk
-/// does not load the domain database's `Hit`s there (`PsiRoundIo::after_others_section`), so
-/// LOSAT refuses a section there that has any.
-fn refuse_others_section(
-    args: &ResolvedBlastpArgs,
-    reports: &BlastpReports<'_>,
-    held_carry: Option<&crate::algorithm::blastp::held_report::HeldCarries>,
-) -> Result<()> {
-    let Some(carries) =
-        held_carry.filter(|_| reports.psi_round.is_some_and(|io| io.after_others_section))
-    else {
-        return Ok(());
-    };
-    let domain = carries.take_held_hits(crate::algorithm::blastp::held_report::HeldOf::Domain);
-    if domain.hits.is_empty() {
-        return Ok(());
-    }
-    anyhow::bail!(
-        "-outfmt 13 to 16 with -show_domain_hits, -num_iterations other than 1 and a query batch \
-         of several queries whose last query's domain section has hits: NCBI BLAST+ loads that \
-         section's database sequences where the batch's first query's round 1 arrives, after \
-         round 1's prefetch; this is not supported by LOSAT's {}",
-        args.app.name()
-    )
-}
-
-/// A domain section's `Hit` that the calls before handed on (`held_of`: the domain database's)
-/// and whose load throws where this call makes their report (`loads`) fails NCBI's report there,
-/// which then loads none of its `-db` `Hit`s; with one round the `-db` calls of the batch made
-/// them before (their prefetch comes first), so LOSAT refuses it.
-fn refuse_thrown_domain_section(
-    args: &ResolvedBlastpArgs,
-    held_of: crate::algorithm::blastp::held_report::HeldOf,
-    loads: &crate::report::db_subject::HitLoads,
-) -> Result<()> {
-    let thrown = loads.made().iter().any(|made| {
-        made.thrown.is_some_and(|thrown| {
-            matches!(
-                made.hits.get(thrown),
-                Some(crate::report::db_subject::HeldKey::Carried(_))
-            )
-        })
-    });
-    if held_of != crate::algorithm::blastp::held_report::HeldOf::Domain || !thrown {
-        return Ok(());
-    }
-    anyhow::bail!(
-        "-outfmt 13 to 16 with -show_domain_hits where a domain database sequence's load fails in \
-         the report that NCBI BLAST+ makes at the next query's domain section: NCBI BLAST+ then \
-         loads none of that report's database sequences; this is not supported by LOSAT's {}",
-        args.app.name()
-    )
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2362-2389
@@ -1712,7 +1655,7 @@ fn call_hit_loads(
         None => match database {
             Some(database) if !call_reads.held_in.is_empty() => (
                 database.held_loads(
-                    (ranges.x_ordinal_base, Some(batch_prefetch)),
+                    (ranges.batch_base(), Some(batch_prefetch)),
                     reported_lists.len(),
                     (after_throw, call_reads),
                 ),
@@ -1724,7 +1667,7 @@ fn call_hit_loads(
             titles.hit_loads(
                 // The batches numbered from the call's first input record (psiblast's rounds of a
                 // query, one batch, share it).
-                (database, ranges.x_ordinal_base),
+                (database, ranges.batch_base()),
                 reported_lists,
                 batch_prefetch,
                 (after_throw, call_reads),

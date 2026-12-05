@@ -281,14 +281,32 @@ impl BlastpDatabase {
     /// both, the load of another sequence is its blob, whose taxonomy texts can differ from the
     /// subject's (`shared::check_prefetched_parsed`, as a batch's prefetch's load of such a
     /// subject; `HeldArrival` writes the subject's texts). The `Hit`s after the one that throws
-    /// load nothing.
+    /// load nothing. `others_made` (the program that LOSAT's refusal names): the report's other
+    /// `Hit`s were made before this walk (deltablast's domain section, whose report's `-db` `Hit`s
+    /// the batch's `-db` calls made first): a carried `Hit` whose load throws here fails NCBI's
+    /// report before them, so that NCBI loads none of them, which LOSAT refuses.
     pub(super) fn check_held_in(
         &self,
         held_in: &[crate::report::db_subject::HeldHit],
         loads: &HitLoads,
+        others_made: Option<&str>,
     ) -> Result<()> {
         use crate::report::db_subject::HeldHitCheck;
         for made in loads.made() {
+            let carried_throws = made.thrown.is_some_and(|thrown| {
+                matches!(
+                    made.hits.get(thrown),
+                    Some(crate::report::db_subject::HeldKey::Carried(_))
+                )
+            });
+            if let Some(program) = others_made.filter(|_| carried_throws) {
+                anyhow::bail!(
+                    "-outfmt 13 to 16 with -show_domain_hits where a domain database sequence's \
+                     load fails in the report that NCBI BLAST+ makes at the next query's domain \
+                     section: NCBI BLAST+ then loads none of that report's database sequences; \
+                     this is not supported by LOSAT's {program}"
+                );
+            }
             let loaded = &made.hits[..made.thrown.unwrap_or(made.hits.len())];
             for &key in loaded {
                 let crate::report::db_subject::HeldKey::Carried(place) = key else {

@@ -8644,10 +8644,7 @@ pub const NO_HOLDER_LINES: HolderLines<'static> = &|_| None;
 /// the held report that the calls before handed on (psiblast's rounds and queries, each a call of
 /// its own), loaded at this call's first arrival or its epilog. A held report's `Hit`s give the
 /// written holders as their loads where it is made give them (or the looks of `hand_held_on`),
-/// not as the cache of their batch's prefetch does, which no writer reads. `before_prefetch`: the
-/// call's first arrival comes after results that NCBI formats before the batch's prefetch
-/// (deltablast's domain sections with rounds), whose arrival made the report of `held_in`: the
-/// walk makes it ahead of that prefetch, in the batch's scope.
+/// not as the cache of their batch's prefetch does, which no writer reads.
 #[derive(Clone, Debug, Default)]
 pub struct CallReads {
     pub prefetched: Vec<Vec<usize>>,
@@ -8660,7 +8657,6 @@ pub struct CallReads {
     pub joins: Vec<bool>,
     pub epilog: bool,
     pub later: bool,
-    pub before_prefetch: bool,
 }
 
 /// A `Hit` of a held report that a call hands on to the next ([`CallReads::held_in`],
@@ -9148,26 +9144,6 @@ impl HitLoads {
                 .filter(|_| read.prefetch_fails && !ended.get())
             {
                 failed_prefetched.extend(loads.failed_prefetch(walk, (read.batch, keys), &parsed));
-            }
-            // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:404-416
-            // The report that the calls before handed on, made at an arrival before the batch's
-            // prefetch (`CallReads::before_prefetch`): no load of the prefetch comes first, and a
-            // `Hit` that ends the run there ends it before the prefetch.
-            if report == 0
-                && call.held
-                && call.before_prefetch
-                && !ended.get()
-                && call.arrival_makes_held(report)
-            {
-                loads.make_held(
-                    report,
-                    &mut pending,
-                    (run, call),
-                    (ended, &mut *walk),
-                    &parsed,
-                    (&mut loaded, &mut passed),
-                );
-                loads.ended_at_arrival = false;
             }
             if !read.one_by_one {
                 // A batch's prefetch loads every subject of its reports before them, and the

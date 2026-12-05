@@ -165,7 +165,8 @@ pub trait SideFiles {
     /// Opens the n-th report's side file for a report written in parts while it is made
     /// (`Xml2Document::begin_report_in_parts`), as NCBI opens it before it serializes the report
     /// (a failure is "Cannot open output file", `side_file_open_error`). Side files that are no
-    /// files of their own keep the parts and take the report whole at its end (`write_file`).
+    /// files of their own take the report whole at its last part (`write_file`): a report in one
+    /// part as it is, without a copy.
     fn open_parts(&mut self, _n: u32) -> Result<SideFileParts> {
         Ok(SideFileParts::Whole(Vec::new()))
     }
@@ -174,32 +175,54 @@ pub trait SideFiles {
 /// The side file of a report of outfmt 13 or 14 written in parts while it is made
 /// (`SideFiles::open_parts`).
 pub enum SideFileParts {
-    /// The parts kept, handed to `SideFiles::write_file` whole at the report's end.
+    /// The parts before the last kept, handed with the last to `SideFiles::write_file` whole; a
+    /// report in one part is handed as it is.
     Whole(Vec<u8>),
     /// The parts written to the file as NCBI's stream writes them (`ostream::SideFileWriter`).
     File(crate::report::ostream::SideFileWriter),
 }
 
 impl SideFileParts {
-    /// The next part, `bytes`, of which `pieces` are the writes of NCBI's object stream's buffer.
-    fn part(
+    /// The next part, `bytes`, of which `pieces` are the writes of NCBI's object stream's buffer,
+    /// of the n-th report's side file of `files`; the report's `last` part ends it.
+    fn part<F: SideFiles + ?Sized>(
         &mut self,
+        files: &mut F,
+        n: u32,
         bytes: &[u8],
         pieces: &[crate::report::serial::out_buffer::BufferPiece],
+        last: bool,
     ) -> Result<()> {
         match self {
+            SideFileParts::Whole(kept) if last && kept.is_empty() => files.write_file(n, bytes),
             SideFileParts::Whole(kept) => {
                 kept.extend_from_slice(bytes);
-                Ok(())
+                if last {
+                    files.write_file(n, &std::mem::take(kept))
+                } else {
+                    Ok(())
+                }
             }
             SideFileParts::File(writer) => writer.part(bytes, pieces),
         }
     }
 
-    /// The end of the n-th report's side file of `files`.
-    fn finish<F: SideFiles + ?Sized>(self, files: &mut F, n: u32) -> Result<()> {
+    /// After a failed `part`: the bytes of the part NCBI's object stream had written before the
+    /// failing write (`ostream::SideFileWriter::posted_before_failure`); `None` where no write of
+    /// NCBI's is modelled (side files that are no files of their own, a library call's).
+    fn posted_before_failure(&self) -> Option<usize> {
         match self {
-            SideFileParts::Whole(kept) => files.write_file(n, &kept),
+            SideFileParts::Whole(_) => None,
+            SideFileParts::File(writer) => writer.posted_before_failure(),
+        }
+    }
+
+    /// The end of the side file, after its last part: `Close` of a file, whose chain of posts
+    /// where only its flush failed is returned (`ostream::SideFileWriter::finish`), for the
+    /// report's posts before it.
+    fn finish(self) -> Result<Option<Vec<u8>>> {
+        match self {
+            SideFileParts::Whole(_) => Ok(None),
             SideFileParts::File(writer) => writer.finish(),
         }
     }
@@ -533,16 +556,22 @@ impl<F: SideFiles> Xml2Document<F> {
     /// framing appends that report to `out`; `report` is left empty. NCBI writes the separator
     /// (`x_WriteXML2`, blast_format.cpp:2337-2342) before `s_FillBlastOutput` loads the report's
     /// subjects, and writes the report after those loads: what they post comes between the two.
-    /// For a `-subject` run the report is held and the one held before it is written, with what
-    /// `make` handed with it (`MadeReport`: its posts come when it is written, after what the
-    /// call posted before). A failure of `make` returns it with the framing's bytes in `out` (the
-    /// caller truncates `out`) and the document's count of reports unchanged.
+    /// The report is held (a `-subject` run's, the only one made whole: a report that is not held
+    /// is written in parts while it is made, `start_report_in_parts`) and the one held before it
+    /// is written, with what `make` handed with it (`MadeReport`: its posts come when it is
+    /// written, after what the call posted before). A failure of `make` returns it with the
+    /// framing's bytes in `out` (the caller truncates `out`) and the document's count of reports
+    /// unchanged.
     pub fn report(
         &mut self,
         report: &mut Vec<u8>,
         out: &mut Vec<u8>,
         make: impl FnOnce(usize, &mut Vec<u8>) -> Result<MadeReport>,
     ) -> Result<()> {
+        debug_assert!(
+            self.delayed,
+            "a report that is not held is written in parts"
+        );
         // NCBI makes the held report when this result arrives, before it accumulates this one.
         self.release_held()?;
         self.prolog(out);
@@ -551,7 +580,7 @@ impl<F: SideFiles> Xml2Document<F> {
         // is written, at the arrival of the next query's first result, which NCBI only
         // accumulates there: the run never makes the arriving report (the walk of the loads ends
         // the run at its arrival, `db_subject::CallReads::held`, so none of its `Hit`s loads).
-        if self.delayed && self.has_pending && self.kind.is_files() {
+        if self.has_pending && self.kind.is_files() {
             if let Some(exception) = self.pending_failure.take() {
                 self.has_pending = false;
                 self.pending.clear();
@@ -560,8 +589,8 @@ impl<F: SideFiles> Xml2Document<F> {
                 return self.failed(exception);
             }
         }
-        // The report written now: this one, or for a `-subject` run the one held before it.
-        if !self.delayed || self.has_pending {
+        // The report written now: the one held before this one.
+        if self.has_pending {
             self.separator(out);
         }
         report.clear();
@@ -578,26 +607,16 @@ impl<F: SideFiles> Xml2Document<F> {
                 }
             },
         };
-        // NCBI makes a report where it writes it: the making that failed now loaded no subject
-        // after the one whose HSP raised the exception (`DocumentPosts::cut`); a `-subject` run,
-        // whose report is held, reads no database.
-        if failure.is_some() && !self.delayed {
-            self.posts.cut = true;
+        // The report just made is held; the one held before it is written now. (A `-subject`
+        // run reads no database: a failed making cuts no loads, `DocumentPosts::cut`.)
+        let had_pending = std::mem::replace(&mut self.has_pending, true);
+        std::mem::swap(report, &mut self.pending);
+        std::mem::swap(&mut made, &mut self.pending_made);
+        let failure = std::mem::replace(&mut self.pending_failure, failure);
+        if !had_pending {
+            report.clear();
+            return Ok(());
         }
-        let failure = if self.delayed {
-            // The report just made is held; the one held before it is written now.
-            let had_pending = std::mem::replace(&mut self.has_pending, true);
-            std::mem::swap(report, &mut self.pending);
-            std::mem::swap(&mut made, &mut self.pending_made);
-            let held = std::mem::replace(&mut self.pending_failure, failure);
-            if !had_pending {
-                report.clear();
-                return Ok(());
-            }
-            held
-        } else {
-            failure
-        };
         if let Some(exception) = failure {
             report.clear();
             return self.failed(exception);
@@ -885,16 +904,33 @@ impl<F: SideFiles> Xml2Document<F> {
         use crate::report::ostream::Cut;
         let base = out.len();
         if self.kind.is_files() {
+            // A part after a failed one: NCBI's report ended there.
+            let Some(side) = self.side.as_mut() else {
+                return Ok(());
+            };
+            let written = side.part(&mut self.files, self.written, bytes, &pieces, last);
+            let posted = match &written {
+                Ok(()) => usize::MAX,
+                Err(_) => match side.posted_before_failure() {
+                    Some(posted) => posted,
+                    None => return written,
+                },
+            };
             self.posts.posts.extend(
                 posts
                     .into_iter()
+                    .filter(|post| post.at <= posted)
                     .map(|post| DocumentPost { at: base, ..post }),
             );
-            let side = self
-                .side
-                .as_mut()
-                .expect("a side file opened at the report's start");
-            return side.part(bytes, &pieces);
+            // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:766-778
+            // A write of the part that failed ends NCBI's report and its run after the posts it
+            // made (fill, then serialization): the caller's writer of the posts ends the run
+            // after them (`DocumentPosts::failed`); the side file is not closed again.
+            if let Err(error) = written {
+                self.side = None;
+                self.posts.failed = Some(error.downcast::<crate::cli::NativeError>()?);
+            }
+            return Ok(());
         }
         self.posts
             .posts
@@ -931,11 +967,21 @@ impl<F: SideFiles> Xml2Document<F> {
     ) -> Result<()> {
         use crate::report::ostream::{Cut, Site};
         if self.kind.is_files() {
-            let side = self
-                .side
-                .take()
-                .expect("a side file opened at the report's start");
-            side.finish(&mut self.files, self.written)?;
+            // A side file whose part failed ends the run (`report_part`), not its stream's
+            // throw.
+            let Some(side) = self.side.take() else {
+                return Ok(());
+            };
+            // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:728-742
+            // The object stream's `Close` (its `unique_ptr`'s end) comes after the report's
+            // serialization and its posts.
+            if let Some(text) = side.finish()? {
+                self.posts.posts.push(DocumentPost {
+                    at: out.len(),
+                    text,
+                    cerr: false,
+                });
+            }
             if let Some(exception) = ends_run {
                 self.posts.ends_run = Some(exception);
             }

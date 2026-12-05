@@ -882,6 +882,18 @@ impl SideFiles for HeldSideFiles {
     fn write_file(&mut self, n: u32, report: &[u8]) -> Result<()> {
         self.put(n, report)
     }
+
+    /// A report written in parts goes to the run's side files as it comes while the run does not
+    /// hold them (no copy of the report); else it is taken whole at its last part (`put`).
+    fn open_parts(&mut self, n: u32) -> Result<crate::report::blast_xml2::framing::SideFileParts> {
+        let mut state = self.state();
+        if state.holding || state.discarded {
+            return Ok(crate::report::blast_xml2::framing::SideFileParts::Whole(
+                Vec::new(),
+            ));
+        }
+        state.files.open_parts(n)
+    }
 }
 
 /// No NCBI counterpart: the output streams of a library call in which a later batch may still be

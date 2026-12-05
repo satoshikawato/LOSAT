@@ -1800,7 +1800,10 @@ fn a_command_lines_side_file_is_written_in_pieces_with_or_without_the_searchs_st
 /// M-F3b S4: a side file written in parts (`SideFileWriter::part`: a report of outfmt 13 or 14
 /// written while it is made, in parts that end after NCBI's buffer writes) makes the device writes
 /// of the file written in one part, and a device that fails at a piece's write ends it as the one
-/// part does (that piece's 802.5 post, exit status 0), whichever part the failing piece is in.
+/// part does (that piece's 802.5 post, exit status 0, the posts made before that piece:
+/// `posted_before_failure`), whichever part the failing piece is in; where only `Close`'s write
+/// fails, `finish` returns `Close`'s chain for the report's posts before it, the same for every
+/// split.
 #[test]
 fn a_side_file_written_in_parts_makes_the_writes_and_the_end_of_one_part() {
     let sizes = [100usize, 4_096, 4_096, 9_000, 4_096, 4_096, 4_516];
@@ -1814,46 +1817,79 @@ fn a_side_file_written_in_parts_makes_the_writes_and_the_end_of_one_part() {
         &[0, 1, 2, 3, 4, 5, 6, 7],
         &[0, 0, 3, 7],
     ];
-    let write = |device: &mut dyn std::io::Write, split: &[usize]| -> anyhow::Result<()> {
+    // The end of the file (`finish`, or the failed part's error) and, after a failed part, the
+    // document's bytes whose posts NCBI made (the part's start and `posted_before_failure`).
+    type End = (anyhow::Result<Option<Vec<u8>>>, Option<usize>);
+    let write = |device: &mut dyn std::io::Write, split: &[usize]| -> End {
         let mut writer = SideFileWriter::new(device, true, Some("BLASTN"));
         let mut at = 0;
         for ends in split.windows(2) {
             let part = &pieces[ends[0]..ends[1]];
             let n: usize = part.iter().map(|piece| piece.size).sum();
-            writer.part(&document[at..at + n], part)?;
+            if let Err(error) = writer.part(&document[at..at + n], part) {
+                let posted = writer.posted_before_failure().map(|posted| at + posted);
+                return (Err(error), posted);
+            }
             at += n;
         }
-        writer.finish()
+        (writer.finish(), None)
     };
     let one = Kinds::default();
-    write(&mut one.clone(), splits[0]).unwrap();
+    assert!(matches!(
+        write(&mut one.clone(), splits[0]),
+        (Ok(None), None)
+    ));
     assert_eq!(lock(&one.0).len(), 4, "{:?}", lock(&one.0));
     for split in splits {
         let side = Kinds::default();
-        write(&mut side.clone(), split).unwrap();
+        assert!(matches!(write(&mut side.clone(), split), (Ok(None), None)));
         assert_eq!(*lock(&side.0), *lock(&one.0), "{split:?}");
     }
-    // The device's writes: 8,292 bytes at the third piece, 9,000 at the fourth, 8,192 at the
-    // sixth, 4,516 at `Close`; a limit inside each of the first three fails that piece.
-    for limit in [0, 50, 8_292, 17_000] {
+    // The device's writes: 8,292 bytes at the third piece (ends 8,292), 9,000 at the fourth
+    // (17,292), 8,192 at the sixth (25,484), 4,516 at `Close` (30,000); a limit inside each of the
+    // first three fails that piece, whose start ends the posts made (100 + 4,096 + 4,096 = 8,292
+    // before the fourth piece, 21,388 before the sixth).
+    let ended = |limit: usize, split: &[usize]| {
+        let took = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut device = Limited {
+            took: took.clone(),
+            limit,
+        };
+        let (end, posted) = write(&mut device, split);
+        let took = lock(&took).len();
+        (end, posted, took)
+    };
+    for (limit, posted) in [
+        (0, 4_196),
+        (50, 4_196),
+        (8_292, 8_292),
+        (17_000, 8_292),
+        (20_000, 21_388),
+    ] {
         let end = |split: &[usize]| {
-            let took = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-            let mut device = Limited {
-                took: took.clone(),
-                limit,
-            };
-            let error = write(&mut device, split).unwrap_err();
+            let (end, posted, took) = ended(limit, split);
+            let error = end.unwrap_err();
             let native = error
                 .downcast_ref::<crate::cli::NativeError>()
                 .expect("NCBI's end");
-            let took = lock(&took).len();
-            (native.exit, native.message.clone(), took)
+            (native.exit, native.message.clone(), posted, took)
         };
         let whole = end(splits[0]);
-        assert_eq!(whole.0, 0, "{limit}");
+        assert_eq!((whole.0, whole.2), (0, Some(posted)), "{limit}");
         for split in splits {
             assert_eq!(end(split), whole, "{limit} {split:?}");
         }
+    }
+    // Only `Close`'s write fails: every piece landed, and `finish` hands back the chain of posts
+    // at the stream's end.
+    for split in splits {
+        let (end, posted, took) = ended(26_000, split);
+        let chain: Vec<u8> = close_failure_posts("BLASTN", 30_000).concat();
+        assert_eq!(
+            (end.unwrap(), posted, took),
+            (Some(chain), None, 26_000),
+            "{split:?}"
+        );
     }
 }
 

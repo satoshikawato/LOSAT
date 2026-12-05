@@ -164,6 +164,11 @@ pub struct DocumentPosts {
     /// header, a 14 side file) or of the making of a 13 or 14 side file's report
     /// (`Xml2Document::failed`) (`run_ending_exception`).
     pub ends_run: Option<Box<crate::ncbi_exception::NcbiException>>,
+    /// A write of a side file of outfmt 13 or 14 that failed while its report was written in parts
+    /// (`blast_xml2::framing::Xml2Document::report_part`): these posts are those NCBI made before
+    /// the failing write, and the run ends with this error after them, at any part of the report
+    /// (`report::query_warnings::write_posts_part`).
+    pub failed: Option<crate::cli::NativeError>,
     /// Where the post of a held report's exception that the stream forms catch goes in the
     /// epilog's bytes (`Xml2Document::epilog`): after the report's separator, before the
     /// document's end, which NCBI writes after the post (`place_caught`).

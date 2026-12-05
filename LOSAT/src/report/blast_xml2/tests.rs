@@ -12,16 +12,48 @@ use crate::report::serial::encoder::Encoder;
 use crate::report::serial::json::JsonEncoder;
 use crate::report::serial::xml::XmlEncoder;
 
-/// Hands `report`, already made, to the document's framing (`Xml2Document::report`).
+/// Hands `report`, already made, to the document's framing (`report_with`).
 fn put<F: SideFiles>(
     doc: &mut Xml2Document<F>,
     report: &[u8],
     out: &mut Vec<u8>,
 ) -> anyhow::Result<()> {
-    doc.report(&mut Vec::new(), out, |_, made| {
+    report_with(doc, out, |_, made| {
         made.extend_from_slice(report);
         Ok(crate::report::blast_xml2::framing::MadeReport::default())
     })
+}
+
+/// A query's report made by `make` (given where it starts in `out`) as `Xml2Writer::query` hands
+/// it to the framing: a `-subject` document holds it (`Xml2Document::report`); any other writes it
+/// in parts while it is made (`ReportParts`), here in one, the last (a `CaughtException` of the
+/// making fails it, `report_failed`; any other error is returned, nothing written).
+fn report_with<F: SideFiles>(
+    doc: &mut Xml2Document<F>,
+    out: &mut Vec<u8>,
+    make: impl FnOnce(usize, &mut Vec<u8>) -> anyhow::Result<framing::MadeReport>,
+) -> anyhow::Result<()> {
+    if doc.holds_back() {
+        return doc.report(&mut Vec::new(), out, make);
+    }
+    doc.start_report_in_parts(out)?;
+    let mut report = Vec::new();
+    let made = match make(out.len(), &mut report) {
+        Ok(made) => made,
+        Err(error) => {
+            return match error.downcast::<crate::report::blast_xml::CaughtException>() {
+                Ok(caught) => doc.report_failed(caught.0),
+                Err(error) => Err(error),
+            }
+        }
+    };
+    doc.begin_report_in_parts(out)?;
+    let site = crate::report::ostream::Site::Xml2Report {
+        json: !doc.kind().is_xml(),
+    };
+    let pieces = crate::report::ostream::report_pieces(site, &report);
+    doc.report_part(&report, pieces, &[], made.posts, true, out)?;
+    doc.end_report(out, made.ends_run)
 }
 
 const KA: &str = "Could not calculate ungapped Karlin-Altschul parameters due to an invalid query sequence or its translation. Please verify the query sequence(s) and/or filtering options";
@@ -636,7 +668,7 @@ fn a_report_is_made_after_the_bytes_written_before_it() {
         let mut befores = Vec::new();
         for n in 1..=3 {
             let mut start = 0;
-            doc.report(&mut Vec::new(), &mut out, |at, made| {
+            report_with(&mut doc, &mut out, |at, made| {
                 start = at;
                 made.extend_from_slice(format!("{{{n}}}\n").as_bytes());
                 Ok(crate::report::blast_xml2::framing::MadeReport::default())
@@ -674,7 +706,7 @@ fn a_report_is_made_after_the_bytes_written_before_it() {
     let mut out = Vec::new();
     put(&mut doc, b"{1}\n", &mut out).unwrap();
     let cut = out.len();
-    let failed = doc.report(&mut Vec::new(), &mut out, |_, made| {
+    let failed = report_with(&mut doc, &mut out, |_, made| {
         made.extend_from_slice(b"{partial");
         anyhow::bail!("a failed report")
     });
@@ -2101,8 +2133,7 @@ fn a_failed_report_keeps_its_separator_and_fails_where_it_is_written() {
         )
     };
     let fail = |doc: &mut Xml2Document, out: &mut Vec<u8>| {
-        let mut report = Vec::new();
-        doc.report(&mut report, out, |_, _| {
+        report_with(doc, out, |_, _| {
             Err(crate::report::blast_xml::CaughtException(exception()).into())
         })
     };
@@ -2649,7 +2680,7 @@ fn a_report_framed_in_parts_gives_the_bytes_cuts_and_posts_of_the_report_framed_
         let mut doc = Xml2Document::new(kind, false);
         let mut whole = Vec::new();
         doc.start(&mut whole);
-        doc.report(&mut Vec::new(), &mut whole, |_, made| {
+        report_with(&mut doc, &mut whole, |_, made| {
             made.extend_from_slice(&report);
             Ok(framing::MadeReport {
                 posts: posts.clone(),

@@ -832,6 +832,9 @@ pub struct HitPosts {
     caught: Vec<u8>,
     /// The exception that ends the run after these posts (`DocumentPosts::ends_run`).
     ends_run: Option<Box<crate::ncbi_exception::NcbiException>>,
+    /// The failed write of a side file that ends the run after these posts
+    /// (`DocumentPosts::failed`).
+    failed: Option<crate::cli::NativeError>,
     /// Where NCBI's insertions end in the report, and its regions and flushes
     /// (`DocumentPosts::cuts`).
     cuts: crate::report::ostream::Cuts,
@@ -900,6 +903,7 @@ impl HitPosts {
             posts,
             cut,
             ends_run,
+            failed,
             caught_at: _,
             cuts,
         } = posts;
@@ -915,6 +919,9 @@ impl HitPosts {
         self.cut |= cut;
         if ends_run.is_some() {
             self.ends_run = ends_run;
+        }
+        if failed.is_some() {
+            self.failed = failed;
         }
     }
 
@@ -1141,6 +1148,14 @@ pub fn write_posts_part(
             }
         };
     carry.caught = caught;
+    // A side file's write that failed ends the run after the posts NCBI made before it, at the
+    // part where it failed; NCBI loads nothing after it (`ReadCursor::end_run`).
+    if let Some(failed) = &hits.failed {
+        if let Some(cursor) = reads {
+            cursor.end_run();
+        }
+        return Err(failed.clone().into());
+    }
     if !last {
         return Ok(());
     }

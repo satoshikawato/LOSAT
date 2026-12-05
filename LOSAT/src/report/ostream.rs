@@ -3612,6 +3612,9 @@ pub struct SideFileWriter<W: std::io::Write = std::fs::File> {
     /// A write failed where no piece's write fails NCBI's, only `Close`'s flush: nothing more is
     /// written, and `finish` posts NCBI's chain.
     failed: bool,
+    /// The part whose write failed ended NCBI's report: the bytes of it that NCBI's object stream
+    /// had written before the failing write (`posted_before_failure`).
+    posted: Option<usize>,
 }
 
 impl SideFileWriter<std::fs::File> {
@@ -3635,6 +3638,7 @@ impl<W: std::io::Write> SideFileWriter<W> {
             landed: 0,
             position: 0,
             failed: false,
+            posted: None,
         }
     }
 
@@ -3646,7 +3650,11 @@ impl<W: std::io::Write> SideFileWriter<W> {
     ) -> anyhow::Result<()> {
         let pieces = if self.in_pieces { pieces() } else { Vec::new() };
         self.part(document, &pieces)?;
-        self.finish()
+        // A report written whole after its posts (a held one): `Close`'s chain now.
+        match self.finish()? {
+            Some(chain) => post_close_chain(&chain),
+            None => Ok(()),
+        }
     }
 
     /// The next part of the side file, `bytes`, of which `pieces` are NCBI's writes of its object
@@ -3664,12 +3672,18 @@ impl<W: std::io::Write> SideFileWriter<W> {
             return Ok(());
         }
         self.failed = true;
+        // The parts before took every byte they wrote: the failing piece, if any, is this part's.
+        let sizes = pieces.iter().map(|piece| piece.size);
+        let failing = failed_piece(buffer, position, sizes, self.landed);
+        // NCBI made the posts of the part up to the failing piece's start (its buffer had written
+        // the pieces before), all of them where no piece fails.
+        self.posted = Some(failing.map_or(usize::MAX, |(k, _)| {
+            pieces[..k].iter().map(|piece| piece.size).sum()
+        }));
         let Some(program) = self.program else {
             return Err(crate::report::blast_xml2::framing::side_file_write_error());
         };
-        // The parts before took every byte they wrote: the failing piece, if any, is this part's.
-        let sizes = pieces.iter().map(|piece| piece.size);
-        match failed_piece(buffer, position, sizes, self.landed) {
+        match failing {
             // The piece's bytes and those it left in the object stream's buffer (`EndOfWrite`'s
             // write leaves none).
             Some((k, end)) => Err(crate::cli::NativeError {
@@ -3677,17 +3691,29 @@ impl<W: std::io::Write> SideFileWriter<W> {
                 message: write_fault_post(program, end as usize + pieces[k].leave),
             }
             .into()),
-            None => Ok(()),
+            None => {
+                self.posted = None;
+                Ok(())
+            }
         }
     }
 
+    /// After `part` failed: the bytes of the part that NCBI's object stream had written before
+    /// the failing write, whose posts NCBI made (`blast_xml2::framing::Xml2Document::report_part`);
+    /// `None` without NCBI's pieces (a library call's side file: no post of NCBI's is placed).
+    pub fn posted_before_failure(&self) -> Option<usize> {
+        self.posted
+    }
+
     /// `Close`: what the file's buffer holds is written, and the file flushed; where the file failed
-    /// and no piece's write failed NCBI's, `Close`'s chain of posts (`close_failure_posts`).
-    pub fn finish(mut self) -> anyhow::Result<()> {
+    /// and no piece's write failed NCBI's, `Close`'s chain of posts (`close_failure_posts`) is
+    /// returned, for the caller to post after the report's posts (the run goes on).
+    pub fn finish(mut self) -> anyhow::Result<Option<Vec<u8>>> {
         if !self.in_pieces {
             return self
                 .file
                 .flush()
+                .map(|()| None)
                 .map_err(|_| crate::report::blast_xml2::framing::side_file_write_error());
         }
         if !self.failed
@@ -3695,10 +3721,10 @@ impl<W: std::io::Write> SideFileWriter<W> {
                 .and_then(|()| self.file.flush())
                 .is_ok()
         {
-            return Ok(());
+            return Ok(None);
         }
         match self.program {
-            Some(program) => close_failed(program, self.position),
+            Some(program) => Ok(Some(close_failed(program, self.position))),
             None => Err(crate::report::blast_xml2::framing::side_file_write_error()),
         }
     }
@@ -3745,21 +3771,29 @@ impl<W: std::io::Write> SideFileWriter<W> {
 }
 
 /// NCBI's end where only `Close`'s flush of a side file failed, after `end` bytes of its object
-/// stream (`SideFileWriter::finish`).
+/// stream (`SideFileWriter::finish`): its chain of posts, which the run's standard error writes
+/// after the report's posts (`post_close_chain`, or a report's own posts,
+/// `blast_xml2::framing::Xml2Document::end_report`).
 #[cold]
 #[inline(never)]
-fn close_failed(program: &str, end: u64) -> anyhow::Result<()> {
-    use std::io::Write;
+fn close_failed(program: &str, end: u64) -> Vec<u8> {
     // NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:899-907 (`COStreamBuffer::Flush`)
-    // NCBI's chain, written in LOSAT's words (`crate::wording::losat_bytes`: without the
-    // exceptions' classes and codes, `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 12) by the
-    // run's standard error (`CliStderr`, tied to the report).
-    let mut stderr = CliStderr::process();
-    let chain: Vec<u8> = close_failure_posts(program, end as usize)
+    // NCBI's chain, in LOSAT's words (`crate::wording::losat_bytes`: without the exceptions'
+    // classes and codes, `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 12).
+    close_failure_posts(program, end as usize)
         .into_iter()
         .flatten()
-        .collect();
-    stderr.write_all(&chain)?;
+        .collect()
+}
+
+/// Writes `chain`, `Close`'s posts of a side file written whole (`close_failed`), by the run's
+/// standard error (`CliStderr`, tied to the report).
+#[cold]
+#[inline(never)]
+fn post_close_chain(chain: &[u8]) -> anyhow::Result<()> {
+    use std::io::Write;
+    let mut stderr = CliStderr::process();
+    stderr.write_all(chain)?;
     stderr.flush()?;
     Ok(())
 }

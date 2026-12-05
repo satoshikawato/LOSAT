@@ -258,8 +258,8 @@ pub struct ScopeResolution {
     /// The keys of the sequence that the lookup gives where its record differs
     /// (`FoundInstead::Sequence`: its blob registers its own lines, `ParsedSubject::shown_keys`).
     pub gives_keys: Option<std::sync::Arc<BlobKeys>>,
-    /// What NCBI's data loader builds of the sequence that the lookup gives where its record
-    /// differs (`FoundInstead::Sequence`; [`GivenBuild`]). One field, so a subject keeps no more
+    /// Whether NCBI's data loader keeps the sequence that the lookup gives where its record
+    /// differs and what it builds of it (`FoundInstead::Sequence`; [`GivenBuild`]). One field, so a subject keeps no more
     /// bytes than before line DBID hr-2a's review 3 M2 (max RSS with the prefetch off, 200,000
     /// subjects).
     pub gives_build: GivenBuild,
@@ -267,9 +267,9 @@ pub struct ScopeResolution {
     pub unrecorded: ScopeHolders,
 }
 
-/// What NCBI's data loader builds of the sequence that the lookup of a Seq-align id gives where
-/// its record differs (`FoundInstead::Sequence`; `common::database::scope_bioseq`), where it
-/// keeps that sequence (`x_GetOid`).
+/// What NCBI's data loader makes of the sequence that the lookup of a Seq-align id gives first
+/// where its record differs (`FoundInstead::Sequence`; `common::database::scope_bioseq`):
+/// whether the loader keeps it and what it builds (`x_GetOid`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum GivenBuild {
     /// Not read: the lookup gives no such sequence, or that sequence's header holds no parsed

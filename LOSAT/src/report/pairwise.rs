@@ -3989,10 +3989,10 @@ fn blastn_row_segments(
 /// of width 3 in the hit's frame of the query's record, a protein subject row; an HSP of length 0,
 /// whose rows the writer reaches as the engine made them, `blastx_mapped_empty_rows`: one segment
 /// of length 0 without widths, `seqalign::empty_row_segments`), for the report
-/// (`BlastxSections::alignments`) and the archive's check (`blastx_section_stop`). NCBI adds
-/// BLASTX's HSPs with `fPreserveRows`, so a subject whose Seq-id names the query's own record
-/// (`is_query`: a database sequence of an archive, read by blast_formatter) is merged as the
-/// query's `m_AnotherRow`.
+/// (`BlastxSections::alignments`) and the archive's check (`section_merge_stop` in
+/// `blast_formatter`). NCBI adds BLASTX's HSPs with `fPreserveRows`, so a subject whose Seq-id
+/// names the query's own record (`is_query`: a database sequence of an archive, read by
+/// blast_formatter) is merged as the query's `m_AnotherRow`.
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2061-2072
 pub(crate) fn blastx_section_hsps(
     num_alignments: usize,
@@ -4184,31 +4184,29 @@ pub(crate) fn blastp_section_aborts(
     )
 }
 
-/// Where NCBI BLAST+'s merge stops on the query-anchored section (`view`) of query `q_idx` of a
-/// BLASTX archive, aborting or throwing (`section_aborts` of the report's own
-/// `blastx_section_hsps`), `parsed` the subjects with parsed Seq-ids by subject index, whose hits
-/// join as the report's.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn blastx_section_stop(
-    view: PairwiseView,
-    sort: super::hit_sort::ReportSort,
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2061-2072
+/// `section_hsps` of a TBLASTN section (`tblastn_row_segments`: a protein query row and a
+/// nucleotide subject row of width 3), for the report (`TblastnSections::alignments`) and the
+/// archive's check (`section_aborts` in `blast_formatter`). NCBI adds TBLASTN's HSPs with
+/// `fPreserveRows`, so a subject whose Seq-id names the query's own record (`is_query`: a
+/// database sequence of an archive, read by blast_formatter) is merged as the query's
+/// `m_AnotherRow`.
+pub(crate) fn tblastn_section_hsps(
     num_alignments: usize,
-    q_idx: usize,
-    rows: &[PairwiseHit],
-    subject_titles: &[Arc<[u8]>],
-    parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+    group: &super::x_pairwise_par::QueryGroup<'_>,
+    parsed: (
+        &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+        Option<&crate::report::db_subject::HitLoads>,
+    ),
     is_query: impl Fn(u32) -> bool,
-) -> io::Result<Option<super::query_anchored::MergeStop>> {
-    section_merge_stop(
-        view,
-        sort,
+) -> super::query_anchored::Hsps {
+    section_hsps(
+        super::query_anchored::Hsps::of_translated_subjects(),
         num_alignments,
-        q_idx,
-        rows,
-        subject_titles,
+        group,
         parsed,
-        &is_query,
-        |group| blastx_section_hsps(num_alignments, group, (parsed, None), &is_query),
+        is_query,
+        tblastn_row_segments,
     )
 }
 
@@ -7098,25 +7096,19 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1550-1552
-    /// The query-anchored section of the query's aligned subjects: Dense-segs of a protein query
-    /// row and a translated nucleotide subject row (`seqalign::translated_row_segments`).
+    /// The query-anchored section of the query's aligned subjects (`tblastn_section_hsps`).
     fn alignments<W: crate::report::ostream::ReportWrite>(
         &self,
         writer: &mut W,
         q_idx: usize,
         group: &super::x_pairwise_par::QueryGroup<'_>,
     ) -> io::Result<()> {
-        write_anchored_section(writer, self.config, self.anchored, q_idx, |_| {
-            section_hsps(
-                super::query_anchored::Hsps::of_translated_subjects(),
+        write_anchored_section(writer, self.config, self.anchored, q_idx, |sequences| {
+            tblastn_section_hsps(
                 self.report.num_alignments,
                 group,
                 (self.parsed_subjects, Some(self.loads)),
-                // No aligned subject names the query's record: the search programs refuse one,
-                // and `blast_formatter` refuses a database's (`check_query_record_rows`)
-                // and a `-subject` one (`refuse_anchored_aborts`).
-                |_| false,
-                tblastn_row_segments,
+                |s_idx| sequences.subject_is_query(q_idx, s_idx),
             )
         })
     }

@@ -512,3 +512,20 @@ fn a_kept_search_writes_its_hits_as_found_where_the_answer_gives_their_record() 
             .contains("writes another record"));
     }
 }
+
+// The run's carries hand each format's kept `Search`es to the next call (`HeldCarries`): a call
+// takes those of its format, leaving none, and puts back what it keeps; another format's stay.
+#[test]
+fn the_carries_hand_each_format_s_kept_searches_to_the_next_call() {
+    let carries = HeldCarries::default();
+    assert!(carries.take_kept(1).is_empty());
+    carries.put_kept(1, vec![search(false), search(true)]);
+    carries.put_kept(0, vec![query_search(2)]);
+    let taken = carries.take_kept(1);
+    assert_eq!(
+        taken.iter().map(|search| search.joins).collect::<Vec<_>>(),
+        [false, true]
+    );
+    assert!(carries.take_kept(1).is_empty());
+    assert_eq!(carries.take_kept(0)[0].id, b"Query_3");
+}

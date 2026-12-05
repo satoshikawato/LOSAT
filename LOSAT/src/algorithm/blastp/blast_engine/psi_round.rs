@@ -2517,7 +2517,8 @@ fn write_round_epilogs(
             };
             let loads = database.held_loads((0, None), 0, (ends.held.run, &call));
             database.check_held_in(&call.held_in, &loads)?;
-            let arrival = match loads.made().first().filter(|_| first_xml2) {
+            let made = loads.made().first().cloned();
+            let arrival = match made.as_ref().filter(|_| first_xml2) {
                 Some(made) => {
                     let hits: Vec<crate::report::db_subject::HeldHit> = made
                         .hits
@@ -2533,11 +2534,7 @@ fn write_round_epilogs(
                 }
                 None => None,
             };
-            (
-                loads.held_failure().cloned(),
-                arrival,
-                loads.made().first().cloned(),
-            )
+            (loads.held_failure().cloned(), arrival, made)
         }
         _ => (None, None, None),
     };

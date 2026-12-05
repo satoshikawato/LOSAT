@@ -293,8 +293,8 @@ impl<'h> QueryGroup<'h> {
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1099-1101
             // The hit shows the subject of its first Seq-align: its first group's, or another
             // Bioseq's shown in that group's hit whose HSP the sort puts first, where that one
-            // names the hit (`HitJoins::names_hit`: blast_formatter's database records joined in
-            // one hit, line DBID item bfmix).
+            // names the hit (`HitJoins::names_hit`: blast_formatter's database records and the
+            // `-subject` records joined in one hit, line DBID item bfmix).
             let (group, k) = shown_hit[0];
             let first = self.subject_hits[&order[group]][k].hit.s_idx;
             let shown = if joins.names_hit(first) {
@@ -785,10 +785,8 @@ pub(crate) trait QuerySections: Sync {
     }
 
     /// Whether subject `s_idx`, shown in another subject's hit, names that hit where a sort puts
-    /// its HSP first (`HitJoins::names_hit`).
-    fn names_hit(&self, _s_idx: u32) -> bool {
-        false
-    }
+    /// its HSP first (`HitJoins::names_hit`; every program's report gives it, with its `joins`).
+    fn names_hit(&self, s_idx: u32) -> bool;
 
     /// `-sorthits` and `-sorthsps` of the report and whether it is TBLASTX's
     /// (`QueryGroup::sort`). Every program gives its own: the order of the hits, which the reads

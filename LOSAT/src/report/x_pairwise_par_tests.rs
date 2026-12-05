@@ -56,6 +56,10 @@ impl QuerySections for Marks {
         self.joined == Some((previous, s_idx))
     }
 
+    fn names_hit(&self, _s_idx: u32) -> bool {
+        false
+    }
+
     fn sort(&self) -> (crate::report::hit_sort::ReportSort, bool) {
         (crate::report::hit_sort::ReportSort::default(), false)
     }

@@ -2195,9 +2195,7 @@ pub(super) fn described_subjects(
         args.num_descriptions,
         q_idx,
         rows,
-        |previous, s_idx| {
-            crate::report::db_subject::rank_joins_in_hit(parsed, previous as usize, s_idx as usize)
-        },
+        crate::report::pairwise::section_joins(parsed),
     )
 }
 

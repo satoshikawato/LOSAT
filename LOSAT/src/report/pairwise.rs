@@ -4224,14 +4224,14 @@ pub(crate) fn blastp_section_frees(
 /// (`QueryGroup::aligned`): copies of one database record and `-subject` records whose Seq-align
 /// ids match each show in the first one's hit; the subject that names a hit after a sort as the
 /// report's (`db_subject::rank_names_hit`).
-fn section_joins(
+pub(crate) fn section_joins(
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
 ) -> SectionJoins<'_> {
     SectionJoins(parsed)
 }
 
 /// `section_joins`: the `HitJoins` of the subjects with parsed Seq-ids by subject index.
-struct SectionJoins<'p>(&'p [Option<Arc<crate::report::db_subject::ParsedSubject>>]);
+pub(crate) struct SectionJoins<'p>(&'p [Option<Arc<crate::report::db_subject::ParsedSubject>>]);
 
 impl super::x_pairwise_par::HitJoins for SectionJoins<'_> {
     fn joins(&self, previous: u32, s_idx: u32) -> bool {
@@ -4323,7 +4323,7 @@ pub(crate) fn blastp_described_subjects(
     num_descriptions: usize,
     q_idx: usize,
     rows: &[PairwiseHit],
-    joins: impl Fn(u32, u32) -> bool,
+    joins: impl super::x_pairwise_par::HitJoins,
 ) -> Vec<u32> {
     blastp_report_group(sort, q_idx, rows, &[], joins).map_or_else(Vec::new, |group| {
         group.described_subjects(num_descriptions, found_before)
@@ -7472,11 +7472,15 @@ impl super::x_pairwise_par::QuerySections for BlastxSections<'_> {
     // A copy of one record of the database, or a `-subject` record whose Seq-align id matches,
     // that follows another is shown in its hit (`QueryGroup::new`, `db_subject::joins_in_hit`).
     fn joins(&self, previous: u32, s_idx: u32) -> bool {
-        let parsed = match self.database {
-            Some((_, _, parsed, _)) => parsed,
-            None => self.records_parsed,
-        };
-        crate::report::db_subject::rank_joins_in_hit(parsed, previous as usize, s_idx as usize)
+        crate::report::db_subject::rank_joins_in_hit(
+            self.database_parsed(),
+            previous as usize,
+            s_idx as usize,
+        )
+    }
+
+    fn names_hit(&self, s_idx: u32) -> bool {
+        crate::report::db_subject::rank_names_hit(self.database_parsed(), s_idx as usize)
     }
 
     fn head<W: crate::report::ostream::ReportWrite>(

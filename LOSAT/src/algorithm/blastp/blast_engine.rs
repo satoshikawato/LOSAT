@@ -2922,7 +2922,7 @@ fn write_blastp_tabular_hit_lists_with<const HAS_FOUND: bool>(
                         .and_then(|first| {
                             titles.found_at(first.q_idx as usize, first.s_idx as usize)
                         })
-                        .map(|found| &found.tabular_ids()[2][..])
+                        .map(|(found, _)| &found.tabular_ids()[2][..])
                 })
             } else {
                 None
@@ -2994,7 +2994,9 @@ fn write_blastp_tabular_hit_lists_with<const HAS_FOUND: bool>(
                             SubjectIdFields::shown(
                                 if HAS_FOUND {
                                     finding.and_then(|titles| {
-                                        titles.found_at(hsp.q_idx as usize, kept)
+                                        titles
+                                            .found_at(hsp.q_idx as usize, kept)
+                                            .map(|(found, _)| found)
                                     })
                                 } else {
                                     None
@@ -12360,6 +12362,11 @@ fn prefetch_call<'a>(
     } else {
         Vec::new()
     };
+    // Whether the scope finds a query's Bioseq for some reported subject (`FoundFrom::any`), which
+    // the refusals and the readers of the found subjects ask first (`ReportPrep::finds_queries`).
+    let finds_queries = listed_titles
+        .as_ref()
+        .is_some_and(|titles| titles.seen().any());
     let prep = report_prep::ReportPrep {
         args: &args,
         outputs,
@@ -12371,6 +12378,7 @@ fn prefetch_call<'a>(
         query_batches: &query_batches,
         database,
         listed_titles: &listed_titles,
+        finds_queries,
         subject_records,
         records_parsed: &records_parsed,
         subject_titles,
@@ -12489,7 +12497,9 @@ fn prefetch_call<'a>(
     // (`pairwise_hits`) again where they show such a subject.
     // And the found queries' letters, which the reports read where the scope of a query finds
     // its Bioseq for a subject (line RG item X7-2b, `ListedTitles::found_at`).
-    let mut finding = listed_titles.as_ref().filter(|titles| titles.seen().any());
+    // With whether that Bioseq is the call's query itself, whose query-anchored section has it on
+    // both rows; asked only where the scope finds some (`finds_queries`).
+    let mut finding = listed_titles.as_ref().filter(|_| finds_queries);
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:509-532
     // An XML2 or JSON report made after NCBI dropped the call's query from its scope finds no
     // query for a subject: its `Hit` and rows show the database's sequence

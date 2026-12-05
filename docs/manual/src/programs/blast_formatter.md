@@ -28,7 +28,7 @@ With the NCBI names installed (see [Coming from NCBI BLAST+](../from-ncbi-blast.
 | `-max_target_seqs`, `-num_descriptions`, `-num_alignments` | How many subject sequences, descriptions and alignments the reports keep, as in NCBI. |
 | `-sorthits`, `-sorthsps`, `-line_length`, `-show_gis`, `-html`, `-parse_deflines` | Read as in NCBI. |
 
-`-h`, `-help`, `-help-full`, `-version` (and the full versions), `-xmlhelp` (command line only), `-dryrun`, `-logfile` and `-conffile` work as in NCBI. For every option: `losat blast_formatter -help`.
+`-h`, `-help`, `-help-full`, `-version` (and the full versions), `-xmlhelp` (command line only), `-dryrun`, `-logfile` and `-conffile` work as in NCBI, except that a `-logfile` that cannot be written (a full disk, a pipe whose reader has closed) ends the run with `BLAST failed to write output` (exit status 6) where it would end with 0 (see [Differences from NCBI BLAST+](../differences.md#a-write-that-fails-a-closed-pipe-memory)). For every option: `losat blast_formatter -help`.
 
 ## Output
 

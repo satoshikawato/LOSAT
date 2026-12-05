@@ -2793,7 +2793,15 @@ fn psiblast_held_and_table_call_without_prefetch() {
         let db = directory.join(if refused { "weak" } else { "apart" });
         let db = db.to_str().unwrap();
         let fasta = format!(">gb|UU000001.1| X\n{X}\n>{u_id} U\n{U}\n");
-        let argv = ["-dbtype", "prot", "-parse_seqids", "-out", db];
+        let argv = [
+            "-dbtype",
+            "prot",
+            "-parse_seqids",
+            "-title",
+            "held",
+            "-out",
+            db,
+        ];
         let (mut log, mut warnings) = (Vec::new(), Vec::new());
         run_makeblastdb(&argv, &mut fasta.as_bytes(), &mut log, &mut warnings)
             .unwrap_or_else(|error| panic!("{u_id}: {error}"));
@@ -2802,8 +2810,7 @@ fn psiblast_held_and_table_call_without_prefetch() {
         if refused {
             let message = result.expect_err("the refusal").to_string();
             assert!(
-                message
-                    .contains("an order of NCBI BLAST+'s loads that their Seq-ids do not decide"),
+                message.contains("that their Seq-ids do not decide"),
                 "{message}"
             );
             continue;

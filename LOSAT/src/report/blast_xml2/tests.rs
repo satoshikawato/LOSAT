@@ -3203,12 +3203,15 @@ fn a_side_file_written_in_ncbis_pieces_is_the_file_of_a_library_call() {
 }
 
 /// The side files of `FsSideFiles` written as the command line's process writes them, each to a
-/// datagram socket whose other end (`received`) keeps every write to the device as one datagram.
+/// datagram socket whose other end (`received`) keeps every write to the device as one datagram
+/// (Linux: a Unix datagram holds a whole device write of more than 8 KiB).
+#[cfg(target_os = "linux")]
 struct RecordedFiles {
     files: super::files::FsSideFiles,
     received: std::sync::Arc<std::sync::Mutex<Vec<std::os::unix::net::UnixDatagram>>>,
 }
 
+#[cfg(target_os = "linux")]
 impl SideFiles for RecordedFiles {
     fn create(&mut self, n: u32) -> std::io::Result<Box<dyn std::io::Write + '_>> {
         self.files.create(n)
@@ -3229,9 +3232,11 @@ impl SideFiles for RecordedFiles {
 }
 
 /// A device that keeps the size of each write (a gathered one as one).
+#[cfg(target_os = "linux")]
 #[derive(Clone, Default)]
 struct WriteSizes(std::rc::Rc<std::cell::RefCell<Vec<usize>>>);
 
+#[cfg(target_os = "linux")]
 impl std::io::Write for WriteSizes {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         self.0.borrow_mut().push(buf.len());
@@ -3249,6 +3254,7 @@ impl std::io::Write for WriteSizes {
     }
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn a_side_file_written_in_parts_makes_the_device_writes_of_its_report_made_whole() {
     // M-F3b S4b review L3: the device writes of a report of 14 or 13 that the command line writes

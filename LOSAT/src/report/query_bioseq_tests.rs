@@ -1240,8 +1240,9 @@ fn the_pairwise_report_writes_blastp_finds() {
 }
 
 // Line RG item X7-3 (review B1, F2): a psiblast or deltablast round that makes a PSSM of the
-// found letters (`-num_iterations` 2 or more, `-out_pssm`) writes no title that a display id
-// names; the description line refuses it (`refuse_display_id_of_a_query`), as its own-id finds.
+// found letters (`-num_iterations` 2 or more, `-save_pssm_after_last_round`) writes no title
+// that a display id names; the description line refuses it (`refuse_display_id_of_a_query`), as
+// its own-id finds.
 #[test]
 fn a_pssm_round_describes_no_found_query() {
     use crate::blastinput::app::Program;

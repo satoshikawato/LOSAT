@@ -1811,8 +1811,9 @@ pub(crate) enum DroppedHit {
     },
     /// Refused: the scope of the query's batch found a query for the sequence's Seq-align id when
     /// the call loaded it, and the domain database's data loader (`DroppedReport::domain`) may
-    /// serve a sequence for the id (`ScopeDatabase::serves`), which NCBI's scope shows in its place
-    /// once it has dropped the query.
+    /// serve a sequence for the id (`ScopeDatabase::serves`: `Served::Kept`, `Unsure::OtherBatch`,
+    /// `Unsure::Unindexed`), which NCBI's scope shows in its place once it has dropped the query,
+    /// or LOSAT cannot tell whether it does (`Unsure::LookupFails`, a header read that fails).
     Domain,
     /// Refused: as `Domain`, but the domain database's lookup of the Seq-align id reads a header
     /// that holds a UTF8String while the run has not posted NCBI's warning of it (`Unsure::Utf8`):
@@ -1841,10 +1842,10 @@ impl DroppedHit {
                 oid(),
                 "has the Seq-align id of a query of its query batch (read with -parse_deflines, or \
                  generated), for which the data loader of the domain database (-rpsdb) may serve a \
-                 sequence of that database (one that holds the id, or holds it in another letter \
-                 case): with -show_domain_hits, NCBI BLAST+'s scope finds that domain database \
-                 sequence for the id once it has dropped the query, and shows it in this \
-                 sequence's place in the XML2 and JSON report",
+                 sequence of that database, or LOSAT cannot tell from its lookup whether it does: \
+                 with -show_domain_hits, NCBI BLAST+'s scope asks that loader for the id once it \
+                 has dropped the query, and shows the domain database sequence that it serves in \
+                 this sequence's place in the XML2 and JSON report",
                 program,
             )),
             DroppedHit::DomainUtf8(domain) => {
@@ -1969,10 +1970,12 @@ impl DroppedReport<'_> {
     ///   `Hit` of the database's `lcl|Query_2` is the second query, `"title": "second q two"`,
     ///   its `len` the query's). A weak find refuses alone.
     /// - [`DroppedHit::Domain`] where the domain database's data loader may serve a sequence for
-    ///   the Seq-align id (`ScopeDatabase::serves` other than `Served::Nothing`, with case
-    ///   variants: the rule of `ListedTitles::domain_shown`; asked only for a sequence that the
-    ///   scope of the query's batch found as a query, `ListedTitles::refuse_dropped_hits`): NCBI
-    ///   shows the domain database's sequence once the query has left its scope (review 29 of
+    ///   the Seq-align id, or LOSAT cannot tell whether it does (`ScopeDatabase::serves` with
+    ///   `several_batches`, other than `Served::Nothing` and `Unsure::Utf8`; `x_GetOid`'s rule
+    ///   is `ListedTitles::domain_shown`'s, `common::database::loader_oid`; asked only for a
+    ///   sequence that the scope of the query's batch found as a query,
+    ///   `ListedTitles::refuse_dropped_hits`): NCBI shows the domain database's sequence once
+    ///   the query has left its scope (review 29 of
     ///   X7-2c, A3 F2 and F3: deltablast `-show_domain_hits`, the `Hit` of `-db`'s `lcl|Query_1`,
     ///   the generated id of the query, is the domain sequence), which the call's records do not
     ///   hold: they hold the query's Bioseq that the reports made before the drop show. The
@@ -2178,7 +2181,7 @@ impl ScopeDatabase<'_, '_> {
                 }
             }
             LoaderOid::LookupFails(_) => return Ok(Served::Unsure(Unsure::LookupFails)),
-            LoaderOid::NotFound | LoaderOid::NotKept(_) => (lookup, None),
+            LoaderOid::NotFound | LoaderOid::NotKept => (lookup, None),
             LoaderOid::Kept(kept) => (
                 lookup,
                 match kept.header {

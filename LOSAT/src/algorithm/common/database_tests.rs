@@ -1825,7 +1825,7 @@ fn loader_oid_does_not_keep_a_first_oid_that_another_holder_follows() {
         vec![0, 4]
     );
     let answer = loader_test_answer(&db, &lookup, "lcl|QUERY_1", false);
-    assert!(matches!(answer, LoaderOid::NotKept(0)), "{answer:?}");
+    assert!(matches!(answer, LoaderOid::NotKept), "{answer:?}");
     for (text, oid) in [("gb|Query_1|", 0), ("lcl|Query_1", 4)] {
         let answer = loader_test_answer(&db, &lookup, text, false);
         assert!(
@@ -1833,8 +1833,14 @@ fn loader_oid_does_not_keep_a_first_oid_that_another_holder_follows() {
             "{text}: {answer:?}"
         );
     }
+    assert_eq!(
+        lookup
+            .seqid_to_oid(&loader_test_id("gb|AB000001|"))
+            .unwrap(),
+        Some(1)
+    );
     let answer = loader_test_answer(&db, &lookup, "gb|AB000001|", false);
-    assert!(matches!(answer, LoaderOid::NotKept(1)), "{answer:?}");
+    assert!(matches!(answer, LoaderOid::NotKept), "{answer:?}");
     let answer = loader_test_answer(&db, &lookup, "lcl|Query_9", false);
     assert!(matches!(answer, LoaderOid::NotFound), "{answer:?}");
     let database = ScopeDatabase {
@@ -1875,8 +1881,12 @@ fn loader_oid_answers_the_header_utf8_string_before_the_test() {
         matches!(answer, LoaderOid::Kept(KeptOid { oid: 0, .. })),
         "{answer:?}"
     );
+    assert_eq!(
+        lookup.seqid_to_oid(&loader_test_id("gb|Query_1|")).unwrap(),
+        Some(0)
+    );
     let answer = loader_test_answer(&db, &lookup, "gb|Query_1|", true);
-    assert!(matches!(answer, LoaderOid::NotKept(0)), "{answer:?}");
+    assert!(matches!(answer, LoaderOid::NotKept), "{answer:?}");
     // OID 1 holds no UTF8String.
     let answer = loader_test_answer(&db, &lookup, "lcl|myprof", false);
     assert!(
@@ -1898,34 +1908,8 @@ fn loader_oid_answers_the_header_utf8_string_before_the_test() {
 #[test]
 fn loader_oid_answers_the_lookups_own_utf8_string_read() {
     use crate::report::query_bioseq::{ScopeDatabase, Served, Unsure, DATABASE_SEQUENCE};
-    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/blastdbcmd/db");
-    let dir = crate::utils::test_dir::temp_dir().join(format!(
-        "losat-loader-oid-utf8-{}-{:?}",
-        crate::utils::test_dir::process_id(),
-        std::thread::current().id()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    for ext in ["pin", "psq", "psd", "psi"] {
-        std::fs::copy(
-            source.join(format!("d4.{ext}")),
-            dir.join(format!("d4.{ext}")),
-        )
-        .unwrap();
-    }
-    // The title tag of OID 1 (`XP_800001.1 dup one a`) made a UTF8String's (the recipe of
-    // `blastdbcmd::retrieve`'s test of the version check).
-    let index = std::fs::read(dir.join("d4.pin")).unwrap();
-    let word = |at: usize| u32::from_be_bytes(index[at..at + 4].try_into().unwrap()) as usize;
-    let mut at = 8;
-    for _ in 0..2 {
-        at += 4 + word(at);
-    }
-    let first_header = at + 4 + 8 + 4;
-    let mut header = std::fs::read(source.join("d4.phr")).unwrap();
-    let title = word(first_header + 4) + 6;
-    assert_eq!(header[title], 0x1a);
-    header[title] = 0x0c;
-    std::fs::write(dir.join("d4.phr"), header).unwrap();
+    // The title tag of OID 1 (`XP_800001.1 dup one a`) made a UTF8String's.
+    let dir = crate::utils::test_dir::d4_with_utf8_title("loader-oid-utf8");
     let db = SeqDb::open(dir.join("d4").to_str().unwrap(), SeqType::Protein).unwrap();
     let lookup = db.seqid_lookup().unwrap();
     let record = crate::seqdb::VolumeRecord::of_one_volume(1);
@@ -1961,8 +1945,4 @@ fn loader_oid_answers_the_lookups_own_utf8_string_read() {
         );
         assert!(lookup.take_utf8().is_none());
     }
-    drop(database);
-    drop(lookup);
-    drop(db);
-    std::fs::remove_dir_all(&dir).unwrap();
 }

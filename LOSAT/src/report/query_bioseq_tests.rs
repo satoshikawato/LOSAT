@@ -3760,9 +3760,10 @@ fn a_dropped_hits_refusals_name_the_batch_or_the_domain_database() {
     for words in [
         "database sequence 7 has the Seq-align id of a query of its query batch (read with \
          -parse_deflines, or generated), for which the data loader of the domain database \
-         (-rpsdb) may serve a sequence of that database",
-        "-show_domain_hits",
-        "once it has dropped the query",
+         (-rpsdb) may serve a sequence of that database, or LOSAT cannot tell from its lookup \
+         whether it does: with -show_domain_hits, NCBI BLAST+'s scope asks that loader for the id \
+         once it has dropped the query",
+        "shows the domain database sequence that it serves in this sequence's place",
         "LOSAT's DELTABLAST",
     ] {
         assert!(domain.contains(words), "{words}: {domain}");

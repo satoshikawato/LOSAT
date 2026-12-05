@@ -13920,7 +13920,7 @@ pub(crate) fn other_bioseq(
 /// for the handle's Seq-id `id` ([`loader_keeps_header`] holds): the scope gets its Bioseq where
 /// the line `GetBioseq` builds it from (the first that holds `id` or its local form) holds `id`;
 /// `GetBioseqNoData` throws where no line does.
-pub(crate) fn kept_bioseq(
+fn kept_bioseq(
     set: &crate::seqid::DeflineSet,
     other: u32,
     id: &crate::seqid::ParsedSeqId,
@@ -13951,7 +13951,7 @@ fn loader_keeps(set: &crate::seqid::DeflineSet, loader_id: &crate::seqid::Parsed
 /// scope asks its next loader (deltablast's domain loader before `-db`'s,
 /// `ListedTitles::domain_shown`). No local form of a content label counts here, unlike the line
 /// that `GetBioseq` then builds the Bioseq of (`DeflineSet::bioseq_defline`).
-pub(crate) fn loader_keeps_header(
+fn loader_keeps_header(
     header: &crate::seqdb::SequenceHeader,
     loader_id: &crate::seqid::ParsedSeqId,
 ) -> bool {
@@ -13971,8 +13971,8 @@ pub(crate) fn loader_keeps_header(
 /// (`utf8_posted`: `SeqDb::utf8_posted` of the scope's databases, as NCBI posts it once per
 /// process). The loader reads that header whether it then keeps the sequence or not (probe `u8b`
 /// of line DBID item dlz; cells `u1.gb.f15` and `u2.lcl.f15` of review 36 of line RG item X7-2c).
-/// LOSAT refuses such an ask (`ListedTitles::loader_shown`, `ScopeDatabase::serves`).
-pub(crate) fn loader_posts_utf8(db: &SeqDb, ordinal: u32, utf8_posted: bool) -> bool {
+/// LOSAT refuses such an ask ([`LoaderOid::HeaderUtf8`]).
+fn loader_posts_utf8(db: &SeqDb, ordinal: u32, utf8_posted: bool) -> bool {
     !utf8_posted && db.utf8_string_path(ordinal).is_some()
 }
 
@@ -13995,10 +13995,10 @@ pub(crate) enum LoaderOid {
     /// not posted the warning ([`loader_posts_utf8`]): `GetSeqIDs` posts it before the test of
     /// the ids, whether `x_GetOid` then keeps the sequence or not.
     HeaderUtf8(crate::seqdb::VolumeRecord),
-    /// `x_GetOid` does not keep the lookup's first OID, this one ([`loader_keeps_header`]): it
-    /// returns -1 and tries no other sequence that the lookup gives (review 36 of line RG item
-    /// X7-2c, m1: cell `s1.lcl.f15`).
-    NotKept(u32),
+    /// `x_GetOid` does not keep the lookup's first OID ([`loader_keeps_header`]): it returns -1
+    /// and tries no other sequence that the lookup gives (review 36 of line RG item X7-2c, m1:
+    /// cell `s1.lcl.f15`), and the scope asks its next loader.
+    NotKept,
     /// `x_GetOid` keeps the lookup's first OID.
     Kept(KeptOid),
 }
@@ -14035,8 +14035,9 @@ pub(crate) enum KeptHeader {
 /// then gets of its load ([`kept_bioseq`]). `utf8_posted`: whether the run has posted NCBI's
 /// warning of a UTF8String read (`SeqDb::utf8_posted` of the scope's databases), which the
 /// lookup's own reads ([`LoaderOid::LookupUtf8`]) and the header read
-/// ([`LoaderOid::HeaderUtf8`]) post. The one front end of the loader's rule for the dropped
-/// query's find (`report::query_bioseq::ScopeDatabase::serves`). The ids that the loader's
+/// ([`LoaderOid::HeaderUtf8`]) post. The one front end of the loader's rule: the dropped
+/// query's find (`report::query_bioseq::ScopeDatabase::serves`) and deltablast's
+/// `-show_domain_hits` loaders (`ListedTitles::loader_shown`). The ids that the loader's
 /// earlier loads registered (`m_Ids`, which `x_GetOid` answers first) are the caller's. `Err`:
 /// the read of the header fails.
 pub(crate) fn loader_oid(
@@ -14066,7 +14067,7 @@ pub(crate) fn loader_oid(
     }
     let header = db.read_header(ordinal)?;
     if !loader_keeps_header(&header, loader_id) {
-        return Ok(LoaderOid::NotKept(oid));
+        return Ok(LoaderOid::NotKept);
     }
     let header = match header {
         crate::seqdb::SequenceHeader::Parsed(set) => {

@@ -2373,9 +2373,9 @@ impl ListedTitles<'_> {
     /// local form (`shared::kept_bioseq`: NCBI stops), where the one of the subject and that
     /// sequence has parsed Seq-ids and the other has none (`loader_shown`), where a stored title of
     /// the two holds a byte outside ' ' to '~' for a subject without them (`ordinal_shown`), where
-    /// the header that the loader reads holds a UTF8String and the run has not posted NCBI's warning
-    /// of one (`main`'s or the domain database's `SeqDb::utf8_posted`; NCBI's read of it posts it,
-    /// probe `u8b`), and where the scope of one query that reports or reads the subject finds a
+    /// a header that the loader or its lookup's version check reads holds a UTF8String and the run
+    /// has not posted NCBI's warning of one (`main`'s or the domain database's
+    /// `SeqDb::utf8_posted`; NCBI's read of it posts it, probe `u8b`), and where the scope of one query that reports or reads the subject finds a
     /// query for the id and that of another does not (`queries_finding`). A subject that the
     /// scope of every query reporting or reading it finds as a query is the query's
     /// (`found_keys`).
@@ -2603,7 +2603,9 @@ impl ListedTitles<'_> {
     /// the run has posted NCBI's warning of a UTF8String header; `place` and `sequence`, the
     /// words of LOSAT's refusals for it and its sequences), asked for the Seq-align id `id` of the subject of rank `rank` (`subject`,
     /// its parsed record; `None` for one without parsed Seq-ids, asked for by its
-    /// `gnl|BL_ORD_ID|<OID>`). Returns what the loader serves for the id (`LoaderShown`): the
+    /// `gnl|BL_ORD_ID|<OID>`). What `x_GetOid` answers is `shared::loader_oid`'s, the one front
+    /// end of its rule that the dropped query's find shares (`ScopeDatabase::serves`). Returns
+    /// what the loader serves for the id (`LoaderShown`): the
     /// record of its sequence, or for a subject without parsed Seq-ids a sequence without them
     /// (`ordinal_shown`); `None` where the scope asks its next loader. A load that faults goes to
     /// `faults`, with the rank; `refuse` makes LOSAT's refusals of the rank.
@@ -2623,49 +2625,61 @@ impl ListedTitles<'_> {
         refuse: &dyn Fn(usize, &str) -> anyhow::Error,
         faults: &mut Vec<(usize, anyhow::Error)>,
     ) -> Result<Option<LoaderShown>> {
+        use shared::{KeptHeader, LoaderOid};
         let db = loader.seqdb();
-        let oid = match lookup.seqid_to_oid(id) {
-            Ok(Some(oid)) => oid,
-            Ok(None) => return Ok(None),
-            Err(_) => {
+        let loader_id = subject.map_or(std::borrow::Cow::Borrowed(id), |subject| {
+            subject.loader_id()
+        });
+        // NCBI's `x_GetOid` (`shared::loader_oid`, its one front end): the lookup's first OID
+        // alone, kept only where one of its ids compares equal to the id; else the scope asks
+        // its next loader (`lcl|AB000001` for `gb|AB000001|` and `gb|AB000001.1|` for
+        // `lcl|AB000001` are `-db`'s; probes `pl`, `pll`; another sequence that the lookup gives
+        // after it is never tried, review 36 of line RG item X7-2c, m1).
+        let kept = match shared::loader_oid(db, lookup, id, &loader_id, utf8_posted)
+            .map_err(|error| shared::database_error(error, self.program))?
+        {
+            LoaderOid::Kept(kept) => kept,
+            LoaderOid::NotFound | LoaderOid::NotKept => return Ok(None),
+            LoaderOid::LookupFails(_) => {
                 return Err(refuse(
                     rank,
                     &format!("has a Seq-align id whose lookup in {place} fails"),
                 ))
             }
+            // The version check of the lookup itself reads a header with a UTF8String, and NCBI
+            // posts its warning there where the run has not posted it, whether the lookup then
+            // gives a sequence or not (review 36b of line RG item X7-2c, F1 and N1).
+            LoaderOid::LookupUtf8(_) => {
+                return Err(refuse(
+                    rank,
+                    &format!(
+                        "has a Seq-align id whose lookup in {place} reads a header that holds a \
+                         UTF8String, whose warning NCBI BLAST+ posts at its read"
+                    ),
+                ))
+            }
+            // NCBI's loader reads the header of the sequence its lookup gives (`GetSeqIDs`)
+            // before its test of the ids, and posts its warning of a UTF8String there where the
+            // run has not posted it (probe `u8b` of item dlz, also for a subject without parsed
+            // Seq-ids, `u8b.pzn`): the place of that post among the call's loads is modelled for
+            // the loads of the call's own database only (`SeqDb::scope_utf8_loads`), not for
+            // another loader's.
+            LoaderOid::HeaderUtf8(_) => {
+                return Err(refuse(
+                    rank,
+                    &format!(
+                        "has a Seq-align id that {place} gives for a sequence whose header holds \
+                         a UTF8String, whose warning NCBI BLAST+ posts at its read"
+                    ),
+                ))
+            }
         };
-        let ordinal = db.ordinal_of(oid);
-        // NCBI's loader reads the header of the sequence its lookup gives (`GetSeqIDs`) before
-        // its test of the ids, and posts its warning of a UTF8String there where the run has not
-        // posted it (probe `u8b` of item dlz, also for a subject without parsed Seq-ids,
-        // `u8b.pzn`): the place of that post among the call's loads is modelled for the loads of
-        // the call's own database only (`SeqDb::scope_utf8_loads`), not for another loader's.
-        if shared::loader_posts_utf8(db, ordinal, utf8_posted) {
-            return Err(refuse(
-                rank,
-                &format!(
-                    "has a Seq-align id that {place} gives for a sequence whose header holds a \
-                     UTF8String, whose warning NCBI BLAST+ posts at its read"
-                ),
-            ));
-        }
-        let header = db
-            .read_header(ordinal)
-            .map_err(|error| shared::database_error(error, self.program))?;
-        let loader_id = subject.map_or(std::borrow::Cow::Borrowed(id), |subject| {
-            subject.loader_id()
-        });
-        // `x_GetOid` serves the sequence only where one of its ids compares equal to the id:
-        // else the scope asks its next loader (`lcl|AB000001` for `gb|AB000001|` and
-        // `gb|AB000001.1|` for `lcl|AB000001` are `-db`'s; probes `pl`, `pll`).
-        if !shared::loader_keeps_header(&header, &loader_id) {
-            return Ok(None);
-        }
-        let (subject, set) = match (subject, header) {
-            (Some(subject), crate::seqdb::SequenceHeader::Parsed(set)) => (subject, set),
+        let ordinal = kept.ordinal;
+        let (subject, set, read) = match (subject, kept.header) {
+            (Some(subject), KeptHeader::Parsed(set, read)) => (subject, set, read),
             // Both without parsed Seq-ids (probe `nn` of item dlz): the loader serves its
             // sequence of the subject's `gnl|BL_ORD_ID|<OID>`.
-            (None, crate::seqdb::SequenceHeader::Ordinal(lines)) => {
+            (None, KeptHeader::Ordinal(lines)) => {
                 return self
                     .ordinal_shown((loader, place), (rank, ordinal), lines, refuse, faults)
                     .map(|shown| Some(LoaderShown::Ordinal(shown)));
@@ -2684,7 +2698,6 @@ impl ListedTitles<'_> {
                 ));
             }
         };
-        let read = shared::kept_bioseq(&set, ordinal, &loader_id);
         if read.throws {
             return Err(refuse(
                 rank,

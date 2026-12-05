@@ -165,6 +165,8 @@ function laidOut(options: {
   landing?: 'floor' | 'round';
   /** The button is outside the main area, as the tabs are: no space above what the main area shows takes it down. */
   outside?: boolean;
+  /** Whether the page has a held element at a press: none where it is false (`element()` gives none). */
+  held?: boolean;
 }) {
   const style = () => {
     const values = new Map<string, string>();
@@ -300,7 +302,11 @@ function laidOut(options: {
     scrollTo: ({ top }: { top: number }) => scrollPage(top),
   });
   const document = Object.assign(new EventTarget(), { defaultView: view, documentElement: page, scrollingElement: page, body });
-  const stop = holdWhilePressed(() => main as unknown as HTMLElement, () => undefined, document as unknown as Document);
+  const stop = holdWhilePressed(
+    () => (options.held === false ? undefined : (main as unknown as HTMLElement)),
+    () => undefined,
+    document as unknown as Document,
+  );
   const fire = (target: EventTarget, type: string, fields: object = {}) => target.dispatchEvent(Object.assign(new Event(type), fields));
   const mouse = { pointerId: 1, isPrimary: true, pointerType: 'mouse' };
   /** Where the pointer is in the window: on the button's middle at the press. */
@@ -466,6 +472,78 @@ describe('the pressed control stays under the pointer until its click (line WQA,
       expect(p.main.values.get('padding-top')).toBe('0px');
     });
   }
+
+  // Fix round 2 of #1891 (2026-12-05): at the click the space below a px went, and in WebKit and Chromium what the main
+  // area shows moved up by as much (0.25 px after a line of 35.75 px, 0.6 px after one of 18.4 px): no scroll to a whole px
+  // takes that back.
+  it('leaves the space below a px above what the main area shows at the click: nothing moves, and the next press counts it as its own', () => {
+    const p = laidOut({ top: 1300, scroll: 1000, window: 700, height: 3000, landing: 'floor' });
+    const before = p.shown();
+    p.press();
+    p.move(1335.75);
+    p.release();
+    p.click();
+    expect(p.main.values.get('padding-top')).toBe('0.25px');
+    expect(p.shown()).toBe(before);
+    // A key pressed between presses (which ends a press without a click) changes nothing.
+    p.pressKey();
+    expect(p.main.values.get('padding-top')).toBe('0.25px');
+    // A second line: the space is what both lines in one press leave (below), not more.
+    p.press();
+    p.move(1371.5);
+    expect(p.asked).toEqual([1036, 1072]);
+    expect(p.main.values.get('padding-top')).toBe('0.5px');
+    expect(p.shown()).toBe(before);
+    p.release();
+    p.click();
+    expect(p.main.values.get('padding-top')).toBe('0.5px');
+    expect(p.shown()).toBe(before);
+    // Both lines go: the space goes first, and nothing is left after the click.
+    p.press();
+    p.move(1300);
+    expect(p.asked).toEqual([1036, 1072, 1000]);
+    p.release();
+    p.click();
+    expect(p.main.values.has('padding-top')).toBe(false);
+    expect(p.shown()).toBe(before);
+  });
+
+  it('counts no space that a click left above what the main area shows for a pressed control outside it', () => {
+    const how = { top: 1300, scroll: 1000, window: 700, height: 3000, landing: 'floor' as const, outside: false };
+    const p = laidOut(how);
+    p.press();
+    p.move(1335.25);
+    p.release();
+    p.click();
+    expect(p.main.values.get('padding-top')).toBe('0.75px');
+    how.outside = true;
+    const before = p.shown();
+    p.press();
+    p.move(1371.25);
+    expect(p.asked).toEqual([1036, 1072]);
+    expect(p.shown()).toBe(before);
+    p.release();
+    p.click();
+    expect(p.main.values.get('padding-top')).toBe('0.75px');
+  });
+
+  it('puts the space that a click left away when the hold stops, or at a press with no held element', () => {
+    for (const end of ['stop', 'unheld'] as const) {
+      const how = { top: 1300, scroll: 1000, window: 700, height: 3000, landing: 'round' as const, held: true };
+      const p = laidOut(how);
+      p.press();
+      p.move(1318.4);
+      p.release();
+      p.click();
+      expect(parseFloat(p.main.values.get('padding-top') ?? '')).toBeCloseTo(0.6, 9);
+      if (end === 'stop') p.stop();
+      else {
+        how.held = false;
+        p.press();
+      }
+      expect(p.main.values.has('padding-top')).toBe(false);
+    }
+  });
 
   it('keeps the pressed control in its place as such lines come one after another above it: the space above stays below a px', () => {
     const p = laidOut({ top: 1300, scroll: 1000, window: 700, height: 3000, landing: 'floor' });

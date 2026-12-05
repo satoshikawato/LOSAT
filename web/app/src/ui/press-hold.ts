@@ -34,8 +34,10 @@
 // Its top, as what it shows below its top stays under the pointer when the element itself grows or shrinks at its end (a
 // warning, a section that comes in it); the top of its box in the layout, as a pressed button is scaled about its middle.
 // Where the page cannot scroll that far (its end, its top), the held element makes the room until the click: it is
-// longer, or has space above what it shows; what came back above takes that space back first. At the click that space
-// goes, and what the held element shows moves up by as much. The page looks at the element after each change of the
+// longer, or has space above what it shows; what came back above takes that space back first. At the click the length
+// goes, and so does the space above what the held element shows, but for its part below a px: its going would move what
+// the held element shows up by as much, which no scroll to a whole px takes back. That part stays until the next press,
+// which counts it as its own, or until the page stops the hold. The page looks at the element after each change of the
 // document, before the next event (the release is one), and at each frame (a layout that changes with no change of the
 // document). The browsers' own scroll anchoring is off meanwhile, as it would move the page a second time. The keeping
 // ends as the pointer leaves the element (a move, a scroll, a release elsewhere), where a release would not click it.
@@ -200,16 +202,21 @@ export function holdWhilePressed(
       styles.delete(each);
     }
   };
-  /** The space that the hold put above what the held element shows, and the padding that it had there before. */
+  /**
+   * The space that the hold put above what the held element shows, and the padding that it had there before; after the
+   * click, the part of that space below a px, which stays above what `spaced` shows (release).
+   */
   let room = 0;
   let padding = 0;
+  let spaced: HTMLElement | undefined;
   let frame: number | undefined;
   /**
    * Takes the pressed element back to its place in the window when the page's layout moved it: the page scrolls to a
    * whole px. For an element in the held element, to the whole px at or past the place, and space above what the held
    * element shows takes the element down by the rest, below a px; where the page's top is past the place, that space is
-   * as large as needed. What comes back above the element takes that space back first. Where the page cannot scroll so
-   * far down, the held element is longer by what is missing.
+   * as large as needed; the part of it below a px that an earlier click left is counted in it. What comes back above the
+   * element takes that space back first. Where the page cannot scroll so far down, the held element is longer by what is
+   * missing.
    */
   const keep = (): boolean => {
     if (kept === undefined || view === null) return false;
@@ -233,7 +240,7 @@ export function holdWhilePressed(
     const around = held !== undefined && held !== kept.element && held.contains(kept.element) ? held : undefined;
     const scrolled = page.scrollTop;
     // Where the page would be scrolled for the element to be in its place with no space above what the held element shows.
-    const want = scrolled + moved - room;
+    const want = scrolled + moved - (around === undefined ? 0 : room);
     // The page scrolls to a whole px, never to a fraction of one: WebKit took a scroll to 1035.75 down to 1035, Chromium
     // took it to the nearest px, and the element stayed up to 0.75 px from its place. For an element in the held element,
     // to the whole px at or past `want`, and the space above takes the rest; but a `want` no more than a 16th of a px past
@@ -297,10 +304,17 @@ export function holdWhilePressed(
     clearTimeout(unclicked);
     unclicked = undefined;
     unkeep();
-    held?.style.removeProperty('min-height');
-    held = undefined;
-    restore();
-    room = 0;
+    if (held !== undefined) {
+      held.style.removeProperty('min-height');
+      restore();
+      // The part of the space above what the held element shows that is below a px stays: its going would move what the
+      // element shows up by as much, which no scroll of the page to a whole px takes back. The next press counts it as its
+      // own, or puts it away for another held element; it goes when the hold stops.
+      room -= Math.floor(room);
+      if (room > 0) set(held.style, 'padding-top', `${padding + room}px`);
+      spaced = held;
+      held = undefined;
+    }
     if (!pressing) return;
     pressing = false;
     pressed(false);
@@ -317,6 +331,11 @@ export function holdWhilePressed(
       pressed(true);
     }
     const next = element();
+    if (spaced !== undefined && spaced !== next) {
+      restore(spaced.style);
+      room = 0;
+    }
+    spaced = undefined;
     if (next !== undefined) {
       if (held !== undefined && held !== next) held.style.removeProperty('min-height');
       // The height that the element has now (a hold of an earlier press included), without its padding and border.
@@ -395,5 +414,7 @@ export function holdWhilePressed(
     view?.removeEventListener('blur', onBlur);
     down.clear();
     release();
+    restore();
+    room = 0;
   };
 }

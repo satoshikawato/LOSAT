@@ -1530,14 +1530,18 @@ fn search_delta_batch(
     let scope_side = delta.scope_domain();
     // The batch's asks of the scope's two loaders (`LoaderAnswers::next_batch`): NCBI resets the
     // scope after each batch but with outfmt 5, makes the batch's last report in the next batch's
-    // scope with outfmt 13 to 16, and with rounds formats the domain sections first.
+    // scope with outfmt 13 to 16 (and in the batch's own only through a load of the batch, its
+    // prefetch or a PSSM's read, `LoaderAnswers::entry`), and with rounds formats the domain
+    // sections first.
     if let Some(side) = scope_side.as_deref() {
         let keeps_scope =
             (outputs.formats.iter()).any(|format| super::blastp_is_xml(format.outfmt));
-        let defers = (outputs.formats.iter())
-            .any(|format| crate::report::db_subject::FormatThrow::is_xml2(format.outfmt));
+        let last_report = super::database::LastReport::of(
+            (outputs.formats.iter())
+                .map(|format| crate::report::db_subject::FormatThrow::is_xml2(format.outfmt)),
+        );
         let mut answers = side.answers().lock().expect("deltablast's loader answers");
-        answers.next_batch(!one_round, keeps_scope, defers);
+        answers.next_batch(!one_round, keeps_scope, last_report);
     }
     let scope_next = scope_side
         .as_deref()

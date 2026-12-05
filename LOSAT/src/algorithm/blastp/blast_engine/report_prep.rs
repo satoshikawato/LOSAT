@@ -1638,7 +1638,7 @@ fn call_domain_records(
                     let records = titles.section_shown(
                         reported_lists,
                         (database.expect("listed titles are a database's"), main),
-                        answers,
+                        (answers, batch_prefetch),
                         last_report,
                     )?;
                     (!records.is_empty()).then_some(DomainRecords {

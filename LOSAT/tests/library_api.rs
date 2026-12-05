@@ -2733,7 +2733,8 @@ const HELD_AND_TABLE_CHILD: &str = "LOSAT_TEST_HELD_AND_TABLE_CHILD";
 // Line PS, PS15b-5 (review r6-2, B1): a library call of psiblast that writes an XML2 or JSON
 // report and a table stands for NCBI's run of each format. Where the batches' prefetch is off
 // (`PRE_FETCH_SEQS_LIMIT=0`), query 1 shows X (`gb|UU000001.1|`) and query 2 shows U
-// (`gb|UU000001|`, which X's id matches weakly), with `-num_iterations 2`: NCBI's JSON run holds
+// (`gb|UU000001|`, which X's id matches weakly; U comes first in the database, so that the
+// lookup of its id gives U itself), with `-num_iterations 2`: NCBI's JSON run holds
 // query 1's report until query 2's first result and loads its `Hit` of X there, in query 2's
 // scope, so query 2's PSSM read of U takes X's letters; its table's run loaded X at its row in
 // query 1's scope, which the formatter empties after each query, and loads U at its row, so that
@@ -2792,7 +2793,7 @@ fn psiblast_held_and_table_call_without_prefetch() {
     for (u_id, refused) in [("gb|UU000001|", true), ("gb|VV000001|", false)] {
         let db = directory.join(if refused { "weak" } else { "apart" });
         let db = db.to_str().unwrap();
-        let fasta = format!(">gb|UU000001.1| X\n{X}\n>{u_id} U\n{U}\n");
+        let fasta = format!(">{u_id} U\n{U}\n>gb|UU000001.1| X\n{X}\n");
         let argv = [
             "-dbtype",
             "prot",

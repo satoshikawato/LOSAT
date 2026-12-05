@@ -17,7 +17,8 @@
   tblastn archive and the query-anchored formats (`1` to `4`) of a blastx archive, where LOSAT wrote
   other rows than NCBI BLAST+ (NCBI shows that query's protein letters at the protein positions for
   tblastn, and merges blastx's hits by the query's record); a database sequence with only a
-  description line is written as NCBI BLAST+ writes it. A blastx report that NCBI BLAST+ ends with
+  description line is written as NCBI BLAST+ writes it, unless a tblastn hit of it ends past that
+  query's length, which is refused too, shown or not. A blastx report that NCBI BLAST+ ends with
   its exception at the query's own record still ends with NCBI's exception, and is refused where
   NCBI BLAST+ aborts there. NCBI BLAST+ writes these reports (a real search, exit status 0), or
   aborts on a few of them (exit status 134); LOSAT does not write them yet, and refuses them where

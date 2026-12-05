@@ -346,9 +346,8 @@ struct Mix {
     rows: Vec<SeqIx>,
     /// `m_Segments` (`Build`).
     segments: Vec<SegIx>,
-    /// The widths of the query's and of the subjects' rows (`super::Hsps::mix_widths`).
-    query_width: u32,
-    subject_width: u32,
+    /// The widths of the rows (`super::Hsps::mix_widths`).
+    widths: super::MixWidths,
     /// `m_AlnMixMatches->m_AddFlags`: the flags of the last `Add`, which the merge reads (all the
     /// Dense-segs of a frame group are added with one flag).
     add_flags: AddFlags,
@@ -594,11 +593,7 @@ impl Mix {
             // BLASTN or BLASTP subject's, of the width 1 as the query's.)
             // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmix.cpp:132-143
             // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmix.cpp:198-220
-            self.seqs[seq].width = if row == 0 {
-                self.query_width
-            } else {
-                self.subject_width
-            };
+            self.seqs[seq].width = self.widths.of(row, key);
             self.seqs[seq].ds_cnt += 1;
             ds_seq[row] = seq;
         }
@@ -1543,7 +1538,7 @@ impl Mix {
         // (A query whose Bioseq is not a protein with nucleotide subjects, TBLASTN's of the
         // molecule `other`, has no widths in NCBI's Dense-seg, which holds nucleotides only: its
         // section reads nothing of the merged Dense-seg, `super::write_unreadable_section`.)
-        let widths: Vec<u32> = if self.query_width == 3 || self.subject_width == 3 {
+        let widths: Vec<u32> = if self.widths.set {
             keep.iter()
                 .map(|&row| self.seqs[self.rows[row]].width)
                 .collect()
@@ -1574,8 +1569,8 @@ impl Mix {
 /// (`hasAln` is false: no merge, and `GetDenseg` throws for the group).
 pub(crate) fn merge(hsps: &Hsps, group: &[usize]) -> Result<Option<Denseg>, MixError> {
     // The rows' widths as `x_Merge` sets them (`Hsps::mix_widths`; the same as the Dense-segs'
-    // but for a query whose Bioseq is not a protein).
-    let (query_width, subject_width) = hsps.mix_widths();
+    // but for the query rows of another molecule than the program's).
+    let widths = hsps.mix_widths(group);
     let mut mix = Mix {
         seqs: Vec::new(),
         order: Vec::new(),
@@ -1586,8 +1581,7 @@ pub(crate) fn merge(hsps: &Hsps, group: &[usize]) -> Result<Option<Denseg>, MixE
         extra_rows: Vec::new(),
         rows: Vec::new(),
         segments: Vec::new(),
-        query_width,
-        subject_width,
+        widths,
         add_flags: AddFlags::PreserveRows,
         query_bioseq: hsps.query_bioseq,
         single_refseq: true,

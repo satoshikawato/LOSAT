@@ -5974,6 +5974,14 @@ fn write_anchored_section<W: Write>(
             &config.program.to_ascii_uppercase(),
         );
     }
+    // A query row whose Bioseq is of the other molecule (`ReportSequences::protein_query_row`):
+    // the merge mixes both kinds (`Hsps::mix_widths`).
+    let mut hsps = hsps_of(sequences);
+    for query in hsps.query_rows() {
+        if sequences.protein_query_row(q_idx, query) {
+            hsps.set_protein_query_row(query);
+        }
+    }
     super::query_anchored::write_section(
         writer,
         super::query_anchored::View {
@@ -5982,7 +5990,7 @@ fn write_anchored_section<W: Write>(
             html: config.html.is_some(),
         },
         config.line_length,
-        &hsps_of(sequences),
+        &hsps,
         &super::query_anchored::OfQuery { sequences, q_idx },
     )
 }

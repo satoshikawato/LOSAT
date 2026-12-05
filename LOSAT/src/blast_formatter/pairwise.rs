@@ -2479,6 +2479,9 @@ struct QueryArchiveSequences<'a, 'r> {
     /// The letters and label of each query row of another sequence (`SeqKey::Row`, by its
     /// index of `QueryLookups::entry`).
     rows: HashMap<u32, (Vec<u8>, Vec<u8>)>,
+    /// The query rows whose Bioseqs are proteins in an object of BLASTN rows
+    /// (`ReportSequences::protein_query_row`).
+    protein_rows: Vec<SeqKey>,
     queries: &'a [QueryEntry<'r>],
     subject_bioseqs: &'a [crate::report::archive::read::request::Bioseq<'r>],
     sources: &'a [SubjectSource],
@@ -2524,11 +2527,36 @@ impl<'a, 'r> QueryArchiveSequences<'a, 'r> {
         let query_framed = matches!(translated, Some(Translated::Blastx | Translated::Tblastx));
         let subject_framed = matches!(translated, Some(Translated::Tblastn | Translated::Tblastx));
         let (query_letters, query_label) = anchored_query_sequence(query, db, show_gis)?;
+        // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:251-258
+        // `CAlnMix` tells a row's molecule by its Bioseq (`IsProtein`): a protein query Bioseq
+        // that an untranslated Seq-align's query id finds, against nucleotide subjects (BLASTN's),
+        // mixes both kinds (`Hsps::mix_widths`), whatever the first query's molecule.
+        let protein_bioseq = super::tabular::bioseq_protein;
+        let nucleotide_subjects = translated.is_none()
+            && planned.runs.iter().any(|&at| match sources[at as usize] {
+                SubjectSource::Database { .. } => {
+                    db.is_some_and(|db| db.seqtype() != SeqType::Protein)
+                }
+                SubjectSource::Bioseq(idx) => !protein_bioseq(subject_bioseqs[idx]),
+                SubjectSource::Query(idx) => queries[idx]
+                    .bioseq()
+                    .is_some_and(|bioseq| !protein_bioseq(bioseq)),
+            });
+        let protein = |entry: &QueryEntry<'_>| {
+            nucleotide_subjects && entry.bioseq().is_some_and(protein_bioseq)
+        };
+        let mut protein_rows = Vec::new();
+        if protein(query) {
+            protein_rows.push(SeqKey::Query);
+        }
         let mut rows = HashMap::new();
         for &key in hsp_queries {
             if let SeqKey::Row(row) = key {
                 if let std::collections::hash_map::Entry::Vacant(vacant) = rows.entry(row) {
                     let entry = lookups.entry(queries, row as usize);
+                    if protein(entry) {
+                        protein_rows.push(key);
+                    }
                     vacant.insert(anchored_query_sequence(entry, db, show_gis)?);
                 }
             }
@@ -2540,6 +2568,7 @@ impl<'a, 'r> QueryArchiveSequences<'a, 'r> {
             self_runs,
             hsp_queries,
             rows,
+            protein_rows,
             queries,
             subject_bioseqs,
             sources,
@@ -2616,6 +2645,11 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
     fn hsp_query(&self, q_idx: usize, hsp: crate::api::local_blast::HspIndex) -> SeqKey {
         self.check_query(q_idx);
         self.hsp_queries.get(hsp).copied().unwrap_or(SeqKey::Query)
+    }
+
+    fn protein_query_row(&self, q_idx: usize, query: SeqKey) -> bool {
+        self.check_query(q_idx);
+        self.protein_rows.contains(&query)
     }
 
     fn row_letters(&self, row: u32, from: u32, to: u32, out: &mut Vec<u8>) {

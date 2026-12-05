@@ -2541,7 +2541,7 @@ fn replace_local_ids(ids: &[ParsedSeqId], title: &[u8], keep: bool) -> Vec<Parse
 /// Whether `bioseq` is no nucleotide sequence (`CSeq_inst::IsNa` of its `inst.mol` false): NCBI's
 /// formatter takes the residue type of each subject from its scope (`GetSequenceType`), not of
 /// the search's program, which is the first object's in an archive of several programs.
-fn bioseq_protein(bioseq: Bioseq<'_>) -> bool {
+pub(super) fn bioseq_protein(bioseq: Bioseq<'_>) -> bool {
     // `Seq-inst.mol`: 1 dna, 2 rna, 4 na.
     !matches!(bioseq.molecule(), 1 | 2 | 4)
 }

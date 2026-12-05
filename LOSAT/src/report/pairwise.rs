@@ -5053,12 +5053,17 @@ impl<'a> FoundRecords<'a> {
     }
 
     /// The record in the place of the subject `s_idx` in the report of the call's query `q_idx`,
-    /// if any.
+    /// if any: one test where the scope finds no reported subject, as every row label of the
+    /// query-anchored formats asks it.
+    #[inline]
     pub(crate) fn record(
         self,
         q_idx: usize,
         s_idx: u32,
     ) -> Option<&'a Arc<crate::report::db_subject::ParsedSubject>> {
+        if self.0.is_empty() {
+            return None;
+        }
         let key = (u32::try_from(q_idx).ok()?, s_idx);
         self.0
             .binary_search_by_key(&key, |&(pair, _)| pair)

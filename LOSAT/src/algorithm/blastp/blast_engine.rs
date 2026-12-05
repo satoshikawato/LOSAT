@@ -9217,7 +9217,7 @@ fn preliminary_search_error(
             };
             return anyhow::anyhow!(
                 "a search of {searched} that fails with NCBI BLAST+'s error \"{}\" without a query batch that NCBI BLAST+ searches is not supported by LOSAT's {}",
-                String::from_utf8_lossy(text),
+                crate::wording::quoted_ncbi_message(text),
                 args.app.name()
             );
         };

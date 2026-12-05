@@ -1054,7 +1054,6 @@ fn x_prepare_topped_up_window(
         carry,
         pool,
         x_flat.build_args(0),
-        true,
     );
     x_flat.finish(&mut win.contexts[q_shift..]);
     win.query_frames.extend(extra_frames);
@@ -1097,7 +1096,7 @@ fn x_prepare_topped_up_window(
 fn x_prepare_compressed_block(
     args: &ResolvedBlastpArgs,
     searched_queries: &[FastaRecord],
-    all_batches: Option<&[seq_range::RangedBatch]>,
+    all_batches: &[seq_range::RangedBatch],
     block_letters: usize,
     batch_size: u32,
     pool: &SearchPool<'_>,
@@ -1113,18 +1112,23 @@ fn x_prepare_compressed_block(
             .iter()
             .map(|r| r.seq().len())
             .sum();
-        let top_up = all_batches
-            .filter(|_| win_letters < block_letters)
-            .and_then(|ab| {
-                let old_nb = state.next_batch;
-                x_take_letter_window(ab, old_nb, searched_queries, block_letters, win_letters)
-                    .map(|(extra_range, new_nb)| (ab, old_nb, new_nb, extra_range))
-            });
-        if let Some((ab, old_nb, new_nb, extra_range)) = top_up {
+        let old_nb = state.next_batch;
+        let top_up = if win_letters < block_letters {
+            x_take_letter_window(
+                all_batches,
+                old_nb,
+                searched_queries,
+                block_letters,
+                win_letters,
+            )
+        } else {
+            None
+        };
+        if let Some((extra_range, new_nb)) = top_up {
             return x_prepare_topped_up_window(
                 args,
                 searched_queries,
-                ab,
+                all_batches,
                 old_nb,
                 new_nb,
                 extra_range,
@@ -1148,7 +1152,6 @@ fn x_prepare_compressed_block(
             carry,
             pool,
             XLookupFlat::reuse_args(pool),
-            true,
         );
         return match pass1 {
             Some(pass1) => Some(XPreparedCompressedBlock::Pass1(Box::new(
@@ -1181,18 +1184,14 @@ fn x_prepare_compressed_block(
         };
     }
 
-    let win_range = if let Some(ab) = all_batches {
-        let (range, new_nb) =
-            x_take_letter_window(ab, state.next_batch, searched_queries, block_letters, 0)?;
-        state.next_batch = new_nb;
-        range
-    } else {
-        if state.next_batch != 0 || searched_queries.is_empty() {
-            return None;
-        }
-        state.next_batch = 1;
-        0..searched_queries.len()
-    };
+    let (win_range, new_nb) = x_take_letter_window(
+        all_batches,
+        state.next_batch,
+        searched_queries,
+        block_letters,
+        0,
+    )?;
+    state.next_batch = new_nb;
     let win_queries = &searched_queries[win_range.clone()];
     let query_frames = blastp_query_frames(args, win_queries);
     let query_lengths: Vec<usize> = win_queries.iter().map(|r| r.seq().len()).collect();
@@ -1225,9 +1224,6 @@ fn x_prepare_compressed_block(
         None,
         pool,
         x_flat.build_args(0),
-        // A block planned before its build (no `all_batches`: the static blocks of `run_block`)
-        // holds all its batches; only the block search's blocks close in their build.
-        all_batches.is_some(),
     );
     x_flat.finish(&mut contexts);
     match pass1 {
@@ -1397,7 +1393,7 @@ fn x_finish_compressed_block(
 pub(super) fn x_build_next_compressed_block(
     args: &ResolvedBlastpArgs,
     searched_queries: &[FastaRecord],
-    all_batches: Option<&[seq_range::RangedBatch]>,
+    all_batches: &[seq_range::RangedBatch],
     block_letters: usize,
     batch_size: u32,
     pool: &SearchPool<'_>,
@@ -1624,7 +1620,7 @@ impl<'a, 'p> XLookupAhead<'a, 'p> {
                     x_prepare_compressed_block(
                         args,
                         searched_queries,
-                        Some(all_batches),
+                        all_batches,
                         block_letters,
                         batch_size,
                         pool,
@@ -1728,7 +1724,7 @@ impl<'a, 'p> XLookupAhead<'a, 'p> {
                     x_build_next_compressed_block(
                         self.args,
                         searched_queries,
-                        Some(all_batches),
+                        all_batches,
                         block_letters,
                         self.batch_size,
                         self.pool,

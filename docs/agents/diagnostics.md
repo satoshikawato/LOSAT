@@ -2598,8 +2598,17 @@ Rebuilding less:
   and the instructions are dev's: UniRef50 volume 00 (`-db`, `-evalue 1e-5`) with 42 residues, 3 proteins and 10
   proteins x1.0000 (cycles x1.002-1.004), exact blastp (1/10 of the Arabidopsis proteins x the yeast proteome)
   x1.0000; `=0` runs dev's instructions (x1.0000, cycles x0.992-1.031 of dev's in the same rounds). With two or
-  more threads the pool builds the table and the switch does not act. In the strict set from its first pull
-  request (no measured case slower; AGENTS.md "Speed-up switches").
+  more threads the pool builds the table, by the bucket fill in parts (`x_bp_buckets_in_pool`, line RG item
+  X-bxmem-r; `=0`: the count-and-fill builder in parts, `tblastx/lookup/x_clut_par.rs`). In the block search of
+  `LOSAT_X_BPQBLOCK` (any thread count; line RG item X-bxmem-r case 3a) it also chooses how the
+  compressed table's blocks close: on, each block's build records its entries, 4 bytes each, and closes the
+  block at a query batch boundary where its words pass the bound of the count it replaces, four entries per
+  backbone cell plus the largest batch (`tblastx/lookup/x_clut_block.rs`; with word sizes 6 and 7 the words of
+  the letters past the first wave are counted, not written, in every window of two or more batches), and with
+  `LOSAT_X_BPLKPAHEAD` (more than one thread) the next block's table is built ahead in two phases; `=0` closes the blocks before their build by a count of
+  their words (`blast_engine.rs` `x_word_blocks`), each block builds its own table with the count-and-fill
+  builder, and nothing is built ahead. In the strict set from its first pull request (no measured case slower;
+  AGENTS.md "Speed-up switches").
   The loop after the list. Until 2026-11-02 three more strict-set switches, `LOSAT_X_BPFSEED`,
   `LOSAT_X_BPFSTAGE` and `LOSAT_X_BPFLEAN`, chose its form; they were folded into it (line SF S3, family
   bpf-seed-loop) and select nothing now: no variable is read, so `=0` and `=1` give the same run. What runs, in
@@ -2677,7 +2686,8 @@ Rebuilding less:
   `x_lookup_ahead.rs` compare the contexts made with the Karlin tasks.
 - `LOSAT_X_BPLKPAHEAD=1` (BLASTP `-task blastp-fast`, and exact blastp since 2026-10-20 (perf/bp-lkp-exact), speed; in the strict set since 2026-10-17 (perf/perfmb-default-bundle, evidence at the end of this entry): on unless it is `0`; acts only in the block search of `LOSAT_X_BPQBLOCK`, with `-subject`
   or `-db`, with more than one thread: for blastp-fast where `LOSAT_X_BPLKPFLAT` acts on the pool's flat table
-  of `LOSAT_X_BPCLUT`; for exact blastp where its table is built in place
+  of `LOSAT_X_BPCLUT` and `LOSAT_X_BPFFILL` is on (its record fill closes the blocks in their build; with
+  `LOSAT_X_BPFFILL=0` nothing is built ahead and each block builds its own table); for exact blastp where its table is built in place
   (not with `LOSAT_DIAGNOSTICS`, whose reference
   builder prints its phases)) builds the next query block's query frames, lookup
   table and contexts during the block before it, as one task on the search's pool, instead of at the start
@@ -3238,10 +3248,11 @@ Rebuilding less:
   The output file is created when the first block's rows are written; a run that fails in a later block leaves
   the rows of the blocks before.
   With `LOSAT_TIMING=1` each block prints its own `[TIMING]` lines.
-  The block search's set-up uses its thread pool (no value changes): the count of the query batches' words
-  that closes the blocks of the compressed table runs on the pool before the first block (groups of
-  consecutive batches, one counter per group; when it fails nothing has been written and the search of all
-  queries runs); the subjects are
+  The block search's set-up uses its thread pool (no value changes): with `LOSAT_X_BPFFILL=0`, the count of
+  the query batches' words that closes the blocks of the compressed table runs on the pool before the first
+  block (groups of consecutive batches, one counter per group; when it fails nothing has been written and the
+  search of all queries runs; with `LOSAT_X_BPFFILL` on, each block's build closes it, so no count runs
+  before); the subjects are
   encoded once for all blocks (attached to the pool, `x_query_blocks::XBlockSubjects`); and with the
   compressed table and more than one thread, the contexts' Karlin blocks of each block are computed on the
   pool's threads (`tblastx/lookup/backbone.rs` `x_prepare_blosum62_lookup_query_in_pool`: each context's

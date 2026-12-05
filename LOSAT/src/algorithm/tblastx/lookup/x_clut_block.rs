@@ -172,10 +172,9 @@ fn x_waved_cut(
     header: &XHeader,
     batches: usize,
     wave0: &XBucketWave,
-    cut: bool,
     k_most_override: Option<usize>,
 ) -> (usize, Option<std::ops::Range<u32>>) {
-    if !cut || batches <= 1 {
+    if batches <= 1 {
         return (usize::MAX, None);
     }
     let k_most =
@@ -1474,7 +1473,7 @@ fn x_buckets_block_waves<const BLOCK: usize, const CHUNK: usize>(
     kept_pv: Vec<u32>,
 ) -> (Option<XFlatBuild>, usize, usize, Option<XBlockCarry<BLOCK>>) {
     let wave0 = x_bucket_wave(0, wave_letters, header);
-    let (k_most, others) = x_waved_cut(header, batch_locs.len(), &wave0, true, k_most_override);
+    let (k_most, others) = x_waved_cut(header, batch_locs.len(), &wave0, k_most_override);
     let res = x_pass1_close_block::<BLOCK, CHUNK, true>(
         words,
         word_size,
@@ -1592,9 +1591,7 @@ fn x_buckets_block_with<S: CompressedScores, const BLOCK: usize, const CHUNK: us
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1168-1175
 /// Phase 1 of building one compressed lookup-table block: runs the 4 B record Pass 1 (closing
 /// at an NCBI batch boundary with zero pre-count) without touching `XFlatSpare`, so it can
-/// overlap with the preceding block's preliminary scan while holding only 4 B per append. With
-/// `cut` false (a block planned before its build, which holds all of `batch_ends`) it does not
-/// close before its last batch.
+/// overlap with the preceding block's preliminary scan while holding only 4 B per append.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn x_bp_compressed_block_pass1(
     matrix: ScoringMatrix,
@@ -1607,7 +1604,6 @@ pub(crate) fn x_bp_compressed_block_pass1(
     carry: Option<XBlockCarry>,
     pool: &SearchPool<'_>,
     x_flat_args: XFlatArgs<'_>,
-    cut: bool,
 ) -> Option<XCompressedBlockPass1> {
     if batch_ends.is_empty() || !x_bucket_packs(query.len()) {
         return None;
@@ -1634,11 +1630,7 @@ pub(crate) fn x_bp_compressed_block_pass1(
         let pairs = words.pairs.clone();
         let res = if waves == 1 {
             let buckets = backbone_size.div_ceil(1 << X_BUCKET_SHIFT);
-            let k_most = if cut {
-                COMPRESSED_HITS_PER_BACKBONE_CELL * (backbone_size - 1)
-            } else {
-                usize::MAX
-            };
+            let k_most = COMPRESSED_HITS_PER_BACKBONE_CELL * (backbone_size - 1);
             x_pass1_close_block::<X_RECORD_BLOCK, X_COUNT_CHUNK, false>(
                 &words,
                 word_size,
@@ -1658,7 +1650,7 @@ pub(crate) fn x_bp_compressed_block_pass1(
             )
         } else {
             let wave0 = x_bucket_wave(0, wave_letters, &header);
-            let (k_most, others) = x_waved_cut(&header, batch_locs.len(), &wave0, cut, None);
+            let (k_most, others) = x_waved_cut(&header, batch_locs.len(), &wave0, None);
             x_pass1_close_block::<X_RECORD_BLOCK, X_COUNT_CHUNK, true>(
                 &words,
                 word_size,
@@ -1911,7 +1903,6 @@ pub(crate) fn x_bp_build_compressed_block(
         carry,
         pool,
         x_flat_args,
-        true,
     )?;
     x_bp_compressed_block_finish(pass1, query, pool, x_flat_args)
 }

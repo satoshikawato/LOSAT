@@ -799,9 +799,9 @@ fn x_resident_pages(ptr: *const u32, bytes: usize) -> usize {
 
 // No NCBI counterpart: memory only (line RG item X-bxmem-r). The partition's backward read of a
 // record that is one mapped block (`XRecord::pop_back_with::<false>`) returns the pages it has read
-// (`x_release_pages`), so that the record left and the hits written hold one append each; the entries
-// not read yet stay as they were, and a block cut from a record (`x_split_block_tail`) keeps no pages
-// of the tail it gave away.
+// (`x_release_pages`), so that the record left and the hits written hold one append each; the
+// entries not read yet stay as they were, and a block cut from a record (`x_split_block_tail`)
+// keeps no pages of the tail it gave away.
 #[test]
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 fn the_partition_returns_the_pages_of_a_record_it_has_read() {
@@ -854,9 +854,9 @@ fn the_partition_returns_the_pages_of_a_record_it_has_read() {
 
 // No NCBI counterpart: memory only (line RG item X-bxmem-r). A tail cut from a record block
 // (`x_split_block_tail`) takes a whole block only where glibc maps one (`x_mapped_record_entries`
-// is not 0); elsewhere (wasm32, macOS, Windows, musl) a tail of 64 KiB or more takes its own length,
-// as a smaller tail does everywhere. The rule (`x_tail_capacity`) is checked for both kinds of
-// target on every target, and the record's own split on this one.
+// is not 0); elsewhere (wasm32, macOS, Windows, musl) a tail of 64 KiB or more takes its own
+// length, as a smaller tail does everywhere. The rule (`x_tail_capacity`) is checked for both
+// kinds of target on every target, and the record's own split on this one.
 #[test]
 fn a_carried_tail_takes_a_whole_block_only_where_glibc_maps_one() {
     let mapped = X_MAPPED_BYTES / std::mem::size_of::<u32>();
@@ -887,9 +887,9 @@ fn a_carried_tail_takes_a_whole_block_only_where_glibc_maps_one() {
     );
 }
 
-// No NCBI counterpart: memory only (line RG item X-bxmem-r). A record block that glibc maps is kept
-// off transparent huge pages (`x_no_huge_pages`), where the kernel has them: its mapping carries the
-// `nh` flag, so a block filled in part holds no page past the entries written.
+// No NCBI counterpart: memory only (line RG item X-bxmem-r). A record block that glibc maps is
+// kept off transparent huge pages (`x_no_huge_pages`), where the kernel has them: its mapping
+// carries the `nh` flag, so a block filled in part holds no page past the entries written.
 #[test]
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 fn a_mapped_record_block_takes_no_huge_pages() {

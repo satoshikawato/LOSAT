@@ -5,6 +5,7 @@
   of building one table of every word. At the defaults of `-task blastp-fast` the words of 50,000
   letters fit one table, and nothing changes.
 - `blastp -task blastp-fast` and `blastp` with `-word_size` 5 to 7, searched in several parts (the
-  searches above, or queries of more than 50,000 letters) at more than one thread, need less memory
-  at their peak: the next part's lookup table is no longer built beside the table of the part being
-  searched, but takes that table's memory once that part's search no longer reads it.
+  searches above, or two or more queries of more than 50,000 letters in all) at more than one
+  thread, need less memory at their peak: the next part's lookup table is no longer built beside the
+  table of the part being searched, but takes that table's memory once that part's search no longer
+  reads it.

@@ -1244,7 +1244,7 @@ fn values_built_in_two_phases_in_each_order_are_the_values_the_block_builds_itse
             } = x_build_next_compressed_block(
                 &args,
                 &records,
-                Some(&all_batches),
+                &all_batches,
                 first_letters,
                 batch_size,
                 &pool,
@@ -1273,7 +1273,7 @@ fn values_built_in_two_phases_in_each_order_are_the_values_the_block_builds_itse
                     let prepared = x_prepare_compressed_block(
                         &args,
                         &records,
-                        Some(&all_batches),
+                        &all_batches,
                         block_letters,
                         batch_size,
                         &pool,

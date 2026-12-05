@@ -8386,7 +8386,7 @@ fn x_resolve_block_mode(
             let first = x_lookup_ahead::x_build_next_compressed_block(
                 args,
                 searched_queries,
-                Some(all_batches),
+                all_batches,
                 block_letters,
                 batch_size,
                 pool,

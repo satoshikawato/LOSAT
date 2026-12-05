@@ -1776,7 +1776,7 @@ pub(super) fn refuse_unreportable(
                 None => record.believed().is_some_and(|ids| ids.shared.is_some()),
                 Some(_) => {
                     own_found.is_some()
-                        && reports_own(hit_lists.get(q_idx).and_then(Option::as_ref), &is_query)
+                        && reports_own(hit_lists.get(q_idx).and_then(Option::as_ref), is_query)
                 }
             };
             if !asked {

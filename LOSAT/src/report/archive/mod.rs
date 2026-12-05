@@ -608,9 +608,16 @@ impl ArchiveHandle {
         self.with_state(|state| state.muted = muted);
     }
 
-    /// Saves a message (the error lines of an aborted run).
+    /// Saves a post that is not written to the diagnostics stream again, such as the 802.4 post
+    /// of a deltablast PSSM round whose `Close` alone failed (`writer::write_archive`), in the
+    /// words that standard error showed for it: NCBI's texts that name NCBI's C++ Toolkit in
+    /// LOSAT's words (`crate::wording::internal_names_bytes`, `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES`
+    /// exception 12), as `report::ostream` posts them. Every other saved message is what the
+    /// stream wrote (`feed`, `write_post`), whose writers put it in LOSAT's words, so each message
+    /// is mapped once, and a text that a post quotes from the input stays as it is.
     pub fn post(&self, severity: i32, line: &[u8]) {
-        self.with_state(|state| state.log.post(severity, line));
+        let line = crate::wording::internal_names_bytes(line);
+        self.with_state(|state| state.log.post(severity, &line));
     }
 
     /// Writes `text`, one warning whose text has several lines (an `ERR_POST` of an

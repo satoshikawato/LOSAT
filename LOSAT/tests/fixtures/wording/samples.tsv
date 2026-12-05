@@ -6,7 +6,7 @@ Error: NCBI C++ Exception:\n    T0 "/home/coremake/release_build/build/PrepareRe
 Error: (CRegistryException::eEntry) Invalid registry entry format: 'garbage' (m_Pos = 1)\nError: (106.15) Application's initialization failed (CRegistryException::eEntry) Invalid registry entry format: 'garbage' (m_Pos = 1)\n	Error: Invalid registry entry format: 'garbage' (position 1)\nError: (106.15) Application's initialization failed: Invalid registry entry format: 'garbage' (position 1)\n
 Error: m\nError: Application's execution failed\nError:  (CArgException::eNoValue) Argument "query". Value is missing\n	Error: m\nError: Application's execution failed\nError:  Argument "query". Value is missing\n
 Critical: (110.6) [blastn] CNcbiRegistry: Syntax error in system-wide configuration file: NCBI C++ Exception:\n    T0 "/home/coremake/release_build/build/PrepareRelease_Linux64-Alma_JSID_01_170042_130.14.18.128_9008__PrepareRelease_Linux64-Alma_1751374548/c++/compilers/unix/../../src/corelib/ncbireg.cpp", line 708: Error: (CRegistryException::eSection) ncbi::IRWRegistry::x_Read() - Invalid registry section name: `[my blast]' (m_Pos = 3)\n	Critical: (110.6) [blastn] Syntax error in system-wide configuration file: Invalid registry section name: `[my blast]' (position 3)\n
-Error: [blastp] Failed s_BlastXMLAddIteration Q(0/1NCBI C++ Exception:\n    T0 "/home/coremake/release_build/build/PrepareRelease_Linux64-Alma_JSID_01_170042_130.14.18.128_9008__PrepareRelease_Linux64-Alma_1751374548/c++/compilers/unix/../../src/corelib/ncbistr.cpp", line 6901: Error: (CStringException::eConvert) ncbi::CUtf8::SymbolToChar() - Failed to convert symbol to requested encoding (m_Pos = 0)\n    T0 "/home/coremake/release_build/build/PrepareRelease_Linux64-Alma_JSID_01_170042_130.14.18.128_9008__PrepareRelease_Linux64-Alma_1751374548/c++/compilers/unix/../../src/serial/objostrxml.cpp", line 1538: Error: (CStringException::eConvert) ncbi::CObjectOStreamXml::WriteClassMember() -  Frame type= eFrameClassMember, Member name= query-def (m_Pos = 0)\n\n	Error: [blastp] Cannot write a query to the XML report: Failed to convert symbol to requested encoding (position 0)\n     Frame type= eFrameClassMember, Member name= query-def (position 0)\n\n
+Error: [blastp] Failed s_BlastXMLAddIteration Q(0/1NCBI C++ Exception:\n    T0 "/home/coremake/release_build/build/PrepareRelease_Linux64-Alma_JSID_01_170042_130.14.18.128_9008__PrepareRelease_Linux64-Alma_1751374548/c++/compilers/unix/../../src/corelib/ncbistr.cpp", line 6901: Error: (CStringException::eConvert) ncbi::CUtf8::SymbolToChar() - Failed to convert symbol to requested encoding (m_Pos = 0)\n    T0 "/home/coremake/release_build/build/PrepareRelease_Linux64-Alma_JSID_01_170042_130.14.18.128_9008__PrepareRelease_Linux64-Alma_1751374548/c++/compilers/unix/../../src/serial/objostrxml.cpp", line 1538: Error: (CStringException::eConvert) ncbi::CObjectOStreamXml::WriteClassMember() -  Frame type= eFrameClassMember, Member name= query-def (m_Pos = 0)\n\n	Error: [blastp] Cannot write a query to the XML report: Failed to convert symbol to requested encoding (position 0)\n     In member query-def (position 0)\n\n
 Error: (106.16) Application's execution failed (CInvalidChoiceSelection::eFail) CSeq_id::GetGeneral(): Invalid choice selection: NCBI-Seqloc::Seq-id.local\n	Error: (106.16) Application's execution failed: Invalid choice selection: NCBI-Seqloc::Seq-id.local (expected general)\n
 Error: NCBI C++ Exception:\n    T0 "/home/coremake/release_build/build/PrepareRelease_Linux64-Alma_JSID_01_170042_130.14.18.128_9008__PrepareRelease_Linux64-Alma_1751374548/c++/compilers/unix/../../src/objmgr/tse_info.cpp", line 901: Error: (CObjMgrException::eAddDataError) ncbi::objects::CTSE_Info::x_SetBioseqIds() - duplicate Bioseq id gim|5 present in\n  seq1: gim|5 | gim|5\n  seq2: gim|5 | gim|5\n\n	Error: duplicate Bioseq id gim|5 present in\n  seq1: gim|5 | gim|5\n  seq2: gim|5 | gim|5\n\n
 Error: (803.7) [makeblastdb] Blast-def-line-set.E.title\nBad char [0x7F] in string at byte 3\n	Error: (803.7) [makeblastdb] Blast-def-line-set.E.title\nBad char [0x7F] in string at byte 3\n
@@ -136,6 +136,7 @@ BLAST Database creation error: Error: Cannot find CBioseq or deflines.	LOSAT dat
 No body in CBlast4_request	No body in Blast4-request
 BLAST Database error: No database names were passed to CSeqDB::CSeqDB().	LOSAT database error: No database names were passed to the database reader.
 BLAST engine error: Only whole or int typed seq_loc is supported for CBlastQueryVector	LOSAT engine error: Only whole or int typed Seq-loc is supported for a query
+Error: NCBI C++ Exception:\n    T0 "/home/coremake/release_build/build/PrepareRelease_Linux64-Alma_JSID_01_170042_130.14.18.128_9008__PrepareRelease_Linux64-Alma_1751374548/c++/compilers/unix/../../src/objmgr/seq_map_ci.cpp", line 469: Error: (CSeqMapException::eSelfReference) ncbi::objects::CSeqMap_CI::x_Push() - Self-reference in CSeqMap\n	Error: Self-reference in the sequence's segments\n
 Unable to convert string '2020-13-45' to CTime	Unable to convert string '2020-13-45' to a time
 Wrong type of request data: CBlast4_queries::e_Bioseq_set expected	Wrong type of request data: Blast4-queries.bioseq-set expected
 Wrong type of request data: CBlast4_request_body::e_Queue_search expected	Wrong type of request data: Blast4-request-body.queue-search expected
@@ -143,4 +144,28 @@ Wrong type of results data: CBlast4_get_search_results_reply::e_alignments expec
 # XML posts.
 Error: [blastn] Failed s_BlastXMLAddIteration Q(0/1\n	Error: [blastn] Cannot write a query to the XML report\n
 # Object frames.
+Error: [blastdbcmd] byte 93:  Frame type= eFrameClassMember, Member name= taxid\n	Error: [blastdbcmd] byte 93:  In member taxid\n
+Error: ERROR: byte 2:  Frame type= eFrameClassMember\n	Error: ERROR: byte 2:  In a member\n
+Error:  Frame type= eFrameNamed, Object type= BlastOutput2\n	Error:  In type BlastOutput2\n
+Error: [blastp] byte 12:  Frame type= eFrameNamed\n	Error: [blastp] byte 12:  In a type\n
+Error: [blastp] line 4:  Frame type= eFrameClass, Object type= Auth-list\n	Error: [blastp] line 4:  In object Auth-list\n
+Error: [blastp] line 4:  Frame type= eFrameClass\n	Error: [blastp] line 4:  In an object\n
+Error: [blastp] byte 40:  Frame type= eFrameChoiceVariant, Member name= id\n	Error: [blastp] byte 40:  In variant id\n
+Error: byte 76:  Frame type= eFrameChoiceVariant ( at [].[].int.fuzz-from.Int-fuzz)\n	Error: byte 76:  In a variant ( at [].[].int.fuzz-from.Int-fuzz)\n
+Error: [blastp] byte 40:  Frame type= eFrameChoice, Object type= Seq-id\n	Error: [blastp] byte 40:  In choice Seq-id\n
+Error: [blastp] byte 40:  Frame type= eFrameChoice\n	Error: [blastp] byte 40:  In a choice\n
+Error: [blastp] line 9:  Frame type= eFrameArrayElement, Object type= Seq-entry\n	Error: [blastp] line 9:  In element Seq-entry\n
+Error: line 3:  Frame type= eFrameArrayElement (m_Pos = 1)\n	Error: line 3:  In an element (position 1)\n
+Error: [blastp] line 9:  Frame type= eFrameArray, Object type= Seq-entry\n	Error: [blastp] line 9:  In list Seq-entry\n
+Error: [blastp] line 9:  Frame type= eFrameArray\n	Error: [blastp] line 9:  In a list\n
 # Library texts.
+Error: (802.4) [Cannot close serializing output stream] Exception: basic_ios::clear: iostream error\n	Error: (802.4) [Cannot close serializing output stream] Exception: output stream error\n
+Error: (106.7) Application's execution failed: basic_filebuf::xsgetn error reading the file: Is a directory\n	Error: (106.7) Application's execution failed: error reading the file: Is a directory\n
+Error: (106.7) Application's execution failed: std::bad_alloc\n	Error: (106.7) Application's execution failed: Memory allocation failed\n
+Error: basic_string::_M_create\n	Error: String allocation: length above the maximum\n
+Error: (106.7) Application's execution failed: basic_string::_M_replace_aux\n	Error: (106.7) Application's execution failed: String replace: length above the maximum\n
+basic_string::append: __pos (which is 20) > this->size() (which is 6)	String append: position (which is 20) > the string's length (which is 6)
+Error: (106.7) Application's execution failed: basic_string::replace: __pos (which is 899) > this->size() (which is 500)\n	Error: (106.7) Application's execution failed: String replace: position (which is 899) > the string's length (which is 500)\n
+Error: (106.6) Application's initialization failed: basic_string::substr: __pos (which is 18446744073709551615) > this->size() (which is 10)\n	Error: (106.6) Application's initialization failed: Substring: position (which is 18446744073709551615) > the string's length (which is 10)\n
+Error: vector::reserve\n	Error: List allocation: length above the maximum\n
+Error: vector::_M_default_append\n	Error: List growth: length above the maximum\n

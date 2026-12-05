@@ -2108,7 +2108,7 @@ fn a_16_report_posts_its_control_characters_and_its_exception_as_ncbi_writes_the
     assert!(post.starts_with(&*first), "{post}");
     assert!(
         post.ends_with(&*crate::wording::losat_text(
-            "Object type= BlastOutput2 (m_Pos = 0)\n\n"
+            " Frame type= eFrameNamed, Object type= BlastOutput2 (m_Pos = 0)\n\n"
         )),
         "{post}"
     );

@@ -495,7 +495,12 @@ fn a_blastx_strategy_run_on_a_full_standard_output_reports_the_failed_write() {
                 std::os::unix::process::ExitStatusExt::signal(&output.status),
                 String::from_utf8_lossy(&output.stderr)
             ),
-            (Some(6), format!("{WARNING}{FAILURE}").into()),
+            (
+                Some(6),
+                losat::wording::losat_text(&format!("{WARNING}{FAILURE}"))
+                    .into_owned()
+                    .into()
+            ),
             "replaced {replaced}"
         );
     }

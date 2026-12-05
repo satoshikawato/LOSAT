@@ -2645,7 +2645,7 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
         push_letters(&self.query_letters, 0, from, to, out);
     }
 
-    fn subject_letters(&self, s_idx: u32, from: u32, to: u32, out: &mut Vec<u8>) {
+    fn subject_letters(&self, _q_idx: usize, s_idx: u32, from: u32, to: u32, out: &mut Vec<u8>) {
         let at = self.q_runs[s_idx as usize] as usize;
         let mut cache = self
             .cache
@@ -2719,7 +2719,7 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
         out.extend_from_slice(&self.query_label);
     }
 
-    fn subject_label(&self, s_idx: u32, out: &mut Vec<u8>) {
+    fn subject_label(&self, _q_idx: usize, s_idx: u32, out: &mut Vec<u8>) {
         let at = self.q_runs[s_idx as usize] as usize;
         match self.sources[at] {
             SubjectSource::Database { .. } => crate::report::query_anchored::database_label(

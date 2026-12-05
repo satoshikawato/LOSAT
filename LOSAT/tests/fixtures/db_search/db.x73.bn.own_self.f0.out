@@ -1,0 +1,75 @@
+BLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: a nucleotide database sequence that its query finds as its own
+Bioseq
+           1 sequences; 245 total letters
+
+
+
+Query= bself self record with three copies
+
+Length=80
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+bself self record with three copies                                   132     6e-36
+
+
+>bself self record with three copies
+Length=80
+
+ Score = 132 bits (145),  Expect = 6e-36
+ Identities = 20/85 (24%), Gaps = 5/85 (6%)
+ Strand=Plus/Plus
+
+Query  1    GATCGCTCAACCCATCGGCGTGCATAGGGGTGACAATATT-----GACAAGGGAAGCGGC  55
+            ||      || |   || ||     |    |  |  ||| |||||               
+Sbjct  41   GACAAGGGAAGCGGCCGCCGGATGGATAATTCCCCGTATA--------------------  100
+
+Query  56   CGCCGGATGGATAATTCCCCGTATA  80
+                                     
+Sbjct  101  -------------------------  125
+
+
+ Score = 127 bits (140),  Expect = 7e-35
+ Identities = 0/80 (0%), Gaps = 0/80 (0%)
+ Strand=Plus/Plus
+
+Query  1    GATCGCTCAACCCATCGGCGTGCATAGGGGTGACAATATTGACAAGGGAAGCGGCCGCCG  60
+                                                                        
+Sbjct  166  ------------------------------------------------------------  225
+
+Query  61   GATGGATAATTCCCCGTATA  80
+                                
+Sbjct  226  --------------------  245
+
+
+
+Lambda      K        H
+   0.634    0.408    0.912 
+
+Gapped
+Lambda      K        H
+   0.625    0.410    0.780 
+
+Effective search space used: 16756
+
+
+  Database: a nucleotide database sequence that its query finds as its own
+Bioseq
+    Posted date:  Dec 5, 2026  5:57 PM
+  Number of letters in database: 245
+  Number of sequences in database:  1
+
+
+
+Matrix: blastn matrix 2 -3
+Gap Penalties: Existence: 5, Extension: 2

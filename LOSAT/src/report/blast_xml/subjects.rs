@@ -537,30 +537,83 @@ impl XmlSubjects<'_> {
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:465-487
 // (XML2 and JSON: blastxml2_format.cpp:480-497, the same.)
 /// The HSP lists of a query's hit list `lists` that the XML, XML2 and JSON reports show as one
-/// `Hit` each, in order: ranges of the lists, each of a subject and the subjects that follow it
-/// whose hits it shows (`joins`, `XmlSubjects::joins`; a list of the same subject as the one before goes on its
-/// `Hit`, as an id matches itself). `subject_of` gives the subject of a list, `None` for a list
-/// without HSPs, which shows nothing (it can lie inside a range).
+/// `Hit` each, in order (`try_hit_ranges`): ranges of the lists, each of a subject and the
+/// subjects that follow it whose hits it shows (`joins` of the range's first subject and the
+/// later one, `XmlSubjects::joins`; a list of the range's first subject goes on its `Hit`, as an
+/// id matches itself). `subject_of` gives the subject of a list, `None` for a list without HSPs,
+/// which shows nothing (it can lie inside a range).
 pub fn hit_ranges<T>(
     lists: &[T],
     subject_of: impl Fn(&T) -> Option<usize>,
     joins: impl Fn(usize, usize) -> bool,
 ) -> Vec<std::ops::Range<usize>> {
-    let mut ranges: Vec<std::ops::Range<usize>> = Vec::new();
-    let mut previous: Option<usize> = None;
-    for (index, list) in lists.iter().enumerate() {
-        let Some(s_idx) = subject_of(list) else {
-            continue;
-        };
-        match (ranges.last_mut(), previous) {
-            (Some(range), Some(previous)) if previous == s_idx || joins(previous, s_idx) => {
-                range.end = index + 1
-            }
-            _ => ranges.push(index..index + 1),
-        }
-        previous = Some(s_idx);
+    let ranges = try_hit_ranges(
+        lists,
+        |list| Ok::<_, std::convert::Infallible>(subject_of(list)),
+        |&first, &s_idx| Ok(first == s_idx || joins(first, s_idx)),
+    )
+    .collect::<Result<Vec<_>, _>>();
+    match ranges {
+        Ok(ranges) => ranges,
+        Err(never) => match never {},
     }
-    ranges
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:477-484
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:616-628
+/// The groups of following items of `items` that NCBI's formatters take as the alignments of one
+/// subject, in order, made as they are read: a group is an item and the items after it whose
+/// subject id `joins` (`CSeq_id::Match`) the id of the group's FIRST item (`current_id` of the
+/// XML hits, `cur_id` of `CBlastFormatUtil::InsertSubjectScores`), not the one before it (Match
+/// of a weak family is not transitive: `gb|X|` matches `gb|X.1|` and `gb|X.2|`, which do not
+/// match each other). `key_of` gives an item's id (`None`: an item that shows nothing, which
+/// neither starts nor parts a group); an error of `key_of` or `joins` ends the groups with it,
+/// after the groups read before it, as NCBI's loops throw where they read the item.
+pub fn try_hit_ranges<'l, T, K, E>(
+    items: &'l [T],
+    mut key_of: impl FnMut(&T) -> Result<Option<K>, E> + 'l,
+    mut joins: impl FnMut(&K, &K) -> Result<bool, E> + 'l,
+) -> impl Iterator<Item = Result<std::ops::Range<usize>, E>> + 'l
+where
+    K: 'l,
+    E: 'l,
+{
+    let mut index = 0;
+    // The group being read: its items and its first item's id.
+    let mut open: Option<(std::ops::Range<usize>, K)> = None;
+    std::iter::from_fn(move || {
+        while index < items.len() {
+            let at = index;
+            index += 1;
+            let key = match key_of(&items[at]) {
+                Ok(Some(key)) => key,
+                Ok(None) => continue,
+                Err(error) => {
+                    index = items.len();
+                    open = None;
+                    return Some(Err(error));
+                }
+            };
+            let Some((range, first)) = open.as_mut() else {
+                open = Some((at..at + 1, key));
+                continue;
+            };
+            match joins(first, &key) {
+                Ok(true) => range.end = at + 1,
+                Ok(false) => {
+                    let done = std::mem::replace(range, at..at + 1);
+                    *first = key;
+                    return Some(Ok(done));
+                }
+                Err(error) => {
+                    index = items.len();
+                    open = None;
+                    return Some(Err(error));
+                }
+            }
+        }
+        open.take().map(|(range, _)| Ok(range))
+    })
 }
 
 /// The names of the subjects of a report, made once per subject (the definition line of a

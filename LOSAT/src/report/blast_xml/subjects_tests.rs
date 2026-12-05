@@ -191,6 +191,25 @@ fn lists_of_joined_subjects_make_one_hit() {
     assert!(hit_ranges(&[None::<usize>], |list| *list, joins).is_empty());
 }
 
+// Line DBID s7v review 1 B1 (NCBI BLAST+ 2.17.0 probe `R/ad75/s7vrv1/work/probe`, sets t2 and t3):
+// a later subject joins the hit of the range's FIRST subject, not of the one before it, as
+// `gb|X|` matches `gb|X.2|` and `gb|X.1|` while `gb|X.2|` and `gb|X.1|` do not match; an error of
+// an item ends the ranges after those read before it.
+#[test]
+fn a_hit_takes_the_subjects_its_first_subject_joins() {
+    // Subjects 0 = gb|X|, 1 = gb|X.2|, 2 = gb|X.1|, 3 = lcl|rnd.
+    let joins = |first: usize, later: usize| matches!((first, later), (0, 1) | (0, 2));
+    let lists = [Some(0), Some(1), None, Some(2), Some(3), Some(1)];
+    assert_eq!(hit_ranges(&lists, |list| *list, joins), [0..4, 4..5, 5..6]);
+    let ranges: Vec<_> = super::try_hit_ranges(
+        &[Some(0), Some(1), Some(3), Some(9), Some(2)],
+        |list| list.filter(|&s| s != 9).map(Some).ok_or("item 3"),
+        |&first, &later| Ok(joins(first, later)),
+    )
+    .collect();
+    assert_eq!(ranges, [Ok(0..2), Err("item 3")]);
+}
+
 // Line RG D1c-1c-b PR 2b (NCBI BLAST+ 2.17.0 probe `D/logs/d1c1cb/probe`, rows db.il.bp.x1.*.15):
 // XML2 and JSON stop at the first definition line without a Seq-id, whose `GetHandle` of the null
 // best id throws before its accession, title, taxid and taxonomy: the descriptions before it stay

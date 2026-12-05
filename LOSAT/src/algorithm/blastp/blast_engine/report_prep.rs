@@ -2521,14 +2521,6 @@ pub(super) fn prefetch_format(
     )
 }
 
-/// What the reports read of the Seq-aligns of the final hit lists, made from them before any
-/// report: the lists in the Seq-aligns' order, whether and how each batch prefetches the
-/// subjects, the PSSMs' reads, `-out_pssm`'s PSSM files (staged, `PssmFiles`) and a psiblast
-/// round's outcome, psiblast's cut of the lists to the formatter's (after the prefetch's ranks and
-/// the PSSMs, which read the lists before it), and the identities that the reports show
-/// (`recount_shown_identities`).
-///
-/// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1549-1551
 // NCBI reference (598d8ae6): cited at `common::database::joined_cut` (`PruneSeqalign`)
 /// The number of HSP lists of each query's hit list that the formatter's cut to
 /// `max_target_seqs` subjects keeps where the subjects are `-subject` records read with
@@ -2570,6 +2562,14 @@ fn records_joined_cut(
         .collect()
 }
 
+/// What the reports read of the Seq-aligns of the final hit lists, made from them before any
+/// report: the lists in the Seq-aligns' order, whether and how each batch prefetches the
+/// subjects, the PSSMs' reads, `-out_pssm`'s PSSM files (staged, `PssmFiles`) and a psiblast
+/// round's outcome, psiblast's cut of the lists to the formatter's (after the prefetch's ranks and
+/// the PSSMs, which read the lists before it), and the identities that the reports show
+/// (`recount_shown_identities`).
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1549-1551
 pub(super) fn report_values<'a>(
     setup: &ReportSetup<'_>,
     listed_subjects: &'a Option<database::ListedSubjects>,

@@ -433,9 +433,12 @@ impl TblastnArgs {
             // (`read_subjects`). Records without residues (and intervals without letters) are
             // read without a message and reported when the formatter sets up the subjects
             // (`before_prolog`).
+            let weak_subjects_answered = crate::blastinput::app::outfmt_answers_weak_subjects(
+                crate::utils::os_bytes::os_str_bytes(&args.outfmt),
+            );
             let config = ReaderConfig::subject("TBLASTN", false, settings.data_loaders)
                 .with_defline(archive.is_some() || args.strategy.is_some())
-                .with_weak_subjects_answered(crate::blastinput::app::outfmt_answers_weak_subjects(crate::utils::os_bytes::os_str_bytes(&args.outfmt)))
+                .with_weak_subjects_answered(weak_subjects_answered)
                 .with_parse_deflines(args.parse_deflines);
             // EXPERIMENT (LOSAT_X_TBNSTORE): each record's letters packed as it is read
             // (`x_read_subject_stores`), with a subject range after the record is cut to its

@@ -3212,11 +3212,12 @@ pub enum SubjectCoverage {
 /// What the rows of each hit list `lists[i]` of a query's tabular report show for `qcovs` and
 /// `qcovus` (`InsertSubjectScores`, then `x_SetQueryCovSubject` and `x_SetQueryCovUniqSubject` of
 /// each row), `subject_of` giving the subject of a list (`None` for a list without HSPs): the
-/// lists that follow each other and whose subjects `joins` (`blast_xml::hit_ranges`: their
-/// Seq-align ids match) are one group, whose coverage, of the HSPs of all its lists, its first
-/// list's rows show; a later list's rows show that coverage where its subject is a copy of the
-/// one before it (`copies`: the same FASTA id, which the rows compare), else `N/A`, as do those of
-/// the group's lists after it (the rows forget the coverage). A list without HSPs is `Unset`.
+/// lists that follow each other and whose subjects `joins` the subject of the group's first list
+/// (`blast_xml::hit_ranges`: their Seq-align ids match that first id) are one group, whose
+/// coverage, of the HSPs of all its lists, its first list's rows show; a later list's rows show
+/// that coverage where its subject is a copy of the one before it (`copies`: the same FASTA id,
+/// which the rows compare), else `N/A`, as do those of the group's lists after it (the rows
+/// forget the coverage). A list without HSPs is `Unset`.
 pub fn subject_coverage<T>(
     lists: &[T],
     subject_of: impl Fn(&T) -> Option<usize>,

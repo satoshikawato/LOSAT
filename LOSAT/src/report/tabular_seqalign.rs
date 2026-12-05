@@ -752,14 +752,17 @@ pub(crate) fn subject_scores(
         .filter(|&length| length > 0);
     let mut inserted: Vec<[Option<i32>; 2]> = vec![[None, None]; aligns.len()];
     if let (true, Some(query_length)) = (compute.iter().any(|&kind| kind), query_length) {
-        let mut left = 0;
-        while left < aligns.len() {
-            let id = aligns[left].seq_id(1)?;
-            let mut right = left + 1;
-            while right < aligns.len() && compare(aligns[right].seq_id(1)?, id) == Sic::Yes {
-                right += 1;
-            }
-            let group = &aligns[left..right];
+        // The groups of the XML hits (`try_hit_ranges`: each Seq-align whose subject id matches
+        // the group's first id).
+        let groups = crate::report::blast_xml::try_hit_ranges(
+            aligns,
+            |align| align.seq_id(1).map(Some),
+            |&first, &id| Ok(compare(id, first) == Sic::Yes),
+        );
+        for group in groups {
+            let group = group?;
+            let left = group.start;
+            let group = &aligns[group];
             for kind in 0..2 {
                 if !compute[kind] {
                     continue;
@@ -778,7 +781,6 @@ pub(crate) fn subject_scores(
                     ));
                 }
             }
-            left = right;
         }
     }
     // The rows' state (`m_QueryCovSubject`, `m_QueryCovUniqSubject`): `N/A` and -1 at first.

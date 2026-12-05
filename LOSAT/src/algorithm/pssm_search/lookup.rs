@@ -15,17 +15,6 @@ use crate::core::blast_util::BLASTAA_SIZE;
 const PV_ARRAY_BTS: usize = 5;
 const PV_ARRAY_MASK: usize = 31;
 
-/// The thin backbone (`lookup->thin_backbone`): for each word index the query offsets added to
-/// it, in the order they were added. makeprofiledb indexes every profile of a volume into one
-/// backbone, each at its offset in the concatenated profiles (`query_bias`) and with its own
-/// threshold (`makeprofiledb::rps_files`); nearly every cell of that table holds a long chain,
-/// which the thin backbone appends to with one load of its chain header. A search's table of one
-/// query, most of whose cells hold a few hits, is built in place instead (`build_pssm_lookup_on`).
-pub(crate) struct ThinBackbone {
-    chains: Vec<Vec<i32>>,
-    word_length: usize,
-}
-
 /// `ilog2(BLASTAA_SIZE) + 1`: the bits of a letter in a word's index.
 const CHARSIZE: usize = 5;
 
@@ -40,8 +29,12 @@ fn backbone_size(word_length: usize) -> usize {
     backbone_size + 1
 }
 
-/// The final cells of a new table, all empty. Built through an iterator of this module (see
-/// `ThinBackbone::new`).
+/// The final cells of a new table, all empty (`BlastAaLookupTableNew`'s backbone). Built through an
+/// iterator of this module rather than `vec![...; n]`, so that the PSSM table shares no
+/// `SpecFromElem` instance with blastp's and tblastx's builders (design §4.3: no generic helper
+/// shared with the default path).
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:225-247
 fn new_backbone(backbone_size: usize) -> Vec<BackboneCell> {
     (0..backbone_size)
         .map(|_| BackboneCell::default())
@@ -51,64 +44,6 @@ fn new_backbone(backbone_size: usize) -> Vec<BackboneCell> {
 /// The presence bits of a new table of `backbone_size` cells, all clear.
 fn new_pv(backbone_size: usize) -> Vec<u32> {
     vec![0u32; (backbone_size >> PV_ARRAY_BTS) + 1]
-}
-
-impl ThinBackbone {
-    /// `BlastAaLookupTableNew`'s backbone: one empty chain per word index of `word_length`
-    /// letters of the 28-letter alphabet.
-    ///
-    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:225-247
-    pub(crate) fn new(word_length: usize) -> Self {
-        ThinBackbone {
-            // Built through an iterator of this module rather than `vec![...; n]`, so that the PSSM
-            // table shares no `SpecFromElem` instance with blastp's and tblastx's builders (design
-            // §4.3: no generic helper shared with the default path).
-            chains: (0..backbone_size(word_length))
-                .map(|_| Vec::new())
-                .collect(),
-            word_length,
-        }
-    }
-
-    /// `BlastAaLookupIndexQuery` of a PSSM (`s_AddPSSMNeighboringWords`): the words of `rows`
-    /// over the lookup segments `locations`, each stored at its offset plus `query_bias`, kept
-    /// when their score reaches `threshold` (`lookup->threshold`).
-    ///
-    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:413-426
-    /// NCBI's threshold and the recursion's sums are `Int4`. A search's threshold is an `Int4` and
-    /// its PSSM scores stay within `BLAST_SCORE_MIN..=BLAST_SCORE_MAX` (`in_pssm`, the PSSM engine),
-    /// so their sums never leave `Int4`; makeprofiledb's profiles may hold any `Int4` score and
-    /// its scaled threshold any value, where NCBI's sums overflow and its threshold's conversion
-    /// is undefined: LOSAT adds and compares in 64 bits, the mathematical values (a proposed
-    /// exception of `PD-LOSAT-NCBI-DEFECTS`, psiblast line DECISIONS 80).
-    pub(crate) fn add_pssm_words<R: PssmRows>(
-        &mut self,
-        rows: &R,
-        query_bias: i32,
-        threshold: i64,
-        locations: &[(i64, i64)],
-    ) {
-        let word_length = self.word_length;
-        add_pssm_neighboring_words(
-            self,
-            rows,
-            word_length,
-            CHARSIZE,
-            threshold,
-            query_bias,
-            locations,
-        );
-    }
-
-    /// `BlastAaLookupFinalize` with `eBackbone` of the backbone, for a table of `query_length`
-    /// letters searched with `threshold` (the values the table keeps).
-    pub(crate) fn finalize(
-        self,
-        query_length: usize,
-        threshold: i32,
-    ) -> BlastAaLookupTable<BackboneCell> {
-        finalize(self, query_length, threshold)
-    }
 }
 
 /// What the recursion of `s_AddPSSMWordHitsCore` reads (`NeighborInfo`).
@@ -176,33 +111,9 @@ pub(crate) fn build_pssm_lookup_on<R: PssmRows>(
     threshold: i32,
     locations: &[(i64, i64)],
 ) -> BlastAaLookupTable<BackboneCell> {
-    let mut table = InPlaceTable::on(vectors, backbone_size(word_length));
-    add_pssm_neighboring_words(
-        &mut table,
-        rows,
-        word_length,
-        CHARSIZE,
-        i64::from(threshold),
-        0,
-        locations,
-    );
-    table.finalize(rows.len(), word_length, threshold)
-}
-
-/// Where `BlastLookupAddWordHit` stores a word's hit (the offset of the query position it
-/// neighbours, at the word's index): makeprofiledb's thin backbone ([`ThinBackbone`]), or a
-/// search's table built in place ([`InPlaceTable`]).
-trait WordHits {
-    fn add_word_hit(&mut self, index: usize, query_offset: i32);
-}
-
-impl WordHits for ThinBackbone {
-    /// NCBI's chain header (its allocated size and count) is the `Vec`'s; the offsets are the
-    /// same.
-    #[inline(always)]
-    fn add_word_hit(&mut self, index: usize, query_offset: i32) {
-        self.chains[index].push(query_offset);
-    }
+    let mut table = InPlaceTable::on(vectors, word_length);
+    table.add_pssm_words(rows, 0, i64::from(threshold), locations);
+    table.finalize(rows.len(), threshold)
 }
 
 /// The vectors of a search's PSSM table that a later build refills ([`build_pssm_lookup_on`]):
@@ -300,45 +211,90 @@ pub(crate) struct RoundTables {
 /// place: its hits are then in its spill chain, whose id its cursor holds ([`InPlaceTable`]).
 const SPILLED: i32 = AA_HITS_PER_CELL as i32 + 1;
 
-/// A search's PSSM table built in place: each hit goes to its word's final cell (and the cell's
-/// presence bit is set) as it is added. A cell keeps its first `AA_HITS_PER_CELL` hits; its next
-/// hit moves them to a spill chain of its own (the cell's count `SPILLED`, its cursor the chain's
-/// id), where the later hits go; `finalize` moves the spill chains to the overflow array in index
-/// order. NCBI's `BlastLookupAddWordHit` appends to a thin backbone's chain and
+/// A PSSM table built in place: each hit goes to its word's final cell (and the cell's presence bit
+/// is set) as it is added. A cell keeps its first `AA_HITS_PER_CELL` hits; its next hit moves them
+/// to a spill chain of its own (the cell's count `SPILLED`, its cursor the chain's id), where the
+/// later hits go; `finalize` moves the spill chains to the overflow array in index order. NCBI's
+/// `BlastLookupAddWordHit` appends to a thin backbone's chain (a chain header per cell, 684,960
+/// bytes for words of three letters, and a chain of its own for each cell with a hit) and
 /// `BlastAaLookupFinalize` copies the chains to the cells: the cells, presence bits and overflow
 /// array are the same.
-struct InPlaceTable {
+///
+/// A search's table indexes one query ([`build_pssm_lookup_on`]); makeprofiledb indexes every
+/// profile of a volume into one table, each at its offset in the concatenated profiles
+/// (`query_bias`) and with its own threshold (`makeprofiledb::rps_files`).
+pub(crate) struct InPlaceTable {
     vectors: PssmTableVectors,
     /// The hits of the cells of more than `AA_HITS_PER_CELL` hits, in the order they were added,
     /// by the id in their cell's cursor.
     spills: Vec<Vec<i32>>,
+    word_length: usize,
 }
 
 impl InPlaceTable {
-    /// The table on `vectors`, ready for a table of `backbone_size` cells
-    /// (`PssmTableVectors::reset`).
-    fn on(mut vectors: PssmTableVectors, backbone_size: usize) -> Self {
-        vectors.reset(backbone_size);
+    /// `BlastAaLookupTableNew`: an empty table of words of `word_length` letters of the 28-letter
+    /// alphabet, on new vectors.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:225-247
+    pub(crate) fn new(word_length: usize) -> Self {
+        Self::on(PssmTableVectors::default(), word_length)
+    }
+
+    /// [`InPlaceTable::new`] on `vectors` (`PssmTableVectors::reset`).
+    fn on(mut vectors: PssmTableVectors, word_length: usize) -> Self {
+        vectors.reset(backbone_size(word_length));
         InPlaceTable {
             vectors,
             spills: Vec::new(),
+            word_length,
         }
     }
 
-    /// `BlastAaLookupFinalize` with the large backbone of the table built in place: each spilled
-    /// cell's chain appended to the overflow array in index order (its count and cursor set), and
-    /// `longest_chain`. The spill chains are freed.
+    /// `BlastAaLookupIndexQuery` of a PSSM (`s_AddPSSMNeighboringWords`): the words of `rows`
+    /// over the lookup segments `locations`, each stored at its offset plus `query_bias`, kept
+    /// when their score reaches `threshold` (`lookup->threshold`).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:413-426
+    /// NCBI's threshold and the recursion's sums are `Int4`. A search's threshold is an `Int4` and
+    /// its PSSM scores stay within `BLAST_SCORE_MIN..=BLAST_SCORE_MAX` (`in_pssm`, the PSSM engine),
+    /// so their sums never leave `Int4`; makeprofiledb's profiles may hold any `Int4` score and
+    /// its scaled threshold any value, where NCBI's sums overflow and its threshold's conversion
+    /// is undefined: LOSAT adds and compares in 64 bits, the mathematical values (a proposed
+    /// exception of `PD-LOSAT-NCBI-DEFECTS`, psiblast line DECISIONS 80).
+    pub(crate) fn add_pssm_words<R: PssmRows>(
+        &mut self,
+        rows: &R,
+        query_bias: i32,
+        threshold: i64,
+        locations: &[(i64, i64)],
+    ) {
+        let word_length = self.word_length;
+        add_pssm_neighboring_words(
+            self,
+            rows,
+            word_length,
+            CHARSIZE,
+            threshold,
+            query_bias,
+            locations,
+        );
+    }
+
+    /// `BlastAaLookupFinalize` with the large backbone (`Int4` cells) of the table built in place,
+    /// for a table of `query_length` letters searched with `threshold` (the values the table
+    /// keeps): each spilled cell's chain appended to the overflow array in index order (its count
+    /// and cursor set; the chain freed, as NCBI frees each chain it copies), and `longest_chain`.
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:282-366
-    fn finalize(
+    pub(crate) fn finalize(
         self,
         query_length: usize,
-        word_length: usize,
         threshold: i32,
     ) -> BlastAaLookupTable<BackboneCell> {
         let InPlaceTable {
             vectors: PssmTableVectors { mut backbone, pv },
-            spills,
+            mut spills,
+            word_length,
         } = self;
         let mut overflow = Vec::with_capacity(spills.iter().map(Vec::len).sum());
         let mut longest_chain = 0usize;
@@ -351,10 +307,10 @@ impl InPlaceTable {
                     longest_chain = longest_chain.max(cell.num_used as usize);
                     continue;
                 }
-                let chain = &spills[cell.cursor()];
+                let chain = std::mem::take(&mut spills[cell.cursor()]);
                 cell.num_used = chain.len() as i32;
                 cell.set_cursor(overflow.len());
-                overflow.extend_from_slice(chain);
+                overflow.extend_from_slice(&chain);
                 longest_chain = longest_chain.max(chain.len());
             }
         }
@@ -367,9 +323,8 @@ impl InPlaceTable {
             threshold,
         )
     }
-}
 
-impl WordHits for InPlaceTable {
+    /// `BlastLookupAddWordHit`'s store of a hit: `query_offset` at the word index `index`.
     #[inline(always)]
     fn add_word_hit(&mut self, index: usize, query_offset: i32) {
         let cell = &mut self.vectors.backbone[index];
@@ -399,8 +354,8 @@ impl WordHits for InPlaceTable {
 /// `query_bias`.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:623-658
-fn add_pssm_neighboring_words<R: PssmRows, S: WordHits>(
-    sink: &mut S,
+fn add_pssm_neighboring_words<R: PssmRows>(
+    sink: &mut InPlaceTable,
     rows: &R,
     wordsize: usize,
     charsize: usize,
@@ -447,8 +402,8 @@ fn add_pssm_neighboring_words<R: PssmRows, S: WordHits>(
 /// `s_AddPSSMWordHits` of the word at `offset` of `rows`, stored at `offset + query_bias`.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:681-693
-fn add_pssm_word_hits<R: PssmRows, S: WordHits>(
-    sink: &mut S,
+fn add_pssm_word_hits<R: PssmRows>(
+    sink: &mut InPlaceTable,
     rows: &R,
     (offset, query_bias): (usize, i32),
     wordsize: usize,
@@ -479,8 +434,8 @@ fn add_pssm_word_hits<R: PssmRows, S: WordHits>(
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:695-748
 /// `info->matrix` is the PSSM from the word's first position (`matrix` advanced by `from`, then to
 /// the offset), so `matrix[current_pos]` is the row of query position `offset + current_pos`.
-fn add_pssm_word_hits_core<R: PssmRows, S: WordHits>(
-    sink: &mut S,
+fn add_pssm_word_hits_core<R: PssmRows>(
+    sink: &mut InPlaceTable,
     info: &mut PssmNeighbors<'_, R>,
     score: i64,
     current_pos: usize,
@@ -511,11 +466,11 @@ fn add_pssm_word_hits_core<R: PssmRows, S: WordHits>(
     }
 }
 
-/// `BlastLookupAddWordHit`: the offset added at the word's index ([`WordHits`]).
+/// `BlastLookupAddWordHit`: the offset added at the word's index (`InPlaceTable::add_word_hit`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_lookup.c:33-77
-fn blast_lookup_add_word_hit<S: WordHits>(
-    sink: &mut S,
+fn blast_lookup_add_word_hit(
+    sink: &mut InPlaceTable,
     wordsize: usize,
     charsize: usize,
     seq: &[u8],
@@ -526,53 +481,6 @@ fn blast_lookup_add_word_hit<S: WordHits>(
         index = (index << charsize) | residue as usize;
     }
     sink.add_word_hit(index, query_offset);
-}
-
-/// `BlastAaLookupFinalize` with the large backbone (`Int4` cells) of a thin backbone: the
-/// presence vector, the cells with up to `AA_HITS_PER_CELL` hits in place, the others in the
-/// overflow array in index order.
-///
-/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:282-366
-fn finalize(
-    thin: ThinBackbone,
-    query_length: usize,
-    threshold: i32,
-) -> BlastAaLookupTable<BackboneCell> {
-    let word_length = thin.word_length;
-    let backbone_size = thin.chains.len();
-    let mut overflow_cells_needed = 0usize;
-    let mut longest_chain = 0usize;
-    for chain in &thin.chains {
-        if chain.len() > AA_HITS_PER_CELL {
-            overflow_cells_needed += chain.len();
-        }
-        longest_chain = longest_chain.max(chain.len());
-    }
-    let mut backbone = new_backbone(backbone_size);
-    let mut pv = new_pv(backbone_size);
-    let mut overflow = vec![0i32; overflow_cells_needed];
-    let mut overflow_cursor = 0usize;
-    for (i, chain) in thin.chains.into_iter().enumerate() {
-        if chain.is_empty() {
-            continue;
-        }
-        pv[i >> PV_ARRAY_BTS] |= 1u32 << (i & PV_ARRAY_MASK);
-        backbone[i].num_used = chain.len() as i32;
-        if chain.len() <= AA_HITS_PER_CELL {
-            backbone[i].entries[..chain.len()].copy_from_slice(&chain);
-        } else {
-            backbone[i].set_cursor(overflow_cursor);
-            overflow[overflow_cursor..overflow_cursor + chain.len()].copy_from_slice(&chain);
-            overflow_cursor += chain.len();
-        }
-    }
-    table_of(
-        (backbone, overflow, pv),
-        query_length,
-        word_length,
-        longest_chain,
-        threshold,
-    )
 }
 
 /// The table of words of `word_length` letters of one context (offset 0 of a query of

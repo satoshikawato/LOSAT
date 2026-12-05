@@ -15,10 +15,10 @@
 //! (`OffsetFile::add`): it keeps the offsets and writes them at the close, or where the run ends
 //! the ones NCBI's stream has written (`OffsetFile`'s `Drop`), so a run that ends leaves NCBI's
 //! bytes without NCBI's two seeks and its write of an offset for each profile. The table of words
-//! is the thin backbone of every profile of the volume, finalized and repacked at the close
-//! (`x_RPS_DbClose`).
+//! holds every profile of the volume (built in place, `InPlaceTable`: NCBI's table), finalized
+//! and repacked at the close (`x_RPS_DbClose`).
 
-use crate::algorithm::pssm_search::lookup::ThinBackbone;
+use crate::algorithm::pssm_search::lookup::InPlaceTable;
 use crate::algorithm::pssm_search::rows::QueryPssm;
 use crate::core::blast_util::BLASTAA_SIZE;
 use crate::seqdb::rps::{RPS_BACKBONE_SIZE, RPS_HITS_PER_CELL, RPS_MAGIC_NUM_28, RPS_WORDSIZE};
@@ -96,7 +96,7 @@ pub(super) struct RpsVolume {
     /// `curr_seq_offset`: the rows of the profiles added, one more for each.
     curr_seq_offset: i32,
     /// The table of words (`lookup`), made by the first profile.
-    lookup: Option<ThinBackbone>,
+    lookup: Option<InPlaceTable>,
     /// The threshold of the profile being added (`lookup->threshold`, `word_threshold`).
     threshold: i64,
     pub(super) params: VolumeParams,
@@ -290,7 +290,7 @@ impl RpsVolume {
             option = threshold;
         }
         self.threshold = word_threshold(option)?;
-        self.lookup = Some(ThinBackbone::new(RPS_WORDSIZE));
+        self.lookup = Some(InPlaceTable::new(RPS_WORDSIZE));
         let lines = [
             self.params.matrix.clone(),
             self.params.gap_open.to_string().into_bytes(),
@@ -501,7 +501,7 @@ fn write_int4s(stream: &mut OfStream, values: impl Iterator<Item = i32>) {
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:1087-1092
 // NCBI converts the scaled threshold to `Int4` (truncation toward zero), which C leaves
 // undefined outside `Int4` (x86: `INT_MIN`, every word a hit; cases V25, S_cwstbig). LOSAT keeps
-// the truncated value in 64 bits and compares the words' scores with it (`ThinBackbone::
+// the truncated value in 64 bits and compares the words' scores with it (`InPlaceTable::
 // add_pssm_words`): the same threshold inside `Int4`, the mathematical one outside (beyond the
 // 64 bits, where no word's score reaches or every one does, the saturated value). A NaN has no
 // value to compare with and is refused.

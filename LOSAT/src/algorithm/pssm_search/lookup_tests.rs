@@ -110,16 +110,86 @@ fn table_bytes(table: &BlastAaLookupTable<BackboneCell>) -> TableBytes {
     )
 }
 
-/// The table of NCBI's build order: the thin backbone's chains, then `BlastAaLookupFinalize`
-/// (`ThinBackbone::finalize`, makeprofiledb's build).
+/// The table of NCBI's build of the PSSMs `profiles` (each with the bias of its offsets and its
+/// threshold), by brute force and in NCBI's order: for each PSSM in turn and each of its offsets,
+/// every word of `word_length` letters in the order of `s_AddPSSMWordHitsCore`'s recursion (its
+/// letters ascending from the first) whose score reaches the threshold (the recursion keeps
+/// exactly those) is appended to its word's chain (`BlastLookupAddWordHit`'s thin backbone); then
+/// `BlastAaLookupFinalize` copies the chains to the cells, up to `AA_HITS_PER_CELL` in a cell and
+/// longer ones to the overflow array in index order.
+fn ncbi_table(
+    profiles: &[(&QueryPssm, i32, i64)],
+    word_length: usize,
+    query_length: usize,
+    threshold: i32,
+) -> BlastAaLookupTable<BackboneCell> {
+    fn words(
+        rows: &QueryPssm,
+        offset: usize,
+        (pos, index, score): (usize, usize, i64),
+        word_length: usize,
+        found: &mut dyn FnMut(usize, i64),
+    ) {
+        if pos == word_length {
+            return found(index, score);
+        }
+        for (letter, &cell) in rows.row(offset + pos).iter().enumerate() {
+            let next = (
+                pos + 1,
+                (index << CHARSIZE) | letter,
+                score + i64::from(cell),
+            );
+            words(rows, offset, next, word_length, found);
+        }
+    }
+    let size = backbone_size(word_length);
+    let mut chains: Vec<Vec<i32>> = vec![Vec::new(); size];
+    for &(rows, bias, threshold) in profiles {
+        for offset in 0..(rows.len() + 1).saturating_sub(word_length) {
+            words(rows, offset, (0, 0, 0), word_length, &mut |index, score| {
+                if score >= threshold {
+                    chains[index].push(offset as i32 + bias);
+                }
+            });
+        }
+    }
+    let (mut backbone, mut pv, mut overflow) = (new_backbone(size), new_pv(size), Vec::new());
+    let mut longest_chain = 0;
+    for (index, chain) in chains.iter().enumerate() {
+        if chain.is_empty() {
+            continue;
+        }
+        pv[index >> PV_ARRAY_BTS] |= 1 << (index & PV_ARRAY_MASK);
+        backbone[index].num_used = chain.len() as i32;
+        longest_chain = longest_chain.max(chain.len());
+        if chain.len() <= AA_HITS_PER_CELL {
+            backbone[index].entries[..chain.len()].copy_from_slice(chain);
+        } else {
+            backbone[index].set_cursor(overflow.len());
+            overflow.extend_from_slice(chain);
+        }
+    }
+    table_of(
+        (backbone, overflow, pv),
+        query_length,
+        word_length,
+        longest_chain,
+        threshold,
+    )
+}
+
+/// [`ncbi_table`] of one query's PSSM `rows` indexed whole (offset 0).
 fn thin_table(
     rows: &QueryPssm,
     word_length: usize,
     threshold: i32,
 ) -> BlastAaLookupTable<BackboneCell> {
-    let mut thin = ThinBackbone::new(word_length);
-    thin.add_pssm_words(rows, 0, i64::from(threshold), &[(0, rows.len() as i64 - 1)]);
-    thin.finalize(rows.len(), threshold)
+    ncbi_table(
+        &[(rows, 0, i64::from(threshold))],
+        word_length,
+        rows.len(),
+        threshold,
+    )
 }
 
 /// A PSSM of `len` rows of BLOSUM62's columns of a fixed pseudo-random letter sequence (one of
@@ -147,9 +217,9 @@ fn blosum_pssm(len: usize, seed: u64) -> QueryPssm {
     )
 }
 
-// The table built in place (a search's, `build_pssm_lookup_in`) is the thin backbone's table
-// (NCBI's build order): the same cells, presence bits, overflow array (index order, each chain
-// in insertion order) and values, for tables with inline cells, overflowing cells and no hit.
+// The table built in place (a search's, `build_pssm_lookup_in`) is the table of NCBI's build
+// (`ncbi_table`): the same cells, presence bits, overflow array (index order, each chain in
+// insertion order) and values, for tables with inline cells, overflowing cells and no hit.
 #[test]
 fn the_table_built_in_place_is_the_thin_backbones() {
     for (len, seed, threshold) in [(400, 1, 11), (250, 7, 9), (60, 3, 13), (5, 2, 30)] {
@@ -165,6 +235,30 @@ fn the_table_built_in_place_is_the_thin_backbones() {
     // Words of two letters, most of whose cells overflow at threshold 1.
     let rows = blosum_pssm(300, 5);
     assert!(table_bytes(&build_pssm_lookup(&rows, 2, 1)) == table_bytes(&thin_table(&rows, 2, 1)));
+}
+
+// makeprofiledb's table (`makeprofiledb::rps_files`): every profile of a volume added in turn,
+// each at its offset in the concatenated profiles and with its own threshold, into one table
+// built in place, finalized with threshold 0: NCBI's table of the same profiles.
+#[test]
+fn a_volumes_table_of_several_profiles_is_ncbis() {
+    let profiles = [
+        (blosum_pssm(300, 21), 9i64),
+        (blosum_pssm(2, 22), 0),
+        (blosum_pssm(150, 23), 11),
+        (blosum_pssm(220, 24), 7),
+    ];
+    let mut table = InPlaceTable::new(3);
+    let mut bias = 0i32;
+    let mut added = Vec::new();
+    for (rows, threshold) in &profiles {
+        table.add_pssm_words(rows, bias, *threshold, &[(0, rows.len() as i64 - 1)]);
+        added.push((rows, bias, *threshold));
+        bias += rows.len() as i32 + 1;
+    }
+    let table = table.finalize(bias as usize, 0);
+    assert!(!table.overflow.is_empty());
+    assert!(table_bytes(&table) == table_bytes(&ncbi_table(&added, 3, bias as usize, 0)));
 }
 
 // A table built on an earlier table's vectors (a later round's, `build_pssm_lookup_on`) keeps

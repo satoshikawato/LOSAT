@@ -736,11 +736,12 @@ fn internal_names_are_one_to_one_and_losats_words() {
 
 /// A kind of frozen file whose messages the guard reads.
 enum Freeze {
-    /// A standard error (`*.err`, `*.stderr`, a name with `stderr`), an exception's report
-    /// (`*.exception`) or a log (`*.log`, a file of `-logfile`): every line.
+    /// A standard error (`*.err`, `*.stderr`, a name with `stderr`, a file without an extension
+    /// whose first line is a post), an exception's report (`*.exception`) or a log (`*.log`, a
+    /// file of `-logfile`): every line.
     Stream,
-    /// A standard output (`*.stdout`) or a merged stream (`*.merged`): the lines of NCBI's
-    /// messages ([`message_line`]); the others are the report's.
+    /// A standard output (`*.stdout`, another file without an extension) or a merged stream
+    /// (`*.merged`): the lines of NCBI's messages ([`message_line`]); the others are the report's.
     Output,
     /// An archive or a report (`*.out`, `*.asn`, `*.xml`): its message strings
     /// ([`archive_messages`]).
@@ -771,8 +772,9 @@ fn message_freezes(dir: &Path, out: &mut Vec<(PathBuf, Freeze)>) {
             out.push((path, Freeze::Manifest));
         } else if !name.contains('.') {
             // A file without an extension (the bytes of NCBI's runs that a manifest names by
-            // their hash, `strategy/import/bytes/`): judged by its shape, a standard error where
-            // its first line is a post, else a standard output (review R-TAGD-1 L3).
+            // their hash, `strategy/import/bytes/`; the others are inputs, such as time zone
+            // files and archives, whose lines name no message): judged by its shape, a standard
+            // error where its first line is a post, else a standard output (review R-TAGD-1 L3).
             let frozen = std::fs::read(&path).unwrap();
             let first = frozen.split(|&b| b == b'\n').next().unwrap_or_default();
             let kind = if message_line(&losat_output_bytes(first)) {

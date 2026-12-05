@@ -656,7 +656,10 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
     #[inline(never)]
     fn typed_member(&mut self, parent: u16, at: &Frame<'_>) -> Result<()> {
         let ty = Self::member_type(parent, at);
-        match self.objects.read_value(ty, named::BLAST4_ARCHIVE, at.steps()) {
+        match self
+            .objects
+            .read_value(ty, named::BLAST4_ARCHIVE, at.steps())
+        {
             Ok(()) => Ok(()),
             Err(error) => Err(self.typed_failure(error)),
         }
@@ -1504,33 +1507,35 @@ impl<R: Read, P: PostSink> ArchiveStream<R, P> {
         let annot_data_idx = member::seq_annot::DATA.index();
         let ftable_idx = member::seq_annot::data::FTABLE.index();
         let mut found = AnnotTitle::None;
-        let read = self.objects.read_typed_member(named::BLAST4_ARCHIVE, at.steps(), |r| {
-            r.list(annot_list_ty, |r, elem| {
-                let Some(annot_ty) = elem else {
-                    if matches!(found, AnnotTitle::None) {
-                        found = AnnotTitle::NullElement("a NULL Seq-annot in Bioseq.annot");
-                    }
-                    return Ok(());
-                };
-                if !matches!(found, AnnotTitle::None) {
-                    r.value(annot_ty)?;
-                    return Ok(());
-                }
-                r.class(annot_ty, |r, idx, mty| {
-                    if idx != annot_data_idx {
-                        r.value(mty)?;
+        let read = self
+            .objects
+            .read_typed_member(named::BLAST4_ARCHIVE, at.steps(), |r| {
+                r.list(annot_list_ty, |r, elem| {
+                    let Some(annot_ty) = elem else {
+                        if matches!(found, AnnotTitle::None) {
+                            found = AnnotTitle::NullElement("a NULL Seq-annot in Bioseq.annot");
+                        }
+                        return Ok(());
+                    };
+                    if !matches!(found, AnnotTitle::None) {
+                        r.value(annot_ty)?;
                         return Ok(());
                     }
-                    r.choice(mty, |r, vidx, vty| {
-                        if vidx != ftable_idx {
-                            r.value(vty)?;
+                    r.class(annot_ty, |r, idx, mty| {
+                        if idx != annot_data_idx {
+                            r.value(mty)?;
                             return Ok(());
                         }
-                        read_ftable_title(r, vty, is_na, &mut found)
+                        r.choice(mty, |r, vidx, vty| {
+                            if vidx != ftable_idx {
+                                r.value(vty)?;
+                                return Ok(());
+                            }
+                            read_ftable_title(r, vty, is_na, &mut found)
+                        })
                     })
                 })
-            })
-        });
+            });
         match read {
             Ok(()) => Ok(found),
             Err(error) => Err(self.typed_failure(error)),

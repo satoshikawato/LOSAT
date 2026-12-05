@@ -1167,3 +1167,70 @@ fn first_level_pointers_type_prefixes_and_nulls() {
         posts[0]
     );
 }
+
+// NCBI reference (598d8ae6): c++/src/serial/objistr.cpp:1133-1221
+// NCBI reference (598d8ae6): c++/src/serial/classinfob.cpp:244-252
+// `:Type` of another type than the declared one: NCBI's `ReadPointer` reads the value as that
+// class when its process has built the class, posts what it posts in it and stops at
+// "incompatible member type", and stops at "class not found" otherwise; rpsbproc 0.5.1 ends the
+// input at either (exit status 0). LOSAT gives the posts where the class is surely built (a
+// class that a pointer read before was given, the class of a value open around it), ends at a
+// class that the archive does not reach, and refuses a value that posts where the class may not
+// be built.
+#[test]
+fn pointers_to_a_value_of_another_type() {
+    let text = String::from_utf8(ONE.to_vec()).unwrap();
+    let descr = |value: &str| {
+        let anchor = "            descr {\n              user {";
+        let with = format!("            descr {{\n              {value},\n              user {{");
+        text.replacen(anchor, &with, 1)
+    };
+    let query = "seq-set.E.seq";
+    let posted = |input: String, trace: &str| {
+        let (archives, posts) = read_with_posts(input.as_bytes());
+        assert!(archives.is_empty(), "{trace}: {archives:?}");
+        assert_eq!(posts.len(), 1, "{trace}: {posts:?}");
+        let head = format!(
+            "Error: (803.7) Blast4-archive.request.body.queue-search.queries.bioseq-set.{query}.{trace}\n"
+        );
+        assert!(posts[0].starts_with(&head), "{trace}: {:?}", posts[0]);
+    };
+    let silent = |input: String| {
+        let (archives, posts) = read_with_posts(input.as_bytes());
+        assert!(
+            archives.is_empty() && posts.is_empty(),
+            "{archives:?} {posts:?}"
+        );
+    };
+
+    // A `Seq-id` (the query's id was read before it) where a `Seqdesc` belongs.
+    posted(descr(":Seq-id local str \"a\x01b\""), "descr.E.local.str");
+    silent(descr(":Seq-id local str \"ab\""));
+    // The enclosing `Seq-descr`, and the `Bioseq-set` that holds the query.
+    posted(descr(":Seq-descr { title \"a\x01b\" }"), "descr.E.E.title");
+    posted(
+        descr(":Bioseq-set { release \"a\x01b\" }"),
+        "descr.E.release",
+    );
+    // A name that the archive's types do not reach.
+    silent(descr(":Nope local str \"a\x01b\""));
+    // A `Dbtag`, which no value read so far holds: refused when it posts.
+    let (archives, posts) = read_with_posts(descr(":Dbtag { db \"a\x01b\", tag id 1 }").as_bytes());
+    assert!(posts.is_empty(), "{posts:?}");
+    assert!(
+        matches!(&archives[..], [Err(error)] if error.kind == AsnTextErrorKind::Unsupported),
+        "{archives:?}"
+    );
+    silent(descr(":Dbtag { db \"ab\", tag id 1 }"));
+
+    // `PDB-seq-id.rel`, a `Date`.
+    let id = |rel: &str| {
+        text.replacen(
+            "            id {\n              local str \"Query_1\"\n            },",
+            &format!("            id {{\n              pdb {{ mol \"1ABC\", rel {rel} }}\n            }},"),
+            1,
+        )
+    };
+    posted(id(":Seq-id local str \"a\x01b\""), "id.E.pdb.rel.local.str");
+    silent(id(":Nope str \"2026\""));
+}

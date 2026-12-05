@@ -737,7 +737,9 @@ impl Built {
 
     fn has(&self, ty: u16) -> bool {
         let ty = usize::from(ty);
-        self.0.get(ty / 64).is_some_and(|word| word & (1 << (ty % 64)) != 0)
+        self.0
+            .get(ty / 64)
+            .is_some_and(|word| word & (1 << (ty % 64)) != 0)
     }
 }
 
@@ -2101,10 +2103,7 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
 /// (`PssmWithParameters.pssm.query.seq.descr.E.comment`), by the one writer of NCBI's object
 /// stack path. Below the object of a hand grammar (`outer`, `ObjectStream::read_value`), its root
 /// and steps come first, and every frame adds its step.
-fn stack_trace(
-    frames: &[Frame],
-    outer: &Option<(u16, Vec<StackStep<'static>>)>,
-) -> String {
+fn stack_trace(frames: &[Frame], outer: &Option<(u16, Vec<StackStep<'static>>)>) -> String {
     let step = |frame: &Frame| match frame.kind {
         FrameKind::ClassMember | FrameKind::ChoiceVariant => {
             frame.member_name().map(StackStep::Member)

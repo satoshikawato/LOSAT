@@ -778,7 +778,7 @@ struct RefusedRow {
 }
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 93] = [
+const REFUSED_ROWS: [RefusedRow; 98] = [
     // A Seq-id of the archive's alignments that the database lacks (a subject's, or a row's
     // query): NCBI asks its servers, which fails here (`unshare -rn`) with posts; its exit status
     // is the row's.
@@ -1588,6 +1588,50 @@ const REFUSED_ROWS: [RefusedRow; 93] = [
         kind: "NotCovered",
         ncbi_status: 139,
         ncbi_err: "",
+        losat_err: "a query Bioseq whose best Seq-id is no query's first Seq-id",
+    },
+    // The same with a database (line RG-F3 item L2Q, review R-L2Q-2b M-B: in/l2q_p5.asn with query
+    // 2's accession AB000055): NCBI crashes (SIGSEGV) at -outfmt 5, ends at 13 and 14 with exit
+    // status 255 after a null-pointer exception (its -out files left empty) and at 15 and 16 with
+    // exit status 0 after a partial report and that exception; LOSAT refuses before its first byte.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "l2q_p5n_5",
+        kind: "NotCovered",
+        ncbi_status: 139,
+        ncbi_err: "",
+        losat_err: "a query Bioseq whose best Seq-id is no query's first Seq-id",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "l2q_p5n_13",
+        kind: "NotCovered",
+        ncbi_status: 255,
+        ncbi_err: "Attempt to access NULL pointer",
+        losat_err: "a query Bioseq whose best Seq-id is no query's first Seq-id",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "l2q_p5n_14",
+        kind: "NotCovered",
+        ncbi_status: 255,
+        ncbi_err: "Attempt to access NULL pointer",
+        losat_err: "a query Bioseq whose best Seq-id is no query's first Seq-id",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "l2q_p5n_15",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "Attempt to access NULL pointer",
+        losat_err: "a query Bioseq whose best Seq-id is no query's first Seq-id",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "l2q_p5n_16",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "Attempt to access NULL pointer",
         losat_err: "a query Bioseq whose best Seq-id is no query's first Seq-id",
     },
 ];

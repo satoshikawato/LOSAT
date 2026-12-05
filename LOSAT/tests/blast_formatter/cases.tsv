@@ -3046,6 +3046,65 @@ l2q_m2_15	-archive in/l2q_m2.asn -outfmt 15
 l2q_m2_16	-archive in/l2q_m2.asn -outfmt 16
 l2q_m2_17	-archive in/l2q_m2.asn -outfmt 17
 l2q_m2_18	-archive in/l2q_m2.asn -outfmt 18
+# Rows of item L2Q, fix round 2 (line RG-F3, agent L2Q-13b of ad-RG-F3-51, 2026-12-05; reviews R-L2Q-2a and R-L2Q-2b H-A, M-B, D50-2): NCBI BLAST+ 2.17.0 as for the rows above, each row run twice with identical bytes. in/l2q_lc1.asn and in/l2q_lc3.asn (query 1 local id 123 and query 2 local str "123", or the reverse; the Seq-align's query id local str "123" or local id 123), in/l2q_lc4.asn (both queries local id 123, the id local str "123"), in/l2q_gn1.asn (general XDB tags id 5 and str "5", the id str "5"), in/l2q_pt1.asn (patents US number "123" and app-number "123", the id app-number), in/l2q_pt2.asn and in/l2q_pt3.asn (query 1 number 123 and query 2 app-number 999, or both number 123; the id app-number 123): the Seq-align's query id finds the query Bioseq that holds it exactly (lc1, lc3, gn1, pt1: query 2), else the first that holds its other form (a local or general tag's id and str; lc4: query 1); a patent's number and app-number are no such forms (pt2, pt3: no query, "No hits found"). in/l2q_p5n.asn (in/l2q_p5.asn with query 2's accession AB000055: no query's first id matches the result's, the database in/vdb2/v2): NCBI BLAST+ 2.17.0 exits 139 (SIGSEGV) at -outfmt 5, 255 (Attempt to access NULL pointer, the -out file left empty) at 13 and 14, and 0 after a partial report and that exception at 15 and 16: the refused rows l2q_p5n_5, l2q_p5n_13 to l2q_p5n_16 (refused/, REFUSED_ROWS, kind NotCovered; PD-LOSAT-NCBI-DEFECTS 1.157, rule 3), NCBI's bytes their record in ncbi/; at 0 NCBI writes its report. in/l2q_sh1.asn, in/l2q_sh3.asn (BLASTN, -subject: query 1 is also subject 2 with a self-hit first, and a second Seq-align whose query id names the protein query 2; sh3 with a query letter alone in the protein row): -outfmt 1 to 4 end where NCBI's merge fails (exit 255) after the same bytes.
+l2q_lc1_0	-archive in/l2q_lc1.asn -outfmt 0
+l2q_lc1_5	-archive in/l2q_lc1.asn -outfmt 5
+l2q_lc1_6c	-archive in/l2q_lc1.asn -outfmt "6 qseqid qaccver qlen qseq sseqid"
+l2q_lc1_15	-archive in/l2q_lc1.asn -outfmt 15
+l2q_lc1_17	-archive in/l2q_lc1.asn -outfmt 17
+l2q_lc1_18	-archive in/l2q_lc1.asn -outfmt 18
+l2q_lc3_0	-archive in/l2q_lc3.asn -outfmt 0
+l2q_lc3_5	-archive in/l2q_lc3.asn -outfmt 5
+l2q_lc3_6c	-archive in/l2q_lc3.asn -outfmt "6 qseqid qaccver qlen qseq sseqid"
+l2q_lc3_15	-archive in/l2q_lc3.asn -outfmt 15
+l2q_lc3_17	-archive in/l2q_lc3.asn -outfmt 17
+l2q_lc3_18	-archive in/l2q_lc3.asn -outfmt 18
+l2q_gn1_0	-archive in/l2q_gn1.asn -outfmt 0
+l2q_gn1_5	-archive in/l2q_gn1.asn -outfmt 5
+l2q_gn1_6c	-archive in/l2q_gn1.asn -outfmt "6 qseqid qaccver qlen qseq sseqid"
+l2q_gn1_15	-archive in/l2q_gn1.asn -outfmt 15
+l2q_gn1_17	-archive in/l2q_gn1.asn -outfmt 17
+l2q_gn1_18	-archive in/l2q_gn1.asn -outfmt 18
+l2q_pt1_0	-archive in/l2q_pt1.asn -outfmt 0
+l2q_pt1_5	-archive in/l2q_pt1.asn -outfmt 5
+l2q_pt1_6c	-archive in/l2q_pt1.asn -outfmt "6 qseqid qaccver qlen qseq sseqid"
+l2q_pt1_15	-archive in/l2q_pt1.asn -outfmt 15
+l2q_pt1_17	-archive in/l2q_pt1.asn -outfmt 17
+l2q_pt1_18	-archive in/l2q_pt1.asn -outfmt 18
+l2q_lc4_0	-archive in/l2q_lc4.asn -outfmt 0
+l2q_lc4_5	-archive in/l2q_lc4.asn -outfmt 5
+l2q_lc4_6c	-archive in/l2q_lc4.asn -outfmt "6 qseqid qaccver qlen qseq sseqid"
+l2q_lc4_15	-archive in/l2q_lc4.asn -outfmt 15
+l2q_lc4_17	-archive in/l2q_lc4.asn -outfmt 17
+l2q_lc4_18	-archive in/l2q_lc4.asn -outfmt 18
+l2q_pt2_0	-archive in/l2q_pt2.asn -outfmt 0
+l2q_pt2_5	-archive in/l2q_pt2.asn -outfmt 5
+l2q_pt2_6c	-archive in/l2q_pt2.asn -outfmt "6 qseqid qaccver qlen qseq sseqid"
+l2q_pt2_15	-archive in/l2q_pt2.asn -outfmt 15
+l2q_pt2_17	-archive in/l2q_pt2.asn -outfmt 17
+l2q_pt2_18	-archive in/l2q_pt2.asn -outfmt 18
+l2q_pt3_0	-archive in/l2q_pt3.asn -outfmt 0
+l2q_pt3_5	-archive in/l2q_pt3.asn -outfmt 5
+l2q_pt3_6c	-archive in/l2q_pt3.asn -outfmt "6 qseqid qaccver qlen qseq sseqid"
+l2q_pt3_15	-archive in/l2q_pt3.asn -outfmt 15
+l2q_pt3_17	-archive in/l2q_pt3.asn -outfmt 17
+l2q_pt3_18	-archive in/l2q_pt3.asn -outfmt 18
+l2q_p5n_0	-archive in/l2q_p5n.asn -outfmt 0
+l2q_p5n_5	-archive in/l2q_p5n.asn -outfmt 5
+l2q_p5n_13	-archive in/l2q_p5n.asn -outfmt 13 -out @OUT@/o
+l2q_p5n_14	-archive in/l2q_p5n.asn -outfmt 14 -out @OUT@/o
+l2q_p5n_15	-archive in/l2q_p5n.asn -outfmt 15
+l2q_p5n_16	-archive in/l2q_p5n.asn -outfmt 16
+l2q_sh1_0	-archive in/l2q_sh1.asn -outfmt 0
+l2q_sh1_1	-archive in/l2q_sh1.asn -outfmt 1
+l2q_sh1_2	-archive in/l2q_sh1.asn -outfmt 2
+l2q_sh1_3	-archive in/l2q_sh1.asn -outfmt 3
+l2q_sh1_4	-archive in/l2q_sh1.asn -outfmt 4
+l2q_sh3_0	-archive in/l2q_sh3.asn -outfmt 0
+l2q_sh3_1	-archive in/l2q_sh3.asn -outfmt 1
+l2q_sh3_2	-archive in/l2q_sh3.asn -outfmt 2
+l2q_sh3_3	-archive in/l2q_sh3.asn -outfmt 3
+l2q_sh3_4	-archive in/l2q_sh3.asn -outfmt 4
 # Rows of item 6e, psiblast (line RG item F3 PR 6e, agent 6E14 of ad-RG-F3-40, review R-6e-1 H-1, 2026-12-04): NCBI BLAST+ 2.17.0, the official release build on the local machine, every row run twice byte-identical under unshare -rnu with BLAST_USAGE_REPORT=false, by remaining-gaps-20261112/F/f3/tmp/6e/e14/tools/ncbi14.py: in/r_ps_unr.asn (in/loc_ps1.asn with the location's Seq-id and the Seq-aligns' query ids set to the local id nowhere, as a psiblast -parse_deflines search of a FASTA query with a local id writes it; neither the database nor a subject holds it) at -outfmt 0 to 4, with -html and with -logfile (in a directory that exists: NCBI writes its posts to the log file and nothing to the standard error): NCBI writes the result set's heading `Results from round 1` before its post of the query that it does not resolve, exit status 255; in/r_batch_ps_unr.asn: in/loc_ps1.asn followed by in/r_ps_unr.asn (two archive objects).
 r_ps_unr_0	-archive in/r_ps_unr.asn -outfmt 0
 r_ps_unr_0h	-archive in/r_ps_unr.asn -html -outfmt 0

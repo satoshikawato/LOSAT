@@ -4226,14 +4226,15 @@ fn section_joins(
     }
 }
 
-/// Whether NCBI BLAST+ aborts on the query-anchored section (`view`) of query `q_idx` of a
-/// `-subject` search (`query_anchored::ncbi_aborts`), `rows` the rows of its hits in the final
+/// Whether NCBI BLAST+ aborts on the query-anchored section (`view`) of query `q_idx`
+/// (`query_anchored::ncbi_aborts`), `rows` the rows of its hits in the final
 /// order: the section of the report (`QuerySections::alignments`), whose group is sorted by
 /// `sort` (`PairwiseView::report_sort`), whose aligned subjects are the first `num_alignments`
 /// and whose HSPs `hsps_of` makes from it (the program's `section_hsps`). Asked before any format of the
 /// search's call is written, for a query whose own record is one of the subjects (`is_query`,
-/// `-parse_deflines`), so that the refusal comes before the first byte of the call's reports (in
-/// a block search, of the query's block). Only a `-subject` search has such a subject. The hits
+/// `-parse_deflines`: a `-subject` record, or a database sequence for which the scope of the query
+/// finds the query's own Bioseq, line RG item X7-3), so that the refusal comes before the first
+/// byte of the call's reports (in a block search, of the query's block). The hits
 /// join as the report's (`section_joins` of `parsed`, the subjects with parsed Seq-ids by subject
 /// index, which `hsps_of` passes on to the section's HSPs as the report does).
 #[allow(clippy::too_many_arguments)]

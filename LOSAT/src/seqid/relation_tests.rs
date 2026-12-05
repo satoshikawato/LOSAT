@@ -134,31 +134,85 @@ fn generated_ids_are_found_in_any_case_and_spelled_as_their_records() {
     assert!(both.spells(&reported("lcl|Query_1", None)));
 }
 
+/// The lookup of `ScopeBioseqs::queries_holding` in a data source of the Bioseqs `added` (one id
+/// each, added in order): the keys, and where they find several, the Bioseqs' handles.
+fn first_added(added: &[ParsedSeqId], text: &str) -> Option<Finds> {
+    let mut index = ScopeIndex::default();
+    for (item, each) in added.iter().enumerate() {
+        index.add(item, each);
+    }
+    match index.finds_first_added(&id(text)) {
+        Some(Finds::Several) => Some(
+            AddedHandles::new(added.iter().enumerate()).finds(&id(text), |item| [&added[item]]),
+        ),
+        found => found,
+    }
+}
+
 // Item L2Q of line RG-F3 (2026-12-05; NCBI BLAST+ 2.17.0 blast_formatter of edge archives
 // `l2q_sev` and `l2q_sevn`, rc 0, query 1 for every row and block): of the query Bioseqs added one
 // by one that hold an id themselves, the scope finds the first added (`x_FindBestTSE` keeps the
-// static TSE of the lowest blob order); a weak match of several stays several.
+// static TSE of the lowest blob order). Fix round 1 (review R-L2Q-1b M-1; probes `rw1` and `rw2`,
+// NCBI BLAST+ 2.17.0 rc 0 at `-outfmt` 0 and 6, two runs equal): an id that no Bioseq holds finds
+// of the versions it matches weakly the latest (`x_GetSeqMatch`, `IsBetter`), its first added.
 #[test]
 fn finds_first_added_takes_the_first_bioseq_of_an_own_id() {
+    let added = ["gb|AB000011.1|", "gb|AB000011.1|", "gb|AB000011.2|"].map(id);
     let mut index = ScopeIndex::default();
-    index.add(0, &id("gb|AB000011.1|"));
-    index.add(1, &id("gb|AB000011.1|"));
-    index.add(2, &id("gb|AB000011.2|"));
+    for (item, each) in added.iter().enumerate() {
+        index.add(item, each);
+    }
     assert_eq!(index.finds(&id("gb|AB000011.1|")), Some(Finds::Several));
-    assert_eq!(
-        index.finds_first_added(&id("gb|AB000011.1|")),
-        Some(Finds::One(0))
-    );
-    assert_eq!(
-        index.finds_first_added(&id("gb|AB000011.2|")),
-        Some(Finds::One(2))
-    );
-    // Without a version: no own key holds it, and its weak keys find every version.
+    assert_eq!(first_added(&added, "gb|AB000011.1|"), Some(Finds::One(0)));
+    assert_eq!(first_added(&added, "gb|AB000011.2|"), Some(Finds::One(2)));
+    // Without a version: no Bioseq holds it, and its weak keys find every version.
     assert_eq!(
         index.finds_first_added(&id("gb|AB000011|")),
         Some(Finds::Several)
     );
-    assert_eq!(index.finds_first_added(&id("gb|AB000012.1|")), None);
+    assert_eq!(first_added(&added, "gb|AB000011|"), Some(Finds::One(2)));
+    // `rw1`: two Bioseqs of one version, the first added.
+    assert_eq!(
+        first_added(&added[..2], "gb|AB000011|"),
+        Some(Finds::One(0))
+    );
+    assert_eq!(first_added(&added, "gb|AB000012.1|"), None);
+}
+
+// Fix round 1 of item L2Q of line RG-F3 (review R-L2Q-1b H-1; probes `rn1` and `re1`, NCBI BLAST+
+// 2.17.0 rc 0 at `-outfmt` 0 and 6, two runs equal): the own key of a text id with an accession
+// holds the ids of other handles too (a name or none, `gb|` or `emb|` of an accession that does
+// not pack), and the scope finds the Bioseq of the id's own handle, else the better weak handle.
+#[test]
+fn finds_first_added_takes_the_ids_own_handle_first() {
+    let named = ["gb|AB000011.1|NAMEQ", "gb|AB000011.1|"].map(id);
+    assert_eq!(first_added(&named, "gb|AB000011.1|"), Some(Finds::One(1)));
+    assert_eq!(
+        first_added(&named, "gb|AB000011.1|NAMEQ"),
+        Some(Finds::One(0))
+    );
+    // Neither holds its handle and both are of its version: NCBI's pick follows its set's order.
+    assert_eq!(
+        first_added(&named, "gb|AB000011.1|OTHER"),
+        Some(Finds::Several)
+    );
+    let unpacked = ["gb|ABCDE12345.1|", "emb|ABCDE12345.1|"].map(id);
+    assert_eq!(
+        first_added(&unpacked, "emb|ABCDE12345.1|"),
+        Some(Finds::One(1))
+    );
+    assert_eq!(
+        first_added(&unpacked, "gb|ABCDE12345.1|"),
+        Some(Finds::One(0))
+    );
+    // One Bioseq of the key and no other weakly: that one, whatever its handle.
+    assert_eq!(
+        first_added(&named[1..], "gb|AB000011.1|OTHER"),
+        Some(Finds::One(0))
+    );
+    // A version is better than none.
+    let versions = ["gb|AB000011|NAMEQ", "gb|AB000011.1|"].map(id);
+    assert_eq!(first_added(&versions, "gb|AB000011|"), Some(Finds::One(1)));
 }
 
 #[test]

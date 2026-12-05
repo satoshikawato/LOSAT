@@ -20,6 +20,7 @@
 //! outfmt 7 names each query's subject (`Bl2seqSubjects`).
 
 use std::borrow::Borrow;
+use std::cell::OnceCell;
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -65,6 +66,7 @@ use crate::seqdb::lookup::SeqidLookup;
 use crate::seqdb::{NucleotideAmbiguity, RebuildDna, SeqDb, SeqType};
 use crate::seqid::defline_set::{compare, compare_ordered, tabular_id, Sic, TabularId};
 use crate::seqid::id_scope::{scope_finds, Finds, ScopeIndex};
+use crate::seqid::relation::AddedHandles;
 use crate::seqid::mask_handle::{
     mask_handle_key, mask_handle_key_into, mask_handle_order, mask_handle_packed,
     packed_genbank_family, PackedGenbankFamily,
@@ -911,6 +913,9 @@ pub(super) struct ScopeBioseqs<'b, 'r> {
     query_of: FxHashMap<ScopeSequence, usize>,
     pub(super) subjects: &'b [Bioseq<'r>],
     pub(super) subject_ids: ScopeIndex,
+    /// The handles of the query Bioseqs' text ids, made by the first lookup whose keys find
+    /// several of them (`queries_holding`).
+    added_handles: OnceCell<AddedHandles>,
 }
 
 impl<'r> ScopeBioseqs<'_, 'r> {
@@ -976,15 +981,42 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             query_of,
             subjects,
             subject_ids: scope_index(subjects.iter().copied()),
+            added_handles: OnceCell::new(),
         }
     }
 
+    // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1437-1468
     /// The query Bioseq or Bioseqs of the request (`query_ids`) that NCBI's scope finds for `id`
     /// (none for a query location that the database holds, which only the database's loader
-    /// gives, or that no place holds): of several that hold `id` itself, the first
-    /// (`ScopeIndex::finds_first_added`).
+    /// gives, or that no place holds), as `x_GetSeqMatch` finds it: the first added of those
+    /// that hold `id`'s own handle, else of the handles that `id` matches weakly the better one's
+    /// first added (`ScopeIndex::finds_first_added`, and where its keys find several text ids,
+    /// `AddedHandles::finds`); several where two handles are alike.
     pub(super) fn queries_holding(&self, id: &ParsedSeqId) -> Option<Finds> {
-        self.query_ids.finds_first_added(id)
+        match self.query_ids.finds_first_added(id) {
+            Some(Finds::Several) if id.textseq().is_some() => Some(
+                self.added_handles
+                    .get_or_init(|| AddedHandles::new(self.query_bioseq_ids()))
+                    .finds(id, |at| {
+                        self.queries[at]
+                            .bioseq()
+                            .into_iter()
+                            .flat_map(Bioseq::ids)
+                    }),
+            ),
+            found => found,
+        }
+    }
+
+    /// The ids of the query Bioseqs of the request, each with its query, in the order of the
+    /// queries: the ids that `query_ids` holds, and those of a query Bioseq or location equal to
+    /// an earlier one's (`add_query_bioseq`, `new`), whose handles the earlier one holds first.
+    fn query_bioseq_ids(&self) -> impl Iterator<Item = (usize, &'r ParsedSeqId)> + '_ {
+        self.queries
+            .iter()
+            .enumerate()
+            .filter_map(|(at, query)| Some((at, query.bioseq()?)))
+            .flat_map(|(at, bioseq)| bioseq.ids().map(move |id| (at, id)))
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433, 497-498
@@ -1111,7 +1143,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// Whether NCBI's scope of an object without a database gets no Bioseq for the Seq-align
     /// subject id `id`: no query and no `-subject` Bioseq of the request holds it.
     pub(super) fn holds_none(&self, id: &ParsedSeqId) -> bool {
-        self.queries_holding(id).is_none() && self.subjects_holding(id).is_none()
+        self.query_ids.finds_first_added(id).is_none() && self.subjects_holding(id).is_none()
     }
 }
 

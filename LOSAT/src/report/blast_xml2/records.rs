@@ -82,7 +82,8 @@ pub struct Xml2Run {
     /// result or the epilog makes the held report (deltablast's: the last query of each batch,
     /// `queries_dropped`). Its `Search` then names the query by its
     /// Seq-loc's id (`AsFastaString`) without a title, and each `Hsp` is the catch's: its Seq-align
-    /// scores without coordinates or rows (`blast_xml::writer::write_caught_hsp`). A `-subject`
+    /// scores without coordinates or rows (`blast_xml::writer::write_caught_hsp`), unless the
+    /// database holds that id (`XmlQuery::found`). A `-subject`
     /// search never resets its scope, and psiblast's PSSM query (`-in_pssm`, `-in_msa`) is not
     /// reset either (`query_dropped`).
     pub query_dropped: bool,

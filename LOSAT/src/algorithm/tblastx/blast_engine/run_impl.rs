@@ -3711,7 +3711,13 @@ fn check_found_queries(
         .map(|format| report::output_format(format.outfmt))
         .collect();
     let writers = found_writers(&formats);
-    // The batch's searched queries (`start..end`), the scope's span.
+    // The searched queries up to the batch's (`..end`) in the scope's span of the batch
+    // (`QueryScopes::span_of`): the batch's, or from the run's first where the scope holds the
+    // whole run (outfmt 5 against a database): a later batch then finds an earlier batch's
+    // query, as NCBI's scope keeps the queries of the batches before, and not a later batch's
+    // (refused, `Found::Later`; `FoundShown` reads a span's holders as far as `record` gives
+    // them).
+    let span = scopes.map(|scopes| scopes.span_of(start));
     let record = |query: usize| {
         Some(crate::report::query_bioseq::QueryRecordRef::of(
             query_records.get(query).filter(|_| query < end)?,
@@ -3752,9 +3758,10 @@ fn check_found_queries(
     };
     let run = crate::report::query_bioseq::SeenRun {
         shows: writers.shows_shown() && !ranged,
-        known: start..match scopes {
-            Some(scopes) if scopes.span_of(start).end != usize::MAX => end,
-            _ => usize::MAX,
+        known: match span {
+            Some(span) if span.end != usize::MAX => start..end,
+            Some(span) => span.start..usize::MAX,
+            None => start..usize::MAX,
         },
         record: &record,
         protein: false,

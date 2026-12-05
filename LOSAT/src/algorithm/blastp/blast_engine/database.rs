@@ -2159,12 +2159,14 @@ pub(super) enum ListedShown {
 
 impl ListedTitles<'_> {
     /// With `-parse_deflines`, the check of line RG item X7 (`report::query_bioseq::check` with
-    /// `run`) of each subject with parsed Seq-ids of the final hit lists `hit_lists`, with the
-    /// scope of the query whose list reaches it (`scopes`): the reports of each query batch ask for
-    /// the batch's own, also of a subject that a list of another batch reached first.
+    /// `run`) of each subject with parsed Seq-ids of the final hit lists `hit_lists` of the call's
+    /// queries `searched`, with the scope of the query whose list reaches it (`scopes`): the
+    /// reports of each query batch ask for the batch's own, also of a subject that a list of
+    /// another batch reached first.
     pub(super) fn refuse_ids_of_queries(
         &mut self,
         hit_lists: &[Option<BlastpHitList>],
+        searched: std::ops::Range<usize>,
         scopes: crate::blastinput::query_batch::QueryScopesFrom<'_>,
         run: &crate::report::query_bioseq::SeenRun<'_, '_>,
     ) -> Result<()> {
@@ -2172,8 +2174,8 @@ impl ListedTitles<'_> {
             return Ok(());
         }
         self.seen_first = scopes.first();
-        for (query, hit_list) in hit_lists.iter().enumerate() {
-            let Some(hit_list) = hit_list else {
+        for query in searched {
+            let Some(Some(hit_list)) = hit_lists.get(query) else {
                 continue;
             };
             let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
@@ -2193,6 +2195,47 @@ impl ListedTitles<'_> {
                         },
                         &crate::blastinput::query_batch::BatchQueries::Shown(scopes.run()),
                         run,
+                        self.program,
+                    )?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:411-416
+    /// LOSAT's refusals of the subjects with parsed Seq-ids of the final hit lists `hit_lists` of
+    /// the call's queries, whose XML2 and JSON reports NCBI makes after it dropped the queries from
+    /// its scope (`report_write::xml2_query_dropped`): what the report of the call's query `q`
+    /// shows for each (`report(q)`, `report::query_bioseq::DroppedReport::hit`) where the report
+    /// cannot show it (`DroppedHit::refuse`). The report's domain database
+    /// (`DroppedReport::domain`) is asked only for the subjects that the scope of `q` found as a
+    /// query when the call loaded them (`queries_finding`, `DroppedReport::narrowed`): the
+    /// others' Bioseqs the owner of the domain loader's answers (`domain_shown`, which asks the
+    /// domain database before `-db` as NCBI's scope does after the drop too) has decided for
+    /// every report of the call.
+    pub(super) fn refuse_dropped_hits<'r>(
+        &self,
+        hit_lists: &[Option<BlastpHitList>],
+        report: impl Fn(usize) -> crate::report::query_bioseq::DroppedReport<'r>,
+    ) -> Result<()> {
+        if self.parsed.is_empty() {
+            return Ok(());
+        }
+        for (query, hit_list) in hit_lists.iter().enumerate() {
+            let Some(hit_list) = hit_list else {
+                continue;
+            };
+            let report = report(query);
+            let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
+            for hsp_list in &hit_list.hsplist_array[..count] {
+                let rank = hsp_list.oid as usize;
+                if let Some(Some(subject)) = self.parsed.get(rank) {
+                    let report =
+                        report.narrowed(|| self.queries_finding(|| std::iter::once(query), rank));
+                    report.hit(subject).refuse(
+                        subject,
+                        || self.oids.oid(self.listed.ordinals[rank]),
                         self.program,
                     )?;
                 }

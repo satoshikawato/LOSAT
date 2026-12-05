@@ -672,6 +672,58 @@ impl SeqidLookup<'_> {
         Ok(oids)
     }
 
+    // No NCBI counterpart: a question that LOSAT asks once for a run instead of looking up the
+    // generated id of each query record that it drops (line RG item X7-2c, round P4b,
+    // `report::query_bioseq::EarlierLookup`).
+    /// Whether a lookup of a generated local id `lcl|Query_N` (`seqid::relation::generated_number`,
+    /// in any letter case) may find a sequence (`seqid_to_oids`, `case_folded_oids`): a necessary
+    /// condition of a find, asked once for every such id. Version 5: whether a key of an LMDB
+    /// file's accession table (of the files that the lookups read, [`Self::in_indexed_files`])
+    /// starts with `query_` in any letter case (`LmdbEntry::has_key_in_any_case_starting_with`),
+    /// the keys looked up being the id's letters and the same in upper case. Version 4: whether
+    /// the search of a volume's string ISAM for a term that starts with `query_` or with the
+    /// FASTA label of that local id, `lcl|query_`, may find a line
+    /// (`StringIsam::may_find_term_starting_with`), the terms looked up being the id's letters in
+    /// lower case, then the FASTA label of their raw-text parse, a local id
+    /// (`StringIsam::string_to_oids`). Where it fails, the lookups fail first on the same files:
+    /// the same OID list built and LMDB tables or ISAMs opened.
+    pub fn may_find_generated_ids(&self) -> Result<bool, SeqDbError> {
+        let db = self.volumes.db;
+        db.build_oid_list()?;
+        let prefix = crate::seqid::relation::GENERATED_ID_PREFIX;
+        if db.is_version5() {
+            let mut kept = self.kept.borrow_mut();
+            for ((entry, env), kept) in self.envs.iter().zip(kept.iter_mut()) {
+                let Some(acc2oid) = self.acc2oid_of(kept, entry, env)? else {
+                    continue;
+                };
+                if entry.has_key_in_any_case_starting_with(env, &acc2oid, prefix)? {
+                    return Ok(true);
+                }
+            }
+            return Ok(false);
+        }
+        let mut labelled = Vec::new();
+        label::fasta(
+            &ParsedSeqId::Local(ObjectId::Str(prefix.to_vec())),
+            &mut labelled,
+        );
+        for at in 0..db.volumes.len() {
+            if db.volumes[at].ncbi_num_oids() == 0 {
+                continue;
+            }
+            let Some(isam) = self.volumes.string_isam(at)? else {
+                continue;
+            };
+            if isam.may_find_term_starting_with(prefix)?
+                || isam.may_find_term_starting_with(&labelled)?
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// The OIDs of the key `key` in every LMDB file (`LmdbEntry::oids_of`), in the files' order,
     /// the search's list's OIDs only.
     fn lmdb_oids(&self, key: &[u8]) -> Result<Vec<u32>, SeqDbError> {

@@ -430,12 +430,8 @@ fn xml2_subject_names(subject: &Subject) -> Arc<[String]> {
 /// `CAlignFormatUtil::GetSeqIdString` believing local ids: `WorstRank` best id as `GetBareId`.
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:623-666
 fn seq_id_string(bioseq: Bioseq<'_>) -> String {
-    let Some(best) = crate::seqid::rank::find_best(bioseq.ids(), crate::seqid::rank::text_score)
-    else {
-        return String::new();
-    };
     let mut out = Vec::new();
-    crate::seqid::label::bare(best, &mut out);
+    crate::seqid::label::seq_id_string(bioseq.ids(), &mut out);
     String::from_utf8_lossy(&out).into_owned()
 }
 
@@ -995,6 +991,7 @@ impl Document {
                 result,
                 masks: &q_masks,
                 joins_held: false,
+                found: false,
             };
 
             self.head.report_data()?;
@@ -1132,6 +1129,7 @@ impl Document {
                 result: ResultSet::Searched,
                 masks: &[],
                 joins_held: false,
+                found: false,
             };
             self.head.report_data()?;
             self.buf.clear();
@@ -1329,6 +1327,7 @@ fn flush_held_iters(
             result: iter.result,
             masks: &iter.masks,
             joins_held: idx > 0,
+            found: false,
         };
         let mut hit_posts = HitPosts::default();
         buf.clear();

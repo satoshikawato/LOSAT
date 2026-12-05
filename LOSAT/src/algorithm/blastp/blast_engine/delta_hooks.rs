@@ -418,6 +418,9 @@ impl DeltaRun {
         report.sort = args.sort;
         report.num_threads = args.num_threads;
         report.first_query_ordinal = args.first_query_ordinal;
+        // What the scope gives the queries it drops before the reports
+        // (`refuse_held_xml2_reports`), which the domain sections show as the run's reports do.
+        report.dropped_queries = Arc::clone(&args.dropped_queries);
         let database_name = database.map_or_else(Vec::new, |db| db.name().to_vec());
         let shown_db = database.map(|db| db.pairwise_database());
         let filter = crate::report::blast_xml::filter::filter_string(

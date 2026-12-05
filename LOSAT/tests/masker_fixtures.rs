@@ -778,7 +778,7 @@ struct RefusedRow {
 }
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 98] = [
+const REFUSED_ROWS: [RefusedRow; 112] = [
     // A Seq-id of the archive's alignments that the database lacks (a subject's, or a row's
     // query): NCBI asks its servers, which fails here (`unshare -rn`) with posts; its exit status
     // is the row's.
@@ -1633,6 +1633,124 @@ const REFUSED_ROWS: [RefusedRow; 98] = [
         ncbi_status: 0,
         ncbi_err: "Attempt to access NULL pointer",
         losat_err: "a query Bioseq whose best Seq-id is no query's first Seq-id",
+    },
+    // Line RG-F3 item L2Q, fix round 3 (review R-L2Q-3b H-1): a general tag below 0 that one query
+    // holds in its other form (in/l2q_gn5.asn, in/l2q_gn6.asn): NCBI does not link the two forms, so
+    // no query holds the Seq-align's query id and NCBI asks GenBank's loader; LOSAT refuses.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "l2q_gn5_0",
+        kind: "NotCovered",
+        ncbi_status: 255,
+        ncbi_err: "Failed SOCK_gethostbyname",
+        losat_err: "a query id that names none of the request's queries",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "l2q_gn5_5",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "Failed SOCK_gethostbyname",
+        losat_err: "a query id that names none of the request's queries",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "l2q_gn5_6c",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "Failed SOCK_gethostbyname",
+        losat_err: "a query id that names none of the request's queries",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "l2q_gn6_0",
+        kind: "NotCovered",
+        ncbi_status: 255,
+        ncbi_err: "Failed SOCK_gethostbyname",
+        losat_err: "a query id that names none of the request's queries",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "l2q_gn6_5",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "Failed SOCK_gethostbyname",
+        losat_err: "a query id that names none of the request's queries",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "l2q_gn6_6c",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "Failed SOCK_gethostbyname",
+        losat_err: "a query id that names none of the request's queries",
+    },
+    // Review R-L2Q-3a M-1: the self-hit abort layout of a section that also holds a Seq-align of the
+    // other molecule's query (in/l2q_t2c.asn, BLASTN) and the BLASTP layout alone (in/l2q_bt2a.asn):
+    // NCBI's merge aborts (exit 134); LOSAT refuses before its first byte.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "l2q_t2c_1",
+        kind: "NotCovered",
+        ncbi_status: 134,
+        ncbi_err: "double free or corruption",
+        losat_err: "a query Bioseq among its own subjects in the query-anchored output formats",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "l2q_t2c_2",
+        kind: "NotCovered",
+        ncbi_status: 134,
+        ncbi_err: "double free or corruption",
+        losat_err: "a query Bioseq among its own subjects in the query-anchored output formats",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "l2q_t2c_3",
+        kind: "NotCovered",
+        ncbi_status: 134,
+        ncbi_err: "double free or corruption",
+        losat_err: "a query Bioseq among its own subjects in the query-anchored output formats",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "l2q_t2c_4",
+        kind: "NotCovered",
+        ncbi_status: 134,
+        ncbi_err: "double free or corruption",
+        losat_err: "a query Bioseq among its own subjects in the query-anchored output formats",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "l2q_bt2a_1",
+        kind: "NotCovered",
+        ncbi_status: 134,
+        ncbi_err: "double free or corruption",
+        losat_err: "a query Bioseq among its own subjects in the query-anchored output formats",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "l2q_bt2a_2",
+        kind: "NotCovered",
+        ncbi_status: 134,
+        ncbi_err: "double free or corruption",
+        losat_err: "a query Bioseq among its own subjects in the query-anchored output formats",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "l2q_bt2a_3",
+        kind: "NotCovered",
+        ncbi_status: 134,
+        ncbi_err: "double free or corruption",
+        losat_err: "a query Bioseq among its own subjects in the query-anchored output formats",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "l2q_bt2a_4",
+        kind: "NotCovered",
+        ncbi_status: 134,
+        ncbi_err: "double free or corruption",
+        losat_err: "a query Bioseq among its own subjects in the query-anchored output formats",
     },
 ];
 

@@ -3105,6 +3105,58 @@ l2q_sh3_1	-archive in/l2q_sh3.asn -outfmt 1
 l2q_sh3_2	-archive in/l2q_sh3.asn -outfmt 2
 l2q_sh3_3	-archive in/l2q_sh3.asn -outfmt 3
 l2q_sh3_4	-archive in/l2q_sh3.asn -outfmt 4
+# Rows of item L2Q, fix round 3 (line RG-F3, agent L2Q-14 of ad-RG-F3-51, 2026-12-05; reviews R-L2Q-3a M-1 and R-L2Q-3b H-1): NCBI BLAST+ 2.17.0 as for the rows above, each row run twice with identical bytes. in/l2q_gn5.asn (query 1 general XDB id -5, query 2 XDB str "abc"; the Seq-align's query id XDB str "-5") and in/l2q_gn6.asn (the forms swapped): NCBI does not link a general tag below 0 to its other form, so no query holds the id and NCBI asks GenBank's loader (stderr: the failed host lookup); LOSAT refuses before its first byte (refused rows, REFUSED_ROWS, kind NotCovered). in/l2q_t1.asn, in/l2q_t2b.asn, in/l2q_t2c.asn and in/l2q_t2d.asn (BLASTN -subject archive of in/l2q_sh1.asn: query 1 also a subject with self-hits, and a Seq-align whose query id names the protein query 2 against query 1 as subject: with the self-hit alone, after the self-hit abort layout, before it, or on the longer HSP's range): NCBI writes its reports but for t2c at -outfmt 1 to 4, where it aborts (exit 134) and LOSAT refuses before its first byte. in/l2q_bt1.asn to in/l2q_bt2d.asn: the BLASTP analogue (in/l2q_bpn.asn with a copy of query 1 among the subjects; the Seq-align of the nucleotide query 2): NCBI writes its reports but for bt2a (the self-hit abort layout alone) at -outfmt 1 to 4, where it aborts (exit 134) and LOSAT refuses.
+l2q_gn5_0	-archive in/l2q_gn5.asn -outfmt 0
+l2q_gn5_5	-archive in/l2q_gn5.asn -outfmt 5
+l2q_gn5_6c	-archive in/l2q_gn5.asn -outfmt "6 qseqid qlen qseq sseqid nident"
+l2q_gn6_0	-archive in/l2q_gn6.asn -outfmt 0
+l2q_gn6_5	-archive in/l2q_gn6.asn -outfmt 5
+l2q_gn6_6c	-archive in/l2q_gn6.asn -outfmt "6 qseqid qlen qseq sseqid nident"
+l2q_t1_0	-archive in/l2q_t1.asn -outfmt 0
+l2q_t1_1	-archive in/l2q_t1.asn -outfmt 1
+l2q_t1_2	-archive in/l2q_t1.asn -outfmt 2
+l2q_t1_3	-archive in/l2q_t1.asn -outfmt 3
+l2q_t1_4	-archive in/l2q_t1.asn -outfmt 4
+l2q_t2b_0	-archive in/l2q_t2b.asn -outfmt 0
+l2q_t2b_1	-archive in/l2q_t2b.asn -outfmt 1
+l2q_t2b_2	-archive in/l2q_t2b.asn -outfmt 2
+l2q_t2b_3	-archive in/l2q_t2b.asn -outfmt 3
+l2q_t2b_4	-archive in/l2q_t2b.asn -outfmt 4
+l2q_t2c_0	-archive in/l2q_t2c.asn -outfmt 0
+l2q_t2c_1	-archive in/l2q_t2c.asn -outfmt 1
+l2q_t2c_2	-archive in/l2q_t2c.asn -outfmt 2
+l2q_t2c_3	-archive in/l2q_t2c.asn -outfmt 3
+l2q_t2c_4	-archive in/l2q_t2c.asn -outfmt 4
+l2q_t2d_0	-archive in/l2q_t2d.asn -outfmt 0
+l2q_t2d_1	-archive in/l2q_t2d.asn -outfmt 1
+l2q_t2d_2	-archive in/l2q_t2d.asn -outfmt 2
+l2q_t2d_3	-archive in/l2q_t2d.asn -outfmt 3
+l2q_t2d_4	-archive in/l2q_t2d.asn -outfmt 4
+l2q_bt1_0	-archive in/l2q_bt1.asn -outfmt 0
+l2q_bt1_1	-archive in/l2q_bt1.asn -outfmt 1
+l2q_bt1_2	-archive in/l2q_bt1.asn -outfmt 2
+l2q_bt1_3	-archive in/l2q_bt1.asn -outfmt 3
+l2q_bt1_4	-archive in/l2q_bt1.asn -outfmt 4
+l2q_bt2a_0	-archive in/l2q_bt2a.asn -outfmt 0
+l2q_bt2a_1	-archive in/l2q_bt2a.asn -outfmt 1
+l2q_bt2a_2	-archive in/l2q_bt2a.asn -outfmt 2
+l2q_bt2a_3	-archive in/l2q_bt2a.asn -outfmt 3
+l2q_bt2a_4	-archive in/l2q_bt2a.asn -outfmt 4
+l2q_bt2b_0	-archive in/l2q_bt2b.asn -outfmt 0
+l2q_bt2b_1	-archive in/l2q_bt2b.asn -outfmt 1
+l2q_bt2b_2	-archive in/l2q_bt2b.asn -outfmt 2
+l2q_bt2b_3	-archive in/l2q_bt2b.asn -outfmt 3
+l2q_bt2b_4	-archive in/l2q_bt2b.asn -outfmt 4
+l2q_bt2c_0	-archive in/l2q_bt2c.asn -outfmt 0
+l2q_bt2c_1	-archive in/l2q_bt2c.asn -outfmt 1
+l2q_bt2c_2	-archive in/l2q_bt2c.asn -outfmt 2
+l2q_bt2c_3	-archive in/l2q_bt2c.asn -outfmt 3
+l2q_bt2c_4	-archive in/l2q_bt2c.asn -outfmt 4
+l2q_bt2d_0	-archive in/l2q_bt2d.asn -outfmt 0
+l2q_bt2d_1	-archive in/l2q_bt2d.asn -outfmt 1
+l2q_bt2d_2	-archive in/l2q_bt2d.asn -outfmt 2
+l2q_bt2d_3	-archive in/l2q_bt2d.asn -outfmt 3
+l2q_bt2d_4	-archive in/l2q_bt2d.asn -outfmt 4
 # Rows of item 6e, psiblast (line RG item F3 PR 6e, agent 6E14 of ad-RG-F3-40, review R-6e-1 H-1, 2026-12-04): NCBI BLAST+ 2.17.0, the official release build on the local machine, every row run twice byte-identical under unshare -rnu with BLAST_USAGE_REPORT=false, by remaining-gaps-20261112/F/f3/tmp/6e/e14/tools/ncbi14.py: in/r_ps_unr.asn (in/loc_ps1.asn with the location's Seq-id and the Seq-aligns' query ids set to the local id nowhere, as a psiblast -parse_deflines search of a FASTA query with a local id writes it; neither the database nor a subject holds it) at -outfmt 0 to 4, with -html and with -logfile (in a directory that exists: NCBI writes its posts to the log file and nothing to the standard error): NCBI writes the result set's heading `Results from round 1` before its post of the query that it does not resolve, exit status 255; in/r_batch_ps_unr.asn: in/loc_ps1.asn followed by in/r_ps_unr.asn (two archive objects).
 r_ps_unr_0	-archive in/r_ps_unr.asn -outfmt 0
 r_ps_unr_0h	-archive in/r_ps_unr.asn -html -outfmt 0

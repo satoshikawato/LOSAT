@@ -1773,6 +1773,7 @@ impl FoundCheck<'_, '_> {
                 _ => usize::MAX,
             },
             record: &record,
+            skipped: &crate::report::query_bioseq::no_skipped,
             protein: true,
             writers: Some(&writers),
             taxdb: database.taxdb_found(),

@@ -10794,9 +10794,10 @@ fn resolve_seen_queries(
     query_records: &[FastaRecord],
     args: &ResolvedBlastpArgs,
     requested_formats: &[BlastpReport],
-    reports: &BlastpReports<'_>,
+    batch_scopes: report_prep::BatchScopes<'_>,
     can_show: bool,
 ) -> Result<()> {
+    let reports = batch_scopes.reports;
     let psi_reads = BlastpReport::psi_reads(args, reports.psi_round);
     // The formats as their writers read the subjects' Bioseqs (`BlastpReport::read_plans`:
     // PHI-BLAST's archive is its round's outfmt 0 report).
@@ -10839,11 +10840,15 @@ fn resolve_seen_queries(
     // whole record: `can_show` refuses only the own-id finds, as BLASTN's `ranged`
     // (review B1 of X7-3 PR-B, F1).
     let writers = BlastpReport::found_writers(args, requested_formats, reports.psi_round);
+    // The records that the `-query_loc` range skips in the scope of a span, whose titles the
+    // description lines write for a display id that finds them (line RG item X7-3 b-6b).
+    let skipped = |first: usize| batch_scopes.skipped_records(first.checked_sub(scopes.first()));
     let run = crate::report::query_bioseq::SeenRun {
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2039-2057
         shows: writers.shows_shown() && can_show,
         known,
         record: &record,
+        skipped: &skipped,
         protein: true,
         writers: Some(&writers),
         taxdb: false,
@@ -11928,28 +11933,25 @@ fn prefetch_call<'a>(
         reads.utf8(),
         (first_batch_hits, first_batch_searched),
     )?;
+    let batch_scopes = report_prep::BatchScopes {
+        args: &args,
+        reports,
+        ranges,
+        query_batches: &query_batches,
+        xml: crate::blastinput::query_batch::outfmts_have_xml(
+            outputs.formats.iter().map(|format| format.outfmt),
+        ),
+    };
     resolve_seen_queries(
         listed_titles.as_mut(),
         &hit_lists,
         query_records,
         &args,
         &requested_formats,
-        reports,
+        batch_scopes,
         ranges.query_input.range_length.is_none(),
     )?;
-    report_prep::note_generated_ids(
-        listed_titles.as_mut(),
-        &hit_lists,
-        report_prep::BatchScopes {
-            args: &args,
-            reports,
-            ranges,
-            query_batches: &query_batches,
-            xml: crate::blastinput::query_batch::outfmts_have_xml(
-                outputs.formats.iter().map(|format| format.outfmt),
-            ),
-        },
-    );
+    report_prep::note_generated_ids(listed_titles.as_mut(), &hit_lists, batch_scopes);
     let record_titles = report_prep::shown_record_titles(&listed_titles);
     // The letters and titles that the reports read (`shown_of`), borrowed from the listed
     // titles' `shown` alone: the holders' records go in their `parsed` after the checks

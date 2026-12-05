@@ -135,9 +135,10 @@ pub struct FoundShown {
 /// caller keeps LOSAT's refusal of it (`common::database::refuse_id_of_a_query`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NotNoted {
-    /// No searched query of the span holds the keys (a record that a `-query_loc` range skips,
-    /// which NCBI's scope holds too), or the one that holds them weakly, or by a name-only text
-    /// id, is not one that NCBI's exact rule surely takes (`relation::weak_match_holds`).
+    /// No query of the span holds the keys (its searched queries, and for a display id the
+    /// records that a `-query_loc` range skips, `SeenRun::skipped`), or several do, or the one
+    /// that holds them weakly, or by a name-only text id, is not one that NCBI's exact rule
+    /// surely takes (`relation::weak_match_holds`).
     NoHolder,
     /// LOSAT does not write the holder's tabular ids as NCBI (`FoundBioseq::of_query`).
     Refused,
@@ -287,7 +288,15 @@ impl FoundShown {
         record: impl Fn(usize) -> Option<QueryRecordRef<'r>>,
         protein: bool,
     ) -> Result<(), NotNoted> {
-        self.note_found(query, ordinal, reported, None, span, known, record, protein)
+        self.note_found(
+            query,
+            ordinal,
+            reported,
+            None,
+            (span, known),
+            (record, &no_skipped),
+            protein,
+        )
     }
 
     /// Notes a `-parse_deflines` find with the scope's own weakness (`expected_weak`: from
@@ -305,16 +314,21 @@ impl FoundShown {
             &crate::seqid::model::ParsedSeqId,
         ),
         expected_weak: Option<bool>,
-        span: std::ops::Range<usize>,
-        known: std::ops::Range<usize>,
-        record: impl Fn(usize) -> Option<QueryRecordRef<'r>>,
+        (span, known): (std::ops::Range<usize>, std::ops::Range<usize>),
+        (record, skipped): (
+            impl Fn(usize) -> Option<QueryRecordRef<'r>>,
+            &SkippedOf<'_, 'r>,
+        ),
         protein: bool,
     ) -> Result<(), NotNoted> {
-        let (holder, weak) =
-            self.span_holder(span, known, &record, |holders| holders.found(keys))?;
+        let first = span.start;
+        let (holder, weak) = self.span_holder(span, known, (&record, skipped), |holders| {
+            holders.found(keys)
+        })?;
         if expected_weak.is_some_and(|scope_weak| scope_weak != weak) {
             return Err(NotNoted::NoHolder);
         }
+        let record = |holder| holder_record(holder, first, &record, skipped);
         let made = self.holder_bioseq((holder, weak), reported, &record, protein)?;
         self.add_pair(query, ordinal, made);
         Ok(())
@@ -327,7 +341,9 @@ impl FoundShown {
     /// [`FoundShown::note_found`]'s): the description line (outfmt 0 to
     /// 4) looks its title up again by that id and writes that query's title, the line's id and
     /// the sequence's heading, `Length=` and rows staying the sequence's own (line RG item X7-3,
-    /// [`FoundShown::described_query`]). Not where the display id is the Seq-align id's
+    /// [`FoundShown::described_query`]). The query may be a record of the span's scope that a
+    /// `-query_loc` range skips (`skipped`, `SeenRun::skipped`): NCBI's scope holds it as a
+    /// searched one, and the line writes its title (item X7-3 b-6b, probe `b6b/pr`). Not where the display id is the Seq-align id's
     /// (`ParsedSubject::display_other_id`), where the scope finds the Seq-align id itself (the
     /// found query is then written whole, [`FoundShown::of`]), nor where it does not note a
     /// Seq-align id's find ([`NotNoted`]: several queries, a weak find that NCBI's exact rule
@@ -337,7 +353,10 @@ impl FoundShown {
         (query, ordinal): (usize, u32),
         (subject, keys): (&ParsedSubject, &crate::seqid::relation::ReportedKeys),
         (span, known): (std::ops::Range<usize>, std::ops::Range<usize>),
-        record: impl Fn(usize) -> Option<QueryRecordRef<'r>>,
+        (record, skipped): (
+            impl Fn(usize) -> Option<QueryRecordRef<'r>>,
+            &SkippedOf<'_, 'r>,
+        ),
         protein: bool,
     ) -> Result<(), NotNoted> {
         let Some(display) = subject.display_other_id() else {
@@ -346,8 +365,11 @@ impl FoundShown {
         if self.pairs.contains_key(&(query, ordinal)) {
             return Err(NotNoted::NoHolder);
         }
-        let holder =
-            self.span_holder(span, known, &record, |holders| holders.display_found(keys))?;
+        let first = span.start;
+        let holder = self.span_holder(span, known, (&record, skipped), |holders| {
+            holders.display_found(keys)
+        })?;
+        let record = |holder| holder_record(holder, first, &record, skipped);
         let made = self.holder_bioseq(holder, display, &record, protein)?;
         self.described.insert((query, ordinal), made);
         Ok(())
@@ -367,14 +389,18 @@ impl FoundShown {
         !self.described.is_empty()
     }
 
-    /// The searched query of `span` that NCBI's scope finds by `find` of the span's queries
-    /// (`holders_of`, made at the span's first find), and whether weakly: `Err` where `known` does
-    /// not hold the whole span or the scope finds no single query.
+    /// The query of `span` that NCBI's scope finds by `find` of the span's queries (`holders_of`,
+    /// made at the span's first find; a searched query by its number, a skipped record by
+    /// [`SKIPPED_HOLDER`] and its number), and whether weakly: `Err` where `known` does not hold
+    /// the whole span or the scope finds no single query.
     fn span_holder<'r>(
         &mut self,
         span: std::ops::Range<usize>,
         known: std::ops::Range<usize>,
-        record: &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
+        (record, skipped): (
+            &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
+            &SkippedOf<'_, 'r>,
+        ),
         find: impl FnOnce(&crate::seqid::relation::QueryIndex) -> Option<crate::seqid::relation::Found>,
     ) -> Result<(usize, bool), NotNoted> {
         if span.start < known.start || span.end > known.end {
@@ -383,7 +409,7 @@ impl FoundShown {
         let holders = self
             .holders
             .entry(span.start)
-            .or_insert_with(|| holders_of(span, record));
+            .or_insert_with(|| holders_of(span, record, skipped));
         // Several queries of the span (`Found::Several`): which Bioseq the scope gives is not
         // determined, LOSAT keeps its refusal (decision XT-X7-2g); a query found weakly is
         // written as one found by its own id where NCBI's exact rule of the pair takes it, else
@@ -394,8 +420,8 @@ impl FoundShown {
         }
     }
 
-    /// The Bioseq of the searched query `holder` that the scope finds for the reported id
-    /// `reported` (`weak`: weakly), made once per query: `Err` where a weak or name-only find is
+    /// The Bioseq of the query `holder` (`span_holder`'s number, `record(holder)` its record) that
+    /// the scope finds for the reported id `reported` (`weak`: weakly), made once per query: `Err` where a weak or name-only find is
     /// not one that NCBI's exact rule surely takes, or LOSAT refuses the query's tabular ids.
     fn holder_bioseq<'r>(
         &mut self,
@@ -436,12 +462,24 @@ impl FoundShown {
     }
 }
 
-/// The searched queries of `span` as NCBI's scope finds them, numbered by searched query,
-/// `record(h)` the run's searched query `h` (`None` past the run's last).
+/// The number of `FoundShown`'s holder of the first input record that a `-query_loc` range skips
+/// (`SeenRun::skipped`): a skipped record `n` (its number among the run's input records) is the
+/// holder `SKIPPED_HOLDER + n`, past every searched query's number and unique in the run, which
+/// `FoundShown::made` keys; its `relation::Held` (shifted left by one in a `u64`) fits.
+const SKIPPED_HOLDER: usize = usize::MAX / 4;
+
+/// The queries of `span` as NCBI's scope finds them: the searched ones numbered by searched
+/// query, `record(h)` the run's searched query `h` (`None` past the run's last), then the records
+/// of the span's scope that a `-query_loc` range skips (`skipped`, numbered from
+/// [`SKIPPED_HOLDER`]). NCBI's reader adds those to its scope as it adds the searched ones
+/// (`blast_fasta_input.cpp:395, 458-460`), and a description line's lookup by a display id finds
+/// them (line RG item X7-3 b-6b).
 fn holders_of<'r>(
     span: std::ops::Range<usize>,
     record: &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
+    skipped: &SkippedOf<'_, 'r>,
 ) -> crate::seqid::relation::QueryIndex {
+    let first = span.start;
     let mut holders = crate::seqid::relation::QueryIndex::default();
     for h in span {
         let Some(found) = record(h) else {
@@ -451,7 +489,28 @@ fn holders_of<'r>(
             holders.add(h, id);
         }
     }
+    for (n, found) in skipped(first) {
+        for id in found.believed.iter().flat_map(|believed| &believed.ids) {
+            holders.add(SKIPPED_HOLDER.saturating_add(n), id);
+        }
+    }
     holders
+}
+
+/// The record of the holder `holder` of the span whose first searched query is `first`
+/// (`holders_of`): a searched query's (`record`) or a skipped record's (`skipped`).
+fn holder_record<'r>(
+    holder: usize,
+    first: usize,
+    record: &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
+    skipped: &SkippedOf<'_, 'r>,
+) -> Option<QueryRecordRef<'r>> {
+    match holder.checked_sub(SKIPPED_HOLDER) {
+        None => record(holder),
+        Some(n) => skipped(first)
+            .into_iter()
+            .find_map(|(at, found)| (at == n).then_some(found)),
+    }
 }
 
 /// [`FoundShown`] as a call whose queries are the run's searched queries from `first` asks it
@@ -1441,6 +1500,13 @@ pub(crate) struct SeenRun<'s, 'r> {
     pub shows: bool,
     pub known: std::ops::Range<usize>,
     pub record: &'s dyn Fn(usize) -> Option<QueryRecordRef<'r>>,
+    /// By the first searched query of a span (`QueryScopes::span_of`), the input records of the
+    /// span's scope that a `-query_loc` range skips (`seq_range::cut_queries`), in their order,
+    /// each with its number among the run's input records: NCBI's scope holds them, and a
+    /// description line's lookup by a display id finds them (`FoundShown::note_described`; line
+    /// RG item X7-3 b-6b). [`no_skipped`] where the run skips none or its reports write no found
+    /// title.
+    pub skipped: &'s SkippedOf<'s, 'r>,
     pub protein: bool,
     pub writers: Option<&'s FoundWriters<'s>>,
     pub taxdb: bool,
@@ -1493,6 +1559,7 @@ impl SeenRun<'static, 'static> {
         shows: false,
         known: 0..0,
         record: &no_record,
+        skipped: &no_skipped,
         protein: false,
         writers: None,
         taxdb: false,
@@ -1505,6 +1572,16 @@ impl SeenRun<'static, 'static> {
 /// No query record (`SeenRun::REFUSED`).
 fn no_record(_: usize) -> Option<QueryRecordRef<'static>> {
     None
+}
+
+/// `SeenRun::skipped`: the input records that a `-query_loc` range skips in the scope of the span
+/// whose first searched query is the argument, each with its number among the run's input
+/// records.
+pub(crate) type SkippedOf<'s, 'r> = dyn Fn(usize) -> Vec<(usize, QueryRecordRef<'r>)> + 's;
+
+/// `SeenRun::skipped` of a run that skips no record, or whose reports write no found title.
+pub(crate) fn no_skipped<'r>(_: usize) -> Vec<(usize, QueryRecordRef<'r>)> {
+    Vec::new()
 }
 
 /// The one check of line RG item X7 (decision XT-X7-1b) of the reported database sequence
@@ -1629,7 +1706,7 @@ pub(crate) fn check(
                 (query, ordinal),
                 (subject, keys),
                 (scopes.span_of(query), run.known.clone()),
-                run.record,
+                (run.record, run.skipped),
                 run.protein,
             );
         }
@@ -1644,9 +1721,8 @@ pub(crate) fn check(
                 ordinal,
                 (keys, subject.alignment_id()),
                 Some(found.weak()),
-                scopes.span_of(query),
-                run.known.clone(),
-                run.record,
+                (scopes.span_of(query), run.known.clone()),
+                (run.record, run.skipped),
                 run.protein,
             )
             .is_ok()

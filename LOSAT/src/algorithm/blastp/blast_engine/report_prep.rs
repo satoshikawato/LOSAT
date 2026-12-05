@@ -224,6 +224,47 @@ impl<'a> BatchScopes<'a> {
         Some(crate::report::query_bioseq::QueryRecordRef::of(record))
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:144-155
+    /// The input records that the `-query_loc` range skips in NCBI's scope of the batch whose
+    /// searched queries hold `first` (the call's numbering, `None` before the call's first query;
+    /// psiblast's and deltablast's rounds: the round's batch whatever `first`, `batch_records`),
+    /// each with its number in the run's records, in their order: NCBI's reader
+    /// adds them to the batch's scope, and a description line's lookup by a display id finds them
+    /// (line RG item X7-3 b-6b, `query_bioseq::SeenRun::skipped`). The skip is
+    /// `seq_range::cut_queries`' own rule (`searched_letters`); none with `-in_pssm` or without a
+    /// range.
+    pub(super) fn skipped_records(
+        self,
+        first: Option<usize>,
+    ) -> Vec<(usize, crate::report::query_bioseq::QueryRecordRef<'a>)> {
+        let (Some(range), None) = (self.args.query_range.as_ref(), self.in_pssm()) else {
+            return Vec::new();
+        };
+        let (records, batch) = match self.reports.scope_records {
+            Some(scope) => (scope.records, scope.start..scope.end),
+            None => (
+                self.ranges.input_records,
+                first
+                    .and_then(|first| {
+                        self.query_batches
+                            .iter()
+                            .find(|batch| batch.searched.contains(&first))
+                    })
+                    .map_or(0..0, |batch| batch.input.clone()),
+            ),
+        };
+        records
+            .get(batch.clone())
+            .unwrap_or_default()
+            .iter()
+            .zip(batch)
+            .filter(|(record, _)| {
+                crate::blastinput::seq_range::searched_letters(range, record.seq().len()).is_none()
+            })
+            .map(|(record, n)| (n, crate::report::query_bioseq::QueryRecordRef::of(record)))
+            .collect()
+    }
+
     /// NCBI's scope of queries of the batch of the searched queries `span`, the one producer for
     /// the prefetch (`shared::PrefetchQueries`), the check of line RG item X7 (`to_end` as
     /// `scope_records`; review 1 of X7-1, S1) and its notes before the holders are decided
@@ -1777,6 +1818,7 @@ impl<'p, 'a, 'o> GeneratedIdCheck<'p, 'a, 'o> {
             shows: false,
             known: 0..0,
             record: &no_record,
+            skipped: &crate::report::query_bioseq::no_skipped,
             protein: true,
             writers: Some(&self.writers),
             taxdb: self.taxdb,

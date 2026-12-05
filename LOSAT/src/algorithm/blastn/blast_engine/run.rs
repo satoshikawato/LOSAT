@@ -8566,8 +8566,8 @@ fn check_batch_found_queries(
     parsed: crate::algorithm::common::database::ParsedShown,
     queries: &x_query_stream::Queries<'_>,
     batch_records: &x_query_stream::BatchRecords<'_>,
-    (batch_lengths, batch_input_lengths): (&[usize], &[usize]),
-    (start, input_end, ranged, xml): (usize, usize, bool, bool),
+    (batch_lengths, batch_input_lengths, batch_skipped): (&[usize], &[usize], &[bool]),
+    (start, input, ranged, xml): (usize, std::ops::Range<usize>, bool, bool),
     query_scopes: Option<&crate::blastinput::query_batch::QueryScopes>,
     batch_scope: &dyn Fn(usize) -> crate::seqid::relation::QueryIndex,
     query_bioseqs: &mut crate::report::query_bioseq::FoundShown,
@@ -8638,6 +8638,23 @@ fn check_batch_found_queries(
             },
         )
     };
+    // The batch's input records that the `-query_loc` range skips (`QueryInput::skipped`, by
+    // record of the batch), numbered in the run's input: NCBI's reader adds them to the batch's
+    // scope, and a description line's lookup by a display id finds them (line RG item X7-3 b-6b,
+    // `SeenRun::skipped`). The check asks the span of the batch's first searched query alone.
+    let skipped = |first: usize| {
+        if first != start {
+            return Vec::new();
+        }
+        input_records
+            .iter()
+            .zip(batch_skipped)
+            .zip(batch_input_lengths)
+            .zip(input.clone())
+            .filter(|(((_, &skip), _), _)| skip)
+            .map(|(((record, _), &length), n)| (n, query_ref(record, length, found_letters)))
+            .collect()
+    };
     let run = crate::report::query_bioseq::SeenRun {
         shows: writers.shows_shown() && !ranged,
         // The batch's searched queries: the scope's span (`QueryScopes::span_of`).
@@ -8646,6 +8663,7 @@ fn check_batch_found_queries(
             _ => usize::MAX,
         },
         record: &record,
+        skipped: &skipped,
         protein: false,
         writers: Some(&writers),
         taxdb: database.taxdb_found(),
@@ -8680,7 +8698,7 @@ fn check_batch_found_queries(
         query_scopes,
         &generated,
         later,
-        input_end,
+        input.end,
     )
     .with_records(&found_record, false);
     let refused = crate::algorithm::common::database::refuse_reported_ids_of_queries(
@@ -9607,8 +9625,12 @@ fn run_in_pool(
                 parsed_shown,
                 &queries,
                 &batch_records,
-                (&batch_lengths, &batch_input_lengths),
-                (start, input_end, ranged, xml),
+                (
+                    &batch_lengths,
+                    &batch_input_lengths,
+                    &query_input.skipped[input_start..input_end],
+                ),
+                (start, input_start..input_end, ranged, xml),
                 query_scopes.as_ref(),
                 &batch_scope,
                 &mut query_bioseqs,

@@ -700,6 +700,36 @@ impl ScopeIndex {
         self.found(&weak)
     }
 
+    // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:240-247, 1390-1433, 2642-2664
+    /// `finds` in a data source of Bioseqs added one by one (`CScope::AddBioseq`: the request's
+    /// query Bioseqs): an id that Bioseqs hold themselves (an own key) finds the first of them
+    /// that was added, where every own key that holds one names that first Bioseq. Each added
+    /// Bioseq is a static TSE whose blob version is below the one before (`AddStaticTSE`), so
+    /// `x_FindBestTSE` keeps the first (`GetBestTSEs`, `IsBetter`), with no conflict. A weak
+    /// match of several stays several.
+    pub(crate) fn finds_first_added(&self, id: &ParsedSeqId) -> Option<Finds> {
+        let mut own = [0u64; 2];
+        let mut own_len = 0;
+        scope_keys_with(id, |key| {
+            own[own_len] = key;
+            own_len += 1;
+        });
+        let mut first = None;
+        for held in own[..own_len].iter().filter_map(|&key| self.get(key)) {
+            let item = (held >> 1) as usize;
+            match first {
+                Some(before) if before != item => return Some(Finds::Several),
+                _ => first = Some(item),
+            }
+        }
+        if let Some(item) = first {
+            return Some(Finds::One(item));
+        }
+        let mut weak = Vec::new();
+        weak_keys(id, &mut weak);
+        self.found(&weak)
+    }
+
     /// `finds` of an id whose own keys (`defline_set::scope_keys`) are `own` and the keys of the
     /// ids that it matches weakly (`weak_keys`) are `weak`, made once by the caller
     /// ([`ReportedKeys`]): what is found, and whether it is found weakly (no own key finds one).

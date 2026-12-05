@@ -588,6 +588,9 @@ pub(super) struct QueryEntry<'r> {
     /// The Seq-id of a query given as a location, whose lookup at its block's load gives the
     /// block's query (`QueryLookups::block_query`); `None` for a query Bioseq and a row's query.
     location: Option<ParsedSeqId>,
+    /// Whether the query is a Bioseq of the request's queries (`QueryEntry::new`, never given as
+    /// a location), whose result's id is its best id (`QueryEntry::result_id`).
+    request_bioseq: bool,
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:474-504
@@ -639,12 +642,14 @@ impl<'r> QueryEntry<'r> {
             title: acknowledged_title(bioseq, believe),
             loaded: None,
             location: None,
+            request_bioseq: true,
         }
     }
 
     /// The query of the location of the Seq-id `id` whose sequence is this one.
     fn at_location(mut self, id: &ParsedSeqId) -> Self {
         self.location = Some(id.clone());
+        self.request_bioseq = false;
         self
     }
 
@@ -719,6 +724,7 @@ impl<'r> QueryEntry<'r> {
             title: acknowledged_text(ids, [], believe),
             loaded: None,
             location: Some(id.clone()),
+            request_bioseq: false,
         }
     }
 
@@ -750,22 +756,46 @@ impl<'r> QueryEntry<'r> {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:710-719
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2366-2372, 2394-2413
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:149-166
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:2076-2112
     /// The query that NCBI's XML, XML2 and JSON reports show for the result of the query `q` of
-    /// `queries`: the first query given as a location whose Seq-id matches that of `q`
-    /// (`CSeq_id::Match`), whose location and masks the report reads (two locations of one
-    /// sequence show the first's); `q` itself for a query Bioseq.
+    /// `queries`: the first query whose Seq-id (`GetQueryId`: a location's own, a query Bioseq's
+    /// first id) matches the result's (`CSeq_id::Match`: a location's Seq-id, a query Bioseq's
+    /// best id), whose identity, length and masks the report reads (two locations of one
+    /// sequence show the first's; a query Bioseq whose id an earlier one's matches, as gb
+    /// `AB000011` and `AB000011.1`, shows the earlier). A query of a later XML2/JSON object that
+    /// an earlier object's location resolved (`kept`) shows its own.
     pub(super) fn first_matching(queries: &[QueryEntry<'_>], q: usize) -> usize {
-        let Some(id) = &queries[q].location else {
+        let Some(id) = queries[q].result_id() else {
             return q;
         };
         queries[..q]
             .iter()
             .position(|each| {
-                each.location
-                    .as_ref()
+                each.query_id()
                     .is_some_and(|other| compare(other, id) == Sic::Yes)
             })
             .unwrap_or(q)
+    }
+
+    /// The Seq-id of the query's result (`CSearchResults::GetSeqId`): a location's Seq-id, a
+    /// query Bioseq's best id; `None` for a query that an earlier object's location resolved.
+    fn result_id(&self) -> Option<&ParsedSeqId> {
+        match (&self.location, self.sequence) {
+            (Some(id), _) => Some(id),
+            (None, QuerySequence::Bioseq(bioseq)) if self.request_bioseq => bioseq.best_id(),
+            (None, _) => None,
+        }
+    }
+
+    /// The query's Seq-id in NCBI's query vector (`GetQueryId`): a location's Seq-id, a query
+    /// Bioseq's first id; `None` for a query that an earlier object's location resolved.
+    fn query_id(&self) -> Option<&ParsedSeqId> {
+        match (&self.location, self.sequence) {
+            (Some(id), _) => Some(id),
+            (None, QuerySequence::Bioseq(bioseq)) if self.request_bioseq => bioseq.ids().next(),
+            (None, _) => None,
+        }
     }
 
     /// Whether NCBI's scope gives one sequence for this query and `other` (`scope_sequence`).
@@ -970,9 +1000,10 @@ impl<'r> ScopeBioseqs<'_, 'r> {
 
     /// The query Bioseq or Bioseqs of the request (`query_ids`) that NCBI's scope finds for `id`
     /// (none for a query location that the database holds, which only the database's loader
-    /// gives, or that no place holds).
+    /// gives, or that no place holds): of several that hold `id` itself, the first
+    /// (`ScopeIndex::finds_first_added`).
     pub(super) fn queries_holding(&self, id: &ParsedSeqId) -> Option<Finds> {
-        self.query_ids.finds(id)
+        self.query_ids.finds_first_added(id)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433, 497-498
@@ -997,7 +1028,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// (itself, or the earlier equal query Bioseq that `add_query_bioseq` collapsed it onto).
     pub(super) fn query_matches_bioseq(&self, id: &ParsedSeqId, q: usize) -> bool {
         let target = self.query_found.get(q).copied().unwrap_or(q);
-        self.query_ids.finds(id) == Some(Finds::One(target))
+        self.queries_holding(id) == Some(Finds::One(target))
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2972-3006
@@ -3633,6 +3664,7 @@ fn database_query<'r>(
         title: acknowledged_text(&defline.ids, [title], believe),
         loaded: Some(subject.clone()),
         location: None,
+        request_bioseq: false,
     })
 }
 

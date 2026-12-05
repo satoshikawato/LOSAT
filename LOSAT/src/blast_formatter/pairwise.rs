@@ -905,10 +905,20 @@ pub(super) fn print_object(
                 matches!(previous, Some((previous_id, _)) if compare(previous_id, id) == Sic::Yes);
             // The table processes the run of `unconverted` now, in its own order of reads
             // (`table_end`): its error is the first of those, else only NCBI's alignment display
-            // reads the run's segments (`std_display_refusal`).
+            // reads the run's segments (`display_end`).
             if !same_hit && unconverted.is_some() {
                 catch_up_tables!(runs.len());
-                return Err(std_display_refusal());
+                if end.is_none() {
+                    end = display_end(
+                        &aligns,
+                        &align_s_idx,
+                        runs.len() - 1,
+                        formatting.counts.num_alignments,
+                        translated == Some(Translated::Tblastx),
+                    )?;
+                }
+                unconverted = None;
+                range_failed = false;
             }
             let source = match subjects.index_of(inputs, &scope, id) {
                 Ok(source) => source,
@@ -1106,14 +1116,22 @@ pub(super) fn print_object(
         }
         // Without a sort, the table processes the query's last run, with `unconverted`, now
         // (`table_end`): its first error ends the report, else only NCBI's alignment display reads
-        // the run's segments.
+        // the run's segments (`display_end`).
         if let Some(stop) = unconverted {
             catch_up_tables!(runs.len());
-            if !sort.sorts() {
-                return Err(std_display_refusal());
+            if sort.sorts() {
+                stopped = Some((q, super::archive::stop_error(stop)));
+                break 'queries;
             }
-            stopped = Some((q, super::archive::stop_error(stop)));
-            break 'queries;
+            if end.is_none() {
+                end = display_end(
+                    &aligns,
+                    &align_s_idx,
+                    runs.len() - 1,
+                    formatting.counts.num_alignments,
+                    translated == Some(Translated::Tblastx),
+                )?;
+            }
         }
         let unread_from = if sort.sorts() {
             usize::MAX
@@ -2605,18 +2623,44 @@ fn disc_display_refusal() -> anyhow::Error {
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1531
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1522-1541
-/// The refusal of a Std-seg Seq-align whose ranges or conversion to a Dense-seg do not read
-/// (`std_range_stops`, `ReadAlign::dense_seg`) where NCBI's description table reads none of its
-/// run's segments (`table_reads`): its run's first Seq-align gives the table its values
-/// (`ReadAlign::table_hsp_num` not 0), or the query has no table (blastn's matrix-only scoring, a
-/// first Seq-align of `type global`). Only the alignments' display reads them.
-fn std_display_refusal() -> anyhow::Error {
-    refused(
-        "a Std-seg Seq-align whose ranges or conversion to a Dense-seg NCBI BLAST+ cannot read, \
-         among a subject's Seq-aligns whose first carries a seq_hspnum score other than 0 (from \
-         which the description table takes its values) or in a query without the description \
-         table, which only NCBI BLAST+'s alignment display reads",
-    )
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1817-1824,1941-1948
+/// Where NCBI's alignment display ends in the run `run` of a query's Seq-aligns `aligns` (their
+/// runs `align_s_idx`), a run with a Std-seg Seq-align whose ranges or conversion to a Dense-seg
+/// do not read (`std_range_stops`, `ReadAlign::dense_seg`) where the description table reads none
+/// of its segments (`table_reads`: its first Seq-align gives the table its values, or the query
+/// has no table): the display converts each Seq-align as it reaches it, without a range first,
+/// and the first that throws ends the report there (`PlannedQuery::end`; a stop of another kind
+/// is `validate_object_hits`'). `None` where each conversion passes. A run past
+/// `-num_alignments` is refused: no part of NCBI's report reads its segments, and LOSAT's reads
+/// them.
+fn display_end(
+    aligns: &[ReadAlign<'_>],
+    align_s_idx: &[u32],
+    run: usize,
+    num_alignments: usize,
+    tblastx: bool,
+) -> Result<Option<(usize, crate::ncbi_exception::NcbiException)>> {
+    if run >= num_alignments {
+        return Err(refused(
+            "a Std-seg Seq-align whose ranges or conversion to a Dense-seg NCBI BLAST+ cannot \
+             read, past -num_alignments, among a subject's Seq-aligns whose first carries a \
+             seq_hspnum score other than 0 (from which the description table takes its values) \
+             or in a query without the description table, which no part of NCBI BLAST+'s report \
+             reads",
+        ));
+    }
+    let from = align_s_idx.partition_point(|&s_idx| (s_idx as usize) < run);
+    Ok(aligns[from..]
+        .iter()
+        .enumerate()
+        .find_map(|(at, align)| match align.dense_seg(tblastx) {
+            Err(ReadStop::Stop(Stop::Exception(exception)))
+                if !super::archive::is_serial_exception(&exception) =>
+            {
+                Some((from + at, exception))
+            }
+            _ => None,
+        }))
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1531

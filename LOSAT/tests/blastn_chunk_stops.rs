@@ -418,9 +418,13 @@ fn window_masker_registry_loads_follow_ncbis_split_step_order() {
     )
     .unwrap();
 
+    // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
+    let syntax_error = losat::wording::losat_text(
+        "CNcbiRegistry: Syntax error in system-wide configuration file: ",
+    );
     let count_posts = |stderr: &[u8]| -> usize {
         String::from_utf8_lossy(stderr)
-            .matches("CNcbiRegistry: Syntax error")
+            .matches(&*syntax_error)
             .count()
     };
 

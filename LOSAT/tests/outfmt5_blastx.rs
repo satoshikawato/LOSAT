@@ -587,8 +587,9 @@ fn a_held_document_is_written_when_the_run_ends_with_a_reader_error() {
                 let output = run_str(&args);
                 let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
                 assert_eq!(output.status.code(), Some(1), "{label} {threads}: {stderr}");
+                // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
                 assert!(
-                    stderr.contains("CFastaReader"),
+                    stderr.contains(&*losat::wording::losat_text("CFastaReader: ")),
                     "{label} {threads}: {stderr}"
                 );
                 let written = if to_file {

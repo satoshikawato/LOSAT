@@ -165,14 +165,24 @@
   ended with exit status 0; the Owner's decision RGCUT-1 of 2026-12-04 (Q-RGCUT=A) and answer
   「Q-RGT-PIPE=A」 of 2026-12-04 16:38 JST, as in 1.50; line RG-T item W2f; numbered after line RG-T
   item W2a's 1.50)
+  1.52 2026-12-05 (exceptions 9 and 10: the paths that version 1.50 left at exit status 0 end so
+  too: a closed pipe of blastdbcmd's `-metadata`, of makeblastdb's log and posts, of makembindex's
+  outputs, of makeprofiledb's own log and standard output and of rpsbproc's report and standard
+  error; a failed write of makeblastdb's log and of the files of its build, of makembindex's
+  outputs, of makeprofiledb's own log and standard output, and of blastdbcmd's `-metadata` that
+  NCBI ends with exit status 0; a binary GI list of blastdb_aliastool that does not open
+  (`<gi_file_in>.bgl`); a volume file of makeblastdb or makeprofiledb left under its
+  numbered name by a failed rename; the Owner's decision RGCUT-1 (Q-RGCUT=A) and answer
+  Q-RGT-PIPE=A of 2026-12-04, as in 1.50; line RG-T items W2b and W2e; numbered after line RG-T
+  item W2f's 1.51)
   1.54 2026-12-05 (exception 12: NCBI's object frames in its serial errors (`Frame type=
   eFrameClassMember, Member name= taxid` reads `In member taxid`), the texts of the C++ library
   (`basic_ios::clear: iostream error` reads `output stream error`) and `Self-reference in
   CSeqMap` read in LOSAT's words, in the same table, also where a refusal of LOSAT's quotes NCBI's
   message, and the test of the table holds no list of texts still in NCBI's words and also reads
   the frozen files without an extension; the Owner's answer Q-O3F-TAG = C of 2026-11-30; line RG-F3 item
-  TAG-D; numbered after line RG-T item W2f's 1.51 (pull request #1925) and the 1.52 and 1.53 of line RG-T's
-  open pull requests #1934 and #1931)
+  TAG-D; numbered after line RG-T items W2b and W2e's 1.52 (pull request #1934) and the 1.53 of line
+  RG-T's open pull request #1931)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++ (E2g), on the items
   that the BLASTN inventory (`docs/evidence/losat_web_e2g/INVENTORY.tsv`, moved to a release
   asset on 2026-10-23: [ARCHIVED.md](../evidence/losat_web_e2g/ARCHIVED.md); actions `S08` and
@@ -440,7 +450,8 @@ BLAST+.
    standard error drops its texts, as NCBI's `cerr` does (NCBI rpsbproc 0.5.1, both builds, 82 runs
    on ws, 2026-11-27, the same bytes and exit status in each). A closed pipe is exception 10.
    Version 1.50: such a run that NCBI's rpsbproc ends with exit status 0 ends with `BLAST failed to
-   write output` on standard error and exit status 6 (exception 10, version 1.50).
+   write output` on standard error and exit status 6 (exception 10, version 1.50); since version
+   1.52 so does a closed pipe of its report or standard error (exception 10).
 10. **Closed pipe in blastdbcmd's, dustmasker's, segmasker's, windowmasker's, convert2blastmask's and blastdbcheck's output,
    in makeblastdb's log, in makembindex's `-show_filters`, `-stat` and index outputs that are named pipes, in makeprofiledb's log and
    standard output, in rpsbproc's report and standard error, in the messages of those tools and of blastdb_aliastool
@@ -467,12 +478,15 @@ BLAST+.
    RG-T's question Q-RGT-PIPE with 「Q-RGT-PIPE=A」, choosing the option 「道具も 0 以外で終える（検索と同じ
    exit 6「BLAST failed to write output」）。例外 10 の終了コードの文を書き換える。」 (the tools also end with an
    exit status other than 0, exit status 6 and `BLAST failed to write output` as the searches;
-   rewrite the exit-status sentence of exception 10). Not yet so: blastdbcmd's `-metadata`,
-   makeblastdb's log, makembindex's `-show_filters`, `-stat` and index outputs, makeprofiledb's own
-   log and standard output, and rpsbproc's report and standard error still end with exit status 0
-   and no message, as told below (line RG-T items W2b, W2e); their
-   messages to a `-logfile` or a standard error that is the closed pipe end with exit status 6
-   (makembindex's and makeprofiledb's too), except makeblastdb's and rpsbproc's.
+   rewrite the exit-status sentence of exception 10). Since version 1.52 (line RG-T items W2b and
+   W2e) so do blastdbcmd's `-metadata`, makeblastdb's log, makembindex's `-show_filters`, `-stat`
+   and index outputs, makeprofiledb's own log and standard output, rpsbproc's report and standard
+   error, and the posts of every tool, makeblastdb's and rpsbproc's included (makeblastdb's posts
+   of a `.ncbirc` or `-conffile` at its start too), to a `-logfile` or a standard error that is the
+   closed pipe: where a paragraph below tells that such a run ends with exit status 0 and no
+   message, it ends there, after the same bytes and files, with `BLAST failed to write output`
+   (none where the standard error is the closed pipe) and exit status 6. The version and help
+   texts end so too since version 1.51 (line RG-T item W2f), as told below.
    Since version 1.36 (line RG item T8a) the output goes through NCBI's stream (its buffer, its
    insertions and flushes), so LOSAT meets the closed pipe at NCBI's write that meets it: at the
    flush of a `-out` file's buffer when it fills or is flushed, or, as NCBI's `cerr` is tied to
@@ -518,10 +532,17 @@ BLAST+.
    these tools and in rpsbproc (exception 9); so does a failed write of a file that
    blastdb_aliastool writes by its name (`-seqid_file_out`, `-gi_file_out`, its alias files and
    those of makeprofiledb) or of the run's posts to the file of `-logfile`. A run that ends with
-   another exit status keeps it, and a closed pipe ends as above (exit status 6). Not yet so:
-   makeblastdb's log (`-logfile`, standard output), makembindex's outputs,
-   makeprofiledb's own log and standard output, and blastdbcmd's `-metadata` (below), which end as
-   NCBI's (line RG-T items W2b, W2e). blastdbcheck's report (its standard output, or the file of
+   another exit status keeps it, and a closed pipe ends as above (exit status 6). Since version
+   1.52 (line RG-T items W2b and W2e) so do makeblastdb's log (`-logfile`, standard output) and the
+   files of its build that do not open or whose write fails (a volume file, a GI-mask file, the
+   metadata file), makembindex's index files and `-stat` file, makeprofiledb's own log and
+   standard output, blastdbcmd's `-metadata` where NCBI's run ends with exit status 0 (below), the
+   binary GI list of blastdb_aliastool's `-gi_file_in` that does not open (`<gi_file_in>.bgl`, its
+   name without `-gi_file_out`, a file that exists without write permission: the reader opens a
+   `-gi_file_out` itself and refuses one it cannot open), and a volume file of makeblastdb or
+   makeprofiledb whose rename from its numbered name fails, which NCBI leaves under that name
+   without a message (it does not test the rename, `CDirEntry::Rename`).
+   blastdbcheck's report (its standard output, or the file of
    `-logfile`) is covered as the tools above: a failed write of it ends a run that ended with exit
    status 0 with `BLAST failed to write output`, exit status 6 (a run that ends with another exit
    status keeps it), and a closed pipe on it ends the run so at once (line RG-T item W2a, review
@@ -530,8 +551,11 @@ BLAST+.
    and the stream under it (the `-out` file's `ofstream`, or `cout`) are NCBI's, so a failed write gives
    NCBI's lines, file bytes and exit status (6 when the flush of the part of the document that the buffers
    still hold fails, else 0; 300 runs of NCBI 2.17.0 on a full device and under file size limits,
-   `tests/blastdbcmd_metadata_failures.rs`). A run whose writes all succeed is identical to NCBI's; so
-   is a closed pipe that NCBI's writes never reach (a short output read by `head -c 100`).
+   `tests/blastdbcmd_metadata_failures.rs`). Since version 1.52 a run that NCBI ends with exit
+   status 0 there ends, after the same lines and file bytes, with `BLAST failed to write output`
+   and exit status 6 (RGCUT-1, above), and a closed pipe that NCBI's writes reach ends as above. A
+   run whose writes all succeed is identical to NCBI's; so is a closed pipe that NCBI's writes never
+   reach (a short output read by `head -c 100`).
    Since version 1.31 the same holds for makeblastdb's log, on the standard output or on a
    `-logfile` that is a pipe. The Owner, 2026-11-24 12:44 JST, answered line RG item KD's question
    Q-KD-1 with 「Q-AGVI-CAP=A Q-FM-R2=B Q-D23=A Q-KD-1=A Q-MIXIDX=C Q-GBHELP=A Q-DL-TIE=B
@@ -572,7 +596,8 @@ BLAST+.
    filter descriptions to standard output (`mkindex_app.cpp:236-240`): on a closed pipe outside
    Windows, NCBI 2.17.0 is ended by SIGPIPE (141) and LOSAT exits with status 0 and no extra
    message (earlier warnings on standard error stay; a missing database fails with exit status 3
-   before writing; `/dev/full` exits with status 0 in both). `-stat` flushes each non-empty word
+   before writing; `/dev/full` exits with status 0 in NCBI and, since version 1.52, with `BLAST
+   failed to write output` and status 6 in LOSAT, exception 9). `-stat` flushes each non-empty word
    count line (`dbindex_factory.cpp:1408-1436`), and `.NN.idx` writes 8 KiB blocks after the
    44-byte header (`dbindex_factory.cpp:1604-1634`). Index outputs (`.NN.idx`, `.map`, `.shd`)
    also write through `Ostream`: when `-stat` meets a closed pipe outside Windows (such as `-stat
@@ -585,8 +610,10 @@ BLAST+.
    an index output (`.NN.idx`, `.map`, or `.shd`) is a named pipe whose reader closes early outside
    Windows, NCBI 2.17.0 is ended by SIGPIPE and LOSAT stops at once with exit status 0 and no
    message, leaving the same files and `-stat` progress as NCBI. When a volume has no
-   indexed words (so `-stat` receives no write) or `-stat` hits a non-pipe write failure
-   (`/dev/full`, or a closed pipe on Windows), the index completes with exit status 0 in both.
+   indexed words (so `-stat` receives no write), the index completes with exit status 0 in both;
+   when `-stat` hits a non-pipe write failure (`/dev/full`, or a closed pipe on Windows), the
+   index completes with exit status 0 in NCBI and, since version 1.52, ends after it with `BLAST
+   failed to write output` and exit status 6 in LOSAT (exception 9).
    Since version 1.35 the same holds for `losat makeprofiledb` (probes against official NCBI
    BLAST+ 2.17.0 makeprofiledb, 2026-11-26). A fresh `-dbtype rps` build writes nothing to
    standard output and finishes with exit status 0 on a closed standard-output pipe in both NCBI
@@ -612,9 +639,10 @@ BLAST+.
    (`writedb_convert.cpp:464-466`) on a closed standard-output pipe (even with `-logfile`), NCBI
    2.17.0 is ended by SIGPIPE inside `AddSequence` without closing the writer, flushing buffered
    `-logfile` bytes, or running `~CMakeProfileDBApp`, and LOSAT stops there with exit status 0,
-   no message, and the `-logfile` file's buffered bytes lost as NCBI's are. Non-pipe
-   write failures (`/dev/full`) and `-logfile` naming a regular file complete with exit status 0
-   in both.
+   no message, and the `-logfile` file's buffered bytes lost as NCBI's are. A `-logfile` naming
+   a regular file completes with exit status 0 in both; non-pipe write failures (`/dev/full`)
+   complete with exit status 0 in NCBI and, since version 1.52, end with `BLAST failed to write
+   output` and exit status 6 in LOSAT (exception 9).
    Since version 1.41 (line RG item T8c; NCBI makeprofiledb 2.17.0, 2026-11-27, cases of
    `-dbtype rps` and `delta`, one volume and three, each run 3 times with the same result) the
    files left where makeprofiledb ends at a closed pipe hold NCBI's bytes. NCBI's ended process
@@ -788,7 +816,7 @@ BLAST+.
    `volume_and_idmap_named_fifos_stop_at_once`,
    `volume_fifo_matches_ncbi_partial_bytes_and_stat_progress`), `makembindex/tests.rs`
    (`show_filters_on_a_closed_pipe_ends_silently`), `dbindex/format_tests.rs`
-   (`super_header_save_reports_closed_pipe_and_ignores_other_write_errors`),
+   (`super_header_save_tells_a_closed_pipe_from_a_failed_write`),
    `tests/makeprofiledb_closed_pipe.rs` (`fresh_build_completes_with_a_closed_stdout_pipe`,
    `overwrite_on_closed_stdout_pipe_stops_after_deleting_existing_db`,
    `overwrite_with_regular_logfile_or_dev_full_completes`,

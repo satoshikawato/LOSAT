@@ -27,6 +27,11 @@ use makeblastdb_fix_cases::{FixCase, FIX_CASES};
 /// write its files on whatever platform they run on (`Platform`).
 pub(super) const LINUX: Platform = Platform::LINUX_X86_64;
 
+/// LOSAT's text of a failed write (`cli::NativeError::write_failure`, exit status 6), the end of a
+/// build whose own output failed or met a closed pipe (line RG's RGCUT-1, Owner 2026-12-04
+/// Q-RGCUT=A; Q-RGT-PIPE=A).
+pub(super) const FAILED_WRITE: &str = "BLAST failed to write output\n";
+
 pub(super) fn seqdb_fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb")
 }
@@ -820,7 +825,9 @@ fn a_new_database_that_cannot_be_opened_is_an_error() {
 /// nowhere, as makeblastdb writes it (it does not test its output files): the build goes on, the
 /// directory is renamed to the file's final name, and the metadata lists the files there are
 /// (makeblastdb 2.17.0, `-blastdb_version 4 -title t`, prot.faa: exit status 0, `db.phr/`,
-/// `db.pin`, `db.pjs`, `db.psq`).
+/// `db.pin`, `db.pjs`, `db.psq`). The file that the system did not open is a failed write of the
+/// run's own output, which LOSAT's end reports: its text of a failed write, exit status 6 (line
+/// RG's RGCUT-1, Owner 2026-12-04 Q-RGCUT=A).
 #[test]
 fn a_volume_file_that_cannot_be_created_is_left_out() {
     let fasta = prot_fasta();
@@ -828,7 +835,7 @@ fn a_volume_file_that_cannot_be_created_is_left_out() {
     let base = base_in(&tmp, "db");
     std::fs::create_dir(tmp.join("db.00.phr")).unwrap();
     let (status, log, messages) = makedb(&fasta, &base, "3GB", b"");
-    assert_eq!((status, messages.as_str()), (0, ""));
+    assert_eq!((status, messages.as_str()), (6, FAILED_WRITE));
     assert!(log.ends_with(" seconds.\n\n\n"), "{log:?}");
     assert_eq!(
         files_named(&tmp, "db."),
@@ -1534,9 +1541,10 @@ fn makedb_logged(input: &str, base: &str, log: &mut dyn std::io::Write) -> (i32,
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:1165-1177
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:1440-1467
-/// A pipe whose reader has closed ends the build at the line of the log that meets it, with exit
-/// status 0 and nothing on the standard error stream (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES
-/// exception 10; NCBI BLAST+ 2.17.0 is ended there by SIGPIPE, probes of 2026-11-24). The lines of
+/// A pipe whose reader has closed ends the build at the line of the log that meets it, with
+/// LOSAT's text of a failed write and exit status 6 (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception
+/// 10, the Owner's answer 「Q-RGT-PIPE=A」 of 2026-12-04; NCBI BLAST+ 2.17.0 is ended there by
+/// SIGPIPE, probes of 2026-11-24). The lines of
 /// a build: four of the constructor, then (an existing database removed) "Keep MBits",
 /// "Maximum file size", "Adding sequences from FASTA" and the two of `EndBuild`. Up to "Maximum
 /// file size" no file of the build is made, as in NCBI; at "Adding sequences" the volume is still
@@ -1574,8 +1582,8 @@ fn a_closed_pipe_ends_the_build_at_its_line() {
         let base = dir.join("db").to_string_lossy().into_owned();
         let mut log = ClosedAfter::new(lines);
         let (status, err) = makedb_logged(&input, &base, &mut log);
-        assert_eq!(status, 0, "{lines} lines");
-        assert_eq!(String::from_utf8_lossy(&err), "", "{lines} lines");
+        assert_eq!(status, 6, "{lines} lines");
+        assert_eq!(String::from_utf8_lossy(&err), FAILED_WRITE, "{lines} lines");
         assert_eq!(log.flushed, lines);
         assert_eq!(files_named(&dir, "db"), *files, "{lines} lines");
     }
@@ -1597,7 +1605,10 @@ fn a_closed_pipe_ends_the_build_at_its_line() {
         assert_eq!(makedb_logged(&input, &base, &mut Vec::new()).0, 0);
         let old = files_named(&dir, "db");
         let mut log = ClosedAfter::new(lines);
-        assert_eq!(makedb_logged(&input, &base, &mut log), (0, Vec::new()));
+        assert_eq!(
+            makedb_logged(&input, &base, &mut log),
+            (6, FAILED_WRITE.as_bytes().to_vec())
+        );
         let left = files_named(&dir, "db");
         assert_eq!(left == old, kept, "{lines} lines: {left:?}");
         assert!(kept || left.is_empty(), "{lines} lines: {left:?}");

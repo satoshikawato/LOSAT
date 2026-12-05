@@ -67,8 +67,9 @@ enum RunError {
     Failed(String),
     /// A write to `m_LogFile` or `cout` met a closed pipe where SIGPIPE ends NCBI's process
     /// outside Windows (`ncbi_app::files::ends_like_sigpipe`; PD-LOSAT-CLI-NONSEARCH-DIFFERENCES
-    /// exception 10): stop at once with exit status 0, no message and no destructor clean-up,
-    /// the files' buffers losing what they hold (`RunError::closed_pipe`).
+    /// exception 10): stop at once with no destructor clean-up, the files' buffers losing what
+    /// they hold (`RunError::closed_pipe`); the run's end gives "BLAST failed to write output",
+    /// exit status 6 (Owner 2026-12-04 Q-RGT-PIPE=A).
     ClosedPipe,
 }
 
@@ -274,13 +275,26 @@ impl Params<'_> {
         Ok(())
     }
 
-    /// Flushes `m_LogFile` and `cout` at program end (matching `~CArgs` and `atexit`), ignoring
-    /// any write error.
+    /// Flushes `m_LogFile` and `cout` at program end (matching `~CArgs` and `atexit`), and closes
+    /// the file of `-logfile`. NCBI drops a failed write of them; LOSAT notes it, or a write that
+    /// met a closed pipe, in the run's files (`OpenFiles::note_failed_write`,
+    /// `EndNotes::note_closed_pipe`), whose end gives "BLAST failed to write output", exit status
+    /// 6 (line RG's RGCUT-1, Owner 2026-12-04 Q-RGCUT=A; Q-RGT-PIPE=A).
     fn flush_log(&mut self) {
-        if let Some(file) = &mut self.log_file {
+        if let Some(mut file) = self.log_file.take() {
             file.flush();
+            if file.rdbuf().closed_pipe() {
+                self.files.end_notes().note_closed_pipe();
+            } else if file.end_failed() {
+                self.files.note_failed_write();
+            }
         }
         self.stdout.flush();
+        if self.stdout.rdbuf().closed_pipe() {
+            self.files.end_notes().note_closed_pipe();
+        } else if self.stdout.bad() {
+            self.files.note_failed_write();
+        }
     }
 }
 
@@ -497,10 +511,15 @@ pub(super) fn run(
     };
     let status = match status {
         Ok(status) => status,
-        // A closed pipe ends the run where SIGPIPE ends NCBI's process: no message, no flush of
-        // buffered `-logfile` or `cout` bytes (`RunError::closed_pipe`), and no
-        // `~CMakeProfileDBApp` clean-up (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10).
-        Err(RunError::ClosedPipe) => return 0,
+        // A closed pipe ends the run where SIGPIPE ends NCBI's process: no flush of buffered
+        // `-logfile` or `cout` bytes (`RunError::closed_pipe`), and no `~CMakeProfileDBApp`
+        // clean-up (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10); the run's end
+        // (`ncbi_app::run_app_target`) writes "BLAST failed to write output" once, exit status 6
+        // (Owner 2026-12-04 Q-RGT-PIPE=A).
+        Err(RunError::ClosedPipe) => {
+            params.files.end_notes().note_closed_pipe();
+            return 0;
+        }
         Err(_) => unreachable!("report handles every other RunError"),
     };
     destroy(&built, &params.out_db_name, params.op_mode);

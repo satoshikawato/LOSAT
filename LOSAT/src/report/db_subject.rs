@@ -7477,6 +7477,7 @@ pub fn refuse_weak_reads<P: IntoIterator<Item = usize>>(
 ///   and takes its letters: refused. deltablast writes its archive after a PSSM of subjects only
 ///   where `-num_iterations` is not 1, which NCBI does not run with `-subject` (`CSearchDatabase`'s
 ///   empty reference), so its later calls' one record (`records`) never meets such a read.
+///
 /// Probes of the merge of line DBID items s7wk-dl and s7wk-a11 (`blastdb-ids-20261021/R/ad76/
 /// s7dl/merge/p/`, `run_x.sh` x.ps.i1.B.pm.f11 and x.ps.i1.C.pm.f11, `run_y.sh` y.ps.sp.B.* and
 /// y.ps.sp.C.*): NCBI BLAST+ 2.17.0 lists `pir||ABCD` and `pir|ABCD|` each as itself after the

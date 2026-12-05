@@ -124,12 +124,14 @@ fn align_rows_hold_the_query_in_ncbis_int_and_the_subject_at_its_value() {
 // bytes, is dev's); XmlHit 96 and Segments 72 unchanged (XmlHit's length fills a padding;
 // Segments' starts grow from 4 to 8 bytes each in its `Vec`); SequenceBlock 136 -> 152
 // (`checked_length`, once per block, not per sequence); XChecked 24 -> 32 (once per search).
-// The query-anchored reports (outfmt 1-4): Segment stays 20 (subject offsets relative to the
-// HSP's 64-bit `subject_origin`, wide jumps in `Hsps::wide_subjects`), Mask stays 12 (`(u32, u32,
-// i8)` as in dev; query and database masks are 32-bit positions), `aln_mix::MixMatch` shrinks from
-// 48 to 36 (query_anchored/tests.rs); per-line and per-insertion entries of a row (`scrn_lefts` /
-// `scrn_rights` 4, inserts 12 bytes, with cold 64-bit overflow queues) and `Denseg::starts` (4
-// bytes per cell plus one `u64` origin per row and cold `wide_starts`) keep dev sizes.
+// The query-anchored reports (outfmt 1-4) keep dev's 32-bit tables: a subject position is stored
+// as its own `u32` value, or, at 2^32 - 2 or more, as `NARROW_ESCAPE` with its value in a side
+// list that every ordinary input leaves empty (`narrow` and `WidePositions`). Segment stays
+// 20 (its subject start; escaped starts in `Hsps::wide_subjects`), the per-HSP header `HspMeta`
+// stays 16 and a row's `RowString` 120 (per-line `scrn_lefts` / `scrn_rights` 4 and inserts 12
+// bytes; escaped ones in one `WideRows` per section), `Denseg::starts` 4 bytes per cell (escaped
+// cells in `Denseg::wide`), Mask stays 12 (`(u32, u32, i8)` as in dev; query and database masks
+// are 32-bit positions), and `aln_mix::MixMatch` shrinks from 48 to 36 (query_anchored/tests.rs).
 #[cfg(target_pointer_width = "64")]
 #[test]
 fn widened_types_have_the_measured_sizes() {
@@ -154,4 +156,62 @@ fn widened_types_have_the_measured_sizes() {
         size_of::<crate::algorithm::common::database::XChecked>(),
         32
     );
+}
+
+// `narrow` stores every position below 2^32 - 2 as its value and NCBI's -1 as `NARROW_NONE`, and
+// escapes the others (2^32 - 2, 2^32 - 1, 2^32 and on); `WidePositions` gives each cell's
+// position back through the escape, also after its cells move (a Dense-seg reversed or compacted).
+#[test]
+fn narrow_positions_and_their_side_list_round_trip() {
+    for pos in [0, 1, P31, P32 - 3] {
+        assert_eq!(narrow(pos), Some(pos as u32), "{pos}");
+        assert_eq!(widen(pos as u32), Some(pos), "{pos}");
+    }
+    assert_eq!(narrow(u64::MAX), Some(NARROW_NONE));
+    assert_eq!(widen(NARROW_NONE), Some(u64::MAX));
+    for pos in [P32 - 2, P32 - 1, P32, (1 << 33) + 5, u64::MAX - 1] {
+        assert_eq!(narrow(pos), None, "{pos}");
+    }
+    assert_eq!(widen(NARROW_ESCAPE), None);
+
+    let positions = [7, P32 - 2, P32 - 3, u64::MAX, P32 - 1, (1 << 33) + 5];
+    let mut wide = WidePositions::default();
+    let stored: Vec<u32> = positions
+        .iter()
+        .enumerate()
+        .map(|(cell, &pos)| wide.encode(cell, pos))
+        .collect();
+    assert_eq!(
+        stored,
+        [
+            7,
+            NARROW_ESCAPE,
+            (P32 - 3) as u32,
+            NARROW_NONE,
+            NARROW_ESCAPE,
+            NARROW_ESCAPE
+        ]
+    );
+    for (cell, (&pos, &stored)) in positions.iter().zip(&stored).enumerate() {
+        assert_eq!(wide.decode(cell, stored), pos, "cell {cell}");
+    }
+    // The cells reversed: cell c moves to 5 - c.
+    wide.move_cells(|cell| positions.len() - 1 - cell);
+    for (cell, (&pos, &stored)) in positions.iter().zip(&stored).enumerate() {
+        assert_eq!(
+            wide.decode(positions.len() - 1 - cell, stored),
+            pos,
+            "cell {cell}"
+        );
+    }
+    // A cell stored again keeps only its last position.
+    assert_eq!(wide.encode(0, P32 + 9), NARROW_ESCAPE);
+    assert_eq!(wide.decode(0, NARROW_ESCAPE), P32 + 9);
+    assert!(!wide.is_empty());
+    wide.clear();
+    assert!(wide.is_empty());
+    let mut empty = WidePositions::default();
+    empty.move_cells(|_| unreachable!("no held position to move"));
+    assert_eq!(empty.encode(3, P32 - 3), (P32 - 3) as u32);
+    assert!(empty.is_empty());
 }

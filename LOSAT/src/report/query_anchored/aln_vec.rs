@@ -11,19 +11,12 @@
 use std::collections::VecDeque;
 use std::io;
 
-use super::{Denseg, SeqKey, Sequences, DENSEG_GAP, DENSEG_WIDE};
-use crate::core::subject_pos::AlignRow;
+use super::{Denseg, SeqKey, Sequences, DENSEG_GAP};
+use crate::core::subject_pos::{narrow, widen, AlignRow, NARROW_ESCAPE};
 
-/// Sentinel in [`RowString::lefts`] / [`RowString::rights`] for a subject row's `-1` (`u64::MAX`).
-const SCREEN_NONE: u32 = u32::MAX;
-
-/// Sentinel in [`RowString::lefts`], [`RowString::rights`], and [`RowString::inserts`] when a
-/// subject coordinate does not fit in `< SCREEN_WIDE` relative to `RowString::base`; the full
-/// 64-bit position is stored in FIFO order in [`WideRowCoords`].
-const SCREEN_WIDE: u32 = u32::MAX - 1;
-
-/// Full 64-bit overflow queues for a [`RowString`] whose subject coordinates span `>= 2^32 - 1`
-/// from `RowString::base`. Never allocated on ordinary inputs.
+/// The positions of a subject row's per-line coordinates and insertions that 32 bits do not
+/// hold (`subject_pos::narrow`; stored as `NARROW_ESCAPE` in its `RowString`), each list in the
+/// order the row stores them, which is the order it reads them.
 #[derive(Default)]
 struct WideRowCoords {
     lefts: VecDeque<u64>,
@@ -38,52 +31,87 @@ enum WideSlot {
     Insert,
 }
 
-/// Encodes a 64-bit screen position `val` for row `row` into a `u32` relative to `base`, pushing
-/// to `wide` only when a subject position lies outside `base..base + SCREEN_WIDE`.
+/// The `WideRowCoords` of a section's rows, by row (`super::RowData`; one list for the section,
+/// empty for every ordinary input).
+#[derive(Default)]
+pub(crate) struct WideRows(Vec<(usize, WideRowCoords)>);
+
+impl WideRows {
+    #[inline(always)]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Adds row `row`'s list (rows in order), when it holds a position.
+    fn push(&mut self, row: usize, coords: Option<Box<WideRowCoords>>) {
+        if let Some(coords) = coords {
+            self.0.push((row, *coords));
+        }
+    }
+
+    fn row_mut(&mut self, row: usize) -> Option<&mut WideRowCoords> {
+        let index = self.0.binary_search_by_key(&row, |&(held, _)| held).ok()?;
+        Some(&mut self.0[index].1)
+    }
+
+    /// The first position of row `row`'s list `slot` (one its `RowString` stores escaped).
+    #[cold]
+    #[inline(never)]
+    fn front(&self, row: usize, slot: WideSlot) -> u64 {
+        self.0
+            .binary_search_by_key(&row, |&(held, _)| held)
+            .ok()
+            .and_then(|index| {
+                let coords = &self.0[index].1;
+                match slot {
+                    WideSlot::Left => coords.lefts.front(),
+                    WideSlot::Right => coords.rights.front(),
+                    WideSlot::Insert => coords.inserts.front(),
+                }
+            })
+            .copied()
+            .expect("an escaped screen position is held")
+    }
+}
+
+/// A screen position `val` of row `row` as its `RowString` stores it: the query's NCBI's
+/// `TSeqPos`, a subject's by `subject_pos::narrow` (one that 32 bits do not hold in `wide`).
 #[inline(always)]
 fn encode_screen_pos(
     row: usize,
-    base: u64,
     val: u64,
     wide: &mut Option<Box<WideRowCoords>>,
     slot: WideSlot,
 ) -> u32 {
-    if row == 0 || (base == 0 && val.wrapping_add(1) <= u64::from(SCREEN_WIDE)) {
-        val as u32
-    } else {
-        encode_screen_pos_shifted(base, val, wide, slot)
+    if row == 0 {
+        return val as u32;
+    }
+    match narrow(val) {
+        Some(stored) => stored,
+        None => push_wide_coord(wide, slot, val),
     }
 }
 
 #[cold]
 #[inline(never)]
-fn encode_screen_pos_shifted(
-    base: u64,
-    val: u64,
-    wide: &mut Option<Box<WideRowCoords>>,
-    slot: WideSlot,
-) -> u32 {
-    if val == u64::MAX {
-        SCREEN_NONE
-    } else {
-        let delta = val.wrapping_sub(base);
-        if val >= base && delta < u64::from(SCREEN_WIDE) {
-            delta as u32
-        } else {
-            push_wide_coord(wide, slot, val);
-            SCREEN_WIDE
-        }
-    }
-}
-
-#[cold]
-#[inline(never)]
-fn push_wide_coord(wide: &mut Option<Box<WideRowCoords>>, slot: WideSlot, val: u64) {
+fn push_wide_coord(wide: &mut Option<Box<WideRowCoords>>, slot: WideSlot, val: u64) -> u32 {
     let w = wide.get_or_insert_with(Default::default);
     match slot {
         WideSlot::Left => w.lefts.push_back(val),
         WideSlot::Right => w.rights.push_back(val),
         WideSlot::Insert => w.inserts.push_back(val),
+    }
+    NARROW_ESCAPE
+}
+
+/// The screen position of row `row` that its `RowString` stores as `stored` (`encode_screen_pos`),
+/// an escaped one read by `held`.
+#[inline(always)]
+fn decode_screen_pos(row: usize, stored: u32, held: impl FnOnce() -> u64) -> u64 {
+    if row == 0 {
+        u64::from(stored)
+    } else {
+        widen(stored).unwrap_or_else(held)
     }
 }
 
@@ -95,7 +123,6 @@ trait ScreenSink {
 
 struct RowScreens<'a> {
     row: usize,
-    base: u64,
     lefts: &'a mut VecDeque<u32>,
     rights: &'a mut VecDeque<u32>,
     wide: &'a mut Option<Box<WideRowCoords>>,
@@ -104,16 +131,10 @@ struct RowScreens<'a> {
 impl ScreenSink for RowScreens<'_> {
     #[inline(always)]
     fn emit(&mut self, left: u64, right: u64) {
-        self.lefts.push_back(encode_screen_pos(
-            self.row,
-            self.base,
-            left,
-            self.wide,
-            WideSlot::Left,
-        ));
+        self.lefts
+            .push_back(encode_screen_pos(self.row, left, self.wide, WideSlot::Left));
         self.rights.push_back(encode_screen_pos(
             self.row,
-            self.base,
             right,
             self.wide,
             WideSlot::Right,
@@ -125,9 +146,9 @@ impl ScreenSink for RowScreens<'_> {
         if count == 0 {
             return;
         }
-        let enc_l = encode_screen_pos(self.row, self.base, left, self.wide, WideSlot::Left);
-        let enc_r = encode_screen_pos(self.row, self.base, right, self.wide, WideSlot::Right);
-        if self.row == 0 || (enc_l != SCREEN_WIDE && enc_r != SCREEN_WIDE) {
+        let enc_l = encode_screen_pos(self.row, left, self.wide, WideSlot::Left);
+        let enc_r = encode_screen_pos(self.row, right, self.wide, WideSlot::Right);
+        if self.row == 0 || (enc_l != NARROW_ESCAPE && enc_r != NARROW_ESCAPE) {
             let new_l = self.lefts.len() + count;
             self.lefts.resize(new_l, enc_l);
             let new_r = self.rights.len() + count;
@@ -199,131 +220,99 @@ pub(crate) struct MapBuffers {
 struct Letters<'a> {
     sequences: &'a dyn Sequences,
     buffer: &'a mut Vec<u8>,
-    base: u64,
     inserts: &'a mut VecDeque<(u32, u32, u32)>,
     wide: &'a mut Option<Box<WideRowCoords>>,
 }
 
-/// The letters, insertions and per-line coordinates of one row (`GetWholeAlnSeqString`).
+/// The letters, insertions and per-line coordinates of one row (`GetWholeAlnSeqString`); a
+/// subject row's positions that 32 bits do not hold are in the section's `WideRows`.
 pub(crate) struct RowString {
     pub(crate) buffer: Vec<u8>,
-    /// 64-bit base position subtracted from subject-row entries of `inserts`, `lefts`, `rights`
-    /// (`0` for row 0, the query).
-    pub(crate) base: u64,
-    /// `insert_aln_starts`, `insert_starts` (relative to `base`, or `SCREEN_WIDE` in `wide`) and
-    /// `insert_lens`: each insertion's alignment position (the anchor's columns before it), its
-    /// first letter and its length.
+    /// `insert_aln_starts`, `insert_starts` (`encode_screen_pos`) and `insert_lens`: each
+    /// insertion's alignment position (the anchor's columns before it), its first letter and its
+    /// length.
     pub(crate) inserts: VecDeque<(u32, u32, u32)>,
-    /// `scrn_lefts` and `scrn_rights`: the row's first and last position on each line, stored as
-    /// `u32` offsets relative to `base` (`SCREEN_NONE` is `-1`, `SCREEN_WIDE` is stored in
-    /// `wide`).
+    /// `scrn_lefts` and `scrn_rights`: the row's first and last position on each line
+    /// (`encode_screen_pos`; a subject row's `-1` is `NARROW_NONE`).
     pub(crate) lefts: VecDeque<u32>,
     pub(crate) rights: VecDeque<u32>,
-    /// Overflow 64-bit coordinates for rows whose subject span reaches `2^32 - 1` or more.
-    wide: Option<Box<WideRowCoords>>,
 }
 
 impl RowString {
-    /// Decodes the current line's left coordinate without removing it.
+    /// The current line's left coordinate of row `row` (`wide`: the section's), not removed.
     #[inline(always)]
-    pub(crate) fn front_left(&self, row: usize) -> Option<u64> {
-        let &rel = self.lefts.front()?;
-        Some(self.decode_coord(row, rel, WideSlot::Left))
+    pub(crate) fn front_left(&self, row: usize, wide: &WideRows) -> Option<u64> {
+        let &stored = self.lefts.front()?;
+        Some(decode_screen_pos(row, stored, || {
+            wide.front(row, WideSlot::Left)
+        }))
     }
 
-    /// Decodes the current line's right coordinate without removing it.
+    /// The current line's right coordinate of row `row` (`wide`: the section's), not removed.
     #[inline(always)]
-    pub(crate) fn front_right(&self, row: usize) -> Option<u64> {
-        let &rel = self.rights.front()?;
-        Some(self.decode_coord(row, rel, WideSlot::Right))
+    pub(crate) fn front_right(&self, row: usize, wide: &WideRows) -> Option<u64> {
+        let &stored = self.rights.front()?;
+        Some(decode_screen_pos(row, stored, || {
+            wide.front(row, WideSlot::Right)
+        }))
     }
 
-    /// Removes the current line's left and right coordinates.
+    /// Removes the current line's left and right coordinates of row `row`.
     #[inline(always)]
-    pub(crate) fn pop_line(&mut self, row: usize) {
-        // Fast path: when no overflow coordinate was recorded (every ordinary input), discard
+    pub(crate) fn pop_line(&mut self, row: usize, wide: &mut WideRows) {
+        // Fast path: when the section holds no escaped position (every ordinary input), discard
         // the `pop_front` values so LLVM does not load the `VecDeque` buffers on empty rows.
-        if self.wide.is_none() {
+        if wide.is_empty() {
             let _ = self.lefts.pop_front();
             let _ = self.rights.pop_front();
             return;
         }
-        self.pop_wide_line(row);
+        self.pop_wide_line(row, wide);
     }
 
     #[cold]
     #[inline(never)]
-    fn pop_wide_line(&mut self, row: usize) {
+    fn pop_wide_line(&mut self, row: usize, wide: &mut WideRows) {
         let left = self.lefts.pop_front();
         let right = self.rights.pop_front();
         if row > 0 {
-            if let Some(wide) = self.wide.as_mut() {
-                if left == Some(SCREEN_WIDE) {
-                    wide.lefts.pop_front();
+            if let Some(coords) = wide.row_mut(row) {
+                if left == Some(NARROW_ESCAPE) {
+                    coords.lefts.pop_front();
                 }
-                if right == Some(SCREEN_WIDE) {
-                    wide.rights.pop_front();
+                if right == Some(NARROW_ESCAPE) {
+                    coords.rights.pop_front();
                 }
             }
         }
     }
 
-    /// Pops the next insertion if its alignment position is `< line_aln_stop`, returning
-    /// `(aln_pos, full_seq_start, insert_len)`.
+    /// Pops the next insertion of row `row` if its alignment position is `< line_aln_stop`,
+    /// returning `(aln_pos, seq_start, insert_len)`.
     #[inline(always)]
     pub(crate) fn pop_insert_before(
         &mut self,
         row: usize,
         line_aln_stop: i64,
+        wide: &mut WideRows,
     ) -> Option<(u32, u64, u32)> {
-        let &(aln, rel, insert_len) = self.inserts.front()?;
+        let &(aln, stored, insert_len) = self.inserts.front()?;
         if i64::from(aln as i32) >= line_aln_stop {
             return None;
         }
         self.inserts.pop_front();
-        let seq_start = if row == 0 {
-            u64::from(rel)
-        } else if rel == SCREEN_WIDE {
-            self.pop_wide_insert()
-        } else {
-            self.base + u64::from(rel)
-        };
+        let seq_start = decode_screen_pos(row, stored, || pop_wide_insert(wide, row));
         Some((aln, seq_start, insert_len))
     }
+}
 
-    #[cold]
-    #[inline(never)]
-    fn pop_wide_insert(&mut self) -> u64 {
-        self.wide
-            .as_mut()
-            .and_then(|w| w.inserts.pop_front())
-            .expect("wide insert position recorded")
-    }
-
-    #[inline(always)]
-    fn decode_coord(&self, row: usize, rel: u32, slot: WideSlot) -> u64 {
-        if row == 0 {
-            u64::from(rel)
-        } else if rel < SCREEN_WIDE {
-            self.base + u64::from(rel)
-        } else if rel == SCREEN_NONE {
-            u64::MAX
-        } else {
-            self.decode_wide_coord(slot)
-        }
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn decode_wide_coord(&self, slot: WideSlot) -> u64 {
-        let w = self.wide.as_deref().expect("wide screen position recorded");
-        match slot {
-            WideSlot::Left => w.lefts.front().copied(),
-            WideSlot::Right => w.rights.front().copied(),
-            WideSlot::Insert => w.inserts.front().copied(),
-        }
-        .expect("wide screen position recorded")
-    }
+/// The first escaped insertion position of row `row`, removed.
+#[cold]
+#[inline(never)]
+fn pop_wide_insert(wide: &mut WideRows, row: usize) -> u64 {
+    wide.row_mut(row)
+        .and_then(|coords| coords.inserts.pop_front())
+        .expect("an escaped insert position is held")
 }
 
 impl<'d> AlnMap<'d> {
@@ -918,7 +907,6 @@ impl<'d> AlnMap<'d> {
         let num_rows = self.num_rows;
         let starts = &self.ds.starts[..self.num_segs * num_rows];
         let lens = &self.ds.lens[..self.num_segs];
-        let row_origin = self.ds.origins[row];
         let anchor = self.anchor;
         let mut buff = Vec::new();
         for seg in 0..self.num_segs {
@@ -929,11 +917,7 @@ impl<'d> AlnMap<'d> {
             if let Some(a) = anchor {
                 if starts[row_base + a] == DENSEG_GAP {
                     if let (true, Some(letters)) = (rel != DENSEG_GAP, letters.as_mut()) {
-                        let start = if rel < DENSEG_WIDE {
-                            (row_origin + u64::from(rel)) as i64
-                        } else {
-                            self.ds.wide_start(row_base + row)
-                        };
+                        let start = self.ds.wide.decode(row_base + row, rel) as i64;
                         let adjacent = if plus {
                             prev_start.wrapping_add(i64::from(prev_len))
                         } else {
@@ -945,34 +929,24 @@ impl<'d> AlnMap<'d> {
                             let last = letters.inserts.back_mut().expect("the insert before");
                             last.2 = ttl_len;
                             if !plus {
-                                if row == 0 {
-                                    last.1 = abs_start as u32;
-                                } else if last.1 == SCREEN_WIDE {
-                                    *letters
-                                        .wide
-                                        .as_mut()
-                                        .and_then(|w| w.inserts.back_mut())
-                                        .expect("wide insert position recorded") = abs_start;
-                                } else if let Some(delta) = abs_start
-                                    .checked_sub(letters.base)
-                                    .filter(|&d| d < u64::from(SCREEN_WIDE))
-                                {
-                                    last.1 = delta as u32;
-                                } else {
-                                    push_wide_coord(letters.wide, WideSlot::Insert, abs_start);
-                                    last.1 = SCREEN_WIDE;
+                                if row > 0 && last.1 == NARROW_ESCAPE {
+                                    // The insertion's escaped start is the last one held.
+                                    if let Some(coords) = letters.wide.as_mut() {
+                                        coords.inserts.pop_back();
+                                    }
                                 }
+                                last.1 = encode_screen_pos(
+                                    row,
+                                    abs_start,
+                                    letters.wide,
+                                    WideSlot::Insert,
+                                );
                             }
                         } else {
                             prev_aln_pos = (aln_pos / width) as i32;
                             ttl_len = len;
-                            let rel_start = encode_screen_pos(
-                                row,
-                                letters.base,
-                                abs_start,
-                                letters.wide,
-                                WideSlot::Insert,
-                            );
+                            let rel_start =
+                                encode_screen_pos(row, abs_start, letters.wide, WideSlot::Insert);
                             letters
                                 .inserts
                                 .push_back((prev_aln_pos as u32, rel_start, len));
@@ -1001,11 +975,7 @@ impl<'d> AlnMap<'d> {
             } else {
                 b'-'
             };
-            let start = if rel < DENSEG_WIDE {
-                (row_origin + u64::from(rel)) as i64
-            } else {
-                self.ds.wide_start(row_base + row)
-            };
+            let start = self.ds.wide.decode(row_base + row, rel) as i64;
             let stop = seg_stop(kind, start, len);
             if let Some(letters) = letters.as_mut() {
                 buff.clear();
@@ -1099,18 +1069,15 @@ impl<'d> AlnMap<'d> {
     }
 
     /// `GetWholeAlnSeqString` of the query-anchored reports (`aln_seq_string` with the letters
-    /// and the insertions): the row's `RowString`.
+    /// and the insertions): the row's `RowString`, its positions that 32 bits do not hold added
+    /// to `wide` (the section's; rows in order).
     pub(crate) fn whole_aln_seq_string(
         &self,
         row: usize,
         scrn_width: u32,
         sequences: &dyn Sequences,
+        wide: &mut WideRows,
     ) -> io::Result<RowString> {
-        let base = if row == 0 || self.ds.origins[row] < u64::from(SCREEN_WIDE) / 2 {
-            0
-        } else {
-            self.ds.origins[row].saturating_sub(1)
-        };
         // Each screen deque allocated once, at the row's screen count.
         let screens = self.screen_count(row, scrn_width);
         let mut buffer = Vec::new();
@@ -1122,33 +1089,32 @@ impl<'d> AlnMap<'d> {
         let letters = Letters {
             sequences,
             buffer: &mut buffer,
-            base,
             inserts: &mut inserts,
             wide: &mut wide_inserts,
         };
         let sink = RowScreens {
             row,
-            base,
             lefts: &mut lefts,
             rights: &mut rights,
             wide: &mut wide_screens,
         };
         self.aln_seq_string(row, scrn_width, Some(letters), sink)?;
-        let wide = match (wide_screens, wide_inserts) {
-            (None, None) => None,
-            (Some(w), None) | (None, Some(w)) => Some(w),
-            (Some(mut ws), Some(wi)) => {
-                ws.inserts = wi.inserts;
-                Some(ws)
-            }
-        };
+        wide.push(
+            row,
+            match (wide_screens, wide_inserts) {
+                (None, None) => None,
+                (Some(w), None) | (None, Some(w)) => Some(w),
+                (Some(mut ws), Some(wi)) => {
+                    ws.inserts = wi.inserts;
+                    Some(ws)
+                }
+            },
+        );
         Ok(RowString {
             buffer,
-            base,
             inserts,
             lefts,
             rights,
-            wide,
         })
     }
 
@@ -1168,7 +1134,6 @@ impl<'d> AlnMap<'d> {
         let letters = Letters {
             sequences,
             buffer: out,
-            base: 0,
             inserts: &mut inserts,
             wide: &mut wide,
         };

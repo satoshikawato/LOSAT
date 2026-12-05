@@ -4,6 +4,7 @@
 
 use super::aln_vec::{AlnMap, MapBuffers};
 use super::{fill_loc_list, fill_row_loc_list, Denseg, LocRow, Mask, SeqKey, DENSEG_GAP, NO_ROW};
+use crate::core::subject_pos::WidePositions;
 
 /// A small xorshift generator: the cases are the same on every run.
 struct Rng(u64);
@@ -19,7 +20,7 @@ impl Rng {
 
 /// A random Dense-seg of two rows (no segment of two gaps, each row with a residue), its rows'
 /// strands, widths and first positions random, `base` positions in.
-fn random_denseg(rng: &mut Rng, base: i64) -> Denseg {
+fn random_denseg(rng: &mut Rng, base: u64) -> Denseg {
     loop {
         let num_segs = 1 + rng.below(6) as usize;
         let mut lens = Vec::new();
@@ -38,6 +39,7 @@ fn random_denseg(rng: &mut Rng, base: i64) -> Denseg {
         let widths = [1 + 2 * rng.below(2), 1 + 2 * rng.below(2)];
         let plus = [rng.below(2) == 0, rng.below(2) == 0];
         let mut starts = vec![DENSEG_GAP; num_segs * 2];
+        let mut wide = WidePositions::default();
         for row in 0..2 {
             let first = rng.below(20);
             let total: u32 = (0..num_segs)
@@ -56,16 +58,15 @@ fn random_denseg(rng: &mut Rng, base: i64) -> Denseg {
                 } else {
                     first + total - done - size
                 };
-                starts[s * 2 + row] = start;
+                starts[s * 2 + row] = wide.encode(s * 2 + row, base + u64::from(start));
                 done += size;
             }
         }
         return Denseg {
             ids: vec![SeqKey::Query, SeqKey::Subject(0)],
             lens,
-            origins: vec![base as u64, base as u64],
             starts,
-            wide_starts: Vec::new(),
+            wide,
             plus: plus.to_vec(),
             widths: if widths == [1, 1] {
                 Vec::new()
@@ -116,7 +117,7 @@ fn row_loc_lists(seed: u64, base: u64, cases: u32) -> Vec<Vec<(i64, i64, i8)>> {
     let (mut gaps, mut list) = ([Vec::new(), Vec::new()], Vec::new());
     let mut lists = Vec::new();
     for case in 0..cases {
-        let ds = random_denseg(&mut rng, i64::try_from(base).unwrap());
+        let ds = random_denseg(&mut rng, base);
         let map = AlnMap::new_in(&ds, &mut buffers).unwrap();
         for row in 0..2 {
             let (lo, hi) = (map.seq_start(row), map.seq_stop(row));
@@ -163,7 +164,7 @@ fn pair_loc_lists(seed: u64, base: u64, cases: u32) -> Vec<Vec<(i64, i64, i8)>> 
     let (mut gaps, mut list) = ([Vec::new(), Vec::new()], Vec::new());
     let mut lists = Vec::new();
     for case in 0..cases {
-        let ds = random_denseg(&mut rng, i64::try_from(base).unwrap());
+        let ds = random_denseg(&mut rng, base);
         let map = AlnMap::new_in(&ds, &mut buffers).unwrap();
         let letters = &[row_letters(&ds, 0), row_letters(&ds, 1)];
         let rows = [0, 1].map(|row| LocRow {

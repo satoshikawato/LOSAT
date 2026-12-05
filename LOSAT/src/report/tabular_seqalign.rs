@@ -22,7 +22,7 @@ use crate::ncbi_exception::NcbiException;
 use crate::report::archive::read::queries::seq_vector::SeqMap;
 use crate::report::archive::read::Stop;
 use crate::report::query_anchored::aln_vec::{
-    AlnMap, MapBuffers, TranslateNaToAa, UnknownGeneticCode,
+    AlnMap, MapBuffers, TranslateNaToAa, UnknownGeneticCode, WideRows,
 };
 use crate::report::query_anchored::{pair_plus, Denseg, SeqKey, Sequences};
 use crate::report::serial::seqalign::{
@@ -363,7 +363,7 @@ impl RowPlan {
             sizes: lengths.map(|length| u64::try_from(length).unwrap_or(0)),
             codes,
         };
-        match aln.whole_aln_seq_string(row, 0, &counted) {
+        match aln.whole_aln_seq_string(row, 0, &counted, &mut WideRows::default()) {
             Ok(_) => Ok(None),
             Err(error) => translation_exception(&error, row, ctx).map(Some),
         }

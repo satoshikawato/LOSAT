@@ -61,7 +61,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound;
 
-use super::{AddFlags, Denseg, Hsps, SeqKey, DENSEG_GAP, DENSEG_WIDE};
+use super::{AddFlags, Denseg, Hsps, SeqKey, DENSEG_GAP};
+use crate::core::subject_pos::WidePositions;
 use crate::ncbi_exception::{NcbiException, ThrowSite};
 
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmerger.cpp:787-794 (cited at
@@ -257,14 +258,9 @@ impl MixSeq {
     }
 }
 
-/// Sentinel offset in [`MixMatch::start1`] / [`MixMatch::start2`] for a subject row whose offset
-/// from `Mix::ds_origins[ds_idx]` is `>= u32::MAX`; its full 64-bit position is held in
-/// [`Mix::wide_match_starts`].
-const MATCH_WIDE: u32 = u32::MAX;
-
 /// `CAlnMixMatch`: one segment of an input Dense-seg (`CAlnMixMatches::Add`). (Visible to the
-/// module's tests, which measure its size.) Positions of a subject sequence are stored relative to
-/// `Mix::ds_origins[ds_idx]` (or `MATCH_WIDE` when held in `Mix::wide_match_starts`); query
+/// module's tests, which measure its size.) Positions of a subject sequence are stored by
+/// `subject_pos::narrow` (one that 32 bits do not hold in `Mix::wide_match_starts`); query
 /// positions are `TSeqPos` (`u32`).
 #[derive(Clone, Copy)]
 pub(super) struct MixMatch {
@@ -296,12 +292,9 @@ struct Mix {
     /// `m_BioseqHandles`.
     by_key: BTreeMap<SeqKey, SeqIx>,
     matches: Vec<MixMatch>,
-    /// Full 64-bit subject starts for matches whose offset from `ds_origins[ds_idx]` is
-    /// `>= MATCH_WIDE` (`(match_index, abs_pos)`, strictly increasing by `match_index`).
-    /// Empty for all ordinary inputs.
-    wide_match_starts: Vec<(usize, u64)>,
-    /// Per-Dense-seg 64-bit subject base position, indexed by 1-based `ds_idx` (slot 0 unused).
-    ds_origins: Vec<u64>,
+    /// The subject starts of `matches` that 32 bits do not hold, by match index (empty for
+    /// every ordinary input).
+    wide_match_starts: WidePositions,
     segs: Vec<MixSegment>,
     /// `m_DsCnt`.
     ds_cnt: u32,
@@ -432,26 +425,6 @@ impl Mix {
         self.segs[seg].start_its.insert(key, (seq, at));
     }
 
-    /// Full 64-bit start of a subject row in match `match_index` whose stored offset is `rel`.
-    #[inline(always)]
-    fn match_subject_abs(&self, match_index: usize, ds_origin: u64, rel: u32) -> u64 {
-        if rel < MATCH_WIDE {
-            ds_origin + u64::from(rel)
-        } else {
-            self.wide_match_abs(match_index)
-        }
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn wide_match_abs(&self, match_index: usize) -> u64 {
-        let pos = self
-            .wide_match_starts
-            .binary_search_by_key(&match_index, |&(idx, _)| idx)
-            .expect("wide match start recorded");
-        self.wide_match_starts[pos].1
-    }
-
     /// `x_IdentifyAlnMixSeq`: the sequence of `key`, added to `m_Seqs` when new.
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:230-262
@@ -518,13 +491,7 @@ impl Mix {
         } else {
             SeqKey::Subject(subject)
         };
-        let ds_origin = if subject_key == SeqKey::Query {
-            0
-        } else {
-            hsp.subject_origin
-        };
         self.ds_cnt += 1;
-        self.ds_origins.push(ds_origin);
         self.add_flags = flags;
         let mut ds_seq = [0; 2];
         for (row, key) in [SeqKey::Query, subject_key].into_iter().enumerate() {
@@ -554,22 +521,19 @@ impl Mix {
             ds_seq[row] = seq;
         }
         let (minus1, minus2) = (hsp.strands.query_minus, hsp.strands.subject_minus);
-        let encode_subj = |wide_starts: &mut Vec<(usize, u64)>,
+        // A subject row's start as the segment stores it, a start that 32 bits do not hold
+        // moved from the HSP's side list to the matches'; the query's own Bioseq's start (a
+        // subject row of the query, `subject_key`) as NCBI's `TSeqPos`.
+        let encode_subj = |wide_starts: &mut WidePositions,
                            match_index: usize,
                            seg_offset: usize,
-                           rel: u32|
+                           stored: u32|
          -> u32 {
-            let abs = hsp.subject_abs(seg_offset, rel);
+            let abs = hsp.subject_abs(seg_offset, stored);
             if subject_key == SeqKey::Query {
                 abs as u32
             } else {
-                let delta = abs - ds_origin;
-                if delta < u64::from(MATCH_WIDE) {
-                    delta as u32
-                } else {
-                    wide_starts.push((match_index, abs));
-                    MATCH_WIDE
-                }
+                wide_starts.encode(match_index, abs)
             }
         };
         for (seg_offset, segment) in segments.iter().enumerate() {
@@ -999,12 +963,11 @@ impl Mix {
         matched: MixMatch,
         first_refseq: bool,
     ) -> Result<(), MixError> {
-        let ds_origin = self.ds_origins[matched.ds_idx as usize];
         let mut seq1 = matched.seq1 as usize;
         let abs1 = if self.seqs[seq1].key == SeqKey::Query {
             u64::from(matched.start1)
         } else {
-            self.match_subject_abs(match_index, ds_origin, matched.start1)
+            self.wide_match_starts.decode(match_index, matched.start1)
         };
         if self.seqs[seq1].width == 3 {
             seq1 = self.set_seq_frame(seq1, abs1, matched.ds_idx);
@@ -1032,7 +995,7 @@ impl Mix {
             abs2 = if self.seqs[row].key == SeqKey::Query {
                 u64::from(matched.start2)
             } else {
-                self.match_subject_abs(match_index, ds_origin, matched.start2)
+                self.wide_match_starts.decode(match_index, matched.start2)
             };
             self.seqs[row].ref_by = Some(self.order[0]);
             if self.seqs[row].width == 3 {
@@ -1393,7 +1356,8 @@ impl Mix {
     /// 134): no section to write, `MixError::NcbiAborts` (line RG T3a, PD-LOSAT-NCBI-DEFECTS
     /// rule 3).
     fn fill_unaligned_regions(&mut self) -> Result<(), MixError> {
-        let mut starts: Vec<Option<u64>> = vec![None; self.rows.len()];
+        // Each row's previous start, `u64::MAX` before its first (NCBI's -1).
+        let mut starts = vec![u64::MAX; self.rows.len()];
         let mut lens = vec![0u32; self.rows.len()];
         let mut seg_i = 0;
         while seg_i < self.segments.len() {
@@ -1407,7 +1371,7 @@ impl Mix {
                 let (prev_start, prev_len) = (starts[rowidx], lens[rowidx]);
                 let (plus, width) = (self.seqs[row].positive_strand, self.seqs[row].width);
                 let start_plus_len = start + span(len, width);
-                if let Some(prev_start) = prev_start {
+                if prev_start != u64::MAX {
                     let prev_start_plus_len = prev_start.wrapping_add(span(prev_len, width));
                     if plus && prev_start_plus_len < start || !plus && start_plus_len < prev_start {
                         let (new_start, gap) = if plus {
@@ -1434,7 +1398,7 @@ impl Mix {
                         seg_i += 1;
                     }
                 }
-                starts[rowidx] = Some(start);
+                starts[rowidx] = start;
                 lens[rowidx] = len;
             }
             seg_i += 1;
@@ -1448,23 +1412,23 @@ impl Mix {
     /// has a row index here (`fill_unaligned_regions` stops at one without).
     fn create_denseg(&self) -> Result<Denseg, MixError> {
         let numrows = self.rows.len();
+        // One walk over each segment's rows, as `x_CreateDenseg`: each start as
+        // `subject_pos::narrow` stores it (one that 32 bits do not hold in `wide`).
+        let mut starts = vec![DENSEG_GAP; numrows * self.segments.len()];
+        let mut wide = WidePositions::default();
+        let mut lens = Vec::with_capacity(self.segments.len());
         let mut row_empty = vec![true; numrows];
-        for &seg in &self.segments {
-            for &(row, _) in self.segs[seg].start_its.values() {
+        for (numseg, &seg) in self.segments.iter().enumerate() {
+            lens.push(self.segs[seg].len);
+            for &(row, start) in self.segs[seg].start_its.values() {
                 let row_idx = usize::try_from(self.seqs[row].row_idx)
                     .map_err(|_| MixError::Internal("a segment's row has no row index"))?;
+                let cell = numseg * numrows + row_idx;
+                starts[cell] = wide.encode(cell, start);
                 row_empty[row_idx] = false;
             }
         }
-        let mut kept_index = vec![usize::MAX; numrows];
-        let mut keep = Vec::with_capacity(numrows);
-        for (row, &empty) in row_empty.iter().enumerate() {
-            if !empty {
-                kept_index[row] = keep.len();
-                keep.push(row);
-            }
-        }
-        let kept_rows = keep.len();
+        let keep: Vec<usize> = (0..numrows).filter(|&row| !row_empty[row]).collect();
         // The rows of the query's own Bioseq after the first (`fForceTranslation`, `Mix::add`)
         // hold the record's subject positions: shown as that subject (its letters, label and
         // genetic code: `CAlnVec::SetGenCode` gives `m_SlaveGeneticCode` to every row but row 0,
@@ -1480,22 +1444,6 @@ impl Mix {
                 },
             )
             .collect();
-        let origins: Vec<u64> = keep
-            .iter()
-            .enumerate()
-            .map(|(index, &row)| {
-                if index == 0 && ids[0] == SeqKey::Query {
-                    0
-                } else {
-                    self.seqs[self.rows[row]]
-                        .starts
-                        .keys()
-                        .next()
-                        .copied()
-                        .unwrap_or(0)
-                }
-            })
-            .collect();
         let plus: Vec<bool> = keep
             .iter()
             .map(|&row| self.seqs[self.rows[row]].positive_strand)
@@ -1510,33 +1458,26 @@ impl Mix {
         } else {
             Vec::new()
         };
-        let mut starts = vec![DENSEG_GAP; kept_rows * self.segments.len()];
-        let mut wide_starts: Vec<(usize, u64)> = Vec::new();
-        let mut lens = Vec::with_capacity(self.segments.len());
-        for (numseg, &seg) in self.segments.iter().enumerate() {
-            lens.push(self.segs[seg].len);
-            for &(row, start) in self.segs[seg].start_its.values() {
-                let row_idx = self.seqs[row].row_idx as usize;
-                let out_row = kept_index[row_idx];
-                let idx = numseg * kept_rows + out_row;
-                let rel = start - origins[out_row];
-                if rel < u64::from(DENSEG_WIDE) {
-                    starts[idx] = rel as u32;
-                } else {
-                    starts[idx] = DENSEG_WIDE;
-                    wide_starts.push((idx, start));
+        let starts = if keep.len() == numrows {
+            starts
+        } else {
+            if !wide.is_empty() {
+                let mut kept_index = vec![0; numrows];
+                for (index, &row) in keep.iter().enumerate() {
+                    kept_index[row] = index;
                 }
+                wide.move_cells(|cell| cell / numrows * keep.len() + kept_index[cell % numrows]);
             }
-        }
-        if !wide_starts.is_empty() {
-            wide_starts.sort_unstable_by_key(|&(idx, _)| idx);
-        }
+            (0..lens.len())
+                .flat_map(|seg| keep.iter().map(move |&row| (seg, row)))
+                .map(|(seg, row)| starts[seg * numrows + row])
+                .collect()
+        };
         Ok(Denseg {
             ids,
             lens,
-            origins,
             starts,
-            wide_starts,
+            wide,
             plus,
             widths,
         })
@@ -1556,8 +1497,7 @@ pub(crate) fn merge(hsps: &Hsps, group: &[usize]) -> Result<Option<Denseg>, MixE
         order: Vec::new(),
         by_key: BTreeMap::new(),
         matches: Vec::new(),
-        wide_match_starts: Vec::new(),
-        ds_origins: vec![0],
+        wide_match_starts: WidePositions::default(),
         segs: Vec::new(),
         ds_cnt: 0,
         extra_rows: Vec::new(),

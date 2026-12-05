@@ -1194,10 +1194,85 @@ fn subject_coordinates_past_int4_are_their_values() {
     }
 }
 
+// A subject row whose segments start both below and at or past `NARROW_ESCAPE` (2^32 - 2): an HSP
+// of 6 aligned letters, 3 subject letters the query lacks and 6 aligned letters, whose subject row
+// starts at 2^32 - 8 (0-based), so its segments start at 2^32 - 8 (stored as its value), 2^32 - 2
+// and 2^32 + 1 (both escaped, in `Hsps::wide_subjects`, the merge's `wide_match_starts`, the
+// Dense-seg's `wide` and the rows' `WideRows`). Each format at line lengths 6 and 12 writes the
+// section that the same HSP gives at 10^9 (every start stored as its value), each subject position
+// 10^9 + n written as 2^32 - 8 + n in the same 10 columns.
+#[test]
+fn a_subject_row_below_and_past_the_escape_writes_its_values() {
+    const NEAR: u64 = 1_000_000_000;
+    const FAR: u64 = (1 << 32) - 8;
+    let probe = probe("q100", 1, &["s100"]);
+    let section = |base: u64, format: u8, line_length: usize| {
+        let mut hsps = Hsps::default();
+        hsps.push_dense_seg(
+            0,
+            &[0, 0, -1, 6, 6, 9],
+            &[6, 3, 6],
+            0,
+            base,
+            HspStrands::default(),
+        );
+        let far = FarProbe {
+            probe: &probe,
+            base,
+        };
+        let view = View {
+            identity: matches!(format, 1 | 3),
+            anchored: matches!(format, 1 | 2),
+            html: false,
+        };
+        let mut out = Vec::new();
+        write_section(&mut out, view, line_length, &hsps, &far).expect("the section");
+        String::from_utf8(out).expect("ASCII")
+    };
+    for format in 1..=4u8 {
+        for line_length in [6, 12] {
+            let near = section(NEAR, format, line_length);
+            let mut expected = String::with_capacity(near.len());
+            let mut escaped = 0;
+            let mut rest = near.as_str();
+            while let Some(at) = rest.find(|c: char| c.is_ascii_digit()) {
+                expected.push_str(&rest[..at]);
+                let len = rest[at..]
+                    .find(|c: char| !c.is_ascii_digit())
+                    .unwrap_or(rest.len() - at);
+                let number: u64 = rest[at..at + len].parse().expect("a number");
+                if number > NEAR {
+                    let far = number - NEAR + FAR;
+                    // A 1-based position of 2^32 - 1 or more: a start of 2^32 - 2 or more, escaped.
+                    escaped += usize::from(far >= (1 << 32) - 1);
+                    expected.push_str(&far.to_string());
+                } else {
+                    expected.push_str(&rest[at..at + len]);
+                }
+                rest = &rest[at + len..];
+            }
+            expected.push_str(rest);
+            let context = format!("format {format}, line length {line_length}");
+            assert!(escaped > 0, "{context}:\n{expected}");
+            assert_eq!(section(FAR, format, line_length), expected, "{context}");
+        }
+    }
+}
+
+// The per-HSP header of a section (`HspMeta`) and a row's letters and coordinates (`RowString`)
+// keep dev 8f1b8386be's sizes: a subject position is stored as dev's `u32` or escaped
+// (core/subject_pos_tests.rs).
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn per_hsp_and_per_row_entries_keep_dev_sizes() {
+    assert_eq!(std::mem::size_of::<super::HspMeta>(), 16);
+    assert_eq!(std::mem::size_of::<super::aln_vec::RowString>(), 120);
+}
+
 // The size of one match of a section's merge (`aln_mix::MixMatch`, one per segment of the
-// section's HSPs), storing subject starts relative to `Mix::ds_origins[ds_idx]` (line RG-D2
-// item ls; the table of the types: core/subject_pos_tests.rs): 48 bytes on dev 31bf4cd43e,
-// 36 here.
+// section's HSPs), storing subject starts as `subject_pos::narrow` does (escaped ones in
+// `Mix::wide_match_starts`; line RG-D2 item ls; the table of the types:
+// core/subject_pos_tests.rs): 48 bytes on dev 31bf4cd43e, 36 here.
 #[cfg(target_pointer_width = "64")]
 #[test]
 fn widened_mix_match_has_the_measured_size() {
@@ -1303,9 +1378,8 @@ fn a_query_anchored_mask_takes_the_first_row_whose_id_matches_and_range_meets_it
     let ds = Denseg {
         ids: vec![SeqKey::Query, SeqKey::Subject(0), SeqKey::Subject(1)],
         lens: vec![30],
-        origins: vec![0, 0, 0],
         starts: vec![0, 40, 55],
-        wide_starts: Vec::new(),
+        wide: WidePositions::default(),
         plus: vec![true; 3],
         widths: Vec::new(),
     };
@@ -1391,7 +1465,7 @@ fn wide_subject_jumps_and_boundary_offsets_do_not_truncate_or_collide() {
     use crate::report::serial::seqalign::Strand;
 
     // 1. Single Dense-seg with a subject jump > 2^32 (0 -> 5_000_000_000) and boundary offsets
-    //    2^32 - 2 (`DENSEG_WIDE`) and 2^32 - 1 (`DENSEG_GAP`): `set_pair` (plus & reversed) and
+    //    2^32 - 2 (`NARROW_ESCAPE`) and 2^32 - 1 (`DENSEG_GAP`): `set_pair` (plus & reversed) and
     //    `HspAlnVec` preserve the exact starts and per-line screen coordinates.
     let jump_starts: [i64; 8] = [
         0,
@@ -1528,10 +1602,10 @@ fn wide_subject_jumps_and_boundary_offsets_do_not_truncate_or_collide() {
 
 // No NCBI counterpart (Owner 2026-11-30 Q-LS-OUT=A, PD-LOSAT-NCBI-DEFECTS exception 40): a
 // Dense-seg that a report keeps from row to row (`Denseg::new_pair` filled by `set_pair`: the
-// tabular formats' `RowBuffers`, blast_formatter's HSPs) holds each row's own starts and origins
-// after a row with a subject start of 2^32 - 2 or more and before one, plus and reversed, and
-// `AlnMap::whole_aln_letters` gives `whole_aln_seq_string`'s letters into a buffer that held
-// another row's.
+// tabular formats' `RowBuffers`, blast_formatter's HSPs) holds each row's own starts (escaped
+// ones included) after a row with a subject start of 2^32 - 2 or more and before one, plus and
+// reversed, and `AlnMap::whole_aln_letters` gives `whole_aln_seq_string`'s letters into a
+// buffer that held another row's.
 #[test]
 fn a_reused_pair_denseg_and_letters_buffer_keep_each_rows_own_values() {
     use crate::report::serial::seqalign::Strand;
@@ -1578,7 +1652,9 @@ fn a_reused_pair_denseg_and_letters_buffer_keep_each_rows_own_values() {
                 assert_eq!(map.seq_start(row), fresh_map.seq_start(row));
                 assert_eq!(map.seq_stop(row), fresh_map.seq_stop(row));
                 map.whole_aln_letters(row, &PosSeqs, &mut out).unwrap();
-                let string = fresh_map.whole_aln_seq_string(row, 0, &PosSeqs).unwrap();
+                let string = fresh_map
+                    .whole_aln_seq_string(row, 0, &PosSeqs, &mut aln_vec::WideRows::default())
+                    .unwrap();
                 assert_eq!(out, string.buffer, "row {row} of {starts:?}");
             }
         }

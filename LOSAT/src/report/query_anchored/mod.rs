@@ -30,7 +30,7 @@ use std::io::{self, Write};
 
 use aln_vec::AlnMap;
 
-use crate::core::subject_pos::{AlignRow, SubjectPos};
+use crate::core::subject_pos::{AlignRow, SubjectPos, WidePositions, NARROW_NONE};
 
 /// A sequence of a query's section, as NCBI's `CAlnMix` tells sequences apart (by their Bioseq
 /// handle, `x_IdentifyAlnMixSeq`): the query, or a subject by the caller's key. The caller gives
@@ -41,14 +41,10 @@ pub(crate) enum SeqKey {
     Subject(u32),
 }
 
-/// Sentinel value in [`Segment::subject`] when the subject start lies `>= 2^32 - 1` past the
-/// HSP's `subject_origin`; its full 64-bit position is stored in [`Hsps::wide_subjects`].
-pub(super) const SEGMENT_WIDE: u32 = u32::MAX;
-
 /// One segment of an HSP's Dense-seg (two rows: the query, then the subject): the query's first
-/// position (0-based, in the record, NCBI's `TSeqPos`), the subject's first position relative to
-/// the HSP's `subject_origin` (`None` for a gap, `Some(SEGMENT_WIDE)` when held in
-/// `Hsps::wide_subjects`), and its length.
+/// position (0-based, in the record, NCBI's `TSeqPos`), the subject's first position as
+/// `subject_pos::narrow` stores it (escaped ones in `Hsps::wide_subjects`; `None` for a gap), and
+/// its length.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Segment {
     pub(crate) query: Option<u32>,
@@ -99,50 +95,32 @@ impl HspStrands {
     }
 }
 
-/// One HSP of a section (`Hsps::iter`): its subject's key, its subject base position
-/// (`subject_origin`, added to each `Segment::subject` offset), its Dense-seg's segments and its
-/// rows' strands.
+/// One HSP of a section (`Hsps::iter`): its subject's key, its Dense-seg's segments (the first
+/// at `seg_base` in the section's) and its rows' strands.
 #[derive(Clone, Copy)]
 pub(crate) struct Hsp<'a> {
     pub(crate) subject: u32,
-    pub(crate) subject_origin: u64,
     pub(crate) seg_base: usize,
     pub(crate) segments: &'a [Segment],
-    pub(crate) wide_subjects: &'a [(usize, u64)],
+    pub(crate) wide_subjects: &'a WidePositions,
     pub(crate) strands: HspStrands,
 }
 
 impl Hsp<'_> {
-    /// Full 64-bit subject start of segment `seg_offset` (relative to `self.segments`) whose
-    /// encoded offset is `rel`.
+    /// The subject start of segment `seg_offset` (in `self.segments`) stored as `stored`.
     #[inline(always)]
-    pub(super) fn subject_abs(&self, seg_offset: usize, rel: u32) -> u64 {
-        if rel < SEGMENT_WIDE {
-            self.subject_origin + u64::from(rel)
-        } else {
-            self.wide_subject_abs(seg_offset)
-        }
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn wide_subject_abs(&self, seg_offset: usize) -> u64 {
-        let key = self.seg_base + seg_offset;
-        let idx = self
-            .wide_subjects
-            .binary_search_by_key(&key, |&(seg, _)| seg)
-            .expect("wide subject segment recorded");
-        self.wide_subjects[idx].1
+    pub(super) fn subject_abs(&self, seg_offset: usize, stored: u32) -> u64 {
+        self.wide_subjects
+            .decode(self.seg_base + seg_offset, stored)
     }
 }
 
-/// Per-HSP header stored in [`Hsps::hsps`]: its subject key, end index in `segments`, the 64-bit
-/// base position subtracted from its segments' subject starts, and its strands.
+/// Per-HSP header stored in [`Hsps::hsps`]: its subject key, end index in `segments` and its
+/// strands (16 bytes, dev's).
 #[derive(Clone, Copy)]
 struct HspMeta {
     subject: u32,
     end: usize,
-    subject_origin: u64,
     strands: HspStrands,
 }
 
@@ -150,12 +128,10 @@ struct HspMeta {
 /// prune of the report (`PruneSeqalign`): each with its subject's key and its segments.
 pub(crate) struct Hsps {
     segments: Vec<Segment>,
-    /// Full 64-bit subject starts for segments whose offset from `HspMeta::subject_origin` is
-    /// `>= SEGMENT_WIDE` (`(segment_index, abs_pos)`, strictly increasing by `segment_index`).
-    /// Empty for all ordinary inputs.
-    wide_subjects: Vec<(usize, u64)>,
-    /// Each HSP's subject, the end of its segments in `segments`, its subject origin and
-    /// `Hsp::strands`.
+    /// The subject starts of `segments` that 32 bits do not hold, by segment index (empty for
+    /// every ordinary input).
+    wide_subjects: WidePositions,
+    /// Each HSP's subject, the end of its segments in `segments` and `Hsp::strands`.
     hsps: Vec<HspMeta>,
     /// The subject that is the query's own Bioseq (one record read as the query and as a subject
     /// with `-parse_deflines`), which `CAlnMix::Add` keeps on its own row (`fPreserveRows`).
@@ -179,7 +155,7 @@ impl Default for Hsps {
     fn default() -> Self {
         Self {
             segments: Vec::new(),
-            wide_subjects: Vec::new(),
+            wide_subjects: WidePositions::default(),
             hsps: Vec::new(),
             query_bioseq: None,
             query_width: 1,
@@ -238,29 +214,16 @@ impl Hsps {
         strands: HspStrands,
     ) {
         // A query start is NCBI's `TSeqPos`: its low 32 bits (as `seqalign_read::row_pos`), moved
-        // in `TSeqPos` arithmetic. A subject start is stored relative to the HSP's minimum
-        // non-gap subject start (`subject_origin`) so `Segment` stays 20 bytes; offsets `>=
-        // SEGMENT_WIDE` go to `wide_subjects` with their full 64-bit value.
-        let subject_origin = starts
-            .chunks_exact(2)
-            .filter(|pair| pair[1] >= 0)
-            .map(|pair| pair[1] as u64 + subject_offset)
-            .min()
-            .unwrap_or(0);
+        // in `TSeqPos` arithmetic. A subject start is its value, stored by `narrow` (so `Segment`
+        // stays 20 bytes; one that 32 bits do not hold in `wide_subjects`).
         let query_pos =
             |start: SubjectPos| (start >= 0).then(|| (start as u32).wrapping_add(query_offset));
         let seg_base = self.segments.len();
         self.segments.reserve(lens.len());
         for (idx, (pair, &len)) in starts.chunks_exact(2).zip(lens).enumerate() {
             let subject = (pair[1] >= 0).then(|| {
-                let abs = pair[1] as u64 + subject_offset;
-                let delta = abs - subject_origin;
-                if delta < u64::from(SEGMENT_WIDE) {
-                    delta as u32
-                } else {
-                    self.wide_subjects.push((seg_base + idx, abs));
-                    SEGMENT_WIDE
-                }
+                self.wide_subjects
+                    .encode(seg_base + idx, pair[1] as u64 + subject_offset)
             });
             self.segments.push(Segment {
                 query: query_pos(pair[0]),
@@ -271,7 +234,6 @@ impl Hsps {
         self.hsps.push(HspMeta {
             subject,
             end: self.segments.len(),
-            subject_origin,
             strands,
         });
     }
@@ -320,7 +282,6 @@ impl Hsps {
             .map_or(0, |before| self.hsps[before].end);
         Hsp {
             subject: meta.subject,
-            subject_origin: meta.subject_origin,
             seg_base: start,
             segments: &self.segments[start..meta.end],
             wide_subjects: &self.wide_subjects,
@@ -395,26 +356,20 @@ pub(crate) enum AddFlags {
     ForceTranslation,
 }
 
-/// Gap sentinel in [`Denseg::starts`].
-pub(super) const DENSEG_GAP: u32 = u32::MAX;
-
-/// Wide-offset sentinel in [`Denseg::starts`] when a start lies `>= 2^32 - 1` past its row's
-/// origin; the full 64-bit start is held in [`Denseg::wide_starts`].
-pub(super) const DENSEG_WIDE: u32 = u32::MAX - 1;
+/// A gap's start in [`Denseg::starts`] (NCBI's -1).
+pub(super) const DENSEG_GAP: u32 = NARROW_NONE;
 
 /// The merged Dense-seg of a section (`x_CreateDenseg`): the sequence of each row (the query
-/// first), each segment's length, each row's 64-bit base position (`origins`), each segment's
-/// starts relative to its row's origin (`starts[segment * rows + row]`, `DENSEG_GAP` where the
-/// row has no letters, `DENSEG_WIDE` when stored in `wide_starts`), each row's strand (`plus`)
-/// and, in a section of translated subjects, each row's width (`widths`, empty otherwise: 1).
+/// first), each segment's length and each segment's starts (`starts[segment * rows + row]`, as
+/// `subject_pos::narrow` stores them: `DENSEG_GAP` where the row has no letters, a start that
+/// 32 bits do not hold in `wide`), each row's strand (`plus`) and, in a section of translated
+/// subjects, each row's width (`widths`, empty otherwise: 1).
 pub(crate) struct Denseg {
     ids: Vec<SeqKey>,
     lens: Vec<u32>,
-    origins: Vec<u64>,
     starts: Vec<u32>,
-    /// Full 64-bit starts for entries equal to `DENSEG_WIDE` (`(cell_index, abs_pos)`, sorted by
-    /// `cell_index`). Empty for all ordinary inputs.
-    wide_starts: Vec<(usize, u64)>,
+    /// The starts that 32 bits do not hold, by cell (empty for every ordinary input).
+    wide: WidePositions,
     plus: Vec<bool>,
     widths: Vec<u32>,
 }
@@ -587,28 +542,11 @@ impl HspAlnVec {
 }
 
 impl Denseg {
-    /// Full 64-bit start of `row` in segment `seg` (`-1` for a gap).
+    /// The start of `row` in segment `seg` (`-1` for a gap).
     #[inline(always)]
     pub(super) fn raw_start(&self, row: usize, seg: usize) -> i64 {
-        let idx = seg * self.ids.len() + row;
-        let rel = self.starts[idx];
-        if rel == DENSEG_GAP {
-            -1
-        } else if rel < DENSEG_WIDE {
-            (self.origins[row] + u64::from(rel)) as i64
-        } else {
-            self.wide_start(idx)
-        }
-    }
-
-    #[cold]
-    #[inline(never)]
-    pub(super) fn wide_start(&self, idx: usize) -> i64 {
-        let pos = self
-            .wide_starts
-            .binary_search_by_key(&idx, |&(cell, _)| cell)
-            .expect("wide Denseg start recorded");
-        self.wide_starts[pos].1 as i64
+        let cell = seg * self.ids.len() + row;
+        self.wide.decode(cell, self.starts[cell]) as i64
     }
 
     /// Full 64-bit starts (`starts[seg * rows + row]`, `-1` for a gap), for tests.
@@ -644,28 +582,18 @@ impl Denseg {
     ) {
         self.lens.clear();
         self.lens.extend(lens);
-        self.origins.clear();
-        self.origins.extend_from_slice(&[0, 0]);
         self.starts.clear();
-        self.wide_starts.clear();
-        // One pass in one form for every start: below `DENSEG_WIDE` as `u64` the start itself
-        // (row origins 0); a gap's -1 (`u64::MAX` as `u64`) `DENSEG_GAP`; a start of 2^32 - 2 or
-        // more sends the Dense-seg to `set_pair_wide`, which encodes it again from its rows'
-        // origins.
-        let mut has_wide = false;
-        self.starts.extend(starts.iter().map(|&raw| {
-            if (raw as u64) < u64::from(DENSEG_WIDE) {
-                raw as u32
-            } else if raw < 0 {
-                DENSEG_GAP
-            } else {
-                has_wide = true;
-                DENSEG_WIDE
-            }
-        }));
-        if has_wide {
-            self.set_pair_wide(starts);
-        }
+        self.wide.clear();
+        // One pass in one form for every start (`subject_pos::narrow`): a gap's -1 `DENSEG_GAP`.
+        let wide = &mut self.wide;
+        self.starts
+            .extend(starts.iter().enumerate().map(|(cell, &raw)| {
+                if raw < 0 {
+                    DENSEG_GAP
+                } else {
+                    wide.encode(cell, raw as u64)
+                }
+            }));
         self.widths.clear();
         if widths != [1, 1] {
             self.widths.extend(widths);
@@ -675,46 +603,6 @@ impl Denseg {
         }
         self.plus.clear();
         self.plus.extend(pair_plus(strands, reverse));
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn set_pair_wide(&mut self, starts: &[SubjectPos]) {
-        let mut origins = [u64::MAX; 2];
-        for pair in starts.chunks_exact(2) {
-            if pair[0] >= 0 {
-                origins[0] = origins[0].min(pair[0] as u64);
-            }
-            if pair[1] >= 0 {
-                origins[1] = origins[1].min(pair[1] as u64);
-            }
-        }
-        for origin in &mut origins {
-            if *origin == u64::MAX {
-                *origin = 0;
-            }
-        }
-        self.origins.clear();
-        self.origins.extend_from_slice(&origins);
-        self.starts.clear();
-        self.wide_starts.clear();
-        for pair in starts.chunks_exact(2) {
-            for (row, &raw) in pair.iter().enumerate() {
-                if raw < 0 {
-                    self.starts.push(DENSEG_GAP);
-                } else {
-                    let abs = raw as u64;
-                    let rel = abs - origins[row];
-                    if rel < u64::from(DENSEG_WIDE) {
-                        self.starts.push(rel as u32);
-                    } else {
-                        let idx = self.starts.len();
-                        self.starts.push(DENSEG_WIDE);
-                        self.wide_starts.push((idx, abs));
-                    }
-                }
-            }
-        }
     }
 
     /// The Dense-seg of two rows, the sequences `keys`, of the rows' widths `widths`
@@ -739,9 +627,8 @@ impl Denseg {
         Denseg {
             ids: keys.to_vec(),
             lens: Vec::new(),
-            origins: Vec::new(),
             starts: Vec::new(),
-            wide_starts: Vec::new(),
+            wide: WidePositions::default(),
             plus: Vec::new(),
             widths: Vec::new(),
         }
@@ -761,14 +648,8 @@ impl Denseg {
                     .swap(seg * dim + row, (num_segs - 1 - seg) * dim + row);
             }
         }
-        if !self.wide_starts.is_empty() {
-            for (idx, _) in &mut self.wide_starts {
-                let seg = *idx / dim;
-                let row = *idx % dim;
-                *idx = (num_segs - 1 - seg) * dim + row;
-            }
-            self.wide_starts.sort_unstable_by_key(|&(idx, _)| idx);
-        }
+        self.wide
+            .move_cells(|cell| (num_segs - 1 - cell / dim) * dim + cell % dim);
     }
 }
 
@@ -1448,6 +1329,8 @@ pub(crate) fn section_frees(hsps: &Hsps) -> io::Result<bool> {
 struct RowData {
     sequence: Vec<Vec<u8>>,
     strings: Vec<aln_vec::RowString>,
+    /// The rows' positions that their `strings` hold escaped (empty for every ordinary input).
+    wide: aln_vec::WideRows,
     labels: Vec<Vec<u8>>,
     row_rng: Vec<(i64, i64)>,
     /// `masked_regions` and `frame`: each row's masks as alignment ranges with their frames, by
@@ -1484,6 +1367,7 @@ fn prepare_rows(
     let mut data = RowData {
         sequence: Vec::with_capacity(num_rows),
         strings: Vec::with_capacity(num_rows),
+        wide: aln_vec::WideRows::default(),
         labels: Vec::with_capacity(num_rows),
         row_rng: Vec::with_capacity(num_rows),
         masked: Vec::with_capacity(num_rows),
@@ -1497,7 +1381,8 @@ fn prepare_rows(
     for row in 0..num_rows {
         let key = map.seq_key(row);
         data.row_rng.push(map.seq_aln_range(row));
-        let mut string = map.whole_aln_seq_string(row, line_length as u32, sequences)?;
+        let mut string =
+            map.whole_aln_seq_string(row, line_length as u32, sequences, &mut data.wide)?;
         data.sequence.push(std::mem::take(&mut string.buffer));
         data.strings.push(string);
         let mut label = Vec::new();
@@ -2026,11 +1911,11 @@ fn display_row_data_set<D: super::pairwise::RowDecoration>(
         let has_sequence = cur_range.0 <= to && from <= cur_range.1;
         if has_sequence {
             let end = rows.strings[row]
-                .front_right(row)
+                .front_right(row, &rows.wide)
                 .map(|value| AlignRow::of(row).one_based(value))
                 .ok_or_else(|| internal("a row has no coordinates for a line"))?;
             let start = rows.strings[row]
-                .front_left(row)
+                .front_left(row, &rows.wide)
                 .map(|value| AlignRow::of(row).one_based(value))
                 .ok_or_else(|| internal("a row has no coordinates for a line"))?;
             if row > 0 && view.identity {
@@ -2074,7 +1959,7 @@ fn display_row_data_set<D: super::pairwise::RowDecoration>(
             }
             prev_stop[row] = end;
         }
-        rows.strings[row].pop_line(row);
+        rows.strings[row].pop_line(row, &mut rows.wide);
     }
     out.push(b'\n');
     Ok(())
@@ -2307,7 +2192,7 @@ fn display_inserts(
     let line_aln_stop = aln_start + line_length as i64;
     let mut insert_list = Vec::new();
     while let Some((aln, seq_start, insert_len)) =
-        rows.strings[row].pop_insert_before(row, line_aln_stop)
+        rows.strings[row].pop_insert_before(row, line_aln_stop, &mut rows.wide)
     {
         insert_list.push(Insert {
             aln_start: i64::from(aln.wrapping_sub(1) as i32),

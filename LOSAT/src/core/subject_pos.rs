@@ -162,6 +162,106 @@ pub(crate) const fn query_one_based(pos: u64) -> i32 {
     (pos as u32).wrapping_add(1) as i32
 }
 
+/// NCBI's -1 (`u64::MAX` in 64 bits) stored by [`narrow`]: 2^32 - 1, NCBI's `TSeqPos` -1 (a gap's
+/// start in a Dense-seg, a row without a position on a line).
+pub(crate) const NARROW_NONE: u32 = u32::MAX;
+
+/// What [`narrow`] stores for a position that 32 bits do not hold (2^32 - 2 or more): the table
+/// keeps the position in its side list ([`WidePositions`], or a row's queues).
+pub(crate) const NARROW_ESCAPE: u32 = u32::MAX - 1;
+
+/// The one owner of a position stored in 32 bits in a table of many, as the query-anchored
+/// reports keep them (an HSP's segments, the matches of a merge, the cells of a Dense-seg, a
+/// row's per-line coordinates and insertions): every position below [`NARROW_ESCAPE`] is stored
+/// as its own `u32` value (dev's `u32` tables: no origin, nothing added) and NCBI's -1
+/// (`u64::MAX`) as [`NARROW_NONE`]; any other position, `None`, is stored as [`NARROW_ESCAPE`]
+/// with its value in the table's side list. Every ordinary input fits, so its side lists stay
+/// empty. One comparison: `pos + 1` takes -1 to 0.
+#[inline(always)]
+pub(crate) const fn narrow(pos: u64) -> Option<u32> {
+    if pos.wrapping_add(1) <= NARROW_ESCAPE as u64 {
+        Some(pos as u32)
+    } else {
+        None
+    }
+}
+
+/// The position that [`narrow`] stored as `stored`: `None` for [`NARROW_ESCAPE`], whose value the
+/// table's side list holds.
+#[inline(always)]
+pub(crate) const fn widen(stored: u32) -> Option<u64> {
+    match stored {
+        NARROW_ESCAPE => None,
+        NARROW_NONE => Some(u64::MAX),
+        _ => Some(stored as u64),
+    }
+}
+
+/// The side list of a table of positions stored by [`narrow`], read by cell: the position of each
+/// cell stored as [`NARROW_ESCAPE`], in the order of the cells. Empty for every ordinary input.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct WidePositions(Vec<(usize, u64)>);
+
+impl WidePositions {
+    /// `pos` as cell `cell` of the table stores it ([`narrow`]), held here when escaped.
+    #[inline(always)]
+    pub(crate) fn encode(&mut self, cell: usize, pos: u64) -> u32 {
+        match narrow(pos) {
+            Some(stored) => stored,
+            None => self.hold(cell, pos),
+        }
+    }
+
+    /// The position of cell `cell`, which the table stores as `stored` ([`widen`]).
+    #[inline(always)]
+    pub(crate) fn decode(&self, cell: usize, stored: u32) -> u64 {
+        match widen(stored) {
+            Some(pos) => pos,
+            None => self.held(cell),
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn hold(&mut self, cell: usize, pos: u64) -> u32 {
+        match self.0.binary_search_by_key(&cell, |&(held, _)| held) {
+            Ok(index) => self.0[index].1 = pos,
+            Err(index) => self.0.insert(index, (cell, pos)),
+        }
+        NARROW_ESCAPE
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn held(&self, cell: usize) -> u64 {
+        let index = self
+            .0
+            .binary_search_by_key(&cell, |&(held, _)| held)
+            .expect("an escaped position is held");
+        self.0[index].1
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.0.clear();
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Moves each held position to the cell `to` gives for its cell, for a table whose cells
+    /// move (a Dense-seg reversed, or without its empty rows).
+    pub(crate) fn move_cells(&mut self, to: impl Fn(usize) -> usize) {
+        if self.0.is_empty() {
+            return;
+        }
+        for (cell, _) in &mut self.0 {
+            *cell = to(*cell);
+        }
+        self.0.sort_unstable_by_key(|&(cell, _)| cell);
+    }
+}
+
 #[cfg(test)]
 #[path = "subject_pos_tests.rs"]
 mod tests;

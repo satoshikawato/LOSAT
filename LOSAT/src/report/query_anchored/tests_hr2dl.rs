@@ -3,8 +3,9 @@
 //! (`Sequences::size`, `AlnMap::seq_string`), as outfmt 0's rows do
 //! (`row_letters::shown_subject_row`).
 
-use super::aln_vec::{AlnMap, MapBuffers};
+use super::aln_vec::{AlnMap, MapBuffers, WideRows};
 use super::{Denseg, Mask, SeqKey, Sequences, DENSEG_GAP};
+use crate::core::subject_pos::WidePositions;
 
 /// A query and a subject's holder, whose vector has `size` letters where the subject is held.
 struct Held {
@@ -51,10 +52,9 @@ fn denseg(plus: bool) -> Denseg {
     };
     Denseg {
         ids: vec![SeqKey::Query, SeqKey::Subject(0)],
-        origins: vec![0, 0],
         lens: vec![4, 1, 4],
         starts: vec![0, subject[0], 4, subject[1], 5, subject[2]],
-        wide_starts: Vec::new(),
+        wide: WidePositions::default(),
         plus: vec![true, plus],
         widths: Vec::new(),
     }
@@ -69,7 +69,9 @@ fn subject_row(plus: bool, size: Option<u64>) -> Vec<u8> {
         holder: b"AACCGG",
         size,
     };
-    map.whole_aln_seq_string(1, 0, &held).unwrap().buffer
+    map.whole_aln_seq_string(1, 0, &held, &mut WideRows::default())
+        .unwrap()
+        .buffer
 }
 
 #[test]
@@ -94,10 +96,9 @@ fn a_plus_row_of_a_held_subject_reads_up_to_the_holders_end() {
 fn empty_subject_row(plus: bool, size: Option<u64>) -> Vec<u8> {
     let ds = Denseg {
         ids: vec![SeqKey::Query, SeqKey::Subject(0)],
-        origins: vec![0, 0],
         lens: vec![0],
         starts: vec![0, 0],
-        wide_starts: Vec::new(),
+        wide: WidePositions::default(),
         plus: vec![true, plus],
         widths: Vec::new(),
     };

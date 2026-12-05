@@ -746,7 +746,7 @@ fn written_finds_follow_each_programs_rule() {
             BlastpApp::Rpsblast,
             None,
             false,
-            WrittenFinds::GeneratedOnly,
+            WrittenFinds::All,
         ),
     ] {
         assert_eq!(case(app, psi, phi), expected, "{name}");

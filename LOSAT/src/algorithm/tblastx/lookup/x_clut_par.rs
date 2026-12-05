@@ -625,8 +625,12 @@ fn x_one_latch_pass<S, R: Send + Sync>(
             }
         };
         rayon::scope(|scope| {
-            for _ in 1..threads.clamp(1, total) {
+            let workers = threads.clamp(1, total);
+            for _ in 1..workers {
                 scope.spawn(move |_| take_items());
+            }
+            if workers > 1 {
+                crate::utils::threading::x_flow_wake();
             }
             take_items();
             ended.wait();

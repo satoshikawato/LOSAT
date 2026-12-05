@@ -424,7 +424,6 @@ export LOSAT_X_BXCAPFILL=4
 export LOSAT_X_BXCHUNKCROSS=1
 export LOSAT_X_BXCHUNKFLOW=1
 export LOSAT_X_BXCHUNKSLICE=1
-export LOSAT_X_BXCLUTCAP=3
 export LOSAT_X_BXCLUTPOOL=1
 export LOSAT_X_BXCROSS=1
 export LOSAT_X_BXCROSS128=1
@@ -7764,43 +7763,29 @@ Scheduling (each value computed by one thread with the original function; order 
   at 32 threads 274 -> 210 MiB (one table per thread still alive at once); BXUNITCAP with K + 1 unwritten batches,
   helpers waiting for the batch's thread and only the writing thread spawning batches cost bx_800 x1.07-1.14 at
   16-32 threads, which the three parts of the capped flow above remove.
-- `LOSAT_X_BXCLUTCAP=1` or `=K` (BLASTX `-task blastx-fast` and `-word_size 5`, memory; in the strict set from the
-  pull request that added it, 2026-10-31: on unless `=0` or `LOSAT_X_DEFAULT=0`; a value switch, K from 2 to 4,096,
-  otherwise 3; acts where the compressed lookup table is used and `LOSAT_X_BXUNITCAP` is on): `LOSAT_X_BXUNITCAP`'s
-  K is at most this K, or ceil(threads / subjects) where that is more, because K units of few subjects keep the
-  threads busy only with K x subjects tasks (`blastx/x_bx_mem.rs`). The order of the report is the writing order of
-  the units and of the subjects' tasks, as for `LOSAT_X_BXUNITCAP`, so reports do not change
-  (`tests/blastx_fast_flat.rs`: 3, 4 and 8 threads with the switch on, off and `=3`, both sides of the rule).
-  This pull request also gives BLASTX's compressed table the flat build of `LOSAT_X_BPCLUT` (`=0` keeps the
-  reference table, 29 MiB of fixed cells per unit). Choosing K, binary f14f3ad5, ws node 1, 3 rounds, K through
-  `LOSAT_X_BXUNITCAP`, 8 threads, time and peak `RssAnon` of K = 8 / 4 / 3 / 2 as parts of the reference table at
-  K = 8: Trinity x Swiss-Prot 0.875 0.585 / 0.853 0.370 / 0.860 0.304 / 0.869 0.242 (231 MiB; NCBI 47);
-  200 *D. melanogaster* cDNAs x Swiss-Prot 0.848 0.753 / 0.815 0.446 / 0.815 0.413 / 0.824 0.410; AMRProt with
-  ABRicate's call 0.775 0.509 / 0.769 0.505 / 0.775 0.506 / 0.936 0.395; Trinity x four proteins (4 subjects)
-  0.609 0.640 / 0.720 0.406 / 0.831 0.303 / 1.089 0.196; EDL933 x AMRProt 0.554 0.652 / 0.555 0.603 / 0.556 0.594 /
-  0.556 0.690. K = 2 is slower than the reference table with 4 subjects; K = 3 is not, and is the smallest K of
-  which that holds in all these cases, also at 16 threads (0.895 0.315, 0.763 0.501, 0.541 0.623).
-  Final binary 0f22ecd0 against dev caf4c166 (reports equal to NCBI 2.17.0 in every arm), time and peak `RssAnon`
-  as parts of dev, 3 pairs, ws node 1: Trinity x Swiss-Prot 4 threads 0.896 0.527, 8 threads 0.868 0.307, 16 threads
-  0.906 0.422; cDNAs 8 threads 0.825 0.392; AMRProt 8 threads 0.746 0.516, 16 threads 0.727 0.517; rhodopsin x four
-  proteins 8 threads 0.772 0.580; Trinity x four proteins 8 threads 0.856 0.360, 16 threads 0.717 0.385; EDL933 x
-  AMRProt 8 threads 0.562 0.597, 16 threads 0.542 0.590. One thread (no cap): Trinity 0.928 0.851, AMRProt 0.843
-  0.572, rhodopsin 0.773 0.578. Against `LOSAT_X_BXCLUTCAP=0` the cap costs time only with few subjects (Trinity x
-  four proteins, 0.2-0.3 s, 8 threads 0.291 s vs 0.218 s, 16 threads 0.229 s vs 0.193 s, `RssAnon` 0.56 and 0.61 of
-  that arm); cases of a second or more stay within about 2 %, and 0.1 s cases change sign between binaries (rhodopsin
-  x four proteins, 8 threads: 0.119 s vs 0.110 s here, 0.095 s vs 0.114 s on 958e1293). Still above NCBI in `RssAnon`: Trinity x Swiss-Prot 8 threads 72 vs 47 MiB,
-  EDL933 x AMRProt 16 threads 484 vs 124 MiB. BLASTX without `-word_size 5`: 8 pairs, cycles 0.9971 (byte copy of dev
-  1.0005) on 60 Trinity transcripts x Swiss-Prot at one thread, instructions x1.00001, `Lookup::Compressed` keeps one
-  variant so that the standard table's loops keep their match (a separate variant cost x1.003 to x1.006 there).
-- `LOSAT_X_BXW4CAP=1` or `=K` (BLASTX `-word_size 4`, memory; in the strict set from the pull request that added it,
-  2026-11-12: on unless `=0` or `LOSAT_X_DEFAULT=0`; a value switch, K from 1 to 4,096, otherwise 1; acts where the
-  4-letter lookup table is used and `LOSAT_X_BXUNITCAP` is on): `LOSAT_X_BXUNITCAP`'s K is at most this K, or
-  ceil(threads / subjects) where that is more (the form of `LOSAT_X_BXCLUTCAP`), and a capped unit of this table is left
-  ceil(threads / K) threads, also where its subjects are one task (no `ONE_TASK_SHARE` bound), on which its table is
-  built in parts (`LOSAT_X_BXBUILDPAR`; `blastx/x_bx_mem.rs`). The order of the report is the writing order of the units
-  and of the subjects' tasks, as for `LOSAT_X_BXUNITCAP`, so reports do not change (`tests/blastx_unit_cap.rs`: 4
-  threads with the switch on, `=0` and every BLASTX memory switch off, several batches, one subject task per batch, a
-  split query, both sides of the rule). A 10,002-base batch's 4-letter table and its search hold about 90 MB (K = 8
+- `LOSAT_X_BXCLUTCAP` (BLASTX `-task blastx-fast` and `-word_size` 5 to 7, memory: `LOSAT_X_BXUNITCAP`'s K at most 3,
+  or ceil(threads / subjects) where that is more, with the compressed lookup table; in the strict set from 2026-10-31)
+  was folded into `LOSAT_X_BXW4CAP` on 2026-11-30 (Owner, `docs/decisions/OWNER_DECISIONS.md`): the compressed table
+  keeps to that switch's K = 1 as the 4-letter table does (its entry below). A run ignores the variable. The entry
+  and its evidence (the choice of K = 3 on Trinity x Swiss-Prot and four other cases, 2026-10-31) are in the history
+  of this file (dev 163c55221).
+- `LOSAT_X_BXW4CAP=1` or `=K` (BLASTX `-word_size` 4 to 7 and `-task blastx-fast`, memory; in the strict set from the
+  pull request that added it, 2026-11-12: on unless `=0`; a value switch, K from 1 to 4,096, otherwise 1; acts where the
+  4-letter lookup table of `-word_size 4` or, since 2026-11-30, the compressed lookup table of `-word_size` 5 to 7 is
+  used and `LOSAT_X_BXUNITCAP` is on): `LOSAT_X_BXUNITCAP`'s K is at most this K, whatever the threads and the subjects
+  (the 4-letter table had at first the clause ceil(threads / subjects) where that is more, removed on 2026-11-14), and a
+  capped unit of such a table is left ceil(threads / K) threads, also where its subjects are one task (no
+  `ONE_TASK_SHARE` bound), on which its table is built in parts (`LOSAT_X_BXBUILDPAR`; `blastx/x_bx_mem.rs`). With
+  K = 1 one query unit is searched at a time with all the threads, as NCBI searches one query chunk at a time; the
+  batch flow keeps K units live under this rule as under `LOSAT_X_BXUNITCAP` alone. A form of #1893 (2026-12-04)
+  kept 2K live at K = 1, so that the next unit built its table and scanned beside the batch end of the one before
+  (its redo and traceback, which hold its matches): `-word_size 4` then took 1.02 to 1.27 times the maximum RSS
+  (1.10 or more in 13 of 15 cases) in 0.96 to 1.02 of the time (ws node 1, 5 rounds, 15 cases of 50 to 800 cDNAs x
+  scer_pep, the yeast proteins or Swiss-Prot at 4 to 32 threads; reports equal to NCBI's in every arm), so the pull request keeps K live. The
+  order of the report is the writing order of the units and of the subjects' tasks, as for `LOSAT_X_BXUNITCAP`, so
+  reports do not change (`tests/blastx_unit_cap.rs`: 4 threads with the switch on, `=0` and every BLASTX memory switch
+  off, several batches, one subject task per batch, a split query, any number of subjects; `tests/blastx_fast_flat.rs`:
+  the compressed table at 3, 4 and 8 threads with the switch on, `=0` and `=3`, many subjects and one). A 10,002-base batch's 4-letter table and its search hold about 90 MB (K = 8
   less K = 1 over 7 units at 8 and 16 threads; NCBI builds one table per query chunk). With the table built by stripe
   of cells (line NP, SC9b-3; release build, ws node 1, 32 cores, 2 rounds, reports equal in every arm and to NCBI's),
   at 8 / 16 / 32 threads: 50 cDNAs x scer_pep K = 1 0.77 / 0.47 / 0.36 s and 148 / 154 / 174 MB, K = 8 (`=0`) 0.79 /
@@ -7810,6 +7795,19 @@ Scheduling (each value computed by one thread with the original function; order 
   K = 8 5.0 / 2.8 / 2.2 s and 706 / 893 / 1,236 MB (NCBI, one thread with `-subject`, 143 s and 386 MB). A rule the
   Owner approved as a deadline fallback (2026-11-12, `docs/decisions/SWITCH_APPROVALS.md`) and kept at K = 1 (Owner,
   2026-11-13), until the table's memory is reduced in shape (line NP, SC9b).
+  The compressed table (2026-11-30): it had a K of its own, `LOSAT_X_BXCLUTCAP` (3, or ceil(threads / subjects) where
+  that is more, and a batch of one subject task left 2 threads), under which the tables of large query batches were
+  alive side by side: 1.7 to 3.8 times NCBI's maximum RSS (two batches of two 8,714-base queries, `-word_size 5
+  -threshold 5`, 8 threads: 6,410 MiB, NCBI 3,252 MiB). The Owner chose K = 1 for it (2026-11-30, `docs/decisions/OWNER_DECISIONS.md`), from
+  the numbers of ws node 1 (8 threads, 5 rounds, reports equal in every arm): that run 3.21 s and 3,249 MiB instead of
+  9.68 s and 6,410 MiB; the same queries at `-threshold 11` x scer_pep 1.00 s and 472 MiB instead of 0.97 s and 919
+  MiB (NCBI 529 MiB); `-task blastx-fast` runs of many small batches under a second 1.23 to 1.33 times the time
+  (+0.08 s) with half the memory (cDNAs x scer_pep 0.48 s and 31 MiB instead of 0.39 s and 59 MiB, NCBI 94 MiB at one
+  thread). With the small-batch stalls removed in the same change (ws A/B of 2026-12-05, 0d2d2defde against
+  7602de283d, ws node 1, 32 cores, 5 rounds, reports equal in every arm and to NCBI's), those runs take 0.50 to 1.11 times the
+  time before it: cDNAs x scer_pep 0.35 s and 34 MiB at 8 threads instead of 0.35 s and 59 MiB (NCBI 97 MiB), cDNAs
+  x 8 yeast proteins (`-subject`) 0.11 s instead of 0.22 s at 32 threads, 800 cDNAs x the same proteins 0.91 s
+  instead of 1.01 s at 8 threads.
 - `LOSAT_X_BXCLUTPOOL=1` (BLASTX `-task blastx-fast` and `-word_size 5`, memory; in the strict set from the pull
   request that added it, 2026-11-01: on unless `=0` or `LOSAT_X_DEFAULT=0`): the flat compressed lookup tables are
   built on vectors kept between builds: a table's starts, hits and pv when the table is dropped
@@ -7934,7 +7932,7 @@ Scheduling (each value computed by one thread with the original function; order 
   yeast proteins at 32 threads): the cap with serial builds x1.28 (2026-10-26, a probe), with this build x0.985
   (2026-10-27, 7 rounds in swapped order).
   The compressed lookup table (`-word_size` 6 and 7, and any table its bucket fill declines; line NP SC9b (2),
-  2026-11-14) is built the same way, in ceil(threads / K) parts with K the compressed table's (`LOSAT_X_BXCLUTCAP`),
+  2026-11-14) is built the same way, in ceil(threads / K) parts with K the compressed table's (`LOSAT_X_BXW4CAP`),
   by the parallel flat builder (`tblastx/lookup/x_clut_par.rs` `x_try_build_flat_in_parts`, the one-latch passes;
   the same table slot for slot, `blastx_tables_built_in_parts_are_the_one_part_tables`). Its build was 131 of 138
   thread-seconds of 800 cDNAs x scer_pep at word size 6 and 8 threads. Workstation node 1 against dev 51f974c26:

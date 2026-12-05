@@ -121,8 +121,8 @@ pub fn xml_subject_names(
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/data4xmlformat.cpp:156-169
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:258-293
 /// (`GetErrorStrings` is the id and `: ` alone when the query has messages, all warnings in
-/// LOSAT.) The one producer of the message of BLAST XML, XML2 and JSON (outfmt 5, 16, 15, 13); its
-/// warnings are in LOSAT's words (`wording::internal_names_bytes`).
+/// LOSAT.) The one producer of the message of BLAST XML, XML2 and JSON (outfmt 5, 13, 14, 15 and
+/// 16); its warnings are in LOSAT's words (`wording::internal_names_bytes`).
 pub fn xml_message(query_id: &[u8], warnings: &[String], has_hits: bool) -> Option<Vec<u8>> {
     let mut message: Vec<u8> = Vec::new();
     if !warnings.is_empty() {

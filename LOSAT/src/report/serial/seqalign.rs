@@ -2891,7 +2891,7 @@ pub(crate) fn json_throw<D: SeqAnnotDocument>(document: &D) -> Option<Box<JsonTh
 
 /// `json_throw`, the bytes that its encoding hands on written to `passed` (nowhere outside the
 /// tests, which count them).
-fn json_throw_through<D: SeqAnnotDocument>(
+pub(crate) fn json_throw_through<D: SeqAnnotDocument>(
     document: &D,
     passed: &mut dyn Write,
 ) -> Option<Box<JsonThrow>> {

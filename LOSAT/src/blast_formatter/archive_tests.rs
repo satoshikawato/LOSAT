@@ -394,12 +394,15 @@ fn binary_and_xml_archives_format_identical_to_text_and_match_truncation_quirks(
 }
 
 /// A Seq-align nested `depth` deep: a `disc` of one Seq-align at each level, a Dense-seg inside
-/// (the nest of the deep archives of the D42 survey, whose ASN.1 text grows with depth^2).
-fn deep_seq_align(depth: usize) -> Value {
+/// (the nest of the deep archives of the D42 survey, whose ASN.1 text grows with depth^2), the
+/// innermost Seq-align with the members `inner` before its `segs`.
+fn deep_seq_align(depth: usize, inner: &str) -> Value {
     let mut text = String::from("Seq-align ::= ");
     text.push_str(&"{ type partial, segs disc { ".repeat(depth));
+    text.push_str("{ type partial, dim 2, ");
+    text.push_str(inner);
     text.push_str(
-        "{ type partial, dim 2, segs denseg { dim 2, numseg 1, \
+        "segs denseg { dim 2, numseg 1, \
          ids { local id 1, local id 2 }, starts { 0, 0 }, lens { 10 } } }",
     );
     text.push_str(&" } }".repeat(depth));
@@ -433,6 +436,35 @@ impl Write for Chunks {
 /// `local` id has 4 lines. A step's lines are so bounded by the Seq-id type, whatever the depth.
 const STEP_LINES: usize = 5;
 
+/// `write_spilled`'s encoding of `document` by `enc`, its final bytes handed on to `out` before
+/// a step of the Seq-align's writer once it holds `FLUSH_BYTES` (`Spill`): the encoder's error and
+/// that of `out`.
+fn spilled<E: Encoder>(
+    mut enc: E,
+    document: &ArchiveDocument<'_>,
+    out: &mut dyn Write,
+) -> (Option<SerialError>, Option<std::io::Error>) {
+    let mut spill = Spill::new(out);
+    write_seq_annot(&mut enc, document, &mut |enc: &mut E| spill.after_step(enc));
+    (enc.error(), spill.into_error())
+}
+
+/// The longest line of `bytes`.
+fn longest_line(bytes: &[u8]) -> usize {
+    bytes
+        .split(|&byte| byte == b'\n')
+        .map(<[u8]>::len)
+        .max()
+        .unwrap_or(0)
+}
+
+/// The Seq-annot's `desc` of the deep Seq-aligns.
+const DEEP_DESC: AnnotDesc<'static> = AnnotDesc {
+    task: "blastn",
+    program: 1,
+    database: DatabaseDesc::None,
+};
+
 /// One Seq-align of a Seq-annot is handed on as it is written (`Spill` before a step of its writer
 /// once the encoder holds `FLUSH_BYTES`, `ArchiveDocument::write_aligns`), not held whole: a
 /// Seq-align nested 1,000 deep (some 12 MB of ASN.1 text, 24 MB of JSON) reaches the output in
@@ -441,12 +473,11 @@ const STEP_LINES: usize = 5;
 /// document written whole. Before, the Seq-align went in one piece of all its bytes.
 #[test]
 fn a_deep_seq_align_is_handed_on_while_it_is_written() {
-    let value = deep_seq_align(1_000);
+    let value = deep_seq_align(1_000, "");
     let aligns = [V::new(named::SEQ_ALIGN, &value)];
-    let desc = AnnotDesc {
-        task: "blastn",
-        program: 1,
-        database: DatabaseDesc::None,
+    let document = ArchiveDocument {
+        desc: DEEP_DESC,
+        aligns: &aligns,
     };
     for format in [
         SerialFormat::AsnText,
@@ -454,28 +485,19 @@ fn a_deep_seq_align_is_handed_on_while_it_is_written() {
         SerialFormat::Json,
     ] {
         let mut whole = Vec::new();
-        let document = ArchiveDocument {
-            desc,
-            aligns: &aligns,
-            spill: None,
-        };
         write_document(format, &document, &mut whole).expect("written");
         let mut chunks = Chunks::default();
         let mut buf = Vec::new();
-        let spill = RefCell::new(Spill::new(&mut chunks));
-        let document = ArchiveDocument {
-            desc,
-            aligns: &aligns,
-            spill: Some(&spill),
+        let (error, out_error) = match format {
+            SerialFormat::AsnText => spilled(AsnTextEncoder::new(&mut buf), &document, &mut chunks),
+            SerialFormat::AsnBinary => {
+                spilled(AsnBinaryEncoder::new(&mut buf), &document, &mut chunks)
+            }
+            SerialFormat::Json => spilled(JsonEncoder::new(&mut buf), &document, &mut chunks),
         };
-        write_document(format, &document, &mut buf).expect("written");
-        assert!(spill.into_inner().into_error().is_none(), "{format:?}");
-        let longest = whole
-            .split(|&byte| byte == b'\n')
-            .map(<[u8]>::len)
-            .max()
-            .unwrap_or(0);
-        let bound = FLUSH_BYTES + (2 + STEP_LINES) * (longest + 1) + 64;
+        assert_eq!(error, None, "{format:?}");
+        assert!(out_error.is_none(), "{format:?}");
+        let bound = FLUSH_BYTES + (2 + STEP_LINES) * (longest_line(&whole) + 1) + 64;
         if format != SerialFormat::AsnBinary {
             assert!(
                 whole.len() > 100 * bound,
@@ -491,6 +513,46 @@ fn a_deep_seq_align_is_handed_on_while_it_is_written() {
             "{format:?}: the bytes handed on differ"
         );
     }
+}
+
+/// Where the innermost Seq-align of a nest 1,000 deep holds a NaN, NCBI's JSON stream throws
+/// there; LOSAT finds that throw (`json_throw`) from an encoding handed on as it is written, in
+/// pieces of at most `FLUSH_BYTES` and 2 + `STEP_LINES` of its longest lines, the encoder holding
+/// as little: the same throw (its position, line and frames) as that of the plain encoding, which
+/// holds every byte before the value (some 12 MB here). Before, that encoding held them all.
+#[test]
+fn a_nan_deep_in_a_seq_align_is_thrown_at_from_bytes_handed_on() {
+    use crate::report::serial::seqalign::{json_throw_through, write_document_thrown};
+    let value = deep_seq_align(1_000, "score { { value real NOT-A-NUMBER } }, ");
+    let aligns = [V::new(named::SEQ_ALIGN, &value)];
+    let document = ArchiveDocument {
+        desc: DEEP_DESC,
+        aligns: &aligns,
+    };
+    let mut plain = Vec::new();
+    let want = write_document_thrown(SerialFormat::Json, &document, &mut plain)
+        .expect("a throw, not another error")
+        .expect("a throw at the NaN");
+    assert_eq!(plain.len(), want.at);
+    let bound = FLUSH_BYTES + (2 + STEP_LINES) * (longest_line(&plain) + 1) + 64;
+    assert!(plain.len() > 20 * bound, "{} bytes", plain.len());
+    let mut chunks = Chunks::default();
+    let thrown = json_throw_through(&document, &mut chunks).expect("a throw at the NaN");
+    assert_eq!(thrown, want);
+    assert!(chunks.largest <= bound, "{}", chunks.largest);
+    // The bytes before the value were handed on but for those of the last pieces (the writer goes
+    // on after the throw: those after it are handed on too).
+    assert!(
+        chunks.bytes.len() + bound >= want.at,
+        "{} of {} bytes handed on",
+        chunks.bytes.len(),
+        want.at
+    );
+    let before = chunks.bytes.len().min(want.at);
+    assert!(
+        chunks.bytes[..before] == plain[..before],
+        "the bytes handed on differ"
+    );
 }
 
 /// `ArchiveReader::next_request` (which discards `results` and `messages` without building their

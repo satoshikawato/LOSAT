@@ -1894,6 +1894,35 @@ fn write_query_to_spills_large_seq_annot_with_exact_pieces_and_bounded_buffer() 
         buf.capacity(),
         want_bytes.len()
     );
+
+    // The throw is found from an encoding handed on as it is written (`json_throw`), in pieces of
+    // at most `FLUSH_BYTES` and a few Seq-aligns: the same throw (its position, line and frames)
+    // as that of the plain encoding, which holds every byte before the value.
+    let mut passed = PieceSink::default();
+    let (scanned, plain) =
+        super::seqalign::query_json_throws(&run, &query, &subjects, &inf_hsps, &mut passed);
+    let plain = plain.expect("the plain encoding throws at the infinity");
+    assert_eq!(scanned.as_deref(), Some(&*plain));
+    assert_eq!(plain.at, want_bytes.len());
+    let bound =
+        crate::report::archive::writer::FLUSH_BYTES + 4 * want_bytes.len() / (count as usize - 1);
+    assert!(plain.at > 2 * bound, "{} of {bound}", plain.at);
+    assert!(
+        passed.writes.iter().all(|&size| size <= bound),
+        "a piece over {bound}: {:?}",
+        passed.writes
+    );
+    assert!(
+        passed.bytes.len() + bound >= plain.at,
+        "{} of {} bytes handed on",
+        passed.bytes.len(),
+        plain.at
+    );
+    let before = passed.bytes.len().min(plain.at);
+    assert!(
+        passed.bytes[..before] == want_bytes[..before],
+        "the bytes handed on differ"
+    );
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_align_mapper_base.cpp:453-478 (cited at

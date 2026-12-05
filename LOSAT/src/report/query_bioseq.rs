@@ -919,7 +919,10 @@ impl FoundWriters<'_> {
     /// program's pairwise writer reads the found query's record for the description line and the
     /// heading and its letters and length for the rows ([`pairwise_reads_found`]); its
     /// generated-id finds keep [`PAIRWISE_EFFECT`] ([`Self::writes_found`]). The query-anchored
-    /// formats (X7-3 PR-C) and the structured reports (X7-2c) keep LOSAT's refusal.
+    /// formats (X7-3 PR-C) keep LOSAT's refusal. The structured reports (BLAST XML, XML2 and JSON)
+    /// answer [`WrittenFinds::Refused`] here: they write the found query only where every report
+    /// of the call does ([`Self::writes_found`], line RG item X7-2c), so beside a pairwise or
+    /// query-anchored report they keep LOSAT's refusal.
     pub(crate) fn finds_of(&self, writer: &FoundWriter<'_>) -> WrittenFinds {
         match writer {
             FoundWriter::Pairwise if pairwise_reads_found(self.program) => self.finds,

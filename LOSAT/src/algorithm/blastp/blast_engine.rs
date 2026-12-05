@@ -12139,10 +12139,12 @@ fn prefetch_call<'a>(
     // scope has dropped them, and writes the sequence's own record (probes `qv1.mv2.dv1`,
     // `qunv.mv1.dunv`, `qv1.mv1.dunv` of review 32 of line RG item X7-2c, R32b-1). Its sequences
     // take the one after-drop rule of the main calls (`refuse_dropped_hits`, below: a query of
-    // the batch whose result makes the report refuses), not the check of the batch's scope, which
-    // in the section, rpsblast's call (`BlastpReport::written_finds`), refuses every
-    // `-parse_deflines` find; a main call's check notes its finds, which the call then leaves
-    // (`finding`). Before the drop NCBI shows the query, which the check refuses.
+    // the batch whose result makes the report refuses), not the check of the batch's scope
+    // (`resolve_seen_queries`), which would note or refuse finds of queries that NCBI's scope no
+    // longer holds (the section is rpsblast's call, whose own and weak finds
+    // `BlastpReport::written_finds` lets the reports write since line RG item X7-3); a main call's
+    // check notes its finds, which the call then leaves (`finding`). Before the drop NCBI's scope
+    // holds the queries, and the check runs as in any call.
     if !(dropped && xml2 == requested_formats.len() && args.domain_formatter.is_some()) {
         resolve_seen_queries(
             listed_titles.as_mut(),

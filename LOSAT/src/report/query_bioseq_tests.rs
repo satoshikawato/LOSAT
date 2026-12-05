@@ -1289,7 +1289,8 @@ fn a_generated_id_is_refused_where_a_report_differs() {
 // Line RG item X7-3 (RG-XT's Q-XT2): the pairwise report (outfmt 0, with `-html` and `-show_gis`)
 // writes BLASTP's engine's own and weak finds (blastp, psiblast's first round, deltablast) from
 // the found query's record and letters; other programs, the query-anchored formats, the
-// structured reports, and the programs' narrower rules keep LOSAT's refusal.
+// structured reports beside it (which write the found query only where every report of the call
+// does, `writes_found`, line RG item X7-2c), and the programs' narrower rules keep LOSAT's refusal.
 #[test]
 fn the_pairwise_report_writes_blastp_finds() {
     use crate::blastinput::app::Program;

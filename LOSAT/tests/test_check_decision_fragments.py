@@ -47,6 +47,29 @@ exception 1, the body may repeat this form.
 - BLASTP: the second item
 """
 
+# A record in the form of PD-LOSAT-CLI-NONSEARCH-DIFFERENCES and PD-LOSAT-DATABASE-SEARCH: its
+# exceptions are a numbered list, and a body table lists what it rejects.
+PD_NUMBERED = """# Product Decision: numbered
+
+- Decision ID: `PD-NUMBERED`
+- Version: 1.1
+- Date: 2026-10-02 (1.0, approved exception 1, the first one); 1.1 2026-10-03 (approved
+  exception 2, the second one)
+- Status: Accepted
+
+## Approved exceptions
+
+1. **The first one** (version 1.0). What NCBI does, what LOSAT does.
+   It goes on over a second line.
+2. **The second one** (version 1.1). What NCBI does.
+
+## Rejected inputs
+
+| Rejected | Why |
+| --- | --- |
+| A header form | a reason |
+"""
+
 TABLE = """# Registry
 
 | ID | Meaning |
@@ -310,14 +333,18 @@ class FragmentTests(unittest.TestCase):
         self.assertIn("file=docs/product_decisions/PD-EXAMPLE.md,line=7::the version list", text)
 
     def test_a_new_section_or_list_item_in_a_main_file_fails(self) -> None:
-        said = ("; the main file takes no new section or list item (a correction keeps their number): new "
-                "exception sections and rule 2, 3 and 4 items go into "
+        said = ("; the main file takes no new section, top-level list item or table row (a correction "
+                "keeps their number): new sections, list items and table rows go into "
                 "docs/product_decisions/PD-EXAMPLE.d/1960.md (docs/product_decisions/README.md)")
         changes = {
             "an exception section": (
                 "exception 1, the body may repeat this form.\n",
                 "exception 1, the body may repeat this form.\n\n## Approved exception 2 (version 1.3)\n\n"
                 "what NCBI does\n",
+                "line=15::the body grew from the base {base}: headings 2 -> 3"),
+            "a fourth-level heading": (
+                "exception 1, the body may repeat this form.\n",
+                "exception 1, the body may repeat this form.\n\n#### A detail\n",
                 "line=15::the body grew from the base {base}: headings 2 -> 3"),
             "a rule 3 item": (
                 "- BLASTP: the second item\n",
@@ -351,6 +378,53 @@ class FragmentTests(unittest.TestCase):
                        "exception 1, the body may repeat this form.\nA new paragraph of the section.\n")
         # The header's fields come before the body.
         self.tree.edit(record, "- Status: Accepted\n", "- Status: Accepted\n- Superseded by: none\n")
+        code, text = self.check("--base", base, "--pr", "1960")
+        self.assertEqual(code, 0, text)
+
+    def test_a_new_numbered_item_or_body_table_row_in_a_main_file_fails(self) -> None:
+        record = "docs/product_decisions/PD-NUMBERED.md"
+        self.tree.write(record, PD_NUMBERED)
+        said = ("; the main file takes no new section, top-level list item or table row (a correction "
+                "keeps their number): new sections, list items and table rows go into "
+                "docs/product_decisions/PD-NUMBERED.d/1960.md (docs/product_decisions/README.md)")
+        changes = {
+            # The new exception's entry is in the fragment, as the README asks; its text is appended
+            # to the numbered list of the main file, where the others are.
+            "a numbered exception": (
+                "2. **The second one** (version 1.1). What NCBI does.\n",
+                "2. **The second one** (version 1.1). What NCBI does.\n"
+                "3. **A third one** (#1960). What NCBI does.\n",
+                "line=14::the body grew from the base {base}: top-level list items 2 -> 3"),
+            "a body table row": (
+                "| A header form | a reason |\n",
+                "| A header form | a reason |\n| Another header form (#1960) | a reason |\n",
+                "line=20::the body grew from the base {base}: table rows 1 -> 2"),
+        }
+        for what, (old, new, where) in changes.items():
+            with self.subTest(what=what):
+                base = self.tree.commit()
+                self.tree.write("docs/product_decisions/PD-NUMBERED.d/1960.md",
+                                "- Date: 2026-12-06\n- Entry: approved exception #1960, a third one\n")
+                self.tree.edit(record, old, new)
+                code, text = self.check("--base", base, "--pr", "1960")
+                self.assertEqual(code, 1, text)
+                shown = where.format(base=base[:10])
+                self.assertIn(f"file={record},{shown}{said}", text)
+                self.assertEqual(text.count("::error"), 1, text)
+                self.tree.edit(record, new, old)
+
+    def test_an_edit_of_a_numbered_item_or_body_table_row_passes(self) -> None:
+        record = "docs/product_decisions/PD-NUMBERED.md"
+        self.tree.write(record, PD_NUMBERED)
+        base = self.tree.commit()
+        self.tree.edit(record, "1. **The first one** (version 1.0). What NCBI does, what LOSAT does.\n"
+                       "   It goes on over a second line.\n",
+                       "1. **The first one** (version 1.0). What NCBI does, what LOSAT does, corrected.\n"
+                       "   It goes on over a second line\n   and a third one.\n"
+                       "   - **BLASTX**: a nested item\n")
+        self.tree.edit(record, "2. **The second one** (version 1.1). What NCBI does.\n",
+                       "2. **The second one** (version 1.1).\n   What NCBI does.\n")
+        self.tree.edit(record, "| A header form | a reason |", "| A header form | a better reason |")
         code, text = self.check("--base", base, "--pr", "1960")
         self.assertEqual(code, 0, text)
 

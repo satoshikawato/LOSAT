@@ -24,12 +24,13 @@ Checks:
   and the main files take no new entry. For each Product Decision record at the base, the header's
   `- Date:` field (its version list) may not hold more version entries, more exception
   introductions (`exception N,`) or more lines than at the base; check_pd_numbers.py's functions
-  read it. Its body, from its first `## ` or `### ` heading on, may not hold more such headings or
-  more top-level list items (lines that start with `- `) than at the base: a new exception section
-  or rule 2, 3 or 4 item goes into the fragment. For OWNER_DECISIONS.md, LINE_IDS.md and
-  SWITCH_APPROVALS.md, the table body rows (lines that start with `| `, other than a header row and
-  its `| ---` line) may not be more than at the base. A record that is not at the base is not
-  compared. A finding names the first line that is not at the base.
+  read it. Its body, from its first heading (`## ` to `###### `) on, may not hold more such
+  headings, more top-level list items (lines that start with `- ` or with a number and `. `; a
+  nested item is not counted) or more table body rows than at the base: a new section, list item
+  or table row goes into the fragment. The table body rows are the lines that start with `| `, other
+  than a header row and its `| ---` line; for OWNER_DECISIONS.md, LINE_IDS.md and
+  SWITCH_APPROVALS.md they may not be more than at the base either. A record that is not at the
+  base is not compared. A finding names the first line that is not at the base.
 - c. A Product Decision fragment `N.md` starts with a block of `- Date: YYYY-MM-DD` and
   `- Entry: <text>` lines (an entry goes on over lines that start with two spaces; the block ends
   at the first empty line). An exception that the block introduces is `exception #N,` (a further
@@ -79,7 +80,8 @@ DATE_LINE_RE = re.compile(r"- Date: \d{4}-\d{2}-\d{2}")
 ENTRY_LINE_RE = re.compile(r"- Entry: \S")
 NEW_EXCEPTION_RE = re.compile(r"\bexception #(\d+)(?:-(\d+))?,")
 SEPARATOR_RE = re.compile(r"\|\s*:?-{3,}")
-HEADING_RE = re.compile(r"#{2,3} ")
+HEADING_RE = re.compile(r"#{2,6} ")
+ITEM_RE = re.compile(r"(?:- |[0-9]+\. )")
 
 
 @dataclass(frozen=True)
@@ -274,17 +276,24 @@ def first_new(items: list[tuple[int, str]], base_items: list[tuple[int, str]]) -
     return None
 
 
-def body_items(text: str) -> tuple[list[tuple[int, str]], list[tuple[int, str]]]:
-    """(1-based line, text) of the `## ` and `### ` headings and of the top-level list items (lines
-    that start with `- `) of a record's body: the file from its first such heading on."""
+def body_parts(
+    text: str,
+) -> tuple[list[tuple[int, str]], list[tuple[int, str]], list[tuple[int, str]]]:
+    """(1-based line, text) of the headings (`## ` to `###### `), of the top-level list items (lines
+    that start with `- ` or with a number and `. `) and of the table body rows (`table_rows`) of a
+    record's body: the file from its first heading on."""
+    lines = text.splitlines()
+    first = next((index for index, line in enumerate(lines) if HEADING_RE.match(line)), len(lines))
     headings: list[tuple[int, str]] = []
     items: list[tuple[int, str]] = []
-    for index, line in enumerate(text.splitlines()):
+    for index in range(first, len(lines)):
+        line = lines[index]
         if HEADING_RE.match(line):
             headings.append((index + 1, line))
-        elif headings and line.startswith("- "):
+        elif ITEM_RE.match(line):
             items.append((index + 1, line))
-    return headings, items
+    rows = [(first + line, row) for line, row in table_rows("\n".join(lines[first:]))]
+    return headings, items, rows
 
 
 def is_separator(line: str) -> bool:
@@ -360,13 +369,10 @@ def check_base(
                 )
             )
 
-        headings, items = body_items(text)
-        b_headings, b_items = body_items(b_text)
         grown = [
             (what, now, before)
-            for what, now, before in (
-                ("headings", headings, b_headings),
-                ("top-level list items", items, b_items),
+            for what, now, before in zip(
+                ("headings", "top-level list items", "table rows"), body_parts(text), body_parts(b_text)
             )
             if len(now) > len(before)
         ]
@@ -378,8 +384,8 @@ def check_base(
                     record,
                     min((line for line in new_lines if line is not None), default=None),
                     f"the body grew from the base {short}: {counts}; the main file takes no new "
-                    f"section or list item (a correction keeps their number): new exception "
-                    f"sections and rule 2, 3 and 4 items go into {fragment} ({README[PD_DIR]})",
+                    f"section, top-level list item or table row (a correction keeps their number): "
+                    f"new sections, list items and table rows go into {fragment} ({README[PD_DIR]})",
                 )
             )
 

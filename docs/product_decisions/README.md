@@ -7,10 +7,11 @@ files in its fragment directory `PD-<name>.d/`, read in the order of their numbe
 ## Adding to a record
 
 A pull request does not add to a record's file: its version list (`- Version:`, `- Date:`), its
-approved exceptions and its lists of rules 2, 3 and 4 stay as they were when the fragments began (an
-entry there may still be corrected; a correction keeps the number of lines of the `- Date:` field and
-the number of headings and list items, and added text goes into `PD-<name>.d/<n>.md`). What a pull
-request adds goes into one file of its own next to the record (Owner, 2026-12-05):
+approved exceptions, its lists of rules 2, 3 and 4 and its other sections, lists and tables stay as
+they were when the fragments began (an entry there may still be corrected; a correction keeps the
+number of lines of the `- Date:` field and the number of headings, top-level list items and table
+rows, and added text goes into `PD-<name>.d/<n>.md`). What a pull request adds goes into one file of
+its own next to the record (Owner, 2026-12-05):
 
 - Name: `PD-<name>.d/<pull request number>.md`, for example `PD-LOSAT-NCBI-DEFECTS.d/<n>.md`. Open the
   draft pull request first, then name the file with its number. One file per pull request and record;
@@ -42,10 +43,11 @@ Example, `PD-LOSAT-NCBI-DEFECTS.d/<n>.md`:
 
 `LOSAT/tests/check_decision_fragments.py` (CI) checks the names of the fragments and their first
 lines. On a pull request into dev it also fails when a record's file takes a new version entry,
-exception introduction or line in its `- Date:` field, a new `## ` or `### ` heading, or a new
-top-level list item (a line that starts with `- `) below its first such heading, or when a fragment
-the pull request adds is named for another one. Run it on a branch as CI does, with the number of its pull
-request:
+exception introduction or line in its `- Date:` field, or, from its first heading (`## ` to
+`###### `) on, a new heading, top-level list item (a line that starts with `- ` or with a number and
+`. `, such as `18. `; a nested item is not counted) or table row (a line that starts with `| `, other
+than a header row and its `| ---` line), or when a fragment the pull request adds is named for
+another one. Run it on a branch as CI does, with the number of its pull request:
 
 ```sh
 python3 -I LOSAT/tests/check_decision_fragments.py --root . --base "$(git merge-base HEAD origin/dev)" --pr <n>

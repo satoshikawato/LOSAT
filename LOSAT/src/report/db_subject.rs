@@ -3468,22 +3468,16 @@ impl ScopeWalk {
     /// PSSM, [`HitLoads::read_after`]): also where that is the subject's own record and the
     /// lookup gives none of it (another record, none or a failure,
     /// `ParsedSubject::lookup_gives_other_than`), which a place before the lookup gave
-    /// (`HitLoad::Shown` of the subject's own sequence, review 1 of line DBID hr-3, M3). The
-    /// holder that the subject's own lookup gives ([`ParsedSubject::lookup_gives_holder`]), whose
-    /// record the reports write, is the lookup's answer for a read (`HitLoad::Loaded`): the read
-    /// takes the letters that the lookup gives (`common::database::scope_bioseq`) and loads what
-    /// the lookup loads.
+    /// (`HitLoad::Placed` of a report's load, here `HitLoad::Shown` of the subject's own sequence,
+    /// review 1 of line DBID hr-3, M3). The holder that the subject's own lookup gives
+    /// ([`ParsedSubject::lookup_gives_holder`]), whose record the reports write, is the lookup's
+    /// answer for a read (`HitLoad::Loaded`): the read takes the letters that the lookup gives
+    /// (`common::database::scope_bioseq`) and loads what the lookup loads.
     pub fn read(&mut self, subject: &ParsedSubject) -> HitLoad {
         let resolved = self.resolve(subject, true);
         let answer = match (Self::answer(subject, resolved), resolved) {
-            (HitLoad::Loaded, Some(Resolved::Blob(sequence, by, line)))
-                if subject.lookup_gives_other_than(sequence) =>
-            {
-                HitLoad::Shown(ShownInstead::new(
-                    matches!(by, ShownBy::Holder | ShownBy::Weak).then_some(sequence),
-                    by,
-                    line,
-                ))
+            (HitLoad::Placed, Some(Resolved::Blob(sequence, by, line))) => {
+                HitLoad::Shown(ShownInstead::new(Some(sequence), by, line))
             }
             (HitLoad::Shown(_), Some(Resolved::Blob(sequence, ..)))
                 if !subject.lookup_gives_other_than(sequence) =>
@@ -3725,7 +3719,12 @@ impl ScopeWalk {
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-423
     /// The reports' answer of `resolved` for `subject` ([`ScopeWalk::load`]): a blob of the
     /// subject's own record ([`ParsedSubject::own`]: the subject or a copy of its record) is
-    /// `HitLoad::Loaded`; another sequence's, also the one that the subject's own lookup gives
+    /// `HitLoad::Loaded`, or `HitLoad::Placed` where the lookup gives none of it
+    /// ([`ParsedSubject::lookup_gives_other_than`]: a place before the lookup gave it) by a
+    /// holder or a weak match, which NCBI's places reach; by an order that LOSAT does not know
+    /// (`ShownBy::Order`, `ShownBy::Calls`), it is an unnamed sequence (`HitLoad::Shown`,
+    /// refused: the lookup's answer may come first). Another sequence's, also the one that the
+    /// subject's own lookup gives
     /// first where its Bioseq holds the id ([`ParsedSubject::lookup_gives_holder`]: the holder
     /// sorts first in NCBI's OID order), is a holder whose record the writers write
     /// (`HitLoad::Shown`; review 3 of line DBID hr-2a, M2). The one mapping of the loads, the
@@ -3734,7 +3733,15 @@ impl ScopeWalk {
         match resolved {
             None | Some(Resolved::Nothing) => HitLoad::Loaded,
             Some(Resolved::Throws) => HitLoad::Throws,
-            Some(Resolved::Blob(sequence, ..)) if subject.own(sequence) => HitLoad::Loaded,
+            Some(Resolved::Blob(sequence, by, line)) if subject.own(sequence) => {
+                if !subject.lookup_gives_other_than(sequence) {
+                    HitLoad::Loaded
+                } else if matches!(by, ShownBy::Holder | ShownBy::Weak) {
+                    HitLoad::Placed
+                } else {
+                    HitLoad::Shown(ShownInstead::new(None, by, line))
+                }
+            }
             Some(Resolved::Blob(sequence, by, line)) => {
                 HitLoad::Shown(ShownInstead::new(Some(sequence), by, line))
             }
@@ -5007,6 +5014,16 @@ impl ParsedSubject {
                 ))
     }
 
+    /// Whether the lookup gives none of this subject's own record for some sequence that is
+    /// (`lookup_gives_other_than` of the subject or of a copy that the lookup gives): a place
+    /// before the lookup may then give that record (`HitLoad::Placed`, [`HitLoads::note_own`]).
+    fn lookup_gives_other_own(&self) -> bool {
+        self.scope_finds_none
+            || self
+                .sequence
+                .is_some_and(|own| self.lookup_gives_other_than(own))
+    }
+
     /// Non-allocating reference to the blob that a load of this subject by its own Seq-align id
     /// loads where no place before the lookup answers (step 4 of [`ScopeWalk::load`]).
     fn loaded_blob_ref(&self) -> Option<LoadedBlobRef> {
@@ -5271,7 +5288,13 @@ impl ParsedSubject {
     /// `GetSequenceLength` still succeeds on the OID without calling `GetBioseq`
     /// (`thrown_length`).
     pub fn bioseq_load_throws(&self) -> bool {
-        match self.resolution.found {
+        self.build_throws(self.resolution.found.as_ref())
+    }
+
+    /// [`ParsedSubject::bioseq_load_throws`] where the lookup finds `found` (`None` where a place
+    /// before the lookup gives the subject's own record, `HitLoad::Placed`: its own build).
+    fn build_throws(&self, found: Option<&FoundInstead>) -> bool {
+        match found {
             None | Some(FoundInstead::OtherTaxids(_) | FoundInstead::CopyApart(..)) => {
                 self.load_throws
             }
@@ -5366,8 +5389,13 @@ impl ParsedSubject {
 
     /// The reason of LOSAT's refusal where NCBI's build of the Bioseq throws
     /// (`bioseq_load_throws`) and a run's formats refuse it (`refused`: `FormatThrow::Refused`,
-    /// such as outfmt 17 or mixed formats with prefetch off).
-    fn bioseq_load_throws_reason(&self, refused: Option<ThrowRefusal>) -> String {
+    /// such as outfmt 17 or mixed formats with prefetch off), where the lookup finds `found`
+    /// ([`ParsedSubject::build_throws`]).
+    fn bioseq_load_throws_reason(
+        &self,
+        found: Option<&FoundInstead>,
+        refused: Option<ThrowRefusal>,
+    ) -> String {
         let does = match refused {
             Some(refused) => format!("{}; {}", LookupFailure::NCBI_THROWS, refused.words()),
             None => LookupFailure::NCBI_THROWS.to_owned(),
@@ -5375,7 +5403,7 @@ impl ParsedSubject {
         format!(
             "has the Seq-align id {}, {} ({}; {does})",
             String::from_utf8_lossy(&self.alignment_fasta()),
-            self.bioseq_throw_words(),
+            self.bioseq_throw_words(found),
             crate::seqdb::NO_TARGET_IN_HEADERS,
         )
     }
@@ -5383,9 +5411,9 @@ impl ParsedSubject {
     /// LOSAT's words for the load whose Bioseq's build throws (`bioseq_load_throws`), the one
     /// text of every refusal that names it: that of this record, or that of the sequence that the
     /// lookup gives first (`GivenBuild::Throws`), which LOSAT names (review 2 of line
-    /// DBID pfoff-9, L1).
-    fn bioseq_throw_words(&self) -> std::borrow::Cow<'static, str> {
-        match &self.resolution.found {
+    /// DBID pfoff-9, L1), where the lookup finds `found` ([`ParsedSubject::build_throws`]).
+    fn bioseq_throw_words(&self, found: Option<&FoundInstead>) -> std::borrow::Cow<'static, str> {
+        match found {
             Some(FoundInstead::Sequence(other)) => format!(
                 "by which NCBI BLAST+'s lookup gives database sequence {other}, whose Bioseq load in the database throws"
             )
@@ -5524,10 +5552,12 @@ impl ParsedSubject {
     /// refused at all; one for which NCBI's places give another sequence (`HitLoad::Shown`: its
     /// scope's index, its data loader's `m_Ids`, the prefetch's order, whatever the lookup would
     /// give) is refused with the words of that sequence (`shown_reason`: LOSAT does not write
-    /// another sequence's record for a subject yet); every other subject (`HitLoad::Loaded`,
-    /// `HitLoad::Refused`) is refused as above, a lookup that fails on a file among them (outfmt
-    /// 17 here, before any byte is written; the reason of a run whose formats refuse it,
-    /// `HitLoad::Refused`).
+    /// another sequence's record for a subject yet); one whose own record a place before the
+    /// lookup gives (`HitLoad::Placed`) is refused only where its Bioseq's build throws or the
+    /// formatters do not find it (the lookup's answer is not read); every other subject
+    /// (`HitLoad::Loaded`, `HitLoad::Refused`) is refused as above, a lookup that fails on a file
+    /// among them (outfmt 17 here, before any byte is written; the reason of a run whose formats
+    /// refuse it, `HitLoad::Refused`).
     pub fn fetched(&self, taxonomy: bool, load: HitLoad) -> Result<(), String> {
         self.fetched_with_scope(taxonomy, load, false)
     }
@@ -5545,8 +5575,19 @@ impl ParsedSubject {
         match load {
             HitLoad::Unread | HitLoad::Throws => Ok(()),
             HitLoad::Shown(shown) => Err(self.shown_reason(shown)),
-            HitLoad::Loaded => self.found_fetched(taxonomy, None, seen_by_scope),
-            HitLoad::Refused(refused) => self.found_fetched(taxonomy, Some(refused), seen_by_scope),
+            HitLoad::Placed => self.found_fetched(taxonomy, None, seen_by_scope, None),
+            HitLoad::Loaded => self.found_fetched(
+                taxonomy,
+                None,
+                seen_by_scope,
+                self.resolution.found.as_ref(),
+            ),
+            HitLoad::Refused(refused) => self.found_fetched(
+                taxonomy,
+                Some(refused),
+                seen_by_scope,
+                self.resolution.found.as_ref(),
+            ),
         }
     }
 
@@ -5657,12 +5698,15 @@ impl ParsedSubject {
     }
 
     /// `fetched` of a subject that the reports load: what the lookup of the Seq-align id finds
-    /// (`found_instead`), whatever the batch's prefetch.
+    /// (`found`: `found_instead`, whatever the batch's prefetch; `None` where a place before the
+    /// lookup gives the subject's own record, `HitLoad::Placed`, so that only its own Bioseq's
+    /// build and the formatters' finding are checked).
     fn found_fetched(
         &self,
         taxonomy: bool,
         refused: Option<ThrowRefusal>,
         seen_by_scope: bool,
+        found: Option<&FoundInstead>,
     ) -> Result<(), String> {
         // Where the scope of every query that reports the subject finds a query for its Seq-align
         // id (a `-parse_deflines` id or a generated one), NCBI's scope gives that query's Bioseq
@@ -5673,8 +5717,8 @@ impl ParsedSubject {
         if seen_by_scope {
             return Ok(());
         }
-        if self.bioseq_load_throws() {
-            return Err(self.bioseq_load_throws_reason(refused));
+        if self.build_throws(found) {
+            return Err(self.bioseq_load_throws_reason(found, refused));
         }
         if self.unfetchable {
             return Err(format!(
@@ -5682,7 +5726,7 @@ impl ParsedSubject {
                 String::from_utf8_lossy(&self.alignment_fasta())
             ));
         }
-        match &self.resolution.found {
+        match found {
             None => Ok(()),
             Some(found) => self
                 .found_reason(found, taxonomy, refused)
@@ -5756,7 +5800,9 @@ impl ParsedSubject {
             return Prefetched::Nothing;
         }
         if self.bioseq_load_throws() {
-            return Prefetched::Failed(self.bioseq_load_throws_reason(None));
+            return Prefetched::Failed(
+                self.bioseq_load_throws_reason(self.resolution.found.as_ref(), None),
+            );
         }
         let reason = || {
             self.resolution
@@ -5878,7 +5924,7 @@ impl ParsedSubject {
         let id = String::from_utf8_lossy(&self.alignment_fasta()).into_owned();
         let fails = match &self.resolution.found {
             Some(FoundInstead::Failed(_)) => "whose lookup in the database fails".into(),
-            _ => self.bioseq_throw_words(),
+            _ => self.bioseq_throw_words(self.resolution.found.as_ref()),
         };
         Some(format!(
             "has the Seq-align id {id}, {fails} ({message}; NCBI BLAST+ 2.17.0's prefetch stops with a BLAST Database error)"
@@ -8238,6 +8284,14 @@ pub enum HitLoad {
     /// writes another format.
     #[default]
     Loaded,
+    /// A report loads the subject's own record where its lookup gives another record, none or a
+    /// failure (`ParsedSubject::lookup_gives_other_than`): a place before the lookup (the scope's
+    /// cache or index, the data loader's `m_Ids`) holds the subject's blob from an earlier load,
+    /// and LOSAT knows that NCBI's places reach it ([`ScopeWalk::answer`]). The reports write the
+    /// subject's own record, as for `Loaded`; what the lookup would give is not checked
+    /// (`ParsedSubject::fetched_with_scope`). A read that takes the letters (psiblast's PSSM,
+    /// [`ScopeWalk::read`]) keeps it as the subject's own sequence given instead of the lookup's.
+    Placed,
     /// The subject's lookup throws where a report loads it (`lookup_throws`): NCBI loads nothing
     /// for it, its rows are written as NCBI's formatter leaves them, and the report goes on or
     /// ends at its first row that loads it as the run's [`RunThrow`] says.
@@ -8482,6 +8536,11 @@ pub struct HitLoads {
     stops_report: std::collections::HashSet<usize>,
     /// The subjects for which a load gives another sequence (`HitLoad::Shown`).
     shown: std::collections::HashMap<usize, ShownInstead>,
+    /// Whether every load of a subject whose lookup gives another record, none or a failure
+    /// gave its own record from a place before the lookup (`HitLoad::Placed`, `true`), or one
+    /// gave the lookup's answer (`false`): written by [`HitLoads::note_own`] alone, an entry only
+    /// for such subjects ([`HitLoads::own_load`]).
+    placed: std::collections::HashMap<usize, bool>,
     unread: std::collections::HashSet<usize>,
     /// The subjects that a batch's failed prefetch may have loaded (`ReportRead::prefetch_fails`)
     /// and that no report reaches: loaded, but read by no report (`HitLoads::reached`).
@@ -9298,8 +9357,8 @@ impl HitLoads {
                             (Some(subject), _) if read.one_by_one => {
                                 loads.note_row_answer((key, subject), walk, &mut rows, &loaded);
                             }
-                            (Some(_), Some(batch)) => {
-                                loads.note_batch_answer((batch, key), &loaded);
+                            (Some(subject), Some(batch)) => {
+                                loads.note_batch_answer((batch, key, subject), &loaded);
                             }
                             _ => {}
                         }
@@ -9427,7 +9486,8 @@ impl HitLoads {
                         continue;
                     }
                 }
-                let exception = match walk.load(subject) {
+                let answer = walk.load(subject);
+                let exception = match answer {
                     HitLoad::Shown(shown) => {
                         loads.shown.insert(first, shown);
                         loads.note_shown(first, shown, &loaded);
@@ -9439,7 +9499,7 @@ impl HitLoads {
                     _ => None,
                 };
                 let Some(exception) = exception else {
-                    loads.note_own(first);
+                    loads.note_own(first, answer, subject);
                     loaded.insert(first);
                     counted.extend(keys.filter(|&key| key != first));
                     continue;
@@ -9556,7 +9616,10 @@ impl HitLoads {
             .then(|| {
                 range_keys
                     .clone()
-                    .map(|key| Some((key, walk.light(parsed(key)?)?)))
+                    .map(|key| {
+                        let subject = parsed(key)?;
+                        Some((key, subject, walk.light(subject)?))
+                    })
                     .collect::<Option<Vec<_>>>()
             })
             .flatten();
@@ -9564,13 +9627,13 @@ impl HitLoads {
             light_reads.alone.extend(range_keys);
             return false;
         };
-        for (key, answer) in answers {
+        for (key, subject, answer) in answers {
             match answer {
                 HitLoad::Shown(shown) => {
                     self.shown.insert(key, shown);
                     self.note_shown(key, shown, loaded);
                 }
-                _ => self.note_own(key),
+                _ => self.note_own(key, answer, subject),
             }
             loaded.insert(key);
         }
@@ -9583,15 +9646,17 @@ impl HitLoads {
     /// cache for its subject `key` that the prefetch read (it answers each; not one that the
     /// batch's scope finds as a query, [`CallReads::found`]), after the loads `loaded` of the
     /// reports before: another sequence (`note_shown`), or no answer (`note_own`: the subject
-    /// itself or a throw, which the record keeps as no answer).
+    /// itself or a throw, which the record keeps as no answer; its own record from a place before
+    /// the lookup too, `HitLoad::Placed`, so that it is noted as the lookup's answer, which
+    /// refuses a subject whose lookup gives another record, none or a failure).
     fn note_batch_answer(
         &mut self,
-        (batch, key): (Option<usize>, usize),
+        (batch, key, subject): (Option<usize>, usize, &ParsedSubject),
         loaded: &std::collections::HashSet<usize>,
     ) {
         match self.prefetched((batch, key)) {
             Some(HitLoad::Shown(shown)) => self.note_shown(key, shown, loaded),
-            _ => self.note_own(key),
+            _ => self.note_own(key, HitLoad::Loaded, subject),
         }
     }
 
@@ -9620,7 +9685,7 @@ impl HitLoads {
             self.shown.insert(key, shown);
             self.note_shown(key, shown, loaded);
         } else {
-            self.note_own(key);
+            self.note_own(key, answer, subject);
         }
         rows.note(subject, answer, walk);
     }
@@ -9645,11 +9710,24 @@ impl HitLoads {
             .or_insert_with(|| holder.filter(|_| !loaded.contains(&key)));
     }
 
-    /// A load that gives the subject `key` itself (or throws, or loads nothing): no holder is
-    /// written for it ([`HitLoads::written`]).
-    fn note_own(&mut self, key: usize) {
+    /// A load whose answer `answer` gives the subject `key` (`subject`) itself, or throws, or
+    /// loads nothing: no holder is written for it ([`HitLoads::written`]). Where its lookup gives
+    /// another record, none or a failure ([`ParsedSubject::lookup_gives_other_own`]), whether
+    /// the load gave its own record from a place before the lookup ([`HitLoads::placed`]): a
+    /// load that gave the lookup's answer (`HitLoad::Loaded`, `HitLoad::Refused`) leaves it to
+    /// the lookup's refusal, whatever the other loads gave.
+    fn note_own(&mut self, key: usize, answer: HitLoad, subject: &ParsedSubject) {
         if let Some(written) = self.written.get_mut(&key) {
             *written = None;
+        }
+        match answer {
+            HitLoad::Placed => {
+                self.placed.entry(key).or_insert(true);
+            }
+            HitLoad::Loaded | HitLoad::Refused(_) if subject.lookup_gives_other_own() => {
+                self.placed.insert(key, false);
+            }
+            _ => {}
         }
     }
 
@@ -9744,7 +9822,8 @@ impl HitLoads {
             // The `Hit`'s load here gives the holder that the writers write
             // (`HitLoads::written`; a carried `Hit`'s is checked where it is made,
             // `BlastpDatabase::check_held_in`).
-            let exception = match walk.load(subject) {
+            let answer = walk.load(subject);
+            let exception = match answer {
                 HitLoad::Shown(shown) => {
                     match hit {
                         HeldKey::Key(key) => {
@@ -9761,7 +9840,7 @@ impl HitLoads {
             };
             let Some(exception) = exception else {
                 if let HeldKey::Key(key) = hit {
-                    self.note_own(key);
+                    self.note_own(key, answer, subject);
                 }
                 loaded.extend(keys);
                 continue;
@@ -9770,7 +9849,7 @@ impl HitLoads {
                 HeldKey::Key(key) => {
                     // No holder is written where the `Hit`'s load throws (a row's load at the
                     // report gave one, `note_row_answer`: refused).
-                    self.note_own(key);
+                    self.note_own(key, HitLoad::Throws, subject);
                     self.throws.insert(key, exception);
                     passed.extend(keys.into_iter().filter(|&other| other != key));
                 }
@@ -9826,13 +9905,13 @@ impl HitLoads {
                     self.shown.insert(key, shown);
                     self.note_shown(key, shown, loaded);
                 }
-                _ => {
+                answer => {
                     if let Some(exception) = subject.lookup_throws() {
                         self.throws.insert(key, exception);
                         passed.extend(keys.iter().copied().filter(|&other| other != key));
                         thrown = true;
                     } else {
-                        self.note_own(key);
+                        self.note_own(key, answer, subject);
                     }
                 }
             }
@@ -10119,10 +10198,12 @@ impl HitLoads {
             &mut std::collections::HashSet<usize>,
         ),
     ) {
-        /// What the report's reads of a hit gave so far.
+        /// What the report's reads of a hit gave so far: its own record, with the load's answer
+        /// (`HitLoad::Loaded`, or `HitLoad::Placed` from a place before the lookup), a throw, or
+        /// another sequence.
         #[derive(Clone, Copy)]
         enum Read {
-            Loads,
+            Loads(HitLoad),
             Throws,
             Shown(ShownInstead),
         }
@@ -10141,7 +10222,7 @@ impl HitLoads {
         // threw at a read before is looked up again (a holder may have been loaded since).
         let read = |hit: usize| {
             let mut state = state.borrow_mut();
-            if let Some(done @ (Read::Loads | Read::Shown(_))) = state[hit] {
+            if let Some(done @ (Read::Loads(_) | Read::Shown(_))) = state[hit] {
                 return done;
             }
             let now = match first(hit) {
@@ -10153,10 +10234,10 @@ impl HitLoads {
                     match load {
                         HitLoad::Shown(shown) => Read::Shown(shown),
                         HitLoad::Throws if subject.lookup_throws().is_some() => Read::Throws,
-                        _ => Read::Loads,
+                        _ => Read::Loads(load),
                     }
                 }
-                None => Read::Loads,
+                None => Read::Loads(HitLoad::Loaded),
             };
             if matches!(now, Read::Throws) {
                 threw.borrow_mut().insert(hit);
@@ -10182,7 +10263,7 @@ impl HitLoads {
                 }
                 return now;
             }
-            if !matches!(now, Read::Loads)
+            if !matches!(now, Read::Loads(_))
                 || std::mem::replace(&mut displayed.borrow_mut()[hit], true)
             {
                 return now;
@@ -10237,7 +10318,7 @@ impl HitLoads {
                     let subject = first(hit)?;
                     let row = match state[hit]? {
                         Read::Shown(shown) => AnchoredRow::Shown(shown.written()),
-                        Read::Loads => AnchoredRow::Own {
+                        Read::Loads(_) => AnchoredRow::Own {
                             sequence: places[hit].map(|(sequence, _)| sequence),
                             line: places[hit].map_or(NO_LINE, |(_, line)| line),
                             target: subject.target,
@@ -10271,8 +10352,10 @@ impl HitLoads {
                     loaded.insert(first);
                     counted.extend(copies);
                 }
-                (Some(Read::Loads), Some((&first, copies))) => {
-                    self.note_own(first);
+                (Some(Read::Loads(answer)), Some((&first, copies))) => {
+                    if let Some(subject) = parsed(first) {
+                        self.note_own(first, answer, subject);
+                    }
                     loaded.insert(first);
                     counted.extend(copies);
                 }
@@ -10296,6 +10379,11 @@ impl HitLoads {
                 .shown
                 .into_iter()
                 .filter_map(|(old, shown)| Some((key(old)?, shown)))
+                .collect(),
+            placed: self
+                .placed
+                .into_iter()
+                .filter_map(|(old, placed)| Some((key(old)?, placed)))
                 .collect(),
             unread: self.unread.into_iter().filter_map(&key).collect(),
             prefetched_only: self.prefetched_only.into_iter().filter_map(&key).collect(),
@@ -10370,7 +10458,9 @@ impl HitLoads {
     }
 
     /// What the reports do at the `Hit` of the subject `key` but for another sequence that its
-    /// loads give ([`HitLoads::load`]).
+    /// loads give ([`HitLoads::load`]): a throw, then no load, then a run's refusal, then its own
+    /// record from a place before the lookup where every load gave that (`HitLoad::Placed`,
+    /// [`HitLoads::placed`]), else the lookup's answer.
     fn own_load(&self, key: usize) -> HitLoad {
         if self.throws.contains_key(&key) {
             HitLoad::Throws
@@ -10380,6 +10470,8 @@ impl HitLoads {
             HitLoad::Refused(why)
         } else if self.mixed.contains(&key) {
             HitLoad::Refused(ThrowRefusal::Mixed)
+        } else if self.placed.get(&key) == Some(&true) {
+            HitLoad::Placed
         } else {
             HitLoad::Loaded
         }
@@ -10451,7 +10543,7 @@ impl HitLoads {
     /// 671-672). A report's own question is [`HitLoads::loaded_in`].
     pub fn loaded(&self, key: usize) -> bool {
         let loaded = match self.load(key) {
-            HitLoad::Loaded | HitLoad::Refused(_) => true,
+            HitLoad::Loaded | HitLoad::Placed | HitLoad::Refused(_) => true,
             HitLoad::Shown(_) => self.writes_shown_records(key),
             HitLoad::Throws | HitLoad::Unread => false,
         };

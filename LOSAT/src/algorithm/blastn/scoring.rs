@@ -2,10 +2,8 @@
 //! Karlin-Altschul blocks of the queries.
 
 use super::args::BlastnArgs;
-use super::blast_engine::NO_DATA_MESSAGE;
 use super::coordination::determine_scoring_params;
 use super::pairwise::query_ungapped_karlin_blastna;
-use crate::blastinput::query_batch::RepeatQuery;
 use crate::blastinput::report_counts::{run_report_counts_with, ReportCounts};
 use crate::cli::NativeError;
 use crate::config::NuclScoringSpec;
@@ -216,7 +214,7 @@ use crate::core::subject_split::DBSEQ_CHUNK_OVERLAP;
 /// NCBI's error for scores or gap costs without Karlin-Altschul values, raised when the
 /// first batch with a valid query is set up: every query of that batch gets the message,
 /// and a query invalid from its set-up (`setup_messages`, one item per query of the batch:
-/// `setup_message`) keeps its set-up warning after it.
+/// `report::query_warnings::setup_message`) keeps its set-up warning after it.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:94-102
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1013-1024
@@ -247,26 +245,6 @@ pub(crate) fn karlin_error(
         }
     }
     crate::blastinput::app::engine_error(messages)
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:629-652
-/// The warning of a query whose contexts NCBI's set-up (`SetupQueries_OMF`) makes invalid: one
-/// whose read passes the end of its earlier record (`repeat`, line RG-KB item 7d:
-/// `RepeatQuery::message`), else one without letters (`empty`: `NO_DATA_MESSAGE`); `None` for
-/// every other query, which its set-up leaves valid.
-pub(crate) fn setup_message(repeat: Option<RepeatQuery>, empty: bool) -> Option<String> {
-    repeat
-        .and_then(RepeatQuery::message)
-        .or_else(|| empty.then(|| NO_DATA_MESSAGE.to_string()))
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:2771-2791
-/// The warning of a query without a valid context (its first searched context has no
-/// Karlin-Altschul block): its set-up's (`setup_message`), else that of its Karlin-Altschul
-/// parameters (`INVALID_QUERY_MESSAGE`).
-pub(crate) fn invalid_query_message(repeat: Option<RepeatQuery>, empty: bool) -> String {
-    setup_message(repeat, empty)
-        .unwrap_or_else(|| crate::report::query_warnings::INVALID_QUERY_MESSAGE.to_string())
 }
 
 /// The hit list size and the counts of the pairwise report of a run that writes the output

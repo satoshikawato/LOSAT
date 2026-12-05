@@ -402,7 +402,7 @@ pub(super) fn write_structured_xml(
         .map(|(q_idx, query)| {
             let mut messages = Vec::new();
             if report.context_karlin[2 * q_idx + report.first_context].is_none() {
-                messages.push(crate::algorithm::blastn::scoring::invalid_query_message(
+                messages.push(crate::report::query_warnings::invalid_query_message(
                     report.query_scopes.and_then(|scopes| scopes.repeat(q_idx)),
                     query.seq().is_empty(),
                 ));

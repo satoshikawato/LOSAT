@@ -24,9 +24,10 @@ use super::{
 };
 use crate::algorithm::blastn::query_split::{ReadFails, SetupCheckFailure, UnmetChecks};
 use crate::algorithm::blastn::scoring::{
-    check_greedy_matrix_only, context_blocks, context_blocks_ungapped, karlin_error, setup_message,
+    check_greedy_matrix_only, context_blocks, context_blocks_ungapped, karlin_error,
 };
 use crate::report::pairwise::BlastnIntro;
+use crate::report::query_warnings::setup_message;
 use crate::wording::ENGINE_ERROR;
 use anyhow::Result;
 

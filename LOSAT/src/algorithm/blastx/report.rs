@@ -4,7 +4,8 @@ use super::{
     runtime::BatchResults,
 };
 use crate::algorithm::tblastx::report::display_codon;
-use crate::{common::GapEditOp, report::query_warnings::EMPTY_DATABASE_MESSAGE};
+use crate::common::GapEditOp;
+use crate::report::query_warnings::{messages_of, QueryRead, INVALID_QUERY_MESSAGE};
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3563-3581
 use super::empty_rows::SubjectLoc;
 use super::PROTEIN_SUBJECTS;
@@ -1752,9 +1753,8 @@ pub(super) fn query_warning_cold(
     if options.merged_volumes() {
         return Vec::new();
     }
-    let empty_database = options.filtered_empty && !search_skipped;
-    let past_first = past_first.and_then(crate::blastinput::query_batch::RepeatQuery::message);
-    if !query_may_warn(options, query, search_skipped, past_first.is_some()) {
+    let messages = query_messages(query, past_first, search_skipped, options.filtered_empty);
+    if messages.is_empty() {
         return Vec::new();
     }
     // The id and the title, cut as every program's query warning (`RecordNames::warning_query_id`).
@@ -1762,29 +1762,52 @@ pub(super) fn query_warning_cold(
     let mut bytes = format!("Warning: [{}] ", options.app_name()).into_bytes();
     bytes.extend_from_slice(&id);
     bytes.extend_from_slice(b": ");
-    if search_skipped {
-        bytes.extend_from_slice(b"Could not calculate ungapped Karlin-Altschul parameters due to an invalid query sequence or its translation. Please verify the query sequence(s) and/or filtering options ");
-    }
-    if let Some(past_first) = past_first {
-        bytes.extend_from_slice(past_first.as_bytes());
-        bytes.push(b' ');
-    } else if query.sequence.is_empty() {
-        bytes.extend_from_slice(b"Sequence contains no data ");
-    }
-    if empty_database {
-        bytes.extend_from_slice(EMPTY_DATABASE_MESSAGE.as_bytes());
+    // Each message in LOSAT's words (`crate::wording::internal_names_bytes`: a read past an
+    // earlier record's end; `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 12), in this order.
+    for message in &messages {
+        bytes.extend_from_slice(&crate::wording::internal_names_bytes(message.as_bytes()));
         bytes.push(b' ');
     }
     bytes.push(b'\n');
     bytes
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:615-640
+/// The messages of a query's result in the order of its warning (`query_warning_cold`; BLAST
+/// XML's `Iteration_message`): the Karlin-Altschul message of a batch NCBI did not search, then
+/// the query's own (`report::query_warnings::messages_of`: the message of its set-up, a read
+/// past its earlier record's end (`past_first`) or a record without letters; a database that a
+/// list left empty, in a searched batch).
+#[cold]
+#[inline(never)]
+pub(super) fn query_messages(
+    query: &FastaRecord,
+    past_first: Option<crate::blastinput::query_batch::RepeatQuery>,
+    search_skipped: bool,
+    filtered_empty: bool,
+) -> Vec<String> {
+    let mut messages = Vec::new();
+    if search_skipped {
+        messages.push(INVALID_QUERY_MESSAGE.to_string());
+    }
+    messages.extend(messages_of(
+        &query.sequence,
+        QueryRead::Translated,
+        past_first,
+        true,
+        false,
+        filtered_empty && !search_skipped,
+    ));
+    messages
+}
+
 /// Whether a query can have a warning (`query_warning_cold`): a batch NCBI did not search, a list
 /// that left the database empty, a record without letters, or a read past an earlier record's end
 /// (`repeat`). The writers test it before they call `query_warning_cold`, with `repeat` true when
 /// the call has any query that repeats an earlier record's ids (`RepeatSlice::is_empty`), so a
-/// run without these tests no query further; `query_warning_cold` tests it with the query's own
-/// read. A condition of a new warning goes here, so that every writer meets it.
+/// run without these tests no query further; `query_warning_cold` writes nothing for a query
+/// without messages (`query_messages`). A condition of a new warning goes here, so that every
+/// writer meets it.
 #[inline(always)]
 pub(super) fn query_may_warn(
     options: &ResolvedOptions,

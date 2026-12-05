@@ -53,7 +53,7 @@ use super::args::ResolvedOptions;
 use super::empty_rows::{reported_rows_range, rows_empty, SubjectLoc};
 use super::input::FastaRecord;
 use super::report::{
-    display_query_residue, has_seqalign, query_endpoints, reported, ShownSubjects,
+    display_query_residue, has_seqalign, query_endpoints, query_messages, reported, ShownSubjects,
 };
 use super::results::Hsp;
 use super::runtime::BatchResults;
@@ -73,7 +73,6 @@ use crate::report::blast_xml2::framing::side_file_open_error;
 use crate::report::blast_xml2::{
     RunSideFiles, SideFiles, Xml2Document, Xml2Kind, Xml2Run, Xml2Target, Xml2Writer,
 };
-use crate::report::query_warnings::{EMPTY_DATABASE_MESSAGE, INVALID_QUERY_MESSAGE};
 use crate::report::serial::seqalign::{
     read_num_ident, row_range_exception, seqalign_evalue, std_seg_lengths_not_accurate,
 };
@@ -236,36 +235,6 @@ pub(super) fn observe_query_stats(
             );
         }
     }
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:615-640
-/// The messages of a query's result (the warnings the other formats write to standard error,
-/// `report::query_warning`): the Karlin-Altschul message of a batch NCBI did not search, and
-/// the message of a record without letters, or in its place that of a query whose set-up read
-/// passes its earlier record's end (`past_first`, `query_batch::RepeatQuery::message`).
-#[cold]
-#[inline(never)]
-fn query_messages(
-    query: &FastaRecord,
-    past_first: Option<crate::blastinput::query_batch::RepeatQuery>,
-    search_skipped: bool,
-    filtered_empty: bool,
-) -> Vec<String> {
-    let mut messages = Vec::new();
-    if search_skipped {
-        messages.push(INVALID_QUERY_MESSAGE.to_string());
-    }
-    if let Some(past_first) =
-        past_first.and_then(crate::blastinput::query_batch::RepeatQuery::message)
-    {
-        messages.push(past_first);
-    } else if query.sequence.is_empty() {
-        messages.push("Sequence contains no data".to_string());
-    }
-    if filtered_empty && !search_skipped {
-        messages.push(EMPTY_DATABASE_MESSAGE.to_string());
-    }
-    messages
 }
 
 /// The names of a `Hit`, for `-subject` (`Subject_N` and the generated definition line) or a

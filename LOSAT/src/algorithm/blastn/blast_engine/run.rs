@@ -10063,7 +10063,7 @@ fn run_in_pool(
                 }
                 let mut messages = Vec::new();
                 if karlin.is_none() {
-                    messages.push(super::super::scoring::invalid_query_message(
+                    messages.push(crate::report::query_warnings::invalid_query_message(
                         repeats.get(index).copied().flatten(),
                         batch_lengths[index] == 0,
                     ));

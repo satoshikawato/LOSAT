@@ -1765,9 +1765,10 @@ pub fn query_messages(
     identity_cbs_reset: bool,
     empty_database: bool,
 ) -> Vec<String> {
-    letter_messages(
+    messages_of(
         seq,
         QueryRead::Protein,
+        None,
         valid,
         identity_cbs_reset,
         empty_database,
@@ -1784,12 +1785,43 @@ pub(crate) enum QueryRead {
     Translated,
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:629-652
+/// The warning of a query whose contexts NCBI's set-up (`SetupQueries_OMF`) makes invalid: one
+/// whose read passes the end of its earlier record (`repeat`, line RG-KB item 7d:
+/// `query_batch::RepeatQuery::message`), else one without letters (`empty`:
+/// `query_batch::NO_DATA_MESSAGE`); `None` for every other query, which its set-up leaves valid.
+/// The one producer of that message: the messages of a query (`messages_of`) and BLASTN's
+/// Karlin-Altschul failure of a batch (`algorithm::blastn::scoring::karlin_error`) take it here.
+#[inline]
+pub(crate) fn setup_message(
+    repeat: Option<crate::blastinput::query_batch::RepeatQuery>,
+    empty: bool,
+) -> Option<String> {
+    repeat
+        .and_then(crate::blastinput::query_batch::RepeatQuery::message)
+        .or_else(|| empty.then(|| crate::blastinput::query_batch::NO_DATA_MESSAGE.to_string()))
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:2771-2791
+/// The warning of a query without a valid context (its first searched context has no
+/// Karlin-Altschul block): its set-up's (`setup_message`), else that of its Karlin-Altschul
+/// parameters (`INVALID_QUERY_MESSAGE`).
+pub(crate) fn invalid_query_message(
+    repeat: Option<crate::blastinput::query_batch::RepeatQuery>,
+    empty: bool,
+) -> String {
+    setup_message(repeat, empty).unwrap_or_else(|| INVALID_QUERY_MESSAGE.to_string())
+}
+
 /// The messages of a query (`query_messages`), whose ids may repeat an earlier record's
-/// (`repeat`: `query_batch::QueryScopes::repeat` of it): if its set-up read passes its earlier
-/// record's end (`query_batch::RepeatQuery::message`, whose letters NCBI never reads: no O
-/// warning), that failure's message replaces the others of its letters; a query read within its
-/// earlier record's letters (`seq`: those letters) has the messages of any other. Every program's
-/// writer of the messages of a query that can repeat another's makes them here.
+/// (`repeat`: `query_batch::QueryScopes::repeat` of it): the O characters read as X where its
+/// set-up reads its letters (`read`), IDENTITY's reset, the message of its set-up
+/// (`setup_message`: a read past its earlier record's end, whose letters NCBI never reads, so
+/// no O warning; a record without letters) or else, without a valid context, that of its
+/// Karlin-Altschul parameters (`invalid_query_message`), and a database that a list left empty.
+/// A query read within its earlier record's letters (`seq`: those letters) has the messages of
+/// any other. Every program's writer of the messages of a query that can repeat another's makes
+/// them here.
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:615-640
 pub(crate) fn messages_of(
     seq: &[u8],
@@ -1799,53 +1831,17 @@ pub(crate) fn messages_of(
     identity_cbs_reset: bool,
     empty_database: bool,
 ) -> Vec<String> {
-    match repeat.and_then(crate::blastinput::query_batch::RepeatQuery::message) {
-        None => letter_messages(seq, read, valid, identity_cbs_reset, empty_database),
-        Some(past_first) => past_first_messages(past_first, identity_cbs_reset, empty_database),
-    }
-}
-
-/// `messages_of` a query whose letters its set-up reads (`read`).
-#[inline(always)]
-fn letter_messages(
-    seq: &[u8],
-    read: QueryRead,
-    valid: bool,
-    identity_cbs_reset: bool,
-    empty_database: bool,
-) -> Vec<String> {
+    let setup = setup_message(repeat, seq.is_empty());
     let mut messages = Vec::new();
-    if read == QueryRead::Protein {
+    if read == QueryRead::Protein && setup.is_none() {
         messages.extend(replaced_o_message(seq));
     }
     if identity_cbs_reset {
         messages.push(IDENTITY_CBS_RESET_MESSAGE.to_string());
     }
-    if seq.is_empty() {
-        messages.push(crate::blastinput::query_batch::NO_DATA_MESSAGE.to_string());
-    } else if !valid {
-        messages.push(INVALID_QUERY_MESSAGE.to_string());
+    if setup.is_some() || !valid {
+        messages.push(setup.unwrap_or_else(|| INVALID_QUERY_MESSAGE.to_string()));
     }
-    if empty_database {
-        messages.push(EMPTY_DATABASE_MESSAGE.to_string());
-    }
-    messages
-}
-
-/// `messages_of` a query whose set-up read passes its earlier record's end (`past_first`: the
-/// message of that failure).
-#[cold]
-#[inline(never)]
-fn past_first_messages(
-    past_first: String,
-    identity_cbs_reset: bool,
-    empty_database: bool,
-) -> Vec<String> {
-    let mut messages = Vec::new();
-    if identity_cbs_reset {
-        messages.push(IDENTITY_CBS_RESET_MESSAGE.to_string());
-    }
-    messages.push(past_first);
     if empty_database {
         messages.push(EMPTY_DATABASE_MESSAGE.to_string());
     }

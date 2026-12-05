@@ -261,7 +261,10 @@ fn table_errors_repeat_for_each_query_of_the_batch() {
     // A query without letters keeps its warning after the error (NCBI 2.17.0).
     let error = karlin_error(
         "Substitution scores 1 and -6 are not supported",
-        [setup_message(None, true), setup_message(None, false)],
+        [
+            crate::report::query_warnings::setup_message(None, true),
+            crate::report::query_warnings::setup_message(None, false),
+        ],
     );
     assert_eq!(
         error.downcast::<NativeError>().unwrap().message,

@@ -7,11 +7,14 @@
 //! NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/cmdline_flags.cpp:46,51,75
 #![warn(missing_docs, unused)]
 
+use std::ffi::{OsStr, OsString};
+
 use super::error::Error;
 use super::input::{Inputs, QueryFile};
 use super::program::Program;
 use crate::blastinput::ncbi_environment::DiagTarget;
 use crate::cli::{Cli, Commands};
+use crate::ncbi_app::args::Reading;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3441-3443
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2657-2660
@@ -126,24 +129,61 @@ impl Search {
 
     /// The parsed arguments of the search's argv with an `-import_search_strategy` (the file
     /// itself is the engine's import's, `Search::read_strategy`) and neither `-query`
-    /// nor `-subject`: the command line's import without overrides. The posts of an argument
-    /// error go to `target` (`Search::command`).
+    /// nor `-subject`: the command line's import without overrides (`strategy_words`). The posts
+    /// of an argument error go to `target`, and the reader takes `checked`, the start's reading of
+    /// the same words (`Search::command`).
     pub(crate) fn strategy_command(
         &self,
         out: Option<&std::path::Path>,
         target: &DiagTarget,
+        checked: Option<Reading>,
     ) -> Result<Commands, Error> {
-        let argv: Vec<String> = self
-            .argv
-            .iter()
-            .cloned()
-            .chain([
-                "-import_search_strategy".to_string(),
-                "strategy".to_string(),
-            ])
-            .collect();
-        let query = (QUERY, std::ffi::OsStr::new("-"));
-        parse_words(self.program, &argv, query, None, out, target)
+        parse_words(self.program, self.strategy_words(out), target, checked)
+    }
+
+    /// The words of `strategy_command` after the program's name: the argv with
+    /// `-import_search_strategy strategy`, `-query -` and the `-out` `out`.
+    fn strategy_words(&self, out: Option<&std::path::Path>) -> Vec<OsString> {
+        call_words(
+            (QUERY, OsStr::new("-")),
+            None,
+            out,
+            &self.argv,
+            &["-import_search_strategy", "strategy"],
+        )
+    }
+
+    // No NCBI counterpart: the library's inputs are records and bytes, which the command line
+    // names by files; the call's reader reads the command line of the same search.
+    /// The words of the search of `inputs` after the program's name, as `Search::command` reads
+    /// them: the command line's `-query` (or `-in_pssm`, `-in_msa`), `-subject` or `-db`, `-out`
+    /// (`Search::writing_to`) and the argv, with psiblast's `-phi_pattern` (`Inputs::phi_pattern`);
+    /// for a strategy's inputs those of `strategy_command`. The start of the call reads these
+    /// (`CallStart::new`): its `-logfile` check makes the one reading of them, which the call's
+    /// reader takes; `-query`, `-subject`, `-phi_pattern` and `-import_search_strategy` name what
+    /// the call holds in memory (`IN_MEMORY`), the other inputs the files and the database that
+    /// it reads.
+    pub(crate) fn words(&self, inputs: &Inputs<'_>) -> Vec<OsString> {
+        if inputs.strategy.is_some() {
+            return self.strategy_words(self.out.as_deref());
+        }
+        let query = match inputs.query_file {
+            Some(file @ QueryFile::Pssm(_)) => (PSSM, file.path().as_os_str()),
+            Some(file @ QueryFile::Alignment(_)) => (MSA, file.path().as_os_str()),
+            None => (QUERY, OsStr::new(inputs.query_name)),
+        };
+        let subject_flag = if inputs.database { DATABASE } else { SUBJECT };
+        let pattern: &[&str] = match inputs.phi_pattern {
+            Some(_) => &[PATTERN, "phi_pattern"],
+            None => &[],
+        };
+        call_words(
+            query,
+            Some([subject_flag, inputs.subject_name]),
+            self.out.as_deref(),
+            &self.argv,
+            pattern,
+        )
     }
 
     /// The parsed arguments, with either kind of subject: `validate` accepted one of them. The
@@ -180,77 +220,63 @@ impl Search {
     /// `-in_msa`), so this can fail with the parser's message where `validate`, which knows no
     /// inputs, could not. A PSSM query is psiblast's and tblastn's only, an alignment query
     /// psiblast's, and each a file (not `-`). The posts of an argument error go to `target`, the
-    /// call's `-logfile` target (`CallStart::new`), as the command line's go to its own.
+    /// call's `-logfile` target (`CallStart::new`), as the command line's go to its own, and the
+    /// reader takes `checked`, the reading that the start's `-logfile` check made of the same
+    /// words (`Search::words`), in place of a reading of its own (`None`: the start made none).
     pub(crate) fn command(
         &self,
         inputs: Inputs<'_>,
         target: &DiagTarget,
+        checked: Option<Reading>,
     ) -> Result<Commands, Error> {
         // A strategy's arguments are the import's (`Search::read_strategy`), set on the program's
         // defaults; the search's `-out` is the only word of its own that they take.
         if let Some(strategy) = inputs.strategy {
             if self.out.is_some() {
                 // The parser checks the name of `-out` as for any search.
-                self.strategy_command(self.out.as_deref(), target)?;
+                self.strategy_command(self.out.as_deref(), target, checked)?;
             }
             return strategy.command(self);
         }
-        let subject_flag = if inputs.database { DATABASE } else { SUBJECT };
-        let query = match inputs.query_file {
-            Some(file) => {
-                let (flag, programs, what) = match file {
-                    QueryFile::Pssm(_) => {
-                        (PSSM, "psiblast and tblastn", "a PSSM query (Inputs::pssm)")
-                    }
-                    QueryFile::Alignment(_) => (MSA, "psiblast", "a query alignment (Inputs::msa)"),
-                };
-                let takes = match file {
-                    QueryFile::Pssm(_) => {
-                        matches!(self.program, Program::Psiblast | Program::Tblastn)
-                    }
-                    QueryFile::Alignment(_) => self.program == Program::Psiblast,
-                };
-                if !takes {
-                    return Err(Error::Argv(
-                        format!(
-                            "{what} is searched by {programs}, not by {}",
-                            self.program.name()
-                        )
-                        .into(),
-                    ));
+        if let Some(file) = inputs.query_file {
+            let (programs, what) = match file {
+                QueryFile::Pssm(_) => ("psiblast and tblastn", "a PSSM query (Inputs::pssm)"),
+                QueryFile::Alignment(_) => ("psiblast", "a query alignment (Inputs::msa)"),
+            };
+            let takes = match file {
+                QueryFile::Pssm(_) => {
+                    matches!(self.program, Program::Psiblast | Program::Tblastn)
                 }
-                // `-in_pssm -` and `-in_msa -` read the command line's standard input, which the
-                // library does not read (`run_to_file` does not write it either).
-                if file.path().as_os_str() == "-" {
-                    return Err(Error::Argv(
-                        format!(
-                            "Inputs::{} reads a file: `-` is the command line's standard input",
-                            match file {
-                                QueryFile::Pssm(_) => "pssm",
-                                QueryFile::Alignment(_) => "msa",
-                            }
-                        )
-                        .into(),
-                    ));
-                }
-                (flag, file.path().as_os_str())
+                QueryFile::Alignment(_) => self.program == Program::Psiblast,
+            };
+            if !takes {
+                return Err(Error::Argv(
+                    format!(
+                        "{what} is searched by {programs}, not by {}",
+                        self.program.name()
+                    )
+                    .into(),
+                ));
             }
-            None => (QUERY, std::ffi::OsStr::new(inputs.query_name)),
-        };
+            // `-in_pssm -` and `-in_msa -` read the command line's standard input, which the
+            // library does not read (`run_to_file` does not write it either).
+            if file.path().as_os_str() == "-" {
+                return Err(Error::Argv(
+                    format!(
+                        "Inputs::{} reads a file: `-` is the command line's standard input",
+                        match file {
+                            QueryFile::Pssm(_) => "pssm",
+                            QueryFile::Alignment(_) => "msa",
+                        }
+                    )
+                    .into(),
+                ));
+            }
+        }
         // psiblast's pattern (`Inputs::phi_pattern`): the parser takes `-phi_pattern` with the
         // argv, so that it checks the options against it as on the command line, and the options
         // read the bytes in place of a file (`PsiblastArgs::phi_pattern_bytes`).
-        let Some(pattern) = inputs.phi_pattern else {
-            return parse(
-                self.program,
-                &self.argv,
-                query,
-                [subject_flag, inputs.subject_name],
-                self.out.as_deref(),
-                target,
-            );
-        };
-        if self.program != Program::Psiblast {
+        if inputs.phi_pattern.is_some() && self.program != Program::Psiblast {
             return Err(Error::Argv(
                 format!(
                     "a PHI-BLAST pattern (Inputs::phi_pattern) is searched by psiblast, not by {}",
@@ -259,17 +285,14 @@ impl Search {
                 .into(),
             ));
         }
-        let mut argv = self.argv.clone();
-        argv.extend([PATTERN.to_string(), "phi_pattern".to_string()]);
         let mut commands = parse(
             self.program,
-            &argv,
-            query,
-            [subject_flag, inputs.subject_name],
-            self.out.as_deref(),
+            &self.argv,
+            self.words(&inputs),
             target,
+            checked,
         )?;
-        if let Commands::Psiblast(args) = &mut commands {
+        if let (Some(pattern), Commands::Psiblast(args)) = (inputs.phi_pattern, &mut commands) {
             args.phi_pattern_bytes = Some(pattern.into());
         }
         Ok(commands)
@@ -283,6 +306,13 @@ const MSA: &str = "-in_msa";
 const PATTERN: &str = "-phi_pattern";
 const SUBJECT: &str = "-subject";
 const DATABASE: &str = "-db";
+
+/// The options of a call's words (`Search::words`) that name what the call holds in memory, not a
+/// file that its run reads: its query and subject records (`-query`, `-subject`), psiblast's
+/// pattern (`-phi_pattern`) and the bytes of its strategy (`-import_search_strategy`). An argv
+/// holds none of them (`validate`), so every one comes from the call; the start's `-logfile` check
+/// reads them as such (`report::log_inputs::Supplied::in_memory`).
+pub(crate) const IN_MEMORY: &[&str] = &["query", "subject", "phi_pattern", "import_search_strategy"];
 
 /// The key of an argv word: the option name, without a value joined by `=`.
 fn key(word: &str) -> &str {
@@ -304,8 +334,8 @@ fn parse_for_some_inputs(program: Program, argv: &[String]) -> Result<Commands, 
     let aligned = argv
         .iter()
         .any(|word| option_name(key(word)).is_some_and(|name| ALIGNMENT_ARGUMENTS.contains(&name)));
-    let records = (QUERY, std::ffi::OsStr::new("query"));
-    let alignment = (MSA, std::ffi::OsStr::new("alignment"));
+    let records = (QUERY, OsStr::new("query"));
+    let alignment = (MSA, OsStr::new("alignment"));
     let queries = match (program, aligned) {
         (Program::Psiblast, true) => vec![alignment, records],
         (Program::Psiblast, false) => vec![records, alignment],
@@ -314,14 +344,8 @@ fn parse_for_some_inputs(program: Program, argv: &[String]) -> Result<Commands, 
     let mut first_error = None;
     for query in queries {
         for subject_flag in [SUBJECT, DATABASE] {
-            match parse(
-                program,
-                argv,
-                query,
-                [subject_flag, "subject"],
-                None,
-                &DiagTarget::Stderr,
-            ) {
+            let words = call_words(query, Some([subject_flag, "subject"]), None, argv, &[]);
+            match parse(program, argv, words, &DiagTarget::Stderr, None) {
                 Ok(commands) => return Ok(commands),
                 Err(error) => {
                     first_error.get_or_insert(error);
@@ -332,15 +356,15 @@ fn parse_for_some_inputs(program: Program, argv: &[String]) -> Result<Commands, 
     Err(first_error.expect("at least one kind of inputs"))
 }
 
-/// `parse_words` after the refusal of the options that the library API does not take
-/// (`file_options`). `validate` and every search (`Search::command`) come here.
+/// `parse_words` of `words` (`call_words` of the argv `argv`) after the refusal of the options of
+/// `argv` that the library API does not take (`file_options`). `validate` and every search
+/// (`Search::command`) come here.
 fn parse(
     program: Program,
     argv: &[String],
-    query: (&str, &std::ffi::OsStr),
-    subject: [&str; 2],
-    out: Option<&std::path::Path>,
+    words: Vec<OsString>,
     target: &DiagTarget,
+    checked: Option<Reading>,
 ) -> Result<Commands, Error> {
     for word in argv {
         let key = key(word);
@@ -351,46 +375,53 @@ fn parse(
             ).into()));
         }
     }
-    parse_words(program, argv, query, Some(subject), out, target)
+    parse_words(program, words, target, checked)
 }
 
-/// Parses the argv with the command line's parser, as `losat <program> <query_flag> <query>
-/// <subject_flag> <subject> [-out=<out>] <argv...>` (`query`: `-query` and the query's name, or
-/// `-in_pssm` and the PSSM file; `subject`: the subject flag and the subject). The `-out` value is
-/// one word with its option, so that NCBI's reading of its toolkit's words
-/// (`ncbi_environment::preparse`: `-dryrun`, the versions, `--`) takes no file name for one; the
-/// parser keeps the bytes of a name that is not UTF-8, the PSSM file's too.
-fn parse_words(
-    program: Program,
-    argv: &[String],
-    (query_flag, query): (&str, &std::ffi::OsStr),
+/// The words of a call after the program's name: `<query_flag> <query> [<subject_flag> <subject>]
+/// [-out=<out>] <argv...> <extra...>` (`query`: `-query` and the query's name, or `-in_pssm` and
+/// the PSSM file; `subject`: the subject flag and the subject; `extra`: the words that the call
+/// adds after the argv). The `-out` value is one word with its option, so that NCBI's reading of
+/// its toolkit's words (`ncbi_environment::preparse`: `-dryrun`, the versions, `--`) takes no file
+/// name for one; the words keep the bytes of a name that is not UTF-8, the PSSM file's too.
+fn call_words(
+    (query_flag, query): (&str, &OsStr),
     subject: Option<[&str; 2]>,
     out: Option<&std::path::Path>,
-    target: &DiagTarget,
-) -> Result<Commands, Error> {
-    let words = [
-        std::ffi::OsStr::new("losat"),
-        std::ffi::OsStr::new(program.name()),
-        std::ffi::OsStr::new(query_flag),
-        query,
-    ];
+    argv: &[String],
+    extra: &[&str],
+) -> Vec<OsString> {
     let subject = subject
         .into_iter()
-        .flat_map(|[flag, name]| [std::ffi::OsStr::new(flag), std::ffi::OsStr::new(name)]);
+        .flat_map(|[flag, name]| [OsString::from(flag), OsString::from(name)]);
     let out = out.map(|path| {
-        let mut word = std::ffi::OsString::from("-out=");
+        let mut word = OsString::from("-out=");
         word.push(path);
         word
     });
+    [OsString::from(query_flag), query.to_os_string()]
+        .into_iter()
+        .chain(subject)
+        .chain(out)
+        .chain(argv.iter().map(OsString::from))
+        .chain(extra.iter().map(OsString::from))
+        .collect()
+}
+
+/// Parses `losat <program> <words...>` (`call_words`) with the command line's parser, whose
+/// reader takes `checked`, the start's reading of `words` (`None`: it reads them itself).
+fn parse_words(
+    program: Program,
+    words: Vec<OsString>,
+    target: &DiagTarget,
+    checked: Option<Reading>,
+) -> Result<Commands, Error> {
     let cli: Cli = crate::cli::try_parse_with_own_start(
-        words
-            .iter()
-            .copied()
-            .chain(subject)
-            .map(|word| word.to_os_string())
-            .chain(out)
-            .chain(argv.iter().map(std::ffi::OsString::from)),
+        [OsString::from("losat"), OsString::from(program.name())]
+            .into_iter()
+            .chain(words),
         target,
+        checked,
     )
     .map_err(Error::of_argv)?;
     Ok(cli.command)

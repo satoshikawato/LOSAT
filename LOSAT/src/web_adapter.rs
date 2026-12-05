@@ -42,20 +42,28 @@ pub use crate::ncbi_app::args::{genetic_codes, string_values};
 /// (`CallerStart::target`: the file of `-logfile`, which the run hands over with
 /// `CallerStart::finish`), and the error's report is what the command line writes to its standard
 /// error then: NCBI's usage, its line that points to the error logs, the line of `=`. Without a
-/// start (an argv read on its own: `None`) the posts are the report's, as without `-logfile`.
+/// start (an argv read on its own: `None`) the posts are the report's, as without `-logfile`. The
+/// reader takes the start's reading of the arguments, which its `-logfile` check made
+/// (`CallerStart::take_reading`), so that a run reads them once, as on the command line.
 ///
 /// Only `Cli`: the adapter parses nothing else, so the façade does not offer the parser for any
 /// other type.
-pub fn try_parse_cli<I, S>(argv: I, started: Option<&CallerStart>) -> Result<Cli, ArgvError>
+pub fn try_parse_cli<I, S>(argv: I, started: Option<&mut CallerStart>) -> Result<Cli, ArgvError>
 where
     I: IntoIterator<Item = S>,
     S: Into<OsString>,
 {
-    let target = started.map_or(
-        &crate::blastinput::ncbi_environment::DiagTarget::Stderr,
-        CallerStart::target,
-    );
-    crate::cli::try_parse_with_printing_start(argv, target)
+    match started {
+        Some(started) => {
+            let checked = started.take_reading();
+            crate::cli::try_parse_with_printing_start(argv, started.target(), checked)
+        }
+        None => crate::cli::try_parse_with_printing_start(
+            argv,
+            &crate::blastinput::ncbi_environment::DiagTarget::Stderr,
+            None,
+        ),
+    }
 }
 
 /// The message of an argv that the reader or LOSAT's refusals end (`try_parse_cli`), as LOSAT Web

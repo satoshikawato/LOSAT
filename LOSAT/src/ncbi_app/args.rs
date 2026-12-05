@@ -1049,6 +1049,8 @@ impl Reading {
 /// reader, `ncbi_environment::preparse`) in the run's files `files`: [`read_in`] of the program's
 /// descriptions, its errors ordered by its usage.
 pub(crate) fn reading(tool: &Tool, words: &[OsString], files: &OpenFiles) -> Reading {
+    #[cfg(test)]
+    READINGS.with(|readings| readings.set(readings.get() + 1));
     let mut pre_open = Vec::new();
     let read = read_in(tool_arguments(tool), tool.help, words, files, &mut pre_open);
     Reading {
@@ -1056,6 +1058,20 @@ pub(crate) fn reading(tool: &Tool, words: &[OsString], files: &OpenFiles) -> Rea
         read,
         pre_open,
     }
+}
+
+// No NCBI counterpart: a test's count of the readings of arguments ([`reading`]) on its thread, so
+// that a test can pin that a run with a `-logfile` reads its arguments once (the check's reading,
+// which the run's reader takes: `ncbi_app::read`).
+#[cfg(test)]
+thread_local! {
+    static READINGS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The number of readings of arguments ([`reading`]) that this thread has made.
+#[cfg(test)]
+pub(crate) fn readings() -> usize {
+    READINGS.with(std::cell::Cell::get)
 }
 
 // No NCBI counterpart: NCBI's application opens `-logfile` before its reader reads the arguments

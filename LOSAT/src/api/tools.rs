@@ -342,9 +342,8 @@ pub(crate) fn makeblastdb_call(
     // (`ncbi_version::print`, line RG item E3), then the configuration load.
     let start = ApplicationStart::of_process("makeblastdb", argv);
     let name = log_file(argv);
-    // The reading of the arguments that the `-logfile` check makes, which the run's reader takes
-    // (`ncbi_app::read`).
-    let mut checked = None;
+    // The reading of the arguments that the `-logfile` check makes rides in the start
+    // (`Opened::reading`), and the run's reader takes it (`ncbi_app::read`).
     let opened = super::start::open_logged(start, |start| {
         if let Some(reason) = name
             .filter(|name| special_log_target(Some(name)).is_none())
@@ -353,25 +352,21 @@ pub(crate) fn makeblastdb_call(
             return Err(reason);
         }
         match call {
-            MakeblastdbCall::WebCheck => {
-                let (target, reading) = files.log_target_for(
-                    argv,
-                    crate::report::log_inputs::Supplied::default(),
-                    start,
-                    name,
-                )?;
-                checked = reading;
-                Ok(target)
-            }
+            MakeblastdbCall::WebCheck => files.log_target_for(
+                argv,
+                crate::report::log_inputs::Supplied::default(),
+                start,
+                name,
+            ),
             MakeblastdbCall::Library | MakeblastdbCall::WebRun => {
                 let (log, reading) = opened_files.log_target_for(argv, start, name)?;
-                checked = reading;
-                match log {
-                    ToolLog::Target(target) => Ok(target),
-                    ToolLog::Stdout => Ok(DiagTarget::Stream(Mutex::new(Box::new(PendingWriter(
-                        pending.clone(),
-                    ))))),
-                }
+                let target = match log {
+                    ToolLog::Target(target) => target,
+                    ToolLog::Stdout => {
+                        DiagTarget::Stream(Mutex::new(Box::new(PendingWriter(pending.clone()))))
+                    }
+                };
+                Ok((target, reading))
             }
         }
     });
@@ -390,6 +385,7 @@ pub(crate) fn makeblastdb_call(
         pending,
         out: output,
     };
+    let checked = opened.reading.take();
     let (status, result) = makeblastdb_started(
         &mut opened,
         argv,

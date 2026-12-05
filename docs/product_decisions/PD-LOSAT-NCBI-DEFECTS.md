@@ -1362,8 +1362,8 @@
   through a null row and crashes, reads past a row's starts and stops with an error, reads freed
   memory, or never ends), rule 3 as 1.23, before the object's first byte; the sections of
   such rows whose merge NCBI finishes reproduced, rule 2; and `-outfmt 5`, `13` to `16` of a
-  query sequence whose best Seq-id matches no query's first Seq-id, where NCBI crashes, rejected
-  the same way; decisions D-L2Q-5, D-L2Q-7 and D-L2Q-8 of the line's record and its coordinator's
+  query sequence whose best Seq-id matches no query's first Seq-id, where NCBI crashes, or with a
+  database stops with an error or writes the other results with it, rejected the same way; decisions D-L2Q-5, D-L2Q-7 and D-L2Q-8 of the line's record and its coordinator's
   D48-1 and D49-1; Owner-delegated, standing instruction 2026-09-29, restated 2026-10-07; numbered after dev's 1.156)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++b (E2g), on the
   NCBI BLAST+ 2.17.0 behaviours that the BLASTN inventory
@@ -3890,7 +3890,8 @@ file would differ, and NCBI's programs still could not open the database).
   first byte
   (`report::pairwise::refuse_other_row_section`, `report::query_anchored::refuse_other_row_merge`,
   asked in blast_formatter's pass over the object's HSPs): NCBI's output before the crash is what
-  its stream had flushed, which depends on its buffer, so no prefix of it is NCBI's (as 1.23). The
+  its stream had flushed, which depends on its buffer, and at the error it follows a read past the
+  end of the row's starts, which is undefined, so no prefix of it is NCBI's (as 1.23). The
   sections of such rows whose merge NCBI finishes are NCBI's (fixture rows `l2q_bpn_*`,
   `l2q_bpn1_*`, `l2q_bpng2_*`, `l2q_bpng3_*`, `l5_l2_aa_*`, `l2q_bnpg1_*`, `l2q_bnpg3_*`).
   In the same version, blast_formatter `-outfmt 5` and `13` to `16` of a hand-made archive with a
@@ -3898,10 +3899,18 @@ file would differ, and NCBI's programs still could not open the database).
   and `gb|AB000011.1|`, with no query whose first id is `gb|AB000011.1|`): the report shows for
   each result the first query whose first id matches the result's best id
   (`blast_format.cpp:710-719, 2394-2413`), finds none and adds no query for that result:
-  official NCBI BLAST+ 2.17.0 exits 139 (SIGSEGV) in both runs at `-outfmt` 5, 13, 14, 15 and 16
-  with no byte on stdout and an empty `-out` file (`-outfmt 0` and `6`, which do not ask it, exit
-  0). LOSAT refuses (exit 1, "... a query Bioseq whose best Seq-id is no query's first Seq-id
-  ...") before the prolog of object 1 and before the first byte of a later object
+  with the archive's `-subject` sequences official NCBI BLAST+ 2.17.0 exits 139 (SIGSEGV) in both
+  runs at `-outfmt` 5, 13, 14, 15 and 16 with no byte on stdout and an empty `-out` file (fixture
+  rows `l2q_p6_5`, `l2q_p6_13` to `l2q_p6_16`; `-outfmt 0` and `6`, which do not ask it, exit 0).
+  With a `-db` archive it exits 139 at `-outfmt 5` (row `l2q_p5n_5`), stops with an error at `13`
+  and `14` (a null pointer, exit 255, an empty `-out` file and a stack trace whose addresses differ
+  between runs; rows `l2q_p5n_13`, `l2q_p5n_14`), and at `15` and `16` writes that error and exits
+  0 with the other results only (at `15` an empty first element, which is not valid JSON; at `16`
+  the other result's report alone; rows `l2q_p5n_15`, `l2q_p5n_16`, whose stdout and exit status
+  are the same in both runs and whose stack trace's addresses are not). LOSAT refuses at all five formats of both kinds (exit 1, "... a
+  query Bioseq whose best Seq-id is no query's first Seq-id ...") before the prolog of object 1
+  and before the first byte of a later object: what NCBI writes at `15` and `16` misses a result of
+  the archive, and no run gives a report of it (rule 3)
   (`blast_formatter::structured::shown_or_refused`; decision D49-1 of the line's coordinator,
   Owner-delegated, standing instruction 2026-09-29, restated 2026-10-07).
 

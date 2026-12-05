@@ -2834,11 +2834,12 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
     }
 
     // NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnvec.hpp:287-313
-    /// The length of the letters that `subject_letters` reads for subject `s_idx`: a row of the
-    /// width 3 over a subject of the width 1 (a section that mixes widths, line RG-F3 item L2Q: a
-    /// BLASTN section with a protein query row) can read past the subject's end, where NCBI's
-    /// minus-strand read wraps and gives none (`row_letters::seq_string_range`); a row that lies
-    /// in its sequence reads the same letters with it or without it.
+    /// The length of the letters that `subject_letters` reads for subject `s_idx`: a subject's
+    /// row read at the width 3 over Dense-seg ranges in units of 1 (a section that mixes widths,
+    /// line RG-F3 item L2Q: a BLASTN section with a protein query row) can read past the
+    /// subject's end, where NCBI's minus-strand read wraps and gives none
+    /// (`row_letters::seq_string_range`); a row that lies in its sequence reads the same letters
+    /// with it or without it.
     fn subject_size(&self, s_idx: u32) -> Option<u32> {
         self.subject_read(s_idx, |read| {
             u32::try_from(match read {

@@ -6,6 +6,7 @@
 use super::*;
 use crate::seqdb::Oid;
 use crate::seqid::accguide::parse_flags;
+use crate::seqid::model::{IdPat, PatentNumber, PatentSeqId};
 use crate::seqid::parse::seq_id_from_text;
 
 /// The Seq-id of the FASTA id `text`.
@@ -137,14 +138,19 @@ fn generated_ids_are_found_in_any_case_and_spelled_as_their_records() {
 /// The lookup of `ScopeBioseqs::queries_holding` in a data source of the Bioseqs `added` (one id
 /// each, added in order): the keys, and where they find several, the Bioseqs' handles.
 fn first_added(added: &[ParsedSeqId], text: &str) -> Option<Finds> {
+    first_added_id(added, &id(text))
+}
+
+/// [`first_added`] of the Seq-id `sought`.
+fn first_added_id(added: &[ParsedSeqId], sought: &ParsedSeqId) -> Option<Finds> {
     let mut index = ScopeIndex::default();
     for (item, each) in added.iter().enumerate() {
         index.add(item, each);
     }
-    match index.finds_first_added(&id(text)) {
-        Some(Finds::Several) => Some(
-            AddedHandles::new(added.iter().enumerate()).finds(&id(text), |item| [&added[item]]),
-        ),
+    match index.finds_first_added(sought) {
+        Some(Finds::Several) => {
+            AddedHandles::new(added.iter().enumerate()).finds(sought, |item| [&added[item]])
+        }
         found => found,
     }
 }
@@ -213,6 +219,79 @@ fn finds_first_added_takes_the_ids_own_handle_first() {
     // A version is better than none.
     let versions = ["gb|AB000011|NAMEQ", "gb|AB000011.1|"].map(id);
     assert_eq!(first_added(&versions, "gb|AB000011|"), Some(Finds::One(1)));
+}
+
+// Fix round 2 of item L2Q of line RG-F3 (review R-L2Q-2b H-A; probes `lc1`, `lc3`, `gn1`, `pt1` and
+// `lc4`, NCBI BLAST+ 2.17.0 rc 0 at `-outfmt` 0, 5 and 6, two runs equal): the own key of a local or
+// general tag of a number holds both its forms (`id 123`, `str "123"`), and a patent's its `number`
+// and its `app-number`, which are two handles to NCBI's scope: it finds the first Bioseq of the
+// id's own handle, else of a local or general tag's other form (`FindMatch`), else (a patent, a
+// general tag below 0) none.
+#[test]
+fn finds_first_added_tells_the_forms_of_a_tag_and_a_patent_apart() {
+    let local = |tag: ObjectId| ParsedSeqId::Local(tag);
+    let general = |tag: ObjectId| {
+        ParsedSeqId::General(Dbtag {
+            db: b"XDB".to_vec(),
+            tag,
+        })
+    };
+    let text = |digits: &str| ObjectId::Str(digits.as_bytes().to_vec());
+    let lc1 = [local(ObjectId::Id(123)), local(text("123"))];
+    assert_eq!(
+        first_added_id(&lc1, &local(text("123"))),
+        Some(Finds::One(1))
+    );
+    assert_eq!(
+        first_added_id(&lc1, &local(ObjectId::Id(123))),
+        Some(Finds::One(0))
+    );
+    let lc3 = [local(text("123")), local(ObjectId::Id(123))];
+    assert_eq!(
+        first_added_id(&lc3, &local(ObjectId::Id(123))),
+        Some(Finds::One(1))
+    );
+    // `lc4`: no Bioseq holds the id's own handle: the first of its other form.
+    let lc4 = [local(ObjectId::Id(123)), local(ObjectId::Id(123))];
+    assert_eq!(
+        first_added_id(&lc4, &local(text("123"))),
+        Some(Finds::One(0))
+    );
+    let negative = [local(ObjectId::Id(-5)), local(ObjectId::Id(-5))];
+    assert_eq!(
+        first_added_id(&negative, &local(text("-5"))),
+        Some(Finds::One(0))
+    );
+    let gn1 = [general(ObjectId::Id(5)), general(text("5"))];
+    assert_eq!(
+        first_added_id(&gn1, &general(text("5"))),
+        Some(Finds::One(1))
+    );
+    assert_eq!(
+        first_added_id(&gn1, &general(ObjectId::Id(5))),
+        Some(Finds::One(0))
+    );
+    let negative = [general(ObjectId::Id(-5)), general(ObjectId::Id(-5))];
+    assert_eq!(first_added_id(&negative, &general(text("-5"))), None);
+    // The archives' patents (`pt1`, `pt3`): US `number "123"` and `app-number "123"`, seqid 1.
+    let patent = |id: PatentNumber| {
+        ParsedSeqId::Patent(PatentSeqId {
+            seqid: 1,
+            cit: IdPat {
+                country: b"US".to_vec(),
+                id,
+                doc_type: None,
+            },
+        })
+    };
+    let number = || patent(PatentNumber::Number(b"123".to_vec()));
+    let app_number = || patent(PatentNumber::AppNumber(b"123".to_vec()));
+    let pt1 = [number(), app_number()];
+    assert_eq!(first_added_id(&pt1, &app_number()), Some(Finds::One(1)));
+    assert_eq!(first_added_id(&pt1, &number()), Some(Finds::One(0)));
+    // `pt3`: two Bioseqs of the patent's other number and none of its own.
+    let pt3 = [number(), number()];
+    assert_eq!(first_added_id(&pt3, &app_number()), None);
 }
 
 #[test]

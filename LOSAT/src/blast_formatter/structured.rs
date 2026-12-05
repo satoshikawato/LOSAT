@@ -95,7 +95,7 @@ fn refused(what: &str) -> anyhow::Error {
 /// query's Seq-id matches a result's (a query Bioseq whose best id is not its first id and is no
 /// query's first id, as ids `lcl|x` and `gb|AB000011.1|`): NCBI's report takes no query there and
 /// NCBI BLAST+ 2.17.0 exits 139 (SIGSEGV), so the report has no result to copy
-/// (PD-LOSAT-NCBI-DEFECTS 1.156, rule 3). Asked for object 1 before the prolog
+/// (PD-LOSAT-NCBI-DEFECTS 1.157, rule 3). Asked for object 1 before the prolog
 /// (`Document::open`) and for each object before its first byte (`Document::object`).
 fn shown_or_refused(shown: Vec<Option<usize>>) -> Result<Vec<usize>> {
     shown
@@ -385,6 +385,10 @@ pub(super) struct Document {
     added_query_counts: Vec<(ParsedSeqId, usize)>,
     /// Iterations / `-subject` searches of the currently held XML2/JSON query (`holds_back()`).
     held_iters: Vec<HeldIter>,
+    /// The query that the report shows for each result of object 1 (`shown_or_refused`),
+    /// found by `open` before the prolog and taken by object 1's `object`; `None` for the
+    /// queries of a `seq-loc-list` (their sequences are found per object) and after object 1.
+    obj1_shown: Option<Vec<usize>>,
     buf: Vec<u8>,
 }
 
@@ -578,15 +582,18 @@ impl Document {
         // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:397-432
         check_object_queries(args.queries)?;
         // A result of object 1 that shows no query (`shown_or_refused`), before the prolog: its
-        // queries are the request's Bioseqs (no earlier object's scope resolves them).
-        if !matches!(args.queries, Queries::SeqLocList(_)) {
-            shown_or_refused(shown_of(
+        // queries are the request's Bioseqs (no earlier object's scope resolves them), kept for
+        // object 1's `object`.
+        let obj1_shown = if matches!(args.queries, Queries::SeqLocList(_)) {
+            None
+        } else {
+            Some(shown_or_refused(shown_of(
                 args.queries
                     .bioseqs()
                     .into_iter()
                     .map(|bioseq| (bioseq.ids().next(), bioseq.best_id())),
-            ))?;
-        }
+            ))?)
+        };
         // Check `PRE_FETCH_SEQS_LIMIT=INT_MAX` before writing any prolog byte; non-numeric values
         // are checked after `PrintProlog` (D14).
         if matches!(prefetch_seqs_limit(), Ok(Some(i32::MAX))) {
@@ -715,6 +722,7 @@ impl Document {
             obj1_located: Vec::new(),
             added_query_counts: Vec::new(),
             held_iters: Vec::new(),
+            obj1_shown,
             buf,
         })
     }
@@ -752,6 +760,8 @@ impl Document {
             masks,
             ..
         } = args;
+        // Object 1's shown queries (`open`), taken first so that no later object reads them.
+        let obj1_shown = self.obj1_shown.take();
         check_object_queries(request_queries)?;
         // RPS-BLAST search statistics can set `matrix_name` for this and later objects.
         if let Some(matrix) = results.search_stats(service).matrix {
@@ -859,8 +869,12 @@ impl Document {
         }
         let scope = ScopeBioseqs::new(&queries, &subject_bioseqs);
         // The query that the report shows for each result, refused before the object's first
-        // byte where none (`shown_or_refused`).
-        let shown_by_result = shown_or_refused(QueryEntry::shown_queries(scope.queries))?;
+        // byte where none (`shown_or_refused`); object 1's query Bioseqs were asked by `open`
+        // (the same request Bioseqs: no earlier object's scope resolves them).
+        let shown_by_result = match obj1_shown {
+            Some(shown) => shown,
+            None => shown_or_refused(QueryEntry::shown_queries(scope.queries))?,
+        };
 
         let mut subjects = Subjects::default();
         // The sequence maps that NCBI's scope has made where a `Hit` reads its subject's length

@@ -1042,17 +1042,16 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// (none for a query location that the database holds, which only the database's loader
     /// gives, or that no place holds), as `x_GetSeqMatch` finds it: the first added of those
     /// that hold `id`'s own handle, else of the handles that `id` matches weakly the better one's
-    /// first added (`ScopeIndex::finds_first_added`, and where its keys find several text ids,
+    /// first added (`ScopeIndex::finds_first_added`, and where its keys find several,
     /// `AddedHandles::finds`); several where two handles are alike.
     pub(super) fn queries_holding(&self, id: &ParsedSeqId) -> Option<Finds> {
         match self.query_ids.finds_first_added(id) {
-            Some(Finds::Several) if id.textseq().is_some() => Some(
-                self.added_handles
-                    .get_or_init(|| AddedHandles::new(self.query_bioseq_ids()))
-                    .finds(id, |at| {
-                        self.queries[at].bioseq().into_iter().flat_map(Bioseq::ids)
-                    }),
-            ),
+            Some(Finds::Several) => self
+                .added_handles
+                .get_or_init(|| AddedHandles::new(self.query_bioseq_ids()))
+                .finds(id, |at| {
+                    self.queries[at].bioseq().into_iter().flat_map(Bioseq::ids)
+                }),
             found => found,
         }
     }

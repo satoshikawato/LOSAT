@@ -319,7 +319,7 @@ pub(super) fn print_summary() {
         + TRACEBACK.load(Ordering::Relaxed)
         + OWNER.load(Ordering::Relaxed);
     if std::env::var_os("LOSAT_X_STATS").is_some() && planned > 0 {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[X_STATS] QGROUPPAR prelim={} prelim_queries={} traceback={} traceback_queries={} owner={}",
             PRELIM.load(Ordering::Relaxed),
             PRELIM_QUERIES.load(Ordering::Relaxed),

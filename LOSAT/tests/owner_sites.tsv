@@ -17,7 +17,10 @@
 #   does; the case says why text is right there (NCBI's own lossy text, or text never written).
 # - direct-io: owners LOSAT/src/report/ostream.rs, LOSAT/src/ncbi_app/files.rs,
 #   LOSAT/src/report/run_files.rs, LOSAT/src/algorithm/psiblast/pssm_save.rs (line WQA's D48 adds
-#   it). Write through ReportStream or ncbi_app::files (open_output_file) and judge a closed pipe
+#   it), which own every key but print. Write through ReportStream or ncbi_app::files
+#   (open_output_file), NCBI's post with report::ostream::cerr_post, a line of LOSAT's own with
+#   report::ostream::diag_line! (key print counts print!, println!, eprint! and eprintln!, which
+#   panic when the write fails, in the owners too; line RG-T item W2h), and judge a closed pipe
 #   with report::ostream; the case names the pull request that moves the site onto an owner, or
 #   why none can.
 # - db-u32: no owner (the database readers and writers; preventive). Read a length or position as
@@ -105,7 +108,7 @@ batch-driver	LOSAT/src/algorithm/blastp/blast_engine/psi_round.rs	loop	1	1
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/psi_round.rs	prolog	1	1	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/redo_run.rs	loop	2	2	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/redo_run.rs	wrap	5	4	#1865 line PS-SW (psiblast -use_sw_tback): adds `sw_list_without_hsps`, the refusal of PD 1.152's list without HSPs, which fails the round's batch after the reports before it as `sw_batch_failed` does: no program runs its batches on LOSAT/src/blastinput/batch_run.rs yet
-batch-driver	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	loop	4	3	#1855 rpsblast's alias id-list lines of each batch's RPS search and of its scope's first read (NCBI rpsblast_local.cpp:250-262), `for batch in query_batches` in prefetch_reported_subjects: no program runs its batches on LOSAT/src/blastinput/batch_run.rs yet, and the prefetch loop of the same function runs only where the reports read titles and stops at the last prefetched batch
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	loop	5	3	#1855 rpsblast's alias id-list lines of each batch's RPS search and of its scope's first read (NCBI rpsblast_local.cpp:250-262), `for batch in query_batches` in prefetch_reported_subjects: no program runs its batches on LOSAT/src/blastinput/batch_run.rs yet, and the prefetch loop of the same function runs only where the reports read titles and stops at the last prefetched batch; feature/dbid-dlz deltablast -show_domain_hits' main report: the first batch that asks the domain loader posts the domain alias id-list lines no domain section took (delta_hooks::ScopeLines, NCBI seqdbimpl.cpp:229-262), the same loop shape in the same function
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	prolog	1	1	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	wrap	2	2	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/report_write.rs	loop	4	2	#1709 (PS15b-4: adds `for batch in &call.batches`); #1841 (PS8b: write_phi_xml walks PhiCall::batches to emit one XML Iteration per pattern occurrence, which the per-query batch driver does not model; c++/src/algo/blast/format/blast_format.cpp:2112-2150)
@@ -296,19 +299,18 @@ direct-io	LOSAT/src/report/archive/strategy.rs	file-create	1	1
 direct-io	LOSAT/src/report/blast_xml2/files.rs	file-create	4	4	
 direct-io	LOSAT/src/rpsbproc/mod.rs	closed-pipe	2	2	
 direct-io	LOSAT/src/rpsbproc/mod.rs	file-create	1	1	
-direct-io	LOSAT/src/rpsbproc/mod.rs	stderr	2	2	
+direct-io	LOSAT/src/rpsbproc/mod.rs	stderr	3	2	fix/rg-t-tool-own-output-write-failure (rpsbproc's `closed_end`: LOSAT's text of a failed write on standard error itself, without `cerr`'s tie, whose buffers a closed pipe loses as NCBI's process ended by SIGPIPE loses them; `write_stderr_bytes` would tie first and meet the closed pipe again; Owner 2026-12-04 Q-RGT-PIPE=A)
 direct-io	LOSAT/src/seqdb/alias.rs	file-create	1	0	#1761: run_creates opens an existing regular file to write, without creating or emptying it, to learn whether the run's own write would open it (a -logfile that names a file the run reads); ncbi_app::files::open_output_file only creates or empties, so no owner can open it
 direct-io	LOSAT/src/seqmasks_io/run.rs	closed-pipe	3	3	
 direct-io	LOSAT/src/seqmasks_io/writer.rs	closed-pipe	1	1	
 direct-io	LOSAT/src/utils/same_file.rs	file-create	1	1	
 direct-io	LOSAT/src/utils/threading.rs	file-create	1	1	
-direct-io	LOSAT/src/utils/threading.rs	stderr	1	1	
 direct-io	LOSAT/src/utils/x_xdrop_capture.rs	file-create	1	1	
 direct-io	LOSAT/src/utils/xreach.rs	file-create	1	1	
 direct-io	LOSAT/src/web_api/v1_blastn.rs	stderr	1	1	
 direct-io	LOSAT/src/web_api/v1_blastp.rs	stderr	1	1	
 direct-io	LOSAT/src/web_api/v1_tblastx.rs	stderr	1	1	
-direct-io	LOSAT/src/writedb/alias_file.rs	file-create	5	5	
+direct-io	LOSAT/src/writedb/alias_file.rs	file-create	4	4	
 direct-io	LOSAT/src/writedb/build_db.rs	closed-pipe	1	1	
 direct-io	LOSAT/src/writedb/cout.rs	closed-pipe	1	1	
 direct-io	LOSAT/src/writedb/makeblastdb.rs	closed-pipe	6	6	
@@ -413,7 +415,7 @@ scope	LOSAT/src/algorithm/blastp/blast_engine/database.rs	lookup	22	17	#1851 sco
 scope	LOSAT/src/algorithm/blastp/blast_engine/database.rs	query_refusal	5	5	
 scope	LOSAT/src/algorithm/blastp/blast_engine/database.rs	scope_walk	1	1	
 scope	LOSAT/src/algorithm/blastp/blast_engine/psi_round.rs	lookup	2	2	
-scope	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	lookup	23	15	#1851 scope step 0: note found subjects for HitLoads::of_noted and skip row taxdb loads (c++/src/objmgr/scope_impl.cpp:3288-3297); #1855 `hit_loads.reaches` in that loop (NCBI rpsblast_local.cpp:250-262); #1887 reads BatchScopes::found_record for generated-id found query Bioseqs (NCBI tabular.cpp:474-507, scope_impl.cpp:3288-3297)
+scope	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	lookup	25	15	#1851 scope step 0: note found subjects for HitLoads::of_noted and skip row taxdb loads (c++/src/objmgr/scope_impl.cpp:3288-3297); #1855 `hit_loads.reaches` in that loop (NCBI rpsblast_local.cpp:250-262); #1887 reads BatchScopes::found_record for generated-id found query Bioseqs (NCBI tabular.cpp:474-507, scope_impl.cpp:3288-3297); feature/dbid-dlz `hit_loads.reaches` and `hit_loads.found_in` in the main report's first domain-loader ask (a subject not found as a query asks the domain loader, scope_impl.cpp:3288-3297, review 2 S2 of item dlz)
 scope	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	query_index_new	2	2	
 scope	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	query_refusal	2	2	
 scope	LOSAT/src/algorithm/blastp/blast_engine/report_write.rs	lookup	2	1	#1841 (PS8b: the PHI library rows read the occurrences of a query through `seen.of_occurrences`, the answer of the scope owner, and decide nothing of their own; c++/src/algo/blast/format/blast_format.cpp:2044-2246)

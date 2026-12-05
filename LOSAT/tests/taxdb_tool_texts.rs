@@ -588,7 +588,7 @@ const PIPE_CASES: &[(&str, &str, &str, &str, &[&str], i32)] = &[
         "good",
         "blastdbcmd",
         NOT_FOUND,
-        0,
+        6,
     ),
     (
         "closed.dust_acclist.offset_last_past_end",
@@ -596,7 +596,7 @@ const PIPE_CASES: &[(&str, &str, &str, &str, &[&str], i32)] = &[
         OFFSET,
         "dustmasker",
         DUST_ACCLIST,
-        0,
+        6,
     ),
     (
         "pipe.long_cmd_all.offset_last_past_end",
@@ -739,7 +739,15 @@ fn texts_land_after_ncbi_s_last_write_of_the_out_file() {
         assert_eq!(code, status, "{name}: {}", String::from_utf8_lossy(&err));
         let (want_out, want_err) = match name.split('.').next().unwrap() {
             "pipe" => (fixture(&format!("{name}.txt")), Vec::new()),
-            "closed" => (Vec::new(), fixture(&format!("{name}.err"))),
+            // NCBI's texts, then LOSAT's text of a failed write where the closed pipe ended the
+            // run (exit status 6; the Owner's answer 「Q-RGT-PIPE=A」 of 2026-12-04).
+            "closed" => {
+                let mut err = fixture(&format!("{name}.err"));
+                if status == 6 {
+                    err.extend_from_slice(b"BLAST failed to write output\n");
+                }
+                (Vec::new(), err)
+            }
             _ => (
                 fixture(&format!("{name}.out")),
                 fixture(&format!("{name}.err")),

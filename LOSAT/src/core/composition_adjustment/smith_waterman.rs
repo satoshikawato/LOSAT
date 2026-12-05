@@ -1473,7 +1473,7 @@ pub(crate) fn x_swinc_print_summary() {
         |counter: &std::sync::atomic::AtomicU64| counter.load(std::sync::atomic::Ordering::Relaxed);
     let scans = load(&X_SWINC_SCANS);
     if scans > 0 {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[X_STATS] SWINC scans={scans} cells={} full_cells={}",
             load(&X_SWINC_CELLS),
             load(&X_SWINC_FULL_CELLS)

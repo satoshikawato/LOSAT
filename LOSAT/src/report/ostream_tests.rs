@@ -662,10 +662,13 @@ fn an_error_archive_into_the_failed_stream_is_a_write_fault() {
     // `Close` writes the first piece and what it left again, and that write fails too.
     stream.resolve_object(&pieces, &archive).unwrap();
     stream.site(Site::Report).unwrap();
+    // NCBI's text in LOSAT's words (`crate::wording::losat_text`).
     assert_eq!(
         String::from_utf8(lock(&posts).clone()).unwrap(),
-        "Error: (802.5) [blastn] CObjectOStream: error at byte 356: stack is empty: write \
+        crate::wording::losat_text(
+            "Error: (802.5) [blastn] CObjectOStream: error at byte 356: stack is empty: write \
              fault\n"
+        )
     );
 }
 
@@ -1161,9 +1164,12 @@ fn an_error_archive_written_again_at_its_close_lands_or_posts_its_write_fault() 
         err_stream.resolve_object(&pieces, &archive).unwrap();
         err_stream.site(Site::Report).unwrap();
         let posts = String::from_utf8(lock(&posts).clone()).unwrap();
-        let post = "Error: (802.5) [blastp] CObjectOStream: error at byte 356: stack is empty: \
-                    write fault\n";
-        assert_eq!(posts, if fault { post } else { "" });
+        // NCBI's text in LOSAT's words (`crate::wording::losat_text`).
+        let post = crate::wording::losat_text(
+            "Error: (802.5) [blastp] CObjectOStream: error at byte 356: stack is empty: \
+             write fault\n",
+        );
+        assert_eq!(posts, if fault { &*post } else { "" });
         let made = lock(&calls).clone();
         assert_eq!(made.len(), 2);
         assert_eq!(made[1].0, &archive[..356]);
@@ -1307,9 +1313,12 @@ fn strategy_stream_models_close_failure_and_subsequent_write_fault() {
         .write_object(&doc2, &pieces2, &[], &mut diag, Some(&handle))
         .unwrap_err();
     assert!(is_strategy_write_fault(&err));
+    // NCBI's text in LOSAT's words (`crate::wording::losat_text`).
     assert_eq!(
         String::from_utf8(diag).unwrap(),
-        "Error: (802.5) [blastp] CObjectOStream: error at byte 975: stack is empty: write fault\n"
+        crate::wording::losat_text(
+            "Error: (802.5) [blastp] CObjectOStream: error at byte 975: stack is empty: write fault\n"
+        )
     );
     let msgs = handle.take_messages();
     assert_eq!(msgs.len(), 1);
@@ -1348,9 +1357,12 @@ fn strategy_stream_large_request_faults_at_piece_plus_back_limit() {
         .unwrap_err();
     assert!(is_strategy_write_fault(&err));
     assert_eq!(lock(&took).len(), 10_000);
+    // NCBI's text in LOSAT's words (`crate::wording::losat_text`).
     assert_eq!(
         String::from_utf8(diag).unwrap(),
-        "Error: (802.5) [tblastn] CObjectOStream: error at byte 12128: stack is empty: write fault\n"
+        crate::wording::losat_text(
+            "Error: (802.5) [tblastn] CObjectOStream: error at byte 12128: stack is empty: write fault\n"
+        )
     );
 }
 
@@ -1381,11 +1393,12 @@ fn strategy_stream_byte_block_fault_posts_line_and_live_stack_trace() {
         .write_object(&doc, &pieces, &[], &mut out_diag, None)
         .unwrap_err();
     assert!(is_strategy_write_fault(&err));
+    // NCBI's text in LOSAT's words (`crate::wording::losat_text`).
     assert_eq!(
         String::from_utf8(out_diag).unwrap(),
-        format!(
+        crate::wording::losat_text(&format!(
             "Error: (802.5) [blastn] CObjectOStream: error at line {expected_line}: {trace}: write fault\n"
-        )
+        ))
     );
 }
 
@@ -1763,12 +1776,73 @@ fn a_command_lines_side_file_is_written_in_pieces_with_or_without_the_searchs_st
     assert!(lock(&expected.0).len() > 1);
     for program in [Some("BLASTN"), None] {
         let side = Kinds::default();
-        write_side_document(&mut side.clone(), &document, pieces, true, program).unwrap();
+        write_side_document(&mut side.clone(), &document, pieces, true, program, || None).unwrap();
         assert_eq!(*lock(&side.0), *lock(&expected.0), "{program:?}");
     }
     let side = Kinds::default();
-    write_side_document(&mut side.clone(), &document, pieces, false, None).unwrap();
+    write_side_document(&mut side.clone(), &document, pieces, false, None, || None).unwrap();
     assert_eq!(*lock(&side.0), [(false, document.len())]);
+}
+
+/// A side file of the search whose write fails (`write_side_document`) ends the run with "BLAST
+/// failed to write output" once, exit status 6: the write fault's error holds NCBI's post and the
+/// text, and the run's report stream ends a run that ends with it with that error alone; a run
+/// whose error dropped it (blastx's held side files, `SideState`'s drop) and ends well or silently
+/// ends with the text (`note_side_failure`, `Core::end`); a side file written whole leaves the
+/// run's end as it was.
+#[test]
+fn a_side_files_write_fault_ends_the_run_with_one_text_where_its_error_is_dropped_too() {
+    let text = "BLAST failed to write output\n";
+    let document: Vec<u8> = (0..15_507u32).map(|i| b'a' + (i % 26) as u8).collect();
+    let pieces = || -> Vec<BufferPiece> {
+        [4_096, 4_096, 4_096, 3_219]
+            .iter()
+            .map(|&n| BufferPiece::new(n, 0))
+            .collect()
+    };
+    let stream = || {
+        ReportStream::file(
+            Box::new(Writes2(Default::default())),
+            "blastn",
+            Site::Report,
+        )
+    };
+    let fails = |report: &ReportStream| {
+        let failed = write_side_document(
+            &mut FailAt(0),
+            &document,
+            pieces,
+            true,
+            Some("BLASTN"),
+            || Some(report.0.clone()),
+        );
+        failed.expect_err("the side file fails")
+    };
+    let mut report = stream();
+    let fault = fails(&report);
+    let (exit, message) = native(report.end(Err(fault)));
+    assert_eq!(exit, 6);
+    assert!(message.starts_with("Error: (802.5) "), "{message}");
+    assert!(message.contains("error at byte 8192: "), "{message}");
+    assert!(message.ends_with(text), "{message}");
+    assert_eq!(message.matches(text).count(), 1, "{message}");
+    let ends: [anyhow::Result<()>; 2] = [Ok(()), Err(crate::cli::NativeError::silent_end().into())];
+    for result in ends {
+        let mut report = stream();
+        drop(fails(&report));
+        assert_eq!(native(report.end(result)), (6, text.to_string()));
+    }
+    let mut report = stream();
+    let written = write_side_document(
+        &mut std::io::sink(),
+        &document,
+        pieces,
+        true,
+        Some("BLASTN"),
+        || Some(report.0.clone()),
+    );
+    assert!(written.is_ok());
+    assert!(report.end(Ok(())).is_ok());
 }
 
 /// `Core::insert_write_ends` (direct LEB128 walk) and `Core::insert_cut_run` (with `room` skip)

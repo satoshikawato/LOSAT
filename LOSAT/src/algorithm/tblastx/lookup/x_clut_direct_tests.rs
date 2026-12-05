@@ -2680,7 +2680,9 @@ fn waved_record_fill_empties_record_pool_before_last_partition() {
 }
 
 // No NCBI counterpart: pins that `x_bp_buckets_in_pool` builds multi-block tables via the 4 B
-// record fill and reuses kept `XRecord` buffers via `XSegmentPool` across blocks.
+// record fill and reuses kept `XRecord` buffers via `XSegmentPool` across blocks: the second build
+// takes the buffers the first kept (a build that made its own would leave only new addresses in the
+// pool, made while the kept ones were still held there) and keeps them again.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -2716,13 +2718,11 @@ fn bp_buckets_in_pool_reuses_segment_pool_across_blocks() {
             panic!("first block should build via 4 B record fill");
         };
         x_assert_same_flat_tables(&first, &want);
-        let kept_after_first: Vec<usize> = seg_pool
-            .0
-            .lock()
-            .unwrap()
-            .iter()
-            .map(|seg| seg.as_ptr() as usize)
-            .collect();
+        let kept = || -> Vec<usize> {
+            let kept = seg_pool.0.lock().unwrap();
+            kept.iter().map(|seg| seg.as_ptr() as usize).collect()
+        };
+        let kept_after_first = kept();
         assert!(
             !kept_after_first.is_empty() && kept_after_first.len() <= 2,
             "small block should retain <= parts record buffers: {kept_after_first:?}"
@@ -2744,6 +2744,14 @@ fn bp_buckets_in_pool_reuses_segment_pool_across_blocks() {
         x_assert_same_flat_tables(&second, &want);
         assert_eq!(second.starts.as_ptr() as usize, first_starts);
         assert_eq!(second.hits.as_ptr() as usize, first_hits);
+        let kept_after_second = kept();
+        assert!(
+            kept_after_first
+                .iter()
+                .all(|at| kept_after_second.contains(at)),
+            "the second build should take the kept record buffers and keep them again: \
+             {kept_after_first:?} -> {kept_after_second:?}"
+        );
         Ok(())
     })
     .expect("test pool");

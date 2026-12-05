@@ -385,7 +385,10 @@ fn database_block_search_reports_with_the_switch_are_the_reports_without_it() {
 // The last block of a block search builds nothing ahead either (`assert_built_ahead`: blocks - 1
 // builds). The three are refusals of `x_query_block_plan`, which does not read the task, and the
 // switch's state is made in the block loop only (`XLookupAhead::new`): each runs once, the tasks
-// in turn.
+// in turn. Where blastp-fast's block plan is taken, the search of all queries searches with the
+// table the plan's first block built (`x_resolve_block_mode`, `x_initial_lookup`): its report is
+// also the one of `LOSAT_X_BPQBLOCK=0` (no block plan: the search builds its own table) and, for
+// the built-in block, of one thread, so a wrong table handed on would show.
 #[test]
 fn one_block_and_the_search_of_all_queries_build_nothing_ahead() {
     let dir = test_dir("one");
@@ -411,6 +414,27 @@ fn one_block_and_the_search_of_all_queries_build_nothing_ahead() {
             counts.values().all(|&count| count == 0),
             "{task} {blocks:?} {extra:?}: {counts:?}"
         );
+        if task == fast {
+            let no_plan = with(acts, &[("LOSAT_X_BPQBLOCK", "0")]);
+            let mut others = vec![(
+                "LOSAT_X_BPQBLOCK=0",
+                blastp(&dir, task, &queries, &subject, 4, &no_plan, extra),
+            )];
+            if blocks.is_empty() {
+                let one = blastp(&dir, task, &queries, &subject, 1, &base, extra);
+                others.push(("1 thread", one));
+            }
+            for (other, run) in others {
+                let what = format!("{task} {blocks:?} {extra:?} against {other}");
+                assert!(run.stdout == off.stdout, "{what}: the report");
+                assert_eq!(
+                    run.stderr_compared(),
+                    off.stderr_compared(),
+                    "{what}: standard error"
+                );
+                assert_eq!(run.code, off.code, "{what}: exit code");
+            }
+        }
     }
     std::fs::remove_dir_all(&dir).ok();
 }
@@ -483,10 +507,11 @@ fn the_switch_does_not_act_for_exact_blastp_without_the_in_place_table() {
 // Split query batches inside the blocks (`CHUNK_SIZE` 400, `OVERLAP_CHUNK_SIZE` 100: a batch is
 // split into letters / 300 chunks where that is two or more, `calculate_num_chunks`): each query
 // chunk builds its own table inside its block's search (nothing ahead) while the next block's table
-// is built ahead; for blastp-fast the pool's builds counted by `[X_STATS] BPLKPFLAT` then include
-// the builds ahead (one-latch passes on the second spare's vectors), and for exact blastp. `four_queries` at `BATCH_SIZE` 500: three blocks of one batch, {BDT62581.1} into 2
-// chunks, {BDT62582.1, BDT62583.1} (897 letters) into 2, the first holding parts of both queries,
-// and {BDT62584.1} into 3.
+// is built ahead, for blastp-fast and for exact blastp; for blastp-fast the pool's builds counted
+// by `[X_STATS] BPLKPFLAT` then include the chunks' tables and the builds ahead. `four_queries` at
+// `BATCH_SIZE` 500: three blocks of one batch, {BDT62581.1} into 2 chunks, {BDT62582.1,
+// BDT62583.1} (897 letters) into 2, the first holding parts of both queries, and {BDT62584.1}
+// into 3.
 #[test]
 fn query_chunks_of_split_batches_build_their_own_tables() {
     let dir = test_dir("chunks");

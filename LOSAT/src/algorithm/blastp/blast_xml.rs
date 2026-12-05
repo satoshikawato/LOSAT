@@ -148,7 +148,10 @@ fn result_show(
 /// Writes the document of every query of `hit_lists` (indexed by query) through `document`
 /// (BLAST XML, or the XML2 / JSON documents) to `writer`, each query's warnings before it,
 /// with the document's header before the first query and its end after the last when
-/// `xml.epilog`. `rows` gives the rows of each query's HSPs, in the lists' order.
+/// `xml.epilog`. `rows` gives the rows of each query's HSPs, in the lists' order. `held`: where
+/// the run's other calls continue the documents (`held_report::HeldCarries`), the `Search`es of
+/// the held database report that the calls before kept, to which the call adds those it holds
+/// and which it hands on.
 pub(crate) fn write_blastp_xml<W: StructuredXml>(
     xml: &BlastpXml<'_>,
     document: &mut W,
@@ -156,6 +159,7 @@ pub(crate) fn write_blastp_xml<W: StructuredXml>(
     rows: &mut QueryRows<'_>,
     writer: &mut dyn crate::report::ostream::ReportWrite,
     mut warnings: Option<&mut QueryWarnings<'_>>,
+    held: Option<&mut Vec<HeldSearch>>,
 ) -> Result<()> {
     let written = write_documents(
         xml,
@@ -164,6 +168,7 @@ pub(crate) fn write_blastp_xml<W: StructuredXml>(
         rows,
         writer,
         warnings.as_deref_mut(),
+        held,
     );
     // A PHI-BLAST batch's mode ends with its document, also where it fails.
     if let (Some(_), Some(warnings)) = (xml.results, warnings) {
@@ -180,6 +185,7 @@ fn write_documents<W: StructuredXml>(
     rows: &mut QueryRows<'_>,
     writer: &mut dyn crate::report::ostream::ReportWrite,
     mut warnings: Option<&mut QueryWarnings<'_>>,
+    mut held: Option<&mut Vec<HeldSearch>>,
 ) -> Result<()> {
     let program = xml.program;
     // A title NCBI crashes on (`names::Refusal`) is refused before the first byte of the
@@ -382,11 +388,19 @@ fn write_documents<W: StructuredXml>(
             if q_idx < reports && xml.made.is_some() {
                 made_written = document.write_made(&mut buf);
             }
+            // The report that the calls before held is written now from its bytes, which the
+            // document holds (`StructuredXml::hold_hits`): its kept `Search`es end here.
+            if let Some(held) = held.as_deref_mut() {
+                held.clear();
+            }
         }
         if q_idx == reports {
             // The held report that is never written (`written_queries`), and the results that
             // join it, which NCBI never makes.
             kept.clear();
+            if let Some(held) = held.as_deref_mut() {
+                held.clear();
+            }
             document.unwritten(&mut buf, show.joins_held)?;
             crate::report::query_warnings::write_document_posts(
                 &buf,
@@ -508,6 +522,17 @@ fn write_documents<W: StructuredXml>(
             // The report just made is held with them (an error that the report function does
             // not catch fails the call).
             document.hold_hits(held_texts);
+            // Its `Search`, kept as a later call makes it (`MadeRecords::keep`).
+            if let (true, Some(held)) = (xml.held_hits, held.as_deref_mut()) {
+                let records = MadeRecords {
+                    subjects: &xml.subjects,
+                    names: &subjects,
+                };
+                held.push(records.keep(&MadeSearch {
+                    query,
+                    hits: call_hits(&xml.subjects, hit_list.as_ref(), hit_rows),
+                })?);
+            }
             written
         };
         // A query whose report raised an exception that NCBI's report function catches
@@ -556,6 +581,9 @@ fn write_documents<W: StructuredXml>(
     if xml.epilog {
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2203-2216
         // The epilog makes the held database report.
+        if let Some(held) = held.as_deref_mut() {
+            held.clear();
+        }
         if xml.held_hits {
             make_kept(
                 xml,
@@ -648,26 +676,21 @@ impl MadeRecords<'_> {
     /// The call's `Search` `search` as a later call makes it (`HeldSearch`): its query's id,
     /// title and length, and each `Hit` with the record, names, length and rows that the call
     /// writes for it and its HSPs (copied: the call's hit lists and rows end with it).
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the rounds hand their Searches on from the next step on"
-        )
-    )]
     fn keep(&self, search: &MadeSearch<'_>) -> Result<HeldSearch> {
-        let XmlSubjects::Database {
-            ordinals, parsed, ..
-        } = self.subjects
-        else {
-            bail!("LOSAT internal error: a held report of -subject records is kept for later");
-        };
         let hits = search
             .hits
             .iter()
             .map(|hit| {
                 let MadeHit::Call { s_idx, lists, rows } = *hit else {
                     bail!("LOSAT internal error: a kept Search of the held report is kept again");
+                };
+                let XmlSubjects::Database {
+                    ordinals, parsed, ..
+                } = self.subjects
+                else {
+                    bail!(
+                        "LOSAT internal error: a held report of -subject records is kept for later"
+                    );
                 };
                 Ok(HeldSearchHit {
                     subject: parsed.get(s_idx).cloned().flatten(),

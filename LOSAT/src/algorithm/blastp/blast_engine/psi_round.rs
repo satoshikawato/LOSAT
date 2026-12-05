@@ -218,12 +218,12 @@ pub(super) fn search_rounds(
 /// flushed, as the first report's start is.
 fn start_round_documents(
     outputs: &mut ReportOutputs<'_>,
-    xml2_carries: &crate::report::blast_xml2::Xml2Carries,
+    xml2_carries: &crate::algorithm::blastp::held_report::HeldCarries,
 ) -> Result<()> {
     for (format_index, format) in outputs.formats.iter_mut().enumerate() {
         if let Some(kind) = super::blastp_xml2_kind(format.outfmt) {
             let mut start = Vec::new();
-            xml2_carries.start(format_index, kind, &mut start);
+            xml2_carries.xml2.start(format_index, kind, &mut start);
             let mut writer = format.sink.open()?;
             writer.write_all(&start)?;
             writer.flush()?;
@@ -355,7 +355,7 @@ struct RoundsRun<'r> {
     subject_label: &'r str,
     pool: &'r crate::utils::threading::SearchPool<'r>,
     modes: RoundModes,
-    xml2_carries: &'r crate::report::blast_xml2::Xml2Carries,
+    xml2_carries: &'r crate::algorithm::blastp::held_report::HeldCarries,
     /// The `-subject` records with hits in the run's calls so far (`BlastpReports::record_hits`).
     record_hits: &'r std::sync::Mutex<crate::report::db_subject::RecordHits>,
 }
@@ -731,7 +731,7 @@ fn round_reports<'r>(
     query: usize,
     searched_queries: &'r [FastaRecord],
     scope_records: super::ScopeRecords<'r>,
-    xml2_carries: Option<&'r crate::report::blast_xml2::Xml2Carries>,
+    xml2_carries: Option<&'r crate::algorithm::blastp::held_report::HeldCarries>,
     record_hits: &'r std::sync::Mutex<crate::report::db_subject::RecordHits>,
 ) -> BlastpReports<'r> {
     BlastpReports {
@@ -1122,7 +1122,7 @@ struct DomainCall<'d> {
     /// The XML2 and JSON documents that the run's calls continue (`RoundsRun::xml2_carries`): the
     /// section joins its query's held report before the query's rounds, as NCBI's formatter
     /// holds it (`PrintOneResultSet` of the domain result, deltablast_app.cpp:371-375).
-    xml2_carries: &'d crate::report::blast_xml2::Xml2Carries,
+    xml2_carries: &'d crate::algorithm::blastp::held_report::HeldCarries,
     /// The `-subject` records with hits in the run's calls so far (`RoundsRun::record_hits`).
     record_hits: &'d std::sync::Mutex<crate::report::db_subject::RecordHits>,
     /// Another query's report follows the section in its batch: with rounds, the first query's
@@ -1815,8 +1815,9 @@ fn run_queries(
     // The result sets of the rounds so far (BLAST XML's `Iteration`s, `RoundOutcome::result_sets`).
     let mut result_sets = 0usize;
     // The XML2 and JSON documents of the run's formats, which every round's call continues: NCBI's
-    // formatter holds a query's report across its rounds (`Xml2Carries`).
-    let xml2_carries = crate::report::blast_xml2::Xml2Carries::default();
+    // formatter holds a query's report across its rounds (`Xml2Carries`, with the report's kept
+    // `Search`es: `held_report::HeldCarries`).
+    let xml2_carries = crate::algorithm::blastp::held_report::HeldCarries::default();
     // The `Hit`s of the XML2 and JSON report held across the calls, which the next query's first
     // round or the epilog makes (`HitLoads::held_out`, `CallReads::held_in`).
     let mut held = crate::report::db_subject::HeldCarry::default();
@@ -2463,7 +2464,7 @@ struct RoundEnds<'a> {
     /// BLAST XML's result sets of the rounds (its `Iteration`s, `RoundOutcome::result_sets`).
     result_sets: usize,
     /// The XML2 and JSON documents of the run's formats, as the rounds' calls left them.
-    xml2_carries: &'a crate::report::blast_xml2::Xml2Carries,
+    xml2_carries: &'a crate::algorithm::blastp::held_report::HeldCarries,
     /// The `Hit`s of the report that the last call held, which the epilog makes.
     held: &'a crate::report::db_subject::HeldCarry,
     /// Whether the held report of the XML2 and JSON documents fails at the end for a matrix name
@@ -2581,7 +2582,10 @@ fn write_round_epilogs(
                 let kind = crate::blastinput::app::ReportFormat::from_number(number)
                     .and_then(crate::report::blast_xml2::Xml2Kind::of)
                     .expect("outfmt 13 to 16 are the XML2 and JSON documents");
-                let mut carry = ends.xml2_carries.take(format_index);
+                let mut carry = ends.xml2_carries.xml2.take(format_index);
+                // The held report is written from its bytes, which the carry holds: its kept
+                // `Search`es (`HeldCarries::take_kept`) end here.
+                drop(ends.xml2_carries.take_kept(format_index));
                 if let Some(exception) = held_failure.as_ref() {
                     carry.fail_held(exception.clone());
                 }

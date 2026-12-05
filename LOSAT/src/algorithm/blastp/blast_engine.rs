@@ -7606,7 +7606,7 @@ fn search(
         let mut x_records: Option<Vec<PairwiseHit>> = x_want_records.then(Vec::new);
         // EXPERIMENT (LOSAT_X_BPQBLOCK): the framing state that the blocks of an outfmt 13 to 16
         // run hand on (such a run has one output, `x_query_block_plan`).
-        let x_xml2_carries = crate::report::blast_xml2::Xml2Carries::default();
+        let x_xml2_carries = crate::algorithm::blastp::held_report::HeldCarries::default();
         let searched_in_blocks =
             crate::utils::threading::with_search_pool(args.num_threads, "blastp", |pool| {
                 // The last checks of the block search, on the pool; when one fails, nothing has
@@ -9756,10 +9756,11 @@ struct BlastpReports<'a> {
     x_queries_before: usize,
     /// The framing states of the run's outfmt 13 to 16 formats that its report calls hand on (the
     /// count of reports, the start of the document, the held report of a `-subject` or psiblast
-    /// run; `blast_xml2::Xml2Carries`, by the format's place in the outputs): psiblast's rounds
+    /// run; `blast_xml2::Xml2Carries`, by the format's place in the outputs), with the kept
+    /// `Search`es of the held database report (`held_report::HeldCarries`): psiblast's rounds
     /// (`psi_round`) and, EXPERIMENT (LOSAT_X_BPQBLOCK), the blocks of the block search; `None`
     /// for a call that writes the run's whole document.
-    xml2_carries: Option<&'a crate::report::blast_xml2::Xml2Carries>,
+    xml2_carries: Option<&'a crate::algorithm::blastp::held_report::HeldCarries>,
     /// Whether this call is the run's last report call, so that without the epilog the run stops
     /// after it (`blast_xml::BlastpXml::stops`). Not a block of the block search before the last
     /// (LOSAT_X_BPQBLOCK), a chunk's search (which reports nothing) or a psiblast round (whose

@@ -57,7 +57,7 @@ fn the_pssm_reads_an_absent_evalue_as_10_and_any_negative_one_as_0() {
 // documents makes its held reports itself.
 #[test]
 fn a_domain_section_holds_its_report_for_its_query_s_round_1() {
-    let carries = crate::report::blast_xml2::Xml2Carries::default();
+    let carries = crate::algorithm::blastp::held_report::HeldCarries::default();
     let record_hits = std::sync::Mutex::new(crate::report::db_subject::RecordHits::default());
     let section = DomainCall {
         query: 0,

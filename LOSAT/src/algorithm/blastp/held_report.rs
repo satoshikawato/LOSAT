@@ -54,6 +54,34 @@ pub(crate) struct HeldSearchHit {
     pub hsps: Vec<BlastpHsp>,
 }
 
+/// What a run whose reports are written by several calls (psiblast's and deltablast's rounds,
+/// deltablast's domain sections, the experimental block search's blocks) hands from call to call:
+/// the states of its XML2 and JSON documents (`xml2`), and, by the format's place in the run's
+/// outputs, the `Search`es of the held database report that a later call or the rounds' epilog
+/// makes (`take_kept`, `put_kept`).
+#[derive(Default)]
+pub(crate) struct HeldCarries {
+    pub xml2: crate::report::blast_xml2::Xml2Carries,
+    kept: std::sync::Mutex<Vec<Vec<HeldSearch>>>,
+}
+
+impl HeldCarries {
+    /// The `Search`es that the calls before kept for the format at `format`, leaving none.
+    pub(crate) fn take_kept(&self, format: usize) -> Vec<HeldSearch> {
+        let mut kept = self.kept.lock().expect("the kept Searches of the run's formats");
+        kept.get_mut(format).map(std::mem::take).unwrap_or_default()
+    }
+
+    /// Hands the kept `Search`es `searches` of the format at `format` on to the next call.
+    pub(crate) fn put_kept(&self, format: usize, searches: Vec<HeldSearch>) {
+        let mut kept = self.kept.lock().expect("the kept Searches of the run's formats");
+        if kept.len() <= format {
+            kept.resize_with(format + 1, Vec::new);
+        }
+        kept[format] = searches;
+    }
+}
+
 /// The record that a held report's `Hit` writes where NCBI makes the report: the subject's own,
 /// or a holder's, another sequence whose Bioseq the `Hit`'s load gave and whose record LOSAT
 /// writes (`ShownInstead::written`: the holder and its line).

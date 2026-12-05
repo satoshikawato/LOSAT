@@ -845,6 +845,7 @@ fn write_xml_of<const PHI: bool>(
             &mut xml_rows,
             &mut writer,
             warnings.as_mut(),
+            None,
         )?,
         Some(kind) => {
             // A psiblast round's query is its run's: a FASTA query, or the PSSM's of `-in_pssm`
@@ -871,7 +872,7 @@ fn write_xml_of<const PHI: bool>(
             // A psiblast round, and a block of EXPERIMENT (LOSAT_X_BPQBLOCK), continues the
             // document of the calls before it and hands its state on (`Xml2Carries`).
             if let Some(carries) = reports.xml2_carries {
-                let mut carry = carries.take(format_index);
+                let mut carry = carries.xml2.take(format_index);
                 // The report that the calls before held fails where a `Hit` of it threw at this
                 // call's arrival (`HitLoads::held_failure`).
                 if let Some(exception) = hit_loads.held_failure() {
@@ -879,6 +880,11 @@ fn write_xml_of<const PHI: bool>(
                 }
                 document.document_mut().resume(carry);
             }
+            // The `Search`es of the held report that the calls before kept, which the call
+            // makes or hands on with its own (`held_report::HeldCarries`).
+            let mut kept = reports
+                .xml2_carries
+                .map(|carries| carries.take_kept(format_index));
             blast_xml::write_blastp_xml(
                 &xml,
                 &mut document,
@@ -886,9 +892,11 @@ fn write_xml_of<const PHI: bool>(
                 &mut xml_rows,
                 &mut writer,
                 warnings.as_mut(),
+                kept.as_mut(),
             )?;
             if let Some(carries) = reports.xml2_carries {
-                carries.put(format_index, document.document_mut().take_carry());
+                carries.xml2.put(format_index, document.document_mut().take_carry());
+                carries.put_kept(format_index, kept.unwrap_or_default());
             }
         }
     }
@@ -1056,6 +1064,7 @@ fn write_phi_xml(
             &mut rows,
             writer,
             batch_warnings.as_deref_mut(),
+            None,
         )?;
     }
     Ok(())

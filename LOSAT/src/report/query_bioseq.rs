@@ -745,7 +745,7 @@ fn pairwise_reads_found(program: crate::blastinput::app::Program) -> bool {
     matches!(program, Program::Blastp | Program::Blastn)
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2279-2331
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1987-1990, 4495
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmix.cpp:210-226
 /// Whether `program`'s query-anchored formats (outfmt 1 to 4) write a reported sequence whose
 /// Bioseq the scope finds as a query from that query's Bioseq (line RG item X7-3: NCBI's

@@ -243,10 +243,12 @@ pub(super) fn print_object(
         // which `x_PrintTaxReport` finds the Bioseq of the `Query=` block in the scope (the
         // block's: the first query Bioseq that holds it, `block_query_found`, whose one lookup
         // tells whether the scope found it); a location's is its own Seq-id, whose sequence is
-        // the block's.
+        // the block's. A best id that several query Bioseqs hold finds the first of them (item
+        // L2Q of line RG-F3, rows `l2q_sev_18`, `l2q_lc1_18`): only a query Bioseq without a
+        // best id, or whose best id that lookup does not resolve, is refused.
         if !found {
             return Err(refused(
-                "a query Bioseq whose best id names several query Bioseqs of the request, or \
+                "a query Bioseq whose best id resolves to no query Bioseq of the request, or \
                  that has none",
             ));
         }

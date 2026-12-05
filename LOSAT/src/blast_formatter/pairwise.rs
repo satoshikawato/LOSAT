@@ -52,14 +52,14 @@ use crate::report::pairwise::psiblast_round::{
 };
 use crate::report::pairwise::{
     archive_section_aborts, blastp_section_frees, refuse_other_row_section,
-    scan_mode_definition_bytes, write_blastn_pairwise_prolog,
-    write_blastn_pairwise_report, write_blastp_epilog, write_blastp_pairwise_prolog,
-    write_blastp_pairwise_window, write_blastx_epilog, write_blastx_pairwise_report,
-    write_blastx_prolog, write_tblastn_pairwise_prolog, write_tblastn_pairwise_report,
-    write_tblastx_pairwise_prolog, write_tblastx_pairwise_report, Ancillary, BlastnIntro,
-    BlastnPairwiseQuery, BlastnPairwiseReport, BlastpPairwiseQuery, BlastpPairwiseReport,
-    BlastxPairwiseOptions, PairwiseConfig, PairwiseDatabase, PairwiseEdge, PairwiseHit,
-    PairwiseView, TblastxPairwiseQuery, TblastxPairwiseReport,
+    scan_mode_definition_bytes, write_blastn_pairwise_prolog, write_blastn_pairwise_report,
+    write_blastp_epilog, write_blastp_pairwise_prolog, write_blastp_pairwise_window,
+    write_blastx_epilog, write_blastx_pairwise_report, write_blastx_prolog,
+    write_tblastn_pairwise_prolog, write_tblastn_pairwise_report, write_tblastx_pairwise_prolog,
+    write_tblastx_pairwise_report, Ancillary, BlastnIntro, BlastnPairwiseQuery,
+    BlastnPairwiseReport, BlastpPairwiseQuery, BlastpPairwiseReport, BlastxPairwiseOptions,
+    PairwiseConfig, PairwiseDatabase, PairwiseEdge, PairwiseHit, PairwiseView,
+    TblastxPairwiseQuery, TblastxPairwiseReport,
 };
 use crate::report::query_anchored::aln_vec::{AlnMap, MapBuffers};
 use crate::report::query_anchored::{fill_seqid, pair_plus, Denseg, Mask, ReportSequences, SeqKey};

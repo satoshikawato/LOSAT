@@ -226,6 +226,9 @@ struct Params<'a> {
     db_ver: DbVersion,
     taxids: TaxIdSet,
     user_taxids: bool,
+    /// The run's files, which note a failed write of a file that the run makes by its name
+    /// (`writedb::alias_file::create_alias_file`).
+    files: crate::report::run_files::OpenFiles,
 }
 
 impl Params<'_> {
@@ -367,7 +370,9 @@ fn init<'a>(
                 warnings.push(warning)
             });
         for warning in warnings {
-            // A post that met a closed pipe ends the run there (exit status 0, `ncbi_app::run`).
+            // A post that met a closed pipe (`diag.closed()`) ends the run there with exit status 6
+            // (`run_app_target`); only the flush of makeprofiledb's own `cout` before the post
+            // still ends 0.
             if post_seq_id_warning(&mut stdout, diag, &warning).is_err() {
                 return Err(0);
             }
@@ -397,6 +402,7 @@ fn init<'a>(
         (TaxIdSet::default(), false)
     };
     Ok(Params {
+        files: args.files().clone(),
         stdout,
         log_file,
         in_list,
@@ -784,6 +790,7 @@ fn create_alias_file(
         FilterType::None,
         &path,
         &mut cerr,
+        &params.files,
     );
     match created {
         Ok(line) => post_diag(&mut params.stdout, diag, |diag| diag.post_bytes(&line)),

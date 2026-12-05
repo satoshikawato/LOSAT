@@ -367,7 +367,7 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
             stats: query_stats(&run.query_stats[q_idx], run.numbers),
             message: text.message.as_deref(),
             // Read by XML2 alone.
-            searched: run.searched[q_idx],
+            result: crate::report::blast_xml::ResultSet::of_batch(run.searched[q_idx]),
             masks: &masks,
             joins_held: show.joins_held,
             found: false,

@@ -4,7 +4,9 @@
 //! replaced by `<RUN>`) and exit status (`ncbi/<row>.{out,err,rc}`) and, for each file the run made,
 //! changed or removed (in `in/` too), its size and FNV-1a digest (`ncbi/<row>.files`; the date of an
 //! alias file and of a binary seqid list replaced by `<DATE>`, its size `*`), frozen from the oracle
-//! of row RG-D2a (2026-11-24; README.md of the directory). NCBI is not run here.
+//! of row RG-D2a (2026-11-24; README.md of the directory). NCBI is not run here. A row whose
+//! output file cannot be made, which NCBI ends with exit status 0, ends with LOSAT's text of a
+//! failed write and exit status 6 (`failed_write_end`).
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -212,6 +214,33 @@ fn expected(name: &str) -> Run {
     )
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:252-255 (cited at
+// `cli::NativeError::write_failure`)
+/// NCBI's run `ncbi` of a row whose output file (`-out`'s alias file, `-seqid_file_out`,
+/// `-gi_file_out`) is named in a directory that the run's directory `dir` does not have, in the end
+/// that LOSAT gives it: NCBI's blastdb_aliastool makes no file and ends with exit status 0 (rows
+/// V10, C14), LOSAT writes the same bytes and texts and ends with "BLAST failed to write output",
+/// exit status 6 (line RG's RGCUT-1, Owner 2026-12-04 Q-RGCUT=A: a failed run ends with an exit
+/// status other than 0; `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 10, version 1.50). A row
+/// that NCBI ends otherwise is NCBI's.
+fn failed_write_end(dir: &Path, words: &[String], ncbi: Run) -> Run {
+    let unmade = words.windows(2).any(|pair| {
+        matches!(
+            pair[0].as_str(),
+            "-out" | "-seqid_file_out" | "-gi_file_out"
+        ) && Path::new(&pair[1])
+            .parent()
+            .is_some_and(|parent| !parent.as_os_str().is_empty() && !dir.join(parent).is_dir())
+    });
+    match ncbi {
+        (out, mut err, 0, files) if unmade => {
+            err.extend_from_slice(b"BLAST failed to write output\n");
+            (out, err, 6, files)
+        }
+        ncbi => ncbi,
+    }
+}
+
 fn scratch(name: &str) -> PathBuf {
     Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("blastdb_aliastool-{name}-{}", std::process::id()))
@@ -228,7 +257,7 @@ fn blastdb_aliastool_gives_ncbis_bytes() {
     for (name, words) in cases() {
         let dir = scratch(&name);
         let got = run(&dir, &words);
-        let want = expected(&name);
+        let want = failed_write_end(&dir, &words, expected(&name));
         if got != want {
             eprintln!(
                 "--- {name}: LOSAT status {}, NCBI {}\nLOSAT stdout: {:?}\nNCBI stdout:  {:?}\n\

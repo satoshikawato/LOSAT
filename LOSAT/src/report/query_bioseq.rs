@@ -1238,10 +1238,20 @@ pub(crate) fn compare_found_length(
 /// cannot read it: a caller that compares one sequence HSP by HSP reads them once.
 pub(crate) fn found_letters(db: &crate::seqdb::SeqDb, ordinal: u32) -> Option<Vec<u8>> {
     match db.seqtype() {
-        crate::seqdb::SeqType::Protein => db
-            .x_read_sequence_pooled(ordinal)
-            .ok()
-            .map(|block| crate::sequence::stdaa_letters::protein_fasta_letters(block.protein(0))),
+        // In a buffer of exactly the sequence's bytes (`SeqDb::x_read_protein_exact`: BLASTP's
+        // reports keep the pool's idle buffers for the subjects they show), the letters written
+        // over the residues in place.
+        crate::seqdb::SeqType::Protein => {
+            db.x_read_protein_exact(ordinal, 0, 0)
+                .ok()
+                .map(|(mut letters, residues)| {
+                    crate::sequence::stdaa_letters::x_protein_fasta_letters_between(
+                        &mut letters,
+                        residues,
+                    );
+                    letters
+                })
+        }
         crate::seqdb::SeqType::Nucleotide => db.loader_iupac(ordinal).ok(),
     }
 }

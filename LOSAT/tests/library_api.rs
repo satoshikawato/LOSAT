@@ -3276,10 +3276,13 @@ fn read_inputs_without_a_first_defline_end_with_the_command_line_message() {
         );
         let error =
             read_inputs(&search, bad_query.as_bytes(), clean_subject.as_bytes()).unwrap_err();
+        // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
         assert_eq!(
             message(error),
-            "LOSAT query error: CFastaReader: Input doesn't start with a defline or comment \
-             around line 3",
+            losat::wording::losat_text(
+                "LOSAT query error: CFastaReader: Input doesn't start with a defline or comment \
+                 around line 3"
+            ),
             "{program:?}"
         );
     }

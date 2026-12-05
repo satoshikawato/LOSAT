@@ -1314,13 +1314,18 @@ fn gap_mod_warnings(
 }
 
 /// `PostWarning` without a listener (`FastaReader::post_warning`): the message on a line of its own,
-/// unless the reader ignores the problem.
+/// unless the reader ignores the problem. NCBI's texts that name NCBI's C++ Toolkit are posted in
+/// LOSAT's words (`crate::wording::internal_names_bytes`, `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES`
+/// exception 12), so every place that writes the post (standard error, the archive's messages,
+/// the library's and LOSAT Web's diagnostics) writes LOSAT's words; the gap modifier's value or
+/// name that a warning quotes from the input stays as it is (the table's kept pieces).
 fn post_line_warning(problem: Problem, message: &[u8], warn: Warn<'_>) -> Result<(), ReadError> {
     if IGNORED_PROBLEMS.contains(&problem) {
         return Ok(());
     }
+    let message = crate::wording::internal_names_bytes(message);
     let mut line = Vec::with_capacity(message.len() + 1);
-    line.extend_from_slice(message);
+    line.extend_from_slice(&message);
     line.push(b'\n');
     warn(&line).map_err(ReadError::Write)
 }

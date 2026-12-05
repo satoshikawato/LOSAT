@@ -120,12 +120,13 @@ fn a_metadata_file_that_cannot_be_opened_reports_a_write_fault() {
         let metadata = metadata(volumes, 3);
         let at = at.unwrap_or(metadata.to_json().len() - 1);
         let (_, err, escaped) = written(&db_path(&tmp), &metadata);
+        // NCBI's text in LOSAT's words (`crate::wording::losat_text`).
         assert_eq!(
             err,
-            format!(
+            crate::wording::losat_text(&format!(
                 "Error: (802.5) [makeblastdb] CObjectOStream: error at byte {at}: stack is \
                      empty: write fault\n"
-            )
+            ))
         );
         assert_eq!(escaped, None);
     }
@@ -145,10 +146,13 @@ fn the_buffer_is_written_where_a_call_does_not_fit() {
     let tmp = TempDir::unique("metadata-straddle");
     std::fs::create_dir(format!("{}.pjs", db_path(&tmp))).unwrap();
     let (_, err, _) = written(&db_path(&tmp), &metadata);
+    // NCBI's text in LOSAT's words (`crate::wording::losat_text`).
     assert_eq!(
         err,
-        "Error: (802.5) [makeblastdb] CObjectOStream: error at byte 4093: stack is empty: \
+        crate::wording::losat_text(
+            "Error: (802.5) [makeblastdb] CObjectOStream: error at byte 4093: stack is empty: \
              write fault\n"
+        )
     );
 }
 
@@ -181,10 +185,13 @@ fn a_metadata_file_on_a_full_device_cannot_be_written() {
     );
     assert_eq!(escaped, Some("COStreamBuffer::Flush: failed"));
     let (_, err, escaped) = written(&db_path(&tmp), &metadata(130, 3));
+    // NCBI's text in LOSAT's words (`crate::wording::losat_text`).
     assert_eq!(
         err,
-        "Error: (802.5) [makeblastdb] CObjectOStream: error at byte 8192: stack is empty: \
+        crate::wording::losat_text(
+            "Error: (802.5) [makeblastdb] CObjectOStream: error at byte 8192: stack is empty: \
              write fault\n"
+        )
     );
     assert_eq!(escaped, None);
 }

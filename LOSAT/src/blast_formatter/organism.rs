@@ -241,13 +241,14 @@ pub(super) fn print_object(
         }
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:2076-2112
         // The query's id in the results is the best of its Bioseq's (`FindBestChoice`), by
-        // which `x_PrintTaxReport` finds the Bioseq of the `Query=` block in the scope; a
-        // location's is its own Seq-id, whose sequence is the block's.
+        // which `x_PrintTaxReport` finds the Bioseq of the `Query=` block in the scope (the
+        // block's: the first query Bioseq that holds it, `block_query`); a location's is its own
+        // Seq-id, whose sequence is the block's.
         let best = queries[q].bioseq().and_then(|bioseq| bioseq.best_id());
-        if !located && best.is_none_or(|id| !scope.query_matches_bioseq(id, q)) {
+        if !located && best.and_then(|id| scope.query_bioseq_of(id)).is_none() {
             return Err(refused(
-                "a query Bioseq whose best id names another query Bioseq of the request too, \
-                 or that has none",
+                "a query Bioseq whose best id names several query Bioseqs of the request, or \
+                 that has none",
             ));
         }
         let mut hsps: Vec<TaxHsp> = Vec::new();

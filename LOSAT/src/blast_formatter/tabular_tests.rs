@@ -542,8 +542,10 @@ fn current_object_loads_count_toward_map_handles_before_next_object() {
 /// Probe 2 of line DBID item U1d (2026-12-01, NCBI BLAST+ 2.17.0 blast_formatter of the outfmt 11
 /// archives of rpsblast, rpstblastn and deltablast, `-outfmt 0` and `6`, rc 0): a query record
 /// repeated exactly is a second query Bioseq equal to the first, for whose ids the scope finds
-/// the first (its names and letters are the repeat's own); a Bioseq of the same id with other
-/// letters stays several.
+/// the first (its names and letters are the repeat's own). Of a Bioseq of the same id with other
+/// letters the scope finds the first added too (item L2Q of line RG-F3, 2026-12-05: edge archive
+/// `l2q_sevn`, NCBI BLAST+ 2.17.0 rc 0 at `-outfmt` 0, 1, 5, 6, 15, 17 and 18, query 1 for every
+/// row and block: `x_FindBestTSE` keeps the static TSE of the lowest blob order).
 #[test]
 fn the_scope_finds_the_first_of_two_equal_query_bioseqs() {
     use crate::report::serial::asn_input::Names;
@@ -583,11 +585,11 @@ fn the_scope_finds_the_first_of_two_equal_query_bioseqs() {
     // The repeats of the first (2 and 4) find it, as it finds itself.
     assert_eq!(scope.queries_holding(id(0)), Some(Finds::One(0)));
     assert_eq!(
-        [0, 2, 4].map(|q| scope.query_found(q)),
-        [0, 0, 0],
+        [0, 2, 4].map(|q| scope.query_bioseq_of(id(q))),
+        [Some(0); 3],
         "the repeats find the first"
     );
-    // The fourth has the second's id with other letters: several, each its own.
-    assert_eq!(scope.queries_holding(id(1)), Some(Finds::Several));
-    assert_eq!([1, 3].map(|q| scope.query_found(q)), [1, 3]);
+    // The fourth has the second's id with other letters: the first added of the two.
+    assert_eq!(scope.queries_holding(id(1)), Some(Finds::One(1)));
+    assert_eq!([1, 3].map(|q| scope.query_bioseq_of(id(q))), [Some(1); 2]);
 }

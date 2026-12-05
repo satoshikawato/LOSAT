@@ -860,7 +860,9 @@ impl Document {
         // that the report shows for it (`QueryEntry::first_matching`): the result set's own
         // Seq-id is not looked up where another query is shown. Each Seq-align's query is the
         // one it gives for the Seq-align's query id (`ScopeBioseqs::row_query`), as in the
-        // pairwise and tabular formats; a query Bioseq's Seq-aligns are its own (`rows`).
+        // pairwise and tabular formats, for a query Bioseq's result too: a Seq-align id that an
+        // earlier query Bioseq holds as well reads that one's letters (archive `l5_l2_na` of
+        // line RG-F3 item L2Q).
         let ungapped = !self.head.formatter.gapped;
         let scope_inputs = ScopeInputs {
             format: STRUCTURED_FORMATS,
@@ -884,12 +886,8 @@ impl Document {
                 if align.variant() == "disc" {
                     return Err(refused("a discontinuous (disc) Seq-align"));
                 }
-                let row = if located {
-                    let query_id = align.seq_id(0).map_err(stop_error)?;
-                    scope.row_query(query_id, &mut lookups, &scope_inputs, &mut subjects)?
-                } else {
-                    q
-                };
+                let query_id = align.seq_id(0).map_err(stop_error)?;
+                let row = scope.row_query(query_id, &mut lookups, &scope_inputs, &mut subjects)?;
                 let sid = align.seq_id(1).map_err(stop_error)?;
                 let same = prev_id.is_some_and(|prev| compare(sid, prev) == Sic::Yes);
                 if same {
@@ -1017,11 +1015,12 @@ impl Document {
         let mut stale = Vec::with_capacity(queries.len());
         let locs: Vec<_> = request_queries.seq_locs().collect();
         for (q, query) in queries.iter().enumerate() {
-            // The report shows the first query given as a location whose Seq-id matches that of
-            // `q` (`QueryEntry::first_matching`; `q` itself for a query Bioseq): its identity,
-            // length and masks, of the sequence of the block of `q` (the shown query's location
-            // looked up at `q`'s turn, `block_query`; a query without a result set the block of
-            // its shown query, else its own).
+            // The report shows the first query whose Seq-id matches the result's
+            // (`QueryEntry::first_matching`; a query Bioseq's first id matches a later one's best
+            // id, as gb `AB000011` and `AB000011.1`): its identity, length and masks, of the
+            // sequence of the block of `q` (the shown query's location looked up at `q`'s turn,
+            // `block_query`; a query without a result set the block of its shown query, else its
+            // own; a query Bioseq the shown one).
             let shown = QueryEntry::first_matching(&queries, q);
             let block = blocks
                 .get(q)
@@ -1030,13 +1029,13 @@ impl Document {
             let (id, title, fasta_id, seq_id) = located_identity(block, query_protein)?;
             let len = match locs.get(shown) {
                 Some(&loc) => location_length(loc, block),
-                None => query.length as i32,
+                None => block.length as i32,
             };
             // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2376-2377
             // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:2107-2110
             // The results' query id, which NCBI's held XML2/JSON report compares: a location's
-            // Seq-id, a query Bioseq's best id.
-            let result_id = query.location().cloned().or_else(|| seq_id.clone());
+            // Seq-id, a query Bioseq's best id (`q`'s own, not the shown query's).
+            let result_id = query.result_id().cloned().or_else(|| seq_id.clone());
             stale.push(StaleQuery {
                 id,
                 title,

@@ -780,7 +780,7 @@ impl<'r> QueryEntry<'r> {
 
     /// The Seq-id of the query's result (`CSearchResults::GetSeqId`): a location's Seq-id, a
     /// query Bioseq's best id; `None` for a query that an earlier object's location resolved.
-    fn result_id(&self) -> Option<&ParsedSeqId> {
+    pub(super) fn result_id(&self) -> Option<&ParsedSeqId> {
         match (&self.location, self.sequence) {
             (Some(id), _) => Some(id),
             (None, QuerySequence::Bioseq(bioseq)) if self.request_bioseq => bioseq.best_id(),
@@ -900,9 +900,6 @@ pub(super) struct ScopeBioseqs<'b, 'r> {
     /// Bioseq of a query location), each at the index of the first query of its sequence; a query
     /// Bioseq equal to an earlier one adds none (`add_query_bioseq`).
     pub(super) query_ids: ScopeIndex,
-    /// The query Bioseq that the scope finds for the ids of each query (`add_query_bioseq`), by
-    /// query index: the query itself unless its Bioseq repeats an earlier one.
-    query_found: Vec<usize>,
     /// The ids by which a row's query id finds a non-Bioseq query (the database Bioseq's of a
     /// query location that the database holds, and the Seq-id of a location that no place holds,
     /// `QueryEntry::unresolved`), at the index of the first query of its sequence. Query Bioseqs
@@ -920,37 +917,25 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:150-166, 211-219
     /// Adds the query Bioseq `bioseq` of the query `at` of `queries` to `query_ids`
     /// (`scope_index`), as NCBI's blast_formatter adds the request's query Bioseqs to its scope one
-    /// by one (`AddBioseq`), and sets `found[at]` to the query Bioseq that the scope finds for its
-    /// ids: a Bioseq equal to the one that the scope finds for its first id (a query record repeated
-    /// exactly, which the search reads as the earlier record, line DBID item U1d:
-    /// `query_batch::QueryScope::add`) adds no ids, so the scope finds the earlier Bioseq for both,
-    /// whose names and letters are its own; any other two Bioseqs of one id stay several.
+    /// by one (`AddBioseq`): a Bioseq equal to the one that the scope finds for its first id (a
+    /// query record repeated exactly, which the search reads as the earlier record, line DBID
+    /// item U1d: `query_batch::QueryScope::add`) adds no ids, so the scope finds the earlier Bioseq
+    /// for both, whose names and letters are its own; of any other two Bioseqs of one id the scope
+    /// finds the first added (`queries_holding`).
     fn add_query_bioseq(
         query_ids: &mut ScopeIndex,
-        found: &mut [usize],
         queries: &[QueryEntry<'r>],
         at: usize,
         bioseq: Bioseq<'r>,
     ) {
-        let repeated = bioseq
-            .ids()
-            .next()
-            .and_then(|id| match query_ids.finds(id) {
-                Some(Finds::One(earlier))
-                    if queries[earlier]
-                        .bioseq()
-                        .is_some_and(|added| added.value().value == bioseq.value().value) =>
-                {
-                    Some(earlier)
-                }
-                _ => None,
-            });
-        match repeated {
-            Some(earlier) => found[at] = earlier,
-            None => {
-                for id in bioseq.ids() {
-                    query_ids.add(at, id);
-                }
+        let repeated = bioseq.ids().next().is_some_and(|id| {
+            matches!(query_ids.finds(id), Some(Finds::One(earlier)) if queries[earlier]
+                .bioseq()
+                .is_some_and(|added| added.value().value == bioseq.value().value))
+        });
+        if !repeated {
+            for id in bioseq.ids() {
+                query_ids.add(at, id);
             }
         }
     }
@@ -965,7 +950,6 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         subjects: &'b [Bioseq<'r>],
     ) -> ScopeBioseqs<'b, 'r> {
         let mut query_ids = ScopeIndex::default();
-        let mut query_found: Vec<usize> = (0..queries.len()).collect();
         let mut row_ids = ScopeIndex::default();
         let mut query_of = FxHashMap::default();
         for (at, query) in queries.iter().enumerate() {
@@ -977,9 +961,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
                 query_of.insert(sequence, at);
             }
             match query.bioseq() {
-                Some(bioseq) => {
-                    Self::add_query_bioseq(&mut query_ids, &mut query_found, queries, at, bioseq)
-                }
+                Some(bioseq) => Self::add_query_bioseq(&mut query_ids, queries, at, bioseq),
                 None => {
                     for id in &query.located_ids {
                         row_ids.add(at, id);
@@ -990,7 +972,6 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         ScopeBioseqs {
             queries,
             query_ids,
-            query_found,
             row_ids,
             query_of,
             subjects,
@@ -1017,18 +998,14 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         self.queries_holding(subject.display_other_id()?)
     }
 
-    /// The query Bioseq that NCBI's scope finds for the ids of the query Bioseq `q`: the earlier
-    /// one equal to it where it repeats one (`add_query_bioseq`), else its own.
-    #[cfg(test)]
-    pub(super) fn query_found(&self, q: usize) -> usize {
-        self.query_found.get(q).copied().unwrap_or(q)
-    }
-
-    /// Whether NCBI's scope resolves `id` to the unique query Bioseq found for query `q`
-    /// (itself, or the earlier equal query Bioseq that `add_query_bioseq` collapsed it onto).
-    pub(super) fn query_matches_bioseq(&self, id: &ParsedSeqId, q: usize) -> bool {
-        let target = self.query_found.get(q).copied().unwrap_or(q);
-        self.queries_holding(id) == Some(Finds::One(target))
+    /// The one query Bioseq of the request that NCBI's scope finds for `id` (`queries_holding`):
+    /// the first added of those that hold it, an earlier one equal to it where it repeats one
+    /// (`add_query_bioseq`); `None` where none or several (`ScopeIndex::finds_first_added`) do.
+    pub(super) fn query_bioseq_of(&self, id: &ParsedSeqId) -> Option<usize> {
+        match self.queries_holding(id)? {
+            Finds::One(at) => Some(at),
+            Finds::Several => None,
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2972-3006
@@ -1679,8 +1656,9 @@ impl<'r> QueryLookups<'r> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:765-768
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:832-882
     /// The load of the block of query `q` (`x_PrintTabularReport`'s handle of its Seq-id), after
-    /// the loads before it (the prefetch's, the blocks' and rows' before): a query Bioseq is its
-    /// own; a query location's Seq-id finds its sequence as a row's query id does
+    /// the loads before it (the prefetch's, the blocks' and rows' before): a query Bioseq is the
+    /// first query Bioseq that holds its best id (its own, or an earlier one of that id); a query
+    /// location's Seq-id finds its sequence as a row's query id does
     /// (`ScopeBioseqs::row_query`: the sequence found for the id before, one loaded before, the
     /// latest version for an id without one, else the database's loader), which can be another
     /// than the location's own (`located_queries`, the loader's answer for the Seq-id alone).
@@ -1695,7 +1673,13 @@ impl<'r> QueryLookups<'r> {
         subjects: &mut Subjects<'db>,
     ) -> Result<usize> {
         let at = match &scope.queries[q].location {
-            None => q,
+            // A query Bioseq's result id (its best id) finds the first query Bioseq that holds
+            // it (`ScopeBioseqs::queries_holding`): an earlier one of the same id, as NCBI's
+            // pairwise report's block shows it (edge archive `l2q_sev` of line RG-F3 item L2Q).
+            None => scope.queries[q]
+                .result_id()
+                .and_then(|id| scope.query_bioseq_of(id))
+                .unwrap_or(q),
             Some(id) => {
                 let before = self.loaded.len();
                 let at = scope.row_query(id, self, inputs, subjects)?;

@@ -134,6 +134,33 @@ fn generated_ids_are_found_in_any_case_and_spelled_as_their_records() {
     assert!(both.spells(&reported("lcl|Query_1", None)));
 }
 
+// Item L2Q of line RG-F3 (2026-12-05; NCBI BLAST+ 2.17.0 blast_formatter of edge archives
+// `l2q_sev` and `l2q_sevn`, rc 0, query 1 for every row and block): of the query Bioseqs added one
+// by one that hold an id themselves, the scope finds the first added (`x_FindBestTSE` keeps the
+// static TSE of the lowest blob order); a weak match of several stays several.
+#[test]
+fn finds_first_added_takes_the_first_bioseq_of_an_own_id() {
+    let mut index = ScopeIndex::default();
+    index.add(0, &id("gb|AB000011.1|"));
+    index.add(1, &id("gb|AB000011.1|"));
+    index.add(2, &id("gb|AB000011.2|"));
+    assert_eq!(index.finds(&id("gb|AB000011.1|")), Some(Finds::Several));
+    assert_eq!(
+        index.finds_first_added(&id("gb|AB000011.1|")),
+        Some(Finds::One(0))
+    );
+    assert_eq!(
+        index.finds_first_added(&id("gb|AB000011.2|")),
+        Some(Finds::One(2))
+    );
+    // Without a version: no own key holds it, and its weak keys find every version.
+    assert_eq!(
+        index.finds_first_added(&id("gb|AB000011|")),
+        Some(Finds::Several)
+    );
+    assert_eq!(index.finds_first_added(&id("gb|AB000012.1|")), None);
+}
+
 #[test]
 fn finds_keys_tells_a_weak_find() {
     let mut index = ScopeIndex::default();

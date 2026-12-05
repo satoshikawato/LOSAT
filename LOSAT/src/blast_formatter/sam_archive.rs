@@ -151,7 +151,7 @@ pub(super) fn print_object(
         // `CBlast_SAM_Formatter::Print` converts every Seq-align where the first one is a
         // Dense-diag Seq-align.
         let dendiag = all[0].variant() == "dendiag";
-        let mut query_id: Option<&ParsedSeqId> = None;
+        let mut query_id: Option<(&ParsedSeqId, usize)> = None;
         for align in &all {
             match align.variant() {
                 "dendiag" if dendiag => {}
@@ -171,25 +171,23 @@ pub(super) fn print_object(
             let id = align.seq_id(0).map_err(|stop| read_stop(stop.into()))?;
             match query_id {
                 None => {
-                    let matches = if located {
-                        // The Seq-aligns' query is the block's (the split of the results).
-                        let row =
-                            scope.row_query(id, &mut lookups, &scope_inputs, &mut subjects)?;
-                        lookups
-                            .entry(&queries, row)
-                            .is_sequence_of(lookups.entry(&queries, block))
-                    } else {
-                        scope.query_matches_bioseq(id, q)
-                    };
-                    if !matches {
+                    // The sequence that NCBI's scope gives for the Seq-aligns' query id: a
+                    // location's block's (the split of the results); for a query Bioseq's result
+                    // also an earlier query Bioseq that holds the id (archive `l5_l2_na` of line
+                    // RG-F3 item L2Q: `@SQ` and the records are that one's).
+                    let row = scope.row_query(id, &mut lookups, &scope_inputs, &mut subjects)?;
+                    let block_sequence = lookups
+                        .entry(&queries, row)
+                        .is_sequence_of(lookups.entry(&queries, block));
+                    if located && !block_sequence {
                         return Err(refused(
                             "a query id that names another query Bioseq of the request, or \
                              none, or several",
                         ));
                     }
-                    query_id = Some(id);
+                    query_id = Some((id, if block_sequence { block } else { row }));
                 }
-                Some(first) if first != id => {
+                Some((first, _)) if first != id => {
                     return Err(refused(
                         "Seq-aligns of one query under different query ids, which NCBI \
                          BLAST+'s SAM formatter lists once in @SQ",
@@ -209,16 +207,16 @@ pub(super) fn print_object(
                 sort_evalue: align.sam_aln_scores().ok().map(|scores| scores.evalue),
             });
         }
-        let query_id = query_id.expect("a result set with alignments");
+        let (query_id, row) = query_id.expect("a result set with alignments");
         // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:132-142, 181-185, 208-226
         // NCBI reference (598d8ae6): c++/src/objtools/format/cigar_formatter.cpp:166-168
         // The reference is named by `CScope::GetAccVer` of the Seq-aligns' query id: an accession
-        // with a version is itself, the block's sequence; another id names the sequence whose
+        // with a version is itself, the row's sequence (`row`); another id names the sequence whose
         // accession the scope gives for it (`ScopeBioseqs::accver_query`). That accession's
         // handle is the query row's one sequence: `@SQ` gives its whole length
         // (`GetBioseqLength`, also of a location), the records its letters and hard clips.
         let named = if is_acc_ver(query_id) {
-            block
+            row
         } else {
             scope.accver_query(query_id, &mut lookups, &scope_inputs, &mut subjects)?
         };

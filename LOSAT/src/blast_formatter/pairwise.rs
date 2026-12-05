@@ -41,7 +41,7 @@ use crate::blastinput::app::ReportFormat;
 use crate::common::{GapEditOp, Hit};
 use crate::config::ScoringMatrix;
 use crate::report::archive::read::options::EProgram;
-use crate::report::archive::read::request::{Queries, Request};
+use crate::report::archive::read::request::Request;
 use crate::report::archive::read::results::{MaskRange, Results};
 use crate::report::archive::read::Stop;
 use crate::report::db_subject::{rank_joins_in_hit, HitLoad, HitLoads, ParsedSubject};
@@ -452,7 +452,6 @@ pub(super) fn print_object(
     let translated = Translated::of(options.program);
     // Queries given as locations: the sequences that NCBI's scope gives for them (the database's
     // or the `-subject` Bioseqs').
-    let located = matches!(request.queries, Queries::SeqLocList(_));
     if set_titles(&request.queries) {
         return Err(refused("a title on the Bioseq-set of the queries"));
     }
@@ -616,30 +615,20 @@ pub(super) fn print_object(
                     break 'queries;
                 }
             };
-            let row = if located {
-                let row = scope.row_query(query_id, &mut lookups, &scope_inputs, &mut subjects)?;
-                // A row's query id Matches its block's location id (the split of the results):
-                // an id that NCBI asks no server for (local, or of the database SRA) only as
-                // itself, which finds the block's own query; another id that no place holds goes
-                // to NCBI's servers, which `row_query` refuses. So a row's
-                // query is a sequence that the scope gives.
-                if !lookups.entry(&queries, row).found() {
-                    return Err(anyhow::anyhow!(
-                        "LOSAT internal error in blast_formatter: a Seq-align's query id names \
-                         a location that no place holds, another than its block's"
-                    ));
-                }
-                row
-            } else if !scope.query_matches_bioseq(query_id, q) {
-                // Neither the query's Bioseq nor the earlier one equal to it that the scope finds
-                // for both.
-                return Err(refused(
-                    "a query id that names another query Bioseq of the request, or none, or \
-                     several",
+            // The sequence that NCBI's scope gives for the row's query id, for a query Bioseq's
+            // result too (a Seq-align id that an earlier query Bioseq holds as well reads that
+            // one's letters: archive `l5_l2_na` of line RG-F3 item L2Q). A located row's query id
+            // Matches its block's location id (the split of the results): an id that NCBI asks no
+            // server for (local, or of the database SRA) only as itself, which finds the block's
+            // own query; another id that no place holds goes to NCBI's servers, which
+            // `row_query` refuses. So a row's query is a sequence that the scope gives.
+            let row = scope.row_query(query_id, &mut lookups, &scope_inputs, &mut subjects)?;
+            if !lookups.entry(&queries, row).found() {
+                return Err(anyhow::anyhow!(
+                    "LOSAT internal error in blast_formatter: a Seq-align's query id names a \
+                     location that no place holds, another than its block's"
                 ));
-            } else {
-                q
-            };
+            }
             let id = match align.seq_id(1) {
                 Ok(id) => id,
                 Err(stop) => {

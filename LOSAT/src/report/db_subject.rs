@@ -9771,8 +9771,9 @@ impl HitLoads {
     /// registrant, else the `Hit`'s own lookup ([`ScopeWalk::peek_with`]): another sequence
     /// (`HitLoad::Shown`, refused; its holder is the written one, after the loads `loaded`, as
     /// `HitLoads::make_held` notes a load's), or the exception of a lookup that throws (no holder
-    /// written, as `make_held`'s), after which the report's later `Hit`s load nothing; the arrival's walk refuses a `Hit` for which it
-    /// gives another sequence and fails the report at the first that throws there.
+    /// written, as `make_held`'s), after which the report's later `Hit`s load nothing; the
+    /// arrival's walk refuses a `Hit` for which it gives another sequence and fails the report at
+    /// the first that throws there.
     fn hand_held_on<'p>(
         &mut self,
         pending: &mut Vec<(HeldKey, Vec<usize>)>,

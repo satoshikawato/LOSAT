@@ -1887,26 +1887,48 @@ fn hard_mask_refusals_are_the_merges_that_ncbi_decides_past_its_list() {
 // which no hit of the context before it (offset 1001) shares.
 #[test]
 fn a_hit_that_starts_left_of_its_context_keeps_ncbis_signed_start() {
-    let ctx = QueryContext {
-        query_idx: 1,
-        frame: 1,
-        query_offset: 1302,
-        len: 300,
-        masks: Vec::new(),
-    };
+    // The batch's contexts (`UngappedHit::context_idx` indexes them): 0 and 1 of query 0, 2 of
+    // query 1.
+    let contexts = [
+        QueryContext {
+            query_idx: 0,
+            frame: 1,
+            query_offset: 0,
+            len: 1000,
+            masks: Vec::new(),
+        },
+        QueryContext {
+            query_idx: 0,
+            frame: -1,
+            query_offset: 1001,
+            len: 300,
+            masks: Vec::new(),
+        },
+        QueryContext {
+            query_idx: 1,
+            frame: 1,
+            query_offset: 1302,
+            len: 300,
+            masks: Vec::new(),
+        },
+    ];
+    let ctx = &contexts[2];
     let ungapped = UngappedData {
         q_start: 220,
         s_start: 0,
         length: 1382,
         score: i32::MAX - 40,
     };
-    let hit = UngappedHit::saved(2, &ctx, 1302 + 250, 1332, &ungapped);
-    assert_eq!((hit.qs, hit.qe, hit.length()), (-1082, 300, 1382));
+    let hit = UngappedHit::saved(2, ctx, 1302 + 250, 1332, &ungapped);
+    assert_eq!(
+        (hit.qs(&contexts), hit.qe(&contexts), hit.length()),
+        (-1082, 300, 1382)
+    );
     assert_eq!((hit.seed_q_off, hit.seed_s_off), (250, 1332));
-    assert_eq!(hit.greedy_seed(), (-391, 691));
+    assert_eq!(hit.greedy_seed(&contexts), (-391, 691));
     let in_context = UngappedHit::saved(
         2,
-        &ctx,
+        ctx,
         1302 + 250,
         1332,
         &UngappedData {
@@ -1916,18 +1938,14 @@ fn a_hit_that_starts_left_of_its_context_keeps_ncbis_signed_start() {
             score: 90,
         },
     );
-    assert_eq!((in_context.qs, in_context.qe), (200, 300));
-    assert_eq!(in_context.greedy_seed(), (250, 1282));
-    let ctx1 = QueryContext {
-        query_idx: 0,
-        frame: -1,
-        query_offset: 1001,
-        len: 300,
-        masks: Vec::new(),
-    };
+    assert_eq!(
+        (in_context.qs(&contexts), in_context.qe(&contexts)),
+        (200, 300)
+    );
+    assert_eq!(in_context.greedy_seed(&contexts), (250, 1282));
     let before = UngappedHit::saved(
         1,
-        &ctx1,
+        &contexts[1],
         1001 + 10,
         1332,
         &UngappedData {
@@ -2337,4 +2355,318 @@ fn gap_align_setup_error_orders_count_subject_and_greedy_checks() {
     .expect("matrix-only greedy refused");
     assert!(greedy.downcast_ref::<crate::cli::NativeError>().is_none());
     assert!(greedy.to_string().contains("reward 0 and penalty 0"));
+}
+
+// No NCBI counterpart (EXPERIMENT LOSAT_X_BNSORTINPLACE): the batch's contexts of the sort tests,
+// two strands of each of `queries` queries, the first at offset 0 and each context 300 letters
+// after a sentinel (so the second context of the first query starts at 1001 and the third at
+// 1302 when `first_len` is 1000).
+fn x_sort_test_contexts(queries: u32, first_len: usize) -> Vec<QueryContext> {
+    let mut contexts = Vec::new();
+    let mut offset = 0usize;
+    for query_idx in 0..queries {
+        for frame in [1, -1] {
+            let len = if offset == 0 { first_len } else { 300 };
+            contexts.push(QueryContext {
+                query_idx,
+                frame,
+                query_offset: offset as i32,
+                len,
+                masks: Vec::new(),
+            });
+            offset += len + 1;
+        }
+    }
+    contexts
+}
+
+// No NCBI counterpart (EXPERIMENT LOSAT_X_BNSORTINPLACE): `n` initial hits saved as the seed
+// stages save them (`UngappedHit::saved`), each value of the comparator drawn from two to four
+// (a score below 0 and one near `INT4_MAX`, a start in the concatenated query below 0 and starts
+// left of the hit's context), the context drawn apart from them (so hits of other contexts have
+// the same values), and the subject offset of the word hit the hit's index (its identity in the
+// comparisons); with `balanced` the contexts are taken in turn (each query holds as many hits).
+// Each hit's `ordinal` is left stale (the reverse of its place).
+fn x_sort_test_hits(
+    n: usize,
+    contexts: &[QueryContext],
+    seed: u64,
+    balanced: bool,
+) -> Vec<UngappedHit> {
+    let mut state = seed | 1;
+    let mut next = move |m: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state % m as u64) as usize
+    };
+    let scores = [-7, 90, i32::MAX - 40];
+    let s_starts = [0usize, 1232, 4_999_999];
+    let lengths = [1usize, 100, 1382];
+    let q_starts = [(-5i64) as usize, 220, 1302 + 200, 1001 + 10];
+    let mut hits: Vec<UngappedHit> = (0..n)
+        .map(|index| {
+            let context_idx = if balanced {
+                index % contexts.len()
+            } else {
+                next(contexts.len())
+            };
+            let ctx = &contexts[context_idx];
+            UngappedHit::saved(
+                context_idx as u32,
+                ctx,
+                ctx.query_offset as usize + next(ctx.len),
+                index,
+                &UngappedData {
+                    q_start: q_starts[next(q_starts.len())],
+                    s_start: s_starts[next(s_starts.len())],
+                    length: lengths[next(lengths.len())],
+                    score: scores[next(scores.len())],
+                },
+            )
+        })
+        .collect();
+    for (place, hit) in hits.iter_mut().enumerate() {
+        hit.ordinal = (n - place) as u32;
+    }
+    hits
+}
+
+// No NCBI counterpart: every field of the hits but the ordinal, in their order.
+fn x_sort_test_fields(hits: &[UngappedHit]) -> Vec<(u64, u64, u32, u32, u32)> {
+    hits.iter()
+        .map(|hit| {
+            (
+                hit.k1,
+                hit.k2,
+                hit.context_idx,
+                hit.seed_q_off,
+                hit.seed_s_off,
+            )
+        })
+        .collect()
+}
+
+// No NCBI counterpart (EXPERIMENT LOSAT_X_BNSORTINPLACE): the pool of the sort tests, apart from
+// `X_SORT`, which other tests of the process use.
+fn x_sort_test_idle_bytes() -> usize {
+    1 << 30
+}
+static X_SORT_TEST_POOL: crate::utils::x_mapped::XPool<UngappedHit> =
+    crate::utils::x_mapped::XPool::new(x_sort_test_idle_bytes);
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:306-310 (the sort by score,
+// glibc 2.39's stable qsort with `score_compare_match`, blast_extend.c:271-304)
+// EXPERIMENT (LOSAT_X_BNSORTINPLACE): the hits numbered and sorted in place on `(k1, k2,
+// ordinal)` come in the order of the stable sort with the comparator (`=0`'s, with `sort_by`'s
+// scratch and with a mapped one), for no hits, one, 100 with the same values, 200 and 40,000
+// (above the 1 MiB from which the stable sort's scratch is mapped) with two to four values per
+// key; and so does a chunk's sort (`x_sort_chunk_hits`, the switch's side). The hits' ordinals are
+// stale before the sort (the reverse of their places), so a sort that left them out of its key or
+// did not number the hits first would reorder the hits with the same values (lists of more than
+// 20 hits, which the unstable sort does not sort by insertion); one that sorted on a key without
+// its `!` (score or length ascending) or with a sign not flipped (`-7` above `90`, `-5` above
+// `220`) would reorder the hits with other values.
+#[test]
+fn the_hits_sorted_in_place_come_in_the_stable_sorts_order() {
+    let contexts = x_sort_test_contexts(2, 1000);
+    let mut lists = vec![
+        Vec::new(),
+        x_sort_test_hits(1, &contexts, 3, false),
+        x_sort_test_hits(200, &contexts, 5, false),
+        x_sort_test_hits(200, &contexts, 7, false),
+        x_sort_test_hits(40_000, &contexts, 11, false),
+    ];
+    let mut same = x_sort_test_hits(100, &contexts, 13, false);
+    let first = same[0];
+    for (index, hit) in same.iter_mut().enumerate() {
+        *hit = UngappedHit {
+            seed_s_off: index as u32,
+            ordinal: hit.ordinal,
+            ..first
+        };
+    }
+    lists.push(same);
+    for hits in lists {
+        let mut expected = hits.clone();
+        expected.sort_by(score_compare_ungapped_hits);
+        let expected = x_sort_test_fields(&expected);
+
+        let mut in_place = hits.clone();
+        x_number_hits(&mut in_place);
+        x_sort_ungapped_hits(&mut in_place, true, None);
+        assert_eq!(x_sort_test_fields(&in_place), expected, "{}", hits.len());
+
+        let mut stable = hits.clone();
+        x_sort_ungapped_hits(&mut stable, false, None);
+        assert_eq!(x_sort_test_fields(&stable), expected, "{}", hits.len());
+
+        let mut mapped = hits.clone();
+        x_sort_ungapped_hits(&mut mapped, false, Some(&X_SORT_TEST_POOL));
+        assert_eq!(x_sort_test_fields(&mapped), expected, "{}", hits.len());
+
+        let mut chunk = hits.clone();
+        x_sort_chunk_hits(&mut chunk);
+        assert_eq!(x_sort_test_fields(&chunk), expected, "{}", hits.len());
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:2384-2392 (the saved hit),
+// :4012-4017 (the greedy seed), c++/src/algo/blast/core/blast_extend.c:271-304
+// (`score_compare_match`)
+// The values the 32-byte hit gives (`UngappedHit`'s accessors) are those the 44-byte hit held,
+// computed here as `saved` computed them, for hits of both strands of three queries (contexts
+// at 0, 1001, 1302, ...), with starts left of their contexts and in the concatenated query below
+// 0; and its keys order two hits as the comparator of those values does. A key or accessor that
+// lost the sign of a value, or a subject end that is not the start plus the length, fails here.
+#[test]
+fn the_32_byte_hit_gives_the_values_the_44_byte_hit_held() {
+    let contexts = x_sort_test_contexts(3, 1000);
+    let mut state = 0x2545_f491_4f6c_dd1du64;
+    let mut next = move |m: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state % m as u64) as usize
+    };
+    let old_compare = |a: &(i32, u32, i32, i32), b: &(i32, u32, i32, i32)| {
+        // (score, s_start, length, q_start in the concatenated query)
+        b.0.cmp(&a.0)
+            .then_with(|| a.1.cmp(&b.1))
+            .then_with(|| b.2.cmp(&a.2))
+            .then_with(|| a.3.cmp(&b.3))
+            .then_with(|| b.2.cmp(&a.2))
+    };
+    let mut saved = Vec::new();
+    for _ in 0..2000 {
+        let context_idx = next(contexts.len());
+        let ctx = &contexts[context_idx];
+        let q_start = match next(3) {
+            0 => (-(next(40) as i64)) as usize,
+            1 => (ctx.query_offset as usize).saturating_sub(next(1500)),
+            _ => ctx.query_offset as usize + next(ctx.len),
+        };
+        let ungapped = UngappedData {
+            q_start,
+            s_start: next(5_000_000),
+            length: 1 + next(2000),
+            score: next(200) as i32 - 100 + [0, i32::MAX - 300, i32::MIN + 300][next(3)],
+        };
+        let q_off = ctx.query_offset as usize + next(ctx.len);
+        let s_off = next(5_000_000);
+        let hit = UngappedHit::saved(context_idx as u32, ctx, q_off, s_off, &ungapped);
+        // The 44-byte hit's fields, as `saved` set them.
+        let qs = ungapped.q_start as i32 - ctx.query_offset;
+        let qe = qs + ungapped.length as i32;
+        let ss = ungapped.s_start as u32;
+        let se = (ungapped.s_start + ungapped.length) as u32;
+        assert_eq!(
+            (hit.qs(&contexts), hit.qe(&contexts), hit.ss(), hit.se()),
+            (qs, qe, ss, se)
+        );
+        assert_eq!(
+            (hit.score(), hit.length(), hit.q_concat()),
+            (ungapped.score, qe - qs, ctx.query_offset + qs)
+        );
+        assert_eq!(
+            (
+                hit.query_idx(&contexts),
+                hit.context(&contexts).frame,
+                hit.query_context_offset(&contexts)
+            ),
+            (ctx.query_idx, ctx.frame, ctx.query_offset)
+        );
+        assert_eq!(
+            (hit.context_idx, hit.seed_q_off, hit.seed_s_off),
+            (
+                context_idx as u32,
+                (q_off - ctx.query_offset as usize) as u32,
+                s_off as u32
+            )
+        );
+        let half = (qe - qs) / 2;
+        assert_eq!(hit.greedy_seed(&contexts), (qs + half, ss as i32 + half));
+        saved.push((hit, (ungapped.score, ss, qe - qs, ctx.query_offset + qs)));
+    }
+    for _ in 0..20_000 {
+        let (a, a_old) = &saved[next(saved.len())];
+        let (b, b_old) = &saved[next(saved.len())];
+        let old = old_compare(a_old, b_old);
+        assert_eq!((a.k1, a.k2).cmp(&(b.k1, b.k2)), old);
+        assert_eq!(score_compare_ungapped_hits(a, b), old);
+    }
+}
+
+// No NCBI counterpart (EXPERIMENT LOSAT_X_QGROUPPAR, LOSAT_X_BNSORTINPLACE): the hits of a chunk
+// grouped by query for the query group tasks (`sort_ungapped_hits_for_gapped`, the production
+// call), each query's sorted as its task sorts them (`gapped_hsp_list`: in place with the switch,
+// else `sort_by`), are the chunk's sorted hits of that query, in their order: the hits are
+// numbered in the order they were saved before they are grouped. Five queries hold a fifth of the
+// hits each (their contexts taken in turn, so the plan runs the tasks); the hits' ordinals are
+// stale before the call, so a grouping that did not number them first would reorder the hits with
+// the same values.
+#[test]
+fn each_querys_hits_sorted_in_its_group_are_the_chunks_sorted_hits_of_that_query() {
+    let contexts = x_sort_test_contexts(5, 300);
+    let queries: Vec<FastaRecord> = (0..5)
+        .map(|index| FastaRecord::new(format!("Query_{index}"), b"q", b"ACGT"))
+        .collect();
+    for (n, seed) in [(200usize, 17u64), (5_000, 19)] {
+        let hits = x_sort_test_hits(n, &contexts, seed, true);
+        let mut whole = hits.clone();
+        whole.sort_by(score_compare_ungapped_hits);
+
+        let mut grouped = hits.clone();
+        let good_init_extends = std::sync::atomic::AtomicU64::new(0);
+        let (counts, order, total) = prelim_hsp_list::sort_ungapped_hits_for_gapped(
+            &mut grouped,
+            &contexts,
+            true,
+            true,
+            &queries,
+            &good_init_extends,
+        );
+        let counts = counts.expect("grouped by query");
+        assert!(order.is_some(), "the plan runs the query tasks: {counts:?}");
+        assert_eq!(total, n);
+        let starts = x_qgroup_par::starts(&counts);
+        for query in 0..5u32 {
+            let slice = &mut grouped[starts[query as usize]..starts[query as usize + 1]];
+            x_sort_ungapped_hits(slice, x_bn_sort_in_place(), None);
+            let expected: Vec<UngappedHit> = whole
+                .iter()
+                .copied()
+                .filter(|hit| hit.query_idx(&contexts) == query)
+                .collect();
+            assert_eq!(
+                x_sort_test_fields(slice),
+                x_sort_test_fields(&expected),
+                "query {query} of {n}"
+            );
+        }
+    }
+}
+
+// No NCBI counterpart (EXPERIMENT LOSAT_X_BNSORTINPLACE): the in-place sort takes no scratch:
+// a list of 40,000 hits (1.25 MiB, whose stable sort takes a mapped scratch from the pool and
+// gives it back idle) leaves the pool without an idle buffer; the stable sort (`=0`) leaves one
+// where buffers are mapped (`X_MAPPED_ALLOCATOR`). An in-place side that took the stable sort's
+// path leaves one too.
+#[test]
+fn the_in_place_sort_takes_no_scratch_from_the_pool() {
+    static POOL: crate::utils::x_mapped::XPool<UngappedHit> =
+        crate::utils::x_mapped::XPool::new(x_sort_test_idle_bytes);
+    let contexts = x_sort_test_contexts(2, 1000);
+    let hits = x_sort_test_hits(40_000, &contexts, 23, false);
+    let mut in_place = hits.clone();
+    x_number_hits(&mut in_place);
+    x_sort_ungapped_hits(&mut in_place, true, Some(&POOL));
+    assert_eq!(POOL.x_idle_count(), 0);
+    let mut stable = hits;
+    x_sort_ungapped_hits(&mut stable, false, Some(&POOL));
+    assert_eq!(
+        POOL.x_idle_count(),
+        usize::from(crate::utils::x_mapped::X_MAPPED_ALLOCATOR)
+    );
+    assert_eq!(x_sort_test_fields(&in_place), x_sort_test_fields(&stable));
 }

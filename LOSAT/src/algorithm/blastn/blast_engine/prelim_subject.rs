@@ -927,7 +927,12 @@ pub(super) fn chunk_hsp_list<const UNGAPPED: bool>(
         };
     }
     if UNGAPPED {
-        return prelim_hsp_list::ungapped_hsp_list(ungapped_hits, chunk, good_init_extends);
+        return prelim_hsp_list::ungapped_hsp_list(
+            ungapped_hits,
+            batch.query_contexts,
+            chunk,
+            good_init_extends,
+        );
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1688-1692
@@ -936,6 +941,7 @@ pub(super) fn chunk_hsp_list<const UNGAPPED: bool>(
     // (`prelim_hsp_list::sort_ungapped_hits_for_gapped`).
     let (x_counts, x_order, total_ungapped) = prelim_hsp_list::sort_ungapped_hits_for_gapped(
         ungapped_hits,
+        batch.query_contexts,
         batch.x_qgroup_batch,
         reuse_prelim_hits,
         batch.queries,

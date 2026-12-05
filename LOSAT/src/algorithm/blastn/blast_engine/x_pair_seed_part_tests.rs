@@ -1,4 +1,6 @@
-use super::super::super::{advance_diag_table_offset, x_diag_lv::LvSeeds};
+use super::super::super::{
+    advance_diag_table_offset, x_diag_lv::LvSeeds, QueryContext, UngappedData,
+};
 use super::super::copy_hash;
 use super::*;
 
@@ -126,20 +128,22 @@ fn reference<const MEMO: bool>(
     hits
 }
 
+/// A hit of context 0 whose seed's query offset is `index` (the hit's identity here).
 fn hit_of(index: usize) -> UngappedHit {
-    UngappedHit {
-        context_idx: 0,
+    let ctx = QueryContext {
         query_idx: 0,
-        query_frame: 1,
-        query_context_offset: 0,
-        seed_q_off: index as u32,
-        seed_s_off: 0,
-        qs: 0,
-        qe: 0,
-        ss: 0,
-        se: 0,
+        frame: 1,
+        query_offset: 0,
+        len: 0,
+        masks: Vec::new(),
+    };
+    let ungapped = UngappedData {
+        q_start: 0,
+        s_start: 0,
+        length: 0,
         score: 0,
-    }
+    };
+    UngappedHit::saved(0, &ctx, index, 0, &ungapped)
 }
 
 // LOSAT_X_PAIRPARMERGE: `hits_by_strips_on_pool` on pools of 2, 3 and 8 threads, cut into 1,

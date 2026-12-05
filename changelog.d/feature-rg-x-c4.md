@@ -1,0 +1,1 @@
+- BLASTN megablast against large databases at many threads needs less memory.

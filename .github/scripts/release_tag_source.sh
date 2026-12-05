@@ -29,7 +29,9 @@ not_the_tag() {
 if ! git fetch --quiet --no-tags --depth=1 origin "+refs/tags/$tag:refs/tags/$tag"; then
   not_the_tag "there is no tag $tag, and this commit's version is $version"
 fi
-if ! git diff --quiet "refs/tags/$tag" HEAD -- . ':(exclude).github'; then
+# `:(top)`: the whole tree, also when the run's working directory is a subdirectory (publish-crate.yml
+# runs this from LOSAT/).
+if ! git diff --quiet "refs/tags/$tag" HEAD -- ':(top)' ':(top,exclude).github'; then
   not_the_tag "this commit ($(git rev-parse HEAD)) is not the source of the tag $tag: start the run on the tag $tag"
 fi
 echo "The source of this run is the tag $tag ($(git rev-parse "refs/tags/$tag^{commit}"))."

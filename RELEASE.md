@@ -150,10 +150,12 @@ before that rule reached `main` with the promotion ("Disable auto-merge" on its 
 `gh pr merge --disable-auto <number>`).
 
 A run on the tag runs the workflow files as they are at the tag. A defect in `publish-crate.yml`
-found after the tag cannot be fixed for that version: the fixed file runs only from a later commit,
-whose crate names that commit and so differs from the release's. A defect in `python-wheels.yml`
-can be fixed by a pull request into `main` that changes `.github/` only; the PyPI run then starts on
-`main`, which passes while `main`'s tree outside `.github/` is still the tag's.
+found after the tag cannot be fixed by a run on the tag: the fixed file runs only from a later
+commit, whose crate names that commit and so differs from the release's. Publishing that version
+then needs a change of the byte comparison (for example leaving `.cargo_vcs_info.json` out of it),
+which is the maintainer's decision. A defect in `python-wheels.yml` can be fixed by a pull request
+into `main` that changes `.github/` only; the PyPI run then starts on `main`, which passes while
+`main`'s tree outside `.github/` is still the tag's.
 
 1. PyPI: workflow `Python wheels` (`.github/workflows/python-wheels.yml`) with `publish` = `pypi`
    (`testpypi` rehearses the same upload on TestPyPI from any commit). It builds the five wheels and

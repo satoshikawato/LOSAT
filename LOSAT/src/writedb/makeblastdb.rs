@@ -1932,6 +1932,12 @@ impl Write for Shared<'_, '_> {
         self.0.borrow_mut().write(buf)
     }
 
+    // The stream's own `write_all`, as `Noted` calls it: the default loop of `write` calls would
+    // turn a write of no bytes into an error above `Noted` and retry an interrupted one below it.
+    fn write_all(&mut self, buf: &[u8]) -> std::io::Result<()> {
+        self.0.borrow_mut().write_all(buf)
+    }
+
     fn flush(&mut self) -> std::io::Result<()> {
         self.0.borrow_mut().flush()
     }
@@ -1985,9 +1991,10 @@ impl Write for LogDiagnostics<'_, '_> {
 /// `-logfile /dev/stdout` or `/dev/stderr` on it; line RG item T8c round 4): the command line's run
 /// ends there (`ofstream::end_at_closed_pipe`), every later post is dropped, the build stops
 /// before its next sequence, its `EndBuild` or its log's next line (`build_db::stop_at_closed_pipe`,
-/// `CoutLog`, `LogLines`), and the exit status is 0 (`finish`; PD-LOSAT-CLI-NONSEARCH-DIFFERENCES
-/// exception 10). A library run or a run of LOSAT Web is no process that the signal ends: its
-/// posts are dropped as any failed write, and the run keeps its own result.
+/// `CoutLog`, `LogLines`), and the run ends with LOSAT's end of a failed write, "BLAST failed to
+/// write output" and exit status 6 (`finish`, `ended`; PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception
+/// 10, Owner 2026-12-04 Q-RGT-PIPE=A). A library run or a run of LOSAT Web is no process that the
+/// signal ends: its posts are dropped as any failed write, and the run keeps its own result.
 struct Posts<'a>(&'a mut dyn Write);
 
 impl Posts<'_> {

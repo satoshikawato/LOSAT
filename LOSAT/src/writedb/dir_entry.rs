@@ -100,49 +100,69 @@ fn remove_dir(path: &Path) -> bool {
 // names of a volume file are in one directory, so a cross-device `rename()` is not expected;
 // its `Copy()` is ported for a file only (the mode is copied, the owner and the times of
 // `fCF_PreserveAll` are not), and a source that is a directory fails there.
-/// `Rename` of a `CDirEntry` of `src` to `dst` with `CDirEntry::fRF_Overwrite`: `true` when `src`
-/// got the name `dst`. An existing destination is removed first (`remove`, a directory with its
-/// contents); one that stays makes the rename fail, and `src` keeps its name.
-pub(crate) fn rename_overwrite(src: &Path, dst: &Path) -> bool {
-    if crate::report::run_files::check_disk_path(src).is_err()
-        || crate::report::run_files::check_disk_path(dst).is_err()
-    {
-        return false;
+/// What `rename_overwrite` did. `CDirEntry::Rename` answers `false` for both ends other than
+/// `Done`; the caller tells them apart without a second `GetType` of the source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Rename {
+    /// `src` got the name `dst`.
+    Done,
+    /// There is no entry `src` (`GetType` is `eUnknown`; a name over the run's path limits,
+    /// `check_disk_path`, is one): nothing was renamed and nothing was touched.
+    NoSource,
+    /// `src` was there and did not get the name `dst` (the destination could not be freed, the
+    /// rename or the copy across devices failed, or the destination's name is over the run's path
+    /// limits); `src` is still there.
+    Failed,
+}
+
+/// `Rename` of a `CDirEntry` of `src` to `dst` with `CDirEntry::fRF_Overwrite` (`Rename::Done`
+/// when `src` got the name `dst`). An existing destination is removed first (`remove`, a
+/// directory with its contents); one that stays makes the rename fail, and `src` keeps its name.
+pub(crate) fn rename_overwrite(src: &Path, dst: &Path) -> Rename {
+    if crate::report::run_files::check_disk_path(src).is_err() {
+        return Rename::NoSource;
+    }
+    if crate::report::run_files::check_disk_path(dst).is_err() {
+        return Rename::Failed;
     }
     let Some(src_type) = entry_type(src) else {
-        return false;
+        return Rename::NoSource;
     };
     #[cfg(unix)]
     if src_type.is_file() && std::fs::hard_link(src, dst).is_ok() && remove_entry(src) {
-        return true;
+        return Rename::Done;
     }
     if entry_type(dst).is_some() {
         // `dst.Exists()` asks what the `GetType()` above asked.
         let _ = remove(dst);
     }
     if entry_type(dst).is_some() {
-        return false;
+        return Rename::Failed;
     }
     let Err(error) = std::fs::rename(src, dst) else {
-        return true;
+        return Rename::Done;
     };
     #[cfg(unix)]
     let cross_device = error.kind() == std::io::ErrorKind::CrossesDevices;
     #[cfg(not(unix))]
     let cross_device = error.kind() == std::io::ErrorKind::PermissionDenied;
     if !cross_device {
-        return false;
+        return Rename::Failed;
     }
     if !src_type.is_file() || std::fs::copy(src, dst).is_err() {
         let _ = remove(dst);
-        return false;
+        return Rename::Failed;
     }
-    remove(src)
+    if remove(src) {
+        Rename::Done
+    } else {
+        Rename::Failed
+    }
 }
 
 /// `GetType` with `eIgnoreLinks` of a `CDirEntry` of `path`, when it is not `eUnknown`: `lstat` on
 /// Unix, `stat` elsewhere.
-pub(super) fn entry_type(path: &Path) -> Option<std::fs::Metadata> {
+fn entry_type(path: &Path) -> Option<std::fs::Metadata> {
     #[cfg(unix)]
     let meta = std::fs::symlink_metadata(path);
     #[cfg(not(unix))]

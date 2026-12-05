@@ -166,16 +166,18 @@ impl WriteDbFile {
     // build goes on; a source that does not exist (an ISAM file without entries, a `.pog` of a
     // volume without sequences) renames nothing, and an existing file of that name that LOSAT never
     // wrote is renamed as NCBI renames it.
-    /// A file that is still there under its old name after the rename failed is a failed write of
-    /// the run's own output, the database's file not under the name the database gives it: noted in
-    /// the active run (`report::run_files::note_failed_file_write`), whose end reports it (exit
-    /// status 6 where NCBI's makeblastdb and makeprofiledb end with 0; line RG's RGCUT-1, Owner
-    /// 2026-12-04 Q-RGCUT=A).
+    /// A file that is still there under its old name after the rename failed
+    /// (`dir_entry::Rename::Failed`) is a failed write of the run's own output, the database's file
+    /// not under the name the database gives it: noted in the active run
+    /// (`report::run_files::note_failed_file_write`), whose end reports it (exit status 6 where
+    /// NCBI's makeblastdb and makeprofiledb end with 0; line RG's RGCUT-1, Owner 2026-12-04
+    /// Q-RGCUT=A).
     fn rename_to(&mut self, new_name: Vec<u8>) {
-        let from = path_of_bytes(&self.fname);
-        if !super::dir_entry::rename_overwrite(&from, &path_of_bytes(&new_name))
-            && super::dir_entry::entry_type(&from).is_some()
-        {
+        let renamed = super::dir_entry::rename_overwrite(
+            &path_of_bytes(&self.fname),
+            &path_of_bytes(&new_name),
+        );
+        if renamed == super::dir_entry::Rename::Failed {
             crate::report::run_files::note_failed_file_write();
         }
         self.fname = new_name;

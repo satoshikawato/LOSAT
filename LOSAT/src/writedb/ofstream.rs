@@ -389,9 +389,9 @@ static ENDED_AT_CLOSED_PIPE: std::sync::atomic::AtomicBool =
 /// The end of the command line's run at a write that met a closed pipe, where SIGPIPE ends
 /// NCBI's process (makeblastdb's log, `super::build_db::endl`; the writer's `cout` line,
 /// `super::writer::WriteDb::add_sequence_with_cout`; each of makeprofiledb's, its
-/// `RunError::closed_pipe`): LOSAT's run goes on only to its end; makeblastdb's and makeprofiledb's
-/// own paths end it with exit status 0 (W2b, W2e), every `ncbi_app` tool's run with `BLAST failed to
-/// write output`, exit status 6 (`Diag::end_at_closed_pipe`, Q-RGT-PIPE=A;
+/// `RunError::closed_pipe`): LOSAT's run goes on only to its end, which reports `BLAST failed to
+/// write output` with exit status 6 (makeblastdb's and makeprofiledb's own ends, every `ncbi_app`
+/// tool's `Diag::end_at_closed_pipe`; Owner 2026-12-04 Q-RGT-PIPE=A;
 /// PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10), and the file buffers dropped after this
 /// point drop the bytes they hold, as NCBI's file streams lose theirs (NCBI makeblastdb 2.17.0,
 /// a reader closed before "Adding sequences from FASTA": the volume's files hold the blocks its

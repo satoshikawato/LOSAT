@@ -2752,6 +2752,20 @@ impl ListedTitles<'_> {
                 ),
             ));
         }
+        // A `pir` or `prf` accession alone that packs, whose Bioseq's line holds that name alone:
+        // whether the scope finds the Bioseq (or asks its next loader) depends on the handles of
+        // the rest of the run (`shared::ScopeBioseq::unsure`, line RG-KB item 12i-c).
+        if read.unsure {
+            return Err(refuse(
+                rank,
+                &format!(
+                    "has a Seq-align id for which {place} gives a sequence whose Bioseq NCBI \
+                     BLAST+'s scope gets for that id only by a name alone on the line of the \
+                     Bioseq: NCBI BLAST+ 2.17.0 gets it or not by the other Seq-ids that the run \
+                     holds, which LOSAT does not know"
+                ),
+            ));
+        }
         // NCBI's load of the sequence looks its taxids up (`x_GetTaxonomy`), which faults where
         // `taxdb.btd` is empty (probe `tx.btd_empty` of review 1 of item dlz, S3): the run fails
         // at the first query batch whose loads make it (PD-LOSAT-NCBI-DEFECTS 1.131), after the

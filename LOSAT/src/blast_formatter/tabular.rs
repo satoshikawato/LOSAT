@@ -63,7 +63,8 @@ use crate::report::tabular_seqalign::{
 use crate::seqdb::lookup::SeqidLookup;
 use crate::seqdb::{NucleotideAmbiguity, RebuildDna, SeqDb, SeqType};
 use crate::seqid::defline_set::{compare_ordered, tabular_id, TabularId};
-use crate::seqid::id_scope::{scope_finds, Finds, ScopeIndex};
+use crate::seqid::id_scope::{Finds, ScopeIndex};
+use crate::seqid::relation::{loaded_find, LoadedFind};
 use crate::seqid::mask_handle::{
     mask_handle_key, mask_handle_key_into, mask_handle_order, mask_handle_packed,
     packed_genbank_family, PackedGenbankFamily,
@@ -1490,6 +1491,32 @@ impl<'r> QueryLookups<'r> {
         }
     }
 
+    /// Whether NCBI's scope finds a loaded sequence whose Bioseq has the ids `held` for the id
+    /// `id` (`seqid::relation::loaded_find`, with the handles of every loaded sequence's ids):
+    /// refused where the other handles of the run decide.
+    fn loaded_finds(
+        &self,
+        scope: &ScopeBioseqs<'_, '_>,
+        subjects: &[SubjectSource],
+        held: &[ParsedSeqId],
+        id: &ParsedSeqId,
+    ) -> std::result::Result<bool, &'static str> {
+        let registered = || {
+            self.loaded
+                .iter()
+                .flat_map(|&from| self.ids(scope, subjects, from))
+        };
+        match loaded_find(held, registered, id) {
+            LoadedFind::Found => Ok(true),
+            LoadedFind::NotFound => Ok(false),
+            LoadedFind::Unsure => Err(
+                "a query id that a loaded sequence holds only as a name alone, for a pir or prf \
+                 accession alone that packs, where NCBI BLAST+'s scope finds that sequence or not \
+                 by the other Seq-ids that the run holds",
+            ),
+        }
+    }
+
     /// The ids of a loaded sequence.
     fn ids<'s>(
         &'s self,
@@ -1705,7 +1732,14 @@ impl<'r> QueryLookups<'r> {
         }
         match self.loaded_ids.finds(id) {
             None => return Ok(None),
-            Some(Finds::One(at)) => return Ok(Some(self.loaded[at])),
+            // Found by a weak key alone (no load holds `id` itself), which the exact rule of the
+            // pair narrows (`loaded_find`).
+            Some(Finds::One(at)) => {
+                let held = self.ids(scope, subjects, self.loaded[at]);
+                return Ok(self
+                    .loaded_finds(scope, subjects, held, id)?
+                    .then_some(self.loaded[at]));
+            }
             Some(Finds::Several) => {}
         }
         if !id
@@ -1720,12 +1754,12 @@ impl<'r> QueryLookups<'r> {
         // The ids by which the loaded sequences hold the accession (`GetMatchingHandles`), each
         // with the first loaded of its holders (`x_FindBestTSE` of that id). The key store keeps
         // only a key's first sequence (`ScopeIndex`), so the loads are walked here in their order:
-        // only those that the id matches weakly hold an id that `scope_finds` takes, as no load
+        // only those that the id matches weakly hold an id that `loaded_find` takes, as no load
         // holds the id itself.
         let mut held: Vec<(&ParsedSeqId, usize)> = Vec::new();
         for (at, &from) in self.loaded.iter().enumerate() {
             for id_held in self.ids(scope, subjects, from) {
-                if scope_finds(id_held, id)
+                if self.loaded_finds(scope, subjects, std::slice::from_ref(id_held), id)?
                     && !held.iter().any(|&(other, _)| one_handle(other, id_held))
                 {
                     held.push((id_held, at));
@@ -2249,7 +2283,7 @@ fn lookup_database_oid(
 /// (`Refusal::NotInDatabase`); a lookup that throws, a header with a UTF8String, a parsed header
 /// whose Bioseq NCBI's lookup or loader may not give as it is (`ParsedSubject::found`,
 /// `unfetchable`, `bioseq_load_throws`, `scope_finds_none`, or a Bioseq whose ids NCBI's scope
-/// does not find for `id`, `id_scope::scope_finds`) are refused; an id that an earlier load
+/// may not find for `id`, `seqid::relation::loaded_find`) are refused; an id that an earlier load
 /// registered gives that load's OID (`LoaderRun::resolve`, refused where the map may have dropped
 /// it). The scope's places ([`ScopeWalk::load`]) are asked at the load, and the load's ids kept
 /// for the objects after it (`LoaderRun::note_source`), by the caller.
@@ -2290,11 +2324,13 @@ fn database_sequence_of(
             || subject.unfetchable()
             || subject.bioseq_load_throws()
             || subject.scope_finds_none()
-            || !subject
-                .bioseq_defline()
-                .ids
-                .iter()
-                .any(|held| scope_finds(held, id))
+            // Also where the rest of the run's handles decide whether the scope finds it
+            // (`LoadedFind::Unsure`, line RG-KB item 12i-c).
+            || loaded_find(
+                &subject.bioseq_defline().ids,
+                || subject.deflines().iter().flat_map(|line| line.ids.iter()),
+                id,
+            ) != LoadedFind::Found
         {
             return Err(refused_in(format, SCOPE_ELSEWHERE));
         }

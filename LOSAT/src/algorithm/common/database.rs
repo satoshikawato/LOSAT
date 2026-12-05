@@ -4069,13 +4069,15 @@ impl<'a> HeaderReader<'a> {
                             // prefetch off its formats catch the throw with that sequence's
                             // length (`given_length`); where the line it builds the Bioseq of
                             // holds the id, it is a holder; else the scope gets no Bioseq for
-                            // the id (`GivenBuild::Null`). A header that does not read stays
-                            // `Unread`.
+                            // the id (`GivenBuild::Null`), or one that the rest of the run's
+                            // handles decide (`GivenBuild::Unsure`, refused). A header that does
+                            // not read stays `Unread`.
                             resolution.gives_build = match other_bioseq(&set, other, subject) {
                                 Some(read) if read.throws => match self.given_length(other) {
                                     Ok(length) => GivenBuild::Throws(length),
                                     Err(error) => return failed(resolution, error),
                                 },
+                                Some(read) if read.unsure => GivenBuild::Unsure,
                                 Some(read) if read.bioseq => GivenBuild::Bioseq,
                                 Some(_) | None => GivenBuild::Null,
                             };
@@ -13830,8 +13832,14 @@ pub(crate) struct ScopeBioseq {
     /// `GetBioseqNoData`'s filter keeps holds the Seq-align id (the Bioseq's ids are that
     /// line's): the subject's own line an id that compares equal to it
     /// (`ParsedSubject::bioseq_holds_alignment_id`), another sequence's an id by whose handle the
-    /// scope finds it (`seqid::relation::scope_finds`, `kept_bioseq`). Else a null handle.
+    /// scope finds it (`seqid::relation::loaded_find`, `kept_bioseq`). Else a null handle.
     pub(crate) bioseq: bool,
+    /// Whether the scope gets the Bioseq of `blob` or not by the Seq-id handles that the run
+    /// holds besides that sequence's own, which LOSAT does not know
+    /// (`seqid::relation::LoadedFind::Unsure`: a `pir` or `prf` accession alone that packs and a
+    /// line that holds that name alone; line RG-KB item 12i-c). `bioseq` is then false, and
+    /// every reader of `bioseq` refuses the subject.
+    pub(crate) unsure: bool,
     /// Whether `GetBioseqNoData`'s filter keeps no definition line of `blob` (no line holds an id
     /// that `s_SeqDB_SeqIdIn` takes for the Seq-align id or its local form): it throws a
     /// `CSeqDBException` (`oid headers do not contain target gi/seq_id`) before the taxonomy of
@@ -13868,7 +13876,9 @@ impl ScopeBioseq {
 /// giim id, which NCBI's handles never take again, reads its own blob and gets no Bioseq): the one
 /// producer of psiblast's PSSM reads (`ListedTitles::pssm_reads`) and of the prefetch's handles
 /// ([`prefetch_gets_no_bioseq`], [`prefetch_reads`]). A subject whose definition line the
-/// formatters do not find (`unfetchable`) is read by the scope as any other.
+/// formatters do not find (`unfetchable`) is read by the scope as any other. LOSAT's refusal where
+/// the scope gets another sequence's Bioseq or not by the rest of the run's handles
+/// ([`ScopeBioseq::unsure`]): every caller reads `bioseq`.
 pub(crate) fn scope_bioseq(
     db: &SeqDb,
     ordinal: u32,
@@ -13879,6 +13889,7 @@ pub(crate) fn scope_bioseq(
     let none = ScopeBioseq {
         blob: None,
         bioseq: false,
+        unsure: false,
         throws: false,
     };
     match subject.found() {
@@ -13886,7 +13897,15 @@ pub(crate) fn scope_bioseq(
             let set = db
                 .defline_set(other.ordinal())
                 .map_err(|error| database_error(error, program))?;
-            Ok(other_bioseq(&set, other.ordinal(), subject).unwrap_or(none))
+            let read = other_bioseq(&set, other.ordinal(), subject).unwrap_or(none);
+            if read.unsure {
+                return Err(parsed_refusal(
+                    db.oid(ordinal),
+                    &subject.scope_unsure_reason(other),
+                    program,
+                ));
+            }
+            Ok(read)
         }
         Some(FoundInstead::Nothing | FoundInstead::ThrowsOnId(_) | FoundInstead::Failed(_)) => {
             Ok(none)
@@ -13899,12 +13918,14 @@ pub(crate) fn scope_bioseq(
         _ if subject.bioseq_load_throws() => Ok(ScopeBioseq {
             blob: Some(ordinal),
             bioseq: false,
+            unsure: false,
             throws: true,
         }),
         None | Some(FoundInstead::OtherTaxids(_) | FoundInstead::CopyApart(..)) => {
             Ok(ScopeBioseq {
                 blob: Some(ordinal),
                 bioseq: subject.bioseq_holds_alignment_id(),
+                unsure: false,
                 throws: false,
             })
         }
@@ -13925,8 +13946,9 @@ pub(crate) fn other_bioseq(
 /// [`ScopeBioseq`] of the sequence `other`, of the definition lines `set`, that `x_GetOid` keeps
 /// for the handle's Seq-id `id` ([`loader_keeps_header`] holds): the scope gets its Bioseq where
 /// the line `GetBioseq` builds it from (the first that holds `id` or its local form) holds an id
-/// by whose handle the scope finds `id` (`seqid::relation::scope_finds`); `GetBioseqNoData`
-/// throws where no line holds `id` or its local form.
+/// by whose handle the scope finds `id`, with the handles of every id of `set`, which the load
+/// registers (`seqid::relation::loaded_find`; `unsure` where the rest of the run's handles
+/// decide); `GetBioseqNoData` throws where no line holds `id` or its local form.
 pub(crate) fn kept_bioseq(
     set: &crate::seqid::DeflineSet,
     other: u32,
@@ -13940,14 +13962,14 @@ pub(crate) fn kept_bioseq(
     // chain compares equal to `pdb|1ABC|AB`, but a PDB handle matches only those of its own
     // molecule and chain, so the Bioseq of `pdb|1ABC|AB` is not found for it and NCBI writes no
     // sequence (`Unknown`, "no longer exists in database"; line RG-KB item 12i).
+    use crate::seqid::relation::LoadedFind;
+    let find = kept.map_or(LoadedFind::NotFound, |line| {
+        crate::seqid::relation::loaded_find(&set.deflines[line].ids, || set.ids(), id)
+    });
     ScopeBioseq {
         blob: Some(other),
-        bioseq: kept.is_some_and(|line| {
-            set.deflines[line]
-                .ids
-                .iter()
-                .any(|held| crate::seqid::relation::scope_finds(held, id))
-        }),
+        bioseq: find == LoadedFind::Found,
+        unsure: find == LoadedFind::Unsure,
         throws: kept.is_none(),
     }
 }

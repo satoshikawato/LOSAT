@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "pbo",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "pbo.faa",
+  "number-of-letters": 62,
+  "number-of-sequences": 3,
+  "last-updated": "2026-12-05T13:53:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49756,
+  "bytes-to-cache": 178,
+  "files": [
+    "pbo.pdb",
+    "pbo.phr",
+    "pbo.pin",
+    "pbo.pog",
+    "pbo.pos",
+    "pbo.pot",
+    "pbo.psq",
+    "pbo.ptf",
+    "pbo.pto"
+  ]
+}

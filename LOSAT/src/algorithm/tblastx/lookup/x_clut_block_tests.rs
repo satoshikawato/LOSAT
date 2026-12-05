@@ -57,7 +57,8 @@ fn unwrap_bucket_flat(built: XBucketBuild<i32>, what: &str) -> XFlatCompressedLo
     }
 }
 
-fn wave0_batch_appends<S: CompressedScores>(
+// The words of each batch, all waves' (what the in-build cut compares with dev's bound).
+fn batch_words<S: CompressedScores>(
     scores: S,
     word_size: usize,
     scaled_threshold: i32,
@@ -68,9 +69,6 @@ fn wave0_batch_appends<S: CompressedScores>(
     let matrix = scores.score_matrix(header.alphabet).expect("matrix");
     let info = CompressedNeighborInfo::new(&matrix, header.alphabet);
     let words = XWords::new(&header, scaled_threshold, &matrix, &info);
-    let wave_letters = x_wave_letters(&header, X_WAVE_CELLS);
-    let waves = header.alphabet.div_ceil(wave_letters);
-    let wave0 = x_bucket_wave(0, wave_letters, &header);
     batch_locs
         .iter()
         .map(|locs| {
@@ -78,11 +76,7 @@ fn wave0_batch_appends<S: CompressedScores>(
             let mut buf = Vec::new();
             let _ = x_for_each_offset(word_size, query, locs, |_, word| {
                 buf.clear();
-                if waves > 1 {
-                    words.for_each_word_in(word, &wave0.letters, &mut buf);
-                } else {
-                    words.for_each_word(word, &mut buf);
-                }
+                words.for_each_word(word, &mut buf);
                 count += buf.len();
                 true
             });
@@ -198,9 +192,9 @@ fn in_build_block_closes_at_batch_boundary_and_carry_matches_fresh_build() {
     for (name, word_size, matrix, threshold, batch_lens, seed) in cases {
         let (query, locs, batch_ends) = make_query_and_batches(seed, batch_lens);
         let batch_locs = x_split_locations_by_batch(&locs, &batch_ends);
-        let batch_counts = wave0_batch_appends(matrix, word_size, threshold, &query, &batch_locs);
+        let batch_counts = batch_words(matrix, word_size, threshold, &query, &batch_locs);
         let total: usize = batch_counts.iter().sum();
-        assert!(total > 0, "{name}: non-empty wave0 appends");
+        assert!(total > 0, "{name}: non-empty batch words");
         // Choose a synthetic k_most that forces multiple cuts (including Case A -> Case B fits ->
         // Case B overflow).
         let k_most = (total / 4).max(1);
@@ -238,6 +232,7 @@ fn in_build_block_closes_at_batch_boundary_and_carry_matches_fresh_build() {
                                 carry.take(),
                                 fill,
                                 Some(k_most),
+                                true,
                                 None,
                             )
                         })
@@ -348,7 +343,7 @@ fn a_case_b_batch_of_segments_shorter_than_a_word_fills_its_run_slot() {
         let (query, locs, batch_ends) = make_query_of_segments(seed, &batches);
         let batch_locs = x_split_locations_by_batch(&locs, &batch_ends);
         assert!(batch_locs.iter().all(|locs| !locs.is_empty()), "{name}");
-        let counts = wave0_batch_appends(matrix, word_size, threshold, &query, &batch_locs);
+        let counts = batch_words(matrix, word_size, threshold, &query, &batch_locs);
         assert!(
             counts[0] > 0 && counts[1] == 0 && counts[3] == 0,
             "{name}: {counts:?}"
@@ -385,6 +380,7 @@ fn a_case_b_batch_of_segments_shorter_than_a_word_fills_its_run_slot() {
                                 carry.take(),
                                 fill,
                                 Some(k_most),
+                                true,
                                 None,
                             )
                         })

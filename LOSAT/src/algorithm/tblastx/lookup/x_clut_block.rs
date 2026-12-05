@@ -2,16 +2,18 @@
 //!
 //! Instead of pre-counting every query offset's neighbours in a separate pass (`CompressedWordCount`),
 //! `x_bp_build_compressed_block` closes each block at an NCBI batch boundary inside the 4-byte-per-append
-//! record fill (`x_clut_direct.rs`), stopping a batch as soon as its appends pass the remaining room
-//! (`k_most` plus the largest batch seen so far, minus `block_appends`, where `k_most` is four hits
-//! per wave-0 backbone cell).
+//! record fill (`x_clut_direct.rs`), stopping a batch as soon as its words pass the remaining room
+//! (`k_most` plus the largest batch seen so far, minus `block_words`, where `k_most` is four hits
+//! per backbone cell: dev's bound). The words are those of all waves: Wave 0's records plus, with
+//! waves, the later waves' words counted without writing (`x_later_waves_words`), where a block can
+//! close (`x_waved_cut`).
 //!
-//! Exact algebraic identity: for `block_appends` (sum of accepted batches before batch `b`),
-//! `max_batch` (largest batch seen so far), and `w` (appends of batch `b`), the new sum stays
+//! Exact algebraic identity: for `block_words` (sum of accepted batches before batch `b`),
+//! `max_batch` (largest batch seen so far), and `w` (words of batch `b`), the new sum stays
 //! within `k_most` plus the new maximum batch size if and only if either:
-//!   - `block_appends` is at most `k_most` (batch `b` always fits regardless of its size), OR
-//!   - `block_appends` exceeds `k_most` and `w` is at most the remaining room (`k_most` plus
-//!     `max_batch` minus `block_appends`), which is strictly below `max_batch`, so `max_batch`
+//!   - `block_words` is at most `k_most` (batch `b` always fits regardless of its size), OR
+//!   - `block_words` exceeds `k_most` and `w` is at most the remaining room (`k_most` plus
+//!     `max_batch` minus `block_words`), which is strictly below `max_batch`, so `max_batch`
 //!     never increases and the remaining room is bounded before batch `b` begins.
 //!
 //! When batch `b` overflows its room, the block closes deterministically before batch `b`
@@ -121,6 +123,169 @@ impl XCompressedBlockPass1 {
     }
 }
 
+// No NCBI counterpart: counts the cells `XWords` gives, without writing them.
+struct XCountSink(usize);
+
+impl XSink for XCountSink {
+    #[inline(always)]
+    fn one(&mut self, _index: u32) {
+        self.0 += 1;
+    }
+
+    #[inline(always)]
+    fn many(&mut self, _partial: u32, last: &[u32]) {
+        self.0 += last.len();
+    }
+
+    #[inline(always)]
+    fn many_coded(&mut self, _partial: u32, _scale: u32, codes: &[u8]) {
+        self.0 += codes.len();
+    }
+}
+
+// No NCBI counterpart: the words of the offset at `start` in the waves after wave 0 (`others`, the
+// last letters after wave 0's), counted without writing them; 0 without `others`.
+#[inline]
+fn x_later_waves_words(
+    words: &XWords<'_>,
+    start: &XWordStart,
+    word: &[u8],
+    others: Option<&std::ops::Range<u32>>,
+) -> usize {
+    let Some(others) = others else {
+        return 0;
+    };
+    let mut count = XCountSink(0);
+    words.for_each_word_from(start, word, others, &mut count);
+    count.0
+}
+
+// No NCBI counterpart: an upper bound on the words (all waves) of the offsets of `batch_locs`. An
+// offset adds at most its own cell plus the cells `a` whose score `S(a) = sum_i M[q_i][a_i]`
+// reaches the threshold `T`, and for any `lambda >= 0` their number is at most
+// `sum_a e^(lambda (S(a) - T)) = e^(-lambda T) prod_i sum_c e^(lambda M[q_i][c])` (Chernoff). One
+// `lambda` serves the window, the one that minimises the bound of its mean letter; an offset
+// with a letter outside the compressed alphabet has no words (`XWords::word_start`). The sum is
+// rounded up by a relative 1e-9, far above the rounding of the logarithms.
+fn x_words_upper_bound(
+    words: &XWords<'_>,
+    word_size: usize,
+    query: &[u8],
+    batch_locs: &[Vec<(i32, i32)>],
+) -> f64 {
+    let valid = |residue: u8| usize::from(words.compress_table[residue as usize]) < words.alphabet;
+    let mut letters = [0usize; BLASTAA_SIZE];
+    let mut offsets = 0usize;
+    for locs in batch_locs {
+        let _ = x_for_each_offset(word_size, query, locs, |_, word| {
+            offsets += 1;
+            for &residue in word {
+                letters[residue as usize] += 1;
+            }
+            true
+        });
+    }
+    if words.threshold == 0 || offsets == 0 {
+        // Only the own cell (`for_each_word_from` returns after it).
+        return offsets as f64;
+    }
+    let threshold = f64::from(words.threshold);
+    let row = |residue: usize| &words.matrix[residue][..words.alphabet];
+    let log_z = |residue: usize, lambda: f64| -> f64 {
+        let top = row(residue)
+            .iter()
+            .map(|&score| lambda * f64::from(score))
+            .fold(f64::NEG_INFINITY, f64::max);
+        top + row(residue)
+            .iter()
+            .map(|&score| (lambda * f64::from(score) - top).exp())
+            .sum::<f64>()
+            .ln()
+    };
+    let used: Vec<usize> = (0..BLASTAA_SIZE)
+        .filter(|&residue| letters[residue] != 0 && valid(residue as u8))
+        .collect();
+    let used_total: usize = used.iter().map(|&residue| letters[residue]).sum();
+    if used_total == 0 {
+        return 0.0;
+    }
+    let widest = used
+        .iter()
+        .flat_map(|&residue| row(residue).iter())
+        .map(|&score| score.unsigned_abs())
+        .max()
+        .unwrap_or(1)
+        .max(1);
+    // The exponent of a mean word, convex in `lambda`: golden-section search on [0, 30 / widest].
+    let mean_exponent = |lambda: f64| -> f64 {
+        let sum: f64 = used
+            .iter()
+            .map(|&residue| letters[residue] as f64 * log_z(residue, lambda))
+            .sum();
+        word_size as f64 * sum / used_total as f64 - lambda * threshold
+    };
+    let ratio = (5f64.sqrt() - 1.0) / 2.0;
+    let (mut low, mut high) = (0.0, 30.0 / f64::from(widest));
+    for _ in 0..64 {
+        let left = high - ratio * (high - low);
+        let right = low + ratio * (high - low);
+        if mean_exponent(left) <= mean_exponent(right) {
+            high = right;
+        } else {
+            low = left;
+        }
+    }
+    let lambda = (low + high) / 2.0;
+    let mut logs = [0f64; BLASTAA_SIZE];
+    for &residue in &used {
+        logs[residue] = log_z(residue, lambda);
+    }
+    let mut total = 0f64;
+    for locs in batch_locs {
+        let _ = x_for_each_offset(word_size, query, locs, |_, word| {
+            if word.iter().all(|&residue| valid(residue)) {
+                let exponent: f64 = word.iter().map(|&residue| logs[residue as usize]).sum();
+                total += (exponent - lambda * threshold).exp() + 1.0;
+            }
+            true
+        });
+    }
+    total * (1.0 + 1e-9)
+}
+
+// No NCBI counterpart: the cut of a block with waves (word sizes 6 and 7). Returns `k_most` and
+// the letters of the waves after wave 0 whose words Pass 1 counts (`x_later_waves_words`).
+// Dev's bound (`x_word_blocks`): four hits per cell of the whole backbone plus the largest batch,
+// on all waves' words. A block can close only before a batch after its first, and only when the
+// batches before it pass `k_most`: with one batch, or where `x_words_upper_bound` of all batches
+// but the last stays within `k_most` (`gate`), no batch closes the block, so Pass 1 does not
+// count (`usize::MAX`, the same blocks).
+#[allow(clippy::too_many_arguments)]
+fn x_waved_cut(
+    words: &XWords<'_>,
+    header: &XHeader,
+    word_size: usize,
+    query: &[u8],
+    batch_locs: &[Vec<(i32, i32)>],
+    wave0: &XBucketWave,
+    cut: bool,
+    k_most_override: Option<usize>,
+    gate: bool,
+) -> (usize, Option<std::ops::Range<u32>>) {
+    if !cut || batch_locs.len() <= 1 {
+        return (usize::MAX, None);
+    }
+    let k_most = k_most_override
+        .unwrap_or(COMPRESSED_HITS_PER_BACKBONE_CELL * (header.backbone_size - 1));
+    if gate
+        && x_words_upper_bound(words, word_size, query, &batch_locs[..batch_locs.len() - 1])
+            <= k_most as f64
+    {
+        return (usize::MAX, None);
+    }
+    (k_most, Some(wave0.letters.end..header.alphabet as u32))
+}
+
 // No NCBI counterpart: groups `locations` (sorted, disjoint within queries) by `batch_ends`.
 fn x_split_locations_by_batch(
     locations: &[(i32, i32)],
@@ -201,8 +366,9 @@ impl<const BLOCK: usize> Drop for XAccumWorkerSlot<'_, BLOCK> {
     }
 }
 
-// No NCBI counterpart: records one uncapped batch (Batch 0 or Case A `block_appends <= k_most`)
-// into `worker_pool`, assigning global run slots `run_slots[i]`. Returns `(batch_appends,
+// No NCBI counterpart: records one uncapped batch (Batch 0 or Case A `block_words <= k_most`)
+// into `worker_pool`, assigning global run slots `run_slots[i]`, and with `others` counts the
+// words of the later waves (`x_later_waves_words`). Returns `(batch_appends, batch_words,
 // stopped, per_run_word_starts)`.
 #[allow(clippy::too_many_arguments)]
 fn x_record_uncapped_runs<const BLOCK: usize, const CHUNK: usize, const WAVED: bool>(
@@ -212,6 +378,7 @@ fn x_record_uncapped_runs<const BLOCK: usize, const CHUNK: usize, const WAVED: b
     runs: &[Vec<(i32, i32)>],
     run_slots: &[usize],
     wave_letters: &std::ops::Range<u32>,
+    others: Option<&std::ops::Range<u32>>,
     wave_buckets: usize,
     prior_appends: usize,
     max_appends: usize,
@@ -220,14 +387,15 @@ fn x_record_uncapped_runs<const BLOCK: usize, const CHUNK: usize, const WAVED: b
     first_cap: usize,
     worker_pool: &Mutex<Vec<XWorkerRecord<BLOCK>>>,
     seg_pool: &Mutex<Vec<Vec<u32>>>,
-) -> (usize, bool, Vec<Vec<XWordStart>>) {
+) -> (usize, usize, bool, Vec<Vec<XWordStart>>) {
     let run_count = runs.len();
     if run_count == 0 {
-        return (0, false, Vec::new());
+        return (0, 0, false, Vec::new());
     }
     let appended = AtomicUsize::new(prior_appends);
     let stopped = AtomicBool::new(false);
     let batch_added = AtomicUsize::new(0);
+    let batch_later = AtomicUsize::new(0);
     let run_starts = passes.run(
         run_count,
         false,
@@ -236,6 +404,7 @@ fn x_record_uncapped_runs<const BLOCK: usize, const CHUNK: usize, const WAVED: b
             let worker = slot.record_mut();
             let before_run = worker.targets.len();
             let mut local_starts = Vec::new();
+            let mut later = 0usize;
             let mut state = XRunAppendState::<BLOCK, CHUNK>::new(
                 worker,
                 prior_appends,
@@ -251,6 +420,7 @@ fn x_record_uncapped_runs<const BLOCK: usize, const CHUNK: usize, const WAVED: b
                             return true;
                         };
                         local_starts.push(start);
+                        later += x_later_waves_words(words, &start, word, others);
                         state.record_offset(offset, |targets| {
                             words.for_each_word_from(&start, word, wave_letters, targets);
                         })
@@ -264,12 +434,15 @@ fn x_record_uncapped_runs<const BLOCK: usize, const CHUNK: usize, const WAVED: b
             }
             let added = state.worker.targets.len() - before_run;
             batch_added.fetch_add(added, Ordering::Relaxed);
+            batch_later.fetch_add(later, Ordering::Relaxed);
             state.finish(run_slots[idx], wave_buckets);
             local_starts
         },
     );
+    let added = batch_added.into_inner();
     (
-        batch_added.into_inner(),
+        added,
+        added + batch_later.into_inner(),
         stopped.load(Ordering::Relaxed),
         run_starts,
     )
@@ -425,17 +598,20 @@ enum XCappedBatch<const BLOCK: usize> {
         word_starts: Vec<Vec<XWordStart>>,
         /// The batch's records (wave 0's appends where the build has waves).
         appends: usize,
-        /// The batch's words, all waves' (`x_count_words`).
+        /// The batch's words, all waves' (`x_later_waves_words`).
         words: usize,
     },
     Overflow(XBlockCarry<BLOCK>),
 }
 
-// No NCBI counterpart: records one batch under exact append budget `room` (Case B: `block_appends >
-// k_most`) directly into the block's reused `worker_pool`, stopping as soon as appends pass `room`
-// or `max_appends - block_appends`. On fit, workers return to `worker_pool` with zero extra
-// `XRecord` allocations; on overflow, only the overflowing batch's suffix is split into
-// `XBlockCarry` and the workers return cleanly to `worker_pool`.
+// No NCBI counterpart: records one batch under exact word budget `room` (Case B: `block_words >
+// k_most`) directly into the block's reused `worker_pool`, stopping as soon as its words (its
+// records, and with `others` the later waves' words, `x_later_waves_words`) pass `room` or
+// `max_appends - block_appends`. The words are at least the records, so a batch that fits the
+// second also fits the record cap; one whose words pass it closes the block before it (a cut
+// within dev's bound). On fit, workers return to `worker_pool` with zero extra `XRecord`
+// allocations; on overflow, only the overflowing batch's suffix is split into `XBlockCarry` and
+// the workers return cleanly to `worker_pool`.
 #[allow(clippy::too_many_arguments)]
 fn x_record_capped_batch<const BLOCK: usize, const WAVED: bool>(
     words: &XWords<'_>,
@@ -462,7 +638,7 @@ fn x_record_capped_batch<const BLOCK: usize, const WAVED: bool>(
         1
     };
     let batch_appended = AtomicUsize::new(0);
-    // The batch's words (`x_count_words`): its records, and with `others` the cells of the later
+    // The batch's words (`x_later_waves_words`): its records, and with `others` the cells of the later
     // waves.
     let batch_words = AtomicUsize::new(0);
     let stopped = AtomicBool::new(false);
@@ -668,13 +844,17 @@ fn x_record_capped_batch<const BLOCK: usize, const WAVED: bool>(
 }
 
 // No NCBI counterpart: Pass-1 batch loop shared by single-wave and multi-wave block builds.
-// Records Wave 0 (or the sole wave) batch by batch until the window finishes or a batch exceeds
-// its room `k_most + max_batch_words - block_appends`.
+// Records Wave 0 (or the sole wave) batch by batch until the window finishes or a batch's words
+// (all waves': its records, and with `others` the later waves' words) exceed its room
+// `k_most + max_batch_words - block_words`.
 struct XWave0BlockResult<const BLOCK: usize> {
     workers: Vec<XWorkerRecord<BLOCK>>,
     word_starts: Vec<Vec<XWordStart>>,
     run_count: usize,
     total_appends: usize,
+    /// Per accepted batch, the end of its run slots and its records (Wave 0's appends), from which
+    /// `x_finish_block_waves` takes each batch's words of all waves.
+    batch_runs: Vec<(usize, usize)>,
     accepted_batches: usize,
     max_batch_words: usize,
     carry: Option<XBlockCarry<BLOCK>>,
@@ -689,6 +869,7 @@ fn x_pass1_close_block<const BLOCK: usize, const CHUNK: usize, const WAVED: bool
     query: &[u8],
     batch_locs: &[Vec<(i32, i32)>],
     wave_letters: &std::ops::Range<u32>,
+    others: Option<&std::ops::Range<u32>>,
     wave_buckets: usize,
     k_most: usize,
     prev_max_batch_words: usize,
@@ -710,7 +891,7 @@ fn x_pass1_close_block<const BLOCK: usize, const CHUNK: usize, const WAVED: bool
 
     // Batch 0 (always accepted into this block).
     let b0_pieces = if parts > 1 { x_bucket_pieces(parts) } else { 1 };
-    let (b0_appends, b0_runs, b0_stopped) = if let Some(carry) = carry_in {
+    let (b0_appends, b0_words, b0_runs, b0_stopped) = if let Some(carry) = carry_in {
         let (slotted_pieces, slotted_runs, total_slots) =
             x_merge_carry_and_runs(word_size, carry, b0_pieces);
         if WAVED {
@@ -737,8 +918,15 @@ fn x_pass1_close_block<const BLOCK: usize, const CHUNK: usize, const WAVED: bool
                 .collect()
         };
         let mut carried_appends = 0usize;
+        let mut carried_words = 0usize;
         for ((slot, piece), cursors) in slotted_pieces.into_iter().zip(piece_cursors) {
             carried_appends += piece.targets.len();
+            carried_words += piece.targets.len();
+            for start in &piece.word_starts {
+                let off = start.offset as usize;
+                carried_words +=
+                    x_later_waves_words(words, start, &query[off..off + word_size], others);
+            }
             if WAVED {
                 all_word_starts[slot] = piece.word_starts;
             }
@@ -758,13 +946,14 @@ fn x_pass1_close_block<const BLOCK: usize, const CHUNK: usize, const WAVED: bool
         let new_slots: Vec<usize> = slotted_runs.iter().map(|&(slot, _)| slot).collect();
         let new_runs: Vec<Vec<(i32, i32)>> =
             slotted_runs.into_iter().map(|(_, segs)| segs).collect();
-        let (added, stopped, new_starts) = x_record_uncapped_runs::<BLOCK, CHUNK, WAVED>(
+        let (added, added_words, stopped, new_starts) = x_record_uncapped_runs::<BLOCK, CHUNK, WAVED>(
             words,
             word_size,
             query,
             &new_runs,
             &new_slots,
             wave_letters,
+            others,
             wave_buckets,
             carried_appends,
             max_appends,
@@ -779,14 +968,19 @@ fn x_pass1_close_block<const BLOCK: usize, const CHUNK: usize, const WAVED: bool
                 all_word_starts[slot] = starts;
             }
         }
-        (carried_appends + added, total_slots, stopped)
+        (
+            carried_appends + added,
+            carried_words + added_words,
+            total_slots,
+            stopped,
+        )
     } else if batch_locs[0].is_empty() {
         // Run any extra Karlin tasks on the pool even when batch 0 is split or all-masked.
         if let Some(extra_tasks) = extra.take() {
             let _ =
                 XBucketPasses::latched(tasks, Some(extra_tasks)).run(0, false, || (), |_, _| ());
         }
-        (0, 0, false)
+        (0, 0, 0, false)
     } else {
         let b0_cuts = if parts > 1 {
             x_offset_parts(word_size, &batch_locs[0], b0_pieces)
@@ -794,13 +988,14 @@ fn x_pass1_close_block<const BLOCK: usize, const CHUNK: usize, const WAVED: bool
             vec![batch_locs[0].clone()]
         };
         let b0_slots: Vec<usize> = (0..b0_cuts.len()).collect();
-        let (added, stopped, starts) = x_record_uncapped_runs::<BLOCK, CHUNK, WAVED>(
+        let (added, added_words, stopped, starts) = x_record_uncapped_runs::<BLOCK, CHUNK, WAVED>(
             words,
             word_size,
             query,
             &b0_cuts,
             &b0_slots,
             wave_letters,
+            others,
             wave_buckets,
             0,
             max_appends,
@@ -813,7 +1008,7 @@ fn x_pass1_close_block<const BLOCK: usize, const CHUNK: usize, const WAVED: bool
         if WAVED {
             all_word_starts = starts;
         }
-        (added, b0_cuts.len(), stopped)
+        (added, added_words, b0_cuts.len(), stopped)
     };
 
     if b0_stopped || b0_appends > max_appends {
@@ -822,8 +1017,9 @@ fn x_pass1_close_block<const BLOCK: usize, const CHUNK: usize, const WAVED: bool
             word_starts: Vec::new(),
             run_count: 0,
             total_appends: b0_appends,
+            batch_runs: Vec::new(),
             accepted_batches: 1,
-            max_batch_words: prev_max_batch_words.max(b0_appends),
+            max_batch_words: prev_max_batch_words.max(b0_words),
             carry: None,
             too_large: true,
             unused_segments: Vec::new(),
@@ -831,8 +1027,10 @@ fn x_pass1_close_block<const BLOCK: usize, const CHUNK: usize, const WAVED: bool
     }
 
     let mut block_appends = b0_appends;
-    let mut max_batch_words = prev_max_batch_words.max(b0_appends);
+    let mut block_words = b0_words;
+    let mut max_batch_words = prev_max_batch_words.max(b0_words);
     let mut total_runs = b0_runs;
+    let mut batch_runs = vec![(b0_runs, b0_appends)];
     let mut accepted_batches = 1usize;
     let mut carry_out: Option<XBlockCarry<BLOCK>> = None;
     let mut overflow_max = false;
@@ -842,6 +1040,7 @@ fn x_pass1_close_block<const BLOCK: usize, const CHUNK: usize, const WAVED: bool
             for locs in &batch_locs[1..] {
                 if locs.is_empty() {
                     accepted_batches += 1;
+                    batch_runs.push((total_runs, 0));
                     continue;
                 }
                 let cuts = if parts > 1 {
@@ -849,16 +1048,21 @@ fn x_pass1_close_block<const BLOCK: usize, const CHUNK: usize, const WAVED: bool
                 } else {
                     vec![locs.clone()]
                 };
-                if block_appends <= k_most {
-                    // Case A: prior appends stay within `k_most`, so this batch fits regardless of size.
+                if block_words <= k_most {
+                    // Case A: prior words stay within `k_most`, so this batch fits regardless of size.
                     let slots: Vec<usize> = (total_runs..total_runs + cuts.len()).collect();
-                    let (added, stopped, starts) = x_record_uncapped_runs::<BLOCK, CHUNK, WAVED>(
+                    let (added, added_words, stopped, starts) = x_record_uncapped_runs::<
+                        BLOCK,
+                        CHUNK,
+                        WAVED,
+                    >(
                         words,
                         word_size,
                         query,
                         &cuts,
                         &slots,
                         wave_letters,
+                        others,
                         wave_buckets,
                         block_appends,
                         max_appends,
@@ -877,20 +1081,23 @@ fn x_pass1_close_block<const BLOCK: usize, const CHUNK: usize, const WAVED: bool
                         all_word_starts.extend(starts);
                     }
                     block_appends += added;
-                    max_batch_words = max_batch_words.max(added);
+                    block_words += added_words;
+                    max_batch_words = max_batch_words.max(added_words);
                     total_runs += cuts.len();
+                    batch_runs.push((total_runs, added));
                     accepted_batches += 1;
                 } else {
-                    // Case B: prior appends exceed `k_most`; this batch fits only within remaining `room`.
+                    // Case B: prior words exceed `k_most`; this batch fits only within remaining `room`.
                     let room = k_most
                         .saturating_add(max_batch_words)
-                        .saturating_sub(block_appends);
+                        .saturating_sub(block_words);
                     match x_record_capped_batch::<BLOCK, WAVED>(
                         words,
                         word_size,
                         query,
                         &cuts,
                         wave_letters,
+                        others,
                         wave_buckets,
                         total_runs,
                         block_appends,
@@ -904,12 +1111,15 @@ fn x_pass1_close_block<const BLOCK: usize, const CHUNK: usize, const WAVED: bool
                         XCappedBatch::Fits {
                             word_starts,
                             appends,
+                            words: batch_words,
                         } => {
                             if WAVED {
                                 all_word_starts.extend(word_starts);
                             }
                             block_appends += appends;
+                            block_words += batch_words;
                             total_runs += cuts.len();
+                            batch_runs.push((total_runs, appends));
                             accepted_batches += 1;
                         }
                         XCappedBatch::Overflow(carry) => {
@@ -928,6 +1138,7 @@ fn x_pass1_close_block<const BLOCK: usize, const CHUNK: usize, const WAVED: bool
             word_starts: Vec::new(),
             run_count: 0,
             total_appends: block_appends,
+            batch_runs: Vec::new(),
             accepted_batches,
             max_batch_words,
             carry: None,
@@ -944,6 +1155,7 @@ fn x_pass1_close_block<const BLOCK: usize, const CHUNK: usize, const WAVED: bool
         word_starts: all_word_starts,
         run_count: total_runs,
         total_appends: block_appends,
+        batch_runs,
         accepted_batches,
         max_batch_words,
         carry: carry_out,
@@ -1088,6 +1300,7 @@ fn x_buckets_block_one_wave<S: CompressedScores, const BLOCK: usize, const CHUNK
         query,
         batch_locs,
         &(0..header.alphabet as u32),
+        None,
         buckets,
         k_most,
         prev_max_batch_words,
@@ -1140,7 +1353,11 @@ fn x_finish_block_waves<const BLOCK: usize, const CHUNK: usize>(
     let wave0_total = res.total_appends;
     let run_count = res.run_count;
     let accepted_batches = res.accepted_batches;
-    let max_batch_words = res.max_batch_words;
+    let batch_runs = res.batch_runs;
+    let mut max_batch_words = res.max_batch_words;
+    // The appends of waves `1..waves` per run slot: with `batch_runs`, each accepted batch's words
+    // of all waves (Pass 1 counts them only where its block can close, `x_waved_cut`).
+    let later_runs: Vec<AtomicUsize> = (0..run_count).map(|_| AtomicUsize::new(0)).collect();
     let carry_out = res.carry;
     let first_cap = x_mapped_record_entries();
     let record_pool: XRecordPool<BLOCK> = Mutex::new(
@@ -1189,6 +1406,7 @@ fn x_finish_block_waves<const BLOCK: usize, const CHUNK: usize>(
                         false,
                         || XWorkerCollector::new(&record_pool, &workers_out, first_cap, 0),
                         |collector, part| {
+                            let before = collector.record_mut().targets.len();
                             let mut state = XRunAppendState::<BLOCK, CHUNK>::new(
                                 collector.record_mut(),
                                 prior,
@@ -1206,6 +1424,10 @@ fn x_finish_block_waves<const BLOCK: usize, const CHUNK: usize>(
                                     break;
                                 }
                             }
+                            later_runs[part].fetch_add(
+                                state.worker.targets.len() - before,
+                                Ordering::Relaxed,
+                            );
                             state.finish(part, wave.buckets);
                         },
                     );
@@ -1300,6 +1522,15 @@ fn x_finish_block_waves<const BLOCK: usize, const CHUNK: usize>(
             carry_out,
         );
     }
+    let mut slot = 0usize;
+    for (runs_end, records) in batch_runs {
+        let later: usize = later_runs[slot..runs_end]
+            .iter()
+            .map(|later| later.load(Ordering::Relaxed))
+            .sum();
+        max_batch_words = max_batch_words.max(records + later);
+        slot = runs_end;
+    }
     starts[backbone_size] = hits_base as u32;
     let mut pv_array_bts = PV_ARRAY_BTS;
     if (nonempty_count as f64) <= 0.01 * (backbone_size as f64) {
@@ -1325,8 +1556,9 @@ fn x_finish_block_waves<const BLOCK: usize, const CHUNK: usize>(
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1168-1175, :1182-1242
-// Waved in-build block closing (word sizes 6 and 7): closes on Wave 0's appends, then runs
-// waves `1..waves` only on the accepted batches' `word_starts`.
+// Waved in-build block closing (word sizes 6 and 7): closes on all waves' words (`x_waved_cut`;
+// `gate` false counts them in every window of 2+ batches), then runs waves `1..waves` only on the
+// accepted batches' `word_starts`.
 #[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 fn x_buckets_block_waves<const BLOCK: usize, const CHUNK: usize>(
@@ -1341,6 +1573,7 @@ fn x_buckets_block_waves<const BLOCK: usize, const CHUNK: usize>(
     parts: usize,
     tasks: usize,
     k_most_override: Option<usize>,
+    gate: bool,
     max_appends: usize,
     wave_letters: usize,
     waves: usize,
@@ -1349,13 +1582,24 @@ fn x_buckets_block_waves<const BLOCK: usize, const CHUNK: usize>(
     kept_pv: Vec<u32>,
 ) -> (Option<XFlatBuild>, usize, usize, Option<XBlockCarry<BLOCK>>) {
     let wave0 = x_bucket_wave(0, wave_letters, header);
-    let k_most = k_most_override.unwrap_or(COMPRESSED_HITS_PER_BACKBONE_CELL * wave0.cells.len());
+    let (k_most, others) = x_waved_cut(
+        words,
+        header,
+        word_size,
+        query,
+        batch_locs,
+        &wave0,
+        true,
+        k_most_override,
+        gate,
+    );
     let res = x_pass1_close_block::<BLOCK, CHUNK, true>(
         words,
         word_size,
         query,
         batch_locs,
         &wave0.letters,
+        others.as_ref(),
         wave0.buckets,
         k_most,
         prev_max_batch_words,
@@ -1397,6 +1641,7 @@ fn x_buckets_block_with<S: CompressedScores, const BLOCK: usize, const CHUNK: us
     carry_in: Option<XBlockCarry<BLOCK>>,
     fill: XRecordFill<'_>,
     k_most_override: Option<usize>,
+    gate: bool,
     max_appends: Option<usize>,
 ) -> Option<(XFlatBuild, usize, usize, Option<XBlockCarry<BLOCK>>)> {
     let header = XHeader::new(word_size)?;
@@ -1452,6 +1697,7 @@ fn x_buckets_block_with<S: CompressedScores, const BLOCK: usize, const CHUNK: us
             parts,
             tasks,
             k_most_override,
+            gate,
             max_appends,
             wave_letters,
             waves,
@@ -1519,6 +1765,7 @@ pub(crate) fn x_bp_compressed_block_pass1(
                 query,
                 &batch_locs,
                 &(0..header.alphabet as u32),
+                None,
                 buckets,
                 k_most,
                 prev_max_batch_words,
@@ -1531,17 +1778,24 @@ pub(crate) fn x_bp_compressed_block_pass1(
             )
         } else {
             let wave0 = x_bucket_wave(0, wave_letters, &header);
-            let k_most = if cut {
-                COMPRESSED_HITS_PER_BACKBONE_CELL * wave0.cells.len()
-            } else {
-                usize::MAX
-            };
+            let (k_most, others) = x_waved_cut(
+                &words,
+                &header,
+                word_size,
+                query,
+                &batch_locs,
+                &wave0,
+                cut,
+                None,
+                true,
+            );
             x_pass1_close_block::<X_RECORD_BLOCK, X_COUNT_CHUNK, true>(
                 &words,
                 word_size,
                 query,
                 &batch_locs,
                 &wave0.letters,
+                others.as_ref(),
                 wave0.buckets,
                 k_most,
                 prev_max_batch_words,
@@ -1762,21 +2016,9 @@ pub(crate) fn x_bp_build_compressed_block(
                 x_flat_args,
             )?
         };
+        // The batch's words of all waves: the table's hits.
         let hits_len = match &table {
-            XCompressedLookup::Flat(flat) => {
-                if let Some(header) = XHeader::new(word_size) {
-                    let wave_letters = x_wave_letters(&header, X_WAVE_CELLS);
-                    let waves = header.alphabet.div_ceil(wave_letters);
-                    if waves > 1 {
-                        let wave0 = x_bucket_wave(0, wave_letters, &header);
-                        flat.starts[wave0.cells.end] as usize
-                    } else {
-                        flat.hits.len()
-                    }
-                } else {
-                    flat.hits.len()
-                }
-            }
+            XCompressedLookup::Flat(flat) => flat.hits.len(),
             XCompressedLookup::Reference(_) => 0,
         };
         return Some(XBlockBuildResult {

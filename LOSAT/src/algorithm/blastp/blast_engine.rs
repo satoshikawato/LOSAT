@@ -3493,7 +3493,7 @@ fn psiblast_pssms(
             return Err(PssmStop {
                 query,
                 error,
-                files,
+                files: files.stopped(),
             }
             .into());
         }
@@ -5105,7 +5105,10 @@ pub fn run(
             }
         }
     }
-    result
+    // The run's end: a failed write of the report that the run went on after (SAM's records,
+    // outfmt 11's 802.4 post, a write NCBI makes unchecked) ends it with exit status 6
+    // (`ReportStream::end`; Owner decision RGCUT-1, 2026-12-04, Q-RGCUT=A).
+    stream.end(result)
 }
 
 /// The error archive of a run that stopped in `Run` with `error` before its search wrote
@@ -6167,7 +6170,7 @@ fn check_pairwise_shown_titles(
         view.args,
         view.pairwise_hits,
         rows_of,
-        view.listed_titles,
+        view.listed_parsed,
         view.psi_found_before,
     );
     match view.listed_titles {
@@ -7363,6 +7366,8 @@ fn search(
     } else {
         0
     };
+    // The `-subject` records with hits in the run's calls so far (`BlastpReports::record_hits`).
+    let record_hits = std::sync::Mutex::default();
     // The searches and reports of the batches up to the input record `input_done` and
     // the searched query `searched_done`; `stopped`: the PSSM files of a PSSM's stop at the last
     // of them (`BlastpReports::stopped_pssms`).
@@ -7419,6 +7424,7 @@ fn search(
             call_requests: None,
             x_plan_blocks: true,
             domain_results: None,
+            record_hits: Some(&record_hits),
         };
         run_resolved_in_pool(
             args,
@@ -7837,6 +7843,7 @@ fn search(
                                 call_requests: None,
                                 x_plan_blocks: false,
                                 domain_results: None,
+                                record_hits: Some(&record_hits),
                             },
                             x_block,
                         )
@@ -8247,6 +8254,14 @@ fn x_query_block_plan(
                 return None;
             }
             if pairwise && check_shown_subject_titles(0..subjects.len(), subjects).is_err() {
+                return None;
+            }
+            // Two `-subject` records that NCBI's scope takes for one (line DBID item S7): the
+            // refusal of the reports that read the records one by one holds the records of the
+            // run's earlier batches (`db_subject::refuse_weak_batches`), which a block's call
+            // would not see.
+            let believed: Vec<_> = subjects.iter().map(FastaRecord::believed).collect();
+            if crate::report::db_subject::records_find_each_other(&believed) {
                 return None;
             }
         }
@@ -9652,6 +9667,7 @@ fn reports_then_batch_error(
         call_requests: None,
         x_plan_blocks: false,
         domain_results: None,
+        record_hits: reports.record_hits,
     };
     if let Err(error) = run_resolved_in_pool(
         args.clone(),
@@ -9699,11 +9715,15 @@ pub(super) struct ScopeRecords<'a> {
 
 /// The domain search's results handed to a `-show_domain_hits` formatting call
 /// (`BlastpReports::domain_results`): each query's hit list and its RPS gapped K
-/// (`CCmdLineBlastXMLReportData::GetKappa`).
+/// (`CCmdLineBlastXMLReportData::GetKappa`), and the scope's next loader's database.
 #[derive(Clone, Copy)]
 struct DomainResults<'a> {
     lists: &'a [Option<BlastpHitList>],
     gapped_k: Option<&'a [f64]>,
+    /// `-db`, whose loader NCBI's scope asks after the domain database's for a subject's
+    /// Seq-align id (`ListedTitles::section_shown`), where the scope has a domain loader of its
+    /// own (`DeltaRun::scope_domain`); `None` where `-rpsdb` names `-db` (one loader).
+    scope_next: Option<&'a database::BlastpDatabase>,
 }
 
 /// What the reports of the searched batches need besides the search: the reader's
@@ -9777,6 +9797,13 @@ struct BlastpReports<'a> {
     /// takes in place of a search of its own (`prelim_run::run_preliminary`; NCBI formats the
     /// domain search's results, `CDeltaBlast::GetDomainResults`). `None` for every other call.
     domain_results: Option<DomainResults<'a>>,
+    /// The `-subject` records with hits in the run's calls so far (`db_subject::RecordHits`), to
+    /// which each call adds its own after LOSAT's refusal of the records that NCBI's scope takes
+    /// for one (`prefetch_call`): NCBI's scope keeps them from batch to batch. The run's one,
+    /// which all of its calls share (the search of all queries, the batches before a failing
+    /// one, a block of the block search, psiblast's and deltablast's rounds); `None`: the call's
+    /// own (a call of the preliminary stage only, which reports nothing).
+    record_hits: Option<&'a std::sync::Mutex<crate::report::db_subject::RecordHits>>,
 }
 
 impl<'a> BlastpReports<'a> {
@@ -9801,6 +9828,7 @@ impl<'a> BlastpReports<'a> {
             call_requests: None,
             x_plan_blocks: false,
             domain_results: None,
+            record_hits: None,
         }
     }
 }
@@ -11926,7 +11954,7 @@ fn prefetch_call<'a>(
             ),
         },
     );
-    let record_titles = report_prep::shown_record_titles(&listed_titles);
+    let mut record_titles = report_prep::shown_record_titles(&listed_titles);
     // The letters and titles that the reports read (`shown_of`), borrowed from the listed
     // titles' `shown` alone: the holders' records go in their `parsed` after the checks
     // (`ListedTitles::show_holders`).
@@ -11934,10 +11962,12 @@ fn prefetch_call<'a>(
         Some(database::ListedTitles { ref shown, .. }) => Some(shown),
         None => None,
     };
+    // A subject set's records, which `shown_of` gives where there are no listed titles.
+    let set_records = subject_records;
     let (subject_records, subject_titles, shown_subjects) = report_prep::shown_of(
         listed_shown,
         subjects,
-        subject_records,
+        set_records,
         &call_titles,
         record_titles.as_deref(),
     );
@@ -12074,6 +12104,18 @@ fn prefetch_call<'a>(
     // format is written (`report_prep`), of the formats as their writers read the subjects
     // (`BlastpReport::read_plans`).
     let read_plans = BlastpReport::read_plans(format_plans, &args);
+    // The records of a subject set whose ids `-parse_deflines` read, by subject index, whose hits
+    // the reports join (`db_subject::rank_joins_in_hit`) and the refusals before them too.
+    let records_parsed = if args.parse_deflines && listed_titles.is_none() {
+        crate::report::db_subject::parsed_records(
+            subject_records
+                .iter()
+                .map(|record| (record.believed(), record.title.as_slice())),
+            args.show_gis,
+        )
+    } else {
+        Vec::new()
+    };
     let prep = report_prep::ReportPrep {
         args: &args,
         outputs,
@@ -12086,6 +12128,7 @@ fn prefetch_call<'a>(
         database,
         listed_titles: &listed_titles,
         subject_records,
+        records_parsed: &records_parsed,
         subject_titles,
         format_plans: &read_plans,
         hit_lists: &hit_lists,
@@ -12195,7 +12238,13 @@ fn prefetch_call<'a>(
     let held = report_prep::HeldLetters::recounted(
         (&prefetched.shown_records, found),
         &ranges.query_input.placements,
-        database,
+        (
+            database,
+            prefetched.domain.as_ref(),
+            reports
+                .domain_results
+                .and_then(|results| results.scope_next),
+        ),
         (&mut hit_lists, &mut engine_counts),
         phi_call.as_mut(),
         (query_records, &args, shown_subjects),
@@ -12225,19 +12274,27 @@ fn prefetch_call<'a>(
     // `sacc` and `saccver` of the database sequences with parsed Seq-ids, by rank (empty
     // without them: the others' are their `sseqid`).
     let mut subject_accessions: Vec<Option<[Arc<[u8]>; 2]>> = Vec::new();
-    // The records of a subject set whose ids `-parse_deflines` read, by subject index.
-    let records_parsed = if args.parse_deflines && listed_titles.is_none() {
-        crate::report::db_subject::parsed_records(
-            subject_records
-                .iter()
-                .map(|record| (record.believed(), record.title.as_slice())),
-            args.show_gis,
-        )
-    } else {
-        Vec::new()
-    };
-    // LOSAT's refusals of these records in outfmt 0 to 4, each such format's (`FormatRefusal`).
+    // LOSAT's refusals of these records in outfmt 0 to 4, and those of the records that NCBI's
+    // scope takes for one where it looks them up one by one (`db_subject::refuse_weak_batches`),
+    // each such format's (`FormatRefusal`): of each query batch whose prefetch is off, by the
+    // call's one answer (`batch_prefetch`, which counts the batch's Seq-aligns as `report_values`
+    // does: psiblast's before the cut), of the records with hits in that batch, against those of
+    // the run's earlier batches (the earlier calls', `BlastpReports::record_hits`, to which the
+    // call adds its own, and those of the call's earlier batches). A refusal comes before any
+    // byte of the call, in a run of one call the whole run's: the block search, whose later
+    // blocks would refuse after the bytes of the earlier ones, does not run with such records
+    // (`x_query_block_plan`, `db_subject::records_find_each_other`).
     if !records_parsed.is_empty() {
+        let believed: Vec<_> = subject_records
+            .iter()
+            .map(|record| record.believed())
+            .collect();
+        let own_hits = std::sync::Mutex::default();
+        let mut earlier = reports
+            .record_hits
+            .unwrap_or(&own_hits)
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         for (format, outfmt) in outputs.formats.iter_mut().zip(format_plans.iter()) {
             if matches!(outfmt, BlastpReport::Pairwise(_)) {
                 format
@@ -12248,6 +12305,39 @@ fn prefetch_call<'a>(
                         args.app.name(),
                     ))?;
             }
+            if let Some(lookups) = crate::report::db_subject::RecordLookups::of(
+                format.report_format(),
+                match outfmt {
+                    BlastpReport::CustomTabular(spec) => Some(*spec),
+                    _ => None,
+                },
+                crate::blastinput::app::Program::Blastp,
+            ) {
+                format
+                    .refusal
+                    .check(crate::report::db_subject::refuse_weak_batches(
+                        &believed,
+                        lookups,
+                        &earlier,
+                        batch_prefetch.report_batches().map(|(batch, one_by_one)| {
+                            (
+                                one_by_one,
+                                database::ListedTitles::reported_ranks(&hit_lists[batch]),
+                            )
+                        }),
+                        args.app.name(),
+                    ))?;
+            }
+        }
+        earlier.add(database::ListedTitles::reported_ranks(&hit_lists[..]));
+    }
+    // deltablast's `-show_domain_hits`: the domain sequences without parsed Seq-ids that NCBI's
+    // scope shows for subjects without them (`ListedTitles::show_ordinals`), in their places of
+    // the titles that every writer reads, before any reads them.
+    if let (Some(titles), Some(domain)) = (listed_titles.as_mut(), prefetched.domain.as_ref()) {
+        if !domain.ordinals().is_empty() {
+            titles.show_ordinals(domain.ordinals());
+            record_titles = report_prep::shown_record_titles(&listed_titles);
         }
     }
     let subject_ids: std::borrow::Cow<'_, [crate::algorithm::common::tabular::SubjectId]> =
@@ -12255,7 +12345,7 @@ fn prefetch_call<'a>(
             match (listed_titles.as_ref(), x_meta) {
                 (None, _) if !records_parsed.is_empty() => {
                     let (ids, accessions) =
-                        record_tabular_ids(subject_records, &records_parsed, args.app.name())?;
+                        record_tabular_ids(set_records, &records_parsed, args.app.name())?;
                     subject_accessions = accessions;
                     ids.into()
                 }
@@ -12272,7 +12362,7 @@ fn prefetch_call<'a>(
                 // EXPERIMENT (LOSAT_X_BPQBLOCK): the block search's ids made once for all
                 // blocks (`x_subject_meta`), `tabular_subject_ids` of the same records.
                 (None, Some(meta)) => meta.shown().into(),
-                (None, None) => tabular_subject_ids(subject_records).into(),
+                (None, None) => tabular_subject_ids(set_records).into(),
             }
         } else {
             Vec::new().into()

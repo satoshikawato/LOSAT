@@ -368,18 +368,42 @@ fn stream_of(stream: &mut ReportStream) -> ReportStream {
 }
 
 #[test]
-fn a_failure_after_the_formatter_or_of_sam_is_not_reported() {
+fn a_failure_after_the_formatter_or_of_sam_ends_the_run_with_exit_status_6() {
     use std::io::Write;
-    // Held to the end, written after `~CBlastFormat`: unreported.
+    let failed = (6, "BLAST failed to write output\n".to_string());
+    // Held to the end, written after `~CBlastFormat`: NCBI does not report it (exit status 0),
+    // `finish` neither; the run's `end` does (Owner decision RGCUT-1, 2026-12-04, Q-RGCUT=A).
     let mut stream = ReportStream::file(Box::new(FailAt(0)), "blastn", Site::Report);
     stream.write_all(b"held").unwrap();
     assert!(stream.finish(Ok(())).is_ok());
     assert!(stream.failed());
-    // SAM writes after `~CBlastFormat`.
+    assert_eq!(native(stream.end(Ok(()))), failed);
+    // SAM writes after `~CBlastFormat` (`Site::Silent`).
     let mut stream = ReportStream::file(Box::new(FailAt(0)), "blastn", Site::Silent);
     stream.write_all(&[b'x'; 9000]).unwrap();
     stream.write_all(b"more").unwrap();
     assert!(stream.finish(Ok(())).is_ok());
+    assert_eq!(native(stream.end(Ok(()))), failed);
+    // A run that ended without a post (`NativeError::silent_end`) and failed a write ends so too.
+    let mut stream = ReportStream::file(Box::new(FailAt(0)), "blastn", Site::Report);
+    stream.write_all(b"held").unwrap();
+    let silent = stream.finish(Err(crate::cli::NativeError::silent_end().into()));
+    assert_eq!(native(stream.end(silent)), failed);
+    // A failed run ends with its error, the bytes held left for the drop.
+    let mut stream = ReportStream::file(Box::new(FailAt(0)), "blastn", Site::Report);
+    stream.write_all(b"held").unwrap();
+    let ended = stream.end(Err(anyhow::anyhow!("the run's error")));
+    assert_eq!(ended.unwrap_err().to_string(), "the run's error");
+    // A stream whose writes all succeed writes what it holds and ends with `result`.
+    let written = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut stream = ReportStream::file(Box::new(Writes2(written.clone())), "blastn", Site::Silent);
+    stream.write_all(b"held").unwrap();
+    assert!(stream.finish(Ok(())).is_ok());
+    assert!(stream.end(Ok(())).is_ok());
+    assert_eq!(*lock(&written), b"held");
+    let mut stream = ReportStream::file(Box::new(Writes2(written.clone())), "blastn", Site::Silent);
+    let silent = stream.end(Err(crate::cli::NativeError::silent_end().into()));
+    assert!(crate::cli::is_silent_end(&silent.unwrap_err()));
 }
 
 /// The posts of `stream` go to a buffer, which is returned.
@@ -638,10 +662,13 @@ fn an_error_archive_into_the_failed_stream_is_a_write_fault() {
     // `Close` writes the first piece and what it left again, and that write fails too.
     stream.resolve_object(&pieces, &archive).unwrap();
     stream.site(Site::Report).unwrap();
+    // NCBI's text in LOSAT's words (`crate::wording::losat_text`).
     assert_eq!(
         String::from_utf8(lock(&posts).clone()).unwrap(),
-        "Error: (802.5) [blastn] CObjectOStream: error at byte 356: stack is empty: write \
+        crate::wording::losat_text(
+            "Error: (802.5) [blastn] CObjectOStream: error at byte 356: stack is empty: write \
              fault\n"
+        )
     );
 }
 
@@ -1137,9 +1164,12 @@ fn an_error_archive_written_again_at_its_close_lands_or_posts_its_write_fault() 
         err_stream.resolve_object(&pieces, &archive).unwrap();
         err_stream.site(Site::Report).unwrap();
         let posts = String::from_utf8(lock(&posts).clone()).unwrap();
-        let post = "Error: (802.5) [blastp] CObjectOStream: error at byte 356: stack is empty: \
-                    write fault\n";
-        assert_eq!(posts, if fault { post } else { "" });
+        // NCBI's text in LOSAT's words (`crate::wording::losat_text`).
+        let post = crate::wording::losat_text(
+            "Error: (802.5) [blastp] CObjectOStream: error at byte 356: stack is empty: \
+             write fault\n",
+        );
+        assert_eq!(posts, if fault { &*post } else { "" });
         let made = lock(&calls).clone();
         assert_eq!(made.len(), 2);
         assert_eq!(made[1].0, &archive[..356]);
@@ -1283,9 +1313,12 @@ fn strategy_stream_models_close_failure_and_subsequent_write_fault() {
         .write_object(&doc2, &pieces2, &[], &mut diag, Some(&handle))
         .unwrap_err();
     assert!(is_strategy_write_fault(&err));
+    // NCBI's text in LOSAT's words (`crate::wording::losat_text`).
     assert_eq!(
         String::from_utf8(diag).unwrap(),
-        "Error: (802.5) [blastp] CObjectOStream: error at byte 975: stack is empty: write fault\n"
+        crate::wording::losat_text(
+            "Error: (802.5) [blastp] CObjectOStream: error at byte 975: stack is empty: write fault\n"
+        )
     );
     let msgs = handle.take_messages();
     assert_eq!(msgs.len(), 1);
@@ -1324,9 +1357,12 @@ fn strategy_stream_large_request_faults_at_piece_plus_back_limit() {
         .unwrap_err();
     assert!(is_strategy_write_fault(&err));
     assert_eq!(lock(&took).len(), 10_000);
+    // NCBI's text in LOSAT's words (`crate::wording::losat_text`).
     assert_eq!(
         String::from_utf8(diag).unwrap(),
-        "Error: (802.5) [tblastn] CObjectOStream: error at byte 12128: stack is empty: write fault\n"
+        crate::wording::losat_text(
+            "Error: (802.5) [tblastn] CObjectOStream: error at byte 12128: stack is empty: write fault\n"
+        )
     );
 }
 
@@ -1357,11 +1393,12 @@ fn strategy_stream_byte_block_fault_posts_line_and_live_stack_trace() {
         .write_object(&doc, &pieces, &[], &mut out_diag, None)
         .unwrap_err();
     assert!(is_strategy_write_fault(&err));
+    // NCBI's text in LOSAT's words (`crate::wording::losat_text`).
     assert_eq!(
         String::from_utf8(out_diag).unwrap(),
-        format!(
+        crate::wording::losat_text(&format!(
             "Error: (802.5) [blastn] CObjectOStream: error at line {expected_line}: {trace}: write fault\n"
-        )
+        ))
     );
 }
 

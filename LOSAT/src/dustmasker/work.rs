@@ -63,7 +63,8 @@ pub(super) enum Failure {
     /// A `CArgException` of `AsInputFile` in `Run` (the reader's report of it).
     Arg(crate::ncbi_app::args::ArgException),
     /// A write found the pipe closed where SIGPIPE ends NCBI's process (`OutputFile::closed`): the
-    /// run ends at once, exit status 0, no message.
+    /// run ends at once; the stop's status is 0, and the run's end makes it `BLAST failed to write
+    /// output`, exit status 6 (`StreamEnd::Closed`, Q-RGT-PIPE=A, 2026-12-04).
     ClosedPipe,
 }
 

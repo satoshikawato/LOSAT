@@ -38,7 +38,7 @@ function letters(alphabet: string, seed: number, length: number): string {
 const DNA = letters('ACGT', 7, 300);
 const SUBJECT = `>s1 subject\n${DNA}\n`;
 const NOT_PLAUSIBLE = (line: number) =>
-  `LOSAT query error: CFastaReader: Near line ${line}, there's a line that doesn't look like plausible data, but it's not marked as defline or comment.`;
+  `LOSAT query error: FASTA input: Near line ${line}, there's a line that doesn't look like plausible data, but it's not marked as defline or comment.`;
 /**
  * The warning (review M-a, 2026-11-20; line WQA's D28, 2026-11-27): a run that reaches the error fails there; an error before
  * it (an ID repeated in an earlier batch under -parse_deflines) ends the run first.

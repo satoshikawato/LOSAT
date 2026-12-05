@@ -380,7 +380,7 @@ fn write_documents<W: StructuredXml>(
             len: len as i32,
             stats: xml.stats[q_idx],
             message: texts[q_idx].message.as_deref(),
-            searched: xml.searched[q_idx],
+            result: crate::report::blast_xml::ResultSet::of_batch(xml.searched[q_idx]),
             masks: &xml.masks[q_idx],
             joins_held: show.joins_held || xml.follows_query,
         };
@@ -409,7 +409,7 @@ fn write_documents<W: StructuredXml>(
             };
             let lists =
                 &hit_list.hsplist_array[..hit_list.hsplist_count.min(hit_list.hsplist_array.len())];
-            // A copy of one record that follows another is shown in its `Hit`.
+            // A subject that follows another whose `Hit` shows it (`XmlSubjects::joins`).
             let ranges = hit_ranges(
                 lists,
                 |hsp_list| hsp_list.hsps.first().map(|hsp| hsp.s_idx as usize),
@@ -467,6 +467,7 @@ fn write_documents<W: StructuredXml>(
                             hit_to: s_end as i32,
                             query_frame: 0,
                             hit_frame: 0,
+                            framed: [false, false],
                             qrow: qrow.as_bytes(),
                             srow: srow.as_bytes(),
                             ops: hsp.gap_info.as_deref(),

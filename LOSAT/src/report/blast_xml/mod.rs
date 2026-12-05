@@ -13,7 +13,7 @@ pub mod records;
 pub mod subjects;
 pub mod writer;
 
-pub use records::{HitTaxonomy, QueryMask, XmlHit, XmlHsp, XmlQuery, XmlRun, XmlStats};
+pub use records::{HitTaxonomy, QueryMask, ResultSet, XmlHit, XmlHsp, XmlQuery, XmlRun, XmlStats};
 pub use subjects::{hit_ranges, MadeNames, SubjectNameCache, XmlSubjects, XmlTitles};
 pub use writer::{written_queries, BlastXmlWriter, BufferSizes, DocumentPosts, StructuredXml};
 

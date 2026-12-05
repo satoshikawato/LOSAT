@@ -29,8 +29,10 @@ pub enum Site {
     Tabular,
     /// SAM (outfmt 17): `CSAM_Formatter` holds the report and writes it in its destructor
     /// (`sam_formatter.cpp:313-316`), a member of `CBlastFormat` destroyed after the body of
-    /// `~CBlastFormat` resets the stream's exceptions (`blast_format.hpp:415`): a failed write is
-    /// not reported.
+    /// `~CBlastFormat` resets the stream's exceptions (`blast_format.hpp:415`): NCBI does not
+    /// report a failed write (exit status 0); the run goes on, and LOSAT's run ends with "BLAST
+    /// failed to write output", exit status 6 (`ReportStream::end`; Owner decision RGCUT-1,
+    /// 2026-12-04, Q-RGCUT=A: a run that failed always ends non-zero).
     Silent,
     /// One query's `Iteration` of BLAST XML (outfmt 5), from its first insertion to its last
     /// (`s_BlastXMLAddIteration`, inside the `try` of `BlastXML_FormatReport`,
@@ -247,10 +249,41 @@ pub(crate) fn caught_failure() -> std::io::Error {
 /// Whether the failed write `error` is one that ends NCBI's process by SIGPIPE: a closed pipe,
 /// outside Windows (exit status 141, no text). LOSAT's runtime ignores the signal: a tool's stream
 /// (`ReportStream::tool_file`) returns the error from that write, and the tool ends at once with
-/// exit status 0 and no text (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10). On Windows NCBI's
-/// write fails without a signal, as any failed write.
+/// LOSAT's text of a failed write, exit status 6, as the search programs end
+/// (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10; Owner 2026-12-04 Q-RGT-PIPE=A). On Windows
+/// NCBI's write fails without a signal, as any failed write.
 pub(crate) fn ends_like_sigpipe(error: &std::io::Error) -> bool {
     cfg!(not(windows)) && error.kind() == std::io::ErrorKind::BrokenPipe
+}
+
+/// How a tool's output ended (`ReportStream::finish_tool`, `report::run_files::OpenFiles::
+/// finish_streams`), which decides the end of its run (`ncbi_app::run_app_target`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StreamEnd {
+    /// Every write was made.
+    Written,
+    /// A write met a pipe whose reader has closed it (`ends_like_sigpipe`), where NCBI's process
+    /// ended (SIGPIPE, exit status 141): the run ends as `Failed` ends it, the status of the run
+    /// after that write aside (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10; Owner 2026-12-04
+    /// Q-RGT-PIPE=A, which replaced the exit status 0 of Q-KD-1=A).
+    Closed,
+    /// A write failed otherwise (a full disk, a file size limit; NCBI's `badbit`, which NCBI's
+    /// tools never read, exit status 0): the run ends with "BLAST failed to write output", exit
+    /// status 6 (`cli::NativeError::write_failure`; line RG's RGCUT-1, Owner 2026-12-04
+    /// Q-RGCUT=A: a failed run ends with an exit status other than 0).
+    Failed,
+}
+
+impl StreamEnd {
+    /// The end of two outputs of one run: a failed write wins, so that a closed pipe elsewhere
+    /// does not hide it; then a closed pipe.
+    pub(crate) fn and(self, other: StreamEnd) -> StreamEnd {
+        match (self, other) {
+            (StreamEnd::Failed, _) | (_, StreamEnd::Failed) => StreamEnd::Failed,
+            (StreamEnd::Closed, _) | (_, StreamEnd::Closed) => StreamEnd::Closed,
+            _ => StreamEnd::Written,
+        }
+    }
 }
 
 /// The error of an operation of a tool's stream that met a closed pipe (`Core::closed`).
@@ -317,8 +350,10 @@ fn iteration_post(program: &str) -> String {
 ///   `exceptions(badbit)` and `~CBlastFormat` resets it, `finish`), that insertion and every later
 ///   one fail (`ReportWriteFailure`: an insertion into a bad stream throws, as NCBI's runs show),
 ///   and what NCBI does then is the region's (`Site`, `finish`);
-/// - after `~CBlastFormat` a bad stream drops the insertions, and a failed write is not reported
-///   (the exit flushes C's `stdout` without a check).
+/// - after `~CBlastFormat` a bad stream drops the insertions, and NCBI does not report a failed
+///   write (the exit flushes C's `stdout` without a check; exit status 0); LOSAT's run ends with
+///   "BLAST failed to write output", exit status 6, there (`end`; Owner decision RGCUT-1,
+///   2026-12-04, Q-RGCUT=A: a run that failed always ends non-zero).
 ///
 /// `cerr` is tied to `cout`: a write to standard error writes what standard output holds first
 /// (`tie_standard_output`, `CliStderr`); where that fails while the formatter lives, the post's
@@ -1078,6 +1113,17 @@ impl Core {
         }
     }
 
+    /// How the stream's writes so far ended (`ReportStream::finish_tool`).
+    fn stream_end(&self) -> StreamEnd {
+        if self.closed {
+            StreamEnd::Closed
+        } else if self.bad {
+            StreamEnd::Failed
+        } else {
+            StreamEnd::Written
+        }
+    }
+
     /// A write of the device that failed, NCBI's write `write`: NCBI's end is that write's
     /// (`failed_ncbi_write`). C's `stdout` drops what its buffer held; the `-out` file's buffer
     /// keeps it (`held`).
@@ -1572,8 +1618,8 @@ impl Core {
     }
 
     /// `~CBlastFormat` and the application's `CATCH_ALL`: the stream no longer throws and
-    /// writes what it holds (a failure unreported); the run's end is NCBI's for the failure, or
-    /// `result`.
+    /// writes what it holds (a failure is not reported here, `end`); the run's end is NCBI's for
+    /// the failure, or `result`.
     fn finish(&mut self, result: anyhow::Result<()>) -> anyhow::Result<()> {
         // A tabular report's bytes reach the device while its `CBlastTabularInfo` lives (the
         // destructor of each query's, and of the epilog's, flushes): what is held fails there.
@@ -1595,6 +1641,29 @@ impl Core {
             }
             .into()),
         }
+    }
+
+    /// The run's end, after `finish` and the writes NCBI makes after it (SAM's records, outfmt
+    /// 11's error archive): a run that ends well writes what the stream holds, and where a write
+    /// of the device failed (`bad`, including one NCBI does not report: `Site::Silent`, a write
+    /// after `~CBlastFormat`, a failure whose post the run went on after), it ends with "BLAST
+    /// failed to write output", exit status 6 (`NativeError::write_failure`), where NCBI's exit
+    /// status is 0 (Owner decision RGCUT-1, 2026-12-04, Q-RGCUT=A: a run that failed always ends
+    /// non-zero). A failed run (`result` is an error other than `NativeError::silent_end`) ends
+    /// with its error, the bytes held left for the drop, as before.
+    fn end(&mut self, result: anyhow::Result<()>) -> anyhow::Result<()> {
+        if result
+            .as_ref()
+            .is_err_and(|error| !crate::cli::is_silent_end(error))
+        {
+            return result;
+        }
+        self.throws = false;
+        let _ = self.flush();
+        if self.bad {
+            return Err(crate::cli::NativeError::write_failure().into());
+        }
+        result
     }
 }
 
@@ -1933,25 +2002,27 @@ impl ReportStream {
     // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:1124-1131 (the arguments, with the
     // `-out` stream, are destroyed after `Run` and its reports)
     /// The end of a tool's stream after the run and its texts: the `-out` file's buffer is written
-    /// as the stream closes, standard output's at the exit. `Err` where a write met a closed pipe
-    /// (`ends_like_sigpipe`): NCBI's process ended at that write.
-    pub(crate) fn finish_tool(&self) -> std::io::Result<()> {
+    /// as the stream closes, standard output's at the exit. How the stream's writes ended
+    /// ([`StreamEnd`]): one met a closed pipe (`ends_like_sigpipe`), where NCBI's process ended
+    /// at that write; or one failed otherwise (`badbit`).
+    pub(crate) fn finish_tool(&self) -> StreamEnd {
         let mut core = lock(&self.0);
-        core.sync()?;
-        if core.bad {
-            return Ok(());
+        if !core.bad {
+            // A failed write marks the stream (`failed_ncbi_write`), which the end reads.
+            let _ = core.flush_buffer(Tie::No);
         }
-        core.flush_buffer(Tie::No)?;
-        core.sync()
+        core.stream_end()
     }
 
     /// The end of a tool's stream where the run ended at a write elsewhere that met a closed pipe
     /// (a post to the file of `-logfile`, `ncbi_app::Diag::closed`), which ends NCBI's process by
     /// SIGPIPE: NCBI's writes so far are made, and what NCBI's buffer holds is dropped, as the
     /// ended process loses it (the stream's drop writes nothing more).
-    pub(crate) fn end_at_closed_pipe(&self) {
+    pub(crate) fn end_at_closed_pipe(&self) -> StreamEnd {
         // NCBI's writes so far were made where NCBI made them (`Core::emit`).
-        lock(&self.0).held.clear();
+        let mut core = lock(&self.0);
+        core.held.clear();
+        core.stream_end()
     }
 
     /// The handle by which a formatter that writes into the stream declares NCBI's regions and
@@ -1961,13 +2032,21 @@ impl ReportStream {
     }
 
     /// `~CBlastFormat` and the application's `CATCH_ALL`, after the run's `result`: the stream
-    /// stops throwing and writes what it holds, unchecked; a failure of the stream while the
-    /// formatter lived ends the run as NCBI's does (`Site`: the region's posts and "BLAST failed
-    /// to write output", exit 6, or `std::terminate`'s text and an abort, `NativeError` of exit
-    /// -6), whatever `result` is (the failure's error, `ReportWriteFailure`, or what the run made
-    /// of it); otherwise `result`.
+    /// stops throwing and writes what it holds, unchecked here (`end` checks it); a failure of the
+    /// stream while the formatter lived ends the run as NCBI's does (`Site`: the region's posts and
+    /// "BLAST failed to write output", exit 6, or `std::terminate`'s text and an abort,
+    /// `NativeError` of exit -6), whatever `result` is (the failure's error, `ReportWriteFailure`,
+    /// or what the run made of it); otherwise `result`.
     pub fn finish(&mut self, result: anyhow::Result<()>) -> anyhow::Result<()> {
         lock(&self.0).finish(result)
+    }
+
+    /// The run's end, after `finish` and the writes made after it (`Core::end`): a run that
+    /// ends well writes what the stream holds and ends with "BLAST failed to write output", exit
+    /// status 6, if a write of the device failed, where NCBI's exit status is 0 (Owner decision
+    /// RGCUT-1, 2026-12-04, Q-RGCUT=A); otherwise `result`.
+    pub fn end(&mut self, result: anyhow::Result<()>) -> anyhow::Result<()> {
+        lock(&self.0).end(result)
     }
 
     /// Whether a write of the stream's device failed (`badbit`) among NCBI's writes so far.
@@ -2067,6 +2146,11 @@ impl ReportHandle {
     /// `ReportStream::finish`.
     pub fn finish(&self, result: anyhow::Result<()>) -> anyhow::Result<()> {
         lock(&self.0).finish(result)
+    }
+
+    /// `ReportStream::end`.
+    pub fn end(&self, result: anyhow::Result<()>) -> anyhow::Result<()> {
+        lock(&self.0).end(result)
     }
 }
 
@@ -3502,12 +3586,15 @@ type StrategyArchive<'a> = Option<&'a crate::report::archive::ArchiveHandle>;
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1155-1172
 // NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6476-6493
 /// Posts `text` as one `ERROR` diagnostic to `diagnostics` and, when `archive` is active
-/// (outfmt 11), saves it as one `code 2` message (`ArchiveHandle::write_post`).
+/// (outfmt 11), saves it as one `code 2` message (`ArchiveHandle::write_post`). NCBI's texts that
+/// name NCBI's C++ Toolkit are written in LOSAT's words (`crate::wording::internal_names_bytes`,
+/// `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 12), on both.
 pub(crate) fn post_strategy_error(
     diagnostics: &mut dyn std::io::Write,
     archive: StrategyArchive<'_>,
     text: &[u8],
 ) -> std::io::Result<()> {
+    let text = &*crate::wording::internal_names_bytes(text);
     match archive {
         Some(handle) => handle.write_post(diagnostics, crate::report::diag_log::ERROR, text),
         None => diagnostics.write_all(text),

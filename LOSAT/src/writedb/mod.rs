@@ -179,9 +179,11 @@ pub enum WriteDbError {
         source: std::io::Error,
     },
     /// A line of the log found the pipe closed where SIGPIPE ends NCBI's process
-    /// (`build_db::endl`): makeblastdb ends at once with exit status 0 and no message, and
-    /// nothing more is read, written, removed or reported (no `EndBuild`, no close of the
-    /// writer, no message of `~CBuildDatabase`; PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10).
+    /// (`build_db::endl`): makeblastdb ends at once with LOSAT's end of a failed write ("BLAST
+    /// failed to write output", exit status 6; Owner 2026-12-04 Q-RGT-PIPE=A) and no message of
+    /// its own, and nothing more is read, written, removed or reported (no `EndBuild`, no close of
+    /// the writer, no message of `~CBuildDatabase`; PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception
+    /// 10).
     ClosedPipe,
 }
 

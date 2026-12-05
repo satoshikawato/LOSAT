@@ -509,6 +509,24 @@ where
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:972-977 (cited at `ncbi_version::print`:
+// NCBI writes the version to `cout` and never checks the write)
+/// Writes `text`, which a program prints in place of its run (`-version` and the full versions,
+/// `-help`, `-help-full`, `-h`, `-xmlhelp`; the top level's help and version), on `out` and
+/// flushes it. Where the write or the flush fails (a full device, a pipe whose reader has closed
+/// it), the run ends as a failed write of its output ends: `NativeError::write_failure` ("BLAST
+/// failed to write output", exit status 6), which the caller writes where it writes its errors
+/// (`ncbi_app::Diag::write_failure`, `exit_on_native_error`). NCBI's programs end such a run with
+/// exit status 0, or by SIGPIPE at a closed pipe (NCBI BLAST+ 2.17.0 `blastn -version > /dev/full`:
+/// exit status 0, no message); LOSAT's end differs on purpose (line RG's RGCUT-1, Owner 2026-12-04
+/// Q-RGCUT=A: a failed run never ends with 0; a closed pipe too, Owner 2026-12-04 Q-RGT-PIPE=A;
+/// PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10).
+pub(crate) fn print(out: &mut dyn std::io::Write, text: &[u8]) -> Result<(), NativeError> {
+    out.write_all(text)
+        .and_then(|()| out.flush())
+        .map_err(|_| NativeError::write_failure())
+}
+
 /// The first `-logfile`, `-conffile` or `-dryrun` that NCBI's application reads in `tokens` (with
 /// its value; `ncbi_environment::preparse`), as written: the words that a caller without an
 /// application start refuses (`reader::Caller::NoStart`). makeblastdb's `-logfile` is its own

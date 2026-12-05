@@ -5,11 +5,13 @@
 //! makeblastdb writes every output file through an `ofstream` it never tests: a file that
 //! cannot be opened (a directory of its name that the removal of the old database cannot
 //! delete, because it holds a directory that cannot be read) or written (a link to `/dev/full`)
-//! is written to nowhere and the build goes on. The volume file under its numbered name is
-//! renamed whatever it is (a directory, a link). The database is then opened: a missing index
-//! file or alias file ends with the reader's message and exit status 2, any other missing file
-//! is left out of the metadata. The metadata file is the one stream whose failure is reported,
-//! by NCBI's serializer when it is destroyed; a flush that fails ends with exit status 6.
+//! is written to nowhere and the build goes on (LOSAT's build too, which then ends with LOSAT's
+//! text of a failed write, `BLAST failed to write output`, and exit status 6 where it would end
+//! with 0: line RG's RGCUT-1, the Owner's answer 「Q-RGCUT=A」 of 2026-12-04). The volume file under
+//! its numbered name is renamed whatever it is (a directory, a link). The database is then opened:
+//! a missing index file or alias file ends with the reader's message and exit status 2, any other
+//! missing file is left out of the metadata. The metadata file is the one stream whose failure is
+//! reported, by NCBI's serializer when it is destroyed; a flush that fails ends with exit status 6.
 //! A duplicate id in the last sequence is found when the close publishes it: the files of the
 //! build are removed, then the writer's destructors write the lookup files and the files a
 //! volume makes when it closes.
@@ -82,6 +84,9 @@ enum Setup {
     None,
 }
 
+/// LOSAT's text of a failed write (`cli::NativeError::write_failure`).
+const FAILED_WRITE: &str = "BLAST failed to write output\n";
+
 struct Case {
     name: &'static str,
     kind: Kind,
@@ -105,43 +110,44 @@ const CASES: &[Case] = &[
         stderr: NO_INDEX,
         files: "db.pdb:32768 db.phd:37 db.phi:65 db.phr:221 db.pin/ db.pnd:8 db.pni:52 db.pog:44 db.pos:60 db.pot:44 db.psq:214 db.ptf:16384 db.pto:16",
     },
-    // The header file cannot be created: the database opens and its metadata leaves it out.
+    // The header file cannot be created: the database opens and its metadata leaves it out
+    // (NCBI: exit status 0, no message).
     Case {
         name: "b_p5_00phr",
         kind: Kind::P5,
         setup: Setup::Blocked("db.00.phr"),
-        status: 0,
+        status: 6,
         stdout: LOG_3,
-        stderr: "",
+        stderr: FAILED_WRITE,
         files: "db.pdb:32768 db.phd:37 db.phi:65 db.phr/ db.pin:* db.pjs:* db.pnd:8 db.pni:52 db.pog:44 db.pos:60 db.pot:44 db.psq:214 db.ptf:16384 db.pto:16",
     },
     Case {
         name: "b_p4_00psi",
         kind: Kind::P4,
         setup: Setup::Blocked("db.00.psi"),
-        status: 0,
+        status: 6,
         stdout: LOG_3,
-        stderr: "",
+        stderr: FAILED_WRITE,
         files: "db.phd:37 db.phi:65 db.phr:221 db.pin:* db.pjs:* db.pnd:8 db.pni:52 db.pog:44 db.psd:62 db.psi/ db.psq:214",
     },
     Case {
         name: "b_p5_pos",
         kind: Kind::P5,
         setup: Setup::Blocked("db.pos"),
-        status: 0,
+        status: 6,
         stdout: LOG_3,
-        stderr: "",
+        stderr: FAILED_WRITE,
         files: "db.pdb:32768 db.phd:37 db.phi:65 db.phr:221 db.pin:* db.pjs:* db.pnd:8 db.pni:52 db.pog:44 db.pos/ db.pot:44 db.psq:214 db.ptf:16384 db.pto:16",
     },
     // The metadata file cannot be created: the serializer reports the write fault at the end
-    // of the text (479 bytes) and makeblastdb ends with exit status 0.
+    // of the text (479 bytes) and makeblastdb ends with exit status 0 (LOSAT: 6).
     Case {
         name: "b_p5_pjs",
         kind: Kind::P5,
         setup: Setup::Blocked("db.pjs"),
-        status: 0,
+        status: 6,
         stdout: LOG_3,
-        stderr: "Error: (802.5) [makeblastdb] CObjectOStream: error at byte 479: stack is empty: write fault\n",
+        stderr: "Error: (802.5) [makeblastdb] CObjectOStream: error at byte 479: stack is empty: write fault\nBLAST failed to write output\n",
         files: "db.pdb:32768 db.phd:37 db.phi:65 db.phr:221 db.pin:* db.pjs/ db.pnd:8 db.pni:52 db.pog:44 db.pos:60 db.pot:44 db.psq:214 db.ptf:16384 db.pto:16",
     },
     // The duplicate id of the last sequence: the files of the build are removed, then the
@@ -189,9 +195,9 @@ const CASES: &[Case] = &[
         name: "b_m_pjs",
         kind: Kind::Many,
         setup: Setup::Blocked("db.pjs"),
-        status: 0,
+        status: 6,
         stdout: LOG_130,
-        stderr: "Error: (802.5) [makeblastdb] CObjectOStream: error at byte 4096: stack is empty: write fault\n",
+        stderr: "Error: (802.5) [makeblastdb] CObjectOStream: error at byte 4096: stack is empty: write fault\nBLAST failed to write output\n",
         files: "~db.pjs/",
     },
 ];
@@ -219,14 +225,15 @@ const FULL_CASES: &[Case] = &[
         stderr: NO_INDEX,
         files: "db.pdb:32768 db.phd:37 db.phi:65 db.phr:221 db.pin@ db.pnd:8 db.pni:52 db.pog:44 db.pos:60 db.pot:44 db.psq:214 db.ptf:16384 db.pto:16",
     },
-    // The first 4096 bytes fit the stream's buffer; the next 4096 do not, and their write fails.
+    // The first 4096 bytes fit the stream's buffer; the next 4096 do not, and their write fails
+    // (NCBI: exit status 0).
     Case {
         name: "f_m_pjs",
         kind: Kind::Many,
         setup: Setup::Full("db.pjs"),
-        status: 0,
+        status: 6,
         stdout: LOG_130,
-        stderr: "Error: (802.5) [makeblastdb] CObjectOStream: error at byte 8192: stack is empty: write fault\n",
+        stderr: "Error: (802.5) [makeblastdb] CObjectOStream: error at byte 8192: stack is empty: write fault\nBLAST failed to write output\n",
         files: "~db.pjs@",
     },
 ];

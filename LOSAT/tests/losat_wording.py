@@ -547,8 +547,72 @@ def _output_mapping(output: bytes, positions: bool) -> bytes:
 
 
 def _moved_words(text: bytes, positions: bool, words) -> bytes:
-    """`wording::moved_words`."""
-    return words(_move_positions(text, IDENT_GROWTH) if positions else text)
+    """`wording::moved_words` (`wording::archive_positions`: the positions of a binary archive's stream and
+    the write faults of an error archive)."""
+    return words(_error_archive_faults(_move_positions(text, IDENT_GROWTH), _same, losat_bytes) if positions else text)
+
+
+# `wording::error_archive_fault`: NCBI's post (802.5) of a write fault outside every object, here of an
+# ASN.1 text error archive written into a failed report stream, at the bytes of the archive.
+_EMPTY_STACK_FAULT = re.compile(rb"(CObjectOStream: error at byte )(\d+)(?=: stack is empty: write fault)")
+_FAILED_WRITE = b"BLAST failed to write output"  # `wording::FAILED_WRITE`
+# `report::diag_log::severity_header`: eDiag_Warning 1, eDiag_Error 2, eDiag_Critical 3.
+_SEVERITY_HEADERS = ((b"Warning: ", 1), (b"Error: ", 2), (b"Critical: ", 3))
+
+
+def _same(text: bytes) -> bytes:
+    return text
+
+
+def _sanitize(text: bytes) -> bytes:
+    """`report::diag_log::sanitize`: a printable ASCII byte stays, any other becomes a space, runs of
+    spaces become one, the spaces at both ends go."""
+    return re.sub(rb" +", b" ", bytes(b if 0x20 <= b <= 0x7E else 0x20 for b in text)).strip(b" ")
+
+
+def _saved_posts(text: bytes) -> list[tuple[int, bytes]]:
+    """`wording::saved_posts`: the messages of the posts of standard error `text` (whole lines)."""
+    posts: list[tuple[int, bytearray]] = []
+    for line in text.split(b"\n")[:-1]:
+        header = next((severity for name, severity in _SEVERITY_HEADERS if line.startswith(name)), None)
+        if posts and header is None and line != _FAILED_WRITE:
+            posts[-1][1].extend(b"\n" + line)
+        else:
+            posts.append((2 if header is None else header, bytearray(line)))
+    return [(code, _sanitize(bytes(post))) for code, post in posts]
+
+
+def _error_archive_fault(messages: list[tuple[int, bytes]]) -> int:
+    """The fault of the ASN.1 text error archive of `messages` (`report::archive::writer::write_error_document`,
+    `error_archive_pieces`) that its buffer writes whole: the archive without its separator."""
+    out = (b'Blast4-archive ::= {\n  request {\n    body get-request-info {\n      request-id "Error"\n    }\n'
+           b"  },\n  results {\n  }")
+    if messages:
+        out += b",\n  messages {\n" + b",\n".join(
+            b"    {\n      code %d,\n" % code + visible_string_line(b"      message ", text) + b"\n    }"
+            for code, text in messages) + b"\n  }"
+    return len(out) + len(b"\n}")
+
+
+def _error_archive_faults(text: bytes, words, moved_words) -> bytes:
+    """`wording::error_archive_fault`: each write fault of an error archive whose fault the archive of the
+    last posts before it, in `words`, puts at its number, moved to the fault of their archive in
+    `moved_words` (LOSAT's from NCBI's: `_same`, `losat_bytes`; NCBI's from LOSAT's: `losat_bytes`, `_same`)."""
+    if b"stack is empty: write fault" not in text:
+        return text
+
+    def moved(m: re.Match) -> bytes:
+        n = int(m.group(2))
+        posts = _saved_posts(text[:text.rfind(b"\n", 0, m.start()) + 1])
+        for count in range(1, len(posts) + 1):
+            run = posts[-count:]
+            at = _error_archive_fault([(code, words(post)) for code, post in run])
+            if at > n:
+                break
+            if at == n:
+                return m.group(1) + str(_error_archive_fault([(code, moved_words(post)) for code, post in run])).encode()
+        return m.group(0)
+    return _EMPTY_STACK_FAULT.sub(moved, text)
 
 
 def _ber_archive(output: bytes, positions: bool) -> tuple[bytes, int] | None:
@@ -740,7 +804,7 @@ def ncbi_hash_form(losat: bytes, positions: bool = True) -> bytes:
     out = out.replace(_RPSBPROC_TITLE + b" " + REPORT_VERSION, _NCBI_RPSBPROC_BANNER)
     out = _XMLHELP_LOSAT.sub(lambda m: m.group(1) + _ncbi_xmlhelp_version(m.group(2)) + m.group(3), out)
     if positions:
-        out = _move_positions(out, -IDENT_GROWTH)
+        out = _error_archive_faults(_move_positions(out, -IDENT_GROWTH), losat_bytes, _same)
     out = out.replace(bytes([_BER_VISIBLE_STRING, len(LOSAT_VERSION)]) + LOSAT_VERSION,
                       bytes([_BER_VISIBLE_STRING, len(NCBI_VERSION)]) + NCBI_VERSION)
     out = out.replace(REPORT_VERSION, NCBI_VERSION).replace(LOSAT_VERSION, NCBI_VERSION)

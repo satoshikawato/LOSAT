@@ -307,6 +307,129 @@ fn in_build_block_closes_at_batch_boundary_and_carry_matches_fresh_build() {
     }
 }
 
+// No NCBI counterpart: a query of batches, each a list of segment lengths (letters between
+// sentinels), with the batch ends `x_split_locations_by_batch` takes.
+fn make_query_of_segments(seed: u64, batches: &[&[usize]]) -> (Vec<u8>, Vec<(i32, i32)>, Vec<i32>) {
+    let mut rng = XorShift(seed);
+    let mut query = vec![0u8];
+    let mut locs = Vec::new();
+    let mut batch_ends = Vec::with_capacity(batches.len());
+    for segments in batches {
+        for &len in *segments {
+            let start = query.len() as i32;
+            for _ in 0..len {
+                query.push(LETTERS[rng.below(LETTERS.len())]);
+            }
+            locs.push((start, (query.len() - 1) as i32));
+            query.push(0u8);
+        }
+        batch_ends.push(query.len() as i32);
+    }
+    (query, locs, batch_ends)
+}
+
+// No NCBI counterpart: a Case B batch (appends already past `k_most`) whose segments are all
+// shorter than a word records no word, and at more than one thread `x_offset_parts` gives it one
+// empty part. That part must still record its (zero-length) run, so that the partition counts each
+// run once: each block equals a fresh `x_buckets_with` build of its batches, at 1 and 3 threads.
+#[test]
+#[cfg_attr(
+    not(feature = "parallel"),
+    ignore = "needs threads: a build without the parallel feature has none"
+)]
+fn a_case_b_batch_of_segments_shorter_than_a_word_fills_its_run_slot() {
+    let short: &[usize] = &[1, 2, 3, 4];
+    for (name, word_size, threshold, seed) in [
+        ("word5", 5usize, 1500i32, 0x5a5a_1234_0f0f_7777u64),
+        ("word6", 6usize, 1600i32, 0x6b6b_2345_1e1e_8888u64),
+    ] {
+        let matrix = ScoringMatrix::Blosum62;
+        let batches: [&[usize]; 5] = [&[160], short, &[140], short, &[150]];
+        let (query, locs, batch_ends) = make_query_of_segments(seed, &batches);
+        let batch_locs = x_split_locations_by_batch(&locs, &batch_ends);
+        assert!(batch_locs.iter().all(|locs| !locs.is_empty()), "{name}");
+        let counts = wave0_batch_appends(matrix, word_size, threshold, &query, &batch_locs);
+        assert!(
+            counts[0] > 0 && counts[1] == 0 && counts[3] == 0,
+            "{name}: {counts:?}"
+        );
+        // Below batch 0's appends: batch 1 is a Case B batch.
+        let k_most = counts[0] / 2;
+        let want_blocks = expected_block_ranges(&counts, k_most);
+        assert!(
+            want_blocks[0].contains(&1),
+            "{name}: {want_blocks:?} {counts:?}"
+        );
+
+        let mut by_threads = Vec::new();
+        for threads in [1usize, 3] {
+            let mut blocks = Vec::new();
+            let mut tables = Vec::new();
+            let (mut next_batch, mut max_batch) = (0usize, 0usize);
+            let mut carry: Option<XBlockCarry<16>> = None;
+            crate::utils::threading::with_search_pool(threads, "blastp", |pool| {
+                while next_batch < batch_locs.len() {
+                    let fill = XRecordFill {
+                        parts: threads,
+                        ..XRecordFill::default()
+                    };
+                    let (built, accepted, next_max, next_carry) = pool
+                        .install(|| {
+                            x_buckets_block_with::<_, 16, 8>(
+                                matrix,
+                                word_size,
+                                threshold,
+                                &query,
+                                &batch_locs[next_batch..],
+                                max_batch,
+                                carry.take(),
+                                fill,
+                                Some(k_most),
+                                None,
+                            )
+                        })
+                        .expect("block build");
+                    let XFlatBuild::Table(table) = built else {
+                        panic!("{name}: unexpected TooLarge");
+                    };
+                    let range = next_batch..next_batch + accepted;
+                    let slice_locs: Vec<(i32, i32)> = batch_locs[range.clone()]
+                        .iter()
+                        .flatten()
+                        .copied()
+                        .collect();
+                    let fresh = unwrap_bucket_flat(
+                        x_buckets_with::<_, 16, 8>(
+                            matrix,
+                            word_size,
+                            threshold,
+                            &query,
+                            &slice_locs,
+                            XRecordFill::default(),
+                            None,
+                        ),
+                        name,
+                    );
+                    flat_table_eq(&table, &fresh, &format!("{name} t={threads} {range:?}"));
+                    blocks.push(range);
+                    tables.push(table);
+                    next_batch += accepted;
+                    max_batch = next_max;
+                    carry = next_carry;
+                }
+                Ok(())
+            })
+            .expect("pool");
+            assert!(carry.is_none(), "{name} t={threads}: leftover carry");
+            assert_eq!(blocks, want_blocks, "{name} t={threads}");
+            by_threads.push(tables);
+        }
+        for (idx, (t1, t3)) in by_threads[0].iter().zip(&by_threads[1]).enumerate() {
+            flat_table_eq(t1, t3, &format!("{name}: 1t vs 3t block {idx}"));
+        }
+    }
+}
+
 // No NCBI counterpart: tests `x_bp_build_compressed_block` with `XFlatSpare` and `XSegmentPool`
 // across 1 and 3 threads on a rebasing multi-block window (simulating `blast_engine.rs`'s live
 // window loop).

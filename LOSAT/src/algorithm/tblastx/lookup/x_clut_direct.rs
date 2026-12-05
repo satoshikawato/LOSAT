@@ -1854,7 +1854,10 @@ fn x_bucket_starts<'a>(records: impl Iterator<Item = &'a [u32]>, buckets: usize)
             let b3 = (chunk[3] >> X_BUCKET_SHIFT) as usize;
             debug_assert!(b0 < buckets && b1 < buckets && b2 < buckets && b3 < buckets);
             // SAFETY: every recorded cell index in `XRecord` is strictly below `wave_cells <=
-            // (buckets << X_BUCKET_SHIFT)`, so `index >> X_BUCKET_SHIFT < buckets == counts.len()`.
+            // (buckets << X_BUCKET_SHIFT)`, so `index >> X_BUCKET_SHIFT < buckets == counts.len()`:
+            // `XWords::for_each_word` emits indices below A^w < backbone cells, and
+            // `for_each_word_from` below (letters.end - letters.start) * A^(w-1) <= the wave's
+            // cells; callers pass the buckets of the wave whose letters made the records.
             unsafe {
                 *counts_ptr.add(b0) += 1;
                 *counts_ptr.add(b1) += 1;
@@ -3023,14 +3026,21 @@ fn x_buckets_partition_wave<const BLOCK: usize, const KEEP: bool>(
         #[cfg(test)]
         X_LAST_PARTITION_POOL_LEN.with(|len| len.set(pool_len));
     }
-    let mut run_loc = vec![(0usize, 0usize); run_count];
+    // The runs that exist, in slot order: each run is counted once, and a slot with no run cannot be
+    // read (it would add nothing). Every slot `0..run_count` has exactly one run.
+    let mut run_loc: Vec<(usize, usize, usize)> = Vec::with_capacity(run_count);
     for (w, worker) in workers.iter().enumerate() {
         for (j, run) in worker.runs.iter().enumerate() {
-            run_loc[run.part] = (w, j);
+            run_loc.push((run.part, w, j));
         }
     }
+    run_loc.sort_unstable();
+    debug_assert!(
+        run_loc.len() == run_count && run_loc.iter().enumerate().all(|(i, &(p, ..))| p == i),
+        "every run slot holds exactly one run"
+    );
     let mut bucket_starts = vec![0u32; wave_buckets + 1];
-    for &(w, j) in &run_loc {
+    for &(_, w, j) in &run_loc {
         for (start, &first) in bucket_starts.iter_mut().zip(&workers[w].runs[j].cursors) {
             *start += first;
         }
@@ -3042,7 +3052,7 @@ fn x_buckets_partition_wave<const BLOCK: usize, const KEEP: bool>(
         .unwrap_or(0);
     for b in 0..wave_buckets {
         let mut end = bucket_starts[b];
-        for &(w, j) in &run_loc {
+        for &(_, w, j) in &run_loc {
             let cursors = &mut workers[w].runs[j].cursors;
             end += cursors[b + 1] - cursors[b];
             cursors[b] = end;
@@ -3081,9 +3091,12 @@ fn x_buckets_partition_wave<const BLOCK: usize, const KEEP: bool>(
                     debug_assert!((query_offset as u32) < 1 << (u32::BITS - X_BUCKET_SHIFT));
                     let high = (query_offset as u32) << X_BUCKET_SHIFT;
                     targets.pop_back_with::<KEEP>(appends as usize, |index| {
-                        // SAFETY: `x_bucket_starts` already indexed `0..wave_buckets` with
-                        // `(index >> X_BUCKET_SHIFT)` for every entry in `targets`, and
-                        // `run.cursors.len() > wave_buckets`.
+                        // SAFETY: every entry is a cell index below the wave's cells, which are
+                        // at most `wave_buckets << X_BUCKET_SHIFT` (`XWords::for_each_word`: an
+                        // index below A^w < backbone cells; `for_each_word_from`: below
+                        // (letters.end - letters.start) * A^(w-1) <= the wave's cells; the wave
+                        // is fixed by the word size). So `index >> X_BUCKET_SHIFT < wave_buckets
+                        // < run.cursors.len()` (asserted above).
                         let cursor = unsafe {
                             let c = cursors_ptr.add((index >> X_BUCKET_SHIFT) as usize);
                             let next = *c - 1;

@@ -468,7 +468,9 @@ fn x_record_capped_batch<const BLOCK: usize, const WAVED: bool>(
         false,
         || XCutCollector::<BLOCK>::new(&workers_out, worker_pool, seg_pool, first_cap),
         |collector, part| {
-            if stopped.load(Ordering::Relaxed) || batch_cuts[part].is_empty() {
+            // An empty part (a batch whose segments are all shorter than a word) still records its
+            // zero-length run, so that every slot `slot_base..slot_base + run_count` has a run.
+            if stopped.load(Ordering::Relaxed) {
                 return;
             }
             claimed[part].store(true, Ordering::Relaxed);

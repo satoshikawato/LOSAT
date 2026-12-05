@@ -441,8 +441,10 @@ pub(crate) enum PairwiseEdge {
     /// (`EmptyRowsStop::StdSegLengths`).
     NullbStdSegLengths,
     /// TBLASTN `-in_pssm -window_size 0`, positive frame, `rem in {1, 2}`, `-db` or (`-subject`
-    /// with `k == 1`): `CAlnVec::TranslateNAToAA` throws inside outfmt 0's per-HSP `try` block,
-    /// writing `alignment skipped` with `subject_skipped_id` without emitting the heading yet.
+    /// with `k == 1`), or the formatter's row of a protein Bioseq that NCBI's scope finds for a
+    /// nucleotide row, clipped at its end to a slice that is not whole codons:
+    /// `CAlnVec::TranslateNAToAA` throws inside outfmt 0's per-HSP `try` block, writing
+    /// `alignment skipped` with `subject_skipped_id` without emitting the heading yet.
     NullbSkipTranslate,
     /// TBLASTN `-in_pssm -window_size 0` `-db`, negative frame, every subject residue in the
     /// trailing `Sub` segment (`NullbReport::subject_row_empty`): `GetSeqRange` on row 1 throws

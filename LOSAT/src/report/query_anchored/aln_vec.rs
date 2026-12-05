@@ -817,7 +817,8 @@ impl<'d> AlnMap<'d> {
     /// sequence (`Sequences::letters`, its plus strand; where the sequence's vector has a size,
     /// `Sequences::size`, those that `GetSeqData` reads of it, `row_letters::seq_string_range`:
     /// none on a minus-strand row whose `seq_to` is at or past its end), reverse-complemented on a minus-strand row
-    /// (the `eStrand_Minus` sequence vector, `x_GetSeqVector`), translated on a row of width 3
+    /// (the `eStrand_Minus` sequence vector, `x_GetSeqVector`; a protein's reversed alone),
+    /// translated on a row of width 3
     /// with the row's genetic code (`Sequences::genetic_code`; `SetGenCode`, showalign.cpp:
     /// 2100-2101).
     ///
@@ -860,7 +861,16 @@ impl<'d> AlnMap<'d> {
             let Some(code) = sequences.genetic_code(row == 0) else {
                 return Err(io::Error::other(UnknownGeneticCode));
             };
-            code.translate(&nucleotides, !plus, out);
+            if !plus && sequences.is_protein(key) {
+                // NCBI reference (598d8ae6): c++/src/objmgr/seq_vector.cpp:1150-1158
+                // A protein Bioseq read as nucleotides (one that NCBI's scope finds for a
+                // nucleotide row): its minus strand is reversed, not complemented, then
+                // translated codon by codon in order.
+                nucleotides.reverse();
+                code.translate(&nucleotides, false, out);
+            } else {
+                code.translate(&nucleotides, !plus, out);
+            }
         } else if let Some((from, to)) = read {
             let first = out.len();
             sequences.letters(key, from, to, out);

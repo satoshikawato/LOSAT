@@ -60,7 +60,7 @@ use crate::report::pairwise::{
     BlastpPairwiseReport, BlastxPairwiseOptions, PairwiseConfig, PairwiseDatabase, PairwiseEdge,
     PairwiseHit, PairwiseView, TblastxPairwiseQuery, TblastxPairwiseReport,
 };
-use crate::report::query_anchored::aln_vec::{AlnMap, MapBuffers};
+use crate::report::query_anchored::aln_vec::{AlnMap, MapBuffers, TranslateNaToAa};
 use crate::report::query_anchored::{
     fill_seqid, pair_plus, Denseg, Mask, MergeStop, ReportSequences, SeqKey,
 };
@@ -2101,9 +2101,7 @@ fn validate_object_hits<'r>(
                         (q, &scope.queries[q]),
                     )
                     .map_err(unread_letters)?;
-                for row in [0usize, 1] {
-                    read_aln_row(&core.aln, row, &row_letters).map_err(read_stop)?;
-                }
+                read_aln_rows(&core.aln, &row_letters).map_err(read_stop)?;
             }
             if core.length == 0 {
                 zero_len_queries[q] = true;
@@ -3274,16 +3272,31 @@ impl HspCore<'_> {
     }
 }
 
-/// Decodes one row of `aln` as `CAlnVec::GetWholeAlnSeqString` (a translated row in the
-/// archive's genetic codes, `RowLetters::codes`), refusing a row whose letters do not read.
-fn read_aln_row(
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1281-1283
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1976-1981
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:893-904
+/// Decodes the two rows of `aln` in order as `CAlnVec::GetWholeAlnSeqString` (a translated row in
+/// the archive's genetic codes, `RowLetters::codes`): `None` where a row of width 3 throws
+/// `TranslateNAToAA` (a slice clipped at the end of its Bioseq that is not whole codons, as a
+/// protein Bioseq that NCBI's scope finds for a nucleotide row gives), whose HSP outfmt 0 skips
+/// (`PairwiseEdge::NullbSkipTranslate`); a row whose letters do not read otherwise is refused.
+fn read_aln_rows(
     aln: &AlnMap<'_>,
-    row: usize,
     letters: &RowLetters<'_>,
-) -> std::result::Result<Vec<u8>, ReadStop> {
-    aln.whole_aln_seq_string(row, 0, letters)
-        .map(|string| string.buffer)
-        .map_err(|_| ReadStop::Unsupported("an alignment row whose letters do not read"))
+) -> std::result::Result<Option<[Vec<u8>; 2]>, ReadStop> {
+    let mut rows = [Vec::new(), Vec::new()];
+    for (row, out) in rows.iter_mut().enumerate() {
+        match aln.whole_aln_seq_string(row, 0, letters) {
+            Ok(string) => *out = string.buffer,
+            Err(error) if TranslateNaToAa::is(&error) => return Ok(None),
+            Err(_) => {
+                return Err(ReadStop::Unsupported(
+                    "an alignment row whose letters do not read",
+                ))
+            }
+        }
+    }
+    Ok(Some(rows))
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:811-848
@@ -3372,11 +3385,10 @@ fn hsp_core<'s>(
                     rows[row] = (first, last);
                     continue;
                 }
-                if last > lengths[row] {
-                    return Err(ReadStop::Unsupported(
-                        "a translated row past the end of its sequence",
-                    ));
-                }
+                // A row past the end of its Bioseq (a protein that NCBI's scope finds for a
+                // nucleotide row) reads what `GetSeqString` reads of it (`AlnMap::seq_string`,
+                // `row_letters::seq_string_range`); its frame is `GetFrame`'s of the Bioseq's
+                // length all the same.
                 let start = if ds.strands[row] == Strand::Minus {
                     (last, first)
                 } else {
@@ -3943,6 +3955,14 @@ fn pairwise_hit(
         [context.query_length, context.subject_length],
         scratch,
     )?;
+    // A row that throws `TranslateNAToAA`: outfmt 0 skips the HSP (`read_aln_rows`).
+    let rows = letters
+        .map(|letters| read_aln_rows(&core.aln, letters))
+        .transpose()?;
+    let edge = match rows {
+        Some(None) => PairwiseEdge::NullbSkipTranslate,
+        _ => PairwiseEdge::Normal,
+    };
     let (
         num_ident,
         query_case,
@@ -3951,11 +3971,7 @@ fn pairwise_hit(
         subject_stored_gaps,
         query_seq,
         subject_seq,
-    ) = if let Some(letters) = letters {
-        let (query_row, subject_row) = (
-            read_aln_row(&core.aln, 0, letters)?,
-            read_aln_row(&core.aln, 1, letters)?,
-        );
+    ) = if let Some(Some([query_row, subject_row])) = rows {
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2127-2140
         // The identities of the rows' letters as the Bioseqs give them.
         let num_ident = query_row
@@ -4075,7 +4091,7 @@ fn pairwise_hit(
         query_stored_gaps,
         query_case,
         seqalign_num_ident: scores.num_ident,
-        edge: PairwiseEdge::Normal,
+        edge,
     })
 }
 

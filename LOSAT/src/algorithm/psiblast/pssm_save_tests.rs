@@ -226,10 +226,12 @@ fn write_failure_text(error: anyhow::Error) -> String {
 }
 
 /// NCBI's post of the object stream's first write of its buffer, of `bytes` bytes of text written
-/// at once, into a file that did not open.
+/// at once, into a file that did not open, in LOSAT's words (`Output stream` for NCBI's
+/// `CObjectOStream`, `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 12: the text that leaves
+/// LOSAT, `NativeError::text`), then the write failure.
 fn first_write_fault(bytes: usize) -> String {
     format!(
-        "Error: (802.5) [psiblast] CObjectOStream: error at byte {bytes}: stack is empty: write fault\nBLAST failed to write output\n"
+        "Error: (802.5) [psiblast] Output stream: error at byte {bytes}: stack is empty: write fault\nBLAST failed to write output\n"
     )
 }
 

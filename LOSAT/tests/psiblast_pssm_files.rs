@@ -248,13 +248,14 @@ fn a_pssm_file_in_a_missing_directory_ends_with_the_write_failure() {
     assert!(names(&dir).is_empty());
 }
 
-// NCBI 2.17.0 (two.faa against paja, `-num_iterations 3 -save_each_pssm -outfmt 6 -out_pssm
-// /dev/stdout`, standard output a pipe or a file; the D48 probe of line WQA, 2026-12-01):
-// -save_each_pssm saves round N's PSSM as `<name>.N`, and `/dev/stdout.1` cannot be made (EACCES),
-// as `nodir/f.asn.1` (ENOENT). The run ends at the first save, after round 1's report (the
-// standard output of row db.ps.it.nodir.6), with the post of a write fault at byte 4089, status
-// 0; LOSAT's then with `BLAST failed to write output`, status 6. Root can make `/dev/stdout.1`:
-// that target is skipped there.
+// NCBI 2.17.0 (the D48 probe of line WQA, 2026-12-01, `-num_iterations 3 -save_each_pssm
+// -out_pssm /dev/stdout`): -save_each_pssm saves round N's PSSM as `<name>.N`, and
+// `/dev/stdout.1` cannot be made (EACCES), as `nodir/f.asn.1` (ENOENT). The run ends at the first
+// save, after round 1's report (the standard output of row db.ps.it.nodir.6, the same first
+// query and round), with the post of a write fault, status 0; LOSAT's then with `BLAST failed to
+// write output`, status 6. Root can make `/dev/stdout.1`: that target is skipped there. The byte
+// of the post for this query is LOSAT's model of NCBI's stream, not yet an NCBI run's: row
+// db.ps.it.nodir.6, the same PSSM saved without -save_each_pssm, posts byte 4093.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_rounds_pssm_file_that_cannot_be_made_ends_with_the_write_failure() {
@@ -285,17 +286,19 @@ fn a_rounds_pssm_file_that_cannot_be_made_ends_with_the_write_failure() {
             String::from_utf8_lossy(&output.stderr)
         );
         assert_eq!(output.stdout, ncbi_out("db.ps.it.nodir.6"), "{target}");
+        // NCBI by model; probe pending (P-D48h)
         assert_eq!(output.stderr, write_failure("psiblast", 4089), "{target}");
     }
     assert!(names(&dir).is_empty());
 }
 
-// NCBI 2.17.0 (q_serpin.faa, `-num_iterations 3 -save_each_pssm -outfmt 7 -out_pssm /dev/stdout`;
-// the D48 probe of line WQA, 2026-12-01): deltablast saves its first PSSM before round 1, so a
-// `<name>.1` that cannot be made ends the run before any report, with the post of a write fault at
-// byte 4094, status 0; LOSAT's then with `BLAST failed to write output`, status 6. An -out_pssm
-// /dev/full opens and fails at the stream's first flush: the run ends there the same way, its
-// standard output a part of the report's start.
+// NCBI 2.17.0 (the D48 probe of line WQA, 2026-12-01, deltablast `-num_iterations 3
+// -save_each_pssm -out_pssm /dev/stdout`): deltablast saves its first PSSM before round 1, so a
+// `<name>.1` that cannot be made ends the run before any report, with the post of a write fault,
+// status 0; LOSAT's then with `BLAST failed to write output`, status 6. The byte of the post for
+// this query is LOSAT's model of NCBI's stream, not yet an NCBI run's.
+// An -out_pssm /dev/full opens and fails at the stream's first flush: the run ends there the same
+// way, its standard output a part of the report's start.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_deltablast_pssm_file_that_cannot_be_written_ends_with_the_write_failure() {
@@ -330,6 +333,7 @@ fn a_deltablast_pssm_file_that_cannot_be_written_ends_with_the_write_failure() {
             String::from_utf8_lossy(&output.stderr)
         );
         assert_eq!(output.stdout, b"", "{target}");
+        // NCBI by model; probe pending (P-D48h)
         assert_eq!(output.stderr, write_failure("deltablast", 4094), "{target}");
     }
     let report = run(&[]);
@@ -656,7 +660,14 @@ fn the_ascii_pssm_comes_after_the_runs_error_post() {
     };
     let ascii_file = dir.join("p.txt");
     let post = run(path(&ascii_file));
-    assert!(post.starts_with(b"LOSAT query error: CFastaReader: Near line 4, "));
+    // NCBI's reader error in LOSAT's words (`PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 12).
+    assert!(
+        post.starts_with(&losat::wording::losat_bytes(
+            b"LOSAT query error: CFastaReader: Near line 4, "
+        )),
+        "{}",
+        String::from_utf8_lossy(&post)
+    );
     let ascii = std::fs::read(&ascii_file).unwrap();
     assert_eq!(ascii.len(), 6005);
     assert!(run("/dev/stderr") == [&post[..], &ascii].concat());
@@ -841,8 +852,9 @@ fn a_pssm_stop_keeps_its_error_after_a_failed_ascii_pssm_file() {
     let stopped = run(&[]);
     assert_eq!(stopped.status.code(), Some(6));
     let stderr = String::from_utf8_lossy(&stopped.stderr);
+    // NCBI's post in LOSAT's words (`write_fault`), then the write failure.
     assert!(
-        stderr.starts_with("Error: (802.5) [psiblast] CObjectOStream: error at byte ")
+        stderr.starts_with("Error: (802.5) [psiblast] Output stream: error at byte ")
             && stderr.ends_with(": stack is empty: write fault\nBLAST failed to write output\n")
             && stderr.lines().count() == 2,
         "{stderr}"

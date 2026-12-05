@@ -1181,10 +1181,9 @@ BLAST+.
      after the first query's report without its epilog, or round 1's report, and deltablast's with
      `-save_each_pssm`, which saves before round 1, before any report. NCBI 2.17.0's bytes, frozen in the rows
      `db.ps.asn.nodir.7` (`-out_pssm` into a missing folder, byte 4093) and `db.ps.it.nodir.6`
-     (`-num_iterations 3 -out_pssm` into one, byte 4089) of
-     `LOSAT/tests/db_search_manifest/psiblast.tsv`, and read from NCBI's runs for the cases that
-     `LOSAT/tests/psiblast_pssm_files.rs` pins (`/dev/full`, byte 12105; `-save_each_pssm` into a
-     missing folder and into `/dev/stdout`, byte 4089; deltablast's `-save_each_pssm`, byte 4094).
+     (`-num_iterations 3 -out_pssm` into one, byte 4093) of
+     `LOSAT/tests/db_search_manifest/psiblast.tsv`, and read from NCBI's run for the case of
+     `/dev/full` that `LOSAT/tests/psiblast_pssm_files.rs` pins (byte 12105).
      LOSAT writes the same report bytes and the same post, makes no file for a name that cannot be
      opened, and ends there with `BLAST failed to write output`, exit code 6
      (`cli::NativeError::write_failure_after`, `report::ostream::write_object_file`), on the

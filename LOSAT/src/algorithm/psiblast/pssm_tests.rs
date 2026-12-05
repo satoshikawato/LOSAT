@@ -874,7 +874,9 @@ fn asn_request(path: &std::path::Path, save_each: bool) -> PssmRequest {
 }
 
 /// The PSSM files of `request` for the queries' PSSMs `asn` and `ascii` (one entry per query),
-/// saved after the "reports" (the last ASCII stream writes when the request is dropped).
+/// saved after the "reports", then the call's end (`PssmFiles::end`, as the search's end after
+/// its posts: a failed ASCII save ends the call with the write failure). The last ASCII stream
+/// writes when the request is dropped.
 fn write_files(request: &PssmRequest, asn: &[&[u8]], ascii: &[&[u8]]) -> Result<()> {
     let mut files = PssmFiles::new(request, "psiblast");
     for query in 0..asn.len().max(ascii.len()) {
@@ -887,15 +889,29 @@ fn write_files(request: &PssmRequest, asn: &[&[u8]], ascii: &[&[u8]]) -> Result<
                 .map(|pssm| super::super::pssm_save::InsertedText::whole(pssm.to_vec())),
         );
     }
-    save_all(&mut files)
+    save_all(&mut files)?;
+    files.end()
 }
 
-/// Writes the posts of `files` (`PssmFiles::take_read_warnings`), which make its saves.
+/// Writes the posts of `files` (`PssmFiles::take_read_warnings`), which make its saves. A failed
+/// save comes as the posts' write error, which carries the save's (`diag_log::SaveEnd`: read by
+/// `caught_text`, as the run's end reads it).
 fn save_all(files: &mut PssmFiles) -> Result<()> {
     for (_, posts) in files.take_read_warnings() {
         posts.write(&mut Vec::new(), None)?;
     }
     Ok(())
+}
+
+/// The end of a run by `error` as the command line's end and the library's message read it
+/// (`NativeError::caught`, also through a failed save among the posts): its exit status and the
+/// text that leaves LOSAT (`NativeError::text`, NCBI's texts in LOSAT's words).
+fn caught_text(error: &anyhow::Error) -> (i32, String) {
+    let native = crate::cli::NativeError::caught(error).unwrap_or_else(|| panic!("{error}"));
+    (
+        native.exit,
+        String::from_utf8_lossy(&native.text()).into_owned(),
+    )
 }
 
 /// The names in `dir`, sorted.
@@ -1039,11 +1055,14 @@ fn a_read_only_file_is_replaced_only_with_version_0() {
     // Root opens any file for writing.
     if std::fs::OpenOptions::new().write(true).open(&file).is_err() {
         let error = write_files(&asn_request(&file, true), &[b"pssm\n"], &[]).unwrap_err();
-        let native = error.downcast_ref::<crate::cli::NativeError>().unwrap();
-        assert_eq!(native.exit, 6);
+        // NCBI's post in LOSAT's words (`PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 12).
         assert_eq!(
-            String::from_utf8_lossy(&native.text()),
-            "Error: (802.5) [psiblast] CObjectOStream: error at byte 5: stack is empty: write fault\nBLAST failed to write output\n"
+            caught_text(&error),
+            (
+                6,
+                "Error: (802.5) [psiblast] Output stream: error at byte 5: stack is empty: write fault\nBLAST failed to write output\n"
+                    .to_string()
+            )
         );
         assert_eq!(
             std::fs::read(dir.join("p.asn.1")).unwrap(),
@@ -1208,28 +1227,21 @@ fn a_receivers_unopenable_pssm_file_ends_with_ncbis_post_and_the_write_failure()
         versions: Default::default(),
         run_files: run_files.clone(),
     };
-    // The text of three bytes is one write of the object stream's buffer.
+    // The text of three bytes is one write of the object stream's buffer. NCBI's posts leave
+    // LOSAT in LOSAT's words (`PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 12).
     let fault = |program: &str| {
         format!(
-            "Error: (802.5) [{program}] CObjectOStream: error at byte 3: stack is empty: write fault\nBLAST failed to write output\n"
+            "Error: (802.5) [{program}] Output stream: error at byte 3: stack is empty: write fault\nBLAST failed to write output\n"
         )
-        .into_bytes()
     };
     let close = || {
-        let mut text = crate::report::ostream::close_failure_posts("psiblast", 3).concat();
+        let chain = crate::report::ostream::close_failure_posts("psiblast", 3).concat();
+        let mut text = crate::wording::internal_names_bytes(&chain).into_owned();
         text.extend_from_slice(b"BLAST failed to write output\n");
-        text
+        String::from_utf8(text).unwrap()
     };
-    let write_failure = |error: anyhow::Error, want: &[u8], name: &str| {
-        let native = error
-            .downcast_ref::<crate::cli::NativeError>()
-            .unwrap_or_else(|| panic!("{name}: {error}"));
-        assert_eq!(native.exit, 6, "{name}");
-        assert_eq!(
-            String::from_utf8_lossy(&native.text()),
-            String::from_utf8_lossy(want),
-            "{name}"
-        );
+    let write_failure = |error: anyhow::Error, want: &str, name: &str| {
+        assert_eq!(caught_text(&error), (6, want.to_string()), "{name}");
     };
     let asn = || {
         Some(crate::algorithm::psiblast::pssm_save::AsnText::of(

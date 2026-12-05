@@ -2638,6 +2638,133 @@ fn loader_answers_join_other_ids_of_a_domain_bioseq() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-424
+/// `LoaderAnswers` keeps one record per handle and answer (review 2 of line DBID item dlzpdb, S1),
+/// as each NCBI loader keeps one sequence per handle (`m_Ids`): 2000 query batches of one query
+/// (`BATCH_SIZE=1`) that ask the same ids with the same answers join nothing and leave one record
+/// per handle.
+#[test]
+fn loader_answers_keep_one_record_per_handle() {
+    let (main2, upper) = (test_id(b"sp|P00002.1|MAIN2"), test_id(b"pdb|2XYZ|B"));
+    let (main_db, section_own) = (
+        loader_ask(false, false, 0, true),
+        loader_ask(true, true, 1, false),
+    );
+    let lower = test_id(b"pdb|1abc|A");
+    let mut answers = LoaderAnswers::default();
+    for _ in 0..2000 {
+        answers.next_batch(false, false);
+        assert_eq!(
+            answers.ask_joins(&main2, [&main2, &upper], section_own),
+            None
+        );
+        assert_eq!(answers.ask_joins(&lower, [], main_db), None);
+        assert_eq!(answers.ask_joins(&lower, [], main_db), None);
+    }
+    assert_eq!(answers.by_handle.len(), 3);
+    assert!(answers.by_handle.values().all(|records| records.len() == 1));
+}
+
+/// `LoaderAnswers`' records give the answers of the registry of fix round 1 of line DBID item
+/// dlzpdb, which kept each batch's ask of a handle (`EveryBatchAsk`), for asks of ids of a few
+/// handles by both databases and both kinds of call over many query batches, in either scope rule.
+#[test]
+fn loader_answers_records_answer_as_every_batch_ask() {
+    let ids: Vec<_> = [
+        b"pdb|2xyz|B".as_slice(),
+        b"pdb|2XYZ|B",
+        b"pdb|1ABC|A",
+        b"pdb|1abc|A",
+        b"pdb|1ABC|a",
+        b"sp|P00002.1|MAIN2",
+        b"sp|p00002.1|",
+    ]
+    .into_iter()
+    .map(test_id)
+    .collect();
+    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut next = |n: u64| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state % n
+    };
+    let (mut joined, mut asked) = (0, 0);
+    for keeps_scope in [false, true] {
+        for _ in 0..20 {
+            let mut answers = LoaderAnswers::default();
+            let mut reference = EveryBatchAsk::default();
+            for _ in 0..300 {
+                if answers.batch == 0 || next(3) == 0 {
+                    answers.next_batch(next(2) == 0, keeps_scope);
+                }
+                let id = &ids[next(ids.len() as u64) as usize];
+                let ask = loader_ask(next(2) == 0, next(2) == 0, next(3) as u32, next(2) == 0);
+                let held: Vec<_> = match ask.domain && next(2) == 0 {
+                    true => vec![&ids[5], &ids[next(5) as usize]],
+                    false => Vec::new(),
+                };
+                let expected = reference.ask_joins(&answers, id, &held, ask);
+                assert_eq!(answers.ask_joins(id, held.iter().copied(), ask), expected);
+                (joined, asked) = (joined + usize::from(expected.is_some()), asked + 1);
+            }
+        }
+    }
+    assert!(
+        joined > asked / 10 && joined < asked * 9 / 10,
+        "{joined} of {asked}"
+    );
+}
+
+/// The registry of fix round 1 of line DBID item dlzpdb (each batch's ask of a handle kept and
+/// scanned), the reference of `loader_answers_records_answer_as_every_batch_ask`.
+#[derive(Default)]
+struct EveryBatchAsk(
+    std::collections::HashMap<crate::report::db_subject::HandleKey, Vec<AskEntry>>,
+);
+
+impl EveryBatchAsk {
+    fn ask_joins<'a>(
+        &mut self,
+        answers: &LoaderAnswers,
+        id: &'a crate::seqid::ParsedSeqId,
+        held: &[&'a crate::seqid::ParsedSeqId],
+        ask: LoaderAsk,
+    ) -> Option<(&'a crate::seqid::ParsedSeqId, LoaderAsk, bool)> {
+        use crate::report::db_subject::handle_key;
+        let early = match ask.section {
+            true => answers.sections_first,
+            false => ask.prefetched && !answers.sections_first,
+        };
+        let entry = |held| AskEntry {
+            ask,
+            batch: answers.batch,
+            early,
+            held,
+        };
+        let asked = handle_key(id);
+        let keyed: Vec<_> = (asked.map(|key| (id, key, entry(false))).into_iter())
+            .chain(held.iter().filter_map(|&id| {
+                let key = handle_key(id).filter(|key| Some(*key) != asked)?;
+                Some((id, key, entry(true)))
+            }))
+            .collect();
+        for &(id, key, later) in &keyed {
+            let entries = self.0.get(&key).map_or(&[][..], Vec::as_slice);
+            if let Some(earlier) = entries.iter().find(|&&e| answers.joins(e, later)) {
+                return Some((id, earlier.ask, earlier.held || later.held));
+            }
+        }
+        for (_, key, later) in keyed {
+            let entries = self.0.entry(key).or_default();
+            if !entries.contains(&later) {
+                entries.push(later);
+            }
+        }
+        None
+    }
+}
+
 fn test_id(text: &[u8]) -> crate::seqid::ParsedSeqId {
     crate::seqid::parse::parse_ids(text, 0, &mut |_| {}).expect("an id")[0]
         .clone()

@@ -8224,8 +8224,9 @@ fn the_archive_refuses_the_reads_around_it() {
     assert!(refuse_after(&a_shape, &mut loaded_name, vec![(true, vec![], vec![])]).is_err());
     // A call of no batch writes no archive (blastn's call of the epilog).
     assert!(refuse_after(&a_shape, &mut loaded_name, vec![]).is_ok());
-    // Two queries (probes x.ps.i1.UV.A.pm, NCBI's bytes, and x.ps.i1.VU.B.pm, whose second load
-    // of `pir|ABCD|` finds the first call's `pir||ABCD`: refused with it).
+    // Two queries as two calls (psiblast with `-subject` runs one; probe x.ps.i1.UV.A.pm, NCBI's
+    // bytes): the earlier call's loads are checked at the call's first archive, also where that
+    // call's archive fixed the listing (B: refused, an over-refusal).
     let mut loaded_acc = RecordHits::default();
     loaded_acc.add([0]);
     assert!(refuse_after(&a_shape, &mut loaded_acc, vec![(false, vec![1], vec![])]).is_ok());
@@ -8267,10 +8268,16 @@ fn the_archive_refuses_the_reads_around_it() {
         vec![(true, vec![], vec![1]), (true, vec![], vec![0])]
     )
     .is_ok());
-    // A later batch's prefetch is checked for the loads since the last check, the earlier loads'
-    // answer kept: a load listed as another after earlier loads that were not refused
-    // (x.ps.i1.VU.B.pm as three batches), and a record not loaded that finds a later load weakly.
-    let error = refuse(
+    // A later batch's prefetch, after the run's first archive fixed each record's listing, looks
+    // the records up as that archive did: not checked (line DBID item VUB, x.ps.i1.VU.B.pm, NCBI's
+    // bytes: `pir||ABCD` loaded first, then `pir|ABCD|`, listed as `pir||ABCD` in both archives;
+    // also with a batch between them, and where the first loads nothing).
+    assert!(refuse(
+        &b_shape,
+        vec![(false, vec![0], vec![]), (false, vec![1], vec![])]
+    )
+    .is_ok());
+    assert!(refuse(
         &b_shape,
         vec![
             (false, vec![0], vec![]),
@@ -8278,9 +8285,7 @@ fn the_archive_refuses_the_reads_around_it() {
             (false, vec![1], vec![]),
         ],
     )
-    .unwrap_err()
-    .to_string();
-    assert!(error.contains(PREFETCH_BEFORE_ARCHIVE), "{error}");
+    .is_ok());
     assert!(refuse(
         &family,
         vec![(false, vec![1], vec![]), (false, vec![0], vec![])]
@@ -8290,7 +8295,31 @@ fn the_archive_refuses_the_reads_around_it() {
         &a_shape,
         vec![(false, vec![], vec![]), (false, vec![1], vec![])]
     )
+    .is_ok());
+    // Its PSSM (`-save_pssm_after_last_round`) reads the records that it includes, which its
+    // prefetch loaded: refused where the archive lists one as another (z.ps.sp.VU.B.pm, whose
+    // second PSSM takes the letters of `pir||ABCD` for `pir|ABCD|`); not where each is listed as
+    // itself (z.ps.sp.UV.A.pm, NCBI's bytes).
+    let error = refuse(
+        &b_shape,
+        vec![(false, vec![0], vec![0]), (false, vec![1], vec![1])],
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(
+        error.contains(PSSM_AFTER_ARCHIVE) && !error.contains(PREFETCH_BEFORE_ARCHIVE),
+        "{error}"
+    );
+    assert!(refuse(
+        &a_shape,
+        vec![(false, vec![1], vec![1]), (false, vec![0], vec![0])]
+    )
     .is_err());
+    assert!(refuse(
+        &a_shape,
+        vec![(false, vec![0], vec![0]), (false, vec![1], vec![1])]
+    )
+    .is_ok());
     // A record that an earlier call loaded names that call's reads, not the prefetch.
     let mut earlier_gb = RecordHits::default();
     earlier_gb.add([2]);

@@ -7427,8 +7427,9 @@ pub fn refuse_weak_batches(
 /// 12 and 18 and a table of fields that read no subject). Each batch of `batches` (the call's, in
 /// order) comes with whether it reads one by one, the records that its reports read or its
 /// prefetch loads (in the Seq-aligns' order where it reads one by one) and those that its PSSM
-/// reads one by one, every subject that it includes, in their order (none where the call makes
-/// no PSSM or the batch prefetches: the prefetch loaded them). NCBI makes a batch's PSSM after its
+/// reads, every subject that it includes, in their order (none where the call makes no PSSM; in
+/// a batch that prefetches, records that the prefetch loaded, which only the archive's check
+/// reads, `refuse_archive_reads`). NCBI makes a batch's PSSM after its
 /// reports (`PrintOneResultSet`, then `ComputePssmForNextIteration`), whatever the format, and
 /// reads each subject's letters by its Seq-align id (`refuse_batch_reads`): in a batch that reads
 /// one by one, the reports' records are refused as `refuse_weak_batches` does (where `lookups`
@@ -7458,8 +7459,7 @@ pub fn refuse_weak_reads<P: IntoIterator<Item = usize>>(
     let mut archive = match lookups {
         Some(RecordLookups::Archive) => Some(ArchiveCheck {
             listed: archive_listed(records, program)?,
-            loaded: None,
-            weak: None,
+            loads_checked: false,
         }),
         _ => None,
     };
@@ -7490,15 +7490,12 @@ pub fn refuse_weak_reads<P: IntoIterator<Item = usize>>(
     Ok(())
 }
 
-/// The archive's list of a call's records (`archive_listed`) and what its check of the loads before
-/// the batches' archives has seen (`refuse_loaded_before_archive`): the records loaded at its last
-/// check (`None` before the first) and, made at the first check with a load, the records by each
-/// weak key of their best ids (`seqid::relation::weak_keys`). A later check looks at the records
-/// loaded since only: those that it checked before found nothing to refuse, and loads only grow.
+/// The archive's list of a call's records (`archive_listed`) and whether the loads before the
+/// call's first archive are checked (`refuse_loaded_before_archive`): the run's first archive
+/// fixes each record's listing, so the loads of the later batches change none.
 struct ArchiveCheck {
     listed: Vec<usize>,
-    loaded: Option<Vec<bool>>,
-    weak: Option<std::collections::HashMap<u64, Vec<usize>>>,
+    loads_checked: bool,
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:262-311
@@ -7530,18 +7527,18 @@ struct ArchiveCheck {
 ///   file. Refused where that can list a record otherwise than `archive_listed`: a loaded record
 ///   that it lists as another, or a record that is not loaded whose best id finds weakly a loaded
 ///   record other than one before it that it lists as itself (`refuse_loaded_before_archive`).
-///   A later batch's prefetch, after the first archive, is checked the same way for the records
-///   loaded since: the model needs that only where the batch makes a PSSM (z.ps.sp.VU.B.pm, where
-///   LOSAT without the check wrote other bytes than NCBI's); without one NCBI repeats the first
-///   listing (x.ps.i1.VU.B.pm), which LOSAT refuses too. A record whose load finds weakly one
-///   that an earlier call loaded is loaded as that one, which is refused with it: answering it
-///   needs the records that a prefetching batch's PSSM includes, whose reads would find that one
-///   too;
+///   A later batch's prefetch, after the first archive, looks the records up by the ids that the
+///   first archive's lookups fixed, so it is not checked: NCBI repeats the first listing
+///   (x.ps.i1.VU.B.pm, `pir||ABCD` loaded first, then `pir|ABCD|`: NCBI's bytes, line DBID item
+///   VUB). Where such a batch makes a PSSM that reaches a file, its reads of the records that it
+///   includes (`batches`, also in a batch that prefetches) are the next case's (z.ps.sp.VU.B.pm,
+///   whose second PSSM takes the letters of `pir||ABCD` for `pir|ABCD|`: refused). The loads of
+///   the run's earlier calls are checked as this call's at its first archive (an over-refusal
+///   where an earlier call's archive fixed the listing; psiblast with `-subject` runs one call);
 /// - a PSSM made after the archive and written to a file (the next round's, where
 ///   `-num_iterations` makes one and `-out_pssm` or `-out_ascii_pssm` takes it at the top of that
 ///   round, or the last round's, `-save_pssm_after_last_round`; `batches` as `refuse_weak_reads`'s,
-///   the PSSM's reads in a batch that reads one by one), whose read of each subject that it
-///   includes finds, for a record that the archive lists as another, that record and takes its
+///   the PSSM's reads in every batch), whose read of each subject that it includes finds, for a record that the archive lists as another, that record and takes its
 ///   letters: refused. Its reads change no later archive's listing. A next round's PSSM without a
 ///   file reaches only that round's search, whose archive NCBI does not write with `-subject`
 ///   (round 1's archive, then exit 3, `Empty reference for CSearchDatabase`): its reads are not
@@ -7561,7 +7558,7 @@ struct ArchiveCheck {
 /// lists it in the place of `pir|ABCD|` before it; x.ps.i1.UV.A.pm and x.ps.i1.UV.B.pm (two
 /// queries, the first loading `pir|ABCD|`, the second `pir||ABCD`) list each as itself in both
 /// archives; x.ps.i1.VU.B.pm (`pir||ABCD` loaded first) lists `pir||ABCD` for both, as
-/// `archive_listed` (refused); vmps (two queries, `gb|LOCUSV.2|`, `gb|LOCUSV|`, `gb|LOCUSV.3|`,
+/// `archive_listed` (refused before line DBID item VUB); vmps (two queries, `gb|LOCUSV.2|`, `gb|LOCUSV|`, `gb|LOCUSV.3|`,
 /// default prefetch) lists `gb|LOCUSV.2|` for `gb|LOCUSV|` in both archives, vmpspf lists it as
 /// itself.
 fn refuse_archive_reads(
@@ -7571,14 +7568,15 @@ fn refuse_archive_reads(
     (one_by_one, reads, pssm): (bool, &SeqAlignReads, &[usize]),
     program: &str,
 ) -> anyhow::Result<()> {
-    // The prefetch of a batch that does not read one by one loads its records before its archive.
-    let prefetched: Vec<usize> = if one_by_one {
-        Vec::new()
-    } else {
-        reads.iter().collect()
-    };
-    held.add(records, prefetched.iter().copied());
-    refuse_loaded_before_archive(records, archive, held, &prefetched, program)?;
+    // The loads before the call's first archive: the run's earlier calls' and the prefetch of its
+    // first batch where that does not read one by one.
+    if !archive.loads_checked {
+        archive.loads_checked = true;
+        if !one_by_one {
+            held.add(records, reads.iter());
+        }
+        refuse_loaded_before_archive(records, &archive.listed, held, program)?;
+    }
     let listed = &archive.listed;
     let listed_as_other = pssm
         .iter()
@@ -7595,28 +7593,26 @@ fn refuse_archive_reads(
     Ok(())
 }
 
-/// `refuse_archive_reads`'s refusal of the records loaded before a batch's archive (those that
-/// `held` holds), where NCBI's listing may differ from `archive_listed` of `records`
-/// (`archive.listed`): a loaded record listed as another (NCBI lists it as itself), and a record
-/// that is not loaded whose best id finds weakly (`seqid::relation::weak_keys` among the loaded
-/// records' `kind_keys`) a loaded record that `archive_listed` does not find for it, one after it
-/// or one before it that it lists as another (NCBI's scope holds every loaded record). The first
-/// check takes every held record; a later one the records of the batch's prefetch (`prefetched`)
-/// loaded since, against the records not loaded yet (`ArchiveCheck`): a call's checks look at
-/// each load once, not at every record for each batch. A refusal names what loaded the record:
-/// the prefetch of a batch of the call, or the reads of an earlier call (`HeldBefore::earlier`).
+/// `refuse_archive_reads`'s refusal of the records loaded before the call's first archive (those
+/// that `held` holds), where NCBI's listing may differ from `archive_listed` of `records`
+/// (`listed`): a loaded record listed as another (NCBI lists it as itself), and a record that is
+/// not loaded whose best id finds weakly (`seqid::relation::weak_keys` among the loaded records'
+/// `kind_keys`) a loaded record that `archive_listed` does not find for it, one after it or one
+/// before it that it lists as another (NCBI's scope holds every loaded record). A refusal names
+/// what loaded the record: the prefetch of the call's first batch, or the reads of an earlier call
+/// (`HeldBefore::earlier`).
 fn refuse_loaded_before_archive(
     records: &[Option<&crate::blastinput::fasta_reader::believed::BelievedIds>],
-    archive: &mut ArchiveCheck,
+    listed: &[usize],
     held: &HeldBefore<'_>,
-    prefetched: &[usize],
     program: &str,
 ) -> anyhow::Result<()> {
-    let loads = archive_loads(archive, held, records.len(), prefetched);
+    let loads: Vec<usize> = (0..records.len())
+        .filter(|&index| held.holds(index))
+        .collect();
     if loads.is_empty() {
         return Ok(());
     }
-    let listed = &archive.listed;
     let loaded_by = |index: usize| {
         if held.earlier_holds(index) {
             EARLIER_BEFORE_ARCHIVE
@@ -7653,10 +7649,7 @@ fn refuse_loaded_before_archive(
             kinds.entry(key).or_default().push(index);
         }
     }
-    let weak = archive
-        .weak
-        .get_or_insert_with(|| weak_key_records(records));
-    let loaded = archive.loaded.as_deref().unwrap_or_default();
+    let weak = weak_key_records(records);
     let finds = |index: usize, found: usize| {
         found != index && !(found < index && listed.get(found) == Some(&found))
     };
@@ -7666,8 +7659,7 @@ fn refuse_loaded_before_archive(
         .filter_map(|(key, loads)| Some((weak.get(key)?, loads)))
         .flat_map(|(indices, loads)| {
             indices.iter().copied().filter(move |&index| {
-                !loaded.get(index).copied().unwrap_or(true)
-                    && loads.iter().any(|&found| finds(index, found))
+                !held.holds(index) && loads.iter().any(|&found| finds(index, found))
             })
         })
         .min();
@@ -7693,34 +7685,6 @@ fn refuse_loaded_before_archive(
         )),
         None => Ok(()),
     }
-}
-
-/// The records loaded since `archive`'s last check (`refuse_loaded_before_archive`), in file
-/// order, which it then takes as loaded: at the first check every record of `records` (their
-/// number) that `held` holds, at a later one those of `prefetched` that it had not.
-fn archive_loads(
-    archive: &mut ArchiveCheck,
-    held: &HeldBefore<'_>,
-    records: usize,
-    prefetched: &[usize],
-) -> Vec<usize> {
-    let Some(loaded) = archive.loaded.as_mut() else {
-        let loaded: Vec<bool> = (0..records).map(|index| held.holds(index)).collect();
-        let loads = (0..records).filter(|&index| loaded[index]).collect();
-        archive.loaded = Some(loaded);
-        return loads;
-    };
-    let mut loads: Vec<usize> = prefetched
-        .iter()
-        .copied()
-        .filter(|&index| loaded.get(index) == Some(&false))
-        .collect();
-    loads.sort_unstable();
-    loads.dedup();
-    for &index in &loads {
-        loaded[index] = true;
-    }
-    loads
 }
 
 /// The records of `records` with parsed ids by each weak key of their best ids

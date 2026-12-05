@@ -423,7 +423,10 @@ impl<const BLOCK: usize> Drop for XCutCollector<'_, BLOCK> {
 enum XCappedBatch<const BLOCK: usize> {
     Fits {
         word_starts: Vec<Vec<XWordStart>>,
+        /// The batch's records (wave 0's appends where the build has waves).
         appends: usize,
+        /// The batch's words, all waves' (`x_count_words`).
+        words: usize,
     },
     Overflow(XBlockCarry<BLOCK>),
 }
@@ -440,6 +443,7 @@ fn x_record_capped_batch<const BLOCK: usize, const WAVED: bool>(
     query: &[u8],
     batch_cuts: &[Vec<(i32, i32)>],
     wave_letters: &std::ops::Range<u32>,
+    others: Option<&std::ops::Range<u32>>,
     wave_buckets: usize,
     slot_base: usize,
     block_appends: usize,
@@ -458,6 +462,9 @@ fn x_record_capped_batch<const BLOCK: usize, const WAVED: bool>(
         1
     };
     let batch_appended = AtomicUsize::new(0);
+    // The batch's words (`x_count_words`): its records, and with `others` the cells of the later
+    // waves.
+    let batch_words = AtomicUsize::new(0);
     let stopped = AtomicBool::new(false);
     let claimed: Vec<AtomicBool> = (0..run_count).map(|_| AtomicBool::new(false)).collect();
     let workers_out: Mutex<Vec<XCutWorker<BLOCK>>> = Mutex::new(Vec::new());
@@ -486,6 +493,7 @@ fn x_record_capped_batch<const BLOCK: usize, const WAVED: bool>(
             for (seg_idx, &segment) in batch_cuts[part].iter().enumerate() {
                 let complete = x_for_each_offset(word_size, query, &[segment], |offset, word| {
                     let before = worker.record.targets.len();
+                    let mut later = 0;
                     if WAVED {
                         let Some(start) = words.word_start(word, offset) else {
                             return true;
@@ -497,14 +505,15 @@ fn x_record_capped_batch<const BLOCK: usize, const WAVED: bool>(
                             wave_letters,
                             &mut worker.record.targets,
                         );
+                        later = x_later_waves_words(words, &start, word, others);
                     } else {
                         words.for_each_word(word, &mut worker.record.targets);
                     }
                     let appends = worker.record.targets.len() - before;
                     if appends != 0 {
                         worker.record.per_offset.push((offset, appends as u32));
-                        run_appends += appends;
                     }
+                    run_appends += appends + later;
                     if run_appends > budget {
                         stop_at = Some((seg_idx, offset));
                         return false;
@@ -540,6 +549,7 @@ fn x_record_capped_batch<const BLOCK: usize, const WAVED: bool>(
                     stopped.store(true, Ordering::Relaxed);
                 }
             }
+            batch_words.fetch_add(run_appends, Ordering::Relaxed);
 
             let cursors = if !stopped.load(Ordering::Relaxed) {
                 Some(x_bucket_starts(
@@ -565,7 +575,8 @@ fn x_record_capped_batch<const BLOCK: usize, const WAVED: bool>(
         .iter()
         .map(|w| w.record.targets.len() - w.saved_targets_len)
         .sum();
-    let fits = !stopped.load(Ordering::Relaxed) && batch_total <= budget;
+    let words_total = batch_words.into_inner();
+    let fits = !stopped.load(Ordering::Relaxed) && words_total <= budget;
     if fits {
         let mut run_word_starts = if WAVED {
             vec![Vec::new(); run_count]
@@ -601,6 +612,7 @@ fn x_record_capped_batch<const BLOCK: usize, const WAVED: bool>(
         return XCappedBatch::Fits {
             word_starts: run_word_starts,
             appends: batch_total,
+            words: words_total,
         };
     }
 

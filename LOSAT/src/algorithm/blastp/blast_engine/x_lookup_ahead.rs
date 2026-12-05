@@ -1450,9 +1450,12 @@ impl<'a, 'p> XLookupAhead<'a, 'p> {
             any(not(target_arch = "wasm32"), feature = "wasm-threads")
         )) && x_bp_lkp_ahead()
             && match args.lookup_table_type {
-                // The flat table's, of any search matrix (item SC2d-2).
+                // The flat table's, of any search matrix (item SC2d-2), built ahead by the 4 B
+                // record fill only where the block search closes its blocks in their build
+                // (`x_cut_in_build`: LOSAT_X_BPCLUT and LOSAT_X_BPFFILL on); with either off each
+                // block builds its own table, by the count-and-fill builder at LOSAT_X_BPFFILL=0.
                 BlastpLookupTableType::CompressedAaLookupTable => {
-                    x_bpclut_on() && x_bp_lookup_spare(pool).is_some()
+                    super::x_cut_in_build(args) && x_bp_lookup_spare(pool).is_some()
                 }
                 BlastpLookupTableType::AaLookupTable => x_bp_aa_spares(pool).is_some(),
             };
@@ -1525,42 +1528,9 @@ impl<'a, 'p> XLookupAhead<'a, 'p> {
                 (self.args, self.pool, self.batch_size, &self.largest_hits);
             // The most hits (exact blastp: overflow entries) of the next block's table (`x_room_of`).
             let next_words = crate::algorithm::blastp::x_query_blocks::x_block_appends(pool, next);
-            // Item SC2d: blastp-fast's flat table built ahead in two phases via the 4 B record
-            // fill in parts (Phase 1 during `prelim`, Phase 2 on `XFlatSpare` after `prelim`).
-            if args.lookup_table_type == BlastpLookupTableType::CompressedAaLookupTable {
-                let (result, built) = x_run_with_two_phase_ahead(
-                    pool,
-                    largest_hits,
-                    XPreparedCompressedBlock::next_hits_len,
-                    move || {
-                        x_prepare_compressed_block(
-                            args,
-                            next,
-                            None,
-                            usize::MAX,
-                            batch_size,
-                            pool,
-                            XCompressedBlockState::default(),
-                        )
-                    },
-                    move |prepared| {
-                        x_finish_compressed_block(prepared, args, next, pool)
-                            .map(|built| built.lookup)
-                    },
-                    |start_phase1, start_phase2| {
-                        let start_next = |_: &BlastpRuntimeLookup| start_phase1();
-                        run(XAheadBlock {
-                            prebuilt,
-                            counted_prebuilt: true,
-                            start_next: Some(&start_next),
-                            after_prelim_flat: Some(start_phase2),
-                            table_taken_later: later_blocks >= 1,
-                        })
-                    },
-                );
-                self.next = built;
-                return result;
-            }
+            // Only exact blastp's tables are built ahead here: a compressed table is built ahead only
+            // where its blocks close in their build (`acts`), whose blocks `run_compressed_block`
+            // searches.
             let (result, built) = x_run_with_build_ahead(
                 move || x_build_ahead(args, next, batch_size, pool),
                 |spawn| {

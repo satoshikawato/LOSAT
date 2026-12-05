@@ -1817,9 +1817,13 @@ impl ReportedSubjects {
         if self.seen.is_empty() {
             return None;
         }
-        self.seen
-            .numbered_from(self.seen_first)
-            .of(ordinal, *self.ordinals.get(rank)?)
+        self.found_view().of(ordinal, *self.ordinals.get(rank)?)
+    }
+
+    /// The finds of the reader batch's queries, numbered as the call's
+    /// (`FoundShown::numbered_from`).
+    fn found_view(&self) -> crate::report::query_bioseq::FoundFrom<'_> {
+        self.seen.numbered_from(self.seen_first)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498
@@ -1834,17 +1838,13 @@ impl ReportedSubjects {
         ordinal: usize,
         rank: usize,
     ) -> Option<crate::report::query_bioseq::ShownQuery<'_>> {
-        let seen = self.seen.numbered_from(self.seen_first);
-        if !seen.shows_any() {
-            return None;
-        }
-        seen.shown_query(ordinal, *self.ordinals.get(rank)?)
+        self.found_view().shown_query(ordinal, *self.ordinals.get(rank)?)
     }
 
     /// Whether the scope finds or describes some reported sequence as a query
     /// (`FoundFrom::shows_any`): where none is, no report asks [`Self::shown_query_of`].
     pub(crate) fn shows_found(&self) -> bool {
-        self.seen.numbered_from(self.seen_first).shows_any()
+        self.found_view().shows_any()
     }
 
     /// Whether the record that the reports write for the sequence of rank `rank` is another

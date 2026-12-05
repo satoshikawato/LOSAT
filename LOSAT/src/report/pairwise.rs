@@ -7722,11 +7722,19 @@ impl BlastxSections<'_> {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1579-1592
     /// The description lines of the subjects `described` in the report of the query `q_idx`
     /// (`subject_labels`, by subject index): borrowed where the scope of that query finds none of
     /// them, else a copy with the line of each found query's record (`FoundRecords`; the Bioseq
-    /// NCBI's scope finds is the nucleotide query, `description_line` of a nucleotide).
-    fn labels_of(&self, q_idx: usize, described: &[u32]) -> std::borrow::Cow<'_, [DescriptionLabel]> {
+    /// NCBI's scope finds is the nucleotide query, `description_line` of a nucleotide). The line
+    /// of NCBI's `catch` (`HitLoads::describes_thrown`) is that of a subject whose own Bioseq the
+    /// line reads (described by a query's title, `ParsedSubject::described_by_other`) only: NCBI
+    /// loads nothing of a sequence its scope finds as a query, which BLASTX's walk loads.
+    fn labels_of(
+        &self,
+        q_idx: usize,
+        described: &[u32],
+    ) -> std::borrow::Cow<'_, [DescriptionLabel]> {
         let mut labels = std::borrow::Cow::Borrowed(self.subject_labels);
         if self.found.is_empty() {
             return labels;
@@ -7741,7 +7749,7 @@ impl BlastxSections<'_> {
                     &super::defline::UNNAMED_SOURCE,
                     Some(record),
                     false,
-                    self.loads.describes_thrown(s_idx as usize),
+                    record.described_by_other() && self.loads.describes_thrown(s_idx as usize),
                 );
             }
         }

@@ -1296,7 +1296,9 @@ pub(super) fn pairwise_hits(
                 // past their end), whose identities and positives the counts recount, and
                 // `Length=` that query's length (probe ix73 d3, `m.blastx.*.f0`).
                 let found = match shown {
-                    ShownSubjects::Database { reported, .. } => reported.seen_of(absolute, list.oid),
+                    ShownSubjects::Database { reported, .. } => {
+                        reported.seen_of(absolute, list.oid)
+                    }
                     ShownSubjects::Fasta { .. } => None,
                 };
                 let (subject_letters, subject_length) = match found {

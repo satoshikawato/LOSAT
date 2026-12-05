@@ -38,6 +38,7 @@ import {
 } from './support/makeblastdb-native';
 import { NATIVE, NO_NATIVE_REASON } from './support/native';
 import { checked, described, openSearch, openToolTab, paste, pickRun, result, waitStatus } from './support/search';
+import { fullPageScreenshot } from './support/screenshot';
 import { test } from './support/test';
 
 test.setTimeout(300_000);
@@ -82,7 +83,7 @@ async function shots(page: Page, name: string): Promise<void> {
     await page.emulateMedia({ colorScheme: scheme });
     for (const viewport of [DESKTOP, MOBILE]) {
       await page.setViewportSize(viewport);
-      await page.screenshot({ path: join(SCREENSHOT_DIR, `${project}-${name}-${viewport.width}-${scheme}.png`), fullPage: true });
+      await fullPageScreenshot(page, { path: join(SCREENSHOT_DIR, `${project}-${name}-${viewport.width}-${scheme}.png`) });
     }
   }
   await page.emulateMedia({ colorScheme: 'light' });

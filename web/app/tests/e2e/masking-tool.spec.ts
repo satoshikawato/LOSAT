@@ -28,6 +28,7 @@ import { REPOSITORY } from './support/harness-server';
 import { NATIVE } from './support/native';
 import { asNative, downloadAll, maskedFiles, nativeRun } from './support/makeblastdb-native';
 import { checked, described, openSearch, openToolTab, waitStatus } from './support/search';
+import { fullPageScreenshot } from './support/screenshot';
 
 const SCREENSHOT_DIR = process.env['LOSAT_E2E_SCREENSHOT_DIR'];
 const FAKE_MARKER = 'FAKE ENGINE OUTPUT';
@@ -88,7 +89,7 @@ async function maybeShot(page: Page, name: string): Promise<void> {
   if (!SCREENSHOT_DIR) return;
   mkdirSync(SCREENSHOT_DIR, { recursive: true });
   // Transitions (a tab that is still taking its colour) are finished before the screen is taken.
-  await page.screenshot({ path: join(SCREENSHOT_DIR, `${test.info().project.name}-${name}`), fullPage: true, animations: 'disabled' });
+  await fullPageScreenshot(page, { path: join(SCREENSHOT_DIR, `${test.info().project.name}-${name}`), animations: 'disabled' });
 }
 
 /** Saves the page at 1280 and 390 px in the light and the dark colour scheme, back at 1280 px light after. */

@@ -18,6 +18,7 @@ import { expect, type Page } from '@playwright/test';
 import { test } from './support/test';
 import { BUILD_HAS_ENGINE } from './support/browser';
 import { checked, described, openSearch, openToolTab } from './support/search';
+import { fullPageScreenshot } from './support/screenshot';
 
 const SCREENSHOT_DIR = process.env['LOSAT_E2E_SCREENSHOT_DIR'];
 const FASTA_ASKED = 'Enter sequences or open FASTA files.';
@@ -29,7 +30,7 @@ test.setTimeout(120_000);
 async function shot(page: Page, name: string): Promise<void> {
   if (!SCREENSHOT_DIR) return;
   mkdirSync(SCREENSHOT_DIR, { recursive: true });
-  await page.screenshot({ path: join(SCREENSHOT_DIR, `${test.info().project.name}-empty-${name}.png`), fullPage: true, animations: 'disabled' });
+  await fullPageScreenshot(page, { path: join(SCREENSHOT_DIR, `${test.info().project.name}-empty-${name}.png`), animations: 'disabled' });
 }
 
 /** The check of the tab (`ms`, `wm`) has answered `state` (`checked`); for `ok` no refusal is shown. */

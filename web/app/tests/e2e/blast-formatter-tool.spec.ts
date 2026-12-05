@@ -15,6 +15,7 @@ import { BUILD_HAS_ENGINE, ORIGIN } from './support/browser';
 import { REPOSITORY } from './support/harness-server';
 import { NATIVE, NO_NATIVE_REASON } from './support/native';
 import { checked, described, openSearch, openToolTab, paste, program, submit, waitStatus } from './support/search';
+import { fullPageScreenshot } from './support/screenshot';
 
 const BF_DIR = join(REPOSITORY, 'LOSAT/tests/blast_formatter');
 const SCREENSHOT_DIR = process.env['LOSAT_E2E_SCREENSHOT_DIR'];
@@ -95,7 +96,7 @@ async function maybeShot(page: Page, name: string, viewport?: { readonly width: 
   if (!SCREENSHOT_DIR) return;
   if (viewport !== undefined) await page.setViewportSize(viewport);
   mkdirSync(SCREENSHOT_DIR, { recursive: true });
-  await page.screenshot({ path: join(SCREENSHOT_DIR, name), fullPage: true });
+  await fullPageScreenshot(page, { path: join(SCREENSHOT_DIR, name) });
 }
 
 async function resetDesktopViewport(page: Page): Promise<void> {

@@ -24,6 +24,7 @@ import { BUILD_HAS_ENGINE } from './support/browser';
 import { REPOSITORY } from './support/harness-server';
 import { nativeRun, type Written } from './support/makeblastdb-native';
 import { NATIVE, NO_NATIVE_REASON } from './support/native';
+import { fullPageScreenshot } from './support/screenshot';
 import { checked, described, openParameters, openSearch, openToolTab, paste, pickRun, program, result, submit, waitStatus } from './support/search';
 import { test } from './support/test';
 
@@ -44,7 +45,7 @@ async function shots(page: Page, name: string): Promise<void> {
   const project = test.info().project.name;
   for (const viewport of [DESKTOP, MOBILE]) {
     await page.setViewportSize(viewport);
-    await page.screenshot({ path: join(SCREENSHOT_DIR, `${project}-${name}-${viewport.width}.png`), fullPage: true });
+    await fullPageScreenshot(page, { path: join(SCREENSHOT_DIR, `${project}-${name}-${viewport.width}.png`) });
   }
   await page.setViewportSize(DESKTOP);
 }

@@ -13,6 +13,7 @@ import { test } from './support/test';
 import { BUILD_HAS_ENGINE } from './support/browser';
 import { REPOSITORY } from './support/harness-server';
 import { navigate } from './support/navigate';
+import { fullPageScreenshot } from './support/screenshot';
 import { checked, chooseRun, described, fasta, openFiles, openParameters, openToolTab, pickRun, program, showDotPlot, showRecords, submit, task, waitStatus } from './support/search';
 
 const SCREENS = process.env['LOSAT_WEB_SCREENS'] || undefined;
@@ -28,26 +29,11 @@ const SIZES = [
 async function shoot(page: Page, browser: string, size: string, name: string, fullPage = true): Promise<void> {
   const directory = join(SCREENS!, browser);
   mkdirSync(directory, { recursive: true });
-  if (fullPage) await paintBlocks(page, true);
   // Let the elapsed time and the engine's checks settle.
   await page.waitForTimeout(300);
-  await page.screenshot({ path: join(directory, `${size}-${name}.png`), fullPage });
-  if (fullPage) await paintBlocks(page, false);
-}
-
-/**
- * The browser paints a block of lines (.output-chunk, `content-visibility: auto`) only near the
- * view, where a reader who scrolls to it sees it; a full-page image would show the blocks far from
- * the view empty. For such an image each block is painted, through its own style: the page's
- * Content-Security-Policy refuses a <style> element, which Playwright's `style` option adds.
- */
-async function paintBlocks(page: Page, paint: boolean): Promise<void> {
-  await page.evaluate((paint) => {
-    for (const block of document.querySelectorAll<HTMLElement>('.output-chunk')) {
-      if (paint) block.style.setProperty('content-visibility', 'visible');
-      else block.style.removeProperty('content-visibility');
-    }
-  }, paint);
+  const options = { path: join(directory, `${size}-${name}.png`) };
+  if (fullPage) await fullPageScreenshot(page, options);
+  else await page.screenshot(options);
 }
 
 /** The number of the run whose option is `option`. */

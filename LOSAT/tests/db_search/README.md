@@ -3535,6 +3535,19 @@ does not hold `gi|888`, so the scope asks `-db`'s loader and NCBI writes `-db`'s
 `db.dlz.pg2n.f6c` take `-rpsdb tests/db_search/idlist/dt_sqffn` (an alias with `NSEQ` whose id list NCBI reads at the scope's
 first ask): the domain section reads nothing, and the main report's first ask posts the list's warning once.
 
+Review 3b of the item (2026-12-05). `pr.faa` (`pdb|2xyz|B`, `sp|P00002.1|MAIN2`; `makeblastdb -dbtype prot -parse_seqids`,
+version 5) and the domain database `dm2`, whose sequence files are `makeblastdb -dbtype prot -parse_seqids -blastdb_version 4` of
+`dm2.faa` (`pdb|1ABC|A`, `pdb|2XYZ|B`, `lcl|loc3`; `.phr .pin .pjs .pog .psd .psi .psq`) and whose RPS files are copies of
+`x7r/domqid`'s: the domain section's hit `pdb|2XYZ|B` and `pr`'s reported `pdb|2xyz|B` are one Seq-id of NCBI's scope (its handle
+upper-cases a PDB molecule name, `seq_id_tree.cpp:3408-3460`) that the two loaders answer apart (`CPDB_seq_id::Match` compares the
+name with case), so NCBI shows for both the sequence that its scope loads first: `pr`'s where the main report prefetches its
+subjects (`db.dlz.pr.dm2.f6c.reject`), `dm2`'s with `PRE_FETCH_SEQS_LIMIT=0` (`db.dlz.pr.dm2.pf0.reject`). LOSAT refuses both by
+name. `px.faa` (`pdb|2xyz|B`, `lcl|pxo`; made as `pr`) and the domain database `dm7` (made as `dm2`, of `dm7.faa`: `pdb|1ABC|A`,
+`sp|P00002.1|MAIN2|pdb|2XYZ|B` on one definition line, `lcl|loc3`): the domain section's hit `sp|P00002.1|MAIN2` loads a Bioseq
+that also holds `pdb|2XYZ|B`, and the domain loader's data source answers later asks by every id of the Bioseqs it has loaded, so
+with `PRE_FETCH_SEQS_LIMIT=0` NCBI writes `dm7`'s sequence for `px`'s reported `pdb|2xyz|B` (`db.dlz.px.dm7.pf0.reject`, refused by
+name).
+
 ## `x7s7/`: `-subject` records whose ids NCBI takes for one sequence (line DBID item S7)
 
 Inputs of the rows `db.x7.s7.*` of `../db_search_manifest/<program>.x7.tsv` (NCBI BLAST+ 2.17.0, 2026-12-04; probes

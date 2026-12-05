@@ -3106,7 +3106,9 @@ struct HspCore<'s> {
     s_start: usize,
     s_end: usize,
     query_frame: i32,
-    /// The frames of the translated rows in their records (`record_frame`), `None` on another.
+    /// The frames of the translated rows in their records (`record_frame`), `None` on another; a
+    /// row that runs past its record's end has the frame of its strand in a record that ends with
+    /// it (`hsp_core`).
     frames: [Option<i8>; 2],
 }
 
@@ -3225,8 +3227,13 @@ fn hsp_core<'s>(
                 }
                 // A row past the end of its Bioseq (a protein that NCBI's scope finds for a
                 // nucleotide row) reads what `GetSeqString` reads of it (`AlnMap::seq_string`,
-                // `row_letters::seq_string_range`); its frame is `GetFrame`'s of the Bioseq's
-                // length all the same.
+                // `row_letters::seq_string_range`). Its frame is the one of its strand that the
+                // segments are rebuilt with (`translated_row_segments`, here and in the writers):
+                // `GetFrame`'s in a record that holds the row, as the searched record did, whose
+                // minus-strand starts count down from the row's high end whatever the record's
+                // length past it. That is the Bioseq's where the row lies inside it; past its end
+                // the Bioseq's `GetFrame` (`int` remainder of a negative distance: -1, 0 or +1 on
+                // the minus strand) is the shown frame alone (`PairwiseHit::shown_subject_frame`).
                 let start = if ds.strands[row] == Strand::Minus {
                     (last, first)
                 } else {
@@ -3235,7 +3242,7 @@ fn hsp_core<'s>(
                 let frame = crate::report::tabular_seqalign::frame(
                     start.0 as i64 - 1,
                     ds.strands[row],
-                    lengths[row] as i64,
+                    lengths[row].max(last) as i64,
                 );
                 frames[row] = Some(frame as i8);
                 rows[row] = start;
@@ -3909,8 +3916,9 @@ fn pairwise_hit(
         hit,
         query_seq,
         subject_seq,
-        // The frames that the program's writer prints (`Frame =`) and its segments read: those of
-        // the translated rows, 1 on both rows of blastp's.
+        // The frames that the program's segments read and its writer prints (`Frame =`, a row
+        // past its Bioseq's end by `PairwiseHit::shown_subject_frame`): those of the translated
+        // rows, 1 on both rows of blastp's.
         query_frame: match context.translated {
             Some(_) => frames[0],
             None => (!context.rows_nucleotide).then_some(1),

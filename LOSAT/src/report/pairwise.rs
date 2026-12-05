@@ -497,6 +497,29 @@ impl PairwiseHit {
         self.edge == PairwiseEdge::QueryLeftOfRecord
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:411-423
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1273-1279
+    /// The frame that outfmt 0 shows of the subject row of frame `subject_frame` (`None` without
+    /// one): `s_GetFrame` of its start, its high end on the minus strand, in the subject's Bioseq
+    /// of `subject_length` letters, which is the row's frame where the row lies inside it. A
+    /// minus-strand row that runs past the Bioseq's end (`blast_formatter`'s protein Bioseq that
+    /// NCBI's scope finds for a nucleotide row) shows the frame of the `int` remainder of a
+    /// negative distance: -1, 0 or +1.
+    pub(crate) fn shown_subject_frame(&self) -> Option<i8> {
+        let frame = self.subject_frame?;
+        let high = self.hit.s_start.max(self.hit.s_end);
+        match self.subject_length {
+            Some(length) if frame < 0 && high > length => {
+                Some(crate::report::tabular_seqalign::frame(
+                    high as i64 - 1,
+                    crate::report::serial::seqalign::Strand::Minus,
+                    length as i64,
+                ) as i8)
+            }
+            _ => Some(frame),
+        }
+    }
+
     /// Whether outfmt 0 skips this HSP inside NCBI's per-HSP `try` block before `x_PrintDefLine`
     /// (`PairwiseEdge::QueryLeftOfRecord` for BLASTN class N, or `PairwiseEdge::NullbSkipTranslate`
     /// / `PairwiseEdge::NullbEmptySubjectRow` for TBLASTN `-in_pssm -window_size 0`).
@@ -6140,12 +6163,16 @@ fn write_tblastx_hsp_info<W: Write>(writer: &mut W, hit: &PairwiseHit) -> io::Re
             frame.to_string()
         }
     };
-    writeln!(
-        writer,
-        " Frame = {}/{}",
-        frame(hit.query_frame.unwrap_or(1)),
-        frame(hit.subject_frame.unwrap_or(1))
-    )?;
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:321-331
+    // A shown frame of 0 (`PairwiseHit::shown_subject_frame`) leaves its row's frame out.
+    match (
+        hit.query_frame.unwrap_or(1),
+        hit.shown_subject_frame().unwrap_or(1),
+    ) {
+        (0, 0) => {}
+        (shown, 0) | (0, shown) => writeln!(writer, " Frame = {}", frame(shown))?,
+        (query, subject) => writeln!(writer, " Frame = {}/{}", frame(query), frame(subject))?,
+    }
     writeln!(writer)
 }
 
@@ -7216,11 +7243,12 @@ fn write_tblastn_hsp_info<W: Write>(
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:321-332
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:321-331
     // The frames come from the alignment's rows: an HSP with empty rows (BLASTX's ungapped HSPs
-    // of length 0 with `-db`, `PairwiseHit::rows_empty`) has none, and no `Frame` line.
+    // of length 0 with `-db`, `PairwiseHit::rows_empty`) has none, and no `Frame` line; nor has
+    // a shown frame of 0 (`PairwiseHit::shown_subject_frame`).
     if let Some(frame) = hit
         .query_frame
-        .or(hit.subject_frame)
-        .filter(|_| !hit.rows_empty())
+        .or(hit.shown_subject_frame())
+        .filter(|&frame| frame != 0 && !hit.rows_empty())
     {
         if frame > 0 {
             writeln!(writer, " Frame = +{frame}")?;

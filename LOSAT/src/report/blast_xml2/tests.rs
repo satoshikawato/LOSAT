@@ -2949,10 +2949,11 @@ fn with_report_part<T>(bytes: usize, f: impl FnOnce() -> T) -> T {
 #[test]
 fn a_report_handed_on_in_parts_of_any_size_gives_the_document_of_the_report_written_at_its_end() {
     // M-F3b: the bytes a report collects before it hands a part on (`REPORT_PART`, a buffer's
-    // capacity) choose no path and change no byte: a part at each `Hit`, parts of a few `Hit`s,
-    // of more than NCBI's buffer, of `REPORT_PART` (one part of 200 `Hit`s, then the end) and of
-    // more than the report (handed on whole at its end) give the report written at its end, its
-    // posts (control characters in many `Hit`s) and its throw at the same bytes.
+    // capacity) choose no path and change no byte: a part at each `Hit` after which NCBI's buffer
+    // wrote, parts of less than one of its writes (the same parts: each part holds at least the
+    // write's 4,096 bytes), of several writes, of `REPORT_PART` and of more than the report
+    // (handed on whole at its end) give the report written at its end, its posts (control
+    // characters in many `Hit`s) and its throw at the same bytes.
     use crate::report::blast_xml::writer::REPORT_PART;
     const PLAIN: &[u8] = b"s1 title";
     let posts: &dyn Fn(usize) -> &'static [u8] = &|n| {
@@ -2974,14 +2975,19 @@ fn a_report_handed_on_in_parts_of_any_size_gives_the_document_of_the_report_writ
             let (whole, none) = hits_report(kind, 200, title, false, None);
             assert_eq!(none, 0);
             let mut handed = Vec::new();
-            for bytes in [0, 1_000, 5_000, REPORT_PART, 1 << 30] {
+            for bytes in [0, 1_000, 20_000, REPORT_PART, 1 << 30] {
                 let (parts, count) =
                     with_report_part(bytes, || hits_report(kind, 200, title, true, None));
                 assert_eq!(parts, whole, "{kind:?} {case} {bytes}");
                 handed.push(count);
             }
+            // A part is the buffer's writes since the last one: below one write's bytes the
+            // parts are those of a part at each `Hit`; above it, fewer as the size grows.
             assert!(
-                handed[0] > handed[1] && handed[1] > handed[2],
+                handed[0] == handed[1]
+                    && handed[1] > handed[2]
+                    && handed[2] > handed[3]
+                    && handed[3] > handed[4],
                 "{kind:?} {case} {handed:?}"
             );
             assert_eq!(handed[4], 0, "{kind:?} {case}");

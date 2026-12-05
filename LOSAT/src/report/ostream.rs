@@ -4171,7 +4171,11 @@ impl Cerr {
         if crate::blastinput::ncbi_environment::terminal_stderr().is_some() {
             use std::io::Write;
             let mut stderr = std::io::stderr();
-            if stderr.write_all(text).and_then(|()| stderr.flush()).is_err() {
+            if stderr
+                .write_all(text)
+                .and_then(|()| stderr.flush())
+                .is_err()
+            {
                 crate::blastinput::ncbi_environment::note_log_write_failed();
             }
             return;

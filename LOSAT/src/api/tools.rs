@@ -359,9 +359,9 @@ pub(crate) fn makeblastdb_call(
             MakeblastdbCall::Library | MakeblastdbCall::WebRun => {
                 match opened_files.log_target_for(argv, start, name)? {
                     ToolLog::Target(target) => Ok(target),
-                    ToolLog::Stdout => Ok(DiagTarget::stream(Box::new(PendingWriter(
-                        pending.clone(),
-                    )))),
+                    ToolLog::Stdout => {
+                        Ok(DiagTarget::stream(Box::new(PendingWriter(pending.clone()))))
+                    }
                 }
             }
         }

@@ -591,6 +591,13 @@ impl CallerStart {
         }
     }
 
+    /// The end of a run that ended without an error, after its posts to the file of `-logfile`
+    /// (`RunLog::end`): where one failed, LOSAT's error of a failed write, as the command line's
+    /// (line RG-T item W2i).
+    pub fn log_end(&self) -> Result<(), String> {
+        self.log.end().map_err(|error| error.to_string())
+    }
+
     /// Closes the file of `-logfile` at the end of the run, after its last message: an opening of
     /// the run's file in a `Receiver`'s table (`RunFiles::log_target`), which the run's files give
     /// their receiver when they end (`RunFiles::end`).

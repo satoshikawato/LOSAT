@@ -5,12 +5,12 @@
 //! The switch is in the strict set (`src/utils/xswitch.rs`): on unless it is `0`, with no rule on
 //! sizes, threads or options. In a window that can scan again (more than one HSP) a scan after the
 //! first computes only the tiles (segments of rows by strips of subject positions) that a new
-//! forbidden range or a changed edge of a tile before them can change, from the checkpoint before
-//! the first row the range holds; `=0` runs the scan of every row at every round. The unit tests
-//! of `smith_waterman.rs` compare the two round by round on random windows. Here: each case's
-//! report is NCBI's frozen bytes with the switch on and with `=0`, and with the `xstats` feature
-//! (`cargo test --all-features`) the `[X_STATS] SWINC` line shows that `=0` computes every cell and
-//! the default fewer. Cases (rows of
+//! forbidden range or a changed edge of a tile before them can change, from the segment of the
+//! first row and the strip of the first column that the ranges pushed since the last scan hold;
+//! `=0` runs the scan of every row at every round. The unit tests of `smith_waterman.rs` compare
+//! the two round by round on random windows. Here: each case's report is NCBI's frozen bytes with
+//! the switch on and with `=0`, and with the `xstats` feature (`cargo test --all-features`) the
+//! `[X_STATS] SWINC` line shows that `=0` computes every cell and the default fewer. Cases (rows of
 //! `tests/db_search_manifest`), each a query of 190 or 380 letters against one sequence or a small
 //! profile database, so that a run takes well under a second in the test profile (the SicyWSV x
 //! paja rows take seconds, `tests/blastp_sw_tback.rs`), and each with a window of three alignments,

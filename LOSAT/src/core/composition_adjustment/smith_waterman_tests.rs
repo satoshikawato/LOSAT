@@ -983,8 +983,8 @@ fn a_letter_past_ncbistdaa_fails_a_debug_build() {
 }
 
 /// A window length for the incremental scan's tests: often 0 to 5, otherwise up to `high` (with
-/// up to 260 rows and columns, `checkpoint_rows` 1 to 4: a checkpoint every row below 72 rows;
-/// one strip, `strip_columns`).
+/// up to 260 rows and columns, segments of 1 to 4 rows: a checkpoint every row below 72 rows; one
+/// strip, `tile_shape`).
 fn window_length(random: &mut XorShift, high: u64) -> usize {
     if random.below(4) == 0 {
         random.below(6) as usize
@@ -1100,7 +1100,7 @@ fn the_incremental_scan_equals_the_full_scan_in_every_round() {
                 scratch.record.resize_tiles(m, n, step, strip);
             }
         }
-        let (step, strip) = tiles.unwrap_or_else(|| (checkpoint_rows(m, n), strip_columns(m, n)));
+        let (step, strip) = tiles.unwrap_or_else(|| tile_shape(m, n));
         let mut incremental = [ForbiddenRanges::new(), ForbiddenRanges::new()];
         let mut full = ForbiddenRanges::new();
         for forbidden in incremental.iter_mut().chain([&mut full]) {
@@ -1369,7 +1369,7 @@ impl WindowRounds {
 }
 
 // A window wider than 16,384 subject positions on the record's own law (40 rows by 70,000
-// subject positions: 2 segments of 20 rows by 5 strips of 16,384 positions, the last of 4,464),
+// subject positions: 2 segments of 25 and 15 rows by 5 strips of 14,000 positions),
 // through rounds whose pushes forbid each round's alignment (its last rows, a few subject
 // positions up to its end): each scan's end, tile bests, checkpoints and cuts are those of the scan
 // of every tile, and every scan after the first computes fewer cells than the rows from the first
@@ -1386,7 +1386,7 @@ fn a_wide_window_scans_its_changed_tiles_only() {
     let record = &rounds.scratch.record;
     assert_eq!(
         (record.step, record.strip, record.segments, record.strips),
-        (20, 16_384, 2, 5)
+        (25, 14_000, 2, 5)
     );
     for round in 1..12 {
         assert!(end.score > 0, "round {round}");
@@ -1396,7 +1396,7 @@ fn a_wide_window_scans_its_changed_tiles_only() {
             (s1 - random.below(30) as i32).max(0),
         );
         rounds.push(q0, q1, s0, s1);
-        let first_row = q0 as usize / 20 * 20;
+        let first_row = q0 as usize / 25 * 25;
         let context = format!("round {round}: push [{q0}, {q1}) x [{s0}, {s1}]");
         let (next, cells) = rounds.scan(&subject, &rows, &context);
         assert!(cells < (m - first_row) * n, "{context}: {cells} cells");
@@ -1405,14 +1405,15 @@ fn a_wide_window_scans_its_changed_tiles_only() {
 }
 
 // Two cells of the best score in different strips of a window on the record's law (6 rows by
-// 70,000 subject positions: 2 segments of 3 rows by 5 strips of 16,384 positions): the scan ends
-// at the first of them in the window's order (query positions, then subject positions) whichever
-// strip holds it, as NCBI's scan of every row does (strict `>` from the first cell,
+// 70,000 subject positions: 2 segments of 5 and 1 rows by 5 strips of 14,000 positions): the scan
+// ends at the first of them in the window's order (query positions, then subject positions)
+// whichever strip holds it, as NCBI's scan of every row does (strict `>` from the first cell,
 // smith_waterman.c:326-330), and so does a later scan that computes one of the strips again. A
 // motif that query rows 0 to 3 match and one that rows 2 to 5 match, each of 4 letters of 5: the
-// first at subject position 30,000 (strip 1) ends at row 3, before the second at position 100
+// first at subject position 30,000 (strip 2) ends at row 3, before the second at position 100
 // (strip 0), which ends at row 5; placed the other way, the first still wins, at position 103.
-// Forbidding the first leaves the second.
+// The first motif twice, at positions 30,000 and 100, ends at row 3 in both strips: the first in
+// subject order wins, at position 103. Forbidding the winner leaves the other.
 #[test]
 fn ties_across_strips_keep_the_first_cell_of_the_window() {
     // Rows 0 to 3 match the motif 1 2 3 4, rows 2 to 5 the motif 5 6 7 8; letter 9 matches none.
@@ -1424,34 +1425,39 @@ fn ties_across_strips_keep_the_first_cell_of_the_window() {
         row(&[7], 5, -10),
         row(&[8], 5, -10),
     ];
-    for (early, late, end) in [
-        ((30_000, 1), (100, 5), (3, 30_003)),
-        ((100, 1), (30_000, 5), (3, 103)),
+    for (motifs, first, other) in [
+        ([(30_000, 1), (100, 5)], (3, 30_003), (5, 103)),
+        ([(100, 1), (30_000, 5)], (3, 103), (5, 30_003)),
+        ([(30_000, 1), (100, 1)], (3, 103), (3, 30_003)),
     ] {
         let mut subject = vec![9; 70_000];
-        for (at, motif) in [early, late] {
+        for (at, motif) in motifs {
             for k in 0..4 {
                 subject[at + k] = motif + k as u8;
             }
         }
-        let context = format!("motif 1 at {}, motif 5 at {}", early.0, late.0);
+        let context = format!("motifs (position, first letter) {motifs:?}");
         let mut rounds = WindowRounds::new(rows.len());
         let (found, _) = rounds.scan(&subject, &rows, &context);
         let record = &rounds.scratch.record;
-        assert_eq!((record.segments, record.strips), (2, 5), "{context}");
         assert_eq!(
-            (found.score, found.query_end, found.match_end),
-            (20, end.0, end.1),
+            (record.step, record.strip, record.segments, record.strips),
+            (5, 14_000, 2, 5),
             "{context}"
         );
-        // Forbid the first motif's alignment: the other one ends the next scan.
-        let first_at: usize = if end.1 == 103 { 100 } else { 30_000 };
-        rounds.push(0, 4, first_at as i32, first_at as i32 + 3);
-        let other_at: usize = if first_at == 100 { 30_000 } else { 100 };
+        assert_eq!(
+            (found.score, found.query_end, found.match_end),
+            (20, first.0, first.1),
+            "{context}"
+        );
+        // Forbid the winner's alignment (rows 0 to 3, the motif 1 2 3 4): the other one ends the
+        // next scan.
+        let at = first.1 as i32 - 3;
+        rounds.push(0, 4, at, at + 3);
         let (found, cells) = rounds.scan(&subject, &rows, &context);
         assert_eq!(
             (found.score, found.query_end, found.match_end),
-            (20, 5, other_at + 3),
+            (20, other.0, other.1),
             "{context}"
         );
         assert!(
@@ -1461,14 +1467,36 @@ fn ties_across_strips_keep_the_first_cell_of_the_window() {
     }
 }
 
-// The record's law (`checkpoint_rows`, `strip_columns`): a window of at most 16,384 subject
-// positions is one strip with the checkpoints of a record of checkpoints alone
-// (`7 + ceil(16384 / columns)` segments); every window keeps at most 131,072 coded columns
-// (512 KiB) in its checkpoints and at most `max(columns, 96 * rows)` bytes in its cuts, its tiles
-// hold at most the cells of a segment of `7 + ceil(16384 / columns)` over every column, and a
-// window of more strips with checkpoints at most 16 tiles; 34,350 x 34,350 (titin's length) is 4
-// segments of 8,588 rows by 2 strips in 824,496 bytes, 400 x 1,201,040 one segment by 74 strips
-// in 351,288 bytes.
+/// The bytes of the record of a window of `rows` by `columns` in tiles of `step` by `strip`, from
+/// the lengths that `ScanRecord::resize_tiles` gives its buffers: coded columns, cuts, tile bests
+/// and the headers of the lists of escaped columns.
+fn tiled_bytes(rows: usize, columns: usize, step: usize, strip: usize) -> u64 {
+    let (segments, strips) = (rows.div_ceil(step), columns.div_ceil(strip));
+    let checkpoints = segments.saturating_sub(1);
+    (checkpoints * columns * size_of::<CodedColumn>()
+        + strips.saturating_sub(1) * rows * size_of::<CutCarry>()
+        + segments * strips * size_of::<TileBest>()
+        + checkpoints * strips * size_of::<Vec<SwGapInfo>>()) as u64
+}
+
+/// The rows of a segment of the record's first form (checkpoints alone, every column one strip),
+/// as dev kept it before the tiles: `ceil(rows / (7 + ceil(16384 / columns)))`, at least 1.
+fn first_form_step(rows: usize, columns: usize) -> usize {
+    rows.div_ceil(7 + 16_384_usize.div_ceil(columns.max(1)))
+        .max(1)
+}
+
+// The record's law (`tile_shape`) over a grid of windows (every number of rows up to 2,000, long
+// queries and titin's length, by widths around 16,384, the edges of the earlier law at 18,724 and
+// 131,072, the 8 strips at 114,688 and a 1.2 M subject): `record_bytes` is the bytes of the
+// record's buffers; a window of at most 16,384 columns is the first form (one strip, its
+// segments); strips are equal, at most `max(16384, 12 * rows)` positions and no more than strips
+// of 16,384 would make; the tiles are at least as many as the first form's segments, each of at
+// most `u * strips` rows (`u` the first form's); and the record keeps no more bytes than the first
+// form's in every window of 2 rows or more (1 row: 24 bytes a strip past the first). Named
+// windows: titin x titin, a 400-letter query against 1,201,040 letters, and windows where the
+// earlier law of this record kept more than the first form (34,350 x 20,000; 100,000 x 131,073;
+// 400 x 17,000).
 #[test]
 fn the_tile_law_bounds_the_record() {
     assert_eq!(
@@ -1480,44 +1508,44 @@ fn the_tile_law_bounds_the_record() {
         (4, 12, 12)
     );
     for columns in [
-        1, 2, 100, 2730, 2731, 16_383, 16_384, 16_385, 18_724, 18_725, 20_000, 34_350, 65_536,
-        70_000, 100_000, 131_072, 131_073, 1_201_040,
+        1, 2, 30, 100, 2730, 2731, 16_383, 16_384, 16_385, 17_000, 18_724, 18_725, 20_000, 25_000,
+        34_350, 65_536, 70_000, 100_000, 114_688, 114_689, 131_072, 131_073, 1_201_040,
     ] {
-        let unbounded = 7 + 16_384_usize.div_ceil(columns);
-        for rows in (0..=2000).chain([34_350, 100_000, 1_000_000]) {
-            let (step, strip) = (checkpoint_rows(rows, columns), strip_columns(rows, columns));
+        for rows in (0..=2000).chain([7_000, 20_000, 34_350, 100_000, 1_000_000]) {
+            let (step, strip) = tile_shape(rows, columns);
             let (segments, strips) = (rows.div_ceil(step), columns.div_ceil(strip));
             let context = format!("{rows} x {columns}: tiles {step} x {strip}");
             assert!(step >= 1 && strip >= 1, "{context}");
-            assert!(segments.saturating_sub(1) * columns <= 131_072, "{context}");
-            assert!(
-                strips.saturating_sub(1) * rows * 12 <= columns.max(96 * rows),
-                "{context}"
-            );
-            if rows > 0 {
-                assert!(
-                    step.min(rows) * strip <= rows.div_ceil(unbounded) * columns,
-                    "{context}"
-                );
-            }
+            let bytes = record_bytes(rows, columns, step, strip);
+            assert_eq!(bytes, tiled_bytes(rows, columns, step, strip), "{context}");
+            let unit = first_form_step(rows, columns);
+            let first_form = tiled_bytes(rows, columns, unit, columns);
             if columns <= 16_384 {
-                assert_eq!(
-                    (step, strips),
-                    (rows.div_ceil(unbounded).max(1), 1),
-                    "{context}"
-                );
-                assert!(
-                    segments.saturating_sub(1) * columns * 4 < 28 * columns + 65_536,
-                    "{context}"
-                );
-            } else if segments > 1 {
-                assert!(segments * strips <= 16, "{context}");
+                assert_eq!((step, strips), (unit, 1), "{context}");
+            }
+            assert_eq!(strip, columns.div_ceil(strips), "{context}");
+            assert!(strip <= 16_384.max(12 * rows), "{context}");
+            assert!(strips <= columns.div_ceil(16_384), "{context}");
+            assert!(segments * strips >= rows.div_ceil(unit), "{context}");
+            assert!(step.min(rows) <= unit * strips, "{context}");
+            let past_first = (strips as u64 - 1) * 24;
+            if rows >= 2 {
+                assert!(bytes <= first_form, "{context}: {bytes} > {first_form}");
+            } else {
+                assert!(bytes <= first_form + past_first, "{context}: {bytes}");
             }
         }
     }
-    for ((rows, columns), shape) in [
-        ((34_350, 34_350), (8588, 17_175, 4, 2, 824_496)),
-        ((400, 1_201_040), (400, 16_384, 1, 74, 351_288)),
+    for ((rows, columns), shape, first_form) in [
+        ((34_350, 34_350), (8588, 17_175, 4, 2, 824_496), 962_064),
+        ((400, 1_201_040), (400, 16_231, 1, 74, 351_288), 33_629_384),
+        ((34_350, 20_000), (4294, 20_000, 8, 1, 560_096), 560_264),
+        (
+            (100_000, 131_073),
+            (25_000, 65_537, 4, 2, 2_772_972),
+            3_670_308,
+        ),
+        ((400, 17_000), (100, 8500, 4, 2, 208_896), 476_264),
     ] {
         let mut record = ScanRecord::default();
         record.resize(rows, columns);
@@ -1534,6 +1562,8 @@ fn the_tile_law_bounds_the_record() {
             ),
             shape
         );
+        let unit = first_form_step(rows, columns);
+        assert_eq!(tiled_bytes(rows, columns, unit, columns), first_form);
     }
 }
 
@@ -1620,7 +1650,7 @@ fn a_coded_checkpoint_round_trips_and_compares_exactly() {
     let (mut coded, mut escaped) = (0, 0);
     for case in 0..3000 {
         let n = 1 + random.below(40) as usize;
-        // 3 rows: a checkpoint after each of the first two (`checkpoint_rows` 1).
+        // 3 rows: a checkpoint after each of the first two (segments of 1 row, `tile_shape`).
         record.resize(3, n);
         assert_eq!((record.segments, record.strips), (3, 1));
         let first = coding_columns(&mut random, n);

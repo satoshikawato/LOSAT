@@ -73,68 +73,82 @@ impl TileBest {
     }
 }
 
-/// The checkpoints of a window besides those that `CHECKPOINT_VALUES` adds
-/// (`row_segments_unbounded`).
+/// The checkpoints of a window besides those that `CHECKPOINT_VALUES` adds (`row_segments`).
 const CHECKPOINTS: usize = 6;
 
-/// The column values that `row_segments_unbounded` shares out over a window's columns as further
-/// checkpoints (`ceil(16384 / columns)` more), and the fewest columns of a strip of a window wider
-/// than it (`strip_columns`).
+/// The column values that `row_segments` shares out over a window's columns as further
+/// checkpoints (`ceil(16384 / columns)` more); the width of the strips whose number a window's
+/// strips do not pass, and the widest strip of a query of at most 1,365 positions (`tile_shape`).
 const CHECKPOINT_VALUES: usize = 16_384;
 
-/// The coded columns that the checkpoints of a window keep at most (`row_segments`): 131,072, in
-/// 512 KiB.
-const CHECKPOINT_VALUES_MOST: usize = 8 * CHECKPOINT_VALUES;
-
-/// The segments of rows that the checkpoints of a window of `columns` subject positions would make
-/// without a bound on their values: `7 + ceil(16384 / columns)`, so that a narrow window (blastx's)
-/// keeps more checkpoints than a wide one (blastp's whole proteins) and a scan from the checkpoint
-/// before a changed row computes few rows.
+/// The segments of rows of the record of checkpoints alone (the record's first form, every column
+/// in one strip) in a window of `columns` subject positions: `7 + ceil(16384 / columns)`, so that
+/// a narrow window (blastx's) keeps more checkpoints than a wide one (blastp's whole proteins) and
+/// a scan from the checkpoint before a changed row computes few rows (`tile_shape`).
 // No NCBI counterpart: the spacing of the record's checkpoints.
-fn row_segments_unbounded(columns: usize) -> usize {
+fn row_segments(columns: usize) -> usize {
     CHECKPOINTS + 1 + CHECKPOINT_VALUES.div_ceil(columns.max(1))
 }
 
-/// The segments of rows of a window of `columns` subject positions (`ScanRecord`):
-/// `row_segments_unbounded`, at most `1 + floor(131072 / columns)`, so that its checkpoints
-/// (`segments - 1` of `columns` coded columns each) keep at most 131,072 values whatever the
-/// window's width. Every window of at most 18,724 columns takes `7 + ceil(16384 / columns)` (for
-/// at most 16,384 columns `6 + ceil(16384 / columns) <= floor(131072 / columns)`); a wider one
-/// fewer, down to one segment, no checkpoint, past 131,072 columns, where the strips part the
-/// window instead (`strip_columns`).
-// No NCBI counterpart: the spacing of the record's checkpoints.
-fn row_segments(columns: usize) -> usize {
-    row_segments_unbounded(columns).min(1 + CHECKPOINT_VALUES_MOST / columns.max(1))
+/// The bytes of the record (`ScanRecord::resize_tiles`) of a window of `rows` query positions and
+/// `columns` subject positions in tiles of `step` rows by `strip` subject positions (both at least
+/// 1): its checkpoints' coded columns, its cuts, its tile bests and the headers of its
+/// checkpoints' lists of escaped columns, in `u64` so that no product overflows a 32-bit `usize`.
+// No NCBI counterpart: the size of the record.
+fn record_bytes(rows: usize, columns: usize, step: usize, strip: usize) -> u64 {
+    let size = |bytes: usize| bytes as u64;
+    let (segments, strips) = (size(rows.div_ceil(step)), size(columns.div_ceil(strip)));
+    let checkpoints = segments.saturating_sub(1);
+    checkpoints * size(columns) * size(size_of::<CodedColumn>())
+        + strips.saturating_sub(1) * size(rows) * size(size_of::<CutCarry>())
+        + segments * strips * size(size_of::<TileBest>())
+        + checkpoints * strips * size(size_of::<Vec<SwGapInfo>>())
 }
 
-/// The rows of a segment of a window of `rows` query positions and `columns` subject positions:
-/// `ceil(rows / row_segments(columns))`, at least 1; `(rows - 1) / step` checkpoints (at least 1
-/// for 2 rows or more in a window of at most 131,072 columns). Every step gives the values of the
-/// scan of every row (`recorded_scan`).
-// No NCBI counterpart: the spacing of the record's checkpoints.
-fn checkpoint_rows(rows: usize, columns: usize) -> usize {
-    rows.div_ceil(row_segments(columns)).max(1)
-}
-
-/// The subject positions of a strip of a window of `rows` query positions and `columns` subject
-/// positions (`ScanRecord`): the fewer of `max(16384, 12 * rows)`, so that the cuts between strips
-/// (`CutCarry`, 12 bytes a row) keep at most 1 byte a column, and
-/// `floor(columns * unbounded / checkpoint_rows)`, `unbounded` the rows of a segment of
-/// `row_segments_unbounded` segments (`ceil(rows / row_segments_unbounded)`, at least 1), so that
-/// a tile holds at most the cells of such a segment over every column (a later scan computes whole
-/// tiles, no larger than those segments); at least 1. A window of at most 16,384 columns is one
-/// strip (both are at least `columns` there: its segments are those unbounded ones), and its
-/// record is its checkpoints alone. Every width gives the values of the scan of every row
-/// (`recorded_scan`).
-// No NCBI counterpart: the spacing of the record's cuts.
-fn strip_columns(rows: usize, columns: usize) -> usize {
-    let cut_bytes = CHECKPOINT_VALUES.max(rows.saturating_mul(size_of::<CutCarry>()));
-    let unbounded = rows.div_ceil(row_segments_unbounded(columns)).max(1);
-    // At most `columns` (a segment of `row_segments` holds at least `unbounded` rows), in `u64`
-    // so that the product does not overflow a 32-bit `usize`.
-    let segment_columns =
-        (columns as u64 * unbounded as u64 / checkpoint_rows(rows, columns) as u64) as usize;
-    cut_bytes.min(segment_columns).max(1)
+/// The tiles of the record (`ScanRecord`) of a window of `rows` query positions and `columns`
+/// subject positions: `(step, strip)`, the rows of a segment and the subject positions of a strip.
+/// Of the tilings that a later scan computes no slower than the record's first form (checkpoints
+/// alone, every column one strip, segments of `u = ceil(rows / row_segments(columns))` rows, at
+/// least 1), the one whose record takes the fewest bytes (`record_bytes`; the fewest strips among
+/// equals). A tiling of `k` strips of `ceil(columns / k)` positions (`k'` strips, `k' <= k`) takes
+/// segments of `min(rows, u * k')` rows, for each `k` from `ceil(columns / max(16384, 12 * rows))`
+/// to `ceil(columns / 16384)` (at least 1):
+///
+/// - its tiles are at least as many as the first form's segments, each at most `u * k'` rows by
+///   `ceil(columns / k')` positions: the cells of such a segment and fewer than `u * k'` more, so
+///   that a later scan computes whole tiles no larger than the first form's segments;
+/// - its strips are at most `max(16384, 12 * rows)` positions wide, so that the cuts (12 bytes a
+///   row) keep at most 1 byte a column and a wide window's strips are computed one by one, and at
+///   most as many as strips of 16,384 positions would make: a window of at most 16,384 columns is
+///   one strip of segments of `u` rows, the first form itself;
+/// - the first form (`k = 1`) is one of them in a window of at most `max(16384, 12 * rows)`
+///   columns, so the record is no larger than the first form's there. In a wider window of 2 rows
+///   or more, the tiling of the fewest strips (`k' >= 2`) keeps at most half the first form's
+///   checkpoints and one fewer at least (`4 * columns` bytes each) for cuts of fewer than `columns`
+///   bytes and fewer than `k'` more tile bests, so the record is smaller there too. A window of 1 row
+///   keeps no checkpoint to give up, and its strips take 24 bytes each past the first (a cut and a
+///   tile best: 1,752 bytes for 1,201,040 positions), whose scans then start at the first changed
+///   strip.
+///
+/// One `k` where `12 * rows <= 16384`, and `ceil(columns / 16384)` at most. Every tiling gives
+/// the values of the scan of every row (`recorded_scan`).
+// No NCBI counterpart: the spacing of the record's checkpoints and cuts.
+fn tile_shape(rows: usize, columns: usize) -> (usize, usize) {
+    let unit = rows.div_ceil(row_segments(columns)).max(1);
+    let widest = CHECKPOINT_VALUES.max(rows.saturating_mul(size_of::<CutCarry>()));
+    let fewest = columns.div_ceil(widest).max(1);
+    let most = columns.div_ceil(CHECKPOINT_VALUES).max(1);
+    let mut best = (u64::MAX, 1, 1);
+    for k in fewest..=most {
+        let strip = columns.div_ceil(k).max(1);
+        let strips = columns.div_ceil(strip).max(1);
+        let step = rows.min(unit.saturating_mul(strips)).max(1);
+        let bytes = record_bytes(rows, columns, step, strip);
+        if bytes < best.0 {
+            best = (bytes, step, strip);
+        }
+    }
+    (best.1, best.2)
 }
 
 /// What a row of the recording scan carries from the last column of a strip into the first column
@@ -234,8 +248,8 @@ impl CodedColumn {
 }
 
 /// What the recording scan keeps of its last scan of a window for the round loop's next scan of
-/// it (`recorded_scan`), in tiles: segments of `step` rows (`checkpoint_rows`) by strips of
-/// `strip` subject positions (`strip_columns`). For each tile its best cell (`TileBest`); for each
+/// it (`recorded_scan`), in tiles: segments of `step` rows by strips of `strip` subject positions
+/// (`tile_shape`). For each tile its best cell (`TileBest`); for each
 /// segment but the last its checkpoint, the columns (`score_vector`) after its last row, each
 /// coded in 4 bytes from the start of its strip (`CodedColumn`) or kept whole where it does not
 /// fit; for each boundary between strips its cut, the carry of every row across it (`CutCarry`).
@@ -245,19 +259,20 @@ impl CodedColumn {
 ///
 /// Sized at the window's first scan, on the thread's scratch, and kept for the thread's later
 /// windows (`finish`): the buffers only grow, and each keeps its own largest size, which may come
-/// from different windows. Per thread: checkpoints of at most 131,072 coded columns, 512 KiB
-/// (`row_segments`), and below `28 * C + 65,536` bytes, C the columns of the thread's widest
-/// window; cuts of 12 bytes a row, at most `max(C, 96 * R)` bytes for a window of R rows and C
-/// columns (`strip_columns`: a cut each `max(16384, 12 * R)` columns or more, or fewer than 8
-/// cuts); 12 bytes a tile (at most `7 + ceil(16384 / columns)` tiles in a window of one strip,
-/// 196,692 bytes for 1-column windows and under 7 KB from 30 columns; `ceil(C / 16384)` at most
-/// in a window without checkpoints, wider than 131,072 columns; few in the others, 16 at most among
-/// the windows of the law's test, `the_tile_law_bounds_the_record`); a list header of 24
-/// bytes a strip of each checkpoint (at most 393,360 bytes; under 14 KB from 30 columns) and one
-/// byte a strip (`tops`); 8 bytes a column kept whole, whose capacity the kept-whole lists keep
-/// from earlier windows where columns did not fit (columns fit in 4 bytes unless scores and gap
-/// costs are far beyond NCBI's accepted ones). 34,350 x 34,350 (titin's length): 4 segments of
-/// 8,588 rows by 2 strips, 824,496 bytes; 400 x 1,201,040: 1 segment by 74 strips, 351,288 bytes.
+/// from different windows. Per window, in a window of 2 rows or more, no more bytes than the
+/// record of checkpoints alone (`tile_shape`), the record's first form: checkpoints of at most
+/// `6 + ceil(16384 / C)` columns coded in 4 bytes (below `28 * C + 65,536` bytes for C columns),
+/// a tile best of 12 bytes for each of at most `7 + ceil(16384 / C)` segments (196,692 bytes for
+/// 1-column windows, under 7 KB from 30 columns) and a list header of 24 bytes for each checkpoint
+/// (at most 393,360 bytes, under 14 KB from 30 columns); in a window of 1 row, 24 bytes more a
+/// strip past the first. A query of at most 1,364 positions against a subject of more than
+/// 114,688 (at least 8 strips: one segment, no checkpoint) keeps under 1 byte a column, its cuts
+/// and tile bests; 34,350 x 34,350 (titin's length): 4 segments of 8,588
+/// rows by 2 strips, 824,640 bytes (the first form 962,064); 400 x 1,201,040: 1 segment by 74
+/// strips of 16,231 positions, 351,288 bytes (the first form 33,629,384, 28 bytes a column). Per
+/// thread besides: one byte a strip (`tops`); 8 bytes a column kept whole, whose capacity the
+/// kept-whole lists keep from earlier windows where columns did not fit (columns fit in 4 bytes
+/// unless scores and gap costs are far beyond NCBI's accepted ones).
 /// Besides the scans' own `columns * 9` bytes (`score_vector`, `letters`), which the scratch keeps.
 // No NCBI counterpart: NCBI scans every row each round (redo_alignment.c:1444); the record lets
 // the scan compute only the tiles a new forbidden range can change, with the same values.
@@ -304,14 +319,10 @@ impl ScanRecord {
     }
 
     /// Sizes the record for a window of `rows` query positions and `columns` subject positions,
-    /// in tiles of `checkpoint_rows` by `strip_columns`.
+    /// in the tiles of `tile_shape`.
     fn resize(&mut self, rows: usize, columns: usize) {
-        self.resize_tiles(
-            rows,
-            columns,
-            checkpoint_rows(rows, columns),
-            strip_columns(rows, columns),
-        );
+        let (step, strip) = tile_shape(rows, columns);
+        self.resize_tiles(rows, columns, step, strip);
     }
 
     /// Sizes the record for a window of `rows` query positions and `columns` subject positions,
